@@ -11,8 +11,8 @@
 //! one root turned -90° about X, so every transform below is the file's own.
 
 use crate::convert;
-use crate::material::{DaoStatic, DaoStaticParams, DefaultTextures, vector};
-use crate::render_path::{AreaLight, PathMaterials, Vanilla};
+use crate::material::{DaoStatic, DaoStaticParams, DefaultTextures, PointLight as ObjectLight, vector};
+use crate::render_path::{AreaLight, PathLight, PathMaterials, Vanilla};
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{CompressedImageFormats, ImageAddressMode, ImageSampler, ImageSamplerDescriptor, ImageType};
 use bevy::math::Rect;
@@ -20,7 +20,7 @@ use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::pbr::Lightmap;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use daolib_sys::{Index, LightmapPart, Mao, Model, Room, Usage};
+use daolib_sys::{Index, Layout, LightmapPart, Mao, Model, Room, Usage};
 use std::f32::consts::FRAC_PI_2;
 use std::sync::Arc;
 use std::time::Instant;
@@ -60,16 +60,42 @@ impl MaterialObject {
     }
 }
 
+/// What makes one vanilla static material differ from another of the same material object.
+#[derive(PartialEq, Eq, Hash)]
+struct StaticKey {
+    object: String,
+    atlas: String,
+    place: [u32; 4],
+    lamps: Vec<usize>,
+    ambient: [u32; 3],
+}
+
+/// A lamp of the level, from a room's layout, in the level's space (the game's, Z up).
+struct LevelLamp {
+    name: String,
+    at: Vec3,
+    colour: Vec3,
+    radius: f32,
+}
+
+/// The light the engine gives one object: up to four lamps of the level's, and its room's ambient.
+struct ObjectLighting {
+    lamps: Vec<usize>,
+    ambient: Vec3,
+}
+
 /// What a level's spawn reads more than once: each model, mesh chunk, material and texture once.
 #[derive(Default)]
 struct Cache {
     models: HashMap<String, Option<Arc<Model>>>,
     meshes: HashMap<String, Option<Arc<daolib_sys::Mesh>>>,
-    chunks: HashMap<(String, String), Option<Handle<Mesh>>>,
+    /// A chunk's mesh and its box in its node's space.
+    chunks: HashMap<(String, String), Option<(Handle<Mesh>, Vec3, Vec3)>>,
     objects: HashMap<String, Option<Arc<MaterialObject>>>,
     standard: HashMap<String, Handle<StandardMaterial>>,
-    /// By material object, lightmap atlas and the place in it: a lightmapped part's own.
-    statics: HashMap<(String, String, [u32; 4]), Handle<DaoStatic>>,
+    /// By material object, lightmap atlas and the place in it, and the lamps and ambient light it
+    /// is given: a lit, lightmapped part's own.
+    statics: HashMap<StaticKey, Handle<DaoStatic>>,
     images: HashMap<(String, bool), Option<Handle<Image>>>,
     /// The enhanced path's: a material per material object, and the textures made for it.
     enhanced: HashMap<String, Handle<StandardMaterial>>,
@@ -86,8 +112,8 @@ struct Loader<'a> {
     statics: &'a mut Assets<DaoStatic>,
     images: &'a mut Assets<Image>,
     defaults: &'a DefaultTextures,
-    /// The area's ambient colour (g_vLightParams[4]), until the room layouts' are read.
-    ambient: Vec3,
+    /// The level's lamps, every room's, for the objects the engine gives them to.
+    lamps: Vec<LevelLamp>,
     cache: Cache,
 }
 
@@ -127,15 +153,16 @@ impl Loader<'_> {
         mesh
     }
 
-    /// One chunk of a mesh file as a Bevy mesh: positions, normals, tangents, both texture coordinates.
-    fn chunk(&mut self, mesh_file: &str, chunk: &str) -> Option<Handle<Mesh>> {
+    /// One chunk of a mesh file as a Bevy mesh (positions, normals, tangents, both texture
+    /// coordinates), with its box.
+    fn chunk(&mut self, mesh_file: &str, chunk: &str) -> Option<(Handle<Mesh>, Vec3, Vec3)> {
         let key = (mesh_file.to_ascii_lowercase(), chunk.to_ascii_lowercase());
         if let Some(found) = self.cache.chunks.get(&key) {
             return found.clone();
         }
         let built = self.mesh_file(mesh_file).and_then(|file| {
             let at = (0..file.chunk_count()).find(|&c| file.chunk_name(c).eq_ignore_ascii_case(chunk))?;
-            build_chunk(&file, at).map(|mesh| self.meshes.add(mesh))
+            build_chunk(&file, at).map(|(mesh, low, high)| (self.meshes.add(mesh), low, high))
         });
         if built.is_none() {
             self.cache.missing.push(format!("{mesh_file}: chunk {chunk}"));
@@ -220,12 +247,12 @@ impl Loader<'_> {
     }
 
     /// A mesh node's materials, both paths'.
-    fn materials(&mut self, name: &str, part: Option<&LightmapPart>) -> PathMaterials {
+    fn materials(&mut self, name: &str, part: Option<&LightmapPart>, lighting: &ObjectLighting) -> PathMaterials {
         let lower = name.to_ascii_lowercase();
         let key = lower.strip_suffix(".mao").unwrap_or(&lower).to_owned();
         let object = self.object(&key);
         let vanilla = match &object {
-            Some(object) if object.is_static() => Vanilla::Static(self.static_material(&key, object, part)),
+            Some(object) if object.is_static() => Vanilla::Static(self.static_material(&key, object, part, lighting)),
             _ => Vanilla::Standard(self.standard_material(&key, object.as_deref())),
         };
         let enhanced = self.enhanced_material(&key, object.as_deref());
@@ -321,12 +348,19 @@ impl Loader<'_> {
         key: &str,
         object: &MaterialObject,
         part: Option<&LightmapPart>,
+        lighting: &ObjectLighting,
     ) -> Handle<DaoStatic> {
         let (atlas, place) = match part {
             Some(part) => (part.atlas.to_ascii_lowercase(), part.offset_scale),
             None => (String::new(), [0.0, 0.0, 1.0, 1.0]),
         };
-        let cache_key = (key.to_owned(), atlas.clone(), place.map(f32::to_bits));
+        let cache_key = StaticKey {
+            object: key.to_owned(),
+            atlas: atlas.clone(),
+            place: place.map(f32::to_bits),
+            lamps: lighting.lamps.clone(),
+            ambient: lighting.ambient.to_array().map(f32::to_bits),
+        };
         if let Some(found) = self.cache.statics.get(&cache_key) {
             return found.clone();
         }
@@ -349,9 +383,23 @@ impl Loader<'_> {
 
         let mut params = DaoStaticParams {
             lightmap_offset_scale: Vec4::from_array(place),
-            ambient: self.ambient.extend(1.0),
+            ambient: lighting.ambient.extend(1.0),
             ..default()
         };
+        // The shader works in Bevy's space: the game's (x, y, z) is (x, z, -y).
+        let lights: Vec<ObjectLight> = lighting
+            .lamps
+            .iter()
+            .map(|&i| {
+                let lamp = &self.lamps[i];
+                ObjectLight {
+                    position: bevy_space(lamp.at),
+                    reach: lamp.radius,
+                    colour: lamp.colour,
+                }
+            })
+            .collect();
+        params.set_lights(&lights);
         let parameter = |name: &str| object.parameters.get(name).map(String::as_str);
         if let Some(tint) = parameter("mml_vtintcolor").and_then(vector) {
             params.tint = tint;
@@ -428,7 +476,7 @@ fn directions(file: &daolib_sys::Mesh, chunk: u32, usage: Usage) -> Option<Vec<V
     )
 }
 
-fn build_chunk(file: &daolib_sys::Mesh, chunk: u32) -> Option<Mesh> {
+fn build_chunk(file: &daolib_sys::Mesh, chunk: u32) -> Option<(Mesh, Vec3, Vec3)> {
     let positions: Vec<[f32; 3]> = file
         .floats(chunk, Usage::Position, 0)?
         .iter()
@@ -438,6 +486,10 @@ fn build_chunk(file: &daolib_sys::Mesh, chunk: u32) -> Option<Mesh> {
     if positions.is_empty() || indices.is_empty() {
         return None;
     }
+    let (low, high) = positions.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), p| {
+        let p = Vec3::from_array(*p);
+        (l.min(p), h.max(p))
+    });
     let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions.clone())
         .with_inserted_indices(Indices::U32(indices));
@@ -494,7 +546,7 @@ fn build_chunk(file: &daolib_sys::Mesh, chunk: u32) -> Option<Mesh> {
         Mesh::ATTRIBUTE_UV_1,
         light.unwrap_or_else(|| vec![[0.0, 0.0]; positions.len()]),
     );
-    Some(mesh)
+    Some((mesh, low, high))
 }
 
 /// The level's rooms, by name: `<level>.rml` and `<level>_<room>.rml`, without a terrain tile's far
@@ -524,6 +576,89 @@ fn quat(q: [f32; 4]) -> Quat {
     Quat::from_xyzw(q[0], q[1], q[2], q[3]).normalize()
 }
 
+/// The game's level space (Z up) in Bevy's (Y up): (x, y, z) is (x, z, -y).
+fn bevy_space(p: Vec3) -> Vec3 {
+    Vec3::new(p.x, p.z, -p.y)
+}
+
+/// The lamps the engine would give an object whose bounds are a sphere: those that reach it, the
+/// ones that give it the most light first, four at most (the level shader's g_vLightParams has
+/// room for four). A light's share is what the game's fall-off gives at the sphere's nearest
+/// point, so a room's broad, dim fills (`GreyBK_*`, 6 to 10 m) come before a candle's bright
+/// metre where the candle is farther. How the engine itself chooses is not read yet.
+fn lamps_for(lamps: &[LevelLamp], centre: Vec3, radius: f32) -> Vec<usize> {
+    let mut reaching: Vec<(f32, usize)> = lamps
+        .iter()
+        .enumerate()
+        .filter_map(|(i, lamp)| {
+            let near = (lamp.at.distance(centre) - radius).max(0.0);
+            let fall = (std::f32::consts::FRAC_PI_2 * (near / lamp.radius).min(1.0)).cos();
+            let share = lamp.colour.max_element() * fall * fall;
+            (share > 0.0).then_some((share, i))
+        })
+        .collect();
+    reaching.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let mut chosen: Vec<usize> = reaching.into_iter().take(4).map(|(_, i)| i).collect();
+    chosen.sort_unstable();
+    chosen
+}
+
+/// A room's layout: its lamps and ambient light, in the level's space.
+fn room_lights(install: &Index, room: &Room, lamps: &mut Vec<LevelLamp>) -> Option<Vec3> {
+    let (at, turn) = room.transform();
+    let room_matrix = Mat4::from_rotation_translation(quat(turn), Vec3::from_array(at));
+    let mut ambient = None;
+    for placed in room
+        .models()
+        .iter()
+        .filter(|m| m.file.to_ascii_lowercase().ends_with("_ll"))
+    {
+        let Ok(layout) = install
+            .read(&format!("{}.mmh", placed.file))
+            .and_then(|b| Layout::parse(&b))
+        else {
+            continue;
+        };
+        let matrix = room_matrix
+            * Mat4::from_scale_rotation_translation(
+                Vec3::splat(placed.scale),
+                quat(placed.turn),
+                Vec3::from_array(placed.at),
+            );
+        for lamp in &layout.lamps {
+            lamps.push(LevelLamp {
+                name: lamp.name.clone(),
+                at: matrix.transform_point3(Vec3::from_array(lamp.at)),
+                colour: Vec3::from_array(lamp.colour),
+                radius: lamp.radius,
+            });
+        }
+        ambient = ambient.or(layout.ambient.map(Vec3::from_array));
+    }
+    ambient
+}
+
+/// A lamp as Bevy's point light, for the enhanced path: as bright, at half its reach, as the
+/// game's is there (its cos² fall-off gives half the colour at half the reach, by N.L, on the
+/// albedo; Bevy's light is the albedo over pi times the illuminance, I / d²), and fading out at
+/// its reach as the game's does. Its colour is the game's, its brightness carried by the intensity.
+fn point_light(lamp: &LevelLamp) -> PointLight {
+    let peak = lamp.colour.max_element().max(1e-4);
+    let half = lamp.radius * 0.5;
+    // Luminous intensity I = pi * 0.5 * peak * half², in candela; lumens are 4 pi I.
+    let lumens = 4.0 * std::f32::consts::PI * (std::f32::consts::PI * 0.5 * peak * half * half);
+    let hue = lamp.colour / peak;
+    PointLight {
+        color: Color::srgb(hue.x, hue.y, hue.z),
+        intensity: lumens,
+        range: lamp.radius,
+        radius: 0.05,
+        // A cube of shadow maps a lamp: the larger lamps cast them, the candles do not.
+        shadow_maps_enabled: lamp.radius >= 4.0,
+        ..default()
+    }
+}
+
 /// PARAGON_AMBIENT="r,g,b": the ambient colour until the room layouts' own are read.
 pub fn ambient_override() -> Vec3 {
     std::env::var("PARAGON_AMBIENT")
@@ -540,7 +675,7 @@ pub fn spawn_level(
     install: Res<Install>,
     level: Res<LevelName>,
     defaults: Res<DefaultTextures>,
-    area: Res<AreaLight>,
+    mut area: ResMut<AreaLight>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut standard: ResMut<Assets<StandardMaterial>>,
     mut statics: ResMut<Assets<DaoStatic>>,
@@ -555,7 +690,7 @@ pub fn spawn_level(
         statics: &mut statics,
         images: &mut images,
         defaults: &defaults,
-        ambient: area.ambient,
+        lamps: Vec::new(),
         cache: Cache::default(),
     };
     let world = commands
@@ -567,18 +702,56 @@ pub fn spawn_level(
         .id();
 
     let lightmaps = std::env::var_os("PARAGON_NO_LIGHTMAPS").is_none();
-    let rooms = room_names(&install.0, &level.0);
+    let rooms: Vec<(String, Room)> = room_names(&install.0, &level.0)
+        .into_iter()
+        .filter_map(
+            |name| match install.0.read(&name).and_then(|bytes| Room::parse(&bytes)) {
+                Ok(room) => Some((name, room)),
+                Err(e) => {
+                    warn!("{name}: {e}");
+                    None
+                }
+            },
+        )
+        .collect();
+
+    // Every room's lamps and ambient light first: an object near a room's edge is lit by the next
+    // room's lamps as well. A room whose layout has no ambient light takes the level's commonest.
+    let ambients: Vec<Option<Vec3>> = rooms
+        .iter()
+        .map(|(_, room)| room_lights(&install.0, room, &mut loader.lamps))
+        .collect();
+    let mut counted: HashMap<[u32; 3], (usize, Vec3)> = HashMap::default();
+    for ambient in ambients.iter().flatten() {
+        counted
+            .entry(ambient.to_array().map(f32::to_bits))
+            .or_insert((0, *ambient))
+            .0 += 1;
+    }
+    let commonest = counted.values().max_by_key(|(n, _)| *n).map_or(Vec3::ZERO, |(_, a)| *a);
+    let override_ambient = std::env::var_os("PARAGON_AMBIENT").is_some();
+    if !override_ambient {
+        area.ambient = commonest;
+    }
+    for lamp in &loader.lamps {
+        commands.spawn((
+            Name::new(format!("lamp {}", lamp.name)),
+            point_light(lamp),
+            Transform::from_translation(lamp.at),
+            PathLight,
+            ChildOf(world),
+        ));
+    }
     let (mut placed_count, mut drawn, mut ported) = (0usize, 0usize, 0usize);
     let (mut low, mut high) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
-    for room_name in &rooms {
-        let room = match install.0.read(room_name).and_then(|bytes| Room::parse(&bytes)) {
-            Ok(room) => room,
-            Err(e) => {
-                warn!("{room_name}: {e}");
-                continue;
-            }
+    for ((room_name, room), ambient) in rooms.iter().zip(&ambients) {
+        let room_ambient = if override_ambient {
+            area.ambient
+        } else {
+            ambient.unwrap_or(commonest)
         };
         let (at, turn) = room.transform();
+        let room_matrix = Mat4::from_rotation_translation(quat(turn), Vec3::from_array(at));
         let room_entity = commands
             .spawn((
                 Name::new(room_name.clone()),
@@ -614,10 +787,29 @@ pub fn spawn_level(
                 ))
                 .id();
 
+            let placed_matrix = room_matrix
+                * Mat4::from_scale_rotation_translation(
+                    Vec3::splat(placed.scale),
+                    quat(placed.turn),
+                    Vec3::from_array(placed.at),
+                );
             let mesh_file = model.mesh_file();
             let nodes = model.nodes();
             let mut entities: Vec<Entity> = Vec::with_capacity(nodes.len());
+            // Each node's place in the level, its parents' composed, for the lamps it is given.
+            let mut matrices: Vec<Mat4> = Vec::with_capacity(nodes.len());
             for node in &nodes {
+                let local = Mat4::from_scale_rotation_translation(
+                    Vec3::splat(node.scale),
+                    quat(node.rotation),
+                    Vec3::from_array(node.translation),
+                );
+                let matrix = node
+                    .parent
+                    .and_then(|p| matrices.get(p).copied())
+                    .unwrap_or(placed_matrix)
+                    * local;
+                matrices.push(matrix);
                 let parent = node
                     .parent
                     .and_then(|p| entities.get(p).copied())
@@ -633,13 +825,19 @@ pub fn spawn_level(
                     ChildOf(parent),
                 ));
                 if let Some(mesh) = &node.mesh
-                    && let Some(handle) = loader.chunk(&mesh_file, &mesh.chunk)
+                    && let Some((handle, low, high)) = loader.chunk(&mesh_file, &mesh.chunk)
                 {
                     drawn += 1;
+                    let centre = matrix.transform_point3((low + high) * 0.5);
+                    let radius = (high - low).length() * 0.5 * matrix.to_scale_rotation_translation().0.max_element();
+                    let lighting = ObjectLighting {
+                        lamps: lamps_for(&loader.lamps, centre, radius),
+                        ambient: room_ambient,
+                    };
                     let part = lightmaps
                         .then(|| placed.parts.iter().find(|p| p.part.eq_ignore_ascii_case(&mesh.part)))
                         .flatten();
-                    let materials = loader.materials(&mesh.material, part);
+                    let materials = loader.materials(&mesh.material, part, &lighting);
                     if matches!(materials.vanilla, Vanilla::Static(_)) {
                         ported += 1;
                     }
@@ -667,9 +865,10 @@ pub fn spawn_level(
     }
     let cache = &loader.cache;
     info!(
-        "{}: {} rooms, {} models placed, {} meshes drawn ({} with the game's own shader); {} distinct models, {} chunks, {} materials, {} images, in {:.1} s",
+        "{}: {} rooms, {} lamps, {} models placed, {} meshes drawn ({} with the game's own shader); {} distinct models, {} chunks, {} materials, {} images, in {:.1} s",
         level.0,
         rooms.len(),
+        loader.lamps.len(),
         placed_count,
         drawn,
         ported,

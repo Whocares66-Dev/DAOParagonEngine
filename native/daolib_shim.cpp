@@ -143,6 +143,14 @@ struct dl_mao
     core::mao::MaterialObject mao;
 };
 
+struct dl_layout
+{
+    Parsed parsed;
+    core::level::Layout layout;
+    std::vector<std::string> lampNames;
+    std::vector<std::string> probeCubes;
+};
+
 struct dl_image
 {
     core::dds::Image image;
@@ -638,6 +646,81 @@ extern "C"
     const uint8_t *dl_image_pixels(const dl_image *image)
     {
         return image->image.rgba.data();
+    }
+
+    // -- Room layouts
+
+    dl_layout *dl_layout_parse(const uint8_t *data, size_t len)
+    {
+        return Guard([&]() -> dl_layout * {
+            auto out = std::make_unique<dl_layout>();
+            if (!out->parsed.Parse(data, len, "room layout"))
+                return nullptr;
+            out->layout = core::level::LayoutOf(*out->parsed.file);
+            for (const auto &lamp : out->layout.lamps)
+                out->lampNames.push_back(Utf8(lamp.name));
+            for (const auto &probe : out->layout.probes)
+                out->probeCubes.push_back(Utf8(probe.cube));
+            return out.release();
+        });
+    }
+
+    void dl_layout_free(dl_layout *layout)
+    {
+        delete layout;
+    }
+
+    uint32_t dl_layout_lamp_count(const dl_layout *layout)
+    {
+        return static_cast<uint32_t>(layout->layout.lamps.size());
+    }
+
+    int dl_layout_lamp(const dl_layout *layout, uint32_t at, dl_lamp *out)
+    {
+        if (at >= layout->layout.lamps.size())
+            return 0;
+        const auto &lamp = layout->layout.lamps[at];
+        std::memcpy(out->at, lamp.at.data(), sizeof(out->at));
+        std::memcpy(out->colour, lamp.colour.data(), sizeof(out->colour));
+        out->radius = lamp.radius;
+        out->variation = lamp.variation;
+        out->period = lamp.period;
+        out->period_delta = lamp.periodDelta;
+        out->is_static = lamp.isStatic ? 1 : 0;
+        return 1;
+    }
+
+    const char *dl_layout_lamp_name(const dl_layout *layout, uint32_t at)
+    {
+        return at < layout->lampNames.size() ? layout->lampNames[at].c_str() : "";
+    }
+
+    int dl_layout_ambient(const dl_layout *layout, float colour[3])
+    {
+        if (!layout->layout.ambient)
+            return 0;
+        std::memcpy(colour, layout->layout.ambient->colour.data(), sizeof(float) * 3);
+        return 1;
+    }
+
+    uint32_t dl_layout_probe_count(const dl_layout *layout)
+    {
+        return static_cast<uint32_t>(layout->layout.probes.size());
+    }
+
+    int dl_layout_probe(const dl_layout *layout, uint32_t at, dl_probe *out)
+    {
+        if (at >= layout->layout.probes.size())
+            return 0;
+        const auto &probe = layout->layout.probes[at];
+        std::memcpy(out->at, probe.at.data(), sizeof(out->at));
+        std::memcpy(out->irradiance, probe.irradiance.data(), sizeof(out->irradiance));
+        return 1;
+    }
+
+    const char *dl_layout_probe_cube(const dl_layout *layout, uint32_t at)
+    {
+        return at < layout->probeCubes.size() ? layout->probeCubes[at].c_str() : "";
     }
 
 } // extern "C"

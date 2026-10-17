@@ -50,10 +50,6 @@ fn make_defaults(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
 }
 
 /// A point light given to an object, as the engine gives up to four (g_vLightParams).
-#[expect(
-    dead_code,
-    reason = "given once the room layouts' lights are read (asked of lib-agent, 2026-10-17)"
-)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PointLight {
     /// In Bevy's world space.
@@ -96,7 +92,6 @@ impl Default for DaoStaticParams {
 
 impl DaoStaticParams {
     /// Gives the object its lights, the first four.
-    #[expect(dead_code, reason = "used once the room layouts' lights are read")]
     pub fn set_lights(&mut self, lights: &[PointLight]) {
         let given = lights.len().min(4);
         for (i, light) in lights.iter().take(given).enumerate() {

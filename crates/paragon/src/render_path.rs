@@ -23,7 +23,7 @@ impl Plugin for RenderPathPlugin {
         };
         app.insert_resource(first).init_resource::<AreaLight>().add_systems(
             Update,
-            (flip_on_key, (swap_materials, set_up_cameras, set_ambient)).chain(),
+            (flip_on_key, (swap_materials, set_up_cameras, set_ambient, show_lights)).chain(),
         );
     }
 }
@@ -54,6 +54,11 @@ pub struct PathMaterials {
     pub vanilla: Vanilla,
     pub enhanced: Handle<StandardMaterial>,
 }
+
+/// A light of the enhanced path's (a lamp as Bevy's PointLight): the vanilla path gives an
+/// object its lamps itself.
+#[derive(Component)]
+pub struct PathLight;
 
 /// The camera the paths set up.
 #[derive(Component)]
@@ -158,4 +163,24 @@ fn set_ambient(path: Res<RenderPath>, area: Res<AreaLight>, mut ambient: ResMut<
             affects_lightmapped_meshes: true,
         },
     };
+}
+
+fn show_lights(
+    mut commands: Commands,
+    path: Res<RenderPath>,
+    all: Query<Entity, With<PathLight>>,
+    added: Query<Entity, Added<PathLight>>,
+) {
+    let shown = match *path {
+        RenderPath::Vanilla => Visibility::Hidden,
+        RenderPath::Enhanced => Visibility::Inherited,
+    };
+    let targets: Vec<Entity> = if path.is_changed() {
+        all.iter().collect()
+    } else {
+        added.iter().collect()
+    };
+    for light in targets {
+        commands.entity(light).insert(shown);
+    }
 }

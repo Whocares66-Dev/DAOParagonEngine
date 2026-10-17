@@ -44,6 +44,26 @@ pub mod ffi {
     pub type Room = Opaque;
     pub type Mao = Opaque;
     pub type Image = Opaque;
+    pub type Layout = Opaque;
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default)]
+    pub struct dl_lamp {
+        pub at: [f32; 3],
+        pub colour: [f32; 3],
+        pub radius: f32,
+        pub variation: f32,
+        pub period: f32,
+        pub period_delta: f32,
+        pub is_static: i32,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug)]
+    pub struct dl_probe {
+        pub at: [f32; 3],
+        pub irradiance: [f32; 48],
+    }
 
     unsafe extern "C" {
         pub fn dl_last_error() -> *const c_char;
@@ -105,6 +125,16 @@ pub mod ffi {
         pub fn dl_mao_parameter_type(mao: *const Mao, at: u32) -> *const c_char;
         pub fn dl_mao_parameter_name(mao: *const Mao, at: u32) -> *const c_char;
         pub fn dl_mao_parameter_value(mao: *const Mao, at: u32) -> *const c_char;
+
+        pub fn dl_layout_parse(data: *const u8, len: usize) -> *mut Layout;
+        pub fn dl_layout_free(layout: *mut Layout);
+        pub fn dl_layout_lamp_count(layout: *const Layout) -> u32;
+        pub fn dl_layout_lamp(layout: *const Layout, at: u32, out: *mut dl_lamp) -> i32;
+        pub fn dl_layout_lamp_name(layout: *const Layout, at: u32) -> *const c_char;
+        pub fn dl_layout_ambient(layout: *const Layout, colour: *mut f32) -> i32;
+        pub fn dl_layout_probe_count(layout: *const Layout) -> u32;
+        pub fn dl_layout_probe(layout: *const Layout, at: u32, out: *mut dl_probe) -> i32;
+        pub fn dl_layout_probe_cube(layout: *const Layout, at: u32) -> *const c_char;
 
         pub fn dl_image_decode(data: *const u8, len: usize, side_most: u32, normals: i32) -> *mut Image;
         pub fn dl_image_free(image: *mut Image);
@@ -495,5 +525,80 @@ impl Picture {
         let rgba = unsafe { std::slice::from_raw_parts(ffi::dl_image_pixels(raw), len) }.to_vec();
         unsafe { ffi::dl_image_free(raw) };
         Ok(Self { width, height, rgba })
+    }
+}
+
+/// A point light of a room's layout, in the layout's space.
+#[derive(Clone, Debug)]
+pub struct Lamp {
+    pub name: String,
+    pub at: [f32; 3],
+    pub colour: [f32; 3],
+    pub radius: f32,
+    /// Flicker as the engine's RandomWaveController takes it; a variation of 0 is steady.
+    pub variation: f32,
+    pub period: f32,
+    pub period_delta: f32,
+    pub is_static: bool,
+}
+
+/// A light probe of a room's layout.
+#[derive(Clone, Debug)]
+pub struct Probe {
+    pub at: [f32; 3],
+    /// Its reflection cube's file.
+    pub cube: String,
+    /// Red, green and blue 4x4 irradiance matrices; all 0 where never baked.
+    pub irradiance: [f32; 48],
+}
+
+/// A room's layout (`<level>_<room>_ll.mmh`): its lamps, ambient light and probes.
+#[derive(Clone, Debug, Default)]
+pub struct Layout {
+    pub lamps: Vec<Lamp>,
+    pub ambient: Option<[f32; 3]>,
+    pub probes: Vec<Probe>,
+}
+
+impl Layout {
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
+        let raw = unsafe { ffi::dl_layout_parse(bytes.as_ptr(), bytes.len()) };
+        if raw.is_null() {
+            return Err(last_error());
+        }
+        let lamps = (0..unsafe { ffi::dl_layout_lamp_count(raw) })
+            .map(|i| {
+                let mut lamp = ffi::dl_lamp::default();
+                unsafe { ffi::dl_layout_lamp(raw, i, &mut lamp) };
+                Lamp {
+                    name: text(unsafe { ffi::dl_layout_lamp_name(raw, i) }),
+                    at: lamp.at,
+                    colour: lamp.colour,
+                    radius: lamp.radius,
+                    variation: lamp.variation,
+                    period: lamp.period,
+                    period_delta: lamp.period_delta,
+                    is_static: lamp.is_static != 0,
+                }
+            })
+            .collect();
+        let mut colour = [0f32; 3];
+        let ambient = (unsafe { ffi::dl_layout_ambient(raw, colour.as_mut_ptr()) } != 0).then_some(colour);
+        let probes = (0..unsafe { ffi::dl_layout_probe_count(raw) })
+            .map(|i| {
+                let mut probe = ffi::dl_probe {
+                    at: [0.0; 3],
+                    irradiance: [0.0; 48],
+                };
+                unsafe { ffi::dl_layout_probe(raw, i, &mut probe) };
+                Probe {
+                    at: probe.at,
+                    cube: text(unsafe { ffi::dl_layout_probe_cube(raw, i) }),
+                    irradiance: probe.irradiance,
+                }
+            })
+            .collect();
+        unsafe { ffi::dl_layout_free(raw) };
+        Ok(Self { lamps, ambient, probes })
     }
 }

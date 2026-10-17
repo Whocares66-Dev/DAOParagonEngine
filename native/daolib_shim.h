@@ -25,6 +25,7 @@ extern "C"
     typedef struct dl_room dl_room;
     typedef struct dl_mao dl_mao;
     typedef struct dl_image dl_image;
+    typedef struct dl_layout dl_layout;
 
     // The last failure on this thread, as a sentence.
     const char *dl_last_error(void);
@@ -130,6 +131,37 @@ extern "C"
     const char *dl_mao_parameter_type(const dl_mao *mao, uint32_t at);
     const char *dl_mao_parameter_name(const dl_mao *mao, uint32_t at);
     const char *dl_mao_parameter_value(const dl_mao *mao, uint32_t at);
+
+    // -- A room's layout (<level>_<room>_ll.mmh): its lamps, ambient light and probes (core's
+    // level::LayoutOf). Places are in the layout's space; the layout is a model the room places.
+
+    typedef struct dl_lamp
+    {
+        float at[3];
+        float colour[3]; // the game's shaders add it as it is; above 1 for a bright lamp
+        float radius;    // metres
+        float variation; // flicker, as the engine's RandomWaveController takes it; 0 steady
+        float period;    // seconds
+        float period_delta;
+        int32_t is_static;
+    } dl_lamp;
+
+    typedef struct dl_probe
+    {
+        float at[3];
+        float irradiance[48]; // red, green and blue 4x4 matrices; all 0 where never baked
+    } dl_probe;
+
+    dl_layout *dl_layout_parse(const uint8_t *data, size_t len);
+    void dl_layout_free(dl_layout *layout);
+    uint32_t dl_layout_lamp_count(const dl_layout *layout);
+    int dl_layout_lamp(const dl_layout *layout, uint32_t at, dl_lamp *out);
+    const char *dl_layout_lamp_name(const dl_layout *layout, uint32_t at);
+    // Writes the ambient light's colour; 0 if the layout has none.
+    int dl_layout_ambient(const dl_layout *layout, float colour[3]);
+    uint32_t dl_layout_probe_count(const dl_layout *layout);
+    int dl_layout_probe(const dl_layout *layout, uint32_t at, dl_probe *out);
+    const char *dl_layout_probe_cube(const dl_layout *layout, uint32_t at); // its reflection cube's .dds
 
     // -- A texture's picture (core's dds::Decode), for converting it to another layout.
 
