@@ -16,8 +16,8 @@ use bevy::camera::Exposure;
 use bevy::camera_controller::free_camera::{FreeCamera, FreeCameraPlugin};
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
-use daolib_sys::Index;
-use level::{Install, LevelBounds, LevelName};
+use daolib_sys::{Index, Materials};
+use level::{Install, LevelBounds, LevelName, MaterialDefinitions};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -38,6 +38,14 @@ fn main() -> AppExit {
         }
     };
 
+    let materials = match Materials::open(&game) {
+        Ok(materials) => materials,
+        Err(e) => {
+            eprintln!("no material definitions read at {}: {e}", game.display());
+            return AppExit::error();
+        }
+    };
+
     App::new()
         .add_plugins((
             DefaultPlugins.set(WindowPlugin {
@@ -53,6 +61,7 @@ fn main() -> AppExit {
             render_path::RenderPathPlugin,
         ))
         .insert_resource(Install(Arc::new(index)))
+        .insert_resource(MaterialDefinitions(Arc::new(materials)))
         .insert_resource(LevelName(level))
         .init_resource::<LevelBounds>()
         .insert_resource(render_path::AreaLight {

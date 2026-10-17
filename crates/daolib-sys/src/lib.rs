@@ -45,6 +45,8 @@ pub mod ffi {
     pub type Mao = Opaque;
     pub type Image = Opaque;
     pub type Layout = Opaque;
+    pub type Materials = Opaque;
+    pub type Pass = Opaque;
 
     #[repr(C)]
     #[derive(Clone, Copy, Debug, Default)]
@@ -136,6 +138,24 @@ pub mod ffi {
         pub fn dl_layout_probe(layout: *const Layout, at: u32, out: *mut dl_probe) -> i32;
         pub fn dl_layout_probe_cube(layout: *const Layout, at: u32) -> *const c_char;
 
+        pub fn dl_materials_open(game: *const c_char) -> *mut Materials;
+        pub fn dl_materials_free(materials: *mut Materials);
+        pub fn dl_materials_pass(
+            materials: *const Materials,
+            definition: *const c_char,
+            semantic: *const c_char,
+        ) -> *mut Pass;
+        pub fn dl_pass_free(pass: *mut Pass);
+        pub fn dl_pass_vertex_shader(pass: *const Pass) -> *const c_char;
+        pub fn dl_pass_pixel_shader(pass: *const Pass) -> *const c_char;
+        pub fn dl_pass_state(pass: *const Pass) -> *const c_char;
+        pub fn dl_pass_render_class(pass: *const Pass) -> *const c_char;
+        pub fn dl_pass_parameter_count(pass: *const Pass) -> u32;
+        pub fn dl_pass_parameter_name(pass: *const Pass, at: u32) -> *const c_char;
+        pub fn dl_pass_parameter_type(pass: *const Pass, at: u32) -> *const c_char;
+        pub fn dl_pass_parameter_default(pass: *const Pass, at: u32) -> *const c_char;
+        pub fn dl_pass_parameter_internal(pass: *const Pass, at: u32) -> i32;
+
         pub fn dl_image_decode(data: *const u8, len: usize, side_most: u32, normals: i32) -> *mut Image;
         pub fn dl_image_free(image: *mut Image);
         pub fn dl_image_width(image: *const Image) -> u32;
@@ -192,6 +212,7 @@ handle!(Mesh, ffi::Mesh, ffi::dl_mesh_free);
 handle!(Model, ffi::Model, ffi::dl_model_free);
 handle!(Room, ffi::Room, ffi::dl_room_free);
 handle!(Mao, ffi::Mao, ffi::dl_mao_free);
+handle!(Materials, ffi::Materials, ffi::dl_materials_free);
 
 impl Index {
     /// Reads an install: every source, every archive's directory, in the game's order.
@@ -600,5 +621,66 @@ impl Layout {
             .collect();
         unsafe { ffi::dl_layout_free(raw) };
         Ok(Self { lamps, ambient, probes })
+    }
+}
+
+/// A parameter of a pass, with the definition's default.
+#[derive(Clone, Debug)]
+pub struct PassParameter {
+    pub name: String,
+    pub kind: String,
+    /// As written ("0 0 1.5 1.5", "Default_Missing"); empty where the definition gives none.
+    pub default: String,
+    /// Filled by the engine (a matrix, a shadow map), not by the material.
+    pub internal: bool,
+}
+
+/// The pass a material object draws with: its shaders, render state and parameters.
+#[derive(Clone, Debug)]
+pub struct Pass {
+    pub vertex_shader: String,
+    pub pixel_shader: String,
+    pub state: String,
+    pub render_class: String,
+    pub parameters: Vec<PassParameter>,
+}
+
+impl Materials {
+    /// Opens an install's material definitions (packages/core/data/materials.erf).
+    pub fn open(game: &Path) -> Result<Self> {
+        let g = c_path(Some(game));
+        let raw = unsafe { ffi::dl_materials_open(g.as_ptr()) };
+        if raw.is_null() {
+            Err(last_error())
+        } else {
+            Ok(Self(raw))
+        }
+    }
+
+    /// The pass of a definition ("Static.mat") and semantic ("" for "Default") at shader model 3.
+    pub fn pass(&self, definition: &str, semantic: &str) -> Result<Pass> {
+        let d = CString::new(definition).map_err(|_| Error("a name with a NUL".into()))?;
+        let s = CString::new(semantic).map_err(|_| Error("a name with a NUL".into()))?;
+        let raw = unsafe { ffi::dl_materials_pass(self.0, d.as_ptr(), s.as_ptr()) };
+        if raw.is_null() {
+            return Err(last_error());
+        }
+        let parameters = (0..unsafe { ffi::dl_pass_parameter_count(raw) })
+            .map(|i| PassParameter {
+                name: text(unsafe { ffi::dl_pass_parameter_name(raw, i) }),
+                kind: text(unsafe { ffi::dl_pass_parameter_type(raw, i) }),
+                default: text(unsafe { ffi::dl_pass_parameter_default(raw, i) }),
+                internal: unsafe { ffi::dl_pass_parameter_internal(raw, i) } != 0,
+            })
+            .collect();
+        let pass = Pass {
+            vertex_shader: text(unsafe { ffi::dl_pass_vertex_shader(raw) }),
+            pixel_shader: text(unsafe { ffi::dl_pass_pixel_shader(raw) }),
+            state: text(unsafe { ffi::dl_pass_state(raw) }),
+            render_class: text(unsafe { ffi::dl_pass_render_class(raw) }),
+            parameters,
+        };
+        unsafe { ffi::dl_pass_free(raw) };
+        Ok(pass)
     }
 }

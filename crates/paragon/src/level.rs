@@ -20,7 +20,7 @@ use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::pbr::Lightmap;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use daolib_sys::{Index, Layout, LightmapPart, Mao, Model, Room, Usage};
+use daolib_sys::{Index, Layout, LightmapPart, Mao, Materials, Model, Room, Usage};
 use std::f32::consts::FRAC_PI_2;
 use std::sync::Arc;
 use std::time::Instant;
@@ -28,6 +28,10 @@ use std::time::Instant;
 /// The game's install, read once: every resource in the game's order.
 #[derive(Resource, Clone)]
 pub struct Install(pub Arc<Index>);
+
+/// The game's material definitions (materials.erf), which a material object names.
+#[derive(Resource, Clone)]
+pub struct MaterialDefinitions(pub Arc<Materials>);
 
 /// The level to show, as `env/` names it: "den000d", "cir220d".
 #[derive(Resource)]
@@ -40,11 +44,12 @@ pub struct LevelBounds {
     pub max: Vec3,
 }
 
-/// A material object as read: its definition, semantic, and its textures and parameters by
-/// their names in lower case.
+/// A material object as read: its definition, semantic, the pixel shader the game draws it with
+/// (its definition's pass for that semantic, at shader model 3), and its textures and parameters
+/// by their names in lower case, each parameter the object's own or else the pass's default.
 struct MaterialObject {
     definition: String,
-    semantic: String,
+    pixel_shader: String,
     textures: HashMap<String, String>,
     parameters: HashMap<String, String>,
 }
@@ -54,9 +59,14 @@ impl MaterialObject {
         self.textures.get(slot).map(String::as_str)
     }
 
-    /// Whether the game's shader for it is ported: static.mat's "Default" semantic, so far.
+    /// Whether the game's shader for it is ported: Static1.psh, so far.
     fn is_static(&self) -> bool {
-        self.definition == "static.mat" && matches!(self.semantic.as_str(), "" | "default")
+        self.pixel_shader == "static1.psh"
+    }
+
+    /// Whether its shader tests alpha or blends: the alpha and punch-through variants.
+    fn is_cut_out(&self) -> bool {
+        self.definition.contains("alpha") || self.pixel_shader.contains("alpha") || self.pixel_shader.contains("punch")
     }
 }
 
@@ -102,11 +112,14 @@ struct Cache {
     normal_maps: HashMap<String, Option<Handle<Image>>>,
     speculars: HashMap<String, Option<(Handle<Image>, Handle<Image>)>>,
     definitions: HashMap<String, usize>,
+    /// How many material objects of the level each of the game's pixel shaders draws.
+    pixel_shaders: HashMap<String, usize>,
     missing: Vec<String>,
 }
 
 struct Loader<'a> {
     install: &'a Index,
+    definitions: &'a Materials,
     meshes: &'a mut Assets<Mesh>,
     standard: &'a mut Assets<StandardMaterial>,
     statics: &'a mut Assets<DaoStatic>,
@@ -222,19 +235,36 @@ impl Loader<'_> {
             Ok(mao) => {
                 let definition = mao.material().to_ascii_lowercase();
                 *self.cache.definitions.entry(definition.clone()).or_default() += 1;
+                let pass = self
+                    .definitions
+                    .pass(&mao.material(), &mao.semantic())
+                    .map_err(|e| self.cache.missing.push(format!("{key}.mao's pass: {e}")))
+                    .ok();
+                let pixel_shader = pass
+                    .as_ref()
+                    .map_or(String::new(), |p| p.pixel_shader.to_ascii_lowercase());
+                *self.cache.pixel_shaders.entry(pixel_shader.clone()).or_default() += 1;
+                // The pass's defaults, then what the object overrides.
+                let mut parameters: HashMap<String, String> = pass
+                    .iter()
+                    .flat_map(|p| &p.parameters)
+                    .filter(|p| !p.internal && !p.default.is_empty())
+                    .map(|p| (p.name.to_ascii_lowercase(), p.default.clone()))
+                    .collect();
+                parameters.extend(
+                    mao.parameters()
+                        .into_iter()
+                        .map(|p| (p.name.to_ascii_lowercase(), p.value)),
+                );
                 Some(Arc::new(MaterialObject {
                     definition,
-                    semantic: mao.semantic().to_ascii_lowercase(),
+                    pixel_shader,
                     textures: mao
                         .textures()
                         .into_iter()
                         .map(|t| (t.slot.to_ascii_lowercase(), t.resource))
                         .collect(),
-                    parameters: mao
-                        .parameters()
-                        .into_iter()
-                        .map(|p| (p.name.to_ascii_lowercase(), p.value))
-                        .collect(),
+                    parameters,
                 }))
             }
             Err(e) => {
@@ -300,7 +330,7 @@ impl Loader<'_> {
         };
         match object {
             Some(object) => {
-                if object.definition.contains("alpha") {
+                if object.is_cut_out() {
                     material.alpha_mode = AlphaMode::Mask(0.5);
                 }
                 if let Some(diffuse) = object.texture("mml_tdiffuse") {
@@ -440,7 +470,7 @@ impl Loader<'_> {
         };
         match object {
             Some(object) => {
-                if object.definition.contains("alpha") {
+                if object.is_cut_out() {
                     material.alpha_mode = AlphaMode::Mask(0.5);
                 }
                 if let Some(diffuse) = object.texture("mml_tdiffuse") {
@@ -673,6 +703,7 @@ pub fn ambient_override() -> Vec3 {
 pub fn spawn_level(
     mut commands: Commands,
     install: Res<Install>,
+    definitions: Res<MaterialDefinitions>,
     level: Res<LevelName>,
     defaults: Res<DefaultTextures>,
     mut area: ResMut<AreaLight>,
@@ -685,6 +716,7 @@ pub fn spawn_level(
     let started = Instant::now();
     let mut loader = Loader {
         install: &install.0,
+        definitions: &definitions.0,
         meshes: &mut meshes,
         standard: &mut standard,
         statics: &mut statics,
@@ -881,6 +913,9 @@ pub fn spawn_level(
     let mut definitions: Vec<_> = cache.definitions.iter().collect();
     definitions.sort_by(|a, b| b.1.cmp(a.1));
     info!("material definitions: {definitions:?}");
+    let mut shaders: Vec<_> = cache.pixel_shaders.iter().collect();
+    shaders.sort_by(|a, b| b.1.cmp(a.1));
+    info!("the game's pixel shaders the level needs (material objects): {shaders:?}");
     if !cache.missing.is_empty() {
         warn!(
             "{} not read; the first: {:?}",

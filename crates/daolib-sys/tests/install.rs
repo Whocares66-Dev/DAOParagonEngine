@@ -72,3 +72,25 @@ fn a_room_its_models_meshes_and_materials() {
         mao.textures()
     );
 }
+
+#[test]
+fn a_material_objects_pass_and_defaults() {
+    let Some(game) = game() else { return };
+    let materials = daolib_sys::Materials::open(&game).expect("materials.erf");
+    let pass = materials.pass("Static.mat", "").expect("static's default pass");
+    assert_eq!(pass.pixel_shader.to_ascii_lowercase(), "static1.psh");
+    let falloff = pass
+        .parameters
+        .iter()
+        .find(|p| p.name == "mml_vFalloffParams")
+        .expect("falloff");
+    assert_eq!(falloff.default, "0 0 1.5 1.5");
+    println!(
+        "{} / {} / {} / {}: {} parameters",
+        pass.vertex_shader,
+        pass.pixel_shader,
+        pass.state,
+        pass.render_class,
+        pass.parameters.len()
+    );
+}

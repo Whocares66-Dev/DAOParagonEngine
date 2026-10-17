@@ -26,6 +26,8 @@ extern "C"
     typedef struct dl_mao dl_mao;
     typedef struct dl_image dl_image;
     typedef struct dl_layout dl_layout;
+    typedef struct dl_materials dl_materials;
+    typedef struct dl_pass dl_pass;
 
     // The last failure on this thread, as a sentence.
     const char *dl_last_error(void);
@@ -162,6 +164,30 @@ extern "C"
     uint32_t dl_layout_probe_count(const dl_layout *layout);
     int dl_layout_probe(const dl_layout *layout, uint32_t at, dl_probe *out);
     const char *dl_layout_probe_cube(const dl_layout *layout, uint32_t at); // its reflection cube's .dds
+
+    // -- The material definitions (packages/core/data/materials.erf, core's mat::Read), which the
+    // resource manager does not serve: a material object names one and a semantic, and lists only
+    // what it overrides of the pass's parameters.
+
+    // Opens the definitions' archive of an install.
+    dl_materials *dl_materials_open(const char *game);
+    void dl_materials_free(dl_materials *materials);
+    // The pass a material object draws with: of the definition ("Static.mat"), the semantic
+    // ("Default" where empty), the first block for shader model 3, its first technique's first
+    // pass. The engine's own choice of block is not read; shader model 3 is the plain reading.
+    // Null if the definition, semantic or such a pass is not there.
+    dl_pass *dl_materials_pass(const dl_materials *materials, const char *definition, const char *semantic);
+    void dl_pass_free(dl_pass *pass);
+    const char *dl_pass_vertex_shader(const dl_pass *pass); // "Static1.vsh"
+    const char *dl_pass_pixel_shader(const dl_pass *pass);
+    const char *dl_pass_state(const dl_pass *pass);        // the render state's file, "DAMshOpqe1S.sta"
+    const char *dl_pass_render_class(const dl_pass *pass); // the semantic's, "Opaque,Static1"
+    // Its parameters as the pass sees them, its own and its sets', each once.
+    uint32_t dl_pass_parameter_count(const dl_pass *pass);
+    const char *dl_pass_parameter_name(const dl_pass *pass, uint32_t at);
+    const char *dl_pass_parameter_type(const dl_pass *pass, uint32_t at);
+    const char *dl_pass_parameter_default(const dl_pass *pass, uint32_t at); // "" where none
+    int dl_pass_parameter_internal(const dl_pass *pass, uint32_t at);
 
     // -- A texture's picture (core's dds::Decode), for converting it to another layout.
 

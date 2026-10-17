@@ -4,9 +4,11 @@
 #include "daolib_shim.h"
 
 #include "dao/core/Dds.h"
+#include "dao/core/Erf.h"
 #include "dao/core/Gff4.h"
 #include "dao/core/Install.h"
 #include "dao/core/Level.h"
+#include "dao/core/MaterialDefinition.h"
 #include "dao/core/MaterialObject.h"
 #include "dao/core/Model.h"
 
@@ -149,6 +151,22 @@ struct dl_layout
     core::level::Layout layout;
     std::vector<std::string> lampNames;
     std::vector<std::string> probeCubes;
+};
+
+struct dl_materials
+{
+    core::erf::Archive archive;
+};
+
+struct dl_pass
+{
+    struct Param
+    {
+        std::string name, type, defaultValue;
+        bool internal = false;
+    };
+    std::string vertexShader, pixelShader, state, renderClass;
+    std::vector<Param> parameters;
 };
 
 struct dl_image
@@ -721,6 +739,135 @@ extern "C"
     const char *dl_layout_probe_cube(const dl_layout *layout, uint32_t at)
     {
         return at < layout->probeCubes.size() ? layout->probeCubes[at].c_str() : "";
+    }
+
+    // -- Material definitions
+
+    dl_materials *dl_materials_open(const char *game)
+    {
+        return Guard([&]() -> dl_materials * {
+            const auto path = PathOf(game) / "packages" / "core" / "data" / "materials.erf";
+            auto archive = core::erf::Archive::Open(path);
+            if (!archive || !archive->Readable())
+            {
+                Fail("no readable materials.erf at " + path.string());
+                return nullptr;
+            }
+            return new dl_materials{std::move(*archive)};
+        });
+    }
+
+    void dl_materials_free(dl_materials *materials)
+    {
+        delete materials;
+    }
+
+    dl_pass *dl_materials_pass(const dl_materials *materials, const char *definition, const char *semantic)
+    {
+        return Guard([&]() -> dl_pass * {
+            // A material object names "Static.mat"; the archive keeps "static.mat.xml".
+            std::string file = definition;
+            file += ".xml";
+            const std::wstring wide(file.begin(), file.end());
+            const auto bytes = materials->archive.Read(wide);
+            if (!bytes)
+            {
+                Fail("no definition " + file);
+                return nullptr;
+            }
+            const auto def = core::mat::Read(
+                std::string_view(reinterpret_cast<const char *>(bytes->data()), bytes->size()));
+            if (!def)
+            {
+                Fail("not a material definition: " + file);
+                return nullptr;
+            }
+            const std::string wanted = semantic && *semantic ? semantic : "Default";
+            const auto *chosen = def->SemanticNamed(wanted);
+            if (!chosen)
+            {
+                Fail("no semantic " + wanted + " in " + file);
+                return nullptr;
+            }
+            for (const auto &block : chosen->blocks)
+            {
+                const bool model3 = std::ranges::any_of(block.tests, [](const auto &t) { return t.shaderModel == 3; });
+                if (!model3 || block.techniques.empty() || block.techniques.front().passes.empty())
+                    continue;
+                const auto &pass = block.techniques.front().passes.front();
+                auto out = std::make_unique<dl_pass>();
+                out->vertexShader = pass.vertexShader;
+                out->pixelShader = pass.pixelShader;
+                out->state = pass.state;
+                out->renderClass = chosen->renderClass;
+                std::vector<std::string> seen;
+                auto add = [&](const core::mat::Parameter &p) {
+                    if (std::ranges::find(seen, p.name) != seen.end())
+                        return;
+                    seen.push_back(p.name);
+                    out->parameters.push_back({p.name, p.type, p.defaultValue.value_or(""), p.internal});
+                };
+                for (const auto &p : pass.parameters)
+                    add(p);
+                for (const auto &setName : pass.sets)
+                    if (const auto *set = def->SetNamed(setName))
+                        for (const auto &p : set->parameters)
+                            add(p);
+                return out.release();
+            }
+            Fail("no shader model 3 pass in " + file + " " + wanted);
+            return nullptr;
+        });
+    }
+
+    void dl_pass_free(dl_pass *pass)
+    {
+        delete pass;
+    }
+
+    const char *dl_pass_vertex_shader(const dl_pass *pass)
+    {
+        return pass->vertexShader.c_str();
+    }
+
+    const char *dl_pass_pixel_shader(const dl_pass *pass)
+    {
+        return pass->pixelShader.c_str();
+    }
+
+    const char *dl_pass_state(const dl_pass *pass)
+    {
+        return pass->state.c_str();
+    }
+
+    const char *dl_pass_render_class(const dl_pass *pass)
+    {
+        return pass->renderClass.c_str();
+    }
+
+    uint32_t dl_pass_parameter_count(const dl_pass *pass)
+    {
+        return static_cast<uint32_t>(pass->parameters.size());
+    }
+
+    const char *dl_pass_parameter_name(const dl_pass *pass, uint32_t at)
+    {
+        return at < pass->parameters.size() ? pass->parameters[at].name.c_str() : "";
+    }
+
+    const char *dl_pass_parameter_type(const dl_pass *pass, uint32_t at)
+    {
+        return at < pass->parameters.size() ? pass->parameters[at].type.c_str() : "";
+    }
+
+    const char *dl_pass_parameter_default(const dl_pass *pass, uint32_t at)
+    {
+        return at < pass->parameters.size() ? pass->parameters[at].defaultValue.c_str() : "";
+    }
+
+    int dl_pass_parameter_internal(const dl_pass *pass, uint32_t at)
+    {
+        return at < pass->parameters.size() && pass->parameters[at].internal ? 1 : 0;
     }
 
 } // extern "C"
