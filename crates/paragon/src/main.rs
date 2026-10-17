@@ -11,6 +11,8 @@ mod convert;
 mod level;
 mod material;
 mod render_path;
+mod walk;
+mod walkgrid;
 
 use bevy::camera::Exposure;
 use bevy::camera_controller::free_camera::{FreeCamera, FreeCameraPlugin};
@@ -59,6 +61,7 @@ fn main() -> AppExit {
             FreeCameraPlugin,
             material::DaoMaterialPlugin,
             render_path::RenderPathPlugin,
+            walk::WalkPlugin,
         ))
         .insert_resource(Install(Arc::new(index)))
         .insert_resource(MaterialDefinitions(Arc::new(materials)))

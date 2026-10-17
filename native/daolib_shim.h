@@ -29,6 +29,7 @@ extern "C"
     typedef struct dl_materials dl_materials;
     typedef struct dl_pass dl_pass;
     typedef struct dl_level dl_level;
+    typedef struct dl_gff4 dl_gff4;
 
     // The last failure on this thread, as a sentence.
     const char *dl_last_error(void);
@@ -207,6 +208,24 @@ extern "C"
     uint32_t dl_level_atmosphere_count(const dl_level *level);
     const char *dl_level_atmosphere_name(const dl_level *level, uint32_t at);
     uint32_t dl_level_atmosphere_floats(const dl_level *level, uint32_t at, const float **out);
+
+    // -- Any GFF4 file, generically (core's gff4::File): fields by numeric label
+    // (DAOLib's dev/gff4_fields.csv), reached through a path of struct fields from the top. A
+    // stopgap for a format whose reader core does not have yet (the user, 2026-10-17: the walk
+    // grid, until lib-agent's); a format's meaning still belongs in core's readers.
+
+    dl_gff4 *dl_gff4_parse(const uint8_t *data, size_t len);
+    void dl_gff4_free(dl_gff4 *gff);
+    // A whole-number field (U8 to S64) at the struct the path names; 0 if there is none.
+    int dl_gff4_int(const dl_gff4 *gff, const uint32_t *path, uint32_t depth, uint32_t label, int64_t *out);
+    // A field made of floats (F32, vectors, quaternions, colours); writes at most `most`, returns
+    // how many the field has.
+    uint32_t dl_gff4_floats(const dl_gff4 *gff, const uint32_t *path, uint32_t depth, uint32_t label, float *out,
+                            uint32_t most);
+    // A list of whole numbers or floats as the file keeps them; element is the GFF4 type the field
+    // has (0 U8, 1 S8, 2 U16, 3 S16, 4 U32, 5 S32, 8 F32). 0 if there is no such list.
+    int dl_gff4_list_bytes(const dl_gff4 *gff, const uint32_t *path, uint32_t depth, uint32_t label, uint16_t element,
+                           const uint8_t **out, size_t *len);
 
     // -- A texture's picture (core's dds::Decode), for converting it to another layout.
 

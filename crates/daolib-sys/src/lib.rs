@@ -48,6 +48,7 @@ pub mod ffi {
     pub type Materials = Opaque;
     pub type Pass = Opaque;
     pub type Level = Opaque;
+    pub type Gff4 = Opaque;
 
     #[repr(C)]
     #[derive(Clone, Copy, Debug, Default)]
@@ -169,6 +170,27 @@ pub mod ffi {
         pub fn dl_level_atmosphere_name(level: *const Level, at: u32) -> *const c_char;
         pub fn dl_level_atmosphere_floats(level: *const Level, at: u32, out: *mut *const f32) -> u32;
 
+        pub fn dl_gff4_parse(data: *const u8, len: usize) -> *mut Gff4;
+        pub fn dl_gff4_free(gff: *mut Gff4);
+        pub fn dl_gff4_int(gff: *const Gff4, path: *const u32, depth: u32, label: u32, out: *mut i64) -> i32;
+        pub fn dl_gff4_floats(
+            gff: *const Gff4,
+            path: *const u32,
+            depth: u32,
+            label: u32,
+            out: *mut f32,
+            most: u32,
+        ) -> u32;
+        pub fn dl_gff4_list_bytes(
+            gff: *const Gff4,
+            path: *const u32,
+            depth: u32,
+            label: u32,
+            element: u16,
+            out: *mut *const u8,
+            len: *mut usize,
+        ) -> i32;
+
         pub fn dl_image_decode(data: *const u8, len: usize, side_most: u32, normals: i32) -> *mut Image;
         pub fn dl_image_free(image: *mut Image);
         pub fn dl_image_width(image: *const Image) -> u32;
@@ -226,6 +248,7 @@ handle!(Model, ffi::Model, ffi::dl_model_free);
 handle!(Room, ffi::Room, ffi::dl_room_free);
 handle!(Mao, ffi::Mao, ffi::dl_mao_free);
 handle!(Materials, ffi::Materials, ffi::dl_materials_free);
+handle!(Gff4, ffi::Gff4, ffi::dl_gff4_free);
 
 impl Index {
     /// Reads an install: every source, every archive's directory, in the game's order.
@@ -781,5 +804,61 @@ impl LevelLayout {
 
     pub fn effect(&self, name: &str) -> Option<&FrameEffect> {
         self.effects.iter().find(|e| e.name.eq_ignore_ascii_case(name))
+    }
+}
+
+/// A GFF4 list's element type, for [`Gff4::list_bytes`].
+#[derive(Clone, Copy, Debug)]
+#[repr(u16)]
+pub enum Element {
+    U8 = 0,
+    S8 = 1,
+    U16 = 2,
+    S16 = 3,
+    U32 = 4,
+    S32 = 5,
+    F32 = 8,
+}
+
+/// Any GFF4 file, read generically through core's reader: fields by numeric label (DAOLib's
+/// dev/gff4_fields.csv), reached through a path of struct fields from the top. A stopgap for a
+/// format core has no reader of yet; a format's meaning belongs in core.
+impl Gff4 {
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
+        let raw = unsafe { ffi::dl_gff4_parse(bytes.as_ptr(), bytes.len()) };
+        if raw.is_null() {
+            Err(last_error())
+        } else {
+            Ok(Self(raw))
+        }
+    }
+
+    pub fn int(&self, path: &[u32], label: u32) -> Option<i64> {
+        let mut out = 0i64;
+        let ok = unsafe { ffi::dl_gff4_int(self.0, path.as_ptr(), path.len() as u32, label, &mut out) };
+        (ok != 0).then_some(out)
+    }
+
+    pub fn floats(&self, path: &[u32], label: u32) -> Vec<f32> {
+        let mut out = [0f32; 16];
+        let n = unsafe { ffi::dl_gff4_floats(self.0, path.as_ptr(), path.len() as u32, label, out.as_mut_ptr(), 16) };
+        out[..(n as usize).min(16)].to_vec()
+    }
+
+    /// A list's elements as the file keeps them, little-endian.
+    pub fn list_bytes(&self, path: &[u32], label: u32, element: Element) -> Option<Vec<u8>> {
+        let (mut p, mut len): (*const u8, usize) = (std::ptr::null(), 0);
+        let ok = unsafe {
+            ffi::dl_gff4_list_bytes(
+                self.0,
+                path.as_ptr(),
+                path.len() as u32,
+                label,
+                element as u16,
+                &mut p,
+                &mut len,
+            )
+        };
+        (ok != 0).then(|| unsafe { std::slice::from_raw_parts(p, len) }.to_vec())
     }
 }

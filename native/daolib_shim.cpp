@@ -182,6 +182,20 @@ struct dl_level
     std::vector<Effect> effects;
 };
 
+struct dl_gff4
+{
+    Parsed parsed;
+
+    // The struct a path of struct fields names, from the top.
+    std::optional<core::gff4::Struct> At(const uint32_t *path, uint32_t depth) const
+    {
+        auto at = parsed.file->Root();
+        for (uint32_t i = 0; at && i < depth; ++i)
+            at = at->Child(path[i]);
+        return at;
+    }
+};
+
 struct dl_image
 {
     core::dds::Image image;
@@ -967,6 +981,100 @@ extern "C"
             return 0;
         *out = level->layout.atmosphere[at].floats.data();
         return static_cast<uint32_t>(level->layout.atmosphere[at].floats.size());
+    }
+
+    // -- Generic GFF4
+
+    dl_gff4 *dl_gff4_parse(const uint8_t *data, size_t len)
+    {
+        return Guard([&]() -> dl_gff4 * {
+            auto out = std::make_unique<dl_gff4>();
+            if (!out->parsed.Parse(data, len, "file"))
+                return nullptr;
+            return out.release();
+        });
+    }
+
+    void dl_gff4_free(dl_gff4 *gff)
+    {
+        delete gff;
+    }
+
+    int dl_gff4_int(const dl_gff4 *gff, const uint32_t *path, uint32_t depth, uint32_t label, int64_t *out)
+    {
+        return Guard([&]() -> int {
+            const auto at = gff->At(path, depth);
+            if (!at)
+                return 0;
+            if (auto v = at->Get<std::int32_t>(label))
+                *out = *v;
+            else if (auto u = at->Get<std::uint32_t>(label))
+                *out = *u;
+            else if (auto s16 = at->Get<std::int16_t>(label))
+                *out = *s16;
+            else if (auto u16 = at->Get<std::uint16_t>(label))
+                *out = *u16;
+            else if (auto u8 = at->Get<std::uint8_t>(label))
+                *out = *u8;
+            else if (auto s8 = at->Get<std::int8_t>(label))
+                *out = *s8;
+            else if (auto s64 = at->Get<std::int64_t>(label))
+                *out = *s64;
+            else
+                return 0;
+            return 1;
+        });
+    }
+
+    uint32_t dl_gff4_floats(const dl_gff4 *gff, const uint32_t *path, uint32_t depth, uint32_t label, float *out,
+                            uint32_t most)
+    {
+        return Guard([&]() -> uint32_t {
+            const auto at = gff->At(path, depth);
+            if (!at)
+                return 0;
+            const auto floats = at->Floats(label);
+            std::memcpy(out, floats.data(), std::min<std::size_t>(floats.size(), most) * sizeof(float));
+            return static_cast<uint32_t>(floats.size());
+        });
+    }
+
+    int dl_gff4_list_bytes(const dl_gff4 *gff, const uint32_t *path, uint32_t depth, uint32_t label, uint16_t element,
+                           const uint8_t **out, size_t *len)
+    {
+        return Guard([&]() -> int {
+            const auto at = gff->At(path, depth);
+            if (!at)
+                return 0;
+            // Core's ListBytes takes unsigned elements and F32; a signed list (the walk grid's S16
+            // heights) is read the same way here, its checks kept.
+            if (element == 1 || element == 3 || element == 5)
+            {
+                const std::size_t size = element == 1 ? 1 : element == 3 ? 2 : 4;
+                const auto *field = at->Shape().Find(label);
+                const auto &file = *gff->parsed.file;
+                if (field == nullptr || field->type != element || (field->flags & core::gff4::kList) == 0 ||
+                    (field->flags & core::gff4::kStruct) != 0)
+                    return 0;
+                const auto offset = file.U32(at->Offset() + field->offset);
+                if (!offset || *offset == 0xFFFFFFFFu) // GFF4's null offset
+                    return 0;
+                const std::size_t list = file.DataOffset() + *offset;
+                const auto count = file.U32(list);
+                const auto all = file.Bytes();
+                if (!count || list + 4 > all.size() || *count > (all.size() - list - 4) / size)
+                    return 0;
+                *out = reinterpret_cast<const uint8_t *>(all.data() + list + 4);
+                *len = *count * size;
+                return 1;
+            }
+            const auto bytes = at->ListBytes(label, static_cast<core::gff4::Type>(element));
+            if (bytes.empty())
+                return 0;
+            *out = reinterpret_cast<const uint8_t *>(bytes.data());
+            *len = bytes.size();
+            return 1;
+        });
     }
 
 } // extern "C"
