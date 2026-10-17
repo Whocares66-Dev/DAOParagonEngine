@@ -24,6 +24,7 @@ extern "C"
     typedef struct dl_model dl_model;
     typedef struct dl_room dl_room;
     typedef struct dl_mao dl_mao;
+    typedef struct dl_image dl_image;
 
     // The last failure on this thread, as a sentence.
     const char *dl_last_error(void);
@@ -129,6 +130,18 @@ extern "C"
     const char *dl_mao_parameter_type(const dl_mao *mao, uint32_t at);
     const char *dl_mao_parameter_name(const dl_mao *mao, uint32_t at);
     const char *dl_mao_parameter_value(const dl_mao *mao, uint32_t at);
+
+    // -- A texture's picture (core's dds::Decode), for converting it to another layout.
+
+    // Decodes a DDS file's largest picture (side_most 0) or the largest no more than side_most
+    // pixels a side, as rows of red, green, blue, alpha from the top. With normals, a normal map
+    // in the game's layout (x in alpha, y in green) comes out as x, y, z in red, green and blue
+    // (core's dds::Normals).
+    dl_image *dl_image_decode(const uint8_t *data, size_t len, uint32_t side_most, int normals);
+    void dl_image_free(dl_image *image);
+    uint32_t dl_image_width(const dl_image *image);
+    uint32_t dl_image_height(const dl_image *image);
+    const uint8_t *dl_image_pixels(const dl_image *image); // width * height * 4 bytes
 
 #ifdef __cplusplus
 }

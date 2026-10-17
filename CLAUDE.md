@@ -20,7 +20,9 @@ Each repository has one keeper session; read any of them, write in none but a ne
 native/             daolib_shim: Paragon's C ABI over DAOLib's core (daolib_shim.h), built with the core by CMake
 crates/daolib-sys/  the shim's Rust bindings and owning wrappers; build.rs runs CMake; tests/ over the real install;
                     examples/ rooms and model: a level's rooms and a model's chunks printed, for looking at data
-crates/paragon/     the app: for now a level viewer (level.rs); the game's shaders ported, one family at a time (material.rs, shaders/)
+crates/paragon/     the app: for now a level viewer (level.rs); two render paths (render_path.rs, F2 flips them): vanilla, the game's
+                    shaders ported one family at a time (material.rs, shaders/), and enhanced, Bevy's StandardMaterial over
+                    the game's textures converted to Bevy's conventions (convert.rs)
 tools/build.ps1     cargo inside Visual Studio's x64 environment (tools/env.ps1: CMake, Ninja and cl for build.rs)
 tools/check.ps1     rustfmt, clippy with warnings as errors, the tests: before a merge
 dev/                the study (FEASIBILITY.md)
@@ -36,7 +38,7 @@ scratch/            ignored: extracted files, screenshots
 .\tools\build.ps1 run -p paragon -- lak303d    # a level, free camera: WASD, QE, right mouse
 ```
 
-`PARAGON_GAME` names the install (GOG's by default), `PARAGON_SCREENSHOT=<png>` saves a frame after `PARAGON_SCREENSHOT_DELAY` seconds (8: Bevy compiles pipelines in the background) and quits, `PARAGON_CAMERA="x,y,z,tx,ty,tz"` places the camera in Bevy's space, `PARAGON_NO_LIGHTMAPS` leaves them off, `PARAGON_AMBIENT="r,g,b"` gives the area's ambient colour until the room layouts' are read. `PARAGON_SIZE="w,h"` sizes the window and `PARAGON_FOV` overrides the game's 60°, for matching a picture of the game (dev/FEASIBILITY.md, "Compared with the game", says how one is taken). The native tree is `build/native` and is configured once; delete it to reconfigure. DAOLib is the sibling checkout unless `DAOLIB_DIR` says otherwise.
+`PARAGON_GAME` names the install (GOG's by default), `PARAGON_SCREENSHOT=<png>` saves a frame after `PARAGON_SCREENSHOT_DELAY` seconds (8: Bevy compiles pipelines in the background) and quits, `PARAGON_CAMERA="x,y,z,tx,ty,tz"` places the camera in Bevy's space, `PARAGON_NO_LIGHTMAPS` leaves them off, `PARAGON_AMBIENT="r,g,b"` gives the area's ambient colour until the room layouts' are read. `PARAGON_PATH=vanilla|enhanced` chooses the render path, `PARAGON_SIZE="w,h"` sizes the window and `PARAGON_FOV` overrides the game's 60°, for matching a picture of the game (dev/FEASIBILITY.md, "Compared with the game", says how one is taken). The native tree is `build/native` and is configured once; delete it to reconfigure. DAOLib is the sibling checkout unless `DAOLIB_DIR` says otherwise.
 
 ## Rules
 

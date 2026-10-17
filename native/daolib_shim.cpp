@@ -3,6 +3,7 @@
 // to UTF-8 once, at parse, so an accessor is a lookup.
 #include "daolib_shim.h"
 
+#include "dao/core/Dds.h"
 #include "dao/core/Gff4.h"
 #include "dao/core/Install.h"
 #include "dao/core/Level.h"
@@ -140,6 +141,11 @@ struct dl_room
 struct dl_mao
 {
     core::mao::MaterialObject mao;
+};
+
+struct dl_image
+{
+    core::dds::Image image;
 };
 
 extern "C"
@@ -597,6 +603,41 @@ extern "C"
     const char *dl_mao_parameter_value(const dl_mao *mao, uint32_t at)
     {
         return at < mao->mao.parameters.size() ? mao->mao.parameters[at].value.c_str() : "";
+    }
+
+    // -- Pictures
+
+    dl_image *dl_image_decode(const uint8_t *data, size_t len, uint32_t sideMost, int normals)
+    {
+        return Guard([&]() -> dl_image * {
+            auto decoded = core::dds::Decode(std::span(reinterpret_cast<const std::byte *>(data), len), sideMost);
+            if (!decoded)
+            {
+                Fail("not a DDS file this reads");
+                return nullptr;
+            }
+            return new dl_image{normals ? core::dds::Normals(*decoded) : std::move(*decoded)};
+        });
+    }
+
+    void dl_image_free(dl_image *image)
+    {
+        delete image;
+    }
+
+    uint32_t dl_image_width(const dl_image *image)
+    {
+        return image->image.width;
+    }
+
+    uint32_t dl_image_height(const dl_image *image)
+    {
+        return image->image.height;
+    }
+
+    const uint8_t *dl_image_pixels(const dl_image *image)
+    {
+        return image->image.rgba.data();
     }
 
 } // extern "C"

@@ -7,13 +7,14 @@
 //! watched (PARAGON_CAMERA="x,y,z,tx,ty,tz" places the camera, in Bevy's space;
 //! PARAGON_SIZE="w,h" sizes the window, to match a picture of the game's).
 
+mod convert;
 mod level;
 mod material;
+mod render_path;
 
 use bevy::camera::Exposure;
 use bevy::camera_controller::free_camera::{FreeCamera, FreeCameraPlugin};
 use bevy::prelude::*;
-use bevy::render::view::Tonemapping;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use daolib_sys::Index;
 use level::{Install, LevelBounds, LevelName};
@@ -49,18 +50,15 @@ fn main() -> AppExit {
             }),
             FreeCameraPlugin,
             material::DaoMaterialPlugin,
+            render_path::RenderPathPlugin,
         ))
         .insert_resource(Install(Arc::new(index)))
         .insert_resource(LevelName(level))
         .init_resource::<LevelBounds>()
-        .insert_resource(ClearColor(Color::srgb(0.35, 0.45, 0.6)))
-        // A stand-in until the level's own light (the game's level shader: texture times lightmap
-        // plus sun times the lightmap's alpha plus the area's ambient) is milestone 2's material.
-        .insert_resource(GlobalAmbientLight {
-            color: Color::WHITE,
-            brightness: 0.3,
-            affects_lightmapped_meshes: false,
+        .insert_resource(render_path::AreaLight {
+            ambient: level::ambient_override(),
         })
+        .insert_resource(ClearColor(Color::srgb(0.35, 0.45, 0.6)))
         .add_systems(Startup, (level::spawn_level, spawn_camera).chain())
         .add_systems(
             Update,
@@ -95,13 +93,12 @@ fn spawn_camera(mut commands: Commands, bounds: Res<LevelBounds>) {
     };
     commands.spawn((
         Camera3d::default(),
-        // The game's pipeline is LDR: a texture times a lightmap, in gamma space, to the screen.
-        // Exposure 1 (1 cd per m2 is 1.0) and no tonemapping make Bevy's lightmap term, the lightmap
-        // times the diffuse colour, both decoded as sRGB, that same product (dev/FEASIBILITY.md).
+        // Exposure 1 (1 cd per m2 is 1.0): the game's lightmaps and colours mean what they say. The
+        // rest of the camera is the render path's (render_path.rs).
         Exposure {
             ev100: (1.0f32 / 1.2).log2(),
         },
-        Tonemapping::None,
+        render_path::PathCamera,
         // The game's vertical field of view, 60 degrees (DAOPhotoCam's play test through DAOLib's
         // dao::camera::FieldOfView; matched against a picture of the game, 2026-10-17).
         // PARAGON_FOV gives another, in degrees.

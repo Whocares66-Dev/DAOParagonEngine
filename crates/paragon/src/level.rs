@@ -1,14 +1,18 @@
 //! A level from the game's files: every room of `env/<level>`, each room's
 //! placed models, each model's node tree, its meshes, materials and lightmaps.
 //!
-//! A material whose family is ported (`material.rs`) is drawn with the game's own
-//! shader, ported; any other with Bevy's StandardMaterial and Bevy's lightmap, a
-//! stand-in until its family is ported (dev/FEASIBILITY.md's milestone 2).
+//! Every mesh gets both render paths' materials (`render_path.rs`): vanilla, the
+//! game's own shader where its family is ported (`material.rs`) and Bevy's
+//! StandardMaterial as a stand-in otherwise; and enhanced, a StandardMaterial over
+//! the game's textures in Bevy's conventions (`convert.rs`). Both are lit by the
+//! game's lightmaps, the enhanced through Bevy's Lightmap.
 //!
 //! The game's world is Z up; Bevy's is Y up. Everything read is spawned under
 //! one root turned -90° about X, so every transform below is the file's own.
 
+use crate::convert;
 use crate::material::{DaoStatic, DaoStaticParams, DefaultTextures, vector};
+use crate::render_path::{AreaLight, PathMaterials, Vanilla};
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{CompressedImageFormats, ImageAddressMode, ImageSampler, ImageSamplerDescriptor, ImageType};
 use bevy::math::Rect;
@@ -67,6 +71,10 @@ struct Cache {
     /// By material object, lightmap atlas and the place in it: a lightmapped part's own.
     statics: HashMap<(String, String, [u32; 4]), Handle<DaoStatic>>,
     images: HashMap<(String, bool), Option<Handle<Image>>>,
+    /// The enhanced path's: a material per material object, and the textures made for it.
+    enhanced: HashMap<String, Handle<StandardMaterial>>,
+    normal_maps: HashMap<String, Option<Handle<Image>>>,
+    speculars: HashMap<String, Option<(Handle<Image>, Handle<Image>)>>,
     definitions: HashMap<String, usize>,
     missing: Vec<String>,
 }
@@ -81,12 +89,6 @@ struct Loader<'a> {
     /// The area's ambient colour (g_vLightParams[4]), until the room layouts' are read.
     ambient: Vec3,
     cache: Cache,
-}
-
-/// A mesh node's material, as drawn.
-enum Drawn {
-    Standard(Handle<StandardMaterial>),
-    Static(Handle<DaoStatic>),
 }
 
 impl Loader<'_> {
@@ -217,15 +219,101 @@ impl Loader<'_> {
         object
     }
 
-    /// A mesh node's material: the game's shader where its family is ported, Bevy's otherwise.
-    fn material(&mut self, name: &str, part: Option<&LightmapPart>) -> Drawn {
+    /// A mesh node's materials, both paths'.
+    fn materials(&mut self, name: &str, part: Option<&LightmapPart>) -> PathMaterials {
         let lower = name.to_ascii_lowercase();
         let key = lower.strip_suffix(".mao").unwrap_or(&lower).to_owned();
         let object = self.object(&key);
-        match object {
-            Some(object) if object.is_static() => Drawn::Static(self.static_material(&key, &object, part)),
-            _ => Drawn::Standard(self.standard_material(&key, object.as_deref())),
+        let vanilla = match &object {
+            Some(object) if object.is_static() => Vanilla::Static(self.static_material(&key, object, part)),
+            _ => Vanilla::Standard(self.standard_material(&key, object.as_deref())),
+        };
+        let enhanced = self.enhanced_material(&key, object.as_deref());
+        PathMaterials { vanilla, enhanced }
+    }
+
+    /// A texture made over again in Bevy's conventions (convert.rs), once per texture.
+    fn converted<T: Clone>(
+        install: &Index,
+        missing: &mut Vec<String>,
+        cache: &mut HashMap<String, Option<T>>,
+        name: &str,
+        make: impl FnOnce(&[u8]) -> daolib_sys::Result<T>,
+    ) -> Option<T> {
+        let mut file = name.to_ascii_lowercase();
+        if !file.ends_with(".dds") {
+            file.push_str(".dds");
         }
+        if let Some(found) = cache.get(&file) {
+            return found.clone();
+        }
+        let made = install
+            .read(&file)
+            .and_then(|bytes| make(&bytes))
+            .map_err(|e| missing.push(format!("{file}: {e}")))
+            .ok();
+        cache.insert(file, made.clone());
+        made
+    }
+
+    /// The enhanced path's material: Bevy's StandardMaterial over the game's diffuse texture, its
+    /// normal map and its specular mask made over in Bevy's conventions. The lightmap is the
+    /// mesh's own (Bevy's Lightmap), so one material serves every placing of it.
+    fn enhanced_material(&mut self, key: &str, object: Option<&MaterialObject>) -> Handle<StandardMaterial> {
+        if let Some(found) = self.cache.enhanced.get(key) {
+            return found.clone();
+        }
+        let mut material = StandardMaterial {
+            // The maps give roughness and metalness; the factors leave them as they are.
+            perceptual_roughness: 1.0,
+            metallic: 1.0,
+            double_sided: true,
+            cull_mode: None,
+            ..default()
+        };
+        match object {
+            Some(object) => {
+                if object.definition.contains("alpha") {
+                    material.alpha_mode = AlphaMode::Mask(0.5);
+                }
+                if let Some(diffuse) = object.texture("mml_tdiffuse") {
+                    material.base_color_texture = self.image(diffuse, true);
+                }
+                let images = &mut *self.images;
+                if let Some(normal) = object.texture("mml_tnormalmap") {
+                    material.normal_map_texture = Self::converted(
+                        self.install,
+                        &mut self.cache.missing,
+                        &mut self.cache.normal_maps,
+                        normal,
+                        |b| convert::normal_map(b).map(|image| images.add(image)),
+                    );
+                }
+                match object.texture("mml_tspecularmask").and_then(|mask| {
+                    Self::converted(
+                        self.install,
+                        &mut self.cache.missing,
+                        &mut self.cache.speculars,
+                        mask,
+                        |b| convert::specular(b).map(|(roughness, tint)| (images.add(roughness), images.add(tint))),
+                    )
+                }) {
+                    Some((roughness, tint)) => {
+                        material.metallic_roughness_texture = Some(roughness);
+                        material.specular_tint_texture = Some(tint);
+                    }
+                    // No mask: the game's default gives no highlight; a rough, plain surface.
+                    None => {
+                        material.metallic = 0.0;
+                        material.reflectance = 0.0;
+                    }
+                }
+            }
+            None => material.base_color = Color::srgb(1.0, 0.0, 1.0),
+        }
+        let handle = self.standard.add(material);
+        self.cache.enhanced.insert(key.to_owned(), handle.clone());
+        handle
     }
 
     fn static_material(
@@ -437,7 +525,7 @@ fn quat(q: [f32; 4]) -> Quat {
 }
 
 /// PARAGON_AMBIENT="r,g,b": the ambient colour until the room layouts' own are read.
-fn ambient_override() -> Vec3 {
+pub fn ambient_override() -> Vec3 {
     std::env::var("PARAGON_AMBIENT")
         .ok()
         .and_then(|s| {
@@ -452,6 +540,7 @@ pub fn spawn_level(
     install: Res<Install>,
     level: Res<LevelName>,
     defaults: Res<DefaultTextures>,
+    area: Res<AreaLight>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut standard: ResMut<Assets<StandardMaterial>>,
     mut statics: ResMut<Assets<DaoStatic>>,
@@ -466,7 +555,7 @@ pub fn spawn_level(
         statics: &mut statics,
         images: &mut images,
         defaults: &defaults,
-        ambient: ambient_override(),
+        ambient: area.ambient,
         cache: Cache::default(),
     };
     let world = commands
@@ -550,25 +639,22 @@ pub fn spawn_level(
                     let part = lightmaps
                         .then(|| placed.parts.iter().find(|p| p.part.eq_ignore_ascii_case(&mesh.part)))
                         .flatten();
-                    entity.insert(Mesh3d(handle));
-                    match loader.material(&mesh.material, part) {
-                        Drawn::Static(material) => {
-                            ported += 1;
-                            entity.insert(MeshMaterial3d(material));
-                        }
-                        Drawn::Standard(material) => {
-                            entity.insert(MeshMaterial3d(material));
-                            if let Some(part) = part
-                                && let Some(atlas) = loader.image(&part.atlas, true)
-                            {
-                                let [u, v, su, sv] = part.offset_scale;
-                                entity.insert(Lightmap {
-                                    image: atlas,
-                                    uv_rect: Rect::new(u, v, u + su, v + sv),
-                                    bicubic_sampling: false,
-                                });
-                            }
-                        }
+                    let materials = loader.materials(&mesh.material, part);
+                    if matches!(materials.vanilla, Vanilla::Static(_)) {
+                        ported += 1;
+                    }
+                    entity.insert((Mesh3d(handle), materials));
+                    // Bevy's lightmap, for the stand-ins and the enhanced path; the ported shader
+                    // reads its own.
+                    if let Some(part) = part
+                        && let Some(atlas) = loader.image(&part.atlas, true)
+                    {
+                        let [u, v, su, sv] = part.offset_scale;
+                        entity.insert(Lightmap {
+                            image: atlas,
+                            uv_rect: Rect::new(u, v, u + su, v + sv),
+                            bicubic_sampling: false,
+                        });
                     }
                 }
                 entities.push(entity.id());
@@ -589,7 +675,7 @@ pub fn spawn_level(
         ported,
         cache.models.len(),
         cache.chunks.len(),
-        cache.standard.len() + cache.statics.len(),
+        cache.standard.len() + cache.statics.len() + cache.enhanced.len(),
         cache.images.len(),
         started.elapsed().as_secs_f32()
     );

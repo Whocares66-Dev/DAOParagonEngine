@@ -1,0 +1,161 @@
+//! The two render paths (dev/FEASIBILITY.md, "Decisions"): vanilla, the game's
+//! shaders ported for parity, and enhanced, the same inputs drawn the Bevy way.
+//! Every mesh carries both materials ([`PathMaterials`]); the active path's is on
+//! the entity, and the camera is set up for it. F2 flips the path; PARAGON_PATH
+//! ("vanilla" or "enhanced") chooses the first.
+
+use crate::material::DaoStatic;
+use bevy::anti_alias::smaa::Smaa;
+use bevy::camera::Hdr;
+use bevy::core_pipeline::prepass::{DeferredPrepass, DepthPrepass};
+use bevy::pbr::ScreenSpaceAmbientOcclusion;
+use bevy::post_process::bloom::Bloom;
+use bevy::prelude::*;
+use bevy::render::view::{Msaa, Tonemapping};
+
+pub struct RenderPathPlugin;
+
+impl Plugin for RenderPathPlugin {
+    fn build(&self, app: &mut App) {
+        let first = match std::env::var("PARAGON_PATH").as_deref() {
+            Ok("enhanced") => RenderPath::Enhanced,
+            _ => RenderPath::Vanilla,
+        };
+        app.insert_resource(first).init_resource::<AreaLight>().add_systems(
+            Update,
+            (flip_on_key, (swap_materials, set_up_cameras, set_ambient)).chain(),
+        );
+    }
+}
+
+#[derive(Resource, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum RenderPath {
+    Vanilla,
+    Enhanced,
+}
+
+/// The light an area gives every surface in it, as the game's files say: its ambient colour
+/// (g_vLightParams[4], in the game's gamma space).
+#[derive(Resource, Clone, Copy, Default, Debug)]
+pub struct AreaLight {
+    pub ambient: Vec3,
+}
+
+/// A mesh's vanilla material: the game's shader where its family is ported, a stand-in otherwise.
+#[derive(Clone, Debug)]
+pub enum Vanilla {
+    Static(Handle<DaoStatic>),
+    Standard(Handle<StandardMaterial>),
+}
+
+/// Both paths' materials of a mesh.
+#[derive(Component, Clone, Debug)]
+pub struct PathMaterials {
+    pub vanilla: Vanilla,
+    pub enhanced: Handle<StandardMaterial>,
+}
+
+/// The camera the paths set up.
+#[derive(Component)]
+pub struct PathCamera;
+
+fn flip_on_key(keys: Res<ButtonInput<KeyCode>>, mut path: ResMut<RenderPath>) {
+    if keys.just_pressed(KeyCode::F2) {
+        *path = match *path {
+            RenderPath::Vanilla => RenderPath::Enhanced,
+            RenderPath::Enhanced => RenderPath::Vanilla,
+        };
+        info!("render path: {:?}", *path);
+    }
+}
+
+fn swap_materials(
+    mut commands: Commands,
+    path: Res<RenderPath>,
+    all: Query<(Entity, &PathMaterials)>,
+    added: Query<(Entity, &PathMaterials), Added<PathMaterials>>,
+) {
+    let mut put = |entity: Entity, materials: &PathMaterials| {
+        let mut entity = commands.entity(entity);
+        entity.remove::<(MeshMaterial3d<DaoStatic>, MeshMaterial3d<StandardMaterial>)>();
+        match (*path, &materials.vanilla) {
+            (RenderPath::Vanilla, Vanilla::Static(m)) => entity.insert(MeshMaterial3d(m.clone())),
+            (RenderPath::Vanilla, Vanilla::Standard(m)) => entity.insert(MeshMaterial3d(m.clone())),
+            (RenderPath::Enhanced, _) => entity.insert(MeshMaterial3d(materials.enhanced.clone())),
+        };
+    };
+    if path.is_changed() {
+        for (entity, materials) in &all {
+            put(entity, materials);
+        }
+    } else {
+        for (entity, materials) in &added {
+            put(entity, materials);
+        }
+    }
+}
+
+/// Vanilla: the game's LDR frame, forward, no tonemapping. Enhanced: HDR, deferred, tonemapped,
+/// with bloom, ambient occlusion and SMAA.
+fn set_up_cameras(
+    mut commands: Commands,
+    path: Res<RenderPath>,
+    cameras: Query<Entity, With<PathCamera>>,
+    added: Query<Entity, Added<PathCamera>>,
+) {
+    let targets: Vec<Entity> = if path.is_changed() {
+        cameras.iter().collect()
+    } else {
+        added.iter().collect()
+    };
+    for camera in targets {
+        let mut camera = commands.entity(camera);
+        match *path {
+            RenderPath::Vanilla => {
+                camera
+                    .remove::<(
+                        Hdr,
+                        Bloom,
+                        DepthPrepass,
+                        DeferredPrepass,
+                        ScreenSpaceAmbientOcclusion,
+                        Smaa,
+                    )>()
+                    .insert((Tonemapping::None, Msaa::Sample4));
+            }
+            RenderPath::Enhanced => {
+                camera.insert((
+                    Hdr,
+                    Tonemapping::TonyMcMapface,
+                    Bloom::NATURAL,
+                    Msaa::Off,
+                    DepthPrepass,
+                    DeferredPrepass,
+                    ScreenSpaceAmbientOcclusion::default(),
+                    Smaa::default(),
+                ));
+            }
+        }
+    }
+}
+
+/// The area's ambient light: given by the vanilla shader itself, so Bevy's own is only for the
+/// stand-in materials; in the enhanced path it is Bevy's, on lightmapped surfaces too, as the
+/// game adds it there (until the room's probe lights the area instead).
+fn set_ambient(path: Res<RenderPath>, area: Res<AreaLight>, mut ambient: ResMut<GlobalAmbientLight>) {
+    if !path.is_changed() && !area.is_changed() {
+        return;
+    }
+    *ambient = match *path {
+        RenderPath::Vanilla => GlobalAmbientLight {
+            color: Color::WHITE,
+            brightness: 0.3,
+            affects_lightmapped_meshes: false,
+        },
+        RenderPath::Enhanced => GlobalAmbientLight {
+            color: Color::srgb(area.ambient.x, area.ambient.y, area.ambient.z),
+            brightness: 1.0,
+            affects_lightmapped_meshes: true,
+        },
+    };
+}

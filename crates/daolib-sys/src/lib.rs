@@ -43,6 +43,7 @@ pub mod ffi {
     pub type Model = Opaque;
     pub type Room = Opaque;
     pub type Mao = Opaque;
+    pub type Image = Opaque;
 
     unsafe extern "C" {
         pub fn dl_last_error() -> *const c_char;
@@ -104,6 +105,12 @@ pub mod ffi {
         pub fn dl_mao_parameter_type(mao: *const Mao, at: u32) -> *const c_char;
         pub fn dl_mao_parameter_name(mao: *const Mao, at: u32) -> *const c_char;
         pub fn dl_mao_parameter_value(mao: *const Mao, at: u32) -> *const c_char;
+
+        pub fn dl_image_decode(data: *const u8, len: usize, side_most: u32, normals: i32) -> *mut Image;
+        pub fn dl_image_free(image: *mut Image);
+        pub fn dl_image_width(image: *const Image) -> u32;
+        pub fn dl_image_height(image: *const Image) -> u32;
+        pub fn dl_image_pixels(image: *const Image) -> *const u8;
     }
 }
 
@@ -464,5 +471,29 @@ impl Mao {
                 value: text(unsafe { ffi::dl_mao_parameter_value(self.0, i) }),
             })
             .collect()
+    }
+}
+
+/// A texture's picture decoded to plain pixels: rows of red, green, blue, alpha from the top.
+#[derive(Clone, Debug)]
+pub struct Picture {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+impl Picture {
+    /// Decodes a DDS file's largest picture. With `normals`, a normal map in the game's layout
+    /// (x in alpha, y in green) comes out as x, y, z in red, green and blue.
+    pub fn decode(dds: &[u8], normals: bool) -> Result<Self> {
+        let raw = unsafe { ffi::dl_image_decode(dds.as_ptr(), dds.len(), 0, i32::from(normals)) };
+        if raw.is_null() {
+            return Err(last_error());
+        }
+        let (width, height) = unsafe { (ffi::dl_image_width(raw), ffi::dl_image_height(raw)) };
+        let len = width as usize * height as usize * 4;
+        let rgba = unsafe { std::slice::from_raw_parts(ffi::dl_image_pixels(raw), len) }.to_vec();
+        unsafe { ffi::dl_image_free(raw) };
+        Ok(Self { width, height, rgba })
     }
 }
