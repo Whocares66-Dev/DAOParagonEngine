@@ -1,0 +1,5 @@
+# The toolchain every build and check uses; moved on deliberately, like Bevy.
+[toolchain]
+channel = "1.99.1"
+components = ["rustfmt", "clippy"]
+targets = ["x86_64-pc-windows-msvc"]

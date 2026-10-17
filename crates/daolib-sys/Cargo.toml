@@ -1,0 +1,11 @@
+[package]
+name = "daolib-sys"
+description = "DAOLib's core (the game's file formats, C++) through Paragon's C ABI shim"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+rust-version.workspace = true
+links = "daolib_shim"
+
+[lints]
+workspace = true

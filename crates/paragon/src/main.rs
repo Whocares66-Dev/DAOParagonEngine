@@ -1,0 +1,124 @@
+//! Paragon: Dragon Age: Origins on Bevy (dev/FEASIBILITY.md).
+//!
+//! For now a level viewer: `paragon [level]` shows `env/<level>` from the
+//! game's files with a free camera (WASD, QE, right mouse to look).
+//! PARAGON_GAME names the install, else GOG's. PARAGON_SCREENSHOT=<file.png>
+//! saves one frame once the level is up and quits, for a look without a window
+//! watched (PARAGON_CAMERA="x,y,z,tx,ty,tz" places the camera, in Bevy's space).
+
+mod level;
+
+use bevy::camera::Exposure;
+use bevy::camera_controller::free_camera::{FreeCamera, FreeCameraPlugin};
+use bevy::prelude::*;
+use bevy::render::view::Tonemapping;
+use bevy::render::view::screenshot::{Screenshot, save_to_disk};
+use daolib_sys::Index;
+use level::{Install, LevelBounds, LevelName};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+const GOG_INSTALL: &str = r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins";
+
+fn main() -> AppExit {
+    let level = std::env::args().nth(1).unwrap_or_else(|| "den000d".into());
+    let game = std::env::var("PARAGON_GAME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| GOG_INSTALL.into());
+    // The archives' directories are kept between runs (core's install::Options::cache).
+    let cache = std::env::temp_dir().join("paragon-index");
+    let index = match Index::build(&game, None, Some(&cache)) {
+        Ok(index) => index,
+        Err(e) => {
+            eprintln!("no install read at {}: {e}", game.display());
+            return AppExit::error();
+        }
+    };
+
+    App::new()
+        .add_plugins((
+            DefaultPlugins.set(WindowPlugin {
+                primary_window: Some(Window {
+                    title: format!("Paragon - {level}"),
+                    ..default()
+                }),
+                ..default()
+            }),
+            FreeCameraPlugin,
+        ))
+        .insert_resource(Install(Arc::new(index)))
+        .insert_resource(LevelName(level))
+        .init_resource::<LevelBounds>()
+        .insert_resource(ClearColor(Color::srgb(0.35, 0.45, 0.6)))
+        // A stand-in until the level's own light (the game's level shader: texture times lightmap
+        // plus sun times the lightmap's alpha plus the area's ambient) is milestone 2's material.
+        .insert_resource(GlobalAmbientLight {
+            color: Color::WHITE,
+            brightness: 0.3,
+            affects_lightmapped_meshes: false,
+        })
+        .add_systems(Startup, (level::spawn_level, spawn_camera).chain())
+        .add_systems(
+            Update,
+            screenshot_and_quit.run_if(|| std::env::var_os("PARAGON_SCREENSHOT").is_some()),
+        )
+        .run()
+}
+
+fn spawn_camera(mut commands: Commands, bounds: Res<LevelBounds>) {
+    let placed: Option<Vec<f32>> = std::env::var("PARAGON_CAMERA")
+        .ok()
+        .map(|s| s.split(',').filter_map(|v| v.trim().parse().ok()).collect());
+    let (eye, target) = match placed.as_deref() {
+        Some([x, y, z, tx, ty, tz]) => (Vec3::new(*x, *y, *z), Vec3::new(*tx, *ty, *tz)),
+        // From above the box's south side, looking at its middle.
+        _ => {
+            let centre = (bounds.min + bounds.max) / 2.0;
+            let size = (bounds.max - bounds.min).max_element().max(10.0);
+            (centre + Vec3::new(0.0, size * 0.6, size * 0.6), centre)
+        }
+    };
+    commands.spawn((
+        Camera3d::default(),
+        // The game's pipeline is LDR: a texture times a lightmap, in gamma space, to the screen.
+        // Exposure 1 (1 cd per m2 is 1.0) and no tonemapping make Bevy's lightmap term, the lightmap
+        // times the diffuse colour, both decoded as sRGB, that same product (dev/FEASIBILITY.md).
+        Exposure {
+            ev100: (1.0f32 / 1.2).log2(),
+        },
+        Tonemapping::None,
+        Transform::from_translation(eye).looking_at(target, Vec3::Y),
+        FreeCamera {
+            walk_speed: 10.0,
+            run_speed: 40.0,
+            ..default()
+        },
+    ));
+}
+
+/// Saves a frame once the shaders have compiled (Bevy builds pipelines in the background and draws
+/// nothing with one not ready: a frame taken early shows some materials and not others), then quits.
+/// PARAGON_SCREENSHOT_DELAY is the wait in seconds, 8 unless said.
+fn screenshot_and_quit(
+    mut commands: Commands,
+    time: Res<Time<Real>>,
+    mut taken: Local<Option<f32>>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    let delay: f32 = std::env::var("PARAGON_SCREENSHOT_DELAY")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(8.0);
+    let now = time.elapsed_secs();
+    match *taken {
+        None if now >= delay => {
+            let path = std::env::var("PARAGON_SCREENSHOT").unwrap_or_default();
+            commands.spawn(Screenshot::primary_window()).observe(save_to_disk(path));
+            *taken = Some(now);
+        }
+        Some(at) if now >= at + 1.0 => {
+            exit.write(AppExit::Success);
+        }
+        _ => {}
+    }
+}

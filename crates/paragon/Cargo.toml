@@ -1,0 +1,13 @@
+[package]
+name = "paragon"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+bevy.workspace = true
+daolib-sys.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,18 @@
+# DAOParagonEngine
+
+Dragon Age: Origins reimplemented on [Bevy](https://bevyengine.org): 64-bit, a modern renderer, the game's own files read from your install. Parity with the game comes first, improvement after. Early days: today it draws a level from the game's files. `dev/FEASIBILITY.md` is the study and the roadmap.
+
+## Building
+
+Windows, Visual Studio 2022 with the C++ tools, vcpkg at `C:\vcpkg` (or `VCPKG_ROOT`), rustup, and a checkout of [DAOLib](../DAOLib) beside this one (or `DAOLIB_DIR`), whose core reads the game's formats.
+
+```powershell
+.\tools\build.ps1 run -p paragon -- lak303d    # the Circle tower; WASD, QE, right mouse to look
+.\tools\check.ps1                              # format, lint and test, as before a merge
+```
+
+The game is read from GOG's install unless `PARAGON_GAME` names another. No file of the game is in this repository.
+
+## Licence
+
+GPL-3.0-or-later (`LICENSE`), as DAOLib's core, which Paragon links, is.

@@ -1,0 +1,2 @@
+# Stock rustfmt but for the width: the C ABI's names are long.
+max_width = 120

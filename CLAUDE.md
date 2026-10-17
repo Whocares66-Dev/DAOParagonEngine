@@ -1,0 +1,48 @@
+# DAOParagonEngine -- project context
+
+Dragon Age: Origins reimplemented on Bevy: 64-bit, a modern renderer, the game's own files read from the player's install. Feature parity first, then improvement, unless an improvement is obvious and free (the user, 2026-10-17). `dev/FEASIBILITY.md` is the study, the decisions, the roadmap and the log: read it first.
+
+Markdown here is not hard-wrapped: one line per paragraph or list item.
+
+## The siblings, and whose each is
+
+Each repository has one keeper session; read any of them, write in none but a new note under its `dev/` (the user's rule, recorded in DAOAddressLibrary's CLAUDE.md).
+
+- `C:\project\DAOLib` (lib-agent): the game's formats read in C++, `src/dao/core`, which Paragon links. **A reader of a game format goes there, not here**: ask lib-agent, with a `dev/` note of what Paragon needs (`dev/PARAGON_AREA.md` is the first). Its `dev/` is the engine's reading: script commands, message handlers, AI, saves, files, the GUI.
+- `C:\project\DAOAddressLibrary` (addr-lib-agent): every function's ID and address per build. A name found while reading the exe goes to it as one line: `ID-or-0xADDR<TAB>name`, kind, a sentence, the evidence.
+- `C:\project\DAOElgaraShaders` (elgara-agent): the vanilla renderer as read and patched; the reference for rendering parity.
+- `C:\project\DAOEluvianMCP` (eluvian-agent): Eluvian, the running game over MCP (the oracle Paragon is compared with), and ghilana, the game's files over MCP.
+- `c:\modding\bevy`: Bevy's main. Paragon is pinned to `=0.20.0` from crates.io (the user: "we can pin bevy"); read the checkout at its tag, `git show v0.20.0:<path>`.
+
+## Layout
+
+```
+native/             daolib_shim: Paragon's C ABI over DAOLib's core (daolib_shim.h), built with the core by CMake
+crates/daolib-sys/  the shim's Rust bindings and owning wrappers; build.rs runs CMake; tests/ over the real install;
+                    examples/ rooms and model: a level's rooms and a model's chunks printed, for looking at data
+crates/paragon/     the app: for now a level viewer (level.rs)
+tools/build.ps1     cargo inside Visual Studio's x64 environment (tools/env.ps1: CMake, Ninja and cl for build.rs)
+tools/check.ps1     rustfmt, clippy with warnings as errors, the tests: before a merge
+dev/                the study (FEASIBILITY.md)
+scratch/            ignored: extracted files, screenshots
+```
+
+## Building and running
+
+```powershell
+.\tools\check.ps1                              # format, clippy -D warnings, tests (-Check: fail on format)
+.\tools\build.ps1                              # cargo build (the first build: vcpkg's DirectXTex, minutes, then Bevy)
+.\tools\build.ps1 test -p daolib-sys           # the shim over this machine's install
+.\tools\build.ps1 run -p paragon -- lak303d    # a level, free camera: WASD, QE, right mouse
+```
+
+`PARAGON_GAME` names the install (GOG's by default), `PARAGON_SCREENSHOT=<png>` saves a frame after `PARAGON_SCREENSHOT_DELAY` seconds (8: Bevy compiles pipelines in the background) and quits, `PARAGON_CAMERA="x,y,z,tx,ty,tz"` places the camera in Bevy's space, `PARAGON_NO_LIGHTMAPS` leaves them off. The native tree is `build/native` and is configured once; delete it to reconfigure. DAOLib is the sibling checkout unless `DAOLIB_DIR` says otherwise.
+
+## Rules
+
+- **Rust**, the toolchain pinned in `rust-toolchain.toml`, Bevy in `Cargo.toml`; each moved on deliberately. Workspace lints are correctness and cost, `tools/check.ps1` fails on any warning, rustfmt at 120 columns.
+- **The game's files and the exe are the authority**, with DAOLib's reading and the running game (Eluvian) to check against. Parity is judged side by side with vanilla.
+- **The game is Z up, Bevy Y up**: everything read is spawned under one root turned -90° about X, so transforms are the files' own.
+- **No game file goes into the repository.** Paragon reads the player's install.
+- **Licence**: GPL-3.0-or-later, as DAOLib's core is.
+- The shim converts the core's types to plain C at its boundary; the core is a C++ API that changes freely, so the shim moves with it (lib-agent, 2026-10-17).

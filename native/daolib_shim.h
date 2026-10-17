@@ -1,0 +1,135 @@
+// Paragon's C ABI over DAOLib's core (src/dao/core, lib-agent's, C++20).
+// The core is a C++ API that changes without notice (lib-agent, 2026-10-17:
+// the shim lives in Paragon and moves with Paragon's Rust), so this is the one
+// place that knows its types. crates/daolib-sys declares the same functions.
+//
+// Every object is an opaque handle made by a *_parse or *_build function and
+// released by its *_free. A parse copies the bytes it is given, so the caller's
+// buffer may go at once. Strings come back as UTF-8, owned by the handle and
+// valid until it is freed; a missing string is "", never null. A function that
+// fails returns null or 0 and leaves a sentence in dl_last_error (per thread).
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C"
+{
+#endif
+
+    typedef struct dl_index dl_index;
+    typedef struct dl_bytes dl_bytes;
+    typedef struct dl_mesh dl_mesh;
+    typedef struct dl_model dl_model;
+    typedef struct dl_room dl_room;
+    typedef struct dl_mao dl_mao;
+
+    // The last failure on this thread, as a sentence.
+    const char *dl_last_error(void);
+
+    // -- The install: every copy of every resource, in the game's order (core's install::Index).
+
+    // Builds the index of an install. documents and cache may be null or "".
+    dl_index *dl_index_build(const char *game, const char *documents, const char *cache);
+    void dl_index_free(dl_index *index);
+    // The resources, by name in lower case, sorted.
+    size_t dl_index_resource_count(const dl_index *index);
+    const char *dl_index_resource_name(const dl_index *index, size_t at);
+    // Reads the copy the game takes, any case. A level's own copy counts, as it does while that
+    // level is loaded. Null if there is none, or it cannot be read (an enciphered archive).
+    dl_bytes *dl_index_read(const dl_index *index, const char *name);
+
+    const uint8_t *dl_bytes_data(const dl_bytes *bytes);
+    size_t dl_bytes_len(const dl_bytes *bytes);
+    void dl_bytes_free(dl_bytes *bytes);
+
+    // -- A mesh file (.msh): chunks of vertices and triangles (core's model::MeshOf).
+
+    dl_mesh *dl_mesh_parse(const uint8_t *data, size_t len);
+    void dl_mesh_free(dl_mesh *mesh);
+    uint32_t dl_mesh_chunk_count(const dl_mesh *mesh);
+    const char *dl_mesh_chunk_name(const dl_mesh *mesh, uint32_t chunk);
+    uint32_t dl_mesh_chunk_vertex_count(const dl_mesh *mesh, uint32_t chunk);
+    uint32_t dl_mesh_chunk_index_count(const dl_mesh *mesh, uint32_t chunk);
+    // Writes an element's value for each vertex as four floats (vertex_count * 4), what Direct3D
+    // fills for the components the file lacks. usage is D3DDECLUSAGE (0 position, 3 normal,
+    // 5 texcoord, 6 tangent, 7 binormal, 1 blend weight, 10 colour). 0 if the chunk has none.
+    int dl_mesh_chunk_floats(const dl_mesh *mesh, uint32_t chunk, uint8_t usage, uint8_t usage_index, float *out);
+    // An element's D3DDECLTYPE (2 float3, 4 D3DCOLOR, 8 UBYTE4N, 14 DEC3N, 16 FLOAT16_4, ...), or -1
+    // if the chunk has none: unsigned normalised formats come out of dl_mesh_chunk_floats in [0, 1].
+    int dl_mesh_chunk_format(const dl_mesh *mesh, uint32_t chunk, uint8_t usage, uint8_t usage_index);
+    // Writes the blend indices for each vertex as four shorts (vertex_count * 4). 0 if none.
+    int dl_mesh_chunk_blend_indices(const dl_mesh *mesh, uint32_t chunk, int16_t *out);
+    // Writes the chunk's triangles as indices into its own vertices (index_count).
+    int dl_mesh_chunk_indices(const dl_mesh *mesh, uint32_t chunk, uint32_t *out);
+
+    // -- A model hierarchy (.mmh): the node tree, bones and each mesh node's chunk and material.
+
+    typedef struct dl_node
+    {
+        int32_t parent; // -1 for a top node
+        float translation[3];
+        float rotation[4]; // x, y, z, w
+        float scale;       // 1 where the file has none
+        int32_t bone;      // its index among the model's bones, or -1
+        int32_t has_mesh;
+    } dl_node;
+
+    dl_model *dl_model_parse(const uint8_t *data, size_t len);
+    void dl_model_free(dl_model *model);
+    const char *dl_model_name(const dl_model *model);
+    const char *dl_model_mesh_file(const dl_model *model); // the .msh, as the file names it
+    uint32_t dl_model_node_count(const dl_model *model);
+    // Nodes come in the file's order, each before its children.
+    int dl_model_node(const dl_model *model, uint32_t node, dl_node *out);
+    const char *dl_model_node_name(const dl_model *model, uint32_t node);
+    const char *dl_model_node_kind(const dl_model *model, uint32_t node); // "node", "mshh", ...
+    const char *dl_model_node_chunk(const dl_model *model, uint32_t node);
+    const char *dl_model_node_material(const dl_model *model, uint32_t node); // the .mao, no extension
+    const char *dl_model_node_part(const dl_model *model, uint32_t node);
+    // A mesh node's blend index → the model's bone index; returns the count.
+    uint32_t dl_model_node_bones_used(const dl_model *model, uint32_t node, const int32_t **out);
+    uint32_t dl_model_bone_count(const dl_model *model);
+    // A bone's node, or -1 for a bone no node carries.
+    int32_t dl_model_bone_node(const dl_model *model, uint32_t bone);
+
+    // -- A room's definition (.rml): its place and the models placed in it, with lightmaps.
+
+    typedef struct dl_placed
+    {
+        float at[3];
+        float turn[4]; // x, y, z, w
+        float scale;
+        uint32_t part_count;
+    } dl_placed;
+
+    dl_room *dl_room_parse(const uint8_t *data, size_t len);
+    void dl_room_free(dl_room *room);
+    void dl_room_transform(const dl_room *room, float at[3], float turn[4]);
+    uint32_t dl_room_sees(const dl_room *room, const uint32_t **out);
+    uint32_t dl_room_model_count(const dl_room *room);
+    int dl_room_model(const dl_room *room, uint32_t model, dl_placed *out);
+    const char *dl_room_model_file(const dl_room *room, uint32_t model); // no extension
+    const char *dl_room_part_name(const dl_room *room, uint32_t model, uint32_t part);
+    const char *dl_room_part_atlas(const dl_room *room, uint32_t model, uint32_t part);
+    // u and v offset, u and v scale into the atlas.
+    int dl_room_part_offset_scale(const dl_room *room, uint32_t model, uint32_t part, float out[4]);
+
+    // -- A material object (.mao, XML).
+
+    dl_mao *dl_mao_parse(const char *text, size_t len);
+    void dl_mao_free(dl_mao *mao);
+    const char *dl_mao_material(const dl_mao *mao); // "Character.mat"
+    const char *dl_mao_semantic(const dl_mao *mao);
+    uint32_t dl_mao_texture_count(const dl_mao *mao);
+    const char *dl_mao_texture_slot(const dl_mao *mao, uint32_t at); // "mml_tDiffuse"
+    const char *dl_mao_texture_resource(const dl_mao *mao, uint32_t at);
+    uint32_t dl_mao_parameter_count(const dl_mao *mao);
+    const char *dl_mao_parameter_type(const dl_mao *mao, uint32_t at);
+    const char *dl_mao_parameter_name(const dl_mao *mao, uint32_t at);
+    const char *dl_mao_parameter_value(const dl_mao *mao, uint32_t at);
+
+#ifdef __cplusplus
+}
+#endif

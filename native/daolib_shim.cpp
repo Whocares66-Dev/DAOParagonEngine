@@ -1,0 +1,602 @@
+// The C ABI of daolib_shim.h over DAOLib's core: each handle holds the bytes
+// it was parsed from and the core's view of them, with its strings converted
+// to UTF-8 once, at parse, so an accessor is a lookup.
+#include "daolib_shim.h"
+
+#include "dao/core/Gff4.h"
+#include "dao/core/Install.h"
+#include "dao/core/Level.h"
+#include "dao/core/MaterialObject.h"
+#include "dao/core/Model.h"
+
+#include <Windows.h>
+
+#include <cstring>
+#include <exception>
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace core = dao::core;
+
+namespace
+{
+
+thread_local std::string lastError;
+
+void Fail(std::string what)
+{
+    lastError = std::move(what);
+}
+
+std::string Utf8(std::wstring_view wide)
+{
+    if (wide.empty())
+        return {};
+    const int size = WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), nullptr, 0,
+                                         nullptr, nullptr);
+    std::string out(static_cast<std::size_t>(size), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), out.data(), size, nullptr, nullptr);
+    return out;
+}
+
+std::filesystem::path PathOf(const char *utf8)
+{
+    if (!utf8 || !*utf8)
+        return {};
+    const std::u8string text(reinterpret_cast<const char8_t *>(utf8));
+    return std::filesystem::path(text);
+}
+
+std::vector<std::byte> Copied(const uint8_t *data, size_t len)
+{
+    std::vector<std::byte> bytes(len);
+    if (len)
+        std::memcpy(bytes.data(), data, len);
+    return bytes;
+}
+
+// The bytes and the GFF4 file over them: the file keeps a view, so both live in one place that
+// does not move (a handle is only ever reached through its pointer).
+struct Parsed
+{
+    std::vector<std::byte> bytes;
+    std::optional<core::gff4::File> file;
+
+    bool Parse(const uint8_t *data, size_t len, const char *what)
+    {
+        bytes = Copied(data, len);
+        file = core::gff4::File::Parse(bytes);
+        if (!file)
+            Fail(std::string("not a GFF4 file: ") + what);
+        return file.has_value();
+    }
+};
+
+template <class F> auto Guard(F &&body) -> decltype(body())
+{
+    try
+    {
+        return body();
+    }
+    catch (const std::exception &e)
+    {
+        Fail(e.what());
+    }
+    catch (...)
+    {
+        Fail("an unknown C++ exception");
+    }
+    return {};
+}
+
+} // namespace
+
+struct dl_index
+{
+    std::unique_ptr<core::install::Index> index;
+    std::vector<std::string> names;
+};
+
+struct dl_bytes
+{
+    std::vector<std::byte> bytes;
+};
+
+struct dl_mesh
+{
+    Parsed parsed;
+    core::model::Mesh mesh;
+    std::vector<std::string> names;
+};
+
+struct dl_model
+{
+    Parsed parsed;
+    core::model::Hierarchy hierarchy;
+    std::string name;
+    std::string meshFile;
+    struct NodeText
+    {
+        std::string name, kind, chunk, material, part;
+    };
+    std::vector<NodeText> text;
+};
+
+struct dl_room
+{
+    Parsed parsed;
+    core::level::Room room;
+    struct PartText
+    {
+        std::string name, atlas;
+    };
+    std::vector<std::string> files;
+    std::vector<std::vector<PartText>> parts;
+};
+
+struct dl_mao
+{
+    core::mao::MaterialObject mao;
+};
+
+extern "C"
+{
+
+    const char *dl_last_error(void)
+    {
+        return lastError.c_str();
+    }
+
+    // -- The install
+
+    dl_index *dl_index_build(const char *game, const char *documents, const char *cache)
+    {
+        return Guard([&]() -> dl_index * {
+            core::install::Options options;
+            options.cache = PathOf(cache);
+            auto built = core::install::Index::Build(PathOf(game), PathOf(documents), options);
+            if (!built)
+            {
+                Fail("no install read");
+                return nullptr;
+            }
+            auto out = std::make_unique<dl_index>();
+            out->names.reserve(built->Resources().size());
+            for (const auto &[name, copies] : built->Resources())
+                out->names.push_back(name);
+            out->index = std::move(built);
+            return out.release();
+        });
+    }
+
+    void dl_index_free(dl_index *index)
+    {
+        delete index;
+    }
+
+    size_t dl_index_resource_count(const dl_index *index)
+    {
+        return index->names.size();
+    }
+
+    const char *dl_index_resource_name(const dl_index *index, size_t at)
+    {
+        return at < index->names.size() ? index->names[at].c_str() : "";
+    }
+
+    dl_bytes *dl_index_read(const dl_index *index, const char *name)
+    {
+        return Guard([&]() -> dl_bytes * {
+            const auto *copies = index->index->Find(name);
+            if (!copies)
+            {
+                Fail(std::string("no resource ") + name);
+                return nullptr;
+            }
+            // The copies the game has come first; a level's own follow them, and count here as they
+            // do once the level is loaded. Another language's or campaign's never do.
+            for (const auto &copy : *copies)
+            {
+                using core::install::Unused;
+                if (copy.unused != Unused::No && copy.unused != Unused::Level)
+                    continue;
+                if (!index->index->Readable(copy))
+                    continue;
+                if (auto bytes = index->index->Read(copy))
+                    return new dl_bytes{std::move(*bytes)};
+            }
+            Fail(std::string("no readable copy of ") + name);
+            return nullptr;
+        });
+    }
+
+    const uint8_t *dl_bytes_data(const dl_bytes *bytes)
+    {
+        return reinterpret_cast<const uint8_t *>(bytes->bytes.data());
+    }
+
+    size_t dl_bytes_len(const dl_bytes *bytes)
+    {
+        return bytes->bytes.size();
+    }
+
+    void dl_bytes_free(dl_bytes *bytes)
+    {
+        delete bytes;
+    }
+
+    // -- Meshes
+
+    dl_mesh *dl_mesh_parse(const uint8_t *data, size_t len)
+    {
+        return Guard([&]() -> dl_mesh * {
+            auto out = std::make_unique<dl_mesh>();
+            if (!out->parsed.Parse(data, len, "mesh"))
+                return nullptr;
+            auto mesh = core::model::MeshOf(*out->parsed.file);
+            if (!mesh)
+            {
+                Fail("not a mesh file");
+                return nullptr;
+            }
+            out->mesh = std::move(*mesh);
+            for (const auto &chunk : out->mesh.chunks)
+                out->names.push_back(Utf8(chunk.name));
+            return out.release();
+        });
+    }
+
+    void dl_mesh_free(dl_mesh *mesh)
+    {
+        delete mesh;
+    }
+
+    uint32_t dl_mesh_chunk_count(const dl_mesh *mesh)
+    {
+        return static_cast<uint32_t>(mesh->mesh.chunks.size());
+    }
+
+    const char *dl_mesh_chunk_name(const dl_mesh *mesh, uint32_t chunk)
+    {
+        return chunk < mesh->names.size() ? mesh->names[chunk].c_str() : "";
+    }
+
+    uint32_t dl_mesh_chunk_vertex_count(const dl_mesh *mesh, uint32_t chunk)
+    {
+        return chunk < mesh->mesh.chunks.size() ? mesh->mesh.chunks[chunk].vertexCount : 0;
+    }
+
+    uint32_t dl_mesh_chunk_index_count(const dl_mesh *mesh, uint32_t chunk)
+    {
+        return chunk < mesh->mesh.chunks.size() ? mesh->mesh.chunks[chunk].indexCount : 0;
+    }
+
+    int dl_mesh_chunk_floats(const dl_mesh *mesh, uint32_t chunk, uint8_t usage, uint8_t usageIndex, float *out)
+    {
+        return Guard([&]() -> int {
+            if (chunk >= mesh->mesh.chunks.size())
+                return 0;
+            const auto &c = mesh->mesh.chunks[chunk];
+            const auto *element = c.Find(static_cast<core::model::Usage>(usage), usageIndex);
+            if (!element)
+                return 0;
+            const auto values = core::model::Floats(c, *element);
+            if (values.size() != c.vertexCount)
+            {
+                Fail("the chunk's vertices stop short");
+                return 0;
+            }
+            std::memcpy(out, values.data(), values.size() * sizeof(values[0]));
+            return 1;
+        });
+    }
+
+    int dl_mesh_chunk_format(const dl_mesh *mesh, uint32_t chunk, uint8_t usage, uint8_t usageIndex)
+    {
+        if (chunk >= mesh->mesh.chunks.size())
+            return -1;
+        const auto *element =
+            mesh->mesh.chunks[chunk].Find(static_cast<core::model::Usage>(usage), usageIndex);
+        return element ? static_cast<int>(element->format) : -1;
+    }
+
+    int dl_mesh_chunk_blend_indices(const dl_mesh *mesh, uint32_t chunk, int16_t *out)
+    {
+        return Guard([&]() -> int {
+            if (chunk >= mesh->mesh.chunks.size())
+                return 0;
+            const auto &c = mesh->mesh.chunks[chunk];
+            const auto *element = c.Find(core::model::Usage::BlendIndices);
+            if (!element)
+                return 0;
+            const auto values = core::model::Shorts(c, *element);
+            if (values.size() != c.vertexCount)
+                return 0;
+            std::memcpy(out, values.data(), values.size() * sizeof(values[0]));
+            return 1;
+        });
+    }
+
+    int dl_mesh_chunk_indices(const dl_mesh *mesh, uint32_t chunk, uint32_t *out)
+    {
+        return Guard([&]() -> int {
+            if (chunk >= mesh->mesh.chunks.size())
+                return 0;
+            const auto indices = core::model::Indices(mesh->mesh.chunks[chunk]);
+            if (indices.size() != mesh->mesh.chunks[chunk].indexCount)
+            {
+                Fail("the chunk's indices stop short");
+                return 0;
+            }
+            std::memcpy(out, indices.data(), indices.size() * sizeof(indices[0]));
+            return 1;
+        });
+    }
+
+    // -- Model hierarchies
+
+    dl_model *dl_model_parse(const uint8_t *data, size_t len)
+    {
+        return Guard([&]() -> dl_model * {
+            auto out = std::make_unique<dl_model>();
+            if (!out->parsed.Parse(data, len, "model hierarchy"))
+                return nullptr;
+            auto hierarchy = core::model::HierarchyOf(*out->parsed.file);
+            if (!hierarchy)
+            {
+                Fail("not a model hierarchy");
+                return nullptr;
+            }
+            out->hierarchy = std::move(*hierarchy);
+            out->name = Utf8(out->hierarchy.name);
+            out->meshFile = Utf8(out->hierarchy.meshFile);
+            for (const auto &node : out->hierarchy.nodes)
+            {
+                dl_model::NodeText text{Utf8(node.name), node.kind, {}, {}, {}};
+                if (node.mesh)
+                {
+                    text.chunk = Utf8(node.mesh->chunk);
+                    text.material = Utf8(node.mesh->material);
+                    text.part = Utf8(node.mesh->part);
+                }
+                out->text.push_back(std::move(text));
+            }
+            return out.release();
+        });
+    }
+
+    void dl_model_free(dl_model *model)
+    {
+        delete model;
+    }
+
+    const char *dl_model_name(const dl_model *model)
+    {
+        return model->name.c_str();
+    }
+
+    const char *dl_model_mesh_file(const dl_model *model)
+    {
+        return model->meshFile.c_str();
+    }
+
+    uint32_t dl_model_node_count(const dl_model *model)
+    {
+        return static_cast<uint32_t>(model->hierarchy.nodes.size());
+    }
+
+    int dl_model_node(const dl_model *model, uint32_t node, dl_node *out)
+    {
+        if (node >= model->hierarchy.nodes.size())
+            return 0;
+        const auto &n = model->hierarchy.nodes[node];
+        out->parent = n.parent;
+        std::memcpy(out->translation, n.translation.data(), sizeof(out->translation));
+        std::memcpy(out->rotation, n.rotation.data(), sizeof(out->rotation));
+        out->scale = n.scale.value_or(1.0f);
+        out->bone = n.bone.value_or(-1);
+        out->has_mesh = n.mesh.has_value() ? 1 : 0;
+        return 1;
+    }
+
+    const char *dl_model_node_name(const dl_model *model, uint32_t node)
+    {
+        return node < model->text.size() ? model->text[node].name.c_str() : "";
+    }
+
+    const char *dl_model_node_kind(const dl_model *model, uint32_t node)
+    {
+        return node < model->text.size() ? model->text[node].kind.c_str() : "";
+    }
+
+    const char *dl_model_node_chunk(const dl_model *model, uint32_t node)
+    {
+        return node < model->text.size() ? model->text[node].chunk.c_str() : "";
+    }
+
+    const char *dl_model_node_material(const dl_model *model, uint32_t node)
+    {
+        return node < model->text.size() ? model->text[node].material.c_str() : "";
+    }
+
+    const char *dl_model_node_part(const dl_model *model, uint32_t node)
+    {
+        return node < model->text.size() ? model->text[node].part.c_str() : "";
+    }
+
+    uint32_t dl_model_node_bones_used(const dl_model *model, uint32_t node, const int32_t **out)
+    {
+        *out = nullptr;
+        if (node >= model->hierarchy.nodes.size() || !model->hierarchy.nodes[node].mesh)
+            return 0;
+        const auto &bones = model->hierarchy.nodes[node].mesh->bonesUsed;
+        *out = bones.data();
+        return static_cast<uint32_t>(bones.size());
+    }
+
+    uint32_t dl_model_bone_count(const dl_model *model)
+    {
+        return static_cast<uint32_t>(model->hierarchy.bones.size());
+    }
+
+    int32_t dl_model_bone_node(const dl_model *model, uint32_t bone)
+    {
+        return bone < model->hierarchy.bones.size() ? model->hierarchy.bones[bone] : -1;
+    }
+
+    // -- Rooms
+
+    dl_room *dl_room_parse(const uint8_t *data, size_t len)
+    {
+        return Guard([&]() -> dl_room * {
+            auto out = std::make_unique<dl_room>();
+            if (!out->parsed.Parse(data, len, "room"))
+                return nullptr;
+            auto room = core::level::RoomOf(*out->parsed.file);
+            if (!room)
+            {
+                Fail("not a room definition");
+                return nullptr;
+            }
+            out->room = std::move(*room);
+            for (const auto &placed : out->room.models)
+            {
+                out->files.push_back(Utf8(placed.file));
+                auto &parts = out->parts.emplace_back();
+                for (const auto &part : placed.parts)
+                    parts.push_back({Utf8(part.part), Utf8(part.atlas)});
+            }
+            return out.release();
+        });
+    }
+
+    void dl_room_free(dl_room *room)
+    {
+        delete room;
+    }
+
+    void dl_room_transform(const dl_room *room, float at[3], float turn[4])
+    {
+        std::memcpy(at, room->room.at.data(), sizeof(float) * 3);
+        std::memcpy(turn, room->room.turn.data(), sizeof(float) * 4);
+    }
+
+    uint32_t dl_room_sees(const dl_room *room, const uint32_t **out)
+    {
+        *out = room->room.sees.data();
+        return static_cast<uint32_t>(room->room.sees.size());
+    }
+
+    uint32_t dl_room_model_count(const dl_room *room)
+    {
+        return static_cast<uint32_t>(room->room.models.size());
+    }
+
+    int dl_room_model(const dl_room *room, uint32_t model, dl_placed *out)
+    {
+        if (model >= room->room.models.size())
+            return 0;
+        const auto &placed = room->room.models[model];
+        std::memcpy(out->at, placed.at.data(), sizeof(out->at));
+        std::memcpy(out->turn, placed.turn.data(), sizeof(out->turn));
+        out->scale = placed.scale;
+        out->part_count = static_cast<uint32_t>(placed.parts.size());
+        return 1;
+    }
+
+    const char *dl_room_model_file(const dl_room *room, uint32_t model)
+    {
+        return model < room->files.size() ? room->files[model].c_str() : "";
+    }
+
+    const char *dl_room_part_name(const dl_room *room, uint32_t model, uint32_t part)
+    {
+        if (model >= room->parts.size() || part >= room->parts[model].size())
+            return "";
+        return room->parts[model][part].name.c_str();
+    }
+
+    const char *dl_room_part_atlas(const dl_room *room, uint32_t model, uint32_t part)
+    {
+        if (model >= room->parts.size() || part >= room->parts[model].size())
+            return "";
+        return room->parts[model][part].atlas.c_str();
+    }
+
+    int dl_room_part_offset_scale(const dl_room *room, uint32_t model, uint32_t part, float out[4])
+    {
+        if (model >= room->room.models.size() || part >= room->room.models[model].parts.size())
+            return 0;
+        std::memcpy(out, room->room.models[model].parts[part].offsetScale.data(), sizeof(float) * 4);
+        return 1;
+    }
+
+    // -- Material objects
+
+    dl_mao *dl_mao_parse(const char *text, size_t len)
+    {
+        return Guard([&]() -> dl_mao * {
+            auto mao = core::mao::Read(std::string_view(text, len));
+            if (!mao)
+            {
+                Fail("not a material object");
+                return nullptr;
+            }
+            return new dl_mao{std::move(*mao)};
+        });
+    }
+
+    void dl_mao_free(dl_mao *mao)
+    {
+        delete mao;
+    }
+
+    const char *dl_mao_material(const dl_mao *mao)
+    {
+        return mao->mao.material.c_str();
+    }
+
+    const char *dl_mao_semantic(const dl_mao *mao)
+    {
+        return mao->mao.defaultSemantic.c_str();
+    }
+
+    uint32_t dl_mao_texture_count(const dl_mao *mao)
+    {
+        return static_cast<uint32_t>(mao->mao.textures.size());
+    }
+
+    const char *dl_mao_texture_slot(const dl_mao *mao, uint32_t at)
+    {
+        return at < mao->mao.textures.size() ? mao->mao.textures[at].slot.c_str() : "";
+    }
+
+    const char *dl_mao_texture_resource(const dl_mao *mao, uint32_t at)
+    {
+        return at < mao->mao.textures.size() ? mao->mao.textures[at].resource.c_str() : "";
+    }
+
+    uint32_t dl_mao_parameter_count(const dl_mao *mao)
+    {
+        return static_cast<uint32_t>(mao->mao.parameters.size());
+    }
+
+    const char *dl_mao_parameter_type(const dl_mao *mao, uint32_t at)
+    {
+        return at < mao->mao.parameters.size() ? mao->mao.parameters[at].type.c_str() : "";
+    }
+
+    const char *dl_mao_parameter_name(const dl_mao *mao, uint32_t at)
+    {
+        return at < mao->mao.parameters.size() ? mao->mao.parameters[at].name.c_str() : "";
+    }
+
+    const char *dl_mao_parameter_value(const dl_mao *mao, uint32_t at)
+    {
+        return at < mao->mao.parameters.size() ? mao->mao.parameters[at].value.c_str() : "";
+    }
+
+} // extern "C"

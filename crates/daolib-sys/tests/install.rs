@@ -1,0 +1,74 @@
+//! The shim over this machine's install: skipped where there is none
+//! (PARAGON_GAME names another).
+
+use daolib_sys::{Index, Mao, Mesh, Model, Room, Usage};
+use std::path::PathBuf;
+
+fn game() -> Option<PathBuf> {
+    let path = std::env::var("PARAGON_GAME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins"));
+    path.join("bin_ship").exists().then_some(path)
+}
+
+#[test]
+fn a_room_its_models_meshes_and_materials() {
+    let Some(game) = game() else { return };
+    let cache = std::env::temp_dir().join("paragon-index");
+    let index = Index::build(&game, None, Some(&cache)).expect("index");
+    assert!(index.names().count() > 200_000);
+
+    // Denerim's market: one of its outdoor tiles, a room like any other.
+    let room = Room::parse(&index.read("den000d_2_3_0.rml").expect("room")).expect("parse room");
+    let models = room.models();
+    assert!(!models.is_empty());
+    let placed = &models[0];
+    println!(
+        "{} models; first {} at {:?}, {} lightmapped parts",
+        models.len(),
+        placed.file,
+        placed.at,
+        placed.parts.len()
+    );
+
+    let model = Model::parse(&index.read(&format!("{}.mmh", placed.file)).expect("mmh")).expect("parse mmh");
+    let nodes = model.nodes();
+    let mesh_node = nodes.iter().find_map(|n| n.mesh.as_ref()).expect("a mesh node");
+    println!(
+        "model {} -> {} ({} nodes), chunk {} material {}",
+        model.name(),
+        model.mesh_file(),
+        nodes.len(),
+        mesh_node.chunk,
+        mesh_node.material
+    );
+
+    let mesh_name = model.mesh_file();
+    let mesh_name = if mesh_name.contains('.') {
+        mesh_name
+    } else {
+        format!("{mesh_name}.msh")
+    };
+    let mesh = Mesh::parse(&index.read(&mesh_name).expect("msh")).expect("parse msh");
+    let chunk = (0..mesh.chunk_count())
+        .find(|&c| mesh.chunk_name(c).eq_ignore_ascii_case(&mesh_node.chunk))
+        .expect("the chunk");
+    let positions = mesh.floats(chunk, Usage::Position, 0).expect("positions");
+    let indices = mesh.indices(chunk).expect("indices");
+    assert_eq!(indices.len() % 3, 0);
+    assert!(indices.iter().all(|&i| (i as usize) < positions.len()));
+    println!(
+        "chunk {}: {} vertices, {} triangles",
+        mesh.chunk_name(chunk),
+        positions.len(),
+        indices.len() / 3
+    );
+
+    let mao = Mao::parse(&index.read(&format!("{}.mao", mesh_node.material)).expect("mao")).expect("parse mao");
+    println!(
+        "material {} semantic {:?} textures {:?}",
+        mao.material(),
+        mao.semantic(),
+        mao.textures()
+    );
+}

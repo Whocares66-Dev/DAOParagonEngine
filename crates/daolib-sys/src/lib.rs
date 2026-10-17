@@ -1,0 +1,468 @@
+//! DAOLib's core (the game's file formats, read in C++ by lib-agent's
+//! `src/dao/core`) through Paragon's C ABI shim, `native/daolib_shim.h`.
+//!
+//! [`ffi`] is the shim as declared there; the rest are owning wrappers, one per
+//! handle, freed on drop. The core's types never cross: each wrapper copies what
+//! it gives out into Rust values.
+
+use std::ffi::{CStr, CString, c_char};
+use std::path::Path;
+
+/// The shim's functions, as `native/daolib_shim.h` declares them.
+pub mod ffi {
+    use std::ffi::c_char;
+
+    #[repr(C)]
+    pub struct Opaque {
+        _private: [u8; 0],
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default)]
+    pub struct dl_node {
+        pub parent: i32,
+        pub translation: [f32; 3],
+        pub rotation: [f32; 4],
+        pub scale: f32,
+        pub bone: i32,
+        pub has_mesh: i32,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default)]
+    pub struct dl_placed {
+        pub at: [f32; 3],
+        pub turn: [f32; 4],
+        pub scale: f32,
+        pub part_count: u32,
+    }
+
+    pub type Index = Opaque;
+    pub type Bytes = Opaque;
+    pub type Mesh = Opaque;
+    pub type Model = Opaque;
+    pub type Room = Opaque;
+    pub type Mao = Opaque;
+
+    unsafe extern "C" {
+        pub fn dl_last_error() -> *const c_char;
+
+        pub fn dl_index_build(game: *const c_char, documents: *const c_char, cache: *const c_char) -> *mut Index;
+        pub fn dl_index_free(index: *mut Index);
+        pub fn dl_index_resource_count(index: *const Index) -> usize;
+        pub fn dl_index_resource_name(index: *const Index, at: usize) -> *const c_char;
+        pub fn dl_index_read(index: *const Index, name: *const c_char) -> *mut Bytes;
+        pub fn dl_bytes_data(bytes: *const Bytes) -> *const u8;
+        pub fn dl_bytes_len(bytes: *const Bytes) -> usize;
+        pub fn dl_bytes_free(bytes: *mut Bytes);
+
+        pub fn dl_mesh_parse(data: *const u8, len: usize) -> *mut Mesh;
+        pub fn dl_mesh_free(mesh: *mut Mesh);
+        pub fn dl_mesh_chunk_count(mesh: *const Mesh) -> u32;
+        pub fn dl_mesh_chunk_name(mesh: *const Mesh, chunk: u32) -> *const c_char;
+        pub fn dl_mesh_chunk_vertex_count(mesh: *const Mesh, chunk: u32) -> u32;
+        pub fn dl_mesh_chunk_index_count(mesh: *const Mesh, chunk: u32) -> u32;
+        pub fn dl_mesh_chunk_floats(mesh: *const Mesh, chunk: u32, usage: u8, usage_index: u8, out: *mut f32) -> i32;
+        pub fn dl_mesh_chunk_format(mesh: *const Mesh, chunk: u32, usage: u8, usage_index: u8) -> i32;
+        pub fn dl_mesh_chunk_blend_indices(mesh: *const Mesh, chunk: u32, out: *mut i16) -> i32;
+        pub fn dl_mesh_chunk_indices(mesh: *const Mesh, chunk: u32, out: *mut u32) -> i32;
+
+        pub fn dl_model_parse(data: *const u8, len: usize) -> *mut Model;
+        pub fn dl_model_free(model: *mut Model);
+        pub fn dl_model_name(model: *const Model) -> *const c_char;
+        pub fn dl_model_mesh_file(model: *const Model) -> *const c_char;
+        pub fn dl_model_node_count(model: *const Model) -> u32;
+        pub fn dl_model_node(model: *const Model, node: u32, out: *mut dl_node) -> i32;
+        pub fn dl_model_node_name(model: *const Model, node: u32) -> *const c_char;
+        pub fn dl_model_node_kind(model: *const Model, node: u32) -> *const c_char;
+        pub fn dl_model_node_chunk(model: *const Model, node: u32) -> *const c_char;
+        pub fn dl_model_node_material(model: *const Model, node: u32) -> *const c_char;
+        pub fn dl_model_node_part(model: *const Model, node: u32) -> *const c_char;
+        pub fn dl_model_node_bones_used(model: *const Model, node: u32, out: *mut *const i32) -> u32;
+        pub fn dl_model_bone_count(model: *const Model) -> u32;
+        pub fn dl_model_bone_node(model: *const Model, bone: u32) -> i32;
+
+        pub fn dl_room_parse(data: *const u8, len: usize) -> *mut Room;
+        pub fn dl_room_free(room: *mut Room);
+        pub fn dl_room_transform(room: *const Room, at: *mut f32, turn: *mut f32);
+        pub fn dl_room_sees(room: *const Room, out: *mut *const u32) -> u32;
+        pub fn dl_room_model_count(room: *const Room) -> u32;
+        pub fn dl_room_model(room: *const Room, model: u32, out: *mut dl_placed) -> i32;
+        pub fn dl_room_model_file(room: *const Room, model: u32) -> *const c_char;
+        pub fn dl_room_part_name(room: *const Room, model: u32, part: u32) -> *const c_char;
+        pub fn dl_room_part_atlas(room: *const Room, model: u32, part: u32) -> *const c_char;
+        pub fn dl_room_part_offset_scale(room: *const Room, model: u32, part: u32, out: *mut f32) -> i32;
+
+        pub fn dl_mao_parse(text: *const c_char, len: usize) -> *mut Mao;
+        pub fn dl_mao_free(mao: *mut Mao);
+        pub fn dl_mao_material(mao: *const Mao) -> *const c_char;
+        pub fn dl_mao_semantic(mao: *const Mao) -> *const c_char;
+        pub fn dl_mao_texture_count(mao: *const Mao) -> u32;
+        pub fn dl_mao_texture_slot(mao: *const Mao, at: u32) -> *const c_char;
+        pub fn dl_mao_texture_resource(mao: *const Mao, at: u32) -> *const c_char;
+        pub fn dl_mao_parameter_count(mao: *const Mao) -> u32;
+        pub fn dl_mao_parameter_type(mao: *const Mao, at: u32) -> *const c_char;
+        pub fn dl_mao_parameter_name(mao: *const Mao, at: u32) -> *const c_char;
+        pub fn dl_mao_parameter_value(mao: *const Mao, at: u32) -> *const c_char;
+    }
+}
+
+/// A failure the shim reported, with its sentence.
+#[derive(Debug, Clone)]
+pub struct Error(pub String);
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Error {}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+fn last_error() -> Error {
+    Error(text(unsafe { ffi::dl_last_error() }))
+}
+
+fn text(p: *const c_char) -> String {
+    if p.is_null() {
+        return String::new();
+    }
+    unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned()
+}
+
+fn c_path(path: Option<&Path>) -> CString {
+    CString::new(path.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()).unwrap_or_default()
+}
+
+macro_rules! handle {
+    ($name:ident, $raw:ty, $free:path) => {
+        pub struct $name(*mut $raw);
+        // Each handle is immutable after it's made, and the core reads it without shared state.
+        unsafe impl Send for $name {}
+        unsafe impl Sync for $name {}
+        impl Drop for $name {
+            fn drop(&mut self) {
+                unsafe { $free(self.0) }
+            }
+        }
+    };
+}
+
+handle!(Index, ffi::Index, ffi::dl_index_free);
+handle!(Mesh, ffi::Mesh, ffi::dl_mesh_free);
+handle!(Model, ffi::Model, ffi::dl_model_free);
+handle!(Room, ffi::Room, ffi::dl_room_free);
+handle!(Mao, ffi::Mao, ffi::dl_mao_free);
+
+impl Index {
+    /// Reads an install: every source, every archive's directory, in the game's order.
+    /// `cache` keeps the directories between runs (seconds saved each start).
+    pub fn build(game: &Path, documents: Option<&Path>, cache: Option<&Path>) -> Result<Self> {
+        let (g, d, c) = (c_path(Some(game)), c_path(documents), c_path(cache));
+        let raw = unsafe { ffi::dl_index_build(g.as_ptr(), d.as_ptr(), c.as_ptr()) };
+        if raw.is_null() {
+            Err(last_error())
+        } else {
+            Ok(Self(raw))
+        }
+    }
+
+    /// Every resource's name, lower case, sorted.
+    pub fn names(&self) -> impl Iterator<Item = String> + '_ {
+        let count = unsafe { ffi::dl_index_resource_count(self.0) };
+        (0..count).map(move |i| text(unsafe { ffi::dl_index_resource_name(self.0, i) }))
+    }
+
+    /// The bytes of the copy the game takes (a level's own copies count).
+    pub fn read(&self, name: &str) -> Result<Vec<u8>> {
+        let name = CString::new(name).map_err(|_| Error("a name with a NUL".into()))?;
+        let raw = unsafe { ffi::dl_index_read(self.0, name.as_ptr()) };
+        if raw.is_null() {
+            return Err(last_error());
+        }
+        let bytes = unsafe { std::slice::from_raw_parts(ffi::dl_bytes_data(raw), ffi::dl_bytes_len(raw)) }.to_vec();
+        unsafe { ffi::dl_bytes_free(raw) };
+        Ok(bytes)
+    }
+}
+
+/// D3DDECLUSAGE: what a vertex element is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Usage {
+    Position = 0,
+    BlendWeight = 1,
+    BlendIndices = 2,
+    Normal = 3,
+    TexCoord = 5,
+    Tangent = 6,
+    Binormal = 7,
+    Color = 10,
+}
+
+impl Mesh {
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
+        let raw = unsafe { ffi::dl_mesh_parse(bytes.as_ptr(), bytes.len()) };
+        if raw.is_null() {
+            Err(last_error())
+        } else {
+            Ok(Self(raw))
+        }
+    }
+
+    pub fn chunk_count(&self) -> u32 {
+        unsafe { ffi::dl_mesh_chunk_count(self.0) }
+    }
+
+    pub fn chunk_name(&self, chunk: u32) -> String {
+        text(unsafe { ffi::dl_mesh_chunk_name(self.0, chunk) })
+    }
+
+    pub fn vertex_count(&self, chunk: u32) -> u32 {
+        unsafe { ffi::dl_mesh_chunk_vertex_count(self.0, chunk) }
+    }
+
+    /// An element's value per vertex as four floats, or None if the chunk has none.
+    pub fn floats(&self, chunk: u32, usage: Usage, usage_index: u8) -> Option<Vec<[f32; 4]>> {
+        let mut out = vec![[0f32; 4]; self.vertex_count(chunk) as usize];
+        let ok = unsafe { ffi::dl_mesh_chunk_floats(self.0, chunk, usage as u8, usage_index, out.as_mut_ptr().cast()) };
+        (ok != 0).then_some(out)
+    }
+
+    /// An element's D3DDECLTYPE, or None if the chunk has none.
+    pub fn format(&self, chunk: u32, usage: Usage, usage_index: u8) -> Option<u8> {
+        u8::try_from(unsafe { ffi::dl_mesh_chunk_format(self.0, chunk, usage as u8, usage_index) }).ok()
+    }
+
+    pub fn blend_indices(&self, chunk: u32) -> Option<Vec<[i16; 4]>> {
+        let mut out = vec![[0i16; 4]; self.vertex_count(chunk) as usize];
+        let ok = unsafe { ffi::dl_mesh_chunk_blend_indices(self.0, chunk, out.as_mut_ptr().cast()) };
+        (ok != 0).then_some(out)
+    }
+
+    /// The chunk's triangles, three indices each into its own vertices.
+    pub fn indices(&self, chunk: u32) -> Result<Vec<u32>> {
+        let mut out = vec![0u32; unsafe { ffi::dl_mesh_chunk_index_count(self.0, chunk) } as usize];
+        let ok = unsafe { ffi::dl_mesh_chunk_indices(self.0, chunk, out.as_mut_ptr()) };
+        if ok != 0 { Ok(out) } else { Err(last_error()) }
+    }
+}
+
+/// A node of a model's tree.
+#[derive(Clone, Debug)]
+pub struct Node {
+    pub name: String,
+    pub kind: String,
+    pub parent: Option<usize>,
+    pub translation: [f32; 3],
+    pub rotation: [f32; 4],
+    pub scale: f32,
+    pub bone: Option<u32>,
+    pub mesh: Option<MeshRef>,
+}
+
+/// A mesh node's chunk, material and bones.
+#[derive(Clone, Debug)]
+pub struct MeshRef {
+    pub chunk: String,
+    pub material: String,
+    pub part: String,
+    pub bones_used: Vec<i32>,
+}
+
+impl Model {
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
+        let raw = unsafe { ffi::dl_model_parse(bytes.as_ptr(), bytes.len()) };
+        if raw.is_null() {
+            Err(last_error())
+        } else {
+            Ok(Self(raw))
+        }
+    }
+
+    pub fn name(&self) -> String {
+        text(unsafe { ffi::dl_model_name(self.0) })
+    }
+
+    /// The .msh the model's chunks are in, as the file names it.
+    pub fn mesh_file(&self) -> String {
+        text(unsafe { ffi::dl_model_mesh_file(self.0) })
+    }
+
+    /// The nodes in the file's order, each before its children.
+    pub fn nodes(&self) -> Vec<Node> {
+        let count = unsafe { ffi::dl_model_node_count(self.0) };
+        (0..count)
+            .map(|i| {
+                let mut raw = ffi::dl_node::default();
+                unsafe { ffi::dl_model_node(self.0, i, &mut raw) };
+                let mesh = (raw.has_mesh != 0).then(|| {
+                    let mut bones: *const i32 = std::ptr::null();
+                    let n = unsafe { ffi::dl_model_node_bones_used(self.0, i, &mut bones) };
+                    MeshRef {
+                        chunk: text(unsafe { ffi::dl_model_node_chunk(self.0, i) }),
+                        material: text(unsafe { ffi::dl_model_node_material(self.0, i) }),
+                        part: text(unsafe { ffi::dl_model_node_part(self.0, i) }),
+                        bones_used: if n == 0 {
+                            Vec::new()
+                        } else {
+                            unsafe { std::slice::from_raw_parts(bones, n as usize) }.to_vec()
+                        },
+                    }
+                });
+                Node {
+                    name: text(unsafe { ffi::dl_model_node_name(self.0, i) }),
+                    kind: text(unsafe { ffi::dl_model_node_kind(self.0, i) }),
+                    parent: usize::try_from(raw.parent).ok(),
+                    translation: raw.translation,
+                    rotation: raw.rotation,
+                    scale: raw.scale,
+                    bone: u32::try_from(raw.bone).ok(),
+                    mesh,
+                }
+            })
+            .collect()
+    }
+
+    /// Each bone's node, None for a bone no node carries.
+    pub fn bones(&self) -> Vec<Option<usize>> {
+        let count = unsafe { ffi::dl_model_bone_count(self.0) };
+        (0..count)
+            .map(|b| usize::try_from(unsafe { ffi::dl_model_bone_node(self.0, b) }).ok())
+            .collect()
+    }
+}
+
+/// A lightmapped part of a placed model.
+#[derive(Clone, Debug)]
+pub struct LightmapPart {
+    pub part: String,
+    pub atlas: String,
+    /// u and v offset, u and v scale into the atlas.
+    pub offset_scale: [f32; 4],
+}
+
+/// A model placed in a room.
+#[derive(Clone, Debug)]
+pub struct Placed {
+    pub file: String,
+    pub at: [f32; 3],
+    pub turn: [f32; 4],
+    pub scale: f32,
+    pub parts: Vec<LightmapPart>,
+}
+
+impl Room {
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
+        let raw = unsafe { ffi::dl_room_parse(bytes.as_ptr(), bytes.len()) };
+        if raw.is_null() {
+            Err(last_error())
+        } else {
+            Ok(Self(raw))
+        }
+    }
+
+    /// The room's place and turn (x, y, z, w) in the level.
+    pub fn transform(&self) -> ([f32; 3], [f32; 4]) {
+        let (mut at, mut turn) = ([0f32; 3], [0f32; 4]);
+        unsafe { ffi::dl_room_transform(self.0, at.as_mut_ptr(), turn.as_mut_ptr()) };
+        (at, turn)
+    }
+
+    /// The numbers of the rooms seen from this one.
+    pub fn sees(&self) -> Vec<u32> {
+        let mut p: *const u32 = std::ptr::null();
+        let n = unsafe { ffi::dl_room_sees(self.0, &mut p) };
+        if n == 0 {
+            Vec::new()
+        } else {
+            unsafe { std::slice::from_raw_parts(p, n as usize) }.to_vec()
+        }
+    }
+
+    pub fn models(&self) -> Vec<Placed> {
+        let count = unsafe { ffi::dl_room_model_count(self.0) };
+        (0..count)
+            .map(|m| {
+                let mut raw = ffi::dl_placed::default();
+                unsafe { ffi::dl_room_model(self.0, m, &mut raw) };
+                let parts = (0..raw.part_count)
+                    .map(|p| {
+                        let mut offset_scale = [0f32, 0., 1., 1.];
+                        unsafe { ffi::dl_room_part_offset_scale(self.0, m, p, offset_scale.as_mut_ptr()) };
+                        LightmapPart {
+                            part: text(unsafe { ffi::dl_room_part_name(self.0, m, p) }),
+                            atlas: text(unsafe { ffi::dl_room_part_atlas(self.0, m, p) }),
+                            offset_scale,
+                        }
+                    })
+                    .collect();
+                Placed {
+                    file: text(unsafe { ffi::dl_room_model_file(self.0, m) }),
+                    at: raw.at,
+                    turn: raw.turn,
+                    scale: raw.scale,
+                    parts,
+                }
+            })
+            .collect()
+    }
+}
+
+/// A texture in a material's slot.
+#[derive(Clone, Debug)]
+pub struct MaoTexture {
+    pub slot: String,
+    pub resource: String,
+}
+
+/// A material's parameter, as written.
+#[derive(Clone, Debug)]
+pub struct MaoParameter {
+    pub kind: String,
+    pub name: String,
+    pub value: String,
+}
+
+impl Mao {
+    pub fn parse(text_bytes: &[u8]) -> Result<Self> {
+        let raw = unsafe { ffi::dl_mao_parse(text_bytes.as_ptr().cast(), text_bytes.len()) };
+        if raw.is_null() {
+            Err(last_error())
+        } else {
+            Ok(Self(raw))
+        }
+    }
+
+    /// The material definition it uses: "Character.mat".
+    pub fn material(&self) -> String {
+        text(unsafe { ffi::dl_mao_material(self.0) })
+    }
+
+    pub fn semantic(&self) -> String {
+        text(unsafe { ffi::dl_mao_semantic(self.0) })
+    }
+
+    pub fn textures(&self) -> Vec<MaoTexture> {
+        let count = unsafe { ffi::dl_mao_texture_count(self.0) };
+        (0..count)
+            .map(|i| MaoTexture {
+                slot: text(unsafe { ffi::dl_mao_texture_slot(self.0, i) }),
+                resource: text(unsafe { ffi::dl_mao_texture_resource(self.0, i) }),
+            })
+            .collect()
+    }
+
+    pub fn parameters(&self) -> Vec<MaoParameter> {
+        let count = unsafe { ffi::dl_mao_parameter_count(self.0) };
+        (0..count)
+            .map(|i| MaoParameter {
+                kind: text(unsafe { ffi::dl_mao_parameter_type(self.0, i) }),
+                name: text(unsafe { ffi::dl_mao_parameter_name(self.0, i) }),
+                value: text(unsafe { ffi::dl_mao_parameter_value(self.0, i) }),
+            })
+            .collect()
+    }
+}

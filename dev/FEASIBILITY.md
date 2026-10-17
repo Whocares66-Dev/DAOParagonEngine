@@ -1,0 +1,147 @@
+# Feasibility: Dragon Age: Origins reimplemented in Bevy
+
+Started 2026-10-17 by paragon-agent. The question: can DA:O be rebuilt on Bevy (64-bit, deferred and clustered rendering, a modern frame), reaching feature parity with the game before improving on it? This page is the answer as it stands, the evidence for each part, and the order of work. It is kept current as the loop goes on.
+
+Markdown here is not hard-wrapped: one line per paragraph or list item.
+
+## The verdict so far
+
+**Feasible, with the scripts' engine commands as the long pole.** The data side is in far better shape than for most reimplementations: nearly every file format is GFF4, which DAOLib's core already reads generically, and the formats that need semantics (models, rooms, lightmaps, materials, textures, tables, talk tables, conversations, templates, the resource order) are read and tested in C++ that builds 64-bit. Outdoor terrain is baked into ordinary meshes, so there's no terrain engine to rebuild. The game logic is mostly scripts (2,913 compiled `.ncs`, with the toolset's source for 2,101), so parity is a script VM plus 827 engine commands done faithfully, plus the engine systems those commands drive (movement, the command queue, combat timing, effects, perception, dialogue, cutscenes). That is a lot of work, but it's well-bounded and checkable: every command has an address in the exe, a signature in `script.ldf`, and a running game next to it (Eluvian) to compare against.
+
+Four parts carry real risk, in order: the 827 commands' behaviour (volume, not mystery); the Scaleform UI (68 Flash 8 movies, AS2, which Ruffle should run, with Scaleform's extensions to supply); SpeedTree 4 trees (`.spt`, a proprietary binary nobody here has read); and the `.fxe` facial animation (67,141 files, a BioWare format, `BIOE`). None of them blocks the early milestones.
+
+## What we start with
+
+- **DAOLib's core** (`C:\project\DAOLib\src\dao\core`, lib-agent's, GPLv3, x86 and x64, tested and mutation-tested): ERF 2.0 and 2.2, the install's every copy of a resource in the game's own order (read in the exe), GFF4 and GFF3, GDA and the M2DA merge, talk tables, conversations, DDS, models (`.mmh` node tree, bones, materials; `.msh` every vertex element; written back too), rooms (`.rml`: placed models, lightmap atlas parts, probes), `.mor` head morphs, `.mao` materials, light probes, ray casts, the sky block. Paragon links it through a C ABI shim of its own (lib-agent, 2026-10-17: the shim lives here and changes with the Rust, core stays a C++ API).
+- **ghilana** (eluvian-agent's, `C:\project\ghilana-build\build\ghilana-release\ghilana.exe`): those readers as MCP tools and `--call` from a shell. It's how the census below was taken.
+- **Eluvian** (eluvian-agent's): the running game over MCP. It's the oracle: whatever Paragon does can be compared with what the game does with the same save, area and command.
+- **Ghidra** with DAOLib's project and names (`ghidra-dao`, port 8090; start it with DAOLib's `tools\ghidra-mcp.ps1`, one user of the project at a time), `tools\daoexe.py` in DAOLib and the address library for quick reading, and 7,568 named IDs (`addrlib.py lookup`).
+- **DAOLib's engine notes**: `dev/SCRIPT_COMMANDS.md` (all 827 commands with their engine backends), `MESSAGE_HANDLERS.md` (314), `AI.md`, `GUI.md` (the movies' calls both ways), `SAVES.md`, `FILES.md`, `TOOLSET.md` (script sources), `TURN_BASED.md` (pause, the command queue), and `src/dao/*.h` for engine behaviour read so far (pathfinding, camera, effects' clock, combat reach).
+- **xoreos** (`C:\Modding\xoreos`, GPLv3): a DAO area and model loader and a script interpreter with 103 of 863 functions. Useful for NCS's opcodes and as a second account of formats; it decodes no DAO animation.
+- **elgara-agent's DAOElgaraShaders**: the game's D3D9 renderer as read and patched, its compiled shaders turned back into HLSL (`tools/shader_hlsl.py`), and what each material is made of. The reference for parity in rendering.
+
+## The game's content (GOG install, 2026-10-17)
+
+235,316 resources across 10,612 archives (ghilana's index), plus FMOD banks and Bink movies on disk. By type:
+
+| Type | Count | Format | Read today |
+|---|---|---|---|
+| `.fxe` facial animation / lip sync | 67,141 | `BIOE` binary | no |
+| `.dds` textures | 40,358 | DDS | yes (core) |
+| `.mmh` model hierarchies | 19,117 | GFF4 `MMH` | yes |
+| `.phy` collision | 19,090 | GFF4 `PHY`: the model's node tree with collision objects (type, density, group) | generic GFF4 only |
+| `.msh` meshes | 13,492 | GFF4 `MESH` | yes |
+| `.mao` materials | 10,602 | XML | yes |
+| `.rml` rooms | 9,553 | GFF4 `RML` | yes (models, lightmaps, probes) |
+| `.ani` animations | 5,789 | GFF4 `ANI`: channels per node (`eyelookat_rotation`), keys with a 16-bit time (65535 = the end) and a packed 64-bit value | generic only; packing unread |
+| `.gad`, `.evt`, `.anb` | 5,789 / 4,165 / 1,589 | GFF4: animation data, animation events (footsteps, hits), blend trees | generic only |
+| `.cut` + `.cub` cutscenes | 3,700 each | GFF4 `CUT`, `ANBT` | generic only |
+| `.gda` tables | 3,521 | GFF4 | yes, merged |
+| `.utc` `.utp` `.uti` `.utt` `.utm` templates | 3,471 / 2,806 / 2,199 / 947 / 72 | GFF3 | yes |
+| `.ncs` compiled scripts | 2,913 | `NCS V1.0`, NWN's bytecode family | no (xoreos has an interpreter) |
+| `.dlg` conversations | 1,840 | GFF4 | yes |
+| `.mor` morphs | 1,651 | GFF4 | yes |
+| `.tlk` talk tables | 1,484 | GFF4 | yes |
+| `.plo` plots | 1,401 | GFF4 | generic |
+| `.stg` cutscene stages | 700 | GFF4 `STG` | generic |
+| `.spt` SpeedTree | 685 | SpeedTree 4 binary (`__IdvSpt`) | no |
+| `.pwk` placeable walkmeshes | 618 | GFF4 `PWK` | generic |
+| `.fxo` compiled shaders | 571 | D3D9 effects | elgara-agent decompiles them |
+| `.tnt` tints, `.mal` material libraries, `.mtx` probes (text), `.wnd` wind | 441 / 252 / 955 / 115 | GFF4 / text | generic |
+| `.are` areas, `.arl` area layouts | 349 / 213 | GFF3 `ARE V3.2` / GFF4 `ARL` (2.9 MB for Denerim) | generic |
+| `.gfx` UI movies | 68 | Scaleform GFx, `CFX` v8: a zlib-compressed Flash 8 SWF, AS2 | the patching side (core's `GfxMovie`) |
+| `.fsb` sound banks | 9,052 on disk | FMOD Ex FSB4: MPEG (most) and IMA ADPCM | no |
+| `.fev` sound events | 9,020 on disk | FMOD Designer event data | no |
+| `.bik` movies | 85 on disk | Bink 1 | no (FFmpeg decodes it) |
+
+A level on disk, Denerim's market (`env/den000d/`): an `.arl` layout beside the folder, one `.rim` with the base room and 113 `.rml` rooms in a grid named `den000d_<x>_<y>_<0|1>` (the outdoor terrain, cut in tiles, each its own meshes and `.phy`), a `.gpu.rim` of 140 lightmap textures, per-tile `.rim`/`.gpu.rim` pairs, three `.spt` trees, a `.wnd`. The terrain is meshes and lightmaps like any room: Paragon needs no heightfield engine for parity.
+
+## Decisions
+
+- **Bevy pinned** (the user, 2026-10-17: "we can pin bevy"): `=0.20.0` from crates.io, the release of 2026-10-08, which ecosystem crates (Avian, Ruffle's integrations) target. `c:\modding\bevy` is read at its `v0.20.0` tag (`git show v0.20.0:<path>`), not built from. A move to a later release is a deliberate step of its own.
+- **Hard formats wait** (the user, 2026-10-17: "skip stuff like trees if they're too hard for now"): SpeedTree, `.fxe` faces and FEV events get a placeholder (no trees, a still face, a bank's first sound) and a line in this page; the work goes on around them.
+- **Original saves are imported, not written** (the user, 2026-10-17: "testing against an og game save is probably useful"). A `.das` loads into Paragon: the plain data (plots, variables, journal, party, inventory, the player), the areas' saved state over their templates, the effects and pending events Paragon understands, and a log of what it dropped. The same save loaded in the game through Eluvian is the comparison. Paragon's object ids, effects and event queue follow the save's model from the start, so the import stays a mapping. Paragon writes its own saves; the game's format is for later.
+- **The shipped `.ncs` runs** (paragon-agent, 2026-10-17): the bytecode is what the game runs and what mods ship. The toolset's `.nss` sources are for reading and tests.
+- **The main campaign first** (paragon-agent, 2026-10-17). Awakening and the DLC come through the same resource order (core's `install::Index` with a campaign), and are checked after.
+
+## The parts, one by one
+
+Effort is a rough size for one agent, given the readers. Risk is the chance of being stuck, not the size.
+
+| Part | The game uses | Known | Bevy approach | Effort | Risk |
+|---|---|---|---|---|---|
+| Resources | ERF/RIM, the install's order, add-ins, overrides | all (core `Install`) | an `AssetReader` for a `dao://` source over the shim | small | low |
+| Static meshes | `.mmh`/`.msh` | all | `Mesh` from the chunks; Z up turned to Y up at the root | small | low |
+| Textures | DDS (DXT1/5, A4R4G4B4) | all | Bevy reads DDS natively; core for the odd formats | small | low |
+| Materials | `.mao` naming a shader family + textures + parameters | `.mao` read; shader families on elgara's side | `StandardMaterial` first, then an `ExtendedMaterial` per family (lightmapped, skin, hair, eye, terrain blend, water, glow) | medium | medium |
+| Lighting | baked lightmaps for static geometry, probes for movers, a few dynamic lights, one shadowing light | lightmaps and probes read | lightmap UV2 + Bevy's `Lightmap`; probes as irradiance volumes / SH; deferred + clustered lights for the dynamic ones | medium | low |
+| Areas | `.are` (GFF3), `.arl`, rooms, placed objects from templates | rooms only | one entity tree per area; rooms streamed by portals/grid | medium | low (lib-agent takes the reader) |
+| Skinned characters | bones in `.mmh`, 67-bone palettes, head morphs, tints | all but tints | Bevy skinning; morphs as morph targets or baked per character | medium | low |
+| Animation | `.ani` channels, `.anb` blend trees, `.evt` events, `.gad` | containers only; the key packing and blending are unread | `AnimationClip` from decoded channels; `AnimationGraph` for blend trees; events as observers | medium | medium |
+| Collision and picking | `.phy` collision objects (PhysX 2.x), `.pwk` | containers only | Avian (or Rapier): trimesh/convex colliders from `.phy`; ray casts for picking and line of sight | medium | medium |
+| Pathfinding | a walkmesh searched by a hierarchical A* (`Pathfinding::` environments) | runtime read in the exe (DAOLib `World.h`); the walkmesh's source on disk unread | a navmesh from the same data, the engine's search rules (corner cutting, door blocks) | medium | medium |
+| Scripts | `.ncs` bytecode, 827 commands, events per object | VM stack, commands' addresses/signatures/backends; NCS format via xoreos | a Rust VM (NCS); commands as Rust functions in families; events through ECS | large (VM small, commands large) | medium |
+| Command queue, movement, combat timing | engine C++ under the scripts | partly (DAOLib's TURN_BASED.md, Attack.h, SubActions.h, Animation.h) | ECS systems, each checked against Eluvian | large | medium |
+| Effects, abilities, AI | scripts + data tables, with engine clocks | effects' clock read; the rules are scripts | follows from the VM | medium | low |
+| Dialogue | `.dlg`, conditions and actions as scripts, VO, cameras | file read; flow read in part | a dialogue runner over core's `Conversation` | medium | low |
+| Cutscenes | `.cut` + `.cub` + `.stg` | nothing | a timeline player over Bevy animation | medium | medium |
+| UI | 68 Scaleform movies, AS2, `ExternalInterface`/fscommand to the game, images by `img://` | the call surface (DAOLib `GUI.md`) | Ruffle (Rust, AS2, wgpu) rendering into a texture; Scaleform's extension tags and image loader supplied; the game's side of each call reimplemented | large | high |
+| Audio | FMOD Ex: FSB4 banks (MPEG, IMA ADPCM), FEV events | nothing | decode FSB ourselves (symphonia for MPEG) and play through Bevy's audio or Kira; the FEV event data (layers, randomisation, parameters) read | medium | medium |
+| Facial animation | `.fxe` (`BIOE`) per VO line | nothing | read the format; drive the face bones | medium | high |
+| Trees | SpeedTree 4 `.spt` | the runtime light binding only (DAOLib #147) | read `.spt` (Oblivion's community has worked on SpeedTree 4 files) and build branch/frond/leaf meshes; billboards | medium | high |
+| Video | Bink 1 | nothing | FFmpeg's Bink decoder into a texture | small | low |
+| Saves | `.das` (GFF4) | read (`tools/gff4.py`, DAOLib `SAVES.md`) | read the game's saves; write our own first, the game's format later | medium | medium |
+
+## Architecture
+
+- **A Rust workspace in this repo**, Bevy from `c:\modding\bevy` (0.20-dev main) by path, so changes to Bevy can be tried in place.
+- **`daolib-sys`**: the C ABI shim (`native/`, C++ calling core) built by CMake with vcpkg's x64 triplet from DAOLib's sources, plus the Rust bindings. The shim exposes whole decoded objects (a mesh's vertex streams, a hierarchy, a room) as flat buffers, so Rust never walks C++ containers. The core's API is C++ and changes without notice, so the shim moves with it; a ctest-style check in Paragon catches a break.
+- **`paragon_assets`**: Bevy `AssetLoader`s over the shim, and an asset source `dao://` resolving names through core's `install::Index` (the game's own order, add-ins and overrides included, so mods work as in the game).
+- **`paragon_render`**: material families as `ExtendedMaterial`s, lightmaps, probes. Bevy's deferred path for parity of looks with the forward D3D9 renderer, then the obvious improvements.
+- **`paragon_script`**: the NCS VM and the command table, generated from DAOLib's `dev/script_commands.csv` and `script.ldf` (a stub per command, filled family by family).
+- **`paragon_game`**: the ECS world: objects by id, the command queue, movement, combat, effects, perception, dialogue, cutscenes.
+- **`paragon_ui`**: Ruffle embedded, the game's side of the movies' calls.
+- **Licence**: DAOLib's core is GPLv3, so Paragon linking it is GPLv3. Bevy (MIT/Apache), Ruffle (MIT/Apache), symphonia (MPL-2.0) and Avian (MIT/Apache) are compatible. FMOD and Bink's own SDKs are not needed if the formats are decoded here. No game file goes into the repo; Paragon reads the player's install.
+
+## What can be improved at once
+
+Parity first, but these come free with the platform and change nothing the player sees as different, apart from not crashing:
+
+- 64-bit: no 2/4 GB ceiling (the game ships with an 850 MiB pool and large-address-aware patches as folklore). Area transitions can keep neighbours loaded (DAOLib's FastLoad does a slice of this inside the old engine).
+- Frame pacing decoupled from simulation; no CPU affinity faults (DAOLib's AllProcessors exists because GOG's exe pins two cores); multi-threaded asset loading.
+- Modern texture filtering, MSAA/TAA/SMAA, high resolutions, ultrawide UI scaling (Ruffle's vector rendering scales the movies).
+- Deferred and clustered lighting removes the game's per-object light limit; leave the lights' count as authored for parity, but nothing caps it.
+
+Not free, and for after parity: real-time shadows from every light, GI in place of lightmaps (Bevy's Solari), PBR materials (elgara-agent's `materials.ini` classifies every material already).
+
+## Roadmap
+
+Each milestone ends with something to look at and a comparison with the game.
+
+1. **A room on screen**: the shim, the asset source, one `.rml` room's static meshes with diffuse textures, a fly camera. Proves the toolchain end to end. **Done 2026-10-17**: a whole level, the Circle tower (`lak303d`: 9 rooms, 1,201 models, 1,404 meshes, 92 textures) loaded in 0.2 s and drawn textured and lightmapped (`cargo run -p paragon -- lak303d`).
+2. **An area as lit**: every room of a level, lightmaps, probes, materials by family; compared with screenshots of the same spot through Eluvian's camera.
+3. **A character**: a creature's model, skinning, head morph, an idle animation (needs the `.ani` packing).
+4. **Walking around**: collision from `.phy`, the walkmesh, click-to-move with the engine's path rules, the camera's modes.
+5. **Scripts run**: the NCS VM, area and creature events, the commands that the area's own scripts call when it loads; a door, a placeable, a conversation.
+6. **A fight**: the command queue, attack timing, abilities, effects, the AI scripts, the combat camera; compared with the same fight in the game.
+7. **The UI**: Ruffle with the main menu, then the HUD, inventory, character record, dialogue.
+8. **A quest end to end**: the tutorial origin (Human Noble or Lothering), then the rest.
+
+## Found on the way
+
+- **The walkmesh is a grid inside the level's `.arl`** (`EnvAreaPathfindExport` / `AreaGridArea`): 0.5 m cells (Denerim's backdrop 518 by 387) with a clearance of 2.1 m, heights, room ids, and abstract sectors with links (the hierarchical A*'s levels), beside `EnvStatPhys`, a blob that is probably PhysX's cooked static scene. So pathfinding parity is the engine's own search over the engine's own grid, not a navmesh of ours.
+- **An area is two files**: the `.are` (GFF3: the objects by template, place and quaternion, triggers' polygons, the area's scripts, music) names its `Layout`, a level whose `.arl` (GFF4) has the rooms, the grid, the sky dome, the frame buffer effects (bloom, an HSV matrix), the sunlight, wind, trees, atmosphere and clouds.
+- **The game's pipeline is LDR and gamma-space**; Bevy's matches it with exposure 1 (EV100 = log2(1/1.2)), no tonemapping, and the texture and lightmap both decoded as sRGB, since Bevy's lightmap term is the lightmap times the diffuse colour. The textures tile (repeat addressing), and some materials are named with their `.mao` extension.
+- **A screenshot needs the shaders compiled first**: Bevy builds pipelines in the background and draws nothing with one not ready, so a frame taken early shows some materials and not others. `PARAGON_SCREENSHOT` waits 8 s.
+
+## Asked of the other sessions
+
+- **lib-agent** (2026-10-17): readers in core for areas (`.are`, `.arl`, placed objects), then `.phy` and the walkmesh, then `.ani` (with its key packing), then NCS. Command behaviour as dev notes from the exe, a family at a time, on request. Paragon sends a dev note per format with the API it wants.
+- **addr-lib-agent** (2026-10-17): names found while reading go to it as one line each (`ID-or-0xADDR<TAB>name`, kind, what it is, how known); any behaviour difference between builds reported (its `data/notes.csv` lists 98 functions `changed` in EA's build, 1 to a few instructions each, unread).
+- **lib-agent**, again (2026-10-17): `dev/PARAGON_AREA.md` in DAOLib, the area readers Paragon would call (`.arl` layout first, then the `.are` objects, then the grid).
+- **elgara-agent** (2026-10-17): the vanilla material families and each one's inputs, where the level formula's ambient comes from, the figures' lighting, the normal maps' layout, and its decompiled vanilla shaders.
+
+## Log
+
+- 2026-10-17: milestone 1: the shim (`native/`), `daolib-sys`, and a level viewer in Bevy 0.20 (`crates/paragon`), the Circle tower drawn from the game's files.
+- 2026-10-17: the study begun. MCP servers copied from DAOLib (`.mcp.json`: ghidra-dao, eluvian, ghilana). Rust installed (rustup, stable 1.99.1). Census taken through ghilana. lib-agent and addr-lib-agent agreed the working arrangement above.

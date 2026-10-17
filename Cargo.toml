@@ -1,0 +1,33 @@
+# Paragon: Dragon Age: Origins on Bevy. dev/FEASIBILITY.md is the plan.
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+edition = "2024"
+license = "GPL-3.0-or-later"
+version = "0.1.0"
+rust-version = "1.99"
+
+[workspace.dependencies]
+# Pinned (the user, 2026-10-17): a move to a later release is a step of its own.
+bevy = { version = "=0.20.0", features = ["dds", "free_camera"] }
+daolib-sys = { path = "crates/daolib-sys" }
+
+# Correctness and cost; the checks of taste are left out. tools/check.ps1 fails on any warning.
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "warn"
+missing_debug_implementations = "allow"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+# A Bevy system takes its world as parameters, and a query's tuple types are long by nature.
+too_many_arguments = "allow"
+type_complexity = "allow"
+
+# Bevy is slow unoptimised; our own code stays debuggable.
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.dev]
+opt-level = 1
