@@ -24,6 +24,9 @@ try {
     else { Invoke-Step 'format' @('fmt', '--all') }
     Invoke-Step 'clippy' @('clippy', '--workspace', '--all-targets', '--', '-D', 'warnings')
     Invoke-Step 'tests' @('test', '--workspace')
+    # clippy only checks and the tests build their own binaries: build the app too, so what is run
+    # after a check is what was checked.
+    Invoke-Step 'build' @('build', '--workspace')
     Write-Host '== all passed' -ForegroundColor Green
 }
 finally {
