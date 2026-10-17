@@ -51,6 +51,8 @@ pub mod ffi {
     pub type Gff4 = Opaque;
     pub type Grid = Opaque;
     pub type Clip = Opaque;
+    pub type Gff3 = Opaque;
+    pub type Morph = Opaque;
 
     #[repr(C)]
     #[derive(Clone, Copy, Debug)]
@@ -221,6 +223,37 @@ pub mod ffi {
         pub fn dl_clip_key_count(clip: *const Clip, channel: u32) -> u32;
         pub fn dl_clip_keys(clip: *const Clip, channel: u32, times: *mut f32, values: *mut f32) -> i32;
 
+        pub fn dl_gff3_parse(data: *const u8, len: usize) -> *mut Gff3;
+        pub fn dl_gff3_free(gff: *mut Gff3);
+        pub fn dl_gff3_text(gff: *const Gff3, path: *const c_char, out: *mut c_char, capacity: usize) -> i32;
+        pub fn dl_gff3_int(gff: *const Gff3, path: *const c_char, out: *mut i64) -> i32;
+        pub fn dl_gff3_count(gff: *const Gff3, path: *const c_char) -> u32;
+        pub fn dl_table_cell(
+            index: *const Index,
+            table: *const c_char,
+            row: i32,
+            column: *const c_char,
+            number: *mut f64,
+            text: *mut c_char,
+            capacity: usize,
+        ) -> i32;
+        pub fn dl_worksheet_cell(
+            index: *const Index,
+            worksheet: i32,
+            row: i32,
+            column: *const c_char,
+            number: *mut f64,
+            text: *mut c_char,
+            capacity: usize,
+        ) -> i32;
+        pub fn dl_morph_parse(data: *const u8, len: usize) -> *mut Morph;
+        pub fn dl_morph_free(morph: *mut Morph);
+        pub fn dl_morph_part_count(morph: *const Morph) -> u32;
+        pub fn dl_morph_part(morph: *const Morph, at: u32) -> *const c_char;
+        pub fn dl_morph_node_count(morph: *const Morph) -> u32;
+        pub fn dl_morph_node_name(morph: *const Morph, at: u32) -> *const c_char;
+        pub fn dl_morph_node_places(morph: *const Morph, at: u32, out: *mut *const f32) -> u32;
+
         pub fn dl_gff4_parse(data: *const u8, len: usize) -> *mut Gff4;
         pub fn dl_gff4_free(gff: *mut Gff4);
         pub fn dl_gff4_int(gff: *const Gff4, path: *const u32, depth: u32, label: u32, out: *mut i64) -> i32;
@@ -309,6 +342,7 @@ handle!(Room, ffi::Room, ffi::dl_room_free);
 handle!(Mao, ffi::Mao, ffi::dl_mao_free);
 handle!(Materials, ffi::Materials, ffi::dl_materials_free);
 handle!(Gff4, ffi::Gff4, ffi::dl_gff4_free);
+handle!(Gff3, ffi::Gff3, ffi::dl_gff3_free);
 
 impl Index {
     /// Reads an install: every source, every archive's directory, in the game's order.
@@ -1131,5 +1165,134 @@ impl Clip {
         };
         unsafe { ffi::dl_clip_free(raw) };
         Ok(clip)
+    }
+}
+
+fn c_text(text: &str) -> Result<CString> {
+    CString::new(text).map_err(|_| Error("a name with a NUL".into()))
+}
+
+/// A data table's cell.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Cell {
+    Number(f64),
+    Text(String),
+}
+
+impl Cell {
+    pub fn number(&self) -> Option<f64> {
+        if let Cell::Number(n) = self { Some(*n) } else { None }
+    }
+
+    pub fn text(&self) -> Option<&str> {
+        if let Cell::Text(t) = self { Some(t) } else { None }
+    }
+}
+
+fn cell_of(kind: i32, number: f64, text_buffer: &[c_char]) -> Option<Cell> {
+    match kind {
+        1 => Some(Cell::Number(number)),
+        2 => Some(Cell::Text(text(text_buffer.as_ptr()))),
+        _ => None,
+    }
+}
+
+impl Index {
+    /// A cell of the table file the game takes ("apr_base.gda"), by its row's ID and the column's name.
+    pub fn table_cell(&self, table: &str, row: i32, column: &str) -> Result<Cell> {
+        let (t, c) = (c_text(table)?, c_text(column)?);
+        let (mut number, mut buffer) = (0f64, [0 as c_char; 256]);
+        let kind = unsafe {
+            ffi::dl_table_cell(
+                self.0,
+                t.as_ptr(),
+                row,
+                c.as_ptr(),
+                &mut number,
+                buffer.as_mut_ptr(),
+                buffer.len(),
+            )
+        };
+        cell_of(kind, number, &buffer).ok_or_else(last_error)
+    }
+
+    /// A cell of a merged table by its m2da_base ID, merged as the game merges it.
+    pub fn worksheet_cell(&self, worksheet: i32, row: i32, column: &str) -> Result<Cell> {
+        let c = c_text(column)?;
+        let (mut number, mut buffer) = (0f64, [0 as c_char; 256]);
+        let kind = unsafe {
+            ffi::dl_worksheet_cell(
+                self.0,
+                worksheet,
+                row,
+                c.as_ptr(),
+                &mut number,
+                buffer.as_mut_ptr(),
+                buffer.len(),
+            )
+        };
+        cell_of(kind, number, &buffer).ok_or_else(last_error)
+    }
+}
+
+/// A template (`.utc`, `.uti`), its fields by a path of labels ("Appearance Data/HeadMorph",
+/// "Equip_ItemList[1]/TemplateResRef"). A stopgap until core resolves a character's parts.
+impl Gff3 {
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
+        let raw = unsafe { ffi::dl_gff3_parse(bytes.as_ptr(), bytes.len()) };
+        if raw.is_null() {
+            Err(last_error())
+        } else {
+            Ok(Self(raw))
+        }
+    }
+
+    pub fn text(&self, path: &str) -> Option<String> {
+        let p = c_text(path).ok()?;
+        let mut buffer = [0 as c_char; 256];
+        let ok = unsafe { ffi::dl_gff3_text(self.0, p.as_ptr(), buffer.as_mut_ptr(), buffer.len()) };
+        (ok != 0).then(|| text(buffer.as_ptr()))
+    }
+
+    pub fn int(&self, path: &str) -> Option<i64> {
+        let p = c_text(path).ok()?;
+        let mut out = 0i64;
+        (unsafe { ffi::dl_gff3_int(self.0, p.as_ptr(), &mut out) } != 0).then_some(out)
+    }
+
+    pub fn count(&self, path: &str) -> u32 {
+        c_text(path).map_or(0, |p| unsafe { ffi::dl_gff3_count(self.0, p.as_ptr()) })
+    }
+}
+
+/// A head's morph (`.mor`): the head models it is made for, and its mesh nodes' vertices placed
+/// again (in their chunk's order; x, y, z, w).
+#[derive(Clone, Debug)]
+pub struct Morph {
+    pub parts: Vec<String>,
+    pub meshes: Vec<(String, Vec<[f32; 4]>)>,
+}
+
+impl Morph {
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
+        let raw = unsafe { ffi::dl_morph_parse(bytes.as_ptr(), bytes.len()) };
+        if raw.is_null() {
+            return Err(last_error());
+        }
+        let parts = (0..unsafe { ffi::dl_morph_part_count(raw) })
+            .map(|i| text(unsafe { ffi::dl_morph_part(raw, i) }))
+            .collect();
+        let meshes = (0..unsafe { ffi::dl_morph_node_count(raw) })
+            .filter_map(|i| {
+                let mut p: *const f32 = std::ptr::null();
+                let n = unsafe { ffi::dl_morph_node_places(raw, i, &mut p) } as usize;
+                (n > 0).then(|| {
+                    let places = unsafe { std::slice::from_raw_parts(p.cast::<[f32; 4]>(), n) }.to_vec();
+                    (text(unsafe { ffi::dl_morph_node_name(raw, i) }), places)
+                })
+            })
+            .collect();
+        unsafe { ffi::dl_morph_free(raw) };
+        Ok(Self { parts, meshes })
     }
 }

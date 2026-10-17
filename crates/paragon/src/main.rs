@@ -8,6 +8,7 @@
 //! PARAGON_SIZE="w,h" sizes the window, to match a picture of the game's).
 
 mod anim;
+mod character;
 mod convert;
 mod grade;
 mod level;

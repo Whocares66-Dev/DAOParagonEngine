@@ -7,6 +7,10 @@
 #include "dao/core/Dds.h"
 #include "dao/core/Erf.h"
 #include "dao/core/GdaFile.h"
+#include "dao/core/GdaHash.h"
+#include "dao/core/Gff3.h"
+#include "dao/core/M2da.h"
+#include "dao/core/Morph.h"
 #include "dao/core/Gff4.h"
 #include "dao/core/Grid.h"
 #include "dao/core/Install.h"
@@ -208,6 +212,51 @@ struct dl_clip
 {
     core::clip::Clip clip;
     std::vector<std::string> nodes, whats;
+};
+
+struct dl_gff3
+{
+    std::vector<std::byte> bytes;
+    std::optional<core::gff3::File> file;
+
+    // The struct holding the path's last label, and that label: "A/B[2]/C" is A, then B's third
+    // element, then C's field.
+    std::optional<std::pair<core::gff3::Struct, std::string>> Find(std::string_view path) const
+    {
+        auto at = file->Root();
+        if (!at)
+            return std::nullopt;
+        std::optional<core::gff3::Struct> here = *at;
+        while (true)
+        {
+            const auto slash = path.find('/');
+            std::string part(path.substr(0, slash));
+            if (slash == std::string_view::npos)
+                return std::make_pair(*here, part);
+            const auto bracket = part.find('[');
+            if (bracket != std::string::npos)
+            {
+                const auto index = std::stoul(part.substr(bracket + 1));
+                const auto list = here->List(part.substr(0, bracket));
+                if (index >= list.size())
+                    return std::nullopt;
+                here = list[index];
+            }
+            else
+            {
+                here = here->Child(part);
+                if (!here)
+                    return std::nullopt;
+            }
+            path = path.substr(slash + 1);
+        }
+    }
+};
+
+struct dl_morph
+{
+    core::morph::Morph morph;
+    std::vector<std::string> parts, names;
 };
 
 struct dl_image
@@ -1338,6 +1387,257 @@ extern "C"
             Fail(std::string(table) + " has no row " + std::to_string(id));
             return 0;
         });
+    }
+
+    // -- Templates
+
+    dl_gff3 *dl_gff3_parse(const uint8_t *data, size_t len)
+    {
+        return Guard([&]() -> dl_gff3 * {
+            auto out = std::make_unique<dl_gff3>();
+            out->bytes = Copied(data, len);
+            out->file = core::gff3::File::Parse(out->bytes);
+            if (!out->file)
+            {
+                Fail("not a GFF3 file");
+                return nullptr;
+            }
+            return out.release();
+        });
+    }
+
+    void dl_gff3_free(dl_gff3 *gff)
+    {
+        delete gff;
+    }
+
+    int dl_gff3_text(const dl_gff3 *gff, const char *path, char *out, size_t capacity)
+    {
+        return Guard([&]() -> int {
+            if (capacity)
+                out[0] = '\0';
+            const auto at = gff->Find(path);
+            if (!at)
+                return 0;
+            auto text = at->first.ResRef(at->second);
+            if (!text)
+                text = at->first.String(at->second);
+            if (!text || capacity == 0)
+                return 0;
+            const auto n = std::min(text->size(), capacity - 1);
+            std::memcpy(out, text->data(), n);
+            out[n] = '\0';
+            return 1;
+        });
+    }
+
+    int dl_gff3_int(const dl_gff3 *gff, const char *path, int64_t *out)
+    {
+        return Guard([&]() -> int {
+            const auto at = gff->Find(path);
+            if (!at)
+                return 0;
+            const auto &[s, label] = *at;
+            if (auto v = s.Get<std::int32_t>(label))
+                *out = *v;
+            else if (auto u = s.Get<std::uint32_t>(label))
+                *out = *u;
+            else if (auto w = s.Get<std::uint16_t>(label))
+                *out = *w;
+            else if (auto i = s.Get<std::int16_t>(label))
+                *out = *i;
+            else if (auto b = s.Get<std::uint8_t>(label))
+                *out = *b;
+            else if (auto c = s.Get<std::int8_t>(label))
+                *out = *c;
+            else
+                return 0;
+            return 1;
+        });
+    }
+
+    uint32_t dl_gff3_count(const dl_gff3 *gff, const char *path)
+    {
+        return Guard([&]() -> uint32_t {
+            const auto at = gff->Find(path);
+            return at ? static_cast<uint32_t>(at->first.List(at->second).size()) : 0;
+        });
+    }
+
+    // -- Table cells
+
+} // extern "C"
+
+namespace
+{
+int WriteCell(const core::GdaFile::Cell &cell, double *number, char *text, size_t capacity)
+    {
+        if (const auto *f = std::get_if<double>(&cell))
+        {
+            *number = *f;
+            return 1;
+        }
+        if (const auto *n = std::get_if<std::int64_t>(&cell))
+        {
+            *number = static_cast<double>(*n);
+            return 1;
+        }
+        if (const auto *w = std::get_if<std::wstring>(&cell))
+        {
+            const auto t = Utf8(*w);
+            if (capacity)
+            {
+                const auto k = std::min(t.size(), capacity - 1);
+                std::memcpy(text, t.data(), k);
+                text[k] = '\0';
+            }
+            return 2;
+        }
+        return 0;
+    }
+
+    std::optional<core::GdaFile> TableFile(const dl_index *index, std::string_view name)
+    {
+        const auto *copies = index->index->Find(name);
+        if (!copies || copies->empty())
+            return std::nullopt;
+        const auto bytes = index->index->Read(copies->front());
+        return bytes ? core::GdaFile::Parse(*bytes) : std::nullopt;
+    }
+} // namespace
+
+extern "C"
+{
+    int dl_table_cell(const dl_index *index, const char *table, int32_t row, const char *column, double *number,
+                      char *text, size_t capacity)
+    {
+        return Guard([&]() -> int {
+            const auto gda = TableFile(index, table);
+            const auto key = gda ? gda->ColumnOf("ID") : std::nullopt;
+            const auto wanted = gda ? gda->ColumnOf(column) : std::nullopt;
+            if (!key || !wanted)
+            {
+                Fail(std::string("no ID or ") + column + " in " + table);
+                return 0;
+            }
+            for (const auto &r : gda->Rows())
+                if (const auto *id = std::get_if<std::int64_t>(&r[*key]); id && *id == row)
+                    return WriteCell(r[*wanted], number, text, capacity);
+            Fail(std::string(table) + " has no row " + std::to_string(row));
+            return 0;
+        });
+    }
+
+    int dl_worksheet_cell(const dl_index *index, int32_t worksheet, int32_t row, const char *column, double *number,
+                          char *text, size_t capacity)
+    {
+        return Guard([&]() -> int {
+            const auto base = TableFile(index, "m2da_base.gda");
+            if (!base)
+            {
+                Fail("no m2da_base.gda");
+                return 0;
+            }
+            const auto sheets = core::m2da::Worksheets(*base, true);
+            const auto sheet = std::ranges::find(sheets, worksheet, &core::m2da::Worksheet::id);
+            if (sheet == sheets.end())
+            {
+                Fail("m2da_base names no worksheet " + std::to_string(worksheet));
+                return 0;
+            }
+            // Its parts: every table file whose name the worksheet takes, in the game's order.
+            std::vector<core::install::NamedCopy> files;
+            for (const auto &[name, copies] : index->index->Resources())
+            {
+                if (!name.ends_with(".gda") || copies.empty())
+                    continue;
+                const std::wstring stem(name.begin(), name.end() - 4);
+                if (core::m2da::Takes(*sheet, stem))
+                    files.push_back({name, copies.front()});
+            }
+            index->index->SortFiles(files);
+            std::vector<core::GdaFile> tables;
+            for (const auto &f : files)
+                if (const auto bytes = index->index->Read(f.copy))
+                    if (auto gda = core::GdaFile::Parse(*bytes))
+                        tables.push_back(std::move(*gda));
+            std::vector<const core::GdaFile *> parts;
+            for (const auto &t : tables)
+                parts.push_back(&t);
+            const auto merged = core::m2da::Merge(parts);
+            const auto hash = core::GdaColumnHash(column);
+            const auto wanted = std::ranges::find(merged.columns, hash, &core::GdaFile::Column::hash);
+            if (wanted == merged.columns.end())
+            {
+                Fail("worksheet " + std::to_string(worksheet) + " has no column " + column);
+                return 0;
+            }
+            const auto at = static_cast<std::size_t>(wanted - merged.columns.begin());
+            for (const auto &r : merged.rows)
+                if (r.taken && r.id && *r.id == row)
+                    return WriteCell(r.cells[at], number, text, capacity);
+            Fail("worksheet " + std::to_string(worksheet) + " has no row " + std::to_string(row));
+            return 0;
+        });
+    }
+
+    // -- Morphs
+
+    dl_morph *dl_morph_parse(const uint8_t *data, size_t len)
+    {
+        return Guard([&]() -> dl_morph * {
+            Parsed parsed;
+            if (!parsed.Parse(data, len, "morph"))
+                return nullptr;
+            auto morph = core::morph::MorphOf(*parsed.file);
+            if (!morph)
+            {
+                Fail("not a morph");
+                return nullptr;
+            }
+            auto out = std::make_unique<dl_morph>();
+            out->morph = std::move(*morph);
+            for (const auto &p : out->morph.parts)
+                out->parts.push_back(Utf8(p));
+            for (const auto &n : out->morph.nodes)
+                out->names.push_back(Utf8(n.name));
+            return out.release();
+        });
+    }
+
+    void dl_morph_free(dl_morph *morph)
+    {
+        delete morph;
+    }
+
+    uint32_t dl_morph_part_count(const dl_morph *morph)
+    {
+        return static_cast<uint32_t>(morph->parts.size());
+    }
+
+    const char *dl_morph_part(const dl_morph *morph, uint32_t at)
+    {
+        return at < morph->parts.size() ? morph->parts[at].c_str() : "";
+    }
+
+    uint32_t dl_morph_node_count(const dl_morph *morph)
+    {
+        return static_cast<uint32_t>(morph->names.size());
+    }
+
+    const char *dl_morph_node_name(const dl_morph *morph, uint32_t at)
+    {
+        return at < morph->names.size() ? morph->names[at].c_str() : "";
+    }
+
+    uint32_t dl_morph_node_places(const dl_morph *morph, uint32_t at, const float **out)
+    {
+        *out = nullptr;
+        if (at >= morph->morph.nodes.size())
+            return 0;
+        const auto &places = morph->morph.nodes[at].places;
+        *out = places.empty() ? nullptr : places.front().data();
+        return static_cast<uint32_t>(places.size());
     }
 
 } // extern "C"

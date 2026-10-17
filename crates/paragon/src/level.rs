@@ -1083,12 +1083,26 @@ pub fn spawn_level(
     }
 }
 
+/// The bones of a character's skeleton by name in lower case: what its other parts are skinned
+/// to; and the vertices a head's morph places again, by mesh node name in lower case.
+#[derive(Default)]
+struct Assembly {
+    bones: HashMap<String, Entity>,
+    places: HashMap<String, Vec<[f32; 4]>>,
+}
+
 /// A model's node tree spawned under `parent`, skinned where its mesh nodes use bones: each such
 /// node's SkinnedMesh takes the nodes of the bones it uses as its joints, in its list's order
 /// (its chunk's blend indices count in it), and for each the bone's rest place in the model
 /// inverted times the mesh node's (its vertices being in the mesh node's space). The model's rest
 /// pose is its nodes' own transforms (the .mmh has no bind pose of its own; ghilana's glTF export
 /// takes the same). Returns how many meshes it drew.
+///
+/// For a character, the first model spawned (`skeleton`) gives the bones, which the clips drive
+/// (`animated_by`) and `assembly` keeps by name; a later part's bones of the same names are the
+/// skeleton's own (lib-agent: the parts are skinned to the same bone names), its other nodes (a
+/// head's face bones) spawned under them, so all of it follows the skeleton. A mesh node the morph
+/// names gets the morph's vertices.
 fn spawn_model_tree(
     loader: &mut Loader,
     commands: &mut Commands,
@@ -1097,6 +1111,8 @@ fn spawn_model_tree(
     file: &str,
     lighting: &ObjectLighting,
     animated_by: Option<Entity>,
+    assembly: &mut Assembly,
+    skeleton: bool,
 ) -> usize {
     let Some(model) = loader.model(file) else {
         return 0;
@@ -1113,20 +1129,43 @@ fn spawn_model_tree(
             scale: Vec3::splat(node.scale),
         };
         rest.push(node.parent.map_or(Mat4::IDENTITY, |p| rest[p]) * local.to_matrix());
+        let key = node.name.to_ascii_lowercase();
+        if !skeleton
+            && node.bone.is_some()
+            && let Some(&shared) = assembly.bones.get(&key)
+        {
+            entities.push(shared);
+            continue;
+        }
         let up = node.parent.and_then(|p| entities.get(p).copied()).unwrap_or(parent);
         let mut entity = commands.spawn((Name::new(node.name.clone()), local, Visibility::default(), ChildOf(up)));
         // A node a clip can drive: its target by its name in lower case, as the clips name nodes.
-        if let Some(player) = animated_by {
+        if skeleton && let Some(player) = animated_by {
             entity.insert((crate::anim::target_of(&node.name), bevy::animation::AnimatedBy(player)));
+        }
+        if skeleton {
+            assembly.bones.insert(key, entity.id());
         }
         entities.push(entity.id());
     }
     let mut drawn = 0;
     for (i, node) in nodes.iter().enumerate() {
         let Some(mesh) = &node.mesh else { continue };
-        let Some((handle, _, _)) = loader.chunk(&mesh_file, &mesh.chunk) else {
+        let Some((mut handle, _, _)) = loader.chunk(&mesh_file, &mesh.chunk) else {
             continue;
         };
+        // The morph's places for this mesh node, where they fit its chunk.
+        if let Some(places) = assembly.places.get(&node.name.to_ascii_lowercase())
+            && let Some(original) = loader.meshes.get(&handle)
+            && original.count_vertices() == places.len()
+        {
+            let mut morphed = original.clone();
+            morphed.insert_attribute(
+                Mesh::ATTRIBUTE_POSITION,
+                places.iter().map(|p| [p[0], p[1], p[2]]).collect::<Vec<_>>(),
+            );
+            handle = loader.meshes.add(morphed);
+        }
         drawn += 1;
         let materials = loader.materials(&mesh.material, None, lighting);
         let mut entity = commands.entity(entities[i]);
@@ -1217,12 +1256,35 @@ pub fn spawn_character(
             ChildOf(root),
         ))
         .id();
+    // A creature's template (PARAGON_CHARACTER naming a .utc) is assembled from its parts; any
+    // other name is one model.
+    let mut assembly = Assembly::default();
+    let mut appearance = None;
+    let mut models = vec![file.clone()];
+    if install.0.read(&format!("{file}.utc")).is_ok() {
+        match crate::character::assemble(&install.0, &file) {
+            Ok(parts) => {
+                info!("{file}: {parts:?}");
+                appearance = parts.appearance;
+                models = parts.skeleton.into_iter().chain(parts.pieces).collect();
+                if let Some(head) = parts.head {
+                    models.extend(head.parts.into_iter().filter(|p| !p.is_empty()));
+                    assembly.places = head
+                        .meshes
+                        .into_iter()
+                        .map(|(name, places)| (name.to_ascii_lowercase(), places))
+                        .collect();
+                }
+            }
+            Err(e) => warn!("{file}: {e}"),
+        }
+    }
     let mut state = Walker::default();
     match walk {
         Ok(clip) => {
-            // The model's rest translations, for the clip's deltas.
+            // The skeleton's rest translations, for the clip's deltas.
             let rest: bevy::platform::collections::HashMap<String, Vec3> = loader
-                .model(&file)
+                .model(&models[0])
                 .map(|m| {
                     m.nodes()
                         .iter()
@@ -1244,10 +1306,10 @@ pub fn spawn_character(
         }
         Err(e) => warn!("{walk_file}: {e}"),
     }
-    // The appearance's speeds (apr_base; PARAGON_APPEARANCE, 1 the humanoids', unless said).
-    let appearance: i32 = std::env::var("PARAGON_APPEARANCE")
-        .ok()
-        .and_then(|s| s.parse().ok())
+    // The appearance's speeds (apr_base): the template's, else PARAGON_APPEARANCE's, else 1, the
+    // humanoids'.
+    let appearance: i32 = appearance
+        .or_else(|| std::env::var("PARAGON_APPEARANCE").ok().and_then(|s| s.parse().ok()))
         .unwrap_or(1);
     let speed_of = |column: &str| {
         install
@@ -1270,14 +1332,19 @@ pub fn spawn_character(
         ambient: area.ambient,
         probe: None,
     };
-    let drawn = spawn_model_tree(
-        &mut loader,
-        &mut commands,
-        &mut bindposes,
-        walker,
-        &file,
-        &lighting,
-        Some(walker),
-    );
-    info!("character {file} at {at:?}: {drawn} meshes");
+    let mut drawn = 0;
+    for (i, model) in models.iter().enumerate() {
+        drawn += spawn_model_tree(
+            &mut loader,
+            &mut commands,
+            &mut bindposes,
+            walker,
+            model,
+            &lighting,
+            Some(walker),
+            &mut assembly,
+            i == 0,
+        );
+    }
+    info!("character {file} at {at:?}: {} models, {drawn} meshes", models.len());
 }

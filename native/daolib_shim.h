@@ -32,6 +32,8 @@ extern "C"
     typedef struct dl_gff4 dl_gff4;
     typedef struct dl_grid dl_grid;
     typedef struct dl_clip dl_clip;
+    typedef struct dl_gff3 dl_gff3;
+    typedef struct dl_morph dl_morph;
 
     // The last failure on this thread, as a sentence.
     const char *dl_last_error(void);
@@ -248,6 +250,39 @@ extern "C"
     uint32_t dl_clip_key_count(const dl_clip *clip, uint32_t channel);
     // Writes a channel's keys: key_count times, and key_count values of four floats.
     int dl_clip_keys(const dl_clip *clip, uint32_t channel, float *times, float *values);
+
+    // -- A template (.utc, .uti: GFF3, core's gff3::File), its fields by a path of labels:
+    // "Appearance Data/HeadMorph", "Equip_ItemList[1]/TemplateResRef". A stopgap, as the generic
+    // GFF4 access is, until core resolves a character's parts itself (asked of lib-agent).
+
+    dl_gff3 *dl_gff3_parse(const uint8_t *data, size_t len);
+    void dl_gff3_free(dl_gff3 *gff);
+    // A text or resource reference field; writes "" and returns 0 if there is none.
+    int dl_gff3_text(const dl_gff3 *gff, const char *path, char *out, size_t capacity);
+    // A whole-number field.
+    int dl_gff3_int(const dl_gff3 *gff, const char *path, int64_t *out);
+    // How many structs a list field holds.
+    uint32_t dl_gff3_count(const dl_gff3 *gff, const char *path);
+
+    // -- A data table's cell as text or a number: of the table file the game takes (`table`,
+    // "apr_base.gda") or of a merged table by its m2da_base ID, merged as the game merges it (core's
+    // m2da). Returns 1 for a number (written to *number), 2 for text (written to text), 0 for none.
+    int dl_table_cell(const dl_index *index, const char *table, int32_t row, const char *column, double *number,
+                      char *text, size_t capacity);
+    int dl_worksheet_cell(const dl_index *index, int32_t worksheet, int32_t row, const char *column, double *number,
+                          char *text, size_t capacity);
+
+    // -- A head's morph (.mor, core's morph::MorphOf): the head models it is made for, and its
+    // mesh nodes' vertices placed again (x, y, z, w each, in the chunk's order).
+
+    dl_morph *dl_morph_parse(const uint8_t *data, size_t len);
+    void dl_morph_free(dl_morph *morph);
+    uint32_t dl_morph_part_count(const dl_morph *morph);
+    const char *dl_morph_part(const dl_morph *morph, uint32_t at); // "" for an empty slot
+    uint32_t dl_morph_node_count(const dl_morph *morph);
+    const char *dl_morph_node_name(const dl_morph *morph, uint32_t at);
+    // A mesh node's places; returns their count (0 for a face bone).
+    uint32_t dl_morph_node_places(const dl_morph *morph, uint32_t at, const float **out);
 
     // -- Any GFF4 file, generically (core's gff4::File): fields by numeric label
     // (DAOLib's dev/gff4_fields.csv), reached through a path of struct fields from the top. A
