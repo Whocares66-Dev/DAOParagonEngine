@@ -129,6 +129,8 @@ Each milestone ends with something to look at and a comparison with the game.
 7. **The UI**: Ruffle with the main menu, then the HUD, inventory, character record, dialogue.
 8. **A quest end to end**: the tutorial origin (Human Noble or Lothering), then the rest.
 
+- **A creature walks the level** (2026-10-17): a model skinned in Bevy (the ogre's body; joints its bones' nodes, inverse binds from its rest pose), standing on the walk grid and sent along paths by clicks, the camera behind it. Its rest pose stands until the animations are read (lib-agent's next reader, walk cycles named: aogre.wkf, mov.walkf); its material is a stand-in until the character shaders are ported. The grid is read by lib-agent's `navigation::GridOf` now (#156), with the pathfinder's coarse levels (blocks of 8 cells, entrances and edges, and a second level of 2 x 2 blocks), what the engine's hierarchical search walks.
+
 ## Compared with the game
 
 How (2026-10-17): Paragon's own copy of the game through Eluvian (`game_instance paragon`, `.mcp.json`'s bridge pinned to it), started with a plugins folder holding only Eluvian (`game_launch`'s `plugins`, `scratch/vanilla-plugins`), so the picture is vanilla and not elgara-agent's shaders or the other mods' in the shared folder; a save loaded; the camera's place, facing and pitch read with `camera`; the game's own screenshot taken; the same camera given to Paragon (`PARAGON_CAMERA`, a facing f along (-sin f, -cos f), Bevy's (x, z, -y)) at the game's 16:10 and its 60° vertical field of view. Close the copy after: a running game holds the shared plugins open and blocks the other sessions' deploys.

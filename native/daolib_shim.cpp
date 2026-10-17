@@ -7,6 +7,7 @@
 #include "dao/core/Erf.h"
 #include "dao/core/GdaFile.h"
 #include "dao/core/Gff4.h"
+#include "dao/core/Grid.h"
 #include "dao/core/Install.h"
 #include "dao/core/Level.h"
 #include "dao/core/MaterialDefinition.h"
@@ -195,6 +196,11 @@ struct dl_gff4
             at = at->Child(path[i]);
         return at;
     }
+};
+
+struct dl_grid
+{
+    core::navigation::Grid grid;
 };
 
 struct dl_image
@@ -1047,28 +1053,6 @@ extern "C"
             const auto at = gff->At(path, depth);
             if (!at)
                 return 0;
-            // Core's ListBytes takes unsigned elements and F32; a signed list (the walk grid's S16
-            // heights) is read the same way here, its checks kept.
-            if (element == 1 || element == 3 || element == 5)
-            {
-                const std::size_t size = element == 1 ? 1 : element == 3 ? 2 : 4;
-                const auto *field = at->Shape().Find(label);
-                const auto &file = *gff->parsed.file;
-                if (field == nullptr || field->type != element || (field->flags & core::gff4::kList) == 0 ||
-                    (field->flags & core::gff4::kStruct) != 0)
-                    return 0;
-                const auto offset = file.U32(at->Offset() + field->offset);
-                if (!offset || *offset == 0xFFFFFFFFu) // GFF4's null offset
-                    return 0;
-                const std::size_t list = file.DataOffset() + *offset;
-                const auto count = file.U32(list);
-                const auto all = file.Bytes();
-                if (!count || list + 4 > all.size() || *count > (all.size() - list - 4) / size)
-                    return 0;
-                *out = reinterpret_cast<const uint8_t *>(all.data() + list + 4);
-                *len = *count * size;
-                return 1;
-            }
             const auto bytes = at->ListBytes(label, static_cast<core::gff4::Type>(element));
             if (bytes.empty())
                 return 0;
@@ -1133,6 +1117,103 @@ extern "C"
             Fail("areadata.gda has no row " + std::to_string(area));
             return 0;
         });
+    }
+
+    // -- Walk grids
+
+    dl_grid *dl_grid_parse(const uint8_t *arl, size_t len)
+    {
+        return Guard([&]() -> dl_grid * {
+            Parsed parsed;
+            if (!parsed.Parse(arl, len, "level layout"))
+                return nullptr;
+            auto grid = core::navigation::GridOf(*parsed.file);
+            if (!grid)
+            {
+                Fail("the level layout has no walk grid");
+                return nullptr;
+            }
+            return new dl_grid{std::move(*grid)};
+        });
+    }
+
+    void dl_grid_free(dl_grid *grid)
+    {
+        delete grid;
+    }
+
+    void dl_grid_size(const dl_grid *grid, int32_t *columns, int32_t *rows, float *cellSize, float base[3])
+    {
+        *columns = grid->grid.columns;
+        *rows = grid->grid.rows;
+        *cellSize = grid->grid.cellSize;
+        std::memcpy(base, grid->grid.base.data(), sizeof(float) * 3);
+    }
+
+    float dl_grid_height_unit(void)
+    {
+        return core::navigation::kHeightUnit;
+    }
+
+    const uint8_t *dl_grid_cells(const dl_grid *grid)
+    {
+        return grid->grid.cells.data();
+    }
+
+    const int16_t *dl_grid_heights(const dl_grid *grid)
+    {
+        return grid->grid.heights.data();
+    }
+
+    const int8_t *dl_grid_rooms(const dl_grid *grid)
+    {
+        return grid->grid.rooms.data();
+    }
+
+    uint32_t dl_grid_level_count(const dl_grid *grid)
+    {
+        return static_cast<uint32_t>(grid->grid.abstraction.size());
+    }
+
+    void dl_grid_level(const dl_grid *grid, uint32_t level, int32_t *blockCells, int32_t *columns, int32_t *rows)
+    {
+        if (level >= grid->grid.abstraction.size())
+            return;
+        const auto &l = grid->grid.abstraction[level];
+        *blockCells = l.blockCells;
+        *columns = l.columns;
+        *rows = l.rows;
+    }
+
+    uint32_t dl_grid_entrance_count(const dl_grid *grid, uint32_t level, uint32_t block)
+    {
+        if (level >= grid->grid.abstraction.size() || block >= grid->grid.abstraction[level].blocks.size())
+            return 0;
+        return static_cast<uint32_t>(grid->grid.abstraction[level].blocks[block].size());
+    }
+
+    uint32_t dl_grid_entrance(const dl_grid *grid, uint32_t level, uint32_t block, uint32_t entrance, int32_t *column,
+                              int32_t *row)
+    {
+        if (entrance >= dl_grid_entrance_count(grid, level, block))
+            return 0;
+        const auto &e = grid->grid.abstraction[level].blocks[block][entrance];
+        *column = e.column;
+        *row = e.row;
+        return static_cast<uint32_t>(e.edges.size());
+    }
+
+    int dl_grid_edge(const dl_grid *grid, uint32_t level, uint32_t block, uint32_t entrance, uint32_t edge,
+                     uint32_t *toBlock, uint8_t *toEntrance)
+    {
+        if (entrance >= dl_grid_entrance_count(grid, level, block))
+            return 0;
+        const auto &e = grid->grid.abstraction[level].blocks[block][entrance];
+        if (edge >= e.edges.size())
+            return 0;
+        *toBlock = e.edges[edge].block;
+        *toEntrance = e.edges[edge].entrance;
+        return 1;
     }
 
 } // extern "C"

@@ -80,11 +80,15 @@ fn read_grid(
         }
     };
     info!(
-        "walk grid: {} x {} cells of {} m, {} walkable",
+        "walk grid: {} x {} cells of {} m, {} walkable; coarse levels {:?}",
         grid.columns,
         grid.rows,
         grid.cell,
-        grid.walkable_count()
+        grid.walkable_count(),
+        grid.levels
+            .iter()
+            .map(|l| (l.columns, l.rows, l.blocks.iter().map(Vec::len).sum::<usize>()))
+            .collect::<Vec<_>>()
     );
     commands.spawn((
         Name::new("walk grid overlay"),

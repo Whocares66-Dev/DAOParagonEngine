@@ -1,32 +1,18 @@
-//! A level's walk grid, the ground the engine's pathfinder searches (DAOLib's
-//! dev/PARAGON_GRID.md says what it holds and how that was read): a grid of
-//! 0.5 m cells in the level's `.arl`, each a kind (its byte's low four bits:
-//! under 5 walkable, 7 and up not) and a height (sixteenths of a metre above
-//! z = 0).
-//!
-//! The decoding here is a stopgap the user chose (2026-10-17) until lib-agent's
-//! reader is in DAOLib's core: the fields are read by label through the shim's
-//! generic GFF4 access, and this file's `read` goes when core's reader comes.
+//! A level's walk grid, the ground the engine's pathfinder searches: a grid of
+//! 0.5 m cells in the level's `.arl`, each a kind (under 5 walkable, 7 and up
+//! not) and a height, read by lib-agent's `navigation::GridOf` (DAOLib #156;
+//! DAOLib's dev/PARAGON_GRID.md says how its meaning was read).
 //!
 //! The search is Paragon's own for now: A* over the cells, eight ways, then the
 //! path pulled taut where a straight walk is clear. The engine's is a hierarchical
-//! A* over the grid's abstraction (its sectors, not read yet) with its own corner
-//! cutting (DAOLib's dao/World.h); matching its paths is for when that is read.
+//! A* over the grid's coarse levels (`levels`: blocks, their entrances and the
+//! edges between them, read by lib-agent too) with its own costs and corner
+//! cutting; matching its paths is the next step there.
 
 use bevy::prelude::*;
-use daolib_sys::{Element, Gff4};
+use daolib_sys::{Grid, GridLevel};
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
-
-// The fields' labels (DAOLib's dev/gff4_fields.csv).
-const PATHFIND_EXPORT: u32 = 3020;
-const GRID_AREA: u32 = 3110;
-const COLUMNS: u32 = 3086;
-const ROWS: u32 = 3087;
-const CELL_SIZE: u32 = 3088;
-const BASE: u32 = 3090;
-const DATA: u32 = 3092;
-const HEIGHTS: u32 = 3093;
 
 /// A cell's kind off the grid, as the engine answers it (0x00A49070).
 const OFF_GRID: u8 = 9;
@@ -40,47 +26,24 @@ pub struct WalkGrid {
     pub base: Vec2,
     bytes: Vec<u8>,
     heights: Vec<i16>,
+    height_unit: f32,
+    /// The pathfinder's coarse levels, for matching the engine's searches.
+    pub levels: Vec<GridLevel>,
 }
 
 impl WalkGrid {
-    /// Reads the grid of a level's layout (`<level>.arl`). Stopgap: see the file's head.
+    /// Reads the grid of a level's layout (`<level>.arl`).
     pub fn read(arl: &[u8]) -> daolib_sys::Result<Self> {
-        let gff = Gff4::parse(arl)?;
-        let path = [PATHFIND_EXPORT, GRID_AREA];
-        let missing = |what: &str| daolib_sys::Error(format!("the walk grid has no {what}"));
-        let columns = gff.int(&path, COLUMNS).ok_or_else(|| missing("column count"))? as i32;
-        let rows = gff.int(&path, ROWS).ok_or_else(|| missing("row count"))? as i32;
-        let cell = *gff
-            .floats(&path, CELL_SIZE)
-            .first()
-            .ok_or_else(|| missing("cell size"))?;
-        let base = gff.floats(&path, BASE);
-        let bytes = gff
-            .list_bytes(&path, DATA, Element::U8)
-            .ok_or_else(|| missing("cells"))?;
-        let heights: Vec<i16> = gff
-            .list_bytes(&path, HEIGHTS, Element::S16)
-            .ok_or_else(|| missing("heights"))?
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|b| i16::from_le_bytes(*b))
-            .collect();
-        let count = (columns * rows) as usize;
-        if bytes.len() != count || heights.len() != count || base.len() < 2 {
-            return Err(daolib_sys::Error(format!(
-                "the walk grid's arrays don't fit its {columns} x {rows} cells ({} and {})",
-                bytes.len(),
-                heights.len()
-            )));
-        }
+        let grid = Grid::parse(arl)?;
         Ok(Self {
-            columns,
-            rows,
-            cell,
-            base: Vec2::new(base[0], base[1]),
-            bytes,
-            heights,
+            columns: grid.columns,
+            rows: grid.rows,
+            cell: grid.cell_size,
+            base: Vec2::new(grid.base[0], grid.base[1]),
+            bytes: grid.cells,
+            heights: grid.heights,
+            height_unit: grid.height_unit,
+            levels: grid.levels,
         })
     }
 
@@ -103,7 +66,7 @@ impl WalkGrid {
     /// A cell's height in metres.
     pub fn height(&self, row: i32, column: i32) -> f32 {
         self.index(row, column)
-            .map_or(0.0, |i| f32::from(self.heights[i]) / 16.0)
+            .map_or(0.0, |i| f32::from(self.heights[i]) * self.height_unit)
     }
 
     /// The cell a point of the level (x, y) is in, as (row, column).

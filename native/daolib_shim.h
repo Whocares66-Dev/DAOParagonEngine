@@ -30,6 +30,7 @@ extern "C"
     typedef struct dl_pass dl_pass;
     typedef struct dl_level dl_level;
     typedef struct dl_gff4 dl_gff4;
+    typedef struct dl_grid dl_grid;
 
     // The last failure on this thread, as a sentence.
     const char *dl_last_error(void);
@@ -209,6 +210,29 @@ extern "C"
     const char *dl_level_atmosphere_name(const dl_level *level, uint32_t at);
     uint32_t dl_level_atmosphere_floats(const dl_level *level, uint32_t at, const float **out);
 
+    // -- A level's walk grid (core's navigation::GridOf, from its .arl): cells row by row, each a
+    // byte (its kind the low four bits) and a height (in dl_grid_height_unit metres); and the
+    // pathfinder's coarse levels: blocks of cells, their entrances, and edges between entrances.
+
+    dl_grid *dl_grid_parse(const uint8_t *arl, size_t len);
+    void dl_grid_free(dl_grid *grid);
+    void dl_grid_size(const dl_grid *grid, int32_t *columns, int32_t *rows, float *cell_size, float base[3]);
+    float dl_grid_height_unit(void);
+    const uint8_t *dl_grid_cells(const dl_grid *grid);  // columns * rows
+    const int16_t *dl_grid_heights(const dl_grid *grid); // columns * rows
+    const int8_t *dl_grid_rooms(const dl_grid *grid);    // columns * rows, -1 for none
+    // The coarse levels: how many, and of one its block size in cells and its blocks across and down.
+    uint32_t dl_grid_level_count(const dl_grid *grid);
+    void dl_grid_level(const dl_grid *grid, uint32_t level, int32_t *block_cells, int32_t *columns, int32_t *rows);
+    // A block's entrances (blocks row by row): how many, and of one its cell and its edges.
+    uint32_t dl_grid_entrance_count(const dl_grid *grid, uint32_t level, uint32_t block);
+    // Writes the entrance's cell; returns its edge count.
+    uint32_t dl_grid_entrance(const dl_grid *grid, uint32_t level, uint32_t block, uint32_t entrance, int32_t *column,
+                              int32_t *row);
+    // Writes an edge's far end: its block and that block's entrance.
+    int dl_grid_edge(const dl_grid *grid, uint32_t level, uint32_t block, uint32_t entrance, uint32_t edge,
+                     uint32_t *to_block, uint8_t *to_entrance);
+
     // -- Any GFF4 file, generically (core's gff4::File): fields by numeric label
     // (DAOLib's dev/gff4_fields.csv), reached through a path of struct fields from the top. A
     // stopgap for a format whose reader core does not have yet (the user, 2026-10-17: the walk
@@ -223,7 +247,7 @@ extern "C"
     uint32_t dl_gff4_floats(const dl_gff4 *gff, const uint32_t *path, uint32_t depth, uint32_t label, float *out,
                             uint32_t most);
     // A list of whole numbers or floats as the file keeps them; element is the GFF4 type the field
-    // has (0 U8, 1 S8, 2 U16, 3 S16, 4 U32, 5 S32, 8 F32). 0 if there is no such list.
+    // has (0 U8, 1 S8, 2 U16, 3 S16, 4 U32, 5 S32, 8 F32; core's ListBytes). 0 if there is no such list.
     int dl_gff4_list_bytes(const dl_gff4 *gff, const uint32_t *path, uint32_t depth, uint32_t label, uint16_t element,
                            const uint8_t **out, size_t *len);
 

@@ -49,6 +49,7 @@ pub mod ffi {
     pub type Pass = Opaque;
     pub type Level = Opaque;
     pub type Gff4 = Opaque;
+    pub type Grid = Opaque;
 
     #[repr(C)]
     #[derive(Clone, Copy, Debug)]
@@ -179,6 +180,34 @@ pub mod ffi {
         pub fn dl_level_atmosphere_count(level: *const Level) -> u32;
         pub fn dl_level_atmosphere_name(level: *const Level, at: u32) -> *const c_char;
         pub fn dl_level_atmosphere_floats(level: *const Level, at: u32, out: *mut *const f32) -> u32;
+
+        pub fn dl_grid_parse(arl: *const u8, len: usize) -> *mut Grid;
+        pub fn dl_grid_free(grid: *mut Grid);
+        pub fn dl_grid_size(grid: *const Grid, columns: *mut i32, rows: *mut i32, cell_size: *mut f32, base: *mut f32);
+        pub fn dl_grid_height_unit() -> f32;
+        pub fn dl_grid_cells(grid: *const Grid) -> *const u8;
+        pub fn dl_grid_heights(grid: *const Grid) -> *const i16;
+        pub fn dl_grid_rooms(grid: *const Grid) -> *const i8;
+        pub fn dl_grid_level_count(grid: *const Grid) -> u32;
+        pub fn dl_grid_level(grid: *const Grid, level: u32, block_cells: *mut i32, columns: *mut i32, rows: *mut i32);
+        pub fn dl_grid_entrance_count(grid: *const Grid, level: u32, block: u32) -> u32;
+        pub fn dl_grid_entrance(
+            grid: *const Grid,
+            level: u32,
+            block: u32,
+            entrance: u32,
+            column: *mut i32,
+            row: *mut i32,
+        ) -> u32;
+        pub fn dl_grid_edge(
+            grid: *const Grid,
+            level: u32,
+            block: u32,
+            entrance: u32,
+            edge: u32,
+            to_block: *mut u32,
+            to_entrance: *mut u8,
+        ) -> i32;
 
         pub fn dl_gff4_parse(data: *const u8, len: usize) -> *mut Gff4;
         pub fn dl_gff4_free(gff: *mut Gff4);
@@ -908,5 +937,117 @@ impl Index {
             hue: raw.hue,
             saturation: raw.saturation,
         })
+    }
+}
+
+/// An entrance of a block of the pathfinder's coarse grid: its cell, and its edges to entrances of
+/// neighbouring blocks, each (block, entrance).
+#[derive(Clone, Debug)]
+pub struct Entrance {
+    pub column: i32,
+    pub row: i32,
+    pub edges: Vec<(u32, u8)>,
+}
+
+/// A coarse level of the pathfinder's: blocks of `block_cells` cells a side, `columns` by `rows`
+/// of them, each with its entrances (blocks row by row).
+#[derive(Clone, Debug)]
+pub struct GridLevel {
+    pub block_cells: i32,
+    pub columns: i32,
+    pub rows: i32,
+    pub blocks: Vec<Vec<Entrance>>,
+}
+
+/// A level's walk grid (core's navigation::GridOf, from its .arl): cells row by row.
+#[derive(Clone, Debug)]
+pub struct Grid {
+    pub columns: i32,
+    pub rows: i32,
+    pub cell_size: f32,
+    /// Cell (0, 0)'s corner in the level's space; its z is not the floor's.
+    pub base: [f32; 3],
+    /// A byte a cell: its kind the low four bits.
+    pub cells: Vec<u8>,
+    /// A height a cell, in `height_unit` metres above z = 0.
+    pub heights: Vec<i16>,
+    pub height_unit: f32,
+    /// A room a cell, -1 for none.
+    pub rooms: Vec<i8>,
+    /// The pathfinder's coarse levels: the first, and the second where the file has one.
+    pub levels: Vec<GridLevel>,
+}
+
+impl Grid {
+    /// Reads the walk grid of a level's layout (`<level>.arl`).
+    pub fn parse(arl: &[u8]) -> Result<Self> {
+        let raw = unsafe { ffi::dl_grid_parse(arl.as_ptr(), arl.len()) };
+        if raw.is_null() {
+            return Err(last_error());
+        }
+        let (mut columns, mut rows, mut cell_size, mut base) = (0i32, 0i32, 0f32, [0f32; 3]);
+        unsafe { ffi::dl_grid_size(raw, &mut columns, &mut rows, &mut cell_size, base.as_mut_ptr()) };
+        let count = (columns.max(0) * rows.max(0)) as usize;
+        let copy = |p: *const u8| {
+            if count == 0 {
+                Vec::new()
+            } else {
+                unsafe { std::slice::from_raw_parts(p, count) }.to_vec()
+            }
+        };
+        let cells = copy(unsafe { ffi::dl_grid_cells(raw) });
+        let heights = if count == 0 {
+            Vec::new()
+        } else {
+            unsafe { std::slice::from_raw_parts(ffi::dl_grid_heights(raw), count) }.to_vec()
+        };
+        let rooms = if count == 0 {
+            Vec::new()
+        } else {
+            unsafe { std::slice::from_raw_parts(ffi::dl_grid_rooms(raw), count) }.to_vec()
+        };
+        let levels = (0..unsafe { ffi::dl_grid_level_count(raw) })
+            .map(|l| {
+                let (mut block_cells, mut lc, mut lr) = (0i32, 0i32, 0i32);
+                unsafe { ffi::dl_grid_level(raw, l, &mut block_cells, &mut lc, &mut lr) };
+                let blocks = (0..(lc.max(0) * lr.max(0)) as u32)
+                    .map(|b| {
+                        (0..unsafe { ffi::dl_grid_entrance_count(raw, l, b) })
+                            .map(|e| {
+                                let (mut column, mut row) = (0i32, 0i32);
+                                let n = unsafe { ffi::dl_grid_entrance(raw, l, b, e, &mut column, &mut row) };
+                                let edges = (0..n)
+                                    .map(|k| {
+                                        let (mut to_block, mut to_entrance) = (0u32, 0u8);
+                                        unsafe { ffi::dl_grid_edge(raw, l, b, e, k, &mut to_block, &mut to_entrance) };
+                                        (to_block, to_entrance)
+                                    })
+                                    .collect();
+                                Entrance { column, row, edges }
+                            })
+                            .collect()
+                    })
+                    .collect();
+                GridLevel {
+                    block_cells,
+                    columns: lc,
+                    rows: lr,
+                    blocks,
+                }
+            })
+            .collect();
+        let grid = Self {
+            columns,
+            rows,
+            cell_size,
+            base,
+            cells,
+            heights,
+            height_unit: unsafe { ffi::dl_grid_height_unit() },
+            rooms,
+            levels,
+        };
+        unsafe { ffi::dl_grid_free(raw) };
+        Ok(grid)
     }
 }
