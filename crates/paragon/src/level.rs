@@ -43,14 +43,20 @@ pub struct LevelName(pub String);
 pub struct LevelRoot;
 
 /// A creature walking the level, its place in the level's space (the game's): the path it follows,
-/// the waypoint it walks to next, its walk cycle in its animation graph and that cycle's speed over
-/// the ground (metres a second; 0 where it has none).
+/// the waypoint it walks to next, its walk cycle in its animation graph, and its movement as the
+/// engine's mover keeps it (lib-agent's reading of 0x00A63120, 0x00A635D0 and 0x00A63B20): the
+/// speed it walks at (apr_base's Game_WalkSpeed for its appearance), the speed its walk cycle
+/// covers at its own rate (Anim_WalkSpeed), its speed now and its facing now (radians, a model
+/// looking along its +y at 0).
 #[derive(Component, Default)]
 pub struct Walker {
     pub path: Vec<Vec3>,
     pub next: usize,
     pub walk: Option<AnimationNodeIndex>,
+    pub walk_speed: f32,
+    pub clip_speed: f32,
     pub speed: f32,
+    pub facing: f32,
 }
 
 /// The box of every placed model's origin, in Bevy's space, for the camera.
@@ -1224,21 +1230,40 @@ pub fn spawn_character(
                         .collect()
                 })
                 .unwrap_or_default();
-            let (bevy_clip, speed) = crate::anim::bevy_clip(&clip, &rest);
+            let (bevy_clip, _) = crate::anim::bevy_clip(&clip, &rest);
             let (graph, node) = AnimationGraph::from_clip(clips.add(bevy_clip));
             commands
                 .entity(walker)
                 .insert((AnimationPlayer::default(), AnimationGraphHandle(graphs.add(graph))));
             state.walk = Some(node);
-            state.speed = speed;
             info!(
-                "walk cycle {walk_file}: {} s, {} channels, {speed:.2} m/s over the ground",
+                "walk cycle {walk_file}: {} s, {} channels",
                 clip.length,
                 clip.channels.len()
             );
         }
         Err(e) => warn!("{walk_file}: {e}"),
     }
+    // The appearance's speeds (apr_base; PARAGON_APPEARANCE, 1 the humanoids', unless said).
+    let appearance: i32 = std::env::var("PARAGON_APPEARANCE")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(1);
+    let speed_of = |column: &str| {
+        install
+            .0
+            .table_number("apr_base.gda", appearance, column)
+            .ok()
+            .map(|v| v as f32)
+    };
+    state.walk_speed = speed_of("Game_WalkSpeed").unwrap_or(1.54);
+    state.clip_speed = speed_of("Anim_WalkSpeed")
+        .filter(|v| *v > 0.0)
+        .unwrap_or(state.walk_speed);
+    info!(
+        "appearance {appearance}: walks at {} m/s, its cycle covering {} m/s",
+        state.walk_speed, state.clip_speed
+    );
     commands.entity(walker).insert(state);
     let lighting = ObjectLighting {
         lamps: Vec::new(),

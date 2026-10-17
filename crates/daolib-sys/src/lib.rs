@@ -243,6 +243,13 @@ pub mod ffi {
         ) -> i32;
 
         pub fn dl_area_grade_of(index: *const Index, area: i32, out: *mut dl_area_grade) -> i32;
+        pub fn dl_table_number(
+            index: *const Index,
+            table: *const c_char,
+            id: i32,
+            column: *const c_char,
+            out: *mut f64,
+        ) -> i32;
 
         pub fn dl_image_decode(data: *const u8, len: usize, side_most: u32, normals: i32) -> *mut Image;
         pub fn dl_image_free(image: *mut Image);
@@ -930,6 +937,20 @@ pub struct AreaGrade {
 }
 
 impl Index {
+    /// A number of a data table: the cell of the row whose ID is `id` in the column named `column`,
+    /// from the table file the game takes ("apr_base.gda"); its base file only, not a merge.
+    pub fn table_number(&self, table: &str, id: i32, column: &str) -> Result<f64> {
+        let (t, c) = (
+            CString::new(table).map_err(|_| Error("a name with a NUL".into()))?,
+            CString::new(column).map_err(|_| Error("a name with a NUL".into()))?,
+        );
+        let mut out = 0f64;
+        if unsafe { ffi::dl_table_number(self.0, t.as_ptr(), id, c.as_ptr(), &mut out) } == 0 {
+            return Err(last_error());
+        }
+        Ok(out)
+    }
+
     /// The colour grade of the area whose AREA_ID is `area`.
     pub fn area_grade(&self, area: i32) -> Result<AreaGrade> {
         let mut raw = ffi::dl_area_grade {

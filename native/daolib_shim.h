@@ -284,6 +284,11 @@ extern "C"
     // row is not there.
     int dl_area_grade_of(const dl_index *index, int32_t area, dl_area_grade *out);
 
+    // -- A data table's number (core's GdaFile): the cell of the row whose ID is `id` in the column
+    // named `column`, from the table file the game takes (its base file; a merged table's other
+    // parts are not read here). 0 if there is no such table, row or column, or the cell is text.
+    int dl_table_number(const dl_index *index, const char *table, int32_t id, const char *column, double *out);
+
     // -- A texture's picture (core's dds::Decode), for converting it to another layout.
 
     // Decodes a DDS file's largest picture (side_most 0) or the largest no more than side_most

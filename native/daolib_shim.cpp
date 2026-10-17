@@ -1302,4 +1302,42 @@ extern "C"
         return 1;
     }
 
+    // -- Data tables
+
+    int dl_table_number(const dl_index *index, const char *table, int32_t id, const char *column, double *out)
+    {
+        return Guard([&]() -> int {
+            const auto *copies = index->index->Find(table);
+            if (!copies || copies->empty())
+            {
+                Fail(std::string("no table ") + table);
+                return 0;
+            }
+            const auto bytes = index->index->Read(copies->front());
+            const auto gda = bytes ? core::GdaFile::Parse(*bytes) : std::nullopt;
+            const auto key = gda ? gda->ColumnOf("ID") : std::nullopt;
+            const auto wanted = gda ? gda->ColumnOf(column) : std::nullopt;
+            if (!key || !wanted)
+            {
+                Fail(std::string(table) + " has no ID or no " + column + " column");
+                return 0;
+            }
+            for (const auto &row : gda->Rows())
+            {
+                const auto *rowId = std::get_if<std::int64_t>(&row[*key]);
+                if (!rowId || *rowId != id)
+                    continue;
+                if (const auto *f = std::get_if<double>(&row[*wanted]))
+                    *out = *f;
+                else if (const auto *n = std::get_if<std::int64_t>(&row[*wanted]))
+                    *out = static_cast<double>(*n);
+                else
+                    return 0;
+                return 1;
+            }
+            Fail(std::string(table) + " has no row " + std::to_string(id));
+            return 0;
+        });
+    }
+
 } // extern "C"

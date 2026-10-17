@@ -251,44 +251,85 @@ fn draw_route(route: Res<Route>, mut gizmos: Gizmos) {
     );
 }
 
-/// Walking speed, metres a second, for a creature whose walk cycle does not travel (or has none).
-const WALK_SPEED: f32 = 2.0;
+/// How fast a mover's speed eases toward the speed it wants, metres a second a second (0x00A635D0:
+/// the frame's milliseconds times 0.001 times 8, up or down).
+const ACCELERATION: f32 = 8.0;
 
-/// A creature along its path: toward the next waypoint at walking speed, turned to face its way
-/// (a model looks along its +y at rest: seen 2026-10-17, the ogre walked backwards turned the other
-/// way), standing on the grid's height.
+/// The angle between two facings, radians, -pi to pi.
+fn turn_between(from: f32, to: f32) -> f32 {
+    (to - from + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI
+}
+
+/// A creature along its path as the engine's mover takes one (lib-agent's reading, 2026-10-17):
+/// - its speed eases toward its walking speed (apr_base's Game_WalkSpeed) at 8 m/s², and jumps to
+///   it when the way turns against the way it was going (0x00A635D0);
+/// - its facing turns toward its way by at most dt x 180 degrees / (0.4 - 0.28 x |angle| / 180)
+///   a frame, so a half turn takes about 0.12 s and a small one 0.4 s for the whole of it
+///   (0x00A63B20); a model looks along its +y at a facing of 0 (seen 2026-10-17);
+/// - its walk cycle plays at its speed over the speed the cycle covers at its own rate
+///   (Game_WalkSpeed over Anim_WalkSpeed, 1 for the humanoids), and stops with it;
+/// - it stands on the grid's height.
 fn walk(
     time: Res<Time>,
     grid: Option<Res<Grid>>,
     mut walkers: Query<(&mut Transform, &mut Walker, Option<&mut AnimationPlayer>)>,
 ) {
     let Some(grid) = grid else { return };
+    let dt = time.delta_secs();
     for (mut at, mut walker, player) in &mut walkers {
-        // The walk cycle plays while there is a way to go, and stops with the creature.
         let moving = walker.next < walker.path.len();
+        let here = at.translation.truncate();
+        let way = walker
+            .path
+            .get(walker.next)
+            .map(|t| t.truncate() - here)
+            .unwrap_or(Vec2::ZERO);
+
+        // The speed: toward the walking speed while there is a way to go, toward 0 at its end.
+        let wanted = if moving { walker.walk_speed } else { 0.0 };
+        let previous = Vec2::from_angle(walker.facing + std::f32::consts::FRAC_PI_2);
+        if moving && way.length_squared() > 1e-6 && previous.dot(way) < 0.0 && walker.speed > 0.0 {
+            walker.speed = wanted;
+        } else {
+            let change = ACCELERATION * dt;
+            walker.speed += (wanted - walker.speed).clamp(-change, change);
+        }
+
+        // The facing: toward the way, as fast as the angle allows.
+        if way.length_squared() > 1e-6 {
+            let target = f32::atan2(-way.x, way.y);
+            let angle = turn_between(walker.facing, target);
+            let degrees = angle.abs().to_degrees();
+            let most = (dt * 180.0 / (0.4 - 0.28 * degrees / 180.0)).to_radians();
+            walker.facing += angle.clamp(-most, most);
+        }
+        at.rotation = Quat::from_rotation_z(walker.facing);
+
+        // The walk cycle, at the creature's speed over its own.
         if let (Some(mut player), Some(walk)) = (player, walker.walk) {
-            if moving && !player.is_playing_animation(walk) {
-                player.play(walk).repeat();
-            } else if !moving && player.is_playing_animation(walk) {
+            if walker.speed > 0.01 {
+                let rate = walker.speed / walker.clip_speed.max(0.01);
+                if !player.is_playing_animation(walk) {
+                    player.play(walk).repeat();
+                }
+                if let Some(active) = player.animation_mut(walk) {
+                    active.set_speed(rate);
+                }
+            } else if player.is_playing_animation(walk) {
                 player.stop(walk);
             }
         }
-        let Some(&target) = walker.path.get(walker.next) else {
-            continue;
-        };
-        let here = at.translation.truncate();
-        let way = target.truncate() - here;
-        let speed = if walker.speed > 0.1 { walker.speed } else { WALK_SPEED };
-        let step = speed * time.delta_secs();
-        let next = if way.length() <= step {
+
+        // The step along the way, stopping at each waypoint.
+        let step = walker.speed * dt;
+        let next = if !moving {
+            here
+        } else if way.length() <= step {
             walker.next += 1;
-            target.truncate()
+            here + way
         } else {
-            here + way.normalize() * step
+            here + way.normalize_or_zero() * step
         };
-        if way.length_squared() > 1e-6 {
-            at.rotation = Quat::from_rotation_z(f32::atan2(-way.x, way.y));
-        }
         let (row, column) = grid.0.cell_of(next);
         at.translation = next.extend(grid.0.height(row, column));
     }
