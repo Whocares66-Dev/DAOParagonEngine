@@ -79,6 +79,7 @@ struct StaticKey {
     place: [u32; 4],
     lamps: Vec<usize>,
     ambient: [u32; 3],
+    probe: Option<usize>,
 }
 
 /// A lamp of the level, from a room's layout, in the level's space (the game's, Z up).
@@ -89,10 +90,18 @@ struct LevelLamp {
     radius: f32,
 }
 
-/// The light the engine gives one object: up to four lamps of the level's, and its room's ambient.
+/// A light probe of the level, from a room's layout, in the level's space.
+struct LevelProbe {
+    at: Vec3,
+    irradiance: [f32; 48],
+}
+
+/// The light the engine gives one object: up to four lamps of the level's, its room's ambient, and
+/// for a prop the nearest probe's irradiance.
 struct ObjectLighting {
     lamps: Vec<usize>,
     ambient: Vec3,
+    probe: Option<usize>,
 }
 
 /// What a level's spawn reads more than once: each model, mesh chunk, material and texture once.
@@ -128,6 +137,8 @@ struct Loader<'a> {
     defaults: &'a DefaultTextures,
     /// The level's lamps, every room's, for the objects the engine gives them to.
     lamps: Vec<LevelLamp>,
+    /// The level's light probes, every room's; those never baked (all zero) left out.
+    probes: Vec<LevelProbe>,
     cache: Cache,
 }
 
@@ -393,6 +404,7 @@ impl Loader<'_> {
             place: place.map(f32::to_bits),
             lamps: lighting.lamps.clone(),
             ambient: lighting.ambient.to_array().map(f32::to_bits),
+            probe: lighting.probe,
         };
         if let Some(found) = self.cache.statics.get(&cache_key) {
             return found.clone();
@@ -407,6 +419,7 @@ impl Loader<'_> {
         let decal = texture("mml_tdiffuse", &defaults.black);
         let normal_map = texture("mml_tnormalmap", &defaults.flat_normal);
         let specular_mask = texture("mml_tspecularmask", &defaults.specular_mask);
+        let emissive_mask = texture("mml_temissivemask", &defaults.black);
         let lightmap = if atlas.is_empty() {
             None
         } else {
@@ -448,12 +461,18 @@ impl Loader<'_> {
         }
         let variant = object.static_variant().unwrap_or(StaticVariant::Opaque);
         params.variant.x = variant as u8 as f32;
+        if let Some(probe) = lighting.probe.map(|i| &self.probes[i]) {
+            for (row, v) in params.irradiance.iter_mut().zip(probe.irradiance.chunks_exact(4)) {
+                *row = Vec4::new(v[0], v[1], v[2], v[3]);
+            }
+        }
         let handle = self.statics.add(DaoStatic {
             params,
             decal,
             lightmap,
             normal_map,
             specular_mask,
+            emissive_mask,
             alpha_mode: variant.alpha_mode(),
         });
         self.cache.statics.insert(cache_key, handle.clone());
@@ -638,8 +657,8 @@ fn lamps_for(lamps: &[LevelLamp], centre: Vec3, radius: f32) -> Vec<usize> {
     chosen
 }
 
-/// A room's layout: its lamps and ambient light, in the level's space.
-fn room_lights(install: &Index, room: &Room, lamps: &mut Vec<LevelLamp>) -> Option<Vec3> {
+/// A room's layout: its lamps, ambient light and probes, in the level's space.
+fn room_lights(install: &Index, room: &Room, lamps: &mut Vec<LevelLamp>, probes: &mut Vec<LevelProbe>) -> Option<Vec3> {
     let (at, turn) = room.transform();
     let room_matrix = Mat4::from_rotation_translation(quat(turn), Vec3::from_array(at));
     let mut ambient = None;
@@ -666,6 +685,12 @@ fn room_lights(install: &Index, room: &Room, lamps: &mut Vec<LevelLamp>) -> Opti
                 at: matrix.transform_point3(Vec3::from_array(lamp.at)),
                 colour: Vec3::from_array(lamp.colour),
                 radius: lamp.radius,
+            });
+        }
+        for probe in layout.probes.iter().filter(|p| p.irradiance.iter().any(|v| *v != 0.0)) {
+            probes.push(LevelProbe {
+                at: matrix.transform_point3(Vec3::from_array(probe.at)),
+                irradiance: probe.irradiance,
             });
         }
         ambient = ambient.or(layout.ambient.map(Vec3::from_array));
@@ -728,6 +753,7 @@ pub fn spawn_level(
         images: &mut images,
         defaults: &defaults,
         lamps: Vec::new(),
+        probes: Vec::new(),
         cache: Cache::default(),
     };
     let world = commands
@@ -756,7 +782,7 @@ pub fn spawn_level(
     // room's lamps as well. A room whose layout has no ambient light takes the level's commonest.
     let ambients: Vec<Option<Vec3>> = rooms
         .iter()
-        .map(|(_, room)| room_lights(&install.0, room, &mut loader.lamps))
+        .map(|(_, room)| room_lights(&install.0, room, &mut loader.lamps, &mut loader.probes))
         .collect();
     let mut counted: HashMap<[u32; 3], (usize, Vec3)> = HashMap::default();
     for ambient in ambients.iter().flatten() {
@@ -870,6 +896,13 @@ pub fn spawn_level(
                     let lighting = ObjectLighting {
                         lamps: lamps_for(&loader.lamps, centre, radius),
                         ambient: room_ambient,
+                        // The nearest probe; how the engine picks one for an object is not read.
+                        probe: loader
+                            .probes
+                            .iter()
+                            .enumerate()
+                            .min_by(|a, b| a.1.at.distance(centre).total_cmp(&b.1.at.distance(centre)))
+                            .map(|(i, _)| i),
                     };
                     let part = lightmaps
                         .then(|| placed.parts.iter().find(|p| p.part.eq_ignore_ascii_case(&mesh.part)))

@@ -72,6 +72,8 @@ pub struct DaoStaticParams {
     pub light_color: [Vec4; 4],
     /// x: the game's shader, as [`StaticVariant`].
     pub variant: Vec4,
+    /// A prop's room probe: the red, green and blue irradiance matrices' rows (g_mLightParams).
+    pub irradiance: [Vec4; 12],
 }
 
 /// Which of the game's static shaders a [`DaoStatic`] is.
@@ -85,6 +87,10 @@ pub enum StaticVariant {
     Punch = 2,
     /// Black.psh.
     Black = 3,
+    /// Prop1.psh: no lightmap; the room probe's irradiance and an emissive mask.
+    Prop = 4,
+    /// PropAlpha1.psh: Prop1 blended by the diffuse texture's alpha.
+    PropAlpha = 5,
 }
 
 impl StaticVariant {
@@ -95,14 +101,16 @@ impl StaticVariant {
             "static1_alpha.psh" => Some(Self::Alpha),
             "static1_punch.psh" => Some(Self::Punch),
             "black.psh" => Some(Self::Black),
+            "prop1.psh" => Some(Self::Prop),
+            "propalpha1.psh" => Some(Self::PropAlpha),
             _ => None,
         }
     }
 
     pub fn alpha_mode(self) -> AlphaMode {
         match self {
-            Self::Opaque | Self::Black => AlphaMode::Opaque,
-            Self::Alpha => AlphaMode::Blend,
+            Self::Opaque | Self::Black | Self::Prop => AlphaMode::Opaque,
+            Self::Alpha | Self::PropAlpha => AlphaMode::Blend,
             Self::Punch => AlphaMode::Mask(0.3),
         }
     }
@@ -123,6 +131,7 @@ impl Default for DaoStaticParams {
             light_position_reach: [Vec4::ZERO; 4],
             light_color: [Vec4::ZERO; 4],
             variant: Vec4::ZERO,
+            irradiance: [Vec4::ZERO; 12],
         }
     }
 }
@@ -158,6 +167,9 @@ pub struct DaoStatic {
     #[texture(7)]
     #[sampler(8)]
     pub specular_mask: Handle<Image>,
+    #[texture(9)]
+    #[sampler(10)]
+    pub emissive_mask: Handle<Image>,
     pub alpha_mode: AlphaMode,
 }
 

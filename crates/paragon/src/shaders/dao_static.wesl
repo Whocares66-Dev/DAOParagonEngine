@@ -1,6 +1,10 @@
 // The game's level shader, Static1.psh (static.mat's "Default" semantic), and its variants
 // Static1_Alpha.psh and Static1_Punch.psh (the same, but their alpha: the diffuse texture's times
-// mml_fOpacityMultiplier, blended, or tested at 0.3 by a texkill) and Black.psh, ported from the
+// mml_fOpacityMultiplier, blended, or tested at 0.3 by a texkill) and Black.psh, and the props'
+// Prop1.psh and PropAlpha1.psh (prop.mat): Static1 without a lightmap, the lamps and sun counted
+// whole, an emissive mask added, and for ambient the room probe's irradiance (Prop1.vsh: three
+// 4x4 matrices, g_mLightParams, each n^T M n of the normal (x, y, z, 1) in the game's space) plus
+// the area's ambient colour; ported from the
 // listing elgara-agent's tools/shader_hlsl.py made of the game's own (DAOElgaraShaders,
 // build/scratch/fog/static1.psh.hlsl and static1.vsh.txt, read 2026-10-17). Its registers,
 // where it reads them, are named beside each line.
@@ -32,8 +36,11 @@ struct DaoStatic {
     // (g_vLightParams[0]/[1], [5]/[6], [7]/[8]).
     light_position_reach: array<vec4<f32>, 4>,
     light_color: array<vec4<f32>, 4>,
-    // x: which of the game's shaders: 0 Static1, 1 Static1_Alpha, 2 Static1_Punch, 3 Black
+    // x: which of the game's shaders: 0 Static1, 1 Static1_Alpha, 2 Static1_Punch, 3 Black,
+    // 4 Prop1, 5 PropAlpha1
     variant: vec4<f32>,
+    // The probe's irradiance, rows of the red, then green, then blue matrix (g_mLightParams).
+    irradiance: array<vec4<f32>, 12>,
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> material: DaoStatic;
@@ -45,6 +52,8 @@ struct DaoStatic {
 @group(constants::MATERIAL_BIND_GROUP) @binding(6) var normal_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(7) var specular_texture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(8) var specular_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(9) var emissive_texture: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(10) var emissive_sampler: sampler;
 
 // What a light adds: diffuse in xyz of the first, the highlight in the second. The game's
 // highlight counts only where the surface faces the light (its cmp on N.L).
@@ -67,6 +76,13 @@ fn light(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, colour: vec3<f32>, exponent: 
     return out;
 }
 
+// n^T M n for one of the probe's matrices, rows at `first`; n = (normal, 1) in the game's space.
+fn irradiance(first: u32, n: vec4<f32>) -> f32 {
+    let m = material.irradiance;
+    let row = n.x * m[first] + n.y * m[first + 1u] + n.z * m[first + 2u] + m[first + 3u];
+    return dot(row, n);
+}
+
 // The game's own sRGB: what its sum, written to a plain 8-bit target, meant on the screen.
 fn gamma_to_linear(c: vec3<f32>) -> vec3<f32> {
     let low = c / 12.92;
@@ -77,6 +93,7 @@ fn gamma_to_linear(c: vec3<f32>) -> vec3<f32> {
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let variant = u32(material.variant.x);
+    let prop = variant == 4u || variant == 5u;
     if (variant == 3u) {
         return vec4<f32>(0.0, 0.0, 0.0, 1.0); // Black.psh
     }
@@ -126,13 +143,22 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // surface facing away from the sun (r2.x = max(shadow, 1 - saturate(N.-sun * 10))).
     let shadow = 1.0;
     let lightmap_uv = in.uv_b * material.lightmap_offset_scale.zw + material.lightmap_offset_scale.xy;
-    let lightmap = textureSample(lightmap_texture, lightmap_sampler, lightmap_uv);
+    // A prop has no lightmap: its lamps and sun count whole, as under a lightmap of alpha 1 and no
+    // colour (Prop1.psh adds them to the ambient straight, and its highlight is not lowered).
+    let lightmap = select(textureSample(lightmap_texture, lightmap_sampler, lightmap_uv), vec4<f32>(0.0, 0.0, 0.0, 1.0), prop);
     let darken = saturate(material.misc.w) * 0.35 + 0.15;
     let lightmap_kept = darken * (shadow - 1.0) + 1.0;
 
     // The lamps and sun count where the lightmap's alpha says the sun reached; the lightmap itself,
     // and the ambient colour, everywhere.
-    let total_diffuse = diffuse * shadow * lightmap.a + lightmap.rgb * lightmap_kept + material.ambient.rgb;
+    var ambient = material.ambient.rgb;
+    if (prop) {
+        // The probe in the game's space: Bevy's (x, y, z) is the game's (x, -z, y). Prop1.vsh works
+        // per vertex on the vertex's normal; per pixel on the same normal here.
+        let g = vec4<f32>(geometric.x, -geometric.z, geometric.y, 1.0);
+        ambient += vec3<f32>(irradiance(0u, g), irradiance(4u, g), irradiance(8u, g));
+    }
+    let total_diffuse = diffuse * shadow * lightmap.a + lightmap.rgb * lightmap_kept + ambient;
 
     // The rim falloff the vertex shader works out (v4.w) from mml_vFalloffParams.
     let edge = 1.0 - dot(geometric, v);
@@ -144,12 +170,15 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let total_specular = (specular * shadow * max(lightmap.a, 0.2)) * 3.0 + reflection;
 
     var colour = total_specular * mask.rgb * rim + total_diffuse * decal.rgb;
+    if (prop) {
+        colour += textureSample(emissive_texture, emissive_sampler, in.uv).rgb;
+    }
 
     // The tint: a divide by one less its colour, then its alpha takes away.
     colour = saturate(colour / (vec3<f32>(1.0) - material.tint.rgb));
     colour = colour * (1.0 - material.tint.a);
 
     // Static1 writes the opacity multiplier as its alpha; the variants the texture's alpha by it.
-    let out_alpha = select(alpha, material.misc.x, variant == 0u);
+    let out_alpha = select(alpha, material.misc.x, variant == 0u || variant == 4u);
     return vec4<f32>(gamma_to_linear(colour), out_alpha);
 }
