@@ -462,8 +462,8 @@ impl Loader<'_> {
         let variant = object.static_variant().unwrap_or(StaticVariant::Opaque);
         params.variant.x = variant as u8 as f32;
         if let Some(probe) = lighting.probe.map(|i| &self.probes[i]) {
-            for (row, v) in params.irradiance.iter_mut().zip(probe.irradiance.chunks_exact(4)) {
-                *row = Vec4::new(v[0], v[1], v[2], v[3]);
+            for (row, v) in params.irradiance.iter_mut().zip(probe.irradiance.as_chunks::<4>().0) {
+                *row = Vec4::from_array(*v);
             }
         }
         let handle = self.statics.add(DaoStatic {
