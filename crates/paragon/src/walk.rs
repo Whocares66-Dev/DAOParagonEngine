@@ -4,9 +4,10 @@
 //! drawn until the next pair). Bevy's space throughout but where the grid is asked,
 //! the game's (x, y, z) being Bevy's (x, z, -y).
 
-use crate::level::{Install, LevelName};
+use crate::level::{Install, LevelName, Walker};
 use crate::walkgrid::WalkGrid;
 use bevy::asset::RenderAssetUsages;
+use bevy::camera_controller::free_camera::FreeCameraState;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
@@ -16,8 +17,27 @@ pub struct WalkPlugin;
 impl Plugin for WalkPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Route>()
-            .add_systems(Startup, read_grid.after(crate::level::spawn_level))
-            .add_systems(Update, (toggle_overlay, click_route, draw_route));
+            .insert_resource(Follow(std::env::var_os("PARAGON_FOLLOW").is_some()))
+            .add_systems(
+                Startup,
+                (
+                    read_grid.after(crate::level::spawn_level),
+                    crate::level::spawn_character,
+                    route_to_walker,
+                )
+                    .chain(),
+            )
+            .add_systems(
+                Update,
+                (
+                    toggle_overlay,
+                    click_route,
+                    draw_route,
+                    walk,
+                    toggle_follow,
+                    follow.after(walk),
+                ),
+            );
     }
 }
 
@@ -165,6 +185,7 @@ fn click_route(
     window: Query<&Window, With<PrimaryWindow>>,
     camera: Query<(&Camera, &GlobalTransform)>,
     mut route: ResMut<Route>,
+    mut walkers: Query<(&Transform, &mut Walker)>,
 ) {
     let Some(grid) = grid else { return };
     if !mouse.just_pressed(MouseButton::Left) {
@@ -181,6 +202,18 @@ fn click_route(
         info!("no walkable ground under the cursor");
         return;
     };
+    // With a creature in the level, a click is where it walks to.
+    if let Ok((at, mut walker)) = walkers.single_mut() {
+        match grid.0.find_path(at.translation.truncate(), hit) {
+            Some(path) => {
+                route.path = path.clone();
+                route.start = None;
+                *walker = Walker { path, next: 1 };
+            }
+            None => info!("no route to {hit:?}"),
+        }
+        return;
+    }
     match route.start.take() {
         None => {
             route.start = Some(hit);
@@ -211,4 +244,80 @@ fn draw_route(route: Res<Route>, mut gizmos: Gizmos) {
         route.path.iter().map(|p| bevy_space(*p + lift)),
         Color::srgb(1.0, 0.6, 0.1),
     );
+}
+
+/// Walking speed, metres a second: a stand-in until the creature's own is read with its animation.
+const WALK_SPEED: f32 = 2.0;
+
+/// A creature along its path: toward the next waypoint at walking speed, turned to face its way
+/// (a model looks along its +y at rest: seen 2026-10-17, the ogre walked backwards turned the other
+/// way), standing on the grid's height.
+fn walk(time: Res<Time>, grid: Option<Res<Grid>>, mut walkers: Query<(&mut Transform, &mut Walker)>) {
+    let Some(grid) = grid else { return };
+    for (mut at, mut walker) in &mut walkers {
+        let Some(&target) = walker.path.get(walker.next) else {
+            continue;
+        };
+        let here = at.translation.truncate();
+        let way = target.truncate() - here;
+        let step = WALK_SPEED * time.delta_secs();
+        let next = if way.length() <= step {
+            walker.next += 1;
+            target.truncate()
+        } else {
+            here + way.normalize() * step
+        };
+        if way.length_squared() > 1e-6 {
+            at.rotation = Quat::from_rotation_z(f32::atan2(-way.x, way.y));
+        }
+        let (row, column) = grid.0.cell_of(next);
+        at.translation = next.extend(grid.0.height(row, column));
+    }
+}
+
+/// A route found at the start (PARAGON_ROUTE) is the creature's to walk, where there is one.
+fn route_to_walker(route: Res<Route>, mut walkers: Query<&mut Walker>) {
+    if route.path.len() < 2 {
+        return;
+    }
+    if let Ok(mut walker) = walkers.single_mut() {
+        *walker = Walker {
+            path: route.path.clone(),
+            next: 1,
+        };
+    }
+}
+
+/// Whether the camera follows the creature (F flips it; PARAGON_FOLLOW from the start).
+#[derive(Resource)]
+struct Follow(bool);
+
+fn toggle_follow(keys: Res<ButtonInput<KeyCode>>, mut following: ResMut<Follow>) {
+    if keys.just_pressed(KeyCode::KeyF) {
+        following.0 = !following.0;
+    }
+}
+
+/// The camera behind and above the creature, looking the way it faces, as the game's explore
+/// camera sits: four metres back and two and a half up, at its chest. The free camera rests meanwhile.
+fn follow(
+    following: Res<Follow>,
+    walkers: Query<&GlobalTransform, With<Walker>>,
+    mut cameras: Query<(&mut Transform, Option<&mut FreeCameraState>), With<Camera3d>>,
+) {
+    let Ok(walker) = walkers.single() else { return };
+    for (mut camera, state) in &mut cameras {
+        if let Some(mut state) = state {
+            state.enabled = !following.0;
+        }
+        if !following.0 {
+            continue;
+        }
+        let at = walker.translation();
+        // The model's +y (its local frame is the game's), taken to Bevy's space by its global turn.
+        let ahead = walker.rotation() * Vec3::Y;
+        let ahead = Vec3::new(ahead.x, 0.0, ahead.z).normalize_or(Vec3::NEG_Z);
+        let eye = at - ahead * 4.0 + Vec3::Y * 2.5;
+        *camera = Transform::from_translation(eye).looking_at(at + Vec3::Y * 1.5, Vec3::Y);
+    }
 }

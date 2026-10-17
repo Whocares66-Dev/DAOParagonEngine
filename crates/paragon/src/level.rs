@@ -16,6 +16,7 @@ use crate::render_path::{AreaLight, AreaLook, PathLight, PathMaterials, Vanilla}
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{CompressedImageFormats, ImageAddressMode, ImageSampler, ImageSamplerDescriptor, ImageType};
 use bevy::math::Rect;
+use bevy::mesh::skinning::{SkinnedMesh, SkinnedMeshInverseBindposes};
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::pbr::Lightmap;
 use bevy::platform::collections::HashMap;
@@ -36,6 +37,18 @@ pub struct MaterialDefinitions(pub Arc<Materials>);
 /// The level to show, as `env/` names it: "den000d", "cir220d".
 #[derive(Resource)]
 pub struct LevelName(pub String);
+
+/// The level's root: everything read is under it, turned from the game's Z up to Bevy's Y up.
+#[derive(Component)]
+pub struct LevelRoot;
+
+/// A creature walking the level, its place in the level's space (the game's): the path it follows
+/// and the waypoint it walks to next.
+#[derive(Component, Default)]
+pub struct Walker {
+    pub path: Vec<Vec3>,
+    pub next: usize,
+}
 
 /// The box of every placed model's origin, in Bevy's space, for the camera.
 #[derive(Resource, Default)]
@@ -600,6 +613,28 @@ fn build_chunk(file: &daolib_sys::Mesh, chunk: u32) -> Option<(Mesh, Vec3, Vec3)
     };
     mesh.insert_attribute(Mesh::ATTRIBUTE_TANGENT, tangents);
 
+    // A skinned chunk's bones: its blend indices count in its mesh node's list of bones used
+    // (core's MeshRef::bones_used), which is the order of the joints its SkinnedMesh is given.
+    if let (Some(indices), Some(weights)) = (file.blend_indices(chunk), file.floats(chunk, Usage::BlendWeight, 0)) {
+        let joints: Vec<[u16; 4]> = indices.iter().map(|j| j.map(|i| i.max(0) as u16)).collect();
+        let weights: Vec<[f32; 4]> = weights
+            .iter()
+            .map(|w| {
+                let sum = w[0] + w[1] + w[2] + w[3];
+                if sum > 0.0 {
+                    w.map(|v| v / sum)
+                } else {
+                    [1.0, 0.0, 0.0, 0.0]
+                }
+            })
+            .collect();
+        mesh.insert_attribute(
+            Mesh::ATTRIBUTE_JOINT_INDEX,
+            bevy::mesh::VertexAttributeValues::Uint16x4(joints),
+        );
+        mesh.insert_attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT, weights);
+    }
+
     let uv = |set: u8| -> Option<Vec<[f32; 2]>> {
         file.floats(chunk, Usage::TexCoord, set)
             .map(|uv| uv.iter().map(|t| [t[0], t[1]]).collect())
@@ -827,6 +862,7 @@ pub fn spawn_level(
             Name::new(format!("level {}", level.0)),
             Transform::from_rotation(Quat::from_rotation_x(-FRAC_PI_2)),
             Visibility::default(),
+            LevelRoot,
         ))
         .id();
 
@@ -1036,4 +1072,141 @@ pub fn spawn_level(
             &cache.missing[..cache.missing.len().min(10)]
         );
     }
+}
+
+/// A model's node tree spawned under `parent`, skinned where its mesh nodes use bones: each such
+/// node's SkinnedMesh takes the nodes of the bones it uses as its joints, in its list's order
+/// (its chunk's blend indices count in it), and for each the bone's rest place in the model
+/// inverted times the mesh node's (its vertices being in the mesh node's space). The model's rest
+/// pose is its nodes' own transforms (the .mmh has no bind pose of its own; ghilana's glTF export
+/// takes the same). Returns how many meshes it drew.
+fn spawn_model_tree(
+    loader: &mut Loader,
+    commands: &mut Commands,
+    bindposes: &mut Assets<SkinnedMeshInverseBindposes>,
+    parent: Entity,
+    file: &str,
+    lighting: &ObjectLighting,
+) -> usize {
+    let Some(model) = loader.model(file) else {
+        return 0;
+    };
+    let mesh_file = model.mesh_file();
+    let nodes = model.nodes();
+    let bones = model.bones();
+    let mut rest: Vec<Mat4> = Vec::with_capacity(nodes.len());
+    let mut entities: Vec<Entity> = Vec::with_capacity(nodes.len());
+    for node in &nodes {
+        let local = Transform {
+            translation: Vec3::from_array(node.translation),
+            rotation: quat(node.rotation),
+            scale: Vec3::splat(node.scale),
+        };
+        rest.push(node.parent.map_or(Mat4::IDENTITY, |p| rest[p]) * local.to_matrix());
+        let up = node.parent.and_then(|p| entities.get(p).copied()).unwrap_or(parent);
+        entities.push(
+            commands
+                .spawn((Name::new(node.name.clone()), local, Visibility::default(), ChildOf(up)))
+                .id(),
+        );
+    }
+    let mut drawn = 0;
+    for (i, node) in nodes.iter().enumerate() {
+        let Some(mesh) = &node.mesh else { continue };
+        let Some((handle, _, _)) = loader.chunk(&mesh_file, &mesh.chunk) else {
+            continue;
+        };
+        drawn += 1;
+        let materials = loader.materials(&mesh.material, None, lighting);
+        let mut entity = commands.entity(entities[i]);
+        entity.insert((Mesh3d(handle), materials));
+        if mesh.bones_used.is_empty() {
+            continue;
+        }
+        let (mut joints, mut inverse) = (Vec::new(), Vec::new());
+        for &bone in &mesh.bones_used {
+            let joint = usize::try_from(bone)
+                .ok()
+                .and_then(|b| bones.get(b).copied().flatten())
+                .unwrap_or(i);
+            joints.push(entities[joint]);
+            inverse.push(rest[joint].inverse() * rest[i]);
+        }
+        entity.insert(SkinnedMesh {
+            inverse_bindposes: bindposes.add(SkinnedMeshInverseBindposes::from(inverse)),
+            joints,
+        });
+    }
+    drawn
+}
+
+/// A creature to walk the level with, at the start: PARAGON_CHARACTER's model (an ogre's body,
+/// cn_bdy_ogra_0, unless said), at PARAGON_START ("x,y" in the level) or the walkable cell nearest
+/// the grid's middle. It stands in its rest pose until animations are read (asked of lib-agent).
+pub fn spawn_character(
+    mut commands: Commands,
+    install: Res<Install>,
+    definitions: Res<MaterialDefinitions>,
+    defaults: Res<DefaultTextures>,
+    area: Res<AreaLight>,
+    look: Res<AreaLook>,
+    grid: Option<Res<crate::walk::Grid>>,
+    roots: Query<Entity, With<LevelRoot>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut standard: ResMut<Assets<StandardMaterial>>,
+    mut statics: ResMut<Assets<DaoStatic>>,
+    mut images: ResMut<Assets<Image>>,
+    mut bindposes: ResMut<Assets<SkinnedMeshInverseBindposes>>,
+) {
+    let (Some(grid), Ok(root)) = (grid, roots.single()) else {
+        return;
+    };
+    let grid = &grid.0;
+    let start = std::env::var("PARAGON_START")
+        .ok()
+        .and_then(|s| {
+            let v: Vec<f32> = s.split(',').filter_map(|v| v.trim().parse().ok()).collect();
+            (v.len() == 2).then(|| Vec2::new(v[0], v[1]))
+        })
+        .or_else(|| {
+            let middle = (grid.rows / 2, grid.columns / 2);
+            (0..grid.rows)
+                .flat_map(|r| (0..grid.columns).map(move |c| (r, c)))
+                .filter(|&(r, c)| grid.walkable(r, c))
+                .min_by_key(|&(r, c)| (r - middle.0).pow(2) + (c - middle.1).pow(2))
+                .map(|(r, c)| grid.centre(r, c).truncate())
+        });
+    let Some(start) = start else { return };
+    let (row, column) = grid.cell_of(start);
+    let at = start.extend(grid.height(row, column));
+    let file = std::env::var("PARAGON_CHARACTER").unwrap_or_else(|_| "cn_bdy_ogra_0".into());
+    let mut loader = Loader {
+        install: &install.0,
+        definitions: &definitions.0,
+        meshes: &mut meshes,
+        standard: &mut standard,
+        statics: &mut statics,
+        images: &mut images,
+        defaults: &defaults,
+        lamps: Vec::new(),
+        probes: Vec::new(),
+        look: *look,
+        cache: Cache::default(),
+    };
+    let walker = commands
+        .spawn((
+            Name::new(format!("character {file}")),
+            Transform::from_translation(at),
+            Visibility::default(),
+            Walker::default(),
+            ChildOf(root),
+        ))
+        .id();
+    let lighting = ObjectLighting {
+        lamps: Vec::new(),
+        ambient: area.ambient,
+        probe: None,
+    };
+    let drawn = spawn_model_tree(&mut loader, &mut commands, &mut bindposes, walker, &file, &lighting);
+    info!("character {file} at {at:?}: {drawn} meshes");
 }

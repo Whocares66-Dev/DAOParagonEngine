@@ -28,6 +28,8 @@ fn main() {
             (Usage::Normal, 0),
             (Usage::TexCoord, 0),
             (Usage::TexCoord, 1),
+            (Usage::BlendIndices, 0),
+            (Usage::BlendWeight, 0),
         ] {
             match mesh.floats(c, u, i) {
                 Some(v) => {
