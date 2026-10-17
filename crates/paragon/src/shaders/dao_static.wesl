@@ -13,9 +13,13 @@
 // screen as it is. So every texture here is bound without sRGB decoding, the sum is the game's,
 // and the colour is turned linear at the end for Bevy's sRGB target to encode back.
 //
+// Fog is the game's (mml_vFogParams, read with elgara-agent's notes): a surface keeps
+// max(exp(-(I d)^2), 1 - cap) of its own colour and takes the rest of the fog's, d its distance
+// from the eye (Static1.vsh's TEXCOORD7, exp2 of -d^2 I^2 log2(e), at most 1).
+//
 // Not yet: the sun's shadow maps (smpShadowPartition1 and 2, the shadow taken as 1), the probe's
 // cube (smpCubemap0, its reflection taken as black), the extra light in [9] and [11]
-// (g_bShaderControlBooleans[0]), fog (mml_vFogParams), the depth for depth of field (oC1).
+// (g_bShaderControlBooleans[0]), the depth for depth of field (oC1).
 
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::view;
@@ -41,6 +45,8 @@ struct DaoStatic {
     variant: vec4<f32>,
     // The probe's irradiance, rows of the red, then green, then blue matrix (g_mLightParams).
     irradiance: array<vec4<f32>, 12>,
+    fog_colour: vec4<f32>, // mml_vFogParams[0]: rgb, and w the intensity squared
+    fog: vec4<f32>,        // mml_vFogParams[1].x: one less the cap; y 1 where the level has fog
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> material: DaoStatic;
@@ -177,6 +183,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // The tint: a divide by one less its colour, then its alpha takes away.
     colour = saturate(colour / (vec3<f32>(1.0) - material.tint.rgb));
     colour = colour * (1.0 - material.tint.a);
+    if (material.fog.y > 0.0) {
+        let d2 = dot(to_eye, to_eye);
+        let kept = max(min(exp(-d2 * material.fog_colour.w), 1.0), material.fog.x);
+        colour = material.fog_colour.rgb + kept * (colour - material.fog_colour.rgb);
+    }
 
     // Static1 writes the opacity multiplier as its alpha; the variants the texture's alpha by it.
     let out_alpha = select(alpha, material.misc.x, variant == 0u || variant == 4u);

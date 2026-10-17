@@ -12,7 +12,7 @@
 
 use crate::convert;
 use crate::material::{DaoStatic, DaoStaticParams, DefaultTextures, PointLight as ObjectLight, StaticVariant, vector};
-use crate::render_path::{AreaLight, PathLight, PathMaterials, Vanilla};
+use crate::render_path::{AreaLight, AreaLook, PathLight, PathMaterials, Vanilla};
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{CompressedImageFormats, ImageAddressMode, ImageSampler, ImageSamplerDescriptor, ImageType};
 use bevy::math::Rect;
@@ -20,7 +20,7 @@ use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::pbr::Lightmap;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use daolib_sys::{Index, Layout, LightmapPart, Mao, Materials, Model, Room, Usage};
+use daolib_sys::{Index, Layout, LevelLayout, LightmapPart, Mao, Materials, Model, Room, Usage};
 use std::f32::consts::FRAC_PI_2;
 use std::sync::Arc;
 use std::time::Instant;
@@ -139,6 +139,8 @@ struct Loader<'a> {
     lamps: Vec<LevelLamp>,
     /// The level's light probes, every room's; those never baked (all zero) left out.
     probes: Vec<LevelProbe>,
+    /// The level's sun and fog, from its layout.
+    look: AreaLook,
     cache: Cache,
 }
 
@@ -343,6 +345,11 @@ impl Loader<'_> {
             ..default()
         };
         match object {
+            // Black.psh: what backs a window or a door's opening, black and unlit.
+            Some(object) if object.static_variant() == Some(StaticVariant::Black) => {
+                material.base_color = Color::BLACK;
+                material.unlit = true;
+            }
             Some(object) => {
                 if object.is_cut_out() {
                     material.alpha_mode = AlphaMode::Mask(0.5);
@@ -461,6 +468,14 @@ impl Loader<'_> {
         }
         let variant = object.static_variant().unwrap_or(StaticVariant::Opaque);
         params.variant.x = variant as u8 as f32;
+        if let Some((direction, colour)) = self.look.sun {
+            params.sun_direction = bevy_space(direction).normalize_or_zero().extend(1.0);
+            params.sun_color = colour.extend(1.0);
+        }
+        if let Some((colour, intensity, cap)) = self.look.fog {
+            params.fog_colour = colour.extend(intensity * intensity);
+            params.fog = Vec4::new(1.0 - cap, 1.0, 0.0, 0.0);
+        }
         if let Some(probe) = lighting.probe.map(|i| &self.probes[i]) {
             for (row, v) in params.irradiance.iter_mut().zip(probe.irradiance.as_chunks::<4>().0) {
                 *row = Vec4::from_array(*v);
@@ -698,6 +713,45 @@ fn room_lights(install: &Index, room: &Room, lamps: &mut Vec<LevelLamp>, probes:
     ambient
 }
 
+/// What a level's layout says of its look: its sun (where its colour is not black), its fog (the
+/// atmosphere's AtmoFogColor, AtmoFogIntensity and AtmoFogCap, where the intensity is not 0) and its
+/// glow (da_bloom's GlowIntensity).
+fn area_look(layout: &LevelLayout) -> AreaLook {
+    let colour = Vec3::new(layout.sun_colour[0], layout.sun_colour[1], layout.sun_colour[2]);
+    let sun = (colour.max_element() > 0.0).then(|| (Vec3::from_array(layout.sun_direction), colour));
+    let fog = match (
+        layout.atmosphere("AtmoFogColor"),
+        layout.atmosphere("AtmoFogIntensity"),
+        layout.atmosphere("AtmoFogCap"),
+    ) {
+        (Some([r, g, b, ..]), Some([intensity, ..]), cap) if *intensity > 0.0 => Some((
+            Vec3::new(*r, *g, *b),
+            *intensity,
+            cap.and_then(|c| c.first().copied()).unwrap_or(1.0),
+        )),
+        _ => None,
+    };
+    let glow = layout
+        .effect("da_bloom")
+        .and_then(|e| e.parameter("GlowIntensity"))
+        .unwrap_or(0.0);
+    AreaLook { sun, fog, glow }
+}
+
+/// The level's sun as Bevy's directional light, for the enhanced path: as bright on a surface
+/// facing it as the game's (its colour by N.L on the albedo; Bevy's, the albedo over pi times the
+/// illuminance), casting Bevy's cascaded shadows where the game has its two maps.
+fn sun_light(colour: Vec3) -> DirectionalLight {
+    let peak = colour.max_element().max(1e-4);
+    let hue = colour / peak;
+    DirectionalLight {
+        color: Color::srgb(hue.x, hue.y, hue.z),
+        illuminance: std::f32::consts::PI * peak,
+        shadow_maps_enabled: true,
+        ..default()
+    }
+}
+
 /// A lamp as Bevy's point light, for the enhanced path: as bright, at half its reach, as the
 /// game's is there (its cos² fall-off gives half the colour at half the reach, by N.L, on the
 /// albedo; Bevy's light is the albedo over pi times the illuminance, I / d²), and fading out at
@@ -737,6 +791,7 @@ pub fn spawn_level(
     level: Res<LevelName>,
     defaults: Res<DefaultTextures>,
     mut area: ResMut<AreaLight>,
+    mut look: ResMut<AreaLook>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut standard: ResMut<Assets<StandardMaterial>>,
     mut statics: ResMut<Assets<DaoStatic>>,
@@ -754,8 +809,19 @@ pub fn spawn_level(
         defaults: &defaults,
         lamps: Vec::new(),
         probes: Vec::new(),
+        look: AreaLook::default(),
         cache: Cache::default(),
     };
+    // The level's layout: its sun, fog and glow.
+    match install
+        .0
+        .read(&format!("{}.arl", level.0))
+        .and_then(|b| LevelLayout::parse(&b))
+    {
+        Ok(layout) => loader.look = area_look(&layout),
+        Err(e) => warn!("{}.arl: {e}", level.0),
+    }
+    *look = loader.look;
     let world = commands
         .spawn((
             Name::new(format!("level {}", level.0)),
@@ -795,6 +861,15 @@ pub fn spawn_level(
     let override_ambient = std::env::var_os("PARAGON_AMBIENT").is_some();
     if !override_ambient {
         area.ambient = commonest;
+    }
+    if let Some((direction, colour)) = loader.look.sun {
+        commands.spawn((
+            Name::new("sun"),
+            sun_light(colour),
+            Transform::default().looking_to(direction.normalize_or(Vec3::NEG_Z), Vec3::Z),
+            PathLight,
+            ChildOf(world),
+        ));
     }
     for lamp in &loader.lamps {
         commands.spawn((

@@ -74,6 +74,10 @@ pub struct DaoStaticParams {
     pub variant: Vec4,
     /// A prop's room probe: the red, green and blue irradiance matrices' rows (g_mLightParams).
     pub irradiance: [Vec4; 12],
+    /// The fog's colour, and in w its intensity squared (mml_vFogParams[0]).
+    pub fog_colour: Vec4,
+    /// x one less the fog's cap (mml_vFogParams[1].x); y 1 where the level has fog.
+    pub fog: Vec4,
 }
 
 /// Which of the game's static shaders a [`DaoStatic`] is.
@@ -132,6 +136,8 @@ impl Default for DaoStaticParams {
             light_color: [Vec4::ZERO; 4],
             variant: Vec4::ZERO,
             irradiance: [Vec4::ZERO; 12],
+            fog_colour: Vec4::ZERO,
+            fog: Vec4::ZERO,
         }
     }
 }

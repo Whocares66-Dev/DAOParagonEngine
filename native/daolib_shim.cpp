@@ -169,6 +169,19 @@ struct dl_pass
     std::vector<Param> parameters;
 };
 
+struct dl_level
+{
+    Parsed parsed;
+    core::level::LevelLayout layout;
+    std::string skyDome;
+    struct Effect
+    {
+        std::string name;
+        std::vector<std::pair<std::string, float>> parameters;
+    };
+    std::vector<Effect> effects;
+};
+
 struct dl_image
 {
     core::dds::Image image;
@@ -868,6 +881,92 @@ extern "C"
     int dl_pass_parameter_internal(const dl_pass *pass, uint32_t at)
     {
         return at < pass->parameters.size() && pass->parameters[at].internal ? 1 : 0;
+    }
+
+    // -- Level layouts
+
+    dl_level *dl_level_parse(const uint8_t *data, size_t len)
+    {
+        return Guard([&]() -> dl_level * {
+            auto out = std::make_unique<dl_level>();
+            if (!out->parsed.Parse(data, len, "level layout"))
+                return nullptr;
+            auto layout = core::level::LevelLayoutOf(*out->parsed.file);
+            if (!layout)
+            {
+                Fail("not a level layout");
+                return nullptr;
+            }
+            out->layout = std::move(*layout);
+            out->skyDome = Utf8(out->layout.skyDome);
+            for (const auto &effect : out->layout.effects)
+            {
+                dl_level::Effect e{Utf8(effect.name), {}};
+                for (const auto &[name, value] : effect.parameters)
+                    e.parameters.emplace_back(Utf8(name), value);
+                out->effects.push_back(std::move(e));
+            }
+            return out.release();
+        });
+    }
+
+    void dl_level_free(dl_level *level)
+    {
+        delete level;
+    }
+
+    const char *dl_level_sky_dome(const dl_level *level)
+    {
+        return level->skyDome.c_str();
+    }
+
+    void dl_level_sun(const dl_level *level, float direction[3], float colour[4])
+    {
+        std::memcpy(direction, level->layout.sunDirection.data(), sizeof(float) * 3);
+        std::memcpy(colour, level->layout.sunColour.data(), sizeof(float) * 4);
+    }
+
+    uint32_t dl_level_effect_count(const dl_level *level)
+    {
+        return static_cast<uint32_t>(level->effects.size());
+    }
+
+    const char *dl_level_effect_name(const dl_level *level, uint32_t effect)
+    {
+        return effect < level->effects.size() ? level->effects[effect].name.c_str() : "";
+    }
+
+    uint32_t dl_level_effect_parameter_count(const dl_level *level, uint32_t effect)
+    {
+        return effect < level->effects.size() ? static_cast<uint32_t>(level->effects[effect].parameters.size()) : 0;
+    }
+
+    const char *dl_level_effect_parameter(const dl_level *level, uint32_t effect, uint32_t at, float *value)
+    {
+        if (effect >= level->effects.size() || at >= level->effects[effect].parameters.size())
+            return "";
+        const auto &[name, v] = level->effects[effect].parameters[at];
+        *value = v;
+        return name.c_str();
+    }
+
+    uint32_t dl_level_atmosphere_count(const dl_level *level)
+    {
+        return static_cast<uint32_t>(level->layout.atmosphere.size());
+    }
+
+    const char *dl_level_atmosphere_name(const dl_level *level, uint32_t at)
+    {
+        return at < level->layout.atmosphere.size() ? level->layout.atmosphere[at].name.c_str() : "";
+    }
+
+    uint32_t dl_level_atmosphere_floats(const dl_level *level, uint32_t at, const float **out)
+    {
+        *out = nullptr;
+        if (at >= level->layout.atmosphere.size())
+            return 0;
+        *out = level->layout.atmosphere[at].floats.data();
+        return static_cast<uint32_t>(level->layout.atmosphere[at].floats.size());
     }
 
 } // extern "C"

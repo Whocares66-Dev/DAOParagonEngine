@@ -47,6 +47,7 @@ pub mod ffi {
     pub type Layout = Opaque;
     pub type Materials = Opaque;
     pub type Pass = Opaque;
+    pub type Level = Opaque;
 
     #[repr(C)]
     #[derive(Clone, Copy, Debug, Default)]
@@ -155,6 +156,18 @@ pub mod ffi {
         pub fn dl_pass_parameter_type(pass: *const Pass, at: u32) -> *const c_char;
         pub fn dl_pass_parameter_default(pass: *const Pass, at: u32) -> *const c_char;
         pub fn dl_pass_parameter_internal(pass: *const Pass, at: u32) -> i32;
+
+        pub fn dl_level_parse(data: *const u8, len: usize) -> *mut Level;
+        pub fn dl_level_free(level: *mut Level);
+        pub fn dl_level_sky_dome(level: *const Level) -> *const c_char;
+        pub fn dl_level_sun(level: *const Level, direction: *mut f32, colour: *mut f32);
+        pub fn dl_level_effect_count(level: *const Level) -> u32;
+        pub fn dl_level_effect_name(level: *const Level, effect: u32) -> *const c_char;
+        pub fn dl_level_effect_parameter_count(level: *const Level, effect: u32) -> u32;
+        pub fn dl_level_effect_parameter(level: *const Level, effect: u32, at: u32, value: *mut f32) -> *const c_char;
+        pub fn dl_level_atmosphere_count(level: *const Level) -> u32;
+        pub fn dl_level_atmosphere_name(level: *const Level, at: u32) -> *const c_char;
+        pub fn dl_level_atmosphere_floats(level: *const Level, at: u32, out: *mut *const f32) -> u32;
 
         pub fn dl_image_decode(data: *const u8, len: usize, side_most: u32, normals: i32) -> *mut Image;
         pub fn dl_image_free(image: *mut Image);
@@ -682,5 +695,91 @@ impl Materials {
         };
         unsafe { ffi::dl_pass_free(raw) };
         Ok(pass)
+    }
+}
+
+/// A frame buffer effect a level turns on, with its parameters' values.
+#[derive(Clone, Debug)]
+pub struct FrameEffect {
+    /// "da_bloom", "da_hsvmatrix", "da_fade", "da_dof".
+    pub name: String,
+    pub parameters: Vec<(String, f32)>,
+}
+
+impl FrameEffect {
+    pub fn parameter(&self, name: &str) -> Option<f32> {
+        self.parameters
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map(|(_, v)| *v)
+    }
+}
+
+/// A level's layout (`<level>.arl`): its sun, sky dome, frame buffer effects and atmosphere.
+#[derive(Clone, Debug, Default)]
+pub struct LevelLayout {
+    pub sky_dome: String,
+    /// The way the sun's light travels, in the level's space; zero where there is no sun.
+    pub sun_direction: [f32; 3],
+    /// rgba, all 0 where the level has no sun.
+    pub sun_colour: [f32; 4],
+    pub effects: Vec<FrameEffect>,
+    /// The atmosphere's values by field name: "AtmoFogColor", "AtmoFogIntensity", ...
+    pub atmosphere: Vec<(String, Vec<f32>)>,
+}
+
+impl LevelLayout {
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
+        let raw = unsafe { ffi::dl_level_parse(bytes.as_ptr(), bytes.len()) };
+        if raw.is_null() {
+            return Err(last_error());
+        }
+        let (mut sun_direction, mut sun_colour) = ([0f32; 3], [0f32; 4]);
+        unsafe { ffi::dl_level_sun(raw, sun_direction.as_mut_ptr(), sun_colour.as_mut_ptr()) };
+        let effects = (0..unsafe { ffi::dl_level_effect_count(raw) })
+            .map(|e| FrameEffect {
+                name: text(unsafe { ffi::dl_level_effect_name(raw, e) }),
+                parameters: (0..unsafe { ffi::dl_level_effect_parameter_count(raw, e) })
+                    .map(|p| {
+                        let mut value = 0f32;
+                        let name = text(unsafe { ffi::dl_level_effect_parameter(raw, e, p, &mut value) });
+                        (name, value)
+                    })
+                    .collect(),
+            })
+            .collect();
+        let atmosphere = (0..unsafe { ffi::dl_level_atmosphere_count(raw) })
+            .map(|i| {
+                let mut floats: *const f32 = std::ptr::null();
+                let n = unsafe { ffi::dl_level_atmosphere_floats(raw, i, &mut floats) };
+                let values = if n == 0 {
+                    Vec::new()
+                } else {
+                    unsafe { std::slice::from_raw_parts(floats, n as usize) }.to_vec()
+                };
+                (text(unsafe { ffi::dl_level_atmosphere_name(raw, i) }), values)
+            })
+            .collect();
+        let layout = Self {
+            sky_dome: text(unsafe { ffi::dl_level_sky_dome(raw) }),
+            sun_direction,
+            sun_colour,
+            effects,
+            atmosphere,
+        };
+        unsafe { ffi::dl_level_free(raw) };
+        Ok(layout)
+    }
+
+    /// An atmosphere value's floats, by field name.
+    pub fn atmosphere(&self, name: &str) -> Option<&[f32]> {
+        self.atmosphere
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_slice())
+    }
+
+    pub fn effect(&self, name: &str) -> Option<&FrameEffect> {
+        self.effects.iter().find(|e| e.name.eq_ignore_ascii_case(name))
     }
 }

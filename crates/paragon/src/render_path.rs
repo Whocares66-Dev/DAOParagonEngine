@@ -8,7 +8,7 @@ use crate::material::DaoStatic;
 use bevy::anti_alias::smaa::Smaa;
 use bevy::camera::Hdr;
 use bevy::core_pipeline::prepass::{DeferredPrepass, DepthPrepass};
-use bevy::pbr::ScreenSpaceAmbientOcclusion;
+use bevy::pbr::{DistanceFog, FogFalloff, ScreenSpaceAmbientOcclusion};
 use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
 use bevy::render::view::{Msaa, Tonemapping};
@@ -21,10 +21,13 @@ impl Plugin for RenderPathPlugin {
             Ok("enhanced") => RenderPath::Enhanced,
             _ => RenderPath::Vanilla,
         };
-        app.insert_resource(first).init_resource::<AreaLight>().add_systems(
-            Update,
-            (flip_on_key, (swap_materials, set_up_cameras, set_ambient, show_lights)).chain(),
-        );
+        app.insert_resource(first)
+            .init_resource::<AreaLight>()
+            .init_resource::<AreaLook>()
+            .add_systems(
+                Update,
+                (flip_on_key, (swap_materials, set_up_cameras, set_ambient, show_lights)).chain(),
+            );
     }
 }
 
@@ -39,6 +42,18 @@ pub enum RenderPath {
 #[derive(Resource, Clone, Copy, Default, Debug)]
 pub struct AreaLight {
     pub ambient: Vec3,
+}
+
+/// What a level's layout (`<level>.arl`) says of its look, for both paths: the sun, the fog and the
+/// glow. In the game's terms: colours in its gamma space, the sun's direction the way its light
+/// travels in the level's space (Z up).
+#[derive(Resource, Clone, Copy, Default, Debug)]
+pub struct AreaLook {
+    pub sun: Option<(Vec3, Vec3)>,
+    /// Colour, intensity (per metre) and cap.
+    pub fog: Option<(Vec3, f32, f32)>,
+    /// da_bloom's GlowIntensity.
+    pub glow: f32,
 }
 
 /// A mesh's vanilla material: the game's shader where its family is ported, a stand-in otherwise.
@@ -105,10 +120,11 @@ fn swap_materials(
 fn set_up_cameras(
     mut commands: Commands,
     path: Res<RenderPath>,
+    look: Res<AreaLook>,
     cameras: Query<Entity, With<PathCamera>>,
     added: Query<Entity, Added<PathCamera>>,
 ) {
-    let targets: Vec<Entity> = if path.is_changed() {
+    let targets: Vec<Entity> = if path.is_changed() || look.is_changed() {
         cameras.iter().collect()
     } else {
         added.iter().collect()
@@ -125,14 +141,30 @@ fn set_up_cameras(
                         DeferredPrepass,
                         ScreenSpaceAmbientOcclusion,
                         Smaa,
+                        DistanceFog,
                     )>()
                     .insert((Tonemapping::None, Msaa::Sample4));
             }
             RenderPath::Enhanced => {
+                // Bevy's own fog for the game's: the same colour and intensity, falling off as the
+                // square of the distance as the game's does, and never more than the game's cap
+                // (Bevy mixes in its colour's alpha times the falloff).
+                match look.fog {
+                    Some((colour, intensity, cap)) => camera.insert(DistanceFog {
+                        color: Color::srgba(colour.x, colour.y, colour.z, cap),
+                        falloff: FogFalloff::ExponentialSquared { density: intensity },
+                        ..default()
+                    }),
+                    None => camera.remove::<DistanceFog>(),
+                };
                 camera.insert((
                     Hdr,
                     Tonemapping::TonyMcMapface,
-                    Bloom::NATURAL,
+                    // The area's glow, its da_bloom's GlowIntensity, at Bevy's natural bloom for 0.25.
+                    Bloom {
+                        intensity: Bloom::NATURAL.intensity * (look.glow / 0.25).max(0.0),
+                        ..Bloom::NATURAL
+                    },
                     Msaa::Off,
                     DepthPrepass,
                     DeferredPrepass,

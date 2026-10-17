@@ -94,3 +94,21 @@ fn a_material_objects_pass_and_defaults() {
         pass.parameters.len()
     );
 }
+
+#[test]
+fn a_levels_layout() {
+    let Some(game) = game() else { return };
+    let index = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+    let level = daolib_sys::LevelLayout::parse(&index.read("lak303d.arl").expect("arl")).expect("parse arl");
+    let bloom = level.effect("da_bloom").expect("bloom");
+    assert_eq!(bloom.parameter("GlowIntensity"), Some(0.25));
+    let fog = level.atmosphere("AtmoFogIntensity").expect("fog");
+    assert!((fog[0] - 0.0208).abs() < 1e-4);
+    println!(
+        "sky {:?}, sun {:?} {:?}, effects {:?}",
+        level.sky_dome,
+        level.sun_direction,
+        level.sun_colour,
+        level.effects.iter().map(|e| &e.name).collect::<Vec<_>>()
+    );
+}

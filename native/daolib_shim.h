@@ -28,6 +28,7 @@ extern "C"
     typedef struct dl_layout dl_layout;
     typedef struct dl_materials dl_materials;
     typedef struct dl_pass dl_pass;
+    typedef struct dl_level dl_level;
 
     // The last failure on this thread, as a sentence.
     const char *dl_last_error(void);
@@ -188,6 +189,24 @@ extern "C"
     const char *dl_pass_parameter_type(const dl_pass *pass, uint32_t at);
     const char *dl_pass_parameter_default(const dl_pass *pass, uint32_t at); // "" where none
     int dl_pass_parameter_internal(const dl_pass *pass, uint32_t at);
+
+    // -- A level's layout (<level>.arl, core's level::LevelLayoutOf): its sun, sky, frame buffer
+    // effects and atmosphere, fields as written.
+
+    dl_level *dl_level_parse(const uint8_t *data, size_t len);
+    void dl_level_free(dl_level *level);
+    const char *dl_level_sky_dome(const dl_level *level); // a model: sb_day; "" for none
+    // The sun: the way its light travels and its colour (rgba), all 0 where the level has none.
+    void dl_level_sun(const dl_level *level, float direction[3], float colour[4]);
+    uint32_t dl_level_effect_count(const dl_level *level);
+    const char *dl_level_effect_name(const dl_level *level, uint32_t effect); // "da_bloom"
+    uint32_t dl_level_effect_parameter_count(const dl_level *level, uint32_t effect);
+    // A parameter's name ("Brightness"), its value written to *value.
+    const char *dl_level_effect_parameter(const dl_level *level, uint32_t effect, uint32_t at, float *value);
+    // The atmosphere's values, each a field's name (AtmoFogIntensity) and its floats.
+    uint32_t dl_level_atmosphere_count(const dl_level *level);
+    const char *dl_level_atmosphere_name(const dl_level *level, uint32_t at);
+    uint32_t dl_level_atmosphere_floats(const dl_level *level, uint32_t at, const float **out);
 
     // -- A texture's picture (core's dds::Decode), for converting it to another layout.
 
