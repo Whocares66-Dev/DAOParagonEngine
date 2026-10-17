@@ -7,6 +7,7 @@
 //! watched (PARAGON_CAMERA="x,y,z,tx,ty,tz" places the camera, in Bevy's space).
 
 mod level;
+mod material;
 
 use bevy::camera::Exposure;
 use bevy::camera_controller::free_camera::{FreeCamera, FreeCameraPlugin};
@@ -45,6 +46,7 @@ fn main() -> AppExit {
                 ..default()
             }),
             FreeCameraPlugin,
+            material::DaoMaterialPlugin,
         ))
         .insert_resource(Install(Arc::new(index)))
         .insert_resource(LevelName(level))

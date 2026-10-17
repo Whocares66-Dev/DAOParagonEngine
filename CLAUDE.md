@@ -20,7 +20,7 @@ Each repository has one keeper session; read any of them, write in none but a ne
 native/             daolib_shim: Paragon's C ABI over DAOLib's core (daolib_shim.h), built with the core by CMake
 crates/daolib-sys/  the shim's Rust bindings and owning wrappers; build.rs runs CMake; tests/ over the real install;
                     examples/ rooms and model: a level's rooms and a model's chunks printed, for looking at data
-crates/paragon/     the app: for now a level viewer (level.rs)
+crates/paragon/     the app: for now a level viewer (level.rs); the game's shaders ported, one family at a time (material.rs, shaders/)
 tools/build.ps1     cargo inside Visual Studio's x64 environment (tools/env.ps1: CMake, Ninja and cl for build.rs)
 tools/check.ps1     rustfmt, clippy with warnings as errors, the tests: before a merge
 dev/                the study (FEASIBILITY.md)
@@ -36,7 +36,7 @@ scratch/            ignored: extracted files, screenshots
 .\tools\build.ps1 run -p paragon -- lak303d    # a level, free camera: WASD, QE, right mouse
 ```
 
-`PARAGON_GAME` names the install (GOG's by default), `PARAGON_SCREENSHOT=<png>` saves a frame after `PARAGON_SCREENSHOT_DELAY` seconds (8: Bevy compiles pipelines in the background) and quits, `PARAGON_CAMERA="x,y,z,tx,ty,tz"` places the camera in Bevy's space, `PARAGON_NO_LIGHTMAPS` leaves them off. The native tree is `build/native` and is configured once; delete it to reconfigure. DAOLib is the sibling checkout unless `DAOLIB_DIR` says otherwise.
+`PARAGON_GAME` names the install (GOG's by default), `PARAGON_SCREENSHOT=<png>` saves a frame after `PARAGON_SCREENSHOT_DELAY` seconds (8: Bevy compiles pipelines in the background) and quits, `PARAGON_CAMERA="x,y,z,tx,ty,tz"` places the camera in Bevy's space, `PARAGON_NO_LIGHTMAPS` leaves them off, `PARAGON_AMBIENT="r,g,b"` gives the area's ambient colour until the room layouts' are read. The native tree is `build/native` and is configured once; delete it to reconfigure. DAOLib is the sibling checkout unless `DAOLIB_DIR` says otherwise.
 
 ## Rules
 
@@ -45,4 +45,5 @@ scratch/            ignored: extracted files, screenshots
 - **The game is Z up, Bevy Y up**: everything read is spawned under one root turned -90° about X, so transforms are the files' own.
 - **No game file goes into the repository.** Paragon reads the player's install.
 - **Licence**: GPL-3.0-or-later, as DAOLib's core is.
+- **A shader family is ported from the game's own**, decompiled by elgara-agent's `tools/shader_hlsl.py` (DAOElgaraShaders): in the game's gamma space, textures bound as stored, the colour turned linear at the end; the listing it came from named at the shader's head.
 - The shim converts the core's types to plain C at its boundary; the core is a C++ API that changes freely, so the shim moves with it (lib-agent, 2026-10-17).

@@ -1,0 +1,140 @@
+// The game's level shader, Static1.psh (static.mat's "Default" semantic), ported from the
+// listing elgara-agent's tools/shader_hlsl.py made of the game's own (DAOElgaraShaders,
+// build/scratch/fog/static1.psh.hlsl and static1.vsh.txt, read 2026-10-17). Its registers,
+// where it reads them, are named beside each line.
+//
+// The game works in gamma space: its textures are sampled as stored and its sum goes to the
+// screen as it is. So every texture here is bound without sRGB decoding, the sum is the game's,
+// and the colour is turned linear at the end for Bevy's sRGB target to encode back.
+//
+// Not yet: the sun's shadow maps (smpShadowPartition1 and 2, the shadow taken as 1), the probe's
+// cube (smpCubemap0, its reflection taken as black), the extra light in [9] and [11]
+// (g_bShaderControlBooleans[0]), fog (mml_vFogParams), the depth for depth of field (oC1).
+
+import bevy_pbr::render::forward_io::VertexOutput;
+import bevy_pbr::render::mesh_view_bindings::view;
+
+const PI: f32 = 3.14159274;
+
+struct DaoStatic {
+    lightmap_offset_scale: vec4<f32>, // mml_vLightmapOffsetAndScale: u and v offset, u and v scale
+    ambient: vec4<f32>,               // g_vLightParams[4]: the area's ambient colour
+    sun_direction: vec4<f32>,         // g_vLightParams[2], the way the light travels; w > 0 for a sun
+    sun_color: vec4<f32>,             // g_vLightParams[3]
+    tint: vec4<f32>,                  // mml_vTintColor
+    falloff: vec4<f32>,               // mml_vFalloffParams
+    // x mml_fOpacityMultiplier, y mml_fSpecularReflectionMult, z the point lights given,
+    // w g_vCameraPosition.w (how far the dynamic shadow darkens the lightmap)
+    misc: vec4<f32>,
+    // The point lights the engine chose for this object: place and reach, colour
+    // (g_vLightParams[0]/[1], [5]/[6], [7]/[8]).
+    light_position_reach: array<vec4<f32>, 4>,
+    light_color: array<vec4<f32>, 4>,
+};
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> material: DaoStatic;
+@group(constants::MATERIAL_BIND_GROUP) @binding(1) var decal_texture: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(2) var decal_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(3) var lightmap_texture: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(4) var lightmap_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(5) var normal_texture: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(6) var normal_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(7) var specular_texture: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(8) var specular_sampler: sampler;
+
+// What a light adds: diffuse in xyz of the first, the highlight in the second. The game's
+// highlight counts only where the surface faces the light (its cmp on N.L).
+struct Lit {
+    diffuse: vec3<f32>,
+    specular: vec3<f32>,
+};
+
+fn light(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, colour: vec3<f32>, exponent: f32) -> Lit {
+    var out: Lit;
+    let n_dot_l = dot(n, l);
+    if (n_dot_l >= 0.0) {
+        let h = normalize(v + l);
+        out.diffuse = n_dot_l * colour;
+        out.specular = pow(max(dot(n, h), 0.0), exponent) * colour;
+    } else {
+        out.diffuse = vec3<f32>(0.0);
+        out.specular = vec3<f32>(0.0);
+    }
+    return out;
+}
+
+// The game's own sRGB: what its sum, written to a plain 8-bit target, meant on the screen.
+fn gamma_to_linear(c: vec3<f32>) -> vec3<f32> {
+    let low = c / 12.92;
+    let high = pow((c + 0.055) / 1.055, vec3<f32>(2.4));
+    return select(high, low, c <= vec3<f32>(0.04045));
+}
+
+@fragment
+fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
+    let p = in.world_position.xyz;
+    let to_eye = view.world_position - p;           // v4.xyz, the vertex shader's c17 - position
+    let v = normalize(to_eye);
+    let geometric = normalize(in.world_normal);    // v1
+
+    // The normal map keeps x in alpha and y in green (r1.xy = r1.wy * 2 - 1), z made up to length 1;
+    // x runs along the tangent (v3) and y along the binormal (v2).
+    let t = normalize(in.world_tangent.xyz);
+    let b = cross(geometric, t) * in.world_tangent.w;
+    let nm = textureSample(normal_texture, normal_sampler, in.uv);
+    let nx = nm.a * 2.0 - 1.0;
+    let ny = nm.g * 2.0 - 1.0;
+    let nz = sqrt(max(1.0 - nx * nx - ny * ny, 0.0));
+    let n = normalize(nz * geometric + nx * t + ny * b);
+
+    let mask = textureSample(specular_texture, specular_sampler, in.uv);
+    let exponent = mask.a * 255.0 + 1.0;           // r1.w
+
+    // The point lights: cos^2 of a quarter turn over the reach, by N.L, and a Blinn highlight.
+    var diffuse = vec3<f32>(0.0);
+    var specular = vec3<f32>(0.0);
+    let count = u32(material.misc.z);
+    for (var i = 0u; i < count; i++) {
+        let to_light = material.light_position_reach[i].xyz - p;
+        let d = max(length(to_light), 0.001);
+        let fall = cos(saturate(d / material.light_position_reach[i].w) * PI * 0.5);
+        let lit = light(n, v, to_light / d, material.light_color[i].rgb, exponent);
+        diffuse += fall * fall * lit.diffuse;
+        specular += fall * fall * lit.specular;
+    }
+    if (material.sun_direction.w > 0.0) {
+        let lit = light(n, v, -material.sun_direction.xyz, material.sun_color.rgb, exponent);
+        diffuse += lit.diffuse;
+        specular += lit.specular;
+    }
+
+    // The dynamic shadow, from the sun's maps, is 1 until they're drawn; the game never shadows a
+    // surface facing away from the sun (r2.x = max(shadow, 1 - saturate(N.-sun * 10))).
+    let shadow = 1.0;
+    let lightmap_uv = in.uv_b * material.lightmap_offset_scale.zw + material.lightmap_offset_scale.xy;
+    let lightmap = textureSample(lightmap_texture, lightmap_sampler, lightmap_uv);
+    let darken = saturate(material.misc.w) * 0.35 + 0.15;
+    let lightmap_kept = darken * (shadow - 1.0) + 1.0;
+
+    // The lamps and sun count where the lightmap's alpha says the sun reached; the lightmap itself,
+    // and the ambient colour, everywhere.
+    let total_diffuse = diffuse * shadow * lightmap.a + lightmap.rgb * lightmap_kept + material.ambient.rgb;
+
+    // The rim falloff the vertex shader works out (v4.w) from mml_vFalloffParams.
+    let edge = 1.0 - dot(geometric, v);
+    let start = 1.0 - material.falloff.z;
+    let s = saturate((edge - start) / (1.0 - start));
+    let rim = s * s * (3.0 - 2.0 * s) * material.falloff.w;
+
+    let reflection = vec3<f32>(0.0) * material.misc.y; // the probe's cube, black until bound
+    let total_specular = (specular * shadow * max(lightmap.a, 0.2)) * 3.0 + reflection;
+
+    let decal = textureSample(decal_texture, decal_sampler, in.uv);
+    var colour = total_specular * mask.rgb * rim + total_diffuse * decal.rgb;
+
+    // The tint: a divide by one less its colour, then its alpha takes away.
+    colour = saturate(colour / (vec3<f32>(1.0) - material.tint.rgb));
+    colour = colour * (1.0 - material.tint.a);
+
+    return vec4<f32>(gamma_to_linear(colour), material.misc.x);
+}

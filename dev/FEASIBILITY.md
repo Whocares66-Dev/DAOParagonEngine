@@ -119,7 +119,7 @@ Not free, and for after parity: real-time shadows from every light, GI in place 
 Each milestone ends with something to look at and a comparison with the game.
 
 1. **A room on screen**: the shim, the asset source, one `.rml` room's static meshes with diffuse textures, a fly camera. Proves the toolchain end to end. **Done 2026-10-17**: a whole level, the Circle tower (`lak303d`: 9 rooms, 1,201 models, 1,404 meshes, 92 textures) loaded in 0.2 s and drawn textured and lightmapped (`cargo run -p paragon -- lak303d`).
-2. **An area as lit**: every room of a level, lightmaps, probes, materials by family; compared with screenshots of the same spot through Eluvian's camera.
+2. **An area as lit**: every room of a level, lightmaps, probes, materials by family; compared with screenshots of the same spot through Eluvian's camera. **Begun 2026-10-17**: the game's level shader (Static1, static.mat's Default semantic) ported to WESL from elgara-agent's decompilation (`crates/paragon/src/shaders/dao_static.wesl`), in the game's gamma space, with its normal map (x in alpha, y in green), specular mask, point lights (cos² falloff), sun, rim falloff and tint; 1,161 of the Circle tower's 1,404 meshes draw with it. Waiting: the room layouts' lights and ambient (asked of lib-agent), the probe's cube, the sun's shadow maps, fog, and the side-by-side with the game.
 3. **A character**: a creature's model, skinning, head morph, an idle animation (needs the `.ani` packing).
 4. **Walking around**: collision from `.phy`, the walkmesh, click-to-move with the engine's path rules, the camera's modes.
 5. **Scripts run**: the NCS VM, area and creature events, the commands that the area's own scripts call when it loads; a door, a placeable, a conversation.
@@ -128,6 +128,9 @@ Each milestone ends with something to look at and a comparison with the game.
 8. **A quest end to end**: the tutorial origin (Human Noble or Lothering), then the rest.
 
 ## Found on the way
+
+- **Rendering parity is a bounded port.** The game's materials are 475 `.mat` files (XML, in `packages/core/data/materials.erf`, which the resource manager doesn't serve) with 1,496 semantics; each semantic picks a vertex and pixel shader and a render state by shader model and detail. They reach 170 distinct Shader Model 3 pixel shaders in some 25 families (static, prop, terrain, water, lava, sky and clouds, vista, character and its tints, face, eye, hair, cloth, weapon, the effects, distortion, the post-processing passes, shadows, SpeedTree, the GUI), and elgara-agent's `tools/shader_hlsl.py` turns any of them into HLSL. A family is a day's port with its decompilation beside it, not a reverse engineering.
+- **A room's lighting is in its layout** (`<level>_<room>_ll.mmh`): point lights (colour, above 1 for lamps; radius; flicker), one ambient node (the shader's `g_vLightParams[4]`), and the light probe (its cube, the shader's reflection, and irradiance matrices for the figures).
 
 - **The walkmesh is a grid inside the level's `.arl`** (`EnvAreaPathfindExport` / `AreaGridArea`): 0.5 m cells (Denerim's backdrop 518 by 387) with a clearance of 2.1 m, heights, room ids, and abstract sectors with links (the hierarchical A*'s levels), beside `EnvStatPhys`, a blob that is probably PhysX's cooked static scene. So pathfinding parity is the engine's own search over the engine's own grid, not a navmesh of ours.
 - **An area is two files**: the `.are` (GFF3: the objects by template, place and quaternion, triggers' polygons, the area's scripts, music) names its `Layout`, a level whose `.arl` (GFF4) has the rooms, the grid, the sky dome, the frame buffer effects (bloom, an HSV matrix), the sunlight, wind, trees, atmosphere and clouds.

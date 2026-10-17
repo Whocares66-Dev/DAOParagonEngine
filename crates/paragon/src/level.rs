@@ -1,12 +1,14 @@
 //! A level from the game's files: every room of `env/<level>`, each room's
 //! placed models, each model's node tree, its meshes, materials and lightmaps.
-//! Milestone 1 of dev/FEASIBILITY.md: the geometry as the game has it, lit by
-//! its lightmaps through Bevy's own `Lightmap` (the game's level shader, at
-//! face value with the sun in the lightmap's alpha, is milestone 2).
+//!
+//! A material whose family is ported (`material.rs`) is drawn with the game's own
+//! shader, ported; any other with Bevy's StandardMaterial and Bevy's lightmap, a
+//! stand-in until its family is ported (dev/FEASIBILITY.md's milestone 2).
 //!
 //! The game's world is Z up; Bevy's is Y up. Everything read is spawned under
 //! one root turned -90° about X, so every transform below is the file's own.
 
+use crate::material::{DaoStatic, DaoStaticParams, DefaultTextures, vector};
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{CompressedImageFormats, ImageAddressMode, ImageSampler, ImageSamplerDescriptor, ImageType};
 use bevy::math::Rect;
@@ -14,7 +16,7 @@ use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::pbr::Lightmap;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use daolib_sys::{Index, Mao, Model, Room, Usage};
+use daolib_sys::{Index, LightmapPart, Mao, Model, Room, Usage};
 use std::f32::consts::FRAC_PI_2;
 use std::sync::Arc;
 use std::time::Instant;
@@ -34,24 +36,57 @@ pub struct LevelBounds {
     pub max: Vec3,
 }
 
+/// A material object as read: its definition, semantic, and its textures and parameters by
+/// their names in lower case.
+struct MaterialObject {
+    definition: String,
+    semantic: String,
+    textures: HashMap<String, String>,
+    parameters: HashMap<String, String>,
+}
+
+impl MaterialObject {
+    fn texture(&self, slot: &str) -> Option<&str> {
+        self.textures.get(slot).map(String::as_str)
+    }
+
+    /// Whether the game's shader for it is ported: static.mat's "Default" semantic, so far.
+    fn is_static(&self) -> bool {
+        self.definition == "static.mat" && matches!(self.semantic.as_str(), "" | "default")
+    }
+}
+
 /// What a level's spawn reads more than once: each model, mesh chunk, material and texture once.
 #[derive(Default)]
 struct Cache {
     models: HashMap<String, Option<Arc<Model>>>,
     meshes: HashMap<String, Option<Arc<daolib_sys::Mesh>>>,
     chunks: HashMap<(String, String), Option<Handle<Mesh>>>,
-    materials: HashMap<String, Handle<StandardMaterial>>,
-    images: HashMap<String, Option<Handle<Image>>>,
-    material_kinds: HashMap<String, usize>,
+    objects: HashMap<String, Option<Arc<MaterialObject>>>,
+    standard: HashMap<String, Handle<StandardMaterial>>,
+    /// By material object, lightmap atlas and the place in it: a lightmapped part's own.
+    statics: HashMap<(String, String, [u32; 4]), Handle<DaoStatic>>,
+    images: HashMap<(String, bool), Option<Handle<Image>>>,
+    definitions: HashMap<String, usize>,
     missing: Vec<String>,
 }
 
 struct Loader<'a> {
     install: &'a Index,
     meshes: &'a mut Assets<Mesh>,
-    materials: &'a mut Assets<StandardMaterial>,
+    standard: &'a mut Assets<StandardMaterial>,
+    statics: &'a mut Assets<DaoStatic>,
     images: &'a mut Assets<Image>,
+    defaults: &'a DefaultTextures,
+    /// The area's ambient colour (g_vLightParams[4]), until the room layouts' are read.
+    ambient: Vec3,
     cache: Cache,
+}
+
+/// A mesh node's material, as drawn.
+enum Drawn {
+    Standard(Handle<StandardMaterial>),
+    Static(Handle<DaoStatic>),
 }
 
 impl Loader<'_> {
@@ -90,7 +125,7 @@ impl Loader<'_> {
         mesh
     }
 
-    /// One chunk of a mesh file as a Bevy mesh: positions, normals, both texture coordinates.
+    /// One chunk of a mesh file as a Bevy mesh: positions, normals, tangents, both texture coordinates.
     fn chunk(&mut self, mesh_file: &str, chunk: &str) -> Option<Handle<Mesh>> {
         let key = (mesh_file.to_ascii_lowercase(), chunk.to_ascii_lowercase());
         if let Some(found) = self.cache.chunks.get(&key) {
@@ -107,17 +142,20 @@ impl Loader<'_> {
         built
     }
 
+    /// A texture, decoded as sRGB for Bevy's own materials, or as stored for the game's shaders,
+    /// which work in gamma space.
     fn image(&mut self, name: &str, srgb: bool) -> Option<Handle<Image>> {
-        let mut key = name.to_ascii_lowercase();
-        if !key.ends_with(".dds") {
-            key.push_str(".dds");
+        let mut file = name.to_ascii_lowercase();
+        if !file.ends_with(".dds") {
+            file.push_str(".dds");
         }
+        let key = (file, srgb);
         if let Some(found) = self.cache.images.get(&key) {
             return found.clone();
         }
         let image = self
             .install
-            .read(&key)
+            .read(&key.0)
             .map_err(|e| e.to_string())
             .and_then(|bytes| {
                 Image::from_buffer(
@@ -137,24 +175,126 @@ impl Loader<'_> {
                 .map_err(|e| e.to_string())
             })
             .map(|image| self.images.add(image))
-            .map_err(|e| self.cache.missing.push(format!("{key}: {e}")))
+            .map_err(|e| self.cache.missing.push(format!("{}: {e}", key.0)))
             .ok();
         self.cache.images.insert(key, image.clone());
         image
     }
 
-    /// A material object as a StandardMaterial: its diffuse texture, and alpha testing where its
-    /// definition says so. The rest of what the game's shaders take waits for milestone 2.
-    fn material(&mut self, name: &str) -> Handle<StandardMaterial> {
-        let lower = name.to_ascii_lowercase();
-        let key = lower.strip_suffix(".mao").unwrap_or(&lower).to_owned();
-        if let Some(found) = self.cache.materials.get(&key) {
+    fn object(&mut self, key: &str) -> Option<Arc<MaterialObject>> {
+        if let Some(found) = self.cache.objects.get(key) {
             return found.clone();
         }
-        let mao = self
+        let object = match self
             .install
             .read(&format!("{key}.mao"))
-            .and_then(|bytes| Mao::parse(&bytes));
+            .and_then(|bytes| Mao::parse(&bytes))
+        {
+            Ok(mao) => {
+                let definition = mao.material().to_ascii_lowercase();
+                *self.cache.definitions.entry(definition.clone()).or_default() += 1;
+                Some(Arc::new(MaterialObject {
+                    definition,
+                    semantic: mao.semantic().to_ascii_lowercase(),
+                    textures: mao
+                        .textures()
+                        .into_iter()
+                        .map(|t| (t.slot.to_ascii_lowercase(), t.resource))
+                        .collect(),
+                    parameters: mao
+                        .parameters()
+                        .into_iter()
+                        .map(|p| (p.name.to_ascii_lowercase(), p.value))
+                        .collect(),
+                }))
+            }
+            Err(e) => {
+                self.cache.missing.push(format!("{key}.mao: {e}"));
+                None
+            }
+        };
+        self.cache.objects.insert(key.to_owned(), object.clone());
+        object
+    }
+
+    /// A mesh node's material: the game's shader where its family is ported, Bevy's otherwise.
+    fn material(&mut self, name: &str, part: Option<&LightmapPart>) -> Drawn {
+        let lower = name.to_ascii_lowercase();
+        let key = lower.strip_suffix(".mao").unwrap_or(&lower).to_owned();
+        let object = self.object(&key);
+        match object {
+            Some(object) if object.is_static() => Drawn::Static(self.static_material(&key, &object, part)),
+            _ => Drawn::Standard(self.standard_material(&key, object.as_deref())),
+        }
+    }
+
+    fn static_material(
+        &mut self,
+        key: &str,
+        object: &MaterialObject,
+        part: Option<&LightmapPart>,
+    ) -> Handle<DaoStatic> {
+        let (atlas, place) = match part {
+            Some(part) => (part.atlas.to_ascii_lowercase(), part.offset_scale),
+            None => (String::new(), [0.0, 0.0, 1.0, 1.0]),
+        };
+        let cache_key = (key.to_owned(), atlas.clone(), place.map(f32::to_bits));
+        if let Some(found) = self.cache.statics.get(&cache_key) {
+            return found.clone();
+        }
+        let defaults = self.defaults;
+        let mut texture = |slot: &str, fallback: &Handle<Image>| {
+            object
+                .texture(slot)
+                .and_then(|name| self.image(name, false))
+                .unwrap_or_else(|| fallback.clone())
+        };
+        let decal = texture("mml_tdiffuse", &defaults.black);
+        let normal_map = texture("mml_tnormalmap", &defaults.flat_normal);
+        let specular_mask = texture("mml_tspecularmask", &defaults.specular_mask);
+        let lightmap = if atlas.is_empty() {
+            None
+        } else {
+            self.image(&atlas, false)
+        }
+        .unwrap_or_else(|| self.defaults.black.clone());
+
+        let mut params = DaoStaticParams {
+            lightmap_offset_scale: Vec4::from_array(place),
+            ambient: self.ambient.extend(1.0),
+            ..default()
+        };
+        let parameter = |name: &str| object.parameters.get(name).map(String::as_str);
+        if let Some(tint) = parameter("mml_vtintcolor").and_then(vector) {
+            params.tint = tint;
+        }
+        if let Some(falloff) = parameter("mml_vfalloffparams").and_then(vector) {
+            params.falloff = falloff;
+        }
+        if let Some(opacity) = parameter("mml_fopacitymultiplier").and_then(|v| v.trim().parse().ok()) {
+            params.misc.x = opacity;
+        }
+        if let Some(reflection) = parameter("mml_fspecularreflectionmult").and_then(|v| v.trim().parse().ok()) {
+            params.misc.y = reflection;
+        }
+        let handle = self.statics.add(DaoStatic {
+            params,
+            decal,
+            lightmap,
+            normal_map,
+            specular_mask,
+            alpha_mode: AlphaMode::Opaque,
+        });
+        self.cache.statics.insert(cache_key, handle.clone());
+        handle
+    }
+
+    /// A stand-in for a family not yet ported: Bevy's StandardMaterial with the diffuse texture,
+    /// alpha tested where the definition's name says so.
+    fn standard_material(&mut self, key: &str, object: Option<&MaterialObject>) -> Handle<StandardMaterial> {
+        if let Some(found) = self.cache.standard.get(key) {
+            return found.clone();
+        }
         let mut material = StandardMaterial {
             perceptual_roughness: 1.0,
             reflectance: 0.0,
@@ -162,28 +302,19 @@ impl Loader<'_> {
             cull_mode: None,
             ..default()
         };
-        match mao {
-            Ok(mao) => {
-                let kind = mao.material().to_ascii_lowercase();
-                if kind.contains("alpha") {
+        match object {
+            Some(object) => {
+                if object.definition.contains("alpha") {
                     material.alpha_mode = AlphaMode::Mask(0.5);
                 }
-                *self.cache.material_kinds.entry(kind).or_default() += 1;
-                if let Some(diffuse) = mao
-                    .textures()
-                    .iter()
-                    .find(|t| t.slot.eq_ignore_ascii_case("mml_tDiffuse"))
-                {
-                    material.base_color_texture = self.image(&diffuse.resource, true);
+                if let Some(diffuse) = object.texture("mml_tdiffuse") {
+                    material.base_color_texture = self.image(diffuse, true);
                 }
             }
-            Err(e) => {
-                self.cache.missing.push(format!("{key}.mao: {e}"));
-                material.base_color = Color::srgb(1.0, 0.0, 1.0);
-            }
+            None => material.base_color = Color::srgb(1.0, 0.0, 1.0),
         }
-        let handle = self.materials.add(material);
-        self.cache.materials.insert(key, handle.clone());
+        let handle = self.standard.add(material);
+        self.cache.standard.insert(key.to_owned(), handle.clone());
         handle
     }
 }
@@ -191,6 +322,22 @@ impl Loader<'_> {
 /// Unsigned normalised D3DDECLTYPEs, which the core gives in [0, 1]: D3DCOLOR, UBYTE4N, USHORT2N, USHORT4N.
 fn unsigned_normalised(format: Option<u8>) -> bool {
     matches!(format, Some(4 | 8 | 11 | 12))
+}
+
+/// A direction element of a chunk (normal, tangent, binormal) for each vertex, of length 1.
+fn directions(file: &daolib_sys::Mesh, chunk: u32, usage: Usage) -> Option<Vec<Vec3>> {
+    let remap = unsigned_normalised(file.format(chunk, usage, 0));
+    let values = file.floats(chunk, usage, 0)?;
+    Some(
+        values
+            .iter()
+            .map(|n| {
+                let v = Vec3::new(n[0], n[1], n[2]);
+                let v = if remap { v * 2.0 - Vec3::ONE } else { v };
+                v.normalize_or(Vec3::Z)
+            })
+            .collect(),
+    )
 }
 
 fn build_chunk(file: &daolib_sys::Mesh, chunk: u32) -> Option<Mesh> {
@@ -207,24 +354,42 @@ fn build_chunk(file: &daolib_sys::Mesh, chunk: u32) -> Option<Mesh> {
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions.clone())
         .with_inserted_indices(Indices::U32(indices));
 
-    let remap = unsigned_normalised(file.format(chunk, Usage::Normal, 0));
-    match file.floats(chunk, Usage::Normal, 0) {
-        Some(normals) => {
-            let normals: Vec<[f32; 3]> = normals
-                .iter()
-                .map(|n| {
-                    let n = if remap {
-                        Vec3::new(n[0], n[1], n[2]) * 2.0 - Vec3::ONE
-                    } else {
-                        Vec3::new(n[0], n[1], n[2])
-                    };
-                    n.normalize_or(Vec3::Z).to_array()
-                })
-                .collect();
-            mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
-        }
+    let normals = directions(file, chunk, Usage::Normal);
+    match &normals {
+        Some(normals) => mesh.insert_attribute(
+            Mesh::ATTRIBUTE_NORMAL,
+            normals.iter().map(|n| n.to_array()).collect::<Vec<_>>(),
+        ),
         None => mesh.compute_smooth_normals(),
     }
+
+    // The game's tangent and binormal (the shader's v3 and v2); Bevy keeps the binormal as the
+    // tangent's w, the side of cross(normal, tangent) it lies on.
+    let tangents = match (&normals, directions(file, chunk, Usage::Tangent)) {
+        (Some(normals), Some(tangents)) => {
+            let binormals = directions(file, chunk, Usage::Binormal);
+            normals
+                .iter()
+                .zip(&tangents)
+                .enumerate()
+                .map(|(i, (n, t))| {
+                    let w = binormals
+                        .as_ref()
+                        .map_or(1.0, |b| if n.cross(*t).dot(b[i]) < 0.0 { -1.0 } else { 1.0 });
+                    t.extend(w).to_array()
+                })
+                .collect::<Vec<_>>()
+        }
+        // No tangent frame: any tangent at right angles to the normal, the flat normal map
+        // making the choice not matter.
+        (normals, _) => (0..positions.len())
+            .map(|i| {
+                let n = normals.as_ref().map_or(Vec3::Z, |n| n[i]);
+                n.any_orthonormal_vector().extend(1.0).to_array()
+            })
+            .collect(),
+    };
+    mesh.insert_attribute(Mesh::ATTRIBUTE_TANGENT, tangents);
 
     let uv = |set: u8| -> Option<Vec<[f32; 2]>> {
         file.floats(chunk, Usage::TexCoord, set)
@@ -237,9 +402,10 @@ fn build_chunk(file: &daolib_sys::Mesh, chunk: u32) -> Option<Mesh> {
         Mesh::ATTRIBUTE_UV_0,
         paint.unwrap_or_else(|| vec![[0.0, 0.0]; positions.len()]),
     );
-    if let Some(light) = light {
-        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, light);
-    }
+    mesh.insert_attribute(
+        Mesh::ATTRIBUTE_UV_1,
+        light.unwrap_or_else(|| vec![[0.0, 0.0]; positions.len()]),
+    );
     Some(mesh)
 }
 
@@ -270,12 +436,25 @@ fn quat(q: [f32; 4]) -> Quat {
     Quat::from_xyzw(q[0], q[1], q[2], q[3]).normalize()
 }
 
+/// PARAGON_AMBIENT="r,g,b": the ambient colour until the room layouts' own are read.
+fn ambient_override() -> Vec3 {
+    std::env::var("PARAGON_AMBIENT")
+        .ok()
+        .and_then(|s| {
+            let v: Vec<f32> = s.split(',').filter_map(|v| v.trim().parse().ok()).collect();
+            (v.len() == 3).then(|| Vec3::new(v[0], v[1], v[2]))
+        })
+        .unwrap_or(Vec3::ZERO)
+}
+
 pub fn spawn_level(
     mut commands: Commands,
     install: Res<Install>,
     level: Res<LevelName>,
+    defaults: Res<DefaultTextures>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut standard: ResMut<Assets<StandardMaterial>>,
+    mut statics: ResMut<Assets<DaoStatic>>,
     mut images: ResMut<Assets<Image>>,
     mut bounds: ResMut<LevelBounds>,
 ) {
@@ -283,8 +462,11 @@ pub fn spawn_level(
     let mut loader = Loader {
         install: &install.0,
         meshes: &mut meshes,
-        materials: &mut materials,
+        standard: &mut standard,
+        statics: &mut statics,
         images: &mut images,
+        defaults: &defaults,
+        ambient: ambient_override(),
         cache: Cache::default(),
     };
     let world = commands
@@ -297,7 +479,7 @@ pub fn spawn_level(
 
     let lightmaps = std::env::var_os("PARAGON_NO_LIGHTMAPS").is_none();
     let rooms = room_names(&install.0, &level.0);
-    let (mut placed_count, mut drawn) = (0usize, 0usize);
+    let (mut placed_count, mut drawn, mut ported) = (0usize, 0usize, 0usize);
     let (mut low, mut high) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
     for room_name in &rooms {
         let room = match install.0.read(room_name).and_then(|bytes| Room::parse(&bytes)) {
@@ -365,17 +547,28 @@ pub fn spawn_level(
                     && let Some(handle) = loader.chunk(&mesh_file, &mesh.chunk)
                 {
                     drawn += 1;
-                    entity.insert((Mesh3d(handle), MeshMaterial3d(loader.material(&mesh.material))));
-                    if lightmaps
-                        && let Some(part) = placed.parts.iter().find(|p| p.part.eq_ignore_ascii_case(&mesh.part))
-                        && let Some(atlas) = loader.image(&part.atlas, true)
-                    {
-                        let [u, v, su, sv] = part.offset_scale;
-                        entity.insert(Lightmap {
-                            image: atlas,
-                            uv_rect: Rect::new(u, v, u + su, v + sv),
-                            bicubic_sampling: false,
-                        });
+                    let part = lightmaps
+                        .then(|| placed.parts.iter().find(|p| p.part.eq_ignore_ascii_case(&mesh.part)))
+                        .flatten();
+                    entity.insert(Mesh3d(handle));
+                    match loader.material(&mesh.material, part) {
+                        Drawn::Static(material) => {
+                            ported += 1;
+                            entity.insert(MeshMaterial3d(material));
+                        }
+                        Drawn::Standard(material) => {
+                            entity.insert(MeshMaterial3d(material));
+                            if let Some(part) = part
+                                && let Some(atlas) = loader.image(&part.atlas, true)
+                            {
+                                let [u, v, su, sv] = part.offset_scale;
+                                entity.insert(Lightmap {
+                                    image: atlas,
+                                    uv_rect: Rect::new(u, v, u + su, v + sv),
+                                    bicubic_sampling: false,
+                                });
+                            }
+                        }
                     }
                 }
                 entities.push(entity.id());
@@ -388,20 +581,21 @@ pub fn spawn_level(
     }
     let cache = &loader.cache;
     info!(
-        "{}: {} rooms, {} models placed, {} meshes drawn; {} distinct models, {} chunks, {} materials, {} images, in {:.1} s",
+        "{}: {} rooms, {} models placed, {} meshes drawn ({} with the game's own shader); {} distinct models, {} chunks, {} materials, {} images, in {:.1} s",
         level.0,
         rooms.len(),
         placed_count,
         drawn,
+        ported,
         cache.models.len(),
         cache.chunks.len(),
-        cache.materials.len(),
+        cache.standard.len() + cache.statics.len(),
         cache.images.len(),
         started.elapsed().as_secs_f32()
     );
-    let mut kinds: Vec<_> = cache.material_kinds.iter().collect();
-    kinds.sort_by(|a, b| b.1.cmp(a.1));
-    info!("material definitions: {kinds:?}");
+    let mut definitions: Vec<_> = cache.definitions.iter().collect();
+    definitions.sort_by(|a, b| b.1.cmp(a.1));
+    info!("material definitions: {definitions:?}");
     if !cache.missing.is_empty() {
         warn!(
             "{} not read; the first: {:?}",

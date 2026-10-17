@@ -1,0 +1,145 @@
+//! The game's materials as Bevy materials, one per shader family as the game's `.mat` files
+//! split them (dev/FEASIBILITY.md, "Rendering"). [`DaoStatic`] is static.mat's "Default"
+//! semantic, the game's Static1 shaders ported (`shaders/dao_static.wesl` says from what).
+
+use bevy::asset::{RenderAssetUsages, embedded_asset};
+use bevy::prelude::*;
+use bevy::render::render_resource::{AsBindGroup, Extent3d, ShaderType, TextureDimension, TextureFormat};
+use bevy::shader::ShaderRef;
+
+pub struct DaoMaterialPlugin;
+
+impl Plugin for DaoMaterialPlugin {
+    fn build(&self, app: &mut App) {
+        embedded_asset!(app, "shaders/dao_static.wesl");
+        app.add_plugins(MaterialPlugin::<DaoStatic>::default())
+            .add_systems(PreStartup, make_defaults);
+    }
+}
+
+/// The textures a material's definition names as defaults ("Default_black", "Default_FlatNM",
+/// "Default_SpecularMask"), for a material object that leaves a slot empty.
+#[derive(Resource, Clone)]
+pub struct DefaultTextures {
+    pub black: Handle<Image>,
+    pub flat_normal: Handle<Image>,
+    /// What the engine's Default_SpecularMask holds is not read yet: black, no highlight, for now.
+    pub specular_mask: Handle<Image>,
+}
+
+fn make_defaults(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
+    let mut one = |rgba: [u8; 4]| {
+        images.add(Image::new_fill(
+            Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            TextureDimension::D2,
+            &rgba,
+            TextureFormat::Rgba8Unorm,
+            RenderAssetUsages::RENDER_WORLD,
+        ))
+    };
+    commands.insert_resource(DefaultTextures {
+        black: one([0, 0, 0, 0]),
+        // x in alpha and y in green at the middle: the normal straight out.
+        flat_normal: one([128, 128, 128, 128]),
+        specular_mask: one([0, 0, 0, 0]),
+    });
+}
+
+/// A point light given to an object, as the engine gives up to four (g_vLightParams).
+#[expect(
+    dead_code,
+    reason = "given once the room layouts' lights are read (asked of lib-agent, 2026-10-17)"
+)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PointLight {
+    /// In Bevy's world space.
+    pub position: Vec3,
+    pub reach: f32,
+    pub colour: Vec3,
+}
+
+/// The uniform block of [`DaoStatic`], laid out as `shaders/dao_static.wesl`'s `DaoStatic`.
+#[derive(ShaderType, Clone, Debug)]
+pub struct DaoStaticParams {
+    pub lightmap_offset_scale: Vec4,
+    pub ambient: Vec4,
+    pub sun_direction: Vec4,
+    pub sun_color: Vec4,
+    pub tint: Vec4,
+    pub falloff: Vec4,
+    pub misc: Vec4,
+    pub light_position_reach: [Vec4; 4],
+    pub light_color: [Vec4; 4],
+}
+
+impl Default for DaoStaticParams {
+    /// static.mat's defaults: the lightmap whole, no tint, falloff "0 0 1.5 1.5", opaque, a
+    /// reflection multiplier of 1.
+    fn default() -> Self {
+        Self {
+            lightmap_offset_scale: Vec4::new(0.0, 0.0, 1.0, 1.0),
+            ambient: Vec4::ZERO,
+            sun_direction: Vec4::ZERO,
+            sun_color: Vec4::ZERO,
+            tint: Vec4::ZERO,
+            falloff: Vec4::new(0.0, 0.0, 1.5, 1.5),
+            misc: Vec4::new(1.0, 1.0, 0.0, 0.0),
+            light_position_reach: [Vec4::ZERO; 4],
+            light_color: [Vec4::ZERO; 4],
+        }
+    }
+}
+
+impl DaoStaticParams {
+    /// Gives the object its lights, the first four.
+    #[expect(dead_code, reason = "used once the room layouts' lights are read")]
+    pub fn set_lights(&mut self, lights: &[PointLight]) {
+        let given = lights.len().min(4);
+        for (i, light) in lights.iter().take(given).enumerate() {
+            self.light_position_reach[i] = light.position.extend(light.reach);
+            self.light_color[i] = light.colour.extend(1.0);
+        }
+        self.misc.z = given as f32;
+    }
+}
+
+/// static.mat's "Default" semantic: Static1.vsh and Static1.psh. Every texture is bound as stored
+/// (not sRGB): the shader works in the game's gamma space.
+#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+pub struct DaoStatic {
+    #[uniform(0)]
+    pub params: DaoStaticParams,
+    #[texture(1)]
+    #[sampler(2)]
+    pub decal: Handle<Image>,
+    #[texture(3)]
+    #[sampler(4)]
+    pub lightmap: Handle<Image>,
+    #[texture(5)]
+    #[sampler(6)]
+    pub normal_map: Handle<Image>,
+    #[texture(7)]
+    #[sampler(8)]
+    pub specular_mask: Handle<Image>,
+    pub alpha_mode: AlphaMode,
+}
+
+impl Material for DaoStatic {
+    fn fragment_shader() -> ShaderRef {
+        "embedded://paragon/shaders/dao_static.wesl".into()
+    }
+
+    fn alpha_mode(&self) -> AlphaMode {
+        self.alpha_mode
+    }
+}
+
+/// Reads a material object's "x y z w" vector parameter.
+pub fn vector(value: &str) -> Option<Vec4> {
+    let v: Vec<f32> = value.split_whitespace().filter_map(|s| s.parse().ok()).collect();
+    (v.len() == 4).then(|| Vec4::new(v[0], v[1], v[2], v[3]))
+}
