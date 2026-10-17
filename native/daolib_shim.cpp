@@ -5,6 +5,7 @@
 
 #include "dao/core/Dds.h"
 #include "dao/core/Erf.h"
+#include "dao/core/GdaFile.h"
 #include "dao/core/Gff4.h"
 #include "dao/core/Install.h"
 #include "dao/core/Level.h"
@@ -1074,6 +1075,63 @@ extern "C"
             *out = reinterpret_cast<const uint8_t *>(bytes.data());
             *len = bytes.size();
             return 1;
+        });
+    }
+
+    // -- Area grades
+
+    int dl_area_grade_of(const dl_index *index, int32_t area, dl_area_grade *out)
+    {
+        return Guard([&]() -> int {
+            const auto *copies = index->index->Find("areadata.gda");
+            if (!copies || copies->empty())
+            {
+                Fail("no areadata.gda");
+                return 0;
+            }
+            const auto bytes = index->index->Read(copies->front());
+            const auto table = bytes ? core::GdaFile::Parse(*bytes) : std::nullopt;
+            if (!table)
+            {
+                Fail("areadata.gda is no data table");
+                return 0;
+            }
+            const auto id = table->ColumnOf("ID");
+            if (!id)
+            {
+                Fail("areadata.gda has no ID column");
+                return 0;
+            }
+            for (const auto &row : table->Rows())
+            {
+                const auto *key = std::get_if<std::int64_t>(&row[*id]);
+                if (!key || *key != area)
+                    continue;
+                const auto number = [&](std::string_view column, float fallback) {
+                    const auto at = table->ColumnOf(column);
+                    if (!at)
+                        return fallback;
+                    if (const auto *f = std::get_if<double>(&row[*at]))
+                        return static_cast<float>(*f);
+                    if (const auto *n = std::get_if<std::int64_t>(&row[*at]))
+                        return static_cast<float>(*n);
+                    return fallback;
+                };
+                *out = dl_area_grade{};
+                if (const auto at = table->ColumnOf("ColorCurves"))
+                    if (const auto *name = std::get_if<std::wstring>(&row[*at]))
+                    {
+                        const auto text = Utf8(*name);
+                        std::memcpy(out->curve, text.data(), std::min(text.size(), sizeof(out->curve) - 1));
+                    }
+                out->brightness = number("HSVBrightness", 1.0f);
+                out->contrast = number("HSVContrast", 1.0f);
+                out->hue = number("HSVHue", 0.0f);
+                out->saturation = number("HSVSaturation", 1.0f);
+                return 1;
+            }
+            Fail("areadata.gda has no row " + std::to_string(area));
+            return 0;
         });
     }
 

@@ -4,6 +4,7 @@
 //! the entity, and the camera is set up for it. F2 flips the path; PARAGON_PATH
 //! ("vanilla" or "enhanced") chooses the first.
 
+use crate::grade::{AreaGradeSetting, GameGrade};
 use crate::material::DaoStatic;
 use bevy::anti_alias::smaa::Smaa;
 use bevy::camera::Hdr;
@@ -121,6 +122,7 @@ fn set_up_cameras(
     mut commands: Commands,
     path: Res<RenderPath>,
     look: Res<AreaLook>,
+    grade: Res<AreaGradeSetting>,
     cameras: Query<Entity, With<PathCamera>>,
     added: Query<Entity, Added<PathCamera>>,
 ) {
@@ -144,6 +146,11 @@ fn set_up_cameras(
                         DistanceFog,
                     )>()
                     .insert((Tonemapping::None, Msaa::Sample4));
+                // The game's own grade, the area's matrix and curve, last.
+                match grade.0 {
+                    Some(grade) => camera.insert(grade),
+                    None => camera.remove::<GameGrade>(),
+                };
             }
             RenderPath::Enhanced => {
                 // Bevy's own fog for the game's: the same colour and intensity, falling off as the
@@ -157,6 +164,7 @@ fn set_up_cameras(
                     }),
                     None => camera.remove::<DistanceFog>(),
                 };
+                camera.remove::<GameGrade>();
                 camera.insert((
                     Hdr,
                     Tonemapping::TonyMcMapface,

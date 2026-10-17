@@ -8,6 +8,7 @@
 //! PARAGON_SIZE="w,h" sizes the window, to match a picture of the game's).
 
 mod convert;
+mod grade;
 mod level;
 mod material;
 mod render_path;
@@ -48,6 +49,17 @@ fn main() -> AppExit {
         }
     };
 
+    // The area's colour grade (the frame's last pass on the vanilla path), by PARAGON_AREA_ID until
+    // areas are loaded: lak303d is the mage origin's tower, 54.
+    let area_grade = std::env::var("PARAGON_AREA_ID")
+        .ok()
+        .and_then(|s| s.parse::<i32>().ok())
+        .and_then(|id| {
+            grade::of_area(&index, id)
+                .map_err(|e| eprintln!("area {id}: no grade: {e}"))
+                .ok()
+        });
+
     App::new()
         .add_plugins((
             DefaultPlugins.set(WindowPlugin {
@@ -61,8 +73,10 @@ fn main() -> AppExit {
             FreeCameraPlugin,
             material::DaoMaterialPlugin,
             render_path::RenderPathPlugin,
+            grade::GradePlugin,
             walk::WalkPlugin,
         ))
+        .insert_resource(grade::AreaGradeSetting(area_grade))
         .insert_resource(Install(Arc::new(index)))
         .insert_resource(MaterialDefinitions(Arc::new(materials)))
         .insert_resource(LevelName(level))

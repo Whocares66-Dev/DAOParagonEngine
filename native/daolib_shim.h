@@ -227,6 +227,23 @@ extern "C"
     int dl_gff4_list_bytes(const dl_gff4 *gff, const uint32_t *path, uint32_t depth, uint32_t label, uint16_t element,
                            const uint8_t **out, size_t *len);
 
+    // -- An area's colour grade, as its row of areadata.gda (Area Data) gives it, read by
+    // lib-agent in play and in the exe (2026-10-17): the curve texture the frame's last pass
+    // (da_hsvmatrix) reads per channel, and the HSV values written over the pass's own.
+
+    typedef struct dl_area_grade
+    {
+        char curve[64];     // ColorCurves: the texture's name (cc_bhm100); "" where the row has none
+        float brightness;   // HSVBrightness
+        float contrast;     // HSVContrast
+        float hue;          // HSVHue, degrees
+        float saturation;   // HSVSaturation
+    } dl_area_grade;
+
+    // The grade of the area whose AREA_ID is `area` (the area's local int); 0 if the table or the
+    // row is not there.
+    int dl_area_grade_of(const dl_index *index, int32_t area, dl_area_grade *out);
+
     // -- A texture's picture (core's dds::Decode), for converting it to another layout.
 
     // Decodes a DDS file's largest picture (side_most 0) or the largest no more than side_most

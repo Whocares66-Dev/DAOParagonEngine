@@ -51,6 +51,16 @@ pub mod ffi {
     pub type Gff4 = Opaque;
 
     #[repr(C)]
+    #[derive(Clone, Copy, Debug)]
+    pub struct dl_area_grade {
+        pub curve: [c_char; 64],
+        pub brightness: f32,
+        pub contrast: f32,
+        pub hue: f32,
+        pub saturation: f32,
+    }
+
+    #[repr(C)]
     #[derive(Clone, Copy, Debug, Default)]
     pub struct dl_lamp {
         pub at: [f32; 3],
@@ -190,6 +200,8 @@ pub mod ffi {
             out: *mut *const u8,
             len: *mut usize,
         ) -> i32;
+
+        pub fn dl_area_grade_of(index: *const Index, area: i32, out: *mut dl_area_grade) -> i32;
 
         pub fn dl_image_decode(data: *const u8, len: usize, side_most: u32, normals: i32) -> *mut Image;
         pub fn dl_image_free(image: *mut Image);
@@ -860,5 +872,41 @@ impl Gff4 {
             )
         };
         (ok != 0).then(|| unsafe { std::slice::from_raw_parts(p, len) }.to_vec())
+    }
+}
+
+/// An area's colour grade, its row of areadata.gda: the curve texture the frame's last pass reads
+/// per channel, and the HSV values that pass's matrix takes.
+#[derive(Clone, Debug)]
+pub struct AreaGrade {
+    /// The curve texture's name (cc_bhm100), with no extension; empty where the row has none.
+    pub curve: String,
+    pub brightness: f32,
+    pub contrast: f32,
+    /// Degrees.
+    pub hue: f32,
+    pub saturation: f32,
+}
+
+impl Index {
+    /// The colour grade of the area whose AREA_ID is `area`.
+    pub fn area_grade(&self, area: i32) -> Result<AreaGrade> {
+        let mut raw = ffi::dl_area_grade {
+            curve: [0; 64],
+            brightness: 1.0,
+            contrast: 1.0,
+            hue: 0.0,
+            saturation: 1.0,
+        };
+        if unsafe { ffi::dl_area_grade_of(self.0, area, &mut raw) } == 0 {
+            return Err(last_error());
+        }
+        Ok(AreaGrade {
+            curve: text(raw.curve.as_ptr()),
+            brightness: raw.brightness,
+            contrast: raw.contrast,
+            hue: raw.hue,
+            saturation: raw.saturation,
+        })
     }
 }

@@ -112,3 +112,14 @@ fn a_levels_layout() {
         level.effects.iter().map(|e| &e.name).collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn an_areas_colour_grade() {
+    let Some(game) = game() else { return };
+    let index = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+    // The mage origin's tower, AREA_ID 54 (lib-agent, 2026-10-17).
+    let grade = index.area_grade(54).expect("row 54");
+    println!("{grade:?}");
+    assert_eq!(grade.curve.to_ascii_lowercase(), "cc_bhm100");
+    assert!((grade.saturation - 0.8).abs() < 1e-3);
+}
