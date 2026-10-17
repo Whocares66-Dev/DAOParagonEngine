@@ -11,7 +11,7 @@
 //! one root turned -90° about X, so every transform below is the file's own.
 
 use crate::convert;
-use crate::material::{DaoStatic, DaoStaticParams, DefaultTextures, PointLight as ObjectLight, vector};
+use crate::material::{DaoStatic, DaoStaticParams, DefaultTextures, PointLight as ObjectLight, StaticVariant, vector};
 use crate::render_path::{AreaLight, PathLight, PathMaterials, Vanilla};
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{CompressedImageFormats, ImageAddressMode, ImageSampler, ImageSamplerDescriptor, ImageType};
@@ -59,9 +59,10 @@ impl MaterialObject {
         self.textures.get(slot).map(String::as_str)
     }
 
-    /// Whether the game's shader for it is ported: Static1.psh, so far.
-    fn is_static(&self) -> bool {
-        self.pixel_shader == "static1.psh"
+    /// The ported static shader drawing it, if its pixel shader is one: Static1.psh and its
+    /// alpha, punch-through and black variants, so far.
+    fn static_variant(&self) -> Option<StaticVariant> {
+        StaticVariant::of(&self.pixel_shader)
     }
 
     /// Whether its shader tests alpha or blends: the alpha and punch-through variants.
@@ -282,7 +283,9 @@ impl Loader<'_> {
         let key = lower.strip_suffix(".mao").unwrap_or(&lower).to_owned();
         let object = self.object(&key);
         let vanilla = match &object {
-            Some(object) if object.is_static() => Vanilla::Static(self.static_material(&key, object, part, lighting)),
+            Some(object) if object.static_variant().is_some() => {
+                Vanilla::Static(self.static_material(&key, object, part, lighting))
+            }
             _ => Vanilla::Standard(self.standard_material(&key, object.as_deref())),
         };
         let enhanced = self.enhanced_material(&key, object.as_deref());
@@ -443,13 +446,15 @@ impl Loader<'_> {
         if let Some(reflection) = parameter("mml_fspecularreflectionmult").and_then(|v| v.trim().parse().ok()) {
             params.misc.y = reflection;
         }
+        let variant = object.static_variant().unwrap_or(StaticVariant::Opaque);
+        params.variant.x = variant as u8 as f32;
         let handle = self.statics.add(DaoStatic {
             params,
             decal,
             lightmap,
             normal_map,
             specular_mask,
-            alpha_mode: AlphaMode::Opaque,
+            alpha_mode: variant.alpha_mode(),
         });
         self.cache.statics.insert(cache_key, handle.clone());
         handle

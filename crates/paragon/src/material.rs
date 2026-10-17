@@ -70,6 +70,42 @@ pub struct DaoStaticParams {
     pub misc: Vec4,
     pub light_position_reach: [Vec4; 4],
     pub light_color: [Vec4; 4],
+    /// x: the game's shader, as [`StaticVariant`].
+    pub variant: Vec4,
+}
+
+/// Which of the game's static shaders a [`DaoStatic`] is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StaticVariant {
+    /// Static1.psh: opaque.
+    Opaque = 0,
+    /// Static1_Alpha.psh: blended by the diffuse texture's alpha.
+    Alpha = 1,
+    /// Static1_Punch.psh: cut out where the diffuse texture's alpha is under 0.3.
+    Punch = 2,
+    /// Black.psh.
+    Black = 3,
+}
+
+impl StaticVariant {
+    /// The variant drawing with a pixel shader of the game's, by its name in lower case.
+    pub fn of(pixel_shader: &str) -> Option<Self> {
+        match pixel_shader {
+            "static1.psh" => Some(Self::Opaque),
+            "static1_alpha.psh" => Some(Self::Alpha),
+            "static1_punch.psh" => Some(Self::Punch),
+            "black.psh" => Some(Self::Black),
+            _ => None,
+        }
+    }
+
+    pub fn alpha_mode(self) -> AlphaMode {
+        match self {
+            Self::Opaque | Self::Black => AlphaMode::Opaque,
+            Self::Alpha => AlphaMode::Blend,
+            Self::Punch => AlphaMode::Mask(0.3),
+        }
+    }
 }
 
 impl Default for DaoStaticParams {
@@ -86,6 +122,7 @@ impl Default for DaoStaticParams {
             misc: Vec4::new(1.0, 1.0, 0.0, 0.0),
             light_position_reach: [Vec4::ZERO; 4],
             light_color: [Vec4::ZERO; 4],
+            variant: Vec4::ZERO,
         }
     }
 }
@@ -102,7 +139,8 @@ impl DaoStaticParams {
     }
 }
 
-/// static.mat's "Default" semantic: Static1.vsh and Static1.psh. Every texture is bound as stored
+/// static.mat's "Default" semantic, Static1.vsh and Static1.psh, and the variants of it
+/// ([`StaticVariant`]). Every texture is bound as stored
 /// (not sRGB): the shader works in the game's gamma space.
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
 pub struct DaoStatic {

@@ -1,4 +1,6 @@
-// The game's level shader, Static1.psh (static.mat's "Default" semantic), ported from the
+// The game's level shader, Static1.psh (static.mat's "Default" semantic), and its variants
+// Static1_Alpha.psh and Static1_Punch.psh (the same, but their alpha: the diffuse texture's times
+// mml_fOpacityMultiplier, blended, or tested at 0.3 by a texkill) and Black.psh, ported from the
 // listing elgara-agent's tools/shader_hlsl.py made of the game's own (DAOElgaraShaders,
 // build/scratch/fog/static1.psh.hlsl and static1.vsh.txt, read 2026-10-17). Its registers,
 // where it reads them, are named beside each line.
@@ -30,6 +32,8 @@ struct DaoStatic {
     // (g_vLightParams[0]/[1], [5]/[6], [7]/[8]).
     light_position_reach: array<vec4<f32>, 4>,
     light_color: array<vec4<f32>, 4>,
+    // x: which of the game's shaders: 0 Static1, 1 Static1_Alpha, 2 Static1_Punch, 3 Black
+    variant: vec4<f32>,
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> material: DaoStatic;
@@ -72,6 +76,16 @@ fn gamma_to_linear(c: vec3<f32>) -> vec3<f32> {
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
+    let variant = u32(material.variant.x);
+    if (variant == 3u) {
+        return vec4<f32>(0.0, 0.0, 0.0, 1.0); // Black.psh
+    }
+    let decal = textureSample(decal_texture, decal_sampler, in.uv);
+    // Static1_Punch's texkill: gone where the texture's alpha times the opacity is under 0.3.
+    let alpha = decal.a * material.misc.x;
+    if (variant == 2u && alpha < 0.3) {
+        discard;
+    }
     let p = in.world_position.xyz;
     let to_eye = view.world_position - p;           // v4.xyz, the vertex shader's c17 - position
     let v = normalize(to_eye);
@@ -129,12 +143,13 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let reflection = vec3<f32>(0.0) * material.misc.y; // the probe's cube, black until bound
     let total_specular = (specular * shadow * max(lightmap.a, 0.2)) * 3.0 + reflection;
 
-    let decal = textureSample(decal_texture, decal_sampler, in.uv);
     var colour = total_specular * mask.rgb * rim + total_diffuse * decal.rgb;
 
     // The tint: a divide by one less its colour, then its alpha takes away.
     colour = saturate(colour / (vec3<f32>(1.0) - material.tint.rgb));
     colour = colour * (1.0 - material.tint.a);
 
-    return vec4<f32>(gamma_to_linear(colour), material.misc.x);
+    // Static1 writes the opacity multiplier as its alpha; the variants the texture's alpha by it.
+    let out_alpha = select(alpha, material.misc.x, variant == 0u);
+    return vec4<f32>(gamma_to_linear(colour), out_alpha);
 }
