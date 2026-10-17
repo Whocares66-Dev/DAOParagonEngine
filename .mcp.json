@@ -6,12 +6,20 @@
     },
     "eluvian": {
       "command": "python",
-      "args": ["C:/project/DAOEluvianMCP/tools/eluvian_bridge.py"]
+      "args": [
+        "C:/project/DAOEluvianMCP/tools/eluvian_bridge.py"
+      ],
+      "env": {
+        "ELUVIAN_INSTANCE": "paragon"
+      }
     },
     "ghilana": {
       "type": "stdio",
       "command": "C:/project/ghilana-build/build/ghilana-release/ghilana.exe",
-      "args": ["--game", "C:/Program Files (x86)/GOG Galaxy/Games/Dragon Age Origins"]
+      "args": [
+        "--game",
+        "C:/Program Files (x86)/GOG Galaxy/Games/Dragon Age Origins"
+      ]
     }
   }
 }

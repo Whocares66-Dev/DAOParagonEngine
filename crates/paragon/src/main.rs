@@ -4,7 +4,8 @@
 //! game's files with a free camera (WASD, QE, right mouse to look).
 //! PARAGON_GAME names the install, else GOG's. PARAGON_SCREENSHOT=<file.png>
 //! saves one frame once the level is up and quits, for a look without a window
-//! watched (PARAGON_CAMERA="x,y,z,tx,ty,tz" places the camera, in Bevy's space).
+//! watched (PARAGON_CAMERA="x,y,z,tx,ty,tz" places the camera, in Bevy's space;
+//! PARAGON_SIZE="w,h" sizes the window, to match a picture of the game's).
 
 mod level;
 mod material;
@@ -41,6 +42,7 @@ fn main() -> AppExit {
             DefaultPlugins.set(WindowPlugin {
                 primary_window: Some(Window {
                     title: format!("Paragon - {level}"),
+                    resolution: window_size().into(),
                     ..default()
                 }),
                 ..default()
@@ -67,6 +69,17 @@ fn main() -> AppExit {
         .run()
 }
 
+/// PARAGON_SIZE="w,h", else 1280 by 800 (16:10, the game's 1920 by 1200 on this machine, smaller).
+fn window_size() -> UVec2 {
+    std::env::var("PARAGON_SIZE")
+        .ok()
+        .and_then(|s| {
+            let v: Vec<u32> = s.split(',').filter_map(|v| v.trim().parse().ok()).collect();
+            (v.len() == 2).then(|| UVec2::new(v[0], v[1]))
+        })
+        .unwrap_or(UVec2::new(1280, 800))
+}
+
 fn spawn_camera(mut commands: Commands, bounds: Res<LevelBounds>) {
     let placed: Option<Vec<f32>> = std::env::var("PARAGON_CAMERA")
         .ok()
@@ -89,6 +102,17 @@ fn spawn_camera(mut commands: Commands, bounds: Res<LevelBounds>) {
             ev100: (1.0f32 / 1.2).log2(),
         },
         Tonemapping::None,
+        // The game's vertical field of view, 60 degrees (DAOPhotoCam's play test through DAOLib's
+        // dao::camera::FieldOfView; matched against a picture of the game, 2026-10-17).
+        // PARAGON_FOV gives another, in degrees.
+        Projection::Perspective(PerspectiveProjection {
+            fov: std::env::var("PARAGON_FOV")
+                .ok()
+                .and_then(|s| s.parse::<f32>().ok())
+                .unwrap_or(60.0)
+                .to_radians(),
+            ..default()
+        }),
         Transform::from_translation(eye).looking_at(target, Vec3::Y),
         FreeCamera {
             walk_speed: 10.0,

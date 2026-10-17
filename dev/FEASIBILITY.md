@@ -127,7 +127,15 @@ Each milestone ends with something to look at and a comparison with the game.
 7. **The UI**: Ruffle with the main menu, then the HUD, inventory, character record, dialogue.
 8. **A quest end to end**: the tutorial origin (Human Noble or Lothering), then the rest.
 
+## Compared with the game
+
+How (2026-10-17): Paragon's own copy of the game through Eluvian (`game_instance paragon`, `.mcp.json`'s bridge pinned to it), started with a plugins folder holding only Eluvian (`game_launch`'s `plugins`, `scratch/vanilla-plugins`), so the picture is vanilla and not elgara-agent's shaders or the other mods' in the shared folder; a save loaded; the camera's place, facing and pitch read with `camera`; the game's own screenshot taken; the same camera given to Paragon (`PARAGON_CAMERA`, a facing f along (-sin f, -cos f), Bevy's (x, z, -y)) at the game's 16:10 and its 60° vertical field of view. Close the copy after: a running game holds the shared plugins open and blocks the other sessions' deploys.
+
+- **The Circle tower, Apprentice Quarters** (Witch Hunt's save "WH 04", whose tower is `lak303d`): the geometry and framing match the game's nearly to the pixel, unmirrored, which checks the coordinates, the transforms, the camera and the field of view at once. The light does not yet: the game's is warmer and brighter round the lamps (the room's point lights, 1.82, 0.96, 0.30), glossier on the floor (the specular mask and the probe's cube) and more contrasted (the area's bloom and HSV matrix), and the lamps' glass is another family, not yet ported. Characters are milestone 3.
+
 ## Found on the way
+
+- **The DLC's files are enciphered**: Witch Hunt's areas (and 15 other add-in `.are` files) are in ERF V2.2 archives under Blowfish with the game's password, unread; ghilana can't open them and nor can Paragon. The main campaign's files are plain. DLC parity needs the key read from the exe, where the game deciphers them (a native reading for lib-agent), or each DLC is left out. Their level art can be shared with the main campaign's (Witch Hunt's tower is `lak303d`).
 
 - **Rendering parity is a bounded port.** The game's materials are 475 `.mat` files (XML, in `packages/core/data/materials.erf`, which the resource manager doesn't serve) with 1,496 semantics; each semantic picks a vertex and pixel shader and a render state by shader model and detail. They reach 170 distinct Shader Model 3 pixel shaders in some 25 families (static, prop, terrain, water, lava, sky and clouds, vista, character and its tints, face, eye, hair, cloth, weapon, the effects, distortion, the post-processing passes, shadows, SpeedTree, the GUI), and elgara-agent's `tools/shader_hlsl.py` turns any of them into HLSL. A family is a day's port with its decompilation beside it, not a reverse engineering.
 - **A room's lighting is in its layout** (`<level>_<room>_ll.mmh`): point lights (colour, above 1 for lamps; radius; flicker), one ambient node (the shader's `g_vLightParams[4]`), and the light probe (its cube, the shader's reflection, and irradiance matrices for the figures).

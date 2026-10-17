@@ -36,7 +36,7 @@ scratch/            ignored: extracted files, screenshots
 .\tools\build.ps1 run -p paragon -- lak303d    # a level, free camera: WASD, QE, right mouse
 ```
 
-`PARAGON_GAME` names the install (GOG's by default), `PARAGON_SCREENSHOT=<png>` saves a frame after `PARAGON_SCREENSHOT_DELAY` seconds (8: Bevy compiles pipelines in the background) and quits, `PARAGON_CAMERA="x,y,z,tx,ty,tz"` places the camera in Bevy's space, `PARAGON_NO_LIGHTMAPS` leaves them off, `PARAGON_AMBIENT="r,g,b"` gives the area's ambient colour until the room layouts' are read. The native tree is `build/native` and is configured once; delete it to reconfigure. DAOLib is the sibling checkout unless `DAOLIB_DIR` says otherwise.
+`PARAGON_GAME` names the install (GOG's by default), `PARAGON_SCREENSHOT=<png>` saves a frame after `PARAGON_SCREENSHOT_DELAY` seconds (8: Bevy compiles pipelines in the background) and quits, `PARAGON_CAMERA="x,y,z,tx,ty,tz"` places the camera in Bevy's space, `PARAGON_NO_LIGHTMAPS` leaves them off, `PARAGON_AMBIENT="r,g,b"` gives the area's ambient colour until the room layouts' are read. `PARAGON_SIZE="w,h"` sizes the window and `PARAGON_FOV` overrides the game's 60°, for matching a picture of the game (dev/FEASIBILITY.md, "Compared with the game", says how one is taken). The native tree is `build/native` and is configured once; delete it to reconfigure. DAOLib is the sibling checkout unless `DAOLIB_DIR` says otherwise.
 
 ## Rules
 
