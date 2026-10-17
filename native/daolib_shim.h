@@ -31,6 +31,7 @@ extern "C"
     typedef struct dl_level dl_level;
     typedef struct dl_gff4 dl_gff4;
     typedef struct dl_grid dl_grid;
+    typedef struct dl_clip dl_clip;
 
     // The last failure on this thread, as a sentence.
     const char *dl_last_error(void);
@@ -232,6 +233,21 @@ extern "C"
     // Writes an edge's far end: its block and that block's entrance.
     int dl_grid_edge(const dl_grid *grid, uint32_t level, uint32_t block, uint32_t entrance, uint32_t edge,
                      uint32_t *to_block, uint8_t *to_entrance);
+
+    // -- An animation clip (.ani, core's clip::ClipOf): channels, each a node, what it drives and
+    // keys. A key's value is a rotation's x, y, z, w, a vector's x, y, z and 0, a float and 0s.
+
+    dl_clip *dl_clip_parse(const uint8_t *data, size_t len);
+    void dl_clip_free(dl_clip *clip);
+    float dl_clip_length(const dl_clip *clip); // seconds
+    int dl_clip_additive(const dl_clip *clip);
+    uint32_t dl_clip_channel_count(const dl_clip *clip);
+    const char *dl_clip_channel_node(const dl_clip *clip, uint32_t channel); // lower case: "head"
+    const char *dl_clip_channel_what(const dl_clip *clip, uint32_t channel); // "rotation", "translation"
+    int dl_clip_channel_is_rotation(const dl_clip *clip, uint32_t channel);
+    uint32_t dl_clip_key_count(const dl_clip *clip, uint32_t channel);
+    // Writes a channel's keys: key_count times, and key_count values of four floats.
+    int dl_clip_keys(const dl_clip *clip, uint32_t channel, float *times, float *values);
 
     // -- Any GFF4 file, generically (core's gff4::File): fields by numeric label
     // (DAOLib's dev/gff4_fields.csv), reached through a path of struct fields from the top. A

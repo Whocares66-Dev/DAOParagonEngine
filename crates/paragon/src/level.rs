@@ -42,12 +42,15 @@ pub struct LevelName(pub String);
 #[derive(Component)]
 pub struct LevelRoot;
 
-/// A creature walking the level, its place in the level's space (the game's): the path it follows
-/// and the waypoint it walks to next.
+/// A creature walking the level, its place in the level's space (the game's): the path it follows,
+/// the waypoint it walks to next, its walk cycle in its animation graph and that cycle's speed over
+/// the ground (metres a second; 0 where it has none).
 #[derive(Component, Default)]
 pub struct Walker {
     pub path: Vec<Vec3>,
     pub next: usize,
+    pub walk: Option<AnimationNodeIndex>,
+    pub speed: f32,
 }
 
 /// The box of every placed model's origin, in Bevy's space, for the camera.
@@ -1087,6 +1090,7 @@ fn spawn_model_tree(
     parent: Entity,
     file: &str,
     lighting: &ObjectLighting,
+    animated_by: Option<Entity>,
 ) -> usize {
     let Some(model) = loader.model(file) else {
         return 0;
@@ -1104,11 +1108,12 @@ fn spawn_model_tree(
         };
         rest.push(node.parent.map_or(Mat4::IDENTITY, |p| rest[p]) * local.to_matrix());
         let up = node.parent.and_then(|p| entities.get(p).copied()).unwrap_or(parent);
-        entities.push(
-            commands
-                .spawn((Name::new(node.name.clone()), local, Visibility::default(), ChildOf(up)))
-                .id(),
-        );
+        let mut entity = commands.spawn((Name::new(node.name.clone()), local, Visibility::default(), ChildOf(up)));
+        // A node a clip can drive: its target by its name in lower case, as the clips name nodes.
+        if let Some(player) = animated_by {
+            entity.insert((crate::anim::target_of(&node.name), bevy::animation::AnimatedBy(player)));
+        }
+        entities.push(entity.id());
     }
     let mut drawn = 0;
     for (i, node) in nodes.iter().enumerate() {
@@ -1140,9 +1145,10 @@ fn spawn_model_tree(
     drawn
 }
 
-/// A creature to walk the level with, at the start: PARAGON_CHARACTER's model (an ogre's body,
-/// cn_bdy_ogra_0, unless said), at PARAGON_START ("x,y" in the level) or the walkable cell nearest
-/// the grid's middle. It stands in its rest pose until animations are read (asked of lib-agent).
+/// A creature to walk the level with, at the start: PARAGON_CHARACTER's model (a man in heavy
+/// armour, hm_arm_hvya_0, unless said), at PARAGON_START ("x,y" in the level) or the walkable cell
+/// nearest the grid's middle, with PARAGON_WALK's clip as its walk cycle (mov.walkf.ani, the
+/// humanoid walk, unless said; the ogre's own are in enciphered add-in archives).
 pub fn spawn_character(
     mut commands: Commands,
     install: Res<Install>,
@@ -1157,6 +1163,8 @@ pub fn spawn_character(
     mut statics: ResMut<Assets<DaoStatic>>,
     mut images: ResMut<Assets<Image>>,
     mut bindposes: ResMut<Assets<SkinnedMeshInverseBindposes>>,
+    mut clips: ResMut<Assets<AnimationClip>>,
+    mut graphs: ResMut<Assets<AnimationGraph>>,
 ) {
     let (Some(grid), Ok(root)) = (grid, roots.single()) else {
         return;
@@ -1179,7 +1187,9 @@ pub fn spawn_character(
     let Some(start) = start else { return };
     let (row, column) = grid.cell_of(start);
     let at = start.extend(grid.height(row, column));
-    let file = std::env::var("PARAGON_CHARACTER").unwrap_or_else(|_| "cn_bdy_ogra_0".into());
+    let file = std::env::var("PARAGON_CHARACTER").unwrap_or_else(|_| "hm_arm_hvya_0".into());
+    let walk_file = std::env::var("PARAGON_WALK").unwrap_or_else(|_| "mov.walkf.ani".into());
+    let walk = install.0.read(&walk_file).and_then(|b| daolib_sys::Clip::parse(&b));
     let mut loader = Loader {
         install: &install.0,
         definitions: &definitions.0,
@@ -1198,15 +1208,51 @@ pub fn spawn_character(
             Name::new(format!("character {file}")),
             Transform::from_translation(at),
             Visibility::default(),
-            Walker::default(),
             ChildOf(root),
         ))
         .id();
+    let mut state = Walker::default();
+    match walk {
+        Ok(clip) => {
+            // The model's rest translations, for the clip's deltas.
+            let rest: bevy::platform::collections::HashMap<String, Vec3> = loader
+                .model(&file)
+                .map(|m| {
+                    m.nodes()
+                        .iter()
+                        .map(|n| (n.name.to_ascii_lowercase(), Vec3::from_array(n.translation)))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let (bevy_clip, speed) = crate::anim::bevy_clip(&clip, &rest);
+            let (graph, node) = AnimationGraph::from_clip(clips.add(bevy_clip));
+            commands
+                .entity(walker)
+                .insert((AnimationPlayer::default(), AnimationGraphHandle(graphs.add(graph))));
+            state.walk = Some(node);
+            state.speed = speed;
+            info!(
+                "walk cycle {walk_file}: {} s, {} channels, {speed:.2} m/s over the ground",
+                clip.length,
+                clip.channels.len()
+            );
+        }
+        Err(e) => warn!("{walk_file}: {e}"),
+    }
+    commands.entity(walker).insert(state);
     let lighting = ObjectLighting {
         lamps: Vec::new(),
         ambient: area.ambient,
         probe: None,
     };
-    let drawn = spawn_model_tree(&mut loader, &mut commands, &mut bindposes, walker, &file, &lighting);
+    let drawn = spawn_model_tree(
+        &mut loader,
+        &mut commands,
+        &mut bindposes,
+        walker,
+        &file,
+        &lighting,
+        Some(walker),
+    );
     info!("character {file} at {at:?}: {drawn} meshes");
 }

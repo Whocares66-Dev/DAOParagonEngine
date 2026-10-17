@@ -23,7 +23,8 @@ crates/daolib-sys/  the shim's Rust bindings and owning wrappers; build.rs runs 
 crates/paragon/     the app: for now a level viewer (level.rs); two render paths (render_path.rs, F2 flips them): vanilla, the game's
                     shaders ported one family at a time (material.rs, shaders/), and enhanced, Bevy's StandardMaterial over
                     the game's textures converted to Bevy's conventions (convert.rs); the walk grid (walkgrid.rs, over core's
-                    navigation::GridOf) and a creature walking it from clicks (walk.rs; F3 shows the grid, F follows)
+                    navigation::GridOf) and a creature walking it from clicks (walk.rs; F3 shows the grid, F follows), animated
+                    by the game's clips (anim.rs)
 tools/build.ps1     cargo inside Visual Studio's x64 environment (tools/env.ps1: CMake, Ninja and cl for build.rs)
 tools/check.ps1     rustfmt, clippy with warnings as errors, the tests: before a merge
 dev/                the study (FEASIBILITY.md)
@@ -39,7 +40,7 @@ scratch/            ignored: extracted files, screenshots
 .\tools\build.ps1 run -p paragon -- lak303d    # a level, free camera: WASD, QE, right mouse
 ```
 
-`PARAGON_GAME` names the install (GOG's by default), `PARAGON_SCREENSHOT=<png>` saves a frame after `PARAGON_SCREENSHOT_DELAY` seconds (8: Bevy compiles pipelines in the background) and quits, `PARAGON_CAMERA="x,y,z,tx,ty,tz"` places the camera in Bevy's space, `PARAGON_NO_LIGHTMAPS` leaves them off, `PARAGON_AMBIENT="r,g,b"` gives the area's ambient colour until the room layouts' are read. `PARAGON_PATH=vanilla|enhanced` chooses the render path, `PARAGON_AREA_ID` gives the area whose colour grade the vanilla path ends with (54 for lak303d, the mage origin's tower), `PARAGON_CHARACTER` and `PARAGON_START="x,y"` choose the creature walked and where, `PARAGON_FOLLOW` puts the camera behind it, `PARAGON_OVERLAY` shows the walk grid and `PARAGON_ROUTE="x1,y1,x2,y2"` finds a route at the start (the game's coordinates), `PARAGON_SIZE="w,h"` sizes the window and `PARAGON_FOV` overrides the game's 60°, for matching a picture of the game (dev/FEASIBILITY.md, "Compared with the game", says how one is taken). The native tree is `build/native` and is configured once; delete it to reconfigure. DAOLib is the sibling checkout unless `DAOLIB_DIR` says otherwise.
+`PARAGON_GAME` names the install (GOG's by default), `PARAGON_SCREENSHOT=<png>` saves a frame after `PARAGON_SCREENSHOT_DELAY` seconds (8: Bevy compiles pipelines in the background) and quits, `PARAGON_CAMERA="x,y,z,tx,ty,tz"` places the camera in Bevy's space, `PARAGON_NO_LIGHTMAPS` leaves them off, `PARAGON_AMBIENT="r,g,b"` gives the area's ambient colour until the room layouts' are read. `PARAGON_PATH=vanilla|enhanced` chooses the render path, `PARAGON_AREA_ID` gives the area whose colour grade the vanilla path ends with (54 for lak303d, the mage origin's tower), `PARAGON_CHARACTER`, `PARAGON_WALK` and `PARAGON_START="x,y"` choose the creature walked, its walk cycle and where, `PARAGON_FOLLOW` puts the camera behind it, `PARAGON_OVERLAY` shows the walk grid and `PARAGON_ROUTE="x1,y1,x2,y2"` finds a route at the start (the game's coordinates), `PARAGON_SIZE="w,h"` sizes the window and `PARAGON_FOV` overrides the game's 60°, for matching a picture of the game (dev/FEASIBILITY.md, "Compared with the game", says how one is taken). The native tree is `build/native` and is configured once; delete it to reconfigure. DAOLib is the sibling checkout unless `DAOLIB_DIR` says otherwise.
 
 ## Rules
 

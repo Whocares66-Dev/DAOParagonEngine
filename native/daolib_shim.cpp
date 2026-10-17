@@ -3,6 +3,7 @@
 // to UTF-8 once, at parse, so an accessor is a lookup.
 #include "daolib_shim.h"
 
+#include "dao/core/Clip.h"
 #include "dao/core/Dds.h"
 #include "dao/core/Erf.h"
 #include "dao/core/GdaFile.h"
@@ -201,6 +202,12 @@ struct dl_gff4
 struct dl_grid
 {
     core::navigation::Grid grid;
+};
+
+struct dl_clip
+{
+    core::clip::Clip clip;
+    std::vector<std::string> nodes, whats;
 };
 
 struct dl_image
@@ -1213,6 +1220,85 @@ extern "C"
             return 0;
         *toBlock = e.edges[edge].block;
         *toEntrance = e.edges[edge].entrance;
+        return 1;
+    }
+
+    // -- Animation clips
+
+    dl_clip *dl_clip_parse(const uint8_t *data, size_t len)
+    {
+        return Guard([&]() -> dl_clip * {
+            Parsed parsed;
+            if (!parsed.Parse(data, len, "animation"))
+                return nullptr;
+            auto clip = core::clip::ClipOf(*parsed.file);
+            if (!clip)
+            {
+                Fail("not an animation clip");
+                return nullptr;
+            }
+            auto out = std::make_unique<dl_clip>();
+            out->clip = std::move(*clip);
+            for (const auto &channel : out->clip.channels)
+            {
+                out->nodes.push_back(Utf8(channel.node));
+                out->whats.push_back(Utf8(channel.what));
+            }
+            return out.release();
+        });
+    }
+
+    void dl_clip_free(dl_clip *clip)
+    {
+        delete clip;
+    }
+
+    float dl_clip_length(const dl_clip *clip)
+    {
+        return clip->clip.length;
+    }
+
+    int dl_clip_additive(const dl_clip *clip)
+    {
+        return clip->clip.additive ? 1 : 0;
+    }
+
+    uint32_t dl_clip_channel_count(const dl_clip *clip)
+    {
+        return static_cast<uint32_t>(clip->clip.channels.size());
+    }
+
+    const char *dl_clip_channel_node(const dl_clip *clip, uint32_t channel)
+    {
+        return channel < clip->nodes.size() ? clip->nodes[channel].c_str() : "";
+    }
+
+    const char *dl_clip_channel_what(const dl_clip *clip, uint32_t channel)
+    {
+        return channel < clip->whats.size() ? clip->whats[channel].c_str() : "";
+    }
+
+    int dl_clip_channel_is_rotation(const dl_clip *clip, uint32_t channel)
+    {
+        return channel < clip->clip.channels.size() && clip->clip.channels[channel].IsRotation() ? 1 : 0;
+    }
+
+    uint32_t dl_clip_key_count(const dl_clip *clip, uint32_t channel)
+    {
+        return channel < clip->clip.channels.size() ? static_cast<uint32_t>(clip->clip.channels[channel].keys.size())
+                                                    : 0;
+    }
+
+    int dl_clip_keys(const dl_clip *clip, uint32_t channel, float *times, float *values)
+    {
+        if (channel >= clip->clip.channels.size())
+            return 0;
+        const auto &keys = clip->clip.channels[channel].keys;
+        for (std::size_t i = 0; i < keys.size(); ++i)
+        {
+            times[i] = keys[i].time;
+            std::memcpy(values + i * 4, keys[i].value.data(), sizeof(float) * 4);
+        }
         return 1;
     }
 

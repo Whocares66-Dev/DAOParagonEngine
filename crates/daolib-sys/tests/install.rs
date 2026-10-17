@@ -123,3 +123,27 @@ fn an_areas_colour_grade() {
     assert_eq!(grade.curve.to_ascii_lowercase(), "cc_bhm100");
     assert!((grade.saturation - 0.8).abs() < 1e-3);
 }
+
+#[test]
+fn a_walk_cycle() {
+    let Some(game) = game() else { return };
+    let index = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+    let clip = daolib_sys::Clip::parse(&index.read("mov.walkf.ani").expect("ani")).expect("parse ani");
+    assert!(clip.length > 0.0 && !clip.channels.is_empty());
+    let rotations = clip.channels.iter().filter(|c| c.is_rotation).count();
+    println!(
+        "mov.walkf: {} s, {} channels ({} rotations); first {:?} {:?} with {} keys",
+        clip.length,
+        clip.channels.len(),
+        rotations,
+        clip.channels[0].node,
+        clip.channels[0].what,
+        clip.channels[0].keys.len()
+    );
+    for channel in clip.channels.iter().filter(|c| c.is_rotation) {
+        for (_, q) in &channel.keys {
+            let n = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]).sqrt();
+            assert!((n - 1.0).abs() < 1e-2, "{} has a rotation of length {n}", channel.node);
+        }
+    }
+}

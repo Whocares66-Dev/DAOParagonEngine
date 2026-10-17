@@ -50,6 +50,7 @@ pub mod ffi {
     pub type Level = Opaque;
     pub type Gff4 = Opaque;
     pub type Grid = Opaque;
+    pub type Clip = Opaque;
 
     #[repr(C)]
     #[derive(Clone, Copy, Debug)]
@@ -208,6 +209,17 @@ pub mod ffi {
             to_block: *mut u32,
             to_entrance: *mut u8,
         ) -> i32;
+
+        pub fn dl_clip_parse(data: *const u8, len: usize) -> *mut Clip;
+        pub fn dl_clip_free(clip: *mut Clip);
+        pub fn dl_clip_length(clip: *const Clip) -> f32;
+        pub fn dl_clip_additive(clip: *const Clip) -> i32;
+        pub fn dl_clip_channel_count(clip: *const Clip) -> u32;
+        pub fn dl_clip_channel_node(clip: *const Clip, channel: u32) -> *const c_char;
+        pub fn dl_clip_channel_what(clip: *const Clip, channel: u32) -> *const c_char;
+        pub fn dl_clip_channel_is_rotation(clip: *const Clip, channel: u32) -> i32;
+        pub fn dl_clip_key_count(clip: *const Clip, channel: u32) -> u32;
+        pub fn dl_clip_keys(clip: *const Clip, channel: u32, times: *mut f32, values: *mut f32) -> i32;
 
         pub fn dl_gff4_parse(data: *const u8, len: usize) -> *mut Gff4;
         pub fn dl_gff4_free(gff: *mut Gff4);
@@ -1049,5 +1061,54 @@ impl Grid {
         };
         unsafe { ffi::dl_grid_free(raw) };
         Ok(grid)
+    }
+}
+
+/// A channel of an animation clip: the node it drives (lower case), what of it, and its keys, each
+/// (seconds, value): a rotation's x, y, z, w, a vector's x, y, z and 0, a float and 0s.
+#[derive(Clone, Debug)]
+pub struct ClipChannel {
+    pub node: String,
+    pub what: String,
+    pub is_rotation: bool,
+    pub keys: Vec<(f32, [f32; 4])>,
+}
+
+/// An animation clip (`.ani`): its length in seconds, whether it adds to what plays, its channels.
+#[derive(Clone, Debug)]
+pub struct Clip {
+    pub length: f32,
+    pub additive: bool,
+    pub channels: Vec<ClipChannel>,
+}
+
+impl Clip {
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
+        let raw = unsafe { ffi::dl_clip_parse(bytes.as_ptr(), bytes.len()) };
+        if raw.is_null() {
+            return Err(last_error());
+        }
+        let channels = (0..unsafe { ffi::dl_clip_channel_count(raw) })
+            .map(|c| {
+                let n = unsafe { ffi::dl_clip_key_count(raw, c) } as usize;
+                let (mut times, mut values) = (vec![0f32; n], vec![[0f32; 4]; n]);
+                if n > 0 {
+                    unsafe { ffi::dl_clip_keys(raw, c, times.as_mut_ptr(), values.as_mut_ptr().cast()) };
+                }
+                ClipChannel {
+                    node: text(unsafe { ffi::dl_clip_channel_node(raw, c) }),
+                    what: text(unsafe { ffi::dl_clip_channel_what(raw, c) }),
+                    is_rotation: unsafe { ffi::dl_clip_channel_is_rotation(raw, c) } != 0,
+                    keys: times.into_iter().zip(values).collect(),
+                }
+            })
+            .collect();
+        let clip = Self {
+            length: unsafe { ffi::dl_clip_length(raw) },
+            additive: unsafe { ffi::dl_clip_additive(raw) } != 0,
+            channels,
+        };
+        unsafe { ffi::dl_clip_free(raw) };
+        Ok(clip)
     }
 }

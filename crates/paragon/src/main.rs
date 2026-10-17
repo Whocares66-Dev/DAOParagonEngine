@@ -7,6 +7,7 @@
 //! watched (PARAGON_CAMERA="x,y,z,tx,ty,tz" places the camera, in Bevy's space;
 //! PARAGON_SIZE="w,h" sizes the window, to match a picture of the game's).
 
+mod anim;
 mod convert;
 mod grade;
 mod level;

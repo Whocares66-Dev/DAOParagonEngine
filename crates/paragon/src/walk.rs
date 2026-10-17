@@ -212,7 +212,8 @@ fn click_route(
             Some(path) => {
                 route.path = path.clone();
                 route.start = None;
-                *walker = Walker { path, next: 1 };
+                walker.path = path;
+                walker.next = 1;
             }
             None => info!("no route to {hit:?}"),
         }
@@ -250,21 +251,35 @@ fn draw_route(route: Res<Route>, mut gizmos: Gizmos) {
     );
 }
 
-/// Walking speed, metres a second: a stand-in until the creature's own is read with its animation.
+/// Walking speed, metres a second, for a creature whose walk cycle does not travel (or has none).
 const WALK_SPEED: f32 = 2.0;
 
 /// A creature along its path: toward the next waypoint at walking speed, turned to face its way
 /// (a model looks along its +y at rest: seen 2026-10-17, the ogre walked backwards turned the other
 /// way), standing on the grid's height.
-fn walk(time: Res<Time>, grid: Option<Res<Grid>>, mut walkers: Query<(&mut Transform, &mut Walker)>) {
+fn walk(
+    time: Res<Time>,
+    grid: Option<Res<Grid>>,
+    mut walkers: Query<(&mut Transform, &mut Walker, Option<&mut AnimationPlayer>)>,
+) {
     let Some(grid) = grid else { return };
-    for (mut at, mut walker) in &mut walkers {
+    for (mut at, mut walker, player) in &mut walkers {
+        // The walk cycle plays while there is a way to go, and stops with the creature.
+        let moving = walker.next < walker.path.len();
+        if let (Some(mut player), Some(walk)) = (player, walker.walk) {
+            if moving && !player.is_playing_animation(walk) {
+                player.play(walk).repeat();
+            } else if !moving && player.is_playing_animation(walk) {
+                player.stop(walk);
+            }
+        }
         let Some(&target) = walker.path.get(walker.next) else {
             continue;
         };
         let here = at.translation.truncate();
         let way = target.truncate() - here;
-        let step = WALK_SPEED * time.delta_secs();
+        let speed = if walker.speed > 0.1 { walker.speed } else { WALK_SPEED };
+        let step = speed * time.delta_secs();
         let next = if way.length() <= step {
             walker.next += 1;
             target.truncate()
@@ -285,10 +300,8 @@ fn route_to_walker(route: Res<Route>, mut walkers: Query<&mut Walker>) {
         return;
     }
     if let Ok(mut walker) = walkers.single_mut() {
-        *walker = Walker {
-            path: route.path.clone(),
-            next: 1,
-        };
+        walker.path = route.path.clone();
+        walker.next = 1;
     }
 }
 
