@@ -279,6 +279,19 @@ impl Default for Machine {
     }
 }
 
+/// The highest array index the exe's element reads and writes take (an unsigned `cmp 0x400`,
+/// 0x00A2F8C8): beyond it, or negative, the script fails (-649).
+const ARRAY_INDEX_MAX: i32 = 1024;
+
+/// An array index as the exe's element instructions take it.
+fn array_index(index: i32) -> Result<usize, String> {
+    if (0..=ARRAY_INDEX_MAX).contains(&index) {
+        Ok(index as usize)
+    } else {
+        Err(format!("array index {index} out of 0 to {ARRAY_INDEX_MAX} (-649)"))
+    }
+}
+
 impl Machine {
     /// Runs a script from its first instruction until it returns from its outermost call.
     pub fn run(&mut self, script: &Arc<Script>, host: &mut dyn Host) -> Result<(), Error> {
@@ -586,7 +599,7 @@ impl Machine {
                 } else {
                     self.cell_from_bp(*offset)?
                 };
-                let index = usize::try_from(self.pop_int()?).map_err(|_| "a negative array index")?;
+                let index = array_index(self.pop_int()?)?;
                 let cells = usize::from(*size / 4).max(1);
                 let value = self
                     .stack
@@ -594,9 +607,17 @@ impl Machine {
                     .cloned()
                     .ok_or("an array store past the stack")?;
                 match &mut self.stack[at] {
-                    Value::Array(_, elements) => {
+                    // A write past the end grows the array to the index, the gap filled with 0
+                    // (lib-agent-2's reading; that an object's gap is the id 0, not
+                    // OBJECT_INVALID, is inferred).
+                    Value::Array(tag, elements) => {
                         if elements.len() <= index {
-                            elements.resize(index + 1, value.clone());
+                            let gap = match crate::value::element_kind(*tag) {
+                                Some(Kind::Object) => Value::Object(0),
+                                Some(kind) => kind.default_value(),
+                                None => value.clone(),
+                            };
+                            elements.resize(index + 1, gap);
                         }
                         elements[index] = value;
                     }
@@ -609,12 +630,12 @@ impl Machine {
                 } else {
                     self.cell_from_bp(*offset)?
                 };
-                let index = usize::try_from(self.pop_int()?).map_err(|_| "a negative array index")?;
+                let index = array_index(self.pop_int()?)?;
                 // An element past the array's end reads as its type's zero (OBJECT_INVALID for an
-                // object): the scripts take `GetNearestObjectByTag(...)[0]` and test it with
-                // IsObjectValid (cir000ip_fade_jump, on a portal with no waypoint of its tag).
-                // Inferred: what the exe's element read (0x00A2F840) does past the end is not read;
-                // its loop has a failure for a failed array copy (-649).
+                // object; an empty string; a null structure), as the exe's element read
+                // (0x00A2F840) pushes the type's default first (lib-agent-2's reading): the scripts
+                // take `GetNearestObjectByTag(...)[0]` and test it with IsObjectValid
+                // (cir000ip_fade_jump, on a portal with no waypoint of its tag).
                 let element = match &self.stack[at] {
                     Value::Array(tag, elements) => elements
                         .get(index)
@@ -914,8 +935,7 @@ mod tests {
 
     #[test]
     fn arrays_by_element() {
-        // int[] a; a[2] = 7; print(a[2]); print(a[0]) (the gap filled with the stored value's
-        // copy, as the exe's resize is not read).
+        // int[] a; a[2] = 7; print(a[2]); print(a[0]): the gap the write leaves is filled with 0.
         let (host, result) = run(vec![
             Op::RsAdd(Kind::Array(0x40)),
             Op::Const(Value::Int(7)),
@@ -926,10 +946,29 @@ mod tests {
             // The offset counts from the top with the index still pushed.
             Op::CpAlToPSp { offset: -8, size: 4 },
             Op::Action { command: 1, args: 1 },
+            Op::Const(Value::Int(0)),
+            Op::CpAlToPSp { offset: -8, size: 4 },
+            Op::Action { command: 1, args: 1 },
             Op::Retn,
         ]);
         result.unwrap();
-        assert_eq!(host.printed, ["7"]);
+        assert_eq!(host.printed, ["7", "0"]);
+    }
+
+    #[test]
+    fn an_index_past_1024_fails_the_script() {
+        // int[] a; print(a[1025]): past the exe's cap, the script fails (-649); a[1024] is a
+        // default.
+        for (index, fails) in [(1024, false), (1025, true), (-1, true)] {
+            let (_, result) = run(vec![
+                Op::RsAdd(Kind::Array(0x40)),
+                Op::Const(Value::Int(index)),
+                Op::CpAlToPSp { offset: -8, size: 4 },
+                Op::Action { command: 1, args: 1 },
+                Op::Retn,
+            ]);
+            assert_eq!(result.is_err(), fails, "index {index}");
+        }
     }
 
     #[test]
