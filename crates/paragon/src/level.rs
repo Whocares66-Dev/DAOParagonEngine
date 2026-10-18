@@ -101,6 +101,8 @@ pub struct LevelBounds {
 struct MaterialObject {
     definition: String,
     pixel_shader: String,
+    /// Its pass's render state's file, in lower case ("eyelashpnch.sta").
+    state: String,
     textures: HashMap<String, String>,
     parameters: HashMap<String, String>,
 }
@@ -117,8 +119,16 @@ impl MaterialObject {
     }
 
     /// Whether its shader tests alpha or blends: the alpha and punch-through variants.
+    /// Whether its shader tests alpha or blends: by its definition's or pixel shader's name, or
+    /// its render state's (a punch-through state, "...Pnch.sta", tests alpha: the lashes' strip,
+    /// drawn opaque, was a dark band about the eyes).
     fn is_cut_out(&self) -> bool {
-        self.definition.contains("alpha") || self.pixel_shader.contains("alpha") || self.pixel_shader.contains("punch")
+        self.definition.contains("alpha")
+            || self.pixel_shader.contains("alpha")
+            || self.pixel_shader.contains("punch")
+            || self.state.contains("pnch")
+            || self.state.contains("punch")
+            || self.state.contains("alpha")
     }
 }
 
@@ -311,6 +321,7 @@ impl Loader<'_> {
                     .as_ref()
                     .map_or(String::new(), |p| p.pixel_shader.to_ascii_lowercase());
                 *self.cache.pixel_shaders.entry(pixel_shader.clone()).or_default() += 1;
+                let state = pass.as_ref().map_or(String::new(), |p| p.state.to_ascii_lowercase());
                 // The pass's defaults, then what the object overrides.
                 let mut parameters: HashMap<String, String> = pass
                     .iter()
@@ -326,6 +337,7 @@ impl Loader<'_> {
                 Some(Arc::new(MaterialObject {
                     definition,
                     pixel_shader,
+                    state,
                     textures: mao
                         .textures()
                         .into_iter()
