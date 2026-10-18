@@ -27,7 +27,7 @@
 // Until the face, eye and hair families are ported, their surfaces draw with this shader too
 // (variant 2): their colour baked as their own shaders make it (convert.rs), lit as a figure is.
 //
-// Not yet: the probe's cube for the reflection (smpCubemap0, taken as black), the effects'
+// Not yet: the effects'
 // light in [9]/[11] (g_bShaderControlBooleans[0]), gore (smpGore, nothing below its threshold),
 // the remote material decal (g_bShaderControlBooleans[4]), the depth for depth of field (oC1).
 
@@ -68,6 +68,8 @@ struct DaoCharacter {
 @group(constants::MATERIAL_BIND_GROUP) @binding(8) var specular_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(9) var noise_texture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(10) var noise_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(11) var reflection_texture: texture_cube<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(12) var reflection_sampler: sampler;
 
 // n^T M n for one of the probe's matrices, rows at `first`; n = (normal, 1) in the game's space.
 fn irradiance(first: u32, n: vec4<f32>) -> f32 {
@@ -250,7 +252,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         highlight_of = mix(mask.rgb, tinted_highlight, s.r + s.g + s.b);
     }
 
-    let reflection = vec3<f32>(0.0) * material.misc.y; // the probe's cube, black until bound
+    // The room probe's cube, by the reflection of the eye about the normal in the level's axes (z
+    // up; Bevy's (x, y, z) is the game's (x, -z, y)), at a picture as rough as the highlight is
+    // broad: (1 - exponent / 255) x 9 (Ch1ArmTnt's texldl), times mml_fSpecularReflectionMult.
+    let n_game = vec3<f32>(n.x, -n.z, n.y);
+    let v_game = vec3<f32>(v.x, -v.z, v.y);
+    let r_game = 2.0 * dot(n_game, v_game) * n_game - v_game;
+    let lod = (1.0 - exponent / 255.0) * 9.0;
+    let reflection = textureSampleLevel(reflection_texture, reflection_sampler, r_game, lod).rgb * material.misc.y;
     let total_specular = specular * 3.0 + reflection;
     var colour = (ambient + diffuse) * colour_of + total_specular * highlight_of * falloff;
 

@@ -258,3 +258,38 @@ pub fn tinted_face(
     }
     Ok(with_mips(&picture, TextureFormat::Rgba8UnormSrgb, |_| {}))
 }
+
+/// A probe's reflection cube (core's dds::DecodeCube) as a cube image: six layers in Direct3D's
+/// face order, which a cube view takes as it is (+X, -X, +Y, -Y, +Z, -Z), each with its pictures,
+/// as stored: the character shader samples it in the game's gamma space, by a reflection in the
+/// level's axes (z up), as the game's does (elgara-agent's notes, "Which way a cube lies").
+pub fn cube_image(cube: &daolib_sys::Cube) -> Image {
+    let pictures = cube.faces.iter().map(Vec::len).min().unwrap_or(0).max(1) as u32;
+    let mut image = Image::new_uninit(
+        Extent3d {
+            width: cube.side.max(1),
+            height: cube.side.max(1),
+            depth_or_array_layers: 6,
+        },
+        TextureDimension::D2,
+        TextureFormat::Rgba8Unorm,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    image.texture_descriptor.mip_level_count = pictures;
+    // Layer by layer, each layer's pictures largest first (Bevy's default order).
+    image.data = Some(
+        cube.faces
+            .iter()
+            .flat_map(|face| face.iter().take(pictures as usize).flatten().copied())
+            .collect(),
+    );
+    image.texture_view_descriptor = Some(bevy::render::render_resource::TextureViewDescriptor {
+        dimension: Some(bevy::render::render_resource::TextureViewDimension::Cube),
+        ..default()
+    });
+    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        mipmap_filter: bevy::image::ImageFilterMode::Linear,
+        ..ImageSamplerDescriptor::linear()
+    });
+    image
+}

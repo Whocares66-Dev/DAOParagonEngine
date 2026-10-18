@@ -29,9 +29,27 @@ pub struct DefaultTextures {
     pub flat_normal: Handle<Image>,
     /// What the engine's Default_SpecularMask holds is not read yet: black, no highlight, for now.
     pub specular_mask: Handle<Image>,
+    /// A cube of black, for an object with no probe's cube: no reflection.
+    pub black_cube: Handle<Image>,
 }
 
 fn make_defaults(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
+    let mut black_cube = Image::new_fill(
+        Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 6,
+        },
+        TextureDimension::D2,
+        &[0, 0, 0, 255],
+        TextureFormat::Rgba8Unorm,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    black_cube.texture_view_descriptor = Some(bevy::render::render_resource::TextureViewDescriptor {
+        dimension: Some(bevy::render::render_resource::TextureViewDimension::Cube),
+        ..default()
+    });
+    let black_cube = images.add(black_cube);
     let mut one = |rgba: [u8; 4]| {
         images.add(Image::new_fill(
             Extent3d {
@@ -46,6 +64,7 @@ fn make_defaults(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
         ))
     };
     commands.insert_resource(DefaultTextures {
+        black_cube,
         black: one([0, 0, 0, 0]),
         // x in alpha and y in green at the middle: the normal straight out.
         flat_normal: one([128, 128, 128, 128]),
@@ -280,6 +299,10 @@ pub struct DaoCharacter {
     #[texture(9)]
     #[sampler(10)]
     pub noise: Handle<Image>,
+    /// The figure's room probe's reflection cube (smpCubemap0).
+    #[texture(11, dimension = "cube")]
+    #[sampler(12)]
+    pub reflection: Handle<Image>,
     pub alpha_mode: AlphaMode,
 }
 

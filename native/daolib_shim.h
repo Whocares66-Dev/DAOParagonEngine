@@ -35,6 +35,7 @@ extern "C"
     typedef struct dl_gff3 dl_gff3;
     typedef struct dl_area dl_area;
     typedef struct dl_character dl_character;
+    typedef struct dl_cube dl_cube;
     typedef struct dl_morph dl_morph;
 
     // The last failure on this thread, as a sentence.
@@ -316,6 +317,14 @@ extern "C"
     float dl_character_weapon_offset(const dl_character *character, uint32_t at, uint32_t *where);
     // A full-face helmet's eyes for an eyes model (core's FullFaceEyes).
     int dl_full_face_eyes(const char *eyes, char *out, size_t capacity);
+
+    // -- A cube map's faces (core's dds::DecodeCube): six in Direct3D's order (+X, -X, +Y, -Y, +Z,
+    // -Z), each with its pictures down from the largest, red, green, blue, alpha.
+    dl_cube *dl_cube_decode(const uint8_t *data, size_t len);
+    void dl_cube_free(dl_cube *cube);
+    uint32_t dl_cube_pictures(const dl_cube *cube); // as many as every face has
+    // A face's picture: its side in pixels, its bytes (side x side x 4); 0 where there is none.
+    uint32_t dl_cube_picture(const dl_cube *cube, uint32_t face, uint32_t picture, const uint8_t **rgba);
 
     dl_gff3 *dl_gff3_parse(const uint8_t *data, size_t len);
     void dl_gff3_free(dl_gff3 *gff);

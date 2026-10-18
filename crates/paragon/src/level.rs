@@ -184,6 +184,8 @@ struct LevelLamp {
 struct LevelProbe {
     at: Vec3,
     irradiance: [f32; 48],
+    /// Its reflection cube's file.
+    cube: String,
 }
 
 /// The light the engine gives one object: up to four lamps of the level's, its room's ambient, and
@@ -199,6 +201,8 @@ struct ObjectLighting {
 struct Cache {
     models: HashMap<String, Option<Arc<Model>>>,
     meshes: HashMap<String, Option<Arc<daolib_sys::Mesh>>>,
+    /// The probes' reflection cubes by file, as cube images.
+    cubes: HashMap<String, Option<Handle<Image>>>,
     /// A chunk's mesh and its box in its node's space.
     chunks: HashMap<(String, String), Option<(Handle<Mesh>, Vec3, Vec3)>>,
     objects: HashMap<String, Option<Arc<MaterialObject>>>,
@@ -631,6 +635,7 @@ impl Loader<'_> {
         let normal_map = texture("mml_tnormalmap", &defaults.flat_normal);
         let specular_mask = texture("mml_tspecularmask", &defaults.specular_mask);
         let params = self.character_params(object, lighting);
+        let reflection = self.probe_cube(lighting);
         self.characters.add(crate::material::DaoCharacter {
             params,
             decal,
@@ -638,8 +643,37 @@ impl Loader<'_> {
             normal_map,
             specular_mask,
             noise: self.defaults.black.clone(),
+            reflection,
             alpha_mode: AlphaMode::Opaque,
         })
+    }
+
+    /// The reflection cube of a figure's probe, as a cube image once a file; the black cube where
+    /// there is none or it does not read.
+    fn probe_cube(&mut self, lighting: &ObjectLighting) -> Handle<Image> {
+        let Some(name) = lighting
+            .probe
+            .map(|i| self.probes[i].cube.clone())
+            .filter(|c| !c.is_empty())
+        else {
+            return self.defaults.black_cube.clone();
+        };
+        let mut file = name.to_ascii_lowercase();
+        if !file.ends_with(".dds") {
+            file.push_str(".dds");
+        }
+        if let Some(found) = self.cache.cubes.get(&file) {
+            return found.clone().unwrap_or_else(|| self.defaults.black_cube.clone());
+        }
+        let made = self
+            .install
+            .read(&file)
+            .and_then(|b| daolib_sys::Cube::decode(&b))
+            .map(|cube| self.images.add(convert::cube_image(&cube)))
+            .map_err(|e| self.cache.missing.push(format!("{file}: {e}")))
+            .ok();
+        self.cache.cubes.insert(file, made.clone());
+        made.unwrap_or_else(|| self.defaults.black_cube.clone())
     }
 
     /// A figure part's uniform block: its lights, probe and ambient, the area's sun and fog, the
@@ -798,6 +832,7 @@ impl Loader<'_> {
             normal_map,
             specular_mask: self.defaults.specular_mask.clone(),
             noise,
+            reflection: self.defaults.black_cube.clone(),
             alpha_mode,
         });
         let standard = self.standard.add(StandardMaterial {
@@ -1060,6 +1095,7 @@ fn room_lights(
             probes.push(LevelProbe {
                 at: matrix.transform_point3(Vec3::from_array(probe.at)),
                 irradiance: probe.irradiance,
+                cube: probe.cube.clone(),
             });
         }
         ambient = ambient.or(layout.ambient.map(Vec3::from_array));

@@ -115,6 +115,11 @@ struct dl_index
     mutable std::map<std::int64_t, std::optional<core::m2da::Merged>> merged;
 };
 
+struct dl_cube
+{
+    core::dds::Cube cube;
+};
+
 struct dl_character
 {
     core::character::Character character;
@@ -1762,6 +1767,45 @@ extern "C"
             std::memcpy(out, made.c_str(), made.size() + 1);
             return 1;
         });
+    }
+
+    dl_cube *dl_cube_decode(const uint8_t *data, size_t len)
+    {
+        return Guard([&]() -> dl_cube * {
+            const auto bytes = Copied(data, len);
+            auto cube = core::dds::DecodeCube(bytes);
+            if (!cube)
+            {
+                Fail("not a cube map this reads");
+                return nullptr;
+            }
+            auto out = std::make_unique<dl_cube>();
+            out->cube = std::move(*cube);
+            return out.release();
+        });
+    }
+
+    void dl_cube_free(dl_cube *cube)
+    {
+        delete cube;
+    }
+
+    uint32_t dl_cube_pictures(const dl_cube *cube)
+    {
+        std::size_t least = cube->cube.faces[0].size();
+        for (const auto &face : cube->cube.faces)
+            least = std::min(least, face.size());
+        return static_cast<uint32_t>(least);
+    }
+
+    uint32_t dl_cube_picture(const dl_cube *cube, uint32_t face, uint32_t picture, const uint8_t **rgba)
+    {
+        *rgba = nullptr;
+        if (face >= 6 || picture >= cube->cube.faces[face].size())
+            return 0;
+        const auto &image = cube->cube.faces[face][picture];
+        *rgba = image.rgba.data();
+        return image.width;
     }
 
     dl_character *dl_character_resolve(const dl_index *index, const uint8_t *utc, size_t len)

@@ -54,6 +54,7 @@ pub mod ffi {
     pub type Gff3 = Opaque;
     pub type Area = Opaque;
     pub type Character = Opaque;
+    pub type Cube = Opaque;
 
     #[repr(C)]
     #[derive(Default)]
@@ -241,6 +242,10 @@ pub mod ffi {
         pub fn dl_gff3_text(gff: *const Gff3, path: *const c_char, out: *mut c_char, capacity: usize) -> i32;
         pub fn dl_gff3_int(gff: *const Gff3, path: *const c_char, out: *mut i64) -> i32;
         pub fn dl_gff3_count(gff: *const Gff3, path: *const c_char) -> u32;
+        pub fn dl_cube_decode(data: *const u8, len: usize) -> *mut Cube;
+        pub fn dl_cube_free(cube: *mut Cube);
+        pub fn dl_cube_pictures(cube: *const Cube) -> u32;
+        pub fn dl_cube_picture(cube: *const Cube, face: u32, picture: u32, rgba: *mut *const u8) -> u32;
         pub fn dl_character_resolve(index: *const Index, utc: *const u8, len: usize) -> *mut Character;
         pub fn dl_character_free(character: *mut Character);
         pub fn dl_character_is_parts(character: *const Character) -> i32;
@@ -1306,6 +1311,43 @@ impl Index {
             )
         };
         cell_of(kind, number, &buffer).ok_or_else(last_error)
+    }
+}
+
+/// A cube map (core's dds::DecodeCube): its largest picture's side, and each face's pictures (red,
+/// green, blue, alpha), largest first, in Direct3D's order: +X, -X, +Y, -Y, +Z, -Z.
+#[derive(Clone, Debug)]
+pub struct Cube {
+    pub side: u32,
+    pub faces: [Vec<Vec<u8>>; 6],
+}
+
+impl Cube {
+    pub fn decode(bytes: &[u8]) -> Result<Self> {
+        let raw = unsafe { ffi::dl_cube_decode(bytes.as_ptr(), bytes.len()) };
+        if raw.is_null() {
+            return Err(last_error());
+        }
+        let pictures = unsafe { ffi::dl_cube_pictures(raw) };
+        let mut side = 0;
+        let faces = std::array::from_fn(|face| {
+            (0..pictures)
+                .map(|picture| {
+                    let mut p: *const u8 = std::ptr::null();
+                    let s = unsafe { ffi::dl_cube_picture(raw, face as u32, picture, &mut p) };
+                    if picture == 0 && face == 0 {
+                        side = s;
+                    }
+                    if p.is_null() {
+                        Vec::new()
+                    } else {
+                        unsafe { std::slice::from_raw_parts(p, (s * s * 4) as usize) }.to_vec()
+                    }
+                })
+                .collect()
+        });
+        unsafe { ffi::dl_cube_free(raw) };
+        Ok(Self { side, faces })
     }
 }
 
