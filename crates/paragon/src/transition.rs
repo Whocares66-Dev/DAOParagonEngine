@@ -20,6 +20,7 @@ impl Plugin for TransitionPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<StartAt>()
             .init_resource::<crate::level::ModuleLoaded>()
+            .init_resource::<crate::level::AreaObjects>()
             .add_systems(Last, change_area);
     }
 }

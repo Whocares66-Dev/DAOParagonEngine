@@ -122,6 +122,13 @@ pub struct Walker {
     pub facing: f32,
 }
 
+/// The objects each area's file placed, by the area's tag and each entry's kind (0 the area, 1 a
+/// trigger, 2 a waypoint, 3 a placeable, 4 a creature) and place in the file: an area entered
+/// again is drawn from these, as the script world kept them, not placed anew (the game keeps an
+/// area list's areas, and rebuilds one from its kept state on return).
+#[derive(Resource, Default)]
+pub struct AreaObjects(pub HashMap<String, HashMap<(u8, usize), u32>>);
+
 /// Where the creature walked starts, in the game's x and y: an area transition's waypoint, else
 /// PARAGON_START, else the grid's middle.
 #[derive(Resource, Default)]
@@ -1883,21 +1890,42 @@ pub fn spawn_area(
     mut graphs: ResMut<Assets<AnimationGraph>>,
     mut world: ResMut<crate::scripting::ScriptWorld>,
     mut module_loaded: ResMut<ModuleLoaded>,
+    mut area_objects: ResMut<AreaObjects>,
 ) {
     let (Some(area), Ok(root)) = (&shown.0, roots.single()) else {
         return;
     };
+    // Entered before: its objects are the script world's, as they were left; one destroyed since is
+    // not drawn. Objects the scripts made in it are not drawn yet.
+    let area_key = area.tag.to_ascii_lowercase();
+    let kept = area_objects.0.remove(&area_key).unwrap_or_default();
+    let returning = kept.contains_key(&(0, 0));
+    let mut made: HashMap<(u8, usize), u32> = HashMap::default();
+    // Some(Some(id)) for an object kept and still there, Some(None) for one gone, None for a new one.
+    let kept_object = |world: &crate::scripting::ScriptWorld, key: (u8, usize)| {
+        kept.get(&key).map(|&id| world.0.get(id).is_some().then_some(id))
+    };
+    if returning {
+        info!("area {} entered again: its objects as they were left", area.tag);
+    }
     // The area as an object of the script world, and each creature after it.
     let module = world.0.module();
-    let area_object = world
-        .0
-        .add(paragon_script::ObjectType::Area, &area.tag, &area.tag, module, [0.0; 3]);
-    if let Some(a) = world.0.get_mut(area_object) {
-        a.script = area.script.clone();
-        if let Some(id) = area.area_id {
-            a.locals.ints.insert("AREA_ID".into(), id);
+    let area_object = match kept_object(&world, (0, 0)).flatten() {
+        Some(id) => id,
+        None => {
+            let id = world
+                .0
+                .add(paragon_script::ObjectType::Area, &area.tag, &area.tag, module, [0.0; 3]);
+            if let Some(a) = world.0.get_mut(id) {
+                a.script = area.script.clone();
+                if let Some(n) = area.area_id {
+                    a.locals.ints.insert("AREA_ID".into(), n);
+                }
+            }
+            id
         }
-    }
+    };
+    made.insert((0, 0), area_object);
     // The module's load, as the engine raises it (lib-agent-2, 0x00605430): MODULE_LOAD (20) and,
     // for a new game, MODULE_START (19), to the module. Its script is the campaign's, not read yet
     // (the .cif, asked of lib-agent), so they reach none for now.
@@ -1924,14 +1952,25 @@ pub fn spawn_area(
     // The triggers: script regions (their own script) and those from a template (its .utt's), each
     // with its outline for crossing (interact.rs); reverb and sound regions are not scripts'.
     let mut outlines = Vec::new();
-    for t in area.triggers.iter().filter(|t| t.kind == 5 || t.kind < 0) {
-        let id = world.0.add(
-            paragon_script::ObjectType::Trigger,
-            &t.placed.tag,
-            &t.placed.template,
-            area_object,
-            t.placed.at.to_array(),
-        );
+    for (i, t) in area.triggers.iter().filter(|t| t.kind == 5 || t.kind < 0).enumerate() {
+        let id = match kept_object(&world, (1, i)) {
+            Some(Some(id)) => id,
+            Some(None) => continue,
+            None => world.0.add(
+                paragon_script::ObjectType::Trigger,
+                &t.placed.tag,
+                &t.placed.template,
+                area_object,
+                t.placed.at.to_array(),
+            ),
+        };
+        made.insert((1, i), id);
+        if kept.contains_key(&(1, i)) {
+            if t.outline.len() >= 3 {
+                outlines.push((id, t.outline.clone()));
+            }
+            continue;
+        }
         let template = (t.kind < 0)
             .then(|| crate::area::template_script(&install.0, &format!("{}.utt", t.placed.template)))
             .flatten();
@@ -1955,7 +1994,13 @@ pub fn spawn_area(
     info!("area {}: {} script triggers", area.tag, outlines.len());
     commands.insert_resource(crate::interact::Triggers(outlines));
     // The waypoints, objects the scripts find by tag (a transition's destination, a patrol's).
-    for wp in &area.waypoints {
+    for (i, wp) in area.waypoints.iter().enumerate() {
+        if let Some(kept) = kept_object(&world, (2, i)) {
+            if let Some(id) = kept {
+                made.insert((2, i), id);
+            }
+            continue;
+        }
         let id = world.0.add(
             paragon_script::ObjectType::Waypoint,
             &wp.tag,
@@ -1963,6 +2008,7 @@ pub fn spawn_area(
             area_object,
             wp.at.to_array(),
         );
+        made.insert((2, i), id);
         if let Some(o) = world.0.get_mut(id) {
             o.active = wp.active;
             o.facing = wp.turn.to_euler(EulerRot::ZYX).0.to_degrees();
@@ -2006,22 +2052,30 @@ pub fn spawn_area(
             .id()
     };
     let (mut placeables, mut drawn) = (0, 0);
-    for placed in area.placeables.iter().filter(|p| p.active) {
+    for (i, placed) in area.placeables.iter().filter(|p| p.active).enumerate() {
         let Some(model) = crate::area::placeable_model(&install.0, &placed.template) else {
             warn!("placeable {}: no model", placed.template);
             continue;
         };
+        let again = kept_object(&world, (3, i));
+        if again == Some(None) {
+            continue;
+        }
         let entity = place(&mut commands, format!("placeable {}", placed.template), placed);
         // As an object of the script world: its template's script and variables, its own ints
         // over them, usable with E.
-        let object = world.0.add(
-            paragon_script::ObjectType::Placeable,
-            &placed.tag,
-            &placed.template,
-            area_object,
-            placed.at.to_array(),
-        );
-        if let (Some(o), Some(t)) = (
+        let object = again.flatten().unwrap_or_else(|| {
+            world.0.add(
+                paragon_script::ObjectType::Placeable,
+                &placed.tag,
+                &placed.template,
+                area_object,
+                placed.at.to_array(),
+            )
+        });
+        made.insert((3, i), object);
+        if again.is_some() {
+        } else if let (Some(o), Some(t)) = (
             world.0.get_mut(object),
             crate::area::template_script(&install.0, &format!("{}.utp", placed.template)),
         ) {
@@ -2054,8 +2108,20 @@ pub fn spawn_area(
     // Each idle clip as Bevy's, by the clip and the creature whose rest it is made against.
     let mut idles: HashMap<(String, String), Option<(Handle<AnimationClip>, f32)>> = HashMap::default();
     let mut ambient = 0;
-    for placed in &area.creatures {
+    for (i, placed) in area.creatures.iter().enumerate() {
         debug!("creature {} at {:?}", placed.template, placed.at);
+        let again = kept_object(&world, (4, i));
+        if again == Some(None) {
+            continue;
+        }
+        // Entered again: where and turned as the script world has it, active or not as it is.
+        let mut placed = placed.clone();
+        if let Some(o) = again.flatten().and_then(|id| world.0.get(id)) {
+            placed.at = Vec3::from_array(o.position);
+            placed.turn = Quat::from_rotation_z(o.facing.to_radians());
+            placed.active = o.active;
+        }
+        let placed = &placed;
         let entity = place(&mut commands, format!("creature {}", placed.template), placed);
         let lighting = match &level_lights {
             Some(lights) => lights.for_figure(placed.at + Vec3::Z, light.ambient, fills_from),
@@ -2075,17 +2141,27 @@ pub fn spawn_area(
         creatures += 1;
         // Every creature is an object of the script world, drawn or not, active or not (a script
         // wakes the inactive with SetObjectActive: the Fade's demons, Mouse's other shapes).
-        let object = world.0.add(
-            paragon_script::ObjectType::Creature,
-            &placed.tag,
-            &placed.template,
-            area_object,
-            placed.at.to_array(),
-        );
+        let object = again.flatten().unwrap_or_else(|| {
+            world.0.add(
+                paragon_script::ObjectType::Creature,
+                &placed.tag,
+                &placed.template,
+                area_object,
+                placed.at.to_array(),
+            )
+        });
+        made.insert((4, i), object);
         // Its script and its template's variables, the instance's ints over them; then the
         // engine's EVENT_TYPE_SPAWN (3), which the creature's script (creature_core) handles.
         let template = crate::area::template_script(&install.0, &format!("{}.utc", placed.template));
-        if let Some(o) = world.0.get_mut(object) {
+        if again.is_some() {
+            // Kept: only its conversation, which is the entity's.
+            if let Some(t) = template.as_ref().filter(|t| !t.dialog.is_empty()) {
+                commands
+                    .entity(entity)
+                    .insert(crate::dialogue::Dialog(t.dialog.clone()));
+            }
+        } else if let Some(o) = world.0.get_mut(object) {
             o.active = placed.active;
             o.appearance = built.appearance.unwrap_or(0);
             let parts = built
@@ -2115,15 +2191,17 @@ pub fn spawn_area(
                 o.locals.ints.insert(name.clone(), *value as i32);
             }
         }
-        let mut spawn = paragon_script::EventData::new(3);
-        spawn.target = object;
-        world.0.queue(paragon_script::Queued {
-            at: 0.0,
-            event: spawn,
-            script: None,
-        });
+        if again.is_none() {
+            let mut spawn = paragon_script::EventData::new(3);
+            spawn.target = object;
+            world.0.queue(paragon_script::Queued {
+                at: 0.0,
+                event: spawn,
+                script: None,
+            });
+            crate::scripting::give_template_items(&mut world.0, &install.0, object, &placed.template);
+        }
         commands.entity(entity).insert(crate::scripting::ScriptObject(object));
-        crate::scripting::give_template_items(&mut world.0, &install.0, object, &placed.template);
         if !placed.active {
             commands.entity(entity).insert(Visibility::Hidden);
         }
@@ -2234,6 +2312,7 @@ pub fn spawn_area(
             ambient += 1;
         }
     }
+    area_objects.0.insert(area_key, made);
     // After the creatures' SPAWNs: the hero ENTERs the module and the area, then the area's load
     // (lib-agent-2, 0x006C8EF0): AREALOAD_PRELOADEXIT (38) under the load screen, then
     // AREALOAD_POSTLOADEXIT (39) when the rooms are in. Paragon has its rooms in at once.

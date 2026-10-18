@@ -29,6 +29,7 @@ impl Plugin for ParagonRemotePlugin {
             RemotePlugin::default()
                 .with_method_main("paragon/status", status)
                 .with_method_main("paragon/quit", quit)
+                .with_method_main("paragon/travel", travel)
                 .with_method_main("paragon/screenshot", screenshot)
                 .with_method_main("paragon/camera", camera)
                 .with_method_main("paragon/creatures", creatures)
@@ -100,6 +101,16 @@ fn status(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
 fn quit(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
     world.write_message(AppExit::Success);
     Ok(json!({ "quitting": true }))
+}
+
+/// An area transition to `area` at the waypoint tagged `waypoint`, as DoAreaTransition asks one.
+fn travel(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let area = param(&params, "area")
+        .and_then(Value::as_str)
+        .ok_or_else(|| bad("travel wants an area"))?;
+    let waypoint = param(&params, "waypoint").and_then(Value::as_str).unwrap_or("");
+    world.resource_mut::<ScriptWorld>().0.area_transition = Some((area.to_owned(), waypoint.to_owned()));
+    Ok(json!({ "area": area, "waypoint": waypoint }))
 }
 
 /// Saves the window's next frame to `path` (a PNG); the file appears a frame or two later.
