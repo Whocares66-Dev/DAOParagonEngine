@@ -109,7 +109,6 @@ fn main() -> AppExit {
         render_path::RenderPathPlugin,
         grade::GradePlugin,
         walk::WalkPlugin,
-        ambient::AmbientPlugin,
         scripting::ScriptPlugin,
     ))
     .insert_resource(grade::AreaGradeSetting(area_grade))

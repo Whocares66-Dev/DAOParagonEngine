@@ -75,7 +75,7 @@ pub fn run_event(
 /// Delivers every queued event due by the world's time, in the order they fall due (and queued),
 /// each to its target's script or the one it names; events queued by those scripts and due are
 /// delivered in the same call.
-pub fn dispatch(world: &mut World, scripts: &mut dyn Scripts) -> Dispatched {
+pub fn dispatch(world: &mut World, scripts: &mut dyn Scripts, data: Option<&dyn crate::game::Data>) -> Dispatched {
     let mut done = Dispatched::default();
     // Bounded, so a script that signals itself each time cannot hold the frame.
     for _ in 0..10_000 {
@@ -97,6 +97,7 @@ pub fn dispatch(world: &mut World, scripts: &mut dyn Scripts) -> Dispatched {
         let kind = queued.event.kind;
         let mut functions = Functions::new(world);
         functions.scripts = Some(scripts);
+        functions.data = data;
         let result = run_event(&mut functions, &script, target, queued.event);
         done.log.append(&mut functions.log);
         done.ran.push((name, target, kind, result));

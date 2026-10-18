@@ -6,6 +6,7 @@
 use std::collections::{HashMap, VecDeque};
 
 use crate::commands::{CommandData, Location};
+use crate::effects::EffectData;
 use crate::events::{EventData, Queued};
 use crate::value::OBJECT_INVALID;
 
@@ -21,6 +22,7 @@ pub enum ObjectType {
     Placeable,
     Waypoint,
     Sound,
+    Party,
 }
 
 impl ObjectType {
@@ -36,6 +38,7 @@ impl ObjectType {
             ObjectType::Placeable => 512,
             ObjectType::Waypoint => 4096,
             ObjectType::Sound => 16384,
+            ObjectType::Party => 32768,
         }
     }
 }
@@ -49,6 +52,7 @@ pub struct Locals {
     pub strings: HashMap<String, String>,
     pub objects: HashMap<String, u32>,
     pub events: HashMap<String, EventData>,
+    pub effects: HashMap<String, EffectData>,
 }
 
 /// One of the game's objects.
@@ -74,6 +78,26 @@ pub struct Object {
     pub current: Option<CommandData>,
     /// What `SetCommandResult` last set.
     pub command_result: i32,
+    pub dead: bool,
+    /// Its row of apr_base (a creature's appearance), 0 for none.
+    pub appearance: i32,
+    /// Its state by name (group, team, combat state, rank, ...: creature.rs), the template's
+    /// where the host gives it.
+    pub state: HashMap<&'static str, i32>,
+    /// Where it roams about and how far.
+    pub roam: Option<Location>,
+    pub roam_radius: f32,
+    /// How bloodied it is (`SetCreatureGoreLevel`), 0 to 1.
+    pub gore: f32,
+    /// The abilities it has.
+    pub abilities: std::collections::HashSet<i32>,
+    /// The effects on it, and the last id given one.
+    pub effects: Vec<EffectData>,
+    pub next_effect: i32,
+    /// Its properties (properties.gda's rows) by (property, value type: total, base, current,
+    /// modifier), as `SetCreatureProperty` sets them; 0 where never set. How the engine derives a
+    /// total from the others is not read.
+    pub properties: HashMap<(i32, i32), f32>,
 }
 
 /// What an engine structure's handle stands for.
@@ -82,6 +106,7 @@ pub enum EngineData {
     Event(EventData),
     Location(Location),
     Command(CommandData),
+    Effect(EffectData),
 }
 
 /// Every object, by id; the engine structures the scripts hold, by handle; the events waiting.
@@ -99,6 +124,12 @@ pub struct World {
     engines: HashMap<u64, EngineData>,
     next_engine: u64,
     next_command: u64,
+    hero: u32,
+    party: u32,
+    /// The plot flags set, by plot and flag.
+    plots: HashMap<(String, i32), bool>,
+    /// Groups set hostile to one another, either way round.
+    hostile: HashMap<(i32, i32), bool>,
 }
 
 impl Default for World {
@@ -114,8 +145,22 @@ impl Default for World {
             engines: HashMap::new(),
             next_engine: 1,
             next_command: 1,
+            hero: OBJECT_INVALID,
+            party: OBJECT_INVALID,
+            plots: HashMap::new(),
+            hostile: HashMap::new(),
         };
         world.module = world.add(ObjectType::Module, "", "", OBJECT_INVALID, [0.0; 3]);
+        // The hero (the player's creature, tag "player") and the party, which exist from the
+        // start; the hero is placed where the player is.
+        world.party = world.add(ObjectType::Party, "", "", OBJECT_INVALID, [0.0; 3]);
+        world.hero = world.add(
+            ObjectType::Creature,
+            "player",
+            "default_player",
+            OBJECT_INVALID,
+            [0.0; 3],
+        );
         world
     }
 }
@@ -142,6 +187,16 @@ impl World {
                 commands: VecDeque::new(),
                 current: None,
                 command_result: 0,
+                dead: false,
+                appearance: 0,
+                state: HashMap::new(),
+                roam: None,
+                roam_radius: 0.0,
+                gore: 0.0,
+                abilities: Default::default(),
+                effects: Vec::new(),
+                next_effect: 0,
+                properties: HashMap::new(),
             },
         );
         id
@@ -149,6 +204,42 @@ impl World {
 
     pub fn module(&self) -> u32 {
         self.module
+    }
+
+    pub fn hero(&self) -> u32 {
+        self.hero
+    }
+
+    pub fn party(&self) -> u32 {
+        self.party
+    }
+
+    /// Whether a plot's flag is set (plots by name, without case).
+    pub fn plot_flag(&self, plot: &str, flag: i32) -> bool {
+        self.plots
+            .get(&(plot.to_ascii_lowercase(), flag))
+            .copied()
+            .unwrap_or(false)
+    }
+
+    /// Whether two groups are hostile: as scripts set them; else group 1 (hostile) and the
+    /// player's, 0 (the engine's own table is not read).
+    pub fn hostile(&self, a: i32, b: i32) -> bool {
+        let key = (a.min(b), a.max(b));
+        self.hostile.get(&key).copied().unwrap_or(key == (0, 1))
+    }
+
+    pub fn set_hostile(&mut self, a: i32, b: i32, hostile: bool) {
+        self.hostile.insert((a.min(b), a.max(b)), hostile);
+    }
+
+    pub fn set_plot_flag(&mut self, plot: &str, flag: i32, set: bool) {
+        self.plots.insert((plot.to_ascii_lowercase(), flag), set);
+    }
+
+    /// Every object's id.
+    pub fn ids(&self) -> Vec<u32> {
+        self.objects.keys().copied().collect()
     }
 
     pub fn get(&self, id: u32) -> Option<&Object> {

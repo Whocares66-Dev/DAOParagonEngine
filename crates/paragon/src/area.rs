@@ -89,10 +89,18 @@ pub fn template_var(install: &Index, template: &str, name: &str) -> Option<i64> 
         .and_then(|i| file.int(&format!("VarTable[{i}]/Value")))
 }
 
-/// A template's script and VarTable (`<template>.<extension>`): its EventScript, and each
-/// variable as (name, value) by its type: 1 int, 2 float, 3 and 12 string (12 a resource), 4
-/// object (none set in a template).
-pub fn template_script(install: &Index, template: &str) -> Option<(String, paragon_script::Locals)> {
+/// What the script world takes of a template: its EventScript, its VarTable, and the state the
+/// script functions read (creature.rs's keys).
+pub struct TemplateScript {
+    pub script: String,
+    pub locals: paragon_script::Locals,
+    pub state: Vec<(&'static str, i32)>,
+}
+
+/// A template's script, VarTable and state (`<template>.<extension>`): each variable as (name,
+/// value) by its type: 1 int, 2 float, 3 and 12 string (12 a resource), 4 object (none set in a
+/// template); its GroupId, TeamId, Rank, Plot, Immortal, Combatant, gender, race and packages.
+pub fn template_script(install: &Index, template: &str) -> Option<TemplateScript> {
     let file = install.read(template).and_then(|b| Gff3::parse(&b)).ok()?;
     let mut locals = paragon_script::Locals::default();
     for i in 0..file.count("VarTable") {
@@ -107,7 +115,26 @@ pub fn template_script(install: &Index, template: &str) -> Option<(String, parag
             _ => {}
         }
     }
-    Some((file.text("EventScript").unwrap_or_default(), locals))
+    let state = [
+        ("group", "GroupId"),
+        ("team", "TeamId"),
+        ("rank", "Rank"),
+        ("plot", "Plot"),
+        ("immortal", "Immortal"),
+        ("combatant", "Combatant"),
+        ("gender", "Appearance Data/Gender"),
+        ("race", "Race"),
+        ("package", "Package"),
+        ("package_ai", "PackageAI"),
+    ]
+    .into_iter()
+    .filter_map(|(key, field)| file.int(field).map(|v| (key, v as i32)))
+    .collect();
+    Some(TemplateScript {
+        script: file.text("EventScript").unwrap_or_default(),
+        locals,
+        state,
+    })
 }
 
 /// A placeable's model: its template's Appearance, a row of placeable_types.gda, its ModelName.

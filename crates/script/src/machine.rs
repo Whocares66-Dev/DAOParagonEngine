@@ -322,9 +322,10 @@ impl Machine {
         v.float().ok_or_else(|| format!("a float wanted, {v:?} found"))
     }
 
+    /// A string, or a resource's name (held as a string, and taken where a string is).
     pub fn pop_string(&mut self) -> Result<Arc<str>, String> {
         match self.pop()? {
-            Value::String(s) => Ok(s),
+            Value::String(s) | Value::Resource(s) => Ok(s),
             v => Err(format!("a string wanted, {v:?} found")),
         }
     }
@@ -573,13 +574,15 @@ impl Machine {
                 let state = self.state.take().ok_or("WAITFOR with no state stored before it")?;
                 host.wait_for(seconds, state)?;
             }
+            // The array's cell is counted before the index is popped, the index still on the stack
+            // (lib-agent-2, from the exe: 0x00A30638, 0x00A308A5).
             Op::CpSpToAl { offset, size } | Op::CpBpToAl { offset, size } => {
-                let index = usize::try_from(self.pop_int()?).map_err(|_| "a negative array index")?;
                 let at = if matches!(instruction.op, Op::CpSpToAl { .. }) {
                     self.cell_from_top(*offset)?
                 } else {
                     self.cell_from_bp(*offset)?
                 };
+                let index = usize::try_from(self.pop_int()?).map_err(|_| "a negative array index")?;
                 let cells = usize::from(*size / 4).max(1);
                 let value = self
                     .stack
@@ -597,12 +600,12 @@ impl Machine {
                 }
             }
             Op::CpAlToPSp { offset, .. } | Op::CpAlToPBp { offset, .. } => {
-                let index = usize::try_from(self.pop_int()?).map_err(|_| "a negative array index")?;
                 let at = if matches!(instruction.op, Op::CpAlToPSp { .. }) {
                     self.cell_from_top(*offset)?
                 } else {
                     self.cell_from_bp(*offset)?
                 };
+                let index = usize::try_from(self.pop_int()?).map_err(|_| "a negative array index")?;
                 let element = match &self.stack[at] {
                     Value::Array(_, elements) => elements.get(index).cloned(),
                     v => return Err(format!("an array wanted, {v:?} found")),
@@ -905,12 +908,11 @@ mod tests {
             Op::RsAdd(Kind::Array(0x40)),
             Op::Const(Value::Int(7)),
             Op::Const(Value::Int(2)),
-            Op::CpSpToAl { offset: -8, size: 4 },
+            Op::CpSpToAl { offset: -12, size: 4 },
             Op::MovSp(-4),
             Op::Const(Value::Int(2)),
-            // The offset counts from the top after the index is popped (taken; the shipped
-            // scripts will say).
-            Op::CpAlToPSp { offset: -4, size: 4 },
+            // The offset counts from the top with the index still pushed.
+            Op::CpAlToPSp { offset: -8, size: 4 },
             Op::Action { command: 1, args: 1 },
             Op::Retn,
         ]);

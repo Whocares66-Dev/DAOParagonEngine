@@ -108,7 +108,7 @@ impl World {
 }
 
 impl Functions<'_> {
-    fn keep_location(&mut self, l: Location) -> Value {
+    pub(crate) fn keep_location(&mut self, l: Location) -> Value {
         let id = self.world.keep(EngineData::Location(l));
         Value::Engine(Engine { kind: LOCATION, id })
     }
@@ -119,7 +119,7 @@ impl Functions<'_> {
         Value::Engine(Engine { kind: COMMAND, id })
     }
 
-    fn pop_location(&mut self, m: &mut Machine) -> Result<Location, String> {
+    pub(crate) fn pop_location(&mut self, m: &mut Machine) -> Result<Location, String> {
         match m.pop()? {
             Value::Engine(Engine { kind: LOCATION, id }) => Ok(match self.world.engine(id) {
                 Some(EngineData::Location(l)) => *l,

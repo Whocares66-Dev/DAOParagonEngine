@@ -2001,9 +2001,16 @@ pub fn spawn_area(
         let template = crate::area::template_script(&install.0, &format!("{}.utc", placed.template));
         if let Some(o) = world.0.get_mut(object) {
             o.active = placed.active;
-            if let Some((script, locals)) = template {
-                o.script = script;
-                o.locals = locals;
+            o.appearance = built.appearance.unwrap_or(0);
+            let parts = built
+                .appearance
+                .and_then(|a| install.0.table_cell("apr_base.gda", a, "ModelType").ok());
+            let humanoid = parts.and_then(|c| c.text().map(|t| t.to_ascii_lowercase().starts_with('p')));
+            o.state.insert("humanoid", humanoid.unwrap_or(false).into());
+            if let Some(t) = template {
+                o.script = t.script;
+                o.locals = t.locals;
+                o.state.extend(t.state);
             }
             for (name, value) in &placed.vars {
                 o.locals.ints.insert(name.clone(), *value as i32);
@@ -2039,16 +2046,12 @@ pub fn spawn_area(
             transitions,
             AnimationGraphHandle(graphs.add(graph)),
             crate::scripting::ScriptObject(object),
+            crate::scripting::AmbientClock::default(),
             crate::scripting::Performer::new(nodes[0], clips_by_id),
         ));
+        // Its batches are the scripts' (creature_core, rules_core, sys_ambient_h's
+        // Ambient_DoSomething), given as commands; the clips above are its pattern's.
         if !actions.is_empty() {
-            let next_batch = 2.0 + 10.0 * draw.unit();
-            commands.entity(entity).insert(crate::ambient::Ambient {
-                actions,
-                next_batch,
-                busy: false,
-                draw,
-            });
             ambient += 1;
         }
     }

@@ -27,6 +27,8 @@ pub struct Functions<'a> {
     pub event: Option<EventData>,
     /// Where `HandleEvent` finds the scripts it runs.
     pub scripts: Option<&'a mut dyn Scripts>,
+    /// The game's data tables, for `GetM2DA*`.
+    pub data: Option<&'a dyn crate::game::Data>,
 }
 
 impl<'a> Functions<'a> {
@@ -37,6 +39,7 @@ impl<'a> Functions<'a> {
             seed: 0x9E37_79B9_7F4A_7C15,
             event: None,
             scripts: None,
+            data: None,
         }
     }
 
@@ -55,6 +58,11 @@ impl<'a> Functions<'a> {
             }),
             v => Err(format!("an event wanted, {v:?} found")),
         }
+    }
+
+    /// From 0 to 1 (`RandomFloat`).
+    pub(crate) fn random_unit(&mut self) -> f32 {
+        (self.random(1 << 24) as f32) / (1u32 << 24) as f32
     }
 
     fn random(&mut self, below: i32) -> i32 {
@@ -104,8 +112,22 @@ fn arity(command: u16) -> Option<u8> {
 
 impl Host for Functions<'_> {
     fn call(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
+        // COMMAND_ISPACKAGELOADED, registered by the exe but not in script.ldf: whether a DLC
+        // package is loaded. None is (their archives are enciphered); its arguments as given.
+        if command == 862 {
+            for _ in 0..args {
+                m.pop()?;
+            }
+            m.push(Value::Int(0));
+            return Ok(());
+        }
         let wanted = arity(command)
             .or_else(|| crate::commands::arity(command))
+            .or_else(|| crate::game::arity(command))
+            .or_else(|| crate::creature::arity(command))
+            .or_else(|| crate::items::arity(command))
+            .or_else(|| crate::strings::arity(command))
+            .or_else(|| crate::effects::arity(command))
             .ok_or_else(|| format!("script function {command} is not here yet"))?;
         if args != wanted {
             return Err(format!(
@@ -114,6 +136,21 @@ impl Host for Functions<'_> {
         }
         if crate::commands::arity(command).is_some() {
             return self.command_function(m, command);
+        }
+        if crate::game::arity(command).is_some() {
+            return self.game_function(m, command);
+        }
+        if crate::creature::arity(command).is_some() {
+            return self.creature_function(m, command);
+        }
+        if crate::items::arity(command).is_some() {
+            return self.item_function(m, command);
+        }
+        if crate::strings::arity(command).is_some() {
+            return self.string_function(m, command);
+        }
+        if crate::effects::arity(command).is_some() {
+            return self.effect_function(m, command);
         }
         match command {
             0 => {
@@ -350,8 +387,10 @@ impl Host for Functions<'_> {
                     .scripts
                     .as_deref_mut()
                     .ok_or("HandleEvent with no scripts to run")?;
+                // A resource names the script with its extension (R"rules_core.ncs").
+                let stem = name.strip_suffix(".ncs").unwrap_or(&name);
                 let script = scripts
-                    .load(&name)
+                    .load(stem)
                     .ok_or_else(|| format!("HandleEvent: no script {name}"))?;
                 let mut inner = Functions {
                     world: &mut *self.world,
@@ -359,6 +398,7 @@ impl Host for Functions<'_> {
                     seed: self.seed,
                     event: None,
                     scripts: Some(scripts),
+                    data: self.data,
                 };
                 let result = run_event(&mut inner, &script, m.caller, e);
                 self.seed = inner.seed;
@@ -540,14 +580,14 @@ mod tests {
             event: spawn,
             script: None,
         });
-        let done = dispatch(&mut world, &mut scripts);
+        let done = dispatch(&mut world, &mut scripts, None);
         assert!(done.ran.iter().all(|r| r.3.is_ok()), "{:?}", done.ran);
         assert_eq!(done.log, ["3", "7"]);
         assert_eq!(world.waiting(), 1);
         // Not yet due; then due two seconds on.
-        assert!(dispatch(&mut world, &mut scripts).ran.is_empty());
+        assert!(dispatch(&mut world, &mut scripts, None).ran.is_empty());
         world.now = 2.0;
-        let done = dispatch(&mut world, &mut scripts);
+        let done = dispatch(&mut world, &mut scripts, None);
         assert_eq!(done.log, ["1001", "0"]);
         assert_eq!(world.waiting(), 0);
     }
@@ -609,14 +649,14 @@ mod tests {
             event: spawn,
             script: None,
         });
-        let done = dispatch(&mut world, &mut scripts);
+        let done = dispatch(&mut world, &mut scripts, None);
         assert!(done.ran.iter().all(|r| r.3.is_ok()), "{:?}", done.ran);
         assert_eq!(done.log, ["2", "0"]);
         // The host takes the first command: the animation, with its arguments as given.
         let first = world.start_next(creature).unwrap().clone();
         assert_eq!((first.kind, first.ints.as_slice()), (14, &[640, 1, 0, 1][..]));
         world.complete(creature, 1);
-        let done = dispatch(&mut world, &mut scripts);
+        let done = dispatch(&mut world, &mut scripts, None);
         // The script ran again on COMMAND_COMPLETE (36) and queued two more.
         assert_eq!(done.ran[0].2, 36);
         assert_eq!(done.log, ["3", "14"]);

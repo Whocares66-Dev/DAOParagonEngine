@@ -14,10 +14,15 @@
 //! instructions by hand, for tests.
 
 mod commands;
+mod creature;
 mod decode;
+mod effects;
 mod events;
 mod functions;
+mod game;
+mod items;
 mod machine;
+mod strings;
 mod value;
 mod world;
 
@@ -26,8 +31,10 @@ pub use commands::{
     MOVE_TO_OBJECT, PLAY_ANIMATION, SUCCESSFUL, WAIT,
 };
 pub use decode::{Fields, op_of};
+pub use effects::EffectData;
 pub use events::{Dispatched, EventData, Queued, Scripts, dispatch, run_event};
 pub use functions::Functions;
+pub use game::Data;
 pub use machine::{Error, Host, Instruction, Machine, Op, Pair, SavedState, Script};
 pub use value::{Engine, Kind, OBJECT_INVALID, Value};
 pub use world::{Locals, Object, ObjectType, World};
