@@ -84,7 +84,7 @@ fn object_of(world: &World, tag: &str) -> Result<u32, BrpError> {
         .ok_or_else(|| bad(format!("no object tagged {tag}")))
 }
 
-/// The frame, the time, whether paused, the area and whether a conversation plays.
+/// The frame, the time, whether paused, the area, whether a conversation plays and the game mode.
 fn status(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
     let time = world.resource::<Time<Virtual>>();
     let (elapsed, paused) = (time.elapsed_secs_f64(), time.is_paused());
@@ -94,7 +94,9 @@ fn status(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
         .as_ref()
         .map(|a| a.tag.clone());
     let talking = world.resource::<Dialogue>().is_playing();
-    Ok(json!({ "seconds": elapsed, "paused": paused, "area": area, "conversation": talking }))
+    // sf-creatures: the scripts' game mode (GM_*: 2 GM_DEAD once the party is dead).
+    let mode = world.resource::<ScriptWorld>().0.interface.game_mode;
+    Ok(json!({ "seconds": elapsed, "paused": paused, "area": area, "conversation": talking, "gameMode": mode }))
 }
 
 /// Quits, as closing the window does.

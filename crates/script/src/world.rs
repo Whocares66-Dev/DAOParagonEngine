@@ -194,9 +194,8 @@ pub struct World {
     /// properties.gda's rows, read once (properties.rs).
     pub(crate) property_rows: Option<std::sync::Arc<crate::properties::Rows>>,
     /// Creatures a death effect took, for the host to play their death (effects.rs): the
-    /// creature, its killer and when. A host playing the death animation takes its entry out and
-    /// calls `finish_death` when it ends; one left here is finished by `expire_effects` after
-    /// `effects::DEATH_DELAY`.
+    /// creature, its killer and when. `expire_effects` finishes each `effects::DEATH_DELAY` after
+    /// that; a host playing the death animation moves the time with `play_death`.
     pub dying: Vec<(u32, u32, f64)>,
 }
 

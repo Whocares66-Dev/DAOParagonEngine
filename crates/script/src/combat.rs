@@ -566,9 +566,14 @@ impl Functions<'_> {
                 m.push(Value::Int(can.into()));
             }
             827 => {
-                // No body bag is dropped yet.
-                m.pop_object()?;
-                m.push(Value::Object(OBJECT_INVALID));
+                // The body bag SpawnBodyBag left it (the exe's CCCreature +0x790), else none.
+                let o = m.pop_object()?;
+                m.push(Value::Object(body_bag(self.world, o)));
+            }
+            672 => {
+                let o = m.pop_object()?;
+                let force = m.pop_int()? != 0;
+                spawn_body_bag(self.world, o, force);
             }
             729 => {
                 // SetDead: the object's dead flag, which IsDead (game.rs) reads; nothing else is
@@ -581,10 +586,10 @@ impl Functions<'_> {
             }
 
             // Combat and animation not played yet: their arguments taken, nothing done.
-            // SetBodybagDecayDelay, SpawnBodyBag, PlayAdditiveAnimation,
+            // SetBodybagDecayDelay, PlayAdditiveAnimation,
             // SetAbilityResult (61 shipped scripts report an ability's resistance check and
             // projectile target to the engine with it; abilities are not played yet).
-            698 | 672 | 196 | 715 => {
+            698 | 196 | 715 => {
                 for _ in 0..arity(command).expect("listed") {
                     m.pop()?;
                 }
@@ -592,6 +597,72 @@ impl Functions<'_> {
             _ => unreachable!("arity() lists only these"),
         }
         Ok(())
+    }
+}
+
+/// The template of the placeable a body bag is (the exe's `gen_ip_bodybag`, which
+/// `CCCreature::ForScript_SpawnBodyBag` names) and what the host needs of it here: its script
+/// (the template's EventScript).
+const BODY_BAG: &str = "gen_ip_bodybag";
+const BODY_BAG_SCRIPT: &str = "placeable_core";
+
+/// A creature's body bag, where SpawnBodyBag left one that is still there.
+fn body_bag(world: &World, creature: u32) -> u32 {
+    world
+        .get(creature)
+        .and_then(|o| o.state.get("body_bag"))
+        .map(|&b| b as u32)
+        .filter(|&b| world.get(b).is_some())
+        .unwrap_or(OBJECT_INVALID)
+}
+
+/// Whether a creature has anything to loot: money, or a droppable item carried or worn (the
+/// exe's `0x006A90D0`, which counts money and two item lists by a test; that the test is the
+/// droppable flag and the lists the backpack and the equipment is inferred).
+fn has_loot(world: &World, o: &crate::world::Object) -> bool {
+    o.state.get("money").is_some_and(|&m| m > 0)
+        || o.inventory
+            .iter()
+            .chain(o.equipped.values())
+            .chain(o.weapon_sets.values())
+            .any(|&i| world.get(i).and_then(|i| i.item.as_ref()).is_some_and(|i| i.droppable))
+}
+
+/// SpawnBodyBag, as `CCCreature::ForScript_SpawnBodyBag` (`0x006A91E0`, read here): unless
+/// forced, only for a creature dead and with loot or a bag already (its +0x2D8, some other
+/// refusal, is not read). The bag is the placeable `gen_ip_bodybag` at the creature's place and
+/// facing, active, made once and moved there again after; the creature keeps its body bag and the
+/// bag its creature (+0x664 on the placeable: kept as "body_bag_of"). Nothing moves into it here
+/// (the bag's slot 0x130 only copies the creature's name, lib-agent-2's reading): the creature's
+/// droppable items, backpack then worn, and its money go into the bag when it is opened or the
+/// corpse decays (0x006B9620), which is not played yet. Nothing for a creature in no area. The bag
+/// is the script world's: drawing it is the host's.
+fn spawn_body_bag(world: &mut World, creature: u32, force: bool) {
+    let Some(o) = world.get(creature) else { return };
+    if o.kind != ObjectType::Creature || world.get(o.area).is_none() {
+        return;
+    }
+    let bag = body_bag(world, creature);
+    if !force && !(o.dead && (has_loot(world, o) || bag != OBJECT_INVALID)) {
+        return;
+    }
+    let (area, position, facing) = (o.area, o.position, o.facing);
+    let bag = if bag == OBJECT_INVALID {
+        world.add(ObjectType::Placeable, BODY_BAG, BODY_BAG, area, position)
+    } else {
+        bag
+    };
+    if let Some(b) = world.get_mut(bag) {
+        b.area = area;
+        b.position = position;
+        b.facing = facing;
+        b.active = true;
+        b.script = BODY_BAG_SCRIPT.to_owned();
+        b.state.insert("interactive", 1);
+        b.state.insert("body_bag_of", creature as i32);
+    }
+    if let Some(o) = world.get_mut(creature) {
+        o.state.insert("body_bag", bag as i32);
     }
 }
 
@@ -883,5 +954,67 @@ pub(crate) mod tests {
         assert_eq!(list(&mut w, 0, 1), [Value::Array(INTS, vec![I(10)])]);
         w.now = 5.0;
         assert_eq!(list(&mut w, 0, 1), [Value::Array(INTS, vec![])]);
+    }
+
+    fn item(world: &mut World, holder: u32, droppable: bool) -> u32 {
+        let area = world.get(holder).unwrap().area;
+        let id = world.add(ObjectType::Item, "i", "i", area, [0.0; 3]);
+        world.get_mut(id).unwrap().item = Some(crate::items::ItemData {
+            base_item: 1,
+            material: 0,
+            material_progress: 0,
+            stack: 1,
+            owner: holder,
+            droppable,
+            stealable: false,
+            indestructible: false,
+            irremovable: false,
+            plot: false,
+            unique: false,
+            damaged: false,
+            heraldry: 0,
+            value: 0,
+            ability: 0,
+            applied: Vec::new(),
+        });
+        world.get_mut(holder).unwrap().inventory.push(id);
+        id
+    }
+
+    #[test]
+    fn body_bag_spawned_for_the_dead_with_loot() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        w.get_mut(c).unwrap().position = [3.0, 4.0, 5.0];
+        // Alive, or dead with nothing to loot: no bag (unless forced).
+        call(&mut w, c, 672, &[O(c), I(0)]);
+        w.get_mut(c).unwrap().dead = true;
+        call(&mut w, c, 672, &[O(c), I(0)]);
+        assert_eq!(call(&mut w, c, 827, &[O(c)]), [O(OBJECT_INVALID)]);
+        // Dead with a droppable item: a bag at its place, empty: its items stay on the creature
+        // until the bag is opened or the corpse decays.
+        let kept = item(&mut w, c, false);
+        let loot = item(&mut w, c, true);
+        call(&mut w, c, 672, &[O(c), I(0)]);
+        let [O(bag)] = call(&mut w, c, 827, &[O(c)])[..] else {
+            panic!()
+        };
+        let b = w.get(bag).unwrap();
+        assert_eq!(
+            (b.kind, b.resref.as_str(), b.position),
+            (ObjectType::Placeable, BODY_BAG, [3.0, 4.0, 5.0])
+        );
+        assert!(b.inventory.is_empty());
+        assert_eq!(w.get(loot).unwrap().item.as_ref().unwrap().owner, c);
+        assert_eq!(w.get(c).unwrap().inventory, [kept, loot]);
+        // Spawned again, the same bag; forced, a living creature gets one too.
+        call(&mut w, c, 672, &[O(c), I(0)]);
+        assert_eq!(call(&mut w, c, 827, &[O(c)]), [O(bag)]);
+        let living = creature(&mut w);
+        call(&mut w, living, 672, &[O(living), I(1)]);
+        assert_ne!(call(&mut w, living, 827, &[O(living)]), [O(OBJECT_INVALID)]);
+        // A bag destroyed is no longer its creature's.
+        w.destroy(bag);
+        assert_eq!(call(&mut w, c, 827, &[O(c)]), [O(OBJECT_INVALID)]);
     }
 }

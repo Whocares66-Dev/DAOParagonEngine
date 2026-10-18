@@ -319,6 +319,8 @@ extern "C"
     const char *dl_area_object_var_name(const dl_area *area, uint32_t kind, uint32_t at, uint32_t var);
     int dl_area_object_var_int(const dl_area *area, uint32_t kind, uint32_t at, uint32_t var, int64_t *out);
     int dl_area_placeable_state(const dl_area *area, uint32_t at, int32_t *out); // its InitialState
+    // A creature's or placeable's (kind 0 or 1) own TeamId and Rank, which the area sets over its template's.
+    int dl_area_object_team(const dl_area *area, uint32_t kind, uint32_t at, int32_t *team, int32_t *rank);
     // A trigger's kind (3 reverb, 4 sounds, 5 script; -1 for one placed from a template), its
     // region's script, and its outline's corners (from its place, not turned).
     int dl_area_trigger(const dl_area *area, uint32_t at, int32_t *kind, const char **script);

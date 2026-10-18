@@ -445,6 +445,7 @@ pub mod ffi {
         pub fn dl_area_object_var_name(area: *const Area, kind: u32, at: u32, var: u32) -> *const c_char;
         pub fn dl_area_object_var_int(area: *const Area, kind: u32, at: u32, var: u32, out: *mut i64) -> i32;
         pub fn dl_area_placeable_state(area: *const Area, at: u32, out: *mut i32) -> i32;
+        pub fn dl_area_object_team(area: *const Area, kind: u32, at: u32, team: *mut i32, rank: *mut i32) -> i32;
         pub fn dl_gff3_float(gff: *const Gff3, path: *const c_char, out: *mut f64) -> i32;
         pub fn dl_gff3_struct_id(gff: *const Gff3, path: *const c_char, out: *mut u32) -> i32;
         pub fn dl_table_cell(
@@ -2219,6 +2220,9 @@ pub struct AreaObject {
     pub vars: Vec<(String, i64)>,
     /// A placeable's InitialState; 0 for the other kinds.
     pub state: i32,
+    /// A creature's or placeable's own TeamId and Rank, which the area sets over its template's;
+    /// None for the other kinds.
+    pub team: Option<(i32, i32)>,
 }
 
 /// An area (`.are`), as core's area::AreaOf reads it: its level's layout, its row of
@@ -2271,6 +2275,9 @@ impl Area {
                         if kind == 1 {
                             unsafe { ffi::dl_area_placeable_state(raw, i, &mut state) };
                         }
+                        let (mut team, mut rank) = (-1i32, 0i32);
+                        let team = (unsafe { ffi::dl_area_object_team(raw, kind, i, &mut team, &mut rank) } != 0)
+                            .then_some((team, rank));
                         AreaObject {
                             template: text(unsafe { ffi::dl_area_object_template(raw, kind, i) }),
                             tag: text(unsafe { ffi::dl_area_object_tag(raw, kind, i) }),
@@ -2279,6 +2286,7 @@ impl Area {
                             active: o.active != 0,
                             vars,
                             state,
+                            team,
                         }
                     })
                 })
