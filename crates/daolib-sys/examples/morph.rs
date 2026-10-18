@@ -1,0 +1,32 @@
+//! Prints a head morph's tint files and its mesh nodes' material parameters, and a tint file's ten
+//! vectors beside them: `cargo run --example morph -- gen00fl_alistair.mor t3_har_dbl`.
+use daolib_sys::{Gff4, Index, Morph};
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+    let index = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).unwrap();
+    let morph = Morph::parse(&index.read(&args[1]).unwrap()).unwrap();
+    println!("parts {:?}\ntints {:?}", morph.parts, morph.tints);
+    for (node, p) in &morph.parameters {
+        println!("{node}:");
+        for (name, texture) in &p.textures {
+            println!("  {name} = {texture}");
+        }
+        for (name, values) in &p.vectors {
+            println!("  {name} ({}):", values.len());
+            for v in values {
+                println!("    {v:.3?}");
+            }
+        }
+        for (name, value) in &p.floats {
+            println!("  {name} = {value:.3}");
+        }
+    }
+    for tint in args.iter().skip(2) {
+        let file = Gff4::parse(&index.read(&format!("{tint}.tnt")).unwrap()).unwrap();
+        println!("{tint}.tnt:");
+        for label in 14000..14010 {
+            println!("  {label}: {:.3?}", file.floats(&[], label));
+        }
+    }
+}

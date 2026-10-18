@@ -287,6 +287,17 @@ extern "C"
     const char *dl_morph_node_name(const dl_morph *morph, uint32_t at);
     // A mesh node's places; returns their count (0 for a face bone).
     uint32_t dl_morph_node_places(const dl_morph *morph, uint32_t at, const float **out);
+    // A node's material parameters, in place of its mesh's .mao's (core's Node textures, vectors,
+    // floats): textures by parameter name, Vector4 lists (four floats each) and floats.
+    uint32_t dl_morph_node_texture_count(const dl_morph *morph, uint32_t at);
+    const char *dl_morph_node_texture_name(const dl_morph *morph, uint32_t at, uint32_t i);
+    const char *dl_morph_node_texture(const dl_morph *morph, uint32_t at, uint32_t i);
+    uint32_t dl_morph_node_vector_count(const dl_morph *morph, uint32_t at);
+    const char *dl_morph_node_vector_name(const dl_morph *morph, uint32_t at, uint32_t i);
+    uint32_t dl_morph_node_vector(const dl_morph *morph, uint32_t at, uint32_t i, const float **out);
+    uint32_t dl_morph_node_float_count(const dl_morph *morph, uint32_t at);
+    const char *dl_morph_node_float_name(const dl_morph *morph, uint32_t at, uint32_t i);
+    float dl_morph_node_float(const dl_morph *morph, uint32_t at, uint32_t i);
 
     // -- Any GFF4 file, generically (core's gff4::File): fields by numeric label
     // (DAOLib's dev/gff4_fields.csv), reached through a path of struct fields from the top. A

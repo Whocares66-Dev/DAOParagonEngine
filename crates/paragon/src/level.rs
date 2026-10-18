@@ -517,14 +517,24 @@ impl Loader<'_> {
     }
 
     /// A material tinted as its family colours it, baked (convert.rs): HairAlpha.mat's hair cards
-    /// from their packed texture, Face.mat's surfaces from their diffuse texture and tint mask.
-    /// None for another family, or a texture that doesn't read.
-    fn tinted_material(&mut self, name: &str, tint: &[Vec4; 10]) -> Option<Handle<StandardMaterial>> {
+    /// from their packed texture, Face.mat's surfaces from their diffuse, age, tint mask and stubble
+    /// textures, a morph's `textures` (parameter name, texture) in place of the .mao's. None for
+    /// another family, or a texture that doesn't read.
+    fn tinted_material(
+        &mut self,
+        name: &str,
+        look: &convert::FaceLook,
+        textures: &[(String, String)],
+    ) -> Option<Handle<StandardMaterial>> {
         let lower = name.to_ascii_lowercase();
         let key = lower.strip_suffix(".mao").unwrap_or(&lower).to_owned();
         let object = self.object(&key)?;
         let read = |slot: &str| {
-            object.texture(slot).and_then(|t| {
+            let own = textures
+                .iter()
+                .find(|(n, _)| n.eq_ignore_ascii_case(slot))
+                .map(|(_, t)| t.as_str());
+            own.or_else(|| object.texture(slot)).and_then(|t| {
                 let file = if t.to_ascii_lowercase().ends_with(".dds") {
                     t.to_owned()
                 } else {
@@ -535,11 +545,18 @@ impl Loader<'_> {
         };
         let (image, alpha_mode) = match object.definition.as_str() {
             "hairalpha.mat" => (
-                convert::tinted_hair(&read("mml_tpackedtexture")?, tint).ok()?,
+                convert::tinted_hair(&read("mml_tpackedtexture")?, &look.tint).ok()?,
                 AlphaMode::Mask(0.5),
             ),
             "face.mat" => (
-                convert::tinted_face(&read("mml_tdiffuse")?, &read("mml_ttintmask")?, tint).ok()?,
+                convert::tinted_face(
+                    &read("mml_tdiffuse")?,
+                    read("mml_tagediffusemap").as_deref(),
+                    &read("mml_ttintmask")?,
+                    read("mml_tbrowstubble").as_deref(),
+                    look,
+                )
+                .ok()?,
                 AlphaMode::Opaque,
             ),
             _ => return None,
@@ -1128,8 +1145,11 @@ pub fn spawn_level(
 struct Assembly {
     bones: HashMap<String, Entity>,
     places: HashMap<String, Vec<[f32; 4]>>,
-    /// The tints by the part they colour, the model's name in lower case.
+    /// The tints by the part they colour, the model's name in lower case: the morph's tint files,
+    /// for a mesh the morph gives no tint of its own.
     tints: HashMap<String, [Vec4; 10]>,
+    /// The morph's material parameters by mesh node name in lower case, in place of the .mao's.
+    parameters: HashMap<String, daolib_sys::MorphParameters>,
 }
 
 /// A model's node tree spawned under `parent`, skinned where its mesh nodes use bones: each such
@@ -1211,8 +1231,33 @@ fn spawn_model_tree(
         let mut materials = loader.materials(&mesh.material, None, lighting);
         // A part's tint, on its face- and hair-shader surfaces: their colour baked into a texture
         // for the stand-in material both paths draw them with, until those families are ported.
-        if let Some(tint) = assembly.tints.get(&file.to_ascii_lowercase())
-            && let Some(tinted) = loader.tinted_material(&mesh.material, tint)
+        // The morph's own parameters for the mesh node come first (its tint array is the toolset's
+        // baking of the tint files, alpha's pair the skin's), the part's tint file after.
+        let own = assembly.parameters.get(&node.name.to_ascii_lowercase());
+        let vector = |name: &str| {
+            own.and_then(|p| p.vectors.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)))
+                .map(|(_, v)| v.as_slice())
+        };
+        let tint = vector("mml_vTintMaskColours")
+            .map(convert::tint_of)
+            .or_else(|| assembly.tints.get(&file.to_ascii_lowercase()).copied());
+        if let Some(tint) = tint
+            && let Some(tinted) = loader.tinted_material(
+                &mesh.material,
+                &convert::FaceLook {
+                    tint,
+                    facial_hair_colour: vector("g_vFacialHairColour")
+                        .and_then(|v| v.first())
+                        .map_or(Vec3::ZERO, |v| Vec3::new(v[0], v[1], v[2])),
+                    facial_hair_weights: vector("g_vFacialHairWeights")
+                        .and_then(|v| v.get(1))
+                        .map_or(Vec4::ZERO, |v| Vec4::from_array(*v)),
+                    age: vector("mml_fAgeBlendWeight")
+                        .and_then(|v| v.get(2))
+                        .map_or(0.0, |v| v[3]),
+                },
+                own.map_or(&[][..], |p| p.textures.as_slice()),
+            )
         {
             materials.vanilla = Vanilla::Standard(tinted.clone());
             materials.enhanced = tinted;
@@ -1338,6 +1383,11 @@ pub fn spawn_character(
                             assembly.tints.insert(lower, tint);
                         }
                     }
+                    assembly.parameters = head
+                        .parameters
+                        .into_iter()
+                        .map(|(name, p)| (name.to_ascii_lowercase(), p))
+                        .collect();
                     models.extend(head.parts.into_iter().filter(|p| !p.is_empty()));
                     assembly.places = head
                         .meshes

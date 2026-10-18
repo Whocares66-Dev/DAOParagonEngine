@@ -255,6 +255,15 @@ pub mod ffi {
         pub fn dl_morph_node_count(morph: *const Morph) -> u32;
         pub fn dl_morph_node_name(morph: *const Morph, at: u32) -> *const c_char;
         pub fn dl_morph_node_places(morph: *const Morph, at: u32, out: *mut *const f32) -> u32;
+        pub fn dl_morph_node_texture_count(morph: *const Morph, at: u32) -> u32;
+        pub fn dl_morph_node_texture_name(morph: *const Morph, at: u32, i: u32) -> *const c_char;
+        pub fn dl_morph_node_texture(morph: *const Morph, at: u32, i: u32) -> *const c_char;
+        pub fn dl_morph_node_vector_count(morph: *const Morph, at: u32) -> u32;
+        pub fn dl_morph_node_vector_name(morph: *const Morph, at: u32, i: u32) -> *const c_char;
+        pub fn dl_morph_node_vector(morph: *const Morph, at: u32, i: u32, out: *mut *const f32) -> u32;
+        pub fn dl_morph_node_float_count(morph: *const Morph, at: u32) -> u32;
+        pub fn dl_morph_node_float_name(morph: *const Morph, at: u32, i: u32) -> *const c_char;
+        pub fn dl_morph_node_float(morph: *const Morph, at: u32, i: u32) -> f32;
 
         pub fn dl_gff4_parse(data: *const u8, len: usize) -> *mut Gff4;
         pub fn dl_gff4_free(gff: *mut Gff4);
@@ -1275,6 +1284,16 @@ pub struct Morph {
     /// Its tint files by slot: [0] skin, [2] eyes, [3] hair, [10] and [11] stubble; "" for none.
     pub tints: Vec<String>,
     pub meshes: Vec<(String, Vec<[f32; 4]>)>,
+    /// Its nodes' material parameters, in place of their meshes' .mao's, by node name.
+    pub parameters: Vec<(String, MorphParameters)>,
+}
+
+/// A morph node's material parameters by name: textures (no extension), Vector4 lists, floats.
+#[derive(Clone, Debug, Default)]
+pub struct MorphParameters {
+    pub textures: Vec<(String, String)>,
+    pub vectors: Vec<(String, Vec<[f32; 4]>)>,
+    pub floats: Vec<(String, f32)>,
 }
 
 impl Morph {
@@ -1299,7 +1318,55 @@ impl Morph {
                 })
             })
             .collect();
+        let parameters = (0..unsafe { ffi::dl_morph_node_count(raw) })
+            .filter_map(|i| {
+                let textures: Vec<_> = (0..unsafe { ffi::dl_morph_node_texture_count(raw, i) })
+                    .map(|t| unsafe {
+                        (
+                            text(ffi::dl_morph_node_texture_name(raw, i, t)),
+                            text(ffi::dl_morph_node_texture(raw, i, t)),
+                        )
+                    })
+                    .collect();
+                let vectors: Vec<_> = (0..unsafe { ffi::dl_morph_node_vector_count(raw, i) })
+                    .map(|v| {
+                        let mut p: *const f32 = std::ptr::null();
+                        let n = unsafe { ffi::dl_morph_node_vector(raw, i, v, &mut p) } as usize;
+                        let values = if n == 0 {
+                            Vec::new()
+                        } else {
+                            unsafe { std::slice::from_raw_parts(p.cast::<[f32; 4]>(), n) }.to_vec()
+                        };
+                        (text(unsafe { ffi::dl_morph_node_vector_name(raw, i, v) }), values)
+                    })
+                    .collect();
+                let floats: Vec<_> = (0..unsafe { ffi::dl_morph_node_float_count(raw, i) })
+                    .map(|f| unsafe {
+                        (
+                            text(ffi::dl_morph_node_float_name(raw, i, f)),
+                            ffi::dl_morph_node_float(raw, i, f),
+                        )
+                    })
+                    .collect();
+                (!textures.is_empty() || !vectors.is_empty() || !floats.is_empty()).then(|| {
+                    let name = text(unsafe { ffi::dl_morph_node_name(raw, i) });
+                    (
+                        name,
+                        MorphParameters {
+                            textures,
+                            vectors,
+                            floats,
+                        },
+                    )
+                })
+            })
+            .collect();
         unsafe { ffi::dl_morph_free(raw) };
-        Ok(Self { parts, tints, meshes })
+        Ok(Self {
+            parts,
+            tints,
+            meshes,
+            parameters,
+        })
     }
 }

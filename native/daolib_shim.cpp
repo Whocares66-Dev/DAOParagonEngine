@@ -257,6 +257,12 @@ struct dl_morph
 {
     core::morph::Morph morph;
     std::vector<std::string> parts, names, tints;
+    // Each node's parameter names and textures in UTF-8, in the core's order.
+    struct Strings
+    {
+        std::vector<std::string> texture_names, textures, vector_names, float_names;
+    };
+    std::vector<Strings> strings;
 };
 
 struct dl_image
@@ -1600,7 +1606,20 @@ extern "C"
             for (const auto &p : out->morph.parts)
                 out->parts.push_back(Utf8(p));
             for (const auto &n : out->morph.nodes)
+            {
                 out->names.push_back(Utf8(n.name));
+                dl_morph::Strings s;
+                for (const auto &t : n.textures)
+                {
+                    s.texture_names.push_back(Utf8(t.name));
+                    s.textures.push_back(Utf8(t.texture));
+                }
+                for (const auto &v : n.vectors)
+                    s.vector_names.push_back(Utf8(v.name));
+                for (const auto &f : n.floats)
+                    s.float_names.push_back(Utf8(f.name));
+                out->strings.push_back(std::move(s));
+            }
             for (const auto &t : out->morph.tints)
                 out->tints.push_back(Utf8(t));
             return out.release();
@@ -1650,6 +1669,56 @@ extern "C"
         const auto &places = morph->morph.nodes[at].places;
         *out = places.empty() ? nullptr : places.front().data();
         return static_cast<uint32_t>(places.size());
+    }
+
+    uint32_t dl_morph_node_texture_count(const dl_morph *morph, uint32_t at)
+    {
+        return at < morph->strings.size() ? static_cast<uint32_t>(morph->strings[at].textures.size()) : 0;
+    }
+
+    const char *dl_morph_node_texture_name(const dl_morph *morph, uint32_t at, uint32_t i)
+    {
+        return i < dl_morph_node_texture_count(morph, at) ? morph->strings[at].texture_names[i].c_str() : "";
+    }
+
+    const char *dl_morph_node_texture(const dl_morph *morph, uint32_t at, uint32_t i)
+    {
+        return i < dl_morph_node_texture_count(morph, at) ? morph->strings[at].textures[i].c_str() : "";
+    }
+
+    uint32_t dl_morph_node_vector_count(const dl_morph *morph, uint32_t at)
+    {
+        return at < morph->strings.size() ? static_cast<uint32_t>(morph->strings[at].vector_names.size()) : 0;
+    }
+
+    const char *dl_morph_node_vector_name(const dl_morph *morph, uint32_t at, uint32_t i)
+    {
+        return i < dl_morph_node_vector_count(morph, at) ? morph->strings[at].vector_names[i].c_str() : "";
+    }
+
+    uint32_t dl_morph_node_vector(const dl_morph *morph, uint32_t at, uint32_t i, const float **out)
+    {
+        *out = nullptr;
+        if (i >= dl_morph_node_vector_count(morph, at))
+            return 0;
+        const auto &values = morph->morph.nodes[at].vectors[i].values;
+        *out = values.empty() ? nullptr : values.front().data();
+        return static_cast<uint32_t>(values.size());
+    }
+
+    uint32_t dl_morph_node_float_count(const dl_morph *morph, uint32_t at)
+    {
+        return at < morph->strings.size() ? static_cast<uint32_t>(morph->strings[at].float_names.size()) : 0;
+    }
+
+    const char *dl_morph_node_float_name(const dl_morph *morph, uint32_t at, uint32_t i)
+    {
+        return i < dl_morph_node_float_count(morph, at) ? morph->strings[at].float_names[i].c_str() : "";
+    }
+
+    float dl_morph_node_float(const dl_morph *morph, uint32_t at, uint32_t i)
+    {
+        return i < dl_morph_node_float_count(morph, at) ? morph->morph.nodes[at].floats[i].value : 0.0f;
     }
 
 } // extern "C"

@@ -22,7 +22,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use daolib_sys::{Element, Gff4, Picture};
+use daolib_sys::{Gff4, Picture};
 
 /// Halves a picture, each pixel the average of four (or two, along a side of one pixel).
 fn halve(width: u32, height: u32, rgba: &[u8]) -> (u32, u32, Vec<u8>) {
@@ -123,13 +123,13 @@ pub fn specular(dds: &[u8]) -> daolib_sys::Result<(Image, Image)> {
     ))
 }
 
-/// A tint (`.tnt`, GFF4 in tints.erf) as the material's mml_vTintMaskColours, in the order the
-/// game's tint loader (0x00749600) fills it (lib-agent, 2026-10-17): [0] DiffuseOpacity,
-/// [1] SpecularOpacity, [2] DiffuseR, [3] DiffuseG, [4] DiffuseB, [5] DiffuseA, [6] SpecularR,
-/// [7] SpecularG, [8] SpecularB, [9] SpecularA; an entry the file lacks 0 for the opacities and 1
-/// for the colours. The file's fields are labels 14000 to 14009, DiffuseR to SpecularA and then
-/// the two opacities. Read through the shim's generic GFF4 access, a stopgap until core's
-/// resolver gives tints.
+/// A tint (`.tnt`, GFF4 in tints.erf) as the material's mml_vTintMaskColours: the two opacities,
+/// then a diffuse and a specular colour for each of the tint mask's channels, red, green, blue and
+/// alpha. The file's labels are 14000 to 14002 the diffuse red, green and blue, 14003 to 14005 the
+/// specular's, 14006 and 14007 alpha's diffuse and specular, 14008 and 14009 the diffuse and
+/// specular opacity; the order is the one Alistair's morph holds t3_har_dbl in, baked by the
+/// toolset, value for value. An entry the file lacks is 0 for the opacities, 1 for the colours.
+/// Read through the shim's generic GFF4 access, a stopgap until core's resolver gives tints.
 pub fn tint(tnt: &[u8]) -> daolib_sys::Result<[Vec4; 10]> {
     let file = Gff4::parse(tnt)?;
     let field = |label: u32, fallback: f32| {
@@ -140,26 +140,21 @@ pub fn tint(tnt: &[u8]) -> daolib_sys::Result<[Vec4; 10]> {
             Vec4::splat(fallback)
         }
     };
-    let _ = Element::U8; // the generic access's list types are not needed for a tint
-    Ok([
-        field(14008, 0.0),
-        field(14009, 0.0),
-        field(14000, 1.0),
-        field(14001, 1.0),
-        field(14002, 1.0),
-        field(14003, 1.0),
-        field(14004, 1.0),
-        field(14005, 1.0),
-        field(14006, 1.0),
-        field(14007, 1.0),
-    ])
+    Ok([14008, 14009, 14000, 14003, 14001, 14004, 14002, 14005, 14006, 14007]
+        .map(|label| field(label, if label >= 14008 { 0.0 } else { 1.0 })))
+}
+
+/// A material's mml_vTintMaskColours from a morph's list: a list of eight (the lashes', the hair
+/// cards', the beards') has no alpha pair, which stays 1.
+pub fn tint_of(values: &[[f32; 4]]) -> [Vec4; 10] {
+    std::array::from_fn(|i| values.get(i).map_or(Vec4::ONE, |v| Vec4::from_array(*v)))
 }
 
 /// The hair cards' colour baked from their packed texture and a tint, as HairAlpha's pixel
 /// shader (hair0.psh, elgara-agent's decompilation) colours them: C[2] x green + C[4] x noise +
-/// C[6] x (1 - green), the noise taken at its mean, 0.5 (the game samples its noise texture at
-/// the coordinates times mml_vHairParameters.w); the alpha is the texture's blue. In the game's
-/// gamma space, kept as sRGB.
+/// C[6] x (1 - green), red's, green's and blue's diffuse, the noise taken at its mean, 0.5 (the
+/// game samples its noise texture at the coordinates times mml_vHairParameters.w); the alpha is
+/// the texture's blue. In the game's gamma space, kept as sRGB.
 pub fn tinted_hair(packed: &[u8], tint: &[Vec4; 10]) -> daolib_sys::Result<Image> {
     let mut picture = Picture::decode(packed, false)?;
     let (c2, c4, c6) = (tint[2].truncate(), tint[4].truncate(), tint[6].truncate());
@@ -177,42 +172,63 @@ pub fn tinted_hair(packed: &[u8], tint: &[Vec4; 10]) -> daolib_sys::Result<Image
     Ok(with_mips(&picture, TextureFormat::Rgba8UnormSrgb, |_| {}))
 }
 
-/// A face-shader surface's colour (the head's skin, the hair's base) baked from its diffuse
-/// texture, its tint mask and a tint, in the manner of Face's pixel shader (face0.psh): the mask's
-/// red, green and blue times the diffuse opacity weigh C[2], C[4] and C[6], and their sum is how
-/// much the texture takes of that colour. An approximation for the stand-in material: the
-/// shader's stubble, age, tattoo and emotion layers wait for the face family's port.
-pub fn tinted_face(diffuse: &[u8], mask: &[u8], tint: &[Vec4; 10]) -> daolib_sys::Result<Image> {
+/// What Face's pixel shader colours a surface with besides its textures: the tint, and the morph's
+/// facial hair colour, facial hair weights (the second, the one taken with the emotion masks
+/// black) and age weight (mml_fAgeBlendWeight[2].w, likewise).
+pub struct FaceLook {
+    pub tint: [Vec4; 10],
+    pub facial_hair_colour: Vec3,
+    pub facial_hair_weights: Vec4,
+    pub age: f32,
+}
+
+/// A picture's texel nearest a coordinate, 0 to 1, as a colour 0 to 1.
+fn texel(picture: &Picture, u: f32, v: f32) -> Vec4 {
+    let x = ((u * picture.width as f32) as u32).min(picture.width - 1);
+    let y = ((v * picture.height as f32) as u32).min(picture.height - 1);
+    let at = ((y * picture.width + x) * 4) as usize;
+    Vec4::from_array(std::array::from_fn(|i| f32::from(picture.rgba[at + i]) / 255.0))
+}
+
+/// A Face-shader surface's colour (the head's skin, the scalp's hair) baked as Face's pixel
+/// shader (face0.psh) makes it before lighting, the emotion masks black and the tattoos none:
+/// the diffuse blended to the age diffuse by the age weight; times the skin's colour, 1 to C[8]
+/// by the tint mask's alpha; to the facial hair colour by the stubble texture's weight; and to
+/// the tint's colour, C[2], C[4] and C[6] weighed by the mask's red, green and blue times the
+/// diffuse opacity, by their sum. The alpha stays the diffuse's.
+pub fn tinted_face(
+    diffuse: &[u8],
+    age: Option<&[u8]>,
+    mask: &[u8],
+    stubble: Option<&[u8]>,
+    look: &FaceLook,
+) -> daolib_sys::Result<Image> {
     let mut picture = Picture::decode(diffuse, false)?;
     let mask = Picture::decode(mask, false)?;
-    let (c2, c4, c6, opacity) = (
-        tint[2].truncate(),
-        tint[4].truncate(),
-        tint[6].truncate(),
-        tint[0].truncate(),
-    );
-    let same = mask.width == picture.width && mask.height == picture.height;
+    let age = age.and_then(|b| Picture::decode(b, false).ok());
+    let stubble = stubble.and_then(|b| Picture::decode(b, false).ok());
+    let tint = &look.tint;
+    let (width, height) = (picture.width as f32, picture.height as f32);
     for (i, px) in picture.rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-        let m = if same {
-            let at = i * 4;
-            Vec3::new(
-                f32::from(mask.rgba[at]),
-                f32::from(mask.rgba[at + 1]),
-                f32::from(mask.rgba[at + 2]),
-            ) / 255.0
-        } else {
-            Vec3::X
-        };
-        let w = m * opacity;
-        let cover = (w.x + w.y + w.z).clamp(0.0, 1.0);
-        let colour = c2 * w.x + c4 * w.y + c6 * w.z;
-        let colour = if cover > 1e-4 {
-            colour / (w.x + w.y + w.z)
-        } else {
-            Vec3::ONE
-        };
-        let base = Vec3::new(f32::from(px[0]), f32::from(px[1]), f32::from(px[2])) / 255.0;
-        let out = base.lerp(base * colour, cover).clamp(Vec3::ZERO, Vec3::ONE) * 255.0;
+        let (u, v) = (
+            ((i as u32 % picture.width) as f32 + 0.5) / width,
+            ((i as u32 / picture.width) as f32 + 0.5) / height,
+        );
+        let decal = Vec3::new(f32::from(px[0]), f32::from(px[1]), f32::from(px[2])) / 255.0;
+        let base = age
+            .as_ref()
+            .map_or(decal, |a| decal.lerp(texel(a, u, v).truncate(), look.age.min(1.0)));
+        let m = texel(&mask, u, v);
+        let skin = Vec3::ONE.lerp(tint[8].truncate(), m.w);
+        let mut colour = base * skin;
+        if let Some(s) = &stubble {
+            let weight = texel(s, u, v).dot(look.facial_hair_weights).clamp(0.0, 1.0);
+            colour = colour.lerp(look.facial_hair_colour, weight);
+        }
+        let w = m.truncate() * tint[0].truncate();
+        let tinted = tint[2].truncate() * w.x + tint[4].truncate() * w.y + tint[6].truncate() * w.z;
+        colour = colour.lerp(tinted, (w.x + w.y + w.z).clamp(0.0, 1.0));
+        let out = colour.clamp(Vec3::ZERO, Vec3::ONE) * 255.0;
         *px = [out.x.round() as u8, out.y.round() as u8, out.z.round() as u8, px[3]];
     }
     Ok(with_mips(&picture, TextureFormat::Rgba8UnormSrgb, |_| {}))
