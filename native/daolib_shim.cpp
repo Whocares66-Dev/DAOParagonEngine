@@ -196,6 +196,7 @@ struct dl_character
     std::int32_t gender = 1;
     std::string model, prefix, headMorph, neck, helmet;
     std::string headModels[4];
+    std::string tints[7];
     std::vector<std::string> body;
     std::vector<std::int32_t> slots;
     std::vector<std::string> weapons, sheathed, drawn;
@@ -2456,6 +2457,11 @@ extern "C"
         out->headModels[2] = Utf8(resolved->head.hairModel);
         out->headModels[3] = Utf8(resolved->head.beardModel);
         out->helmet = Utf8(resolved->head.helmet);
+        const auto &t = resolved->tints;
+        for (const auto &[at, file] :
+             {std::pair{0, &t.skin}, {1, &t.hair}, {2, &t.eyes}, {3, &t.tattoo}, {4, &t.tattooMask}, {5, &t.body},
+              {6, &t.bodyMask}})
+            out->tints[at] = Utf8(*file);
         for (const auto &part : resolved->body)
         {
             out->body.push_back(Utf8(part.model));
@@ -2592,6 +2598,11 @@ extern "C"
     const char *dl_character_helmet(const dl_character *character)
     {
         return character->helmet.c_str();
+    }
+
+    const char *dl_character_tint(const dl_character *character, uint32_t which)
+    {
+        return which < 7 ? character->tints[which].c_str() : "";
     }
 
     uint32_t dl_character_head_flags(const dl_character *character)

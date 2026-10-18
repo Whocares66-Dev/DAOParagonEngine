@@ -1722,6 +1722,20 @@ struct Creature {
 /// weapons sheathed), or any other name as one model. Its skeleton's nodes are driven by
 /// `animated_by`'s clips, where there is one.
 #[allow(clippy::too_many_arguments)]
+/// The tint slot a head part takes by its name, as lib-agent read the slots: 0 skin (the face and
+/// the neck), 2 the eyes, 3 the hair.
+fn tint_slot(part: &str) -> Option<usize> {
+    if part.contains("_har_") {
+        Some(3)
+    } else if part.contains("_uem_") {
+        Some(2)
+    } else if part.contains("_uhm_") || part.contains("_uhf_") || part.contains("_hed_") {
+        Some(0)
+    } else {
+        None
+    }
+}
+
 fn spawn_creature(
     loader: &mut Loader,
     commands: &mut Commands,
@@ -1763,6 +1777,25 @@ fn spawn_creature(
                 gender = parts.gender;
                 weapons = parts.weapons.clone();
                 models = parts.skeleton.into_iter().chain(parts.pieces).collect();
+                let head_tints = parts.head_tints.clone();
+                if parts.head.is_none() {
+                    // A morph-less head (its parts the template's): its tints by the template's rows,
+                    // the same slots by part.
+                    for part in &models {
+                        let lower = part.to_ascii_lowercase();
+                        let Some(slot) = tint_slot(&lower) else { continue };
+                        if let Some(name) = head_tints.get(slot).filter(|t| !t.is_empty()) {
+                            let file = if name.contains('.') {
+                                name.clone()
+                            } else {
+                                format!("{name}.tnt")
+                            };
+                            if let Ok(tint) = install.read(&file).and_then(|b| convert::tint(&b)) {
+                                assembly.tints.insert(lower, tint);
+                            }
+                        }
+                    }
+                }
                 if let Some(head) = parts.head {
                     // The morph's tints by the part they colour: by the part's name, as lib-agent read
                     // the slots (0 skin for the head, 2 eyes, 3 hair). The neck (apr_base's
@@ -1772,15 +1805,7 @@ fn spawn_creature(
                     let necks = models.iter().filter(|m| m.to_ascii_lowercase().contains("_hed_"));
                     for part in head.parts.iter().filter(|p| !p.is_empty()).chain(necks) {
                         let lower = part.to_ascii_lowercase();
-                        let slot = if lower.contains("_har_") {
-                            3
-                        } else if lower.contains("_uem_") {
-                            2
-                        } else if lower.contains("_uhm_") || lower.contains("_uhf_") || lower.contains("_hed_") {
-                            0
-                        } else {
-                            continue;
-                        };
+                        let Some(slot) = tint_slot(&lower) else { continue };
                         if let Some(name) = head.tints.get(slot).filter(|t| !t.is_empty())
                             && let Ok(tint) = install.read(&format!("{name}.tnt")).and_then(|b| convert::tint(&b))
                         {

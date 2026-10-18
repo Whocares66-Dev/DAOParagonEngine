@@ -365,6 +365,9 @@ extern "C"
     // PartList rows of apr_base's head worksheets): 0 face, 1 eyes, 2 hair, 3 beard; "" for none.
     const char *dl_character_head_model(const dl_character *character, uint32_t part);
     const char *dl_character_helmet(const dl_character *character);
+    // The tint files a morph-less head and body are drawn with (core's Character::tints): 0 skin,
+    // 1 hair, 2 eyes, 3 tattoo, 4 tattoo mask, 5 body, 6 body mask; "" for none.
+    const char *dl_character_tint(const dl_character *character, uint32_t which);
     // Bits: 1 full face, 2 face, 4 hair, 8 beard, 16 lashes.
     uint32_t dl_character_head_flags(const dl_character *character);
     uint32_t dl_character_weapon_count(const dl_character *character);

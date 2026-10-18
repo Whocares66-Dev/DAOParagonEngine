@@ -411,6 +411,7 @@ pub mod ffi {
         ) -> i32;
         pub fn dl_character_neck(character: *const Character) -> *const c_char;
         pub fn dl_character_head_model(character: *const Character, part: u32) -> *const c_char;
+        pub fn dl_character_tint(character: *const Character, which: u32) -> *const c_char;
         pub fn dl_character_helmet(character: *const Character) -> *const c_char;
         pub fn dl_character_head_flags(character: *const Character) -> u32;
         pub fn dl_character_weapon_count(character: *const Character) -> u32;
@@ -2079,6 +2080,9 @@ pub struct Resolved {
     pub beard: bool,
     pub lashes: bool,
     pub weapons: Vec<ResolvedWeapon>,
+    /// The tint files a morph-less head and body are drawn with (core's Character::tints): skin,
+    /// hair, eyes, tattoo, tattoo mask, body, body mask; empty for none.
+    pub tints: [String; 7],
 }
 
 impl Resolved {
@@ -2147,6 +2151,7 @@ impl Resolved {
             hair: flags & 4 != 0,
             beard: flags & 8 != 0,
             lashes: flags & 16 != 0,
+            tints: std::array::from_fn(|i| text(unsafe { ffi::dl_character_tint(raw, i as u32) })),
             weapons: (0..unsafe { ffi::dl_character_weapon_count(raw) })
                 .map(|i| {
                     let mut place = 0u32;

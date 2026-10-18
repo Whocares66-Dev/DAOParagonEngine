@@ -27,6 +27,9 @@ pub struct CharacterParts {
     pub weapons: Vec<(String, String, f32)>,
     /// The head's morph: its parts' models (those the helmet leaves) and vertices.
     pub head: Option<Morph>,
+    /// A morph-less head's tint files by the slots a morph's are in (0 skin, 2 eyes, 3 hair), from
+    /// the template's rows of the tint tables (core's Character::tints, DAOLib #172).
+    pub head_tints: Vec<String>,
     /// The items' own tints by model: their material's row of materialtypes.gda (lib-agent-2,
     /// from the exe: the item's MaterialType, read from the .uti's Material), its TintFile, or
     /// the item's tint override's (tint_override.gda) where it has one.
@@ -111,6 +114,12 @@ fn parts_of(install: &Index, resolved: &Resolved) -> CharacterParts {
     let mut parts = CharacterParts {
         appearance: Some(resolved.appearance),
         gender: resolved.gender,
+        head_tints: vec![
+            resolved.tints[0].clone(),
+            String::new(),
+            resolved.tints[2].clone(),
+            resolved.tints[1].clone(),
+        ],
         ..CharacterParts::default()
     };
     let model = |name: &str, parts: &mut CharacterParts| {
