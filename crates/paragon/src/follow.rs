@@ -66,17 +66,21 @@ fn mark_controlled(
     mut commands: Commands,
     world: Res<ScriptWorld>,
     mut game: ResMut<crate::camera::GameCamera>,
-    creatures: Query<(Entity, &ScriptObject), With<Walker>>,
+    creatures: Query<(Entity, &ScriptObject, &InheritedVisibility), With<Walker>>,
     players: Query<Entity, With<Player>>,
     marked: Query<(Entity, &Transform), With<Controlled>>,
 ) {
     let controlled = paragon_script::controlled(&world.0);
-    let Some(entity) = creatures
+    // Its drawing in the area shown: the walked one (`Player`) where that is it, else the one marked,
+    // else one shown; an area left keeps its creatures' entities, the hero's among them.
+    let mut drawn: Vec<(Entity, bool)> = creatures
         .iter()
-        .find(|(_, o)| o.0 == controlled)
-        .map(|(e, _)| e)
-        .or_else(|| players.iter().next())
-    else {
+        .filter(|(_, o, _)| o.0 == controlled)
+        .map(|(e, _, seen)| (e, seen.get()))
+        .collect();
+    // The one already marked before one merely shown (the dialogue camera hides the controlled).
+    drawn.sort_by_key(|(e, seen)| (!players.contains(*e), !marked.contains(*e), !*seen));
+    let Some(entity) = drawn.first().map(|(e, _)| *e).or_else(|| players.iter().next()) else {
         return;
     };
     let mut was = None;

@@ -70,10 +70,18 @@ fn change_area(world: &mut World) {
     world.resource_scope(|world, mut dialogue: Mut<crate::dialogue::Dialogue>| {
         dialogue.stop(&mut world.resource_mut::<ScriptWorld>());
     });
-    // The area left: its level and everything placed under it.
+    // The area left: its level and everything placed under it, and any drawing of the hero left
+    // outside it (one spawned for the area as its root went is left without a parent).
     let roots: Vec<Entity> = world.query_filtered::<Entity, With<LevelRoot>>().iter(world).collect();
     for root in roots {
         world.despawn(root);
+    }
+    let heroes: Vec<Entity> = world
+        .query_filtered::<Entity, With<crate::level::Player>>()
+        .iter(world)
+        .collect();
+    for hero in heroes {
+        world.despawn(hero);
     }
     let grade = area.area_id.and_then(|id| crate::grade::of_area(&install, id).ok());
     world.insert_resource(crate::grade::AreaGradeSetting(grade));
@@ -104,6 +112,18 @@ fn change_area(world: &mut World) {
             .run_system_cached(crate::level::spawn_character)
             .map_err(|e| e.to_string());
         run(world, "character", r);
+    }
+    // The hero where the transition put it: a place a script or a cutscene's end left queued for it
+    // (World::placed, applied in the next frame) belongs to the area left, and would pull it back.
+    let mut heroes = world.query_filtered::<&Transform, With<crate::level::Player>>();
+    if let Some(at) = heroes.iter(world).next().copied() {
+        let mut script = world.resource_mut::<ScriptWorld>();
+        let hero = script.0.hero();
+        script.0.placed.retain(|o| *o != hero);
+        if let Some(o) = script.0.get_mut(hero) {
+            o.position = at.translation.to_array();
+            o.facing = at.rotation.to_euler(EulerRot::ZYX).0.to_degrees();
+        }
     }
     // The party's other members come along (followers outside it too), each at its slot of the
     // engine's formation about the waypoint (lib-agent-2's reading of 0x006C73C0): slot k is the
