@@ -151,7 +151,11 @@ pub struct World {
     /// Objects listening to another's events: (target, listener, event type).
     listeners: Vec<(u32, u32, i32)>,
     /// The plot flags set, by plot and flag.
-    plots: HashMap<(String, i32), bool>,
+    /// Each plot's stored flags (0 to 127, flag n bit n % 32 of word n / 32), by its GUID (or the
+    /// name it was asked by, for a plot the host doesn't know), lowercase; the file's until set.
+    plots: HashMap<String, [u32; 4]>,
+    /// How deep plot scripts are asking one another (plots.rs).
+    pub(crate) plot_depth: u32,
     /// Groups set hostile to one another, either way round.
     hostile: HashMap<(i32, i32), bool>,
     /// What the interface, the options and the game's meta functions keep (interface.rs): the
@@ -187,6 +191,7 @@ impl Default for World {
             hero: OBJECT_INVALID,
             party: OBJECT_INVALID,
             plots: HashMap::new(),
+            plot_depth: 0,
             listeners: Vec::new(),
             conversations: Vec::new(),
             hostile: HashMap::new(),
@@ -286,12 +291,21 @@ impl World {
             .collect()
     }
 
-    /// Whether a plot's flag is set (plots by name, without case).
+    /// Whether a plot's stored flag is set as kept here (plots by GUID, without case), without
+    /// its file's state or its script: `Functions::plot_flag` is the engine's read.
     pub fn plot_flag(&self, plot: &str, flag: i32) -> bool {
         self.plots
-            .get(&(plot.to_ascii_lowercase(), flag))
-            .copied()
-            .unwrap_or(false)
+            .get(&plot.to_ascii_lowercase())
+            .is_some_and(|w| crate::plots::stored(w, flag))
+    }
+
+    /// A plot's stored words by its key (plots.rs), `file`'s where none are kept yet.
+    pub(crate) fn plot_words(&self, key: &str, file: [u32; 4]) -> [u32; 4] {
+        self.plots.get(key).copied().unwrap_or(file)
+    }
+
+    pub(crate) fn set_plot_words(&mut self, key: &str, words: [u32; 4]) {
+        self.plots.insert(key.to_owned(), words);
     }
 
     /// Whether two groups are hostile: as scripts set them; else group 1 (hostile) and the
@@ -305,8 +319,15 @@ impl World {
         self.hostile.insert((a.min(b), a.max(b)), hostile);
     }
 
+    /// Sets a plot's stored flag as kept here, without its file's state or its script:
+    /// `Functions::set_plot_flag` is the engine's write.
     pub fn set_plot_flag(&mut self, plot: &str, flag: i32, set: bool) {
-        self.plots.insert((plot.to_ascii_lowercase(), flag), set);
+        let words = self.plots.entry(plot.to_ascii_lowercase()).or_default();
+        if (0..crate::plots::FIRST_DEFINED).contains(&flag) {
+            let bit = 1u32 << (flag % 32);
+            let word = &mut words[(flag / 32) as usize];
+            *word = if set { *word | bit } else { *word & !bit };
+        }
     }
 
     /// Every object's id.

@@ -1,0 +1,69 @@
+//! The game's plots, for the scripts (paragon-script's plots.rs): every `.plo` the install has,
+//! read by core (plot::PlotOf) once, on the first plot asked for, and found by GUID (as the
+//! scripts' plt_* constants and the conversations name a plot) or by resref, with or without
+//! its "plt_". The plots are the game's files and never change while it runs.
+
+use std::collections::HashMap;
+use std::sync::{Arc, OnceLock};
+
+use bevy::log::{info, warn};
+use paragon_script::{PlotData, PlotFlagData};
+
+static PLOTS: OnceLock<HashMap<String, Arc<PlotData>>> = OnceLock::new();
+
+/// A plot by its GUID or resref, without case; none for a plot the install doesn't have (or
+/// has only in an add-in it can't read).
+pub fn plot(install: &daolib_sys::Index, name: &str) -> Option<Arc<PlotData>> {
+    let plots = PLOTS.get_or_init(|| read(install));
+    let name = name.to_ascii_lowercase();
+    let name = name.strip_suffix(".plo").unwrap_or(&name);
+    plots.get(name).cloned()
+}
+
+fn read(install: &daolib_sys::Index) -> HashMap<String, Arc<PlotData>> {
+    let mut names: Vec<String> = install
+        .names()
+        .filter(|n| n.to_ascii_lowercase().ends_with(".plo"))
+        .collect();
+    names.sort();
+    names.dedup();
+    let mut plots = HashMap::new();
+    let mut unread = 0;
+    for name in &names {
+        let plot = match install.read(name).and_then(|b| daolib_sys::Plot::parse(&b)) {
+            Ok(plot) => plot,
+            Err(e) => {
+                // The enciphered add-ins' copies are listed but cannot be read.
+                unread += 1;
+                if !e.to_string().contains("readable") {
+                    warn!("{name}: {e}");
+                }
+                continue;
+            }
+        };
+        let data = Arc::new(PlotData {
+            guid: plot.guid.clone(),
+            resref: plot.resref.clone(),
+            name: plot.name,
+            script: plot.script.clone(),
+            entry_type: plot.entry_type,
+            stored: plot.stored,
+            flags: plot
+                .flags
+                .iter()
+                .map(|f| PlotFlagData {
+                    id: f.id,
+                    name: f.name.clone(),
+                    reward: f.reward,
+                    journal: f.journal,
+                })
+                .collect(),
+        });
+        let resref = plot.resref.to_ascii_lowercase();
+        plots.insert(plot.guid.to_ascii_lowercase(), data.clone());
+        plots.insert(format!("plt_{resref}"), data.clone());
+        plots.insert(resref, data);
+    }
+    info!("plots: {} read, {unread} not readable", names.len() - unread);
+    plots
+}

@@ -17,6 +17,7 @@ mod grade;
 mod irradiance;
 mod level;
 mod material;
+mod plots;
 #[cfg(feature = "remote")]
 mod remote;
 mod render_path;

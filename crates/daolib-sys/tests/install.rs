@@ -1,7 +1,7 @@
 //! The shim over this machine's install: skipped where there is none
 //! (PARAGON_GAME names another).
 
-use daolib_sys::{Index, Mao, Mesh, Model, Room, Usage};
+use daolib_sys::{Index, Mao, Mesh, Model, Plot, PlotFlag, Room, Usage};
 use std::path::PathBuf;
 
 fn game() -> Option<PathBuf> {
@@ -146,4 +146,127 @@ fn a_walk_cycle() {
             assert!((n - 1.0).abs() < 1e-2, "{} has a rotation of length {n}", channel.node);
         }
     }
+}
+
+#[test]
+fn plots_their_guids_scripts_and_flags() {
+    let Some(game) = game() else { return };
+    let index = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+    let mut names: Vec<String> = index
+        .names()
+        .filter(|n| n.to_ascii_lowercase().ends_with(".plo"))
+        .collect();
+    names.sort();
+    names.dedup();
+    let (mut plots, mut unread) = (Vec::new(), 0);
+    for name in &names {
+        // The enciphered add-ins' copies are listed but not read.
+        let Ok(bytes) = index.read(name) else {
+            unread += 1;
+            continue;
+        };
+        // Every plot read parses.
+        plots.push((
+            name.clone(),
+            Plot::parse(&bytes).unwrap_or_else(|e| panic!("{name}: {e}")),
+        ));
+    }
+    println!(
+        "{} .plo in the index, {unread} not readable, {} parse",
+        names.len(),
+        plots.len()
+    );
+    assert!(plots.len() > 800, "only {} plots parse", plots.len());
+    for (name, plot) in plots
+        .iter()
+        .filter(|(n, _)| n.to_ascii_lowercase().starts_with("plt_"))
+        .take(50)
+    {
+        assert_eq!(plot.guid.len(), 32, "{name}: GUID {}", plot.guid);
+        assert!(
+            plot.guid.chars().all(|c| c.is_ascii_hexdigit()),
+            "{name}: GUID {}",
+            plot.guid
+        );
+        assert!(!plot.script.is_empty(), "{name} has no script");
+        for flag in &plot.flags {
+            assert!(
+                (0..128).contains(&flag.id) || flag.id >= 256,
+                "{name}: flag {}",
+                flag.id
+            );
+            assert_eq!(plot.flag(flag.id).map(|f| f.id), Some(flag.id));
+        }
+    }
+    let stored = plots.iter().filter(|(_, p)| p.stored.iter().any(|&w| w != 0)).count();
+    let (name, plot) = plots
+        .iter()
+        .find(|(_, p)| p.flags.iter().any(PlotFlag::defined) && p.flags.len() > 3)
+        .expect("a plot with defined flags");
+    println!(
+        "{name}: {} {} script {} priority {} parent {:?} entry {} name {:#x}, {} flags, {stored} plots with stored state",
+        plot.resref,
+        plot.guid,
+        plot.script,
+        plot.priority,
+        plot.parent,
+        plot.entry_type,
+        plot.name,
+        plot.flags.len()
+    );
+    for flag in &plot.flags {
+        println!(
+            "  {:3} {} reward {} journal {:#x}{}{}",
+            flag.id,
+            flag.name,
+            flag.reward,
+            flag.journal,
+            if flag.ends_plot { " ends" } else { "" },
+            if plot.stored(flag.id) { " set" } else { "" }
+        );
+    }
+}
+
+/// A merged table's shape and a cell by its column's hash, as the scripts' GetM2DARows,
+/// GetM2DARowIdFromRowIndex, GetM2DAColumns and GetHashedM2DAInt ask them.
+#[test]
+fn a_merged_tables_rows_columns_and_hashed_cells() {
+    let Some(game) = game() else { return };
+    let cache = std::env::temp_dir().join("paragon-index");
+    let index = Index::build(&game, None, Some(&cache)).expect("index");
+
+    // ai_main_h_2's constants are the hashes of their names.
+    assert_eq!(daolib_sys::gda_column_hash("UseChance"), 0x36032F31);
+    assert_eq!(daolib_sys::gda_column_hash("ConditionBase"), 0x56BB2EC7);
+    // GetM2DARowIdFromRowIndex reads the "ID" column's hash (0x006543B0).
+    assert_eq!(daolib_sys::gda_column_hash("ID"), 0x66FBC936);
+
+    // aip_archer (10076), a single table: its own file's 12 rows, as the game counts them
+    // (DAOLib's dev/FILES.md), numbered from 1.
+    let archer = index.worksheet_rows(10076).expect("aip_archer");
+    assert_eq!(archer.len(), 12);
+    assert_eq!(archer[0], 1);
+    let columns = index.worksheet_columns(10076).expect("aip_archer's columns");
+    assert!(columns.contains(&0x36032F31));
+    for &row in &archer {
+        let by_name = index.worksheet_cell(10076, row, "UseChance").expect("by name");
+        let by_hash = index.worksheet_cell_hashed(10076, row, 0x36032F31).expect("by hash");
+        assert_eq!(by_name, by_hash);
+    }
+
+    // The abilities: their rows and columns, and a cell read both ways.
+    let abilities = index.worksheet_rows(1).expect("abilities");
+    let columns = index.worksheet_columns(1).expect("abilities' columns");
+    println!("abilities: {} rows, {} columns", abilities.len(), columns.len());
+    // The core's 553 (no add-ins here: the game with its DLC counts 697, DAOLib's dev/LIBRARY.md), 51 columns.
+    assert!(abilities.len() >= 553 && columns.len() == 51);
+    assert_eq!(columns[0], 0x66FBC936);
+    let label = daolib_sys::gda_column_hash("Label");
+    assert_eq!(
+        index.worksheet_cell(1, abilities[10], "Label").expect("by name"),
+        index.worksheet_cell_hashed(1, abilities[10], label).expect("by hash")
+    );
+
+    assert!(index.worksheet_rows(-5).is_err());
+    assert!(index.worksheet_cell_hashed(1, abilities[0], 0x1234_5678).is_err());
 }

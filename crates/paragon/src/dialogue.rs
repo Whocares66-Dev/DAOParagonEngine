@@ -8,10 +8,10 @@
 //! a plot's flag tested or set, and a script. The test is a bool: the line holds when the flag's
 //! being set equals it (255 and 1 "set", 0 "clear"), and an action writes it as the flag's value.
 //! A script runs at once with the conversation's owner as OBJECT_SELF; a condition's holds when
-//! it returns an int other than 0 (an empty one passes), an action's answer is ignored. Not yet:
-//! plots themselves (asked of lib-agent), so a defined flag (128 and up, which only the plot's
-//! script answers) reads as clear and setting a flag runs no plot script; nor the condition's
-//! parameter (GetConversationEntryParameter). When the conversation ends the creature is sent
+//! it returns an int other than 0 (an empty one passes), an action's answer is ignored. A plot's
+//! flag is read and set as the engine does it, the plot's script called (DAOLib dev/PLOTS.md;
+//! paragon-script's plots.rs): a defined flag (128 and up) is its answer. Not yet: the
+//! condition's parameter (GetConversationEntryParameter). When the conversation ends the creature is sent
 //! EVENT_TYPE_AMBIENT_CONTINUE with itself as object 0 (0x007F2800), so its ambient behaviour
 //! resumes.
 //!
@@ -21,25 +21,37 @@
 use crate::scripting::{ScriptCache, ScriptObject, ScriptWorld};
 use bevy::prelude::*;
 use daolib_sys::{Conversation, ConversationLine, PlotCheck, Talk};
+use std::sync::{Arc, Mutex};
 
 /// A creature's conversation, its template's DialogResRef.
 #[derive(Component, Clone)]
 pub struct Dialog(pub String);
 
-/// The talk tables a line's text is looked up in, in order.
-#[derive(Resource)]
-pub struct Talks(pub Vec<Talk>);
+/// The talk tables a line's text is looked up in, in order, and their female variants (the
+/// `_f` tables beside them, which English has none of): shared with the scripts' host
+/// (`GetStringByStringId`, `GetTlkTableString`), so cheap to clone.
+#[derive(Resource, Clone, Default)]
+pub struct Talks(Arc<Mutex<TalkTables>>);
+
+#[derive(Default)]
+struct TalkTables {
+    neutral: Vec<Talk>,
+    female: Vec<Talk>,
+}
 
 impl Talks {
     /// The game's English tables: the core's and the single player campaign's.
     pub fn read(game: &std::path::Path) -> Self {
         let tables = [
-            r"packages\core\data\talktables\core_en-us.tlk",
-            r"modules\single player\data\talktables\singleplayer_en-us.tlk",
-        ]
-        .iter()
-        .filter_map(|p| {
-            match std::fs::read(game.join(p))
+            r"packages\core\data\talktables\core_en-us",
+            r"modules\single player\data\talktables\singleplayer_en-us",
+        ];
+        let read = |p: &str, needed: bool| {
+            let path = game.join(p);
+            if !needed && !path.exists() {
+                return None;
+            }
+            match std::fs::read(path)
                 .map_err(|e| e.to_string())
                 .and_then(|b| Talk::parse(&b).map_err(|e| e.to_string()))
             {
@@ -49,19 +61,32 @@ impl Talks {
                     None
                 }
             }
-        })
-        .collect();
-        Self(tables)
+        };
+        let neutral = tables.iter().filter_map(|p| read(&format!("{p}.tlk"), true)).collect();
+        let female = tables
+            .iter()
+            .filter_map(|p| read(&format!("{p}_f.tlk"), false))
+            .collect();
+        Self(Arc::new(Mutex::new(TalkTables { neutral, female })))
     }
 
-    fn text(&mut self, id: u32) -> String {
+    /// A string by its id, from the first table that has it.
+    pub fn string(&self, id: u32) -> Option<String> {
+        let mut tables = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        tables.neutral.iter_mut().find_map(|t| t.string(id))
+    }
+
+    /// A string's female variant, from the first female table that has it; none where none has.
+    pub fn string_female(&self, id: u32) -> Option<String> {
+        let mut tables = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        tables.female.iter_mut().find_map(|t| t.string(id))
+    }
+
+    fn text(&self, id: u32) -> String {
         if id == u32::MAX {
             return String::new();
         }
-        self.0
-            .iter_mut()
-            .find_map(|t| t.string(id))
-            .unwrap_or_else(|| format!("<{id}>"))
+        self.string(id).unwrap_or_else(|| format!("<{id}>"))
     }
 }
 
@@ -175,6 +200,7 @@ struct Runner<'a> {
     world: &'a mut ScriptWorld,
     install: &'a daolib_sys::Index,
     cache: &'a mut ScriptCache,
+    talks: &'a Talks,
     owner: u32,
 }
 
@@ -182,7 +208,14 @@ impl Runner<'_> {
     /// Whether a line's condition holds: its script's (an int other than 0), then its plot's.
     fn holds(&mut self, check: &PlotCheck) -> bool {
         if !check.script.is_empty() {
-            match crate::scripting::run_now(self.world, self.install, self.cache, &check.script, self.owner) {
+            match crate::scripting::run_now(
+                self.world,
+                self.install,
+                self.cache,
+                Some(self.talks),
+                &check.script,
+                self.owner,
+            ) {
                 Ok(Some(answer)) if answer != 0 => {}
                 Ok(_) => return false,
                 Err(e) => {
@@ -194,20 +227,44 @@ impl Runner<'_> {
         if check.plot.is_empty() || check.flag < 0 {
             return true;
         }
-        // A defined flag (128 and up) is the plot's script's to answer: clear until plots are read.
-        let set = check.flag < 128 && self.world.0.plot_flag(&check.plot, check.flag);
+        // As the engine reads it, the plot's script called: a defined flag is its answer.
+        let set = crate::scripting::plot_flag(
+            self.world,
+            self.install,
+            self.cache,
+            Some(self.talks),
+            &check.plot,
+            check.flag,
+            self.owner,
+        );
         set == (check.test != 0)
     }
 
     /// A line's action done: its script run, its plot's flag written as its test.
     fn act(&mut self, check: &PlotCheck) {
         if !check.script.is_empty()
-            && let Err(e) = crate::scripting::run_now(self.world, self.install, self.cache, &check.script, self.owner)
+            && let Err(e) = crate::scripting::run_now(
+                self.world,
+                self.install,
+                self.cache,
+                Some(self.talks),
+                &check.script,
+                self.owner,
+            )
         {
             warn!("conversation action {}: {e}", check.script);
         }
-        if !check.plot.is_empty() && check.flag >= 0 && check.flag < 128 {
-            self.world.0.set_plot_flag(&check.plot, check.flag, check.test != 0);
+        if !check.plot.is_empty() && check.flag >= 0 {
+            crate::scripting::set_plot_flag(
+                self.world,
+                self.install,
+                self.cache,
+                Some(self.talks),
+                &check.plot,
+                check.flag,
+                check.test != 0,
+                self.owner,
+            );
         }
     }
 }
@@ -262,6 +319,7 @@ fn start(
     install: Res<crate::level::Install>,
     mut world: ResMut<ScriptWorld>,
     mut cache: ResMut<ScriptCache>,
+    talks: Res<Talks>,
     mut dialogue: ResMut<Dialogue>,
 ) {
     for s in starts.read() {
@@ -269,6 +327,7 @@ fn start(
             world: &mut world,
             install: &install.0,
             cache: &mut cache,
+            talks: &talks,
             owner: s.owner,
         };
         let file = s.file.strip_suffix(".dlg").unwrap_or(&s.file);
@@ -395,6 +454,7 @@ fn choose(
     install: Res<crate::level::Install>,
     mut world: ResMut<ScriptWorld>,
     mut cache: ResMut<ScriptCache>,
+    talks: Res<Talks>,
     mut dialogue: ResMut<Dialogue>,
 ) {
     let Some(playing) = dialogue.0.as_mut() else { return };
@@ -403,6 +463,7 @@ fn choose(
         world: &mut world,
         install: &install.0,
         cache: &mut cache,
+        talks: &talks,
         owner,
     };
     let digits = [
@@ -450,7 +511,7 @@ fn choose(
 
 fn show(
     mut dialogue: ResMut<Dialogue>,
-    mut talks: ResMut<Talks>,
+    talks: Res<Talks>,
     mut text: Query<(&mut Text, &mut BackgroundColor), With<DialogueText>>,
 ) {
     let Ok((mut text, mut back)) = text.single_mut() else {

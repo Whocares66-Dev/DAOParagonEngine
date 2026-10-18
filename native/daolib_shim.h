@@ -421,6 +421,31 @@ extern "C"
     const char *dl_ldf_returns(const dl_ldf *ldf, uint32_t at);
     const char *dl_ldf_parameter(dl_ldf *ldf, uint32_t at, uint32_t parameter);
 
+    // -- A plot (core's plot::PlotOf, a .plo): the plot's own fields and its flags by index; text
+    // in UTF-8, "" for none; name and journal string references (0xFFFFFFFF for none). A flag's
+    // assists (the map's markers to its place) are not given here.
+    typedef struct dl_plot dl_plot;
+    dl_plot *dl_plot_parse(const uint8_t *data, size_t len); // null for a file that is not a plot
+    void dl_plot_free(dl_plot *plot);
+    const char *dl_plot_resref(const dl_plot *plot);
+    const char *dl_plot_guid(const dl_plot *plot); // 32 hex digits
+    uint32_t dl_plot_name(const dl_plot *plot);
+    const char *dl_plot_script(const dl_plot *plot);
+    int32_t dl_plot_priority(const dl_plot *plot);
+    // PlotFlags1 to 4: flags 0 to 127 as the file sets them, flag n bit n % 32 of word n / 32.
+    void dl_plot_stored(const dl_plot *plot, uint32_t stored[4]);
+    const char *dl_plot_journal_image(const dl_plot *plot);
+    const char *dl_plot_parent(const dl_plot *plot); // the parent plot's resref
+    const char *dl_plot_parent_guid(const dl_plot *plot);
+    int32_t dl_plot_entry_type(const dl_plot *plot);
+    uint8_t dl_plot_allow_pausing(const dl_plot *plot);
+    uint32_t dl_plot_flag_count(const dl_plot *plot);
+    // The flag at `at`, in the file's order: its number, returned (-1 where there is none), and
+    // its fields; ends_plot and multi_reward as the file has them (255 for set).
+    int32_t dl_plot_flag(const dl_plot *plot, uint32_t at, const char **name, int32_t *reward, uint32_t *journal,
+                         uint8_t *ends_plot, uint8_t *multi_reward, const char **area_location_tag,
+                         const char **offer_id);
+
     dl_gff3 *dl_gff3_parse(const uint8_t *data, size_t len);
     void dl_gff3_free(dl_gff3 *gff);
     // A text or resource reference field; writes "" and returns 0 if there is none.
@@ -439,6 +464,20 @@ extern "C"
                       char *text, size_t capacity);
     int dl_worksheet_cell(const dl_index *index, int32_t worksheet, int32_t row, const char *column, double *number,
                           char *text, size_t capacity);
+
+    // -- A merged table's shape, as the scripts' GetM2DARows, GetM2DARowIdFromRowIndex and
+    // GetM2DAColumns ask it, and a cell by its column's hash (GetHashedM2DAInt; the hash is
+    // dl_gda_column_hash's, core's GdaColumnHash: the CRC32 of the name lowercased, UTF-16LE). The
+    // rows are the ones the game takes, in the merged table's order (core's m2da::Merged: part by
+    // part, each in its file's order). dl_worksheet_rows writes the IDs of up to `capacity` rows
+    // and returns how many there are; dl_worksheet_columns the hashes of up to `capacity` columns
+    // (the ID column too) and returns how many there are; each -1 for a table there is not.
+    uint32_t dl_gda_column_hash(const char *name);
+    int64_t dl_worksheet_rows(const dl_index *index, int32_t worksheet, int32_t *ids, size_t capacity);
+    int64_t dl_worksheet_columns(const dl_index *index, int32_t worksheet, uint32_t *hashes, size_t capacity);
+    // As dl_worksheet_cell, the column by its hash.
+    int dl_worksheet_cell_hashed(const dl_index *index, int32_t worksheet, int32_t row, uint32_t column,
+                                 double *number, char *text, size_t capacity);
 
     // -- A head's morph (.mor, core's morph::MorphOf): the head models it is made for, and its
     // mesh nodes' vertices placed again (x, y, z, w each, in the chunk's order).

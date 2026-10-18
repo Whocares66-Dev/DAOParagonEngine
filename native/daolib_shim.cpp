@@ -26,6 +26,7 @@
 #include "dao/core/MaterialDefinition.h"
 #include "dao/core/MaterialObject.h"
 #include "dao/core/Model.h"
+#include "dao/core/Plot.h"
 
 #include <Windows.h>
 
@@ -34,6 +35,7 @@
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
@@ -154,6 +156,17 @@ struct dl_ldf
 {
     dao::core::ldf::Ldf ldf;
     std::string scratch; // the last parameter written out
+};
+
+struct dl_plot
+{
+    core::plot::Plot plot;
+    struct Flag
+    {
+        std::string name, areaLocationTag, offerId;
+    };
+    std::string resref, guid, script, journalImage, parent, parentGuid;
+    std::vector<Flag> flags; // the flags' text in UTF-8, by index
 };
 
 struct dl_ncs
@@ -1789,6 +1802,9 @@ std::string MergedText(const core::m2da::Merged *table, std::int64_t row, std::s
 // takes, in the game's order, merged as the game merges them; kept on the index once made.
 const core::m2da::Merged *MergedOf(const dl_index *index, std::int64_t table)
 {
+    // Bevy's systems ask from several threads: the cache is filled under one lock.
+    static std::mutex lock;
+    const std::scoped_lock held(lock);
     if (const auto found = index->merged.find(table); found != index->merged.end())
         return found->second ? &*found->second : nullptr;
     auto &slot = index->merged[table];
@@ -2159,6 +2175,117 @@ extern "C"
         return ldf->scratch.c_str();
     }
 
+    dl_plot *dl_plot_parse(const uint8_t *data, size_t len)
+    {
+        return Guard([&]() -> dl_plot * {
+            Parsed parsed;
+            if (!parsed.Parse(data, len, "a plot"))
+                return nullptr;
+            auto plot = core::plot::PlotOf(*parsed.file);
+            if (!plot)
+            {
+                Fail("not a plot");
+                return nullptr;
+            }
+            auto out = std::make_unique<dl_plot>();
+            out->plot = std::move(*plot);
+            const auto &p = out->plot;
+            out->resref = Utf8(p.resref);
+            out->guid = Utf8(p.guid);
+            out->script = Utf8(p.script);
+            out->journalImage = Utf8(p.journalImage);
+            out->parent = Utf8(p.parent);
+            out->parentGuid = Utf8(p.parentGuid);
+            for (const auto &flag : p.flags)
+                out->flags.push_back({Utf8(flag.name), Utf8(flag.areaLocationTag), Utf8(flag.offerId)});
+            return out.release();
+        });
+    }
+
+    void dl_plot_free(dl_plot *plot)
+    {
+        delete plot;
+    }
+
+    const char *dl_plot_resref(const dl_plot *plot)
+    {
+        return plot->resref.c_str();
+    }
+
+    const char *dl_plot_guid(const dl_plot *plot)
+    {
+        return plot->guid.c_str();
+    }
+
+    uint32_t dl_plot_name(const dl_plot *plot)
+    {
+        return plot->plot.name.strref;
+    }
+
+    const char *dl_plot_script(const dl_plot *plot)
+    {
+        return plot->script.c_str();
+    }
+
+    int32_t dl_plot_priority(const dl_plot *plot)
+    {
+        return plot->plot.priority;
+    }
+
+    void dl_plot_stored(const dl_plot *plot, uint32_t stored[4])
+    {
+        for (std::size_t i = 0; i < 4; ++i)
+            stored[i] = plot->plot.stored[i];
+    }
+
+    const char *dl_plot_journal_image(const dl_plot *plot)
+    {
+        return plot->journalImage.c_str();
+    }
+
+    const char *dl_plot_parent(const dl_plot *plot)
+    {
+        return plot->parent.c_str();
+    }
+
+    const char *dl_plot_parent_guid(const dl_plot *plot)
+    {
+        return plot->parentGuid.c_str();
+    }
+
+    int32_t dl_plot_entry_type(const dl_plot *plot)
+    {
+        return plot->plot.entryType;
+    }
+
+    uint8_t dl_plot_allow_pausing(const dl_plot *plot)
+    {
+        return plot->plot.allowPausing;
+    }
+
+    uint32_t dl_plot_flag_count(const dl_plot *plot)
+    {
+        return static_cast<uint32_t>(plot->plot.flags.size());
+    }
+
+    int32_t dl_plot_flag(const dl_plot *plot, uint32_t at, const char **name, int32_t *reward, uint32_t *journal,
+                         uint8_t *ends_plot, uint8_t *multi_reward, const char **area_location_tag,
+                         const char **offer_id)
+    {
+        if (at >= plot->plot.flags.size())
+            return -1;
+        const auto &flag = plot->plot.flags[at];
+        const auto &text = plot->flags[at];
+        *name = text.name.c_str();
+        *reward = flag.reward;
+        *journal = flag.journal.strref;
+        *ends_plot = flag.endsPlot;
+        *multi_reward = flag.multiReward;
+        *area_location_tag = text.areaLocationTag.c_str();
+        *offer_id = text.offerId.c_str();
+        return flag.id;
+    }
+
     dl_cube *dl_cube_decode(const uint8_t *data, size_t len)
     {
         return Guard([&]() -> dl_cube * {
@@ -2379,49 +2506,77 @@ extern "C"
                           char *text, size_t capacity)
     {
         return Guard([&]() -> int {
-            const auto base = TableFile(index, "m2da_base.gda");
-            if (!base)
+            const auto kind =
+                dl_worksheet_cell_hashed(index, worksheet, row, core::GdaColumnHash(column), number, text, capacity);
+            if (kind == 0 && MergedOf(index, worksheet) != nullptr)
+                Fail("worksheet " + std::to_string(worksheet) + " has no column " + column + " or no row " +
+                     std::to_string(row));
+            return kind;
+        });
+    }
+
+    // -- A merged table's shape and a cell by its column's hash: the merged table kept on the index.
+
+    uint32_t dl_gda_column_hash(const char *name)
+    {
+        return core::GdaColumnHash(name);
+    }
+
+    int64_t dl_worksheet_rows(const dl_index *index, int32_t worksheet, int32_t *ids, size_t capacity)
+    {
+        return Guard([&]() -> int64_t {
+            const auto *merged = MergedOf(index, worksheet);
+            if (merged == nullptr)
             {
-                Fail("no m2da_base.gda");
-                return 0;
+                Fail("m2da_base names no worksheet " + std::to_string(worksheet));
+                return -1;
             }
-            const auto sheets = core::m2da::Worksheets(*base, true);
-            const auto sheet = std::ranges::find(sheets, worksheet, &core::m2da::Worksheet::id);
-            if (sheet == sheets.end())
+            int64_t count = 0;
+            for (const auto &r : merged->rows)
+                if (r.taken && r.id)
+                {
+                    if (static_cast<size_t>(count) < capacity)
+                        ids[count] = static_cast<int32_t>(*r.id);
+                    ++count;
+                }
+            return count;
+        });
+    }
+
+    int64_t dl_worksheet_columns(const dl_index *index, int32_t worksheet, uint32_t *hashes, size_t capacity)
+    {
+        return Guard([&]() -> int64_t {
+            const auto *merged = MergedOf(index, worksheet);
+            if (merged == nullptr)
+            {
+                Fail("m2da_base names no worksheet " + std::to_string(worksheet));
+                return -1;
+            }
+            for (size_t i = 0; i < merged->columns.size() && i < capacity; ++i)
+                hashes[i] = merged->columns[i].hash;
+            return static_cast<int64_t>(merged->columns.size());
+        });
+    }
+
+    int dl_worksheet_cell_hashed(const dl_index *index, int32_t worksheet, int32_t row, uint32_t column,
+                                 double *number, char *text, size_t capacity)
+    {
+        return Guard([&]() -> int {
+            const auto *merged = MergedOf(index, worksheet);
+            if (merged == nullptr)
             {
                 Fail("m2da_base names no worksheet " + std::to_string(worksheet));
                 return 0;
             }
-            // Its parts: every table file whose name the worksheet takes, in the game's order.
-            std::vector<core::install::NamedCopy> files;
-            for (const auto &[name, copies] : index->index->Resources())
+            const auto wanted = std::ranges::find(merged->columns, column, &core::GdaFile::Column::hash);
+            if (wanted == merged->columns.end())
             {
-                if (!name.ends_with(".gda") || copies.empty())
-                    continue;
-                const std::wstring stem(name.begin(), name.end() - 4);
-                if (core::m2da::Takes(*sheet, stem))
-                    files.push_back({name, copies.front()});
-            }
-            index->index->SortFiles(files);
-            std::vector<core::GdaFile> tables;
-            for (const auto &f : files)
-                if (const auto bytes = index->index->Read(f.copy))
-                    if (auto gda = core::GdaFile::Parse(*bytes))
-                        tables.push_back(std::move(*gda));
-            std::vector<const core::GdaFile *> parts;
-            for (const auto &t : tables)
-                parts.push_back(&t);
-            const auto merged = core::m2da::Merge(parts);
-            const auto hash = core::GdaColumnHash(column);
-            const auto wanted = std::ranges::find(merged.columns, hash, &core::GdaFile::Column::hash);
-            if (wanted == merged.columns.end())
-            {
-                Fail("worksheet " + std::to_string(worksheet) + " has no column " + column);
+                Fail("worksheet " + std::to_string(worksheet) + " has no column of hash " + std::to_string(column));
                 return 0;
             }
-            const auto at = static_cast<std::size_t>(wanted - merged.columns.begin());
-            for (const auto &r : merged.rows)
-                if (r.taken && r.id && *r.id == row)
+            const auto at = static_cast<std::size_t>(wanted - merged->columns.begin());
+            for (const auto &r : merged->rows)
+                if (r.taken && r.id && *r.id == row && at < r.cells.size())
                     return WriteCell(r.cells[at], number, text, capacity);
             Fail("worksheet " + std::to_string(worksheet) + " has no row " + std::to_string(row));
             return 0;
