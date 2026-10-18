@@ -107,6 +107,31 @@ pub enum Op {
         sp: i32,
     },
     Nop,
+    /// Dragon Age's: waits `seconds` (popped) and then runs the state the `STORE_STATE` before it
+    /// saved, through the host (the client's implementer schedules it).
+    WaitFor,
+    /// Dragon Age's: pops an int index and stores the value of `size` bytes on the top in that
+    /// element of the array `offset` bytes from the top (CPSPTOAL) or the base (CPBPTOAL).
+    CpSpToAl {
+        offset: i32,
+        size: u16,
+    },
+    CpBpToAl {
+        offset: i32,
+        size: u16,
+    },
+    /// Dragon Age's: pops an int index and pushes that element of the array `offset` bytes from
+    /// the top (CPALTOPSP) or the base (CPALTOPBP).
+    CpAlToPSp {
+        offset: i32,
+        size: u16,
+    },
+    CpAlToPBp {
+        offset: i32,
+        size: u16,
+    },
+    /// Dragon Age's: ends the run with success.
+    AbortScript,
 }
 
 impl Op {
@@ -130,6 +155,7 @@ impl Op {
             | Op::IncIBp(_) => 6,
             Op::Destruct { .. } => 8,
             Op::StoreState { .. } => 10,
+            Op::CpSpToAl { .. } | Op::CpBpToAl { .. } | Op::CpAlToPSp { .. } | Op::CpAlToPBp { .. } => 8,
             _ => 2,
         }
     }
@@ -212,11 +238,17 @@ pub trait Host {
     /// pops them and pushes the result, if the command has one. A command taking an action
     /// takes the frame `STORE_STATE` saved before it with [`Machine::take_state`].
     fn call(&mut self, machine: &mut Machine, command: u16, args: u8) -> Result<(), String>;
+
+    /// `WAITFOR`: runs `state` after `seconds`. None but the client's implementer does this.
+    fn wait_for(&mut self, seconds: f32, state: SavedState) -> Result<(), String> {
+        let _ = (seconds, state);
+        Err("WAITFOR: this host does not wait".into())
+    }
 }
 
-/// How many instructions a run may take before it is stopped (NWN's limit was its own and is
-/// not read for Dragon Age).
-const BUDGET: u64 = 1_000_000;
+/// How many instructions a run may take before it is stopped: the exe's loop fails a run at
+/// 0x20000 (DAOLib dev/NCS.md).
+const BUDGET: u64 = 0x20000;
 
 /// The machine: a stack of cells, its base pointer, its calls' returns.
 #[derive(Debug)]
@@ -536,6 +568,49 @@ impl Machine {
                 });
             }
             Op::Nop => {}
+            Op::WaitFor => {
+                let seconds = self.pop_float()?;
+                let state = self.state.take().ok_or("WAITFOR with no state stored before it")?;
+                host.wait_for(seconds, state)?;
+            }
+            Op::CpSpToAl { offset, size } | Op::CpBpToAl { offset, size } => {
+                let index = usize::try_from(self.pop_int()?).map_err(|_| "a negative array index")?;
+                let at = if matches!(instruction.op, Op::CpSpToAl { .. }) {
+                    self.cell_from_top(*offset)?
+                } else {
+                    self.cell_from_bp(*offset)?
+                };
+                let cells = usize::from(*size / 4).max(1);
+                let value = self
+                    .stack
+                    .get(self.stack.len().saturating_sub(cells))
+                    .cloned()
+                    .ok_or("an array store past the stack")?;
+                match &mut self.stack[at] {
+                    Value::Array(_, elements) => {
+                        if elements.len() <= index {
+                            elements.resize(index + 1, value.clone());
+                        }
+                        elements[index] = value;
+                    }
+                    v => return Err(format!("an array wanted, {v:?} found")),
+                }
+            }
+            Op::CpAlToPSp { offset, .. } | Op::CpAlToPBp { offset, .. } => {
+                let index = usize::try_from(self.pop_int()?).map_err(|_| "a negative array index")?;
+                let at = if matches!(instruction.op, Op::CpAlToPSp { .. }) {
+                    self.cell_from_top(*offset)?
+                } else {
+                    self.cell_from_bp(*offset)?
+                };
+                let element = match &self.stack[at] {
+                    Value::Array(_, elements) => elements.get(index).cloned(),
+                    v => return Err(format!("an array wanted, {v:?} found")),
+                };
+                self.stack
+                    .push(element.ok_or_else(|| format!("array element {index} is not there"))?);
+            }
+            Op::AbortScript => return Ok(None),
         }
         Ok(Some(next))
     }
@@ -820,6 +895,27 @@ mod tests {
         ]);
         let error = result.unwrap_err();
         assert!(error.what.contains("no instruction there"), "{error}");
+    }
+
+    #[test]
+    fn arrays_by_element() {
+        // int[] a; a[2] = 7; print(a[2]); print(a[0]) (the gap filled with the stored value's
+        // copy, as the exe's resize is not read).
+        let (host, result) = run(vec![
+            Op::RsAdd(Kind::Array(0x40)),
+            Op::Const(Value::Int(7)),
+            Op::Const(Value::Int(2)),
+            Op::CpSpToAl { offset: -8, size: 4 },
+            Op::MovSp(-4),
+            Op::Const(Value::Int(2)),
+            // The offset counts from the top after the index is popped (taken; the shipped
+            // scripts will say).
+            Op::CpAlToPSp { offset: -4, size: 4 },
+            Op::Action { command: 1, args: 1 },
+            Op::Retn,
+        ]);
+        result.unwrap();
+        assert_eq!(host.printed, ["7"]);
     }
 
     #[test]

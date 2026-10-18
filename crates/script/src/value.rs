@@ -21,6 +21,12 @@ pub enum Value {
     String(Arc<str>),
     Object(u32),
     Engine(Engine),
+    /// A resource's name (type byte 0x60), held as a string and compared by its text.
+    Resource(Arc<str>),
+    /// An array (0x40 to 0x44 of int, float, string, object, resource; 0x50 and up of an engine
+    /// structure), one cell holding its elements. Copied with its cell, as a string is (that the
+    /// exe copies an array and does not share it is taken, not read).
+    Array(u8, Vec<Value>),
 }
 
 impl Value {
@@ -57,7 +63,8 @@ impl Value {
 /// A type as `RSADD` and the unary instructions name it, by their type byte: 3 int, 4 float,
 /// 5 string, 6 object, 0x10 and up the engine's structures (NWN's numbering). Dragon Age's
 /// script.ldf declares six: 0 event, 1 location, 2 command, 3 effect, 4 itemproperty, 5 player;
-/// its `resource` type and arrays are not placed yet.
+/// Its other type bytes (DAOLib dev/NCS.md, lib-agent-2's reading of the exe's loop): 0x60 a
+/// resource, 0x40 to 0x59 an array.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Int,
@@ -65,6 +72,8 @@ pub enum Kind {
     String,
     Object,
     Engine(u8),
+    Resource,
+    Array(u8),
 }
 
 impl Kind {
@@ -76,6 +85,8 @@ impl Kind {
             5 => Kind::String,
             6 => Kind::Object,
             0x10..=0x1F => Kind::Engine(byte),
+            0x60 => Kind::Resource,
+            0x40..=0x59 => Kind::Array(byte),
             _ => return None,
         })
     }
@@ -88,6 +99,8 @@ impl Kind {
             Kind::String => Value::String(Arc::from("")),
             Kind::Object => Value::Object(OBJECT_INVALID),
             Kind::Engine(kind) => Value::Engine(Engine { kind, id: 0 }),
+            Kind::Resource => Value::Resource(Arc::from("")),
+            Kind::Array(tag) => Value::Array(tag, Vec::new()),
         }
     }
 }
