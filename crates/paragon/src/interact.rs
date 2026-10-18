@@ -112,8 +112,9 @@ fn use_key(
             world
                 .0
                 .get(o.0)
-                // sf-objects: an inactive placeable (made hidden, level.rs) is not used.
-                .filter(|p| p.active)
+                // sf-objects: an inactive placeable (made hidden, level.rs) is not used, nor a
+                // non-interactive one (still drawn).
+                .filter(|p| p.active && interactive(p))
                 .map(|p| (o.0, Vec2::new(p.position[0], p.position[1]).distance(from)))
         })
         .filter(|(_, d)| *d < 2.5)
@@ -129,6 +130,13 @@ fn use_key(
 /// action (the command's int 0, which GetPlaceableAction reads as the use begins) is the one the
 /// placeable's state controller offers for its state (`placeable_action`).
 pub fn use_object(world: &mut ScriptWorld, install: &daolib_sys::Index, object: u32, user: u32) {
+    if !world.0.get(object).is_some_and(interactive) {
+        info!(
+            "not interactive: {}",
+            world.0.get(object).map_or("?", |o| o.tag.as_str())
+        );
+        return;
+    }
     let action = world
         .0
         .get(object)
@@ -161,6 +169,13 @@ pub fn use_object(world: &mut ScriptWorld, install: &daolib_sys::Index, object: 
         },
     );
     info!("use order: {}", world.0.get(object).map_or("?", |o| o.tag.as_str()));
+}
+
+/// Whether an object can be used or selected: SetObjectInteractive (676) off makes it neither, as
+/// a placeable's state with no actions does (a door's Dead row), but leaves it drawn (lib-agent-2,
+/// SetPlaceableState at 0x0074F9D0).
+fn interactive(o: &paragon_script::Object) -> bool {
+    o.state.get("interactive").copied().unwrap_or(1) != 0
 }
 
 /// A placeable's use action in a state, by its template (sf-objects; see `use_object`).

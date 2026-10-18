@@ -51,6 +51,11 @@ const STATES: &[(u16, u16, &str, i32)] = &[
     (637, 0, "background_defaults_index", 0),
 ];
 
+/// A state's key by its name, for setting one an object has not been given yet.
+pub fn state_key(name: &str) -> Option<&'static str> {
+    STATES.iter().map(|s| s.2).find(|k| *k == name)
+}
+
 /// What a GetNearestObject* asks for besides the type: a tag, a group, a hostility to the
 /// object, or nothing more.
 enum Nearest {

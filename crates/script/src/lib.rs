@@ -50,6 +50,7 @@ pub use commands::{
     Location, MOVE_AWAY_FROM_OBJECT, MOVE_TO_LOCATION, MOVE_TO_OBJECT, MOVE_TO_POINTS, PLAY_ANIMATION, SHEATHING,
     START_CONVERSATION, SUCCESSFUL, SWITCH_WEAPON_SETS, TURN, USE_ABILITY, USE_OBJECT, WAIT,
 };
+pub use creature::state_key;
 pub use decode::{Fields, op_of};
 pub use effects::{DEATH_DELAY, EffectData, expire_effects, finish_death, play_death};
 pub use events::{Dispatched, EventData, Queued, Scripts, dispatch, run_event};

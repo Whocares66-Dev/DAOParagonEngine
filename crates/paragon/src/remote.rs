@@ -548,6 +548,25 @@ fn object(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     {
         o.script = script.to_owned();
     }
+    // With `state` ({name: int}), those of its state are set first (combat_state, for trying a
+    // creature's stance); only names the world already keeps.
+    if let Some(Value::Object(states)) = param(&params, "state") {
+        let mut script = world.resource_mut::<ScriptWorld>();
+        if let Some(o) = script.0.get_mut(id) {
+            for (name, value) in states {
+                if let (Some(key), Some(v)) = (
+                    o.state
+                        .keys()
+                        .find(|k| **k == name.as_str())
+                        .copied()
+                        .or_else(|| paragon_script::state_key(name)),
+                    value.as_i64(),
+                ) {
+                    o.state.insert(key, v as i32);
+                }
+            }
+        }
+    }
     // With `appearance`, its apr_base row is set first, as SetAppearanceType does (a shape taken).
     if let Some(appearance) = param(&params, "appearance").and_then(Value::as_i64)
         && let Some(o) = world.resource_mut::<ScriptWorld>().0.get_mut(id)
