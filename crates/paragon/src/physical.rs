@@ -33,6 +33,62 @@ impl Plugin for PhysicalPlugin {
     fn build(&self, app: &mut App) {
         if enabled() {
             app.add_plugins(SolariPlugins);
+            // In the frame the camera is made Solari's: Solari makes the textures ray
+            // reconstruction reads only when it first makes the view's resources (or the view's
+            // size changes), so a camera given DLSS a frame later is never denoised.
+            #[cfg(feature = "dlss")]
+            app.add_systems(Update, denoise.after(crate::render_path::set_up_cameras));
+        }
+    }
+}
+
+/// DLSS's project id for Paragon, made once (NVIDIA asks each application for its own); with the
+/// `dlss` feature off, a resource of nothing.
+#[cfg(feature = "dlss")]
+pub fn dlss_project() -> bevy::anti_alias::dlss::DlssProjectId {
+    bevy::anti_alias::dlss::DlssProjectId(bevy::asset::uuid::uuid!("91ec5df1-8ffd-4bbf-8e38-ac6c68ff5443"))
+}
+
+#[cfg(not(feature = "dlss"))]
+#[derive(Resource)]
+pub struct NoDlss;
+
+#[cfg(not(feature = "dlss"))]
+pub fn dlss_project() -> NoDlss {
+    NoDlss
+}
+
+/// The traced light denoised by DLSS's ray reconstruction, where the GPU has it (Solari is made
+/// for it: "highly recommended"); it anti-aliases too, so SMAA goes.
+#[cfg(feature = "dlss")]
+fn denoise(
+    mut commands: Commands,
+    supported: Option<Res<bevy::anti_alias::dlss::DlssRayReconstructionSupported>>,
+    cameras: Query<Entity, Added<SolariLighting>>,
+) {
+    use bevy::anti_alias::dlss::{Dlss, DlssRayReconstructionFeature, DlssSuperResolutionFeature};
+    // PARAGON_DLSS=sr for super resolution alone, =off for none: for finding faults.
+    let choice = std::env::var("PARAGON_DLSS").unwrap_or_default();
+    for camera in &cameras {
+        if choice == "off" {
+            continue;
+        }
+        if choice == "sr" {
+            commands
+                .entity(camera)
+                .remove::<bevy::anti_alias::smaa::Smaa>()
+                .insert(Dlss::<DlssSuperResolutionFeature>::default());
+            info!("DLSS super resolution on");
+            continue;
+        }
+        if supported.is_some() {
+            commands
+                .entity(camera)
+                .remove::<bevy::anti_alias::smaa::Smaa>()
+                .insert(Dlss::<DlssRayReconstructionFeature>::default());
+            info!("DLSS ray reconstruction on");
+        } else {
+            warn!("DLSS ray reconstruction is not supported here; the traced light is not denoised");
         }
     }
 }
@@ -95,11 +151,6 @@ pub const FITTINGS: [Fitting; 7] = [
     },
 ];
 
-pub fn fitting_of(model: &str) -> Option<&'static Fitting> {
-    let lower = model.to_ascii_lowercase();
-    FITTINGS.iter().find(|f| lower.contains(f.name))
-}
-
 /// A light's colour from the table, whose hues were judged by eye in the game's gamma space
 /// (elgara-agent: "every number was judged by eye as a gamma-space multiplier"), as linear light
 /// of the same strength: its hue turned linear, its brightest channel kept. Taken as linear, the
@@ -117,19 +168,33 @@ pub fn hue_to_linear(light: [f32; 3]) -> [f32; 3] {
     light.map(|c| f(c / peak) * peak)
 }
 
-/// A fitting's glowing ball: its emissive radiance, so that the ball (a sphere of radius r sends
-/// pi r^2 L candela) is a point of pi L candela, L the fitting's light.
-pub fn fitting_ball(
+/// The kind of fitting a model is, as its place in FITTINGS.
+pub fn kind_of(model: &str) -> Option<usize> {
+    let lower = model.to_ascii_lowercase();
+    FITTINGS.iter().position(|f| lower.contains(f.name))
+}
+
+/// One kind's fittings in a room as one glowing mesh: a ball at each place (in the room's space),
+/// its emissive radiance such that a ball (a sphere of radius r sends pi r^2 L candela) is a point
+/// of pi L candela, L the fitting's light. One mesh a kind and room, not one a flame: with a
+/// light a flame (the Circle's 259 and its 24 windows) Solari under DLSS lost the GPU (issue #1).
+pub fn fittings_mesh(
     fitting: &Fitting,
+    places: &[Vec3],
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
 ) -> (Mesh3d, MeshMaterial3d<StandardMaterial>, RaytracingMesh3d) {
-    let mesh = Sphere::new(fitting.radius)
+    let ball = Sphere::new(fitting.radius)
         .mesh()
         .ico(1)
         .expect("an icosphere of one subdivision")
         .with_generated_tangents()
         .expect("a sphere's tangents");
+    let mut mesh = ball.clone().translated_by(places[0]);
+    for at in &places[1..] {
+        mesh.merge(&ball.clone().translated_by(*at))
+            .expect("balls of one layout");
+    }
     let mesh = meshes.add(mesh);
     let [r, g, b] = hue_to_linear(fitting.light).map(|l| l / (fitting.radius * fitting.radius));
     let material = materials.add(StandardMaterial {
@@ -205,11 +270,10 @@ pub fn traceable(mesh: &Mesh) -> Option<Mesh> {
 /// multisampling.
 pub fn camera_parts() -> (SolariLighting, CameraMainTextureUsages, Msaa) {
     (
-        // ReSTIR on: samples reused between pixels and frames, as a scene lit by many small
-        // flames needs without a denoiser.
+        // ReSTIR (samples reused between pixels and frames) where PARAGON_RESTIR says so: Bevy's
+        // example leaves it off under DLSS's ray reconstruction.
         SolariLighting {
-            restir: true,
-            primary_di_samples: 16,
+            restir: std::env::var_os("PARAGON_RESTIR").is_some(),
             ..default()
         },
         CameraMainTextureUsages::default().with(TextureUsages::STORAGE_BINDING),

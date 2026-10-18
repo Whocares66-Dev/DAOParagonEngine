@@ -15,6 +15,8 @@ $ErrorActionPreference = 'Stop'
 
 Push-Location (Split-Path $PSScriptRoot -Parent)
 try {
+    Copy-DlssLibraries (Get-Location).Path
+    $CargoArgs = Add-DlssFeature $CargoArgs
     & cargo @CargoArgs
     exit $LASTEXITCODE
 }

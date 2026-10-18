@@ -14,12 +14,14 @@ $ErrorActionPreference = 'Stop'
 
 function Invoke-Step([string] $Name, [string[]] $CargoArgs) {
     Write-Host "== $Name" -ForegroundColor Cyan
+    $CargoArgs = Add-DlssFeature $CargoArgs
     & cargo @CargoArgs
     if ($LASTEXITCODE -ne 0) { throw "$Name failed" }
 }
 
 Push-Location (Split-Path $PSScriptRoot -Parent)
 try {
+    Copy-DlssLibraries (Get-Location).Path
     if ($Check) { Invoke-Step 'format' @('fmt', '--all', '--check') }
     else { Invoke-Step 'format' @('fmt', '--all') }
     Invoke-Step 'clippy' @('clippy', '--workspace', '--all-targets', '--', '-D', 'warnings')

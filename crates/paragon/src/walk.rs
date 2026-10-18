@@ -22,7 +22,7 @@ impl Plugin for WalkPlugin {
                 Startup,
                 (
                     read_grid.after(crate::level::spawn_level),
-                    crate::level::spawn_character,
+                    crate::level::spawn_character.run_if(|| std::env::var_os("PARAGON_NO_CHARACTER").is_none()),
                     route_to_walker,
                 )
                     .chain(),

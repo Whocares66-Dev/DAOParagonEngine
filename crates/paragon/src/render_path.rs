@@ -146,7 +146,7 @@ fn swap_materials(
 
 /// Vanilla: the game's LDR frame, forward, no tonemapping. Enhanced: HDR, deferred, tonemapped,
 /// with bloom, ambient occlusion and SMAA.
-fn set_up_cameras(
+pub fn set_up_cameras(
     mut commands: Commands,
     path: Res<RenderPath>,
     look: Res<AreaLook>,
@@ -210,6 +210,10 @@ fn set_up_cameras(
                         Smaa::default(),
                         crate::physical::camera_parts(),
                     ));
+                    // PARAGON_PLAIN: no bloom, for finding faults.
+                    if std::env::var_os("PARAGON_PLAIN").is_some() {
+                        camera.remove::<Bloom>();
+                    }
                     continue;
                 }
                 camera.insert((

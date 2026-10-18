@@ -9,5 +9,9 @@ rust-version.workspace = true
 bevy.workspace = true
 daolib-sys.workspace = true
 
+[features]
+# NVIDIA's DLSS ray reconstruction for the physical lighting: needs the DLSS SDK (tools/env.ps1).
+dlss = ["bevy/dlss"]
+
 [lints]
 workspace = true

@@ -64,7 +64,18 @@ fn main() -> AppExit {
                 .ok()
         });
 
-    App::new()
+    let mut app = App::new();
+    // PARAGON_FPS: the frame rate in the log, once a second.
+    if std::env::var_os("PARAGON_FPS").is_some() {
+        app.add_plugins((
+            bevy::diagnostic::FrameTimeDiagnosticsPlugin::default(),
+            bevy::diagnostic::LogDiagnosticsPlugin::default(),
+        ));
+    }
+    app
+        // DLSS's project id (NVIDIA asks each application for its own), before the default
+        // plugins, which read it.
+        .insert_resource(physical::dlss_project())
         .add_plugins((
             DefaultPlugins.set(WindowPlugin {
                 primary_window: Some(Window {

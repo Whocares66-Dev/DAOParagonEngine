@@ -1032,6 +1032,8 @@ pub fn spawn_level(
         ));
     }
     let (mut placed_count, mut drawn, mut ported) = (0usize, 0usize, 0usize);
+    // Each room's fittings by kind, their places in the room's space: one glowing mesh a kind.
+    let mut fittings: HashMap<(Entity, usize), Vec<Vec3>> = HashMap::default();
     let (mut low, mut high) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
     for ((room_name, room), ambient) in rooms.iter().zip(&ambients) {
         let room_ambient = if override_ambient {
@@ -1057,13 +1059,9 @@ pub fn spawn_level(
         for placed in room.models() {
             placed_count += 1;
             // A fitting gives its light as a glowing ball where its flame burns.
-            if physical && let Some(fitting) = crate::physical::fitting_of(&placed.file) {
-                commands.spawn((
-                    Name::new(format!("light {}", placed.file)),
-                    crate::physical::fitting_ball(fitting, loader.meshes, loader.standard),
-                    Transform::from_translation(Vec3::from_array(placed.at) + Vec3::Z * fitting.height),
-                    ChildOf(room_entity),
-                ));
+            if physical && let Some(kind) = crate::physical::kind_of(&placed.file) {
+                let at = Vec3::from_array(placed.at) + Vec3::Z * crate::physical::FITTINGS[kind].height;
+                fittings.entry((room_entity, kind)).or_default().push(at);
             }
             // As core's level::InLevel places it, then into Bevy's space: (x, y, z) is (x, z, -y).
             let p = quat(turn) * Vec3::from_array(placed.at) + Vec3::from_array(at);
@@ -1170,6 +1168,22 @@ pub fn spawn_level(
 
     if placed_count > 0 {
         *bounds = LevelBounds { min: low, max: high };
+    }
+    if physical {
+        for ((room, kind), places) in &fittings {
+            let fitting = &crate::physical::FITTINGS[*kind];
+            commands.spawn((
+                Name::new(format!("lights {}", fitting.name)),
+                crate::physical::fittings_mesh(fitting, places, loader.meshes, loader.standard),
+                Transform::default(),
+                ChildOf(*room),
+            ));
+        }
+        info!(
+            "{} fittings give light, in {} meshes",
+            fittings.values().map(Vec::len).sum::<usize>(),
+            fittings.len()
+        );
     }
     // The probes and the figures' fills as an irradiance volume, over the placed models and the
     // probes, for what has no lightmap (irradiance.rs); the lightmapped level is left to its
