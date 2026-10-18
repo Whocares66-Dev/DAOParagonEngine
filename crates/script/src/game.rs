@@ -23,6 +23,8 @@ const NOTHING_YET: &[(u16, u8)] = &[
     (479, 3), // PlaySoundSet
     (748, 4), // SetQuickslot: the interface
     (773, 3), // SetNumTactics: the tactics are not played yet
+    (769, 2), // SetFollowPartyLeader: no followers yet
+    (702, 1), // SetCreaturesGlobalMaxTimeBeforeDecay: bodies do not decay yet
 ];
 
 /// script.ldf's `GM_EXPLORE`: the mode while nothing else is.
@@ -73,6 +75,8 @@ impl Functions<'_> {
                 m.pop_object()?;
                 m.push(Value::Array(0x43, vec![Value::Object(self.world.hero())]));
             }
+            // GetPartyPoolList: the party and the followers who could join it; the hero alone.
+            395 => m.push(Value::Array(0x43, vec![Value::Object(self.world.hero())])),
             149 => {
                 let v = m.pop()?;
                 let s = match v {
@@ -225,7 +229,7 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         return Some(args);
     }
     Some(match command {
-        502 | 624 | 529 | 176 | 15 => 0,
+        502 | 624 | 529 | 176 | 15 | 395 => 0,
         719 => 1, // GetCreatureGoreLevel
         720 => 2, // SetCreatureGoreLevel                                   // GetHero, GetPartyLeader, GetGameMode
         500 | 129 | 399 | 83 | 504 | 149 | 674 | 104 | 708 | 237 | 150 | 275 => 1,

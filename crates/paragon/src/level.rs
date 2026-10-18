@@ -1867,6 +1867,29 @@ pub fn spawn_area(
     let area_object = world
         .0
         .add(paragon_script::ObjectType::Area, &area.tag, &area.tag, module, [0.0; 3]);
+    if let Some(a) = world.0.get_mut(area_object) {
+        a.script = area.script.clone();
+        if let Some(id) = area.area_id {
+            a.locals.ints.insert("AREA_ID".into(), id);
+        }
+    }
+    // The module's load, as the engine raises it (lib-agent-2, 0x00605430): MODULE_LOAD (20) and,
+    // for a new game, MODULE_START (19), to the module. Its script is the campaign's, not read yet
+    // (the .cif, asked of lib-agent), so they reach none for now.
+    let hero = world.0.hero();
+    if let Some(h) = world.0.get_mut(hero) {
+        h.area = area_object;
+    }
+    for kind in [20, 19] {
+        let mut e = paragon_script::EventData::new(kind);
+        e.target = module;
+        e.creator = module;
+        world.0.queue(paragon_script::Queued {
+            at: 0.0,
+            event: e,
+            script: None,
+        });
+    }
     let (lamps, fills_from) = level_lights
         .as_ref()
         .map_or((Vec::new(), 0), |lights| lights.lamps_and_fills());
@@ -2054,6 +2077,23 @@ pub fn spawn_area(
         if !actions.is_empty() {
             ambient += 1;
         }
+    }
+    // After the creatures' SPAWNs: the hero ENTERs the module and the area, then the area's load
+    // (lib-agent-2, 0x006C8EF0): AREALOAD_PRELOADEXIT (38) under the load screen, then
+    // AREALOAD_POSTLOADEXIT (39) when the rooms are in. Paragon has its rooms in at once.
+    for (target, kind) in [(module, 8), (area_object, 8), (area_object, 38), (area_object, 39)] {
+        let mut e = paragon_script::EventData::new(kind);
+        e.target = target;
+        e.creator = if kind == 8 {
+            hero
+        } else {
+            paragon_script::OBJECT_INVALID
+        };
+        world.0.queue(paragon_script::Queued {
+            at: 0.0,
+            event: e,
+            script: None,
+        });
     }
     info!(
         "area {}: {placeables} placeables and {creatures} creatures placed ({ambient} ambient), {drawn} meshes",

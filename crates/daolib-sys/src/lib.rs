@@ -311,6 +311,7 @@ pub mod ffi {
         pub fn dl_area_free(area: *mut Area);
         pub fn dl_area_tag(area: *const Area) -> *const c_char;
         pub fn dl_area_layout(area: *const Area) -> *const c_char;
+        pub fn dl_area_script(area: *const Area) -> *const c_char;
         pub fn dl_area_id(area: *const Area, out: *mut i32) -> i32;
         pub fn dl_area_count(area: *const Area, kind: u32) -> u32;
         pub fn dl_area_object_at(area: *const Area, kind: u32, at: u32, out: *mut dl_area_object) -> i32;
@@ -1580,6 +1581,8 @@ pub struct AreaObject {
 pub struct Area {
     pub tag: String,
     pub layout: String,
+    /// The script its events go to (ScriptResRefID).
+    pub script: String,
     pub area_id: Option<i32>,
     pub creatures: Vec<AreaObject>,
     pub placeables: Vec<AreaObject>,
@@ -1627,6 +1630,7 @@ impl Area {
         let area = Self {
             tag: text(unsafe { ffi::dl_area_tag(raw) }),
             layout: text(unsafe { ffi::dl_area_layout(raw) }),
+            script: text(unsafe { ffi::dl_area_script(raw) }),
             area_id: (unsafe { ffi::dl_area_id(raw, &mut id) } != 0).then_some(id),
             creatures: objects(0),
             placeables: objects(1),

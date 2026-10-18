@@ -1495,6 +1495,11 @@ extern "C"
         return area->area.layout.c_str();
     }
 
+    const char *dl_area_script(const dl_area *area)
+    {
+        return area->area.script.c_str();
+    }
+
     int dl_area_id(const dl_area *area, int32_t *out)
     {
         const auto id = area->area.AreaId();

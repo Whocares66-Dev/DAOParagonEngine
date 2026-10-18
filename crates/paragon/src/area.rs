@@ -35,6 +35,8 @@ pub struct Area {
     pub tag: String,
     /// The level it is laid out on.
     pub layout: String,
+    /// The script its events go to (ScriptResRefID).
+    pub script: String,
     pub creatures: Vec<Placed>,
     pub placeables: Vec<Placed>,
     pub waypoints: Vec<Placed>,
@@ -73,6 +75,7 @@ impl Area {
         Ok(Self {
             tag: area.tag,
             layout: area.layout,
+            script: area.script,
             creatures: area.creatures.iter().map(Placed::from).collect(),
             placeables: area.placeables.iter().map(Placed::from).collect(),
             waypoints: area.waypoints.iter().map(Placed::from).collect(),
