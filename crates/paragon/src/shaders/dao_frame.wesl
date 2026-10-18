@@ -5,8 +5,9 @@
 // space: the frame comes in linear from its sRGB texture and goes out linear; the half-size
 // targets (LightMask, Downsampled16, A8R8G8B8 in the game) hold gamma values as stored.
 //
-// Departure, marked: the back buffer's alpha, which IlluminationMaskMult multiplies in, is taken
-// as 1 (what the game's materials write there is not read yet).
+// The back buffer's alpha, which IlluminationMaskMult multiplies in, is taken as 1: in the game it
+// is 1 almost everywhere (the clear's, the terrain's, the opaque materials' opacity of 1; under a
+// blend 0.75 to 1), less only on cut-outs, SpeedTree leaves and hair (lib-agent-2, 2026-10-18).
 
 import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
 import bevy_render::color_operations::{linear_to_srgb, srgb_to_linear};
