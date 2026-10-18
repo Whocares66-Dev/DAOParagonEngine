@@ -1,0 +1,91 @@
+//! The values a script's stack holds.
+
+use std::sync::Arc;
+
+/// The object no object is (NWN's `OBJECT_INVALID`, 0x7F000000; Dragon Age's not yet read).
+pub const OBJECT_INVALID: u32 = 0x7F00_0000;
+
+/// A handle to one of the engine's structures (an effect, an event, a location, a command, ...),
+/// which the host keeps: its type byte as the instructions give it, and the host's own id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Engine {
+    pub kind: u8,
+    pub id: u64,
+}
+
+/// One cell of the stack. A vector is three floats, a struct its fields in order.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Value {
+    Int(i32),
+    Float(f32),
+    String(Arc<str>),
+    Object(u32),
+    Engine(Engine),
+}
+
+impl Value {
+    /// The int a cell holds, as an instruction that takes one reads it.
+    pub fn int(&self) -> Option<i32> {
+        match self {
+            Value::Int(i) => Some(*i),
+            _ => None,
+        }
+    }
+
+    pub fn float(&self) -> Option<f32> {
+        match self {
+            Value::Float(f) => Some(*f),
+            _ => None,
+        }
+    }
+
+    pub fn string(&self) -> Option<&str> {
+        match self {
+            Value::String(s) => Some(s),
+            _ => None,
+        }
+    }
+
+    pub fn object(&self) -> Option<u32> {
+        match self {
+            Value::Object(o) => Some(*o),
+            _ => None,
+        }
+    }
+}
+
+/// A type as `RSADD` and the unary instructions name it, by their type byte: 3 int, 4 float,
+/// 5 string, 6 object, 0x10 and up the engine's structures (NWN's numbering).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Int,
+    Float,
+    String,
+    Object,
+    Engine(u8),
+}
+
+impl Kind {
+    /// The kind of a type byte; None for one this machine does not know.
+    pub fn of(byte: u8) -> Option<Self> {
+        Some(match byte {
+            3 => Kind::Int,
+            4 => Kind::Float,
+            5 => Kind::String,
+            6 => Kind::Object,
+            0x10..=0x1F => Kind::Engine(byte),
+            _ => return None,
+        })
+    }
+
+    /// The value `RSADD` reserves: 0, 0.0, the empty string, no object, the null handle.
+    pub fn default_value(self) -> Value {
+        match self {
+            Kind::Int => Value::Int(0),
+            Kind::Float => Value::Float(0.0),
+            Kind::String => Value::String(Arc::from("")),
+            Kind::Object => Value::Object(OBJECT_INVALID),
+            Kind::Engine(kind) => Value::Engine(Engine { kind, id: 0 }),
+        }
+    }
+}

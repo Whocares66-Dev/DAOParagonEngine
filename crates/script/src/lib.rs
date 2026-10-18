@@ -1,0 +1,20 @@
+//! The game's script virtual machine (dev/plan.md, workstream 2; issue #9): a compiled script's
+//! instructions run as the engine runs them, on a stack of the game's values, calling the engine
+//! by command number through a [`Host`].
+//!
+//! The machine is NWN's, which Dragon Age's descends from: the `.ncs` header and opcodes are the
+//! same (`NCS V1.0`; `RSADD`, `CONST`, `JSR`, `MOVSP`, `STORE_STATE`, ...), seen in
+//! `rules_core.ncs`. Its stack is of 4-byte cells: an int, a float, an object id, or a handle for
+//! a string or an engine structure, a vector three of them, and the instructions count stack
+//! offsets in bytes. What Dragon Age added (its engine types, dynamic arrays) comes with core's
+//! reader (DAOLib, issue #8) and a reading of the exe's VM; until then this is NWN's machine,
+//! and every guess of NWN's is marked where it is made.
+//!
+//! The instructions come from core's decoder through the shim; [`Script::assemble`] lays out
+//! instructions by hand, for tests.
+
+mod machine;
+mod value;
+
+pub use machine::{Error, Host, Instruction, Machine, Op, Pair, SavedState, Script};
+pub use value::{Engine, Kind, OBJECT_INVALID, Value};

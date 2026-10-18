@@ -26,6 +26,8 @@ crates/paragon/     the app: for now a level viewer (level.rs); two render paths
                     navigation::GridOf) and a creature walking it from clicks (walk.rs; F3 shows the grid, F follows), animated
                     by the game's clips (anim.rs), a character assembled from its template (character.rs, over
                     core's character::Resolve)
+crates/script/      paragon-script: the game's script virtual machine (dev/plan.md, workstream 2), NWN's NCS machine until core's
+                    reader gives Dragon Age's extensions
 tools/build.ps1     cargo inside Visual Studio's x64 environment (tools/env.ps1: CMake, Ninja and cl for build.rs)
 tools/check.ps1     rustfmt, clippy with warnings as errors, the tests: before a merge
 dev/                the study (FEASIBILITY.md); plan.md, the behaviour and scripting engine's plan

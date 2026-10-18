@@ -1,0 +1,10 @@
+[package]
+name = "paragon-script"
+description = "The game's script virtual machine: its compiled scripts (.ncs) run as the engine runs them"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
