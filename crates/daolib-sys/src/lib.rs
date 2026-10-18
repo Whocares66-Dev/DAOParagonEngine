@@ -250,6 +250,15 @@ pub mod ffi {
         pub fn dl_character_free(character: *mut Character);
         pub fn dl_character_is_parts(character: *const Character) -> i32;
         pub fn dl_character_appearance(character: *const Character) -> i32;
+        pub fn dl_character_gender(character: *const Character) -> i32;
+        pub fn dl_anim_clip(
+            index: *const Index,
+            appearance: i32,
+            gender: i32,
+            animation: i32,
+            out: *mut c_char,
+            capacity: usize,
+        ) -> i32;
         pub fn dl_character_model(character: *const Character) -> *const c_char;
         pub fn dl_character_prefix(character: *const Character) -> *const c_char;
         pub fn dl_character_head_morph(character: *const Character) -> *const c_char;
@@ -1295,6 +1304,14 @@ impl Index {
         cell_of(kind, number, &buffer).ok_or_else(last_error)
     }
 
+    /// An animation's clip file for a creature of an appearance and gender (core's anb::ClipOf over
+    /// the trees apr_base gives it; the order they are looked in is provisional, the shim says).
+    pub fn anim_clip(&self, appearance: i32, gender: i32, animation: i32) -> Option<String> {
+        let mut buffer = [0 as c_char; 256];
+        (unsafe { ffi::dl_anim_clip(self.0, appearance, gender, animation, buffer.as_mut_ptr(), buffer.len()) } != 0)
+            .then(|| text(buffer.as_ptr()))
+    }
+
     /// A cell of a merged table by its m2da_base ID, merged as the game merges it.
     pub fn worksheet_cell(&self, worksheet: i32, row: i32, column: &str) -> Result<Cell> {
         let c = c_text(column)?;
@@ -1373,6 +1390,8 @@ pub struct Resolved {
     /// A humanoid built from parts; else `model` is the creature's one model.
     pub parts: bool,
     pub appearance: i32,
+    /// 1 male, 2 female, 3 other.
+    pub gender: i32,
     pub model: String,
     pub prefix: String,
     pub head_morph: String,
@@ -1401,6 +1420,7 @@ impl Resolved {
         let out = Self {
             parts: unsafe { ffi::dl_character_is_parts(raw) } != 0,
             appearance: unsafe { ffi::dl_character_appearance(raw) },
+            gender: unsafe { ffi::dl_character_gender(raw) },
             model: text(unsafe { ffi::dl_character_model(raw) }),
             prefix: text(unsafe { ffi::dl_character_prefix(raw) }),
             head_morph: text(unsafe { ffi::dl_character_head_morph(raw) }),

@@ -14,6 +14,8 @@ use daolib_sys::{Index, Morph, Resolved};
 pub struct CharacterParts {
     /// Its row of apr_base: its speeds and animation sets.
     pub appearance: Option<i32>,
+    /// 1 male, 2 female, 3 other: which of its animation trees it takes.
+    pub gender: i32,
     /// The model whose bones drive the rest: the chest part for an assembled character, the whole
     /// model for a monster.
     pub skeleton: Option<String>,
@@ -57,6 +59,7 @@ pub fn assemble(install: &Index, utc: &str) -> Result<CharacterParts, String> {
     let resolved = Resolved::resolve(install, &bytes).map_err(|e| format!("{utc}: {e}"))?;
     let mut parts = CharacterParts {
         appearance: Some(resolved.appearance),
+        gender: resolved.gender,
         ..CharacterParts::default()
     };
     let model = |name: &str, parts: &mut CharacterParts| {

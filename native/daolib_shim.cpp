@@ -3,6 +3,7 @@
 // to UTF-8 once, at parse, so an accessor is a lookup.
 #include "daolib_shim.h"
 
+#include "dao/core/Anb.h"
 #include "dao/core/Area.h"
 #include "dao/core/Character.h"
 #include "dao/core/Clip.h"
@@ -113,6 +114,8 @@ struct dl_index
     std::vector<std::string> names;
     // Merged tables by their number in m2da_base, as asked for.
     mutable std::map<std::int64_t, std::optional<core::m2da::Merged>> merged;
+    // Animation trees by file name in lower case, as asked for.
+    mutable std::map<std::string, std::optional<core::anb::Tree>> trees;
 };
 
 struct dl_cube
@@ -124,6 +127,7 @@ struct dl_character
 {
     core::character::Character character;
     std::int32_t appearance = 0;
+    std::int32_t gender = 1;
     std::string model, prefix, headMorph, neck, helmet;
     std::vector<std::string> body;
     std::vector<std::int32_t> slots;
@@ -1698,6 +1702,39 @@ int WriteCell(const core::GdaFile::Cell &cell, double *number, char *text, size_
         return bytes ? core::GdaFile::Parse(*bytes) : std::nullopt;
     }
 
+// An animation tree by its file's name, kept on the index once read; null where there is none.
+const core::anb::Tree *TreeNamed(const dl_index *index, std::string name)
+{
+    for (auto &c : name)
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (const auto found = index->trees.find(name); found != index->trees.end())
+        return found->second ? &*found->second : nullptr;
+    auto &slot = index->trees[name];
+    const auto *copies = index->index->Find(name);
+    const auto bytes = copies && !copies->empty() ? index->index->Read(copies->front()) : std::nullopt;
+    if (bytes)
+        if (const auto file = core::gff4::File::Parse(*bytes))
+            slot = core::anb::TreeOf(*file);
+    return slot ? &*slot : nullptr;
+}
+
+// A text cell of a merged table's row by its ID; empty for none.
+std::string MergedText(const core::m2da::Merged *table, std::int64_t row, std::string_view column)
+{
+    if (table == nullptr)
+        return {};
+    const auto hash = core::GdaColumnHash(column);
+    const auto wanted = std::ranges::find(table->columns, hash, &core::GdaFile::Column::hash);
+    if (wanted == table->columns.end())
+        return {};
+    const auto at = static_cast<std::size_t>(wanted - table->columns.begin());
+    for (const auto &r : table->rows)
+        if (r.taken && r.id && *r.id == row && at < r.cells.size())
+            if (const auto *text = std::get_if<std::wstring>(&r.cells[at]))
+                return Utf8(*text);
+    return {};
+}
+
 // A merged table by its number in m2da_base (a worksheet's id): every table file the worksheet
 // takes, in the game's order, merged as the game merges them; kept on the index once made.
 const core::m2da::Merged *MergedOf(const dl_index *index, std::int64_t table)
@@ -1841,6 +1878,7 @@ extern "C"
             }
             auto out = std::make_unique<dl_character>();
             out->appearance = creature->appearance;
+            out->gender = creature->gender;
             out->model = Utf8(resolved->model);
             out->prefix = Utf8(resolved->prefix);
             out->headMorph = resolved->headMorph;
@@ -2168,6 +2206,48 @@ extern "C"
     float dl_morph_node_float(const dl_morph *morph, uint32_t at, uint32_t i)
     {
         return i < dl_morph_node_float_count(morph, at) ? morph->morph.nodes[at].floats[i].value : 0.0f;
+    }
+
+    int32_t dl_character_gender(const dl_character *character)
+    {
+        return character->gender;
+    }
+
+    int dl_anim_clip(const dl_index *index, int32_t appearance, int32_t gender, int32_t animation, char *out,
+                     size_t capacity)
+    {
+        return Guard([&]() -> int {
+            const auto *appearances = MergedOf(index, 2);
+            const auto *animations = MergedOf(index, 0);
+            if (appearances == nullptr || animations == nullptr)
+            {
+                Fail("no apr_base or animation tables");
+                return 0;
+            }
+            std::vector<const core::anb::Tree *> trees;
+            for (const auto *column : {"OverrideTree", "AmbientOverride", "ModelTree", "MovementTree", "OverlayTree",
+                                       "CombatModelTree", "CombatMoveTree"})
+            {
+                const auto name = MergedText(appearances, appearance, column);
+                if (name.empty())
+                    continue;
+                const core::anb::Tree *tree = nullptr;
+                if (gender == 2)
+                    tree = TreeNamed(index, Utf8(core::anb::FemaleTree(std::wstring(name.begin(), name.end()))));
+                if (tree == nullptr)
+                    tree = TreeNamed(index, name);
+                if (tree != nullptr)
+                    trees.push_back(tree);
+            }
+            const auto clip = core::anb::ClipOf(*animations, animation, trees);
+            if (!clip || clip->node == nullptr || clip->node->file.empty())
+                return 0;
+            const auto file = Utf8(clip->node->file);
+            if (file.size() + 1 > capacity)
+                return 0;
+            std::memcpy(out, file.c_str(), file.size() + 1);
+            return 1;
+        });
     }
 
 } // extern "C"

@@ -294,6 +294,7 @@ extern "C"
     void dl_character_free(dl_character *character);
     int dl_character_is_parts(const dl_character *character); // 1 for a humanoid built from parts
     int32_t dl_character_appearance(const dl_character *character);
+    int32_t dl_character_gender(const dl_character *character); // 1 male, 2 female, 3 other
     const char *dl_character_model(const dl_character *character); // a one-model creature's
     const char *dl_character_prefix(const dl_character *character); // "hm"
     const char *dl_character_head_morph(const dl_character *character);
@@ -315,6 +316,13 @@ extern "C"
     const char *dl_character_weapon_drawn(const dl_character *character, uint32_t at);
     // Its push off the body along +Y; bits 1 where sheathed, 2 where drawn.
     float dl_character_weapon_offset(const dl_character *character, uint32_t at, uint32_t *where);
+    // -- An animation's clip for a creature (core's anb::ClipOf): the file of the node its row of the
+    // animation tables (table 0) names, or its replacements', in the trees apr_base gives the
+    // appearance (a female's "_fem" tree where there is one). The order the engine looks in its
+    // trees is not read: the overrides first, then ModelTree, MovementTree, OverlayTree, then the
+    // combat trees. 1 with the file in `out`, 0 for none.
+    int dl_anim_clip(const dl_index *index, int32_t appearance, int32_t gender, int32_t animation, char *out,
+                     size_t capacity);
     // A full-face helmet's eyes for an eyes model (core's FullFaceEyes).
     int dl_full_face_eyes(const char *eyes, char *out, size_t capacity);
 

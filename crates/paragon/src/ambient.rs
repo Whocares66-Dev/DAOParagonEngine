@@ -11,22 +11,12 @@
 //! (frequency 3.5), each an action `id.loops` (1.02: the pause twice; 640 to 644 the one-shot
 //! pausetwitch_v1 to v5), and back to the pause after. Paragon runs no scripts yet, so it does
 //! the same here. Not read: how often the engine raises AMBIENT_CONTINUE (a batch every 6 to 14 s
-//! here), and an animation's clip by its tree (only the default pattern's animations are named
-//! here, from lib-agent-2's reading of humanoid.anb, until core reads blend trees).
+//! here). An animation's clip is its node in the creature's trees (core's anb::ClipOf, DAOLib
+//! #163, through the shim's `Index::anim_clip`), in an order of trees not yet read.
 
 use bevy::prelude::*;
 use std::collections::VecDeque;
 use std::time::Duration;
-
-/// The clip an animation of the default pattern plays, by its anim_base ID (humanoid.anb's node
-/// for it, read by lib-agent-2): 1 the pause, 640 to 644 the twitches.
-pub fn clip_of(id: i32) -> Option<String> {
-    match id {
-        1 => Some("mh_m.p.ani".into()),
-        640..=644 => Some(format!("mh_m.mov_tw_v{}.ani", id - 639)),
-        _ => None,
-    }
-}
 
 /// A pattern's actions as (anim_base ID, how many times): `id.loops`, 1.02 the pause twice, a
 /// whole number once; a negative one (a placeable's) left out.

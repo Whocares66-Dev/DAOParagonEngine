@@ -1686,6 +1686,8 @@ struct Creature {
     models: Vec<String>,
     /// Its row of apr_base, when it is a template.
     appearance: Option<i32>,
+    /// 1 male, 2 female, 3 other.
+    gender: i32,
     drawn: usize,
     /// Its skeleton's rest translations as posed (the face's the head's), for its clips.
     rest: bevy::platform::collections::HashMap<String, Vec3>,
@@ -1710,6 +1712,7 @@ fn spawn_creature(
     // other name is one model.
     let mut assembly = Assembly::default();
     let mut appearance = None;
+    let mut gender = 1;
     let mut weapons: Vec<(String, String, f32)> = Vec::new();
     let mut models = vec![file.to_owned()];
     // How many of the models are the body's; the head's parts follow.
@@ -1724,6 +1727,7 @@ fn spawn_creature(
                     }
                 }
                 appearance = parts.appearance;
+                gender = parts.gender;
                 weapons = parts.weapons.clone();
                 models = parts.skeleton.into_iter().chain(parts.pieces).collect();
                 if let Some(head) = parts.head {
@@ -1814,6 +1818,7 @@ fn spawn_creature(
     Creature {
         models,
         appearance,
+        gender,
         drawn,
         rest: assembly.translations.into_iter().collect(),
     }
@@ -1958,14 +1963,17 @@ pub fn spawn_area(
                 })
                 .clone()
         };
-        let Some(pause) = make(crate::ambient::clip_of(1).expect("the pause's clip")) else {
+        // Each animation's clip from the creature's trees (core's anb::ClipOf): 1 the pause.
+        let appearance = built.appearance.unwrap_or(1);
+        let clip_of = |id: i32| install.0.anim_clip(appearance, built.gender, id);
+        let Some(pause) = clip_of(1).and_then(&mut make) else {
             continue;
         };
         let mut chosen = vec![pause];
         let mut actions = Vec::new();
         if ambient_on {
             for (id, times) in crate::ambient::actions(&install.0, pattern) {
-                if let Some(made) = crate::ambient::clip_of(id).and_then(&mut make) {
+                if let Some(made) = clip_of(id).and_then(&mut make) {
                     chosen.push(made);
                     actions.push((chosen.len() - 1, times));
                 }
