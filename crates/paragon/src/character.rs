@@ -15,8 +15,15 @@
 //! - the head is the template's HeadMorph: its parts are the head, hair, eyes
 //!   and lashes models, and its mesh nodes' vertices are placed again.
 //!
-//! Not read yet: which slots hide which, where weapons attach, what a body with
-//! no chest item wears, the morph's textures and the tints.
+//! Weapons hang from the body's prop nodes: the base item's row of bitm_base
+//! names where it is worn (WearR, WearL) and wielded (WieldR, WieldL) as a
+//! number; wielded, 14 is Prop01 in the right hand, 15 Prop02 in the left and
+//! 16 Prop03 on the left forearm (lib-agent: the clips animate exactly those);
+//! worn, the number is taken for the prop of that number (a sword's 5 at the
+//! hip, a shield's 8 on the back), lib-agent's guess, the exe's table unread.
+//!
+//! Not read yet: which slots hide which, what a body with no chest item wears,
+//! the morph's own textures and parameters.
 
 use daolib_sys::{Gff3, Index, Morph};
 
@@ -34,8 +41,8 @@ pub struct CharacterParts {
     pub skeleton: Option<String>,
     /// The other armour pieces, skinned to the skeleton's bones by name.
     pub pieces: Vec<String>,
-    /// Weapons and shields, not yet attached (where is not read).
-    pub weapons: Vec<String>,
+    /// Weapons and shields: each model and the prop node it hangs from, sheathed.
+    pub weapons: Vec<(String, String)>,
     /// The head's morph: its parts' models and vertices.
     pub head: Option<Morph>,
     /// What could not be resolved, for the log.
@@ -46,8 +53,24 @@ fn model_exists(install: &Index, name: &str) -> bool {
     install.read(&format!("{name}.mmh")).is_ok()
 }
 
-/// One equipped item's model: (its name, whether it is armour).
-fn item_model(install: &Index, prefix: &str, uti: &str) -> Result<(String, bool), String> {
+/// The prop node an item hangs from, sheathed: its base item's WearR, else WearL, taken for a prop
+/// number (lib-agent's guess; the exe's table from the number to the node is not read).
+fn worn_prop(install: &Index, base: i32) -> Option<String> {
+    ["WearR", "WearL"]
+        .iter()
+        .filter_map(|column| {
+            install
+                .table_cell("bitm_base.gda", base, column)
+                .ok()
+                .and_then(|c| c.number())
+        })
+        .map(|n| n as i32)
+        .find(|n| *n > 0)
+        .map(|n| format!("prop{n:02}"))
+}
+
+/// One equipped item's model: (its name, whether it is armour, its base item).
+fn item_model(install: &Index, prefix: &str, uti: &str) -> Result<(String, bool, i32), String> {
     let item = install
         .read(&format!("{uti}.uti"))
         .and_then(|b| Gff3::parse(&b))
@@ -76,7 +99,7 @@ fn item_model(install: &Index, prefix: &str, uti: &str) -> Result<(String, bool)
         format!("w_{kind}_{sub}{var}_0")
     };
     if model_exists(install, &name) {
-        Ok((name, armour))
+        Ok((name, armour, base))
     } else {
         Err(format!("{uti}: no model {name}"))
     }
@@ -117,9 +140,14 @@ pub fn assemble(install: &Index, utc: &str) -> Result<CharacterParts, String> {
             continue;
         };
         match item_model(install, &prefix, &uti) {
-            Ok((name, true)) if name.starts_with(&format!("{prefix}_arm_")) => parts.skeleton = Some(name),
-            Ok((name, true)) => parts.pieces.push(name),
-            Ok((name, false)) => parts.weapons.push(name),
+            Ok((name, true, _)) if name.starts_with(&format!("{prefix}_arm_")) => parts.skeleton = Some(name),
+            Ok((name, true, _)) => parts.pieces.push(name),
+            Ok((name, false, base)) => match worn_prop(install, base) {
+                Some(prop) => parts.weapons.push((name, prop)),
+                None => parts
+                    .notes
+                    .push(format!("{name}: base item {base} names no worn place")),
+            },
             Err(note) => parts.notes.push(note),
         }
     }
@@ -150,7 +178,7 @@ mod tests {
         println!("{parts:#?}");
         // lib-agent's reading: the chest is hm_arm_medd_0, the sword w_lsw_ls03a_0.
         assert_eq!(parts.skeleton.as_deref(), Some("hm_arm_medd_0"));
-        assert!(parts.weapons.iter().any(|w| w == "w_lsw_ls03a_0"));
+        assert!(parts.weapons.iter().any(|(w, _)| w == "w_lsw_ls03a_0"));
         assert!(parts.head.as_ref().is_some_and(|m| !m.parts.is_empty()));
     }
 }

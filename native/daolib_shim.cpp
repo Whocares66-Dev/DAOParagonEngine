@@ -256,7 +256,7 @@ struct dl_gff3
 struct dl_morph
 {
     core::morph::Morph morph;
-    std::vector<std::string> parts, names;
+    std::vector<std::string> parts, names, tints;
 };
 
 struct dl_image
@@ -1601,6 +1601,8 @@ extern "C"
                 out->parts.push_back(Utf8(p));
             for (const auto &n : out->morph.nodes)
                 out->names.push_back(Utf8(n.name));
+            for (const auto &t : out->morph.tints)
+                out->tints.push_back(Utf8(t));
             return out.release();
         });
     }
@@ -1608,6 +1610,16 @@ extern "C"
     void dl_morph_free(dl_morph *morph)
     {
         delete morph;
+    }
+
+    uint32_t dl_morph_tint_count(const dl_morph *morph)
+    {
+        return static_cast<uint32_t>(morph->tints.size());
+    }
+
+    const char *dl_morph_tint(const dl_morph *morph, uint32_t at)
+    {
+        return at < morph->tints.size() ? morph->tints[at].c_str() : "";
     }
 
     uint32_t dl_morph_part_count(const dl_morph *morph)

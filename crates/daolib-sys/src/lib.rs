@@ -248,6 +248,8 @@ pub mod ffi {
         ) -> i32;
         pub fn dl_morph_parse(data: *const u8, len: usize) -> *mut Morph;
         pub fn dl_morph_free(morph: *mut Morph);
+        pub fn dl_morph_tint_count(morph: *const Morph) -> u32;
+        pub fn dl_morph_tint(morph: *const Morph, at: u32) -> *const c_char;
         pub fn dl_morph_part_count(morph: *const Morph) -> u32;
         pub fn dl_morph_part(morph: *const Morph, at: u32) -> *const c_char;
         pub fn dl_morph_node_count(morph: *const Morph) -> u32;
@@ -1270,6 +1272,8 @@ impl Gff3 {
 #[derive(Clone, Debug)]
 pub struct Morph {
     pub parts: Vec<String>,
+    /// Its tint files by slot: [0] skin, [2] eyes, [3] hair, [10] and [11] stubble; "" for none.
+    pub tints: Vec<String>,
     pub meshes: Vec<(String, Vec<[f32; 4]>)>,
 }
 
@@ -1282,6 +1286,9 @@ impl Morph {
         let parts = (0..unsafe { ffi::dl_morph_part_count(raw) })
             .map(|i| text(unsafe { ffi::dl_morph_part(raw, i) }))
             .collect();
+        let tints = (0..unsafe { ffi::dl_morph_tint_count(raw) })
+            .map(|i| text(unsafe { ffi::dl_morph_tint(raw, i) }))
+            .collect();
         let meshes = (0..unsafe { ffi::dl_morph_node_count(raw) })
             .filter_map(|i| {
                 let mut p: *const f32 = std::ptr::null();
@@ -1293,6 +1300,6 @@ impl Morph {
             })
             .collect();
         unsafe { ffi::dl_morph_free(raw) };
-        Ok(Self { parts, meshes })
+        Ok(Self { parts, tints, meshes })
     }
 }

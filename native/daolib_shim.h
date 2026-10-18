@@ -277,6 +277,10 @@ extern "C"
 
     dl_morph *dl_morph_parse(const uint8_t *data, size_t len);
     void dl_morph_free(dl_morph *morph);
+    // Its tint files by slot (core's Morph::tints): [0] skin, [2] eyes, [3] hair, [10] and [11]
+    // stubble, as lib-agent read the names; "" for an empty slot.
+    uint32_t dl_morph_tint_count(const dl_morph *morph);
+    const char *dl_morph_tint(const dl_morph *morph, uint32_t at);
     uint32_t dl_morph_part_count(const dl_morph *morph);
     const char *dl_morph_part(const dl_morph *morph, uint32_t at); // "" for an empty slot
     uint32_t dl_morph_node_count(const dl_morph *morph);

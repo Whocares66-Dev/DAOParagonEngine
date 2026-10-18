@@ -516,6 +516,45 @@ impl Loader<'_> {
         handle
     }
 
+    /// A material tinted as its family colours it, baked (convert.rs): HairAlpha.mat's hair cards
+    /// from their packed texture, Face.mat's surfaces from their diffuse texture and tint mask.
+    /// None for another family, or a texture that doesn't read.
+    fn tinted_material(&mut self, name: &str, tint: &[Vec4; 10]) -> Option<Handle<StandardMaterial>> {
+        let lower = name.to_ascii_lowercase();
+        let key = lower.strip_suffix(".mao").unwrap_or(&lower).to_owned();
+        let object = self.object(&key)?;
+        let read = |slot: &str| {
+            object.texture(slot).and_then(|t| {
+                let file = if t.to_ascii_lowercase().ends_with(".dds") {
+                    t.to_owned()
+                } else {
+                    format!("{t}.dds")
+                };
+                self.install.read(&file).ok()
+            })
+        };
+        let (image, alpha_mode) = match object.definition.as_str() {
+            "hairalpha.mat" => (
+                convert::tinted_hair(&read("mml_tpackedtexture")?, tint).ok()?,
+                AlphaMode::Mask(0.5),
+            ),
+            "face.mat" => (
+                convert::tinted_face(&read("mml_tdiffuse")?, &read("mml_ttintmask")?, tint).ok()?,
+                AlphaMode::Opaque,
+            ),
+            _ => return None,
+        };
+        Some(self.standard.add(StandardMaterial {
+            base_color_texture: Some(self.images.add(image)),
+            perceptual_roughness: 0.7,
+            reflectance: 0.2,
+            alpha_mode,
+            double_sided: true,
+            cull_mode: None,
+            ..default()
+        }))
+    }
+
     /// A stand-in for a family not yet ported: Bevy's StandardMaterial with the diffuse texture,
     /// alpha tested where the definition's name says so.
     fn standard_material(&mut self, key: &str, object: Option<&MaterialObject>) -> Handle<StandardMaterial> {
@@ -1089,6 +1128,8 @@ pub fn spawn_level(
 struct Assembly {
     bones: HashMap<String, Entity>,
     places: HashMap<String, Vec<[f32; 4]>>,
+    /// The tints by the part they colour, the model's name in lower case.
+    tints: HashMap<String, [Vec4; 10]>,
 }
 
 /// A model's node tree spawned under `parent`, skinned where its mesh nodes use bones: each such
@@ -1167,7 +1208,15 @@ fn spawn_model_tree(
             handle = loader.meshes.add(morphed);
         }
         drawn += 1;
-        let materials = loader.materials(&mesh.material, None, lighting);
+        let mut materials = loader.materials(&mesh.material, None, lighting);
+        // A part's tint, on its face- and hair-shader surfaces: their colour baked into a texture
+        // for the stand-in material both paths draw them with, until those families are ported.
+        if let Some(tint) = assembly.tints.get(&file.to_ascii_lowercase())
+            && let Some(tinted) = loader.tinted_material(&mesh.material, tint)
+        {
+            materials.vanilla = Vanilla::Standard(tinted.clone());
+            materials.enhanced = tinted;
+        }
         let mut entity = commands.entity(entities[i]);
         entity.insert((Mesh3d(handle), materials));
         if mesh.bones_used.is_empty() {
@@ -1260,14 +1309,35 @@ pub fn spawn_character(
     // other name is one model.
     let mut assembly = Assembly::default();
     let mut appearance = None;
+    let mut weapons: Vec<(String, String)> = Vec::new();
     let mut models = vec![file.clone()];
     if install.0.read(&format!("{file}.utc")).is_ok() {
         match crate::character::assemble(&install.0, &file) {
             Ok(parts) => {
                 info!("{file}: {parts:?}");
                 appearance = parts.appearance;
+                weapons = parts.weapons.clone();
                 models = parts.skeleton.into_iter().chain(parts.pieces).collect();
                 if let Some(head) = parts.head {
+                    // The morph's tints by the part they colour: by the part's name, as lib-agent read
+                    // the slots (0 skin for the head, 2 eyes, 3 hair).
+                    for part in head.parts.iter().filter(|p| !p.is_empty()) {
+                        let lower = part.to_ascii_lowercase();
+                        let slot = if lower.contains("_har_") {
+                            3
+                        } else if lower.contains("_uem_") {
+                            2
+                        } else if lower.contains("_uhm_") || lower.contains("_uhf_") || lower.contains("_hed_") {
+                            0
+                        } else {
+                            continue;
+                        };
+                        if let Some(name) = head.tints.get(slot).filter(|t| !t.is_empty())
+                            && let Ok(tint) = install.0.read(&format!("{name}.tnt")).and_then(|b| convert::tint(&b))
+                        {
+                            assembly.tints.insert(lower, tint);
+                        }
+                    }
                     models.extend(head.parts.into_iter().filter(|p| !p.is_empty()));
                     assembly.places = head
                         .meshes
@@ -1346,5 +1416,28 @@ pub fn spawn_character(
             i == 0,
         );
     }
-    info!("character {file} at {at:?}: {} models, {drawn} meshes", models.len());
+    // Weapons, sheathed: each model's tree under the body's prop node it hangs from.
+    for (weapon, prop) in &weapons {
+        let Some(&node) = assembly.bones.get(prop) else {
+            warn!("{weapon}: the body has no {prop}");
+            continue;
+        };
+        let mut own = Assembly::default();
+        drawn += spawn_model_tree(
+            &mut loader,
+            &mut commands,
+            &mut bindposes,
+            node,
+            weapon,
+            &lighting,
+            None,
+            &mut own,
+            true,
+        );
+    }
+    info!(
+        "character {file} at {at:?}: {} models, {} weapons, {drawn} meshes",
+        models.len(),
+        weapons.len()
+    );
 }
