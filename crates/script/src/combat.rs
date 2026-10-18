@@ -35,6 +35,40 @@ pub struct Tactic {
     pub param: i32,
 }
 
+/// script.ldf's `EVENT_TYPE_LOAD_TACTICS_PRESET`.
+const LOAD_TACTICS_PRESET: i32 = 83;
+
+/// A creature's cast record as `SetAbilityResult` fills it (the exe's 0x50-byte record behind
+/// creature+0xB54: DAOLib dev/script_commands/spells_combat.md).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CastRecord {
+    /// Its current command's int 0, the ability (+0).
+    pub ability: i32,
+    /// nResistanceCheckResult (+8), ABILITY_CAST_IMPACT's int 1.
+    pub resistance: i32,
+    /// nProjectileTarget (+0x40); what reads it is not read.
+    pub projectile_target: i32,
+}
+
+/// An enemy's threat changed, as `UpdateThreatTable` (0x00741D80, DAOLib
+/// dev/script_commands/threatsystem.md) changes the table: an entry's threat never below 0; a
+/// new enemy appended with its change (at least 0), but at 5 entries only if its change is at
+/// least the fifth's; then sorted, most hated first, and, if there were more than 5 before, the
+/// entry at the old size's last index erased (the exe's cap, off by one: the table reaches 6, and a
+/// 7th newcomer erases the 6th-ranked, not itself). The exe's sort is not stable; this one is.
+pub(crate) fn update_threat(table: &mut Vec<(u32, f32)>, enemy: u32, change: f32) {
+    let n = table.len();
+    match table.iter().rposition(|e| e.0 == enemy) {
+        Some(i) => table[i].1 = (table[i].1 + change).max(0.0),
+        None if n == 5 && change < table[4].1 => return,
+        None => table.push((enemy, change.max(0.0))),
+    }
+    table.sort_by(|a, b| b.1.total_cmp(&a.1));
+    if n > 5 {
+        table.remove(n - 1);
+    }
+}
+
 /// What a creature keeps of a fight and of its party life besides its properties.
 #[derive(Clone, Debug, Default)]
 pub struct CreatureData {
@@ -45,9 +79,12 @@ pub struct CreatureData {
     pub cooldowns: HashMap<(i32, String), f64>,
     /// Its perception list, in the order perceived (perception.rs, `TriggerPerception`).
     pub perceived: Vec<u32>,
-    /// Whether each one perceived was hostile when last announced (APPEAR), so a change of
-    /// hostility is announced again (perception.rs).
+    /// Whether each one perceived was hostile when last announced (APPEAR) (perception.rs).
     pub announced: HashMap<u32, bool>,
+    /// Those perceived whose hostility a change of group or of group hostility may have changed,
+    /// to be announced again at the next perception update (the exe's pending list, +0xC28:
+    /// DAOLib dev/script_commands/reaction.md).
+    pub pending: Vec<u32>,
     /// How far it perceives newcomers, in metres; 0 for perception.rs's default (the engine's
     /// source of the value is not read). The host sets it.
     pub perception_range: f32,
@@ -67,6 +104,8 @@ pub struct CreatureData {
     pub attack: crate::attack::AttackRecord,
     /// The milliseconds counted toward its next regeneration step (properties.rs).
     pub regenerate_ms: f32,
+    /// Its cast record, as `SetAbilityResult` last filled it.
+    pub cast: Option<CastRecord>,
     /// Its modal (sustained) abilities switched on, as `Engine_SetModalAbilityGUI` set them
     /// (effect_upkeep_h's upkeep effect does on its apply and its removal); read by
     /// `IsModalAbilityActive`.
@@ -81,13 +120,24 @@ pub(crate) fn property(o: &crate::world::Object, property: i32, kind: i32) -> f3
     crate::properties::get(&crate::properties::Rows::new(), o, property, kind)
 }
 
-/// Whether `b` is hostile to `a`: `b`'s reaction override where set, else their groups'.
+/// Whether `a` and `b` are hostile, as the exe's IsObjectHostile (0x0064B900, DAOLib
+/// dev/script_commands/reaction.md) answers it: never unless both are creatures; of different
+/// groups, where either has a reaction override (SetReactionOverride), hostile if either's is 1
+/// exactly; else, and always within one group, their groups' hostility.
 pub fn hostile_to(world: &World, a: u32, b: u32) -> bool {
-    let group = |id| world.get(id).and_then(|o| o.state.get("group")).copied().unwrap_or(0);
-    match world.get(b).and_then(|o| o.state.get("reaction_override")) {
-        Some(&v) if v >= 0 => v != 0,
-        _ => world.hostile(group(a), group(b)),
+    let (Some(x), Some(y)) = (world.get(a), world.get(b)) else {
+        return false;
+    };
+    if x.kind != ObjectType::Creature || y.kind != ObjectType::Creature {
+        return false;
     }
+    let group = |o: &crate::world::Object| o.state.get("group").copied().unwrap_or(0);
+    let over = |o: &crate::world::Object| o.state.get("reaction_override").copied();
+    let (gx, gy) = (group(x), group(y));
+    if gx != gy && (over(x).is_some() || over(y).is_some()) {
+        return over(x) == Some(1) || over(y) == Some(1);
+    }
+    world.hostile(gx, gy)
 }
 
 impl Functions<'_> {
@@ -119,6 +169,41 @@ impl Functions<'_> {
 
     fn creature_data_mut(&mut self, o: u32) -> Option<&mut CreatureData> {
         self.world.get_mut(o).map(|o| &mut o.creature)
+    }
+
+    /// A creature's own data; none for any other object (the exe's handlers find the creature
+    /// with `GetCreatureById`, null for anything else).
+    fn creature_only_mut(&mut self, o: u32) -> Option<&mut CreatureData> {
+        self.world
+            .get_mut(o)
+            .filter(|o| o.kind == ObjectType::Creature)
+            .map(|o| &mut o.creature)
+    }
+
+    fn is_creature(&self, o: u32) -> bool {
+        self.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature)
+    }
+
+    /// Whether a creature has a tactic at `index`, counted from 1 to its number of tactics (the
+    /// exe's entry by index, 0x007ADCF0, takes index - 1 unsigned).
+    fn has_tactic(&self, o: u32, index: i32) -> bool {
+        self.is_creature(o)
+            && self
+                .creature_data(o)
+                .is_some_and(|c| (1..=c.num_tactics).contains(&index))
+    }
+
+    /// Whether `SetTacticEntry` takes a tactic (0x006615F0, DAOLib
+    /// dev/script_commands/Party.md): the FollowerAI column non-zero at the condition's row of
+    /// TacticsConditions (137), at its ConditionBase's row of the base conditions (139), at the
+    /// target type's row of 140 and at the command type's of 141. The exe's further test of the
+    /// command against the creature's abilities and items (0x007B0040, its lists not read) is not
+    /// made. With no tables at hand every tactic is taken.
+    fn tactic_allowed(&self, t: &Tactic) -> bool {
+        let Some(d) = self.data else { return true };
+        let ai = |table: i32, row: i32| d.m2da_int(table, "FollowerAI", row, "").unwrap_or(0) != 0;
+        let base = d.m2da_int(137, "ConditionBase", t.condition, "").unwrap_or(0);
+        ai(137, t.condition) && ai(139, base) && ai(140, t.target_type) && ai(141, t.command)
     }
 
     /// Whether a creature perceives a hostile, living one.
@@ -227,32 +312,27 @@ impl Functions<'_> {
                 m.push(Value::Float(v));
             }
             204 => {
-                // An enemy's threat changed, the table kept most hated first (an entry that
-                // falls to 0 or below is kept: whether the engine drops it is not read).
+                // UpdateThreatTable (0x00741D80, DAOLib dev/script_commands/threatsystem.md), on a
+                // creature alone; the enemy is not checked (an invalid one is an entry too).
                 let o = m.pop_object()?;
                 let enemy = m.pop_object()?;
                 let change = m.pop_float()?;
-                if self.world.get(enemy).is_none() {
-                    return Ok(());
-                }
-                if let Some(c) = self.creature_data_mut(o) {
-                    match c.threat.iter_mut().find(|e| e.0 == enemy) {
-                        Some(e) => e.1 += change,
-                        None => c.threat.push((enemy, change)),
-                    }
-                    c.threat.sort_by(|a, b| b.1.total_cmp(&a.1));
+                if let Some(c) = self.creature_only_mut(o) {
+                    update_threat(&mut c.threat, enemy, change);
                 }
             }
             202 => {
+                // ClearThreatTable (0x00673030): emptied, no event.
                 let o = m.pop_object()?;
-                if let Some(c) = self.creature_data_mut(o) {
+                if let Some(c) = self.creature_only_mut(o) {
                     c.threat.clear();
                 }
             }
             203 => {
+                // ClearEnemyThreat (0x00741900): the enemy's entry erased; the rest not sorted again.
                 let o = m.pop_object()?;
                 let enemy = m.pop_object()?;
-                if let Some(c) = self.creature_data_mut(o) {
+                if let Some(c) = self.creature_only_mut(o) {
                     c.threat.retain(|e| e.0 != enemy);
                 }
             }
@@ -444,22 +524,59 @@ impl Functions<'_> {
                 m.push(Value::Int(v));
             }
             773 => {
+                // SetNumTactics (0x0066D600, Party.md): a creature's tactics resized to n, those past
+                // it deleted, no clamp; bSendNotification's notice of new slots is the interface's.
+                // The exe takes a negative n unsigned, a resize past memory (inferred: a fault);
+                // here it changes nothing.
                 let o = m.pop_object()?;
                 let n = m.pop_int()?;
-                m.pop_int()?; // bSendNotification: the interface's
-                if let Some(c) = self.creature_data_mut(o) {
-                    c.num_tactics = n.max(0);
+                m.pop_int()?;
+                if let Some(c) = self.creature_only_mut(o)
+                    && n >= 0
+                {
+                    c.num_tactics = n;
+                    c.tactics.retain(|&i, _| i <= n);
                 }
             }
-            366 | 367 => {
+            367 => {
+                // AddTacticPresetID (0x007AF4E0): any id, once, on a creature.
                 let o = m.pop_object()?;
                 let preset = m.pop_int()?;
-                if let Some(c) = self.creature_data_mut(o) {
-                    if command == 366 {
-                        c.tactic_preset = preset;
-                    } else if !c.tactic_presets.contains(&preset) {
-                        c.tactic_presets.push(preset);
-                    }
+                if let Some(c) = self.creature_only_mut(o)
+                    && !c.tactic_presets.contains(&preset)
+                {
+                    c.tactic_presets.push(preset);
+                }
+            }
+            366 => {
+                // SetTacticPresetID (0x007ADB40, Party.md): only a preset AddTacticPresetID added.
+                // Every tactic is reset (enabled, the rest 0), EVENT_TYPE_LOAD_TACTICS_PRESET (83)
+                // delivered at once to the creature (object 0 the creature, int 0 the preset) for
+                // its scripts to fill them, and only then is the preset its own.
+                let o = m.pop_object()?;
+                let preset = m.pop_int()?;
+                let Some(c) = self.creature_only_mut(o).filter(|c| c.tactic_presets.contains(&preset)) else {
+                    return Ok(());
+                };
+                for i in 1..=c.num_tactics {
+                    c.tactics.insert(
+                        i,
+                        Tactic {
+                            enabled: true,
+                            ..Tactic::default()
+                        },
+                    );
+                }
+                let mut e = crate::events::EventData::new(LOAD_TACTICS_PRESET);
+                e.creator = o;
+                e.target = o;
+                e.objects = vec![o];
+                e.ints = vec![preset];
+                if let Err(error) = self.run_on_object(o, e) {
+                    self.log.push(format!("LOAD_TACTICS_PRESET of {o}: {error}"));
+                }
+                if let Some(c) = self.creature_only_mut(o) {
+                    c.tactic_preset = preset;
                 }
             }
             774..=778 => {
@@ -475,17 +592,30 @@ impl Functions<'_> {
                 }));
             }
             372 | 373 => {
-                // The party member a per-follower tactic targets: SetTacticEntry sets none.
-                m.pop_object()?;
-                m.pop_int()?;
-                m.push(Value::Object(OBJECT_INVALID));
+                // GetTacticTargetObject, GetTacticConditionObject (Party.md): the objects a
+                // per-follower tactic names, which SetTacticEntry sets none of (an entry's first
+                // value, from its constructor, is not read: none). Out of range, or not a creature,
+                // the target's handler answers object 0, not OBJECT_INVALID (`xor esi,esi`); the
+                // condition's OBJECT_INVALID.
+                let o = m.pop_object()?;
+                let index = m.pop_int()?;
+                let none = if command == 372 && !self.has_tactic(o, index) {
+                    0
+                } else {
+                    OBJECT_INVALID
+                };
+                m.push(Value::Object(none));
             }
             374 => {
+                // GetTacticCommandItemTag: the item's tag, which SetTacticEntry does not set; "".
                 m.pop_object()?;
                 m.pop_int()?;
                 m.push(Value::String("".into()));
             }
             319 => {
+                // SetTacticEntry (0x006615F0, Party.md): the index counted from 1, within the
+                // creature's number of tactics; a tactic its tables refuse (tactic_allowed) is
+                // silently not set. The preset is not marked changed.
                 let o = m.pop_object()?;
                 let index = m.pop_int()?;
                 let t = Tactic {
@@ -495,27 +625,38 @@ impl Functions<'_> {
                     command: m.pop_int()?,
                     param: m.pop_int()?,
                 };
-                if let Some(c) = self.creature_data_mut(o) {
+                if self.has_tactic(o, index)
+                    && self.tactic_allowed(&t)
+                    && let Some(c) = self.creature_only_mut(o)
+                {
                     c.tactics.insert(index, t);
                 }
             }
 
             // Weapons and appearance.
             354 => {
-                // WEAPONSTYLE_NONE: items are not equipped yet (items.rs).
-                m.pop_object()?;
-                m.push(Value::Int(0));
+                // GetWeaponStyle (0x00668A20 to 0x006A3C30, DAOLib dev/script_commands/
+                // spells_combat.md): the style of its combat animation set, 0 for anything not a
+                // creature. The set is not kept: it is taken from the weapons in hand (items.rs).
+                let o = m.pop_object()?;
+                m.push(Value::Int(self.weapon_style(o)));
             }
-            693 | 701 | 703 | 699 | 700 => {
+            700 => {
+                // DEPRECATED_GetCreatureStrengthModifier (0x0066A490, spells_combat.md): computes
+                // nothing; 0 for a creature (which has its stats), -1 for anything else.
+                let o = m.pop_object()?;
+                m.push(Value::Int(if self.is_creature(o) { 0 } else { -1 }));
+            }
+            693 | 701 | 703 | 699 => {
                 // GetWeaponAttackRating, GetWeaponStrengthModifier, GetWeaponArmorPenetration,
-                // GetWeaponBaseDamage, DEPRECATED_GetCreatureStrengthModifier: read from the
+                // GetWeaponBaseDamage: read from the
                 // attacker's combat interaction data (their doc comments), which only an attack
                 // under way has; no attack is made and no weapon equipped, so 0 (rules_h's
                 // Rules_GetWeapon* take them as the weapon's own, nothing for none).
                 for _ in 0..arity(command).expect("listed") {
                     m.pop()?;
                 }
-                m.push(if command == 699 || command == 700 {
+                m.push(if command == 699 {
                     Value::Int(0)
                 } else {
                     Value::Float(0.0)
@@ -559,10 +700,12 @@ impl Functions<'_> {
 
             // Death and bodies.
             184 => {
-                // FALSE for a party member (its doc comment); else the template's NoPermDeath
-                // turned round, where the host gives it ("no_perm_death").
+                // GetCanDiePermanently (0x006645A0, spells_combat.md): a creature not in the party
+                // pool whose template's NoPermDeath (+0xBD8, where the host gives it:
+                // "no_perm_death") is 0; anything not a creature FALSE. Death is not consulted.
                 let o = m.pop_object()?;
-                let can = !crate::party::in_party(self.world, o)
+                let can = self.is_creature(o)
+                    && !crate::party::pool(self.world).contains(&o)
                     && self
                         .world
                         .get(o)
@@ -589,11 +732,27 @@ impl Functions<'_> {
                 }
             }
 
+            715 => {
+                // SetAbilityResult (0x0065E050, spells_combat.md): the creature's cast record
+                // takes its current command's ability and the two results, which the impact's
+                // ABILITY_CAST_IMPACT gives back (ability.rs's cast_impact). Nothing for anything
+                // not a creature or a creature with no command under way.
+                let o = m.pop_object()?;
+                let resistance = m.pop_int()?;
+                let projectile_target = m.pop_int()?;
+                if let Some(x) = self.world.get_mut(o).filter(|x| x.kind == ObjectType::Creature)
+                    && let Some(current) = x.current.as_ref()
+                {
+                    x.creature.cast = Some(CastRecord {
+                        ability: current.ints.first().copied().unwrap_or(0),
+                        resistance,
+                        projectile_target,
+                    });
+                }
+            }
             // Combat and animation not played yet: their arguments taken, nothing done.
-            // SetBodybagDecayDelay, PlayAdditiveAnimation,
-            // SetAbilityResult (61 shipped scripts report an ability's resistance check and
-            // projectile target to the engine with it; abilities are not played yet).
-            698 | 196 | 715 => {
+            // SetBodybagDecayDelay, PlayAdditiveAnimation.
+            698 | 196 => {
                 for _ in 0..arity(command).expect("listed") {
                     m.pop()?;
                 }
@@ -980,6 +1139,7 @@ pub(crate) mod tests {
             value: 0,
             ability: 0,
             applied: Vec::new(),
+            pending_effects: Vec::new(),
         });
         world.get_mut(holder).unwrap().inventory.push(id);
         id
@@ -1020,5 +1180,115 @@ pub(crate) mod tests {
         // A bag destroyed is no longer its creature's.
         w.destroy(bag);
         assert_eq!(call(&mut w, c, 827, &[O(c)]), [O(OBJECT_INVALID)]);
+    }
+
+    #[test]
+    fn the_threat_tables_cap_and_floor() {
+        // UpdateThreatTable as threatsystem.md reads the exe (0x00741D80).
+        let mut t = Vec::new();
+        for (enemy, threat) in [(1, 5.0), (2, 4.0), (3, 3.0), (4, 2.0), (5, 1.0)] {
+            update_threat(&mut t, enemy, threat);
+        }
+        // At 5, a newcomer below the fifth is not taken; one at least as much is, to 6.
+        update_threat(&mut t, 6, 0.5);
+        assert_eq!(t.len(), 5);
+        update_threat(&mut t, 6, 1.0);
+        assert_eq!(t.len(), 6);
+        // At 6 a newcomer goes in and the 6th-ranked out, whoever is lowest.
+        update_threat(&mut t, 7, 0.1);
+        assert_eq!(t.iter().map(|e| e.0).collect::<Vec<_>>(), [1, 2, 3, 4, 5, 7]);
+        // An update at 6 erases the 6th-ranked: back to 5.
+        update_threat(&mut t, 1, -100.0);
+        assert_eq!(t.iter().map(|e| e.0).collect::<Vec<_>>(), [2, 3, 4, 5, 7]);
+        // A threat never below 0; a negative change for a newcomer is a 0 entry.
+        let mut t = Vec::new();
+        update_threat(&mut t, 9, -3.0);
+        assert_eq!(t, [(9, 0.0)]);
+    }
+
+    #[test]
+    fn threat_on_a_creature_alone_the_enemy_unchecked() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let p = w.add(ObjectType::Placeable, "p", "p", w.module(), [0.0; 3]);
+        call(&mut w, c, 204, &[O(c), O(OBJECT_INVALID), F(2.0)]);
+        assert_eq!(call(&mut w, c, 201, &[O(c)]), [I(1)]);
+        assert_eq!(call(&mut w, c, 198, &[O(c), O(OBJECT_INVALID)]), [F(2.0)]);
+        call(&mut w, c, 204, &[O(p), O(c), F(2.0)]);
+        assert_eq!(call(&mut w, c, 201, &[O(p)]), [I(0)]);
+        assert_eq!(call(&mut w, c, 199, &[O(c), I(-1)]), [F(0.0)]);
+    }
+
+    #[test]
+    fn tactics_counted_from_one_presets_loaded() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let entry = |i: i32| [O(c), I(i), I(1), I(2), I(3), I(4), I(5)];
+        // No tactics yet: out of range, not set; the target object 0 out of range.
+        call(&mut w, c, 319, &entry(1));
+        assert_eq!(call(&mut w, c, 776, &[O(c), I(1)]), [I(0)]);
+        assert_eq!(call(&mut w, c, 372, &[O(c), I(1)]), [O(0)]);
+        assert_eq!(call(&mut w, c, 373, &[O(c), I(1)]), [O(OBJECT_INVALID)]);
+        // Two tactics: 1 and 2 taken, 0 and 3 not.
+        call(&mut w, c, 773, &[O(c), I(2), I(1)]);
+        for i in 0..=3 {
+            call(&mut w, c, 319, &entry(i));
+        }
+        let conditions: Vec<_> = (0..=3).map(|i| call(&mut w, c, 776, &[O(c), I(i)])).collect();
+        assert_eq!(conditions, [[I(0)], [I(3)], [I(3)], [I(0)]]);
+        assert_eq!(call(&mut w, c, 372, &[O(c), I(1)]), [O(OBJECT_INVALID)]);
+        // Shrunk, the second is gone; a negative count changes nothing.
+        call(&mut w, c, 773, &[O(c), I(1), I(0)]);
+        call(&mut w, c, 773, &[O(c), I(-1), I(0)]);
+        assert_eq!(call(&mut w, c, 772, &[O(c)]), [I(1)]);
+        assert_eq!(call(&mut w, c, 776, &[O(c), I(2)]), [I(0)]);
+        // A preset not added: nothing. Added: the tactics reset, enabled.
+        call(&mut w, c, 366, &[O(c), I(8)]);
+        assert_eq!(call(&mut w, c, 365, &[O(c)]), [I(0)]);
+        call(&mut w, c, 367, &[O(c), I(8)]);
+        call(&mut w, c, 366, &[O(c), I(8)]);
+        assert_eq!(call(&mut w, c, 365, &[O(c)]), [I(8)]);
+        assert_eq!(call(&mut w, c, 774, &[O(c), I(1)]), [I(1)]);
+        assert_eq!(call(&mut w, c, 776, &[O(c), I(1)]), [I(0)]);
+        // A placeable has none.
+        let p = w.add(ObjectType::Placeable, "p", "p", w.module(), [0.0; 3]);
+        call(&mut w, c, 773, &[O(p), I(3), I(0)]);
+        assert_eq!(call(&mut w, c, 772, &[O(p)]), [I(0)]);
+    }
+
+    #[test]
+    fn rank_strength_permanent_death_and_the_cast_record() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let p = w.add(ObjectType::Placeable, "p", "p", w.module(), [0.0; 3]);
+        assert_eq!(call(&mut w, c, 700, &[O(c)]), [I(0)]);
+        assert_eq!(call(&mut w, c, 700, &[O(p)]), [I(-1)]);
+        assert_eq!(call(&mut w, c, 354, &[O(p)]), [I(0)]);
+        // GetCanDiePermanently: not for a placeable, nor a member of the pool out of the party.
+        assert_eq!(call(&mut w, c, 184, &[O(c)]), [I(1)]);
+        assert_eq!(call(&mut w, c, 184, &[O(p)]), [I(0)]);
+        call(&mut w, c, 706, &[O(c), I(2)]);
+        assert_eq!(call(&mut w, c, 184, &[O(c)]), [I(0)]);
+        // SetAbilityResult: nothing with no command under way; else the record, which the impact
+        // gives back in its int 1.
+        call(&mut w, c, 715, &[O(c), I(3), I(1)]);
+        assert!(w.get(c).unwrap().creature.cast.is_none());
+        w.get_mut(c).unwrap().current = Some(crate::commands::CommandData {
+            ints: vec![10500],
+            ..Default::default()
+        });
+        call(&mut w, c, 715, &[O(c), I(3), I(1)]);
+        let record = w.get(c).unwrap().creature.cast;
+        assert_eq!(
+            record,
+            Some(CastRecord {
+                ability: 10500,
+                resistance: 3,
+                projectile_target: 1
+            })
+        );
+        crate::ability::cast_impact(&mut w, c, 10500, c, [0.0; 3], &[]);
+        let (_, q) = w.next_due_to().unwrap();
+        assert_eq!(q.event.ints, [10500, 3, 0, 0]);
     }
 }

@@ -310,14 +310,21 @@ pub fn projectile_launched(f: &mut Functions<'_>, caster: u32, ability: i32, tar
 /// `EVENT_TYPE_ABILITY_CAST_IMPACT` queued, due now, to the caster with the script
 /// `ability_core`: creator and object 0 the caster, object 1 the item (none), object 2 the target
 /// and 3 and up any more hit; its target field the target. Ints as `ability_core` reads them: 0 the
-/// ability (also read as the legacy "resistance"), 1 the combat result (the cast record's +8: 0,
-/// not followed for a spell), 2 the impact's count (0, the first), 3 the hand (0, the main);
+/// ability (also read as the legacy "resistance"), 1 the combat result (the cast record's +8, as
+/// `SetAbilityResult` set it), 2 the impact's count (0, the first), 3 the hand (0, the main);
 /// location 0 the impact's place (the projectile's position, or the target's, or the point).
 pub fn cast_impact(world: &mut World, caster: u32, ability: i32, target: u32, point: [f32; 3], more: &[u32]) {
     let mut e = EventData::new(ABILITY_CAST_IMPACT);
     e.creator = caster;
     e.target = target;
-    e.ints = vec![ability, 0, 0, 0];
+    // Int 1 from the caster's cast record, as SetAbilityResult filled it (combat.rs's
+    // CastRecord; 0 where it has none). The launch's handing of the record on to the projectile
+    // (0x006B6F60) is not done: a projectile's impact reads the caster's.
+    let result = world
+        .get(caster)
+        .and_then(|o| o.creature.cast)
+        .map_or(0, |c| c.resistance);
+    e.ints = vec![ability, result, 0, 0];
     e.objects = vec![caster, OBJECT_INVALID, target];
     e.objects.extend_from_slice(more);
     e.locations = vec![Location {

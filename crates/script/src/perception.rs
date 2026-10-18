@@ -65,6 +65,88 @@ fn send(world: &mut World, kind: i32, perceiver: u32, other: u32, ints: Vec<i32>
     );
 }
 
+/// An object's group (`GetGroupId`): 0 where none is given.
+pub(crate) fn group(world: &World, id: u32) -> i32 {
+    world.get(id).and_then(|o| o.state.get("group")).copied().unwrap_or(0)
+}
+
+/// Queues `other` on `perceiver`'s pending list, once.
+fn put_pending(world: &mut World, perceiver: u32, other: u32) {
+    if let Some(c) = world.get_mut(perceiver).map(|o| &mut o.creature)
+        && !c.pending.contains(&other)
+    {
+        c.pending.push(other);
+    }
+}
+
+/// Two groups' hostility changed (SetGroupHostility, 0x0064C060 and 0x006B8470: DAOLib
+/// dev/script_commands/reaction.md): each creature in the controlled creature's area of one
+/// group queues those it perceives of the other, to announce them again at its next update.
+/// Creatures in other areas are not told.
+pub(crate) fn group_hostility_changed(world: &mut World, a: i32, b: i32) {
+    let area = world.get(crate::party::controlled(world)).map(|o| o.area);
+    let Some(area) = area else { return };
+    let mut queued = Vec::new();
+    for id in world.ids() {
+        let Some(o) = world
+            .get(id)
+            .filter(|o| o.kind == ObjectType::Creature && o.area == area)
+        else {
+            continue;
+        };
+        let other = match group(world, id) {
+            g if g == a => b,
+            g if g == b => a,
+            _ => continue,
+        };
+        queued.extend(
+            o.creature
+                .perceived
+                .iter()
+                .filter(|&&p| group(world, p) == other)
+                .map(|&p| (id, p)),
+        );
+    }
+    for (perceiver, other) in queued {
+        put_pending(world, perceiver, other);
+    }
+}
+
+/// A creature's group changed from `old` (SetGroupId, 0x006B8250: reaction.md): it queues each
+/// creature it perceives whose groups' hostility to `old` and to the new group differ, and each
+/// creature in its area that perceives it and to whose group the two differ queues it. By the
+/// groups' matrix alone, overrides not consulted.
+pub(crate) fn group_changed(world: &mut World, creature: u32, old: i32) {
+    let Some(me) = world.get(creature) else { return };
+    let (area, new) = (me.area, group(world, creature));
+    let differs = |g: i32| world.hostile(g, old) != world.hostile(g, new);
+    let mine: Vec<u32> = me
+        .creature
+        .perceived
+        .iter()
+        .copied()
+        .filter(|&p| differs(group(world, p)))
+        .collect();
+    let theirs: Vec<u32> = world
+        .ids()
+        .into_iter()
+        .filter(|&id| {
+            world.get(id).is_some_and(|o| {
+                o.kind == ObjectType::Creature
+                    && o.area == area
+                    && o.creature.perceived.contains(&creature)
+                    && differs(group(world, id))
+            })
+        })
+        .collect();
+    for p in mine {
+        put_pending(world, creature, p);
+    }
+    for id in theirs {
+        put_pending(world, id, creature);
+    }
+}
+
 /// Puts `other` in `perceiver`'s list, remembering the hostility announced, and raises APPEAR
 /// (`0x006B3240`): the list changes before the event is queued, so its handler sees it. Nothing
 /// for one already perceived.
@@ -180,19 +262,21 @@ fn update(
     };
     let (gone, kept): (Vec<u32>, Vec<u32>) = perceived.iter().partition(|&&o| lost(o));
 
-    // (1) Hostility changed since it was announced: APPEAR again with int 2 = 1 (read: the
-    // pending list at +0xC28; that hostility changes fill it is inferred from rules_core).
-    for o in kept {
+    // (1) The pending list (+0xC28), which SetGroupHostility and SetGroupId fill (group_changed,
+    // group_hostility_changed; DAOLib dev/script_commands/reaction.md): each one still perceived
+    // is announced again, APPEAR with int 2 = 1, its hostility as it is now. A reaction override
+    // (SetReactionOverride, ResetReaction) fills nothing, so it is announced by no event.
+    let pending = world
+        .get_mut(perceiver)
+        .map(|p| std::mem::take(&mut p.creature.pending))
+        .unwrap_or_default();
+    for o in kept.into_iter().filter(|o| pending.contains(o)) {
         let hostile = hostile_to(world, perceiver, o);
-        let before = world.get(perceiver).and_then(|p| p.creature.announced.get(&o).copied());
         if let Some(p) = world.get_mut(perceiver) {
             p.creature.announced.insert(o, hostile);
         }
-        // One put in the list by other means (the host) is announced as it is, with no event.
-        if before.is_some_and(|b| b != hostile) {
-            let stealth = stealthed(world, o);
-            send(world, APPEAR, perceiver, o, vec![hostile.into(), stealth.into(), 1, 0]);
-        }
+        let stealth = stealthed(world, o);
+        send(world, APPEAR, perceiver, o, vec![hostile.into(), stealth.into(), 1, 0]);
     }
 
     // (2) The lost: out of the list, then DISAPPEAR, int 0 hostile (as last announced for one
@@ -413,10 +497,70 @@ mod tests {
         );
         perceive(&mut w, SEE);
         assert!(events(&mut w).is_empty());
-        // A reaction override back to friendly: only who sees `other` is told.
+        // A reaction override tells no one (reaction.md: no notification, no APPEAR).
         call(&mut w, me, 471, &[O(other), I(0)]);
         perceive(&mut w, SEE);
-        assert_eq!(events(&mut w), [(me, APPEAR, other, vec![0, 0, 1, 0])]);
+        assert!(events(&mut w).is_empty());
+        // Setting a hostility it already has, or a group's with itself, changes nothing.
+        call(&mut w, me, 467, &[I(0), I(2), I(1)]);
+        call(&mut w, me, 467, &[I(2), I(2), I(1)]);
+        perceive(&mut w, SEE);
+        assert!(events(&mut w).is_empty());
+        assert_eq!(call(&mut w, me, 466, &[I(2), I(2)]), [I(0)]);
+    }
+
+    #[test]
+    fn group_hostility_tells_the_controlled_creatures_area_alone() {
+        let (mut w, area, me, other) = setup(2, [5.0, 0.0, 0.0]);
+        // The hero, whom the player controls, stands in another area (inactive: it perceives
+        // no one and no one it).
+        let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), [0.0; 3]);
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().area = elsewhere;
+        w.get_mut(hero).unwrap().active = false;
+        perceive(&mut w, SEE);
+        events(&mut w);
+        // bHostile 2 is not 1: not hostile, and no change from not hostile.
+        call(&mut w, me, 467, &[I(0), I(2), I(2)]);
+        assert_eq!(call(&mut w, me, 466, &[I(0), I(2)]), [I(0)]);
+        // Hostile now, but no one in the controlled creature's area is told.
+        call(&mut w, me, 467, &[I(0), I(2), I(1)]);
+        perceive(&mut w, SEE);
+        assert!(events(&mut w).is_empty());
+        // In the controlled creature's area, both are told.
+        w.get_mut(hero).unwrap().area = area;
+        call(&mut w, me, 467, &[I(0), I(2), I(0)]);
+        perceive(&mut w, SEE);
+        assert_eq!(
+            events(&mut w),
+            [
+                (me, APPEAR, other, vec![0, 0, 1, 0]),
+                (other, APPEAR, me, vec![0, 0, 1, 0])
+            ]
+        );
+    }
+
+    #[test]
+    fn overrides_either_side_between_groups_alone() {
+        let (mut w, _, me, other) = setup(1, [5.0, 0.0, 0.0]);
+        let hostile = |w: &World| (hostile_to(w, me, other), hostile_to(w, other, me));
+        assert_eq!(hostile(&w), (true, true));
+        // Either side's override, of 0, beats the matrix; both ways.
+        call(&mut w, me, 471, &[O(me), I(0)]);
+        assert_eq!(hostile(&w), (false, false));
+        // An override of 1 on either side makes them hostile, of 2 does not.
+        call(&mut w, me, 471, &[O(other), I(1)]);
+        assert_eq!(hostile(&w), (true, true));
+        call(&mut w, me, 471, &[O(other), I(2)]);
+        assert_eq!(hostile(&w), (false, false));
+        // Within one group the matrix (never hostile) whatever the overrides.
+        call(&mut w, me, 470, &[O(other), I(0)]);
+        call(&mut w, me, 471, &[O(other), I(1)]);
+        assert_eq!(hostile(&w), (false, false));
+        // A placeable is hostile to no one.
+        let door = w.add(ObjectType::Placeable, "d", "d", w.module(), [0.0; 3]);
+        w.get_mut(door).unwrap().state.insert("group", 1);
+        assert!(!hostile_to(&w, me, door));
     }
 
     #[test]

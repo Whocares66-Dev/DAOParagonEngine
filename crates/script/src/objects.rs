@@ -66,6 +66,30 @@ const FIELDS: &[(u16, u16, &str, i32)] = &[
     (838, 0, "name_strref", -1),
 ];
 
+/// The trap fields a placeable alone has (GetTrapDetectionDifficulty, GetTrapDisarmDifficulty,
+/// SetTrapDetected): the getters answer 0 and the setter does nothing for anything else, a
+/// trigger's trap too (DAOLib dev/script_commands/inventory.md, 0x00668A20 and 0x0074FBD0).
+/// SetTrapDetected's walk-grid patch for the pathfinder (0x0074E5E0) is not made.
+const PLACEABLE_ONLY: &[u16] = &[411, 413, 416];
+
+/// The radius of an ability's area (`GetClusterCenter`, effect_access.md): persistent.gda's (96)
+/// Radius at its AOE_Idx where that is not 0, else its AOE_Param1; doubled for an AOE_Type of 1.
+/// 0 with no tables at hand.
+fn ability_radius(data: Option<&dyn crate::game::Data>, ability: i32) -> f32 {
+    let Some(d) = data else { return 0.0 };
+    let index = d.m2da_int(1, "AOE_Idx", ability, "").unwrap_or(0);
+    let radius = if index != 0 {
+        d.m2da_float(96, "Radius", index, "").unwrap_or(0.0)
+    } else {
+        d.m2da_float(1, "AOE_Param1", ability, "").unwrap_or(0.0)
+    };
+    if d.m2da_int(1, "AOE_Type", ability, "") == Some(1) {
+        radius * 2.0
+    } else {
+        radius
+    }
+}
+
 /// A placeable's text field by its getter's number and its key in the object's `strings`.
 const TEXTS: &[(u16, &str)] = &[(356, "popup_text"), (156, "key_tag")];
 
@@ -195,16 +219,115 @@ impl Functions<'_> {
             .unwrap_or(default)
     }
 
+    /// `GetClusterCenter` (0x00671980, DAOLib dev/script_commands/effect_access.md): the middle of
+    /// the best cluster of the creator's enemies an ability's area would take. The candidates are
+    /// the creatures of the creator's area within its perception range (the exe's area query by
+    /// the range at its stats +0x68, inferred to be that; its entry flags are not read), in the
+    /// order of their distance from it (inferred: the query's order is not read); a stealthed
+    /// one the exe keeps only within a distance it reads at +0x7F4, not read: left out. Each
+    /// living hostile candidate seeds a cluster; every living candidate in order joins when within
+    /// the radius of the seed and of each member already in. Score is enemies less allies; one
+    /// with at least `size` enemies and a score at least the best so far (ties to the later) is
+    /// then refused when `Random(100) < allies * ally_fail`. The location is the mean of the best
+    /// cluster's enemies' positions, facing 0, in the creator's area; the default (area none) where
+    /// there is none, or, as the exe has it, when the best was seeded by the first candidate.
+    fn cluster_center(&mut self, creator: u32, ability: i32, size: i32, ally_fail: i32) -> Location {
+        let none = Location {
+            area: OBJECT_INVALID,
+            ..Location::default()
+        };
+        let Some(me) = self.world.get(creator).filter(|o| o.kind == ObjectType::Creature) else {
+            return none;
+        };
+        if self.world.get(me.area).is_none() {
+            return none;
+        }
+        let (area, at) = (me.area, me.position);
+        let range = match me.creature.perception_range {
+            r if r > 0.0 => r,
+            _ => crate::perception::DEFAULT_RANGE,
+        };
+        let radius = ability_radius(self.data, ability);
+        let d2 = |a: [f32; 3], b: [f32; 3]| (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f32>();
+        let mut found: Vec<(f32, u32, [f32; 3], bool, bool)> = self
+            .world
+            .ids()
+            .into_iter()
+            .filter_map(|id| self.world.get(id).map(|o| (id, o)))
+            .filter(|(_, o)| o.kind == ObjectType::Creature && o.active && o.area == area)
+            .filter(|(_, o)| o.state.get("stealth").copied().unwrap_or(0) == 0)
+            .map(|(id, o)| {
+                (
+                    d2(at, o.position),
+                    id,
+                    o.position,
+                    !o.dead,
+                    crate::combat::hostile_to(self.world, creator, id),
+                )
+            })
+            .filter(|c| c.0 <= range * range)
+            .collect();
+        found.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        let r2 = radius * radius;
+        let mut best: Option<(usize, i32, Vec<usize>)> = None;
+        for (seed, s) in found.iter().enumerate() {
+            if !(s.3 && s.4) {
+                continue;
+            }
+            let mut members: Vec<usize> = Vec::new();
+            for (j, c) in found.iter().enumerate() {
+                if c.3 && d2(s.2, c.2) <= r2 && members.iter().all(|&k| d2(found[k].2, c.2) <= r2) {
+                    members.push(j);
+                }
+            }
+            let enemies = members.iter().filter(|&&k| found[k].4).count() as i32;
+            let allies = members.len() as i32 - enemies;
+            let score = enemies - allies;
+            if enemies >= size && best.as_ref().is_none_or(|b| score >= b.1) {
+                if self.random(100) < allies.saturating_mul(ally_fail) {
+                    continue;
+                }
+                best = Some((seed, score, members));
+            }
+        }
+        match best {
+            Some((seed, _, members)) if seed > 0 => {
+                let enemies: Vec<[f32; 3]> = members.iter().filter(|&&k| found[k].4).map(|&k| found[k].2).collect();
+                let n = enemies.len().max(1) as f32;
+                let sum = enemies
+                    .iter()
+                    .fold([0.0; 3], |s, p| [s[0] + p[0], s[1] + p[1], s[2] + p[2]]);
+                Location {
+                    area,
+                    position: sum.map(|c| c / n),
+                    facing: 0.0,
+                }
+            }
+            _ => none,
+        }
+    }
+
     /// An object, place and space function by its number (one `arity` lists).
     pub(crate) fn object_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+        let refused = |w: &crate::world::World, o: u32| {
+            PLACEABLE_ONLY.contains(&command) && w.get(o).is_none_or(|o| o.kind != ObjectType::Placeable)
+        };
         if let Some(&(_, _, key, default)) = FIELDS.iter().find(|f| f.0 != 0 && f.0 == command) {
             let o = m.pop_object()?;
-            m.push(Value::Int(self.state_of(o, key, default)));
+            let v = if refused(self.world, o) {
+                0
+            } else {
+                self.state_of(o, key, default)
+            };
+            m.push(Value::Int(v));
             return Ok(());
         }
         if let Some(&(_, _, key, _)) = FIELDS.iter().find(|f| f.1 != 0 && f.1 == command) {
             let o = m.pop_object()?;
             let v = m.pop_int()?;
+            if refused(self.world, o) {
+                return Ok(());
+            }
             if key == PLACEABLE_STATE {
                 self.set_placeable_state(o, v);
             } else if let Some(o) = self.world.get_mut(o) {
@@ -579,45 +702,48 @@ impl Functions<'_> {
                 m.push_vector(self.world.get(o).map_or([0.0; 3], |o| o.position));
             }
             186 => {
-                // GetVisualEffectLocation: where the object the effect is applied to is. Effects
-                // applied at a location are not kept: an invalid location for those.
-                let id = match m.pop()? {
+                // GetVisualEffectLocation (0x006646B0, DAOLib dev/script_commands/
+                // effect_access.md): for a visual effect (type 4) alone, by its object 0, which its
+                // start makes its holder: an area gives the effect's vectors 0 and 1 (applied at a
+                // location), any other object where it is now, in an area. Anything else, an
+                // effect never applied, or a holder gone: the default location (area none).
+                let e = match m.pop()? {
                     Value::Engine(Engine { kind: EFFECT, id }) => match self.world.engine(id) {
-                        Some(EngineData::Effect(e)) => e.id,
-                        _ => 0,
+                        Some(EngineData::Effect(e)) => e.clone(),
+                        _ => crate::effects::EffectData::default(),
                     },
                     v => return Err(format!("an effect wanted, {v:?} found")),
                 };
-                let on = self
-                    .world
-                    .ids()
-                    .into_iter()
-                    .filter_map(|o| self.world.get(o))
-                    .find(|o| id != 0 && o.effects.iter().any(|e| e.id == id));
-                let l = on.map_or(
-                    Location {
-                        area: OBJECT_INVALID,
-                        ..Location::default()
+                let none = Location {
+                    area: OBJECT_INVALID,
+                    ..Location::default()
+                };
+                let holder = e.objects.first().copied().unwrap_or(OBJECT_INVALID);
+                let l = match self.world.get(holder) {
+                    _ if e.kind != 4 => none,
+                    Some(a) if a.kind == ObjectType::Area => Location {
+                        area: holder,
+                        position: e.vectors.first().copied().unwrap_or_default(),
+                        facing: e.vectors.get(1).map_or(0.0, |v| v[0]),
                     },
-                    |o| Location {
+                    Some(o) if o.area != 0 && o.area != OBJECT_INVALID => Location {
                         area: o.area,
                         position: o.position,
                         facing: o.facing,
                     },
-                );
+                    _ => none,
+                };
                 let v = self.keep_location(l);
                 m.push(v);
             }
             445 => {
-                // GetClusterCenter: clusters are not sought (an ability's area is not read): an
-                // invalid location, which ai_conditions_h takes as none found.
-                for _ in 0..5 {
-                    m.pop()?;
-                }
-                let v = self.keep_location(Location {
-                    area: OBJECT_INVALID,
-                    ..Location::default()
-                });
+                let creator = m.pop_object()?;
+                let ability = m.pop_int()?;
+                let size = m.pop_int()?;
+                let ally_fail = m.pop_int()?;
+                m.pop_int()?; // bReturnFirstMatch: popped and never read by the exe
+                let l = self.cluster_center(creator, ability, size, ally_fail);
+                let v = self.keep_location(l);
                 m.push(v);
             }
             // Space.
@@ -1490,5 +1616,115 @@ mod tests {
         let d = world.get(door).unwrap();
         assert!(d.active);
         assert_eq!(d.state.get("interactive"), Some(&0));
+    }
+
+    /// abi_base's area for one ability (10), a circle of radius 3 (AOE_Param1).
+    struct Areas;
+
+    impl crate::game::Data for Areas {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            (table == 1 && row == 10 && matches!(column, "AOE_Idx" | "AOE_Type")).then_some(0)
+        }
+        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+            (table == 1 && row == 10 && column == "AOE_Param1").then_some(3.0)
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    #[test]
+    fn the_cluster_of_enemies_an_area_takes() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let me = world.add(ObjectType::Creature, "me", "me", area, [0.0; 3]);
+        let mut add = |at: [f32; 3], group: i32| {
+            let o = world.add(ObjectType::Creature, "c", "c", area, at);
+            world.get_mut(o).unwrap().state.insert("group", group);
+            o
+        };
+        add([10.0, 0.0, 0.0], 1);
+        add([10.5, 1.0, 0.0], 0);
+        add([11.0, 0.0, 0.0], 1);
+        // Far off and out of the perception range: no cluster of its own counts.
+        add([50.0, 0.0, 0.0], 1);
+        let cluster = |world: &mut World, size: i32, fail: i32| {
+            let mut f = Functions::new(world);
+            f.data = Some(&Areas);
+            f.cluster_center(me, 10, size, fail)
+        };
+        // Two enemies and an ally between them; no ally fails it.
+        let l = cluster(&mut world, 2, 0);
+        assert_eq!((l.area, l.position, l.facing), (area, [10.5, 0.0, 0.0], 0.0));
+        // Three enemies wanted: none.
+        assert_eq!(cluster(&mut world, 3, 0).area, OBJECT_INVALID);
+        // An ally with a fail chance of 100: always refused.
+        assert_eq!(cluster(&mut world, 2, 100).area, OBJECT_INVALID);
+        // A placeable asks for none.
+        let p = world.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&Areas);
+        assert_eq!(f.cluster_center(p, 10, 1, 0).area, OBJECT_INVALID);
+    }
+
+    #[test]
+    fn a_visual_effects_location_and_the_traps() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let me = world.add(ObjectType::Creature, "me", "me", area, [1.0, 2.0, 0.0]);
+        // ApplyEffectVisualEffect(me, me, 77, PERMANENT, 0.0, 0); then where it is, with the
+        // effect GetEffects finds on it.
+        run(
+            &mut world,
+            me,
+            vec![
+                int(0),
+                float(0.0),
+                int(3),
+                int(77),
+                object(me),
+                object(me),
+                Op::Action { command: 635, args: 6 },
+            ],
+        );
+        let e = world.get(me).unwrap().effects[0].clone();
+        let handle = Value::Engine(Engine {
+            kind: EFFECT,
+            id: world.keep(EngineData::Effect(e.clone())),
+        });
+        let at = run(
+            &mut world,
+            me,
+            vec![Op::Const(handle), Op::Action { command: 186, args: 1 }],
+        );
+        let l = location_of(&world, &at[0]);
+        assert_eq!((l.area, l.position), (area, [1.0, 2.0, 0.0]));
+        // Not a visual effect: the default location.
+        let other = Value::Engine(Engine {
+            kind: EFFECT,
+            id: world.keep(EngineData::Effect(crate::effects::EffectData { kind: 1013, ..e })),
+        });
+        let at = run(
+            &mut world,
+            me,
+            vec![Op::Const(other), Op::Action { command: 186, args: 1 }],
+        );
+        assert_eq!(location_of(&world, &at[0]).area, OBJECT_INVALID);
+        // The trap fields are a placeable's alone.
+        let trap = world.add(ObjectType::Placeable, "t", "t", area, [0.0; 3]);
+        let trigger = world.add(ObjectType::Trigger, "g", "g", area, [0.0; 3]);
+        for o in [trap, trigger] {
+            world.get_mut(o).unwrap().state.insert("trap_detection_difficulty", 12);
+            run(
+                &mut world,
+                me,
+                vec![int(3), object(o), Op::Action { command: 416, args: 2 }],
+            );
+        }
+        let get = |w: &mut World, o: u32| run(w, me, vec![object(o), Op::Action { command: 411, args: 1 }]);
+        assert_eq!(get(&mut world, trap), [Value::Int(12)]);
+        assert_eq!(get(&mut world, trigger), [Value::Int(0)]);
+        assert_eq!(world.get(trap).unwrap().state["trap_detected"], 3);
+        assert!(!world.get(trigger).unwrap().state.contains_key("trap_detected"));
     }
 }

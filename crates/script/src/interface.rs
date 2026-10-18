@@ -118,10 +118,10 @@ const NOTHING_YET: &[(u16, u8)] = &[
     (803, 3), // FB_SetEffectResource: no post effects driven by scripts yet
     (804, 2), // FB_SetEffectEnabled
     (800, 2), // SetAtmosphere: the atmosphere is the area's alone yet
-    (801, 4), // SetAtmosphereRGB
+    (801, 4), // SetAtmosphereRGB: its parameter checked (interface_function)
     (802, 0), // ResetAtmosphere
     (390, 0), // PreloadCharGen: no character generation yet
-    (320, 2), // CharGen_ClearAbilityList
+    (320, 2), // CharGen_ClearAbilityList: done in interface_function
     (846, 1), // CloseQuestGroup: no journal yet
     (185, 2), // EnableWeaponTrail: no trails yet
     (843, 3), // BeginTrainingStep: no tutorial GUI
@@ -173,6 +173,74 @@ const GUIS: &[(u16, u8, &str)] = &[
 impl Functions<'_> {
     /// An interface, sound or meta function by its number (one `arity` lists).
     pub(crate) fn interface_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+        if command == 801 {
+            // SetAtmosphereRGB (0x00664D60, DAOLib dev/script_commands/Party.md): the sun's (20),
+            // the clouds' (21) and the fog's (23) colour on the controlled creature's area, which
+            // the atmosphere here does not take yet; any other parameter fails the script (the
+            // handler returns -640).
+            let param = m.pop_int()?;
+            for _ in 0..3 {
+                m.pop_float()?;
+            }
+            if !matches!(param, 20 | 21 | 23) {
+                return Err(format!("SetAtmosphereRGB: parameter {param} is not a colour"));
+            }
+            return Ok(());
+        }
+        if command == 385 {
+            // SetAutoLevelUp (0x00719B10, DAOLib dev/script_commands/inventory.md): the int as
+            // given on the creature's party data, which only a member of the party pool has
+            // (inferred: the data is made on joining the pool, 0x0063A11C); nothing for another.
+            let o = m.pop_object()?;
+            let auto = m.pop_int()?;
+            if crate::party::pool(self.world).contains(&o) {
+                self.world.interface.auto_level_up.insert(o, auto);
+            }
+            return Ok(());
+        }
+        if command == 840 {
+            // GetMaxLevel (0x00662F00, inventory.md): the last row index of the experience table
+            // (164) whose XP is at most properties.gda's (98) Max for experience (row 19), as the
+            // party's constructor works it out; the interface's 25 with no tables at hand.
+            let level = self.data.and_then(|d| {
+                let cap = d.m2da_float(98, "Max", 19, "")?;
+                let rows = d.m2da_rows(164, "")?;
+                (0..rows).rev().find(|&i| {
+                    d.m2da_row_id(164, i, "")
+                        .and_then(|id| d.m2da_int(164, "XP", id, ""))
+                        .is_some_and(|xp| xp as f32 <= cap)
+                })
+            });
+            m.push(Value::Int(level.unwrap_or(self.world.interface.max_level)));
+            return Ok(());
+        }
+        if command == 844 {
+            // SetGameCompletionPercentage (0x0073BF80, inventory.md): clamped to 0..100, NaN 100.
+            let p = m.pop_float()?;
+            self.world.interface.completion = if p.is_nan() { 100.0 } else { p.clamp(0.0, 100.0) };
+            return Ok(());
+        }
+        if command == 320 {
+            // CharGen_ClearAbilityList (0x0071F160, DAOLib dev/script_commands/spells_combat.md):
+            // a creature's abilities of a type removed, by abi_base's AbilityType: 0 for talents,
+            // spells and skills (1 to 3), 1 to 3 that one alone; items (4) and any other type
+            // nothing. With no tables at hand an ability's type is not known and it is kept.
+            let o = m.pop_object()?;
+            let kind = m.pop_int()?;
+            let types: &[i32] = match kind {
+                0 => &[1, 2, 3],
+                1 => &[1],
+                2 => &[2],
+                3 => &[3],
+                _ => &[],
+            };
+            let data = self.data;
+            let type_of = |a: i32| data.and_then(|d| d.m2da_int(1, "AbilityType", a, ""));
+            if let Some(c) = self.world.get_mut(o).filter(|c| c.kind == ObjectType::Creature) {
+                c.abilities.retain(|&a| !type_of(a).is_some_and(|t| types.contains(&t)));
+            }
+            return Ok(());
+        }
         if let Some(&(_, args)) = NOTHING_YET.iter().find(|n| n.0 == command) {
             for _ in 0..args {
                 m.pop()?;
@@ -265,7 +333,6 @@ impl Functions<'_> {
             }
             842 => ui.training_mode = m.pop_int()?,
             750 => ui.story_plot = m.pop_string()?.to_string(),
-            840 => m.push(Value::Int(ui.max_level)),
             760 => {
                 let o = m.pop_object()?;
                 if m.pop_int()? != 0 {
@@ -281,11 +348,6 @@ impl Functions<'_> {
             384 => {
                 let o = m.pop_object()?;
                 m.push(Value::Int(ui.auto_level_up.get(&o).copied().unwrap_or(0)));
-            }
-            385 => {
-                let o = m.pop_object()?;
-                let auto = m.pop_int()?;
-                ui.auto_level_up.insert(o, auto);
             }
             311 => ui.party_picker = m.pop_int()?,
             312 => m.push(Value::Int(ui.party_picker)),
@@ -339,7 +401,6 @@ impl Functions<'_> {
                 m.push(Value::Int(ui.achievement_names.contains(&*name).into()));
             }
             627 => ui.cheat_used = true,
-            844 => ui.completion = m.pop_float()?,
             188 => ui.paused = m.pop_int()? != 0,
             307 => {
                 let o = m.pop_object()?;
@@ -789,5 +850,37 @@ mod tests {
             ]
         );
         assert_eq!(log, ["tutorial: 12", "gui: death screen"]);
+    }
+
+    #[test]
+    fn atmosphere_colours_clear_abilities_completion() {
+        use crate::combat::tests::call;
+        use Value::{Float as F, Int as I, Object as O};
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), [0.0; 3]);
+        // SetAtmosphereRGB: the sun's colour taken; any other parameter fails the script.
+        call(&mut w, c, 801, &[I(20), F(1.0), F(0.5), F(0.0)]);
+        let ops = [I(22), F(1.0), F(0.5), F(0.0)].into_iter().rev().map(Op::Const);
+        let mut ops: Vec<Op> = ops.collect();
+        ops.extend([Op::Action { command: 801, args: 4 }, Op::Retn]);
+        let error = Machine::default()
+            .run(&Arc::new(Script::assemble("t", ops)), &mut Functions::new(&mut w))
+            .unwrap_err();
+        assert!(error.what.contains("parameter 22"), "{error}");
+        // SetGameCompletionPercentage clamped.
+        call(&mut w, c, 844, &[F(250.0)]);
+        assert_eq!(w.interface.completion, 100.0);
+        call(&mut w, c, 844, &[F(-3.0)]);
+        assert_eq!(w.interface.completion, 0.0);
+        // SetAutoLevelUp: a member of the pool alone.
+        call(&mut w, c, 385, &[O(c), I(1)]);
+        assert_eq!(call(&mut w, c, 384, &[O(c)]), [I(0)]);
+        let hero = w.hero();
+        call(&mut w, c, 385, &[O(hero), I(1)]);
+        assert_eq!(call(&mut w, c, 384, &[O(hero)]), [I(1)]);
+        // CharGen_ClearAbilityList with no tables: no ability's type known, all kept.
+        w.get_mut(c).unwrap().abilities.insert(10500);
+        call(&mut w, c, 320, &[O(c), I(0)]);
+        assert!(w.get(c).unwrap().abilities.contains(&10500));
     }
 }

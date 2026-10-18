@@ -7,8 +7,9 @@
 //! `give_template_items`.
 //!
 //! Not yet: an item's own properties (the `.uti`'s PropertiesList, AddItemProperty), the party's
-//! shared inventory (each creature keeps its own), item visual effects, heraldry, storing and
-//! restoring the party's and followers' inventories; those take their arguments and do nothing.
+//! shared inventory (each creature keeps its own backpack; in the exe every member of the party
+//! pool shares the party's, DAOLib dev/script_commands/inventory.md), item visual effects and
+//! heraldry; those take their arguments and do nothing. The party's purse is shared (party.rs).
 
 use crate::events::{EventData, Queued};
 use crate::functions::Functions;
@@ -120,6 +121,8 @@ pub struct ItemData {
     /// What its stats added to its wearer's property modifiers while equipped: (property,
     /// amount), taken off as they were put on.
     pub applied: Vec<(i32, f32)>,
+    /// Visual effects added while it was not equipped (AddItemVisualEffect; the exe's +0x158).
+    pub pending_effects: Vec<crate::effects::EffectData>,
 }
 
 impl ItemData {
@@ -141,6 +144,7 @@ impl ItemData {
             value: t.value,
             ability: t.ability,
             applied: Vec::new(),
+            pending_effects: Vec::new(),
         }
     }
 }
@@ -233,16 +237,23 @@ const SETTERS: &[u16] = &[137, 301, 296, 375, 377, 645];
 const NOTHING_YET: &[(u16, u8)] = &[
     (303, 3), // AddItemProperty: item properties are not kept yet
     (304, 2), // RemoveItemProperty
-    (345, 1), // StorePartyInventory
-    (346, 2), // StoreFollowerInventory
-    (347, 1), // RestorePartyInventory
-    (348, 2), // RestoreFollowerInventory
-    (780, 2), // AddItemVisualEffect: not drawn yet
-    (782, 2), // RemoveItemVisualEffect
-    (783, 1), // RemoveAllItemVisualEffects
+    // AddItemVisualEffect, RemoveItemVisualEffect, RemoveAllItemVisualEffects: kept on the item
+    // (effects.rs), not drawn yet; taken before this list in item_function.
+    (780, 2),
+    (782, 2),
+    (783, 1),
     (172, 2), // SetItemHeraldry
-    (191, 3), // SetItemAbilityId
 ];
+
+/// An item's state keys for where `StorePartyInventory` and `StoreFollowerInventory` put it: the
+/// party's or the follower's id, and the follower's slot and weapon set (the exe's map at
+/// party+0x434: DAOLib dev/script_commands/inventory.md). Never erased, as the exe's are not.
+const STORED_FOR: &str = "stored_for";
+const STORED_SLOT: &str = "stored_slot";
+const STORED_SET: &str = "stored_set";
+
+/// SetMaxInventorySize's bounds (0x007CA4F0).
+const MAX_INVENTORY: i32 = 125;
 
 /// The stores' values kept on the store object, by getter, setter, key and default. A store
 /// template (.utm) has MarkUp and MarkDown, which the host gives where it reads them; the money and
@@ -279,6 +290,48 @@ impl Functions<'_> {
     fn base_column(&self, item: u32, column: &str) -> Option<i32> {
         let base = self.item(item)?.base_item;
         self.data?.m2da_int(BITM_BASE, column, base, "")
+    }
+
+    /// bitm_base's StackSize of an item's base item; 0 where it has none.
+    fn max_stack(&self, item: u32) -> i32 {
+        self.base_column(item, "StackSize").unwrap_or(0)
+    }
+
+    /// Whether an item stacks (0x00753C60, DAOLib dev/script_commands/items.md): not being
+    /// destroyed, and its StackSize above 1.
+    fn stacks(&self, item: u32) -> bool {
+        self.world.get(item).is_some_and(|o| o.destroy_at.is_none()) && self.max_stack(item) > 1
+    }
+
+    /// An item's count where items are counted: its stack for one that stacks, else 1.
+    fn count_of(&self, item: u32) -> i32 {
+        if self.stacks(item) {
+            self.item(item).map_or(0, |i| i.stack)
+        } else {
+            1
+        }
+    }
+
+    /// What can hold items (the exe's item possessor, 0x005D5C20: a creature, a placeable, the
+    /// party or a store).
+    fn possessor(&self, o: u32) -> bool {
+        self.world.get(o).is_some_and(|o| {
+            matches!(
+                o.kind,
+                ObjectType::Creature | ObjectType::Placeable | ObjectType::Store | ObjectType::Party
+            )
+        })
+    }
+
+    /// An item out of whoever holds it into a placeable's inventory, with no inventory event
+    /// (the exe moves under its global flag 0x100; that it silences the events is inferred);
+    /// UNEQUIP where it was equipped.
+    fn stow(&mut self, item: u32, placeable: u32) {
+        let (from, slot) = self.detach(item);
+        self.put_in(placeable, item);
+        if let Some(slot) = slot {
+            self.equip_event(EVENT_UNEQUIP, from, item, slot);
+        }
     }
 
     /// `GetItemStat` of an item; 0 for no item or no tables.
@@ -402,6 +455,28 @@ impl Functions<'_> {
             || (matches!(kind, TYPE_MELEE | TYPE_STAFF)
                 && slots & (1 << SLOT_MAIN) != 0
                 && slots & (1 << SLOT_OFFHAND) == 0)
+    }
+
+    /// A creature's weapon style (`GetWeaponStyle`): the exe answers by its combat animation set
+    /// (one weapon OW and weapon and shield WS 1, dual weapons DW 2, a two-handed weapon TW 3,
+    /// any other 0: DAOLib dev/script_commands/spells_combat.md). Which weapons give which set is
+    /// inferred, the set's change (0x007C3600) not being read: a melee weapon in the main hand
+    /// alone or with a shield 1, with a melee weapon in the off hand 2, a two-handed melee weapon
+    /// 3; a bow, a staff, no weapon, or anything not a creature 0.
+    pub(crate) fn weapon_style(&self, creature: u32) -> i32 {
+        if self.world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) {
+            return 0;
+        }
+        let set = active_set(self.world, creature);
+        let kind = |i: Option<u32>| i.and_then(|i| self.base_column(i, "Type")).unwrap_or(0);
+        let main = in_slot(self.world, creature, SLOT_MAIN, set);
+        let off = in_slot(self.world, creature, SLOT_OFFHAND, set);
+        match (kind(main), kind(off)) {
+            (TYPE_MELEE, _) if main.is_some_and(|m| self.two_handed(m)) => 3,
+            (TYPE_MELEE, TYPE_MELEE) => 2,
+            (TYPE_MELEE, _) => 1,
+            _ => 0,
+        }
     }
 
     /// `CCCreature::Equip`: an item into a slot of a weapon set (255 lets the item choose: its
@@ -694,20 +769,53 @@ impl Functions<'_> {
     }
 
     fn held_by_tag(&self, o: u32, tag: &str) -> Vec<u32> {
-        self.held(o, 1)
+        self.held_by_tag_in(o, tag, 1)
+    }
+
+    /// The items with a tag an object holds, by `GET_ITEMS_OPTION_*`.
+    fn held_by_tag_in(&self, o: u32, tag: &str, option: i32) -> Vec<u32> {
+        self.held(o, option)
             .into_iter()
             .filter(|i| self.world.get(*i).is_some_and(|i| i.tag.eq_ignore_ascii_case(tag)))
             .collect()
     }
 
-    /// Removes up to `n` (all for a negative) of an item's stack; the whole stack leaves its
-    /// holder (INVENTORY_REMOVED queued) and is destroyed (inferred: an item no one holds is not
-    /// kept). Answers how many were removed.
+    fn is_placeable(&self, o: u32) -> bool {
+        self.world.get(o).is_some_and(|o| o.kind == ObjectType::Placeable)
+    }
+
+    /// `CCObject::SetObjectInteractive(placeable, 1)`, as the stores do.
+    fn set_interactive(&mut self, o: u32) {
+        if let Some(o) = self.world.get_mut(o) {
+            o.state.insert("interactive", 1);
+        }
+    }
+
+    /// A placeable's items noted (`STORED_FOR`) as stored for `owner`.
+    fn stored_in(&self, chest: u32, owner: i32) -> Vec<u32> {
+        self.held(chest, OPTION_BACKPACK)
+            .into_iter()
+            .filter(|&i| {
+                self.world
+                    .get(i)
+                    .is_some_and(|o| o.state.get(STORED_FOR) == Some(&owner))
+            })
+            .collect()
+    }
+
+    /// Takes `n` of an item from its holder and destroys what was taken (`RemoveItem`, 0x0066C400
+    /// and the take 0x00762100: DAOLib dev/script_commands/inventory.md): 0 < n < its stack splits
+    /// that many off; any other n (-1, 0, -2, its stack or more) takes the whole item, which
+    /// leaves its holder (INVENTORY_REMOVED queued) and is destroyed. Nothing for an item being
+    /// destroyed. Answers how many were removed.
     fn remove_item(&mut self, item: u32, n: i32) -> i32 {
         let Some(stack) = self.item(item).map(|i| i.stack) else {
             return 0;
         };
-        if n >= 0 && n < stack {
+        if self.world.get(item).is_some_and(|o| o.destroy_at.is_some()) {
+            return 0;
+        }
+        if n > 0 && n < stack {
             if let Some(i) = self.item_mut(item) {
                 i.stack -= n;
             }
@@ -755,10 +863,33 @@ impl Functions<'_> {
     }
 
     pub(crate) fn item_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+        match command {
+            780 => {
+                let item = m.pop_object()?;
+                let vfx = m.pop_int()?;
+                self.add_item_visual_effect(item, vfx);
+                return Ok(());
+            }
+            782 | 783 => {
+                let item = m.pop_object()?;
+                let id = if command == 782 { Some(m.pop_int()?) } else { None };
+                self.remove_item_visual_effects(item, id);
+                return Ok(());
+            }
+            _ => {}
+        }
         if GETTERS.contains(&command) {
             let item = m.pop_object()?;
-            let v = if command == 299 {
-                self.base_column(item, "StackSize").unwrap_or(0)
+            let v = if command == 299 || command == 300 {
+                // GetMaxItemStackSize, GetItemStackSize (0x0066A810, DAOLib
+                // dev/script_commands/items.md): for an item that stacks its StackSize or its
+                // stack, else 1 (runes, an item being destroyed); 0 for no item.
+                match self.item(item) {
+                    None => 0,
+                    Some(_) if !self.stacks(item) => 1,
+                    Some(i) if command == 300 => i.stack,
+                    Some(_) => self.max_stack(item),
+                }
             } else if command == 358 {
                 let o = self.item(item).map(|i| i.owner);
                 o.and_then(|o| self.world.get(o))
@@ -767,7 +898,6 @@ impl Functions<'_> {
             } else {
                 self.item(item).map_or(0, |i| match command {
                     135 => i.base_item,
-                    300 => i.stack,
                     378 => i.indestructible.into(),
                     136 => i.material,
                     // GetItemValue: the template's Cost (what material and properties add is not
@@ -791,9 +921,21 @@ impl Functions<'_> {
             let v = m.pop_int()?;
             if command == 137 {
                 self.set_material(item, v);
+            } else if command == 301 {
+                // SetItemStackSize (0x0066A8A0, items.md): an item that stacks alone; the size
+                // at most its StackSize and at least 0 (not 1, as script.ldf says); asked 0 or less,
+                // the item is then destroyed, out of its holder.
+                if self.stacks(item) {
+                    let most = self.max_stack(item);
+                    if let Some(i) = self.item_mut(item) {
+                        i.stack = v.clamp(0, most);
+                    }
+                    if v <= 0 {
+                        self.remove_and_destroy(item);
+                    }
+                }
             } else if let Some(i) = self.item_mut(item) {
                 match command {
-                    301 => i.stack = v,
                     296 => i.droppable = v != 0,
                     375 => i.irremovable = v != 0,
                     377 => i.indestructible = v != 0,
@@ -819,16 +961,22 @@ impl Functions<'_> {
         }
         match command {
             404 => {
-                // GetMaxInventorySize: the party's, for OBJECT_INVALID (the player) or a creature;
-                // -1 for anything else, as the exe answers where there is no creature.
+                // GetMaxInventorySize (0x0066C2A0, inventory.md): the backpack's size, the party's
+                // (one kept here, for every creature), for OBJECT_INVALID (the player) or a
+                // creature; -1 for anything else.
                 let o = m.pop_object()?;
                 let creature = o == OBJECT_INVALID || self.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature);
                 m.push(Value::Int(if creature { self.world.max_inventory } else { -1 }));
             }
             405 => {
+                // SetMaxInventorySize (0x007CA4F0): 1 to 125; OBJECT_INVALID the player, anything
+                // not a creature nothing. Nothing is dropped when the size falls below the count.
                 let size = m.pop_int()?;
-                m.pop_object()?;
-                self.world.max_inventory = size;
+                let o = m.pop_object()?;
+                let creature = o == OBJECT_INVALID || self.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature);
+                if creature {
+                    self.world.max_inventory = size.clamp(1, MAX_INVENTORY);
+                }
             }
             ITEMS_IN_INVENTORY => {
                 let o = m.pop_object()?;
@@ -888,11 +1036,21 @@ impl Functions<'_> {
                 self.remove_item(item, n);
             }
             379 => {
+                // RemoveItemsByTag (0x006660C0, inventory.md): the backpack's first; the
+                // equipment's only for an n given (not -1) the backpack did not fill. Each taken
+                // as RemoveItem takes it.
                 let o = m.pop_object()?;
                 let tag = m.pop_string()?;
                 let mut n = m.pop_int()?;
-                for item in self.held_by_tag(o, &tag) {
-                    if n == 0 {
+                let all = n < 0;
+                let backpack = self.held_by_tag_in(o, &tag, OPTION_BACKPACK);
+                let equipment = self.held_by_tag_in(o, &tag, OPTION_EQUIPPED);
+                for (item, worn) in backpack
+                    .into_iter()
+                    .map(|i| (i, false))
+                    .chain(equipment.into_iter().map(|i| (i, true)))
+                {
+                    if n == 0 || (worn && all) {
                         break;
                     }
                     let removed = self.remove_item(item, n);
@@ -902,27 +1060,133 @@ impl Functions<'_> {
                 }
             }
             380 => {
+                // CountItemsByTag (0x00666210, inventory.md): a stack counts its size where the
+                // item stacks, else 1; a creature's backpack and equipment.
                 let o = m.pop_object()?;
                 let tag = m.pop_string()?;
-                let count = self
-                    .held_by_tag(o, &tag)
-                    .into_iter()
-                    .map(|i| self.item(i).map_or(0, |i| i.stack))
-                    .sum();
+                let count = self.held_by_tag(o, &tag).into_iter().map(|i| self.count_of(i)).sum();
                 m.push(Value::Int(count));
             }
             675 => {
+                // GetItemPossessedBy (0x0065CBA0, inventory.md): the first in the backpack, else in
+                // the equipment.
                 let o = m.pop_object()?;
                 let tag = m.pop_string()?;
-                let first = self.held_by_tag(o, &tag).first().copied();
+                let first = self
+                    .held_by_tag_in(o, &tag, OPTION_BACKPACK)
+                    .into_iter()
+                    .chain(self.held_by_tag_in(o, &tag, OPTION_EQUIPPED))
+                    .next();
                 m.push(Value::Object(first.unwrap_or(OBJECT_INVALID)));
             }
             349 => {
+                // MoveItem (0x007633F0, inventory.md): the source and target must be possessors and
+                // the item an item; the whole stack is taken from wherever it is, the source only
+                // checked to exist.
                 let from = m.pop_object()?;
                 let to = m.pop_object()?;
                 let item = m.pop_object()?;
-                if self.item(item).is_some_and(|i| i.owner == from) {
+                if self.possessor(from) && self.possessor(to) && self.item(item).is_some() {
                     self.move_item(item, to);
+                }
+            }
+            191 => {
+                // SetItemAbilityId (0x00752D80, items.md): the item's ability. The exe pops only the
+                // item and nAbilityId, leaving nPower on the stack (no shipped script calls it);
+                // here nPower is popped too, so the stack stays sound. An equipped item's ability
+                // is not given again (inferred).
+                let item = m.pop_object()?;
+                let ability = m.pop_int()?;
+                m.pop_int()?;
+                if let Some(i) = self.item_mut(item) {
+                    i.ability = ability;
+                }
+            }
+            345 => {
+                // StorePartyInventory (0x00638D10, inventory.md): the party's backpack into a
+                // placeable, each item noted as the party's; plot items, money and what is worn
+                // stay. The party's backpack here is each pool member's own (inferred: the exe's
+                // is one, shared). The placeable is made interactive.
+                let chest = m.pop_object()?;
+                if !self.is_placeable(chest) {
+                    return Ok(());
+                }
+                let party = self.world.party();
+                let items: Vec<u32> = crate::party::pool(self.world)
+                    .into_iter()
+                    .flat_map(|p| self.held(p, OPTION_BACKPACK))
+                    .filter(|&i| self.item(i).is_some_and(|i| !i.plot))
+                    .collect();
+                for item in items {
+                    if let Some(o) = self.world.get_mut(item) {
+                        o.state.insert(STORED_FOR, party as i32);
+                    }
+                    self.stow(item, chest);
+                }
+                self.set_interactive(chest);
+            }
+            346 => {
+                // StoreFollowerInventory (0x00638EB0, inventory.md): a follower's equipment, every
+                // set's, into a placeable, each item noted with the follower, its slot and set; its
+                // backpack (the party's) is left. Unequipped as it goes (inferred).
+                let follower = m.pop_object()?;
+                let chest = m.pop_object()?;
+                if !self.is_placeable(chest) || self.world.get(follower).is_none_or(|o| o.kind != ObjectType::Creature)
+                {
+                    return Ok(());
+                }
+                let active = active_set(self.world, follower);
+                let worn: Vec<(u32, i32, i32)> = self.world.get(follower).map_or(Vec::new(), |o| {
+                    o.equipped
+                        .iter()
+                        .map(|(&s, &i)| (i, s, active))
+                        .chain(o.weapon_sets.iter().map(|(&(set, s), &i)| (i, s, set)))
+                        .collect()
+                });
+                for (item, slot, set) in worn {
+                    if let Some(o) = self.world.get_mut(item) {
+                        o.state.insert(STORED_FOR, follower as i32);
+                        o.state.insert(STORED_SLOT, slot);
+                        o.state.insert(STORED_SET, set);
+                    }
+                    self.stow(item, chest);
+                }
+                self.set_interactive(chest);
+            }
+            347 => {
+                // RestorePartyInventory (0x00639070, inventory.md): the placeable's items noted
+                // as the party's back into its backpack (the hero's here); what the player added,
+                // or a member's stored equipment, stays.
+                let chest = m.pop_object()?;
+                if !self.is_placeable(chest) {
+                    return Ok(());
+                }
+                let party = self.world.party() as i32;
+                let hero = self.world.hero();
+                for item in self.stored_in(chest, party) {
+                    self.detach(item);
+                    self.put_in(hero, item);
+                }
+            }
+            348 => {
+                // RestoreFollowerInventory (0x00639290, inventory.md): the placeable's items noted
+                // with the follower back to their slot and set; one the slot refuses stays.
+                let follower = m.pop_object()?;
+                let chest = m.pop_object()?;
+                if !self.is_placeable(chest) || self.world.get(follower).is_none_or(|o| o.kind != ObjectType::Creature)
+                {
+                    return Ok(());
+                }
+                for item in self.stored_in(chest, follower as i32) {
+                    let at = self.world.get(item).map(|o| {
+                        (
+                            o.state.get(STORED_SLOT).copied().unwrap_or(SLOT_INVALID),
+                            o.state.get(STORED_SET).copied().unwrap_or(-1),
+                        )
+                    });
+                    if let Some((slot, set)) = at {
+                        self.equip(follower, item, slot, set);
+                    }
                 }
             }
             350 => {
@@ -940,6 +1204,14 @@ impl Functions<'_> {
                 let stat = m.pop_int()?;
                 m.push(Value::Float(self.item_stat(item, stat)));
             }
+            134 => {
+                // GetItemAttackRating (0x0065E230, items.md): bitm_base's CombatRating at the base
+                // item's row, no material or properties; 0.0 for no item.
+                let item = m.pop_object()?;
+                let base = self.item(item).map(|i| i.base_item);
+                let v = base.and_then(|b| self.data?.m2da_float(BITM_BASE, "CombatRating", b, ""));
+                m.push(Value::Float(v.unwrap_or(0.0)));
+            }
             _ => {
                 let args = arity(command).expect("listed");
                 for _ in 0..args {
@@ -953,8 +1225,6 @@ impl Functions<'_> {
                     // GetItemSubItems: an empty object[], "no slots available to attach items"
                     // (runes are not kept yet).
                     821 => m.push(Value::Array(0x43, Vec::new())),
-                    // GetItemAttackRating: not read yet.
-                    134 => m.push(Value::Float(0.0)),
                     // CanUseItem: whether the creature meets all the item's requirements, not read
                     // yet, so FALSE (no shipped script calls it; the item usability event's
                     // answer, SetCanUseItem, is creature.rs's).
@@ -991,11 +1261,14 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         392 => 4,
         393 => 2,
         212 => 6,
-        340 => 3, // LoadItemsFromTemplate
-        403 => 2, // RemoveItem
-        379 => 3, // RemoveItemsByTag
-        349 => 3, // MoveItem
-        350 => 2, // MoveAllItems
+        340 => 3,       // LoadItemsFromTemplate
+        403 => 2,       // RemoveItem
+        191 => 3,       // SetItemAbilityId
+        345 | 347 => 1, // StorePartyInventory, RestorePartyInventory
+        346 | 348 => 2, // StoreFollowerInventory, RestoreFollowerInventory
+        379 => 3,       // RemoveItemsByTag
+        349 => 3,       // MoveItem
+        350 => 2,       // MoveAllItems
         784 => 3,
         386 => 2,
         675 | 380 => 2,       // GetItemPossessedBy, CountItemsByTag
@@ -1118,6 +1391,7 @@ mod tests {
             }
             let mut float =
                 |table, column: &str, row, v| _ = t.floats.insert((table, column.to_ascii_lowercase(), row), v);
+            float(BITM_BASE, "CombatRating", 2, 2.0);
             float(ITEM_STATS, "Armor", 1, 0.75);
             float(ITEM_STATS, "Damage", 2, 7.0);
             float(ITEM_STATS, "Defense", 6, 5.0);
@@ -1245,6 +1519,39 @@ mod tests {
     }
 
     #[test]
+    fn item_visual_effects_pending_or_on_and_removed_by_id() {
+        let data = Tables::new();
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let boots = call(&mut w, &data, c, 212, &[s("boots.uti"), O(c), I(1), s(""), I(0), I(1)]);
+        let [O(boots)] = boots[..] else { panic!("{boots:?}") };
+        // Not equipped: kept pending (effect_access.md), not on it.
+        call(&mut w, &data, c, 780, &[O(boots), I(77)]);
+        let o = w.get(boots).unwrap();
+        assert!(o.effects.is_empty());
+        assert_eq!(o.item.as_ref().unwrap().pending_effects[0].ints, [77]);
+        // Equipped: on it at once, permanent, the item its creator and holder.
+        call(&mut w, &data, c, 392, &[O(c), O(boots), I(255), I(-1)]);
+        call(&mut w, &data, c, 780, &[O(boots), I(78)]);
+        let e = w.get(boots).unwrap().effects[0].clone();
+        assert_eq!((e.kind, e.duration_type, e.creator, e.objects[0]), (4, 3, boots, boots));
+        // Removed by its id, not by its row; the pending one left be.
+        call(&mut w, &data, c, 782, &[O(boots), I(78)]);
+        assert_eq!(w.get(boots).unwrap().effects.len(), 1);
+        call(&mut w, &data, c, 782, &[O(boots), I(e.id)]);
+        assert!(w.get(boots).unwrap().effects.is_empty());
+        call(&mut w, &data, c, 780, &[O(boots), I(79)]);
+        call(&mut w, &data, c, 780, &[O(boots), I(80)]);
+        call(&mut w, &data, c, 783, &[O(boots)]);
+        let o = w.get(boots).unwrap();
+        assert!(o.effects.is_empty());
+        assert_eq!(o.item.as_ref().unwrap().pending_effects.len(), 1);
+        // Not an item: nothing.
+        call(&mut w, &data, c, 780, &[O(c), I(77)]);
+        assert!(w.get(c).unwrap().effects.is_empty());
+    }
+
+    #[test]
     fn stacks_hands_and_material() {
         let data = Tables::new();
         let mut w = World::default();
@@ -1310,6 +1617,123 @@ mod tests {
             panic!()
         };
         assert_eq!(in_chest.len(), 4); // two arrow stacks, the second sword and the greatsword
+    }
+
+    #[test]
+    fn stack_sizes_ratings_and_abilities() {
+        // items.md: a non-stacking item's stack and maximum are 1; SetItemStackSize clamps to 0..
+        // StackSize, a non-stacking item unchanged, 0 or less destroying the stack.
+        let data = Tables::new();
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let sword = call(&mut w, &data, c, 212, &[s("sword"), O(c), I(1), s(""), I(0), I(1)]);
+        let [O(sword)] = sword[..] else { panic!() };
+        let arrows = call(&mut w, &data, c, 212, &[s("arrows"), O(c), I(40), s(""), I(0), I(1)]);
+        let [O(arrows)] = arrows[..] else { panic!() };
+        assert_eq!(call(&mut w, &data, c, 299, &[O(sword)]), [I(1)]);
+        assert_eq!(call(&mut w, &data, c, 299, &[O(arrows)]), [I(99)]);
+        call(&mut w, &data, c, 301, &[O(sword), I(5)]);
+        assert_eq!(call(&mut w, &data, c, 300, &[O(sword)]), [I(1)]);
+        call(&mut w, &data, c, 301, &[O(arrows), I(500)]);
+        assert_eq!(call(&mut w, &data, c, 300, &[O(arrows)]), [I(99)]);
+        // A creature is no item: 0.
+        assert_eq!(call(&mut w, &data, c, 300, &[O(c)]), [I(0)]);
+        call(&mut w, &data, c, 301, &[O(arrows), I(-3)]);
+        assert!(w.get(arrows).is_none());
+        assert!(!w.get(c).unwrap().inventory.contains(&arrows));
+        // GetItemAttackRating: bitm_base's CombatRating.
+        assert_eq!(call(&mut w, &data, c, 134, &[O(sword)]), [F(2.0)]);
+        assert_eq!(call(&mut w, &data, c, 134, &[O(c)]), [F(0.0)]);
+        // SetItemAbilityId: the ability set, its three arguments taken (the exe leaves nPower).
+        assert_eq!(call(&mut w, &data, c, 191, &[O(sword), I(300), I(1)]), []);
+        assert_eq!(call(&mut w, &data, c, 190, &[O(sword)]), [I(300)]);
+    }
+
+    #[test]
+    fn removed_counted_found_and_moved() {
+        let data = Tables::new();
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let arrows = call(&mut w, &data, c, 212, &[s("arrows"), O(c), I(30), s("x"), I(0), I(1)]);
+        let [O(arrows)] = arrows[..] else { panic!() };
+        // RemoveItem with 0 takes the whole stack, with 10 of 30 splits.
+        call(&mut w, &data, c, 403, &[O(arrows), I(10)]);
+        assert_eq!(call(&mut w, &data, c, 300, &[O(arrows)]), [I(20)]);
+        call(&mut w, &data, c, 403, &[O(arrows), I(0)]);
+        assert!(w.get(arrows).is_none());
+        // Two swords tagged "x", one worn: counted 1 each; GetItemPossessedBy finds the
+        // backpack's first.
+        let worn = call(&mut w, &data, c, 212, &[s("sword"), O(c), I(1), s("x"), I(0), I(1)]);
+        let [O(worn)] = worn[..] else { panic!() };
+        call(&mut w, &data, c, 392, &[O(c), O(worn), I(0), I(-1)]);
+        let carried = call(&mut w, &data, c, 212, &[s("sword"), O(c), I(1), s("x"), I(0), I(1)]);
+        let [O(carried)] = carried[..] else { panic!() };
+        assert_eq!(call(&mut w, &data, c, 380, &[O(c), s("x")]), [I(2)]);
+        assert_eq!(call(&mut w, &data, c, 675, &[O(c), s("x")]), [O(carried)]);
+        // RemoveItemsByTag with no count leaves the worn one; with a count it takes it.
+        call(&mut w, &data, c, 379, &[O(c), s("x"), I(-1)]);
+        assert!(w.get(carried).is_none());
+        assert!(w.get(worn).is_some());
+        call(&mut w, &data, c, 379, &[O(c), s("x"), I(1)]);
+        assert!(w.get(worn).is_none());
+        // MoveItem takes the item from wherever it is, the source only a possessor; not from
+        // an item or to one.
+        let other = w.add(ObjectType::Creature, "o", "o", w.module(), [0.0; 3]);
+        let chest = w.add(ObjectType::Placeable, "chest", "chest", w.module(), [0.0; 3]);
+        let sword = call(&mut w, &data, c, 212, &[s("sword"), O(c), I(1), s(""), I(0), I(1)]);
+        let [O(sword)] = sword[..] else { panic!() };
+        call(&mut w, &data, c, 349, &[O(sword), O(chest), O(sword)]);
+        assert_eq!(w.get(sword).unwrap().item.as_ref().unwrap().owner, c);
+        call(&mut w, &data, c, 349, &[O(other), O(chest), O(sword)]);
+        assert!(w.get(chest).unwrap().inventory.contains(&sword));
+        assert!(w.get(c).unwrap().inventory.is_empty());
+        // SetMaxInventorySize: 1 to 125; not for a placeable.
+        call(&mut w, &data, c, 405, &[I(500), O(c)]);
+        assert_eq!(w.max_inventory, 125);
+        call(&mut w, &data, c, 405, &[I(-4), O(OBJECT_INVALID)]);
+        assert_eq!(w.max_inventory, 1);
+        call(&mut w, &data, c, 405, &[I(60), O(chest)]);
+        assert_eq!(w.max_inventory, 1);
+    }
+
+    #[test]
+    fn stored_in_a_chest_and_restored() {
+        // inventory.md: the party's backpack, not its plot items or what is worn, into a chest;
+        // a follower's equipment, every set's, with its slots; each restored where it was.
+        let data = Tables::new();
+        let mut w = World::default();
+        let hero = w.hero();
+        let follower = creature(&mut w);
+        call(&mut w, &data, hero, 706, &[O(follower), I(1)]);
+        let chest = w.add(ObjectType::Placeable, "chest", "chest", w.module(), [0.0; 3]);
+        let make = |w: &mut World, who: u32, what: &str| {
+            let v = call(w, &data, hero, 212, &[s(what), O(who), I(1), s(""), I(0), I(1)]);
+            let [O(i)] = v[..] else { panic!() };
+            i
+        };
+        let carried = make(&mut w, follower, "sword");
+        let plot = make(&mut w, hero, "robe");
+        w.get_mut(plot).unwrap().item.as_mut().unwrap().plot = true;
+        let worn = make(&mut w, follower, "greatsword");
+        call(&mut w, &data, hero, 392, &[O(follower), O(worn), I(0), I(-1)]);
+        let spare = make(&mut w, follower, "shield");
+        call(&mut w, &data, hero, 392, &[O(follower), O(spare), I(1), I(1)]);
+        call(&mut w, &data, hero, 345, &[O(chest)]);
+        let held = |w: &World, o: u32| w.get(o).unwrap().inventory.clone();
+        assert_eq!(held(&w, chest), [carried]);
+        assert_eq!(held(&w, hero), [plot]);
+        assert_eq!(w.get(chest).unwrap().state["interactive"], 1);
+        call(&mut w, &data, hero, 346, &[O(follower), O(chest)]);
+        assert_eq!(held(&w, chest).len(), 3);
+        assert!(w.get(follower).unwrap().equipped.is_empty() && w.get(follower).unwrap().weapon_sets.is_empty());
+        // The party's back into the hero's backpack (the party's); the follower's back to its
+        // slots, each set's.
+        call(&mut w, &data, hero, 347, &[O(chest)]);
+        assert!(held(&w, hero).contains(&carried));
+        call(&mut w, &data, hero, 348, &[O(follower), O(chest)]);
+        assert_eq!(w.get(follower).unwrap().equipped.get(&0), Some(&worn));
+        assert_eq!(w.get(follower).unwrap().weapon_sets.get(&(1, 1)), Some(&spare));
+        assert!(held(&w, chest).is_empty());
     }
 
     #[test]

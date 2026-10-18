@@ -68,10 +68,33 @@ const VALUE_TOTAL: i32 = 1;
 const VALUE_BASE: i32 = 2;
 const VALUE_MODIFIER: i32 = 4;
 
+/// script.ldf's `EFFECT_DURATION_TYPE_PERMANENT`, `_EQUIPPED`, `_INNATE`: what the exe's Prepare
+/// makes an unknown duration type, and the kinds (with DEATH) the removals leave be.
+const DURATION_PERMANENT: i32 = 3;
+const DURATION_EQUIPPED: i32 = 4;
+const DURATION_INNATE: i32 = 5;
+
+/// script.ldf's `EFFECT_TYPE_VISUAL_EFFECT`.
+const TYPE_VISUAL_EFFECT: i32 = 4;
+
+/// The engine's own arguments of an effect (`SetEffectEngine*`), kept apart from the scripts'
+/// (the exe's second `CDataArrays` at effect+0x54: DAOLib dev/script_commands/effect_access.md).
+/// Nothing here reads them yet but the visual effect's row (int 2).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct EngineArguments {
+    pub ints: Vec<i32>,
+    pub floats: Vec<f32>,
+    pub objects: Vec<u32>,
+    pub vectors: Vec<[f32; 3]>,
+}
+
 /// An effect's contents.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EffectData {
-    /// Which effect this is once applied (`GetEffectID`, `RemoveEffect`).
+    /// Which effect this is (`GetEffectID`, `RemoveEffect`): given when it is made, from one
+    /// counter for the game (the exe's 0x00C1CF10, from 1, never -1), 0 for a type-0 effect; a
+    /// copy keeps it, so every copy of one effect, applied or not, has the same id
+    /// (effect_access.md).
     pub id: i32,
     pub kind: i32,
     pub creator: u32,
@@ -84,6 +107,14 @@ pub struct EffectData {
     pub floats: Vec<f32>,
     pub objects: Vec<u32>,
     pub strings: Vec<String>,
+    /// Its script vectors: an effect applied at a location has the location's position in 0 and
+    /// its orientation in 1 (here `[facing, 0, 0]`, a location keeping a facing).
+    pub vectors: Vec<[f32; 3]>,
+    /// The engine's arguments (`SetEffectEngine*`).
+    pub engine: EngineArguments,
+    /// Its invalid word (+0x48): set by `SetIsCurrentEffectValid(FALSE)` and by its removal, as
+    /// its REMOVE_EFFECT begins; `IsEffectValid` and `GetHasEffects` pass over an invalid one.
+    pub invalid: bool,
     /// When a temporary effect ends, on the world's clock (`World::now`, seconds): set when it is
     /// applied, its duration on.
     pub ends: Option<f64>,
@@ -105,6 +136,43 @@ pub(crate) struct Running {
     /// again raises nothing more.
     removing: Vec<(u32, i32)>,
     depth: u32,
+    /// The last effect id given (`EffectData::id`).
+    last_id: i32,
+}
+
+/// Whether the removals by filter take an effect (the exe's 0x007A0C90 with its added test,
+/// effect_access.md): not one already invalid (being removed), and never an equipped item's (4),
+/// an innate (5) or a death (6) effect.
+fn removable(e: &EffectData) -> bool {
+    !e.invalid && !matches!(e.duration_type, DURATION_EQUIPPED | DURATION_INNATE | DURATION_DEATH)
+}
+
+/// `CGameEffect::Prepare` (0x0065C760, effect_access.md), as each `Engine_Apply*` runs it: a
+/// duration type of 1 to 4 or 6 kept, any other made PERMANENT (3); the duration set for a
+/// TEMPORARY one alone; the creator and the ability as given (an area of effect's creator would be
+/// replaced by its own creator; there are no area-of-effect objects here).
+fn prepare(e: &mut EffectData, duration_type: i32, duration: f32, creator: u32, ability: i32) {
+    e.duration_type = if matches!(duration_type, 1..=4 | 6) {
+        duration_type
+    } else {
+        DURATION_PERMANENT
+    };
+    if e.duration_type == DURATION_TEMPORARY {
+        e.duration = duration.max(0.0);
+    }
+    e.creator = creator;
+    e.ability = ability;
+}
+
+/// An effect list's index as the exe's `CDataArrays::Set*` takes it (effect_access.md): -1 empties
+/// the list and loses the write; any other negative index asks for a resize past memory (inferred:
+/// a crash), and here changes nothing.
+fn put_at<T: Clone>(list: &mut Vec<T>, index: i32, zero: T, value: T) {
+    match usize::try_from(index) {
+        Ok(i) => put(list, i, zero, value),
+        Err(_) if index == -1 => list.clear(),
+        Err(_) => {}
+    }
 }
 
 /// Ends every temporary effect whose time is up by the world's clock (`World::now`), each with its
@@ -178,6 +246,36 @@ fn put<T: Clone>(list: &mut Vec<T>, index: usize, zero: T, value: T) {
 }
 
 impl Functions<'_> {
+    /// A new effect of a type, its id the next of the game's (0 for type 0).
+    pub(crate) fn new_effect(&mut self, kind: i32, creator: u32) -> EffectData {
+        let id = if kind == 0 {
+            0
+        } else {
+            let running = &mut self.world.effect_events;
+            running.last_id = match running.last_id.wrapping_add(1) {
+                -1 | 0 => 1,
+                n => n,
+            };
+            running.last_id
+        };
+        EffectData {
+            id,
+            kind,
+            creator,
+            ..EffectData::default()
+        }
+    }
+
+    /// OBJECT_SELF as an engine constructor's creator (EffectImpact, EffectModifyProperty): the
+    /// caller where it is an object, else none (effect_access.md, 0x00662A00).
+    fn self_creator(&self, m: &Machine) -> u32 {
+        if self.world.get(m.caller).is_some() {
+            m.caller
+        } else {
+            OBJECT_INVALID
+        }
+    }
+
     fn keep_effect(&mut self, e: EffectData) -> Value {
         let id = self.world.keep(EngineData::Effect(e));
         Value::Engine(Engine { kind: EFFECT, id })
@@ -197,18 +295,33 @@ impl Functions<'_> {
     /// alone (an area of effect too, when there are any), the rest dropped. Given its id; a
     /// scripted type's APPLY_EFFECT run on the target's script, and dropped if that marked it
     /// invalid; a native type handled here. An instant effect is then gone, the rest kept.
-    fn apply_effect(&mut self, target: u32, mut e: EffectData) {
-        let now = self.world.now;
-        let Some(o) = self.world.get_mut(target) else { return };
+    fn apply_effect(&mut self, target: u32, e: EffectData) {
+        let Some(o) = self.world.get(target) else { return };
         if !matches!(o.kind, ObjectType::Creature | ObjectType::Placeable | ObjectType::Item) {
             return;
         }
-        o.next_effect += 1;
-        e.id = o.next_effect;
+        self.hold_effect(target, e);
+    }
+
+    /// Puts an effect on whatever holds it (an object, or an area for one applied at a location),
+    /// as the effects manager does (0x007A1920): a scripted type's APPLY_EFFECT, a native type
+    /// handled here, an instant one then gone.
+    fn hold_effect(&mut self, target: u32, mut e: EffectData) {
+        let now = self.world.now;
+        if self.world.get(target).is_none() {
+            return;
+        }
         if e.kind == TYPE_DEATH {
             // The exe's native death handler (0x007A12E0) makes it a death effect first, then
             // raises its APPLY_EFFECT itself, so the scripts' Effects_HandleApplyEffectDeath runs.
             e.duration_type = DURATION_DEATH;
+        }
+        if e.kind == TYPE_VISUAL_EFFECT {
+            // The native visual effect's start (0x007A00A0, effect_access.md): its row (int 0)
+            // also in engine int 2, its holder (an area for one at a location) in object 0.
+            let row = e.ints.first().copied().unwrap_or(0);
+            put(&mut e.engine.ints, 2, 0, row);
+            put(&mut e.objects, 0, OBJECT_INVALID, target);
         }
         if e.duration_type == DURATION_TEMPORARY {
             e.ends = Some(now + f64::from(e.duration));
@@ -286,6 +399,15 @@ impl Functions<'_> {
         else {
             return;
         };
+        // Its invalid word set as its removal begins (0x007A0A90, effect_access.md): in its
+        // REMOVE_EFFECT it reads invalid, and GetHasEffects passes over it.
+        let mut e = e;
+        e.invalid = true;
+        if let Some(o) = self.world.get_mut(holder) {
+            for x in o.effects.iter_mut().filter(|x| x.id == id) {
+                x.invalid = true;
+            }
+        }
         self.world.effect_events.removing.push((holder, id));
         self.raise_effect_event(EVENT_REMOVE, holder, &e);
         self.world.effect_events.removing.retain(|&r| r != (holder, id));
@@ -294,13 +416,51 @@ impl Functions<'_> {
         }
     }
 
-    /// Takes off an object's effects a test picks, each with its REMOVE_EFFECT.
+    /// Takes off an object's effects a test picks, each with its REMOVE_EFFECT: never one the
+    /// removals by filter leave be ([`removable`]).
     fn remove_effects_where(&mut self, holder: u32, pick: impl Fn(&EffectData) -> bool) {
         let ids: Vec<i32> = self.world.get(holder).map_or(Vec::new(), |o| {
-            o.effects.iter().filter(|e| pick(e)).map(|e| e.id).collect()
+            o.effects
+                .iter()
+                .filter(|e| removable(e) && pick(e))
+                .map(|e| e.id)
+                .collect()
         });
         for id in ids {
             self.remove_effect(holder, id);
+        }
+    }
+
+    /// AddItemVisualEffect (0x0065D4A0, DAOLib dev/script_commands/effect_access.md): a
+    /// permanent visual effect of the row, the item its own creator; on an equipped item applied
+    /// at once (the exe's test is the item's owner +0x4A8, set when equipped), else kept on the
+    /// item's pending list (+0x158), which equipping is inferred to apply (not done here). Not an
+    /// item: nothing. The row is not checked.
+    pub(crate) fn add_item_visual_effect(&mut self, item: u32, vfx: i32) {
+        let Some(owner) = self.world.get(item).and_then(|o| o.item.as_ref()).map(|i| i.owner) else {
+            return;
+        };
+        let mut e = self.new_effect(TYPE_VISUAL_EFFECT, item);
+        e.duration_type = DURATION_PERMANENT;
+        e.ints = vec![vfx];
+        let equipped = self
+            .world
+            .get(owner)
+            .is_some_and(|o| o.equipped.values().chain(o.weapon_sets.values()).any(|&x| x == item));
+        if equipped {
+            self.hold_effect(item, e);
+        } else if let Some(i) = self.world.get_mut(item).and_then(|o| o.item.as_mut()) {
+            i.pending_effects.push(e);
+        }
+    }
+
+    /// RemoveItemVisualEffect (0x006747F0) by an effect's id (not a row: the ids
+    /// GetItemVisualEffectsIDs gives), or RemoveAllItemVisualEffects (0x006748E0) with none: the
+    /// item's visual effects of duration 1 to 3, each with its REMOVE_EFFECT; the pending list is
+    /// left be (effect_access.md). Not an item: nothing.
+    pub(crate) fn remove_item_visual_effects(&mut self, item: u32, id: Option<i32>) {
+        if self.world.get(item).is_some_and(|o| o.item.is_some()) {
+            self.remove_effects_where(item, |e| e.kind == TYPE_VISUAL_EFFECT && id.is_none_or(|id| e.id == id));
         }
     }
 
@@ -383,17 +543,18 @@ impl Functions<'_> {
         match command {
             19 => {
                 let kind = m.pop_int()?;
-                let v = self.keep_effect(EffectData {
-                    kind,
-                    creator: m.caller,
-                    ..EffectData::default()
-                });
+                let e = self.new_effect(kind, m.caller);
+                let v = self.keep_effect(e);
                 m.push(v);
             }
             595 | 604 | 612 | 608 | 620 | 605 | 607 | 614 => {
+                // IsEffectValid (0x0065D290): a type and not marked invalid. The getters read the
+                // copy's fields (effect_access.md). Paragon's null handle is a type-0 effect, as
+                // the VM's RSADD makes one (inferred from NWN's CreateGameDefinedStructure), so
+                // the exe's answers for a null effect (-1 and kin) do not arise.
                 let e = self.pop_effect(m)?;
                 m.push(match command {
-                    595 => Value::Int((e.kind != 0).into()),
+                    595 => Value::Int((e.kind != 0 && !e.invalid).into()),
                     604 => Value::Int(e.kind),
                     612 => Value::Object(e.creator),
                     608 => Value::Int(e.duration_type),
@@ -425,27 +586,31 @@ impl Functions<'_> {
                 });
             }
             684 | 686 | 688 | 690 | 655 | 761 | 762 => {
-                // The engine's own arguments (SetEffectEngine*) are kept with the script's: what
-                // the engine reads of them is not read.
+                // SetEffectInteger, Float, Object, String on the script's arguments;
+                // SetEffectEngineInteger, Float, Object on the engine's, apart (effect+0x54,
+                // effect_access.md). The list grows to the index; -1 empties it ([`put_at`]).
                 let mut e = self.pop_effect(m)?;
-                let i = usize::try_from(m.pop_int()?).map_err(|_| "a negative effect index")?;
+                let i = m.pop_int()?;
+                let g = &mut e.engine;
                 match (command, m.pop()?) {
-                    (684 | 655, Value::Int(v)) => put(&mut e.ints, i, 0, v),
-                    (686 | 761, Value::Float(v)) => put(&mut e.floats, i, 0.0, v),
-                    (688 | 762, Value::Object(v)) => put(&mut e.objects, i, OBJECT_INVALID, v),
-                    (690, Value::String(v)) => put(&mut e.strings, i, String::new(), v.to_string()),
+                    (684, Value::Int(v)) => put_at(&mut e.ints, i, 0, v),
+                    (686, Value::Float(v)) => put_at(&mut e.floats, i, 0.0, v),
+                    (688, Value::Object(v)) => put_at(&mut e.objects, i, OBJECT_INVALID, v),
+                    (690, Value::String(v)) => put_at(&mut e.strings, i, String::new(), v.to_string()),
+                    (655, Value::Int(v)) => put_at(&mut g.ints, i, 0, v),
+                    (761, Value::Float(v)) => put_at(&mut g.floats, i, 0.0, v),
+                    (762, Value::Object(v)) => put_at(&mut g.objects, i, OBJECT_INVALID, v),
                     (_, v) => return Err(format!("SetEffect ({command}) given {v:?}")),
                 }
                 let v = self.keep_effect(e);
                 m.push(v);
             }
             727 => {
+                // SetEffectEngineVector: the engine's vector list (effect_access.md).
                 let mut e = self.pop_effect(m)?;
-                let i = usize::try_from(m.pop_int()?).map_err(|_| "a negative effect index")?;
+                let i = m.pop_int()?;
                 let v = m.pop_vector()?;
-                for (k, c) in v.into_iter().enumerate() {
-                    put(&mut e.floats, i * 3 + k, 0.0, c);
-                }
+                put_at(&mut e.engine.vectors, i, [0.0; 3], v);
                 let v = self.keep_effect(e);
                 m.push(v);
             }
@@ -453,17 +618,39 @@ impl Functions<'_> {
                 let duration_type = m.pop_int()?;
                 let mut e = self.pop_effect(m)?;
                 let target = m.pop_object()?;
-                e.duration = m.pop_float()?;
-                e.creator = m.pop_object()?;
-                e.ability = m.pop_int()?;
-                e.duration_type = duration_type;
+                let duration = m.pop_float()?;
+                let creator = m.pop_object()?;
+                let ability = m.pop_int()?;
+                prepare(&mut e, duration_type, duration, creator, ability);
                 self.apply_effect(target, e);
             }
             596 => {
-                // At a location: an area of effect, not made yet.
-                for _ in 0..6 {
-                    m.pop()?;
+                // Engine_ApplyEffectAtLocation (0x0065C830, effect_access.md): on the location's
+                // area, the effect prepared, its vector 0 the position and 1 the orientation. The
+                // creator none makes the area the creator; any other must be the area or an object
+                // in it, else the effect is dropped. What a native type does there (an area of
+                // effect, a visual effect) is not played yet: it is kept on the area.
+                let duration_type = m.pop_int()?;
+                let mut e = self.pop_effect(m)?;
+                let l = self.pop_location(m)?;
+                let duration = m.pop_float()?;
+                let creator = m.pop_object()?;
+                let ability = m.pop_int()?;
+                if self.world.get(l.area).is_none_or(|a| a.kind != ObjectType::Area) {
+                    return Ok(());
                 }
+                let creator = if creator == OBJECT_INVALID { l.area } else { creator };
+                let in_area = creator == l.area
+                    || self
+                        .world
+                        .get(creator)
+                        .is_some_and(|o| o.kind != ObjectType::Module && o.area == l.area);
+                if !in_area {
+                    return Ok(());
+                }
+                prepare(&mut e, duration_type, duration, creator, ability);
+                e.vectors = vec![l.position, [l.facing, 0.0, 0.0]];
+                self.hold_effect(l.area, e);
             }
             598 => {
                 let target = m.pop_object()?;
@@ -471,6 +658,8 @@ impl Functions<'_> {
                 self.remove_effect(target, e.id);
             }
             593 => {
+                // RemoveEffectsByParameters (0x00673940, effect_access.md): by type unless 0, by
+                // ability where above 0, by creator unless none; on any holder, an area too.
                 let target = m.pop_object()?;
                 let kind = m.pop_int()?;
                 let ability = m.pop_int()?;
@@ -482,16 +671,47 @@ impl Functions<'_> {
                 });
             }
             594 => {
+                // RemoveAllEffects (0x00673AB0, effect_access.md): bIgnoreInjuries leaves the
+                // injuries (abilities 500001 to 500099); bDeath takes only the types whose
+                // effects.gda (136) IgnoreDeath is 0 (all, with no tables at hand).
                 let target = m.pop_object()?;
-                m.pop_int()?;
-                m.pop_int()?;
-                self.remove_effects_where(target, |_| true);
+                let ignore_injuries = m.pop_int()? != 0;
+                let death = m.pop_int()? != 0;
+                let data = self.data;
+                let ignores_death =
+                    |kind: i32| data.and_then(|d| d.m2da_int(136, "IgnoreDeath", kind, "")).unwrap_or(0) != 0;
+                self.remove_effects_where(target, |e| {
+                    !(ignore_injuries && (500_001..=500_099).contains(&e.ability)) && !(death && ignores_death(e.kind))
+                });
             }
             139 => {
+                // RemoveEffectsByCreator (0x00674690, effect_access.md): the creator's effects, of
+                // the ability unless 0 (a negative one is a filter too), on the objects of the
+                // creator's area alone: not the area's own, nor any elsewhere. A creator in no area
+                // makes the exe read through a null list (a crash); here nothing is done.
                 let creator = m.pop_object()?;
                 let ability = m.pop_int()?;
-                for id in self.world.ids() {
-                    self.remove_effects_where(id, |e| e.creator == creator && (ability <= 0 || e.ability == ability));
+                let Some(area) = self
+                    .world
+                    .get(creator)
+                    .filter(|o| !matches!(o.kind, ObjectType::Area | ObjectType::Module))
+                    .map(|o| o.area)
+                    .filter(|&a| self.world.get(a).is_some_and(|a| a.kind == ObjectType::Area))
+                else {
+                    return Ok(());
+                };
+                let here: Vec<u32> = self
+                    .world
+                    .ids()
+                    .into_iter()
+                    .filter(|&id| {
+                        self.world
+                            .get(id)
+                            .is_some_and(|o| o.area == area && o.kind != ObjectType::Area)
+                    })
+                    .collect();
+                for id in here {
+                    self.remove_effects_where(id, |e| e.creator == creator && (ability == 0 || e.ability == ability));
                 }
             }
             712 => {
@@ -511,10 +731,18 @@ impl Functions<'_> {
                 m.push(Value::Array(0x53, handles));
             }
             177 => {
+                // GetHasEffects (0x00673D70, effect_access.md): valid effects alone; type 0 any;
+                // ability -1 or 0 any (so an effect of ability 0 cannot be asked for alone).
                 let object = m.pop_object()?;
                 let kind = m.pop_int()?;
                 let ability = m.pop_int()?;
-                let any = !self.effects_on(object, kind, ability, OBJECT_INVALID).is_empty();
+                let any = self.world.get(object).is_some_and(|o| {
+                    o.effects.iter().any(|e| {
+                        !e.invalid
+                            && (kind == 0 || e.kind == kind)
+                            && (matches!(ability, -1 | 0) || e.ability == ability)
+                    })
+                });
                 m.push(Value::Int(any.into()));
             }
             713 => {
@@ -538,18 +766,48 @@ impl Functions<'_> {
                 m.push(Value::Int(dying.into()));
             }
             192 => {
+                // GetEffectsFlags (0x00668A20, effect_access.md): the flags of its valid effects
+                // together; 0 for an area or the module. A creature's base flags (inferred:
+                // apr_base's DefaultEffectFlags, 0x006A9000) are not added.
                 let object = m.pop_object()?;
                 let flags = self
                     .world
                     .get(object)
-                    .map_or(0, |o| o.effects.iter().fold(0, |f, e| f | e.flags));
+                    .filter(|o| !matches!(o.kind, ObjectType::Area | ObjectType::Module))
+                    .map_or(0, |o| {
+                        o.effects.iter().filter(|e| !e.invalid).fold(0, |f, e| f | e.flags)
+                    });
                 m.push(Value::Int(flags));
             }
             635 => {
-                // A visual effect: not drawn yet.
-                for _ in 0..6 {
-                    m.pop()?;
+                // ApplyEffectVisualEffect (0x0065D300, effect_access.md): a visual effect (type
+                // 4) made and put on any object (not an area or the module): the row in int 0,
+                // the duration type as its low byte, no Prepare. Its native start: the row also in
+                // engine int 2, the holder in object 0 (GetVisualEffectLocation reads it); an
+                // innate one (5) on a creature with its death effect is refused. Not drawn yet.
+                let creator = m.pop_object()?;
+                let target = m.pop_object()?;
+                let vfx = m.pop_int()?;
+                let duration_type = i32::from(m.pop_int()? as u8);
+                let duration = m.pop_float()?;
+                let ability = m.pop_int()?;
+                let Some(o) = self
+                    .world
+                    .get(target)
+                    .filter(|o| !matches!(o.kind, ObjectType::Area | ObjectType::Module))
+                else {
+                    return Ok(());
+                };
+                let dying = o.effects.iter().any(|e| e.duration_type == DURATION_DEATH);
+                if duration_type == DURATION_INNATE && o.kind == ObjectType::Creature && dying {
+                    return Ok(());
                 }
+                let mut e = self.new_effect(TYPE_VISUAL_EFFECT, creator);
+                e.duration_type = duration_type;
+                e.duration = duration;
+                e.ability = ability;
+                e.ints = vec![vfx];
+                self.hold_effect(target, e);
             }
             90 => {
                 let object = m.pop_object()?;
@@ -580,11 +838,15 @@ impl Functions<'_> {
             }
             682 => {
                 // SetIsCurrentEffectValid: in an APPLY_EFFECT or REMOVE_EFFECT event alone, read
-                // by the code that raised it once the event is done (`Running`).
+                // by the code that raised it once the event is done (`Running`). The exe writes
+                // the effect's own invalid word, so GetCurrentEffect's copy reads it after.
                 let valid = m.pop_int()? != 0;
                 let running = self.current_effect().is_some();
                 if let (true, Some(v)) = (running, self.world.effect_events.valid.as_mut()) {
                     *v = valid;
+                    if let Some(e) = self.event.as_mut().and_then(|e| e.effects.first_mut()) {
+                        e.invalid = !valid;
+                    }
                 }
             }
             833 => {
@@ -592,44 +854,43 @@ impl Functions<'_> {
                 // ints 0 to 2 (effect_damage_h reads them so; the exe sets them so).
                 let amount = m.pop_float()?;
                 let ints = vec![m.pop_int()?, m.pop_int()?, m.pop_int()?];
-                let v = self.keep_effect(EffectData {
-                    kind: TYPE_DAMAGE,
-                    creator: m.caller,
+                let e = EffectData {
                     ints,
                     floats: vec![amount],
-                    ..EffectData::default()
-                });
+                    ..self.new_effect(TYPE_DAMAGE, m.caller)
+                };
+                let v = self.keep_effect(e);
                 m.push(v);
             }
             834 => {
-                // EffectImpact: the damage in float 0, the weapon in object 0, the impact effect,
-                // ability and damage type in ints 0 to 2 (combat_h reads them so).
+                // EffectImpact (0x00662A00, effect_access.md): the damage in float 0, the weapon
+                // (unchecked) in object 0, the impact effect, ability and damage type in ints 0 to
+                // 2 (combat_h reads them so); its creator OBJECT_SELF where that is an object.
                 let damage = m.pop_float()?;
                 let weapon = m.pop_object()?;
                 let ints = vec![m.pop_int()?, m.pop_int()?, m.pop_int()?];
-                let v = self.keep_effect(EffectData {
-                    kind: TYPE_IMPACT,
-                    creator: m.caller,
+                let creator = self.self_creator(m);
+                let e = EffectData {
                     ints,
                     floats: vec![damage],
                     objects: vec![weapon],
-                    ..EffectData::default()
-                });
+                    ..self.new_effect(TYPE_IMPACT, creator)
+                };
+                let v = self.keep_effect(e);
                 m.push(v);
             }
             835 | 847 => {
                 // EffectModifyProperty, and its hostile twin (EFFECT_TYPE_DECREASE_PROPERTY):
                 // property i in int i, its change in float i; the second and third pairs only
-                // while their property is above 0 (the exe's ScriptCommand::EFFECTMODIFYPROPERTY).
-                let mut e = EffectData {
-                    kind: if command == 847 {
-                        TYPE_DECREASE_PROPERTY
-                    } else {
-                        TYPE_MODIFY_PROPERTY
-                    },
-                    creator: m.caller,
-                    ..EffectData::default()
+                // while their property is above 0 (0x00662BB0, effect_access.md); its creator
+                // OBJECT_SELF where that is an object.
+                let kind = if command == 847 {
+                    TYPE_DECREASE_PROPERTY
+                } else {
+                    TYPE_MODIFY_PROPERTY
                 };
+                let creator = self.self_creator(m);
+                let mut e = self.new_effect(kind, creator);
                 let mut taking = true;
                 for slot in 0..3 {
                     let property = m.pop_int()?;
@@ -651,15 +912,13 @@ impl Functions<'_> {
                 let script = m.pop_string()?;
                 let vfx = m.pop_int()?;
                 let mut e = EffectData {
-                    kind: TYPE_AOE,
-                    creator: m.caller,
                     ints: vec![id],
                     strings: vec![if script.ends_with(".ncs") {
                         script.to_string()
                     } else {
                         format!("{script}.ncs")
                     }],
-                    ..EffectData::default()
+                    ..self.new_effect(TYPE_AOE, m.caller)
                 };
                 if vfx > 0 {
                     put(&mut e.ints, 2, 0, vfx);
@@ -668,27 +927,31 @@ impl Functions<'_> {
                 m.push(v);
             }
             854 | 855 => {
-                // On OBJECT_SELF, the creature whose effect script runs; any other effect is
-                // ignored.
+                // On OBJECT_SELF, the creature whose effect script runs, not the effect's target;
+                // any other effect, or an OBJECT_SELF not a creature, is ignored (0x0066B3C0,
+                // effect_access.md). Validity is not checked; twice applied is twice added.
                 let e = self.pop_effect(m)?;
-                if e.kind == TYPE_MODIFY_PROPERTY || e.kind == TYPE_DECREASE_PROPERTY {
+                let creature = self.world.get(m.caller).is_some_and(|o| o.kind == ObjectType::Creature);
+                if creature && (e.kind == TYPE_MODIFY_PROPERTY || e.kind == TYPE_DECREASE_PROPERTY) {
                     let sign = if command == 855 { -1.0 } else { 1.0 };
                     self.modify_properties(m.caller, &e, sign);
                 }
             }
             148 => {
-                // Engine_ApplyEffectOnParty: each party member, the hero alone until followers
-                // are recruited, but the creator if it is to be left out.
+                // Engine_ApplyEffectOnParty (0x00672200, effect_access.md): prepared once, then a
+                // copy (one id for all) to each member of the active party, the creator left out
+                // if asked; the pool outside the party gets none. No dead or area test.
                 let duration_type = m.pop_int()?;
                 let mut e = self.pop_effect(m)?;
-                e.duration = m.pop_float()?;
-                e.creator = m.pop_object()?;
-                e.ability = m.pop_int()?;
+                let duration = m.pop_float()?;
+                let creator = m.pop_object()?;
+                let ability = m.pop_int()?;
                 let exclude_creator = m.pop_int()? != 0;
-                e.duration_type = duration_type;
-                let member = self.world.hero();
-                if !(exclude_creator && member == e.creator) {
-                    self.apply_effect(member, e);
+                prepare(&mut e, duration_type, duration, creator, ability);
+                for member in crate::party::members(self.world) {
+                    if self.world.get(member).is_some() && !(exclude_creator && member == creator) {
+                        self.apply_effect(member, e.clone());
+                    }
                 }
             }
             359 | 371 => {
@@ -943,6 +1206,192 @@ mod tests {
         assert!(world.get(c).unwrap().effects.is_empty());
     }
 
+    use crate::combat::tests::call;
+    use Value::{Float as F, Int as I, Object as O};
+
+    fn effect_on(world: &World, o: u32) -> Vec<EffectData> {
+        world.get(o).unwrap().effects.clone()
+    }
+
+    #[test]
+    fn every_active_member_one_id_the_creator_left_out() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let a = w.add(ObjectType::Creature, "a", "", w.module(), [0.0; 3]);
+        let pooled = w.add(ObjectType::Creature, "p", "", w.module(), [0.0; 3]);
+        call(&mut w, hero, 706, &[O(a), I(1)]);
+        call(&mut w, hero, 706, &[O(pooled), I(2)]);
+        let e = call(&mut w, hero, 19, &[I(1013)]).remove(0);
+        // Duration type 0 is made PERMANENT (Prepare); the hero, the creator, left out.
+        call(&mut w, hero, 148, &[I(0), e.clone(), F(9.0), O(hero), I(7), I(1)]);
+        assert!(effect_on(&w, hero).is_empty() && effect_on(&w, pooled).is_empty());
+        let on = effect_on(&w, a);
+        assert_eq!((on[0].duration_type, on[0].duration, on[0].ability), (3, 0.0, 7));
+        // Not left out: the hero too, the same id.
+        call(&mut w, hero, 148, &[I(2), e, F(9.0), O(hero), I(7), I(0)]);
+        let (h, a2) = (effect_on(&w, hero), effect_on(&w, a));
+        assert_eq!((h[0].id, a2[1].id, h[0].duration), (a2[0].id, h[0].id, 9.0));
+    }
+
+    #[test]
+    fn ids_validity_and_the_engines_arguments() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "", w.module(), [0.0; 3]);
+        let e = call(&mut w, c, 19, &[I(1013)]).remove(0);
+        let e2 = call(&mut w, c, 19, &[I(1013)]).remove(0);
+        let none = call(&mut w, c, 19, &[I(0)]).remove(0);
+        assert_eq!(call(&mut w, c, 614, std::slice::from_ref(&e)), [I(1)]);
+        assert_eq!(call(&mut w, c, 614, &[e2]), [I(2)]);
+        assert_eq!(call(&mut w, c, 614, std::slice::from_ref(&none)), [I(0)]);
+        assert_eq!(call(&mut w, c, 595, &[none]), [I(0)]);
+        assert_eq!(call(&mut w, c, 595, std::slice::from_ref(&e)), [I(1)]);
+        // The engine's int 2 apart from the script's; a copy keeps the id.
+        let e = call(&mut w, c, 684, &[e, I(2), I(5)]).remove(0);
+        let e = call(&mut w, c, 655, &[e, I(2), I(9)]).remove(0);
+        let d = effect(&w, &e);
+        assert_eq!(
+            (d.id, d.ints.as_slice(), d.engine.ints.as_slice()),
+            (1, &[0, 0, 5][..], &[0, 0, 9][..])
+        );
+        assert_eq!(call(&mut w, c, 683, &[e.clone(), I(2)]), [I(5)]);
+        // Index -1 empties the list, the write lost; -2 changes nothing.
+        let e = call(&mut w, c, 684, &[e, I(-2), I(1)]).remove(0);
+        assert_eq!(effect(&w, &e).ints, [0, 0, 5]);
+        let e = call(&mut w, c, 684, &[e, I(-1), I(1)]).remove(0);
+        assert!(effect(&w, &e).ints.is_empty());
+        // A vector is three floats on the stack, one argument.
+        let mut ops = [F(1.0), F(2.0), F(3.0), I(1), e].map(Op::Const).to_vec();
+        ops.extend([Op::Action { command: 727, args: 3 }, Op::Retn]);
+        let e = run(&mut w, c, ops).remove(0);
+        assert_eq!(effect(&w, &e).engine.vectors, [[0.0; 3], [1.0, 2.0, 3.0]]);
+        // Marked invalid (as a removal marks it): not valid, not seen by GetHasEffects nor
+        // GetEffectsFlags.
+        let mut d = effect(&w, &e);
+        d.invalid = true;
+        d.flags = 4;
+        d.ability = 3;
+        let id = w.keep(EngineData::Effect(d.clone()));
+        let invalid = Value::Engine(Engine { kind: EFFECT, id });
+        assert_eq!(call(&mut w, c, 595, &[invalid]), [I(0)]);
+        w.get_mut(c).unwrap().effects.push(d.clone());
+        assert_eq!(call(&mut w, c, 177, &[O(c), I(0), I(-1)]), [I(0)]);
+        assert_eq!(call(&mut w, c, 192, &[O(c)]), [I(0)]);
+        d.invalid = false;
+        w.get_mut(c).unwrap().effects = vec![d];
+        assert_eq!(call(&mut w, c, 177, &[O(c), I(0), I(-1)]), [I(1)]);
+        assert_eq!(call(&mut w, c, 177, &[O(c), I(0), I(4)]), [I(0)]);
+        assert_eq!(call(&mut w, c, 192, &[O(c)]), [I(4)]);
+        // EffectImpact's creator: OBJECT_SELF where it is an object.
+        let args = [F(1.0), O(OBJECT_INVALID), I(0), I(0), I(0)];
+        let e = call(&mut w, 0x7777, 834, &args).remove(0);
+        assert_eq!(effect(&w, &e).creator, OBJECT_INVALID);
+        let e = call(&mut w, c, 834, &args).remove(0);
+        assert_eq!(effect(&w, &e).creator, c);
+    }
+
+    fn held(kind: i32, duration_type: i32, ability: i32, creator: u32, id: i32) -> EffectData {
+        EffectData {
+            id,
+            kind,
+            duration_type,
+            ability,
+            creator,
+            ..EffectData::default()
+        }
+    }
+
+    #[test]
+    fn removals_leave_equipped_innate_death_and_as_asked() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+        let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), [0.0; 3]);
+        let c = w.add(ObjectType::Creature, "c", "", area, [0.0; 3]);
+        let far = w.add(ObjectType::Creature, "f", "", elsewhere, [0.0; 3]);
+        let kinds = |w: &World, o: u32| effect_on(w, o).iter().map(|e| e.id).collect::<Vec<_>>();
+        let all = |c: u32| {
+            vec![
+                held(1013, 3, 0, c, 1),
+                held(1013, 4, 0, c, 2),
+                held(1013, 5, 0, c, 3),
+                held(1013, 6, 0, c, 4),
+                held(1013, 2, 500_050, c, 5),
+                held(1013, 3, -5, c, 6),
+            ]
+        };
+        w.get_mut(c).unwrap().effects = all(c);
+        // RemoveAllEffects, injuries kept.
+        call(&mut w, c, 594, &[O(c), I(1), I(0)]);
+        assert_eq!(kinds(&w, c), [2, 3, 4, 5]);
+        call(&mut w, c, 594, &[O(c), I(0), I(0)]);
+        assert_eq!(kinds(&w, c), [2, 3, 4]);
+        // RemoveEffectsByParameters: a negative ability is any.
+        w.get_mut(c).unwrap().effects = all(c);
+        call(&mut w, c, 593, &[O(c), I(0), I(-5), O(OBJECT_INVALID)]);
+        assert_eq!(kinds(&w, c), [2, 3, 4]);
+        // RemoveEffectsByCreator: a negative ability is a filter; only in the creator's area.
+        w.get_mut(c).unwrap().effects = all(c);
+        w.get_mut(far).unwrap().effects = all(c);
+        call(&mut w, c, 139, &[O(c), I(-5)]);
+        assert_eq!(kinds(&w, c), [1, 2, 3, 4, 5]);
+        call(&mut w, c, 139, &[O(c), I(0)]);
+        assert_eq!(kinds(&w, c), [2, 3, 4]);
+        assert_eq!(kinds(&w, far).len(), 6);
+    }
+
+    #[test]
+    fn at_a_location_on_its_area() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+        let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), [0.0; 3]);
+        let c = w.add(ObjectType::Creature, "c", "", area, [0.0; 3]);
+        let far = w.add(ObjectType::Creature, "f", "", elsewhere, [0.0; 3]);
+        let e = call(&mut w, c, 19, &[I(1013)]).remove(0);
+        let at = |w: &mut World| {
+            let l = crate::commands::Location {
+                area,
+                position: [1.0, 2.0, 3.0],
+                facing: 90.0,
+            };
+            Functions::new(w).keep_location(l)
+        };
+        // A creator in another area: dropped.
+        let l = at(&mut w);
+        call(&mut w, c, 596, &[I(3), e.clone(), l, F(0.0), O(far), I(0)]);
+        assert!(effect_on(&w, area).is_empty());
+        // None: the area is the creator.
+        let l = at(&mut w);
+        call(&mut w, c, 596, &[I(3), e.clone(), l, F(0.0), O(OBJECT_INVALID), I(4)]);
+        let on = effect_on(&w, area);
+        assert_eq!((on[0].creator, on[0].ability), (area, 4));
+        assert_eq!(on[0].vectors, [[1.0, 2.0, 3.0], [90.0, 0.0, 0.0]]);
+    }
+
+    #[test]
+    fn a_visual_effect_on_any_object() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+        let c = w.add(ObjectType::Creature, "c", "", area, [0.0; 3]);
+        let wp = w.add(ObjectType::Waypoint, "wp", "", area, [4.0, 5.0, 0.0]);
+        // On a waypoint (no Prepare: duration type 258's low byte, 2).
+        call(&mut w, c, 635, &[O(c), O(wp), I(77), I(258), F(3.0), I(9)]);
+        let on = effect_on(&w, wp);
+        assert_eq!(
+            (on[0].kind, on[0].duration_type, on[0].ints.as_slice()),
+            (4, 2, &[77][..])
+        );
+        assert_eq!(
+            (on[0].objects.as_slice(), on[0].engine.ints.get(2)),
+            (&[wp][..], Some(&77))
+        );
+        // Not on an area.
+        call(&mut w, c, 635, &[O(c), O(area), I(77), I(3), F(0.0), I(0)]);
+        assert!(effect_on(&w, area).is_empty());
+        // An innate one refused on a creature whose death effect is in place.
+        w.get_mut(c).unwrap().effects.push(held(7, 6, 0, c, 99));
+        call(&mut w, c, 635, &[O(c), O(c), I(77), I(5), F(0.0), I(0)]);
+        assert_eq!(effect_on(&w, c).len(), 1);
+    }
+
     struct Table(std::collections::HashMap<String, Arc<Script>>);
 
     impl crate::events::Scripts for Table {
@@ -1051,13 +1500,13 @@ mod tests {
         let log = apply(&mut world, keeper, keeper, TYPE_DAMAGE, 3, 0.0);
         assert_eq!(log, ["33", "1013", "42", "1", "0"]);
         assert_eq!(world.get(keeper).unwrap().effects.len(), 1);
-        // Marked invalid: dropped.
+        // Marked invalid: dropped. Ids are the game's, one counter (effect_access.md).
         let log = apply(&mut world, keeper, rejecter, TYPE_DAMAGE, 3, 0.0);
-        assert_eq!(log, ["33", "1013", "42", "1", "0"]);
+        assert_eq!(log, ["33", "1013", "42", "2", "0"]);
         assert!(world.get(rejecter).unwrap().effects.is_empty());
         // Instant: its APPLY_EFFECT runs, it is never kept.
         let log = apply(&mut world, keeper, keeper, TYPE_DAMAGE, DURATION_INSTANT, 0.0);
-        assert_eq!(log, ["33", "1013", "42", "2", "1"]);
+        assert_eq!(log, ["33", "1013", "42", "3", "1"]);
         assert_eq!(world.get(keeper).unwrap().effects.len(), 1);
         // A native type (a visual effect, 4): no event, kept.
         assert!(apply(&mut world, keeper, keeper, 4, 3, 0.0).is_empty());
@@ -1090,7 +1539,8 @@ mod tests {
         let mut world = World::default();
         let keeper = creature(&mut world, "keeper");
         apply(&mut world, keeper, keeper, TYPE_DAMAGE, 3, 0.0);
-        // RemoveEffect(keeper, the effect): REMOVE_EFFECT runs while it is still on, then it goes.
+        // RemoveEffect(keeper, the effect): REMOVE_EFFECT runs while it is still on, then it goes;
+        // marked invalid as its removal begins, GetHasEffects passes over it (effect_access.md).
         let handle = Value::Engine(Engine {
             kind: EFFECT,
             id: world.keep(EngineData::Effect(EffectData {
@@ -1108,7 +1558,7 @@ mod tests {
                 Op::Retn,
             ],
         );
-        assert_eq!(log, ["34", "1013", "42", "1", "1"]);
+        assert_eq!(log, ["34", "1013", "42", "1", "0"]);
         assert!(world.get(keeper).unwrap().effects.is_empty());
         // Temporary, 5 s: kept until its time is up, then REMOVE_EFFECT and gone.
         world.now = 10.0;
@@ -1117,7 +1567,7 @@ mod tests {
         world.now = 14.9;
         assert!(expire(&mut world).is_empty());
         world.now = 15.0;
-        assert_eq!(expire(&mut world), ["34", "1013", "42", "2", "1"]);
+        assert_eq!(expire(&mut world), ["34", "1013", "42", "2", "0"]);
         assert!(world.get(keeper).unwrap().effects.is_empty());
     }
 

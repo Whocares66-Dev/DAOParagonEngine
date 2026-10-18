@@ -6,6 +6,7 @@
 use crate::functions::Functions;
 use crate::machine::Machine;
 use crate::value::Value;
+use crate::world::ObjectType;
 
 /// A state's getter and setter by their script.ldf numbers (0 for none), its key in the
 /// object's state and its default.
@@ -55,6 +56,14 @@ const STATES: &[(u16, u16, &str, i32)] = &[
 pub fn state_key(name: &str) -> Option<&'static str> {
     STATES.iter().map(|s| s.2).find(|k| *k == name)
 }
+
+/// The states a creature alone has (the exe's shared object getter and setter, 0x00668A20 and
+/// 0x0066BE50, fall through for anything else: DAOLib dev/script_commands/Party.md and
+/// spells_combat.md): their getters answer 0 and their setters do nothing for another object.
+/// GetStealthEnabled, SetStealthEnabled, GetCreatureCanBeTracked, SetCreatureCanBeTracked,
+/// SetCreatureRank.
+/// SetCanChangeEquipment too, which keeps the int as a flag (inventory.md, 0x00665C80).
+const CREATURE_ONLY: &[u16] = &[759, 758, 765, 764, 766, 391];
 
 /// What a GetNearestObject* asks for besides the type: a tag, a group, a hostility to the
 /// object, or nothing more.
@@ -128,29 +137,50 @@ impl Functions<'_> {
 
     /// An object-state function by its number (one `arity` lists).
     pub(crate) fn creature_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+        let only_creatures = CREATURE_ONLY.contains(&command);
+        let fits = |o: &crate::world::Object| !only_creatures || o.kind == ObjectType::Creature;
         if let Some(&(_, _, key, default)) = STATES.iter().find(|s| s.0 == command) {
             let o = m.pop_object()?;
-            let v = self
-                .world
-                .get(o)
-                .and_then(|o| o.state.get(key))
-                .copied()
-                .unwrap_or(default);
+            let v = match self.world.get(o) {
+                Some(o) if fits(o) => o.state.get(key).copied().unwrap_or(default),
+                Some(_) => 0,
+                None => default,
+            };
             m.push(Value::Int(v));
+            return Ok(());
+        }
+        if command == 470 {
+            // SetGroupId (0x0065BB00, reaction.md): a creature's change of group tells perception
+            // who now differs in hostility (perception.rs); any other object's is a plain write.
+            let o = m.pop_object()?;
+            let group = m.pop_int()?;
+            let Some(x) = self.world.get(o) else { return Ok(()) };
+            let (creature, old) = (x.kind == ObjectType::Creature, crate::perception::group(self.world, o));
+            if creature && old == group {
+                return Ok(());
+            }
+            if let Some(x) = self.world.get_mut(o) {
+                x.state.insert("group", group);
+            }
+            if creature {
+                crate::perception::group_changed(self.world, o, old);
+            }
             return Ok(());
         }
         if let Some(&(_, _, key, _)) = STATES.iter().find(|s| s.1 == command) {
             let o = m.pop_object()?;
             let v = m.pop_int()?;
-            if let Some(o) = self.world.get_mut(o) {
+            let v = if command == 391 { i32::from(v != 0) } else { v };
+            if let Some(o) = self.world.get_mut(o).filter(|o| fits(o)) {
                 o.state.insert(key, v);
             }
             return Ok(());
         }
         match command {
             714 => {
-                // The creature the player controls (party.rs); the others the player has
-                // selected are the interface's, not kept.
+                // IsControlled (0x006316D0, Party.md): whether it is in the party's selection.
+                // Only the creature the player controls is kept (party.rs); the others the player
+                // has selected are the interface's.
                 let o = m.pop_object()?;
                 m.push(Value::Int((o == crate::party::controlled(self.world)).into()));
             }
@@ -167,15 +197,23 @@ impl Functions<'_> {
                 m.push(Value::Float(d));
             }
             466 => {
+                // GetGroupHostility (0x0064B9A0, reaction.md): the matrix alone, overrides not
+                // read; a group is never hostile to itself.
                 let a = m.pop_int()?;
                 let b = m.pop_int()?;
                 m.push(Value::Int(self.world.hostile(a, b).into()));
             }
             467 => {
+                // SetGroupHostility (0x0064C060, reaction.md): 1 is hostile, any other value not;
+                // nothing for a group with itself or no change. A change tells perception, in the
+                // controlled creature's area alone (perception.rs).
                 let a = m.pop_int()?;
                 let b = m.pop_int()?;
-                let hostile = m.pop_int()? != 0;
-                self.world.set_hostile(a, b, hostile);
+                let hostile = m.pop_int()? == 1;
+                if a != b && self.world.hostile(a, b) != hostile {
+                    self.world.set_hostile(a, b, hostile);
+                    crate::perception::group_hostility_changed(self.world, a, b);
+                }
             }
             252 => {
                 // The abilities a creature has as scripts gave them (its template's and its
@@ -266,7 +304,9 @@ impl Functions<'_> {
                 m.push(Value::Array(0x43, found));
             }
             669 => {
-                // ResetReaction: SetReactionOverride's (471) undone, its groups' hostility again.
+                // ResetReaction (0x0065BBE0, reaction.md): SetReactionOverride's (471, any object,
+                // the raw int) undone on any object, its groups' hostility again. Neither tells
+                // perception.
                 let o = m.pop_object()?;
                 if let Some(o) = self.world.get_mut(o) {
                     o.state.remove("reaction_override");
@@ -406,14 +446,42 @@ mod tests {
         call(&mut w, c, 325, &[O(c), I(2), I(5)]);
         assert_eq!(call(&mut w, c, 623, &[O(c), I(2)]), [I(5)]);
         assert_eq!(call(&mut w, c, 623, &[O(c), I(1)]), [I(0)]);
-        // Overridden hostile, then reset to its group's (0, the player's: not hostile).
+        // Of another group (2, friendly: not hostile to the player's), overridden hostile, then
+        // reset to its group's. Within the hero's own group an override counts for nothing.
+        call(&mut w, c, 470, &[O(c), I(2)]);
         call(&mut w, c, 471, &[O(c), I(1)]);
         assert!(crate::combat::hostile_to(&w, hero, c));
         call(&mut w, c, 669, &[O(c)]);
+        assert!(!crate::combat::hostile_to(&w, hero, c));
+        call(&mut w, c, 470, &[O(c), I(0)]);
+        call(&mut w, c, 471, &[O(c), I(1)]);
         assert!(!crate::combat::hostile_to(&w, hero, c));
         // Trackable until a script says not.
         assert_eq!(call(&mut w, c, 765, &[O(c)]), [I(1)]);
         call(&mut w, c, 764, &[O(c), I(0)]);
         assert_eq!(call(&mut w, c, 765, &[O(c)]), [I(0)]);
+    }
+
+    #[test]
+    fn stealth_tracking_and_rank_are_a_creatures_alone() {
+        // The shared getter answers 0 and the setter does nothing for a placeable (Party.md,
+        // spells_combat.md); a creature's are kept as given, raw.
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), [0.0; 3]);
+        let p = w.add(ObjectType::Placeable, "p", "p", w.module(), [0.0; 3]);
+        assert_eq!(call(&mut w, c, 765, &[O(p)]), [I(0)]);
+        for (set, get) in [(758, 759), (764, 765)] {
+            call(&mut w, c, set, &[O(p), I(3)]);
+            assert_eq!(call(&mut w, c, get, &[O(p)]), [I(0)]);
+            call(&mut w, c, set, &[O(c), I(3)]);
+            assert_eq!(call(&mut w, c, get, &[O(c)]), [I(3)]);
+        }
+        call(&mut w, c, 766, &[O(p), I(4)]);
+        assert!(!w.get(p).unwrap().state.contains_key("rank"));
+        call(&mut w, c, 766, &[O(c), I(4)]);
+        assert_eq!(call(&mut w, c, 183, &[O(c)]), [I(4)]);
+        // SetGroupId writes any object's group.
+        call(&mut w, c, 470, &[O(p), I(5)]);
+        assert_eq!(call(&mut w, c, 469, &[O(p)]), [I(5)]);
     }
 }

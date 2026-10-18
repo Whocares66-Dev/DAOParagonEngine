@@ -70,6 +70,36 @@ pub struct CommandData {
     /// A move through several places (CommandMoveToMultiLocations).
     pub locations: Vec<Location>,
     pub strings: Vec<String>,
+    /// Its flags by index, as the exe's parameter block keeps them (`CDataArrays` +0xC: a move's
+    /// run in flag 1, ...: DAOLib dev/script_commands/commands.md); none set where none is given.
+    pub flags: Vec<bool>,
+    /// A static command (the record's +0xC), which `RemoveCommand` does not clear while it is
+    /// under way: `CommandFly`'s alone of the constructors (commands.md).
+    pub is_static: bool,
+}
+
+/// The commands whose start adds no sub-action for an object, so that the exe completes them with
+/// COMMAND_RESULT_SUCCESS on the next step, having done nothing (commands.md, "Running a command":
+/// `StartNextCommand` 0x0073C7D0 ignores the start's answer, and `StepCommands` 0x0073D320 ends a
+/// command with no sub-actions as a success): CommandEquipItem and CommandUnequipItem always (their
+/// start, 0x007421D0, is `mov eax,1`); a move to an object that is not there (0x00746F00); and a
+/// move through places, a fly, a sheathing or a weapon switch by anything not a creature.
+fn starts_empty(world: &World, object: u32, c: &CommandData) -> bool {
+    let creature = world
+        .get(object)
+        .is_some_and(|o| o.kind == crate::world::ObjectType::Creature);
+    match c.kind {
+        EQUIP_ITEM | UNEQUIP_ITEM => true,
+        MOVE_TO_OBJECT => !creature || c.objects.first().is_none_or(|&t| world.get(t).is_none()),
+        MOVE_TO_POINTS | FLY | SHEATHING | SWITCH_WEAPON_SETS => !creature,
+        _ => false,
+    }
+}
+
+/// A queue index as the exe reads it: its low 16 bits, unsigned (`movzx ... word`, commands.md:
+/// RemoveCommandByIndex, GetCommandByIndex), so -1 is 65535 and 65536 is 0.
+fn queue_index(index: i32) -> usize {
+    usize::from(index as u16)
 }
 
 fn put<T: Clone>(list: &mut Vec<T>, index: usize, zero: T, value: T) {
@@ -81,13 +111,23 @@ fn put<T: Clone>(list: &mut Vec<T>, index: usize, zero: T, value: T) {
 
 impl World {
     /// The object's current command, its queue's first taken as current if it had none: what
-    /// the host is to carry out.
+    /// the host is to carry out. A command whose start does nothing for the object (`starts_empty`)
+    /// completes at once with COMMAND_SUCCESSFUL, its COMMAND_COMPLETE sent, and the next is taken
+    /// (the exe completes it on the next step: one frame sooner here).
     pub fn start_next(&mut self, object: u32) -> Option<&CommandData> {
-        let o = self.get_mut(object)?;
-        if o.current.is_none() {
-            o.current = o.commands.pop_front();
+        loop {
+            let o = self.get_mut(object)?;
+            if o.current.is_some() {
+                break;
+            }
+            let next = o.commands.pop_front()?;
+            if starts_empty(self, object, &next) {
+                self.command_completed(object, &next, SUCCESSFUL);
+                continue;
+            }
+            self.get_mut(object)?.current = Some(next);
         }
-        o.current.as_ref()
+        self.get(object)?.current.as_ref()
     }
 
     /// Gives an object a command at the back of its queue, as `AddCommand` does; false for no
@@ -114,7 +154,6 @@ impl World {
     pub fn complete(&mut self, object: u32, status: i32) {
         let Some(o) = self.get_mut(object) else { return };
         let Some(done) = o.current.take() else { return };
-        o.previous = Some(done.clone());
         self.command_completed(object, &done, status);
     }
 
@@ -129,9 +168,15 @@ impl World {
         }
     }
 
-    /// COMMAND_COMPLETE: int 0 the command's type, 1 the status, 2 the ability for a use-ability
-    /// command (`0x00743DD0`, DAOLib dev/ABILITIES.md), else 0.
+    /// A command ended (the exe's shared end, 0x00746900, which every end handler chains to):
+    /// kept as the object's previous command (`GetPreviousCommand`), whether it completed, failed
+    /// or was cleared (commands.md); then COMMAND_COMPLETE: int 0 the command's type, 1 the
+    /// status, 2 the ability for a use-ability command (`0x00743DD0`, DAOLib dev/ABILITIES.md),
+    /// else 0.
     pub(crate) fn command_completed(&mut self, object: u32, done: &CommandData, status: i32) {
+        if let Some(o) = self.get_mut(object) {
+            o.previous = Some(done.clone());
+        }
         let mut event = EventData::new(COMMAND_COMPLETE);
         event.creator = object;
         event.target = object;
@@ -157,8 +202,14 @@ impl Functions<'_> {
         Value::Engine(Engine { kind: LOCATION, id })
     }
 
+    /// Keeps a command and returns its handle. A new one (a constructor's) is given its sequence
+    /// number here (`CommandPool::New` 0x007468C0); a copy of one (a getter's, a setter's) keeps
+    /// its own, as the exe's copies do, so `RemoveCommand` finds it. A null command (type 0, as a
+    /// getter gives for none) has none.
     fn keep_command(&mut self, mut c: CommandData) -> Value {
-        c.id = self.world.next_command_id();
+        if c.id == 0 && c.kind != 0 {
+            c.id = self.world.next_command_id();
+        }
         let id = self.world.keep(EngineData::Command(c));
         Value::Engine(Engine { kind: COMMAND, id })
     }
@@ -287,10 +338,26 @@ impl Functions<'_> {
                 m.push(Value::Int(added.into()));
             }
             535 => {
+                // RemoveCommand (0x0066EB20, commands.md): by the command's sequence number. The
+                // command under way with it is cleared (COMMAND_COMPLETE with -2) unless static;
+                // else the first queued with it is taken out silently. The exe faults on a null
+                // command with a valid object (it reads its number through a null pointer); here
+                // nothing is done.
                 let object = m.pop_object()?;
                 let c = self.pop_command(m)?;
-                if let Some(o) = self.world.get_mut(object) {
-                    o.commands.retain(|q| q.id != c.id);
+                if c.id == 0 {
+                    return Ok(());
+                }
+                let Some(o) = self.world.get_mut(object) else {
+                    return Ok(());
+                };
+                if o.current.as_ref().is_some_and(|q| q.id == c.id) {
+                    if o.current.as_ref().is_some_and(|q| !q.is_static) {
+                        let current = o.current.take().expect("checked above");
+                        self.world.command_completed(object, &current, CLEARED);
+                    }
+                } else if let Some(i) = o.commands.iter().position(|q| q.id == c.id) {
+                    o.commands.remove(i);
                 }
             }
             538 => {
@@ -306,14 +373,14 @@ impl Functions<'_> {
                 ));
             }
             539 | 536 => {
+                // GetCurrentCommand; GetCommandByIndex (0x0065BFA0, commands.md): the queue alone,
+                // index 0 the next waiting, read as its low 16 bits unsigned; a null command past
+                // the end, for a negative index or an invalid object.
                 let object = m.pop_object()?;
-                let index = if command == 536 { m.pop_int()? } else { -1 };
-                let c = self.world.get(object).and_then(|o| {
-                    if index < 0 {
-                        o.current.clone()
-                    } else {
-                        o.commands.get(index as usize).cloned()
-                    }
+                let index = if command == 536 { Some(m.pop_int()?) } else { None };
+                let c = self.world.get(object).and_then(|o| match index {
+                    None => o.current.clone(),
+                    Some(i) => o.commands.get(queue_index(i)).cloned(),
                 });
                 let v = self.keep_command(c.unwrap_or_default());
                 m.push(v);
@@ -377,16 +444,21 @@ impl Functions<'_> {
                 m.push(v);
             }
             560 => {
+                // CommandMoveToObject (0x0066F260, commands.md): object 0 the target, flag 1 run,
+                // flag 5 bUseOriginalPosition, float 0 the larger of the two ranges, float 1 the
+                // minimum. The target is not checked here.
                 let target = m.pop_object()?;
-                let run = m.pop_int()?;
+                let run = m.pop_int()? != 0;
                 let min = m.pop_float()?;
-                let original = m.pop_int()?;
+                let original = m.pop_int()? != 0;
                 let max = m.pop_float()?;
+                let mut flags = vec![false; 6];
+                (flags[1], flags[5]) = (run, original);
                 let v = self.keep_command(CommandData {
                     kind: MOVE_TO_OBJECT,
-                    ints: vec![run, original],
-                    floats: vec![min, max],
+                    floats: vec![max.max(min), min],
                     objects: vec![target],
+                    flags,
                     ..CommandData::default()
                 });
                 m.push(v);
@@ -400,22 +472,31 @@ impl Functions<'_> {
                 });
                 m.push(v);
             }
-            // SetCommandInt, SetCommandFloat, SetCommandObject: the command with an argument set
-            // (SetCommandInt returns nothing in script.ldf, the others the command).
-            545 | 547 | 551 => {
+            545 => {
+                // SetCommandInt (0x0066ED10, commands.md): set on the handler's own copy, which it
+                // then frees, returning nothing: it changes no command at all.
+                self.pop_command(m)?;
+                m.pop_int()?;
+                m.pop_int()?;
+            }
+            // SetCommandFloat (0x0066EE60, commands.md), SetCommandObject: the command with an
+            // argument set, returned. A null command is returned as it is; a negative index
+            // clears the floats and the value is lost (the exe's resize to 0, inferred).
+            547 | 551 => {
                 let mut c = self.pop_command(m)?;
                 let value = m.pop()?;
-                let i = usize::try_from(m.pop_int()?).map_err(|_| "a negative command index")?;
-                match (command, value) {
-                    (545, Value::Int(v)) => put(&mut c.ints, i, 0, v),
-                    (547, Value::Float(v)) => put(&mut c.floats, i, 0.0, v),
-                    (551, Value::Object(v)) => put(&mut c.objects, i, OBJECT_INVALID, v),
-                    (_, v) => return Err(format!("SetCommand ({command}) given {v:?}")),
+                let index = m.pop_int()?;
+                if c.kind != 0 {
+                    match (command, value, usize::try_from(index)) {
+                        (547, Value::Float(_), Err(_)) => c.floats.clear(),
+                        (551, Value::Object(_), Err(_)) => return Err("a negative command index".into()),
+                        (547, Value::Float(v), Ok(i)) => put(&mut c.floats, i, 0.0, v),
+                        (551, Value::Object(v), Ok(i)) => put(&mut c.objects, i, OBJECT_INVALID, v),
+                        (_, v, _) => return Err(format!("SetCommand ({command}) given {v:?}")),
+                    }
                 }
-                if command != 545 {
-                    let v = self.keep_command(c);
-                    m.push(v);
-                }
+                let v = self.keep_command(c);
+                m.push(v);
             }
             644 => {
                 let places = match m.pop()? {
@@ -427,13 +508,23 @@ impl Functions<'_> {
                     m.push(p);
                     locations.push(self.pop_location(m)?);
                 }
-                let run = m.pop_int()?;
+                // CommandMoveToMultiLocations (0x00673280, commands.md): type 22, int 4 the count,
+                // ints 5 and 6 the first place (lowered to the last when past it, never raised:
+                // -1 for none), flag 1 run, flag 15 loop; each place's position alone (vector
+                // 5 + i in the exe; here the locations, their facing and area unread). Int 1 also
+                // holds the first place, where the host reads it (Paragon's own).
+                let run = m.pop_int()? != 0;
                 let first = m.pop_int()?;
-                let looped = m.pop_int()?;
+                let looped = m.pop_int()? != 0;
+                let count = locations.len() as i32;
+                let first = if first >= count { count - 1 } else { first };
+                let mut flags = vec![false; 16];
+                (flags[1], flags[15]) = (run, looped);
                 let v = self.keep_command(CommandData {
                     kind: MOVE_TO_POINTS,
-                    ints: vec![run, first, looped],
+                    ints: vec![0, first, 0, 0, count, first, first],
                     locations,
+                    flags,
                     ..CommandData::default()
                 });
                 m.push(v);
@@ -499,10 +590,14 @@ impl Functions<'_> {
                 m.push(v);
             }
             811 => {
+                // CommandFly (0x0066F5C0, commands.md): the place to fly to, and the one static
+                // command; flag 0 from a second argument script.ldf does not declare (so none).
                 let l = self.pop_location(m)?;
                 let v = self.keep_command(CommandData {
                     kind: FLY,
                     location: Some(l),
+                    flags: vec![false],
+                    is_static: true,
                     ..CommandData::default()
                 });
                 m.push(v);
@@ -517,10 +612,10 @@ impl Functions<'_> {
                 m.push(v);
             }
             158 | 159 => {
-                // Sheathing, with whether it sheathes (1) or draws (0).
+                // Sheathing (0x0066FB30, commands.md), int 0 whether it sheathes (0) or draws (1).
                 let v = self.keep_command(CommandData {
                     kind: SHEATHING,
-                    ints: vec![i32::from(command == 158)],
+                    ints: vec![i32::from(command == 159)],
                     ..CommandData::default()
                 });
                 m.push(v);
@@ -537,31 +632,37 @@ impl Functions<'_> {
                 m.push(v);
             }
             579 => {
+                // CommandStartConversation (0x0066E1F0, commands.md): filled only when the script
+                // runs for a valid OBJECT_SELF; else a command of no type and no arguments. The
+                // exe faults when one is started with an invalid target; here the host fails it.
                 let target = m.pop_object()?;
                 let dialog = m.pop_string()?.to_string();
-                let v = self.keep_command(CommandData {
-                    kind: START_CONVERSATION,
-                    objects: vec![target],
-                    strings: vec![dialog],
-                    ..CommandData::default()
-                });
+                let c = if self.world.get(m.caller).is_some() {
+                    CommandData {
+                        kind: START_CONVERSATION,
+                        objects: vec![target],
+                        strings: vec![dialog],
+                        ..CommandData::default()
+                    }
+                } else {
+                    CommandData::default()
+                };
+                let v = self.keep_command(c);
                 m.push(v);
             }
             587 => {
-                // InteractWithObject gives the creature an interaction at once (as a command at
-                // the front of its queue: how the engine runs it is not read).
+                // InteractWithObject (0x0065C110, commands.md): for a creature only, then for the
+                // target too if it is a creature (its other party the creature, not the initiator).
                 let creature = m.pop_object()?;
                 let target = m.pop_object()?;
                 let ints = (0..5).map(|_| m.pop_int()).collect::<Result<Vec<_>, _>>()?;
-                let c = CommandData {
-                    kind: INTERACT,
-                    ints,
-                    objects: vec![target],
-                    ..CommandData::default()
-                };
-                let id = self.world.next_command_id();
-                if let Some(o) = self.world.get_mut(creature) {
-                    o.commands.push_front(CommandData { id, ..c });
+                let is_creature =
+                    |w: &World, o: u32| w.get(o).is_some_and(|o| o.kind == crate::world::ObjectType::Creature);
+                if is_creature(self.world, creature) {
+                    self.interact(creature, target, true, &ints);
+                    if is_creature(self.world, target) {
+                        self.interact(target, creature, false, &ints);
+                    }
                 }
             }
             20 => {
@@ -575,12 +676,14 @@ impl Functions<'_> {
                 m.push(v);
             }
             534 => {
+                // RemoveCommandByIndex (0x0065C040, commands.md): the queue alone (index 0 the next
+                // waiting), its low 16 bits unsigned; taken out silently, with no end.
                 let object = m.pop_object()?;
-                let index = m.pop_int()?;
-                if let (Some(o), Ok(i)) = (self.world.get_mut(object), usize::try_from(index))
-                    && i < o.commands.len()
+                let index = queue_index(m.pop_int()?);
+                if let Some(o) = self.world.get_mut(object)
+                    && index < o.commands.len()
                 {
-                    o.commands.remove(i);
+                    o.commands.remove(index);
                 }
             }
             540 => {
@@ -606,8 +709,8 @@ impl Functions<'_> {
                 });
                 m.push(v);
             }
-            // Whether the player gave it, and its priority: no command is the player's yet, and
-            // priorities are not read.
+            // GetCommandIsPlayerIssued (0x00651090): 0 for a script's command; the host's orders do
+            // not mark theirs yet. GetCommandPriority (0x0066EC10): always 0, nothing read.
             628 | 730 => {
                 self.pop_command(m)?;
                 m.push(Value::Int(0));
@@ -711,6 +814,34 @@ impl Functions<'_> {
         Ok(())
     }
 
+    /// `CCCreature::ForScript_InteractWithObject` (0x006A9390, commands.md): a creature already
+    /// interacting (its current command type 37) takes the new id, pose, loops and exit with no
+    /// new command; else an interaction is queued at its front: object 0 the other party, ints 0
+    /// to 2 the id, pose and loops, flag 2 whether it began it, flag 4 bPlayExit, flag 1
+    /// bSkipReposition. `ints` are the script's id, pose, loops, bPlayExit, bSkipReposition.
+    fn interact(&mut self, creature: u32, other: u32, initiator: bool, ints: &[i32]) {
+        let mut flags = vec![false; 5];
+        (flags[1], flags[2], flags[4]) = (ints[4] != 0, initiator, ints[3] != 0);
+        let id = self.world.next_command_id();
+        let Some(o) = self.world.get_mut(creature) else { return };
+        if let Some(c) = o.current.as_mut().filter(|c| c.kind == INTERACT) {
+            c.ints = ints[..3].to_vec();
+            if c.flags.len() < 5 {
+                c.flags.resize(5, false);
+            }
+            c.flags[4] = ints[3] != 0;
+            return;
+        }
+        o.commands.push_front(CommandData {
+            id,
+            kind: INTERACT,
+            ints: ints[..3].to_vec(),
+            objects: vec![other],
+            flags,
+            ..CommandData::default()
+        });
+    }
+
     /// Clears an object's queue, and with `hard` the command under way, which then completes as
     /// cleared (COMMAND_FAILED_COMMAND_CLEARED; whether the engine sends that event is not read).
     /// Whether there was anything to clear.
@@ -766,4 +897,178 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         133 => 2,
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::combat::tests::call;
+    use crate::world::ObjectType;
+    use Value::{Float as F, Int as I, Object as O};
+
+    fn creature(w: &mut World) -> u32 {
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+        w.add(ObjectType::Creature, "c", "c", area, [0.0; 3])
+    }
+
+    /// The COMMAND_COMPLETE events queued, each as its type and status.
+    fn completions(w: &mut World) -> Vec<(i32, i32)> {
+        std::iter::from_fn(|| w.next_due())
+            .filter(|q| q.event.kind == COMMAND_COMPLETE)
+            .map(|q| (q.event.ints[0], q.event.ints[1]))
+            .collect()
+    }
+
+    fn command(w: &World, v: &Value) -> CommandData {
+        match v {
+            Value::Engine(Engine { kind: COMMAND, id }) => match w.engine(*id) {
+                Some(EngineData::Command(c)) => c.clone(),
+                other => panic!("{other:?}"),
+            },
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// AddCommand(o, c): at the back, not static, nothing cleared.
+    fn add(w: &mut World, o: u32, c: &Value) {
+        call(w, o, 533, &[O(o), c.clone(), I(0), I(0), I(0)]);
+    }
+
+    #[test]
+    fn equip_and_unequip_do_nothing_and_succeed() {
+        // commands.md: their start adds no sub-action, so they complete with success at once.
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let item = w.add(ObjectType::Item, "i", "i", w.module(), [0.0; 3]);
+        let equip = call(&mut w, c, 562, &[O(item), I(0), I(-1)]).remove(0);
+        assert_eq!(command(&w, &equip).ints, [0, -1]);
+        let unequip = call(&mut w, c, 563, &[O(item)]).remove(0);
+        let wait = call(&mut w, c, 578, &[F(1.0)]).remove(0);
+        for v in [&equip, &unequip, &wait] {
+            add(&mut w, c, v);
+        }
+        assert_eq!(w.start_next(c).map(|c| c.kind), Some(WAIT));
+        assert_eq!(completions(&mut w), [(EQUIP_ITEM, 1), (UNEQUIP_ITEM, 1)]);
+        let previous = call(&mut w, c, 20, &[O(c)]).remove(0);
+        assert_eq!(command(&w, &previous).kind, UNEQUIP_ITEM);
+    }
+
+    #[test]
+    fn removed_by_its_number_the_current_cleared_unless_static() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let wait = call(&mut w, c, 578, &[F(1.0)]).remove(0);
+        add(&mut w, c, &wait);
+        w.start_next(c);
+        // The current command, by a copy of it (GetCurrentCommand keeps its number).
+        let current = call(&mut w, c, 539, &[O(c)]).remove(0);
+        call(&mut w, c, 535, &[O(c), current]);
+        assert!(w.idle(c));
+        assert_eq!(completions(&mut w), [(WAIT, CLEARED)]);
+        // GetPreviousCommand: the cleared one.
+        let previous = call(&mut w, c, 20, &[O(c)]).remove(0);
+        assert_eq!(command(&w, &previous).kind, WAIT);
+        // A fly is static: not cleared while under way.
+        let here = call(&mut w, c, 457, &[O(c)]).remove(0);
+        let fly = call(&mut w, c, 811, &[here]).remove(0);
+        assert!(command(&w, &fly).is_static);
+        add(&mut w, c, &fly);
+        w.start_next(c);
+        call(&mut w, c, 535, &[O(c), fly]);
+        assert_eq!(w.get(c).unwrap().current.as_ref().map(|c| c.kind), Some(FLY));
+        // A null command removes nothing (the exe faults).
+        call(&mut w, c, 535, &[O(c), Value::Engine(Engine { kind: COMMAND, id: 0 })]);
+        assert!(completions(&mut w).is_empty());
+    }
+
+    #[test]
+    fn queue_indices_are_their_low_16_bits() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        for seconds in [1.0, 2.0] {
+            let wait = call(&mut w, c, 578, &[F(seconds)]).remove(0);
+            add(&mut w, c, &wait);
+        }
+        // -1 is 65535: past the end, a null command (not the current one); 65536 is 0.
+        let none = call(&mut w, c, 536, &[O(c), I(-1)]).remove(0);
+        assert_eq!(command(&w, &none).kind, 0);
+        let first = call(&mut w, c, 536, &[O(c), I(65536)]).remove(0);
+        assert_eq!(command(&w, &first).floats, [1.0]);
+        call(&mut w, c, 534, &[O(c), I(-1)]);
+        assert_eq!(w.get(c).unwrap().commands.len(), 2);
+        call(&mut w, c, 534, &[O(c), I(65536)]);
+        assert_eq!(w.get(c).unwrap().commands[0].floats, [2.0]);
+    }
+
+    #[test]
+    fn set_command_int_changes_nothing_set_command_float_returns_it() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let anim = call(&mut w, c, 569, &[I(640), I(1), I(0), I(1)]).remove(0);
+        assert!(call(&mut w, c, 545, &[anim.clone(), I(7), I(0)]).is_empty());
+        assert_eq!(command(&w, &anim).ints[0], 640);
+        // A negative index is no failure.
+        call(&mut w, c, 545, &[anim, I(7), I(-1)]);
+        let wait = call(&mut w, c, 578, &[F(1.0)]).remove(0);
+        let set = call(&mut w, c, 547, &[wait.clone(), F(5.0), I(2)]).remove(0);
+        assert_eq!(command(&w, &set).floats, [1.0, 0.0, 5.0]);
+        // The copy keeps the command's number.
+        assert_eq!(command(&w, &set).id, command(&w, &wait).id);
+        let cleared = call(&mut w, c, 547, &[wait, F(5.0), I(-1)]).remove(0);
+        assert!(command(&w, &cleared).floats.is_empty());
+    }
+
+    #[test]
+    fn constructors_as_the_exe_fills_them() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let t = w.add(ObjectType::Creature, "t", "t", w.module(), [0.0; 3]);
+        // Sheathe 0, unsheathe 1.
+        let sheathe = call(&mut w, c, 158, &[]).remove(0);
+        let draw = call(&mut w, c, 159, &[]).remove(0);
+        assert_eq!((command(&w, &sheathe).ints[0], command(&w, &draw).ints[0]), (0, 1));
+        // MoveToObject(t, bRun, fMinRange 3, bUseOriginalPosition, fMaxRange 1): float 0 the larger.
+        let mv = call(&mut w, c, 560, &[O(t), I(1), F(3.0), I(0), F(1.0)]).remove(0);
+        let mv = command(&w, &mv);
+        assert_eq!(
+            (mv.floats.as_slice(), mv.flags[1], mv.flags[5]),
+            (&[3.0, 3.0][..], true, false)
+        );
+        // MoveToMultiLocations: the first place lowered to the last.
+        let here = call(&mut w, c, 457, &[O(c)]).remove(0);
+        let places = Value::Array(0x41, vec![here.clone(), here]);
+        let multi = call(&mut w, c, 644, &[places, I(1), I(5), I(1)]).remove(0);
+        let multi = command(&w, &multi);
+        assert_eq!(multi.ints[4..], [2, 1, 1]);
+        assert!(multi.flags[1] && multi.flags[15]);
+        // StartConversation for no valid OBJECT_SELF: a command of no type.
+        let talk = call(&mut w, 0xdead, 579, &[O(t), Value::Resource("d".into())]).remove(0);
+        assert_eq!(command(&w, &talk).kind, 0);
+        let talk = call(&mut w, c, 579, &[O(t), Value::Resource("d".into())]).remove(0);
+        assert_eq!(command(&w, &talk).kind, START_CONVERSATION);
+    }
+
+    #[test]
+    fn interaction_on_both_creatures_or_none() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let t = w.add(ObjectType::Creature, "t", "t", w.module(), [0.0; 3]);
+        let chair = w.add(ObjectType::Placeable, "p", "p", w.module(), [0.0; 3]);
+        let args = |a: u32, b: u32| [O(a), O(b), I(3), I(1), I(-1), I(1), I(0)];
+        call(&mut w, c, 587, &args(c, t));
+        let mine = w.get(c).unwrap().commands[0].clone();
+        let theirs = w.get(t).unwrap().commands[0].clone();
+        assert_eq!(mine.ints, [3, 1, -1]);
+        assert_eq!((mine.objects[0], mine.flags[2], mine.flags[4]), (t, true, true));
+        assert_eq!((theirs.objects[0], theirs.flags[2]), (c, false));
+        // A placeable starts nothing, even with a creature as its target.
+        call(&mut w, c, 587, &args(chair, t));
+        assert_eq!(w.get(t).unwrap().commands.len(), 1);
+        // One interacting already takes the new values with no new command.
+        w.start_next(c);
+        call(&mut w, c, 587, &[O(c), O(chair), I(9), I(2), I(4), I(0), I(0)]);
+        let o = w.get(c).unwrap();
+        assert_eq!(o.commands.len(), 0);
+        assert_eq!(o.current.as_ref().unwrap().ints, [9, 2, 4]);
+    }
 }

@@ -105,9 +105,8 @@ pub struct Object {
     pub abilities: std::collections::HashSet<i32>,
     /// The event types its script is not sent (EnablevEvent).
     pub disabled_events: std::collections::HashSet<i32>,
-    /// The effects on it, and the last id given one.
+    /// The effects on it (their ids the game's, effects.rs).
     pub effects: Vec<EffectData>,
-    pub next_effect: i32,
     /// Its properties (properties.gda's rows) by (property, value type: total, base, current,
     /// modifier), as `SetCreatureProperty` sets them; 0 where never set, a total or a current
     /// never set derived from the others (combat.rs's `property`).
@@ -298,7 +297,6 @@ impl World {
                 abilities: Default::default(),
                 effects: Vec::new(),
                 disabled_events: Default::default(),
-                next_effect: 0,
                 properties: HashMap::new(),
                 strings: HashMap::new(),
                 destroy_at: None,
@@ -368,15 +366,26 @@ impl World {
         self.plots.insert(key.to_owned(), words);
     }
 
-    /// Whether two groups are hostile: as scripts set them; else group 1 (hostile) and the
-    /// player's, 0 (the engine's own table is not read).
+    /// Whether two groups are hostile (`GetGroupHostility`, 0x0064B9A0: DAOLib
+    /// dev/script_commands/reaction.md): as scripts set them; a group never to itself. The exe's
+    /// matrix starts empty and module_core's MODULE_LOAD makes GROUP_HOSTILE (1) hostile to the
+    /// player's (0) and to GROUP_FRIENDLY (2); those two pairs are hostile here until a script
+    /// says otherwise, so a world with no module loaded has them too.
     pub fn hostile(&self, a: i32, b: i32) -> bool {
         let key = (a.min(b), a.max(b));
-        self.hostile.get(&key).copied().unwrap_or(key == (0, 1))
+        a != b
+            && self
+                .hostile
+                .get(&key)
+                .copied()
+                .unwrap_or(key == (0, 1) || key == (1, 2))
     }
 
+    /// Sets two groups hostile or not (`SetGroupHostility`); a group with itself is left be.
     pub fn set_hostile(&mut self, a: i32, b: i32, hostile: bool) {
-        self.hostile.insert((a.min(b), a.max(b)), hostile);
+        if a != b {
+            self.hostile.insert((a.min(b), a.max(b)), hostile);
+        }
     }
 
     /// Sets a plot's stored flag as kept here, without its file's state or its script:
