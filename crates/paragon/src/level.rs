@@ -1728,8 +1728,12 @@ fn spawn_creature(
                 models = parts.skeleton.into_iter().chain(parts.pieces).collect();
                 if let Some(head) = parts.head {
                     // The morph's tints by the part they colour: by the part's name, as lib-agent read
-                    // the slots (0 skin for the head, 2 eyes, 3 hair).
-                    for part in head.parts.iter().filter(|p| !p.is_empty()) {
+                    // the slots (0 skin for the head, 2 eyes, 3 hair). The neck (apr_base's
+                    // Neck_Model, a piece) is a Face.mat surface the skin's tint covers, band and
+                    // cap (lib-agent-2, from the exe: always drawn); untinted, its texture is
+                    // the cap's gore and a bloodied band.
+                    let necks = models.iter().filter(|m| m.to_ascii_lowercase().contains("_hed_"));
+                    for part in head.parts.iter().filter(|p| !p.is_empty()).chain(necks) {
                         let lower = part.to_ascii_lowercase();
                         let slot = if lower.contains("_har_") {
                             3
@@ -2090,6 +2094,17 @@ pub fn spawn_character(
         Some(walker),
     );
     let mut state = Walker::default();
+    // PARAGON_FACING: the game's facing in degrees (0 along -y, 90 along -x, as Eluvian reads a
+    // creature's); the model looks along its +y at a turn of 0, so the turn is 180 less it.
+    if let Some(facing) = std::env::var("PARAGON_FACING")
+        .ok()
+        .and_then(|f| f.trim().parse::<f32>().ok())
+    {
+        state.facing = std::f32::consts::PI - facing.to_radians();
+        commands
+            .entity(walker)
+            .insert(Transform::from_translation(at).with_rotation(Quat::from_rotation_z(state.facing)));
+    }
     match walk {
         Ok(clip) => {
             // The skeleton's rest translations as posed (the face's the head's), for the clip's

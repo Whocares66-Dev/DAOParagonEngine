@@ -3,8 +3,7 @@
 //! apr_base, each equipped item's model through bitm_base's variation worksheets by its inventory
 //! slot, the bare body where a slot is empty (naked_variation), what the chest leaves to the other
 //! slots, the helmet and what it hides of the head, the neck, and the weapons with the nodes they
-//! hang from and the back's push (DAOLib dev/CHARACTERS.md); the neck it names is left out, a
-//! beheading's stump. This was Paragon's own stopgap reading
+//! hang from and the back's push (DAOLib dev/CHARACTERS.md). This was Paragon's own stopgap reading
 //! of the same until core read it. The head's own models are its morph's (the template's
 //! HeadMorph), filtered here by what the helmet leaves.
 
@@ -18,7 +17,8 @@ pub struct CharacterParts {
     /// The model whose bones drive the rest: the chest part for an assembled character, the whole
     /// model for a monster.
     pub skeleton: Option<String>,
-    /// The other parts (gloves, boots, the helmet), skinned to the skeleton's bones by name.
+    /// The other parts (gloves, boots, the helmet, the neck), skinned to the skeleton's bones by
+    /// name.
     pub pieces: Vec<String>,
     /// Weapons and shields, sheathed: each model, the node it hangs from, and its push along the
     /// creature's +y (0 but on the back's nodes).
@@ -101,10 +101,7 @@ pub fn assemble(install: &Index, utc: &str) -> Result<CharacterParts, String> {
     }
     let mut body = resolved.body.iter();
     parts.skeleton = body.next().and_then(|chest| model(chest, &mut parts));
-    // Not the neck: apr_base's Neck_Model is the beheading's stump (hm_hed_dcpa, a severed neck
-    // capped with gore, uh_hed_dcpa_0d), which the face and body models leave no gap for; drawn
-    // at rest it smeared blood down every neck. When the engine shows it is for the gore.
-    for name in body.chain([&resolved.helmet]) {
+    for name in body.chain([&resolved.helmet, &resolved.neck]) {
         if let Some(found) = model(name, &mut parts) {
             parts.pieces.push(found);
         }
