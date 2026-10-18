@@ -251,15 +251,26 @@ impl Functions<'_> {
                 let o = m.pop_object()?;
                 let ability = m.pop_int()?;
                 m.pop_int()?;
-                if let Some(o) = self.world.get_mut(o) {
-                    o.abilities.insert(ability);
+                if let Some(c) = self.world.get_mut(o) {
+                    c.abilities.insert(ability);
                 }
+                // Its passive on the creature's properties (properties.rs).
+                self.sync_passives(o);
             }
             254 => {
+                // RemoveAbility: its passive off (properties.rs); an item's ability (abi_base's
+                // AbilityType 4) is refused and keeps its passive (lib-agent-2-scalepass.md).
                 let o = m.pop_object()?;
                 let ability = m.pop_int()?;
-                if let Some(o) = self.world.get_mut(o) {
-                    o.abilities.remove(&ability);
+                let item = self
+                    .data
+                    .and_then(|d| d.m2da_int(1, "AbilityType", ability, ""))
+                    .is_some_and(|t| t == 4);
+                if !item {
+                    if let Some(c) = self.world.get_mut(o) {
+                        c.abilities.remove(&ability);
+                    }
+                    self.sync_passives(o);
                 }
             }
             401 => {

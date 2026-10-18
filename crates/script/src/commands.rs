@@ -96,6 +96,26 @@ fn starts_empty(world: &World, object: u32, c: &CommandData) -> bool {
     }
 }
 
+/// commands.gda's number among the m2da tables.
+const TABLE_COMMANDS: i32 = 94;
+
+/// script.ldf's `COMMAND_ADDBEHAVIOR_*` (DONTCLEAR, SOFTCLEAR, HARDCLEAR). The exe's 3 is a
+/// creature-specific choice (a test of the creature's combat data, +0xC60, not read) that no row
+/// of commands.gda has: taken as 0 here.
+const ADD_APPEND: i32 = 0;
+const ADD_SOFT_CLEAR: i32 = 1;
+const ADD_HARD_CLEAR: i32 = 2;
+
+/// Whether a command's running step gives way to a soft clear (its sub-action's byte +4 is 0).
+/// A script's PlayAnimation's (sub-action 37, its byte +4 set where the command's flag 7 is not,
+/// which no script sets: 0x00744870, lib-agent-2-playanim.md) does not; a wait's and a move's do
+/// (inferred: their sub-actions' bytes are not read). Any other
+/// kind is left running, as before (inferred: not read; an attack's swing is not interruptible,
+/// its approach is, DAOLib dev/TURN_BASED.md, which the world does not tell apart).
+fn interruptible(c: &CommandData) -> bool {
+    matches!(c.kind, WAIT | MOVE_TO_LOCATION | MOVE_TO_OBJECT | MOVE_TO_POINTS)
+}
+
 /// A queue index as the exe reads it: its low 16 bits, unsigned (`movzx ... word`, commands.md:
 /// RemoveCommandByIndex, GetCommandByIndex), so -1 is 65535 and 65536 is 0.
 fn queue_index(index: i32) -> usize {
@@ -148,6 +168,125 @@ fn put<T: Clone>(list: &mut Vec<T>, index: usize, zero: T, value: T) {
         list.resize(index + 1, zero);
     }
     list[index] = value;
+}
+
+/// script.ldf's `COMMAND_LOOPING` and `COMMAND_FAILED_INVALID_DATA`.
+pub const LOOPING: i32 = 2;
+pub const INVALID_DATA: i32 = -3;
+
+/// The animation tables' number among the m2da tables (anim_base and the anim_ files).
+const TABLE_ANIMATIONS: i32 = 0;
+
+/// What a PlayAnimation's step asks of the host: to go on, showing an animation from now (none:
+/// what shows goes on) and stepping it again in so many seconds (0: the next frame); or to end the
+/// command with a status, having asked for an animation first where its first step was untimed (a
+/// loop with nLoops -1 is played and ended in one step).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum AnimationStep {
+    Run { play: Option<i32>, seconds: f32 },
+    End { status: i32, play: Option<i32> },
+}
+
+/// A PlayAnimation under way, as its sub-action (37, `0x007A4390`) runs it, read in the exe by
+/// lib-agent-2 (2026-10-18, lib-agent-2-playanim.md). Each step first answers
+/// COMMAND_FAILED_INVALID_DATA for an animation 0 or one with no `AnimName` in the animation
+/// tables (`0x005CAAF0`, the same for every creature). The first plays the animation, timed by its
+/// length: a looping one's (the row's `Type` bit 0) times nLoops, a one-shot's once; a time of 0
+/// or less is untimed, the step going on at once. Then, a one-shot ended: with bPlayNext its
+/// `TransitionTo` is taken up and timed the same way (a looping one by nLoops), else the command
+/// ends with 1; a loop ended: nLoops below 0 ends it with COMMAND_LOOPING (2), so nLoops -1 ends it
+/// as soon as the loop is reached, the clip going on looping on the creature (the end handler
+/// `0x00746E80` does not stop it, inferred); else with bPlayNext the loop's `TransitionTo` (its
+/// exit) is played and timed, else it ends with 1; the play-next tail ended, 1. A creature that
+/// lacks a clip has its length 0 in the exe, so the step is untimed. A one-shot with bPlayNext whose
+/// row has no TransitionTo plays, then takes up animation 0 and fails the next step's test: -3
+/// (the exe's quirk, from the code, not seen in play). Departures: the exe's length with no
+/// bPlayNext is `AnimationStepLength`, the clip and what it runs on into up to its first loop
+/// (`0x006957A0`), here the clip's own (`length`); and the exe leaves a one-shot's TransitionTo to
+/// its animation player, where here the host is asked to play it. Not modelled: the speed (float
+/// 3), flag 3's cut, an explicit next animation (int 4) and lead time (int 5), none of which a
+/// script gives; the pending deactivation's end (+0x421).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlayingAnimation {
+    pub animation: i32,
+    loops: i32,
+    next: bool,
+    /// The sub-action's int 3: 0 a one-shot playing, 1 a loop, 2 the play-next tail; none before
+    /// the first step.
+    phase: Option<u8>,
+}
+
+impl PlayingAnimation {
+    /// A PlayAnimation command's: its animation, nLoops and bPlayNext (the constructor's ints 0 to
+    /// 2 as kept here).
+    pub fn new(c: &CommandData) -> Self {
+        let int = |i: usize| c.ints.get(i).copied().unwrap_or(0);
+        Self {
+            animation: int(0),
+            loops: int(1),
+            next: int(2) != 0,
+            phase: None,
+        }
+    }
+
+    /// One step, at the command's start and each time the last one's time is up; `length` the
+    /// seconds of the creature's clip of an animation (0 for one it lacks).
+    pub fn step(&mut self, data: &dyn crate::game::Data, length: &dyn Fn(i32) -> f32) -> AnimationStep {
+        let has_row = |a: i32| {
+            a != 0
+                && data
+                    .m2da_string(TABLE_ANIMATIONS, "AnimName", a, "")
+                    .is_some_and(|n| !n.is_empty())
+        };
+        let looping = |a: i32| data.m2da_int(TABLE_ANIMATIONS, "Type", a, "").unwrap_or(0) & 1 != 0;
+        let transition = |a: i32| data.m2da_int(TABLE_ANIMATIONS, "TransitionTo", a, "").unwrap_or(0);
+        if !has_row(self.animation) {
+            return AnimationStep::End {
+                status: INVALID_DATA,
+                play: None,
+            };
+        }
+        let mut play = None;
+        if self.phase.is_none() {
+            let (phase, seconds) = if looping(self.animation) {
+                (1, length(self.animation) * self.loops as f32)
+            } else {
+                (0, length(self.animation))
+            };
+            self.phase = Some(phase);
+            play = Some(self.animation);
+            if seconds > 0.0 {
+                return AnimationStep::Run { play, seconds };
+            }
+        }
+        let (phase, seconds) = match self.phase {
+            Some(0) if self.next => {
+                let t = transition(self.animation);
+                self.animation = t;
+                if looping(t) {
+                    (1, length(t) * self.loops as f32)
+                } else {
+                    (2, length(t))
+                }
+            }
+            Some(1) if self.loops < 0 => return AnimationStep::End { status: LOOPING, play },
+            Some(1) if self.next => {
+                self.animation = transition(self.animation);
+                (2, length(self.animation))
+            }
+            _ => {
+                return AnimationStep::End {
+                    status: SUCCESSFUL,
+                    play,
+                };
+            }
+        };
+        self.phase = Some(phase);
+        AnimationStep::Run {
+            play: (self.animation != 0).then_some(self.animation),
+            seconds: seconds.max(0.0),
+        }
+    }
 }
 
 impl World {
@@ -389,12 +528,12 @@ impl Functions<'_> {
                 let behaviour = m.pop_int()?;
                 let added = self.world.get_mut(object).is_some() && c.kind != 0;
                 if added {
-                    // COMMAND_ADDBEHAVIOR_HARDCLEAR clears the queue and what is under way;
-                    // SOFTCLEAR the queue alone (by their names; the engine's doing is not read).
-                    if behaviour == 2 {
-                        self.clear(object, true);
-                    } else if behaviour == 1 {
-                        self.clear(object, false);
+                    // QueueCommand (0x0073CD10, read by lib-agent-2, 2026-10-18,
+                    // lib-agent-2-playanim.md): the add behaviour first, then the command added.
+                    match self.add_behaviour(object, c.kind, behaviour) {
+                        ADD_SOFT_CLEAR => _ = self.clear(object, false),
+                        ADD_HARD_CLEAR => _ = self.clear(object, true),
+                        _ => {}
                     }
                     let o = self.world.get_mut(object).expect("checked above");
                     if front {
@@ -959,20 +1098,48 @@ impl Functions<'_> {
         });
     }
 
-    /// Clears an object's queue, and with `hard` the command under way, which then completes as
-    /// cleared (COMMAND_FAILED_COMMAND_CLEARED; whether the engine sends that event is not read).
-    /// Whether there was anything to clear.
+    /// `ClearAllCommands(hard, 0)` (0x0073C930; DAOLib dev/TURN_BASED.md, "A soft
+    /// ClearAllCommands mid-swing"): the queued commands not static freed, with no
+    /// COMMAND_COMPLETE; the command under way cleared (`ClearCurrentCommand(-2, 0, hard, 0)`,
+    /// 0x0073C730: COMMAND_COMPLETE with COMMAND_FAILED_COMMAND_CLEARED) unless static, and, a
+    /// soft clear, only where its running step is interruptible (`interruptible`). Whether there
+    /// was anything to clear.
     fn clear(&mut self, object: u32, hard: bool) -> bool {
         let Some(o) = self.world.get_mut(object) else {
             return false;
         };
-        let had = !o.commands.is_empty() || (hard && o.current.is_some());
-        o.commands.clear();
-        let current = if hard { o.current.take() } else { None };
+        let queued = o.commands.len();
+        o.commands.retain(|c| c.is_static);
+        let cleared = o
+            .current
+            .as_ref()
+            .is_some_and(|c| !c.is_static && (hard || interruptible(c)));
+        let current = if cleared { o.current.take() } else { None };
+        let had = o.commands.len() < queued || current.is_some();
         if let Some(c) = current {
             self.world.command_completed(object, &c, CLEARED);
         }
         had
+    }
+
+    /// The add behaviour of a command of `kind` given to an object (QueueCommand, 0x0073CD10):
+    /// AddCommand's nOverrideAddBehavior where it is 0 or more (WR_AddCommand passes -1, its
+    /// default, so the table's); else commands.gda's (table 94) row of the kind, its
+    /// `AddBehaviorSelf` where the command under way is of the same kind, else `AddBehavior`;
+    /// with no tables, 0, nothing cleared (a stand-in).
+    fn add_behaviour(&self, object: u32, kind: i32, overridden: i32) -> i32 {
+        if overridden >= 0 {
+            return overridden;
+        }
+        let same = self
+            .world
+            .get(object)
+            .and_then(|o| o.current.as_ref())
+            .is_some_and(|c| c.kind == kind);
+        let column = if same { "AddBehaviorSelf" } else { "AddBehavior" };
+        self.data
+            .and_then(|d| d.m2da_int(TABLE_COMMANDS, column, kind, ""))
+            .unwrap_or(ADD_APPEND)
     }
 }
 
@@ -1289,5 +1456,213 @@ mod tests {
         assert_eq!(w.get(c).unwrap().script, "creature_core");
         call(&mut w, c, 122, &[O(c), Value::Resource("a.b".into())]);
         assert_eq!(w.get(c).unwrap().script, "a");
+    }
+
+    /// commands.gda's AddBehavior and AddBehaviorSelf as the game has them (table 94, the rows
+    /// used here: Wait 1/1, Play Animation 1/1, Jump To Point 2/2, Use Ability 2/1), and the
+    /// animation tables' rows a PlayAnimation reads: Lily's 650 "Crouch Pray Enter" (one-shot,
+    /// TransitionTo 652), 652 its loop (Type 1, its exit 654), 654; 640 a one-shot with no
+    /// TransitionTo, 660 a loop with none; 999 none.
+    struct Tables;
+
+    impl crate::game::Data for Tables {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            match (table, column, row) {
+                (TABLE_COMMANDS, "AddBehavior" | "AddBehaviorSelf", WAIT | PLAY_ANIMATION) => Some(1),
+                (TABLE_COMMANDS, "AddBehavior" | "AddBehaviorSelf", JUMP_TO_LOCATION) => Some(2),
+                (TABLE_COMMANDS, "AddBehavior", USE_ABILITY) => Some(2),
+                (TABLE_COMMANDS, "AddBehaviorSelf", USE_ABILITY) => Some(1),
+                (TABLE_ANIMATIONS, "Type", 652 | 660) => Some(1),
+                (TABLE_ANIMATIONS, "Type", 650 | 654 | 640) => Some(0),
+                (TABLE_ANIMATIONS, "TransitionTo", 650) => Some(652),
+                (TABLE_ANIMATIONS, "TransitionTo", 652) => Some(654),
+                (TABLE_ANIMATIONS, "TransitionTo", 640 | 654 | 660) => Some(0),
+                _ => None,
+            }
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+            (table == TABLE_ANIMATIONS && column == "AnimName" && matches!(row, 640 | 650 | 652 | 654 | 660))
+                .then(|| format!("anim{row}"))
+        }
+    }
+
+    /// Calls a script function with the tables.
+    fn call_with(w: &mut World, caller: u32, command: u16, args: &[Value]) -> Vec<Value> {
+        use crate::machine::{Op, Script};
+        let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
+        ops.push(Op::Action {
+            command,
+            args: args.len() as u8,
+        });
+        ops.push(Op::Retn);
+        let script = std::sync::Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = caller;
+        let mut f = Functions::new(w);
+        f.data = Some(&Tables);
+        machine.run(&script, &mut f).unwrap();
+        machine.stack().to_vec()
+    }
+
+    /// AddCommand(o, c) with the tables: at the back, not static, an add behaviour (-1 the
+    /// table's, as WR_AddCommand gives it).
+    fn wr_add(w: &mut World, o: u32, c: &Value, behaviour: i32) {
+        call_with(w, o, 533, &[O(o), c.clone(), I(0), I(0), I(behaviour)]);
+    }
+
+    #[test]
+    fn the_add_behaviour_soft_hard_and_overridden() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let anim = |w: &mut World| call_with(w, c, 569, &[I(650), I(-1), I(1), I(1)]).remove(0);
+        let wait = |w: &mut World, s: f32| call_with(w, c, 578, &[F(s)]).remove(0);
+        // A wait under way, one queued; a PlayAnimation added soft-clears: the wait under way
+        // (interruptible) cleared, the queued one freed with no event, the animation queued.
+        let (w1, w2) = (wait(&mut w, 1.0), wait(&mut w, 2.0));
+        wr_add(&mut w, c, &w1, 0);
+        wr_add(&mut w, c, &w2, 0);
+        w.start_next(c);
+        let a = anim(&mut w);
+        wr_add(&mut w, c, &a, -1);
+        assert_eq!(completions(&mut w), [(WAIT, CLEARED)]);
+        let o = w.get(c).unwrap();
+        assert!(o.current.is_none());
+        assert_eq!(o.commands.iter().map(|c| c.kind).collect::<Vec<_>>(), [PLAY_ANIMATION]);
+        // The animation under way: a wait added soft-clears, the animation (not interruptible)
+        // goes on and the wait waits behind it.
+        w.start_next(c);
+        let w3 = wait(&mut w, 3.0);
+        wr_add(&mut w, c, &w3, -1);
+        assert!(completions(&mut w).is_empty());
+        let o = w.get(c).unwrap();
+        assert_eq!(o.current.as_ref().map(|c| c.kind), Some(PLAY_ANIMATION));
+        assert_eq!(o.commands.len(), 1);
+        // Overridden with 0: nothing cleared.
+        let w4 = wait(&mut w, 4.0);
+        wr_add(&mut w, c, &w4, 0);
+        assert_eq!(w.get(c).unwrap().commands.len(), 2);
+        // A jump (Rubber_JumpHome's) hard-clears: the animation ends with -2, the queue freed,
+        // the jump next.
+        let here = call_with(&mut w, c, 457, &[O(c)]).remove(0);
+        let jump = call_with(&mut w, c, 581, &[here]).remove(0);
+        wr_add(&mut w, c, &jump, -1);
+        assert_eq!(completions(&mut w), [(PLAY_ANIMATION, CLEARED)]);
+        assert_eq!(w.start_next(c).map(|c| c.kind), Some(JUMP_TO_LOCATION));
+        assert!(w.get(c).unwrap().commands.is_empty());
+        // Overridden with 2 on a wait: hard, the jump under way cleared.
+        let w5 = wait(&mut w, 5.0);
+        wr_add(&mut w, c, &w5, 2);
+        assert_eq!(completions(&mut w), [(JUMP_TO_LOCATION, CLEARED)]);
+        // A static command under way stays through a hard clear.
+        w.start_next(c);
+        w.get_mut(c).unwrap().current.as_mut().unwrap().is_static = true;
+        wr_add(&mut w, c, &jump, -1);
+        assert!(completions(&mut w).is_empty());
+        assert_eq!(w.get(c).unwrap().current.as_ref().map(|c| c.kind), Some(WAIT));
+    }
+
+    #[test]
+    fn the_add_behaviour_of_the_same_kind_and_with_no_tables() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        // Use Ability: AddBehavior 2, but AddBehaviorSelf 1 behind one of its own kind.
+        w.add_command(
+            c,
+            CommandData {
+                kind: USE_ABILITY,
+                ..CommandData::default()
+            },
+        );
+        w.start_next(c);
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&Tables);
+        assert_eq!(f.add_behaviour(c, USE_ABILITY, -1), 1);
+        assert_eq!(f.add_behaviour(c, JUMP_TO_LOCATION, -1), 2);
+        assert_eq!(f.add_behaviour(c, JUMP_TO_LOCATION, 0), 0);
+        f.data = None;
+        assert_eq!(f.add_behaviour(c, JUMP_TO_LOCATION, -1), 0);
+        // With no tables a jump is appended, nothing cleared.
+        let here = call(&mut w, c, 457, &[O(c)]).remove(0);
+        let jump = call(&mut w, c, 581, &[here]).remove(0);
+        call(&mut w, c, 533, &[O(c), jump, I(0), I(0), I(-1)]);
+        let o = w.get(c).unwrap();
+        assert_eq!(
+            (o.current.as_ref().map(|c| c.kind), o.commands.len()),
+            (Some(USE_ABILITY), 1)
+        );
+    }
+
+    /// Each step of a PlayAnimation until it ends: (the animation asked, its seconds) of each
+    /// run, the status it ended with and the animation asked on its last step.
+    fn steps(ints: [i32; 4], length: &dyn Fn(i32) -> f32) -> (Vec<(Option<i32>, f32)>, i32, Option<i32>) {
+        let mut p = PlayingAnimation::new(&CommandData {
+            kind: PLAY_ANIMATION,
+            ints: ints.to_vec(),
+            ..CommandData::default()
+        });
+        let mut runs = Vec::new();
+        loop {
+            match p.step(&Tables, length) {
+                AnimationStep::Run { play, seconds } => runs.push((play, seconds)),
+                AnimationStep::End { status, play } => return (runs, status, play),
+            }
+            assert!(runs.len() < 10);
+        }
+    }
+
+    #[test]
+    fn play_animation_steps_as_its_sub_action() {
+        let length = |a: i32| match a {
+            650 => 1.5,
+            652 => 2.0,
+            654 | 640 => 1.0,
+            660 => 3.0,
+            _ => 0.0,
+        };
+        // Lily's prayer, 650 with nLoops -1 and bPlayNext: the enter clip, its loop, then ended
+        // with COMMAND_LOOPING on the next step, the loop left playing.
+        assert_eq!(
+            steps([650, -1, 1, 1], &length),
+            (vec![(Some(650), 1.5), (Some(652), 0.0)], LOOPING, None)
+        );
+        // A loop with nLoops -1: played and ended with 2 on its first step.
+        assert_eq!(steps([660, -1, 0, 1], &length), (vec![], LOOPING, Some(660)));
+        // nLoops 0 on a loop: 1 at once; 2 loops: twice its length.
+        assert_eq!(steps([660, 0, 0, 1], &length), (vec![], SUCCESSFUL, Some(660)));
+        assert_eq!(
+            steps([660, 2, 0, 1], &length),
+            (vec![(Some(660), 6.0)], SUCCESSFUL, None)
+        );
+        // A one-shot, nLoops not read.
+        assert_eq!(
+            steps([640, 5, 0, 1], &length),
+            (vec![(Some(640), 1.0)], SUCCESSFUL, None)
+        );
+        // With bPlayNext and 1 loop: enter, the loop once, its exit, then 1.
+        assert_eq!(
+            steps([650, 1, 1, 1], &length),
+            (
+                vec![(Some(650), 1.5), (Some(652), 2.0), (Some(654), 1.0)],
+                SUCCESSFUL,
+                None
+            )
+        );
+        // An animation 0, or one with no row: -3 at once.
+        assert_eq!(steps([0, 1, 0, 1], &length), (vec![], INVALID_DATA, None));
+        assert_eq!(steps([999, 1, 0, 1], &length), (vec![], INVALID_DATA, None));
+        // One the creature lacks (length 0): ended on its first step, 1, or 2 for a loop with
+        // nLoops below 0; with bPlayNext its TransitionTo taken up.
+        let none = |_: i32| 0.0;
+        assert_eq!(steps([640, 1, 0, 1], &none), (vec![], SUCCESSFUL, Some(640)));
+        assert_eq!(steps([660, -1, 0, 1], &none), (vec![], LOOPING, Some(660)));
+        assert_eq!(steps([650, -1, 1, 1], &none), (vec![(Some(652), 0.0)], LOOPING, None));
+        // The quirk: a one-shot with bPlayNext and no TransitionTo plays, then -3.
+        assert_eq!(
+            steps([640, 1, 1, 1], &length),
+            (vec![(Some(640), 1.0), (None, 0.0)], INVALID_DATA, None)
+        );
     }
 }

@@ -11,6 +11,9 @@ use crate::functions::Functions;
 use crate::machine::{Error, Machine, Script};
 use crate::world::World;
 
+/// script.ldf's `EVENT_TYPE_SPAWN`.
+const SPAWN: i32 = 3;
+
 /// An event's contents.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EventData {
@@ -130,6 +133,13 @@ pub fn dispatch(world: &mut World, scripts: &mut dyn Scripts, data: Option<&dyn 
             break;
         };
         let kind = queued.event.kind;
+        // A spawning creature's template abilities give their passives first, as the engine's
+        // template load does before the spawn (properties.rs, `sync_passives`).
+        if kind == SPAWN {
+            let mut functions = Functions::new(world);
+            functions.data = data;
+            functions.sync_passives(target);
+        }
         let name = event_script(world, data, target, kind, queued.script.as_deref());
         if gated(world, target, kind) || name.is_empty() {
             continue;

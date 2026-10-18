@@ -113,7 +113,22 @@ pub struct CreatureData {
     /// (effect_upkeep_h's upkeep effect does on its apply and its removal); read by
     /// `IsModalAbilityActive`.
     pub modal: std::collections::HashSet<i32>,
+    /// The passives applied to its property modifiers, by ability, what each added
+    /// (properties.rs, `sync_passives`).
+    pub passives: BTreeMap<i32, Vec<(i32, f32)>>,
+    /// The weapon condition its conditional passives were last applied for (the stats' +0x1B8:
+    /// 1 one weapon, 2 weapon and shield, 4 two-handed, 8 dual melee, 16 ranged or staff, 0xFF
+    /// none; properties.rs, `passive_condition`); none before the first equip or unequip (its
+    /// initial value is not read: taken as 0xFF, none).
+    pub passive_condition: Option<i32>,
+    /// Whether `ScaleEquippedItems` has scaled its items (the exe's ItemsScaled, +0xCC4, saved as
+    /// SavegameCreatureItemsScaled): a later call with level 0 does nothing (items.rs).
+    pub items_scaled: bool,
 }
+
+/// The default float answer of the weapon getters' shared handler (0x0066A3B0): -0.1, the
+/// constant at 0x00B0839C.
+const WEAPON_DEFAULT: f32 = -0.1;
 
 /// An object's property of a value type, as `GetCreatureProperty` answers it, without
 /// properties.gda's rows at hand (properties.rs's stand-ins), for tests; the script functions
@@ -280,13 +295,13 @@ impl Functions<'_> {
                 m.push(Value::Int(v));
             }
             333 => {
-                // ClearCreatureProperties: health 1, every other property 0 (its doc comment);
-                // no event is raised for the change.
+                // ClearCreatureProperties (0x00795C10): each property's base, and a depletable's
+                // current, back to its default, max(Min, 0) (health's Min 1); the modifiers, the
+                // passives' and the items' stats among them, kept (read in the exe by
+                // lib-agent-2, 2026-10-18, lib-agent-2-scalepass.md). No event is raised.
                 let o = m.pop_object()?;
                 if let Some(o) = self.world.get_mut(o) {
-                    o.properties.clear();
-                    o.properties.insert((HEALTH, BASE), 1.0);
-                    o.properties.insert((HEALTH, CURRENT), 1.0);
+                    o.properties.retain(|&(_, kind), _| kind == crate::properties::MODIFIER);
                 }
             }
 
@@ -654,20 +669,35 @@ impl Functions<'_> {
                 let o = m.pop_object()?;
                 m.push(Value::Int(if self.is_creature(o) { 0 } else { -1 }));
             }
-            693 | 701 | 703 | 699 => {
-                // GetWeaponAttackRating, GetWeaponStrengthModifier, GetWeaponArmorPenetration,
-                // GetWeaponBaseDamage: read from the
-                // attacker's combat interaction data (their doc comments), which only an attack
-                // under way has; no attack is made and no weapon equipped, so 0 (rules_h's
-                // Rules_GetWeapon* take them as the weapon's own, nothing for none).
+            693 | 699 | 703 => {
+                // GetWeaponAttackRating, GetWeaponBaseDamage, GetWeaponArmorPenetration: a
+                // bitm_base column of the hand's weapon (items.rs). Their shared handler,
+                // 0x0066A3B0, starts its float answer at -0.1 (0x00B0839C) and its int at -1, and
+                // keeps them for an attacker that is no creature (GetCreatureById 0x005D58C0), or
+                // with 703 a target that is none (read by lib-agent-2, 2026-10-18,
+                // lib-agent-2-wstyle.md); 703's target is otherwise unused.
+                let o = m.pop_object()?;
+                let target = if command == 703 { Some(m.pop_object()?) } else { None };
+                let main_hand = m.pop_int()? == 1;
+                let valid = self.is_creature(o) && target.is_none_or(|t| self.is_creature(t));
+                m.push(match (command, valid) {
+                    (699, false) => Value::Int(-1),
+                    (_, false) => Value::Float(WEAPON_DEFAULT),
+                    (699, true) => Value::Int(self.weapon_column(o, main_hand, command) as i32),
+                    _ => Value::Float(self.weapon_column(o, main_hand, command)),
+                });
+            }
+            701 => {
+                // GetWeaponStrengthModifier: always -0.1. Its case in 0x0066A3B0 (0x0066A4B6)
+                // pops the hand, then looks up a target it never popped (handle -1, always none)
+                // and so answers the handler's default float, -0.1 (0x00B0839C); the backend
+                // reading bitm_base's StrengthModifier (0x006A8770) is never reached (read by
+                // lib-agent-2, 2026-10-18, lib-agent-2-wstyle.md; seen in play: -0.1 for a
+                // longsword and daggers, either hand). No shipped script calls it.
                 for _ in 0..arity(command).expect("listed") {
                     m.pop()?;
                 }
-                m.push(if command == 699 {
-                    Value::Int(0)
-                } else {
-                    Value::Float(0.0)
-                });
+                m.push(Value::Float(WEAPON_DEFAULT));
             }
             273 => {
                 // To the set asked, or the other of the two for INVALID_WEAPON_SET (-1); the
@@ -1272,6 +1302,14 @@ pub(crate) mod tests {
         assert_eq!(call(&mut w, c, 700, &[O(c)]), [I(0)]);
         assert_eq!(call(&mut w, c, 700, &[O(p)]), [I(-1)]);
         assert_eq!(call(&mut w, c, 354, &[O(p)]), [I(0)]);
+        // GetWeaponStrengthModifier: -0.1 always, the handler's default; 693 and 703 keep it for
+        // an attacker or (703) a target that is no creature, 699 its -1.
+        assert_eq!(call(&mut w, c, 701, &[O(c), I(1)]), [F(-0.1)]);
+        assert_eq!(call(&mut w, c, 701, &[O(p), I(0)]), [F(-0.1)]);
+        assert_eq!(call(&mut w, c, 693, &[O(p), I(1)]), [F(-0.1)]);
+        assert_eq!(call(&mut w, c, 703, &[O(c), O(p), I(1)]), [F(-0.1)]);
+        assert_eq!(call(&mut w, c, 703, &[O(c), O(c), I(1)]), [F(0.0)]);
+        assert_eq!(call(&mut w, c, 699, &[O(p), I(1)]), [I(-1)]);
         // GetCanDiePermanently: not for a placeable, nor a member of the pool out of the party.
         assert_eq!(call(&mut w, c, 184, &[O(c)]), [I(1)]);
         assert_eq!(call(&mut w, c, 184, &[O(p)]), [I(0)]);

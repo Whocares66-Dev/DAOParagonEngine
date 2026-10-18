@@ -36,6 +36,12 @@ const MATERIAL_TYPES: i32 = 89;
 const ITEM_STAT_DEFINES: i32 = 109;
 const ITEM_STATS: i32 = 110;
 const MATERIAL_RULES: i32 = 159;
+/// TS_Material: the materials of each material progression, by level (`ScaleEquippedItems`).
+const TS_MATERIAL: i32 = 199;
+/// apr_base, the appearances.
+const TABLE_APPEARANCE: i32 = 2;
+/// areadata, the areas by their AREA_ID.
+const TABLE_AREA_DATA: i32 = 225;
 
 /// script.ldf's `EVENT_TYPE_*` of items.
 const EVENT_INVENTORY_ADDED: i32 = 6;
@@ -349,6 +355,91 @@ impl Functions<'_> {
         }
     }
 
+    /// A bitm_base float of an item's base item.
+    fn base_float(&self, item: u32, column: &str) -> Option<f32> {
+        let base = self.item(item)?.base_item;
+        self.data?.m2da_float(BITM_BASE, column, base, "")
+    }
+
+    /// `GetWeaponAttackRating` (693), `GetWeaponBaseDamage` (699) and
+    /// `GetWeaponArmorPenetration` (703), which share `0x0066A3B0` (DAOLib dev/ITEMS.md, read): the
+    /// weapon in the hand (1 the main, else the off hand), one bitm_base column at its base item:
+    /// CombatRating, BaseDamage, and `ArmourPenetration`, a column bitm_base does not have, so
+    /// always 0. No material, no attributes; 0 for no weapon. Seen in play (Eluvian, 2026-10-18:
+    /// Valor's longsword 2, 7 and 0, his kite shield 0 and 0, a dagger 1.5 and 1).
+    pub(crate) fn weapon_column(&self, creature: u32, main_hand: bool, command: u16) -> f32 {
+        let slot = if main_hand { SLOT_MAIN } else { SLOT_OFFHAND };
+        let Some(weapon) = in_slot(self.world, creature, slot, -1) else {
+            return 0.0;
+        };
+        match command {
+            693 => self.base_float(weapon, "CombatRating").unwrap_or(0.0),
+            699 => self.base_column(weapon, "BaseDamage").unwrap_or(0) as f32,
+            _ => self.base_float(weapon, "ArmourPenetration").unwrap_or(0.0),
+        }
+    }
+
+    /// `ScaleEquippedItems` (386, `0x006664D0` to `0x006A88F0`), read in the exe by lib-agent-2
+    /// (2026-10-18, lib-agent-2-scalepass.md): nothing for anything not a creature, for a level 0
+    /// once the creature's ItemsScaled is set (`+0xCC4`, which the spawn's call sets), for a
+    /// non-combatant (its Combatant, `+0xBD4`) or a party member. Else ItemsScaled is set, before
+    /// any item is looked at; a level 0 or less takes the area's areadata `TargetLevel` (table
+    /// 225, the area's AREA_ID row; -1 where it cannot be read), and does nothing where the area
+    /// has no AREA_ID. The column is level / 3 (signed, toward zero), ts_material's
+    /// `Material<column + 1>`; a column outside 0 to 7 (a level of 24 or more, or -3 or less)
+    /// ends the call. Each item in slots 0, 1, 2, 4, 5, 6, 7, 9, 10, 11, 12 and 13 of the active
+    /// set (not the cloak, nor Shale's or the dog's) whose bitm_base `ShowMaterial` is set and
+    /// whose MaterialProgress is not 0 takes that cell's material, a 0 or unread cell skipping
+    /// it, by `SetItemMaterialType` even where the material is the same (its stats off and on).
+    pub(crate) fn scale_equipped_items(&mut self, creature: u32, level: i32) {
+        let Some(o) = self.world.get(creature).filter(|o| o.kind == ObjectType::Creature) else {
+            return;
+        };
+        if (o.creature.items_scaled && level == 0)
+            || o.state.get("combatant").copied().unwrap_or(0) != 0
+            || crate::party::in_party(self.world, creature)
+        {
+            return;
+        }
+        let area = o.area;
+        if let Some(o) = self.world.get_mut(creature) {
+            o.creature.items_scaled = true;
+        }
+        let area_id = self
+            .world
+            .get(area)
+            .and_then(|a| a.locals.ints.get("AREA_ID").copied())
+            .unwrap_or(0);
+        if area_id == 0 && level <= 0 {
+            return;
+        }
+        let Some(data) = self.data else { return };
+        let level = if level > 0 {
+            level
+        } else {
+            data.m2da_int(TABLE_AREA_DATA, "TargetLevel", area_id, "").unwrap_or(-1)
+        };
+        let column = level / 3;
+        if !(0..8).contains(&column) {
+            return;
+        }
+        for slot in [0, 1, 2, 4, 5, 6, 7, 9, 10, 11, 12, 13] {
+            let Some(item) = in_slot(self.world, creature, slot, -1) else {
+                continue;
+            };
+            let progression = self.item(item).map_or(0, |i| i.material_progress);
+            if self.base_column(item, "ShowMaterial").unwrap_or(0) == 0 || progression == 0 {
+                continue;
+            }
+            let material = data
+                .m2da_int(TS_MATERIAL, &format!("Material{}", column + 1), progression, "")
+                .unwrap_or(0);
+            if material != 0 {
+                self.set_material(item, material);
+            }
+        }
+    }
+
     /// `GetItemStat` of an item; 0 for no item or no tables.
     pub(crate) fn item_stat(&self, item: u32, stat: i32) -> f32 {
         match (self.data, self.item(item)) {
@@ -430,8 +521,10 @@ impl Functions<'_> {
     }
 
     /// EQUIP or UNEQUIP, delivered at once to the creature: object 0 the item, int 0 the slot,
-    /// int 1 the global flag bit (not read: 0).
+    /// int 1 the global flag bit (not read: 0). First, as the creature's item-equipped and
+    /// -unequipped handlers do, its weapon condition and the passives on it (properties.rs).
     fn equip_event(&mut self, kind: i32, creature: u32, item: u32, slot: i32) {
+        self.weapons_changed(creature);
         let mut e = EventData::new(kind);
         e.creator = creature;
         e.target = creature;
@@ -472,24 +565,51 @@ impl Functions<'_> {
                 && slots & (1 << SLOT_OFFHAND) == 0)
     }
 
-    /// A creature's weapon style (`GetWeaponStyle`): the exe answers by its combat animation set
-    /// (one weapon OW and weapon and shield WS 1, dual weapons DW 2, a two-handed weapon TW 3,
-    /// any other 0: DAOLib dev/script_commands/spells_combat.md). Which weapons give which set is
-    /// inferred, the set's change (0x007C3600) not being read: a melee weapon in the main hand
-    /// alone or with a shield 1, with a melee weapon in the off hand 2, a two-handed melee weapon
-    /// 3; a bow, a staff, no weapon, or anything not a creature 0.
+    /// The hands' weapons as the exe reads them for a choice by weapon (the active set's main and
+    /// off hand, `0x007F4EA0`, set -1; inferred: the active one): each as its bitm_base `Type` and
+    /// whether its `EquippableSlots` is 1, the main hand's bit alone (`0x00A664C0`); none for an
+    /// empty hand.
+    pub(crate) fn hands(&self, creature: u32) -> (Option<(i32, bool)>, Option<(i32, bool)>) {
+        let set = active_set(self.world, creature);
+        let of = |slot| {
+            in_slot(self.world, creature, slot, set).map(|i| {
+                (
+                    self.base_column(i, "Type").unwrap_or(0),
+                    self.base_column(i, "EquippableSlots") == Some(1),
+                )
+            })
+        };
+        (of(SLOT_MAIN), of(SLOT_OFFHAND))
+    }
+
+    /// A creature's weapon style (`GetWeaponStyle`, `0x006A3C30`: its combat data's `+0x5C`),
+    /// read in the exe by lib-agent-2 (2026-10-18, lib-agent-2-wstyle.md): chosen only for a
+    /// creature whose apr_base `CombatModelTree` contains "combat_humanoid" (the gate `0x006A25A0`
+    /// to `0x0069F030`), else 0; then the chooser `0x007C3500` from the main hand, then the off hand
+    /// (bitm_base `Type`; `WeaponWield` is not read), the record's id mapped by `0x007C3600`:
+    /// - main empty, or its Type not 2 (a bow, a staff, ...): the default record, 0;
+    /// - main Type 2 with EquippableSlots 1 (two-handed): TW, 3, the off hand not looked at;
+    /// - main Type 2 one-handed: off empty OW, 1; off a shield (3) WS, 1; off Type 2 DW, 2; any
+    ///   other off hand the default, 0.
+    ///
+    /// The exe stores it at spawn, equip and unequip (`0x006B8D40`); worked out on each call here,
+    /// the same but for a corpse's unequip, which the exe skips (`0x006AB100`, inferred) and here
+    /// changes the answer.
     pub(crate) fn weapon_style(&self, creature: u32) -> i32 {
-        if self.world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) {
+        let Some(o) = self.world.get(creature).filter(|o| o.kind == ObjectType::Creature) else {
+            return 0;
+        };
+        let humanoid = self
+            .data
+            .and_then(|d| d.m2da_string(TABLE_APPEARANCE, "CombatModelTree", o.appearance, ""))
+            .is_some_and(|tree| tree.contains("combat_humanoid"));
+        if !humanoid {
             return 0;
         }
-        let set = active_set(self.world, creature);
-        let kind = |i: Option<u32>| i.and_then(|i| self.base_column(i, "Type")).unwrap_or(0);
-        let main = in_slot(self.world, creature, SLOT_MAIN, set);
-        let off = in_slot(self.world, creature, SLOT_OFFHAND, set);
-        match (kind(main), kind(off)) {
-            (TYPE_MELEE, _) if main.is_some_and(|m| self.two_handed(m)) => 3,
-            (TYPE_MELEE, TYPE_MELEE) => 2,
-            (TYPE_MELEE, _) => 1,
+        match self.hands(creature) {
+            (Some((TYPE_MELEE, true)), _) => 3,
+            (Some((TYPE_MELEE, false)), None | Some((TYPE_SHIELD, _))) => 1,
+            (Some((TYPE_MELEE, false)), Some((TYPE_MELEE, _))) => 2,
             _ => 0,
         }
     }
@@ -642,6 +762,9 @@ impl Functions<'_> {
             }
             self.add_stats(creature, item);
         }
+        // The switch's equips and unequips come through the creature's handlers (inferred,
+        // lib-agent-2-scalepass.md), which work out its weapon condition again.
+        self.weapons_changed(creature);
     }
 
     /// `GetItemInEquipSlot`: for the main hand a natural weapon (BITE) first; an item being
@@ -1227,6 +1350,11 @@ impl Functions<'_> {
                 let v = base.and_then(|b| self.data?.m2da_float(BITM_BASE, "CombatRating", b, ""));
                 m.push(Value::Float(v.unwrap_or(0.0)));
             }
+            386 => {
+                let creature = m.pop_object()?;
+                let level = m.pop_int()?;
+                self.scale_equipped_items(creature, level);
+            }
             _ => {
                 let args = arity(command).expect("listed");
                 for _ in 0..args {
@@ -1244,8 +1372,6 @@ impl Functions<'_> {
                     // yet, so FALSE (no shipped script calls it; the item usability event's
                     // answer, SetCanUseItem, is creature.rs's).
                     812 => m.push(Value::Int(0)),
-                    // ScaleEquippedItems: the material types by level, not read yet.
-                    386 => {}
                     c if NOTHING_YET.iter().any(|n| n.0 == c) => {}
                     _ => unreachable!("arity() lists only these"),
                 }
@@ -1398,8 +1524,31 @@ mod tests {
                 int(BITM_BASE, "StackSize", base, stack);
                 int(BITM_BASE, "Ammo", base, ammo);
             }
+            // bitm_base: WeaponWield (a longsword 2, a greatsword 3), BaseDamage.
+            int(BITM_BASE, "WeaponWield", 2, 2);
+            int(BITM_BASE, "WeaponWield", 5, 3);
+            int(BITM_BASE, "BaseDamage", 2, 7);
             int(MATERIAL_TYPES, "Material", 60, 2);
+            // apr_base's CombatModelTree: appearance 0 a humanoid's (as 1 to 3 have it), 4 a
+            // dragon's.
+            t.strings.insert(
+                (TABLE_APPEARANCE, "combatmodeltree".into(), 0),
+                "combat_humanoid.anb".into(),
+            );
+            t.strings.insert(
+                (TABLE_APPEARANCE, "combatmodeltree".into(), 4),
+                "c_dragona_cbt.anb".into(),
+            );
             int(MATERIAL_TYPES, "Material", 82, 0);
+            // TS_Material: progression 45 (all leather, cut down) is material type 82 at column 1,
+            // 60 at columns 2, 3 and 8.
+            int(TS_MATERIAL, "Material1", 45, 82);
+            int(TS_MATERIAL, "Material2", 45, 60);
+            int(TS_MATERIAL, "Material3", 45, 60);
+            // bitm_base's ShowMaterial: boots show theirs; areadata 54's TargetLevel 7.
+            int(BITM_BASE, "ShowMaterial", 1, 1);
+            int(TABLE_AREA_DATA, "TargetLevel", 54, 7);
+            int(TS_MATERIAL, "Material8", 45, 60);
             for (id, label, property) in [(1, "Armor", 11), (2, "Damage", 0), (3, "Defense", 10)] {
                 int(ITEM_STAT_DEFINES, "CreatureProp", id, property);
                 t.strings.insert((ITEM_STAT_DEFINES, "label".into(), id), label.into());
@@ -1413,6 +1562,7 @@ mod tests {
             float(MATERIAL_RULES, "Armor", 2, 1.2);
             float(MATERIAL_RULES, "Damage", 2, 1.1);
             float(MATERIAL_RULES, "Defense", 2, 0.0);
+            float(BITM_BASE, "CombatRating", 2, 2.0);
             let item = |base, material, tag: &str| ItemTemplate {
                 base_item: base,
                 material,
@@ -1431,6 +1581,11 @@ mod tests {
             ] {
                 t.items.insert(resref.into(), item(base, material, resref));
             }
+            // Boots that scale (MaterialProgress 45), and a shortbow.
+            let mut scaling = item(1, 60, "scaling_boots");
+            scaling.material_progress = 45;
+            t.items.insert("scaling_boots".into(), scaling);
+            t.items.insert("bow".into(), item(19, 0, "bow"));
             let entry = |resref: &str, slot| TemplateItem {
                 resref: resref.into(),
                 slot,
@@ -1783,5 +1938,126 @@ mod tests {
         let held: Vec<u32> = o.equipped.values().chain(&o.inventory).copied().collect();
         w.destroy(c);
         assert!(held.iter().all(|i| w.get(*i).is_none()));
+    }
+
+    #[test]
+    fn the_weapon_style_and_the_weapons_columns() {
+        let data = Tables::new();
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let make = |w: &mut World, resref| {
+            let made = call(w, &data, c, 212, &[s(resref), O(c), I(1), s(""), I(0), I(1)]);
+            let [O(item)] = made[..] else { panic!("{made:?}") };
+            item
+        };
+        let equip = |w: &mut World, item, slot| call(w, &data, c, 392, &[O(c), O(item), I(slot), I(-1)]);
+        let style = |w: &mut World| call(w, &data, c, 354, &[O(c)]);
+        // GetWeaponStyle: none unarmed; a longsword alone or with a shield single; two dual; a
+        // greatsword two-handed; a bow none; an off-hand sword alone none.
+        assert_eq!(style(&mut w), [I(0)]);
+        let sword = make(&mut w, "sword");
+        equip(&mut w, sword, 0);
+        assert_eq!(style(&mut w), [I(1)]);
+        let shield = make(&mut w, "shield");
+        equip(&mut w, shield, 1);
+        assert_eq!(style(&mut w), [I(1)]);
+        // GetWeaponAttackRating, GetWeaponBaseDamage, GetWeaponArmorPenetration: the main hand's
+        // CombatRating 2 and BaseDamage 7, no ArmourPenetration; the shield's nothing.
+        assert_eq!(call(&mut w, &data, c, 693, &[O(c), I(1)]), [F(2.0)]);
+        assert_eq!(call(&mut w, &data, c, 699, &[O(c), I(1)]), [I(7)]);
+        assert_eq!(call(&mut w, &data, c, 703, &[O(c), O(c), I(1)]), [F(0.0)]);
+        assert_eq!(call(&mut w, &data, c, 699, &[O(c), I(0)]), [I(0)]);
+        let second = make(&mut w, "sword");
+        equip(&mut w, second, 1);
+        assert_eq!(style(&mut w), [I(2)]);
+        call(&mut w, &data, c, 393, &[O(c), O(sword)]);
+        assert_eq!(style(&mut w), [I(0)]);
+        let great = make(&mut w, "greatsword");
+        equip(&mut w, great, 0);
+        assert_eq!(style(&mut w), [I(3)]);
+        let bow = make(&mut w, "bow");
+        equip(&mut w, bow, 0);
+        assert_eq!(style(&mut w), [I(0)]);
+        // Not a combat_humanoid (a dragon's tree): none, whatever it holds.
+        equip(&mut w, great, 0);
+        assert_eq!(style(&mut w), [I(3)]);
+        w.get_mut(c).unwrap().appearance = 4;
+        assert_eq!(style(&mut w), [I(0)]);
+    }
+
+    #[test]
+    fn equipped_items_scaled_to_a_level() {
+        let data = Tables::new();
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let boots_on = |w: &mut World, who: u32| {
+            let made = call(
+                w,
+                &data,
+                who,
+                212,
+                &[s("scaling_boots"), O(who), I(1), s(""), I(0), I(1)],
+            );
+            let [O(boots)] = made[..] else { panic!() };
+            boots
+        };
+        let boots = boots_on(&mut w, c);
+        let material = |w: &mut World| call(w, &data, c, 136, &[O(boots)]);
+        // Not worn: not scaled (but ItemsScaled set).
+        call(&mut w, &data, c, 386, &[O(c), I(1)]);
+        assert_eq!(material(&mut w), [I(60)]);
+        call(&mut w, &data, c, 392, &[O(c), O(boots), I(6), I(-1)]);
+        assert!((armour(&w, c) - 0.9).abs() < 1e-6);
+        // Level 2: column 0, Material1, material type 82, its armour 0.75; 3 to 5 Material2, 60
+        // again; 22 Material8.
+        call(&mut w, &data, c, 386, &[O(c), I(2)]);
+        assert_eq!(material(&mut w), [I(82)]);
+        assert!((armour(&w, c) - 0.75).abs() < 1e-6);
+        call(&mut w, &data, c, 386, &[O(c), I(5)]);
+        assert_eq!(material(&mut w), [I(60)]);
+        assert!((armour(&w, c) - 0.9).abs() < 1e-6);
+        call(&mut w, &data, c, 386, &[O(c), I(1)]);
+        call(&mut w, &data, c, 386, &[O(c), I(22)]);
+        assert_eq!(material(&mut w), [I(60)]);
+        // Level 24 or more: the column past 7, nothing. Level 0 once scaled: nothing.
+        call(&mut w, &data, c, 386, &[O(c), I(1)]);
+        for level in [0, 24, 40] {
+            call(&mut w, &data, c, 386, &[O(c), I(level)]);
+            assert_eq!(material(&mut w), [I(82)]);
+        }
+        // Level -1: none with no AREA_ID; else the area's TargetLevel, 7 (Material3, 60 here).
+        call(&mut w, &data, c, 386, &[O(c), I(-1)]);
+        assert_eq!(material(&mut w), [I(82)]);
+        let area = w.get(c).unwrap().area;
+        w.get_mut(area).unwrap().locals.ints.insert("AREA_ID".into(), 54);
+        call(&mut w, &data, c, 386, &[O(c), I(-1)]);
+        assert_eq!(material(&mut w), [I(60)]);
+        assert!((armour(&w, c) - 0.9).abs() < 1e-6);
+        // A non-combatant is not scaled, nor a party member (the hero).
+        call(&mut w, &data, c, 386, &[O(c), I(1)]);
+        w.get_mut(c).unwrap().state.insert("combatant", 1);
+        call(&mut w, &data, c, 386, &[O(c), I(5)]);
+        assert_eq!(material(&mut w), [I(82)]);
+        let hero = w.hero();
+        let theirs = boots_on(&mut w, hero);
+        call(&mut w, &data, hero, 392, &[O(hero), O(theirs), I(6), I(-1)]);
+        call(&mut w, &data, hero, 386, &[O(hero), I(1)]);
+        assert_eq!(call(&mut w, &data, hero, 136, &[O(theirs)]), [I(60)]);
+        // An item whose base item does not show its material is not scaled.
+        let mut plain = data;
+        plain.ints.insert((BITM_BASE, "showmaterial".into(), 1), 0);
+        let mut w2 = World::default();
+        let c2 = creature(&mut w2);
+        let made = call(
+            &mut w2,
+            &plain,
+            c2,
+            212,
+            &[s("scaling_boots"), O(c2), I(1), s(""), I(0), I(1)],
+        );
+        let [O(b2)] = made[..] else { panic!() };
+        call(&mut w2, &plain, c2, 392, &[O(c2), O(b2), I(6), I(-1)]);
+        call(&mut w2, &plain, c2, 386, &[O(c2), I(1)]);
+        assert_eq!(call(&mut w2, &plain, c2, 136, &[O(b2)]), [I(60)]);
     }
 }

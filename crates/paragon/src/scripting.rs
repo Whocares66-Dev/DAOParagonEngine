@@ -11,9 +11,9 @@
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_script::{
-    ATTACK, CommandData, FLY, JUMP_TO_LOCATION, JUMP_TO_OBJECT, MOVE_TO_LOCATION, MOVE_TO_OBJECT, MOVE_TO_POINTS,
-    PLAY_ANIMATION, SHEATHING, START_CONVERSATION, SUCCESSFUL, SWITCH_WEAPON_SETS, TURN, USE_ABILITY, USE_OBJECT, WAIT,
-    World,
+    ATTACK, AnimationStep, CommandData, FLY, JUMP_TO_LOCATION, JUMP_TO_OBJECT, LOOPING, MOVE_TO_LOCATION,
+    MOVE_TO_OBJECT, MOVE_TO_POINTS, PLAY_ANIMATION, PlayingAnimation, SHEATHING, START_CONVERSATION, SUCCESSFUL,
+    SWITCH_WEAPON_SETS, TURN, USE_ABILITY, USE_OBJECT, WAIT, World,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -314,6 +314,9 @@ pub struct Performer {
     /// Its walk cycle and the rate it plays at (its walking speed over the cycle's).
     pub walk: Option<(AnimationNodeIndex, f32)>,
     until: Option<f32>,
+    /// Its PlayAnimation under way, stepped each time `until` is reached (paragon_script's
+    /// PlayingAnimation).
+    animation: Option<PlayingAnimation>,
     /// Whether what it is doing is a move along its walker's path, done when the path is.
     moving: bool,
     /// Its attack command under way (S5, `Attacking::carry_out`).
@@ -351,6 +354,7 @@ impl Performer {
             clips,
             walk: None,
             until: None,
+            animation: None,
             moving: false,
             attack: None,
             using: None,
@@ -1036,6 +1040,7 @@ fn carry_out(
         {
             performer.moving = false;
             performer.until = None;
+            performer.animation = None;
             performer.using = None;
             performer.talking = None;
             walker.turning = None;
@@ -1110,13 +1115,35 @@ fn carry_out(
                 continue;
             }
             performer.until = None;
-            world.0.complete(object.0, SUCCESSFUL);
-            trace_lines.push(format!("{now:.2} s: object {} completes its command", object.0));
-            if trace {
-                info!("{now:.2} s: object {} completes its command", object.0);
+            if performer.animation.is_some() {
+                let mut body = Body {
+                    performer: &mut performer,
+                    player: &mut player,
+                    transitions: &mut transitions,
+                    at: &at,
+                    walker: &mut walker,
+                };
+                let ended = step_animation(
+                    &mut world.0,
+                    &install.0,
+                    object.0,
+                    &mut body,
+                    now,
+                    &mut trace_lines,
+                    trace,
+                );
+                if !ended {
+                    continue;
+                }
+            } else {
+                world.0.complete(object.0, SUCCESSFUL);
+                trace_lines.push(format!("{now:.2} s: object {} completes its command", object.0));
+                if trace {
+                    info!("{now:.2} s: object {} completes its command", object.0);
+                }
+                let pause = performer.pause;
+                transitions.play(&mut player, pause, BLEND).repeat();
             }
-            let pause = performer.pause;
-            transitions.play(&mut player, pause, BLEND).repeat();
         }
         let Some(command) = world.0.start_next(object.0).cloned() else {
             continue;
@@ -1344,7 +1371,14 @@ fn carry_out(
                         transitions.play(&mut player, walk, BLEND).repeat().set_speed(rate);
                     }
                 }
-                _ => world.0.complete(object.0, -4),
+                // sf-ui: already on the walkable ground nearest it (its own walk-grid patch keeps
+                // the user farther than USE_REACH: tower level 1's stairs, 2.8 m off), so used
+                // where it stands, not failed.
+                Some(_) => {
+                    use_placeable(&mut world.0, target, object.0);
+                    world.0.complete(object.0, SUCCESSFUL);
+                }
+                None => world.0.complete(object.0, -4),
             }
             continue;
         }
@@ -1432,7 +1466,29 @@ fn carry_out(
             }
             continue;
         }
-        match begin(&command, &performer, now) {
+        // A PlayAnimation, stepped as the exe's sub-action runs it (step_animation); it may end
+        // on its first step.
+        if command.kind == PLAY_ANIMATION {
+            performer.animation = Some(PlayingAnimation::new(&command));
+            let mut body = Body {
+                performer: &mut performer,
+                player: &mut player,
+                transitions: &mut transitions,
+                at: &at,
+                walker: &mut walker,
+            };
+            step_animation(
+                &mut world.0,
+                &install.0,
+                object.0,
+                &mut body,
+                now,
+                &mut trace_lines,
+                trace,
+            );
+            continue;
+        }
+        match begin(&command, now) {
             Some((until, node)) => {
                 if let Some(node) = node {
                     transitions.play(&mut player, node, BLEND).repeat();
@@ -2482,21 +2538,65 @@ fn use_placeable(world: &mut paragon_script::World, target: u32, user: u32) {
     info!("use {}", world.get(target).map_or("?", |o| o.tag.as_str()));
 }
 
-/// When a command ends and the animation it plays, or None for one not carried out: a
-/// PlayAnimation's clip for its length times its loops (forever for -1); a Wait's seconds.
-fn begin(command: &CommandData, performer: &Performer, now: f32) -> Option<(f32, Option<AnimationNodeIndex>)> {
-    match command.kind {
-        PLAY_ANIMATION => {
-            let animation = *command.ints.first()?;
-            let loops = command.ints.get(1).copied().unwrap_or(0);
-            let &(node, seconds) = performer.clips.get(&animation)?;
-            let until = if loops < 0 {
-                f32::INFINITY
-            } else {
-                now + seconds * loops.max(1) as f32
-            };
-            Some((until, Some(node)))
+/// The length given an animation the game has but the host loaded no clip for (it loads only the
+/// clips of the template's ambient pattern), nothing drawn: a departure (sf-ui). The exe's length
+/// for a clip the creature lacks is 0, which ends the command on its first step; here, with the
+/// clip merely not loaded, that would end it in the frame it began and the ambient system would
+/// give it again in the same frame, a command and a COMMAND_COMPLETE every frame (Lily's prayer,
+/// pattern 32, started by bhm000ar_generic_area, before the exe's reading).
+const MISSING_CLIP_SECONDS: f32 = 2.0;
+
+/// One step of a creature's PlayAnimation under way (paragon_script's PlayingAnimation, the exe's
+/// sub-action 37): the clip it asks for played, looping, and its next step timed; or the command
+/// ended with its status. A COMMAND_LOOPING end leaves the loop playing (the exe's end handler does
+/// not stop it, inferred); any other end goes back to the pause. Whether it ended.
+fn step_animation(
+    world: &mut World,
+    install: &daolib_sys::Index,
+    object: u32,
+    body: &mut Body<'_>,
+    now: f32,
+    trace_lines: &mut ScriptTrace,
+    trace: bool,
+) -> bool {
+    let Some(mut playing) = body.performer.animation.take() else {
+        return true;
+    };
+    let data = InstallData::new(install, None);
+    let clips = &body.performer.clips;
+    let length = |a: i32| clips.get(&a).map_or(MISSING_CLIP_SECONDS, |&(_, seconds)| seconds);
+    match playing.step(&data, &length) {
+        AnimationStep::Run { play, seconds } => {
+            if let Some(&(node, _)) = play.and_then(|a| body.performer.clips.get(&a)) {
+                body.transitions.play(body.player, node, BLEND).repeat();
+            }
+            body.performer.until = Some(now + seconds);
+            body.performer.animation = Some(playing);
+            false
         }
+        AnimationStep::End { status, play } => {
+            world.complete(object, status);
+            trace_lines.push(format!("{now:.2} s: object {object} completes its animation, {status}"));
+            if trace {
+                info!("{now:.2} s: object {object} completes its animation, {status}");
+            }
+            let looped = play.and_then(|a| body.performer.clips.get(&a)).map(|&(node, _)| node);
+            match looped {
+                Some(node) if status == LOOPING => _ = body.transitions.play(body.player, node, BLEND).repeat(),
+                _ if status == LOOPING => {}
+                _ => {
+                    let pause = body.performer.pause;
+                    body.transitions.play(body.player, pause, BLEND).repeat();
+                }
+            }
+            true
+        }
+    }
+}
+
+/// When a Wait ends, or None for a command not carried out here.
+fn begin(command: &CommandData, now: f32) -> Option<(f32, Option<AnimationNodeIndex>)> {
+    match command.kind {
         WAIT => Some((now + command.floats.first().copied().unwrap_or(0.0), None)),
         _ => None,
     }
