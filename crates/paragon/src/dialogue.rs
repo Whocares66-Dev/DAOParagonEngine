@@ -15,6 +15,14 @@
 //! EVENT_TYPE_AMBIENT_CONTINUE with itself as object 0 (0x007F2800), so its ambient behaviour
 //! resumes.
 //!
+//! A conversation whose opening line is ambient (ConversationLineAmbient) is a bark, as
+//! lib-agent-2 read the engine (DAOLib #174, dev/ notes on ambient lines): no dialogue mode, no
+//! camera and no replies, play going on. Each line floats over its speaker's head, shown only when
+//! the hero is within 35 m of it, for 7 s (the engine's time for a line without its voice; Paragon
+//! plays no voice yet), its action done; then the first player child that holds is taken by itself
+//! and answered by its first NPC child that holds, while the lines are ambient. A bark clears the
+//! barks of its owner and speaker, and a conversation the barks of its owner.
+//!
 //! T talks to the nearest creature with a conversation within 4 m of the camera; 1 to 9 choose a
 //! reply, Space goes on past a line with none; PARAGON_TALK="tag" opens one at the start.
 
@@ -156,6 +164,34 @@ pub struct StartConversation {
 #[derive(Component)]
 struct DialogueText;
 
+/// How long an ambient line stays without its voice (the engine's 7 s), and how near the hero must
+/// be to its speaker for it to show.
+const BARK_SECONDS: f32 = 7.0;
+const BARK_RANGE: f32 = 35.0;
+
+/// A bark under way: its text over its speaker, the line shown and when it ends.
+#[derive(Component)]
+struct Bark {
+    owner: u32,
+    owner_tag: String,
+    speaker: u32,
+    conversation: Conversation,
+    line: u32,
+    until: f32,
+}
+
+/// The object who speaks a line: its tag's, the owner for OWNER or none, the hero for PLAYER.
+fn speaker_of(world: &ScriptWorld, owner: u32, line: &ConversationLine) -> u32 {
+    let tag = line.speaker.as_str();
+    if tag.is_empty() || tag.eq_ignore_ascii_case("OWNER") {
+        owner
+    } else if tag.eq_ignore_ascii_case("PLAYER") {
+        world.0.hero()
+    } else {
+        world.0.by_tag(tag, 0).unwrap_or(owner)
+    }
+}
+
 pub struct DialoguePlugin;
 
 impl Plugin for DialoguePlugin {
@@ -164,7 +200,10 @@ impl Plugin for DialoguePlugin {
             .init_resource::<DialogueInput>()
             .add_message::<StartConversation>()
             .add_systems(Startup, setup_text)
-            .add_systems(Update, (talk_key, test_talk, asked, start, choose, show).chain());
+            .add_systems(
+                Update,
+                (talk_key, test_talk, asked, start, choose, show, bark_on, bark_place).chain(),
+            );
     }
 }
 
@@ -319,13 +358,17 @@ fn end(world: &mut ScriptWorld, owner: u32) {
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn start(
+    mut commands: Commands,
+    time: Res<Time>,
     mut starts: MessageReader<StartConversation>,
     install: Res<crate::level::Install>,
     mut world: ResMut<ScriptWorld>,
     mut cache: ResMut<ScriptCache>,
     talks: Res<Talks>,
     mut dialogue: ResMut<Dialogue>,
+    barks: Query<(Entity, &Bark)>,
 ) {
     for s in starts.read() {
         let mut run = Runner {
@@ -351,6 +394,48 @@ fn start(
             info!("conversation {file}: no opening line holds");
             continue;
         };
+        let opening = line(&conversation, first).cloned();
+        if let Some(opening) = opening.filter(|l| l.ambient) {
+            // A bark: its owner's and speaker's barks cleared, its line done and shown.
+            let speaker = speaker_of(run.world, s.owner, &opening);
+            for (entity, bark) in &barks {
+                if bark.owner == s.owner || bark.speaker == speaker {
+                    commands.entity(entity).despawn();
+                }
+            }
+            run.act(&opening.action);
+            info!("bark {file} by {}", s.tag);
+            commands.spawn((
+                Bark {
+                    owner: s.owner,
+                    owner_tag: s.tag.clone(),
+                    speaker,
+                    conversation,
+                    line: first,
+                    until: time.elapsed_secs() + BARK_SECONDS,
+                },
+                Text::new(talks.text(opening.text)),
+                TextFont {
+                    font_size: bevy::text::FontSize::Px(18.0),
+                    ..default()
+                },
+                TextColor(Color::WHITE),
+                TextShadow::default(),
+                Node {
+                    position_type: PositionType::Absolute,
+                    max_width: Val::Px(420.0),
+                    ..default()
+                },
+                Visibility::Hidden,
+            ));
+            continue;
+        }
+        // A conversation clears its owner's barks.
+        for (entity, bark) in &barks {
+            if bark.owner == s.owner {
+                commands.entity(entity).despawn();
+            }
+        }
         let mut playing = Playing {
             owner: s.owner,
             owner_tag: s.tag.clone(),
@@ -554,5 +639,104 @@ fn show(
     if text.0 != shown {
         text.0 = shown;
         back.0 = Color::srgba(0.0, 0.0, 0.0, 0.6);
+    }
+}
+
+/// A bark's line at its end: the first player child that holds taken by itself, answered by its
+/// first NPC child that holds, while that is ambient; else the bark ends.
+fn bark_on(
+    mut commands: Commands,
+    time: Res<Time>,
+    install: Res<crate::level::Install>,
+    mut world: ResMut<ScriptWorld>,
+    mut cache: ResMut<ScriptCache>,
+    talks: Res<Talks>,
+    mut barks: Query<(Entity, &mut Bark, &mut Text)>,
+) {
+    let now = time.elapsed_secs();
+    for (entity, mut bark, mut text) in &mut barks {
+        if now < bark.until {
+            continue;
+        }
+        let owner = bark.owner;
+        let mut run = Runner {
+            world: &mut world,
+            install: &install.0,
+            cache: &mut cache,
+            talks: &talks,
+            owner,
+        };
+        let children = line(&bark.conversation, bark.line)
+            .map(|l| l.children.clone())
+            .unwrap_or_default();
+        let next = first_holding(&mut run, &bark.conversation, &children, true).and_then(|reply| {
+            let r = line(&bark.conversation, reply).cloned()?;
+            run.act(&r.action);
+            first_holding(&mut run, &bark.conversation, &r.children, false)
+        });
+        let next = next.and_then(|n| {
+            line(&bark.conversation, n)
+                .cloned()
+                .filter(|l| l.ambient)
+                .map(|l| (n, l))
+        });
+        match next {
+            Some((n, l)) => {
+                run.act(&l.action);
+                bark.speaker = speaker_of(run.world, owner, &l);
+                bark.line = n;
+                bark.until = now + BARK_SECONDS;
+                text.0 = talks.text(l.text);
+            }
+            None => {
+                commands.entity(entity).despawn();
+                end(&mut world, owner);
+                debug!("bark of {} ends", bark.owner_tag);
+            }
+        }
+    }
+}
+
+/// Each bark over its speaker's head, shown while the hero is within 35 m of the speaker.
+fn bark_place(
+    world: Res<ScriptWorld>,
+    cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+    speakers: Query<(&ScriptObject, &GlobalTransform)>,
+    mut barks: Query<(&Bark, &mut Node, &mut Visibility, &ComputedNode)>,
+) {
+    let Some((camera, eye)) = cameras.iter().find(|(c, _)| c.is_active) else {
+        return;
+    };
+    let hero = world.0.get(world.0.hero()).map(|h| Vec3::from_array(h.position));
+    for (bark, mut node, mut visibility, computed) in &mut barks {
+        let speaker = world.0.get(bark.speaker);
+        let near = match (speaker, hero) {
+            (Some(s), Some(h)) => Vec3::from_array(s.position).distance(h) <= BARK_RANGE,
+            _ => false,
+        };
+        // Over the head: the speaker's place two metres up, in Bevy's axes.
+        let head = speakers
+            .iter()
+            .find(|(o, _)| o.0 == bark.speaker)
+            .map(|(_, at)| at.translation() + Vec3::Y * 2.1);
+        let shown = near
+            .then_some(head)
+            .flatten()
+            .and_then(|head| camera.world_to_viewport(eye, head).ok());
+        match shown {
+            Some(at) => {
+                let size = computed.size() * computed.inverse_scale_factor();
+                node.left = Val::Px(at.x - size.x / 2.0);
+                node.top = Val::Px(at.y - size.y);
+                if *visibility != Visibility::Inherited {
+                    *visibility = Visibility::Inherited;
+                }
+            }
+            None => {
+                if *visibility != Visibility::Hidden {
+                    *visibility = Visibility::Hidden;
+                }
+            }
+        }
     }
 }
