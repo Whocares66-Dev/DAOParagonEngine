@@ -18,7 +18,9 @@ pub struct RenderPathPlugin;
 
 impl Plugin for RenderPathPlugin {
     fn build(&self, app: &mut App) {
+        // Lit physically, the level has no vanilla look to flip to: enhanced only.
         let first = match std::env::var("PARAGON_PATH").as_deref() {
+            _ if crate::physical::enabled() => RenderPath::Enhanced,
             Ok("enhanced") => RenderPath::Enhanced,
             _ => RenderPath::Vanilla,
         };
@@ -85,7 +87,7 @@ pub struct PathLight;
 pub struct PathCamera;
 
 fn flip_on_key(keys: Res<ButtonInput<KeyCode>>, mut path: ResMut<RenderPath>) {
-    if keys.just_pressed(KeyCode::F2) {
+    if keys.just_pressed(KeyCode::F2) && !crate::physical::enabled() {
         *path = match *path {
             RenderPath::Vanilla => RenderPath::Enhanced,
             RenderPath::Enhanced => RenderPath::Vanilla,
@@ -191,6 +193,25 @@ fn set_up_cameras(
                     None => camera.remove::<DistanceFog>(),
                 };
                 camera.remove::<GameGrade>();
+                if crate::physical::enabled() {
+                    // Ray traced: Solari's light replaces the screen-space occlusion and the fog
+                    // (not yet traced); the bloom is an accent only (the user, of elgara-agent's:
+                    // "Don't overdo it with the bloom. This isn't the mid-2000s anymore").
+                    camera.remove::<(DistanceFog, ScreenSpaceAmbientOcclusion)>();
+                    camera.insert((
+                        Hdr,
+                        Tonemapping::TonyMcMapface,
+                        Bloom {
+                            intensity: Bloom::NATURAL.intensity * 0.5,
+                            ..Bloom::NATURAL
+                        },
+                        DepthPrepass,
+                        DeferredPrepass,
+                        Smaa::default(),
+                        crate::physical::camera_parts(),
+                    ));
+                    continue;
+                }
                 camera.insert((
                     Hdr,
                     Tonemapping::TonyMcMapface,
@@ -215,6 +236,14 @@ fn set_up_cameras(
 /// game adds it there (until the room's probe lights the area instead).
 fn set_ambient(path: Res<RenderPath>, area: Res<AreaLight>, mut ambient: ResMut<GlobalAmbientLight>) {
     if !path.is_changed() && !area.is_changed() {
+        return;
+    }
+    // Lit physically, the light is all traced: no ambient of any kind.
+    if crate::physical::enabled() {
+        *ambient = GlobalAmbientLight {
+            brightness: 0.0,
+            ..default()
+        };
         return;
     }
     *ambient = match *path {

@@ -14,6 +14,7 @@ mod grade;
 mod irradiance;
 mod level;
 mod material;
+mod physical;
 mod render_path;
 mod walk;
 mod walkgrid;
@@ -76,6 +77,7 @@ fn main() -> AppExit {
             FreeCameraPlugin,
             material::DaoMaterialPlugin,
             render_path::RenderPathPlugin,
+            physical::PhysicalPlugin,
             grade::GradePlugin,
             walk::WalkPlugin,
         ))
@@ -125,7 +127,11 @@ fn spawn_camera(mut commands: Commands, bounds: Res<LevelBounds>) {
         // Exposure 1 (1 cd per m2 is 1.0): the game's lightmaps and colours mean what they say. The
         // rest of the camera is the render path's (render_path.rs).
         Exposure {
-            ev100: (1.0f32 / 1.2).log2(),
+            // PARAGON_EV100 for another, the physical lighting's to be found by eye.
+            ev100: std::env::var("PARAGON_EV100")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or((1.0f32 / 1.2).log2()),
         },
         render_path::PathCamera,
         // The game's vertical field of view, 60 degrees (DAOPhotoCam's play test through DAOLib's

@@ -133,6 +133,9 @@ struct Cache {
     meshes: HashMap<String, Option<Arc<daolib_sys::Mesh>>>,
     /// A chunk's mesh and its box in its node's space.
     chunks: HashMap<(String, String), Option<(Handle<Mesh>, Vec3, Vec3)>>,
+    /// Each chunk's mesh as Solari traces it, when lit physically (physical.rs), or None where it
+    /// cannot be.
+    traceable: HashMap<AssetId<Mesh>, Option<Handle<Mesh>>>,
     objects: HashMap<String, Option<Arc<MaterialObject>>>,
     standard: HashMap<String, Handle<StandardMaterial>>,
     /// By material object, lightmap atlas and the place in it, and the lamps and ambient light it
@@ -211,13 +214,25 @@ impl Loader<'_> {
         }
         let built = self.mesh_file(mesh_file).and_then(|file| {
             let at = (0..file.chunk_count()).find(|&c| file.chunk_name(c).eq_ignore_ascii_case(chunk))?;
-            build_chunk(&file, at).map(|(mesh, low, high)| (self.meshes.add(mesh), low, high))
+            build_chunk(&file, at).map(|(mesh, low, high)| {
+                let traced = crate::physical::enabled()
+                    .then(|| crate::physical::traceable(&mesh).map(|m| self.meshes.add(m)))
+                    .flatten();
+                let handle = self.meshes.add(mesh);
+                self.cache.traceable.insert(handle.id(), traced);
+                (handle, low, high)
+            })
         });
         if built.is_none() {
             self.cache.missing.push(format!("{mesh_file}: chunk {chunk}"));
         }
         self.cache.chunks.insert(key, built.clone());
         built
+    }
+
+    /// A chunk's mesh as Solari traces it (physical.rs), made when the chunk was.
+    fn traceable(&self, mesh: &Handle<Mesh>) -> Option<Handle<Mesh>> {
+        self.cache.traceable.get(&mesh.id()).cloned().flatten()
     }
 
     /// A texture, decoded as sRGB for Bevy's own materials, or as stored for the game's shaders,
@@ -945,7 +960,8 @@ pub fn spawn_level(
         ))
         .id();
 
-    let lightmaps = std::env::var_os("PARAGON_NO_LIGHTMAPS").is_none();
+    let physical = crate::physical::enabled();
+    let lightmaps = std::env::var_os("PARAGON_NO_LIGHTMAPS").is_none() && !physical;
     let rooms: Vec<(String, Room)> = room_names(&install.0, &level.0)
         .into_iter()
         .filter_map(
@@ -980,6 +996,15 @@ pub fn spawn_level(
     if !override_ambient {
         area.ambient = commonest;
     }
+    // Lit physically: the moon and the fittings (physical.rs), nothing of the level's lamps, its sun
+    // where it has one.
+    if physical && let Some((colour, travels)) = crate::physical::moon(&level.0) {
+        commands.spawn((
+            Name::new("moon"),
+            crate::physical::moon_light(colour, travels),
+            ChildOf(world),
+        ));
+    }
     if let Some((direction, colour)) = loader.look.sun {
         commands.spawn((
             Name::new("sun"),
@@ -989,7 +1014,7 @@ pub fn spawn_level(
             ChildOf(world),
         ));
     }
-    for lamp in &loader.lamps {
+    for lamp in loader.lamps.iter().filter(|_| !physical) {
         commands.spawn((
             Name::new(format!("lamp {}", lamp.name)),
             point_light(lamp),
@@ -1023,6 +1048,15 @@ pub fn spawn_level(
 
         for placed in room.models() {
             placed_count += 1;
+            // A fitting gives its light as a glowing ball where its flame burns.
+            if physical && let Some(fitting) = crate::physical::fitting_of(&placed.file) {
+                commands.spawn((
+                    Name::new(format!("light {}", placed.file)),
+                    crate::physical::fitting_ball(fitting, loader.meshes, loader.standard),
+                    Transform::from_translation(Vec3::from_array(placed.at) + Vec3::Z * fitting.height),
+                    ChildOf(room_entity),
+                ));
+            }
             // As core's level::InLevel places it, then into Bevy's space: (x, y, z) is (x, z, -y).
             let p = quat(turn) * Vec3::from_array(placed.at) + Vec3::from_array(at);
             let p = Vec3::new(p.x, p.z, -p.y);
@@ -1104,6 +1138,9 @@ pub fn spawn_level(
                     if matches!(materials.vanilla, Vanilla::Static(_)) {
                         ported += 1;
                     }
+                    if physical && let Some(traced) = loader.traceable(&handle) {
+                        entity.insert(bevy::solari::prelude::RaytracingMesh3d(traced));
+                    }
                     entity.insert((Mesh3d(handle), materials));
                     // Bevy's lightmap, for the stand-ins and the enhanced path; the ported shader
                     // reads its own.
@@ -1139,8 +1176,10 @@ pub fn spawn_level(
             box_high + Vec3::splat(2.0),
         )
     };
-    let with_fills = volume(&fills.iter().map(|f| (f.at, f.colour, f.radius)).collect::<Vec<_>>());
-    if let (Some((with_fills, place)), Some((without, _))) = (with_fills, volume(&[])) {
+    let with_fills = (!physical)
+        .then(|| volume(&fills.iter().map(|f| (f.at, f.colour, f.radius)).collect::<Vec<_>>()))
+        .flatten();
+    if let (Some((with_fills, place)), Some((without, _))) = (with_fills, (!physical).then(|| volume(&[])).flatten()) {
         info!(
             "irradiance volume from {} probes and {} fills over {:?}",
             loader.probes.len(),
