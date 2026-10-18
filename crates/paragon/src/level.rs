@@ -1705,6 +1705,11 @@ struct Assembly {
     parameters: HashMap<String, daolib_sys::MorphParameters>,
     /// The items' own tints by the model they colour, in lower case (character.rs).
     item_tints: HashMap<String, [Vec4; 10]>,
+    /// The skin's tint (the head's skin .tnt: the morph's first, or the template's row), whose
+    /// alpha slot every body part's tint takes: its Character.mat colours the skin the tint mask's
+    /// alpha covers (hands, arms, a robe's neckline) with it (lib-agent-2, from the exe:
+    /// 0x007494D0 and 0x006B7400).
+    skin: Option<[Vec4; 10]>,
     /// The skeleton's nodes' rest places in the model, by name in lower case.
     rest: HashMap<String, Mat4>,
     /// Whether the model being spawned is one of the head's parts, whose bones' rest (with the
@@ -1858,11 +1863,20 @@ fn spawn_model_tree(
             materials.vanilla = Vanilla::Character(tinted.1);
             materials.enhanced = tinted.0;
         } else if let Vanilla::Character(made) = &materials.vanilla
-            && let Some(tint) = assembly.item_tints.get(&file.to_ascii_lowercase())
+            && let item = assembly.item_tints.get(&file.to_ascii_lowercase())
+            && (item.is_some() || assembly.skin.is_some())
             && let Some(mut tinted) = loader.characters.get(made).cloned()
         {
-            // An item's own tint (its material's .tnt) over the character shader's defaults.
-            tinted.params.tint_mask = *tint;
+            // An item's own tint (its material's .tnt) over the character shader's defaults, the
+            // skin's in its alpha slot.
+            let mut tint = item.copied().unwrap_or(tinted.params.tint_mask);
+            if let Some(skin) = assembly.skin {
+                tint[0].w = skin[0].w;
+                tint[1].w = skin[1].w;
+                tint[8] = skin[8];
+                tint[9] = skin[9];
+            }
+            tinted.params.tint_mask = tint;
             materials.vanilla = Vanilla::Character(loader.characters.add(tinted));
         }
         let mut entity = commands.entity(entities[i]);
@@ -2440,6 +2454,14 @@ fn spawn_creature(
                 weapons = parts.weapons.clone();
                 models = parts.skeleton.into_iter().chain(parts.pieces).collect();
                 let head_tints = parts.head_tints.clone();
+                let skin_file = parts
+                    .head
+                    .as_ref()
+                    .and_then(|h| h.tints.first())
+                    .or(head_tints.first())
+                    .filter(|t| !t.is_empty())
+                    .map(|t| if t.contains('.') { t.clone() } else { format!("{t}.tnt") });
+                assembly.skin = skin_file.and_then(|f| install.read(&f).and_then(|b| convert::tint(&b)).ok());
                 if parts.head.is_none() {
                     // A morph-less head (its parts the template's): its tints by the template's rows,
                     // the same slots by part.
