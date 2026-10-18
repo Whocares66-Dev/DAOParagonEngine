@@ -1039,6 +1039,12 @@ fn carry_out(
                 continue;
             };
             let here = at.translation;
+            // The action asked for, kept on the placeable for GetPlaceableAction (the engine's
+            // +0x68C), whatever the walk's end.
+            let action = command.ints.first().copied().unwrap_or(0);
+            if let Some(p) = world.0.get_mut(target) {
+                p.state.insert("placeable_action", action);
+            }
             if here.truncate().distance(there.truncate()) <= USE_REACH {
                 use_placeable(&mut world.0, target, object.0);
                 world.0.complete(object.0, SUCCESSFUL);
