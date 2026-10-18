@@ -183,7 +183,8 @@ fn creatures(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
 /// Gives a creature a command, as a script's AddCommand: `move` or `jump` to `to` (game x, y),
 /// `turn` to `facing`, `play` an `animation` (`loops`), `wait` `seconds`, `attack` the creature
 /// tagged `target` (S5: one swing, as CommandAttack), use `ability` (an abi_base ID) at the
-/// creature tagged `target`, or at the ground `to` (S5: CommandUseAbility); `clear` first if asked.
+/// creature tagged `target`, or at the ground `to` (S5: CommandUseAbility); `targetId` names the
+/// target by its id where several share a tag; `clear` first if asked.
 fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let tag = param(&params, "tag")
         .and_then(Value::as_str)
@@ -191,8 +192,10 @@ fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let object = object_of(world, tag)?;
     let kind = param(&params, "kind").and_then(Value::as_str).unwrap_or("");
     let num = |name: &str| param(&params, name).and_then(Value::as_f64);
-    // S5: the attack's target, by its tag.
+    // S5: the attack's target, by its id or its tag.
+    let by_id = param(&params, "targetId").and_then(Value::as_u64).map(|id| id as u32);
     let target = match (kind, param(&params, "target").and_then(Value::as_str)) {
+        ("attack" | "ability", _) if by_id.is_some() => by_id,
         ("attack", Some(t)) => Some(object_of(world, t)?),
         ("attack", None) => return Err(bad("attack wants a target (a tag)")),
         ("ability", Some(t)) => Some(object_of(world, t)?),
@@ -267,10 +270,8 @@ fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
             )));
         }
     };
-    if param(&params, "clear").and_then(Value::as_bool).unwrap_or(false)
-        && let Some(o) = script.get_mut(object)
-    {
-        o.commands.clear();
+    if param(&params, "clear").and_then(Value::as_bool).unwrap_or(false) {
+        script.clear_all_commands(object);
     }
     script.add_command(object, c);
     Ok(json!({ "object": object }))

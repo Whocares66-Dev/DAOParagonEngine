@@ -833,6 +833,21 @@ fn carry_out(
             attack.carry_out(object.0, &mut body);
             continue;
         }
+        // A move or a timed command the scripts cleared (ClearAllCommands) stops where it is: its
+        // command gone, or an ability begun in its place (use_abilities' to carry out, not this).
+        if (performer.moving || performer.until.is_some())
+            && world
+                .0
+                .get(object.0)
+                .is_some_and(|o| o.current.as_ref().is_none_or(|c| c.kind == USE_ABILITY))
+        {
+            performer.moving = false;
+            performer.until = None;
+            walker.path.clear();
+            walker.next = 0;
+            let pause = performer.pause;
+            transitions.play(&mut player, pause, BLEND).repeat();
+        }
         // A move is done when its path is walked and the creature has stopped.
         if performer.moving {
             if walker.next < walker.path.len() || walker.speed > 0.01 {

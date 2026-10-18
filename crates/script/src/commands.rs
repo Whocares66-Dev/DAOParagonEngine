@@ -118,6 +118,17 @@ impl World {
         self.command_completed(object, &done, status);
     }
 
+    /// Clears an object's queue and the command under way, which completes as cleared, as the
+    /// scripts' ClearAllCommands does (for the host's own orders, a player's click or the remote
+    /// control).
+    pub fn clear_all_commands(&mut self, object: u32) {
+        let Some(o) = self.get_mut(object) else { return };
+        o.commands.clear();
+        if let Some(c) = o.current.take() {
+            self.command_completed(object, &c, CLEARED);
+        }
+    }
+
     /// COMMAND_COMPLETE: int 0 the command's type, 1 the status, 2 the ability for a use-ability
     /// command (`0x00743DD0`, DAOLib dev/ABILITIES.md), else 0.
     pub(crate) fn command_completed(&mut self, object: u32, done: &CommandData, status: i32) {
