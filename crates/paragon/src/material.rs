@@ -12,8 +12,12 @@ pub struct DaoMaterialPlugin;
 impl Plugin for DaoMaterialPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "shaders/dao_static.wesl");
-        app.add_plugins(MaterialPlugin::<DaoStatic>::default())
-            .add_systems(PreStartup, make_defaults);
+        embedded_asset!(app, "shaders/dao_character.wesl");
+        app.add_plugins((
+            MaterialPlugin::<DaoStatic>::default(),
+            MaterialPlugin::<DaoCharacter>::default(),
+        ))
+        .add_systems(PreStartup, make_defaults);
     }
 }
 
@@ -186,6 +190,101 @@ impl Material for DaoStatic {
 
     fn alpha_mode(&self) -> AlphaMode {
         self.alpha_mode
+    }
+}
+
+/// The uniform block of [`DaoCharacter`], laid out as `shaders/dao_character.wesl`'s.
+#[derive(ShaderType, Clone, Debug)]
+pub struct DaoCharacterParams {
+    pub ambient: Vec4,
+    pub sun_direction: Vec4,
+    pub sun_color: Vec4,
+    pub tint: Vec4,
+    pub falloff: Vec4,
+    /// x mml_fOpacityMultiplier, y mml_fSpecularReflectionMult, z the point lights given,
+    /// w g_vCameraPosition.w.
+    pub misc: Vec4,
+    pub light_position_reach: [Vec4; 4],
+    pub light_color: [Vec4; 4],
+    /// x: 0 Ch1ArmTnt, 1 Ch1NoTnt.
+    pub variant: Vec4,
+    pub irradiance: [Vec4; 12],
+    /// mml_vTintMaskColours: the opacities, then a diffuse and a specular colour per mask channel.
+    pub tint_mask: [Vec4; 10],
+    pub fog_colour: Vec4,
+    pub fog: Vec4,
+}
+
+impl Default for DaoCharacterParams {
+    /// Character.mat's defaults: no tint (the tint array's opacities 0, its colours 1), opaque, a
+    /// reflection multiplier of 1.
+    fn default() -> Self {
+        let mut tint_mask = [Vec4::ONE; 10];
+        tint_mask[0] = Vec4::ZERO;
+        tint_mask[1] = Vec4::ZERO;
+        Self {
+            ambient: Vec4::ZERO,
+            sun_direction: Vec4::ZERO,
+            sun_color: Vec4::ZERO,
+            tint: Vec4::ZERO,
+            falloff: Vec4::new(0.0, 0.0, 1.5, 1.5),
+            misc: Vec4::new(1.0, 1.0, 0.0, 0.0),
+            light_position_reach: [Vec4::ZERO; 4],
+            light_color: [Vec4::ZERO; 4],
+            variant: Vec4::ZERO,
+            irradiance: [Vec4::ZERO; 12],
+            tint_mask,
+            fog_colour: Vec4::ZERO,
+            fog: Vec4::ZERO,
+        }
+    }
+}
+
+impl DaoCharacterParams {
+    /// Gives the figure its lights, the first four.
+    pub fn set_lights(&mut self, lights: &[PointLight]) {
+        let given = lights.len().min(4);
+        for (i, light) in lights.iter().take(given).enumerate() {
+            self.light_position_reach[i] = light.position.extend(light.reach);
+            self.light_color[i] = light.colour.extend(1.0);
+        }
+        self.misc.z = given as f32;
+    }
+}
+
+/// Character.mat's ArmourSkinTint and NoTint semantics: Char1.vsh with Ch1ArmTnt.psh or
+/// Ch1NoTnt.psh (`shaders/dao_character.wesl`), on a skinned mesh, in the game's gamma space.
+#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+pub struct DaoCharacter {
+    #[uniform(0)]
+    pub params: DaoCharacterParams,
+    #[texture(1)]
+    #[sampler(2)]
+    pub decal: Handle<Image>,
+    #[texture(3)]
+    #[sampler(4)]
+    pub tint_mask: Handle<Image>,
+    #[texture(5)]
+    #[sampler(6)]
+    pub normal_map: Handle<Image>,
+    #[texture(7)]
+    #[sampler(8)]
+    pub specular_mask: Handle<Image>,
+}
+
+impl Material for DaoCharacter {
+    fn fragment_shader() -> ShaderRef {
+        "embedded://paragon/shaders/dao_character.wesl".into()
+    }
+}
+
+/// Which of the game's character shaders draws a pixel shader (in lower case): 0 Ch1ArmTnt,
+/// 1 Ch1NoTnt.
+pub fn character_variant(pixel_shader: &str) -> Option<u8> {
+    match pixel_shader {
+        "ch1armtnt.psh" => Some(0),
+        "ch1notnt.psh" => Some(1),
+        _ => None,
     }
 }
 

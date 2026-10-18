@@ -44,9 +44,36 @@ pub struct LevelName(pub String);
 pub struct LevelLights {
     lamps: Vec<LevelLamp>,
     probes: Vec<LevelProbe>,
+    /// The area's figure lights (its rooms' _lc layouts, affect domain 1): what lights a figure.
+    fills: Vec<LevelLamp>,
 }
 
 impl LevelLights {
+    /// The lamps a loader takes for figures: the level's, then the fills, from `fills_from`.
+    fn lamps_and_fills(&self) -> (Vec<LevelLamp>, usize) {
+        let mut all = self.lamps.clone();
+        let from = all.len();
+        all.extend(self.fills.iter().cloned());
+        (all, from)
+    }
+
+    /// What lights a figure at a place (the game's space): the area's fills, the first three (the
+    /// figure shaders' flagged lights; the level's lamps never light figures, elgara-agent's
+    /// notes), their indices from `fills_from` in the loader's lamps; its nearest probe; the
+    /// ambient.
+    fn for_figure(&self, at: Vec3, ambient: Vec3, fills_from: usize) -> ObjectLighting {
+        ObjectLighting {
+            lamps: (fills_from..fills_from + self.fills.len().min(3)).collect(),
+            ambient,
+            probe: self
+                .probes
+                .iter()
+                .enumerate()
+                .min_by(|a, b| a.1.at.distance(at).total_cmp(&b.1.at.distance(at)))
+                .map(|(i, _)| i),
+        }
+    }
+
     /// What lights an object of that centre and radius (the game's space): the lamps that reach
     /// it, as a level's prop is given them, the nearest probe, and the ambient.
     fn for_object(&self, centre: Vec3, radius: f32, ambient: Vec3) -> ObjectLighting {
@@ -196,6 +223,7 @@ struct Loader<'a> {
     meshes: &'a mut Assets<Mesh>,
     standard: &'a mut Assets<StandardMaterial>,
     statics: &'a mut Assets<DaoStatic>,
+    characters: &'a mut Assets<crate::material::DaoCharacter>,
     images: &'a mut Assets<Image>,
     defaults: &'a DefaultTextures,
     /// The level's lamps, every room's, for the objects the engine gives them to.
@@ -363,6 +391,9 @@ impl Loader<'_> {
         let vanilla = match &object {
             Some(object) if object.static_variant().is_some() => {
                 Vanilla::Static(self.static_material(&key, object, part, lighting))
+            }
+            Some(object) if crate::material::character_variant(&object.pixel_shader).is_some() => {
+                Vanilla::Character(self.character_material(object, lighting))
             }
             _ => Vanilla::Standard(self.standard_material(&key, object.as_deref())),
         };
@@ -557,6 +588,78 @@ impl Loader<'_> {
         });
         self.cache.statics.insert(cache_key, handle.clone());
         handle
+    }
+
+    /// The game's character shader for a figure's part (material.rs's DaoCharacter): its textures
+    /// as stored, the figure's lights (`lighting`'s lamps are its fills), its probe and ambient,
+    /// the area's sun and fog, the object's parameters over Character.mat's defaults.
+    fn character_material(
+        &mut self,
+        object: &MaterialObject,
+        lighting: &ObjectLighting,
+    ) -> Handle<crate::material::DaoCharacter> {
+        let defaults = self.defaults;
+        let mut texture = |slot: &str, fallback: &Handle<Image>| {
+            object
+                .texture(slot)
+                .and_then(|name| self.image(name, false))
+                .unwrap_or_else(|| fallback.clone())
+        };
+        let decal = texture("mml_tdiffuse", &defaults.black);
+        let tint_mask = texture("mml_ttintmask", &defaults.black);
+        let normal_map = texture("mml_tnormalmap", &defaults.flat_normal);
+        let specular_mask = texture("mml_tspecularmask", &defaults.specular_mask);
+        let mut params = crate::material::DaoCharacterParams {
+            ambient: lighting.ambient.extend(1.0),
+            ..default()
+        };
+        let lights: Vec<ObjectLight> = lighting
+            .lamps
+            .iter()
+            .map(|&i| {
+                let lamp = &self.lamps[i];
+                ObjectLight {
+                    position: bevy_space(lamp.at),
+                    reach: lamp.radius,
+                    colour: lamp.colour,
+                }
+            })
+            .collect();
+        params.set_lights(&lights);
+        let parameter = |name: &str| object.parameters.get(name).map(String::as_str);
+        if let Some(tint) = parameter("mml_vtintcolor").and_then(vector) {
+            params.tint = tint;
+        }
+        if let Some(falloff) = parameter("mml_vfalloffparams").and_then(vector) {
+            params.falloff = falloff;
+        }
+        if let Some(opacity) = parameter("mml_fopacitymultiplier").and_then(|v| v.trim().parse().ok()) {
+            params.misc.x = opacity;
+        }
+        if let Some(reflection) = parameter("mml_fspecularreflectionmult").and_then(|v| v.trim().parse().ok()) {
+            params.misc.y = reflection;
+        }
+        params.variant.x = f32::from(crate::material::character_variant(&object.pixel_shader).unwrap_or(0));
+        if let Some((direction, colour)) = self.look.sun {
+            params.sun_direction = bevy_space(direction).normalize_or_zero().extend(1.0);
+            params.sun_color = colour.extend(1.0);
+        }
+        if let Some((colour, intensity, cap)) = self.look.fog {
+            params.fog_colour = colour.extend(intensity * intensity);
+            params.fog = Vec4::new(1.0 - cap, 1.0, 0.0, 0.0);
+        }
+        if let Some(probe) = lighting.probe.map(|i| &self.probes[i]) {
+            for (row, v) in params.irradiance.iter_mut().zip(probe.irradiance.as_chunks::<4>().0) {
+                *row = Vec4::from_array(*v);
+            }
+        }
+        self.characters.add(crate::material::DaoCharacter {
+            params,
+            decal,
+            tint_mask,
+            normal_map,
+            specular_mask,
+        })
     }
 
     /// A material tinted as its family colours it, baked (convert.rs): HairAlpha.mat's hair cards
@@ -952,6 +1055,7 @@ pub fn spawn_level(
     mut meshes: ResMut<Assets<Mesh>>,
     mut standard: ResMut<Assets<StandardMaterial>>,
     mut statics: ResMut<Assets<DaoStatic>>,
+    mut characters: ResMut<Assets<crate::material::DaoCharacter>>,
     mut images: ResMut<Assets<Image>>,
     mut bounds: ResMut<LevelBounds>,
 ) {
@@ -962,6 +1066,7 @@ pub fn spawn_level(
         meshes: &mut meshes,
         standard: &mut standard,
         statics: &mut statics,
+        characters: &mut characters,
         images: &mut images,
         defaults: &defaults,
         lamps: Vec::new(),
@@ -1207,6 +1312,7 @@ pub fn spawn_level(
     commands.insert_resource(LevelLights {
         lamps: loader.lamps.clone(),
         probes: loader.probes.clone(),
+        fills: fills.clone(),
     });
     let cache = &loader.cache;
     info!(
@@ -1544,6 +1650,16 @@ fn spawn_creature(
     }
 }
 
+/// The asset stores a level's drawing adds to, as one system parameter.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct DrawAssets<'w> {
+    meshes: ResMut<'w, Assets<Mesh>>,
+    standard: ResMut<'w, Assets<StandardMaterial>>,
+    statics: ResMut<'w, Assets<DaoStatic>>,
+    characters: ResMut<'w, Assets<crate::material::DaoCharacter>>,
+    images: ResMut<'w, Assets<Image>>,
+}
+
 /// What the area places, on its level: its placeables by their models and its active creatures
 /// assembled from their templates, each where the area puts it and turned as it says, in the
 /// level's (the game's) space. A humanoid stands in the humanoid blend tree's "pause", the rest
@@ -1561,10 +1677,7 @@ pub fn spawn_area(
     shown: Res<AreaToShow>,
     level_lights: Option<Res<LevelLights>>,
     roots: Query<Entity, With<LevelRoot>>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut standard: ResMut<Assets<StandardMaterial>>,
-    mut statics: ResMut<Assets<DaoStatic>>,
-    mut images: ResMut<Assets<Image>>,
+    mut assets: DrawAssets,
     mut bindposes: ResMut<Assets<SkinnedMeshInverseBindposes>>,
     mut clips: ResMut<Assets<AnimationClip>>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
@@ -1572,15 +1685,19 @@ pub fn spawn_area(
     let (Some(area), Ok(root)) = (&shown.0, roots.single()) else {
         return;
     };
+    let (lamps, fills_from) = level_lights
+        .as_ref()
+        .map_or((Vec::new(), 0), |lights| lights.lamps_and_fills());
     let mut loader = Loader {
         install: &install.0,
         definitions: &definitions.0,
-        meshes: &mut meshes,
-        standard: &mut standard,
-        statics: &mut statics,
-        images: &mut images,
+        meshes: &mut assets.meshes,
+        standard: &mut assets.standard,
+        statics: &mut assets.statics,
+        characters: &mut assets.characters,
+        images: &mut assets.images,
         defaults: &defaults,
-        lamps: level_lights.as_ref().map(|l| l.lamps.clone()).unwrap_or_default(),
+        lamps,
         probes: level_lights.as_ref().map(|l| l.probes.clone()).unwrap_or_default(),
         look: *look,
         cache: Cache::default(),
@@ -1634,7 +1751,10 @@ pub fn spawn_area(
     for placed in area.creatures.iter().filter(|c| c.active) {
         debug!("creature {} at {:?}", placed.template, placed.at);
         let entity = place(&mut commands, format!("creature {}", placed.template), placed);
-        let lighting = lighting_at(placed.at);
+        let lighting = match &level_lights {
+            Some(lights) => lights.for_figure(placed.at + Vec3::Z, light.ambient, fills_from),
+            None => lighting_at(placed.at),
+        };
         let built = spawn_creature(
             &mut loader,
             &mut commands,
@@ -1732,10 +1852,8 @@ pub fn spawn_character(
     look: Res<AreaLook>,
     grid: Option<Res<crate::walk::Grid>>,
     roots: Query<Entity, With<LevelRoot>>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut standard: ResMut<Assets<StandardMaterial>>,
-    mut statics: ResMut<Assets<DaoStatic>>,
-    mut images: ResMut<Assets<Image>>,
+    mut assets: DrawAssets,
+    level_lights: Option<Res<LevelLights>>,
     mut bindposes: ResMut<Assets<SkinnedMeshInverseBindposes>>,
     mut clips: ResMut<Assets<AnimationClip>>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
@@ -1764,16 +1882,20 @@ pub fn spawn_character(
     let file = std::env::var("PARAGON_CHARACTER").unwrap_or_else(|_| "hm_arm_hvya_0".into());
     let walk_file = std::env::var("PARAGON_WALK").unwrap_or_else(|_| "mov.walkf.ani".into());
     let walk = install.0.read(&walk_file).and_then(|b| daolib_sys::Clip::parse(&b));
+    let (lamps, fills_from) = level_lights
+        .as_ref()
+        .map_or((Vec::new(), 0), |lights| lights.lamps_and_fills());
     let mut loader = Loader {
         install: &install.0,
         definitions: &definitions.0,
-        meshes: &mut meshes,
-        standard: &mut standard,
-        statics: &mut statics,
-        images: &mut images,
+        meshes: &mut assets.meshes,
+        standard: &mut assets.standard,
+        statics: &mut assets.statics,
+        characters: &mut assets.characters,
+        images: &mut assets.images,
         defaults: &defaults,
-        lamps: Vec::new(),
-        probes: Vec::new(),
+        lamps,
+        probes: level_lights.as_ref().map(|l| l.probes.clone()).unwrap_or_default(),
         look: *look,
         cache: Cache::default(),
     };
@@ -1785,10 +1907,13 @@ pub fn spawn_character(
             ChildOf(root),
         ))
         .id();
-    let lighting = ObjectLighting {
-        lamps: Vec::new(),
-        ambient: area.ambient,
-        probe: None,
+    let lighting = match &level_lights {
+        Some(lights) => lights.for_figure(at + Vec3::Z, area.ambient, fills_from),
+        None => ObjectLighting {
+            lamps: Vec::new(),
+            ambient: area.ambient,
+            probe: None,
+        },
     };
     let built = spawn_creature(
         &mut loader,

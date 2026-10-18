@@ -1,0 +1,180 @@
+// The game's character shaders, Character.mat's ArmourSkinTint and NoTint semantics: Char1.vsh
+// with Ch1ArmTnt.psh or Ch1NoTnt.psh, ported from the listings elgara-agent's
+// tools/shader_hlsl.py makes of the game's own (DAOElgaraShaders build/scratch/materials/listings,
+// char1.vsh.asm, ch1armtnt.psh.asm, ch1notnt.psh.asm; read 2026-10-17). Bevy's own vertex stage
+// skins the mesh; what Char1.vsh hands the pixel shader is worked out here per pixel:
+//
+// - the ambient (COLOR1): the room probe's irradiance, n^T M n for each of three 4x4 matrices of
+//   the normal (x, y, z, 1) in the game's space (g_mLightParams), raised at the rim by
+//   mml_vFalloffParams (its x the start, y how much, times g_vCameraPosition.w), plus the area's
+//   ambient colour (g_vLightParams[4]);
+// - the rim falloff (TEXCOORD4.w): smoothstep of one less N.V from one less mml_vFalloffParams.z,
+//   times its w, which the highlight is scaled by;
+// - the fog (TEXCOORD7.x): exp(-d^2 I^2), at most 1, against one less the fog's cap.
+//
+// The pixel shader, in the game's gamma space as the game draws: the normal map (x in alpha, y in
+// green) along the tangent and binormal; up to four point lights, the figure's (g_vLightParams
+// [0]/[1], [5]/[6], [7]/[8]: elgara-agent's notes, the area's three fills, never the level's
+// lamps), each cos^2 of a quarter turn over its reach, by N.L, with a Blinn highlight of
+// exponent the specular mask's alpha x 255 + 1; the sun (g_vLightParams[2]/[3]). Ch1ArmTnt's
+// colour is the diffuse texture times the skin's colour by the tint mask's alpha (1 to C8, by
+// the mask's alpha times C0's), then lerped to the tint's colour (C2, C4, C6 by the mask's red,
+// green and blue times C0) by their sum; the highlight's colour the specular mask's, lerped to
+// the tint's specular (C3, C5, C7 by the mask times C1) by their sum. Ch1NoTnt takes the texture
+// and the mask as they are. Then diffuse x colour + (highlight x 3 + reflection) x its colour x
+// the rim, the tint colour's divide (mml_vTintColor), the fog, and the opacity as alpha.
+//
+// Not yet: the probe's cube for the reflection (smpCubemap0, taken as black), the effects'
+// light in [9]/[11] (g_bShaderControlBooleans[0]), gore (smpGore, nothing below its threshold),
+// the remote material decal (g_bShaderControlBooleans[4]), the depth for depth of field (oC1).
+
+import bevy_pbr::render::forward_io::VertexOutput;
+import bevy_pbr::render::mesh_view_bindings::view;
+
+const PI: f32 = 3.14159274;
+
+struct DaoCharacter {
+    ambient: vec4<f32>,       // g_vLightParams[4]
+    sun_direction: vec4<f32>, // g_vLightParams[2], the way the light travels; w > 0 for a sun
+    sun_color: vec4<f32>,     // g_vLightParams[3]
+    tint: vec4<f32>,          // mml_vTintColor
+    falloff: vec4<f32>,       // mml_vFalloffParams
+    // x mml_fOpacityMultiplier, y mml_fSpecularReflectionMult, z the point lights given,
+    // w g_vCameraPosition.w
+    misc: vec4<f32>,
+    light_position_reach: array<vec4<f32>, 4>, // in Bevy's space
+    light_color: array<vec4<f32>, 4>,
+    // x: 0 Ch1ArmTnt, 1 Ch1NoTnt
+    variant: vec4<f32>,
+    irradiance: array<vec4<f32>, 12>, // g_mLightParams: red's rows, green's, blue's
+    tint_mask: array<vec4<f32>, 10>,  // mml_vTintMaskColours
+    fog_colour: vec4<f32>,            // mml_vFogParams[0]: rgb, and w the intensity squared
+    fog: vec4<f32>,                   // x one less the cap; y 1 where the level has fog
+};
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> material: DaoCharacter;
+@group(constants::MATERIAL_BIND_GROUP) @binding(1) var decal_texture: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(2) var decal_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(3) var tint_texture: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(4) var tint_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(5) var normal_texture: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(6) var normal_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(7) var specular_texture: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(8) var specular_sampler: sampler;
+
+// n^T M n for one of the probe's matrices, rows at `first`; n = (normal, 1) in the game's space.
+fn irradiance(first: u32, n: vec4<f32>) -> f32 {
+    let m = material.irradiance;
+    let row = n.x * m[first] + n.y * m[first + 1u] + n.z * m[first + 2u] + m[first + 3u];
+    return dot(row, n);
+}
+
+// The game's sRGB: what its sum, written to a plain 8-bit target, meant on the screen.
+fn gamma_to_linear(c: vec3<f32>) -> vec3<f32> {
+    let low = c / 12.92;
+    let high = pow((c + 0.055) / 1.055, vec3<f32>(2.4));
+    return select(high, low, c <= vec3<f32>(0.04045));
+}
+
+struct Lit {
+    diffuse: vec3<f32>,
+    specular: vec3<f32>,
+};
+
+// A light's diffuse (N.L) and highlight (N.H to the exponent), only where the surface faces it
+// (the shader's cmp on N.L).
+fn light(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, colour: vec3<f32>, exponent: f32) -> Lit {
+    var out: Lit;
+    let n_dot_l = dot(n, l);
+    if (n_dot_l >= 0.0) {
+        let h = normalize(v + l);
+        out.diffuse = n_dot_l * colour;
+        out.specular = pow(max(dot(n, h), 0.0), exponent) * colour;
+    } else {
+        out.diffuse = vec3<f32>(0.0);
+        out.specular = vec3<f32>(0.0);
+    }
+    return out;
+}
+
+// The rise of mml_vFalloffParams's rim: smoothstep of one less N.V from one less `width`.
+fn rim(edge: f32, width: f32) -> f32 {
+    let s = saturate((edge - (1.0 - width)) / width);
+    return s * s * (3.0 - 2.0 * s);
+}
+
+@fragment
+fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
+    let p = in.world_position.xyz;
+    let to_eye = view.world_position - p; // TEXCOORD4.xyz, the camera less the place
+    let v = normalize(to_eye);
+    let geometric = normalize(in.world_normal);
+
+    // The normal map: x in alpha, y in green, z made up to length 1; x along the tangent, y along
+    // the binormal.
+    let t = normalize(in.world_tangent.xyz);
+    let b = cross(geometric, t) * in.world_tangent.w;
+    let nm = textureSample(normal_texture, normal_sampler, in.uv);
+    let nx = nm.a * 2.0 - 1.0;
+    let ny = nm.g * 2.0 - 1.0;
+    let nz = sqrt(max(1.0 - nx * nx - ny * ny, 0.0));
+    let n = normalize(nz * geometric + nx * t + ny * b);
+
+    let mask = textureSample(specular_texture, specular_sampler, in.uv);
+    let exponent = mask.a * 255.0 + 1.0;
+
+    var diffuse = vec3<f32>(0.0);
+    var specular = vec3<f32>(0.0);
+    let count = u32(material.misc.z);
+    for (var i = 0u; i < count; i++) {
+        let to_light = material.light_position_reach[i].xyz - p;
+        let d = max(length(to_light), 0.001);
+        let fall = cos(saturate(d / material.light_position_reach[i].w) * PI * 0.5);
+        let lit = light(n, v, to_light / d, material.light_color[i].rgb, exponent);
+        diffuse += fall * fall * lit.diffuse;
+        specular += fall * fall * lit.specular;
+    }
+    if (material.sun_direction.w > 0.0) {
+        let lit = light(n, v, -material.sun_direction.xyz, material.sun_color.rgb, exponent);
+        diffuse += lit.diffuse;
+        specular += lit.specular;
+    }
+
+    // Char1.vsh's ambient, on the vertex's normal (the geometric one, here per pixel), in the
+    // game's space: Bevy's (x, y, z) is the game's (x, -z, y).
+    let edge = 1.0 - dot(geometric, v);
+    let g = vec4<f32>(geometric.x, -geometric.z, geometric.y, 1.0);
+    let probe = vec3<f32>(irradiance(0u, g), irradiance(4u, g), irradiance(8u, g));
+    let raise = rim(edge, material.falloff.x) * material.falloff.y * material.misc.w;
+    let ambient = probe * (1.0 + raise) + material.ambient.rgb;
+    let falloff = rim(edge, material.falloff.z) * material.falloff.w;
+
+    let decal = textureSample(decal_texture, decal_sampler, in.uv);
+    var colour_of = decal.rgb;
+    var highlight_of = mask.rgb;
+    if (material.variant.x < 0.5) {
+        // Ch1ArmTnt: the tint mask's channels choose the tint's colours.
+        let tm = material.tint_mask;
+        let tint = textureSample(tint_texture, tint_sampler, in.uv);
+        let w = tint * tm[0];                                   // r6
+        let skin = (tm[8].rgb - vec3<f32>(1.0)) * w.a + vec3<f32>(1.0);
+        let skinned = decal.rgb * skin;                         // r9
+        let tinted = tm[2].rgb * w.r + tm[4].rgb * w.g + tm[6].rgb * w.b;
+        colour_of = skinned + (w.r + w.g + w.b) * (tinted - skinned);
+        let s = tint.rgb * tm[1].rgb;                           // r5
+        let tinted_highlight = tm[3].rgb * s.r + tm[5].rgb * s.g + tm[7].rgb * s.b;
+        highlight_of = mix(mask.rgb, tinted_highlight, s.r + s.g + s.b);
+    }
+
+    let reflection = vec3<f32>(0.0) * material.misc.y; // the probe's cube, black until bound
+    let total_specular = specular * 3.0 + reflection;
+    var colour = (ambient + diffuse) * colour_of + total_specular * highlight_of * falloff;
+
+    colour = saturate(colour / (vec3<f32>(1.0) - material.tint.rgb)) * (1.0 - material.tint.a);
+    if (material.fog.y > 0.0) {
+        let d2 = dot(to_eye, to_eye);
+        let kept = max(min(exp(-d2 * material.fog_colour.w), 1.0), material.fog.x);
+        colour = material.fog_colour.rgb + kept * (colour - material.fog_colour.rgb);
+    }
+    return vec4<f32>(gamma_to_linear(colour), material.misc.x);
+}
