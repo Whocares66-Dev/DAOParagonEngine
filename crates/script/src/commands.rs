@@ -38,6 +38,9 @@ pub const SHEATHING: i32 = 39;
 pub const SWITCH_WEAPON_SETS: i32 = 40;
 pub const TURN: i32 = 41;
 pub const FLY: i32 = 42;
+/// script.ldf's COMMAND_TYPE_EQUIP_ITEM and UNEQUIP_ITEM.
+pub const EQUIP_ITEM: i32 = 29;
+pub const UNEQUIP_ITEM: i32 = 30;
 
 /// script.ldf's `EVENT_TYPE_COMMAND_COMPLETE`.
 pub const COMMAND_COMPLETE: i32 = 36;
@@ -131,25 +134,6 @@ impl World {
 }
 
 impl Functions<'_> {
-    // TO CLEAN UP: these two copy functions.rs's event_value and pop_event, kept apart only while
-    // paragon-agent-2's work on functions.rs is out of tree; use those (made pub(crate)) once it
-    // is merged, and remove these.
-    /// An event's handle (engine structure 0, type byte 0x10), kept in the world.
-    fn keep_event_data(&mut self, e: crate::events::EventData) -> Value {
-        let id = self.world.keep(EngineData::Event(e));
-        Value::Engine(Engine { kind: 0x10, id })
-    }
-
-    fn pop_event_data(&mut self, m: &mut Machine) -> Result<crate::events::EventData, String> {
-        match m.pop()? {
-            Value::Engine(Engine { kind: 0x10, id }) => Ok(match self.world.engine(id) {
-                Some(EngineData::Event(e)) => e.clone(),
-                _ => crate::events::EventData::new(0),
-            }),
-            v => Err(format!("an event wanted, {v:?} found")),
-        }
-    }
-
     pub(crate) fn keep_location(&mut self, l: Location) -> Value {
         let id = self.world.keep(EngineData::Location(l));
         Value::Engine(Engine { kind: LOCATION, id })
@@ -570,12 +554,97 @@ impl Functions<'_> {
                 let v = self.keep_command(c);
                 m.push(v);
             }
+            534 => {
+                let object = m.pop_object()?;
+                let index = m.pop_int()?;
+                if let (Some(o), Ok(i)) = (self.world.get_mut(object), usize::try_from(index))
+                    && i < o.commands.len()
+                {
+                    o.commands.remove(i);
+                }
+            }
+            540 => {
+                // The command under way ends as cleared (COMMAND_FAILED_COMMAND_CLEARED).
+                let object = m.pop_object()?;
+                let current = self.world.get_mut(object).and_then(|o| o.current.take());
+                if let Some(c) = current {
+                    self.world.command_completed(object, c.kind, CLEARED);
+                }
+            }
+            562 | 563 => {
+                let item = m.pop_object()?;
+                let (kind, ints) = if command == 562 {
+                    (EQUIP_ITEM, vec![m.pop_int()?, m.pop_int()?])
+                } else {
+                    (UNEQUIP_ITEM, Vec::new())
+                };
+                let v = self.keep_command(CommandData {
+                    kind,
+                    ints,
+                    objects: vec![item],
+                    ..CommandData::default()
+                });
+                m.push(v);
+            }
+            // Whether the player gave it, and its priority: no command is the player's yet, and
+            // priorities are not read.
+            628 | 730 => {
+                self.pop_command(m)?;
+                m.push(Value::Int(0));
+            }
+            87 => {
+                let object = m.pop_object()?;
+                let name = m.pop_string()?;
+                let c = self
+                    .world
+                    .get(object)
+                    .and_then(|o| o.locals.commands.get(&*name))
+                    .cloned()
+                    .unwrap_or_default();
+                let v = self.keep_command(c);
+                m.push(v);
+            }
+            88 => {
+                let object = m.pop_object()?;
+                let name = m.pop_string()?.to_string();
+                let c = self.pop_command(m)?;
+                if let Some(o) = self.world.get_mut(object) {
+                    o.locals.commands.insert(name, c);
+                }
+            }
+            123 => {
+                let object = m.pop_object()?;
+                let enable = m.pop_int()? != 0;
+                let kind = m.pop_int()?;
+                if let Some(o) = self.world.get_mut(object) {
+                    if enable {
+                        o.disabled_events.remove(&kind);
+                    } else {
+                        o.disabled_events.insert(kind);
+                    }
+                }
+            }
+            124 | 125 => {
+                let target = m.pop_object()?;
+                let listener = m.pop_object()?;
+                let kind = m.pop_int()?;
+                if command == 124 {
+                    self.world.listen(target, listener, kind);
+                } else {
+                    self.world.unlisten(target, listener, kind);
+                }
+            }
+            133 => {
+                let e = self.pop_event(m)?;
+                let name = m.pop_string()?;
+                self.handle_event(m.caller, e, &name)?;
+            }
             // The running script: its name, and as a resource with its extension.
             145 => m.push(Value::String(m.script.clone().into())),
             308 => m.push(Value::Resource(format!("{}.ncs", m.script).into())),
             // Events' locations and resources.
             131 | 735 => {
-                let e = self.pop_event_data(m)?;
+                let e = self.pop_event(m)?;
                 let i = usize::try_from(m.pop_int()?).unwrap_or(usize::MAX);
                 if command == 131 {
                     let l = e.locations.get(i).copied().unwrap_or(Location {
@@ -589,7 +658,7 @@ impl Functions<'_> {
                 }
             }
             132 | 734 => {
-                let mut e = self.pop_event_data(m)?;
+                let mut e = self.pop_event(m)?;
                 let i = usize::try_from(m.pop_int()?).map_err(|_| "a negative event index")?;
                 if command == 132 {
                     let l = self.pop_location(m)?;
@@ -606,7 +675,7 @@ impl Functions<'_> {
                     let r = m.pop_string()?.to_string();
                     put(&mut e.resources, i, String::new(), r);
                 }
-                let v = self.keep_event_data(e);
+                let v = self.event_value(e);
                 m.push(v);
             }
             122 => {
@@ -670,6 +739,11 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         131 | 735 => 2,                   // GetEventLocation, GetEventResource
         132 | 734 => 3,                   // SetEventLocation, SetEventResource
         122 => 2,                         // SetEventScript
+        534 | 87 => 2,
+        540 | 563 | 628 | 730 => 1,
+        562 | 88 => 3,
+        123..=125 => 3,
+        133 => 2,
         _ => return None,
     })
 }

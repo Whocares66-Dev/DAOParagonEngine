@@ -21,6 +21,7 @@
 #include "dao/core/Gff4.h"
 #include "dao/core/Grid.h"
 #include "dao/core/Install.h"
+#include "dao/core/Ldf.h"
 #include "dao/core/Level.h"
 #include "dao/core/MaterialDefinition.h"
 #include "dao/core/MaterialObject.h"
@@ -147,6 +148,12 @@ struct dl_campaign
     core::campaign::Campaign campaign;
     std::string script, entryArea;
     std::vector<std::string> names, texts;
+};
+
+struct dl_ldf
+{
+    dao::core::ldf::Ldf ldf;
+    std::string scratch; // the last parameter written out
 };
 
 struct dl_ncs
@@ -2100,6 +2107,56 @@ extern "C"
         if (ncs->disassembly.empty())
             ncs->disassembly = core::ncs::Disassemble(ncs->script);
         return ncs->disassembly.c_str();
+    }
+
+    dl_ldf *dl_ldf_parse(const char *text, size_t len)
+    {
+        return Guard([&]() -> dl_ldf * {
+            auto out = std::make_unique<dl_ldf>();
+            out->ldf = core::ldf::LdfOf(std::string_view(text, len));
+            return out.release();
+        });
+    }
+
+    void dl_ldf_free(dl_ldf *ldf)
+    {
+        delete ldf;
+    }
+
+    uint32_t dl_ldf_count(const dl_ldf *ldf)
+    {
+        return static_cast<uint32_t>(ldf->ldf.functions.size());
+    }
+
+    int32_t dl_ldf_number(const dl_ldf *ldf, uint32_t at, uint32_t *parameters)
+    {
+        *parameters = 0;
+        if (at >= ldf->ldf.functions.size())
+            return -1;
+        const auto &f = ldf->ldf.functions[at];
+        *parameters = static_cast<uint32_t>(f.parameters.size());
+        return f.number;
+    }
+
+    const char *dl_ldf_name(const dl_ldf *ldf, uint32_t at)
+    {
+        return at < ldf->ldf.functions.size() ? ldf->ldf.functions[at].name.c_str() : "";
+    }
+
+    const char *dl_ldf_returns(const dl_ldf *ldf, uint32_t at)
+    {
+        return at < ldf->ldf.functions.size() ? ldf->ldf.functions[at].returns.c_str() : "";
+    }
+
+    const char *dl_ldf_parameter(dl_ldf *ldf, uint32_t at, uint32_t parameter)
+    {
+        if (at >= ldf->ldf.functions.size() || parameter >= ldf->ldf.functions[at].parameters.size())
+            return "";
+        const auto &p = ldf->ldf.functions[at].parameters[parameter];
+        ldf->scratch = p.type + " " + p.name;
+        if (!p.defaultValue.empty())
+            ldf->scratch += " = " + p.defaultValue;
+        return ldf->scratch.c_str();
     }
 
     dl_cube *dl_cube_decode(const uint8_t *data, size_t len)

@@ -83,26 +83,34 @@ pub fn dispatch(world: &mut World, scripts: &mut dyn Scripts, data: Option<&dyn 
     for _ in 0..10_000 {
         let Some(queued) = world.next_due() else { break };
         let target = queued.event.target;
-        let name = queued
-            .script
-            .clone()
-            .or_else(|| world.get(target).map(|o| o.script.clone()))
-            .unwrap_or_default();
-        if name.is_empty() {
-            continue;
-        }
-        let Some(script) = scripts.load(&name) else {
-            done.log
-                .push(format!("no script {name} for event {} of {target}", queued.event.kind));
-            continue;
-        };
         let kind = queued.event.kind;
-        let mut functions = Functions::new(world);
-        functions.scripts = Some(scripts);
-        functions.data = data;
-        let result = run_event(&mut functions, &script, target, queued.event);
-        done.log.append(&mut functions.log);
-        done.ran.push((name, target, kind, result));
+        // An event type its object has switched off (EnablevEvent) is not sent; who listens to the
+        // target's events of the type (RegisterEventListener) is sent it too, after (the order
+        // the engine sends them in is not read).
+        let disabled = world.get(target).is_some_and(|o| o.disabled_events.contains(&kind));
+        let mut runs: Vec<(u32, Option<String>)> = Vec::new();
+        if !disabled {
+            runs.push((target, queued.script.clone()));
+        }
+        runs.extend(world.listeners_of(target, kind).into_iter().map(|l| (l, None)));
+        for (runner, named) in runs {
+            let name = named
+                .or_else(|| world.get(runner).map(|o| o.script.clone()))
+                .unwrap_or_default();
+            if name.is_empty() {
+                continue;
+            }
+            let Some(script) = scripts.load(&name) else {
+                done.log.push(format!("no script {name} for event {kind} of {target}"));
+                continue;
+            };
+            let mut functions = Functions::new(world);
+            functions.scripts = Some(scripts);
+            functions.data = data;
+            let result = run_event(&mut functions, &script, runner, queued.event.clone());
+            done.log.append(&mut functions.log);
+            done.ran.push((name, runner, kind, result));
+        }
     }
     done
 }

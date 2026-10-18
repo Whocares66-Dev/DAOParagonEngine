@@ -2118,11 +2118,9 @@ pub fn spawn_area(
     for (target, kind) in [(module, 8), (area_object, 8), (area_object, 38), (area_object, 39)] {
         let mut e = paragon_script::EventData::new(kind);
         e.target = target;
-        e.creator = if kind == 8 {
-            hero
-        } else {
-            paragon_script::OBJECT_INVALID
-        };
+        // The hero: the area scripts read the load events' creator as the player
+        // (bhm000ar_generic_area's `oPC = GetEventCreator(ev)`), though the probe's logs showed 0.
+        e.creator = hero;
         world.0.queue(paragon_script::Queued {
             at: 0.0,
             event: e,

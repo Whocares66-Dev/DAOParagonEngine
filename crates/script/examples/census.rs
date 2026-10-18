@@ -1,9 +1,10 @@
 //! Every shipped compiled script decoded by core and taken by the machine, and which script
 //! functions they call how often: `cargo run -p paragon-script --example census`. Prints the
 //! scripts core could not decode whole, the instructions the machine does not take, and the
-//! script functions by calls, the most called first (dev/plan.md, workstream 3's order).
+//! script functions by calls, the most called first (dev/plan.md, workstream 3's order), marked
+//! where the machine has them.
 use daolib_sys::{Index, Ncs};
-use paragon_script::{Fields, Op, op_of};
+use paragon_script::{Fields, Op, arity_of, op_of};
 use std::collections::HashMap;
 
 fn main() {
@@ -56,8 +57,13 @@ fn main() {
     }
     let mut calls: Vec<_> = calls.into_iter().collect();
     calls.sort_by(|a, b| b.1.1.cmp(&a.1.1).then(b.1.0.cmp(&a.1.0)));
-    println!("{} script functions called; by the scripts calling each:", calls.len());
+    let here = calls.iter().filter(|c| arity_of(c.0).is_some()).count();
+    println!(
+        "{} script functions called, {here} of them here; by the scripts calling each (number, scripts, calls, here):",
+        calls.len()
+    );
     for (command, (n, in_scripts)) in &calls {
-        println!("{command}\t{in_scripts}\t{n}");
+        let mark = if arity_of(*command).is_some() { "here" } else { "-" };
+        println!("{command}\t{in_scripts}\t{n}\t{mark}");
     }
 }

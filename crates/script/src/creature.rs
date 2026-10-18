@@ -18,14 +18,37 @@ const STATES: &[(u16, u16, &str, i32)] = &[
     (183, 766, "rank", 0),
     (221, 222, "ai_level", 0),
     (217, 218, "plot", 0),
-    (263, 0, "gender", 1),
-    (269, 0, "race", 0),
+    (263, 264, "gender", 1),
+    (269, 270, "race", 0),
     (317, 0, "package", 0),
     (318, 0, "package_ai", 0),
     (763, 0, "combatant", 1),
-    (219, 0, "immortal", 0),
+    // Immortal: its health is kept from falling below 1 (combat.rs).
+    (219, 220, "immortal", 0),
     // A humanoid is built from parts (apr_base's ModelType starting with P): the host says.
     (363, 0, "humanoid", 0),
+    // In stealth.
+    (759, 758, "stealth", 0),
+    // Weapons drawn: nothing draws them yet (combat is not played).
+    (160, 0, "weapons_unsheathed", 0),
+    // The template's TreasureCategory, where the host gives it.
+    (315, 0, "treasure_category", 0),
+    // Frozen as a statue; a ghost; what an item's usability test answered: kept, nothing reads
+    // them yet.
+    (0, 642, "statue", 0),
+    (0, 643, "ghost", 0),
+    (0, 813, "can_use_item", 0),
+    // Hostile (1) or not (0) whatever its group (combat.rs's hostile_to); ResetReaction (669)
+    // removes it.
+    (0, 471, "reaction_override", 0),
+    // Whether the Survival skill can track it: a creature can until a script says otherwise.
+    (765, 764, "can_be_tracked", 1),
+    // Drawn however far or hidden: kept for the host, which culls nothing by it yet.
+    (0, 187, "always_visible", 0),
+    // Whether the player may change its equipment: kept for the interface, which has none yet.
+    (0, 391, "can_change_equipment", 1),
+    // background_defaults' row for chargen: the host's where it gives it, else the first row.
+    (637, 0, "background_defaults_index", 0),
 ];
 
 /// What a GetNearestObject* asks for besides the type: a tag, a group, a hostility to the
@@ -113,9 +136,10 @@ impl Functions<'_> {
         }
         match command {
             714 => {
-                // The creature the player controls: the hero, until party control is played.
+                // The creature the player controls (party.rs); the others the player has
+                // selected are the interface's, not kept.
                 let o = m.pop_object()?;
-                m.push(Value::Int((o == self.world.hero()).into()));
+                m.push(Value::Int((o == crate::party::controlled(self.world)).into()));
             }
             37 => {
                 let a = m.pop_object()?;
@@ -209,6 +233,34 @@ impl Functions<'_> {
                 );
                 m.push(Value::Array(0x43, found));
             }
+            669 => {
+                // ResetReaction: SetReactionOverride's (471) undone, its groups' hostility again.
+                let o = m.pop_object()?;
+                if let Some(o) = self.world.get_mut(o) {
+                    o.state.remove("reaction_override");
+                }
+            }
+            325 => {
+                // SetClassRank: kept by class (combat.rs's CreatureData).
+                let o = m.pop_object()?;
+                let class = m.pop_int()?;
+                let rank = m.pop_int()?;
+                if let Some(o) = self.world.get_mut(o) {
+                    o.creature.class_ranks.insert(class, rank);
+                }
+            }
+            623 => {
+                // GetClassRank: as set, else 0 (the template's class levels are not given it).
+                let o = m.pop_object()?;
+                let class = m.pop_int()?;
+                let rank = self
+                    .world
+                    .get(o)
+                    .and_then(|o| o.creature.class_ranks.get(&class))
+                    .copied()
+                    .unwrap_or(0);
+                m.push(Value::Int(rank));
+            }
             767 => {
                 let n = self.random_unit();
                 m.push(Value::Float(n));
@@ -241,6 +293,10 @@ impl Functions<'_> {
 
 /// The arguments the object-state functions take (script.ldf).
 pub(crate) fn arity(command: u16) -> Option<u8> {
+    // 0 is STATES' "none" (and PrintInteger, which is not here).
+    if command == 0 {
+        return None;
+    }
     if STATES.iter().any(|s| s.0 == command) {
         return Some(1);
     }
@@ -261,6 +317,36 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         467 => 3,       // SetGroupHostility
         401 => 3,       // GetItemInEquipSlot
         767 => 0,       // RandomFloat
+        669 => 1,       // ResetReaction
+        623 => 2,       // GetClassRank
+        325 => 3,       // SetClassRank
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::combat::tests::call;
+    use crate::value::Value::{Int as I, Object as O};
+    use crate::world::{ObjectType, World};
+
+    #[test]
+    fn class_ranks_reaction_and_tracking() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), [0.0; 3]);
+        let hero = w.hero();
+        // Ranks by class.
+        call(&mut w, c, 325, &[O(c), I(2), I(5)]);
+        assert_eq!(call(&mut w, c, 623, &[O(c), I(2)]), [I(5)]);
+        assert_eq!(call(&mut w, c, 623, &[O(c), I(1)]), [I(0)]);
+        // Overridden hostile, then reset to its group's (0, the player's: not hostile).
+        call(&mut w, c, 471, &[O(c), I(1)]);
+        assert!(crate::combat::hostile_to(&w, hero, c));
+        call(&mut w, c, 669, &[O(c)]);
+        assert!(!crate::combat::hostile_to(&w, hero, c));
+        // Trackable until a script says not.
+        assert_eq!(call(&mut w, c, 765, &[O(c)]), [I(1)]);
+        call(&mut w, c, 764, &[O(c), I(0)]);
+        assert_eq!(call(&mut w, c, 765, &[O(c)]), [I(0)]);
+    }
 }

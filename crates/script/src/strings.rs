@@ -21,6 +21,16 @@ fn chars(s: &str, start: i32, count: i32) -> String {
         .collect()
 }
 
+/// The type byte of a string array.
+const STRINGS: u8 = 0x42;
+
+/// A vector from "x y z" (spaces between, as many as there are); none unless it is three floats.
+fn string_vector(s: &str) -> Option<[f32; 3]> {
+    let mut parts = s.split_whitespace().map(|p| p.parse::<f32>().ok());
+    let v = [parts.next()??, parts.next()??, parts.next()??];
+    parts.next().is_none().then_some(v)
+}
+
 impl Functions<'_> {
     pub(crate) fn string_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         match command {
@@ -95,6 +105,23 @@ impl Functions<'_> {
             55 => {
                 let v = m.pop_vector()?;
                 m.push(text(format!("{:.3} {:.3} {:.3}", v[0], v[1], v[2])));
+            }
+            56 => {
+                // StringToVector: "x y z", as VectorToString writes it; an empty vector where the
+                // string is not three floats.
+                let s = m.pop_string()?;
+                m.push_vector(string_vector(&s).unwrap_or([0.0; 3]));
+            }
+            383 => {
+                // ECSplitString: split at every comma, script.ldf's hard-coded delimiter; the
+                // pieces as they are (empty ones kept), none for the empty string.
+                let s = m.pop_string()?;
+                let pieces = if s.is_empty() {
+                    Vec::new()
+                } else {
+                    s.split(',').map(text).collect()
+                };
+                m.push(Value::Array(STRINGS, pieces));
             }
             57 => {
                 let i = m.pop_int()?;
@@ -175,9 +202,73 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
     Some(match command {
         26..=34 | 36 | 61 | 62 => 1,
         35 | 38 => 2,
-        40 | 42 | 43 | 44 | 45 | 53 | 54 | 55 | 57 | 58 | 59 | 60 | 97 | 98 | 732 => 1,
+        40 | 42 | 43 | 44 | 45 | 53 | 54 | 55 | 56 | 57 | 58 | 59 | 60 | 97 | 98 | 732 | 383 => 1,
         99 | 100 | 733 => 2,
         101..=103 => 3,
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::machine::{Op, Script};
+    use crate::world::World;
+
+    fn run(ops: Vec<Op>) -> Vec<Value> {
+        let mut world = World::default();
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.run(&script, &mut Functions::new(&mut world)).unwrap();
+        machine.stack().to_vec()
+    }
+
+    fn s(t: &str) -> Op {
+        Op::Const(text(t))
+    }
+
+    #[test]
+    fn a_vector_through_a_string_and_back() {
+        assert_eq!(string_vector("1.500 -2.000 3.250"), Some([1.5, -2.0, 3.25]));
+        assert_eq!(string_vector("  1 2   3 "), Some([1.0, 2.0, 3.0]));
+        assert_eq!(string_vector("1 2"), None);
+        assert_eq!(string_vector("1 2 3 4"), None);
+        assert_eq!(string_vector("1 x 3"), None);
+        // VectorToString(StringToVector("1 2.5 -3")), and StringToVector of nonsense.
+        let stack = run(vec![
+            s("1 2.5 -3"),
+            Op::Action { command: 56, args: 1 },
+            Op::Action { command: 55, args: 1 },
+            s("nonsense"),
+            Op::Action { command: 56, args: 1 },
+            Op::Retn,
+        ]);
+        assert_eq!(
+            stack,
+            [
+                text("1.000 2.500 -3.000"),
+                Value::Float(0.0),
+                Value::Float(0.0),
+                Value::Float(0.0)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_string_split_at_its_commas() {
+        let stack = run(vec![
+            s("a,b,,c"),
+            Op::Action { command: 383, args: 1 },
+            s(""),
+            Op::Action { command: 383, args: 1 },
+            Op::Retn,
+        ]);
+        assert_eq!(
+            stack,
+            [
+                Value::Array(STRINGS, vec![text("a"), text("b"), text(""), text("c")]),
+                Value::Array(STRINGS, Vec::new()),
+            ]
+        );
+    }
 }

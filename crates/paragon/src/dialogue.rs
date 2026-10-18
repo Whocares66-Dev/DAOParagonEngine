@@ -96,7 +96,7 @@ impl Plugin for DialoguePlugin {
         app.init_resource::<Dialogue>()
             .add_message::<StartConversation>()
             .add_systems(Startup, setup_text)
-            .add_systems(Update, (talk_key, test_talk, start, choose, show).chain());
+            .add_systems(Update, (talk_key, test_talk, asked, start, choose, show).chain());
     }
 }
 
@@ -259,6 +259,31 @@ fn start(
         if arrive(&mut run, &mut playing, first) {
             info!("conversation {file} with {}", s.tag);
             dialogue.0 = Some(playing);
+        }
+    }
+}
+
+/// The conversations the scripts asked for (BeginConversation): the target's own, or the one
+/// named, its owner the target.
+fn asked(
+    mut world: ResMut<ScriptWorld>,
+    creatures: Query<(&ScriptObject, &Dialog)>,
+    mut starts: MessageWriter<StartConversation>,
+) {
+    for (_initiator, target, named) in std::mem::take(&mut world.0.conversations) {
+        let file = Some(named)
+            .filter(|n| !n.is_empty())
+            .or_else(|| creatures.iter().find(|(o, _)| o.0 == target).map(|(_, d)| d.0.clone()));
+        let tag = world.0.get(target).map(|o| o.tag.clone()).unwrap_or_default();
+        match file {
+            Some(file) => {
+                _ = starts.write(StartConversation {
+                    owner: target,
+                    tag,
+                    file,
+                })
+            }
+            None => warn!("BeginConversation: {tag} has no conversation"),
         }
     }
 }
