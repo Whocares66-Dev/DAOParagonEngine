@@ -281,7 +281,7 @@ pub struct DaoSkyParams {
     pub disc_toward: Vec4,
     pub sun_direction: Vec4,
     pub fog_colour: Vec4,
-    /// x one less the fog's cap, z its zenith in radians, w the dome's scale in the world.
+    /// x one less the fog's cap, z its zenith (the .arl's AtmoFogZenith), w the dome's scale.
     pub fog: Vec4,
 }
 
@@ -293,8 +293,10 @@ pub const SKY_SCALE: f32 = 2000.0;
 /// the values), as lib-agent-2 read the engine's fill (0x0055BFA0): the air's and the haze's
 /// scattering (Rayleigh, Mie by the turbidity), the Henyey-Greenstein lobe, the sun's colour by
 /// its intensity, the moon's disc along the way to the sun, the fog's colour, cap and zenith.
-/// `sun` is the way the sun's light travels, in the game's axes. Inferred: the zenith is read in
-/// degrees and given in radians.
+/// `sun` is the way the sun's light travels, in the game's axes. The zenith is given as the .arl
+/// has it (39.8 in the Fade): taken as radians it fogged the Fade's dome far too little against
+/// the game's (seen side by side through Eluvian, 2026-10-18), whose sky there is the fog's dull
+/// olive nearly to the top.
 pub fn sky_params(value: &dyn Fn(&str) -> Option<Vec<f32>>, sun: Vec3) -> DaoSkyParams {
     let one = |name: &str, default: f32| value(name).and_then(|v| v.first().copied()).unwrap_or(default);
     let three = |name: &str, default: Vec3| {
@@ -342,12 +344,7 @@ pub fn sky_params(value: &dyn Fn(&str) -> Option<Vec<f32>>, sun: Vec3) -> DaoSky
         disc_toward: toward.extend(0.0),
         sun_direction: sun.extend(1.0),
         fog_colour: fog_colour.extend(1.0),
-        fog: Vec4::new(
-            1.0 - one("AtmoFogCap", 1.0),
-            0.0,
-            one("AtmoFogZenith", 0.0).to_radians(),
-            SKY_SCALE,
-        ),
+        fog: Vec4::new(1.0 - one("AtmoFogCap", 1.0), 0.0, one("AtmoFogZenith", 0.0), SKY_SCALE),
     }
 }
 

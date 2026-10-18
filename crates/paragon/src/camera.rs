@@ -1,53 +1,69 @@
-//! The game's explore camera (issue #19), as DAOLib read the engine's (src/dao/Camera.h, the
-//! CameraControllerExplore and its scene camera): it orbits a focus, the creature it follows (the
-//! party's leader), in spherical coordinates about a pivot above it: the yaw the way from the focus
-//! to the camera, from +x toward +y, and the pitch from straight above. A zoom of 1 is close behind
-//! the creature, 3.8 m from the focus, its pitch the player's (65 to 125 degrees as tilted); a zoom
-//! of 0 is the tactical view high above, 21.3 m, its pitch 45 degrees whatever the turning, the view
-//! being tactical under a zoom of 0.5. On entering an area, or a creature drawn anew, it comes round
-//! behind the creature.
+//! The game's explore camera (issue #26), as lib-agent-2 read the engine's (the controller and its
+//! scene camera; DAOLib src/dao/Camera.h and lib-agent-2's note of 2026-10-18, constants checked in
+//! the exe). It orbits a pivot over the creature it follows (the party's leader): the creature's
+//! place plus the tactical view's pan, raised by the creature's height (apr_base Height, eased),
+//! which blends to 1.8 m toward the tactical view; the yaw the way from the pivot to the camera,
+//! from +x toward +y, the pitch from straight above.
 //!
-//! The right mouse button held turns it (and tilts it, close in), the wheel zooms, and in the
-//! tactical view W, A, S and D move its focus over the ground (the game's own keys, as the game
-//! pans; close in they are the leader's, not done yet). F gives the free camera back (the level
-//! viewer's), as does the remote control placing the camera itself.
+//! The zoom: the controller's setting z from -1 (tactical) to 1 (close), its scene zoom s = (z + 1) / 2
+//! eased toward it, the orbit's radius s x 3 + (1 - s) x 20 m. The close view is s from 0.75 up;
+//! zooming out past it goes all the way to the tactical view (s = 0), zooming in from there back to
+//! s = 0.75. Between, t = 1 - s / 0.75: the pitch goes from the close one kept to 45 degrees, the
+//! pivot's height to 1.8 m, the field of view from 60 to 42.5 degrees. Tactical is 45 degrees fixed;
+//! close in the pitch is the player's, from 30 to 150 degrees, and coming back in blends from 45 to 85.
 //!
-//! The orbit's radius is linear in the zoom and tests no collision (lib-agent-2). Stand-ins, marked,
-//! until the engine's own are read (asked of lib-agent-2): the pivot's height, the pitch's change at
-//! the switch (at once here), and the rates of turning, zooming and panning.
+//! The controls, the game's defaults: the wheel a tenth of z a notch; the right mouse held orbits
+//! (and tilts close in), each through the engine's lag, 0.006 radians a mickey; A and D turn the
+//! camera, ramping to 3 radians a second; W and S move the leader forward and back, Q and E strafe,
+//! relative to the camera (in the tactical view too); the arrows pan the tactical view at 20 m/s.
+//! Each area entered resets it behind the leader, the pitch lerp(45, 85, s), the pan none, the zoom
+//! kept. F gives the free camera back (the level viewer's), as does the remote control placing it.
+//!
+//! Not yet: the close view's collision (a 0.25 m sphere cast from the pivot, pulling the camera in;
+//! Paragon has no sphere cast yet) and its fading of what is near the camera, the middle-mouse pan,
+//! the screen-edge pan, and the leader turning to the camera's way when idle.
 
 use bevy::camera_controller::free_camera::FreeCameraState;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
 use bevy::prelude::*;
 
-/// The orbit's radius about the pivot close in and in the tactical view (lib-agent-2: zoom x close +
-/// (1 - zoom) x far, globals 98108 and 98107), and the tactical pitch. The 3.8 m and 21.3 m seen
-/// from the focus are these with the pivot's height.
-const CLOSE: f32 = 3.0;
-const TACTICAL: f32 = 20.0;
+const CLOSE_RADIUS: f32 = 3.0;
+const FAR_RADIUS: f32 = 20.0;
+const CLOSE_FROM: f32 = 0.75;
 const TACTICAL_PITCH: f32 = 45.0;
-/// The close view's pitch limits, and where it starts.
-const PITCH_MIN: f32 = 65.0;
-const PITCH_MAX: f32 = 125.0;
-const PITCH_START: f32 = 75.0;
-/// Stand-ins: the pivot's height over the focus, and the rates.
-const PIVOT: f32 = 1.6;
-const TURN_PER_PIXEL: f32 = 0.006;
+const RESET_PITCH: f32 = 85.0;
+const PITCH_MIN: f32 = 30.0;
+const PITCH_MAX: f32 = 150.0;
+const TACTICAL_HEIGHT: f32 = 1.8;
+const FOV_CLOSE: f32 = 60.0;
+const FOV_TACTICAL: f32 = 42.5;
 const ZOOM_PER_NOTCH: f32 = 0.1;
-const ZOOM_EASE: f32 = 8.0;
-const PAN_SPEED: f32 = 12.0;
+const PAN_SPEED: f32 = 20.0;
+/// The orbit's lag: v += (60 rate - 20 v) h; a mickey's rate is dx x 0.04 x 0.05 / dt.
+const ORBIT_GAIN: f32 = 60.0;
+const ORBIT_DAMP: f32 = 20.0;
+const MICKEY: f32 = 0.04 * 0.05;
+const SUBSTEP: f32 = 0.015;
 
-/// The explore camera's state: whether it drives the camera, its yaw and close-in pitch (radians),
-/// its zoom and the zoom it eases toward, its tactical focus's offset (the game's x and y), and the
-/// creature it last came round behind.
+/// The explore camera's state.
 #[derive(Resource)]
 pub struct GameCamera {
     pub on: bool,
     pub yaw: f32,
+    /// The close view's pitch, radians from straight above.
     pub pitch: f32,
+    /// The controller's zoom setting (-1 tactical to 1 close), and the scene's zoom eased toward it.
     pub zoom: f32,
     pub zoom_goal: f32,
+    zoom_speed: f32,
+    /// The tactical view's pan over the ground (the game's x and y).
     pub pan: Vec2,
+    /// The pivot's height, eased to the creature's.
+    height: f32,
+    /// The orbit's yaw and pitch speeds, and the A/D turn's ramp.
+    yaw_speed: f32,
+    pitch_speed: f32,
+    turn_ramp: f32,
     behind_of: Option<Entity>,
 }
 
@@ -56,18 +72,29 @@ impl Default for GameCamera {
         Self {
             on: std::env::var_os("PARAGON_NEW_GAME").is_some() || std::env::var_os("PARAGON_FOLLOW").is_some(),
             yaw: 0.0,
-            pitch: PITCH_START.to_radians(),
+            pitch: RESET_PITCH.to_radians(),
             zoom: 1.0,
             zoom_goal: 1.0,
+            zoom_speed: 0.0,
             pan: Vec2::ZERO,
+            height: 1.75,
+            yaw_speed: 0.0,
+            pitch_speed: 0.0,
+            turn_ramp: 0.0,
             behind_of: None,
         }
     }
 }
 
 impl GameCamera {
-    fn tactical(&self) -> bool {
-        self.zoom < 0.5
+    /// The scene's zoom s, 0 tactical to 1 close.
+    fn scene(&self) -> f32 {
+        (self.zoom + 1.0) / 2.0
+    }
+
+    /// How far into the tactical blend: 0 in the close view, 1 at the tactical view.
+    fn toward_tactical(&self) -> f32 {
+        (1.0 - self.scene() / CLOSE_FROM).clamp(0.0, 1.0)
     }
 }
 
@@ -76,18 +103,33 @@ pub struct GameCameraPlugin;
 impl Plugin for GameCameraPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<GameCamera>()
-            .add_systems(Update, controls)
+            .add_systems(Update, (controls, drive_leader.before(crate::walk::click_route)))
             .add_systems(PostUpdate, place.before(TransformSystems::Propagate));
     }
 }
 
+/// The orbit's lag over the frame in substeps of at most 15 ms: v += (60 rate - 20 v) h, then the
+/// angle by v h; the angle's change back.
+fn lag(speed: &mut f32, rate: f32, dt: f32) -> f32 {
+    let steps = (dt / SUBSTEP).ceil().max(1.0);
+    let h = dt / steps;
+    let mut moved = 0.0;
+    for _ in 0..steps as u32 {
+        *speed += (ORBIT_GAIN * rate - ORBIT_DAMP * *speed) * h;
+        moved += *speed * h;
+    }
+    moved
+}
+
 /// The player's turning, tilting, zooming and panning; F between it and the free camera.
+#[allow(clippy::too_many_arguments)]
 fn controls(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
     motion: Res<AccumulatedMouseMotion>,
     scroll: Res<AccumulatedMouseScroll>,
+    dialogue: Res<crate::dialogue::Dialogue>,
     mut game: ResMut<GameCamera>,
     mut free: Query<&mut FreeCameraState>,
 ) {
@@ -103,72 +145,197 @@ fn controls(
     if !game.on {
         return;
     }
-    let dt = time.delta_secs();
-    if mouse.pressed(MouseButton::Right) {
-        game.yaw -= motion.delta.x * TURN_PER_PIXEL;
-        if !game.tactical() {
-            game.pitch =
-                (game.pitch + motion.delta.y * TURN_PER_PIXEL).clamp(PITCH_MIN.to_radians(), PITCH_MAX.to_radians());
+    let dt = time.delta_secs().max(1e-4);
+    let tactical_before = game.scene() < CLOSE_FROM;
+    // The wheel: a tenth of z a notch; out past the close view all the way, in from it to 0.5.
+    if scroll.delta.y != 0.0 && !dialogue.is_playing() {
+        let mut goal = (game.zoom_goal + scroll.delta.y.signum() * ZOOM_PER_NOTCH).clamp(-1.0, 1.0);
+        if goal < 0.5 && game.zoom_goal >= 0.5 {
+            goal = -1.0;
+        } else if goal > -1.0 && game.zoom_goal <= -1.0 {
+            goal = 0.5;
         }
+        game.zoom_goal = goal;
     }
-    if scroll.delta.y != 0.0 {
-        game.zoom_goal = (game.zoom_goal + scroll.delta.y.signum() * ZOOM_PER_NOTCH).clamp(0.0, 1.0);
+    // The scene's zoom eased toward the setting's: spd = min(spd + 20 |d| h, 2), s by min(spd h, |d|).
+    let d = (game.zoom_goal - game.zoom) / 2.0;
+    if d.abs() < 1e-6 {
+        game.zoom = game.zoom_goal;
+        game.zoom_speed = 0.0;
+    } else {
+        game.zoom_speed = (game.zoom_speed + 20.0 * d.abs() * dt).min(2.0);
+        let step = (game.zoom_speed * dt).min(d.abs()) * d.signum();
+        game.zoom += step * 2.0;
     }
-    let step = (game.zoom_goal - game.zoom) * (ZOOM_EASE * dt).min(1.0);
-    game.zoom += step;
-    if game.tactical() {
-        // The camera's ground forward is toward the focus: the yaw's way reversed.
+    // Coming back into the close view, the pitch from 45 toward 85.
+    if tactical_before && game.scene() >= CLOSE_FROM {
+        game.pitch = RESET_PITCH.to_radians() * 0.75 + TACTICAL_PITCH.to_radians() * 0.25;
+    }
+    // The orbit: the right mouse held, and A and D ramping to a turn.
+    let held = mouse.pressed(MouseButton::Right);
+    let rate_x = if held {
+        (motion.delta.x * MICKEY / dt).clamp(-20.0, 20.0)
+    } else {
+        0.0
+    };
+    let rate_y = if held && game.scene() >= CLOSE_FROM {
+        (motion.delta.y * MICKEY / dt).clamp(-20.0, 20.0)
+    } else {
+        0.0
+    };
+    let turning = (keys.pressed(KeyCode::KeyD) as i32 - keys.pressed(KeyCode::KeyA) as i32) as f32;
+    if turning == 0.0 || dialogue.is_playing() {
+        game.turn_ramp = 0.0;
+    } else {
+        let ramp = (game.turn_ramp.abs().max(0.1) + 3.0 * dt).min(1.0);
+        game.turn_ramp = ramp * turning;
+    }
+    let mut speed = game.yaw_speed;
+    let turned = lag(&mut speed, -rate_x + game.turn_ramp * 0.05, dt);
+    game.yaw_speed = speed;
+    game.yaw += turned;
+    let mut speed = game.pitch_speed;
+    let tilted = lag(&mut speed, rate_y, dt);
+    game.pitch_speed = speed;
+    game.pitch = (game.pitch + tilted).clamp(PITCH_MIN.to_radians(), PITCH_MAX.to_radians());
+    // The tactical view's pan: the arrows at 20 m/s over the ground, relative to the camera.
+    if game.scene() < CLOSE_FROM {
         let forward = -Vec2::new(game.yaw.cos(), game.yaw.sin());
         let right = Vec2::new(forward.y, -forward.x);
         let mut way = Vec2::ZERO;
         for (key, dir) in [
-            (KeyCode::KeyW, forward),
-            (KeyCode::KeyS, -forward),
-            (KeyCode::KeyD, right),
-            (KeyCode::KeyA, -right),
+            (KeyCode::ArrowUp, forward),
+            (KeyCode::ArrowDown, -forward),
+            (KeyCode::ArrowRight, right),
+            (KeyCode::ArrowLeft, -right),
         ] {
             if keys.pressed(key) {
                 way += dir;
             }
         }
-        game.pan += way.normalize_or_zero() * PAN_SPEED * dt;
+        game.pan += way * PAN_SPEED * dt;
     } else {
         game.pan = Vec2::ZERO;
     }
 }
 
-/// The camera about its focus, the walked creature's place this frame: its own transform (in the
-/// level's, the game's, axes under the level's root), after its walk has moved it, so that the
-/// camera does not trail it by a frame.
+/// W, S, Q and E drive the leader relative to the camera, as the game's keys do (its heading the
+/// way pressed turned by the camera's yaw): a walk a step ahead each frame, what it was doing
+/// cleared as the keys go down.
+#[allow(clippy::type_complexity)]
+fn drive_leader(
+    keys: Res<ButtonInput<KeyCode>>,
+    game: Res<GameCamera>,
+    dialogue: Res<crate::dialogue::Dialogue>,
+    grid: Option<Res<crate::walk::Grid>>,
+    mut world: ResMut<crate::scripting::ScriptWorld>,
+    mut walkers: Query<
+        (
+            &Transform,
+            &mut crate::level::Walker,
+            Option<&crate::scripting::ScriptObject>,
+        ),
+        With<crate::level::Player>,
+    >,
+) {
+    if !game.on || dialogue.is_playing() {
+        return;
+    }
+    let (Some(grid), Ok((at, mut walker, object))) = (grid, walkers.single_mut()) else {
+        return;
+    };
+    let forward = -Vec2::new(game.yaw.cos(), game.yaw.sin());
+    let right = Vec2::new(forward.y, -forward.x);
+    let keys_driving = [KeyCode::KeyW, KeyCode::KeyS, KeyCode::KeyE, KeyCode::KeyQ];
+    let mut way = Vec2::ZERO;
+    for (key, dir) in keys_driving.into_iter().zip([forward, -forward, right, -right]) {
+        if keys.pressed(key) {
+            way += dir;
+        }
+    }
+    if let Some(object) = object {
+        if world.0.get(object.0).is_some_and(|o| o.dead) {
+            return;
+        }
+        if keys.any_just_pressed(keys_driving) {
+            world.0.clear_all_commands(object.0);
+        }
+    }
+    if way == Vec2::ZERO {
+        if keys.any_just_released(keys_driving) {
+            walker.path.clear();
+            walker.next = 0;
+        }
+        return;
+    }
+    let here = at.translation.truncate();
+    let ahead = here + way.normalize();
+    let (row, column) = grid.0.cell_of(ahead);
+    if !grid.0.walkable(row, column) {
+        walker.path.clear();
+        walker.next = 0;
+        return;
+    }
+    walker.path = vec![at.translation, ahead.extend(grid.0.height(row, column))];
+    walker.next = 1;
+}
+
+/// The camera about its pivot over the walked creature, from its own transform this frame.
+#[allow(clippy::type_complexity)]
 fn place(
+    time: Res<Time>,
+    install: Res<crate::level::Install>,
+    world: Res<crate::scripting::ScriptWorld>,
     mut game: ResMut<GameCamera>,
-    walkers: Query<(Entity, &Transform), (With<crate::level::Player>, Without<Camera3d>)>,
-    mut cameras: Query<&mut Transform, With<Camera3d>>,
+    walkers: Query<
+        (Entity, &Transform, Option<&crate::scripting::ScriptObject>),
+        (With<crate::level::Player>, Without<Camera3d>),
+    >,
+    mut cameras: Query<(&mut Transform, &mut Projection), With<Camera3d>>,
 ) {
     if !game.on {
         return;
     }
-    let Ok((walker, at)) = walkers.single() else { return };
-    // Behind the creature when it is new (an area entered): the yaw from it to behind its back.
+    let Ok((walker, at, object)) = walkers.single() else {
+        return;
+    };
+    // Its height: its appearance's (apr_base Height), eased.
+    let tall = object
+        .and_then(|o| world.0.get(o.0))
+        .filter(|o| o.appearance > 0)
+        .and_then(|o| install.0.table_number("apr_base.gda", o.appearance, "Height").ok())
+        .map_or(1.75, |h| h as f32);
+    // Reset behind the creature when it is new (an area entered): the yaw behind its facing, the
+    // pitch lerp(45, 85, s), no pan; the zoom kept.
     if game.behind_of != Some(walker) {
         let facing = at.rotation.to_euler(EulerRot::ZYX).0;
         let forward = Vec2::new(-facing.sin(), facing.cos());
         game.yaw = (-forward.y).atan2(-forward.x);
-        game.behind_of = Some(walker);
+        let s = game.scene();
+        game.pitch = (TACTICAL_PITCH + (RESET_PITCH - TACTICAL_PITCH) * s).to_radians();
         game.pan = Vec2::ZERO;
+        game.height = tall;
+        game.behind_of = Some(walker);
     }
-    let focus = at.translation + game.pan.extend(0.0);
-    let pivot = focus + Vec3::Z * PIVOT;
-    let distance = TACTICAL + (CLOSE - TACTICAL) * game.zoom;
-    let pitch = if game.tactical() {
-        TACTICAL_PITCH.to_radians()
-    } else {
-        game.pitch
-    };
-    let eye = pivot + distance * Vec3::new(pitch.sin() * game.yaw.cos(), pitch.sin() * game.yaw.sin(), pitch.cos());
+    let dt = time.delta_secs();
+    let d = tall - game.height;
+    game.height += d.signum() * (d.abs() * dt / 0.15).min(d.abs());
+    let t = game.toward_tactical();
+    let s = game.scene();
+    let height = game.height + (TACTICAL_HEIGHT - game.height) * t;
+    let pivot = at.translation + game.pan.extend(0.0) + Vec3::Z * height;
+    let radius = s * CLOSE_RADIUS + (1.0 - s) * FAR_RADIUS;
+    let pitch = game.pitch + (TACTICAL_PITCH.to_radians() - game.pitch) * t;
+    let eye = pivot + radius * Vec3::new(pitch.sin() * game.yaw.cos(), pitch.sin() * game.yaw.sin(), pitch.cos());
+    let fov = (FOV_CLOSE + (FOV_TACTICAL - FOV_CLOSE) * t).to_radians();
     // Bevy's (x, y, z) is the game's (x, z, -y).
     let bevy = |p: Vec3| Vec3::new(p.x, p.z, -p.y);
-    for mut camera in &mut cameras {
+    for (mut camera, mut projection) in &mut cameras {
         *camera = Transform::from_translation(bevy(eye)).looking_at(bevy(pivot), Vec3::Y);
+        if let Projection::Perspective(p) = projection.as_mut()
+            && (p.fov - fov).abs() > 1e-4
+        {
+            p.fov = fov;
+        }
     }
 }

@@ -318,6 +318,20 @@ pub struct Performer {
     attack: Option<AttackState>,
     /// The placeable a use-object command walks to, used when the walk ends.
     using: Option<u32>,
+    /// Its stances: exploring's pause and walk, and combat's (its combat trees' pause and run, and
+    /// the run's ground speed and its cycle's), swapped in as it enters and leaves combat (`stance`).
+    pub exploring: Option<Stance>,
+    pub fighting: Option<Stance>,
+    in_combat: bool,
+}
+
+/// A stance's idle, its move cycle at its rate, and the move's ground speed and its cycle's.
+#[derive(Clone, Copy, Debug)]
+pub struct Stance {
+    pub pause: AnimationNodeIndex,
+    pub walk: Option<(AnimationNodeIndex, f32)>,
+    pub speed: f32,
+    pub clip_speed: f32,
 }
 
 impl Performer {
@@ -330,6 +344,9 @@ impl Performer {
             moving: false,
             attack: None,
             using: None,
+            exploring: None,
+            fighting: None,
+            in_combat: false,
         }
     }
 }
@@ -356,7 +373,7 @@ impl Plugin for ScriptPlugin {
                 )
                     .chain(),
             )
-            .add_systems(Update, (test_move, new_game, show_active));
+            .add_systems(Update, (test_move, new_game, show_active, stance));
     }
 }
 
@@ -833,6 +850,52 @@ fn die(
                     transitions.play(&mut player, node, BLEND).repeat();
                 }
             }
+        }
+    }
+}
+
+/// A creature in combat (its combat state set) stands and moves as its combat trees have it: their
+/// pause its idle, their run its move at the appearance's Game_CbtSpeed (the engine's combat
+/// movement, apr_base); out of combat its exploring pause and walk again. An idle creature takes up
+/// the new idle at once; one under way keeps its clip until its command ends. The hero's walk cycle
+/// and pause are walk.rs's (its Walker's), swapped the same way.
+fn stance(
+    world: Res<ScriptWorld>,
+    mut creatures: Query<(
+        &ScriptObject,
+        &mut Performer,
+        &mut crate::level::Walker,
+        &mut AnimationPlayer,
+        &mut AnimationTransitions,
+    )>,
+) {
+    for (object, mut performer, mut walker, mut player, mut transitions) in &mut creatures {
+        let Some(o) = world.0.get(object.0) else { continue };
+        let fighting = o.state.get("combat_state").copied().unwrap_or(0) != 0 && !o.dead;
+        if fighting == performer.in_combat {
+            continue;
+        }
+        let Some(to) = (if fighting {
+            performer.fighting
+        } else {
+            performer.exploring
+        }) else {
+            continue;
+        };
+        performer.in_combat = fighting;
+        performer.pause = to.pause;
+        if performer.walk.is_some() {
+            performer.walk = to.walk;
+        }
+        if walker.walk.is_some() {
+            walker.walk = to.walk.map(|(node, _)| node);
+            walker.pause = Some(to.pause);
+        }
+        walker.walk_speed = to.speed;
+        walker.clip_speed = to.clip_speed;
+        let idle = o.current.is_none() && !performer.moving && performer.until.is_none() && performer.attack.is_none();
+        if idle {
+            transitions.play(&mut player, to.pause, BLEND).repeat();
         }
     }
 }

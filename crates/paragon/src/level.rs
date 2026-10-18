@@ -2095,6 +2095,13 @@ impl Drawing<'_, '_, '_, '_> {
         };
         let mut chosen = vec![pause];
         let mut ids = vec![1];
+        // Its combat stance: its combat trees' pause and run (anim_base rows 1 and 70), where they
+        // differ from exploring's.
+        let combat_of = |id: i32| install.anim_clip_combat(appearance, built.gender, id);
+        let combat_pause = combat_of(1)
+            .filter(|f| Some(f) != clip_of(1).as_ref())
+            .and_then(&mut make);
+        let combat_run = combat_of(70).and_then(&mut make);
         // The walk cycle, for the moves its commands ask: its trees' walkf (anim_base row 56),
         // else the humanoid one; kept apart from the animations by row.
         let walk = clip_of(56)
@@ -2128,6 +2135,14 @@ impl Drawing<'_, '_, '_, '_> {
             chosen.push(w);
             chosen.len() - 1
         });
+        let combat_pause_at = combat_pause.map(|c| {
+            chosen.push(c);
+            chosen.len() - 1
+        });
+        let combat_run_at = combat_run.map(|c| {
+            chosen.push(c);
+            chosen.len() - 1
+        });
         let lengths: Vec<f32> = chosen.iter().map(|(_, l)| *l).collect();
         let (graph, nodes) = AnimationGraph::from_clips(chosen.into_iter().map(|(h, _)| h));
         let mut draw =
@@ -2157,6 +2172,30 @@ impl Drawing<'_, '_, '_, '_> {
         let clip_speed = speed_of("Anim_WalkSpeed").unwrap_or(1.0);
         let mut performer = crate::scripting::Performer::new(nodes[0], clips_by_id);
         performer.walk = walk_at.map(|i| (nodes[i], walk_speed / clip_speed.max(0.01)));
+        performer.exploring = Some(crate::scripting::Stance {
+            pause: nodes[0],
+            walk: performer.walk,
+            speed: walk_speed,
+            clip_speed,
+        });
+        let combat_speed = speed_of("Game_CbtSpeed").filter(|v| *v > 0.0).unwrap_or(walk_speed);
+        let combat_clip_speed = speed_of("Anim_CbtSpeed").filter(|v| *v > 0.0).unwrap_or(combat_speed);
+        performer.fighting = Some(crate::scripting::Stance {
+            pause: combat_pause_at.map_or(nodes[0], |i| nodes[i]),
+            walk: combat_run_at
+                .map(|i| (nodes[i], combat_speed / combat_clip_speed.max(0.01)))
+                .or(performer.walk),
+            speed: if combat_run_at.is_some() {
+                combat_speed
+            } else {
+                walk_speed
+            },
+            clip_speed: if combat_run_at.is_some() {
+                combat_clip_speed
+            } else {
+                clip_speed
+            },
+        });
         self.commands.entity(entity).insert((
             player,
             transitions,
@@ -3055,18 +3094,20 @@ pub fn spawn_character(
             }
         }
     }
+    // Its combat stance from its combat trees: their pause and run (anim_base rows 1 and 70).
+    let mut combat_node = |id: i32| -> Option<AnimationNodeIndex> {
+        let appearance = built.appearance?;
+        let file = install.0.anim_clip_combat(appearance, built.gender, id)?;
+        let clip = install.0.read(&file).and_then(|b| daolib_sys::Clip::parse(&b)).ok()?;
+        let (bevy_clip, _) = crate::anim::bevy_clip(&clip, &built.rest);
+        Some(graph.add_clip(clips.add(bevy_clip), 1.0, graph.root))
+    };
+    let combat_pause = combat_node(1);
+    let combat_run = combat_node(70);
     if animated {
         commands
             .entity(walker)
             .insert((AnimationPlayer::default(), AnimationGraphHandle(graphs.add(graph))));
-    }
-    // The commands the scripts (and the remote control) give the hero are carried out as any
-    // creature's: its pause between them; its walk cycle is walk's, as for a click.
-    if let Some(pause) = state.pause {
-        commands.entity(walker).insert((
-            crate::scripting::Performer::new(pause, own_clips.into_iter().collect()),
-            bevy::animation::transition::AnimationTransitions::new(),
-        ));
     }
     // The appearance's speeds (apr_base): the template's, else PARAGON_APPEARANCE's, else 1, the
     // humanoids'.
@@ -3085,6 +3126,39 @@ pub fn spawn_character(
     state.clip_speed = speed_of("Anim_WalkSpeed")
         .filter(|v| *v > 0.0)
         .unwrap_or(state.walk_speed);
+    // The commands the scripts (and the remote control) give the hero are carried out as any
+    // creature's: its pause between them; its walk cycle is walk's, as for a click. Its stances,
+    // exploring's and combat's (scripting.rs's `stance` swaps them).
+    if let Some(pause) = state.pause {
+        let mut performer = crate::scripting::Performer::new(pause, own_clips.into_iter().collect());
+        performer.exploring = Some(crate::scripting::Stance {
+            pause,
+            walk: state.walk.map(|w| (w, 1.0)),
+            speed: state.walk_speed,
+            clip_speed: state.clip_speed,
+        });
+        let combat_speed = speed_of("Game_CbtSpeed")
+            .filter(|v| *v > 0.0)
+            .unwrap_or(state.walk_speed);
+        let combat_clip_speed = speed_of("Anim_CbtSpeed").filter(|v| *v > 0.0).unwrap_or(combat_speed);
+        performer.fighting = Some(crate::scripting::Stance {
+            pause: combat_pause.unwrap_or(pause),
+            walk: combat_run.or(state.walk).map(|w| (w, 1.0)),
+            speed: if combat_run.is_some() {
+                combat_speed
+            } else {
+                state.walk_speed
+            },
+            clip_speed: if combat_run.is_some() {
+                combat_clip_speed
+            } else {
+                state.clip_speed
+            },
+        });
+        commands
+            .entity(walker)
+            .insert((performer, bevy::animation::transition::AnimationTransitions::new()));
+    }
     info!(
         "appearance {appearance}: walks at {} m/s, its cycle covering {} m/s",
         state.walk_speed, state.clip_speed

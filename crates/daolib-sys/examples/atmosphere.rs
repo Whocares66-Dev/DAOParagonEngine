@@ -1,4 +1,4 @@
-//! Prints a level's atmosphere and clouds (its .arl's AtmoData and CloudData, as core reads them) and
+//! Prints a level's frame effects, atmosphere and clouds (its .arl's AtmoData and CloudData, as core reads them) and
 //! its sky dome: `cargo run --example atmosphere -- oth000d`.
 use daolib_sys::{Index, LevelLayout};
 fn main() {
@@ -12,5 +12,8 @@ fn main() {
     println!("sky dome {:?}", layout.sky_dome);
     for (name, values) in &layout.atmosphere {
         println!("{name:32} {values:?}");
+    }
+    for effect in &layout.effects {
+        println!("effect {} {:?}", effect.name, effect.parameters);
     }
 }

@@ -26,7 +26,7 @@ struct DaoSky {
     disc_toward: vec4<f32>,      // the way to the sun (L)
     sun_direction: vec4<f32>,    // c7, g_vLightParams[2]: the way the sun's light travels, the game's axes
     fog_colour: vec4<f32>,       // c8, mml_vFogParams[0]
-    fog: vec4<f32>,              // c9: x one less the cap, z the zenith in radians, w the dome's scale
+    fog: vec4<f32>,              // c9: x one less the cap, z the zenith (AtmoFogZenith as stored), w the dome's scale
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> material: DaoSky;

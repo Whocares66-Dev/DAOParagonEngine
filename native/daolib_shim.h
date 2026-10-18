@@ -387,6 +387,10 @@ extern "C"
     // An animation's clip file in one named tree (a placeable's BlendTree), without the
     // Replacement fallback (placeables take none: a missing node plays nothing); 0 for none.
     int dl_anim_clip_in_tree(const dl_index *index, const char *tree, int32_t animation, char *out, size_t capacity);
+    // The same with the creature's combat trees first (CombatModelTree, CombatMoveTree): its stance and
+    // its moves in combat.
+    int dl_anim_clip_combat(const dl_index *index, int32_t appearance, int32_t gender, int32_t animation, char *out,
+                            size_t capacity);
     int dl_anim_clip(const dl_index *index, int32_t appearance, int32_t gender, int32_t animation, char *out,
                      size_t capacity);
     // A full-face helmet's eyes for an eyes model (core's FullFaceEyes).

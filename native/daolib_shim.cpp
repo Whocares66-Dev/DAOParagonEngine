@@ -3066,8 +3066,9 @@ extern "C"
         });
     }
 
-    int dl_anim_clip(const dl_index *index, int32_t appearance, int32_t gender, int32_t animation, char *out,
-                     size_t capacity)
+    // An animation's clip as a creature's trees give it, the combat trees first where `combat`.
+    static int AnimClipOf(const dl_index *index, int32_t appearance, int32_t gender, int32_t animation, bool combat,
+                          char *out, size_t capacity)
     {
         return Guard([&]() -> int {
             const auto *appearances = MergedOf(index, 2);
@@ -3078,8 +3079,11 @@ extern "C"
                 return 0;
             }
             std::vector<const core::anb::Tree *> trees;
-            for (const auto *column : {"OverrideTree", "AmbientOverride", "ModelTree", "MovementTree", "OverlayTree",
-                                       "CombatModelTree", "CombatMoveTree"})
+            static const char *const kExploring[] = {"OverrideTree", "AmbientOverride", "ModelTree", "MovementTree",
+                                                     "OverlayTree", "CombatModelTree", "CombatMoveTree"};
+            static const char *const kFighting[] = {"OverrideTree", "CombatModelTree", "CombatMoveTree", "ModelTree",
+                                                    "MovementTree", "OverlayTree", "AmbientOverride"};
+            for (const auto *column : combat ? kFighting : kExploring)
             {
                 const auto name = MergedText(appearances, appearance, column);
                 if (name.empty())
@@ -3101,6 +3105,18 @@ extern "C"
             std::memcpy(out, file.c_str(), file.size() + 1);
             return 1;
         });
+    }
+
+    int dl_anim_clip(const dl_index *index, int32_t appearance, int32_t gender, int32_t animation, char *out,
+                     size_t capacity)
+    {
+        return AnimClipOf(index, appearance, gender, animation, false, out, capacity);
+    }
+
+    int dl_anim_clip_combat(const dl_index *index, int32_t appearance, int32_t gender, int32_t animation, char *out,
+                            size_t capacity)
+    {
+        return AnimClipOf(index, appearance, gender, animation, true, out, capacity);
     }
 
 } // extern "C"

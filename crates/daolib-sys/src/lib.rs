@@ -422,6 +422,14 @@ pub mod ffi {
             out: *mut c_char,
             capacity: usize,
         ) -> i32;
+        pub fn dl_anim_clip_combat(
+            index: *const Index,
+            appearance: i32,
+            gender: i32,
+            animation: i32,
+            out: *mut c_char,
+            capacity: usize,
+        ) -> i32;
         pub fn dl_anim_clip(
             index: *const Index,
             appearance: i32,
@@ -1504,6 +1512,14 @@ impl Index {
         let tree = c_text(tree).ok()?;
         let mut buffer = [0 as c_char; 256];
         (unsafe { ffi::dl_anim_clip_in_tree(self.0, tree.as_ptr(), animation, buffer.as_mut_ptr(), buffer.len()) } != 0)
+            .then(|| text(buffer.as_ptr()))
+    }
+
+    /// The same with the creature's combat trees first: its stance and moves in combat.
+    pub fn anim_clip_combat(&self, appearance: i32, gender: i32, animation: i32) -> Option<String> {
+        let mut buffer = [0 as c_char; 256];
+        (unsafe { ffi::dl_anim_clip_combat(self.0, appearance, gender, animation, buffer.as_mut_ptr(), buffer.len()) }
+            != 0)
             .then(|| text(buffer.as_ptr()))
     }
 
