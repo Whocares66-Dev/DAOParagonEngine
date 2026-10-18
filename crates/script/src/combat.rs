@@ -9,13 +9,9 @@ use std::collections::{BTreeMap, HashMap};
 use crate::functions::Functions;
 use crate::machine::Machine;
 use crate::value::{OBJECT_INVALID, Value};
-use crate::world::{Object, ObjectType, World};
+use crate::world::{ObjectType, World};
 
-/// script.ldf's `PROPERTY_VALUE_*`.
-pub(crate) const TOTAL: i32 = 1;
-pub(crate) const BASE: i32 = 2;
-pub(crate) const CURRENT: i32 = 3;
-pub(crate) const MODIFIER: i32 = 4;
+pub(crate) use crate::properties::{BASE, CURRENT, TOTAL};
 
 /// script.ldf's `PROPERTY_DEPLETABLE_HEALTH` and `PROPERTY_DEPLETABLE_MANA_STAMINA` (a creature
 /// has mana or stamina by its class, one property for both).
@@ -69,36 +65,16 @@ pub struct CreatureData {
     pub class_ranks: HashMap<i32, i32>,
     /// Its attack's record: the swing's results, times and damage effects (attack.rs).
     pub attack: crate::attack::AttackRecord,
+    /// The milliseconds counted toward its next regeneration step (properties.rs).
+    pub regenerate_ms: f32,
 }
 
-/// An object's property of a value type, as the engine gives it: as set; else a total the base
-/// plus the modifier, a current the total. properties.gda's min and max, which the engine clamps
-/// a total to, are not read.
-pub(crate) fn property(o: &Object, property: i32, kind: i32) -> f32 {
-    let stored = |k| o.properties.get(&(property, k)).copied();
-    if let Some(v) = stored(kind) {
-        return v;
-    }
-    match kind {
-        TOTAL => stored(BASE).unwrap_or(0.0) + stored(MODIFIER).unwrap_or(0.0),
-        CURRENT => self::property(o, property, TOTAL),
-        _ => 0.0,
-    }
-}
-
-/// Sets a depletable's current value, between 0 and its total where it has one (a creature
-/// whose template's properties are not given it has none, and is not clamped above), and not
-/// below 1 health for an immortal creature.
-fn set_current(o: &mut Object, p: i32, value: f32) {
-    let mut v = value.max(0.0);
-    let has_total = [TOTAL, BASE].iter().any(|k| o.properties.contains_key(&(p, *k)));
-    if has_total {
-        v = v.min(property(o, p, TOTAL));
-    }
-    if p == HEALTH && o.state.get("immortal").copied().unwrap_or(0) != 0 {
-        v = v.max(1.0);
-    }
-    o.properties.insert((p, CURRENT), v);
+/// An object's property of a value type, as `GetCreatureProperty` answers it, without
+/// properties.gda's rows at hand (properties.rs's stand-ins), for tests; the script functions
+/// have the rows (`Functions::property`).
+#[cfg(test)]
+pub(crate) fn property(o: &crate::world::Object, property: i32, kind: i32) -> f32 {
+    crate::properties::get(&crate::properties::Rows::new(), o, property, kind)
 }
 
 /// Whether `b` is hostile to `a`: `b`'s reaction override where set, else their groups'.
@@ -111,6 +87,28 @@ pub(crate) fn hostile_to(world: &World, a: u32, b: u32) -> bool {
 }
 
 impl Functions<'_> {
+    /// An object's property as the engine answers it (properties.rs); 0 for no object.
+    pub(crate) fn property(&mut self, o: u32, p: i32, kind: i32) -> Option<f32> {
+        let rows = self.property_rows();
+        self.world.get(o).map(|o| crate::properties::get(&rows, o, p, kind))
+    }
+
+    /// Sets an object's property as `SetCreatureProperty` does.
+    pub(crate) fn set_property(&mut self, o: u32, p: i32, kind: i32, value: f32) {
+        let rows = self.property_rows();
+        if let Some(o) = self.world.get_mut(o) {
+            crate::properties::set(&rows, o, p, kind, value);
+        }
+    }
+
+    /// Adds to an object's property as `UpdateCreatureProperty` does.
+    pub(crate) fn update_property(&mut self, o: u32, p: i32, kind: i32, delta: f32) {
+        let rows = self.property_rows();
+        if let Some(o) = self.world.get_mut(o) {
+            crate::properties::update(&rows, o, p, kind, delta);
+        }
+    }
+
     fn creature_data(&self, o: u32) -> Option<&CreatureData> {
         self.world.get(o).map(|o| &o.creature)
     }
@@ -142,7 +140,7 @@ impl Functions<'_> {
             233 => {
                 // GetHealth: -1 for no object.
                 let o = m.pop_object()?;
-                let v = self.world.get(o).map_or(-1, |o| property(o, HEALTH, CURRENT) as i32);
+                let v = self.property(o, HEALTH, CURRENT).map_or(-1, |v| v as i32);
                 m.push(Value::Int(v));
             }
             236 | 241 | 245 => {
@@ -151,12 +149,9 @@ impl Functions<'_> {
                 let o = m.pop_object()?;
                 let n = m.pop_int()? as f32;
                 let p = if command == 236 { HEALTH } else { MANA_STAMINA };
-                if let Some(o) = self.world.get_mut(o) {
-                    let modifier = property(o, p, MODIFIER);
-                    o.properties.insert((p, BASE), n - modifier);
-                    if let Some(c) = o.properties.get_mut(&(p, CURRENT)) {
-                        *c = c.min(n);
-                    }
+                if let (Some(total), Some(base)) = (self.property(o, p, TOTAL), self.property(o, p, BASE)) {
+                    // The base less what the modifier and the engine's share add to it.
+                    self.set_property(o, p, BASE, n - (total - base));
                 }
             }
             242 | 244 | 238 | 240 => {
@@ -167,16 +162,14 @@ impl Functions<'_> {
                 } else {
                     TOTAL
                 };
-                let v = self.world.get(o).map_or(0, |o| property(o, MANA_STAMINA, kind) as i32);
+                let v = self.property(o, MANA_STAMINA, kind).map_or(0, |v| v as i32);
                 m.push(Value::Int(v));
             }
             243 | 239 => {
                 // SetCreatureMana, SetCreatureStamina: one property, one function in the exe.
                 let o = m.pop_object()?;
                 let n = m.pop_int()?;
-                if let Some(o) = self.world.get_mut(o) {
-                    set_current(o, MANA_STAMINA, n as f32);
-                }
+                self.set_property(o, MANA_STAMINA, CURRENT, n as f32);
             }
             741 => {
                 // UpdateCreatureProperty: adds to a current or a modifier; the others are not
@@ -185,20 +178,13 @@ impl Functions<'_> {
                 let p = m.pop_int()?;
                 let delta = m.pop_float()?;
                 let kind = m.pop_int()?;
-                if let Some(o) = self.world.get_mut(o) {
-                    let v = property(o, p, kind) + delta;
-                    match kind {
-                        CURRENT => set_current(o, p, v),
-                        MODIFIER => _ = o.properties.insert((p, MODIFIER), v),
-                        _ => {}
-                    }
-                }
+                self.update_property(o, p, kind, delta);
             }
             248 => {
                 let o = m.pop_object()?;
                 let p = m.pop_int()?;
                 let kind = m.pop_int()?;
-                let v = self.world.get(o).map_or(0, |o| property(o, p, kind) as i32);
+                let v = self.property(o, p, kind).map_or(0, |v| v as i32);
                 m.push(Value::Int(v));
             }
             333 => {
@@ -532,14 +518,17 @@ impl Functions<'_> {
                 });
             }
             273 => {
-                // To the set asked, or the other of the two for INVALID_WEAPON_SET (-1). The
-                // equip events it raises are not, no item being equipped yet.
+                // To the set asked, or the other of the two for INVALID_WEAPON_SET (-1); the
+                // weapons change hands (items.rs).
                 let o = m.pop_object()?;
                 let set = m.pop_int()?;
-                if let Some(o) = self.world.get_mut(o) {
-                    let now = o.state.get("weapon_set").copied().unwrap_or(0);
+                if let Some(now) = self
+                    .world
+                    .get(o)
+                    .map(|o| o.state.get("weapon_set").copied().unwrap_or(0))
+                {
                     let next = if set == 0 || set == 1 { set } else { 1 - now };
-                    o.state.insert("weapon_set", next);
+                    self.switch_weapon_set(o, next);
                 }
             }
             178 => {
@@ -693,25 +682,27 @@ pub(crate) mod tests {
     fn health_and_mana() {
         let mut w = World::default();
         let c = creature(&mut w);
-        // GetHealth of nothing is -1; a creature's 50 once its maximum is, then 30 after -20.
+        // GetHealth of nothing is -1; a creature's health 1 before anything sets it (its Min).
         assert_eq!(call(&mut w, c, 233, &[O(OBJECT_INVALID)]), [I(-1)]);
+        assert_eq!(call(&mut w, c, 233, &[O(c)]), [I(1)]);
+        // A maximum of 50 does not fill the current (the scripts' spawn does); set, then -20.
         call(&mut w, c, 236, &[O(c), I(50)]);
+        assert_eq!(call(&mut w, c, 233, &[O(c)]), [I(1)]);
+        call(&mut w, c, 740, &[O(c), I(HEALTH), F(50.0), I(CURRENT)]);
         assert_eq!(call(&mut w, c, 233, &[O(c)]), [I(50)]);
         call(&mut w, c, 741, &[O(c), I(HEALTH), F(-20.0), I(CURRENT)]);
         assert_eq!(call(&mut w, c, 233, &[O(c)]), [I(30)]);
         assert_eq!(call(&mut w, c, 248, &[O(c), I(HEALTH), I(TOTAL)]), [I(50)]);
         // GetCreatureProperty (game.rs) reads the same.
         assert_eq!(call(&mut w, c, 738, &[O(c), I(HEALTH), I(CURRENT)]), [F(30.0)]);
-        // A lower maximum takes the current down with it.
+        // A lower maximum takes the current down with it; no current below 0.
         call(&mut w, c, 236, &[O(c), I(20)]);
         assert_eq!(call(&mut w, c, 233, &[O(c)]), [I(20)]);
-        // Immortal: never below 1.
-        call(&mut w, c, 220, &[O(c), I(1)]);
         call(&mut w, c, 741, &[O(c), I(HEALTH), F(-100.0), I(CURRENT)]);
-        assert_eq!(call(&mut w, c, 233, &[O(c)]), [I(1)]);
-        // Mana with no maximum is kept as set; with one, held to it; stamina is the same.
+        assert_eq!(call(&mut w, c, 233, &[O(c)]), [I(0)]);
+        // Mana is held to its total: 0 before a maximum is given; stamina is the same property.
         call(&mut w, c, 243, &[O(c), I(15)]);
-        assert_eq!(call(&mut w, c, 242, &[O(c)]), [I(15)]);
+        assert_eq!(call(&mut w, c, 242, &[O(c)]), [I(0)]);
         call(&mut w, c, 740, &[O(c), I(MANA_STAMINA), F(10.0), I(BASE)]);
         call(&mut w, c, 239, &[O(c), I(15)]);
         assert_eq!(call(&mut w, c, 242, &[O(c)]), [I(10)]);

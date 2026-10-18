@@ -62,7 +62,10 @@ const TYPE_DECREASE_PROPERTY: i32 = 1058;
 const ALL_ATTRIBUTES: i32 = -1000;
 
 /// script.ldf's `PROPERTY_VALUE_TOTAL` and `PROPERTY_VALUE_MODIFIER`.
+#[cfg(test)]
 const VALUE_TOTAL: i32 = 1;
+#[cfg(test)]
+const VALUE_BASE: i32 = 2;
 const VALUE_MODIFIER: i32 = 4;
 
 /// An effect's contents.
@@ -313,9 +316,8 @@ impl Functions<'_> {
     /// A modify property effect's changes made to (or, `sign` -1, taken from) a creature's
     /// property modifiers, as the exe's ApplyEffectModifyProperty does: the first pair always,
     /// the second and third while their property is not 0; -1000 for all six attributes. The
-    /// total moves with the modifier where one is kept: how the engine derives it is not read.
+    /// totals follow, worked out on each read (properties.rs).
     fn modify_properties(&mut self, object: u32, e: &EffectData, sign: f32) {
-        let Some(o) = self.world.get_mut(object) else { return };
         for slot in 0..3 {
             let property = e.ints.get(slot).copied().unwrap_or(0);
             if slot > 0 && property == 0 {
@@ -328,10 +330,7 @@ impl Functions<'_> {
                 vec![property]
             };
             for p in properties {
-                *o.properties.entry((p, VALUE_MODIFIER)).or_insert(0.0) += change;
-                if let Some(total) = o.properties.get_mut(&(p, VALUE_TOTAL)) {
-                    *total += change;
-                }
+                self.update_property(object, p, VALUE_MODIFIER, change);
             }
         }
     }
@@ -817,7 +816,7 @@ mod tests {
     fn modify_property_applied_and_removed() {
         let mut world = World::default();
         let c = world.add(ObjectType::Creature, "c", "c", world.module(), [0.0; 3]);
-        world.get_mut(c).unwrap().properties.insert((5, VALUE_TOTAL), 10.0);
+        world.get_mut(c).unwrap().properties.insert((5, VALUE_BASE), 10.0);
         // e = EffectModifyProperty(5, 2.0, -1000, 1.5, 0, 0.0); ApplyEffectModifyProperty(e).
         let stack = run(
             &mut world,
@@ -837,8 +836,9 @@ mod tests {
         );
         // -1000 is above 0 for none: the constructor keeps the first pair alone, as the exe does.
         assert_eq!(effect(&world, &stack[0]).ints, [5]);
-        let p = &world.get(c).unwrap().properties;
-        assert_eq!((p[&(5, VALUE_MODIFIER)], p[&(5, VALUE_TOTAL)]), (2.0, 12.0));
+        let o = world.get(c).unwrap();
+        let total = crate::combat::property(o, 5, VALUE_TOTAL);
+        assert_eq!((o.properties[&(5, VALUE_MODIFIER)], total), (2.0, 12.0));
         // Applying the attributes' change by hand: every attribute's modifier moves.
         let mut all = effect(&world, &stack[0]);
         all.ints.push(ALL_ATTRIBUTES);
@@ -873,9 +873,14 @@ mod tests {
                 Op::Retn,
             ],
         );
-        let p = &world.get(c).unwrap().properties;
+        let o = world.get(c).unwrap();
+        let p = &o.properties;
         assert_eq!(
-            (p[&(5, VALUE_MODIFIER)], p[&(5, VALUE_TOTAL)], p[&(1, VALUE_MODIFIER)]),
+            (
+                p[&(5, VALUE_MODIFIER)],
+                crate::combat::property(o, 5, VALUE_TOTAL),
+                p[&(1, VALUE_MODIFIER)]
+            ),
             (0.0, 10.0, 0.0)
         );
     }

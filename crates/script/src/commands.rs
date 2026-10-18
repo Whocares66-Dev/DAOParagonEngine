@@ -115,14 +115,21 @@ impl World {
         let Some(o) = self.get_mut(object) else { return };
         let Some(done) = o.current.take() else { return };
         o.previous = Some(done.clone());
-        self.command_completed(object, done.kind, status);
+        self.command_completed(object, &done, status);
     }
 
-    pub(crate) fn command_completed(&mut self, object: u32, kind: i32, status: i32) {
+    /// COMMAND_COMPLETE: int 0 the command's type, 1 the status, 2 the ability for a use-ability
+    /// command (`0x00743DD0`, DAOLib dev/ABILITIES.md), else 0.
+    pub(crate) fn command_completed(&mut self, object: u32, done: &CommandData, status: i32) {
         let mut event = EventData::new(COMMAND_COMPLETE);
         event.creator = object;
         event.target = object;
-        event.ints = vec![kind, status, 0];
+        let third = if done.kind == USE_ABILITY {
+            done.ints.first().copied().unwrap_or(0)
+        } else {
+            0
+        };
+        event.ints = vec![done.kind, status, third];
         event.objects = vec![OBJECT_INVALID; 3];
         let at = self.now;
         self.queue(Queued {
@@ -568,7 +575,7 @@ impl Functions<'_> {
                 let object = m.pop_object()?;
                 let current = self.world.get_mut(object).and_then(|o| o.current.take());
                 if let Some(c) = current {
-                    self.world.command_completed(object, c.kind, CLEARED);
+                    self.world.command_completed(object, &c, CLEARED);
                 }
             }
             562 | 563 => {
@@ -702,7 +709,7 @@ impl Functions<'_> {
         o.commands.clear();
         let current = if hard { o.current.take() } else { None };
         if let Some(c) = current {
-            self.world.command_completed(object, c.kind, CLEARED);
+            self.world.command_completed(object, &c, CLEARED);
         }
         had
     }

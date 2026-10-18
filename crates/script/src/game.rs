@@ -47,6 +47,16 @@ pub trait Data {
     fn string_of_gender(&self, _id: i32, _gender: i32) -> Option<String> {
         None
     }
+    /// An item template (`<resref>.uti`) as an item is made from it (items.rs); none where there
+    /// is no such template.
+    fn item_template(&self, _resref: &str) -> Option<crate::items::ItemTemplate> {
+        None
+    }
+    /// A creature template's items (`<resref>.utc`'s Equip_ItemList and ItemList, items.rs); none
+    /// where there is no such template.
+    fn creature_items(&self, _resref: &str) -> Option<crate::items::TemplateItems> {
+        None
+    }
 }
 
 /// Functions whose systems Paragon does not have yet (sound, ...), by number and argument
@@ -225,11 +235,8 @@ impl Functions<'_> {
                 let o = m.pop_object()?;
                 let property = m.pop_int()?;
                 let kind = m.pop_int()?;
-                // A total or current never set derived from the others (combat.rs).
-                let v = self
-                    .world
-                    .get(o)
-                    .map_or(0.0, |o| crate::combat::property(o, property, kind));
+                // As the engine answers it, the total worked out (properties.rs).
+                let v = self.property(o, property, kind).unwrap_or(0.0);
                 m.push(Value::Float(v));
             }
             739 => {
@@ -250,9 +257,7 @@ impl Functions<'_> {
                 let property = m.pop_int()?;
                 let value = m.pop_float()?;
                 let kind = m.pop_int()?;
-                if let Some(o) = self.world.get_mut(o) {
-                    o.properties.insert((property, kind), value);
-                }
+                self.set_property(o, property, kind, value);
             }
             9 | 13 | 138 | 667 => {
                 let table = m.pop_int()?;

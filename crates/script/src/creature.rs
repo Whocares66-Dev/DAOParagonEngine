@@ -22,7 +22,7 @@ const STATES: &[(u16, u16, &str, i32)] = &[
     (269, 270, "race", 0),
     (317, 0, "package", 0),
     (318, 0, "package_ai", 0),
-    (763, 0, "combatant", 1),
+    (763, 0, "combatant", 0), // CREATURE_TYPE_COMBATANT unless the template says otherwise
     // Immortal: its health is kept from falling below 1 (combat.rs).
     (219, 220, "immortal", 0),
     // A humanoid is built from parts (apr_base's ModelType starting with P): the host says.
@@ -194,11 +194,11 @@ impl Functions<'_> {
                 }
             }
             401 => {
-                // Items are not objects of the world yet: no slot holds one.
-                m.pop_int()?;
-                m.pop_object()?;
-                m.pop_int()?;
-                m.push(Value::Object(crate::value::OBJECT_INVALID));
+                // GetItemInEquipSlot (items.rs): the set -1, the active one.
+                let slot = m.pop_int()?;
+                let creature = m.pop_object()?;
+                let set = m.pop_int()?;
+                m.push(Value::Object(self.item_in_equip_slot(creature, slot, set)));
             }
             433 | 435 | 436 | 127 => {
                 let from = m.pop_object()?;

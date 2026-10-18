@@ -180,7 +180,6 @@ impl Functions<'_> {
         let mut inner = Functions {
             world: &mut *self.world,
             log: Vec::new(),
-            seed: self.seed,
             event: Some(event),
             scripts: Some(scripts),
             data: self.data,
@@ -188,7 +187,6 @@ impl Functions<'_> {
         let mut machine = Machine::default();
         machine.caller = caller;
         let result = machine.run(&script, &mut inner);
-        self.seed = inner.seed;
         self.log.append(&mut inner.log);
         result.map_err(|e| e.to_string())?;
         Ok(machine.stack().first().and_then(Value::int).unwrap_or(-1))

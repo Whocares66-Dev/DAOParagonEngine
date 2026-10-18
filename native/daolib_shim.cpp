@@ -1761,6 +1761,18 @@ extern "C"
         });
     }
 
+    int dl_gff3_struct_id(const dl_gff3 *gff, const char *path, uint32_t *out)
+    {
+        return Guard([&]() -> int {
+            // "A/B[2]/": the struct the path names, with an empty last label.
+            const auto at = gff->Find(std::string(path) + "/");
+            if (!at)
+                return 0;
+            *out = at->first.Id();
+            return 1;
+        });
+    }
+
     // -- Table cells
 
 } // extern "C"

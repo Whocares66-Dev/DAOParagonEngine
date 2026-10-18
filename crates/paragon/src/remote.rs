@@ -162,7 +162,8 @@ fn creatures(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
 
 /// Gives a creature a command, as a script's AddCommand: `move` or `jump` to `to` (game x, y),
 /// `turn` to `facing`, `play` an `animation` (`loops`), `wait` `seconds`, `attack` the creature
-/// tagged `target` (S5: one swing, as CommandAttack); `clear` first if asked.
+/// tagged `target` (S5: one swing, as CommandAttack), use `ability` (an abi_base ID) at the
+/// creature tagged `target`, or at the ground `to` (S5: CommandUseAbility); `clear` first if asked.
 fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let tag = param(&params, "tag")
         .and_then(Value::as_str)
@@ -174,6 +175,7 @@ fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let target = match (kind, param(&params, "target").and_then(Value::as_str)) {
         ("attack", Some(t)) => Some(object_of(world, t)?),
         ("attack", None) => return Err(bad("attack wants a target (a tag)")),
+        ("ability", Some(t)) => Some(object_of(world, t)?),
         _ => None,
     };
     let script = &mut world.resource_mut::<ScriptWorld>().0;
@@ -223,9 +225,25 @@ fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
             objects: target.into_iter().collect(),
             ..CommandData::default()
         },
+        // S5: CommandUseAbility(ability, target, the ground point, conjure time -1, no item).
+        "ability" => {
+            let ability = num("ability").ok_or_else(|| bad("ability wants an ability (an abi_base ID)"))? as i32;
+            let point = float3(param(&params, "to")).unwrap_or_default();
+            if target.is_none() && float3(param(&params, "to")).is_none() {
+                return Err(bad("ability wants a target (a tag) or `to`: [x, y]"));
+            }
+            CommandData {
+                kind: paragon_script::USE_ABILITY,
+                ints: vec![ability],
+                floats: vec![point[0], point[1], point[2], -1.0],
+                objects: vec![target.unwrap_or(paragon_script::OBJECT_INVALID)],
+                strings: vec![String::new()],
+                ..CommandData::default()
+            }
+        }
         other => {
             return Err(bad(format!(
-                "no command kind {other:?}: move, jump, turn, play, wait, attack"
+                "no command kind {other:?}: move, jump, turn, play, wait, attack, ability"
             )));
         }
     };
@@ -375,6 +393,8 @@ fn chargen(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
 
 /// An object in full: its tag, template, place, script, state, locals, properties, abilities and
 /// effects, and the area transition asked for if any. By `tag`, `id`, or the hero with neither.
+/// With `script`, its event script is set first (for trying a creature with another script: the
+/// hero is made without default_player's EventScript, player_core).
 fn object(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let id = match (
         param(&params, "tag").and_then(Value::as_str),
@@ -384,6 +404,11 @@ fn object(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         (None, Some(id)) => id as u32,
         (None, None) => world.resource::<ScriptWorld>().0.hero(),
     };
+    if let Some(script) = param(&params, "script").and_then(Value::as_str)
+        && let Some(o) = world.resource_mut::<ScriptWorld>().0.get_mut(id)
+    {
+        o.script = script.to_owned();
+    }
     Ok(object_json(world, id))
 }
 
@@ -410,6 +435,20 @@ fn object_json(world: &World, id: u32) -> Value {
         "properties": properties,
         "abilities": abilities,
         "effects": o.effects.len(),
+        // Items (paragon-script's items.rs): equipped by slot, the backpack, each by id and
+        // template; an item's own holder and stack.
+        "equipped": o
+            .equipped
+            .iter()
+            .map(|(slot, i)| (slot.to_string(), json!({ "id": i, "template": script.get(*i).map(|i| &i.resref) })))
+            .collect::<serde_json::Map<_, _>>(),
+        "weaponSets": o.weapon_sets.iter().map(|((set, slot), i)| json!([set, slot, i])).collect::<Vec<_>>(),
+        "inventory": o
+            .inventory
+            .iter()
+            .map(|i| json!({ "id": i, "template": script.get(*i).map(|i| &i.resref) }))
+            .collect::<Vec<_>>(),
+        "item": o.item.as_ref().map(|i| json!({ "owner": i.owner, "baseItem": i.base_item, "material": i.material, "stack": i.stack })),
         "areaTransition": script.area_transition,
     })
 }

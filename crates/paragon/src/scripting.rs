@@ -12,7 +12,8 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_script::{
     ATTACK, CommandData, JUMP_TO_LOCATION, JUMP_TO_OBJECT, MOVE_AWAY_FROM_OBJECT, MOVE_TO_LOCATION, MOVE_TO_OBJECT,
-    MOVE_TO_POINTS, PLAY_ANIMATION, SHEATHING, START_CONVERSATION, SUCCESSFUL, SWITCH_WEAPON_SETS, TURN, WAIT, World,
+    MOVE_TO_POINTS, PLAY_ANIMATION, SHEATHING, START_CONVERSATION, SUCCESSFUL, SWITCH_WEAPON_SETS, TURN, USE_ABILITY,
+    WAIT, World,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -342,7 +343,7 @@ impl Plugin for ScriptPlugin {
             .init_resource::<ScriptTrace>()
             .add_systems(
                 Update,
-                (ambient_continue, run_scripts, carry_out, places_to_world).chain(),
+                (ambient_continue, run_scripts, use_abilities, carry_out, places_to_world).chain(),
             )
             .add_systems(Update, (test_move, new_game, show_active));
     }
@@ -494,6 +495,72 @@ impl paragon_script::Data for InstallData<'_> {
     fn m2da_columns(&self, table: i32) -> Option<i32> {
         i32::try_from(self.install.worksheet_columns(table).ok()?.len()).ok()
     }
+
+    // -- Items' templates (paragon-script's items.rs).
+
+    /// An item's `.uti`: its base item, material type, stack, tag, cost, flags, ability, script
+    /// and VarTable (its name, a LocString, not read yet).
+    fn item_template(&self, resref: &str) -> Option<paragon_script::ItemTemplate> {
+        let name = format!("{resref}.uti");
+        let file = self
+            .install
+            .read(&name)
+            .and_then(|b| daolib_sys::Gff3::parse(&b))
+            .ok()?;
+        let int = |field| file.int(field).map(|v| v as i32);
+        Some(paragon_script::ItemTemplate {
+            base_item: int("BaseItem").unwrap_or(0),
+            material: int("Material").unwrap_or(0),
+            material_progress: int("MaterialProgress").unwrap_or(0),
+            stack: int("StackSize").unwrap_or(1).max(1),
+            tag: file.text("Tag").unwrap_or_default(),
+            value: int("Cost").unwrap_or(0),
+            plot: int("Plot").unwrap_or(0) != 0,
+            unique: int("Unique").unwrap_or(0) != 0,
+            damaged: int("Damaged").unwrap_or(0) != 0,
+            heraldry: int("Heraldry").unwrap_or(0),
+            ability: int("AbilityID").unwrap_or(-1),
+            script: file.text("Script").unwrap_or_default(),
+            locals: crate::area::template_script(self.install, &name)
+                .map(|t| t.locals)
+                .unwrap_or_default(),
+        })
+    }
+
+    /// A creature's `.utc` items: each Equip_ItemList entry's slot its struct ID, its set its
+    /// SetNumber; the ItemList's in the backpack. An entry's `.uti` is its TemplateResRef, else
+    /// its InventoryRes.
+    fn creature_items(&self, resref: &str) -> Option<paragon_script::TemplateItems> {
+        let file = self
+            .install
+            .read(&format!("{resref}.utc"))
+            .and_then(|b| daolib_sys::Gff3::parse(&b))
+            .ok()?;
+        let list = |name: &str| -> Vec<paragon_script::TemplateItem> {
+            (0..file.count(name))
+                .filter_map(|i| {
+                    let at = format!("{name}[{i}]");
+                    let resref = file
+                        .text(&format!("{at}/TemplateResRef"))
+                        .filter(|r| !r.is_empty())
+                        .or_else(|| file.text(&format!("{at}/InventoryRes")))
+                        .filter(|r| !r.is_empty())?;
+                    let int = |field: &str| file.int(&format!("{at}/{field}"));
+                    Some(paragon_script::TemplateItem {
+                        resref: resref.to_ascii_lowercase(),
+                        slot: file.struct_id(&at).map_or(255, |id| id as i32),
+                        set: int("SetNumber").map_or(-1, |v| v as i32),
+                        droppable: int("Droppable").is_none_or(|v| v != 0),
+                        stealable: int("Stealable").is_some_and(|v| v != 0),
+                    })
+                })
+                .collect()
+        };
+        Some(paragon_script::TemplateItems {
+            equipped: list("Equip_ItemList"),
+            backpack: list("ItemList"),
+        })
+    }
 }
 
 /// script events_h's `EVENT_TYPE_AMBIENT_CONTINUE`, and sys_ambient_h's state bits.
@@ -589,6 +656,8 @@ fn run_scripts(
     functions.scripts = Some(&mut scripts);
     functions.data = Some(&data);
     paragon_script::expire_effects(&mut functions);
+    // Health and mana or stamina regenerating, as the engine's creature update does.
+    paragon_script::regenerate(&mut functions, time.delta_secs());
     for line in functions.log.drain(..) {
         info!("script: {line}");
     }
@@ -699,6 +768,10 @@ fn carry_out(
         let Some(command) = world.0.start_next(object.0).cloned() else {
             continue;
         };
+        // S5: a use-ability command is carried out by `use_abilities`, from the next frame.
+        if command.kind == USE_ABILITY {
+            continue;
+        }
         trace_lines.push(format!(
             "{now:.2} s: object {} begins command {} {:?} {:?}",
             object.0, command.kind, command.ints, command.floats
@@ -1154,6 +1227,634 @@ impl Body<'_> {
         self.walker.next = 0;
         let pause = self.performer.pause;
         self.transitions.play(self.player, pause, BLEND).repeat();
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// S5: abilities (DAOLib dev/ABILITIES.md, read in the exe by lib-agent-2; dev/TURN_BASED.md, "A
+// command's timed phases"). One CommandUseAbility is one use, carried out by `use_abilities` for
+// the hero and the placed creatures alike (the hero has no Performer: its clips are not loaded,
+// and its use is timed without them). Its phases: the checks (`paragon_script::can_use`, the
+// queuing step 0x00743F50); the approach, into melee reach for a Range 0 ability, else to
+// ranges.gda's PrimaryRange (line of sight taken as clear: the level's ray test isn't wired); the
+// turn (stand-in: at once); COMMAND_PENDING on the caster's script (`ability_pending`); the
+// conjure, ConjureAnim and loops of its loop clip (`conjure_seconds`); ABILITY_CAST_START on
+// ability_core (`cast_start`: the scripts take the cost); the cast, CastAnim, whose impact comes
+// at a fixed fraction of it (stand-in: the engine's is the clip's animation event, which Paragon's
+// clips do not carry); at the impact, for an ability with a projectile, PROJECTILE_LAUNCHED
+// (`projectile_launched`: the scripts set the cooldown) and a projectile flying to the target's
+// place as it was at the launch (a small glowing ball, its model not drawn; prj_base's speeds
+// integrated simply, `Flight`), whose arrival queues ABILITY_CAST_IMPACT (`cast_impact`); without
+// one, CAST_IMPACT at once. The command completes when the cast ends, the projectile flying on
+// (inferred: the engine's projectile is an object of its own). An aimed ability (abi_base Flags
+// & 1, a bow talent) is carried out unaimed.
+// ---------------------------------------------------------------------------------------------
+
+/// anim_base's conjure starts (Direct, Area), their loops (the starts' TransitionTo) and the casts
+/// (Direct, Area): the clips a creature is given for its abilities (level.rs).
+pub const CASTS: [i32; 6] = [244, 264, 246, 245, 265, 247];
+/// A clip's length when the creature has none loaded for it (the hero's are not loaded): the
+/// cast 246's 1,707 ms seen in play (dev/TURN_BASED.md); a conjure clip's taken as a second (not
+/// read).
+const CAST_SECONDS: f32 = 1.707;
+const CONJURE_CLIP_SECONDS: f32 = 1.0;
+/// The projectile drawn: its radius in metres and the height above the feet it flies at (neither
+/// read).
+const PROJECTILE_RADIUS: f32 = 0.12;
+const PROJECTILE_HEIGHT: f32 = 1.4;
+
+/// A creature's use-ability command under way.
+#[derive(Component, Clone, Copy)]
+pub struct Casting {
+    command: u64,
+    ability: i32,
+    /// The target, OBJECT_INVALID for a ground target.
+    target: u32,
+    /// The ground target's place (the command's vector), the game's coordinates.
+    point: Vec3,
+    row: paragon_script::AbilityRow,
+    /// The distance between centres it is used from; none for the caster itself.
+    reach: Option<f32>,
+    /// Loops of the conjure's loop clip and that clip's row (`AbilityRow::conjure_loops`).
+    loops: i32,
+    loop_anim: Option<i32>,
+    flight: Option<paragon_script::Flight>,
+    started: f32,
+    goal: Option<Vec2>,
+    phase: CastPhase,
+}
+
+#[derive(Clone, Copy)]
+enum CastPhase {
+    Approach,
+    /// The conjure, until when, and when its loop clip takes over from its start.
+    Conjure {
+        until: f32,
+        loop_from: Option<(f32, AnimationNodeIndex)>,
+    },
+    /// The cast: when it strikes (or launches), and when it ends.
+    Cast {
+        impact_at: f32,
+        impacted: bool,
+        until: f32,
+    },
+}
+
+/// A projectile in flight (the engine's object made by the creature's slot 61, `0x006B6F60`).
+#[derive(Component)]
+pub struct Projectile {
+    caster: u32,
+    ability: i32,
+    target: u32,
+    from: Vec3,
+    to: Vec3,
+    flight: paragon_script::Flight,
+    launched: f32,
+    arrives: f32,
+    /// When it has struck: its target's health then, so the next frame (after the dispatcher has
+    /// run the impact) can say what it did.
+    struck: Option<Option<f32>>,
+}
+
+/// A depletable's current value as the scripts left it (PROPERTY_VALUE_CURRENT, 3), for the
+/// trace: 7 health, 8 mana or stamina.
+fn current_of(world: &World, object: u32, property: i32) -> Option<f32> {
+    world.get(object)?.properties.get(&(property, 3)).copied()
+}
+
+/// What an ability's frame needs besides the caster's own components.
+struct Abilities<'a> {
+    now: f32,
+    grid: Option<&'a crate::walk::Grid>,
+    world: &'a mut ScriptWorld,
+    install: &'a daolib_sys::Index,
+    cache: &'a mut ScriptCache,
+    talks: Option<&'a crate::dialogue::Talks>,
+    trace: &'a mut ScriptTrace,
+    log: bool,
+}
+
+/// A caster's own components for the frame: its clips and players where it has them.
+struct Caster<'a> {
+    at: &'a Transform,
+    walker: &'a mut crate::level::Walker,
+    performer: Option<&'a mut Performer>,
+    player: Option<&'a mut AnimationPlayer>,
+    transitions: Option<&'a mut AnimationTransitions>,
+}
+
+impl Caster<'_> {
+    /// The clip of an animation row and its length, where the creature has one loaded.
+    fn clip(&self, row: i32) -> Option<(AnimationNodeIndex, f32)> {
+        self.performer.as_ref()?.clips.get(&row).copied()
+    }
+
+    fn play(&mut self, node: AnimationNodeIndex, repeat: bool) {
+        if let (Some(player), Some(transitions)) = (self.player.as_deref_mut(), self.transitions.as_deref_mut()) {
+            let active = transitions.play(player, node, BLEND);
+            if repeat {
+                active.repeat();
+            }
+        }
+    }
+
+    /// Stopped where it is, its pause playing (a Performer's; the hero's walk.rs plays its own).
+    fn stand(&mut self) {
+        self.walker.path.clear();
+        self.walker.next = 0;
+        if let Some(pause) = self.performer.as_ref().map(|p| p.pause) {
+            self.play(pause, true);
+        }
+    }
+
+    fn face(&mut self, there: Vec3) {
+        let way = there.truncate() - self.at.translation.truncate();
+        if way.length_squared() > 1e-6 {
+            self.walker.facing = f32::atan2(-way.x, way.y);
+        }
+    }
+}
+
+impl Abilities<'_> {
+    fn say(&mut self, line: String) {
+        if self.log {
+            info!("{line}");
+        }
+        self.trace.push(line);
+    }
+
+    fn with<T>(&mut self, call: impl FnOnce(&mut paragon_script::Functions<'_>) -> T) -> T {
+        with_functions(self.world, self.install, self.cache, self.talks, call)
+    }
+
+    /// The use begun: the checks, then its state; or the command ended at once.
+    fn begin(&mut self, object: u32, command: &CommandData) -> Option<Casting> {
+        let now = self.now;
+        let ability = command.ints.first().copied().unwrap_or(0);
+        let target = command
+            .objects
+            .first()
+            .copied()
+            .unwrap_or(paragon_script::OBJECT_INVALID);
+        let float = |i: usize| command.floats.get(i).copied().unwrap_or(0.0);
+        let point = Vec3::new(float(0), float(1), float(2));
+        self.say(format!(
+            "{now:.2} s: object {object} begins command {USE_ABILITY} {:?} {:?}: ability {ability} at {target}",
+            command.ints, command.floats
+        ));
+        let checked = self.with(|f| {
+            let row = paragon_script::can_use(f, object, ability)?;
+            let reach = if target == object {
+                None
+            } else if row.range == 0 && f.world.get(target).is_some() {
+                Some(paragon_script::reach(f, object, target))
+            } else {
+                Some(f.data.and_then(|d| row.reach(d)).unwrap_or(paragon_script::MAX_RANGE))
+            };
+            let (loops, loop_anim, flight) = f.data.map_or((0, None, None), |d| {
+                (
+                    row.conjure_loops(d),
+                    row.conjure_loop_anim(d),
+                    paragon_script::Flight::read(d, row.projectile),
+                )
+            });
+            Ok((row, reach, loops, loop_anim, flight))
+        });
+        let (row, reach, loops, loop_anim, flight) = match checked {
+            Ok(c) => c,
+            Err(status) => {
+                self.world.0.complete(object, status);
+                self.say(format!(
+                    "{now:.2} s: object {object} may not use ability {ability}: {status}"
+                ));
+                return None;
+            }
+        };
+        Some(Casting {
+            command: command.id,
+            ability,
+            target,
+            point,
+            row,
+            reach,
+            loops,
+            loop_anim,
+            flight,
+            started: now,
+            goal: None,
+            phase: CastPhase::Approach,
+        })
+    }
+
+    /// The use ends with a status: the command completed if still the one under way.
+    fn end(&mut self, object: u32, state: &Casting, status: i32, body: &mut Caster<'_>) {
+        let current = self.world.0.get(object).and_then(|o| o.current.as_ref()).map(|c| c.id);
+        if current == Some(state.command) {
+            self.world.0.complete(object, status);
+        }
+        body.stand();
+        let now = self.now;
+        self.say(format!(
+            "{now:.2} s: object {object} ends ability {}: {status}",
+            state.ability
+        ));
+    }
+
+    /// Where the use is aimed: the target's place, else the ground point; none for a target gone
+    /// or dead.
+    fn aim(&self, state: &Casting) -> Option<Vec3> {
+        if state.target == paragon_script::OBJECT_INVALID {
+            return Some(state.point);
+        }
+        self.world
+            .0
+            .get(state.target)
+            .filter(|o| !o.dead)
+            .map(|o| Vec3::from_array(o.position))
+    }
+
+    /// One frame of a use: the state while it goes on, and the projectile it launched this frame.
+    fn carry_out(
+        &mut self,
+        object: u32,
+        mut state: Casting,
+        body: &mut Caster<'_>,
+    ) -> (Option<Casting>, Option<Projectile>) {
+        let now = self.now;
+        let current = self.world.0.get(object).and_then(|o| o.current.as_ref()).map(|c| c.id);
+        if current != Some(state.command) {
+            body.stand();
+            self.say(format!(
+                "{now:.2} s: object {object}'s ability {} is cleared",
+                state.ability
+            ));
+            return (None, None);
+        }
+        match state.phase {
+            CastPhase::Approach => self.approach(object, state, body),
+            CastPhase::Conjure { until, loop_from } => {
+                if let Some((from, node)) = loop_from
+                    && now >= from
+                {
+                    body.play(node, true);
+                    state.phase = CastPhase::Conjure { until, loop_from: None };
+                }
+                if now < until {
+                    return (Some(state), None);
+                }
+                self.cast(object, state, body)
+            }
+            CastPhase::Cast {
+                impact_at,
+                impacted,
+                until,
+            } => {
+                let mut launched = None;
+                if !impacted && now >= impact_at {
+                    launched = self.impact(object, &state, body);
+                    state.phase = CastPhase::Cast {
+                        impact_at,
+                        impacted: true,
+                        until,
+                    };
+                }
+                if now >= until {
+                    self.end(object, &state, SUCCESSFUL, body);
+                    return (None, launched);
+                }
+                (Some(state), launched)
+            }
+        }
+    }
+
+    /// The approach into range, then COMMAND_PENDING and the conjure.
+    fn approach(
+        &mut self,
+        object: u32,
+        mut state: Casting,
+        body: &mut Caster<'_>,
+    ) -> (Option<Casting>, Option<Projectile>) {
+        let now = self.now;
+        let (ability, target, point) = (state.ability, state.target, state.point.to_array());
+        let Some(there) = self.aim(&state) else {
+            self.end(object, &state, paragon_script::TARGET_DESTROYED, body);
+            return (None, None);
+        };
+        let here = body.at.translation;
+        if let Some(reach) = state.reach
+            && here.truncate().distance(there.truncate()) > reach
+        {
+            if now - state.started > APPROACH_SECONDS {
+                self.end(object, &state, TIMEOUT, body);
+                return (None, None);
+            }
+            let walked = body.walker.next >= body.walker.path.len();
+            let moved = state.goal.is_none_or(|g| g.distance(there.truncate()) > REPATH);
+            if walked || moved {
+                match self.grid.and_then(|g| g.0.find_path(here.truncate(), there.truncate())) {
+                    Some(path) if path.len() >= 2 => {
+                        if state.goal.is_none()
+                            && let Some((walk, rate)) = body.performer.as_ref().and_then(|p| p.walk)
+                            && let (Some(player), Some(transitions)) =
+                                (body.player.as_deref_mut(), body.transitions.as_deref_mut())
+                        {
+                            transitions.play(player, walk, BLEND).repeat().set_speed(rate);
+                        }
+                        state.goal = Some(there.truncate());
+                        body.walker.path = path;
+                        body.walker.next = 1;
+                    }
+                    _ => {
+                        self.end(object, &state, NO_PATH, body);
+                        return (None, None);
+                    }
+                }
+            }
+            return (Some(state), None);
+        }
+        // In range: stop, face (stand-in: at once), and ask the scripts.
+        body.stand();
+        body.face(there);
+        let mana = current_of(&self.world.0, object, 8);
+        let pending = self.with(|f| paragon_script::ability_pending(f, object, ability, target, point));
+        if let Err(status) = pending {
+            self.say(format!(
+                "{now:.2} s: object {object}: COMMAND_PENDING refuses ability {ability}"
+            ));
+            self.end(object, &state, status, body);
+            return (None, None);
+        }
+        self.say(format!(
+            "{now:.2} s: object {object}: COMMAND_PENDING allows ability {ability} (mana {mana:?})"
+        ));
+        // The conjure: its start clip, then its loop clip `loops` times.
+        let start = body.clip(state.row.conjure_anim);
+        let looped = state.loop_anim.and_then(|r| body.clip(r));
+        let command_time = self
+            .world
+            .0
+            .get(object)
+            .and_then(|o| o.current.as_ref())
+            .and_then(|c| c.floats.get(3).copied())
+            .unwrap_or(-1.0);
+        let seconds = if state.row.conjure_anim > 0 {
+            paragon_script::conjure_seconds(
+                start.map_or(CONJURE_CLIP_SECONDS, |c| c.1),
+                Some(looped.map_or(CONJURE_CLIP_SECONDS, |c| c.1)),
+                state.loops,
+                command_time,
+            )
+        } else {
+            command_time.max(0.0)
+        };
+        if seconds > 0.0 {
+            if let Some((node, _)) = start {
+                body.play(node, false);
+            }
+            let loop_from = match (start, looped) {
+                (Some((_, length)), Some((node, _))) if length < seconds => Some((now + length, node)),
+                _ => None,
+            };
+            self.say(format!(
+                "{now:.2} s: object {object} conjures ability {ability} for {seconds:.2} s"
+            ));
+            state.phase = CastPhase::Conjure {
+                until: now + seconds,
+                loop_from,
+            };
+            return (Some(state), None);
+        }
+        self.cast(object, state, body)
+    }
+
+    /// Sub-action 8: ABILITY_CAST_START, then the cast clip played (or none, the impact at once).
+    fn cast(
+        &mut self,
+        object: u32,
+        mut state: Casting,
+        body: &mut Caster<'_>,
+    ) -> (Option<Casting>, Option<Projectile>) {
+        let now = self.now;
+        let (ability, target, point) = (state.ability, state.target, state.point.to_array());
+        let mana = current_of(&self.world.0, object, 8);
+        if let Err(status) = self.with(|f| paragon_script::cast_start(f, object, ability, target, point)) {
+            self.end(object, &state, status, body);
+            return (None, None);
+        }
+        let after = current_of(&self.world.0, object, 8);
+        self.say(format!(
+            "{now:.2} s: object {object}: ABILITY_CAST_START {ability} on ability_core (mana {mana:?} -> {after:?})"
+        ));
+        let clip = (state.row.cast_anim > 0).then(|| body.clip(state.row.cast_anim));
+        let seconds = match clip {
+            Some(Some((node, length))) => {
+                body.play(node, false);
+                length
+            }
+            Some(None) => CAST_SECONDS,
+            None => 0.0,
+        };
+        self.say(format!(
+            "{now:.2} s: object {object} casts ability {ability} for {seconds:.2} s"
+        ));
+        state.phase = CastPhase::Cast {
+            impact_at: now + seconds * IMPACT_AT,
+            impacted: false,
+            until: now + seconds,
+        };
+        // With no cast clip, the impact and the end come in this same frame.
+        self.carry_out(object, state, body)
+    }
+
+    /// The cast's impact: a projectile launched, or CAST_IMPACT queued now.
+    fn impact(&mut self, object: u32, state: &Casting, body: &Caster<'_>) -> Option<Projectile> {
+        let now = self.now;
+        let (ability, target) = (state.ability, state.target);
+        let to = self.aim(state).unwrap_or(state.point);
+        if let Some(flight) = state.flight {
+            let point = to.to_array();
+            self.with(|f| paragon_script::projectile_launched(f, object, ability, target, point));
+            let from = body.at.translation;
+            let distance = from.truncate().distance(to.truncate());
+            let seconds = flight.seconds_to(distance);
+            self.say(format!(
+                "{now:.2} s: object {object} launches projectile {} of ability {ability} at {target}: {distance:.1} m, {seconds:.2} s",
+                state.row.projectile
+            ));
+            return Some(Projectile {
+                caster: object,
+                ability,
+                target,
+                from,
+                to,
+                flight,
+                launched: now,
+                arrives: now + seconds,
+                struck: None,
+            });
+        }
+        let health = current_of(&self.world.0, target, 7);
+        paragon_script::cast_impact(&mut self.world.0, object, ability, target, to.to_array(), &[]);
+        self.say(format!(
+            "{now:.2} s: object {object}: ABILITY_CAST_IMPACT {ability} queued at {target} (health {health:?})"
+        ));
+        None
+    }
+}
+
+/// The distance a projectile has flown after `t` seconds: the inverse of `Flight::seconds_to`,
+/// found by halving over the way to `total`.
+fn flown(flight: &paragon_script::Flight, t: f32, total: f32) -> f32 {
+    let (mut low, mut high) = (0.0, total);
+    for _ in 0..24 {
+        let mid = 0.5 * (low + high);
+        if flight.seconds_to(mid) < t {
+            low = mid;
+        } else {
+            high = mid;
+        }
+    }
+    low
+}
+
+/// Each creature's use-ability command carried out (S5: abilities), and each projectile flown.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn use_abilities(
+    time: Res<Time>,
+    grid: Option<Res<crate::walk::Grid>>,
+    mut world: ResMut<ScriptWorld>,
+    install: Res<crate::level::Install>,
+    mut cache: ResMut<ScriptCache>,
+    talks: Option<Res<crate::dialogue::Talks>>,
+    mut trace_lines: ResMut<ScriptTrace>,
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut casters: Query<(
+        Entity,
+        &ScriptObject,
+        &Transform,
+        &mut crate::level::Walker,
+        Option<&mut Performer>,
+        Option<&mut AnimationPlayer>,
+        Option<&mut AnimationTransitions>,
+        Option<&Casting>,
+        Option<&ChildOf>,
+    )>,
+    mut projectiles: Query<(Entity, &mut Projectile, &mut Transform), Without<ScriptObject>>,
+) {
+    let now = time.elapsed_secs();
+    let mut abilities = Abilities {
+        now,
+        grid: grid.as_deref(),
+        world: &mut world,
+        install: &install.0,
+        cache: &mut cache,
+        talks: talks.as_deref(),
+        trace: &mut trace_lines,
+        log: std::env::var_os("PARAGON_SCRIPT_TRACE").is_some(),
+    };
+    // The projectiles: each flies on, strikes on arriving, and says what it did the frame after.
+    for (entity, mut p, mut at) in &mut projectiles {
+        if let Some(health) = p.struck {
+            let after = current_of(&abilities.world.0, p.target, 7);
+            let line = format!(
+                "{now:.2} s: projectile of ability {} struck {}: health {health:?} -> {after:?}",
+                p.ability, p.target
+            );
+            abilities.say(line);
+            commands.entity(entity).despawn();
+            continue;
+        }
+        let t = now - p.launched;
+        let total = p.from.truncate().distance(p.to.truncate()).max(1e-3);
+        let along = (flown(&p.flight, t, total) / total).min(1.0);
+        at.translation = p.from.lerp(p.to, along) + Vec3::Z * PROJECTILE_HEIGHT;
+        if now >= p.arrives {
+            let health = current_of(&abilities.world.0, p.target, 7);
+            paragon_script::cast_impact(
+                &mut abilities.world.0,
+                p.caster,
+                p.ability,
+                p.target,
+                p.to.to_array(),
+                &[],
+            );
+            let line = format!(
+                "{now:.2} s: projectile of ability {} arrives at {}: ABILITY_CAST_IMPACT queued (at {:.1} m/s)",
+                p.ability,
+                p.target,
+                p.flight.speed_at(t)
+            );
+            abilities.say(line);
+            p.struck = Some(health);
+            at.scale = Vec3::ZERO;
+        }
+    }
+    for (entity, object, at, mut walker, performer, player, transitions, casting, parent) in &mut casters {
+        let object = object.0;
+        let state = match casting {
+            Some(c) => *c,
+            None => {
+                // The hero takes a use from its queue itself (carry_out does not run its
+                // commands); a placed creature's carry_out has taken it as current already.
+                let front = abilities
+                    .world
+                    .0
+                    .get(object)
+                    .filter(|o| o.current.is_none())
+                    .and_then(|o| o.commands.front())
+                    .map(|c| c.kind);
+                if front == Some(USE_ABILITY) {
+                    abilities.world.0.start_next(object);
+                }
+                let Some(command) = abilities
+                    .world
+                    .0
+                    .get(object)
+                    .and_then(|o| o.current.clone())
+                    .filter(|c| c.kind == USE_ABILITY)
+                else {
+                    continue;
+                };
+                let Some(state) = abilities.begin(object, &command) else {
+                    continue;
+                };
+                state
+            }
+        };
+        let mut body = Caster {
+            at,
+            walker: &mut walker,
+            performer: performer.map(Mut::into_inner),
+            player: player.map(Mut::into_inner),
+            transitions: transitions.map(Mut::into_inner),
+        };
+        let (left, launched) = abilities.carry_out(object, state, &mut body);
+        match left {
+            Some(s) => _ = commands.entity(entity).insert(s),
+            None => _ = commands.entity(entity).remove::<Casting>(),
+        }
+        if let Some(p) = launched {
+            let mesh = meshes.add(Sphere::new(PROJECTILE_RADIUS));
+            let material = materials.add(StandardMaterial {
+                base_color: Color::srgb(0.6, 0.7, 1.0),
+                emissive: LinearRgba::rgb(4.0, 6.0, 12.0),
+                unlit: true,
+                ..default()
+            });
+            let start = Transform::from_translation(p.from + Vec3::Z * PROJECTILE_HEIGHT);
+            let mut spawned = commands.spawn((
+                Name::new("projectile"),
+                p,
+                start,
+                Mesh3d(mesh),
+                MeshMaterial3d(material),
+            ));
+            if let Some(parent) = parent {
+                spawned.insert(ChildOf(parent.parent()));
+            }
+        }
     }
 }
 

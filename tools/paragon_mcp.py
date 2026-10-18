@@ -122,7 +122,9 @@ TOOLS = {
         forward("paragon/command"),
         "Give a creature (tag) a command: kind move|jump with to [x, y]; turn with facing (degrees); play "
         "with animation (a row of the animation tables) and loops; wait with seconds; attack with target "
-        "(the tag of the creature to swing at once, as CommandAttack). clear: empty its queue first.",
+        "(the tag of the creature to swing at once, as CommandAttack); ability with ability (an abi_base ID, "
+        "e.g. 200254 Arcane Bolt) and target (a tag) or to [x, y] (a ground target), as CommandUseAbility. "
+        "clear: empty its queue first.",
         {
             "tag": "string",
             "kind": "string",
@@ -132,6 +134,7 @@ TOOLS = {
             "loops": "number",
             "seconds": "number",
             "target": "string",
+            "ability": "number",
             "clear": "boolean",
         },
     ),
