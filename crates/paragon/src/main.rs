@@ -17,6 +17,7 @@ mod cutscene;
 mod dialogue;
 mod doors;
 mod follow;
+mod frame;
 mod grade;
 mod hud;
 mod interact;
@@ -121,6 +122,7 @@ fn main() -> AppExit {
         material::DaoMaterialPlugin,
         render_path::RenderPathPlugin,
         grade::GradePlugin,
+        frame::FramePlugin,
         walk::WalkPlugin,
         scripting::ScriptPlugin,
         dialogue::DialoguePlugin,

@@ -61,6 +61,8 @@ pub struct AreaLook {
     pub glow: f32,
     /// The sky's constants, where the level has a sky dome.
     pub sky: Option<crate::material::DaoSkyParams>,
+    /// The frame effects before the grade (da_bloom, da_fade), for the vanilla path.
+    pub frame: Option<crate::frame::GameFrameEffects>,
 }
 
 /// A mesh's vanilla material: the game's shader where its family is ported, a stand-in otherwise.
@@ -186,7 +188,11 @@ fn set_up_cameras(
                         DistanceFog,
                     )>()
                     .insert((Tonemapping::None, Msaa::Sample4));
-                // The game's own grade, the area's matrix and curve, last.
+                // The game's frame effects, then its own grade, the area's matrix and curve, last.
+                match look.frame {
+                    Some(frame) => camera.insert(frame),
+                    None => camera.remove::<crate::frame::GameFrameEffects>(),
+                };
                 match grade.0 {
                     Some(grade) => camera.insert(grade),
                     None => camera.remove::<GameGrade>(),
@@ -204,7 +210,7 @@ fn set_up_cameras(
                     }),
                     None => camera.remove::<DistanceFog>(),
                 };
-                camera.remove::<GameGrade>();
+                camera.remove::<(GameGrade, crate::frame::GameFrameEffects)>();
                 camera.insert((
                     Hdr,
                     Tonemapping::TonyMcMapface,

@@ -1263,8 +1263,8 @@ fn room_lights(
 }
 
 /// What a level's layout says of its look: its sun (where its colour is not black), its fog (the
-/// atmosphere's AtmoFogColor, AtmoFogIntensity and AtmoFogCap, where the intensity is not 0) and its
-/// glow (da_bloom's GlowIntensity).
+/// atmosphere's AtmoFogColor, AtmoFogIntensity and AtmoFogCap, where the intensity is not 0), its
+/// glow (da_bloom's GlowIntensity) and its frame effects.
 fn area_look(layout: &LevelLayout) -> AreaLook {
     let colour = Vec3::new(layout.sun_colour[0], layout.sun_colour[1], layout.sun_colour[2]);
     let sun = (colour.max_element() > 0.0).then(|| (Vec3::from_array(layout.sun_direction), colour));
@@ -1288,7 +1288,13 @@ fn area_look(layout: &LevelLayout) -> AreaLook {
         let value = |name: &str| layout.atmosphere(name).map(<[f32]>::to_vec);
         crate::material::sky_params(&value, Vec3::from_array(layout.sun_direction))
     });
-    AreaLook { sun, fog, glow, sky }
+    AreaLook {
+        sun,
+        fog,
+        glow,
+        sky,
+        frame: crate::frame::GameFrameEffects::of_layout(layout),
+    }
 }
 
 /// The level's sun as Bevy's directional light, for the enhanced path: as bright on a surface
