@@ -129,6 +129,7 @@ struct dl_character
     std::int32_t appearance = 0;
     std::int32_t gender = 1;
     std::string model, prefix, headMorph, neck, helmet;
+    std::string headModels[4];
     std::vector<std::string> body;
     std::vector<std::int32_t> slots;
     std::vector<std::string> weapons, sheathed, drawn;
@@ -1883,6 +1884,10 @@ extern "C"
             out->prefix = Utf8(resolved->prefix);
             out->headMorph = resolved->headMorph;
             out->neck = Utf8(resolved->head.neck);
+            out->headModels[0] = Utf8(resolved->head.faceModel);
+            out->headModels[1] = Utf8(resolved->head.eyesModel);
+            out->headModels[2] = Utf8(resolved->head.hairModel);
+            out->headModels[3] = Utf8(resolved->head.beardModel);
             out->helmet = Utf8(resolved->head.helmet);
             for (const auto &part : resolved->body)
             {
@@ -1964,6 +1969,11 @@ extern "C"
         *material = item.material;
         *tint_override = item.tintOverride;
         return 1;
+    }
+
+    const char *dl_character_head_model(const dl_character *character, uint32_t part)
+    {
+        return part < 4 ? character->headModels[part].c_str() : "";
     }
 
     const char *dl_character_neck(const dl_character *character)

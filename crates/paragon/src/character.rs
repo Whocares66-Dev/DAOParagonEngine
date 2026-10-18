@@ -119,6 +119,21 @@ pub fn assemble(install: &Index, utc: &str) -> Result<CharacterParts, String> {
     if parts.skeleton.is_none() {
         parts.notes.push("no chest part".into());
     }
+    // A creature without a head morph: its head's parts from its template (core's Head, from
+    // the PartList), each the helmet leaves: face, eyes, hair, beard.
+    if resolved.head_morph.is_empty() {
+        let kept = [
+            resolved.face && !resolved.full_face,
+            true,
+            resolved.hair,
+            resolved.beard,
+        ];
+        for (name, keep) in resolved.head_models.iter().zip(kept) {
+            if keep && let Some(found) = model(name, &mut parts) {
+                parts.pieces.push(found);
+            }
+        }
+    }
     if !resolved.head_morph.is_empty() {
         match install.read(&resolved.head_morph).and_then(|b| Morph::parse(&b)) {
             Ok(mut morph) => {

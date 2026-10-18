@@ -277,6 +277,7 @@ pub mod ffi {
             tint_override: *mut i32,
         ) -> i32;
         pub fn dl_character_neck(character: *const Character) -> *const c_char;
+        pub fn dl_character_head_model(character: *const Character, part: u32) -> *const c_char;
         pub fn dl_character_helmet(character: *const Character) -> *const c_char;
         pub fn dl_character_head_flags(character: *const Character) -> u32;
         pub fn dl_character_weapon_count(character: *const Character) -> u32;
@@ -1400,6 +1401,8 @@ pub struct Resolved {
     /// Each body part's item's material and tint override; None for a bare part.
     pub body_items: Vec<Option<(i32, i32)>>,
     pub neck: String,
+    /// A creature without a head morph: its face, eyes, hair and beard models ("" for none).
+    pub head_models: [String; 4],
     pub helmet: String,
     pub full_face: bool,
     pub face: bool,
@@ -1435,6 +1438,7 @@ impl Resolved {
                 })
                 .collect(),
             neck: text(unsafe { ffi::dl_character_neck(raw) }),
+            head_models: std::array::from_fn(|i| text(unsafe { ffi::dl_character_head_model(raw, i as u32) })),
             helmet: text(unsafe { ffi::dl_character_helmet(raw) }),
             full_face: flags & 1 != 0,
             face: flags & 2 != 0,

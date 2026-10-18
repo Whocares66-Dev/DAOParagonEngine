@@ -307,6 +307,9 @@ extern "C"
     int dl_character_weapon_item(const dl_character *character, uint32_t at, int32_t *material,
                                  int32_t *tint_override);
     const char *dl_character_neck(const dl_character *character);
+    // A head part's model for a creature without a head morph (core's Head: its template's
+    // PartList rows of apr_base's head worksheets): 0 face, 1 eyes, 2 hair, 3 beard; "" for none.
+    const char *dl_character_head_model(const dl_character *character, uint32_t part);
     const char *dl_character_helmet(const dl_character *character);
     // Bits: 1 full face, 2 face, 4 hair, 8 beard, 16 lashes.
     uint32_t dl_character_head_flags(const dl_character *character);
