@@ -2412,6 +2412,51 @@ extern "C"
         return image.width;
     }
 
+    // A template's models resolved: its items read from the install, the merged tables.
+    static dl_character *ResolvedOf(const dl_index *index, const core::character::Template &creature)
+    {
+        const core::character::ItemOfName itemOf = [&](std::string_view item) -> std::optional<core::character::Item> {
+            const auto *copies = index->index->Find(std::string(item) + ".uti");
+            const auto read = copies && !copies->empty() ? index->index->Read(copies->front()) : std::nullopt;
+            if (!read)
+                return std::nullopt;
+            const auto uti = core::gff3::File::Parse(*read);
+            return uti ? core::character::ItemOf(*uti) : std::nullopt;
+        };
+        const core::character::TableOf tableOf = [&](std::int64_t table) { return MergedOf(index, table); };
+        auto resolved = core::character::Resolve(creature, itemOf, tableOf);
+        if (!resolved)
+        {
+            Fail("the template's appearance has no row of apr_base");
+            return nullptr;
+        }
+        auto out = std::make_unique<dl_character>();
+        out->appearance = creature.appearance;
+        out->gender = creature.gender;
+        out->model = Utf8(resolved->model);
+        out->prefix = Utf8(resolved->prefix);
+        out->headMorph = resolved->headMorph;
+        out->neck = Utf8(resolved->head.neck);
+        out->headModels[0] = Utf8(resolved->head.faceModel);
+        out->headModels[1] = Utf8(resolved->head.eyesModel);
+        out->headModels[2] = Utf8(resolved->head.hairModel);
+        out->headModels[3] = Utf8(resolved->head.beardModel);
+        out->helmet = Utf8(resolved->head.helmet);
+        for (const auto &part : resolved->body)
+        {
+            out->body.push_back(Utf8(part.model));
+            out->slots.push_back(static_cast<std::int32_t>(part.slot));
+        }
+        for (const auto &weapon : resolved->weapons)
+        {
+            out->weapons.push_back(Utf8(weapon.model));
+            out->sheathed.push_back(Utf8(weapon.sheathed));
+            out->drawn.push_back(Utf8(weapon.drawn));
+        }
+        out->character = std::move(*resolved);
+        return out.release();
+    }
+
     dl_character *dl_character_resolve(const dl_index *index, const uint8_t *utc, size_t len)
     {
         return Guard([&]() -> dl_character * {
@@ -2428,46 +2473,29 @@ extern "C"
                 Fail("not a creature template");
                 return nullptr;
             }
-            const core::character::ItemOfName itemOf = [&](std::string_view item) -> std::optional<core::character::Item> {
-                const auto *copies = index->index->Find(std::string(item) + ".uti");
-                const auto read = copies && !copies->empty() ? index->index->Read(copies->front()) : std::nullopt;
-                if (!read)
-                    return std::nullopt;
-                const auto uti = core::gff3::File::Parse(*read);
-                return uti ? core::character::ItemOf(*uti) : std::nullopt;
-            };
-            const core::character::TableOf tableOf = [&](std::int64_t table) { return MergedOf(index, table); };
-            auto resolved = core::character::Resolve(*creature, itemOf, tableOf);
-            if (!resolved)
-            {
-                Fail("the template's appearance has no row of apr_base");
-                return nullptr;
-            }
-            auto out = std::make_unique<dl_character>();
-            out->appearance = creature->appearance;
-            out->gender = creature->gender;
-            out->model = Utf8(resolved->model);
-            out->prefix = Utf8(resolved->prefix);
-            out->headMorph = resolved->headMorph;
-            out->neck = Utf8(resolved->head.neck);
-            out->headModels[0] = Utf8(resolved->head.faceModel);
-            out->headModels[1] = Utf8(resolved->head.eyesModel);
-            out->headModels[2] = Utf8(resolved->head.hairModel);
-            out->headModels[3] = Utf8(resolved->head.beardModel);
-            out->helmet = Utf8(resolved->head.helmet);
-            for (const auto &part : resolved->body)
-            {
-                out->body.push_back(Utf8(part.model));
-                out->slots.push_back(static_cast<std::int32_t>(part.slot));
-            }
-            for (const auto &weapon : resolved->weapons)
-            {
-                out->weapons.push_back(Utf8(weapon.model));
-                out->sheathed.push_back(Utf8(weapon.sheathed));
-                out->drawn.push_back(Utf8(weapon.drawn));
-            }
-            out->character = std::move(*resolved);
-            return out.release();
+            return ResolvedOf(index, *creature);
+        });
+    }
+
+    dl_character *dl_character_resolve_fields(const dl_index *index, const dl_character_fields *fields)
+    {
+        return Guard([&]() -> dl_character * {
+            core::character::Template creature;
+            creature.appearance = fields->appearance;
+            creature.gender = static_cast<std::uint8_t>(fields->gender);
+            creature.headMorph = fields->head_morph ? fields->head_morph : "";
+            creature.hairColor = fields->hair_color;
+            creature.skinTint = fields->skin_tint;
+            creature.eyesColor = fields->eyes_color;
+            creature.bodyTint = fields->body_tint;
+            creature.bodyTintMask = fields->body_tint_mask;
+            creature.tattooTint = fields->tattoo_tint;
+            creature.tattoo = fields->tattoo;
+            for (std::size_t i = 0; i < creature.headRows.size(); ++i)
+                creature.headRows[i] = fields->head_rows[i];
+            for (std::uint32_t i = 0; i < fields->equipment_count; ++i)
+                creature.equipment.push_back({fields->slots[i], fields->items[i] ? fields->items[i] : ""});
+            return ResolvedOf(index, creature);
         });
     }
 

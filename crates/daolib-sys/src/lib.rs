@@ -74,6 +74,24 @@ pub mod ffi {
     pub type Plot = Opaque;
 
     #[repr(C)]
+    pub struct CharacterFields {
+        pub appearance: i32,
+        pub gender: i32,
+        pub head_morph: *const c_char,
+        pub hair_color: i32,
+        pub skin_tint: i32,
+        pub eyes_color: i32,
+        pub body_tint: i32,
+        pub body_tint_mask: i32,
+        pub tattoo_tint: i32,
+        pub tattoo: i32,
+        pub head_rows: [u8; 6],
+        pub equipment_count: u32,
+        pub slots: *const i32,
+        pub items: *const *const c_char,
+    }
+
+    #[repr(C)]
     #[derive(Clone, Copy, Debug, Default)]
     pub struct NcsInstruction {
         pub offset: u32,
@@ -361,6 +379,7 @@ pub mod ffi {
         pub fn dl_cube_pictures(cube: *const Cube) -> u32;
         pub fn dl_cube_picture(cube: *const Cube, face: u32, picture: u32, rgba: *mut *const u8) -> u32;
         pub fn dl_character_resolve(index: *const Index, utc: *const u8, len: usize) -> *mut Character;
+        pub fn dl_character_resolve_fields(index: *const Index, fields: *const CharacterFields) -> *mut Character;
         pub fn dl_character_free(character: *mut Character);
         pub fn dl_character_is_parts(character: *const Character) -> i32;
         pub fn dl_character_appearance(character: *const Character) -> i32;
@@ -2011,6 +2030,27 @@ pub struct ResolvedWeapon {
     pub tint_override: i32,
 }
 
+/// What a creature template says of how the creature looks (core's character::Template), for
+/// resolving one the scripts have changed.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Look {
+    pub appearance: i32,
+    pub gender: i32,
+    /// A .mor with its extension, or empty.
+    pub head_morph: String,
+    pub hair_color: i32,
+    pub skin_tint: i32,
+    pub eyes_color: i32,
+    pub body_tint: i32,
+    pub body_tint_mask: i32,
+    pub tattoo_tint: i32,
+    pub tattoo: i32,
+    /// Face, eyes, hair, beard, neck and lashes' rows of their worksheets; 0xFF for none.
+    pub head_rows: [u8; 6],
+    /// Each item's inventory slot (INVENTORY_SLOT_*) and .uti name without its extension.
+    pub equipment: Vec<(i32, String)>,
+}
+
 /// A creature's models as the engine assembles them (core's character::Resolve, DAOLib #161):
 /// names lower case, without the level of detail's "_0".
 #[derive(Clone, Debug, Default)]
@@ -2042,7 +2082,40 @@ pub struct Resolved {
 impl Resolved {
     /// The creature a template's bytes (.utc) describe, its items and tables read from `index`.
     pub fn resolve(index: &Index, utc: &[u8]) -> Result<Self> {
-        let raw = unsafe { ffi::dl_character_resolve(index.0, utc.as_ptr(), utc.len()) };
+        Self::of(unsafe { ffi::dl_character_resolve(index.0, utc.as_ptr(), utc.len()) })
+    }
+
+    /// The same from a template's fields, for a creature the scripts have changed (the hero after
+    /// character creation).
+    pub fn resolve_look(index: &Index, look: &Look) -> Result<Self> {
+        let morph = c_text(&look.head_morph)?;
+        let names = look
+            .equipment
+            .iter()
+            .map(|(_, item)| c_text(item))
+            .collect::<Result<Vec<_>>>()?;
+        let pointers: Vec<*const c_char> = names.iter().map(|n| n.as_ptr()).collect();
+        let slots: Vec<i32> = look.equipment.iter().map(|(slot, _)| *slot).collect();
+        let fields = ffi::CharacterFields {
+            appearance: look.appearance,
+            gender: look.gender,
+            head_morph: morph.as_ptr(),
+            hair_color: look.hair_color,
+            skin_tint: look.skin_tint,
+            eyes_color: look.eyes_color,
+            body_tint: look.body_tint,
+            body_tint_mask: look.body_tint_mask,
+            tattoo_tint: look.tattoo_tint,
+            tattoo: look.tattoo,
+            head_rows: look.head_rows,
+            equipment_count: slots.len() as u32,
+            slots: slots.as_ptr(),
+            items: pointers.as_ptr(),
+        };
+        Self::of(unsafe { ffi::dl_character_resolve_fields(index.0, &fields) })
+    }
+
+    fn of(raw: *mut ffi::Character) -> Result<Self> {
         if raw.is_null() {
             return Err(last_error());
         }

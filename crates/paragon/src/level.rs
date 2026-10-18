@@ -1721,6 +1721,7 @@ fn spawn_creature(
     bindposes: &mut Assets<SkinnedMeshInverseBindposes>,
     parent: Entity,
     file: &str,
+    look: Option<&daolib_sys::Look>,
     lighting: &ObjectLighting,
     animated_by: Option<Entity>,
 ) -> Creature {
@@ -1734,8 +1735,16 @@ fn spawn_creature(
     let mut models = vec![file.to_owned()];
     // How many of the models are the body's; the head's parts follow.
     let mut body = usize::MAX;
-    if install.read(&format!("{file}.utc")).is_ok() {
-        match crate::character::assemble(install, file) {
+    // Or, given its looks as the scripts left them, from those.
+    let parts = match look {
+        Some(look) => Some(crate::character::assemble_look(install, look)),
+        None => install
+            .read(&format!("{file}.utc"))
+            .is_ok()
+            .then(|| crate::character::assemble(install, file)),
+    };
+    if let Some(parts) = parts {
+        match parts {
             Ok(parts) => {
                 info!("{file}: {parts:?}");
                 for (model, tint) in &parts.tints {
@@ -2056,6 +2065,7 @@ pub fn spawn_area(
             &mut bindposes,
             entity,
             &placed.template,
+            None,
             &lighting,
             Some(entity),
         );
@@ -2288,7 +2298,20 @@ pub fn spawn_character(
     let Some(start) = start else { return };
     let (row, column) = grid.cell_of(start);
     let at = start.extend(grid.height(row, column));
-    let file = std::env::var("PARAGON_CHARACTER").unwrap_or_else(|_| "hm_arm_hvya_0".into());
+    // PARAGON_CHARACTER's model or template, else the hero as character creation made it, else a
+    // stand-in.
+    let chosen = std::env::var("PARAGON_CHARACTER").ok();
+    let hero_look = chosen
+        .is_none()
+        .then(|| script_world.as_ref().and_then(|w| crate::character::hero_look(&w.0)))
+        .flatten();
+    let file = chosen.unwrap_or_else(|| {
+        if hero_look.is_some() {
+            "hero".into()
+        } else {
+            "hm_arm_hvya_0".into()
+        }
+    });
     let walk_file = std::env::var("PARAGON_WALK").unwrap_or_else(|_| "mov.walkf.ani".into());
     let walk = install.0.read(&walk_file).and_then(|b| daolib_sys::Clip::parse(&b));
     let (lamps, fills_from) = level_lights
@@ -2338,6 +2361,7 @@ pub fn spawn_character(
         &mut bindposes,
         walker,
         &file,
+        hero_look.as_ref(),
         &lighting,
         Some(walker),
     );

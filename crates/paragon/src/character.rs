@@ -7,7 +7,7 @@
 //! of the same until core read it. The head's own models are its morph's (the template's
 //! HeadMorph), filtered here by what the helmet leaves.
 
-use daolib_sys::{Index, Morph, Resolved};
+use daolib_sys::{Index, Look, Morph, Resolved};
 
 /// What a character is drawn with.
 #[derive(Debug, Default)]
@@ -57,6 +57,39 @@ pub fn assemble(install: &Index, utc: &str) -> Result<CharacterParts, String> {
         .read(&format!("{utc}.utc"))
         .map_err(|e| format!("{utc}.utc: {e}"))?;
     let resolved = Resolved::resolve(install, &bytes).map_err(|e| format!("{utc}: {e}"))?;
+    Ok(parts_of(install, &resolved))
+}
+
+/// The models a creature is drawn with from its template's fields as the scripts left them (the
+/// hero after character creation).
+pub fn assemble_look(install: &Index, look: &Look) -> Result<CharacterParts, String> {
+    let resolved = Resolved::resolve_look(install, look).map_err(|e| format!("{look:?}: {e}"))?;
+    Ok(parts_of(install, &resolved))
+}
+
+/// The hero's looks as the script world has them: its appearance (the race's, Chargen_SelectRace)
+/// and gender, and the head the appearance scene resets to, no morph and the face, eyes and hair
+/// rows 1 (DAOLib dev/CHARGEN.md), as the scene is not offered yet; none before a race is chosen.
+/// Its equipment is not given: items are not objects of the world yet.
+pub fn hero_look(world: &paragon_script::World) -> Option<Look> {
+    let hero = world.get(world.hero())?;
+    (hero.appearance > 0).then(|| Look {
+        appearance: hero.appearance,
+        gender: hero.state.get("gender").copied().unwrap_or(1),
+        head_morph: String::new(),
+        hair_color: 0,
+        skin_tint: 0,
+        eyes_color: 0,
+        body_tint: 0,
+        body_tint_mask: 0,
+        tattoo_tint: 0,
+        tattoo: 0,
+        head_rows: [1, 1, 1, 0xFF, 0xFF, 0xFF],
+        equipment: Vec::new(),
+    })
+}
+
+fn parts_of(install: &Index, resolved: &Resolved) -> CharacterParts {
     let mut parts = CharacterParts {
         appearance: Some(resolved.appearance),
         gender: resolved.gender,
@@ -72,8 +105,8 @@ pub fn assemble(install: &Index, utc: &str) -> Result<CharacterParts, String> {
     if !resolved.parts {
         // One model, its head morph's parts over it where it has one (the classroom's children).
         parts.skeleton = model(&resolved.model, &mut parts);
-        head_morph(install, &resolved, &mut parts);
-        return Ok(parts);
+        head_morph(install, resolved, &mut parts);
+        return parts;
     }
     // The tint file an item's material or tint override names.
     let tint_of = |material: i32, tint_override: i32| -> Option<String> {
@@ -136,8 +169,8 @@ pub fn assemble(install: &Index, utc: &str) -> Result<CharacterParts, String> {
             }
         }
     }
-    head_morph(install, &resolved, &mut parts);
-    Ok(parts)
+    head_morph(install, resolved, &mut parts);
+    parts
 }
 
 /// The head's morph: its parts' models (those the helmet leaves) and vertices.

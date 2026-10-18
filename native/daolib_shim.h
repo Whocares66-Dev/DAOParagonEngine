@@ -329,6 +329,22 @@ extern "C"
     // template's bytes (.utc), its items read from the install and the merged tables. Names are
     // lower case without the level of detail's "_0".
     dl_character *dl_character_resolve(const dl_index *index, const uint8_t *utc, size_t len);
+    // The same from a template's fields, for a creature the scripts have changed (the hero after
+    // character creation): its appearance, gender, head morph (a .mor with its extension, or
+    // empty), tints, head rows (face, eyes, hair, beard, neck, lashes; 0xFF for none) and
+    // equipment (each item's inventory slot and .uti name without its extension).
+    typedef struct dl_character_fields
+    {
+        int32_t appearance;
+        int32_t gender;
+        const char *head_morph;
+        int32_t hair_color, skin_tint, eyes_color, body_tint, body_tint_mask, tattoo_tint, tattoo;
+        uint8_t head_rows[6];
+        uint32_t equipment_count;
+        const int32_t *slots;
+        const char *const *items;
+    } dl_character_fields;
+    dl_character *dl_character_resolve_fields(const dl_index *index, const dl_character_fields *fields);
     void dl_character_free(dl_character *character);
     int dl_character_is_parts(const dl_character *character); // 1 for a humanoid built from parts
     int32_t dl_character_appearance(const dl_character *character);
