@@ -180,6 +180,19 @@ impl Functions<'_> {
             }
             return Ok(());
         }
+        if command == 647 {
+            // LoadCutscene(rCutscene, oPlayer, bPlayImmediately, aTags, aReplacements,
+            // bActorsHaveWeapons): the cutscene is loaded and plays at once, in GM_CUTSCENE (5),
+            // PlayCutscene doing nothing after (DAOLib dev/CUTSCENES.md); the host plays it and runs
+            // its end script.
+            let cutscene = m.pop_string()?.to_string();
+            for _ in 0..5 {
+                m.pop()?;
+            }
+            self.world.interface.game_mode = 5;
+            self.world.cutscene = Some(cutscene);
+            return Ok(());
+        }
         if let Some(&(_, args, name)) = GUIS.iter().find(|g| g.0 == command) {
             // The first argument, where it is a name, says which (the movie, the cutscene, ...).
             let mut what = String::new();

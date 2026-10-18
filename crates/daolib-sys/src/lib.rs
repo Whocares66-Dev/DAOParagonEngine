@@ -59,6 +59,7 @@ pub mod ffi {
     pub type Campaign = Opaque;
     pub type Conversation = Opaque;
     pub type Talk = Opaque;
+    pub type Cutscene = Opaque;
 
     #[repr(C)]
     pub struct PlotCheck {
@@ -291,6 +292,13 @@ pub mod ffi {
         pub fn dl_conversation_child(conversation: *const Conversation, at: u32, child: u32) -> u32;
         pub fn dl_conversation_start_count(conversation: *const Conversation) -> u32;
         pub fn dl_conversation_start(conversation: *const Conversation, at: u32) -> u32;
+        pub fn dl_cutscene_parse(data: *const u8, len: usize) -> *mut Cutscene;
+        pub fn dl_cutscene_free(cutscene: *mut Cutscene);
+        pub fn dl_cutscene_end_script(cutscene: *const Cutscene) -> *const c_char;
+        pub fn dl_cutscene_area(cutscene: *const Cutscene) -> *const c_char;
+        pub fn dl_cutscene_run_time(cutscene: *const Cutscene) -> f32;
+        pub fn dl_cutscene_area_required(cutscene: *const Cutscene) -> i32;
+        pub fn dl_cutscene_actor_count(cutscene: *const Cutscene) -> u32;
         pub fn dl_talk_parse(data: *const u8, len: usize) -> *mut Talk;
         pub fn dl_talk_free(talk: *mut Talk);
         pub fn dl_talk_string(talk: *mut Talk, id: u32, found: *mut i32) -> *const c_char;
@@ -1608,6 +1616,35 @@ impl Conversation {
             .collect();
         unsafe { ffi::dl_conversation_free(raw) };
         Ok(Self { lines, starts })
+    }
+}
+
+/// A cutscene (core's cutscene::CutsceneOf, a .cut): the script run when it ends or is skipped, its
+/// length, its area (and whether one must be current), and how many actors it has.
+#[derive(Clone, Debug)]
+pub struct Cutscene {
+    pub end_script: String,
+    pub run_time: f32,
+    pub area: String,
+    pub area_required: bool,
+    pub actors: u32,
+}
+
+impl Cutscene {
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
+        let raw = unsafe { ffi::dl_cutscene_parse(bytes.as_ptr(), bytes.len()) };
+        if raw.is_null() {
+            return Err(last_error());
+        }
+        let out = Self {
+            end_script: text(unsafe { ffi::dl_cutscene_end_script(raw) }),
+            run_time: unsafe { ffi::dl_cutscene_run_time(raw) },
+            area: text(unsafe { ffi::dl_cutscene_area(raw) }),
+            area_required: unsafe { ffi::dl_cutscene_area_required(raw) } != 0,
+            actors: unsafe { ffi::dl_cutscene_actor_count(raw) },
+        };
+        unsafe { ffi::dl_cutscene_free(raw) };
+        Ok(out)
     }
 }
 
