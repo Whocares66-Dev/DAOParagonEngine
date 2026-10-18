@@ -130,6 +130,106 @@ pub fn run_now(
     Ok(machine.stack().first().and_then(paragon_script::Value::int))
 }
 
+/// Runs an object's script on an event at once (not queued), as the engine does for the character
+/// creation screen's events (CScriptEvent run on the module, DAOLib dev/CHARGEN.md): the log the
+/// scripts wrote. Events they queue in turn are left for the dispatcher.
+pub fn event_now(
+    world: &mut ScriptWorld,
+    install: &daolib_sys::Index,
+    cache: &mut ScriptCache,
+    talks: Option<&crate::dialogue::Talks>,
+    target: u32,
+    event: paragon_script::EventData,
+) -> Result<Vec<String>, String> {
+    use paragon_script::Scripts as _;
+    let name = world.0.get(target).map(|o| o.script.clone()).unwrap_or_default();
+    if name.is_empty() {
+        return Err(format!("object {target} has no script"));
+    }
+    let mut scripts = InstallScripts {
+        install,
+        cache: &mut cache.0,
+    };
+    let script = scripts.load(&name).ok_or_else(|| format!("no script {name}"))?;
+    let data = InstallData::new(install, talks);
+    let mut functions = paragon_script::Functions::new(&mut world.0);
+    functions.scripts = Some(&mut scripts);
+    functions.data = Some(&data);
+    let result = paragon_script::run_event(&mut functions, &script, target, event);
+    let log = std::mem::take(&mut functions.log);
+    result.map_err(|e| e.to_string())?;
+    Ok(log)
+}
+
+/// A character made as the character creation screen makes one (DAOLib dev/CHARGEN.md, lib-agent-2's
+/// reading of GUICharGen): each choice an event run at once on the module, the module its creator
+/// and the hero object 0, in the screen's order: start, gender, race, class, background, voice,
+/// attributes, abilities, name, end. sys_chargen (through sp_module and module_core) applies each
+/// to the hero; its end sends the module MODULE_CHARGEN_DONE, whose Campaign_ChargenDone asks for the
+/// origin's area (World.area_transition) once the dispatcher delivers it.
+pub struct Chargen {
+    pub gender: i32,
+    /// RACE_*: 1 dwarf, 2 elf, 3 human.
+    pub race: i32,
+    /// CLASS_*: 1 warrior, 2 wizard, 3 rogue.
+    pub class: i32,
+    /// BACKGROUND_*: 1 Dalish, 2 commoner, 3 city, 4 magi, 5 noble.
+    pub background: i32,
+    /// A playersoundsets resource; empty for none chosen.
+    pub sound_set: String,
+    /// Points spent per attribute (PROPERTY_*: 1 Str, 2 Dex, 3 Will, 4 Mag, 5 Int, 6 Con).
+    pub attributes: Vec<(i32, i32)>,
+    /// Abilities taken (talents, spells, skills).
+    pub abilities: Vec<i32>,
+    pub name: String,
+}
+
+pub fn make_character(
+    world: &mut ScriptWorld,
+    install: &daolib_sys::Index,
+    cache: &mut ScriptCache,
+    talks: Option<&crate::dialogue::Talks>,
+    c: &Chargen,
+) -> Result<Vec<String>, String> {
+    let module = world.0.module();
+    let hero = world.0.hero();
+    let event = |kind: i32, ints: Vec<i32>, strings: Vec<String>| {
+        let mut e = paragon_script::EventData::new(kind);
+        e.creator = module;
+        e.target = module;
+        e.objects = vec![hero];
+        e.ints = ints;
+        e.strings = strings;
+        e
+    };
+    let mut steps = vec![
+        event(44, vec![0], vec![]),
+        event(54, vec![c.gender], vec![]),
+        event(46, vec![c.race, 1], vec![]),
+        event(47, vec![c.class, 1], vec![]),
+        event(55, vec![c.background, 1], vec![]),
+    ];
+    if !c.sound_set.is_empty() {
+        steps.push(event(48, vec![], vec![c.sound_set.clone()]));
+    }
+    steps.extend(c.attributes.iter().map(|(a, p)| event(50, vec![*a, *p], vec![])));
+    steps.extend(c.abilities.iter().map(|a| event(51, vec![*a, 1], vec![])));
+    let name = if c.name.is_empty() {
+        "Hero".to_owned()
+    } else {
+        c.name.clone()
+    };
+    steps.push(event(49, vec![], vec![name]));
+    // CHARGEN_END: create mode, a normal start (1).
+    steps.push(event(59, vec![0, 1], vec![]));
+    let mut log = Vec::new();
+    for step in steps {
+        let kind = step.kind;
+        log.extend(event_now(world, install, cache, talks, module, step).map_err(|e| format!("event {kind}: {e}"))?);
+    }
+    Ok(log)
+}
+
 /// A plot's flag as the engine reads it for a conversation's condition (0x007F0D30, the plot's
 /// script always called): a stored flag as kept, a defined one (128 and up) the plot script's
 /// answer, the script run as the hero with `owner` as the event's object 0 (paragon-script's
@@ -231,7 +331,7 @@ impl Plugin for ScriptPlugin {
                 Update,
                 (ambient_continue, run_scripts, carry_out, places_to_world).chain(),
             )
-            .add_systems(Update, test_move);
+            .add_systems(Update, (test_move, new_game));
     }
 }
 
@@ -677,6 +777,44 @@ fn carry_out(
             }
             None => world.0.complete(object.0, FAILED),
         }
+    }
+}
+
+/// PARAGON_NEW_GAME="race,gender,class,background[,name]": the hero made as character creation
+/// makes one (make_character), a second in, its origin's area then asked for by the scripts.
+fn new_game(
+    time: Res<Time>,
+    mut done: Local<bool>,
+    install: Res<crate::level::Install>,
+    talks: Option<Res<crate::dialogue::Talks>>,
+    mut world: ResMut<ScriptWorld>,
+    mut cache: ResMut<ScriptCache>,
+) {
+    if *done || time.elapsed_secs() < 1.0 {
+        return;
+    }
+    *done = true;
+    let Ok(spec) = std::env::var("PARAGON_NEW_GAME") else {
+        return;
+    };
+    let parts: Vec<&str> = spec.split(',').map(str::trim).collect();
+    let int = |i: usize, default: i32| parts.get(i).and_then(|v| v.parse().ok()).unwrap_or(default);
+    let c = Chargen {
+        race: int(0, 3),
+        gender: int(1, 1),
+        class: int(2, 2),
+        background: int(3, 4),
+        sound_set: String::new(),
+        attributes: Vec::new(),
+        abilities: Vec::new(),
+        name: parts.get(4).map_or(String::new(), |n| (*n).to_owned()),
+    };
+    match make_character(&mut world, &install.0, &mut cache, talks.as_deref(), &c) {
+        Ok(_) => info!(
+            "new game: race {}, class {}, background {} made",
+            c.race, c.class, c.background
+        ),
+        Err(e) => warn!("new game: {e}"),
     }
 }
 

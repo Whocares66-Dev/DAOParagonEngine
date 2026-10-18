@@ -37,7 +37,9 @@ impl Plugin for ParagonRemotePlugin {
                 .with_method_main("paragon/dialogue", dialogue)
                 .with_method_main("paragon/choose", choose)
                 .with_method_main("paragon/pause", pause)
-                .with_method_main("paragon/trace", trace),
+                .with_method_main("paragon/trace", trace)
+                .with_method_main("paragon/chargen", chargen)
+                .with_method_main("paragon/object", object),
             RemoteHttpPlugin::default().with_port(port),
         ));
     }
@@ -300,6 +302,97 @@ fn pause(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         time.unpause();
     }
     Ok(json!({ "paused": paused }))
+}
+
+/// Makes the hero as character creation does: `race` (1 dwarf, 2 elf, 3 human), `gender` (1 male, 2
+/// female), `class` (1 warrior, 2 wizard, 3 rogue), `background` (1 Dalish, 2 commoner, 3 city, 4
+/// magi, 5 noble), `name`, `soundSet`, `attributes` [[property, points], ...], `abilities` [id, ...].
+/// Answers what the scripts logged and the hero after.
+fn chargen(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let int = |name: &str, default: i32| {
+        param(&params, name)
+            .and_then(Value::as_i64)
+            .map_or(default, |v| v as i32)
+    };
+    let pairs = |name: &str| -> Vec<(i32, i32)> {
+        param(&params, name)
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(|p| Some((p.get(0)?.as_i64()? as i32, p.get(1)?.as_i64()? as i32)))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let c = crate::scripting::Chargen {
+        gender: int("gender", 1),
+        race: int("race", 3),
+        class: int("class", 2),
+        background: int("background", 4),
+        sound_set: param(&params, "soundSet")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned(),
+        attributes: pairs("attributes"),
+        abilities: param(&params, "abilities")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(Value::as_i64).map(|v| v as i32).collect())
+            .unwrap_or_default(),
+        name: param(&params, "name").and_then(Value::as_str).unwrap_or("").to_owned(),
+    };
+    let log = world.resource_scope(|world, mut script_world: Mut<ScriptWorld>| {
+        world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
+            let install = world.resource::<crate::level::Install>().0.clone();
+            let talks = world.get_resource::<Talks>();
+            crate::scripting::make_character(&mut script_world, &install, &mut cache, talks, &c)
+        })
+    });
+    let log = log.map_err(bad)?;
+    let hero = world.resource::<ScriptWorld>().0.hero();
+    let mut answer = object_json(world, hero);
+    answer["log"] = json!(log);
+    Ok(answer)
+}
+
+/// An object in full: its tag, template, place, script, state, locals, properties, abilities and
+/// effects, and the area transition asked for if any. By `tag`, `id`, or the hero with neither.
+fn object(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let id = match (
+        param(&params, "tag").and_then(Value::as_str),
+        param(&params, "id").and_then(Value::as_u64),
+    ) {
+        (Some(tag), _) => object_of(world, tag)?,
+        (None, Some(id)) => id as u32,
+        (None, None) => world.resource::<ScriptWorld>().0.hero(),
+    };
+    Ok(object_json(world, id))
+}
+
+fn object_json(world: &World, id: u32) -> Value {
+    let script = &world.resource::<ScriptWorld>().0;
+    let Some(o) = script.get(id) else {
+        return Value::Null;
+    };
+    let mut properties: Vec<_> = o.properties.iter().map(|((p, k), v)| json!([p, k, v])).collect();
+    properties.sort_by_key(|p| (p[0].as_i64(), p[1].as_i64()));
+    let mut abilities: Vec<_> = o.abilities.iter().copied().collect();
+    abilities.sort_unstable();
+    json!({
+        "id": id,
+        "tag": o.tag,
+        "template": o.resref,
+        "area": o.area,
+        "position": o.position,
+        "appearance": o.appearance,
+        "script": o.script,
+        "state": o.state,
+        "ints": o.locals.ints,
+        "strings": o.locals.strings,
+        "properties": properties,
+        "abilities": abilities,
+        "effects": o.effects.len(),
+        "areaTransition": script.area_transition,
+    })
 }
 
 /// The script trace since `after` (a line's number): events delivered and commands begun and ended.
