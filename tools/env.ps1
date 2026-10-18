@@ -21,15 +21,9 @@ if (-not ($env:Path -split ';' -contains $cargoBin)) { $env:Path = "$cargoBin;$e
 if (-not $env:VCPKG_ROOT) { $env:VCPKG_ROOT = 'C:\vcpkg' }
 
 # Builds run at low priority (the user, 2026-10-18: "Cores are being overwhelmed by rustc"): this
-# process's class is set to Idle, Task Manager's "Low", which cargo, rustc, CMake and cl inherit, so
-# the desktop, the running game and other sessions stay responsive. PARAGON_BUILD_PRIORITY names
-# another class (BelowNormal, Normal).
-$priority = if ($env:PARAGON_BUILD_PRIORITY) { $env:PARAGON_BUILD_PRIORITY } else { 'Idle' }
-try { (Get-Process -Id $PID).PriorityClass = $priority } catch { Write-Warning "build priority $priority not set: $_" }
-
-# Builds run at low priority (the user, 2026-10-18: "Cores are being overwhelmed by rustc"): this
-# process's class is set to Idle, Task Manager's "Low", which cargo, rustc, CMake and cl inherit, so
-# the desktop, the running game and other sessions stay responsive. PARAGON_BUILD_PRIORITY names
-# another class (BelowNormal, Normal).
-$priority = if ($env:PARAGON_BUILD_PRIORITY) { $env:PARAGON_BUILD_PRIORITY } else { 'Idle' }
+# process's class is set to BelowNormal, which cargo, rustc, CMake and cl inherit, so the desktop,
+# the running game and other sessions (all Normal) stay responsive, while a build still runs at
+# full speed when nothing else wants the cores (Idle, Task Manager's "Low", would starve it while
+# the game runs; the user chose BelowNormal). PARAGON_BUILD_PRIORITY names another class.
+$priority = if ($env:PARAGON_BUILD_PRIORITY) { $env:PARAGON_BUILD_PRIORITY } else { 'BelowNormal' }
 try { (Get-Process -Id $PID).PriorityClass = $priority } catch { Write-Warning "build priority $priority not set: $_" }
