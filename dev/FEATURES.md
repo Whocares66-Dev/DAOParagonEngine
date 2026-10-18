@@ -21,8 +21,8 @@ The large pieces between Paragon and the game, as of 2026-10-18, in the order th
 | Every script function as its handler does it | #11, #27 | all 676 answered; 186 read | dev/script_commands/ (lib-agent-2, in batches) | paragon-agent-2, checking each batch |
 | Combat: hit and damage, resistances, effects, threat, the AI, abilities beyond the first, death and loot | #21 | casting with cooldowns, some attacks | COMBAT.md, the handlers as read | paragon-agent-2 |
 | Perception and stealth: sight through doors and rooms, detection | #21 | the scripts' hooks merged (49b0bb4); the geometry not yet | COMBAT.md | paragon-agent |
-| The party: followers following, control switching, selection, tactics | #34 | the pool kept; placed on arrival | not yet read | later |
-| Doors, triggers, transitions, travel | #18 | the origin's played | | paragon-agent-2 |
+| The party: followers following, control switching, selection, tactics | #34 | the pool kept; placed on arrival | not yet read | paragon-agent-2 (from Ostagar) |
+| Doors, triggers, transitions, travel | #18 | the origin's played; Ostagar being played on | | paragon-agent-2 |
 
 ## Deferred by the user ("UI we can deal with later")
 
