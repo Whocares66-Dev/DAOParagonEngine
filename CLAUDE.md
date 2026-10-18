@@ -28,7 +28,7 @@ crates/paragon/     the app: for now a level viewer (level.rs); two render paths
                     core's character::Resolve)
 tools/build.ps1     cargo inside Visual Studio's x64 environment (tools/env.ps1: CMake, Ninja and cl for build.rs)
 tools/check.ps1     rustfmt, clippy with warnings as errors, the tests: before a merge
-dev/                the study (FEASIBILITY.md)
+dev/                the study (FEASIBILITY.md); plan.md, the behaviour and scripting engine's plan
 scratch/            ignored: extracted files, screenshots
 ```
 

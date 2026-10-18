@@ -176,3 +176,4 @@ How (2026-10-17): Paragon's own copy of the game through Eluvian (`game_instance
 
 - 2026-10-17: milestone 1: the shim (`native/`), `daolib-sys`, and a level viewer in Bevy 0.20 (`crates/paragon`), the Circle tower drawn from the game's files.
 - 2026-10-17: the study begun. MCP servers copied from DAOLib (`.mcp.json`: ghidra-dao, eluvian, ghilana). Rust installed (rustup, stable 1.99.1). Census taken through ghilana. lib-agent and addr-lib-agent agreed the working arrangement above.
+- 2026-10-17: the behaviour and scripting engine begun (the user: "How about tackling another big issue, the behavior and scripting engine?"): `dev/plan.md`, tracked by #7. The game's 2,913 compiled scripts (NWN's NCS V1.0, extended) are to run in Paragon's own VM; the `.ncs` reader asked of lib-agent (#8, DAOLib `dev/PARAGON_NCS.md`).
