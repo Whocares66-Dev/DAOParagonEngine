@@ -131,6 +131,13 @@ impl Dialogue {
         self.0.is_some()
     }
 
+    /// The object speaking the line shown, as resolved (an inactive speaker's line is the owner's).
+    pub fn speaker(&self, world: &ScriptWorld) -> Option<u32> {
+        let playing = self.0.as_ref()?;
+        let l = line(&playing.conversation, playing.line)?;
+        Some(speaker_of(world, playing.owner, l))
+    }
+
     /// Whether the line shown offers one reply alone, an empty continue (which the engine takes by
     /// itself once the line's cut has finished, 0x0068DED1).
     pub fn lone_continue(&self, talks: &Talks) -> bool {
@@ -206,6 +213,12 @@ struct Playing {
     /// The line whose voice was asked for, and when that voice ends (none without one).
     voiced: Option<u32>,
     voice_until: Option<f32>,
+    /// When the line's replies are offered: its timer, the voice's length less 0.3 s, run out (at
+    /// once with no voice), or the line skipped (lib-agent-2's reading of ShowLine 0x0068E250).
+    offer_at: f32,
+    offered: bool,
+    /// Choices and skips are not taken until then, a second after a continue taken by itself.
+    deaf_until: f32,
 }
 
 /// Opens a creature's conversation (the creature, its tag, the conversation's name).
@@ -692,6 +705,9 @@ fn start(
             once,
             before: run.world.0.interface.game_mode,
             voiced: None,
+            offer_at: 0.0,
+            offered: false,
+            deaf_until: 0.0,
             voice_until: None,
         };
         if arrive(&mut run, &mut playing, first) {
@@ -832,19 +848,38 @@ fn choose(
         KeyCode::Digit8,
         KeyCode::Digit9,
     ];
+    let now = time.elapsed_secs();
     let given = input.0.take();
-    // A voiced line that offers nothing to choose goes on when its voice ends (inferred): no reply,
-    // or a lone empty "continue", which is then taken.
-    let voice_done = playing.voice_until.is_some_and(|t| time.elapsed_secs() >= t);
+    // For a second after a continue taken by itself, neither choices nor skips are taken.
+    let deaf = now < playing.deaf_until;
+    let skip = !deaf && (keys.just_pressed(KeyCode::Space) || given == Some(0));
+    // The replies come at the line's timer, or at once when it is skipped (the voice playing on
+    // until the next line starts).
+    if !playing.offered && (now >= playing.offer_at || skip) {
+        playing.offered = true;
+    }
+    // A voiced line's lone empty "continue" is taken by itself once its voice (and its face, not
+    // played yet) has ended, or at once when skipped; a line with no reply goes on as its voice
+    // ends. A line without voice waits for the player.
+    let voice_done = playing.voice_until.is_some_and(|t| now >= t);
     let lone_continue = playing.replies.len() == 1
         && line(&playing.conversation, playing.replies[0]).is_some_and(|r| talks.text(r.text).is_empty());
-    let chosen = digits
-        .iter()
-        .position(|k| keys.just_pressed(*k))
-        .or_else(|| given.filter(|g| *g > 0).map(|g| g - 1))
-        .or_else(|| (voice_done && lone_continue).then_some(0));
+    let by_itself = lone_continue && (voice_done || (skip && playing.voice_until.is_some()));
+    let chosen = if !playing.offered || deaf {
+        None
+    } else {
+        digits
+            .iter()
+            .position(|k| keys.just_pressed(*k))
+            .or_else(|| given.filter(|g| *g > 0).map(|g| g - 1))
+            .or_else(|| (lone_continue && skip).then_some(0))
+    }
+    .or_else(|| by_itself.then_some(0));
+    if by_itself {
+        playing.deaf_until = now + 1.0;
+    }
     let next = if playing.replies.is_empty() {
-        if !keys.just_pressed(KeyCode::Space) && given != Some(0) && !voice_done {
+        if !skip && !voice_done {
             return;
         }
         // An NPC line with no replies goes on to its first NPC child that holds, else ends.
@@ -903,7 +938,11 @@ fn voice_line(
     playing.voiced = Some(playing.line);
     let voice =
         line(&playing.conversation, playing.line).and_then(|l| voice_of(&voices, &world, &playing.conversation, l));
-    playing.voice_until = voice.as_ref().map(|v| time.elapsed_secs() + v.seconds);
+    let now = time.elapsed_secs();
+    playing.voice_until = voice.as_ref().map(|v| now + v.seconds);
+    // The line's timer: the voice's length less 0.3 s, none without a voice.
+    playing.offer_at = voice.as_ref().map_or(now, |v| now + (v.seconds - 0.3).max(0.0));
+    playing.offered = voice.is_none();
     match voice {
         Some(clip) => {
             info!("voice {} ({:.1} s)", clip.name, clip.seconds);
@@ -950,13 +989,14 @@ fn show(
     } else {
         format!("{speaker}: {words}\n")
     };
-    if held.0 {
-        // A line's cut playing: its replies come at its timer.
+    let offered = playing.offered && !held.0;
+    if !offered {
+        // A line's cut playing, or its voice: its replies come at its timer.
         shown.push_str("\n[Space: skip]");
     } else if playing.replies.is_empty() {
         shown.push_str("\n[Space]");
     }
-    for (i, r) in playing.replies.iter().enumerate().filter(|_| !held.0) {
+    for (i, r) in playing.replies.iter().enumerate().filter(|_| offered) {
         let said = line(&playing.conversation, *r).map(|l| l.text).unwrap_or(u32::MAX);
         let words = talks.text(said);
         let words = if words.is_empty() {

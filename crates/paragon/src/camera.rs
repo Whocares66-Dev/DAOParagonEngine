@@ -116,7 +116,10 @@ impl Plugin for GameCameraPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<GameCamera>()
             .add_systems(Update, (controls, drive_leader.before(crate::walk::click_route)))
-            .add_systems(PostUpdate, place.before(TransformSystems::Propagate));
+            .add_systems(
+                PostUpdate,
+                (place, dialogue_view).chain().before(TransformSystems::Propagate),
+            );
     }
 }
 
@@ -298,6 +301,81 @@ fn drive_leader(
     }
     walker.path = vec![at.translation, ahead.extend(grid.0.height(row, column))];
     walker.next = 1;
+}
+
+/// A conversation's line without a cut, as the dialogue camera shows it (0x0068D4B0: lib-agent-2,
+/// 2026-10-18): a close-up of the speaker, snapped every frame (a new speaker a hard cut), from 0.9
+/// m off its eyes toward the controlled creature at eye height, swung 15 degrees off that line,
+/// looking back at its eyes 6 cm low and 2 degrees off centre, its vertical field of view 40
+/// degrees over the aspect; the controlled creature hidden (alpha 0) meanwhile. A placeable speaker's
+/// eyes are 1 m up and the camera 90% of the way to the controlled creature. Inferred: a creature's
+/// eyes at its appearance's Height, and the swing and the offset turned the same way.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn dialogue_view(
+    install: Res<crate::level::Install>,
+    world: Res<crate::scripting::ScriptWorld>,
+    dialogue: Res<crate::dialogue::Dialogue>,
+    cutscenes: Res<crate::cutscene::Cutscenes>,
+    objects: Query<(&crate::scripting::ScriptObject, &Transform), Without<Camera3d>>,
+    mut controlled: Query<(Entity, &Transform, &mut Visibility), (With<crate::follow::Controlled>, Without<Camera3d>)>,
+    mut cameras: Query<(&mut Transform, &mut Projection), With<Camera3d>>,
+    windows: Query<&Window>,
+    mut hidden: Local<Option<Entity>>,
+) {
+    let speaking = (cutscenes.playing.is_none())
+        .then(|| dialogue.speaker(&world))
+        .flatten()
+        .and_then(|id| Some((id, objects.iter().find(|(o, _)| o.0 == id)?.1.translation)));
+    let Some((speaker, at)) = speaking else {
+        if let Some(entity) = hidden.take()
+            && let Ok((_, _, mut seen)) = controlled.get_mut(entity)
+        {
+            *seen = Visibility::Inherited;
+        }
+        return;
+    };
+    let Ok((entity, toward, mut seen)) = controlled.single_mut() else {
+        return;
+    };
+    let toward = toward.translation;
+    if *hidden != Some(entity) {
+        *seen = Visibility::Hidden;
+        *hidden = Some(entity);
+    }
+    let o = world.0.get(speaker);
+    let placeable = o.is_some_and(|o| o.kind == paragon_script::ObjectType::Placeable);
+    let eyes = if placeable {
+        1.0
+    } else {
+        o.filter(|o| o.appearance > 0)
+            .and_then(|o| install.0.table_number("apr_base.gda", o.appearance, "Height").ok())
+            .map_or(1.75, |h| h as f32)
+    };
+    let eye = at + Vec3::Z * eyes;
+    let flat = (toward - at).truncate();
+    let way = if flat.length_squared() > 1e-6 {
+        flat.normalize()
+    } else {
+        Vec2::Y
+    };
+    let off = if placeable { 0.9 * flat.length() } else { 0.9 };
+    let swing = Vec2::from_angle(15f32.to_radians()).rotate(way);
+    let from = eye + (swing * off).extend(0.0);
+    let look = (eye - Vec3::Z * 0.06) - from;
+    let look = Quat::from_rotation_z(2f32.to_radians()) * look;
+    let aspect = windows
+        .iter()
+        .next()
+        .map_or(16.0 / 9.0, |w| w.width() / w.height().max(1.0));
+    let fov = (40.0 / aspect).to_radians();
+    // Bevy's (x, y, z) is the game's (x, z, -y).
+    let bevy = |p: Vec3| Vec3::new(p.x, p.z, -p.y);
+    for (mut camera, mut projection) in &mut cameras {
+        *camera = Transform::from_translation(bevy(from)).looking_to(bevy(look), Vec3::Y);
+        if let Projection::Perspective(p) = projection.as_mut() {
+            p.fov = fov;
+        }
+    }
 }
 
 /// The camera about its pivot over the walked creature, from its own transform this frame.

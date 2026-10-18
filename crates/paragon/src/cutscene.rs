@@ -515,13 +515,16 @@ impl Playing {
 #[derive(Component)]
 struct Subtitle;
 
-/// The bars over the top and bottom of the screen while a script's cutscene plays, over the HUD. A
-/// stand-in for the cutscene screen (GUICutscene, opened at the mode's entry): its movie is not
-/// read, nor the bars' height, taken here as an eighth of the screen each.
+/// The bars over the top and bottom of the screen while a script's cutscene or a conversation
+/// plays, over the HUD: cutscene.gfx's and conversation.gfx's two black bars, sized to crop the
+/// picture to 16:9 (none at 16:9, 5% each at 16:10, 12.5% at 4:3: lib-agent-2, 2026-10-18).
 #[derive(Component)]
 struct Letterbox;
 
-const LETTERBOX: f32 = 12.5;
+/// The share of the screen's height each bar takes, in percent, for a window's aspect.
+fn letterbox(aspect: f32) -> f32 {
+    ((1.0 - aspect / (16.0 / 9.0)) * 50.0).max(0.0)
+}
 
 fn setup_subtitle(mut commands: Commands) {
     for top in [true, false] {
@@ -533,7 +536,7 @@ fn setup_subtitle(mut commands: Commands) {
                 right: Val::Px(0.0),
                 top: if top { Val::Px(0.0) } else { Val::Auto },
                 bottom: if top { Val::Auto } else { Val::Px(0.0) },
-                height: Val::Percent(LETTERBOX),
+                height: Val::Percent(letterbox(16.0 / 10.0)),
                 ..default()
             },
             BackgroundColor(Color::BLACK),
@@ -545,18 +548,20 @@ fn setup_subtitle(mut commands: Commands) {
         Subtitle,
         GlobalZIndex(11),
         Text::new(""),
+        // The cutscene screen's subtitle: top centre, gold (#cfbe5f), its size 16 at the movie's
+        // scale, taken here as 22 px.
         TextFont {
             font_size: bevy::text::FontSize::Px(22.0),
             ..default()
         },
-        TextColor(Color::srgb(0.95, 0.92, 0.85)),
+        TextColor(Color::srgb_u8(0xcf, 0xbe, 0x5f)),
         TextShadow::default(),
         TextLayout::justify(Justify::Center),
         Node {
             position_type: PositionType::Absolute,
             left: Val::Percent(10.0),
             right: Val::Percent(10.0),
-            bottom: Val::Percent(LETTERBOX / 3.0),
+            top: Val::Percent(2.0),
             ..default()
         },
     ));
@@ -602,8 +607,9 @@ fn line_stage(
 }
 
 /// The object an actor's mapping tag binds: LoadCutscene's replacement for the tag, else the
-/// conversation's owner for OWNER and the hero for PLAYER, else the area's object of that tag (its
-/// first active one).
+/// conversation's owner for OWNER and the hero for PLAYER, else the active object of that tag in
+/// the hero's area nearest the hero (the conversation's resolver 0x007F2D80, 0x006973B0: lib-agent-2);
+/// none, and the actor is a bare model of its own.
 fn bound_object(world: &ScriptWorld, actor: &CutsceneActor, replacements: &[(String, u32)]) -> Option<u32> {
     let tag = actor.mapping_tag.as_str();
     if tag.is_empty() {
@@ -615,15 +621,19 @@ fn bound_object(world: &ScriptWorld, actor: &CutsceneActor, replacements: &[(Str
     if tag.eq_ignore_ascii_case("PLAYER") {
         return Some(world.0.hero());
     }
-    let mut any = None;
+    let hero = world.0.get(world.0.hero())?;
+    let (area, from) = (hero.area, Vec3::from_array(hero.position));
+    let mut nearest: Option<(f32, u32)> = None;
     for n in 0.. {
         let Some(id) = world.0.by_tag(tag, n) else { break };
-        if world.0.get(id).is_some_and(|o| o.active) {
-            return Some(id);
+        if let Some(o) = world.0.get(id).filter(|o| o.active && o.area == area) {
+            let d = Vec3::from_array(o.position).distance(from);
+            if nearest.is_none_or(|(best, _)| d < best) {
+                nearest = Some((d, id));
+            }
         }
-        any.get_or_insert(id);
     }
-    any
+    nearest.map(|(_, id)| id)
 }
 
 /// Binds a cut's actors: a mapped one to the area's creature (made active and shown, the module
@@ -1191,20 +1201,31 @@ fn settle(
 /// it plays.
 fn show_subtitle(
     cutscenes: Res<Cutscenes>,
+    dialogue: Res<crate::dialogue::Dialogue>,
     talks: Option<Res<crate::dialogue::Talks>>,
+    windows: Query<&Window>,
     mut text: Query<&mut Text, With<Subtitle>>,
-    mut bars: Query<&mut Visibility, With<Letterbox>>,
+    mut bars: Query<(&mut Visibility, &mut Node), With<Letterbox>>,
     mut shown: Local<Option<u32>>,
 ) {
     let script = cutscenes.playing.as_ref().filter(|p| p.line.is_none());
-    let barred = if script.is_some() {
+    let barred = if script.is_some() || dialogue.is_playing() {
         Visibility::Inherited
     } else {
         Visibility::Hidden
     };
-    for mut bar in &mut bars {
+    let height = Val::Percent(letterbox(
+        windows
+            .iter()
+            .next()
+            .map_or(16.0 / 9.0, |w| w.width() / w.height().max(1.0)),
+    ));
+    for (mut bar, mut node) in &mut bars {
         if *bar != barred {
             *bar = barred;
+        }
+        if node.height != height {
+            node.height = height;
         }
     }
     let wanted = script.and_then(|p| p.subtitle);
