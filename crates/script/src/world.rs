@@ -3,8 +3,9 @@
 //! it from what it loads (the module, its areas and what they place) and keeps it beside Bevy's
 //! entities; the script functions read and change it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
+use crate::commands::{CommandData, Location};
 use crate::events::{EventData, Queued};
 use crate::value::OBJECT_INVALID;
 
@@ -62,16 +63,25 @@ pub struct Object {
     pub area: u32,
     /// Where it is, in the game's axes (z up).
     pub position: [f32; 3],
+    /// Its facing as `GetFacing` gives it.
+    pub facing: f32,
     pub active: bool,
     /// The script its events go to (`.ncs` without the extension); empty for none.
     pub script: String,
     pub locals: Locals,
+    /// Its commands waiting, and the one under way.
+    pub commands: VecDeque<CommandData>,
+    pub current: Option<CommandData>,
+    /// What `SetCommandResult` last set.
+    pub command_result: i32,
 }
 
 /// What an engine structure's handle stands for.
 #[derive(Clone, Debug)]
 pub enum EngineData {
     Event(EventData),
+    Location(Location),
+    Command(CommandData),
 }
 
 /// Every object, by id; the engine structures the scripts hold, by handle; the events waiting.
@@ -88,6 +98,7 @@ pub struct World {
     // what holds them is not tracked. Bounded by what the scripts make; to be collected later.
     engines: HashMap<u64, EngineData>,
     next_engine: u64,
+    next_command: u64,
 }
 
 impl Default for World {
@@ -102,6 +113,7 @@ impl Default for World {
             queued: 0,
             engines: HashMap::new(),
             next_engine: 1,
+            next_command: 1,
         };
         world.module = world.add(ObjectType::Module, "", "", OBJECT_INVALID, [0.0; 3]);
         world
@@ -123,9 +135,13 @@ impl World {
                 resref: resref.to_owned(),
                 area,
                 position,
+                facing: 0.0,
                 active: true,
                 script: String::new(),
                 locals: Locals::default(),
+                commands: VecDeque::new(),
+                current: None,
+                command_result: 0,
             },
         );
         id
@@ -149,6 +165,12 @@ impl World {
         self.next_engine += 1;
         self.engines.insert(id, data);
         id
+    }
+
+    /// A new command's own id.
+    pub(crate) fn next_command_id(&mut self) -> u64 {
+        self.next_command += 1;
+        self.next_command
     }
 
     pub fn engine(&self, id: u64) -> Option<&EngineData> {

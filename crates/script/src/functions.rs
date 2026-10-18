@@ -51,7 +51,7 @@ impl<'a> Functions<'a> {
         match m.pop()? {
             Value::Engine(Engine { kind: EVENT, id }) => Ok(match self.world.engine(id) {
                 Some(EngineData::Event(e)) => e.clone(),
-                None => EventData::new(0),
+                _ => EventData::new(0),
             }),
             v => Err(format!("an event wanted, {v:?} found")),
         }
@@ -104,11 +104,16 @@ fn arity(command: u16) -> Option<u8> {
 
 impl Host for Functions<'_> {
     fn call(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
-        let wanted = arity(command).ok_or_else(|| format!("script function {command} is not here yet"))?;
+        let wanted = arity(command)
+            .or_else(|| crate::commands::arity(command))
+            .ok_or_else(|| format!("script function {command} is not here yet"))?;
         if args != wanted {
             return Err(format!(
                 "script function {command} takes {wanted} arguments, given {args}"
             ));
+        }
+        if crate::commands::arity(command).is_some() {
+            return self.command_function(m, command);
         }
         match command {
             0 => {
@@ -545,6 +550,78 @@ mod tests {
         let done = dispatch(&mut world, &mut scripts);
         assert_eq!(done.log, ["1001", "0"]);
         assert_eq!(world.waiting(), 0);
+    }
+
+    #[test]
+    fn commands_queued_carried_out_and_completed() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let creature = world.add(ObjectType::Creature, "c", "c", area, [1.0, 2.0, 0.0]);
+        world.get_mut(creature).unwrap().script = "creature_core".into();
+        // AddCommand(OBJECT_SELF, CommandPlayAnimation(640, 1, 0, 1)); then
+        // AddCommand(OBJECT_SELF, CommandWait(2.5)); then print the queue's size.
+        let creature_core = Script::assemble(
+            "creature_core",
+            vec![
+                Op::Const(Value::Int(-1)),
+                Op::Const(Value::Int(0)),
+                Op::Const(Value::Int(0)),
+                Op::Const(Value::Int(1)),
+                Op::Const(Value::Int(0)),
+                Op::Const(Value::Int(1)),
+                Op::Const(Value::Int(640)),
+                Op::Action { command: 569, args: 4 },
+                Op::Const(Value::Object(0)),
+                Op::Action { command: 533, args: 5 },
+                Op::MovSp(-4),
+                Op::Const(Value::Int(-1)),
+                Op::Const(Value::Int(0)),
+                Op::Const(Value::Int(0)),
+                Op::Const(Value::Float(2.5)),
+                Op::Action { command: 578, args: 1 },
+                Op::Const(Value::Object(0)),
+                Op::Action { command: 533, args: 5 },
+                Op::MovSp(-4),
+                Op::Const(Value::Int(0)),
+                Op::Const(Value::Object(0)),
+                Op::Action { command: 724, args: 1 },
+                Op::Action { command: 50, args: 1 },
+                Op::Action { command: 2, args: 2 },
+                // The event's integer 0 and 1, as COMMAND_COMPLETE carries them.
+                Op::Const(Value::Int(0)),
+                Op::Const(Value::Int(0)),
+                Op::Action { command: 108, args: 0 },
+                Op::Action { command: 113, args: 2 },
+                Op::Action { command: 50, args: 1 },
+                Op::Action { command: 2, args: 2 },
+                Op::Retn,
+            ],
+        );
+        let mut scripts = Table(
+            [("creature_core".to_owned(), Arc::new(creature_core))]
+                .into_iter()
+                .collect(),
+        );
+        let mut spawn = EventData::new(3);
+        spawn.target = creature;
+        world.queue(Queued {
+            at: 0.0,
+            event: spawn,
+            script: None,
+        });
+        let done = dispatch(&mut world, &mut scripts);
+        assert!(done.ran.iter().all(|r| r.3.is_ok()), "{:?}", done.ran);
+        assert_eq!(done.log, ["2", "0"]);
+        // The host takes the first command: the animation, with its arguments as given.
+        let first = world.start_next(creature).unwrap().clone();
+        assert_eq!((first.kind, first.ints.as_slice()), (14, &[640, 1, 0, 1][..]));
+        world.complete(creature, 1);
+        let done = dispatch(&mut world, &mut scripts);
+        // The script ran again on COMMAND_COMPLETE (36) and queued two more.
+        assert_eq!(done.ran[0].2, 36);
+        assert_eq!(done.log, ["3", "14"]);
+        let next = world.start_next(creature).unwrap();
+        assert_eq!((next.kind, next.floats.as_slice()), (13, &[2.5][..]));
     }
 
     #[test]

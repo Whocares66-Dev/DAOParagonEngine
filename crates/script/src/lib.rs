@@ -13,12 +13,17 @@
 //! The instructions come from core's decoder through the shim; [`Script::assemble`] lays out
 //! instructions by hand, for tests.
 
+mod commands;
 mod events;
 mod functions;
 mod machine;
 mod value;
 mod world;
 
+pub use commands::{
+    CLEARED, COMMAND_COMPLETE, CommandData, JUMP_TO_LOCATION, JUMP_TO_OBJECT, Location, MOVE_TO_LOCATION,
+    MOVE_TO_OBJECT, PLAY_ANIMATION, SUCCESSFUL, WAIT,
+};
 pub use events::{Dispatched, EventData, Queued, Scripts, dispatch, run_event};
 pub use functions::Functions;
 pub use machine::{Error, Host, Instruction, Machine, Op, Pair, SavedState, Script};
