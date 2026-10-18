@@ -56,16 +56,23 @@ fn main() {
         })
         .collect();
 
-    // DAOLib's notes, for the words they use.
+    // DAOLib's notes, for the words they use: dev/ and its folders (dev/script_commands/, a group of
+    // handlers to a file).
     let mut words = HashSet::new();
-    for entry in std::fs::read_dir(lib.join("dev")).expect("DAOLib's dev/").flatten() {
-        if entry.path().extension().is_some_and(|e| e == "md")
-            && let Ok(text) = std::fs::read_to_string(entry.path())
-        {
-            words.extend(
-                text.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-                    .map(str::to_owned),
-            );
+    let mut folders = vec![lib.join("dev")];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).expect("DAOLib's dev/").flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                folders.push(path);
+            } else if path.extension().is_some_and(|e| e == "md")
+                && let Ok(text) = std::fs::read_to_string(&path)
+            {
+                words.extend(
+                    text.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                        .map(str::to_owned),
+                );
+            }
         }
     }
 
