@@ -1,0 +1,41 @@
+# The features still to build
+
+The large pieces between Paragon and the game, as of 2026-10-18, in the order they block the mage origin (#22). Each has its issue; the issue holds the investigation, this the map. Each is built to the reading of the engine (dev/BASELINE.md, #27), not to the picture alone. "Who" is the session or subagent on it; the readings are DAOLib's (`dev/` on its master unless a branch is named).
+
+## What the player sees and hears
+
+| Feature | Issue | Where it stands | Reading | Who |
+|---|---|---|---|---|
+| Visual effects: particles, crust effects (the wisps), spells' conjure, cast, projectile and impact, fires, auras | #28 | nothing drawn | PARAGON_VFX.md, EFFECTS.md and the core reader on gh-181-vfx (#181) | subagent |
+| Cutscenes: script cutscenes, conversations' line cuts, stage cameras, letterbox | #29 | not played; the .cut read through the shim | CUTSCENES.md; curves on gh-184-cutscene-curves (#184); ConversationLine's stage fields (#179) | subagent |
+| Sound: voice, music, ambience, effects and interface sounds (FMOD Ex banks); lip-sync after | #30 | none | not yet read: the bank formats and the engine's triggers | subagent (reading and a plan first) |
+| Animation: draw and sheathe, clip events, combat clips for every creature, the overlay tree, faces | #33 | weapons move to the hand without a clip; the hero's swings and casts play | apr_base, the blend trees; .evt and .fxe not read | paragon-agent |
+| Trees and grass (SpeedTree) | #31 | none | TREES.md; room tree nodes on gh-182-room-trees (#182) | subagent |
+| Frame effects: da_bloom, da_fade, depth of field | #32 | only the colour grade (da_hsvmatrix) | FRAME_EFFECTS.md | paragon-agent |
+| The rest of the renderer: water (#25), shadows, decals, the remaining shader families, the probes' reflections | #25, #26 | terrain, sky, static, character, grade ported | elgara-agent's listings | later |
+
+## The rules
+
+| Feature | Issue | Where it stands | Reading | Who |
+|---|---|---|---|---|
+| Every script function as its handler does it | #11, #27 | all 676 answered; 186 read | dev/script_commands/ (lib-agent-2, in batches) | paragon-agent-2, checking each batch |
+| Combat: hit and damage, resistances, effects, threat, the AI, abilities beyond the first, death and loot | #21 | casting with cooldowns, some attacks | COMBAT.md, the handlers as read | paragon-agent-2 |
+| Perception and stealth: sight through doors and rooms, detection | #21 | the scripts' hooks merged (49b0bb4); the geometry not yet | COMBAT.md | paragon-agent |
+| The party: followers following, control switching, selection, tactics | #34 | the pool kept; placed on arrival | not yet read | later |
+| Doors, triggers, transitions, travel | #18 | the origin's played | | paragon-agent-2 |
+
+## Deferred by the user ("UI we can deal with later")
+
+| Feature | Issue | Where it stands |
+|---|---|---|
+| The interface (Scaleform movies): inventory and equipping, character sheet, level-up, quickbar, journal, codex, map, world map, main menu, options | #19 | a minimal HUD; keyboard replies |
+| Character creation's screens | #17 | made from PARAGON_NEW_GAME as the game makes it |
+| Saving and loading, the original game's saves imported | #20 | none |
+
+## After the origin
+
+Stores, crafting, gifts and approval, codex unlocks, traps and locks, random encounters, camp, the other origins' own systems, the DLC. Mostly script-handler fidelity and interface.
+
+## Then improvement
+
+The enhanced path (its own lighting and grade, enhanced-lighting), and what the baseline shows can be done better, each departure written down with the original's reason.

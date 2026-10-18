@@ -120,6 +120,8 @@ Not free, and for after parity: real-time shadows from every light, GI in place 
 
 Each milestone ends with something to look at and a comparison with the game.
 
+The milestones below were the first plan; what is left, feature by feature, with its issue and who is on it, is `dev/FEATURES.md` (2026-10-18).
+
 1. **A room on screen**: the shim, the asset source, one `.rml` room's static meshes with diffuse textures, a fly camera. Proves the toolchain end to end. **Done 2026-10-17**: a whole level, the Circle tower (`lak303d`: 9 rooms, 1,201 models, 1,404 meshes, 92 textures) loaded in 0.2 s and drawn textured and lightmapped (`cargo run -p paragon -- lak303d`).
 2. **An area as lit**: every room of a level, lightmaps, probes, materials by family; compared with screenshots of the same spot through Eluvian's camera. **Begun 2026-10-17**: the game's level shader (Static1, static.mat's Default semantic) ported to WESL from elgara-agent's decompilation (`crates/paragon/src/shaders/dao_static.wesl`), in the game's gamma space, with its normal map (x in alpha, y in green), specular mask, point lights (cos² falloff), sun, rim falloff and tint; 1,161 of the Circle tower's 1,404 meshes draw with it. Waiting: the room layouts' lights and ambient (asked of lib-agent), the probe's cube, the sun's shadow maps, fog, and the side-by-side with the game.
 3. **A character**: a creature's model, skinning, head morph, an idle animation (needs the `.ani` packing).
