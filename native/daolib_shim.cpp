@@ -315,6 +315,8 @@ struct dl_area
             return at < area.stores.size() ? &area.stores[at] : nullptr;
         case 4:
             return at < area.stages.size() ? &area.stages[at] : nullptr;
+        case 5:
+            return at < area.triggers.size() ? &area.triggers[at].placed : nullptr;
         default:
             return nullptr;
         }
@@ -1573,6 +1575,8 @@ extern "C"
             return static_cast<uint32_t>(area->area.stores.size());
         case 4:
             return static_cast<uint32_t>(area->area.stages.size());
+        case 5:
+            return static_cast<uint32_t>(area->area.triggers.size());
         default:
             return 0;
         }
@@ -1623,6 +1627,32 @@ extern "C"
         if (!value)
             return 0;
         *out = *value;
+        return 1;
+    }
+
+    int dl_area_trigger(const dl_area *area, uint32_t at, int32_t *kind, const char **script)
+    {
+        if (at >= area->area.triggers.size())
+            return 0;
+        const auto &t = area->area.triggers[at];
+        *kind = t.type.value_or(-1);
+        *script = t.script.c_str();
+        return 1;
+    }
+
+    uint32_t dl_area_trigger_point_count(const dl_area *area, uint32_t at)
+    {
+        return at < area->area.triggers.size() ? static_cast<uint32_t>(area->area.triggers[at].geometry.size()) : 0;
+    }
+
+    int dl_area_trigger_point(const dl_area *area, uint32_t at, uint32_t point, float out[3])
+    {
+        if (point >= dl_area_trigger_point_count(area, at))
+            return 0;
+        const auto &p = area->area.triggers[at].geometry[point];
+        out[0] = p[0];
+        out[1] = p[1];
+        out[2] = p[2];
         return 1;
     }
 

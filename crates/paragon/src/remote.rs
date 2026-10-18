@@ -39,7 +39,8 @@ impl Plugin for ParagonRemotePlugin {
                 .with_method_main("paragon/pause", pause)
                 .with_method_main("paragon/trace", trace)
                 .with_method_main("paragon/chargen", chargen)
-                .with_method_main("paragon/object", object),
+                .with_method_main("paragon/object", object)
+                .with_method_main("paragon/use", use_placeable),
             RemoteHttpPlugin::default().with_port(port),
         ));
     }
@@ -393,6 +394,18 @@ fn object_json(world: &World, id: u32) -> Value {
         "effects": o.effects.len(),
         "areaTransition": script.area_transition,
     })
+}
+
+/// Uses a placeable (`tag`) as the hero would: EVENT_TYPE_USE to its script.
+fn use_placeable(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let tag = param(&params, "tag")
+        .and_then(Value::as_str)
+        .ok_or_else(|| bad("use wants a tag"))?;
+    let object = object_of(world, tag)?;
+    let mut script = world.resource_mut::<ScriptWorld>();
+    let hero = script.0.hero();
+    crate::interact::use_object(&mut script, object, hero);
+    Ok(json!({ "object": object }))
 }
 
 /// The script trace since `after` (a line's number): events delivered and commands begun and ended.

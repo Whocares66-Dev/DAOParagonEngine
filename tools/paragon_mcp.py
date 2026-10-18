@@ -150,6 +150,28 @@ TOOLS = {
         "Choose reply (from 1) in the conversation; without one, go on past a line that offers none.",
         {"reply": "number"},
     ),
+    "paragon_use": (forward("paragon/use"), "Use a placeable (tag) as the hero: EVENT_TYPE_USE to its script.", {"tag": "string"}),
+    "paragon_object": (
+        forward("paragon/object"),
+        "An object in full by tag or id (the hero with neither): state, locals, properties, abilities.",
+        {"tag": "string", "id": "number"},
+    ),
+    "paragon_chargen": (
+        forward("paragon/chargen"),
+        "Make the hero as character creation does: race (1 dwarf, 2 elf, 3 human), gender (1, 2), class (1 "
+        "warrior, 2 mage, 3 rogue), background (1 Dalish, 2 commoner, 3 city, 4 Circle, 5 noble), name, "
+        "soundSet, attributes [[property, points]], abilities [id]. The origin's area loads after.",
+        {
+            "race": "number",
+            "gender": "number",
+            "class": "number",
+            "background": "number",
+            "name": "string",
+            "soundSet": "string",
+            "attributes": "array",
+            "abilities": "array",
+        },
+    ),
     "paragon_pause": (forward("paragon/pause"), "Pause (paused true) or go on (false).", {"paused": "boolean"}),
     "paragon_trace": (
         forward("paragon/trace"),

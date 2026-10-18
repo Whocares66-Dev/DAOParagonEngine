@@ -294,7 +294,7 @@ extern "C"
     // GFF4 access is, until core resolves a character's parts itself (asked of lib-agent).
 
     // -- An area (.are; core's area::AreaOf): its level, its AREA_ID, and what it places, by kind
-    // (0 creatures, 1 placeables, 2 waypoints, 3 stores, 4 stages), each object's template, tag,
+    // (0 creatures, 1 placeables, 2 waypoints, 3 stores, 4 stages, 5 triggers), each object's template, tag,
     // place, turn (x, y, z, w), active flag and int variables.
     typedef struct dl_area_object
     {
@@ -318,6 +318,11 @@ extern "C"
     const char *dl_area_object_var_name(const dl_area *area, uint32_t kind, uint32_t at, uint32_t var);
     int dl_area_object_var_int(const dl_area *area, uint32_t kind, uint32_t at, uint32_t var, int64_t *out);
     int dl_area_placeable_state(const dl_area *area, uint32_t at, int32_t *out); // its InitialState
+    // A trigger's kind (3 reverb, 4 sounds, 5 script; -1 for one placed from a template), its
+    // region's script, and its outline's corners (from its place, not turned).
+    int dl_area_trigger(const dl_area *area, uint32_t at, int32_t *kind, const char **script);
+    uint32_t dl_area_trigger_point_count(const dl_area *area, uint32_t at);
+    int dl_area_trigger_point(const dl_area *area, uint32_t at, uint32_t point, float out[3]);
 
     // -- A creature's models as the engine assembles them (core's character::Resolve): from its
     // template's bytes (.utc), its items read from the install and the merged tables. Names are

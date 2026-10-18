@@ -14,6 +14,7 @@ mod character;
 mod convert;
 mod dialogue;
 mod grade;
+mod interact;
 mod irradiance;
 mod level;
 mod material;
@@ -117,6 +118,7 @@ fn main() -> AppExit {
         scripting::ScriptPlugin,
         dialogue::DialoguePlugin,
         transition::TransitionPlugin,
+        interact::InteractPlugin,
         #[cfg(feature = "remote")]
         remote::ParagonRemotePlugin,
     ))

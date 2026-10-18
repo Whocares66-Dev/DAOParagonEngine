@@ -42,9 +42,21 @@ pub struct Area {
     pub creatures: Vec<Placed>,
     pub placeables: Vec<Placed>,
     pub waypoints: Vec<Placed>,
+    pub triggers: Vec<Trigger>,
     /// Its row of areadata.gda: the int AREA_ID in its own VarTable, which the engine reads when
     /// the area loads (0x00688340) and grades the frame by (0x0067AFD0; lib-agent-2).
     pub area_id: Option<i32>,
+}
+
+/// A trigger an area places: its object, its kind (3 reverb, 4 sounds, 5 script; -1 from a
+/// template, whose .utt has its script), its region's script, and its outline on the ground in
+/// the game's x and y (its corners from its place, not turned).
+#[derive(Clone, Debug)]
+pub struct Trigger {
+    pub placed: Placed,
+    pub kind: i32,
+    pub script: String,
+    pub outline: Vec<Vec2>,
 }
 
 impl From<&daolib_sys::AreaObject> for Placed {
@@ -86,6 +98,20 @@ impl Area {
             creatures: area.creatures.iter().map(Placed::from).collect(),
             placeables: area.placeables.iter().map(Placed::from).collect(),
             waypoints: area.waypoints.iter().map(Placed::from).collect(),
+            triggers: area
+                .triggers
+                .iter()
+                .map(|t| Trigger {
+                    placed: Placed::from(&t.object),
+                    kind: t.kind,
+                    script: t.script.clone(),
+                    outline: t
+                        .outline
+                        .iter()
+                        .map(|p| Vec2::new(t.object.at[0] + p[0], t.object.at[1] + p[1]))
+                        .collect(),
+                })
+                .collect(),
             area_id: area.area_id,
         })
     }

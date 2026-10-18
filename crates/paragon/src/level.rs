@@ -1910,6 +1910,39 @@ pub fn spawn_area(
             });
         }
     }
+    // The triggers: script regions (their own script) and those from a template (its .utt's), each
+    // with its outline for crossing (interact.rs); reverb and sound regions are not scripts'.
+    let mut outlines = Vec::new();
+    for t in area.triggers.iter().filter(|t| t.kind == 5 || t.kind < 0) {
+        let id = world.0.add(
+            paragon_script::ObjectType::Trigger,
+            &t.placed.tag,
+            &t.placed.template,
+            area_object,
+            t.placed.at.to_array(),
+        );
+        let template = (t.kind < 0)
+            .then(|| crate::area::template_script(&install.0, &format!("{}.utt", t.placed.template)))
+            .flatten();
+        if let Some(o) = world.0.get_mut(id) {
+            o.active = t.placed.active;
+            match template {
+                Some(tt) => {
+                    o.script = tt.script;
+                    o.locals = tt.locals;
+                }
+                None => o.script = t.script.clone(),
+            }
+            for (name, value) in &t.placed.vars {
+                o.locals.ints.insert(name.clone(), *value as i32);
+            }
+        }
+        if t.outline.len() >= 3 {
+            outlines.push((id, t.outline.clone()));
+        }
+    }
+    info!("area {}: {} script triggers", area.tag, outlines.len());
+    commands.insert_resource(crate::interact::Triggers(outlines));
     // The waypoints, objects the scripts find by tag (a transition's destination, a patrol's).
     for wp in &area.waypoints {
         let id = world.0.add(
@@ -1968,6 +2001,29 @@ pub fn spawn_area(
             continue;
         };
         let entity = place(&mut commands, format!("placeable {}", placed.template), placed);
+        // As an object of the script world: its template's script and variables, its own ints
+        // over them, usable with E.
+        let object = world.0.add(
+            paragon_script::ObjectType::Placeable,
+            &placed.tag,
+            &placed.template,
+            area_object,
+            placed.at.to_array(),
+        );
+        if let (Some(o), Some(t)) = (
+            world.0.get_mut(object),
+            crate::area::template_script(&install.0, &format!("{}.utp", placed.template)),
+        ) {
+            o.script = t.script;
+            o.locals = t.locals;
+            o.state.extend(t.state);
+            for (name, value) in &placed.vars {
+                o.locals.ints.insert(name.clone(), *value as i32);
+            }
+        }
+        commands
+            .entity(entity)
+            .insert((crate::scripting::ScriptObject(object), crate::interact::Usable));
         let lighting = lighting_at(placed.at);
         let mut own = Assembly::default();
         drawn += spawn_model_tree(
@@ -2144,15 +2200,15 @@ pub fn spawn_area(
     // After the creatures' SPAWNs: the hero ENTERs the module and the area, then the area's load
     // (lib-agent-2, 0x006C8EF0): AREALOAD_PRELOADEXIT (38) under the load screen, then
     // AREALOAD_POSTLOADEXIT (39) when the rooms are in. Paragon has its rooms in at once.
-    // Then AREALOAD_SPECIAL (40), "sent by the engine ... for playing things like cutscenes and
-    // movies when you enter an area" (bhm000ar_generic_area); where the engine raises it is not
-    // read (lib-agent-2), so it is sent here after the load, provisionally.
+    // AREALOAD_SPECIAL (40) comes a step before PRELOADEXIT, on every load of an area, with no
+    // test of a first visit (lib-agent-2: the client's area load step 3, 0x006C9030, straight to the
+    // area's handler); 41, 42 and 43 only after loading a save.
     for (target, kind) in [
         (module, 8),
         (area_object, 8),
+        (area_object, 40),
         (area_object, 38),
         (area_object, 39),
-        (area_object, 40),
     ] {
         let mut e = paragon_script::EventData::new(kind);
         e.target = target;

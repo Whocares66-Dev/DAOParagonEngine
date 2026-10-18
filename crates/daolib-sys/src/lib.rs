@@ -396,6 +396,9 @@ pub mod ffi {
         pub fn dl_area_free(area: *mut Area);
         pub fn dl_area_tag(area: *const Area) -> *const c_char;
         pub fn dl_area_layout(area: *const Area) -> *const c_char;
+        pub fn dl_area_trigger(area: *const Area, at: u32, kind: *mut i32, script: *mut *const c_char) -> i32;
+        pub fn dl_area_trigger_point_count(area: *const Area, at: u32) -> u32;
+        pub fn dl_area_trigger_point(area: *const Area, at: u32, point: u32, out: *mut f32) -> i32;
         pub fn dl_area_script(area: *const Area) -> *const c_char;
         pub fn dl_area_id(area: *const Area, out: *mut i32) -> i32;
         pub fn dl_area_count(area: *const Area, kind: u32) -> u32;
@@ -2092,6 +2095,18 @@ pub struct Area {
     pub waypoints: Vec<AreaObject>,
     pub stores: Vec<AreaObject>,
     pub stages: Vec<AreaObject>,
+    pub triggers: Vec<AreaTrigger>,
+}
+
+/// A trigger an area places: the object, its kind (3 reverb, 4 sounds, 5 script; -1 for one placed
+/// from a template, whose .utt gives its script), its region's script, and its outline's corners
+/// from its place (not turned).
+#[derive(Clone, Debug)]
+pub struct AreaTrigger {
+    pub object: AreaObject,
+    pub kind: i32,
+    pub script: String,
+    pub outline: Vec<[f32; 3]>,
 }
 
 impl Area {
@@ -2140,6 +2155,28 @@ impl Area {
             waypoints: objects(2),
             stores: objects(3),
             stages: objects(4),
+            triggers: objects(5)
+                .into_iter()
+                .enumerate()
+                .map(|(i, object)| {
+                    let i = i as u32;
+                    let (mut kind, mut script): (i32, *const c_char) = (-1, std::ptr::null());
+                    unsafe { ffi::dl_area_trigger(raw, i, &mut kind, &mut script) };
+                    let outline = (0..unsafe { ffi::dl_area_trigger_point_count(raw, i) })
+                        .map(|p| {
+                            let mut out = [0f32; 3];
+                            unsafe { ffi::dl_area_trigger_point(raw, i, p, out.as_mut_ptr()) };
+                            out
+                        })
+                        .collect();
+                    AreaTrigger {
+                        object,
+                        kind,
+                        script: text(script),
+                        outline,
+                    }
+                })
+                .collect(),
         };
         unsafe { ffi::dl_area_free(raw) };
         Ok(area)
