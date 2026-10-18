@@ -43,6 +43,19 @@ scratch/            ignored: extracted files, screenshots
 
 `PARAGON_GAME` names the install (GOG's by default), `PARAGON_SCREENSHOT=<png>` saves a frame after `PARAGON_SCREENSHOT_DELAY` seconds (8: Bevy compiles pipelines in the background) and quits, `PARAGON_CAMERA="x,y,z,tx,ty,tz"` places the camera in Bevy's space, `PARAGON_NO_LIGHTMAPS` leaves them off, `PARAGON_AMBIENT="r,g,b"` gives the area's ambient colour until the room layouts' are read. `PARAGON_PATH=vanilla|enhanced` chooses the render path, `PARAGON_AREA_ID` gives the area whose colour grade the vanilla path ends with (54 for lak303d, the mage origin's tower), `PARAGON_CHARACTER` (a model, or a creature template such as gen00fl_alistair), `PARAGON_WALK` and `PARAGON_START="x,y"` choose the creature walked, its walk cycle and where, `PARAGON_FOLLOW` puts the camera behind it, `PARAGON_OVERLAY` shows the walk grid and `PARAGON_ROUTE="x1,y1,x2,y2"` finds a route at the start (the game's coordinates), `PARAGON_SIZE="w,h"` sizes the window and `PARAGON_FOV` overrides the game's 60°, for matching a picture of the game (dev/FEASIBILITY.md, "Compared with the game", says how one is taken). The native tree is `build/native` and is configured once; delete it to reconfigure. DAOLib is the sibling checkout unless `DAOLIB_DIR` says otherwise.
 
+## Issues
+
+The repository is https://github.com/Whocares66-Dev/DAOParagonEngine. A problem met while working (a crash, a wrong picture, a blocker) gets an issue there, opened when it is met, not only a line in a commit or the study (the user, 2026-10-17). Every issue's body has these four headings, in this order:
+
+```
+# Problem
+# Analysis
+# Solution
+# References
+```
+
+Problem says what happens and where (the error, the machine, the switches). Analysis is the investigation: what was tried and what it showed. Solution is the fix or the plan, "Open" until there is one. References are files, commits, upstream code and documents. While an investigation goes on, its findings may come as comments on the issue instead of edits to the body. Images are uploaded into the issue or comment through GitHub's own attachment upload (Claude in Chrome), never committed to a branch to be linked. Labels are DAOTurnBased's: ⭐ feature, 🏎️ perf, 🐛 bug, 🔨 improve, 🧪 experiment.
+
 ## Rules
 
 - **Rust**, the toolchain pinned in `rust-toolchain.toml`, Bevy in `Cargo.toml`; each moved on deliberately. Workspace lints are correctness and cost, `tools/check.ps1` fails on any warning, rustfmt at 120 columns.

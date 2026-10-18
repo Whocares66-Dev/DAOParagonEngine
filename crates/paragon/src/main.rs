@@ -63,37 +63,44 @@ fn main() -> AppExit {
                 .ok()
         });
 
-    App::new()
-        .add_plugins((
-            DefaultPlugins.set(WindowPlugin {
-                primary_window: Some(Window {
-                    title: format!("Paragon - {level}"),
-                    resolution: window_size().into(),
-                    ..default()
-                }),
+    let mut app = App::new();
+    // PARAGON_FPS: the frame rate in the log, once a second.
+    if std::env::var_os("PARAGON_FPS").is_some() {
+        app.add_plugins((
+            bevy::diagnostic::FrameTimeDiagnosticsPlugin::default(),
+            bevy::diagnostic::LogDiagnosticsPlugin::default(),
+        ));
+    }
+    app.add_plugins((
+        DefaultPlugins.set(WindowPlugin {
+            primary_window: Some(Window {
+                title: format!("Paragon - {level}"),
+                resolution: window_size().into(),
                 ..default()
             }),
-            FreeCameraPlugin,
-            material::DaoMaterialPlugin,
-            render_path::RenderPathPlugin,
-            grade::GradePlugin,
-            walk::WalkPlugin,
-        ))
-        .insert_resource(grade::AreaGradeSetting(area_grade))
-        .insert_resource(Install(Arc::new(index)))
-        .insert_resource(MaterialDefinitions(Arc::new(materials)))
-        .insert_resource(LevelName(level))
-        .init_resource::<LevelBounds>()
-        .insert_resource(render_path::AreaLight {
-            ambient: level::ambient_override(),
-        })
-        .insert_resource(ClearColor(Color::srgb(0.35, 0.45, 0.6)))
-        .add_systems(Startup, (level::spawn_level, spawn_camera).chain())
-        .add_systems(
-            Update,
-            screenshot_and_quit.run_if(|| std::env::var_os("PARAGON_SCREENSHOT").is_some()),
-        )
-        .run()
+            ..default()
+        }),
+        FreeCameraPlugin,
+        material::DaoMaterialPlugin,
+        render_path::RenderPathPlugin,
+        grade::GradePlugin,
+        walk::WalkPlugin,
+    ))
+    .insert_resource(grade::AreaGradeSetting(area_grade))
+    .insert_resource(Install(Arc::new(index)))
+    .insert_resource(MaterialDefinitions(Arc::new(materials)))
+    .insert_resource(LevelName(level))
+    .init_resource::<LevelBounds>()
+    .insert_resource(render_path::AreaLight {
+        ambient: level::ambient_override(),
+    })
+    .insert_resource(ClearColor(Color::srgb(0.35, 0.45, 0.6)))
+    .add_systems(Startup, (level::spawn_level, spawn_camera).chain())
+    .add_systems(
+        Update,
+        screenshot_and_quit.run_if(|| std::env::var_os("PARAGON_SCREENSHOT").is_some()),
+    )
+    .run()
 }
 
 /// PARAGON_SIZE="w,h", else 1280 by 800 (16:10, the game's 1920 by 1200 on this machine, smaller).
