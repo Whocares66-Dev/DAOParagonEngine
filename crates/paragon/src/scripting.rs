@@ -279,10 +279,14 @@ fn ambient_continue(
     mut world: ResMut<ScriptWorld>,
     cameras: Query<&GlobalTransform, With<Camera3d>>,
     mut creatures: Query<(&ScriptObject, &mut AmbientClock)>,
+    player: Query<(), With<crate::level::Player>>,
 ) {
     let hero = world.0.hero();
-    // Bevy's (x, y, z) is the game's (x, -z, y).
-    if let Some(camera) = cameras.iter().next() {
+    // With no creature walked, the hero stands where the camera is (Bevy's (x, y, z) is the
+    // game's (x, -z, y)); with one, it is that creature (places_to_world).
+    if player.is_empty()
+        && let Some(camera) = cameras.iter().next()
+    {
         let at = camera.translation();
         if let Some(h) = world.0.get_mut(hero) {
             h.position = [at.x, -at.z, at.y];

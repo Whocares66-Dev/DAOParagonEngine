@@ -2151,6 +2151,7 @@ pub fn spawn_character(
     mut bindposes: ResMut<Assets<SkinnedMeshInverseBindposes>>,
     mut clips: ResMut<Assets<AnimationClip>>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
+    script_world: Option<Res<crate::scripting::ScriptWorld>>,
 ) {
     let (Some(grid), Ok(root)) = (grid, roots.single()) else {
         return;
@@ -2202,6 +2203,13 @@ pub fn spawn_character(
             ChildOf(root),
         ))
         .id();
+    // The creature walked is the scripts' hero (GetHero, the party, the player conversations speak
+    // to), its place theirs.
+    if let Some(world) = &script_world {
+        commands
+            .entity(walker)
+            .insert(crate::scripting::ScriptObject(world.0.hero()));
+    }
     let lighting = match &level_lights {
         Some(lights) => lights.for_figure(at + Vec3::Z, area.ambient, fills_from),
         None => ObjectLighting {
