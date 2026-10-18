@@ -1477,8 +1477,10 @@ fn spawn_creature(
 }
 
 /// What the area places, on its level: its placeables by their models and its active creatures
-/// assembled from their templates, standing at rest (no clip drives them yet), each where the
-/// area puts it and turned as it says, in the level's (the game's) space.
+/// assembled from their templates, each where the area puts it and turned as it says, in the
+/// level's (the game's) space. A humanoid plays one of the game's crowd idles
+/// (cs_crowd.idle01 to 09, by its place in the area's list): a stopgap until how the engine
+/// chooses a creature's idle is read (asked of lib-agent-2).
 #[allow(clippy::too_many_arguments)]
 pub fn spawn_area(
     mut commands: Commands,
@@ -1494,6 +1496,8 @@ pub fn spawn_area(
     mut statics: ResMut<Assets<DaoStatic>>,
     mut images: ResMut<Assets<Image>>,
     mut bindposes: ResMut<Assets<SkinnedMeshInverseBindposes>>,
+    mut clips: ResMut<Assets<AnimationClip>>,
+    mut graphs: ResMut<Assets<AnimationGraph>>,
 ) {
     let (Some(area), Ok(root)) = (&shown.0, roots.single()) else {
         return;
@@ -1548,7 +1552,9 @@ pub fn spawn_area(
         placeables += 1;
     }
     let mut creatures = 0;
-    for placed in area.creatures.iter().filter(|c| c.active) {
+    // Each idle clip as Bevy's, by the clip and the skeleton whose rest it is made against.
+    let mut idles: HashMap<(String, String), Option<Handle<AnimationClip>>> = HashMap::default();
+    for (i, placed) in area.creatures.iter().filter(|c| c.active).enumerate() {
         debug!("creature {} at {:?}", placed.template, placed.at);
         let entity = place(&mut commands, format!("creature {}", placed.template), placed);
         let built = spawn_creature(
@@ -1558,10 +1564,37 @@ pub fn spawn_area(
             entity,
             &placed.template,
             &lighting,
-            None,
+            Some(entity),
         );
         drawn += built.drawn;
         creatures += 1;
+        // A humanoid (an assembled part's race and gender prefix, "hm_", "ef_") idles.
+        let Some(skeleton) = built.models.first() else { continue };
+        if skeleton.as_bytes().get(2) != Some(&b'_') || built.appearance.is_none() {
+            continue;
+        }
+        let idle = format!("cs_crowd.idle{:02}.ani", i % 9 + 1);
+        let clip = idles
+            .entry((idle.clone(), skeleton.to_ascii_lowercase()))
+            .or_insert_with(|| {
+                let clip = install.0.read(&idle).and_then(|b| daolib_sys::Clip::parse(&b)).ok()?;
+                let rest: bevy::platform::collections::HashMap<String, Vec3> = loader
+                    .model(skeleton)?
+                    .nodes()
+                    .iter()
+                    .map(|n| (n.name.to_ascii_lowercase(), Vec3::from_array(n.translation)))
+                    .collect();
+                Some(clips.add(crate::anim::bevy_clip(&clip, &rest).0))
+            })
+            .clone();
+        if let Some(clip) = clip {
+            let (graph, node) = AnimationGraph::from_clip(clip);
+            let mut player = AnimationPlayer::default();
+            player.play(node).repeat();
+            commands
+                .entity(entity)
+                .insert((player, AnimationGraphHandle(graphs.add(graph))));
+        }
     }
     info!(
         "area {}: {placeables} placeables and {creatures} creatures placed, {drawn} meshes",
