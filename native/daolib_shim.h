@@ -299,6 +299,11 @@ extern "C"
     uint32_t dl_character_body_count(const dl_character *character);
     const char *dl_character_body_model(const dl_character *character, uint32_t at);
     int32_t dl_character_body_slot(const dl_character *character, uint32_t at);
+    // A body part's item's material (a row of materialtypes.gda) and tint override (of
+    // tint_override.gda); 0 for a bare part.
+    int dl_character_body_item(const dl_character *character, uint32_t at, int32_t *material, int32_t *tint_override);
+    int dl_character_weapon_item(const dl_character *character, uint32_t at, int32_t *material,
+                                 int32_t *tint_override);
     const char *dl_character_neck(const dl_character *character);
     const char *dl_character_helmet(const dl_character *character);
     // Bits: 1 full face, 2 face, 4 hair, 8 beard, 16 lashes.

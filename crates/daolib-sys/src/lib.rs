@@ -250,6 +250,18 @@ pub mod ffi {
         pub fn dl_character_head_morph(character: *const Character) -> *const c_char;
         pub fn dl_character_body_count(character: *const Character) -> u32;
         pub fn dl_character_body_model(character: *const Character, at: u32) -> *const c_char;
+        pub fn dl_character_body_item(
+            character: *const Character,
+            at: u32,
+            material: *mut i32,
+            tint_override: *mut i32,
+        ) -> i32;
+        pub fn dl_character_weapon_item(
+            character: *const Character,
+            at: u32,
+            material: *mut i32,
+            tint_override: *mut i32,
+        ) -> i32;
         pub fn dl_character_neck(character: *const Character) -> *const c_char;
         pub fn dl_character_helmet(character: *const Character) -> *const c_char;
         pub fn dl_character_head_flags(character: *const Character) -> u32;
@@ -1307,6 +1319,9 @@ pub struct ResolvedWeapon {
     /// The push sheathed (0 where the sheathed node asks for none).
     pub sheathed_offset: f32,
     pub drawn_offset: f32,
+    /// Its item's material (a row of materialtypes.gda) and tint override (tint_override.gda).
+    pub material: i32,
+    pub tint_override: i32,
 }
 
 /// A creature's models as the engine assembles them (core's character::Resolve, DAOLib #161):
@@ -1321,6 +1336,8 @@ pub struct Resolved {
     pub head_morph: String,
     /// Chest, gloves and boots, as many as are drawn (the chest first).
     pub body: Vec<String>,
+    /// Each body part's item's material and tint override; None for a bare part.
+    pub body_items: Vec<Option<(i32, i32)>>,
     pub neck: String,
     pub helmet: String,
     pub full_face: bool,
@@ -1348,6 +1365,13 @@ impl Resolved {
             body: (0..unsafe { ffi::dl_character_body_count(raw) })
                 .map(|i| text(unsafe { ffi::dl_character_body_model(raw, i) }))
                 .collect(),
+            body_items: (0..unsafe { ffi::dl_character_body_count(raw) })
+                .map(|i| {
+                    let (mut material, mut tint_override) = (0i32, 0i32);
+                    (unsafe { ffi::dl_character_body_item(raw, i, &mut material, &mut tint_override) } != 0)
+                        .then_some((material, tint_override))
+                })
+                .collect(),
             neck: text(unsafe { ffi::dl_character_neck(raw) }),
             helmet: text(unsafe { ffi::dl_character_helmet(raw) }),
             full_face: flags & 1 != 0,
@@ -1359,12 +1383,16 @@ impl Resolved {
                 .map(|i| {
                     let mut place = 0u32;
                     let offset = unsafe { ffi::dl_character_weapon_offset(raw, i, &mut place) };
+                    let (mut material, mut tint_override) = (0i32, 0i32);
+                    unsafe { ffi::dl_character_weapon_item(raw, i, &mut material, &mut tint_override) };
                     ResolvedWeapon {
                         model: text(unsafe { ffi::dl_character_weapon_model(raw, i) }),
                         sheathed: text(unsafe { ffi::dl_character_weapon_sheathed(raw, i) }),
                         drawn: text(unsafe { ffi::dl_character_weapon_drawn(raw, i) }),
                         sheathed_offset: if place & 1 != 0 { offset } else { 0.0 },
                         drawn_offset: if place & 2 != 0 { offset } else { 0.0 },
+                        material,
+                        tint_override,
                     }
                 })
                 .collect(),

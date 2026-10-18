@@ -1863,6 +1863,27 @@ extern "C"
         return at < character->slots.size() ? character->slots[at] : -1;
     }
 
+    int dl_character_body_item(const dl_character *character, uint32_t at, int32_t *material, int32_t *tint_override)
+    {
+        if (at >= character->character.body.size() || !character->character.body[at].item)
+            return 0;
+        const auto &item = *character->character.body[at].item;
+        *material = item.material;
+        *tint_override = item.tintOverride;
+        return 1;
+    }
+
+    int dl_character_weapon_item(const dl_character *character, uint32_t at, int32_t *material,
+                                 int32_t *tint_override)
+    {
+        if (at >= character->character.weapons.size())
+            return 0;
+        const auto &item = character->character.weapons[at].item;
+        *material = item.material;
+        *tint_override = item.tintOverride;
+        return 1;
+    }
+
     const char *dl_character_neck(const dl_character *character)
     {
         return character->neck.c_str();

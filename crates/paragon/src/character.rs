@@ -25,6 +25,10 @@ pub struct CharacterParts {
     pub weapons: Vec<(String, String, f32)>,
     /// The head's morph: its parts' models (those the helmet leaves) and vertices.
     pub head: Option<Morph>,
+    /// The items' own tints by model: their material's row of materialtypes.gda (lib-agent-2,
+    /// from the exe: the item's MaterialType, read from the .uti's Material), its TintFile, or
+    /// the item's tint override's (tint_override.gda) where it has one.
+    pub tints: Vec<(String, String)>,
     /// What could not be resolved, for the log.
     pub notes: Vec<String>,
 }
@@ -65,6 +69,35 @@ pub fn assemble(install: &Index, utc: &str) -> Result<CharacterParts, String> {
     if !resolved.parts {
         parts.skeleton = model(&resolved.model, &mut parts);
         return Ok(parts);
+    }
+    // The tint file an item's material or tint override names.
+    let tint_of = |material: i32, tint_override: i32| -> Option<String> {
+        let file = |table: &str, row: i32| {
+            install
+                .table_cell(table, row, "TintFile")
+                .ok()
+                .and_then(|c| c.text().map(str::to_owned))
+                .filter(|t| !t.is_empty())
+        };
+        (tint_override > 0)
+            .then(|| file("tint_override.gda", tint_override))
+            .flatten()
+            .or_else(|| (material > 0).then(|| file("materialtypes.gda", material)).flatten())
+    };
+    for (name, item) in resolved.body.iter().zip(&resolved.body_items) {
+        if let Some((material, tint_override)) = item
+            && let (Some(found), Some(tint)) = (model_file(install, name), tint_of(*material, *tint_override))
+        {
+            parts.tints.push((found, tint));
+        }
+    }
+    for weapon in &resolved.weapons {
+        if let (Some(found), Some(tint)) = (
+            model_file(install, &weapon.model),
+            tint_of(weapon.material, weapon.tint_override),
+        ) {
+            parts.tints.push((found, tint));
+        }
     }
     let mut body = resolved.body.iter();
     parts.skeleton = body.next().and_then(|chest| model(chest, &mut parts));

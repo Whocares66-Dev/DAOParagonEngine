@@ -1449,6 +1449,8 @@ struct Assembly {
     tints: HashMap<String, [Vec4; 10]>,
     /// The morph's material parameters by mesh node name in lower case, in place of the .mao's.
     parameters: HashMap<String, daolib_sys::MorphParameters>,
+    /// The items' own tints by the model they colour, in lower case (character.rs).
+    item_tints: HashMap<String, [Vec4; 10]>,
     /// The skeleton's nodes' rest places in the model, by name in lower case.
     rest: HashMap<String, Mat4>,
     /// Whether the model being spawned is one of the head's parts, whose bones' rest (with the
@@ -1592,6 +1594,13 @@ fn spawn_model_tree(
         {
             materials.vanilla = Vanilla::Character(tinted.1);
             materials.enhanced = tinted.0;
+        } else if let Vanilla::Character(made) = &materials.vanilla
+            && let Some(tint) = assembly.item_tints.get(&file.to_ascii_lowercase())
+            && let Some(mut tinted) = loader.characters.get(made).cloned()
+        {
+            // An item's own tint (its material's .tnt) over the character shader's defaults.
+            tinted.params.tint_mask = *tint;
+            materials.vanilla = Vanilla::Character(loader.characters.add(tinted));
         }
         let mut entity = commands.entity(entities[i]);
         entity.insert((Mesh3d(handle), materials));
@@ -1653,6 +1662,11 @@ fn spawn_creature(
         match crate::character::assemble(install, file) {
             Ok(parts) => {
                 info!("{file}: {parts:?}");
+                for (model, tint) in &parts.tints {
+                    if let Ok(read) = install.read(tint).and_then(|b| convert::tint(&b)) {
+                        assembly.item_tints.insert(model.to_ascii_lowercase(), read);
+                    }
+                }
                 appearance = parts.appearance;
                 weapons = parts.weapons.clone();
                 models = parts.skeleton.into_iter().chain(parts.pieces).collect();
