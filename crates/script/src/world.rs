@@ -145,6 +145,8 @@ pub struct World {
     next_command: u64,
     hero: u32,
     party: u32,
+    /// The cutscene a script loaded (LoadCutscene), for the host to play and end.
+    pub cutscene: Option<String>,
     /// Conversations the scripts asked for (BeginConversation): initiator, target (whose
     /// conversation it is), and the conversation named ("" for the target's own). The host takes
     /// them.
@@ -203,6 +205,7 @@ impl Default for World {
             plot_depth: 0,
             listeners: Vec::new(),
             conversations: Vec::new(),
+            cutscene: None,
             hostile: HashMap::new(),
             interface: Default::default(),
             max_inventory: 70,

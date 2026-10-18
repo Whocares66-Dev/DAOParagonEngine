@@ -40,6 +40,7 @@ extern "C"
     typedef struct dl_campaign dl_campaign;
     typedef struct dl_conversation dl_conversation;
     typedef struct dl_talk dl_talk;
+    typedef struct dl_cutscene dl_cutscene;
 
     // A plot check or action (core's PlotCheck): a plot's flag tested or set (the plot by its GUID,
     // 32 hex digits; flag -1 for none; test as the file has it), or a script run with a parameter.
@@ -409,6 +410,16 @@ extern "C"
     uint32_t dl_conversation_child(const dl_conversation *conversation, uint32_t at, uint32_t child);
     uint32_t dl_conversation_start_count(const dl_conversation *conversation);
     uint32_t dl_conversation_start(const dl_conversation *conversation, uint32_t at);
+
+    // -- A cutscene (core's cutscene::CutsceneOf, a .cut): its end script, run time in seconds, area,
+    // whether an area must be current, and how many actors it has.
+    dl_cutscene *dl_cutscene_parse(const uint8_t *data, size_t len);
+    void dl_cutscene_free(dl_cutscene *cutscene);
+    const char *dl_cutscene_end_script(const dl_cutscene *cutscene);
+    const char *dl_cutscene_area(const dl_cutscene *cutscene);
+    float dl_cutscene_run_time(const dl_cutscene *cutscene);
+    int dl_cutscene_area_required(const dl_cutscene *cutscene);
+    uint32_t dl_cutscene_actor_count(const dl_cutscene *cutscene);
 
     // -- A talk table (core's TalkTableFile, a .tlk): a string by its reference, "" for none.
     dl_talk *dl_talk_parse(const uint8_t *data, size_t len);

@@ -9,6 +9,7 @@
 #include "dao/core/Character.h"
 #include "dao/core/Clip.h"
 #include "dao/core/Conversation.h"
+#include "dao/core/Cutscene.h"
 #include "dao/core/TalkTable.h"
 #include "dao/core/Dds.h"
 #include "dao/core/Erf.h"
@@ -136,6 +137,12 @@ struct dl_conversation
     };
     std::vector<std::optional<Line>> lines;
     std::vector<std::uint32_t> starts;
+};
+
+struct dl_cutscene
+{
+    core::cutscene::Cutscene cutscene;
+    std::string endScript, area;
 };
 
 struct dl_talk
@@ -1987,6 +1994,56 @@ extern "C"
     uint32_t dl_conversation_start(const dl_conversation *conversation, uint32_t at)
     {
         return at < conversation->starts.size() ? conversation->starts[at] : 0xFFFFFFFF;
+    }
+
+    dl_cutscene *dl_cutscene_parse(const uint8_t *data, size_t len)
+    {
+        return Guard([&]() -> dl_cutscene * {
+            Parsed parsed;
+            if (!parsed.Parse(data, len, "cutscene"))
+                return nullptr;
+            auto cutscene = core::cutscene::CutsceneOf(*parsed.file);
+            if (!cutscene)
+            {
+                Fail("not a cutscene");
+                return nullptr;
+            }
+            auto out = std::make_unique<dl_cutscene>();
+            out->cutscene = std::move(*cutscene);
+            out->endScript = Utf8(out->cutscene.endScript);
+            out->area = Utf8(out->cutscene.area);
+            return out.release();
+        });
+    }
+
+    void dl_cutscene_free(dl_cutscene *cutscene)
+    {
+        delete cutscene;
+    }
+
+    const char *dl_cutscene_end_script(const dl_cutscene *cutscene)
+    {
+        return cutscene->endScript.c_str();
+    }
+
+    const char *dl_cutscene_area(const dl_cutscene *cutscene)
+    {
+        return cutscene->area.c_str();
+    }
+
+    float dl_cutscene_run_time(const dl_cutscene *cutscene)
+    {
+        return cutscene->cutscene.runTime;
+    }
+
+    int dl_cutscene_area_required(const dl_cutscene *cutscene)
+    {
+        return cutscene->cutscene.areaRequired != 0 ? 1 : 0;
+    }
+
+    uint32_t dl_cutscene_actor_count(const dl_cutscene *cutscene)
+    {
+        return static_cast<uint32_t>(cutscene->cutscene.actors.size());
     }
 
     dl_talk *dl_talk_parse(const uint8_t *data, size_t len)
