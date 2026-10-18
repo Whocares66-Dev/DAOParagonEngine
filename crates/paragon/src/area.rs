@@ -139,7 +139,7 @@ pub struct TemplateScript {
     pub script: String,
     pub locals: paragon_script::Locals,
     pub state: Vec<(&'static str, i32)>,
-    /// Its conversation (DialogResRef); empty for none.
+    /// Its conversation (a creature's DialogResRef, a placeable's Conversation); empty for none.
     pub dialog: String,
     /// Its PerceptionClass, a row of ranges.gda (m2da 134), where it has one.
     pub perception_class: Option<i32>,
@@ -153,7 +153,7 @@ pub struct TemplateScript {
 }
 
 /// A template's script, VarTable and state (`<template>.<extension>`): each variable as (name,
-/// value) by its type: 1 int, 2 float, 3 and 12 string (12 a resource), 4 object (none set in a
+/// value) by its type: 1 int, 2 float, 3 string, 12 resource, 4 object (none set in a
 /// template); its GroupId, TeamId, Rank, Plot, Immortal, Combatant, gender, race and packages;
 /// its abilities.
 pub fn template_script(install: &Index, template: &str) -> Option<TemplateScript> {
@@ -167,7 +167,10 @@ pub fn template_script(install: &Index, template: &str) -> Option<TemplateScript
         match file.int(&format!("VarTable[{i}]/Type")) {
             Some(1) => _ = locals.ints.insert(name, file.int(&value).unwrap_or(0) as i32),
             Some(2) => _ = locals.floats.insert(name, file.float(&value).unwrap_or(0.0) as f32),
-            Some(3 | 12) => _ = locals.strings.insert(name, file.text(&value).unwrap_or_default()),
+            Some(3) => _ = locals.strings.insert(name, file.text(&value).unwrap_or_default()),
+            // A resource is GetLocalResource's, not GetLocalString's: a talk trigger's
+            // TRIG_TALK_DIALOG_OVERRIDE (sf-creatures, the basement's first door).
+            Some(12) => _ = locals.resources.insert(name, file.text(&value).unwrap_or_default()),
             _ => {}
         }
     }
@@ -190,7 +193,12 @@ pub fn template_script(install: &Index, template: &str) -> Option<TemplateScript
         script: file.text("EventScript").unwrap_or_default(),
         locals,
         state,
-        dialog: file.text("DialogResRef").unwrap_or_default(),
+        // A creature's DialogResRef, a placeable's Conversation (sf-creatures: the basement's
+        // cannon, bookcase, statue and phylactery talk through theirs).
+        dialog: file
+            .text("DialogResRef")
+            .or_else(|| file.text("Conversation"))
+            .unwrap_or_default(),
         perception_class: file.int("PerceptionClass").map(|v| v as i32),
         appearance: file.int("Appearance").map(|v| v as i32),
         abilities: [

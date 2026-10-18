@@ -19,8 +19,9 @@ pub trait Data {
         None
     }
     /// A placeable's state controller row for a state (placeable_types' StateController table, by
-    /// the placeable's appearance): Action0, Success0, Success0a, Action1, Success1, Success1a.
-    fn placeable_state(&self, _appearance: i32, _state: i32) -> Option<[i32; 6]> {
+    /// the placeable's appearance): Action0, Success0, Success0a, Action1, Success1, Success1a,
+    /// BlockVis.
+    fn placeable_state(&self, _appearance: i32, _state: i32) -> Option<[i32; 7]> {
         None
     }
     fn m2da_float(&self, table: i32, column: &str, row: i32, file: &str) -> Option<f32>;
@@ -156,7 +157,7 @@ impl Functions<'_> {
                     .collect();
                 m.push(Value::Array(0x43, party));
             }
-            // GetPartyPoolList: the party and the followers who could join it (party.rs).
+            // GetPartyPoolList: the party and every follower in its pool (party.rs).
             395 => {
                 let pool = crate::party::pool(self.world).into_iter().map(Value::Object).collect();
                 m.push(Value::Array(0x43, pool));

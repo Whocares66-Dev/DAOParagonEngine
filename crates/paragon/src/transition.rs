@@ -126,6 +126,22 @@ fn change_area(world: &mut World) {
                 .filter(|m| *m != hero)
                 .collect();
             members.extend(script.0.party_state.non_party.iter().copied().filter(|m| *m != hero));
+            // The rest of the party pool comes too, whatever its state (AVAILABLE, UNAVAILABLE,
+            // SUSPENDED): not into the formation but deactivated at its old place (the arrival,
+            // 0x006C73C0, walks the pool at party+0x244 and gives each member outside the active
+            // party SetActive(false), its coordinates kept; lib-agent-2's reading). The scripts
+            // activate them there (bhm100tr_jowan_caught finds UNAVAILABLE Jowan and Lily through
+            // Party_GetFollowerByTag).
+            let rest: Vec<u32> = paragon_script::party_pool(&script.0)
+                .into_iter()
+                .filter(|m| *m != hero && !members.contains(m))
+                .collect();
+            for m in rest {
+                if let Some(o) = script.0.get_mut(m) {
+                    o.area = area;
+                    o.active = false;
+                }
+            }
             let right = turn * Vec3::X;
             let ahead = turn * Vec3::Y;
             let facing = turn.to_euler(EulerRot::ZYX).0.to_degrees();

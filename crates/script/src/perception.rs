@@ -95,8 +95,25 @@ pub(crate) fn appear(world: &mut World, perceiver: u32, other: u32) {
 ///
 /// `sight` answers whether the first creature sees the second: the level's line of sight, eye to
 /// eye ([`EYE_HEIGHT`] above each position) with the rooms connected. It is asked only of hostile
-/// newcomers, as the engine asks it.
+/// newcomers, as the engine asks it. Every newcomer is taken as in view of the perceiver's room
+/// (see [`perceive_with`]).
 pub fn perceive(world: &mut World, sight: &dyn Fn(&World, u32, u32) -> bool) {
+    perceive_with(world, &|_, _, _| true, sight);
+}
+
+/// As [`perceive`], with the rooms' part of the engine's area query (0x00685B50, lib-agent-2's
+/// reading): `view` answers whether the second creature stands in a room the first's room sees
+/// (the first's .rml EnvRoomVisibilityList, and its own room); a perceiver in no room sees no one.
+/// It is asked of every newcomer, hostile or not. `sight`, asked of a hostile one only, is then
+/// the rest: in another room, the rooms connected through open or unregistered doors (the
+/// EnvRoomConnectivityList walk, 0x00687EC0, a door blocking while [`blocks_sight`]), and always
+/// the eye-to-eye ray (0x0067C530, z + 1.8, closed doors and collision placeables blocking,
+/// creatures not).
+pub fn perceive_with(
+    world: &mut World,
+    view: &dyn Fn(&World, u32, u32) -> bool,
+    sight: &dyn Fn(&World, u32, u32) -> bool,
+) {
     if ![GM_EXPLORE, GM_COMBAT].contains(&world.interface.game_mode) {
         return;
     }
@@ -113,12 +130,27 @@ pub fn perceive(world: &mut World, sight: &dyn Fn(&World, u32, u32) -> bool) {
         .collect();
     candidates.sort_unstable();
     for &id in &candidates {
-        update(world, id, &candidates, sight);
+        update(world, id, &candidates, view, sight);
     }
 }
 
+/// Whether a door (a placeable) blocks sight now (0x0074BCC0, lib-agent-2's reading): active, and
+/// its state controller's row for its current state has BlockVis. None of the data tables, or a
+/// placeable with no controller, blocks nothing.
+pub fn blocks_sight(world: &World, data: &dyn crate::game::Data, door: u32) -> bool {
+    let Some(o) = world.get(door) else { return false };
+    let state = o.state.get(crate::objects::PLACEABLE_STATE).copied().unwrap_or(0);
+    o.active && data.placeable_state(o.appearance, state).is_some_and(|r| r[6] != 0)
+}
+
 /// One creature's update: hostility changes re-announced, the lost let go, the newcomers taken.
-fn update(world: &mut World, perceiver: u32, candidates: &[u32], sight: &dyn Fn(&World, u32, u32) -> bool) {
+fn update(
+    world: &mut World,
+    perceiver: u32,
+    candidates: &[u32],
+    view: &dyn Fn(&World, u32, u32) -> bool,
+    sight: &dyn Fn(&World, u32, u32) -> bool,
+) {
     let Some(me) = world.get(perceiver) else { return };
     // Nothing for a dead creature (read: slot 0x1D0), nor (inferred) for one inactive, nor for one
     // in no area.
@@ -186,7 +218,7 @@ fn update(world: &mut World, perceiver: u32, candidates: &[u32], sight: &dyn Fn(
             continue;
         }
         let Some(x) = world.get(o) else { continue };
-        if x.area != area || distance_squared(at, x.position) > range * range {
+        if x.area != area || distance_squared(at, x.position) > range * range || !view(world, perceiver, o) {
             continue;
         }
         if hostile_to(world, perceiver, o) && (stealthed(world, o) || !sight(world, perceiver, o)) {
@@ -442,5 +474,53 @@ mod tests {
         perceive(&mut w, SEE);
         let done = crate::events::dispatch(&mut w, &mut scripts, None);
         assert_eq!(done.log, ["26", "0"]);
+    }
+
+    #[test]
+    fn a_newcomer_out_of_the_rooms_view_is_not_perceived_friend_or_foe() {
+        // A friend (group 0) in range but in a room the perceiver's room does not see.
+        let (mut w, _, me, friend) = setup(0, [10.0, 0.0, 0.0]);
+        perceive_with(&mut w, &|_, _, _| false, SEE);
+        assert!(events(&mut w).is_empty());
+        assert!(!perceives(&w, me, friend));
+        perceive_with(&mut w, &|_, _, _| true, BLIND);
+        assert!(perceives(&w, me, friend));
+    }
+
+    /// A door's rows as statecnt_door has them: closed (0) blocks, open (2) does not.
+    struct Door;
+
+    impl crate::game::Data for Door {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn placeable_state(&self, _: i32, state: i32) -> Option<[i32; 7]> {
+            Some([0, 0, 0, 0, 0, 0, i32::from(state == 0)])
+        }
+    }
+
+    #[test]
+    fn a_door_blocks_sight_while_closed_and_active() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+        let door = w.add(ObjectType::Placeable, "door", "door", area, [0.0; 3]);
+        assert!(blocks_sight(&w, &Door, door));
+        w.get_mut(door)
+            .unwrap()
+            .state
+            .insert(crate::objects::PLACEABLE_STATE, 2);
+        assert!(!blocks_sight(&w, &Door, door));
+        w.get_mut(door)
+            .unwrap()
+            .state
+            .insert(crate::objects::PLACEABLE_STATE, 0);
+        w.get_mut(door).unwrap().active = false;
+        assert!(!blocks_sight(&w, &Door, door));
     }
 }

@@ -12,6 +12,9 @@ use crate::world::{ObjectType, World};
 /// script.ldf's `FOLLOWER_STATE_ACTIVE`, `_AVAILABLE` and `_LOCKEDACTIVE`.
 const ACTIVE: i32 = 1;
 const AVAILABLE: i32 = 2;
+/// `FOLLOWER_STATE_UNAVAILABLE` and `_SUSPENDED`: out of the party, still in its pool.
+const UNAVAILABLE: i32 = 3;
+const SUSPENDED: i32 = 5;
 const LOCKED_ACTIVE: i32 = 7;
 
 /// Approval's range in the game's interface, -100 to 100.
@@ -54,9 +57,13 @@ pub fn members(world: &World) -> Vec<u32> {
     with_states(world, &[ACTIVE, LOCKED_ACTIVE])
 }
 
-/// The party pool: the party and the followers available to join it.
-pub(crate) fn pool(world: &World) -> Vec<u32> {
-    with_states(world, &[ACTIVE, AVAILABLE, LOCKED_ACTIVE])
+/// The party pool, the hero first: every follower with a state, UNAVAILABLE (3) and SUSPENDED (5)
+/// ones too. Read in the exe: the follower-state setter (0x0063B9A0) adds a creature to the pool
+/// (FUN_0063a020, the backend's list at +0x244 that GetPartyPoolList answers) for any state but
+/// INVALID and takes it out only for INVALID (FUN_0063b8b0). bhm100tr_jowan_caught finds Jowan and
+/// Lily, set UNAVAILABLE in the basement, by Party_GetFollowerByTag's walk of this list.
+pub fn pool(world: &World) -> Vec<u32> {
+    with_states(world, &[ACTIVE, AVAILABLE, UNAVAILABLE, SUSPENDED, LOCKED_ACTIVE])
 }
 
 fn with_states(world: &World, states: &[i32]) -> Vec<u32> {
@@ -151,10 +158,13 @@ impl Functions<'_> {
             // Followers.
             706 => {
                 // The party is made of the followers' states (members, pool); one leaving the
-                // party gives control back to the hero (controlled()).
+                // party gives control back to the hero (controlled()). The exe's setter
+                // (0x0063B9A0) does nothing for 4 and LOADING (6).
                 let o = m.pop_object()?;
                 let state = m.pop_int()?;
-                self.set_state(o, "follower_state", state);
+                if !matches!(state, 4 | 6) {
+                    self.set_state(o, "follower_state", state);
+                }
             }
             400 | 146 => {
                 // GetFollowerSubState, IsFollowerLocked: as set, else none and unlocked.
@@ -248,11 +258,16 @@ impl Functions<'_> {
                 }
             }
             397 => {
-                // RemoveFromParty (oCreature), as 396: a member leaves the party. What state the
-                // exe leaves it in is not read; it is taken to stay available to rejoin.
+                // RemoveFromParty (oCreature): SetFollowerState(oCreature, INVALID) (0x0065E5C0 to
+                // 0x0063B9A0, lib-agent-2's reading): out of the party and the pool, its follower
+                // state erased, so it reads INVALID. Not the hero, nor the party's only member.
                 let o = m.pop_object()?;
-                if o != self.world.hero() && in_party(self.world, o) {
-                    self.set_state(o, "follower_state", AVAILABLE);
+                let only = members(self.world).len() <= 1;
+                if o != self.world.hero()
+                    && !only
+                    && let Some(c) = self.world.get_mut(o)
+                {
+                    c.state.remove("follower_state");
                 }
             }
             728 => {
@@ -428,12 +443,37 @@ mod tests {
             OBJECT_INVALID,
             [0.0; 3],
         );
-        // AddToParty, its second object unused; then RemoveFromParty, which leaves the hero be.
+        // AddToParty, its second object unused; then RemoveFromParty: out of the party and the
+        // pool, its state INVALID (0); the hero is left be.
         call(&mut w, hero, 396, &[O(alistair), O(hero)]);
         assert_eq!(members(&w), [hero, alistair]);
         call(&mut w, hero, 397, &[O(alistair)]);
         call(&mut w, hero, 397, &[O(hero)]);
         assert_eq!(members(&w), [hero]);
-        assert_eq!(pool(&w), [hero, alistair]);
+        assert_eq!(pool(&w), [hero]);
+        assert_eq!(call(&mut w, hero, 399, &[O(alistair)]), [I(0)]);
+    }
+
+    #[test]
+    fn unavailable_and_suspended_followers_stay_in_the_pool() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let jowan = w.add(ObjectType::Creature, "bhm100cr_jowan", "", w.module(), [0.0; 3]);
+        let lily = w.add(ObjectType::Creature, "bhm200cr_lily", "", w.module(), [0.0; 3]);
+        call(&mut w, hero, 706, &[O(jowan), I(ACTIVE)]);
+        call(&mut w, hero, 706, &[O(lily), I(ACTIVE)]);
+        // JOWAN_BETRAYED: both UNAVAILABLE, out of the party, in its pool still; one SUSPENDED
+        // alike. LOADING (6) changes nothing; INVALID takes it out of the pool.
+        call(&mut w, hero, 706, &[O(jowan), I(UNAVAILABLE)]);
+        call(&mut w, hero, 706, &[O(lily), I(SUSPENDED)]);
+        assert_eq!(members(&w), [hero]);
+        assert_eq!(
+            call(&mut w, hero, 395, &[]),
+            [Value::Array(0x43, vec![O(hero), O(jowan), O(lily)])]
+        );
+        call(&mut w, hero, 706, &[O(lily), I(6)]);
+        assert_eq!(call(&mut w, hero, 399, &[O(lily)]), [I(SUSPENDED)]);
+        call(&mut w, hero, 706, &[O(jowan), I(0)]);
+        assert_eq!(pool(&w), [hero, lily]);
     }
 }

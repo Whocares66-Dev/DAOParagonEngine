@@ -166,7 +166,7 @@ impl Functions<'_> {
     /// An object's state by key, or its default.
     /// A placeable's state controller row for a state (its current one by default): none where
     /// the data tables or its appearance's controller are not at hand.
-    fn placeable_row(&self, o: u32, state: Option<i32>) -> Option<[i32; 6]> {
+    fn placeable_row(&self, o: u32, state: Option<i32>) -> Option<[i32; 7]> {
         let p = self.world.get(o)?;
         let state = state.unwrap_or_else(|| p.state.get(PLACEABLE_STATE).copied().unwrap_or(0));
         self.data?.placeable_state(p.appearance, state)
@@ -174,14 +174,16 @@ impl Functions<'_> {
 
     /// SetPlaceableState (0x0074F9D0, lib-agent-2's reading): the state stored, the one it left kept
     /// for the host (which plays the controller's transition [old][new], then the idle [new][new],
-    /// and swaps the walk-grid patch); a state that offers no action makes the placeable inactive.
+    /// and swaps the walk-grid patch); a state that offers no action makes the placeable not
+    /// interactive (SetObjectInteractive(0), 0x0069BA70: still drawn, no longer usable), as a dead
+    /// door is.
     pub(crate) fn set_placeable_state(&mut self, o: u32, state: i32) {
         let row = self.placeable_row(o, Some(state));
         let Some(p) = self.world.get_mut(o) else { return };
         let old = p.state.insert(PLACEABLE_STATE, state).unwrap_or(0);
         p.state.insert(PLACEABLE_STATE_BEFORE, old);
         if row.is_some_and(|r| r[0] == 0 && r[3] == 0) {
-            p.active = false;
+            p.state.insert("interactive", 0);
         }
     }
 
@@ -219,7 +221,10 @@ impl Functions<'_> {
         match command {
             // Objects.
             360 => {
-                // UT_GetNearestObjectByTag: of any type, in the object's area.
+                // UT_GetNearestObjectByTag: of any type, in the object's area, inactive ones too:
+                // the exe's search filter (0x0067FEC0) leaves out an inactive object only when no
+                // tag is given (lib-agent-2, DAOLib dev/PARTY.md). bhm000pt_tranquility's
+                // MOVED_BOOKCASE finds the inactive bookcase_2 this way to show it.
                 let from = m.pop_object()?;
                 let tag = m.pop_string()?;
                 let include_self = m.pop_int()? != 0;
@@ -228,7 +233,8 @@ impl Functions<'_> {
                     ids.sort_unstable();
                     ids.into_iter()
                         .filter_map(|id| self.world.get(id))
-                        .filter(|o| o.area == f.area && o.active && o.tag.eq_ignore_ascii_case(&tag))
+                        .filter(|o| o.area == f.area && (o.active || !tag.is_empty()))
+                        .filter(|o| o.tag.eq_ignore_ascii_case(&tag))
                         .filter(|o| include_self || o.id != from)
                         .map(|o| {
                             let d = (0..3).map(|i| (o.position[i] - f.position[i]).powi(2)).sum::<f32>();
@@ -368,6 +374,7 @@ impl Functions<'_> {
                             }
                             if !t.dialog.is_empty() {
                                 o.strings.insert("dialog", t.dialog);
+                                o.state.insert("has_conversation", 1);
                             }
                         }
                         if !script.is_empty() {
@@ -947,7 +954,10 @@ mod tests {
         };
         assert_eq!(run(&mut world, me, ops(0)), [Value::Object(near)]);
         assert_eq!(run(&mut world, me, ops(1)), [Value::Object(me)]);
+        // An inactive one is found as well (the exe's filter: inactive only fails with no tag).
         world.get_mut(near).unwrap().active = false;
+        assert_eq!(run(&mut world, me, ops(0)), [Value::Object(near)]);
+        world.get_mut(near).unwrap().tag = "other".into();
         assert_eq!(run(&mut world, me, ops(0)), [Value::Object(far)]);
     }
 
@@ -1189,6 +1199,7 @@ mod tests {
         assert_eq!(o.creature.perception_range, 30.0);
         assert_eq!(o.locals.ints.get("CREATURE_SPAWNED"), Some(&0));
         assert_eq!(o.strings.get("dialog").map(String::as_str), Some("bhm600_demon_new"));
+        assert_eq!(o.state.get("has_conversation"), Some(&1));
         // Its EVENT_TYPE_SPAWN waits.
         assert_eq!(world.waiting(), waiting + 1);
         // An override script takes the template's place; an unknown template makes a bare object.
@@ -1420,13 +1431,13 @@ mod tests {
         fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
             None
         }
-        fn placeable_state(&self, appearance: i32, state: i32) -> Option<[i32; 6]> {
+        fn placeable_state(&self, appearance: i32, state: i32) -> Option<[i32; 7]> {
             (appearance == 1).then_some(())?;
             Some(match state {
-                0 => [1, 2, 4, 0, 0, 0],
-                1 => [3, 0, 0, 0, 0, 0],
-                2 | 4 => [2, 0, 0, 0, 0, 0],
-                _ => [0; 6],
+                0 => [1, 2, 4, 0, 0, 0, 1],
+                1 => [3, 0, 0, 0, 0, 0, 1],
+                2 | 4 => [2, 0, 0, 0, 0, 0, 0],
+                _ => [0; 7],
             })
         }
     }
@@ -1472,5 +1483,12 @@ mod tests {
         result(&mut world, 1, 1, 0);
         assert_eq!(state(&world), 2);
         assert!(world.get(door).unwrap().active);
+        // A state with no action (Dead, 3): still drawn, no longer interactive.
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&Door);
+        f.set_placeable_state(door, 3);
+        let d = world.get(door).unwrap();
+        assert!(d.active);
+        assert_eq!(d.state.get("interactive"), Some(&0));
     }
 }

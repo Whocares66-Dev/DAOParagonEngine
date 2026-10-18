@@ -154,7 +154,11 @@ TOOLS = {
         "Choose reply (from 1) in the conversation; without one, go on past a line that offers none.",
         {"reply": "number"},
     ),
-    "paragon_use": (forward("paragon/use"), "Use a placeable (tag) as the hero: EVENT_TYPE_USE to its script.", {"tag": "string"}),
+    "paragon_use": (
+        forward("paragon/use"),
+        "Use a placeable (tag, or id for one of several sharing a tag) as the hero: EVENT_TYPE_USE to its script.",
+        {"tag": "string", "id": "number"},
+    ),
     "paragon_object": (
         forward("paragon/object"),
         "An object in full by tag or id (the hero with neither): state, locals, properties, abilities.",

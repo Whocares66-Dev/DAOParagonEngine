@@ -58,8 +58,10 @@ pub fn world_of_campaign(game: &std::path::Path, install: &daolib_sys::Index) ->
                         (1, _) => _ = m.locals.ints.insert(name, 0),
                         (2, V::Float(f)) => _ = m.locals.floats.insert(name, f),
                         (2, _) => _ = m.locals.floats.insert(name, 0.0),
-                        (3 | 12, V::Text(t)) => _ = m.locals.strings.insert(name, t),
-                        (3 | 12, _) => _ = m.locals.strings.insert(name, String::new()),
+                        (3, V::Text(t)) => _ = m.locals.strings.insert(name, t),
+                        (3, _) => _ = m.locals.strings.insert(name, String::new()),
+                        (12, V::Text(t)) => _ = m.locals.resources.insert(name, t),
+                        (12, _) => _ = m.locals.resources.insert(name, String::new()),
                         _ => {}
                     }
                 }
@@ -473,7 +475,7 @@ impl<'a> InstallData<'a> {
 impl paragon_script::Data for InstallData<'_> {
     /// A placeable state controller's row: placeable_types' StateController names the table
     /// (statecnt_door, ...), read by its file as the exe reads it by name.
-    fn placeable_state(&self, appearance: i32, state: i32) -> Option<[i32; 6]> {
+    fn placeable_state(&self, appearance: i32, state: i32) -> Option<[i32; 7]> {
         let name = self.install.worksheet_cell(93, appearance, "StateController").ok()?;
         let table = format!("{}.gda", name.text()?.to_ascii_lowercase());
         let cell = |column: &str| {
@@ -490,6 +492,7 @@ impl paragon_script::Data for InstallData<'_> {
             cell("Action1")?,
             cell("Success1")?,
             cell("Success1a")?,
+            cell("BlockVis").unwrap_or(0),
         ])
     }
 

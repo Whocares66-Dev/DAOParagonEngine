@@ -680,7 +680,15 @@ impl Machine {
             .len()
             .checked_sub(cells * 2)
             .ok_or("a comparison past the stack")?;
-        let same = self.stack[start..start + cells] == self.stack[start + cells..];
+        let (a, b) = self.stack[start..].split_at(cells);
+        // A string comparison compares text: the compiler types a resource as a string, so one
+        // side may be a resource (gen00tr_talk's `rDialogOverride != NONE`, a resource local
+        // against the string "NONE") and the cells' kinds differ where their texts do not.
+        let same = if pair == Pair::StringString {
+            text_of(&a[0]) == text_of(&b[0])
+        } else {
+            a == b
+        };
         self.stack.truncate(start);
         Ok(same)
     }
@@ -773,6 +781,14 @@ impl Arith {
     }
 }
 
+/// A string's or a resource's text, for a string comparison; another kind is none.
+fn text_of(v: &Value) -> Option<&str> {
+    match v {
+        Value::String(s) | Value::Resource(s) => Some(s),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -831,6 +847,24 @@ mod tests {
         ]);
         result.unwrap();
         assert_eq!(host.printed, ["5", "3", "Lyna of Highever"]);
+    }
+
+    #[test]
+    fn a_resource_compared_with_a_string_by_its_text() {
+        // gen00tr_talk: `if (rDialogOverride != NONE)`, a resource local against "NONE".
+        let (host, result) = run(vec![
+            Op::Const(Value::Resource(Arc::from("NONE"))),
+            Op::Const(Value::String(Arc::from("NONE"))),
+            Op::NotEqual(Pair::StringString),
+            Op::Action { command: 1, args: 1 },
+            Op::Const(Value::Resource(Arc::from("bhm700_firstdoor.dlg"))),
+            Op::Const(Value::String(Arc::from("NONE"))),
+            Op::Equal(Pair::StringString),
+            Op::Action { command: 1, args: 1 },
+            Op::Retn,
+        ]);
+        result.unwrap();
+        assert_eq!(host.printed, ["0", "0"]);
     }
 
     #[test]

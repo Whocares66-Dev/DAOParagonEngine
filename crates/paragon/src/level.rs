@@ -2828,11 +2828,21 @@ pub fn spawn_area(
         if again.is_none() {
             spawn_event(&mut world.0, object);
         }
+        let template = crate::area::template_script(&install.0, &format!("{}.utp", placed.template));
+        // sf-creatures: its conversation (the template's Conversation), the entity's, as a
+        // creature's is: BeginConversation with none named plays it.
+        if let Some(t) = template.as_ref().filter(|t| !t.dialog.is_empty()) {
+            d.commands
+                .entity(entity)
+                .insert(crate::dialogue::Dialog(t.dialog.clone()));
+        }
         if again.is_some() {
-        } else if let (Some(o), Some(t)) = (
-            world.0.get_mut(object),
-            crate::area::template_script(&install.0, &format!("{}.utp", placed.template)),
-        ) {
+        } else if let (Some(o), Some(t)) = (world.0.get_mut(object), template) {
+            // sf-creatures: HasConversation's answer (paragon-script's has_conversation), which
+            // placeable_core asks before BeginConversation (the basement's talking statue).
+            if !t.dialog.is_empty() {
+                o.state.insert("has_conversation", 1);
+            }
             o.script = t.script;
             o.locals = t.locals;
             o.state.extend(t.state);
@@ -2904,6 +2914,8 @@ pub fn spawn_area(
                     d.commands
                         .entity(entity)
                         .insert(crate::dialogue::Dialog(t.dialog.clone()));
+                    // sf-creatures: HasConversation's answer, as a placeable's.
+                    o.state.insert("has_conversation", 1);
                 }
                 o.script = t.script;
                 o.locals = t.locals;

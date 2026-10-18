@@ -68,7 +68,12 @@ enum Nearest {
 impl Functions<'_> {
     /// The objects nearest a place in an area, closest first: of a type (OBJECT_TYPE_* bits, -1
     /// any), as many as asked, alive only if asked, the one asking left out unless asked.
-    /// Perception is not simulated: every object counts as perceived.
+    /// Perception is not simulated: every object counts as perceived. Inactive objects count
+    /// when a tag is asked for, as the exe's filter (FUN_0067fec0, under
+    /// ScriptBackend::ForScript_UT_GetNearestObjectByTag) lets an object through when its
+    /// virtual at +0x6c (taken to be the active test: inferred) answers or the tag is not empty:
+    /// scripts find a creature they set inactive by its tag to bring it back
+    /// (bhm100tr_jowan_caught's Irving, Greagoir and Duncan).
     #[allow(clippy::too_many_arguments)]
     fn nearest(
         &self,
@@ -92,7 +97,10 @@ impl Functions<'_> {
             .ids()
             .into_iter()
             .filter_map(|id| self.world.get(id))
-            .filter(|o| o.area == area && o.active)
+            // Inactive ones too when a tag is asked for (GetNearestObjectByTag): the exe's filter
+            // (0x0067FEC0) leaves out an inactive object only when no tag is given (lib-agent-2,
+            // DAOLib dev/PARTY.md); the other searches find active ones only.
+            .filter(|o| o.area == area && (o.active || matches!(what, Nearest::Tag(t) if !t.is_empty())))
             .filter(|o| include_self || o.id != from)
             .filter(|o| kind == -1 || o.kind.bit() & kind != 0)
             .filter(|o| !living || !o.dead)
@@ -352,6 +360,7 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use crate::combat::tests::call;
+    use crate::value::Value;
     use crate::value::Value::{Int as I, Object as O};
     use crate::world::{ObjectType, World};
 
@@ -367,6 +376,25 @@ mod tests {
         assert_eq!(call(&mut w, c, 726, &[O(c), I(90152)]), [I(0)]);
         call(&mut w, c, 725, &[O(c), I(90151), I(0)]);
         assert_eq!(call(&mut w, c, 726, &[O(c), I(90151)]), [I(0)]);
+    }
+
+    #[test]
+    fn an_inactive_object_found_by_its_tag_only() {
+        // GetNearestObjectByTag (435) finds an inactive object with the tag (the exe's filter:
+        // bhm000pt_tranquility shows the inactive bookcase_2 it finds); GetNearestObject (433)
+        // finds active ones only.
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+        let me = w.add(ObjectType::Creature, "me", "me", area, [0.0; 3]);
+        let case = w.add(ObjectType::Placeable, "bookcase_2", "b", area, [3.0, 0.0, 0.0]);
+        w.get_mut(case).unwrap().active = false;
+        let by_tag = |w: &mut World| {
+            let args = [O(me), Value::String("bookcase_2".into()), I(-1), I(1), I(0), I(0), I(0)];
+            call(w, me, 435, &args)
+        };
+        assert_eq!(by_tag(&mut w), [Value::Array(0x43, vec![O(case)])]);
+        let any = call(&mut w, me, 433, &[O(me), I(-1), I(5), I(0), I(0), I(0)]);
+        assert_eq!(any, [Value::Array(0x43, vec![])]);
     }
 
     #[test]

@@ -596,6 +596,7 @@ fn object_json(world: &World, id: u32) -> Value {
         "state": o.state,
         "ints": o.locals.ints,
         "strings": o.locals.strings,
+        "resources": o.locals.resources,
         "properties": properties,
         "abilities": abilities,
         // sf-objects: its perception list and modal abilities on (paragon-script's combat.rs).
@@ -622,10 +623,16 @@ fn object_json(world: &World, id: u32) -> Value {
 
 /// Uses a placeable (`tag`) as the hero would: EVENT_TYPE_USE to its script.
 fn use_placeable(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let tag = param(&params, "tag")
-        .and_then(Value::as_str)
-        .ok_or_else(|| bad("use wants a tag"))?;
-    let object = object_of(world, tag)?;
+    // sf-creatures: or by `id`, for one of several sharing a tag (the basement's doors).
+    let object = match param(&params, "id").and_then(Value::as_u64) {
+        Some(id) => id as u32,
+        None => object_of(
+            world,
+            param(&params, "tag")
+                .and_then(Value::as_str)
+                .ok_or_else(|| bad("use wants a tag or an id"))?,
+        )?,
+    };
     let install = world.resource::<crate::level::Install>().0.clone();
     let mut script = world.resource_mut::<ScriptWorld>();
     let hero = script.0.hero();
