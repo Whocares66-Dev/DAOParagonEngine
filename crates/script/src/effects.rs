@@ -16,7 +16,7 @@ use crate::events::EventData;
 use crate::functions::Functions;
 use crate::machine::Machine;
 use crate::value::{Engine, OBJECT_INVALID, Value};
-use crate::world::{EngineData, ObjectType};
+use crate::world::{EngineData, ObjectType, World};
 
 /// The type byte of an effect's handle (ENGINE_STRUCTURE_3, 0x10 up).
 pub const EFFECT: u8 = 0x13;
@@ -139,12 +139,22 @@ pub fn expire_effects(functions: &mut Functions<'_>) {
     }
 }
 
+/// A death's animation begun by the host, `seconds` long: the death is finished
+/// ([`finish_death`], by `expire_effects`) when it ends instead of [`DEATH_DELAY`] after it began.
+/// A creature not dying is left alone.
+pub fn play_death(world: &mut World, creature: u32, seconds: f32) {
+    let now = world.now;
+    if let Some(d) = world.dying.iter_mut().find(|d| d.0 == creature) {
+        d.2 = now + f64::from(seconds) - DEATH_DELAY;
+    }
+}
+
 /// A creature's death finished, as the exe's death sub-action does when its death animation ends:
 /// EVENT_TYPE_DEATH (4) run at once on the creature's own script, its creator the killer (the
-/// death effect's creator, as `World::dying` keeps it). Playing the death animation is the
-/// host's: it takes the creature's entry out of `World::dying` and calls this when the animation
-/// ends; a creature not there is finished with no killer. What the engine does for a party member
-/// besides (the party's state) is not read.
+/// death effect's creator, as `World::dying` keeps it), and its entry taken out of
+/// `World::dying`. `expire_effects` calls this when the death is due (after [`DEATH_DELAY`], or
+/// when the animation the host gave [`play_death`] ends); a creature not there is finished with no
+/// killer. What the engine does for a party member besides (the party's state) is not read.
 pub fn finish_death(functions: &mut Functions<'_>, creature: u32) {
     let dying = &mut functions.world.dying;
     let killer = dying.iter().find(|d| d.0 == creature).map_or(OBJECT_INVALID, |d| d.1);
@@ -233,10 +243,28 @@ impl Functions<'_> {
         if o.current.as_ref().is_some_and(|c| c.kind == crate::commands::DEATHBLOW) {
             o.current = None;
         }
+        // The handler's last step queues the death command (ExecuteEffect, static, at the front),
+        // which clears the queue (commands.gda's override 2, lib-agent-2's reading): what was
+        // queued is dropped with no COMMAND_COMPLETE, and the command under way ends as cleared,
+        // its COMMAND_COMPLETE queued with COMMAND_FAILED_COMMAND_CLEARED (-2). The dead do
+        // nothing more until the scripts resurrect them.
+        let cut_short = if o.kind == ObjectType::Creature {
+            o.commands.clear();
+            o.current.take()
+        } else {
+            None
+        };
         // A ghost (effect_death_h: HasAbility(ABILITY_TRAIT_GHOST)) is sent DEATH by the script;
         // that the engine's death sub-action is skipped for it too is inferred from the scripts.
         let ghost = o.abilities.contains(&ABILITY_TRAIT_GHOST);
-        if o.kind == ObjectType::Creature && !ghost && !self.world.dying.iter().any(|d| d.0 == target) {
+        let creature = o.kind == ObjectType::Creature;
+        if let Some(done) = cut_short {
+            if let Some(o) = self.world.get_mut(target) {
+                o.previous = Some(done.clone());
+            }
+            self.world.command_completed(target, &done, crate::commands::CLEARED);
+        }
+        if creature && !ghost && !self.world.dying.iter().any(|d| d.0 == target) {
             self.world.dying.push((target, killer, now));
         }
     }
@@ -1096,10 +1124,20 @@ mod tests {
         let killer = creature(&mut world, "");
         let victim = creature(&mut world, "keeper");
         world.now = 1.0;
+        // What it was doing and had queued (a wait under way, another queued) is dropped.
+        for _ in 0..2 {
+            let wait = crate::commands::CommandData {
+                kind: crate::commands::WAIT,
+                floats: vec![1.0],
+                ..Default::default()
+            };
+            world.add_command(victim, wait);
+        }
+        world.start_next(victim);
         let log = apply(&mut world, killer, victim, TYPE_DEATH, 3, 0.0);
         assert_eq!(log, ["33", "7", "42", "1", "0"]);
         let o = world.get(victim).unwrap();
-        assert!(o.dead);
+        assert!(o.dead && o.current.is_none() && o.commands.is_empty());
         assert_eq!(
             crate::combat::property(o, crate::combat::HEALTH, crate::combat::CURRENT),
             0.0
@@ -1114,6 +1152,15 @@ mod tests {
         world.now = 3.0;
         assert_eq!(expire(&mut world), ["4", "0", "0", "0", "1"]);
         assert!(world.dying.is_empty());
+        // A death whose animation the host plays (3.5 s from 4.0) is finished when it ends.
+        let other = creature(&mut world, "keeper");
+        world.now = 4.0;
+        apply(&mut world, killer, other, TYPE_DEATH, 3, 0.0);
+        play_death(&mut world, other, 3.5);
+        world.now = 7.4;
+        assert!(expire(&mut world).is_empty());
+        world.now = 7.5;
+        assert_eq!(expire(&mut world), ["4", "0", "0", "0", "1"]);
         // A death its script marks invalid kills no one.
         let spared = creature(&mut world, "rejecter");
         apply(&mut world, killer, spared, TYPE_DEATH, 3, 0.0);

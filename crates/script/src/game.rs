@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use crate::functions::Functions;
 use crate::machine::Machine;
-use crate::value::Value;
+use crate::value::{OBJECT_INVALID, Value};
 
 /// The game's data tables, as `GetM2DA*` read them: a cell of a table by its m2da_base number
 /// (with a table file's name for one of a group), its column and its row's id.
@@ -105,10 +105,14 @@ impl Functions<'_> {
                 m.push(Value::Int(crate::party::in_party(self.world, o).into()));
             }
             399 => {
-                // As SetFollowerState set it; FOLLOWER_STATE_INVALID until then.
+                // As SetFollowerState set it; FOLLOWER_STATE_INVALID until then, but for the hero,
+                // FOLLOWER_STATE_ACTIVE (1): inferred, not read in the exe. sys_rewards_h's RewardXP
+                // gives XP only to a creature whose state is not INVALID ("is party member"), and
+                // the hero, who is in the party from the start, gets its XP in the game.
                 let o = m.pop_object()?;
-                let state = self.world.get(o).and_then(|o| o.state.get("follower_state"));
-                m.push(Value::Int(state.copied().unwrap_or(0)));
+                let state = self.world.get(o).and_then(|o| o.state.get("follower_state")).copied();
+                let hero = o == self.world.hero() && o != OBJECT_INVALID;
+                m.push(Value::Int(state.unwrap_or(if hero { 1 } else { 0 })));
             }
             83 => {
                 m.pop_object()?;

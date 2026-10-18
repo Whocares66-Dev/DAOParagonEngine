@@ -352,6 +352,10 @@ mod tests {
         // Not a member: cannot lead.
         call(&mut w, hero, 625, &[O(f)]);
         assert_eq!(call(&mut w, hero, 168, &[]), [O(hero)]);
+        // The hero is ACTIVE from the start (RewardXP's "is party member"); a follower INVALID
+        // until set.
+        assert_eq!(call(&mut w, hero, 399, &[O(hero)]), [I(ACTIVE)]);
+        assert_eq!(call(&mut w, hero, 399, &[O(f)]), [I(0)]);
         call(&mut w, hero, 706, &[O(f), I(ACTIVE)]);
         assert_eq!(call(&mut w, hero, 399, &[O(f)]), [I(ACTIVE)]);
         assert_eq!(party(&mut w), [Value::Array(0x43, vec![O(hero), O(f)])]);

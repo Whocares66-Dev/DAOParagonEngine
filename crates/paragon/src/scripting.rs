@@ -343,7 +343,15 @@ impl Plugin for ScriptPlugin {
             .init_resource::<ScriptTrace>()
             .add_systems(
                 Update,
-                (ambient_continue, run_scripts, use_abilities, carry_out, places_to_world).chain(),
+                (
+                    ambient_continue,
+                    run_scripts,
+                    use_abilities,
+                    carry_out,
+                    die,
+                    places_to_world,
+                )
+                    .chain(),
             )
             .add_systems(Update, (test_move, new_game, show_active));
     }
@@ -682,14 +690,88 @@ fn run_scripts(
     }
 }
 
-/// What the scripts made active (SetObjectActive) is drawn, the inactive hidden.
+// sf-creatures: a creature's death played. The death effect (paragon-script's effects.rs) puts
+// it in `World::dying`; here what it was doing is dropped and anim_base's Die (250) is played,
+// then its Dead loop (3, Die's TransitionTo) held; the death is finished (EVENT_TYPE_DEATH on
+// its script) when Die ends, by `play_death`. The exe's death sub-action plays animation 3
+// blended (DAOLib dev/COMBAT.md); that it enters by Die is the table's TransitionTo, inferred.
+// With neither clip, the death is left to paragon-script's DEATH_DELAY. A creature raised again
+// (its dead flag cleared) stands.
+
+/// anim_base's Die and Dead (the loop it ends in).
+pub const DEATHS: [i32; 2] = [DIE, DEAD];
+const DIE: i32 = 250;
+const DEAD: i32 = 3;
+
+/// A creature whose death is being played: whether its Dead loop has begun.
+#[derive(Component)]
+struct Dying(bool);
+
+#[allow(clippy::type_complexity)]
+fn die(
+    time: Res<Time>,
+    mut world: ResMut<ScriptWorld>,
+    mut commands: Commands,
+    mut creatures: Query<(
+        Entity,
+        &ScriptObject,
+        &mut Performer,
+        &mut AnimationPlayer,
+        &mut AnimationTransitions,
+        &mut crate::level::Walker,
+        Option<&mut Dying>,
+    )>,
+) {
+    let now = time.elapsed_secs();
+    for (entity, object, mut performer, mut player, mut transitions, mut walker, dying) in &mut creatures {
+        let dead = world.0.get(object.0).is_some_and(|o| o.dead);
+        let die = performer.clips.get(&DIE).copied();
+        let dead_loop = performer.clips.get(&DEAD).copied();
+        match (dying, dead) {
+            (None, false) => {}
+            (Some(_), false) => {
+                commands.entity(entity).remove::<Dying>();
+                let pause = performer.pause;
+                transitions.play(&mut player, pause, BLEND).repeat();
+            }
+            // Die played out: the Dead loop held.
+            (Some(mut looped), true) => {
+                if let (false, Some((die, _)), Some((dead_loop, _))) = (looped.0, die, dead_loop)
+                    && player.animation(die).is_none_or(|a| a.is_finished())
+                {
+                    transitions.play(&mut player, dead_loop, BLEND).repeat();
+                    looped.0 = true;
+                }
+            }
+            (None, true) => {
+                commands.entity(entity).insert(Dying(false)).remove::<Casting>();
+                performer.until = None;
+                performer.moving = false;
+                performer.attack = None;
+                walker.path.clear();
+                walker.next = 0;
+                walker.speed = 0.0;
+                if let Some((node, seconds)) = die {
+                    transitions.play(&mut player, node, BLEND);
+                    paragon_script::play_death(&mut world.0, object.0, seconds);
+                    info!("{now:.2} s: object {} dies ({seconds:.2} s)", object.0);
+                } else if let Some((node, _)) = dead_loop {
+                    transitions.play(&mut player, node, BLEND).repeat();
+                }
+            }
+        }
+    }
+}
+
+/// What the scripts made active (SetObjectActive) is drawn, the inactive hidden; what they
+/// destroyed (DestroyObject) hidden too (sf-creatures: the entity is kept, only not drawn).
 fn show_active(world: Res<ScriptWorld>, mut objects: Query<(&ScriptObject, &mut Visibility)>) {
     if !world.is_changed() {
         return;
     }
     for (object, mut visibility) in &mut objects {
-        let Some(o) = world.0.get(object.0) else { continue };
-        let wanted = if o.active {
+        let active = world.0.get(object.0).map(|o| o.active);
+        let wanted = if active.unwrap_or(false) {
             Visibility::Inherited
         } else {
             Visibility::Hidden
@@ -725,6 +807,10 @@ fn carry_out(
     let now = time.elapsed_secs();
     let trace = std::env::var_os("PARAGON_SCRIPT_TRACE").is_some();
     for (object, mut performer, mut player, mut transitions, mut at, mut walker) in &mut creatures {
+        // sf-creatures: the dead do nothing (their death is `die`'s).
+        if world.0.get(object.0).is_some_and(|o| o.dead) {
+            continue;
+        }
         // S5: an attack under way goes on.
         if performer.attack.is_some() {
             let mut attack = Attacking {

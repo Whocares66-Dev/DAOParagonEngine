@@ -2203,6 +2203,7 @@ pub fn spawn_area(
                 o.script = t.script;
                 o.locals = t.locals;
                 o.state.extend(t.state);
+                o.abilities.extend(t.abilities);
                 // Its perception range: ranges.gda's PrimaryRange at its PerceptionClass (the
                 // script crate's default where it has none).
                 if let Some(range) = t
@@ -2214,6 +2215,11 @@ pub fn spawn_area(
             }
             for (name, value) in &placed.vars {
                 o.locals.ints.insert(name.clone(), *value as i32);
+            }
+            // Its own TeamId and Rank over its template's.
+            if let Some((team, rank)) = placed.team {
+                o.state.insert("team", team);
+                o.state.insert("rank", rank);
             }
         }
         if again.is_none() {
@@ -2269,7 +2275,12 @@ pub fn spawn_area(
         // S5: the swings of its attack commands (scripting.rs), anim_combat's Attack v1 and Miss
         // v1; the rows the engine picks by the results (0x0069F530) are not read yet.
         // S5: the conjures and casts of its abilities (scripting.rs, "S5: abilities").
-        for id in crate::scripting::SWINGS.into_iter().chain(crate::scripting::CASTS) {
+        // sf-creatures: and its death (scripting.rs, `die`).
+        for id in crate::scripting::SWINGS
+            .into_iter()
+            .chain(crate::scripting::CASTS)
+            .chain(crate::scripting::DEATHS)
+        {
             if let Some(made) = clip_of(id).and_then(&mut make) {
                 chosen.push(made);
                 ids.push(id);

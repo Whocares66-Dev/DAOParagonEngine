@@ -19,6 +19,10 @@ pub struct Placed {
     pub active: bool,
     /// The ints of its own VarTable, which the area sets over its template's.
     pub vars: Vec<(String, i64)>,
+    /// A creature's or placeable's own TeamId and Rank, which the area sets over its template's
+    /// (the plots find a team by GetTeam: the Fade's spirit wolves are team 4 here, -1 in their
+    /// template).
+    pub team: Option<(i32, i32)>,
 }
 
 impl Placed {
@@ -77,6 +81,7 @@ impl From<&daolib_sys::AreaObject> for Placed {
             turn: Quat::from_xyzw(x, y, z, w).normalize(),
             active: o.active,
             vars: o.vars.clone(),
+            team: o.team,
         }
     }
 }
@@ -135,11 +140,16 @@ pub struct TemplateScript {
     pub dialog: String,
     /// Its PerceptionClass, a row of ranges.gda (m2da 134), where it has one.
     pub perception_class: Option<i32>,
+    /// A creature's abilities: its TalentList's TalentNumbers, SpellList's SpellNumbers and
+    /// SkillList's SkillIDs, each of which the exe's template load gives it (0x0071ECD0, the list
+    /// and field by the ability's kind, 1 talent, 2 spell, 3 skill, each added by 0x0071EAC0).
+    pub abilities: Vec<i32>,
 }
 
 /// A template's script, VarTable and state (`<template>.<extension>`): each variable as (name,
 /// value) by its type: 1 int, 2 float, 3 and 12 string (12 a resource), 4 object (none set in a
-/// template); its GroupId, TeamId, Rank, Plot, Immortal, Combatant, gender, race and packages.
+/// template); its GroupId, TeamId, Rank, Plot, Immortal, Combatant, gender, race and packages;
+/// its abilities.
 pub fn template_script(install: &Index, template: &str) -> Option<TemplateScript> {
     let file = install.read(template).and_then(|b| Gff3::parse(&b)).ok()?;
     let mut locals = paragon_script::Locals::default();
@@ -176,6 +186,18 @@ pub fn template_script(install: &Index, template: &str) -> Option<TemplateScript
         state,
         dialog: file.text("DialogResRef").unwrap_or_default(),
         perception_class: file.int("PerceptionClass").map(|v| v as i32),
+        abilities: [
+            ("TalentList", "TalentNumber"),
+            ("SpellList", "SpellNumber"),
+            ("SkillList", "SkillID"),
+        ]
+        .into_iter()
+        .flat_map(|(list, field)| {
+            let file = &file;
+            (0..file.count(list)).filter_map(move |i| file.int(&format!("{list}[{i}]/{field}")))
+        })
+        .map(|v| v as i32)
+        .collect(),
     })
 }
 
@@ -212,6 +234,35 @@ mod tests {
         assert_eq!(
             placeable_model(&install, "bhm100ip_tower_entrance").as_deref(),
             Some("PLC_DblWdDrR_01_0")
+        );
+    }
+
+    /// The Fade's creatures: a template's talents and spells are its abilities (the wisp's attack
+    /// is a spell), and an instance's team is its own (the plot summons the wolves by team).
+    #[test]
+    fn the_fades_creatures() {
+        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+        if !game.join("bin_ship").exists() {
+            return;
+        }
+        let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        let wisp = template_script(&install, "bhm600cr_wispwraith.utc").expect("wisp");
+        assert_eq!(wisp.abilities, [150012, 11131]);
+        let area = Area::read(&install, "bhm600ar_fade_harrowing").expect("area");
+        let teams = |tag: &str| -> Vec<(i32, i32)> {
+            let mut t: Vec<_> = area
+                .creatures
+                .iter()
+                .filter(|c| c.tag == tag)
+                .filter_map(|c| c.team)
+                .collect();
+            t.sort_unstable();
+            t
+        };
+        assert_eq!(teams("bhm600cr_demon"), [(2, 3)]);
+        assert_eq!(
+            teams("bhm600cr_spirit_wolf"),
+            [(4, 1), (5, 1), (6, 1), (9, 1), (9, 1), (9, 1), (9, 1)]
         );
     }
 }

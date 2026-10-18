@@ -1674,6 +1674,23 @@ extern "C"
         return 1;
     }
 
+    int dl_area_object_team(const dl_area *area, uint32_t kind, uint32_t at, int32_t *team, int32_t *rank)
+    {
+        if (kind == 0 && at < area->area.creatures.size())
+        {
+            *team = area->area.creatures[at].teamId;
+            *rank = area->area.creatures[at].rank;
+            return 1;
+        }
+        if (kind == 1 && at < area->area.placeables.size())
+        {
+            *team = area->area.placeables[at].teamId;
+            *rank = area->area.placeables[at].rank;
+            return 1;
+        }
+        return 0;
+    }
+
     dl_gff3 *dl_gff3_parse(const uint8_t *data, size_t len)
     {
         return Guard([&]() -> dl_gff3 * {
