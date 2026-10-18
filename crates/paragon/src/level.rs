@@ -499,7 +499,7 @@ impl Loader<'_> {
                 if object.is_cut_out() {
                     material.alpha_mode = AlphaMode::Mask(0.5);
                 }
-                if let Some(diffuse) = object.texture("mml_tdiffuse") {
+                if let Some(diffuse) = object.texture("mml_tdiffuse").or_else(|| object.texture("lowlodmap")) {
                     material.base_color_texture = self.image(diffuse, true);
                 }
                 let images = &mut *self.images;
@@ -883,7 +883,9 @@ impl Loader<'_> {
     }
 
     /// A stand-in for a family not yet ported: Bevy's StandardMaterial with the diffuse texture,
-    /// alpha tested where the definition's name says so.
+    /// alpha tested where the definition's name says so. A terrain tile's ground (Terrain.mat,
+    /// painted from a palette by masks in the game's shader, not ported yet) has no diffuse: its
+    /// picture from far off (LowLodMap) stands in, its colours right and its detail blurred.
     fn standard_material(&mut self, key: &str, object: Option<&MaterialObject>) -> Handle<StandardMaterial> {
         if let Some(found) = self.cache.standard.get(key) {
             return found.clone();
@@ -900,7 +902,7 @@ impl Loader<'_> {
                 if object.is_cut_out() {
                     material.alpha_mode = AlphaMode::Mask(0.5);
                 }
-                if let Some(diffuse) = object.texture("mml_tdiffuse") {
+                if let Some(diffuse) = object.texture("mml_tdiffuse").or_else(|| object.texture("lowlodmap")) {
                     material.base_color_texture = self.image(diffuse, true);
                 }
             }
