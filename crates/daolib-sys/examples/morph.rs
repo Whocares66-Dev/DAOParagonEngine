@@ -7,6 +7,9 @@ fn main() {
     let index = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).unwrap();
     let morph = Morph::parse(&index.read(&args[1]).unwrap()).unwrap();
     println!("parts {:?}\ntints {:?}", morph.parts, morph.tints);
+    for (bone, at) in &morph.bones {
+        println!("bone {bone}: {at:.5?}");
+    }
     for (node, p) in &morph.parameters {
         println!("{node}:");
         for (name, texture) in &p.textures {

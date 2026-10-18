@@ -257,6 +257,7 @@ pub mod ffi {
         pub fn dl_morph_node_count(morph: *const Morph) -> u32;
         pub fn dl_morph_node_name(morph: *const Morph, at: u32) -> *const c_char;
         pub fn dl_morph_node_places(morph: *const Morph, at: u32, out: *mut *const f32) -> u32;
+        pub fn dl_morph_node_position(morph: *const Morph, at: u32, out: *mut f32) -> i32;
         pub fn dl_morph_node_texture_count(morph: *const Morph, at: u32) -> u32;
         pub fn dl_morph_node_texture_name(morph: *const Morph, at: u32, i: u32) -> *const c_char;
         pub fn dl_morph_node_texture(morph: *const Morph, at: u32, i: u32) -> *const c_char;
@@ -1291,6 +1292,9 @@ pub struct Morph {
     /// Its tint files by slot: [0] skin, [2] eyes, [3] hair, [10] and [11] stubble; "" for none.
     pub tints: Vec<String>,
     pub meshes: Vec<(String, Vec<[f32; 4]>)>,
+    /// Its face bones' offsets, added to each bone's rest translation (the engine's
+    /// ObjectNode, lib-agent-2): the nodes with no vertices of their own.
+    pub bones: Vec<(String, [f32; 3])>,
     /// Its nodes' material parameters, in place of their meshes' .mao's, by node name.
     pub parameters: Vec<(String, MorphParameters)>,
 }
@@ -1368,11 +1372,23 @@ impl Morph {
                 })
             })
             .collect();
+        let bones = (0..unsafe { ffi::dl_morph_node_count(raw) })
+            .filter_map(|i| {
+                let mut p: *const f32 = std::ptr::null();
+                if unsafe { ffi::dl_morph_node_places(raw, i, &mut p) } > 0 {
+                    return None;
+                }
+                let mut at = [0.0f32; 3];
+                (unsafe { ffi::dl_morph_node_position(raw, i, at.as_mut_ptr()) } != 0)
+                    .then(|| (text(unsafe { ffi::dl_morph_node_name(raw, i) }), at))
+            })
+            .collect();
         unsafe { ffi::dl_morph_free(raw) };
         Ok(Self {
             parts,
             tints,
             meshes,
+            bones,
             parameters,
         })
     }

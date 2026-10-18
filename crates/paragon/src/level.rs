@@ -1202,6 +1202,12 @@ struct Assembly {
     tints: HashMap<String, [Vec4; 10]>,
     /// The morph's material parameters by mesh node name in lower case, in place of the .mao's.
     parameters: HashMap<String, daolib_sys::MorphParameters>,
+    /// The skeleton's nodes' rest places in the model, by name in lower case.
+    rest: HashMap<String, Mat4>,
+    /// The morph's face bone offsets by bone name in lower case: added to the bone's rest
+    /// translation in its pose (the engine's ObjectNode, lib-agent-2), not in the bind the skin
+    /// was made against, so the face's vertices move with them.
+    offsets: HashMap<String, Vec3>,
 }
 
 /// A model's node tree spawned under `parent`, skinned where its mesh nodes use bones: each such
@@ -1251,12 +1257,19 @@ fn spawn_model_tree(
             continue;
         }
         let up = node.parent.and_then(|p| entities.get(p).copied()).unwrap_or(parent);
-        let mut entity = commands.spawn((Name::new(node.name.clone()), local, Visibility::default(), ChildOf(up)));
+        let posed = Transform {
+            translation: local.translation + assembly.offsets.get(&key).copied().unwrap_or_default(),
+            ..local
+        };
+        let mut entity = commands.spawn((Name::new(node.name.clone()), posed, Visibility::default(), ChildOf(up)));
         // A node a clip can drive: its target by its name in lower case, as the clips name nodes.
         if skeleton && let Some(player) = animated_by {
             entity.insert((crate::anim::target_of(&node.name), bevy::animation::AnimatedBy(player)));
         }
         if skeleton {
+            assembly
+                .rest
+                .insert(key.clone(), *rest.last().expect("this node's rest"));
             assembly.bones.insert(key, entity.id());
         }
         entities.push(entity.id());
@@ -1406,7 +1419,7 @@ pub fn spawn_character(
     // other name is one model.
     let mut assembly = Assembly::default();
     let mut appearance = None;
-    let mut weapons: Vec<(String, String)> = Vec::new();
+    let mut weapons: Vec<(String, String, f32)> = Vec::new();
     let mut models = vec![file.clone()];
     if install.0.read(&format!("{file}.utc")).is_ok() {
         match crate::character::assemble(&install.0, &file) {
@@ -1435,6 +1448,11 @@ pub fn spawn_character(
                             assembly.tints.insert(lower, tint);
                         }
                     }
+                    assembly.offsets = head
+                        .bones
+                        .iter()
+                        .map(|(name, at)| (name.to_ascii_lowercase(), Vec3::from_array(*at)))
+                        .collect();
                     assembly.parameters = head
                         .parameters
                         .into_iter()
@@ -1519,11 +1537,24 @@ pub fn spawn_character(
         );
     }
     // Weapons, sheathed: each model's tree under the body's prop node it hangs from.
-    for (weapon, prop) in &weapons {
+    for (weapon, prop, push) in &weapons {
         let Some(&node) = assembly.bones.get(prop) else {
             warn!("{weapon}: the body has no {prop}");
             continue;
         };
+        // The push along the creature's +y, in the node's own frame, a translation only.
+        let turn = assembly
+            .rest
+            .get(prop)
+            .map_or(Quat::IDENTITY, |m| m.to_scale_rotation_translation().1);
+        let node = commands
+            .spawn((
+                Name::new(format!("{weapon} sheathed")),
+                Transform::from_translation(turn.inverse() * Vec3::Y * *push),
+                Visibility::default(),
+                ChildOf(node),
+            ))
+            .id();
         let mut own = Assembly::default();
         drawn += spawn_model_tree(
             &mut loader,

@@ -1663,6 +1663,14 @@ extern "C"
         return at < morph->names.size() ? morph->names[at].c_str() : "";
     }
 
+    int dl_morph_node_position(const dl_morph *morph, uint32_t at, float out[3])
+    {
+        if (at >= morph->morph.nodes.size())
+            return 0;
+        std::memcpy(out, morph->morph.nodes[at].position.data(), 3 * sizeof(float));
+        return 1;
+    }
+
     uint32_t dl_morph_node_places(const dl_morph *morph, uint32_t at, const float **out)
     {
         *out = nullptr;

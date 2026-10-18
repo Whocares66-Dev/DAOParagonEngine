@@ -291,6 +291,8 @@ extern "C"
     const char *dl_morph_node_name(const dl_morph *morph, uint32_t at);
     // A mesh node's places; returns their count (0 for a face bone).
     uint32_t dl_morph_node_places(const dl_morph *morph, uint32_t at, const float **out);
+    // A face bone's offset (core's Node::position), added to the bone's rest translation.
+    int dl_morph_node_position(const dl_morph *morph, uint32_t at, float out[3]);
     // A node's material parameters, in place of its mesh's .mao's (core's Node textures, vectors,
     // floats): textures by parameter name, Vector4 lists (four floats each) and floats.
     uint32_t dl_morph_node_texture_count(const dl_morph *morph, uint32_t at);
