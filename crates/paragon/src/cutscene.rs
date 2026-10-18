@@ -29,7 +29,7 @@ fn skip_cutscenes(
         .read(&format!("{stem}.cut"))
         .and_then(|b| daolib_sys::Cutscene::parse(&b));
     // Back to exploring (the mode the engine returns to is not read).
-    world.0.interface.game_mode = 0;
+    world.0.set_game_mode(0, true);
     let cutscene = match cutscene {
         Ok(c) => c,
         Err(e) => {

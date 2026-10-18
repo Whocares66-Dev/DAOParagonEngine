@@ -15,6 +15,13 @@
 //! EVENT_TYPE_AMBIENT_CONTINUE with itself as object 0 (0x007F2800), so its ambient behaviour
 //! resumes.
 //!
+//! A line's Visibility (12206) limits how often it is offered (IsLineAvailable, 0x007F05B0 and
+//! 0x007F0C80; PlayLine records the line, 0x007F1640 and 0x007F1700): 1 once in a conversation (by
+//! its index, on the conversation), 2 once in a game (by its text's string reference, on the
+//! player: paragon-script's `World::lines_spoken`). A line refused so is passed over as one whose
+//! condition fails: an opening, an NPC answer, a reply offered, a bark's next line (#22: Mouse's
+//! barks and lessons in the Harrowing are once in a game).
+//!
 //! A conversation whose opening line is ambient (ConversationLineAmbient) is a bark, as
 //! lib-agent-2 read the engine (DAOLib #174, dev/ notes on ambient lines): no dialogue mode, no
 //! camera and no replies, play going on. Each line floats over its speaker's head, shown only when
@@ -29,6 +36,7 @@
 use crate::scripting::{ScriptCache, ScriptObject, ScriptWorld};
 use bevy::prelude::*;
 use daolib_sys::{Conversation, ConversationLine, PlotCheck, Talk};
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
 /// A creature's conversation, its template's DialogResRef.
@@ -151,6 +159,8 @@ struct Playing {
     /// The NPC line shown, and the player lines it offers.
     line: u32,
     replies: Vec<u32>,
+    /// The lines spoken that show once in a conversation (Visibility 1).
+    once: HashSet<u32>,
 }
 
 /// Opens a creature's conversation (the creature, its tag, the conversation's name).
@@ -178,6 +188,8 @@ struct Bark {
     conversation: Conversation,
     line: u32,
     until: f32,
+    /// The lines spoken that show once in a conversation (Visibility 1).
+    once: HashSet<u32>,
 }
 
 /// The object who speaks a line: its tag's, the owner for OWNER or none, the hero for PLAYER.
@@ -317,10 +329,36 @@ fn line(c: &Conversation, i: u32) -> Option<&ConversationLine> {
     c.lines.get(i as usize).and_then(Option::as_ref)
 }
 
-/// The first line of `candidates` whose condition holds, and that is of the kind wanted.
-fn first_holding(run: &mut Runner<'_>, c: &Conversation, candidates: &[u32], player: bool) -> Option<u32> {
+/// Whether a line's Visibility lets it be offered: not yet spoken in this conversation (1), or in
+/// this game (2).
+fn visible(world: &ScriptWorld, once: &HashSet<u32>, i: u32, l: &ConversationLine) -> bool {
+    match l.visibility {
+        1 => !once.contains(&i),
+        2 => !world.0.lines_spoken.contains(&l.text),
+        _ => true,
+    }
+}
+
+/// A line spoken, kept if its Visibility shows it once.
+fn spoken(world: &mut ScriptWorld, once: &mut HashSet<u32>, i: u32, l: &ConversationLine) {
+    match l.visibility {
+        1 => _ = once.insert(i),
+        2 => _ = world.0.lines_spoken.insert(l.text),
+        _ => {}
+    }
+}
+
+/// The first line of `candidates` of the kind wanted that may be offered and whose condition holds.
+fn first_holding(
+    run: &mut Runner<'_>,
+    c: &Conversation,
+    candidates: &[u32],
+    player: bool,
+    once: &HashSet<u32>,
+) -> Option<u32> {
     candidates.iter().copied().find(|&i| {
-        line(c, i).is_some_and(|l| l.player == player) && line(c, i).is_some_and(|l| run.holds(&l.condition))
+        line(c, i).is_some_and(|l| l.player == player && visible(run.world, once, i, l))
+            && line(c, i).is_some_and(|l| run.holds(&l.condition))
     })
 }
 
@@ -330,12 +368,15 @@ fn arrive(run: &mut Runner<'_>, playing: &mut Playing, npc: u32) -> bool {
         return false;
     };
     run.act(&l.action);
+    spoken(run.world, &mut playing.once, npc, &l);
     playing.line = npc;
     let replies: Vec<u32> = l
         .children
         .iter()
         .copied()
-        .filter(|&i| line(&playing.conversation, i).is_some_and(|r| r.player))
+        .filter(|&i| {
+            line(&playing.conversation, i).is_some_and(|r| r.player && visible(run.world, &playing.once, i, r))
+        })
         .collect();
     playing.replies = replies
         .into_iter()
@@ -390,7 +431,8 @@ fn start(
                 continue;
             }
         };
-        let Some(first) = first_holding(&mut run, &conversation, &conversation.starts.clone(), false) else {
+        let mut once = HashSet::new();
+        let Some(first) = first_holding(&mut run, &conversation, &conversation.starts.clone(), false, &once) else {
             info!("conversation {file}: no opening line holds");
             continue;
         };
@@ -404,6 +446,7 @@ fn start(
                 }
             }
             run.act(&opening.action);
+            spoken(run.world, &mut once, first, &opening);
             info!("bark {file} by {}", s.tag);
             commands.spawn((
                 Bark {
@@ -413,6 +456,7 @@ fn start(
                     conversation,
                     line: first,
                     until: time.elapsed_secs() + BARK_SECONDS,
+                    once,
                 },
                 Text::new(talks.text(opening.text)),
                 TextFont {
@@ -442,6 +486,7 @@ fn start(
             conversation,
             line: first,
             replies: Vec::new(),
+            once,
         };
         if arrive(&mut run, &mut playing, first) {
             info!("conversation {file} with {}", s.tag);
@@ -580,7 +625,7 @@ fn choose(
         let children = line(&playing.conversation, playing.line)
             .map(|l| l.children.clone())
             .unwrap_or_default();
-        first_holding(&mut run, &playing.conversation, &children, false)
+        first_holding(&mut run, &playing.conversation, &children, false, &playing.once)
     } else {
         let Some(reply) = chosen.and_then(|i| playing.replies.get(i).copied()) else {
             return;
@@ -589,7 +634,8 @@ fn choose(
             return;
         };
         run.act(&r.action);
-        first_holding(&mut run, &playing.conversation, &r.children, false)
+        spoken(run.world, &mut playing.once, reply, &r);
+        first_holding(&mut run, &playing.conversation, &r.children, false, &playing.once)
     };
     let going_on = next.is_some_and(|n| arrive(&mut run, playing, n));
     if !going_on {
@@ -669,10 +715,12 @@ fn bark_on(
         let children = line(&bark.conversation, bark.line)
             .map(|l| l.children.clone())
             .unwrap_or_default();
-        let next = first_holding(&mut run, &bark.conversation, &children, true).and_then(|reply| {
+        let bark = &mut *bark;
+        let next = first_holding(&mut run, &bark.conversation, &children, true, &bark.once).and_then(|reply| {
             let r = line(&bark.conversation, reply).cloned()?;
             run.act(&r.action);
-            first_holding(&mut run, &bark.conversation, &r.children, false)
+            spoken(run.world, &mut bark.once, reply, &r);
+            first_holding(&mut run, &bark.conversation, &r.children, false, &bark.once)
         });
         let next = next.and_then(|n| {
             line(&bark.conversation, n)
@@ -683,6 +731,7 @@ fn bark_on(
         match next {
             Some((n, l)) => {
                 run.act(&l.action);
+                spoken(run.world, &mut bark.once, n, &l);
                 bark.speaker = speaker_of(run.world, owner, &l);
                 bark.line = n;
                 bark.until = now + BARK_SECONDS;
@@ -738,5 +787,35 @@ fn bark_place(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_shown_once_is_passed_over_after() {
+        let mut world = ScriptWorld(paragon_script::World::default());
+        let line = |visibility, text| ConversationLine {
+            text,
+            visibility,
+            ..Default::default()
+        };
+        let (always, conversation, game) = (line(0, 10), line(1, 11), line(2, 12));
+        let mut once = HashSet::new();
+        for (i, l) in [(0, &always), (1, &conversation), (2, &game)] {
+            assert!(visible(&world, &once, i, l));
+            spoken(&mut world, &mut once, i, l);
+        }
+        assert!(visible(&world, &once, 0, &always));
+        assert!(!visible(&world, &once, 1, &conversation));
+        assert!(!visible(&world, &once, 2, &game));
+        // Another conversation: the once-in-a-conversation line comes back, the once-in-a-game
+        // line (kept by its text) does not, in this conversation or any other.
+        let fresh = HashSet::new();
+        assert!(visible(&world, &fresh, 1, &conversation));
+        assert!(!visible(&world, &fresh, 7, &game));
+        assert_eq!(world.0.lines_spoken, HashSet::from([12]));
     }
 }

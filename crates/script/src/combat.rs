@@ -67,6 +67,10 @@ pub struct CreatureData {
     pub attack: crate::attack::AttackRecord,
     /// The milliseconds counted toward its next regeneration step (properties.rs).
     pub regenerate_ms: f32,
+    /// Its modal (sustained) abilities switched on, as `Engine_SetModalAbilityGUI` set them
+    /// (effect_upkeep_h's upkeep effect does on its apply and its removal); read by
+    /// `IsModalAbilityActive`.
+    pub modal: std::collections::HashSet<i32>,
 }
 
 /// An object's property of a value type, as `GetCreatureProperty` answers it, without
@@ -78,7 +82,7 @@ pub(crate) fn property(o: &crate::world::Object, property: i32, kind: i32) -> f3
 }
 
 /// Whether `b` is hostile to `a`: `b`'s reaction override where set, else their groups'.
-pub(crate) fn hostile_to(world: &World, a: u32, b: u32) -> bool {
+pub fn hostile_to(world: &World, a: u32, b: u32) -> bool {
     let group = |id| world.get(id).and_then(|o| o.state.get("group")).copied().unwrap_or(0);
     match world.get(b).and_then(|o| o.state.get("reaction_override")) {
         Some(&v) if v >= 0 => v != 0,

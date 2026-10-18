@@ -114,7 +114,6 @@ const NOTHING_YET: &[(u16, u8)] = &[
     (364, 2), // ShowAsAllyOnMap
     (839, 2), // SetPhysicsController: no physics yet
     (328, 2), // SetQuickslotBar: no quickbar
-    (725, 3), // Engine_SetModalAbilityGUI
     (805, 2), // SetLookAtEnabled: heads do not track yet
     (803, 3), // FB_SetEffectResource: no post effects driven by scripts yet
     (804, 2), // FB_SetEffectEnabled
@@ -180,6 +179,11 @@ impl Functions<'_> {
             }
             return Ok(());
         }
+        if command == 530 {
+            let mode = m.pop_int()?;
+            self.world.set_game_mode(mode, false);
+            return Ok(());
+        }
         if command == 647 {
             // LoadCutscene(rCutscene, oPlayer, bPlayImmediately, aTags, aReplacements,
             // bActorsHaveWeapons): the cutscene is loaded and plays at once, in GM_CUTSCENE (5),
@@ -189,7 +193,7 @@ impl Functions<'_> {
             for _ in 0..5 {
                 m.pop()?;
             }
-            self.world.interface.game_mode = 5;
+            self.world.set_game_mode(5, true);
             self.world.cutscene = Some(cutscene);
             return Ok(());
         }
@@ -259,7 +263,6 @@ impl Functions<'_> {
                 m.pop_string()?;
                 m.push(Value::String(Arc::from("")));
             }
-            530 => ui.game_mode = m.pop_int()?,
             842 => ui.training_mode = m.pop_int()?,
             750 => ui.story_plot = m.pop_string()?.to_string(),
             840 => m.push(Value::Int(ui.max_level)),
@@ -548,6 +551,32 @@ mod tests {
         let ints: Vec<i32> = stack.iter().map(|v| v.int().unwrap()).collect();
         assert_eq!(ints, [1, 1, 2, 0, 1, 2, 1, 0, 1]);
         assert_eq!(world.interface.game_mode, 1);
+    }
+
+    #[test]
+    fn a_game_mode_change_is_told_to_the_module() {
+        let mut world = World::default();
+        let module = world.module();
+        // SetGameMode(GM_COMBAT) twice, then SetGameMode(GM_EXPLORE): two changes.
+        run(
+            &mut world,
+            vec![
+                int(1),
+                Op::Action { command: 530, args: 1 },
+                int(1),
+                Op::Action { command: 530, args: 1 },
+                int(0),
+                Op::Action { command: 530, args: 1 },
+                Op::Retn,
+            ],
+        );
+        let mut told = Vec::new();
+        while let Some((to, q)) = world.next_due_to() {
+            told.push((to, q.event.kind, q.event.ints));
+        }
+        let change = crate::world::GAMEMODE_CHANGE;
+        assert_eq!(told, [(module, change, vec![1, 0]), (module, change, vec![0, 1])]);
+        assert_eq!(world.interface.game_mode, 0);
     }
 
     #[test]

@@ -314,6 +314,7 @@ pub mod ffi {
             revert: *mut u8,
             animation: *mut u32,
         ) -> i32;
+        pub fn dl_conversation_line_visibility(conversation: *const Conversation, at: u32) -> i32;
         pub fn dl_conversation_child_count(conversation: *const Conversation, at: u32) -> u32;
         pub fn dl_conversation_child(conversation: *const Conversation, at: u32, child: u32) -> u32;
         pub fn dl_conversation_start_count(conversation: *const Conversation) -> u32;
@@ -1581,6 +1582,9 @@ pub struct ConversationLine {
     pub ambient: bool,
     pub no_vo_in_game: bool,
     pub revert_animation: bool,
+    /// Its Visibility (12206): 0 offered always, 1 once in a conversation, 2 once in a game (the
+    /// engine's IsLineAvailable and PlayLine, 0x007F05B0, 0x007F0C80, 0x007F1640, 0x007F1700).
+    pub visibility: i32,
     /// A row of the Animations table played with it; None for none.
     pub animation: Option<u32>,
 }
@@ -1653,6 +1657,7 @@ impl Conversation {
                     ambient: ambient != 0,
                     no_vo_in_game: no_vo != 0,
                     revert_animation: revert != 0,
+                    visibility: unsafe { ffi::dl_conversation_line_visibility(raw, i) },
                     animation: (animation != u32::MAX).then_some(animation),
                 })
             })

@@ -76,6 +76,21 @@ pub enum Kind {
     Array(u8),
 }
 
+/// An array's element type by the array's tag (DAOLib dev/NCS.md: 0x40 to 0x44 int, float,
+/// string, object, resource; 0x50 + n engine structure n, the exe's map at 0x00A2D010); none for
+/// a tag of no known group.
+pub(crate) fn element_kind(tag: u8) -> Option<Kind> {
+    Some(match tag {
+        0x40 => Kind::Int,
+        0x41 => Kind::Float,
+        0x42 => Kind::String,
+        0x43 => Kind::Object,
+        0x44 => Kind::Resource,
+        0x50..=0x59 => Kind::Engine(tag - 0x40),
+        _ => return None,
+    })
+}
+
 impl Kind {
     /// The kind of a type byte; None for one this machine does not know.
     pub fn of(byte: u8) -> Option<Self> {

@@ -10,6 +10,9 @@ use crate::effects::EffectData;
 use crate::events::{EventData, Queued};
 use crate::value::OBJECT_INVALID;
 
+/// script.ldf's `EVENT_TYPE_GAMEMODE_CHANGE`, raised to the module when the game mode changes.
+pub const GAMEMODE_CHANGE: i32 = 60;
+
 /// An object's type, as `GetObjectType` answers it: script.ldf's `OBJECT_TYPE_*`, one bit each.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ObjectType {
@@ -163,6 +166,15 @@ pub struct World {
     /// conversation it is), and the conversation named ("" for the target's own). The host takes
     /// them.
     pub conversations: Vec<(u32, u32, String)>,
+    /// The conversation lines spoken whose Visibility is 2, offered once in a game, by their text's
+    /// string reference: the engine keeps them on the player (PlayLine's 0x007F1700 adds a line's
+    /// text id to a list at +0x2F0 of the player object, IsLineAvailable's 0x007F0C80 refuses one
+    /// in it). The host's conversations keep and read them (paragon's dialogue.rs).
+    pub lines_spoken: std::collections::HashSet<u32>,
+    /// The objects a script placed or turned (SetPosition, SetLocation, SetFacing,
+    /// SetOrientation, SetFacingPosition, SetFacingObject) since the host last took them, so it
+    /// moves what shows them to the script's place and facing instead of reading its own back.
+    pub placed: Vec<u32>,
     /// Objects listening to another's events: (target, listener, event type).
     listeners: Vec<(u32, u32, i32)>,
     /// The plot flags set, by plot and flag.
@@ -197,6 +209,11 @@ pub struct World {
     /// creature, its killer and when. `expire_effects` finishes each `effects::DEATH_DELAY` after
     /// that; a host playing the death animation moves the time with `play_death`.
     pub dying: Vec<(u32, u32, f64)>,
+    /// Objects whose update the engine skips while a conversation plays: its owner and the
+    /// player's character, or a staged cutscene's actors (CCCreature::Update returns at once for
+    /// them in GM_DIALOG, 0x006BE500, lib-agent-2's reading): no commands, no effect ageing, no
+    /// regeneration. The host fills it as a conversation starts and empties it as it ends.
+    pub frozen: std::collections::HashSet<u32>,
 }
 
 impl Default for World {
@@ -219,6 +236,8 @@ impl Default for World {
             plot_depth: 0,
             listeners: Vec::new(),
             conversations: Vec::new(),
+            lines_spoken: Default::default(),
+            placed: Vec::new(),
             cutscene: None,
             hostile: HashMap::new(),
             interface: Default::default(),
@@ -230,6 +249,7 @@ impl Default for World {
             effect_events: Default::default(),
             property_rows: None,
             dying: Vec::new(),
+            frozen: Default::default(),
         };
         world.module = world.add(ObjectType::Module, "", "", OBJECT_INVALID, [0.0; 3]);
         // The hero (the player's creature, tag "player") and the party, which exist from the
@@ -298,6 +318,13 @@ impl World {
 
     pub fn hero(&self) -> u32 {
         self.hero
+    }
+
+    /// An object's place or facing set by a script: kept for the host (`placed`).
+    pub(crate) fn place(&mut self, object: u32) {
+        if self.objects.contains_key(&object) && !self.placed.contains(&object) {
+            self.placed.push(object);
+        }
     }
 
     pub fn party(&self) -> u32 {
@@ -392,6 +419,31 @@ impl World {
 
     pub fn engine(&self, id: u64) -> Option<&EngineData> {
         self.engines.get(&id)
+    }
+
+    /// A switch of the game mode, as the engine's mode controller makes it (0x00641D30, lib-agent-2's
+    /// reading): the new mode set, then `EVENT_TYPE_GAMEMODE_CHANGE` (60) to the module, creator
+    /// and object 0 the module, int 0 the new mode and int 1 the old; from every switch, a script's
+    /// `SetGameMode` (unforced) and the engine's own for conversations and cutscenes (forced). A
+    /// request for the mode already set and not forced is dropped: no switch, no event. The engine
+    /// delivers the event at once; here it is queued due now, run in the same frame's dispatch.
+    /// `module_core` sets each party member's combat state from it (`SetCombatStateParty`).
+    pub fn set_game_mode(&mut self, mode: i32, force: bool) {
+        let old = std::mem::replace(&mut self.interface.game_mode, mode);
+        if (old == mode && !force) || self.module == OBJECT_INVALID {
+            return;
+        }
+        let mut event = EventData::new(GAMEMODE_CHANGE);
+        event.target = self.module;
+        event.creator = self.module;
+        event.objects = vec![self.module];
+        event.ints = vec![mode, old];
+        let at = self.now;
+        self.queue(Queued {
+            at,
+            event,
+            script: None,
+        });
     }
 
     /// Queues an event for its time, delivered to its target.

@@ -610,8 +610,16 @@ impl Machine {
                     self.cell_from_bp(*offset)?
                 };
                 let index = usize::try_from(self.pop_int()?).map_err(|_| "a negative array index")?;
+                // An element past the array's end reads as its type's zero (OBJECT_INVALID for an
+                // object): the scripts take `GetNearestObjectByTag(...)[0]` and test it with
+                // IsObjectValid (cir000ip_fade_jump, on a portal with no waypoint of its tag).
+                // Inferred: what the exe's element read (0x00A2F840) does past the end is not read;
+                // its loop has a failure for a failed array copy (-649).
                 let element = match &self.stack[at] {
-                    Value::Array(_, elements) => elements.get(index).cloned(),
+                    Value::Array(tag, elements) => elements
+                        .get(index)
+                        .cloned()
+                        .or_else(|| crate::value::element_kind(*tag).map(Kind::default_value)),
                     v => return Err(format!("an array wanted, {v:?} found")),
                 };
                 self.stack
@@ -922,6 +930,25 @@ mod tests {
         ]);
         result.unwrap();
         assert_eq!(host.printed, ["7"]);
+    }
+
+    #[test]
+    fn an_element_past_the_end_is_its_types_zero() {
+        // int[] a; print(a[0]): an empty array's first element (as cir000ip_fade_jump reads a
+        // GetNearestObjectByTag that found nothing) reads as 0.
+        let (host, result) = run(vec![
+            Op::RsAdd(Kind::Array(0x40)),
+            Op::Const(Value::Int(0)),
+            Op::CpAlToPSp { offset: -8, size: 4 },
+            Op::Action { command: 1, args: 1 },
+            Op::Retn,
+        ]);
+        result.unwrap();
+        assert_eq!(host.printed, ["0"]);
+        assert_eq!(
+            crate::value::element_kind(0x43).map(Kind::default_value),
+            Some(Value::Object(OBJECT_INVALID))
+        );
     }
 
     #[test]
