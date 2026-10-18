@@ -121,6 +121,7 @@ fn main() -> AppExit {
     })
     .insert_resource(ClearColor(Color::srgb(0.35, 0.45, 0.6)))
     .insert_resource(level::AreaToShow(area))
+    .insert_resource(scripting::ScriptWorld(scripting::world_of_campaign(&game)))
     .add_systems(Startup, (level::spawn_level, level::spawn_area, spawn_camera).chain())
     .add_systems(
         Update,

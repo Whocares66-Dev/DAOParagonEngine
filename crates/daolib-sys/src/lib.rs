@@ -56,6 +56,7 @@ pub mod ffi {
     pub type Character = Opaque;
     pub type Cube = Opaque;
     pub type Ncs = Opaque;
+    pub type Campaign = Opaque;
 
     #[repr(C)]
     #[derive(Clone, Copy, Debug, Default)]
@@ -256,6 +257,21 @@ pub mod ffi {
         pub fn dl_gff3_text(gff: *const Gff3, path: *const c_char, out: *mut c_char, capacity: usize) -> i32;
         pub fn dl_gff3_int(gff: *const Gff3, path: *const c_char, out: *mut i64) -> i32;
         pub fn dl_gff3_count(gff: *const Gff3, path: *const c_char) -> u32;
+        pub fn dl_campaign_parse(data: *const u8, len: usize) -> *mut Campaign;
+        pub fn dl_campaign_free(campaign: *mut Campaign);
+        pub fn dl_campaign_script(campaign: *const Campaign) -> *const c_char;
+        pub fn dl_campaign_entry_area(campaign: *const Campaign) -> *const c_char;
+        pub fn dl_campaign_entry(campaign: *const Campaign, position: *mut f32, orientation: *mut f32);
+        pub fn dl_campaign_variable_count(campaign: *const Campaign) -> u32;
+        pub fn dl_campaign_variable(
+            campaign: *const Campaign,
+            at: u32,
+            kind: *mut u8,
+            held: *mut u8,
+            integer: *mut i32,
+            real: *mut f32,
+            text: *mut *const c_char,
+        ) -> *const c_char;
         pub fn dl_ncs_parse(data: *const u8, len: usize) -> *mut Ncs;
         pub fn dl_ncs_free(ncs: *mut Ncs);
         pub fn dl_ncs_count(ncs: *const Ncs) -> u32;
@@ -1351,6 +1367,63 @@ impl Index {
             )
         };
         cell_of(kind, number, &buffer).ok_or_else(last_error)
+    }
+}
+
+/// A module variable's value as a campaign writes it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CampaignValue {
+    None,
+    Int(i32),
+    Float(f32),
+    Text(String),
+}
+
+/// A campaign's info (core's campaign::CampaignOf, a .cif): the module's script, where a new game
+/// starts (its area, position and facing direction), and the module's variables (name, the
+/// scripts' type: 1 int, 2 float, 3 string, 12 resource; value).
+#[derive(Clone, Debug)]
+pub struct Campaign {
+    pub script: String,
+    pub entry_area: String,
+    pub entry_position: [f32; 3],
+    pub entry_orientation: [f32; 3],
+    pub variables: Vec<(String, u8, CampaignValue)>,
+}
+
+impl Campaign {
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
+        let raw = unsafe { ffi::dl_campaign_parse(bytes.as_ptr(), bytes.len()) };
+        if raw.is_null() {
+            return Err(last_error());
+        }
+        let (mut entry_position, mut entry_orientation) = ([0f32; 3], [0f32; 3]);
+        unsafe { ffi::dl_campaign_entry(raw, entry_position.as_mut_ptr(), entry_orientation.as_mut_ptr()) };
+        let variables = (0..unsafe { ffi::dl_campaign_variable_count(raw) })
+            .map(|i| {
+                let (mut kind, mut held, mut integer, mut real) = (0u8, 0u8, 0i32, 0f32);
+                let mut t: *const c_char = std::ptr::null();
+                let name = text(unsafe {
+                    ffi::dl_campaign_variable(raw, i, &mut kind, &mut held, &mut integer, &mut real, &mut t)
+                });
+                let value = match held {
+                    1 => CampaignValue::Int(integer),
+                    2 => CampaignValue::Float(real),
+                    3 => CampaignValue::Text(text(t)),
+                    _ => CampaignValue::None,
+                };
+                (name, kind, value)
+            })
+            .collect();
+        let out = Self {
+            script: text(unsafe { ffi::dl_campaign_script(raw) }),
+            entry_area: text(unsafe { ffi::dl_campaign_entry_area(raw) }),
+            entry_position,
+            entry_orientation,
+            variables,
+        };
+        unsafe { ffi::dl_campaign_free(raw) };
+        Ok(out)
     }
 }
 

@@ -21,6 +21,43 @@ const FAILED: i32 = -1;
 #[derive(Resource, Default)]
 pub struct ScriptWorld(pub World);
 
+/// The script world of a new game: its module takes the campaign's script and variables (the
+/// single player campaign's `modules/single player/singleplayer.cif`, core's campaign::CampaignOf,
+/// DAOLib #168): sp_module, which MODULE_LOAD and MODULE_START go to.
+pub fn world_of_campaign(game: &std::path::Path) -> World {
+    let mut world = World::default();
+    let file = game.join("modules").join("single player").join("singleplayer.cif");
+    let campaign = std::fs::read(&file)
+        .map_err(|e| e.to_string())
+        .and_then(|b| daolib_sys::Campaign::parse(&b).map_err(|e| e.to_string()));
+    match campaign {
+        Ok(campaign) => {
+            let module = world.module();
+            if let Some(m) = world.get_mut(module) {
+                m.script = campaign.script.clone();
+                for (name, kind, value) in campaign.variables {
+                    use daolib_sys::CampaignValue as V;
+                    match (kind, value) {
+                        (1, V::Int(i)) => _ = m.locals.ints.insert(name, i),
+                        (1, _) => _ = m.locals.ints.insert(name, 0),
+                        (2, V::Float(f)) => _ = m.locals.floats.insert(name, f),
+                        (2, _) => _ = m.locals.floats.insert(name, 0.0),
+                        (3 | 12, V::Text(t)) => _ = m.locals.strings.insert(name, t),
+                        (3 | 12, _) => _ = m.locals.strings.insert(name, String::new()),
+                        _ => {}
+                    }
+                }
+            }
+            info!(
+                "campaign: module script {}, starts in {}",
+                campaign.script, campaign.entry_area
+            );
+        }
+        Err(e) => warn!("{}: {e}", file.display()),
+    }
+    world
+}
+
 /// The object an entity is in the script world.
 #[derive(Component, Clone, Copy)]
 pub struct ScriptObject(pub u32);

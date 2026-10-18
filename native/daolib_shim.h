@@ -37,6 +37,7 @@ extern "C"
     typedef struct dl_character dl_character;
     typedef struct dl_cube dl_cube;
     typedef struct dl_ncs dl_ncs;
+    typedef struct dl_campaign dl_campaign;
 
     // A compiled script's instruction (core's ncs::Instruction), its operands as its opcode and
     // type byte have them, all others 0.
@@ -362,6 +363,18 @@ extern "C"
     void dl_ncs_instruction_at(const dl_ncs *ncs, uint32_t at, dl_ncs_instruction *out);
     const char *dl_ncs_text(const dl_ncs *ncs, uint32_t at); // CONST's string or resource
     const char *dl_ncs_disassemble(dl_ncs *ncs);           // one instruction a line
+
+    // -- A campaign's info (.cif, core's campaign::CampaignOf): the module's script, where a new
+    // game starts, and the module's variables (type 1 int, 2 float, 3 string, 12 resource; kind
+    // 0 none written, 1 int, 2 float, 3 text).
+    dl_campaign *dl_campaign_parse(const uint8_t *data, size_t len);
+    void dl_campaign_free(dl_campaign *campaign);
+    const char *dl_campaign_script(const dl_campaign *campaign);
+    const char *dl_campaign_entry_area(const dl_campaign *campaign);
+    void dl_campaign_entry(const dl_campaign *campaign, float position[3], float orientation[3]);
+    uint32_t dl_campaign_variable_count(const dl_campaign *campaign);
+    const char *dl_campaign_variable(const dl_campaign *campaign, uint32_t at, uint8_t *type, uint8_t *kind,
+                                     int32_t *integer, float *real, const char **text);
 
     dl_gff3 *dl_gff3_parse(const uint8_t *data, size_t len);
     void dl_gff3_free(dl_gff3 *gff);

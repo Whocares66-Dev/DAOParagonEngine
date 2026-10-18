@@ -5,6 +5,7 @@
 
 #include "dao/core/Anb.h"
 #include "dao/core/Area.h"
+#include "dao/core/Campaign.h"
 #include "dao/core/Character.h"
 #include "dao/core/Clip.h"
 #include "dao/core/Dds.h"
@@ -117,6 +118,13 @@ struct dl_index
     mutable std::map<std::int64_t, std::optional<core::m2da::Merged>> merged;
     // Animation trees by file name in lower case, as asked for.
     mutable std::map<std::string, std::optional<core::anb::Tree>> trees;
+};
+
+struct dl_campaign
+{
+    core::campaign::Campaign campaign;
+    std::string script, entryArea;
+    std::vector<std::string> names, texts;
 };
 
 struct dl_ncs
@@ -1817,6 +1825,91 @@ extern "C"
             std::memcpy(out, made.c_str(), made.size() + 1);
             return 1;
         });
+    }
+
+    dl_campaign *dl_campaign_parse(const uint8_t *data, size_t len)
+    {
+        return Guard([&]() -> dl_campaign * {
+            Parsed parsed;
+            if (!parsed.Parse(data, len, "campaign"))
+                return nullptr;
+            auto campaign = core::campaign::CampaignOf(*parsed.file);
+            if (!campaign)
+            {
+                Fail("not a campaign's info");
+                return nullptr;
+            }
+            auto out = std::make_unique<dl_campaign>();
+            out->campaign = std::move(*campaign);
+            out->script = Utf8(out->campaign.script);
+            out->entryArea = Utf8(out->campaign.entryArea);
+            for (const auto &v : out->campaign.variables)
+            {
+                out->names.push_back(Utf8(v.name));
+                const auto *text = std::get_if<std::wstring>(&v.value);
+                out->texts.push_back(text ? Utf8(*text) : std::string());
+            }
+            return out.release();
+        });
+    }
+
+    void dl_campaign_free(dl_campaign *campaign)
+    {
+        delete campaign;
+    }
+
+    const char *dl_campaign_script(const dl_campaign *campaign)
+    {
+        return campaign->script.c_str();
+    }
+
+    const char *dl_campaign_entry_area(const dl_campaign *campaign)
+    {
+        return campaign->entryArea.c_str();
+    }
+
+    void dl_campaign_entry(const dl_campaign *campaign, float position[3], float orientation[3])
+    {
+        for (int i = 0; i < 3; ++i)
+        {
+            position[i] = campaign->campaign.entryPosition[i];
+            orientation[i] = campaign->campaign.entryOrientation[i];
+        }
+    }
+
+    uint32_t dl_campaign_variable_count(const dl_campaign *campaign)
+    {
+        return static_cast<uint32_t>(campaign->campaign.variables.size());
+    }
+
+    const char *dl_campaign_variable(const dl_campaign *campaign, uint32_t at, uint8_t *type, uint8_t *kind,
+                                     int32_t *integer, float *real, const char **text)
+    {
+        *type = 0;
+        *kind = 0;
+        *integer = 0;
+        *real = 0;
+        *text = "";
+        if (at >= campaign->campaign.variables.size())
+            return "";
+        const auto &v = campaign->campaign.variables[at];
+        *type = v.type;
+        if (const auto *i = std::get_if<std::int32_t>(&v.value))
+        {
+            *kind = 1;
+            *integer = *i;
+        }
+        else if (const auto *f = std::get_if<float>(&v.value))
+        {
+            *kind = 2;
+            *real = *f;
+        }
+        else if (std::holds_alternative<std::wstring>(v.value))
+        {
+            *kind = 3;
+            *text = campaign->texts[at].c_str();
+        }
+        return campaign->names[at].c_str();
     }
 
     dl_ncs *dl_ncs_parse(const uint8_t *data, size_t len)
