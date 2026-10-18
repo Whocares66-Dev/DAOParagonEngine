@@ -109,6 +109,8 @@ pub struct Walker {
     pub path: Vec<Vec3>,
     pub next: usize,
     pub walk: Option<AnimationNodeIndex>,
+    /// Its pause (animation 1 from its trees), looped while it stands.
+    pub pause: Option<AnimationNodeIndex>,
     pub walk_speed: f32,
     pub clip_speed: f32,
     pub speed: f32,
@@ -2113,17 +2115,19 @@ pub fn spawn_character(
             .entity(walker)
             .insert(Transform::from_translation(at).with_rotation(Quat::from_rotation_z(state.facing)));
     }
+    // The walk cycle and the pause (animation 1 from the creature's trees), each a clip on the
+    // skeleton's rest translations as posed (the face's the head's), for their deltas.
+    let pause_file = built.appearance.and_then(|a| install.0.anim_clip(a, built.gender, 1));
+    let pause = pause_file
+        .as_ref()
+        .and_then(|f| install.0.read(f).and_then(|b| daolib_sys::Clip::parse(&b)).ok());
+    let mut graph = AnimationGraph::new();
+    let mut animated = false;
     match walk {
         Ok(clip) => {
-            // The skeleton's rest translations as posed (the face's the head's), for the clip's
-            // deltas.
-            let rest = &built.rest;
-            let (bevy_clip, _) = crate::anim::bevy_clip(&clip, rest);
-            let (graph, node) = AnimationGraph::from_clip(clips.add(bevy_clip));
-            commands
-                .entity(walker)
-                .insert((AnimationPlayer::default(), AnimationGraphHandle(graphs.add(graph))));
-            state.walk = Some(node);
+            let (bevy_clip, _) = crate::anim::bevy_clip(&clip, &built.rest);
+            state.walk = Some(graph.add_clip(clips.add(bevy_clip), 1.0, graph.root));
+            animated = true;
             info!(
                 "walk cycle {walk_file}: {} s, {} channels",
                 clip.length,
@@ -2131,6 +2135,16 @@ pub fn spawn_character(
             );
         }
         Err(e) => warn!("{walk_file}: {e}"),
+    }
+    if let Some(clip) = &pause {
+        let (bevy_clip, _) = crate::anim::bevy_clip(clip, &built.rest);
+        state.pause = Some(graph.add_clip(clips.add(bevy_clip), 1.0, graph.root));
+        animated = true;
+    }
+    if animated {
+        commands
+            .entity(walker)
+            .insert((AnimationPlayer::default(), AnimationGraphHandle(graphs.add(graph))));
     }
     // The appearance's speeds (apr_base): the template's, else PARAGON_APPEARANCE's, else 1, the
     // humanoids'.

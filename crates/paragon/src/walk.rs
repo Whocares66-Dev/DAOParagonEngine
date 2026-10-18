@@ -305,18 +305,29 @@ fn walk(
         }
         at.rotation = Quat::from_rotation_z(walker.facing);
 
-        // The walk cycle, at the creature's speed over its own.
-        if let (Some(mut player), Some(walk)) = (player, walker.walk) {
-            if walker.speed > 0.01 {
-                let rate = walker.speed / walker.clip_speed.max(0.01);
-                if !player.is_playing_animation(walk) {
-                    player.play(walk).repeat();
+        // The walk cycle, at the creature's speed over its own; the pause while it stands. The
+        // engine blends between them, which is not read: here one stops as the other starts.
+        if let Some(mut player) = player {
+            let walking = walker.speed > 0.01 && walker.walk.is_some();
+            if let Some(walk) = walker.walk {
+                if walking {
+                    let rate = walker.speed / walker.clip_speed.max(0.01);
+                    if !player.is_playing_animation(walk) {
+                        player.play(walk).repeat();
+                    }
+                    if let Some(active) = player.animation_mut(walk) {
+                        active.set_speed(rate);
+                    }
+                } else if player.is_playing_animation(walk) {
+                    player.stop(walk);
                 }
-                if let Some(active) = player.animation_mut(walk) {
-                    active.set_speed(rate);
+            }
+            if let Some(pause) = walker.pause {
+                if walking {
+                    player.stop(pause);
+                } else if !player.is_playing_animation(pause) {
+                    player.play(pause).repeat();
                 }
-            } else if player.is_playing_animation(walk) {
-                player.stop(walk);
             }
         }
 
