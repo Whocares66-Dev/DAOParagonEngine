@@ -55,7 +55,9 @@ impl Value {
 }
 
 /// A type as `RSADD` and the unary instructions name it, by their type byte: 3 int, 4 float,
-/// 5 string, 6 object, 0x10 and up the engine's structures (NWN's numbering).
+/// 5 string, 6 object, 0x10 and up the engine's structures (NWN's numbering). Dragon Age's
+/// script.ldf declares six: 0 event, 1 location, 2 command, 3 effect, 4 itemproperty, 5 player;
+/// its `resource` type and arrays are not placed yet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Int,

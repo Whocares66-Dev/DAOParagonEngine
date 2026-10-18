@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 
-use crate::value::{Kind, Value};
+use crate::value::{Kind, OBJECT_INVALID, Value};
 
 /// The types of a binary instruction's operands, by its type byte (NWN's): 0x20 int and int,
 /// 0x21 floats, 0x22 objects, 0x23 strings, 0x24 two structs of a size, 0x25 int and float,
@@ -227,6 +227,8 @@ pub struct Machine {
     state: Option<SavedState>,
     /// The instructions a run may take.
     pub budget: u64,
+    /// The object the script runs for: what `OBJECT_SELF` is.
+    pub caller: u32,
 }
 
 impl Default for Machine {
@@ -237,6 +239,7 @@ impl Default for Machine {
             calls: Vec::new(),
             state: None,
             budget: BUDGET,
+            caller: OBJECT_INVALID,
         }
     }
 }
@@ -388,6 +391,9 @@ impl Machine {
                     .to_vec();
                 self.stack.extend(copied);
             }
+            // The compiler's object constants: 0 is OBJECT_SELF, 1 OBJECT_INVALID (NWN's).
+            Op::Const(Value::Object(0)) => self.stack.push(Value::Object(self.caller)),
+            Op::Const(Value::Object(1)) => self.stack.push(Value::Object(OBJECT_INVALID)),
             Op::Const(value) => self.stack.push(value.clone()),
             Op::Action { command, args } => host.call(self, *command, *args)?,
             Op::LogAnd => self.ints(|a, b| i32::from(a != 0 && b != 0))?,

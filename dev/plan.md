@@ -43,4 +43,5 @@ Each is a slice through several workstreams that can be seen to work and compare
 
 - Workstream 1, #8: asked of lib-agent (DAOLib `dev/PARAGON_NCS.md`): the `.ncs` reader and disassembler in core, with DA:O's extensions read in the exe.
 - Workstream 2, #9: in Paragon meanwhile, the VM's types, stack and control flow.
-- Workstream 3: the census of which script functions the shipped scripts call most, from the disassembly when it comes.
+- Workstream 3, #11: the first families in `paragon-script` (printing, conversions, strings, locals, objects); the census of which functions the shipped scripts call most, from the disassembly when it comes.
+- Workstream 4, #10: the world's objects begun in `paragon-script` (`World`); Paragon to build it from the module and the area.
