@@ -30,6 +30,7 @@ impl Plugin for ParagonRemotePlugin {
                 .with_method_main("paragon/status", status)
                 .with_method_main("paragon/quit", quit)
                 .with_method_main("paragon/travel", travel)
+                .with_method_main("paragon/spawn", spawn)
                 .with_method_main("paragon/screenshot", screenshot)
                 .with_method_main("paragon/camera", camera)
                 .with_method_main("paragon/creatures", creatures)
@@ -103,6 +104,28 @@ fn status(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
 fn quit(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
     world.write_message(AppExit::Success);
     Ok(json!({ "quitting": true }))
+}
+
+/// An object made in the area shown, bare (no template read: CreateObject's own work), for trying
+/// what draws objects made after an area's load: `template` (a .utc or .utp name), `placeable`
+/// true for a placeable, `at` [x, y, z] in the game's axes (the hero's place by default).
+fn spawn(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let template = param(&params, "template")
+        .and_then(Value::as_str)
+        .ok_or_else(|| bad("spawn wants a template"))?
+        .to_owned();
+    let placeable = param(&params, "placeable").and_then(Value::as_bool).unwrap_or(false);
+    let script = &mut world.resource_mut::<ScriptWorld>().0;
+    let hero = script.get(script.hero()).map(|h| (h.area, h.position));
+    let (area, here) = hero.ok_or_else(|| bad("no hero"))?;
+    let at = float3(param(&params, "at")).unwrap_or(here);
+    let kind = if placeable {
+        paragon_script::ObjectType::Placeable
+    } else {
+        paragon_script::ObjectType::Creature
+    };
+    let id = script.add(kind, &template, &template, area, at);
+    Ok(json!({ "object": id }))
 }
 
 /// An area transition to `area` at the waypoint tagged `waypoint`, as DoAreaTransition asks one.

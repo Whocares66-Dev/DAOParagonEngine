@@ -1722,6 +1722,330 @@ struct Creature {
 /// weapons sheathed), or any other name as one model. Its skeleton's nodes are driven by
 /// `animated_by`'s clips, where there is one.
 #[allow(clippy::too_many_arguments)]
+/// What drawing a placed object takes: the loader, the commands and assets, the creatures' clips
+/// made so far, the level's lights and the root (spawn_area at an area's load, draw_made after).
+struct Drawing<'l, 'a, 'w, 's> {
+    loader: &'l mut Loader<'a>,
+    commands: &'l mut Commands<'w, 's>,
+    bindposes: &'l mut Assets<SkinnedMeshInverseBindposes>,
+    clips: &'l mut Assets<AnimationClip>,
+    graphs: &'l mut Assets<AnimationGraph>,
+    idles: &'l mut HashMap<(String, String), Option<(Handle<AnimationClip>, f32)>>,
+    lights: Option<&'l LevelLights>,
+    ambient: Vec3,
+    fills_from: usize,
+    root: Entity,
+}
+
+impl Drawing<'_, '_, '_, '_> {
+    fn place(&mut self, name: String, at: &crate::area::Placed) -> Entity {
+        self.commands
+            .spawn((
+                Name::new(name),
+                Transform::from_translation(at.at).with_rotation(at.turn),
+                Visibility::default(),
+                ChildOf(self.root),
+            ))
+            .id()
+    }
+
+    /// An object's light: the lamps reaching a ball of a metre and a half about its middle (a metre
+    /// above its place), its nearest probe, the area's ambient.
+    fn lighting_at(&self, at: Vec3) -> ObjectLighting {
+        match self.lights {
+            Some(lights) => lights.for_object(at + Vec3::Z, 1.5, self.ambient),
+            None => ObjectLighting {
+                lamps: Vec::new(),
+                ambient: self.ambient,
+                probe: None,
+            },
+        }
+    }
+
+    /// A placeable's model where it is placed; none for one with no model. The entity and the
+    /// meshes drawn.
+    fn draw_placeable(&mut self, placed: &crate::area::Placed) -> Option<(Entity, usize)> {
+        let model = crate::area::placeable_model(self.loader.install, &placed.template)?;
+        let entity = self.place(format!("placeable {}", placed.template), placed);
+        let lighting = self.lighting_at(placed.at);
+        let mut own = Assembly::default();
+        let drawn = spawn_model_tree(
+            self.loader,
+            self.commands,
+            self.bindposes,
+            entity,
+            &model,
+            &lighting,
+            None,
+            &mut own,
+            true,
+        );
+        Some((entity, drawn))
+    }
+
+    /// A creature assembled from its template where it is placed.
+    fn draw_creature(&mut self, placed: &crate::area::Placed) -> (Entity, Creature) {
+        let entity = self.place(format!("creature {}", placed.template), placed);
+        let lighting = match self.lights {
+            Some(lights) => lights.for_figure(placed.at + Vec3::Z, self.ambient, self.fills_from),
+            None => self.lighting_at(placed.at),
+        };
+        let built = spawn_creature(
+            self.loader,
+            self.commands,
+            self.bindposes,
+            entity,
+            &placed.template,
+            None,
+            &lighting,
+            Some(entity),
+        );
+        (entity, built)
+    }
+
+    /// A creature's clips and its Performer and Walker, for the commands the scripts give it;
+    /// whether it plays an ambient pattern.
+    fn animate_creature(&mut self, entity: Entity, placed: &crate::area::Placed, built: &Creature) -> bool {
+        let install = self.loader.install;
+        // Animated by its trees, a humanoid or not (the rat, the wolves, the wisps), where it has
+        // a skeleton and an appearance.
+        if built.models.is_empty() || built.appearance.is_none() {
+            return false;
+        }
+        let ambient_on = placed
+            .var(install, "utc", "AMBIENT_SYSTEM_STATE")
+            .is_some_and(|s| s & 3 != 0);
+        let pattern = placed
+            .var(install, "utc", "AMBIENT_ANIM_PATTERN")
+            .map(|p| p as i32)
+            .filter(|p| *p > 0)
+            .unwrap_or(1);
+        // Each clip as Bevy's once a skeleton, with its length.
+        let mut make = |name: String| -> Option<(Handle<AnimationClip>, f32)> {
+            self.idles
+                .entry((name.clone(), placed.template.to_ascii_lowercase()))
+                .or_insert_with(|| {
+                    let clip = install.read(&name).and_then(|b| daolib_sys::Clip::parse(&b)).ok()?;
+                    Some((
+                        self.clips.add(crate::anim::bevy_clip(&clip, &built.rest).0),
+                        clip.length,
+                    ))
+                })
+                .clone()
+        };
+        // Each animation's clip from the creature's trees (core's anb::ClipOf): 1 the pause.
+        let appearance = built.appearance.unwrap_or(1);
+        let clip_of = |id: i32| install.anim_clip(appearance, built.gender, id);
+        let Some(pause) = clip_of(1).and_then(&mut make) else {
+            return false;
+        };
+        let mut chosen = vec![pause];
+        let mut ids = vec![1];
+        // The walk cycle, for the moves its commands ask: its trees' walkf (anim_base row 56),
+        // else the humanoid one; kept apart from the animations by row.
+        let walk = clip_of(56)
+            .and_then(&mut make)
+            .or_else(|| make("mov.walkf.ani".to_owned()));
+        // S5: the swings of its attack commands (scripting.rs), anim_combat's Attack v1 and Miss
+        // v1; the rows the engine picks by the results (0x0069F530) are not read yet.
+        // S5: the conjures and casts of its abilities (scripting.rs, "S5: abilities").
+        // sf-creatures: and its death (scripting.rs, `die`).
+        for id in crate::scripting::SWINGS
+            .into_iter()
+            .chain(crate::scripting::CASTS)
+            .chain(crate::scripting::DEATHS)
+        {
+            if let Some(made) = clip_of(id).and_then(&mut make) {
+                chosen.push(made);
+                ids.push(id);
+            }
+        }
+        let mut actions = Vec::new();
+        if ambient_on {
+            for (id, times) in crate::ambient::actions(install, pattern) {
+                if let Some(made) = clip_of(id).and_then(&mut make) {
+                    chosen.push(made);
+                    ids.push(id);
+                    actions.push((id, times));
+                }
+            }
+        }
+        let walk_at = walk.map(|w| {
+            chosen.push(w);
+            chosen.len() - 1
+        });
+        let lengths: Vec<f32> = chosen.iter().map(|(_, l)| *l).collect();
+        let (graph, nodes) = AnimationGraph::from_clips(chosen.into_iter().map(|(h, _)| h));
+        let mut draw =
+            crate::ambient::Draw((u64::from(placed.at.x.to_bits()) << 32) ^ u64::from(placed.at.y.to_bits()));
+        let mut player = AnimationPlayer::default();
+        let mut transitions = bevy::animation::transition::AnimationTransitions::new();
+        let phase = draw.pause_phase();
+        let start = if phase < 0.0 { lengths[0] + phase } else { phase };
+        transitions
+            .play(&mut player, nodes[0], std::time::Duration::ZERO)
+            .repeat()
+            .seek_to(start.max(0.0));
+        // Its clips by animation for the commands it is given.
+        let clips_by_id = ids
+            .iter()
+            .zip(nodes.iter().zip(&lengths))
+            .map(|(&id, (&node, &length))| (id, (node, length)))
+            .collect();
+        // Its speeds (apr_base): it walks at Game_WalkSpeed, its cycle covering Anim_WalkSpeed.
+        let speed_of = |column: &str| {
+            built
+                .appearance
+                .and_then(|a| install.table_number("apr_base.gda", a, column).ok())
+                .map(|v| v as f32)
+        };
+        let walk_speed = speed_of("Game_WalkSpeed").unwrap_or(1.54);
+        let clip_speed = speed_of("Anim_WalkSpeed").unwrap_or(1.0);
+        let mut performer = crate::scripting::Performer::new(nodes[0], clips_by_id);
+        performer.walk = walk_at.map(|i| (nodes[i], walk_speed / clip_speed.max(0.01)));
+        self.commands.entity(entity).insert((
+            player,
+            transitions,
+            AnimationGraphHandle(self.graphs.add(graph)),
+            crate::scripting::AmbientClock::default(),
+            performer,
+            Walker {
+                walk_speed,
+                clip_speed,
+                facing: placed.turn.to_euler(EulerRot::ZYX).0,
+                ..Walker::default()
+            },
+        ));
+        // Its batches are the scripts' (creature_core, rules_core, sys_ambient_h's
+        // Ambient_DoSomething), given as commands; the clips above are its pattern's.
+        !actions.is_empty()
+    }
+}
+
+/// The creatures and placeables the scripts made in the area shown after its load (CreateObject,
+/// a body bag): each drawn where the script world has it, with its clips, once.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_made(
+    mut commands: Commands,
+    install: Res<Install>,
+    definitions: Res<MaterialDefinitions>,
+    defaults: Res<DefaultTextures>,
+    light: Res<AreaLight>,
+    look: Res<AreaLook>,
+    shown: Res<AreaToShow>,
+    level_lights: Option<Res<LevelLights>>,
+    roots: Query<Entity, With<LevelRoot>>,
+    mut assets: DrawAssets,
+    (mut bindposes, mut clips, mut graphs): (
+        ResMut<Assets<SkinnedMeshInverseBindposes>>,
+        ResMut<Assets<AnimationClip>>,
+        ResMut<Assets<AnimationGraph>>,
+    ),
+    world: Res<crate::scripting::ScriptWorld>,
+    area_objects: Res<AreaObjects>,
+    objects: Query<&crate::scripting::ScriptObject>,
+    mut idles: Local<HashMap<(String, String), Option<(Handle<AnimationClip>, f32)>>>,
+) {
+    let (Some(area), Ok(root)) = (&shown.0, roots.single()) else {
+        return;
+    };
+    let Some(&area_object) = area_objects
+        .0
+        .get(&area.tag.to_ascii_lowercase())
+        .and_then(|m| m.get(&(0, 0)))
+    else {
+        return;
+    };
+    let drawn: std::collections::HashSet<u32> = objects.iter().map(|o| o.0).collect();
+    let hero = world.0.hero();
+    let made: Vec<(u32, crate::area::Placed, bool)> = world
+        .0
+        .ids()
+        .into_iter()
+        .filter(|id| *id != hero && !drawn.contains(id))
+        .filter_map(|id| {
+            let o = world.0.get(id)?;
+            let creature = match o.kind {
+                paragon_script::ObjectType::Creature => true,
+                paragon_script::ObjectType::Placeable => false,
+                _ => return None,
+            };
+            (o.area == area_object && !o.resref.is_empty()).then(|| {
+                (
+                    id,
+                    crate::area::Placed {
+                        template: o.resref.clone(),
+                        tag: o.tag.clone(),
+                        at: Vec3::from_array(o.position),
+                        turn: Quat::from_rotation_z(o.facing.to_radians()),
+                        active: o.active,
+                        vars: Vec::new(),
+                        team: None,
+                    },
+                    creature,
+                )
+            })
+        })
+        .collect();
+    if made.is_empty() {
+        return;
+    }
+    let (lamps, fills_from) = level_lights
+        .as_ref()
+        .map_or((Vec::new(), 0), |lights| lights.lamps_and_fills());
+    let mut loader = Loader {
+        install: &install.0,
+        definitions: &definitions.0,
+        meshes: &mut assets.meshes,
+        standard: &mut assets.standard,
+        statics: &mut assets.statics,
+        characters: &mut assets.characters,
+        images: &mut assets.images,
+        defaults: &defaults,
+        lamps,
+        probes: level_lights.as_ref().map(|l| l.probes.clone()).unwrap_or_default(),
+        look: *look,
+        cache: Cache::default(),
+    };
+    let mut d = Drawing {
+        loader: &mut loader,
+        commands: &mut commands,
+        bindposes: &mut bindposes,
+        clips: &mut clips,
+        graphs: &mut graphs,
+        idles: &mut idles,
+        lights: level_lights.as_deref(),
+        ambient: light.ambient,
+        fills_from,
+        root,
+    };
+    for (id, placed, creature) in made {
+        let entity = if creature {
+            let (entity, built) = d.draw_creature(&placed);
+            d.animate_creature(entity, &placed, &built);
+            entity
+        } else {
+            match d.draw_placeable(&placed) {
+                Some((entity, _)) => {
+                    d.commands.entity(entity).insert(crate::interact::Usable);
+                    entity
+                }
+                // Drawn as nothing, but known, so as not to be tried again.
+                None => d.place(format!("placeable {}", placed.template), &placed),
+            }
+        };
+        d.commands.entity(entity).insert(crate::scripting::ScriptObject(id));
+        if !placed.active {
+            d.commands.entity(entity).insert(Visibility::Hidden);
+        }
+        info!(
+            "drawn as made: {} {}",
+            if creature { "creature" } else { "placeable" },
+            placed.template
+        );
+    }
+}
+
 /// The tint slot a head part takes by its name, as lib-agent read the slots: 0 skin (the face and
 /// the neck), 2 the eyes, 3 the hair.
 fn tint_slot(part: &str) -> Option<usize> {
@@ -2056,37 +2380,34 @@ pub fn spawn_area(
         look: *look,
         cache: Cache::default(),
     };
-    // An object's light: the lamps reaching a ball of a metre and a half about its middle (a metre
-    // above its place), its nearest probe, the area's ambient.
-    let lighting_at = |at: Vec3| match &level_lights {
-        Some(lights) => lights.for_object(at + Vec3::Z, 1.5, light.ambient),
-        None => ObjectLighting {
-            lamps: Vec::new(),
-            ambient: light.ambient,
-            probe: None,
-        },
-    };
-    let place = |commands: &mut Commands, name: String, at: &crate::area::Placed| {
-        commands
-            .spawn((
-                Name::new(name),
-                Transform::from_translation(at.at).with_rotation(at.turn),
-                Visibility::default(),
-                ChildOf(root),
-            ))
-            .id()
+    // Each idle clip as Bevy's, by the clip and the creature whose rest it is made against.
+    let mut idles: HashMap<(String, String), Option<(Handle<AnimationClip>, f32)>> = HashMap::default();
+    let mut d = Drawing {
+        loader: &mut loader,
+        commands: &mut commands,
+        bindposes: &mut bindposes,
+        clips: &mut clips,
+        graphs: &mut graphs,
+        idles: &mut idles,
+        lights: level_lights.as_deref(),
+        ambient: light.ambient,
+        fills_from,
+        root,
     };
     let (mut placeables, mut drawn) = (0, 0);
     for (i, placed) in area.placeables.iter().filter(|p| p.active).enumerate() {
-        let Some(model) = crate::area::placeable_model(&install.0, &placed.template) else {
+        if crate::area::placeable_model(&install.0, &placed.template).is_none() {
             warn!("placeable {}: no model", placed.template);
             continue;
-        };
+        }
         let again = kept_object(&world, (3, i));
         if again == Some(None) {
             continue;
         }
-        let entity = place(&mut commands, format!("placeable {}", placed.template), placed);
+        let Some((entity, count)) = d.draw_placeable(placed) else {
+            continue;
+        };
+        drawn += count;
         // As an object of the script world: its template's script and variables, its own ints
         // over them, usable with E.
         let object = again.flatten().unwrap_or_else(|| {
@@ -2111,27 +2432,12 @@ pub fn spawn_area(
                 o.locals.ints.insert(name.clone(), *value as i32);
             }
         }
-        commands
+        d.commands
             .entity(entity)
             .insert((crate::scripting::ScriptObject(object), crate::interact::Usable));
-        let lighting = lighting_at(placed.at);
-        let mut own = Assembly::default();
-        drawn += spawn_model_tree(
-            &mut loader,
-            &mut commands,
-            &mut bindposes,
-            entity,
-            &model,
-            &lighting,
-            None,
-            &mut own,
-            true,
-        );
         placeables += 1;
     }
     let mut creatures = 0;
-    // Each idle clip as Bevy's, by the clip and the creature whose rest it is made against.
-    let mut idles: HashMap<(String, String), Option<(Handle<AnimationClip>, f32)>> = HashMap::default();
     let mut ambient = 0;
     for (i, placed) in area.creatures.iter().enumerate() {
         debug!("creature {} at {:?}", placed.template, placed.at);
@@ -2147,21 +2453,7 @@ pub fn spawn_area(
             placed.active = o.active;
         }
         let placed = &placed;
-        let entity = place(&mut commands, format!("creature {}", placed.template), placed);
-        let lighting = match &level_lights {
-            Some(lights) => lights.for_figure(placed.at + Vec3::Z, light.ambient, fills_from),
-            None => lighting_at(placed.at),
-        };
-        let built = spawn_creature(
-            &mut loader,
-            &mut commands,
-            &mut bindposes,
-            entity,
-            &placed.template,
-            None,
-            &lighting,
-            Some(entity),
-        );
+        let (entity, built) = d.draw_creature(placed);
         drawn += built.drawn;
         creatures += 1;
         // Every creature is an object of the script world, drawn or not, active or not (a script
@@ -2182,7 +2474,7 @@ pub fn spawn_area(
         if again.is_some() {
             // Kept: only its conversation, which is the entity's.
             if let Some(t) = template.as_ref().filter(|t| !t.dialog.is_empty()) {
-                commands
+                d.commands
                     .entity(entity)
                     .insert(crate::dialogue::Dialog(t.dialog.clone()));
             }
@@ -2196,7 +2488,7 @@ pub fn spawn_area(
             o.state.insert("humanoid", humanoid.unwrap_or(false).into());
             if let Some(t) = template {
                 if !t.dialog.is_empty() {
-                    commands
+                    d.commands
                         .entity(entity)
                         .insert(crate::dialogue::Dialog(t.dialog.clone()));
                 }
@@ -2232,119 +2524,11 @@ pub fn spawn_area(
             });
             crate::scripting::give_template_items(&mut world.0, &install.0, object, &placed.template);
         }
-        commands.entity(entity).insert(crate::scripting::ScriptObject(object));
+        d.commands.entity(entity).insert(crate::scripting::ScriptObject(object));
         if !placed.active {
-            commands.entity(entity).insert(Visibility::Hidden);
+            d.commands.entity(entity).insert(Visibility::Hidden);
         }
-        // Animated by its trees, a humanoid or not (the rat, the wolves, the wisps), where it has
-        // a skeleton and an appearance.
-        if built.models.is_empty() || built.appearance.is_none() {
-            continue;
-        }
-        let ambient_on = placed
-            .var(&install.0, "utc", "AMBIENT_SYSTEM_STATE")
-            .is_some_and(|s| s & 3 != 0);
-        let pattern = placed
-            .var(&install.0, "utc", "AMBIENT_ANIM_PATTERN")
-            .map(|p| p as i32)
-            .filter(|p| *p > 0)
-            .unwrap_or(1);
-        // Each clip as Bevy's once a skeleton, with its length.
-        let mut make = |name: String| -> Option<(Handle<AnimationClip>, f32)> {
-            idles
-                .entry((name.clone(), placed.template.to_ascii_lowercase()))
-                .or_insert_with(|| {
-                    let clip = install.0.read(&name).and_then(|b| daolib_sys::Clip::parse(&b)).ok()?;
-                    Some((clips.add(crate::anim::bevy_clip(&clip, &built.rest).0), clip.length))
-                })
-                .clone()
-        };
-        // Each animation's clip from the creature's trees (core's anb::ClipOf): 1 the pause.
-        let appearance = built.appearance.unwrap_or(1);
-        let clip_of = |id: i32| install.0.anim_clip(appearance, built.gender, id);
-        let Some(pause) = clip_of(1).and_then(&mut make) else {
-            continue;
-        };
-        let mut chosen = vec![pause];
-        let mut ids = vec![1];
-        // The walk cycle, for the moves its commands ask: its trees' walkf (anim_base row 56),
-        // else the humanoid one; kept apart from the animations by row.
-        let walk = clip_of(56)
-            .and_then(&mut make)
-            .or_else(|| make("mov.walkf.ani".to_owned()));
-        // S5: the swings of its attack commands (scripting.rs), anim_combat's Attack v1 and Miss
-        // v1; the rows the engine picks by the results (0x0069F530) are not read yet.
-        // S5: the conjures and casts of its abilities (scripting.rs, "S5: abilities").
-        // sf-creatures: and its death (scripting.rs, `die`).
-        for id in crate::scripting::SWINGS
-            .into_iter()
-            .chain(crate::scripting::CASTS)
-            .chain(crate::scripting::DEATHS)
-        {
-            if let Some(made) = clip_of(id).and_then(&mut make) {
-                chosen.push(made);
-                ids.push(id);
-            }
-        }
-        let mut actions = Vec::new();
-        if ambient_on {
-            for (id, times) in crate::ambient::actions(&install.0, pattern) {
-                if let Some(made) = clip_of(id).and_then(&mut make) {
-                    chosen.push(made);
-                    ids.push(id);
-                    actions.push((id, times));
-                }
-            }
-        }
-        let walk_at = walk.map(|w| {
-            chosen.push(w);
-            chosen.len() - 1
-        });
-        let lengths: Vec<f32> = chosen.iter().map(|(_, l)| *l).collect();
-        let (graph, nodes) = AnimationGraph::from_clips(chosen.into_iter().map(|(h, _)| h));
-        let mut draw =
-            crate::ambient::Draw((u64::from(placed.at.x.to_bits()) << 32) ^ u64::from(placed.at.y.to_bits()));
-        let mut player = AnimationPlayer::default();
-        let mut transitions = bevy::animation::transition::AnimationTransitions::new();
-        let phase = draw.pause_phase();
-        let start = if phase < 0.0 { lengths[0] + phase } else { phase };
-        transitions
-            .play(&mut player, nodes[0], std::time::Duration::ZERO)
-            .repeat()
-            .seek_to(start.max(0.0));
-        // Its clips by animation for the commands it is given.
-        let clips_by_id = ids
-            .iter()
-            .zip(nodes.iter().zip(&lengths))
-            .map(|(&id, (&node, &length))| (id, (node, length)))
-            .collect();
-        // Its speeds (apr_base): it walks at Game_WalkSpeed, its cycle covering Anim_WalkSpeed.
-        let speed_of = |column: &str| {
-            built
-                .appearance
-                .and_then(|a| install.0.table_number("apr_base.gda", a, column).ok())
-                .map(|v| v as f32)
-        };
-        let walk_speed = speed_of("Game_WalkSpeed").unwrap_or(1.54);
-        let clip_speed = speed_of("Anim_WalkSpeed").unwrap_or(1.0);
-        let mut performer = crate::scripting::Performer::new(nodes[0], clips_by_id);
-        performer.walk = walk_at.map(|i| (nodes[i], walk_speed / clip_speed.max(0.01)));
-        commands.entity(entity).insert((
-            player,
-            transitions,
-            AnimationGraphHandle(graphs.add(graph)),
-            crate::scripting::AmbientClock::default(),
-            performer,
-            Walker {
-                walk_speed,
-                clip_speed,
-                facing: placed.turn.to_euler(EulerRot::ZYX).0,
-                ..Walker::default()
-            },
-        ));
-        // Its batches are the scripts' (creature_core, rules_core, sys_ambient_h's
-        // Ambient_DoSomething), given as commands; the clips above are its pattern's.
-        if !actions.is_empty() {
+        if d.animate_creature(entity, placed, &built) {
             ambient += 1;
         }
     }

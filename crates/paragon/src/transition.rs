@@ -21,7 +21,8 @@ impl Plugin for TransitionPlugin {
         app.init_resource::<StartAt>()
             .init_resource::<crate::level::ModuleLoaded>()
             .init_resource::<crate::level::AreaObjects>()
-            .add_systems(Last, change_area);
+            .add_systems(Last, change_area)
+            .add_systems(Update, crate::level::draw_made);
     }
 }
 
