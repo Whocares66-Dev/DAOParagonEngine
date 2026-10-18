@@ -2499,6 +2499,8 @@ pub fn draw_figures(
             turn: figure.turn,
             active: true,
             vars: Vec::new(),
+            floats: Vec::new(),
+            texts: Vec::new(),
             team: None,
             state: 0,
         };
