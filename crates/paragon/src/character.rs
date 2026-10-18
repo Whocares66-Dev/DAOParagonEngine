@@ -130,9 +130,12 @@ fn parts_of(install: &Index, resolved: &Resolved) -> CharacterParts {
         found
     };
     if !resolved.parts {
-        // One model, its head morph's parts over it where it has one (the classroom's children).
+        // One model, its head morph's parts over it where it has one (the classroom's children);
+        // not a head preset, the hero's, which is a humanoid's (the hero in a bear's shape).
         parts.skeleton = model(&resolved.model, &mut parts);
-        head_morph(install, resolved, &mut parts);
+        if !resolved.head_morph.to_ascii_lowercase().ends_with(".mop") {
+            head_morph(install, resolved, &mut parts);
+        }
         return parts;
     }
     // The tint file an item's material or tint override names.

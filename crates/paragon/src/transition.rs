@@ -22,7 +22,15 @@ impl Plugin for TransitionPlugin {
             .init_resource::<crate::level::ModuleLoaded>()
             .init_resource::<crate::level::AreaObjects>()
             .add_systems(Last, change_area)
-            .add_systems(Update, crate::level::draw_made);
+            .add_systems(
+                Update,
+                (
+                    crate::level::redraw_changed,
+                    crate::level::draw_made,
+                    crate::level::redraw_hero,
+                )
+                    .chain(),
+            );
     }
 }
 

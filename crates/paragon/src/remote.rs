@@ -437,7 +437,8 @@ fn chargen(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
 
 /// An object in full: its tag, template, place, script, state, locals, properties, abilities and
 /// effects, and the area transition asked for if any. By `tag`, `id`, or the hero with neither.
-/// With `script`, its event script is set first (for trying a creature with another script).
+/// With `script`, its event script is set first (for trying a creature with another script), and
+/// with `appearance` its appearance.
 fn object(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let id = match (
         param(&params, "tag").and_then(Value::as_str),
@@ -451,6 +452,12 @@ fn object(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         && let Some(o) = world.resource_mut::<ScriptWorld>().0.get_mut(id)
     {
         o.script = script.to_owned();
+    }
+    // With `appearance`, its apr_base row is set first, as SetAppearanceType does (a shape taken).
+    if let Some(appearance) = param(&params, "appearance").and_then(Value::as_i64)
+        && let Some(o) = world.resource_mut::<ScriptWorld>().0.get_mut(id)
+    {
+        o.appearance = appearance as i32;
     }
     Ok(object_json(world, id))
 }

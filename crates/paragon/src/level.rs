@@ -1722,6 +1722,56 @@ struct Creature {
 /// weapons sheathed), or any other name as one model. Its skeleton's nodes are driven by
 /// `animated_by`'s clips, where there is one.
 #[allow(clippy::too_many_arguments)]
+/// The appearance a creature was drawn with (apr_base's row; 0 for a model alone).
+#[derive(Component)]
+pub struct DrawnAs(pub i32);
+
+/// A creature whose appearance the scripts changed (a shape taken, SetAppearanceType) let go, for
+/// draw_made to draw again from its appearance; the hero is redrawn in place (redraw_hero).
+pub fn redraw_changed(
+    mut commands: Commands,
+    world: Res<crate::scripting::ScriptWorld>,
+    creatures: Query<(Entity, &crate::scripting::ScriptObject, &DrawnAs), Without<Player>>,
+) {
+    if !world.is_changed() {
+        return;
+    }
+    for (entity, object, drawn) in &creatures {
+        if let Some(o) = world.0.get(object.0)
+            && o.appearance > 0
+            && o.appearance != drawn.0
+        {
+            info!("{} changes shape: appearance {} to {}", o.tag, drawn.0, o.appearance);
+            commands.entity(entity).despawn();
+        }
+    }
+}
+
+/// The hero redrawn where it stands when its looks change: its appearance (a shape taken) or what
+/// it has equipped.
+pub fn redraw_hero(world: &mut World, mut last: Local<Option<daolib_sys::Look>>) {
+    let look = crate::character::hero_look(&world.resource::<crate::scripting::ScriptWorld>().0);
+    if look.is_none() || *last == look {
+        return;
+    }
+    let first = last.is_none();
+    *last = look;
+    if first {
+        return;
+    }
+    let mut players = world.query_filtered::<(Entity, &Transform), With<Player>>();
+    let Some((entity, at)) = players.iter(world).next().map(|(e, t)| (e, *t)) else {
+        return;
+    };
+    info!("the hero's looks change: drawn again");
+    world.despawn(entity);
+    let turn = at.rotation;
+    world.insert_resource(StartAt(Some(at.translation.truncate()), Some(turn)));
+    if let Err(e) = world.run_system_cached(spawn_character) {
+        warn!("the hero drawn again: {e}");
+    }
+}
+
 /// What drawing a placed object takes: the loader, the commands and assets, the creatures' clips
 /// made so far, the level's lights and the root (spawn_area at an area's load, draw_made after).
 struct Drawing<'l, 'a, 'w, 's> {
@@ -1784,7 +1834,7 @@ impl Drawing<'_, '_, '_, '_> {
     }
 
     /// A creature assembled from its template where it is placed.
-    fn draw_creature(&mut self, placed: &crate::area::Placed) -> (Entity, Creature) {
+    fn draw_creature(&mut self, placed: &crate::area::Placed, look: Option<&daolib_sys::Look>) -> (Entity, Creature) {
         let entity = self.place(format!("creature {}", placed.template), placed);
         let lighting = match self.lights {
             Some(lights) => lights.for_figure(placed.at + Vec3::Z, self.ambient, self.fills_from),
@@ -1796,10 +1846,13 @@ impl Drawing<'_, '_, '_, '_> {
             self.bindposes,
             entity,
             &placed.template,
-            None,
+            look,
             &lighting,
             Some(entity),
         );
+        self.commands
+            .entity(entity)
+            .insert(DrawnAs(built.appearance.unwrap_or(0)));
         (entity, built)
     }
 
@@ -2021,7 +2074,31 @@ pub fn draw_made(
     };
     for (id, placed, creature) in made {
         let entity = if creature {
-            let (entity, built) = d.draw_creature(&placed);
+            // Its appearance as the scripts set it, where that is not its template's (a shape
+            // taken): drawn from it alone.
+            let look = world.0.get(id).filter(|o| o.appearance > 0).and_then(|o| {
+                let template = install
+                    .0
+                    .read(&format!("{}.utc", o.resref))
+                    .and_then(|b| daolib_sys::Resolved::resolve(&install.0, &b))
+                    .ok()
+                    .map(|r| r.appearance);
+                (template != Some(o.appearance)).then(|| daolib_sys::Look {
+                    appearance: o.appearance,
+                    gender: o.state.get("gender").copied().unwrap_or(1),
+                    head_morph: String::new(),
+                    hair_color: 0,
+                    skin_tint: 0,
+                    eyes_color: 0,
+                    body_tint: 0,
+                    body_tint_mask: 0,
+                    tattoo_tint: 0,
+                    tattoo: 0,
+                    head_rows: [0xFF; 6],
+                    equipment: Vec::new(),
+                })
+            });
+            let (entity, built) = d.draw_creature(&placed, look.as_ref());
             d.animate_creature(entity, &placed, &built);
             entity
         } else {
@@ -2453,7 +2530,7 @@ pub fn spawn_area(
             placed.active = o.active;
         }
         let placed = &placed;
-        let (entity, built) = d.draw_creature(placed);
+        let (entity, built) = d.draw_creature(placed, None);
         drawn += built.drawn;
         creatures += 1;
         // Every creature is an object of the script world, drawn or not, active or not (a script
