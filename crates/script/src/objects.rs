@@ -632,21 +632,30 @@ impl Functions<'_> {
             }
             810 => self.world.plot_actions.set = m.pop_int()?,
             795 => self.world.plot_actions.enabled = m.pop_int()? != 0,
-            // Plots: their files are not read here.
+            // Plots, by their files (plots.rs).
             381 => {
-                m.pop_string()?;
-                m.pop_int()?;
-                m.push(Value::String(Arc::from("")));
+                // GetPlotSummary: the flag's journal text; "" for none.
+                let plot = m.pop_string()?;
+                let flag = m.pop_int()?;
+                let journal = self.plot(&plot).and_then(|p| p.flag(flag).map(|f| f.journal));
+                let text = journal
+                    .filter(|&j| j != u32::MAX)
+                    .and_then(|j| self.data.and_then(|d| d.string(j as i32)))
+                    .unwrap_or_default();
+                m.push(Value::String(Arc::from(text)));
             }
             853 => {
-                // The plot as named, as GetPlotResRef gives it back (game.rs).
+                // GetPlotGUID: the plot's GUID by its resref; "" for none.
                 let plot = m.pop_string()?;
-                m.push(Value::String(plot));
+                let guid = self.plot(&plot).map(|p| p.guid.clone()).unwrap_or_default();
+                m.push(Value::String(Arc::from(guid)));
             }
             181 => {
-                m.pop_string()?;
-                m.pop_int()?;
-                m.push(Value::Int(0));
+                // GetPlotFlagRewardId: the flag's reward (a row of the rewards table); 0 for none.
+                let plot = m.pop_string()?;
+                let flag = m.pop_int()?;
+                let reward = self.plot(&plot).and_then(|p| p.flag(flag).map(|f| f.reward));
+                m.push(Value::Int(reward.unwrap_or(0)));
             }
             // Conversations: not played yet.
             344 => m.push(Value::Int(0)),

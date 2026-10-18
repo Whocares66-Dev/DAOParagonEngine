@@ -13,6 +13,11 @@ use crate::value::Value;
 /// (with a table file's name for one of a group), its column and its row's id.
 pub trait Data {
     fn m2da_int(&self, table: i32, column: &str, row: i32, file: &str) -> Option<i32>;
+    /// A plot by its GUID or its resref (core's plot::PlotOf over its plt_<resref>.plo); none
+    /// where the host has no plots or no such plot.
+    fn plot(&self, _plot: &str) -> Option<std::sync::Arc<crate::plots::PlotData>> {
+        None
+    }
     fn m2da_float(&self, table: i32, column: &str, row: i32, file: &str) -> Option<f32>;
     fn m2da_string(&self, table: i32, column: &str, row: i32, file: &str) -> Option<String>;
     /// A string of the talk table by its id (`GetStringByStringId`); none where there is no
@@ -176,32 +181,45 @@ impl Functions<'_> {
                 let o = m.pop_object()?;
                 m.push(Value::Int(self.world.get(o).is_some_and(|o| o.dead).into()));
             }
-            742 | 665 => {
-                // A plot's resref and its journal entry's name: the plot as named, the toolset's
-                // GUIDs not being resolved here yet.
+            742 => {
+                // GetPlotResRef: the plot's resref; "" for a plot not known (wrappers_h then
+                // names it by what it was given).
                 let plot = m.pop_string()?;
-                m.push(Value::String(plot));
+                let resref = self.plot(&plot).map(|p| p.resref.clone()).unwrap_or_default();
+                m.push(Value::String(Arc::from(resref)));
+            }
+            665 => {
+                // GetPlotEntryName: the plot's name, its id in the talk table; -1 for none.
+                let plot = m.pop_string()?;
+                let name = self.plot(&plot).map_or(-1, |p| p.name as i32);
+                m.push(Value::Int(name));
             }
             743 => {
+                // GetPlotFlagName: the flag's constant as the plot names it; "" for none.
                 let plot = m.pop_string()?;
                 let flag = m.pop_int()?;
-                m.push(Value::String(Arc::from(format!("{plot}:{flag}"))));
+                let name = self
+                    .plot(&plot)
+                    .and_then(|p| p.flag(flag).map(|f| f.name.clone()))
+                    .unwrap_or_default();
+                m.push(Value::String(Arc::from(name)));
             }
             660 => {
-                m.pop_object()?;
+                // GetPartyPlotFlag(oParty, strPlot, nFlag, nCallScript): there is one party.
+                let owner = m.pop_object()?;
                 let plot = m.pop_string()?;
                 let flag = m.pop_int()?;
-                m.pop_int()?; // nCallScript: the plot's script is not run yet
-                let set = self.world.plot_flag(&plot, flag);
+                let call_script = m.pop_int()? != 0;
+                let set = self.plot_flag(&plot, flag, owner, call_script);
                 m.push(Value::Int(set.into()));
             }
             661 => {
-                m.pop_object()?;
+                let owner = m.pop_object()?;
                 let plot = m.pop_string()?;
                 let flag = m.pop_int()?;
-                let value = m.pop_int()?;
-                m.pop_int()?;
-                self.world.set_plot_flag(&plot, flag, value != 0);
+                let value = m.pop_int()? != 0;
+                let call_script = m.pop_int()? != 0;
+                self.set_plot_flag(&plot, flag, value, owner, call_script);
             }
             738 => {
                 let o = m.pop_object()?;

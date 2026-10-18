@@ -70,6 +70,7 @@ pub mod ffi {
     }
 
     pub type Ldf = Opaque;
+    pub type Plot = Opaque;
 
     #[repr(C)]
     #[derive(Clone, Copy, Debug, Default)]
@@ -316,6 +317,31 @@ pub mod ffi {
         pub fn dl_ldf_name(ldf: *const Ldf, at: u32) -> *const c_char;
         pub fn dl_ldf_returns(ldf: *const Ldf, at: u32) -> *const c_char;
         pub fn dl_ldf_parameter(ldf: *mut Ldf, at: u32, parameter: u32) -> *const c_char;
+        pub fn dl_plot_parse(data: *const u8, len: usize) -> *mut Plot;
+        pub fn dl_plot_free(plot: *mut Plot);
+        pub fn dl_plot_resref(plot: *const Plot) -> *const c_char;
+        pub fn dl_plot_guid(plot: *const Plot) -> *const c_char;
+        pub fn dl_plot_name(plot: *const Plot) -> u32;
+        pub fn dl_plot_script(plot: *const Plot) -> *const c_char;
+        pub fn dl_plot_priority(plot: *const Plot) -> i32;
+        pub fn dl_plot_stored(plot: *const Plot, stored: *mut u32);
+        pub fn dl_plot_journal_image(plot: *const Plot) -> *const c_char;
+        pub fn dl_plot_parent(plot: *const Plot) -> *const c_char;
+        pub fn dl_plot_parent_guid(plot: *const Plot) -> *const c_char;
+        pub fn dl_plot_entry_type(plot: *const Plot) -> i32;
+        pub fn dl_plot_allow_pausing(plot: *const Plot) -> u8;
+        pub fn dl_plot_flag_count(plot: *const Plot) -> u32;
+        pub fn dl_plot_flag(
+            plot: *const Plot,
+            at: u32,
+            name: *mut *const c_char,
+            reward: *mut i32,
+            journal: *mut u32,
+            ends_plot: *mut u8,
+            multi_reward: *mut u8,
+            area_location_tag: *mut *const c_char,
+            offer_id: *mut *const c_char,
+        ) -> i32;
         pub fn dl_ncs_free(ncs: *mut Ncs);
         pub fn dl_ncs_count(ncs: *const Ncs) -> u32;
         pub fn dl_ncs_whole(ncs: *const Ncs, stopped: *mut u32) -> i32;
@@ -395,6 +421,18 @@ pub mod ffi {
             worksheet: i32,
             row: i32,
             column: *const c_char,
+            number: *mut f64,
+            text: *mut c_char,
+            capacity: usize,
+        ) -> i32;
+        pub fn dl_gda_column_hash(name: *const c_char) -> u32;
+        pub fn dl_worksheet_rows(index: *const Index, worksheet: i32, ids: *mut i32, capacity: usize) -> i64;
+        pub fn dl_worksheet_columns(index: *const Index, worksheet: i32, hashes: *mut u32, capacity: usize) -> i64;
+        pub fn dl_worksheet_cell_hashed(
+            index: *const Index,
+            worksheet: i32,
+            row: i32,
+            column: u32,
             number: *mut f64,
             text: *mut c_char,
             capacity: usize,
@@ -1413,6 +1451,56 @@ impl Index {
     }
 }
 
+/// A data table's column as the game names it (core's GdaColumnHash): the CRC32 of the name in lower
+/// case as UTF-16LE, what a table stores and the scripts' `HASH_*` constants give.
+pub fn gda_column_hash(name: &str) -> u32 {
+    c_text(name).map_or(0, |n| unsafe { ffi::dl_gda_column_hash(n.as_ptr()) })
+}
+
+impl Index {
+    /// The IDs of a merged table's rows the game takes, in the merged table's order (core's
+    /// m2da::Merged: part by part, each in its file's order), by its m2da_base ID.
+    pub fn worksheet_rows(&self, worksheet: i32) -> Result<Vec<i32>> {
+        let count = unsafe { ffi::dl_worksheet_rows(self.0, worksheet, std::ptr::null_mut(), 0) };
+        let Ok(count) = usize::try_from(count) else {
+            return Err(last_error());
+        };
+        let mut ids = vec![0i32; count];
+        unsafe { ffi::dl_worksheet_rows(self.0, worksheet, ids.as_mut_ptr(), ids.len()) };
+        Ok(ids)
+    }
+
+    /// The hashes of a merged table's columns (`gda_column_hash`), the ID column too, by its
+    /// m2da_base ID.
+    pub fn worksheet_columns(&self, worksheet: i32) -> Result<Vec<u32>> {
+        let count = unsafe { ffi::dl_worksheet_columns(self.0, worksheet, std::ptr::null_mut(), 0) };
+        let Ok(count) = usize::try_from(count) else {
+            return Err(last_error());
+        };
+        let mut hashes = vec![0u32; count];
+        unsafe { ffi::dl_worksheet_columns(self.0, worksheet, hashes.as_mut_ptr(), hashes.len()) };
+        Ok(hashes)
+    }
+
+    /// A cell of a merged table by its m2da_base ID, its row's ID and its column's hash
+    /// (`gda_column_hash`).
+    pub fn worksheet_cell_hashed(&self, worksheet: i32, row: i32, column: u32) -> Result<Cell> {
+        let (mut number, mut buffer) = (0f64, [0 as c_char; 256]);
+        let kind = unsafe {
+            ffi::dl_worksheet_cell_hashed(
+                self.0,
+                worksheet,
+                row,
+                column,
+                &mut number,
+                buffer.as_mut_ptr(),
+                buffer.len(),
+            )
+        };
+        cell_of(kind, number, &buffer).ok_or_else(last_error)
+    }
+}
+
 /// A conversation line's condition or action (core's PlotCheck): a plot's flag tested or set (the
 /// plot by its GUID; flag -1 for none; the test as the file has it), or a script with a parameter.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1708,6 +1796,127 @@ pub fn ldf_functions(source: &[u8]) -> Result<Vec<LdfFunction>> {
         .collect();
     unsafe { ffi::dl_ldf_free(raw) };
     Ok(functions)
+}
+
+/// A plot's flag (core's plot::Flag): numbered 0 to 127 for one the plot stores, 256 and up for
+/// one its script computes (a defined flag).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PlotFlag {
+    pub id: i32,
+    /// The scripts' constant, "AOA_DARKSPAWN_GENS_STARTED".
+    pub name: String,
+    pub reward: i32,
+    /// Its journal entry's string reference (u32::MAX for none).
+    pub journal: u32,
+    pub ends_plot: bool,
+    pub multi_reward: bool,
+    pub area_location_tag: String,
+    pub offer_id: String,
+}
+
+impl PlotFlag {
+    /// Whether the plot's script computes the flag rather than the plot storing it (core's
+    /// plot::kFirstDefined, 128).
+    pub fn defined(&self) -> bool {
+        self.id >= 128
+    }
+}
+
+/// A plot (core's plot::PlotOf, a .plo, plt_<resref>.plo): its GUID, as a conversation's plot
+/// check names it, its script, its stored state and its flags. A flag's assists are not read.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Plot {
+    /// "aoa100pt_darkspawn_gens".
+    pub resref: String,
+    /// 32 hex digits.
+    pub guid: String,
+    /// Its name's string reference (u32::MAX for none).
+    pub name: u32,
+    /// "plot_core", or the plot's own.
+    pub script: String,
+    pub priority: i32,
+    /// PlotFlags1 to 4: flags 0 to 127 as the file sets them.
+    pub stored: [u32; 4],
+    /// The parent plot's resref and GUID; empty for none.
+    pub parent: String,
+    pub parent_guid: String,
+    pub entry_type: i32,
+    pub journal_image: String,
+    pub allow_pausing: bool,
+    pub flags: Vec<PlotFlag>,
+}
+
+impl Plot {
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
+        let raw = unsafe { ffi::dl_plot_parse(bytes.as_ptr(), bytes.len()) };
+        if raw.is_null() {
+            return Err(last_error());
+        }
+        let mut stored = [0u32; 4];
+        unsafe { ffi::dl_plot_stored(raw, stored.as_mut_ptr()) };
+        let flags = (0..unsafe { ffi::dl_plot_flag_count(raw) })
+            .map(|at| {
+                let (mut name, mut tag, mut offer): (*const c_char, *const c_char, *const c_char) =
+                    (std::ptr::null(), std::ptr::null(), std::ptr::null());
+                let (mut reward, mut journal, mut ends, mut multi) = (0i32, u32::MAX, 0u8, 0u8);
+                let id = unsafe {
+                    ffi::dl_plot_flag(
+                        raw,
+                        at,
+                        &mut name,
+                        &mut reward,
+                        &mut journal,
+                        &mut ends,
+                        &mut multi,
+                        &mut tag,
+                        &mut offer,
+                    )
+                };
+                PlotFlag {
+                    id,
+                    name: text(name),
+                    reward,
+                    journal,
+                    ends_plot: ends != 0,
+                    multi_reward: multi != 0,
+                    area_location_tag: text(tag),
+                    offer_id: text(offer),
+                }
+            })
+            .collect();
+        let plot = unsafe {
+            Self {
+                resref: text(ffi::dl_plot_resref(raw)),
+                guid: text(ffi::dl_plot_guid(raw)),
+                name: ffi::dl_plot_name(raw),
+                script: text(ffi::dl_plot_script(raw)),
+                priority: ffi::dl_plot_priority(raw),
+                stored,
+                parent: text(ffi::dl_plot_parent(raw)),
+                parent_guid: text(ffi::dl_plot_parent_guid(raw)),
+                entry_type: ffi::dl_plot_entry_type(raw),
+                journal_image: text(ffi::dl_plot_journal_image(raw)),
+                allow_pausing: ffi::dl_plot_allow_pausing(raw) != 0,
+                flags,
+            }
+        };
+        unsafe { ffi::dl_plot_free(raw) };
+        Ok(plot)
+    }
+
+    /// Whether a stored flag (0 to 127) is set in the file's state: flag n is bit n % 32 of word
+    /// n / 32, as core's Plot::Stored reads it; false for a defined flag or one out of range.
+    pub fn stored(&self, flag: i32) -> bool {
+        if !(0..128).contains(&flag) {
+            return false;
+        }
+        (self.stored[(flag / 32) as usize] >> (flag % 32)) & 1 != 0
+    }
+
+    /// The flag of a number; None for none.
+    pub fn flag(&self, id: i32) -> Option<&PlotFlag> {
+        self.flags.iter().find(|f| f.id == id)
+    }
 }
 
 /// A cube map (core's dds::DecodeCube): its largest picture's side, and each face's pictures (red,

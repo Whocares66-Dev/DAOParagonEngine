@@ -14,6 +14,8 @@ use paragon_script::{
     CommandData, JUMP_TO_LOCATION, JUMP_TO_OBJECT, MOVE_AWAY_FROM_OBJECT, MOVE_TO_LOCATION, MOVE_TO_OBJECT,
     MOVE_TO_POINTS, PLAY_ANIMATION, SHEATHING, START_CONVERSATION, SUCCESSFUL, SWITCH_WEAPON_SETS, TURN, WAIT, World,
 };
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -71,6 +73,7 @@ pub fn run_now(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
     cache: &mut ScriptCache,
+    talks: Option<&crate::dialogue::Talks>,
     name: &str,
     caller: u32,
 ) -> Result<Option<i32>, String> {
@@ -81,7 +84,7 @@ pub fn run_now(
         cache: &mut cache.0,
     };
     let script = scripts.load(stem).ok_or_else(|| format!("no script {stem}"))?;
-    let data = InstallData(install);
+    let data = InstallData::new(install, talks);
     let mut functions = paragon_script::Functions::new(&mut world.0);
     functions.scripts = Some(&mut scripts);
     functions.data = Some(&data);
@@ -93,6 +96,64 @@ pub fn run_now(
     }
     result.map_err(|e| e.to_string())?;
     Ok(machine.stack().first().and_then(paragon_script::Value::int))
+}
+
+/// A plot's flag as the engine reads it for a conversation's condition (0x007F0D30, the plot's
+/// script always called): a stored flag as kept, a defined one (128 and up) the plot script's
+/// answer, the script run as the hero with `owner` as the event's object 0 (paragon-script's
+/// plots.rs, after DAOLib dev/PLOTS.md).
+pub fn plot_flag(
+    world: &mut ScriptWorld,
+    install: &daolib_sys::Index,
+    cache: &mut ScriptCache,
+    talks: Option<&crate::dialogue::Talks>,
+    plot: &str,
+    flag: i32,
+    owner: u32,
+) -> bool {
+    with_functions(world, install, cache, talks, |f| f.plot_flag(plot, flag, owner, true))
+}
+
+/// A plot's flag set as the engine sets it for a conversation's action (0x007F0560): the plot's
+/// script told first, then a stored flag kept.
+#[allow(clippy::too_many_arguments)]
+pub fn set_plot_flag(
+    world: &mut ScriptWorld,
+    install: &daolib_sys::Index,
+    cache: &mut ScriptCache,
+    talks: Option<&crate::dialogue::Talks>,
+    plot: &str,
+    flag: i32,
+    value: bool,
+    owner: u32,
+) {
+    with_functions(world, install, cache, talks, |f| {
+        f.set_plot_flag(plot, flag, value, owner, true)
+    });
+}
+
+/// The script functions over the world with the install's scripts and data, for one call; what
+/// the scripts print, logged.
+fn with_functions<T>(
+    world: &mut ScriptWorld,
+    install: &daolib_sys::Index,
+    cache: &mut ScriptCache,
+    talks: Option<&crate::dialogue::Talks>,
+    call: impl FnOnce(&mut paragon_script::Functions<'_>) -> T,
+) -> T {
+    let mut scripts = InstallScripts {
+        install,
+        cache: &mut cache.0,
+    };
+    let data = InstallData::new(install, talks);
+    let mut functions = paragon_script::Functions::new(&mut world.0);
+    functions.scripts = Some(&mut scripts);
+    functions.data = Some(&data);
+    let answer = call(&mut functions);
+    for line in functions.log.drain(..) {
+        info!("script: {line}");
+    }
+    answer
 }
 
 /// The object an entity is in the script world.
@@ -195,12 +256,43 @@ fn load_script(install: &daolib_sys::Index, name: &str) -> Result<paragon_script
 }
 
 /// The data tables as `GetM2DA*` read them: core's merged tables by their m2da_base number (a
-/// group's file named is not told apart yet).
-struct InstallData<'a>(&'a daolib_sys::Index);
+/// group's file named, the table -1, is not read yet); and the talk tables.
+struct InstallData<'a> {
+    install: &'a daolib_sys::Index,
+    talks: Option<&'a crate::dialogue::Talks>,
+    /// Each table's row IDs in order, as asked for (`GetM2DARowIdFromRowIndex` walks a table
+    /// index by index).
+    rows: RefCell<HashMap<i32, Option<Rc<[i32]>>>>,
+}
+
+/// script.ldf's `GENDER_FEMALE`.
+const GENDER_FEMALE: i32 = 2;
+
+impl<'a> InstallData<'a> {
+    fn new(install: &'a daolib_sys::Index, talks: Option<&'a crate::dialogue::Talks>) -> Self {
+        Self {
+            install,
+            talks,
+            rows: RefCell::default(),
+        }
+    }
+
+    fn rows_of(&self, table: i32) -> Option<Rc<[i32]>> {
+        self.rows
+            .borrow_mut()
+            .entry(table)
+            .or_insert_with(|| self.install.worksheet_rows(table).ok().map(Rc::from))
+            .clone()
+    }
+}
 
 impl paragon_script::Data for InstallData<'_> {
+    fn plot(&self, plot: &str) -> Option<Arc<paragon_script::PlotData>> {
+        crate::plots::plot(self.install, plot)
+    }
+
     fn m2da_int(&self, table: i32, column: &str, row: i32, _file: &str) -> Option<i32> {
-        self.0
+        self.install
             .worksheet_cell(table, row, column)
             .ok()?
             .number()
@@ -208,7 +300,7 @@ impl paragon_script::Data for InstallData<'_> {
     }
 
     fn m2da_float(&self, table: i32, column: &str, row: i32, _file: &str) -> Option<f32> {
-        self.0
+        self.install
             .worksheet_cell(table, row, column)
             .ok()?
             .number()
@@ -216,11 +308,45 @@ impl paragon_script::Data for InstallData<'_> {
     }
 
     fn m2da_string(&self, table: i32, column: &str, row: i32, _file: &str) -> Option<String> {
-        self.0
+        self.install
             .worksheet_cell(table, row, column)
             .ok()?
             .text()
             .map(str::to_owned)
+    }
+
+    fn string(&self, id: i32) -> Option<String> {
+        self.talks?.string(u32::try_from(id).ok()?)
+    }
+
+    fn string_of_gender(&self, id: i32, gender: i32) -> Option<String> {
+        if gender != GENDER_FEMALE {
+            return None;
+        }
+        self.talks?.string_female(u32::try_from(id).ok()?)
+    }
+
+    fn m2da_rows(&self, table: i32, _file: &str) -> Option<i32> {
+        i32::try_from(self.rows_of(table)?.len()).ok()
+    }
+
+    fn m2da_row_id(&self, table: i32, index: i32, _file: &str) -> Option<i32> {
+        self.rows_of(table)?.get(usize::try_from(index).ok()?).copied()
+    }
+
+    /// The row is the row's ID, as `GetM2DAInt`'s is, whatever script.ldf says ("the 0 based index
+    /// of the row"): the command calls the same getter of the table (its slot 10, 0x00654700 as
+    /// 0x006544F0), and ai_main_h_2 asks the AI packages' tactics 1 to `GetM2DARows`.
+    fn m2da_int_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<i32> {
+        self.install
+            .worksheet_cell_hashed(table, row, column_hash as u32)
+            .ok()?
+            .number()
+            .map(|n| n as i32)
+    }
+
+    fn m2da_columns(&self, table: i32) -> Option<i32> {
+        i32::try_from(self.install.worksheet_columns(table).ok()?.len()).ok()
     }
 }
 
@@ -290,13 +416,14 @@ fn run_scripts(
     install: Res<crate::level::Install>,
     mut world: ResMut<ScriptWorld>,
     mut cache: ResMut<ScriptCache>,
+    talks: Option<Res<crate::dialogue::Talks>>,
 ) {
     world.0.now = time.elapsed_secs_f64();
     let mut scripts = InstallScripts {
         install: &install.0,
         cache: &mut cache.0,
     };
-    let data = InstallData(&install.0);
+    let data = InstallData::new(&install.0, talks.as_deref());
     let done = paragon_script::dispatch(&mut world.0, &mut scripts, Some(&data));
     for line in done.log {
         info!("script: {line}");

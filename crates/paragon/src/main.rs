@@ -17,6 +17,7 @@ mod grade;
 mod irradiance;
 mod level;
 mod material;
+mod plots;
 mod render_path;
 mod scripting;
 mod walk;
