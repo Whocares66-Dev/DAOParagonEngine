@@ -13,7 +13,7 @@ use bevy::prelude::*;
 use paragon_script::{
     ATTACK, CommandData, JUMP_TO_LOCATION, JUMP_TO_OBJECT, MOVE_AWAY_FROM_OBJECT, MOVE_TO_LOCATION, MOVE_TO_OBJECT,
     MOVE_TO_POINTS, PLAY_ANIMATION, SHEATHING, START_CONVERSATION, SUCCESSFUL, SWITCH_WEAPON_SETS, TURN, USE_ABILITY,
-    WAIT, World,
+    USE_OBJECT, WAIT, World,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -316,6 +316,8 @@ pub struct Performer {
     moving: bool,
     /// Its attack command under way (S5, `Attacking::carry_out`).
     attack: Option<AttackState>,
+    /// The placeable a use-object command walks to, used when the walk ends.
+    using: Option<u32>,
 }
 
 impl Performer {
@@ -327,6 +329,7 @@ impl Performer {
             until: None,
             moving: false,
             attack: None,
+            using: None,
         }
     }
 }
@@ -843,6 +846,7 @@ fn carry_out(
         {
             performer.moving = false;
             performer.until = None;
+            performer.using = None;
             walker.path.clear();
             walker.next = 0;
             let pause = performer.pause;
@@ -854,6 +858,9 @@ fn carry_out(
                 continue;
             }
             performer.moving = false;
+            if let Some(target) = performer.using.take() {
+                use_placeable(&mut world.0, target, object.0);
+            }
             world.0.complete(object.0, SUCCESSFUL);
             trace_lines.push(format!("{now:.2} s: object {} arrives", object.0));
             if trace {
@@ -1013,6 +1020,46 @@ fn carry_out(
             performer.moving = true;
             if let Some((walk, rate)) = performer.walk {
                 transitions.play(&mut player, walk, BLEND).repeat().set_speed(rate);
+            }
+            continue;
+        }
+        // A use of an object (CommandUseObject, a click on a placeable), as lib-agent-2 read the
+        // engine (sub-actions 4 and 21): a walk to beside it, then EVENT_TYPE_USE queued to it, the
+        // user its creator, int 0 whether the user is on its front side; no animation, and the
+        // command done once USE is queued. Stand-ins: the user walks to the walkable ground nearest
+        // the placeable, not its melee-ring spot by its walk-grid patch; neither line of sight nor
+        // the state's actions are checked.
+        if command.kind == USE_OBJECT {
+            let Some(target) = command.objects.first().copied() else {
+                world.0.complete(object.0, FAILED);
+                continue;
+            };
+            let Some(there) = world.0.get(target).map(|o| Vec3::from_array(o.position)) else {
+                world.0.complete(object.0, FAILED);
+                continue;
+            };
+            let here = at.translation;
+            if here.truncate().distance(there.truncate()) <= USE_REACH {
+                use_placeable(&mut world.0, target, object.0);
+                world.0.complete(object.0, SUCCESSFUL);
+                continue;
+            }
+            // To the walkable ground nearest it (a placeable stands on cells of its own).
+            let path = grid.as_ref().and_then(|g| {
+                let goal = g.0.nearest_walkable(there.truncate(), 3.0)?;
+                g.0.find_path(here.truncate(), goal)
+            });
+            match path {
+                Some(path) if path.len() >= 2 => {
+                    walker.path = path;
+                    walker.next = 1;
+                    performer.moving = true;
+                    performer.using = Some(target);
+                    if let Some((walk, rate)) = performer.walk {
+                        transitions.play(&mut player, walk, BLEND).repeat().set_speed(rate);
+                    }
+                }
+                _ => world.0.complete(object.0, -4),
             }
             continue;
         }
@@ -2020,6 +2067,35 @@ fn places_to_world(mut world: ResMut<ScriptWorld>, creatures: Query<(&ScriptObje
             o.facing = at.rotation.to_euler(EulerRot::ZYX).0.to_degrees();
         }
     }
+}
+
+/// How near a placeable its user walks before using it (a stand-in, the engine's use point unread).
+const USE_REACH: f32 = 1.5;
+
+/// EVENT_TYPE_USE (14) to a placeable, its user the creator, int 0 1 where the user is on its
+/// front side (the scripts' bVariation: a door swings away from its user). Its front is taken as
+/// its model's +y turned by its facing.
+fn use_placeable(world: &mut paragon_script::World, target: u32, user: u32) {
+    let front = match (world.get(target), world.get(user)) {
+        (Some(p), Some(u)) => {
+            let facing = p.facing.to_radians();
+            let ahead = Vec2::new(-facing.sin(), facing.cos());
+            let to_user = Vec2::new(u.position[0] - p.position[0], u.position[1] - p.position[1]);
+            ahead.dot(to_user) > 0.0
+        }
+        _ => true,
+    };
+    let mut e = paragon_script::EventData::new(14);
+    e.target = target;
+    e.creator = user;
+    e.ints = vec![i32::from(front)];
+    let at = world.now;
+    world.queue(paragon_script::Queued {
+        at,
+        event: e,
+        script: None,
+    });
+    info!("use {}", world.get(target).map_or("?", |o| o.tag.as_str()));
 }
 
 /// When a command ends and the animation it plays, or None for one not carried out: a

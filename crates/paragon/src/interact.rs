@@ -1,7 +1,7 @@
 //! Using the world (issue #18): placeables used, triggers entered and left. A placeable is used
-//! with E (the nearest within 2.5 m of the creature walked, or of the camera with none), and its
-//! script is sent EVENT_TYPE_USE (14) with the hero as creator; how the engine raises it (its
-//! action, the walk to the placeable, its animation) is not read yet. A trigger is an outline
+//! with E (the nearest within 2.5 m of the creature walked, or of the camera with none): a use
+//! order to the hero, as a click gives one, which walks it to the placeable and sends its script
+//! EVENT_TYPE_USE (14) with the hero as creator (scripting.rs, carry_out). A trigger is an outline
 //! on the ground: a creature stepping inside sends the trigger's script EVENT_TYPE_ENTER (8),
 //! stepping out EVENT_TYPE_EXIT (9), the creature the creator, as the scripts read them
 //! (GetEventCreator in the .utt scripts); its height is not looked at.
@@ -121,16 +121,30 @@ fn use_key(
     }
 }
 
-/// A placeable used by `user`: EVENT_TYPE_USE to its script.
+/// A placeable used by `user`: a use-object order, as a click gives it (what the user was doing
+/// cleared), carried out by its walk to the placeable and EVENT_TYPE_USE to its script.
 pub fn use_object(world: &mut ScriptWorld, object: u32, user: u32) {
-    let mut e = paragon_script::EventData::new(14);
-    e.target = object;
-    e.creator = user;
+    // The order runs EVENT_TYPE_PLACEABLE_ONCLICK (78) at once on the user's own script, object 0
+    // the placeable (lib-agent-2's reading of Orders::UseObject).
+    let mut click = paragon_script::EventData::new(78);
+    click.target = user;
+    click.creator = user;
+    click.objects = vec![object];
     let at = world.0.now;
     world.0.queue(paragon_script::Queued {
         at,
-        event: e,
+        event: click,
         script: None,
     });
-    info!("use {}", world.0.get(object).map_or("?", |o| o.tag.as_str()));
+    world.0.clear_all_commands(user);
+    world.0.add_command(
+        user,
+        paragon_script::CommandData {
+            kind: paragon_script::USE_OBJECT,
+            ints: vec![0],
+            objects: vec![object],
+            ..paragon_script::CommandData::default()
+        },
+    );
+    info!("use order: {}", world.0.get(object).map_or("?", |o| o.tag.as_str()));
 }

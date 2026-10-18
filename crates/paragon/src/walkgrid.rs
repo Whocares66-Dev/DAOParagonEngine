@@ -81,6 +81,19 @@ impl WalkGrid {
         p.extend(self.height(row, column))
     }
 
+    /// The middle of the walkable cell nearest a point, within `within` metres of it; none where
+    /// there is no such cell (a placeable on a block of its own: its user stands beside it).
+    pub fn nearest_walkable(&self, p: Vec2, within: f32) -> Option<Vec2> {
+        let (row, column) = self.cell_of(p);
+        let reach = (within / self.cell).ceil() as i32;
+        (-reach..=reach)
+            .flat_map(|dr| (-reach..=reach).map(move |dc| (row + dr, column + dc)))
+            .filter(|&(r, c)| self.walkable(r, c))
+            .map(|(r, c)| self.centre(r, c).truncate())
+            .filter(|c| c.distance(p) <= within)
+            .min_by(|a, b| a.distance(p).total_cmp(&b.distance(p)))
+    }
+
     pub fn walkable_count(&self) -> usize {
         self.bytes.iter().filter(|b| (*b & 0x0F) < 5).count()
     }
