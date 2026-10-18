@@ -363,7 +363,12 @@ impl Playing {
     /// Each actor as of t, for looking at (the remote control): its name, the object it drives,
     /// where it is in the game's frame, and its facing's yaw in degrees; and the camera's actor.
     #[cfg_attr(not(feature = "remote"), allow(dead_code))]
-    pub fn actor_places(&self) -> (Vec<(String, Option<u32>, Option<[f32; 3]>, Option<f32>)>, Option<String>) {
+    pub fn actor_places(
+        &self,
+    ) -> (
+        Vec<(String, Option<u32>, Option<[f32; 3]>, Option<f32>)>,
+        Option<String>,
+    ) {
         let places = self
             .cut
             .actors
@@ -374,7 +379,12 @@ impl Playing {
                     let f = q * Vec3::Y;
                     (-f.x).atan2(f.y).to_degrees()
                 });
-                (actor.name.clone(), acted.object, acted.position.map(|p| p.to_array()), yaw)
+                (
+                    actor.name.clone(),
+                    acted.object,
+                    acted.position.map(|p| p.to_array()),
+                    yaw,
+                )
             })
             .collect();
         let camera = self.camera.and_then(|(eye, ..)| {
@@ -1210,16 +1220,18 @@ fn show_subtitle(
 
 /// The cut's camera on the scene's: the game's frame turned to Bevy's (a camera looking along its
 /// +y with +z up, Bevy's along -z with +y up), unsmoothed; its field of view the cut's over the
-/// screen's aspect, as the vertical one. The field of view it found is given back after.
+/// screen's aspect, as the vertical one. The camera and field of view it found are given back at
+/// once after (0x00692450, DAOLib dev/CAMERA.md).
 fn drive_camera(
     cutscenes: Res<Cutscenes>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mut cameras: Query<(&mut Transform, &mut Projection), With<Camera3d>>,
-    mut before: Local<Option<f32>>,
+    mut before: Local<Option<(Transform, f32)>>,
 ) {
     let Some((eye, turn, fov)) = cutscenes.playing.as_ref().and_then(|p| p.camera) else {
-        if let Some(fov) = before.take() {
-            for (_, mut projection) in &mut cameras {
+        if let Some((at, fov)) = before.take() {
+            for (mut camera, mut projection) in &mut cameras {
+                *camera = at;
                 if let Projection::Perspective(p) = projection.as_mut() {
                     p.fov = fov;
                 }
@@ -1235,11 +1247,11 @@ fn drive_camera(
     let forward = bevy(turn * Vec3::Y);
     let up = bevy(turn * Vec3::Z);
     for (mut camera, mut projection) in &mut cameras {
-        *camera = Transform::from_translation(bevy(eye)).looking_to(forward, up);
         if let Projection::Perspective(p) = projection.as_mut() {
-            before.get_or_insert(p.fov);
+            before.get_or_insert((*camera, p.fov));
             p.fov = (fov / aspect).to_radians();
         }
+        *camera = Transform::from_translation(bevy(eye)).looking_to(forward, up);
     }
 }
 

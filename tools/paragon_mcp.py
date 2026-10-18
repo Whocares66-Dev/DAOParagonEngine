@@ -145,8 +145,14 @@ TOOLS = {
     ),
     "paragon_talk": (
         forward("paragon/talk"),
-        "Open a creature's (tag) conversation, its own or file.",
-        {"tag": "string", "file": "string"},
+        "Open a creature's (tag) conversation, its own or file; with line, at that line, its conditions not asked.",
+        {"tag": "string", "file": "string", "line": "number"},
+    ),
+    "paragon_cutscene": (
+        forward("paragon/cutscene"),
+        "The cutscene playing (name, seconds, run time, whether a line's); name loads one as LoadCutscene does, "
+        "skip true skips it as Space does, actors true lists each actor's place and the camera's actor.",
+        {"name": "string", "skip": "boolean", "actors": "boolean"},
     ),
     "paragon_dialogue": (forward("paragon/dialogue"), "The conversation playing: speaker, line, replies.", {}),
     "paragon_choose": (
