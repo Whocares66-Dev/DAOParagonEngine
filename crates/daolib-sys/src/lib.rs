@@ -53,6 +53,7 @@ pub mod ffi {
     pub type Clip = Opaque;
     pub type Gff3 = Opaque;
     pub type Area = Opaque;
+    pub type Character = Opaque;
 
     #[repr(C)]
     #[derive(Default)]
@@ -240,6 +241,24 @@ pub mod ffi {
         pub fn dl_gff3_text(gff: *const Gff3, path: *const c_char, out: *mut c_char, capacity: usize) -> i32;
         pub fn dl_gff3_int(gff: *const Gff3, path: *const c_char, out: *mut i64) -> i32;
         pub fn dl_gff3_count(gff: *const Gff3, path: *const c_char) -> u32;
+        pub fn dl_character_resolve(index: *const Index, utc: *const u8, len: usize) -> *mut Character;
+        pub fn dl_character_free(character: *mut Character);
+        pub fn dl_character_is_parts(character: *const Character) -> i32;
+        pub fn dl_character_appearance(character: *const Character) -> i32;
+        pub fn dl_character_model(character: *const Character) -> *const c_char;
+        pub fn dl_character_prefix(character: *const Character) -> *const c_char;
+        pub fn dl_character_head_morph(character: *const Character) -> *const c_char;
+        pub fn dl_character_body_count(character: *const Character) -> u32;
+        pub fn dl_character_body_model(character: *const Character, at: u32) -> *const c_char;
+        pub fn dl_character_neck(character: *const Character) -> *const c_char;
+        pub fn dl_character_helmet(character: *const Character) -> *const c_char;
+        pub fn dl_character_head_flags(character: *const Character) -> u32;
+        pub fn dl_character_weapon_count(character: *const Character) -> u32;
+        pub fn dl_character_weapon_model(character: *const Character, at: u32) -> *const c_char;
+        pub fn dl_character_weapon_sheathed(character: *const Character, at: u32) -> *const c_char;
+        pub fn dl_character_weapon_drawn(character: *const Character, at: u32) -> *const c_char;
+        pub fn dl_character_weapon_offset(character: *const Character, at: u32, place: *mut u32) -> f32;
+        pub fn dl_full_face_eyes(eyes: *const c_char, out: *mut c_char, capacity: usize) -> i32;
         pub fn dl_area_parse(data: *const u8, len: usize) -> *mut Area;
         pub fn dl_area_free(area: *mut Area);
         pub fn dl_area_tag(area: *const Area) -> *const c_char;
@@ -1275,6 +1294,91 @@ impl Index {
             )
         };
         cell_of(kind, number, &buffer).ok_or_else(last_error)
+    }
+}
+
+/// A weapon or shield as core's resolver hangs it: its model, its nodes sheathed and drawn, and its
+/// push off the body along the creature's +y where its node asks for one.
+#[derive(Clone, Debug)]
+pub struct ResolvedWeapon {
+    pub model: String,
+    pub sheathed: String,
+    pub drawn: String,
+    /// The push sheathed (0 where the sheathed node asks for none).
+    pub sheathed_offset: f32,
+    pub drawn_offset: f32,
+}
+
+/// A creature's models as the engine assembles them (core's character::Resolve, DAOLib #161):
+/// names lower case, without the level of detail's "_0".
+#[derive(Clone, Debug, Default)]
+pub struct Resolved {
+    /// A humanoid built from parts; else `model` is the creature's one model.
+    pub parts: bool,
+    pub appearance: i32,
+    pub model: String,
+    pub prefix: String,
+    pub head_morph: String,
+    /// Chest, gloves and boots, as many as are drawn (the chest first).
+    pub body: Vec<String>,
+    pub neck: String,
+    pub helmet: String,
+    pub full_face: bool,
+    pub face: bool,
+    pub hair: bool,
+    pub beard: bool,
+    pub lashes: bool,
+    pub weapons: Vec<ResolvedWeapon>,
+}
+
+impl Resolved {
+    /// The creature a template's bytes (.utc) describe, its items and tables read from `index`.
+    pub fn resolve(index: &Index, utc: &[u8]) -> Result<Self> {
+        let raw = unsafe { ffi::dl_character_resolve(index.0, utc.as_ptr(), utc.len()) };
+        if raw.is_null() {
+            return Err(last_error());
+        }
+        let flags = unsafe { ffi::dl_character_head_flags(raw) };
+        let out = Self {
+            parts: unsafe { ffi::dl_character_is_parts(raw) } != 0,
+            appearance: unsafe { ffi::dl_character_appearance(raw) },
+            model: text(unsafe { ffi::dl_character_model(raw) }),
+            prefix: text(unsafe { ffi::dl_character_prefix(raw) }),
+            head_morph: text(unsafe { ffi::dl_character_head_morph(raw) }),
+            body: (0..unsafe { ffi::dl_character_body_count(raw) })
+                .map(|i| text(unsafe { ffi::dl_character_body_model(raw, i) }))
+                .collect(),
+            neck: text(unsafe { ffi::dl_character_neck(raw) }),
+            helmet: text(unsafe { ffi::dl_character_helmet(raw) }),
+            full_face: flags & 1 != 0,
+            face: flags & 2 != 0,
+            hair: flags & 4 != 0,
+            beard: flags & 8 != 0,
+            lashes: flags & 16 != 0,
+            weapons: (0..unsafe { ffi::dl_character_weapon_count(raw) })
+                .map(|i| {
+                    let mut place = 0u32;
+                    let offset = unsafe { ffi::dl_character_weapon_offset(raw, i, &mut place) };
+                    ResolvedWeapon {
+                        model: text(unsafe { ffi::dl_character_weapon_model(raw, i) }),
+                        sheathed: text(unsafe { ffi::dl_character_weapon_sheathed(raw, i) }),
+                        drawn: text(unsafe { ffi::dl_character_weapon_drawn(raw, i) }),
+                        sheathed_offset: if place & 1 != 0 { offset } else { 0.0 },
+                        drawn_offset: if place & 2 != 0 { offset } else { 0.0 },
+                    }
+                })
+                .collect(),
+        };
+        unsafe { ffi::dl_character_free(raw) };
+        Ok(out)
+    }
+
+    /// The eyes a full-face helmet swaps in for an eyes model (core's FullFaceEyes).
+    pub fn full_face_eyes(eyes: &str) -> Option<String> {
+        let c = c_text(eyes).ok()?;
+        let mut out = vec![0u8; eyes.len() + 8];
+        (unsafe { ffi::dl_full_face_eyes(c.as_ptr(), out.as_mut_ptr().cast(), out.len()) } != 0)
+            .then(|| text(out.as_ptr().cast()))
     }
 }
 

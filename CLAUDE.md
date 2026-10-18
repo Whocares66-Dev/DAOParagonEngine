@@ -24,8 +24,8 @@ crates/paragon/     the app: for now a level viewer (level.rs); two render paths
                     shaders ported one family at a time (material.rs, shaders/), and enhanced, Bevy's StandardMaterial over
                     the game's textures converted to Bevy's conventions (convert.rs); the walk grid (walkgrid.rs, over core's
                     navigation::GridOf) and a creature walking it from clicks (walk.rs; F3 shows the grid, F follows), animated
-                    by the game's clips (anim.rs), a character assembled from its template (character.rs, a
-                    stopgap until core resolves parts)
+                    by the game's clips (anim.rs), a character assembled from its template (character.rs, over
+                    core's character::Resolve)
 tools/build.ps1     cargo inside Visual Studio's x64 environment (tools/env.ps1: CMake, Ninja and cl for build.rs)
 tools/check.ps1     rustfmt, clippy with warnings as errors, the tests: before a merge
 dev/                the study (FEASIBILITY.md)

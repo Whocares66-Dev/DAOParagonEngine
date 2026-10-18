@@ -34,6 +34,7 @@ extern "C"
     typedef struct dl_clip dl_clip;
     typedef struct dl_gff3 dl_gff3;
     typedef struct dl_area dl_area;
+    typedef struct dl_character dl_character;
     typedef struct dl_morph dl_morph;
 
     // The last failure on this thread, as a sentence.
@@ -284,6 +285,32 @@ extern "C"
     const char *dl_area_object_var_name(const dl_area *area, uint32_t kind, uint32_t at, uint32_t var);
     int dl_area_object_var_int(const dl_area *area, uint32_t kind, uint32_t at, uint32_t var, int64_t *out);
     int dl_area_placeable_state(const dl_area *area, uint32_t at, int32_t *out); // its InitialState
+
+    // -- A creature's models as the engine assembles them (core's character::Resolve): from its
+    // template's bytes (.utc), its items read from the install and the merged tables. Names are
+    // lower case without the level of detail's "_0".
+    dl_character *dl_character_resolve(const dl_index *index, const uint8_t *utc, size_t len);
+    void dl_character_free(dl_character *character);
+    int dl_character_is_parts(const dl_character *character); // 1 for a humanoid built from parts
+    int32_t dl_character_appearance(const dl_character *character);
+    const char *dl_character_model(const dl_character *character); // a one-model creature's
+    const char *dl_character_prefix(const dl_character *character); // "hm"
+    const char *dl_character_head_morph(const dl_character *character);
+    uint32_t dl_character_body_count(const dl_character *character);
+    const char *dl_character_body_model(const dl_character *character, uint32_t at);
+    int32_t dl_character_body_slot(const dl_character *character, uint32_t at);
+    const char *dl_character_neck(const dl_character *character);
+    const char *dl_character_helmet(const dl_character *character);
+    // Bits: 1 full face, 2 face, 4 hair, 8 beard, 16 lashes.
+    uint32_t dl_character_head_flags(const dl_character *character);
+    uint32_t dl_character_weapon_count(const dl_character *character);
+    const char *dl_character_weapon_model(const dl_character *character, uint32_t at);
+    const char *dl_character_weapon_sheathed(const dl_character *character, uint32_t at);
+    const char *dl_character_weapon_drawn(const dl_character *character, uint32_t at);
+    // Its push off the body along +Y; bits 1 where sheathed, 2 where drawn.
+    float dl_character_weapon_offset(const dl_character *character, uint32_t at, uint32_t *where);
+    // A full-face helmet's eyes for an eyes model (core's FullFaceEyes).
+    int dl_full_face_eyes(const char *eyes, char *out, size_t capacity);
 
     dl_gff3 *dl_gff3_parse(const uint8_t *data, size_t len);
     void dl_gff3_free(dl_gff3 *gff);

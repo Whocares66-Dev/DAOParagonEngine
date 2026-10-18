@@ -4,6 +4,7 @@
 #include "daolib_shim.h"
 
 #include "dao/core/Area.h"
+#include "dao/core/Character.h"
 #include "dao/core/Clip.h"
 #include "dao/core/Dds.h"
 #include "dao/core/Erf.h"
@@ -25,6 +26,7 @@
 #include <cstring>
 #include <exception>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -109,6 +111,18 @@ struct dl_index
 {
     std::unique_ptr<core::install::Index> index;
     std::vector<std::string> names;
+    // Merged tables by their number in m2da_base, as asked for.
+    mutable std::map<std::int64_t, std::optional<core::m2da::Merged>> merged;
+};
+
+struct dl_character
+{
+    core::character::Character character;
+    std::int32_t appearance = 0;
+    std::string model, prefix, headMorph, neck, helmet;
+    std::vector<std::string> body;
+    std::vector<std::int32_t> slots;
+    std::vector<std::string> weapons, sheathed, drawn;
 };
 
 struct dl_bytes
@@ -1678,6 +1692,42 @@ int WriteCell(const core::GdaFile::Cell &cell, double *number, char *text, size_
         const auto bytes = index->index->Read(copies->front());
         return bytes ? core::GdaFile::Parse(*bytes) : std::nullopt;
     }
+
+// A merged table by its number in m2da_base (a worksheet's id): every table file the worksheet
+// takes, in the game's order, merged as the game merges them; kept on the index once made.
+const core::m2da::Merged *MergedOf(const dl_index *index, std::int64_t table)
+{
+    if (const auto found = index->merged.find(table); found != index->merged.end())
+        return found->second ? &*found->second : nullptr;
+    auto &slot = index->merged[table];
+    const auto base = TableFile(index, "m2da_base.gda");
+    if (!base)
+        return nullptr;
+    const auto sheets = core::m2da::Worksheets(*base, true);
+    const auto sheet = std::ranges::find(sheets, table, &core::m2da::Worksheet::id);
+    if (sheet == sheets.end())
+        return nullptr;
+    std::vector<core::install::NamedCopy> files;
+    for (const auto &[name, copies] : index->index->Resources())
+    {
+        if (!name.ends_with(".gda") || copies.empty())
+            continue;
+        const std::wstring stem(name.begin(), name.end() - 4);
+        if (core::m2da::Takes(*sheet, stem))
+            files.push_back({name, copies.front()});
+    }
+    index->index->SortFiles(files);
+    std::vector<core::GdaFile> tables;
+    for (const auto &f : files)
+        if (const auto bytes = index->index->Read(f.copy))
+            if (auto gda = core::GdaFile::Parse(*bytes))
+                tables.push_back(std::move(*gda));
+    std::vector<const core::GdaFile *> parts;
+    for (const auto &t : tables)
+        parts.push_back(&t);
+    slot = core::m2da::Merge(parts);
+    return &*slot;
+}
 } // namespace
 
 extern "C"
@@ -1700,6 +1750,164 @@ extern "C"
             Fail(std::string(table) + " has no row " + std::to_string(row));
             return 0;
         });
+    }
+
+    int dl_full_face_eyes(const char *eyes, char *out, size_t capacity)
+    {
+        return Guard([&]() -> int {
+            const std::string_view in(eyes);
+            const auto made = Utf8(core::character::FullFaceEyes(std::wstring(in.begin(), in.end())));
+            if (made.size() + 1 > capacity)
+                return 0;
+            std::memcpy(out, made.c_str(), made.size() + 1);
+            return 1;
+        });
+    }
+
+    dl_character *dl_character_resolve(const dl_index *index, const uint8_t *utc, size_t len)
+    {
+        return Guard([&]() -> dl_character * {
+            const auto bytes = Copied(utc, len);
+            const auto file = core::gff3::File::Parse(bytes);
+            if (!file)
+            {
+                Fail("not a GFF3 file");
+                return nullptr;
+            }
+            const auto creature = core::character::TemplateOf(*file);
+            if (!creature)
+            {
+                Fail("not a creature template");
+                return nullptr;
+            }
+            const core::character::ItemOfName itemOf = [&](std::string_view item) -> std::optional<core::character::Item> {
+                const auto *copies = index->index->Find(std::string(item) + ".uti");
+                const auto read = copies && !copies->empty() ? index->index->Read(copies->front()) : std::nullopt;
+                if (!read)
+                    return std::nullopt;
+                const auto uti = core::gff3::File::Parse(*read);
+                return uti ? core::character::ItemOf(*uti) : std::nullopt;
+            };
+            const core::character::TableOf tableOf = [&](std::int64_t table) { return MergedOf(index, table); };
+            auto resolved = core::character::Resolve(*creature, itemOf, tableOf);
+            if (!resolved)
+            {
+                Fail("the template's appearance has no row of apr_base");
+                return nullptr;
+            }
+            auto out = std::make_unique<dl_character>();
+            out->appearance = creature->appearance;
+            out->model = Utf8(resolved->model);
+            out->prefix = Utf8(resolved->prefix);
+            out->headMorph = resolved->headMorph;
+            out->neck = Utf8(resolved->head.neck);
+            out->helmet = Utf8(resolved->head.helmet);
+            for (const auto &part : resolved->body)
+            {
+                out->body.push_back(Utf8(part.model));
+                out->slots.push_back(static_cast<std::int32_t>(part.slot));
+            }
+            for (const auto &weapon : resolved->weapons)
+            {
+                out->weapons.push_back(Utf8(weapon.model));
+                out->sheathed.push_back(Utf8(weapon.sheathed));
+                out->drawn.push_back(Utf8(weapon.drawn));
+            }
+            out->character = std::move(*resolved);
+            return out.release();
+        });
+    }
+
+    void dl_character_free(dl_character *character)
+    {
+        delete character;
+    }
+
+    int dl_character_is_parts(const dl_character *character)
+    {
+        return character->character.parts ? 1 : 0;
+    }
+
+    int32_t dl_character_appearance(const dl_character *character)
+    {
+        return character->appearance;
+    }
+
+    const char *dl_character_model(const dl_character *character)
+    {
+        return character->model.c_str();
+    }
+
+    const char *dl_character_prefix(const dl_character *character)
+    {
+        return character->prefix.c_str();
+    }
+
+    const char *dl_character_head_morph(const dl_character *character)
+    {
+        return character->headMorph.c_str();
+    }
+
+    uint32_t dl_character_body_count(const dl_character *character)
+    {
+        return static_cast<uint32_t>(character->body.size());
+    }
+
+    const char *dl_character_body_model(const dl_character *character, uint32_t at)
+    {
+        return at < character->body.size() ? character->body[at].c_str() : "";
+    }
+
+    int32_t dl_character_body_slot(const dl_character *character, uint32_t at)
+    {
+        return at < character->slots.size() ? character->slots[at] : -1;
+    }
+
+    const char *dl_character_neck(const dl_character *character)
+    {
+        return character->neck.c_str();
+    }
+
+    const char *dl_character_helmet(const dl_character *character)
+    {
+        return character->helmet.c_str();
+    }
+
+    uint32_t dl_character_head_flags(const dl_character *character)
+    {
+        const auto &h = character->character.head;
+        return (h.fullFace ? 1U : 0U) | (h.face ? 2U : 0U) | (h.hair ? 4U : 0U) | (h.beard ? 8U : 0U) |
+               (h.lashes ? 16U : 0U);
+    }
+
+    uint32_t dl_character_weapon_count(const dl_character *character)
+    {
+        return static_cast<uint32_t>(character->weapons.size());
+    }
+
+    const char *dl_character_weapon_model(const dl_character *character, uint32_t at)
+    {
+        return at < character->weapons.size() ? character->weapons[at].c_str() : "";
+    }
+
+    const char *dl_character_weapon_sheathed(const dl_character *character, uint32_t at)
+    {
+        return at < character->sheathed.size() ? character->sheathed[at].c_str() : "";
+    }
+
+    const char *dl_character_weapon_drawn(const dl_character *character, uint32_t at)
+    {
+        return at < character->drawn.size() ? character->drawn[at].c_str() : "";
+    }
+
+    float dl_character_weapon_offset(const dl_character *character, uint32_t at, uint32_t *where)
+    {
+        *where = 0;
+        if (at >= character->character.weapons.size())
+            return 0;
+        const auto &w = character->character.weapons[at];
+        *where = (w.sheathedOffset ? 1U : 0U) | (w.drawnOffset ? 2U : 0U);
+        return w.offset;
     }
 
     int dl_worksheet_cell(const dl_index *index, int32_t worksheet, int32_t row, const char *column, double *number,
