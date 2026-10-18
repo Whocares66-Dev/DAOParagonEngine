@@ -478,10 +478,26 @@ fn show_line(run: &mut Runner<'_>, playing: &mut Playing, npc: u32) -> bool {
             line(&playing.conversation, i).is_some_and(|r| r.player && visible(run.world, &playing.once, i, r))
         })
         .collect();
-    playing.replies = replies
+    let mut offered: Vec<u32> = replies
         .into_iter()
         .filter(|&i| line(&playing.conversation, i).is_some_and(|r| run.holds(&r.condition)))
         .collect();
+    // As the engine offers them (lib-agent-2: OfferReplies 0x007F1A40, ShowResponses 0x00690B70):
+    // those with text, the empty "continue" only where none has; the first with FastPath moved to
+    // the top, the rest in the file's order; six at most.
+    let worded = |i: &u32| line(&playing.conversation, *i).is_some_and(|r| !run.talks.text(r.text).is_empty());
+    if offered.iter().any(worded) {
+        offered.retain(worded);
+    }
+    if let Some(at) = offered
+        .iter()
+        .position(|&i| line(&playing.conversation, i).is_some_and(|r| r.fast_path))
+    {
+        let fast = offered.remove(at);
+        offered.insert(0, fast);
+    }
+    offered.truncate(6);
+    playing.replies = offered;
     true
 }
 
