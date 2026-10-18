@@ -12,7 +12,7 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_script::{
     CommandData, JUMP_TO_LOCATION, JUMP_TO_OBJECT, MOVE_AWAY_FROM_OBJECT, MOVE_TO_LOCATION, MOVE_TO_OBJECT,
-    MOVE_TO_POINTS, PLAY_ANIMATION, SHEATHING, SUCCESSFUL, SWITCH_WEAPON_SETS, TURN, WAIT, World,
+    MOVE_TO_POINTS, PLAY_ANIMATION, SHEATHING, START_CONVERSATION, SUCCESSFUL, SWITCH_WEAPON_SETS, TURN, WAIT, World,
 };
 use std::sync::Arc;
 use std::time::Duration;
@@ -61,6 +61,40 @@ pub fn world_of_campaign(game: &std::path::Path) -> World {
     world
 }
 
+/// The scripts read so far, by name, shared by the event dispatcher and the conversations.
+#[derive(Resource, Default)]
+pub struct ScriptCache(HashMap<String, Option<Arc<paragon_script::Script>>>);
+
+/// Runs a script at once for `caller` (`OBJECT_SELF`), as the engine's RunScript does for a
+/// conversation's condition or action (0x00A31E70): the int it returns, if it returns one.
+pub fn run_now(
+    world: &mut ScriptWorld,
+    install: &daolib_sys::Index,
+    cache: &mut ScriptCache,
+    name: &str,
+    caller: u32,
+) -> Result<Option<i32>, String> {
+    use paragon_script::Scripts as _;
+    let stem = name.strip_suffix(".ncs").unwrap_or(name);
+    let mut scripts = InstallScripts {
+        install,
+        cache: &mut cache.0,
+    };
+    let script = scripts.load(stem).ok_or_else(|| format!("no script {stem}"))?;
+    let data = InstallData(install);
+    let mut functions = paragon_script::Functions::new(&mut world.0);
+    functions.scripts = Some(&mut scripts);
+    functions.data = Some(&data);
+    let mut machine = paragon_script::Machine::default();
+    machine.caller = caller;
+    let result = machine.run(&script, &mut functions);
+    for line in functions.log.drain(..) {
+        info!("script: {line}");
+    }
+    result.map_err(|e| e.to_string())?;
+    Ok(machine.stack().first().and_then(paragon_script::Value::int))
+}
+
 /// The object an entity is in the script world.
 #[derive(Component, Clone, Copy)]
 pub struct ScriptObject(pub u32);
@@ -98,6 +132,7 @@ pub struct ScriptPlugin;
 impl Plugin for ScriptPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ScriptWorld>()
+            .init_resource::<ScriptCache>()
             .add_systems(
                 Update,
                 (ambient_continue, run_scripts, carry_out, places_to_world).chain(),
@@ -254,12 +289,12 @@ fn run_scripts(
     time: Res<Time>,
     install: Res<crate::level::Install>,
     mut world: ResMut<ScriptWorld>,
-    mut cache: Local<HashMap<String, Option<Arc<paragon_script::Script>>>>,
+    mut cache: ResMut<ScriptCache>,
 ) {
     world.0.now = time.elapsed_secs_f64();
     let mut scripts = InstallScripts {
         install: &install.0,
-        cache: &mut cache,
+        cache: &mut cache.0,
     };
     let data = InstallData(&install.0);
     let done = paragon_script::dispatch(&mut world.0, &mut scripts, Some(&data));
@@ -287,6 +322,8 @@ fn carry_out(
         &mut Transform,
         &mut crate::level::Walker,
     )>,
+    dialogs: Query<(&ScriptObject, &crate::dialogue::Dialog)>,
+    mut conversations: MessageWriter<crate::dialogue::StartConversation>,
 ) {
     let now = time.elapsed_secs();
     let trace = std::env::var_os("PARAGON_SCRIPT_TRACE").is_some();
@@ -324,6 +361,31 @@ fn carry_out(
                 "{now:.2} s: object {} begins command {} {:?} {:?}",
                 object.0, command.kind, command.ints, command.floats
             );
+        }
+        // A conversation: the dialog named, else the target's own, its owner the one whose it is.
+        if command.kind == START_CONVERSATION {
+            let target = command
+                .objects
+                .first()
+                .copied()
+                .unwrap_or(paragon_script::OBJECT_INVALID);
+            let named = command.strings.first().filter(|s| !s.is_empty()).cloned();
+            let (owner, file) = match named {
+                Some(file) => (object.0, Some(file)),
+                None => (
+                    target,
+                    dialogs.iter().find(|(o, _)| o.0 == target).map(|(_, d)| d.0.clone()),
+                ),
+            };
+            match file {
+                Some(file) => {
+                    let tag = world.0.get(owner).map(|o| o.tag.clone()).unwrap_or_default();
+                    conversations.write(crate::dialogue::StartConversation { owner, tag, file });
+                    world.0.complete(object.0, SUCCESSFUL);
+                }
+                None => world.0.complete(object.0, FAILED),
+            }
+            continue;
         }
         // A turn to a facing (the game's degrees, as GetFacing gives them); sheathing and weapon
         // switches succeed at once, the weapons not being moved yet.

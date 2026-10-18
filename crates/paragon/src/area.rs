@@ -98,6 +98,8 @@ pub struct TemplateScript {
     pub script: String,
     pub locals: paragon_script::Locals,
     pub state: Vec<(&'static str, i32)>,
+    /// Its conversation (DialogResRef); empty for none.
+    pub dialog: String,
 }
 
 /// A template's script, VarTable and state (`<template>.<extension>`): each variable as (name,
@@ -137,6 +139,7 @@ pub fn template_script(install: &Index, template: &str) -> Option<TemplateScript
         script: file.text("EventScript").unwrap_or_default(),
         locals,
         state,
+        dialog: file.text("DialogResRef").unwrap_or_default(),
     })
 }
 

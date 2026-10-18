@@ -1,0 +1,424 @@
+//! Conversations (dev/plan.md, milestone S4): a creature's conversation (`.dlg`, core's
+//! ConversationFile) played on screen, its lines' text from the talk tables. The engine takes the
+//! first line whose condition holds, from the conversation's starts and then each line's
+//! children (0x007F1100); an NPC line offers the player lines among its children whose
+//! conditions hold, and a chosen one is answered by the first of its children that holds.
+//!
+//! A line's condition and action, as lib-agent-2 read them (0x007F0D30, 0x007EF090, 0x007EEDC0):
+//! a plot's flag tested or set, and a script. The test is a bool: the line holds when the flag's
+//! being set equals it (255 and 1 "set", 0 "clear"), and an action writes it as the flag's value.
+//! A script runs at once with the conversation's owner as OBJECT_SELF; a condition's holds when
+//! it returns an int other than 0 (an empty one passes), an action's answer is ignored. Not yet:
+//! plots themselves (asked of lib-agent), so a defined flag (128 and up, which only the plot's
+//! script answers) reads as clear and setting a flag runs no plot script; nor the condition's
+//! parameter (GetConversationEntryParameter). When the conversation ends the creature is sent
+//! EVENT_TYPE_AMBIENT_CONTINUE with itself as object 0 (0x007F2800), so its ambient behaviour
+//! resumes.
+//!
+//! T talks to the nearest creature with a conversation within 4 m of the camera; 1 to 9 choose a
+//! reply, Space goes on past a line with none; PARAGON_TALK="tag" opens one at the start.
+
+use crate::scripting::{ScriptCache, ScriptObject, ScriptWorld};
+use bevy::prelude::*;
+use daolib_sys::{Conversation, ConversationLine, PlotCheck, Talk};
+
+/// A creature's conversation, its template's DialogResRef.
+#[derive(Component, Clone)]
+pub struct Dialog(pub String);
+
+/// The talk tables a line's text is looked up in, in order.
+#[derive(Resource)]
+pub struct Talks(pub Vec<Talk>);
+
+impl Talks {
+    /// The game's English tables: the core's and the single player campaign's.
+    pub fn read(game: &std::path::Path) -> Self {
+        let tables = [
+            r"packages\core\data\talktables\core_en-us.tlk",
+            r"modules\single player\data\talktables\singleplayer_en-us.tlk",
+        ]
+        .iter()
+        .filter_map(|p| {
+            match std::fs::read(game.join(p))
+                .map_err(|e| e.to_string())
+                .and_then(|b| Talk::parse(&b).map_err(|e| e.to_string()))
+            {
+                Ok(t) => Some(t),
+                Err(e) => {
+                    warn!("{p}: {e}");
+                    None
+                }
+            }
+        })
+        .collect();
+        Self(tables)
+    }
+
+    fn text(&mut self, id: u32) -> String {
+        if id == u32::MAX {
+            return String::new();
+        }
+        self.0
+            .iter_mut()
+            .find_map(|t| t.string(id))
+            .unwrap_or_else(|| format!("<{id}>"))
+    }
+}
+
+/// The conversation being played, if one is.
+#[derive(Resource, Default)]
+pub struct Dialogue(Option<Playing>);
+
+struct Playing {
+    owner: u32,
+    owner_tag: String,
+    conversation: Conversation,
+    /// The NPC line shown, and the player lines it offers.
+    line: u32,
+    replies: Vec<u32>,
+}
+
+/// Opens a creature's conversation (the creature, its tag, the conversation's name).
+#[derive(Message)]
+pub struct StartConversation {
+    pub owner: u32,
+    pub tag: String,
+    pub file: String,
+}
+
+#[derive(Component)]
+struct DialogueText;
+
+pub struct DialoguePlugin;
+
+impl Plugin for DialoguePlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<Dialogue>()
+            .add_message::<StartConversation>()
+            .add_systems(Startup, setup_text)
+            .add_systems(Update, (talk_key, test_talk, start, choose, show).chain());
+    }
+}
+
+fn setup_text(mut commands: Commands) {
+    // The interface on a camera of its own, drawn over the frame after it is finished: the
+    // vanilla path's colour grade (a full-screen pass) would otherwise draw over it.
+    commands.spawn((
+        Camera2d,
+        Camera {
+            order: 1,
+            clear_color: ClearColorConfig::None,
+            ..default()
+        },
+        IsDefaultUiCamera,
+    ));
+    commands.spawn((
+        DialogueText,
+        Text::new(""),
+        TextFont {
+            font_size: bevy::text::FontSize::Px(20.0),
+            ..default()
+        },
+        TextColor(Color::srgb(0.95, 0.92, 0.85)),
+        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.0)),
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::Percent(15.0),
+            right: Val::Percent(15.0),
+            bottom: Val::Px(40.0),
+            padding: UiRect::all(Val::Px(12.0)),
+            ..default()
+        },
+    ));
+}
+
+/// What the conditions and actions run with: the world, the install's scripts, and the owner.
+struct Runner<'a> {
+    world: &'a mut ScriptWorld,
+    install: &'a daolib_sys::Index,
+    cache: &'a mut ScriptCache,
+    owner: u32,
+}
+
+impl Runner<'_> {
+    /// Whether a line's condition holds: its script's (an int other than 0), then its plot's.
+    fn holds(&mut self, check: &PlotCheck) -> bool {
+        if !check.script.is_empty() {
+            match crate::scripting::run_now(self.world, self.install, self.cache, &check.script, self.owner) {
+                Ok(Some(answer)) if answer != 0 => {}
+                Ok(_) => return false,
+                Err(e) => {
+                    warn!("conversation condition {}: {e}", check.script);
+                    return false;
+                }
+            }
+        }
+        if check.plot.is_empty() || check.flag < 0 {
+            return true;
+        }
+        // A defined flag (128 and up) is the plot's script's to answer: clear until plots are read.
+        let set = check.flag < 128 && self.world.0.plot_flag(&check.plot, check.flag);
+        set == (check.test != 0)
+    }
+
+    /// A line's action done: its script run, its plot's flag written as its test.
+    fn act(&mut self, check: &PlotCheck) {
+        if !check.script.is_empty()
+            && let Err(e) = crate::scripting::run_now(self.world, self.install, self.cache, &check.script, self.owner)
+        {
+            warn!("conversation action {}: {e}", check.script);
+        }
+        if !check.plot.is_empty() && check.flag >= 0 && check.flag < 128 {
+            self.world.0.set_plot_flag(&check.plot, check.flag, check.test != 0);
+        }
+    }
+}
+
+fn line(c: &Conversation, i: u32) -> Option<&ConversationLine> {
+    c.lines.get(i as usize).and_then(Option::as_ref)
+}
+
+/// The first line of `candidates` whose condition holds, and that is of the kind wanted.
+fn first_holding(run: &mut Runner<'_>, c: &Conversation, candidates: &[u32], player: bool) -> Option<u32> {
+    candidates.iter().copied().find(|&i| {
+        line(c, i).is_some_and(|l| l.player == player) && line(c, i).is_some_and(|l| run.holds(&l.condition))
+    })
+}
+
+/// Shows an NPC line: its action done, the replies it offers found. None ends the conversation.
+fn arrive(run: &mut Runner<'_>, playing: &mut Playing, npc: u32) -> bool {
+    let Some(l) = line(&playing.conversation, npc).cloned() else {
+        return false;
+    };
+    run.act(&l.action);
+    playing.line = npc;
+    let replies: Vec<u32> = l
+        .children
+        .iter()
+        .copied()
+        .filter(|&i| line(&playing.conversation, i).is_some_and(|r| r.player))
+        .collect();
+    playing.replies = replies
+        .into_iter()
+        .filter(|&i| line(&playing.conversation, i).is_some_and(|r| run.holds(&r.condition)))
+        .collect();
+    true
+}
+
+fn end(world: &mut ScriptWorld, owner: u32) {
+    // EVENT_TYPE_AMBIENT_CONTINUE (1026), object 0 the creature itself.
+    let mut e = paragon_script::EventData::new(1026);
+    e.target = owner;
+    e.creator = owner;
+    e.objects = vec![owner];
+    let at = world.0.now;
+    world.0.queue(paragon_script::Queued {
+        at,
+        event: e,
+        script: None,
+    });
+}
+
+fn start(
+    mut starts: MessageReader<StartConversation>,
+    install: Res<crate::level::Install>,
+    mut world: ResMut<ScriptWorld>,
+    mut cache: ResMut<ScriptCache>,
+    mut dialogue: ResMut<Dialogue>,
+) {
+    for s in starts.read() {
+        let mut run = Runner {
+            world: &mut world,
+            install: &install.0,
+            cache: &mut cache,
+            owner: s.owner,
+        };
+        let file = s.file.strip_suffix(".dlg").unwrap_or(&s.file);
+        let conversation = match install
+            .0
+            .read(&format!("{file}.dlg"))
+            .and_then(|b| Conversation::parse(&b))
+        {
+            Ok(c) => c,
+            Err(e) => {
+                warn!("conversation {file}: {e}");
+                continue;
+            }
+        };
+        let Some(first) = first_holding(&mut run, &conversation, &conversation.starts.clone(), false) else {
+            info!("conversation {file}: no opening line holds");
+            continue;
+        };
+        let mut playing = Playing {
+            owner: s.owner,
+            owner_tag: s.tag.clone(),
+            conversation,
+            line: first,
+            replies: Vec::new(),
+        };
+        if arrive(&mut run, &mut playing, first) {
+            info!("conversation {file} with {}", s.tag);
+            dialogue.0 = Some(playing);
+        }
+    }
+}
+
+/// T: the nearest creature with a conversation within 4 m of the camera.
+fn talk_key(
+    keys: Res<ButtonInput<KeyCode>>,
+    dialogue: Res<Dialogue>,
+    cameras: Query<&GlobalTransform, With<Camera3d>>,
+    creatures: Query<(&ScriptObject, &GlobalTransform, &Dialog, &Name)>,
+    world: Res<ScriptWorld>,
+    mut starts: MessageWriter<StartConversation>,
+) {
+    if dialogue.0.is_some() || !keys.just_pressed(KeyCode::KeyT) {
+        return;
+    }
+    let Some(eye) = cameras.iter().next().map(GlobalTransform::translation) else {
+        return;
+    };
+    let nearest = creatures
+        .iter()
+        .map(|(o, at, d, _)| (o, at.translation().distance(eye), d))
+        .filter(|(_, d, _)| *d < 4.0)
+        .min_by(|a, b| a.1.total_cmp(&b.1));
+    match nearest {
+        Some((o, _, d)) => {
+            let tag = world.0.get(o.0).map(|o| o.tag.clone()).unwrap_or_default();
+            starts.write(StartConversation {
+                owner: o.0,
+                tag,
+                file: d.0.clone(),
+            });
+        }
+        None => info!("no one to talk to within 4 m"),
+    }
+}
+
+/// PARAGON_TALK="tag": that creature's conversation, 3 s in.
+fn test_talk(
+    time: Res<Time>,
+    mut done: Local<bool>,
+    world: Res<ScriptWorld>,
+    creatures: Query<(&ScriptObject, &Dialog)>,
+    mut starts: MessageWriter<StartConversation>,
+) {
+    if *done || time.elapsed_secs() < 3.0 {
+        return;
+    }
+    *done = true;
+    let Ok(tag) = std::env::var("PARAGON_TALK") else { return };
+    let Some(object) = world.0.by_tag(&tag, 0) else {
+        warn!("PARAGON_TALK: no object tagged {tag}");
+        return;
+    };
+    match creatures.iter().find(|(o, _)| o.0 == object) {
+        Some((_, d)) => {
+            _ = starts.write(StartConversation {
+                owner: object,
+                tag,
+                file: d.0.clone(),
+            })
+        }
+        None => warn!("PARAGON_TALK: {tag} has no conversation"),
+    }
+}
+
+/// 1 to 9 choose a reply; Space goes on past a line that offers none.
+fn choose(
+    keys: Res<ButtonInput<KeyCode>>,
+    install: Res<crate::level::Install>,
+    mut world: ResMut<ScriptWorld>,
+    mut cache: ResMut<ScriptCache>,
+    mut dialogue: ResMut<Dialogue>,
+) {
+    let Some(playing) = dialogue.0.as_mut() else { return };
+    let owner = playing.owner;
+    let mut run = Runner {
+        world: &mut world,
+        install: &install.0,
+        cache: &mut cache,
+        owner,
+    };
+    let digits = [
+        KeyCode::Digit1,
+        KeyCode::Digit2,
+        KeyCode::Digit3,
+        KeyCode::Digit4,
+        KeyCode::Digit5,
+        KeyCode::Digit6,
+        KeyCode::Digit7,
+        KeyCode::Digit8,
+        KeyCode::Digit9,
+    ];
+    let chosen = digits.iter().position(|k| keys.just_pressed(*k));
+    let next = if playing.replies.is_empty() {
+        if !keys.just_pressed(KeyCode::Space) {
+            return;
+        }
+        // An NPC line with no replies goes on to its first NPC child that holds, else ends.
+        let children = line(&playing.conversation, playing.line)
+            .map(|l| l.children.clone())
+            .unwrap_or_default();
+        first_holding(&mut run, &playing.conversation, &children, false)
+    } else {
+        let Some(reply) = chosen.and_then(|i| playing.replies.get(i).copied()) else {
+            return;
+        };
+        let Some(r) = line(&playing.conversation, reply).cloned() else {
+            return;
+        };
+        run.act(&r.action);
+        first_holding(&mut run, &playing.conversation, &r.children, false)
+    };
+    let going_on = next.is_some_and(|n| arrive(&mut run, playing, n));
+    if !going_on {
+        dialogue.0 = None;
+        end(&mut world, owner);
+        info!("conversation ends");
+    }
+}
+
+fn show(
+    mut dialogue: ResMut<Dialogue>,
+    mut talks: ResMut<Talks>,
+    mut text: Query<(&mut Text, &mut BackgroundColor), With<DialogueText>>,
+) {
+    let Ok((mut text, mut back)) = text.single_mut() else {
+        return;
+    };
+    let Some(playing) = dialogue.0.as_mut() else {
+        if !text.0.is_empty() {
+            text.0.clear();
+            back.0 = Color::srgba(0.0, 0.0, 0.0, 0.0);
+        }
+        return;
+    };
+    let Some(npc) = line(&playing.conversation, playing.line).cloned() else {
+        return;
+    };
+    let speaker = if npc.speaker.is_empty() || npc.speaker.eq_ignore_ascii_case("OWNER") {
+        playing.owner_tag.clone()
+    } else {
+        npc.speaker.clone()
+    };
+    let mut shown = format!("{speaker}: {}\n", talks.text(npc.text));
+    if playing.replies.is_empty() {
+        shown.push_str("\n[Space]");
+    }
+    for (i, r) in playing.replies.iter().enumerate() {
+        let said = line(&playing.conversation, *r).map(|l| l.text).unwrap_or(u32::MAX);
+        let words = talks.text(said);
+        let words = if words.is_empty() {
+            "[Continue]".to_owned()
+        } else {
+            words
+        };
+        shown.push_str(&format!("\n{}. {words}", i + 1));
+    }
+    if text.0 != shown {
+        text.0 = shown;
+        back.0 = Color::srgba(0.0, 0.0, 0.0, 0.6);
+    }
+}

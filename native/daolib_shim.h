@@ -38,6 +38,19 @@ extern "C"
     typedef struct dl_cube dl_cube;
     typedef struct dl_ncs dl_ncs;
     typedef struct dl_campaign dl_campaign;
+    typedef struct dl_conversation dl_conversation;
+    typedef struct dl_talk dl_talk;
+
+    // A plot check or action (core's PlotCheck): a plot's flag tested or set (the plot by its GUID,
+    // 32 hex digits; flag -1 for none; test as the file has it), or a script run with a parameter.
+    typedef struct dl_plot_check
+    {
+        const char *plot;
+        int32_t flag;
+        uint8_t test;
+        const char *script;
+        int32_t parameter;
+    } dl_plot_check;
 
     // A compiled script's instruction (core's ncs::Instruction), its operands as its opcode and
     // type byte have them, all others 0.
@@ -375,6 +388,25 @@ extern "C"
     uint32_t dl_campaign_variable_count(const dl_campaign *campaign);
     const char *dl_campaign_variable(const dl_campaign *campaign, uint32_t at, uint8_t *type, uint8_t *kind,
                                      int32_t *integer, float *real, const char **text);
+
+    // -- A conversation (core's ConversationFile, a .dlg): its lines by index, kind 0 the NPC's,
+    // 1 the player's; text a string reference; children the lines that may follow.
+    dl_conversation *dl_conversation_parse(const uint8_t *data, size_t len);
+    void dl_conversation_free(dl_conversation *conversation);
+    uint32_t dl_conversation_line_count(const dl_conversation *conversation);
+    // The line at `at`; 0 where there is none.
+    int dl_conversation_line(const dl_conversation *conversation, uint32_t at, uint8_t *kind, uint32_t *text,
+                             const char **speaker, const char **listener, int32_t *icon, dl_plot_check *condition,
+                             dl_plot_check *action, uint8_t *fast_path, uint8_t *skip);
+    uint32_t dl_conversation_child_count(const dl_conversation *conversation, uint32_t at);
+    uint32_t dl_conversation_child(const dl_conversation *conversation, uint32_t at, uint32_t child);
+    uint32_t dl_conversation_start_count(const dl_conversation *conversation);
+    uint32_t dl_conversation_start(const dl_conversation *conversation, uint32_t at);
+
+    // -- A talk table (core's TalkTableFile, a .tlk): a string by its reference, "" for none.
+    dl_talk *dl_talk_parse(const uint8_t *data, size_t len);
+    void dl_talk_free(dl_talk *talk);
+    const char *dl_talk_string(dl_talk *talk, uint32_t id, int *found);
 
     dl_gff3 *dl_gff3_parse(const uint8_t *data, size_t len);
     void dl_gff3_free(dl_gff3 *gff);

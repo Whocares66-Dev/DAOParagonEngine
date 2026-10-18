@@ -8,6 +8,8 @@
 #include "dao/core/Campaign.h"
 #include "dao/core/Character.h"
 #include "dao/core/Clip.h"
+#include "dao/core/Conversation.h"
+#include "dao/core/TalkTable.h"
 #include "dao/core/Dds.h"
 #include "dao/core/Erf.h"
 #include "dao/core/GdaFile.h"
@@ -118,6 +120,26 @@ struct dl_index
     mutable std::map<std::int64_t, std::optional<core::m2da::Merged>> merged;
     // Animation trees by file name in lower case, as asked for.
     mutable std::map<std::string, std::optional<core::anb::Tree>> trees;
+};
+
+struct dl_conversation
+{
+    std::vector<std::byte> bytes; // the file, which the conversation reads from
+    std::optional<core::ConversationFile> file;
+    struct Line
+    {
+        core::ConversationLine line;
+        std::string speaker, listener, conditionPlot, conditionScript, actionPlot, actionScript;
+    };
+    std::vector<std::optional<Line>> lines;
+    std::vector<std::uint32_t> starts;
+};
+
+struct dl_talk
+{
+    std::vector<std::byte> bytes;
+    std::optional<core::TalkTableFile> file;
+    std::string last;
 };
 
 struct dl_campaign
@@ -1825,6 +1847,121 @@ extern "C"
             std::memcpy(out, made.c_str(), made.size() + 1);
             return 1;
         });
+    }
+
+    dl_conversation *dl_conversation_parse(const uint8_t *data, size_t len)
+    {
+        return Guard([&]() -> dl_conversation * {
+            auto out = std::make_unique<dl_conversation>();
+            out->bytes = Copied(data, len);
+            out->file = core::ConversationFile::Parse(out->bytes);
+            if (!out->file)
+            {
+                Fail("not a conversation");
+                return nullptr;
+            }
+            for (std::uint32_t i = 0; i < out->file->LineCount(); ++i)
+            {
+                auto line = out->file->Line(i);
+                if (!line)
+                {
+                    out->lines.emplace_back();
+                    continue;
+                }
+                dl_conversation::Line l{*line,
+                                        Utf8(line->speaker),
+                                        Utf8(line->listener),
+                                        Utf8(line->condition.plot),
+                                        Utf8(line->condition.script),
+                                        Utf8(line->action.plot),
+                                        Utf8(line->action.script)};
+                out->lines.emplace_back(std::move(l));
+            }
+            out->starts = out->file->Starts();
+            return out.release();
+        });
+    }
+
+    void dl_conversation_free(dl_conversation *conversation)
+    {
+        delete conversation;
+    }
+
+    uint32_t dl_conversation_line_count(const dl_conversation *conversation)
+    {
+        return static_cast<uint32_t>(conversation->lines.size());
+    }
+
+    int dl_conversation_line(const dl_conversation *conversation, uint32_t at, uint8_t *kind, uint32_t *text,
+                             const char **speaker, const char **listener, int32_t *icon, dl_plot_check *condition,
+                             dl_plot_check *action, uint8_t *fast_path, uint8_t *skip)
+    {
+        if (at >= conversation->lines.size() || !conversation->lines[at])
+            return 0;
+        const auto &l = *conversation->lines[at];
+        *kind = l.line.kind == core::ConversationLine::Kind::Player ? 1 : 0;
+        *text = l.line.text;
+        *speaker = l.speaker.c_str();
+        *listener = l.listener.c_str();
+        *icon = l.line.icon;
+        *condition = {l.conditionPlot.c_str(), l.line.condition.flag, l.line.condition.test,
+                      l.conditionScript.c_str(), l.line.condition.parameter};
+        *action = {l.actionPlot.c_str(), l.line.action.flag, l.line.action.test, l.actionScript.c_str(),
+                   l.line.action.parameter};
+        *fast_path = l.line.fastPath ? 1 : 0;
+        *skip = l.line.skip ? 1 : 0;
+        return 1;
+    }
+
+    uint32_t dl_conversation_child_count(const dl_conversation *conversation, uint32_t at)
+    {
+        return at < conversation->lines.size() && conversation->lines[at]
+                   ? static_cast<uint32_t>(conversation->lines[at]->line.children.size())
+                   : 0;
+    }
+
+    uint32_t dl_conversation_child(const dl_conversation *conversation, uint32_t at, uint32_t child)
+    {
+        return child < dl_conversation_child_count(conversation, at) ? conversation->lines[at]->line.children[child]
+                                                                        : 0xFFFFFFFF;
+    }
+
+    uint32_t dl_conversation_start_count(const dl_conversation *conversation)
+    {
+        return static_cast<uint32_t>(conversation->starts.size());
+    }
+
+    uint32_t dl_conversation_start(const dl_conversation *conversation, uint32_t at)
+    {
+        return at < conversation->starts.size() ? conversation->starts[at] : 0xFFFFFFFF;
+    }
+
+    dl_talk *dl_talk_parse(const uint8_t *data, size_t len)
+    {
+        return Guard([&]() -> dl_talk * {
+            auto out = std::make_unique<dl_talk>();
+            out->bytes = Copied(data, len);
+            out->file = core::TalkTableFile::Parse(out->bytes);
+            if (!out->file)
+            {
+                Fail("not a talk table");
+                return nullptr;
+            }
+            return out.release();
+        });
+    }
+
+    void dl_talk_free(dl_talk *talk)
+    {
+        delete talk;
+    }
+
+    const char *dl_talk_string(dl_talk *talk, uint32_t id, int *found)
+    {
+        const auto s = talk->file->String(id);
+        *found = s ? 1 : 0;
+        talk->last = s ? Utf8(*s) : std::string();
+        return talk->last.c_str();
     }
 
     dl_campaign *dl_campaign_parse(const uint8_t *data, size_t len)

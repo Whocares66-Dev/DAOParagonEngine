@@ -2039,6 +2039,11 @@ pub fn spawn_area(
             let humanoid = parts.and_then(|c| c.text().map(|t| t.to_ascii_lowercase().starts_with('p')));
             o.state.insert("humanoid", humanoid.unwrap_or(false).into());
             if let Some(t) = template {
+                if !t.dialog.is_empty() {
+                    commands
+                        .entity(entity)
+                        .insert(crate::dialogue::Dialog(t.dialog.clone()));
+                }
                 o.script = t.script;
                 o.locals = t.locals;
                 o.state.extend(t.state);

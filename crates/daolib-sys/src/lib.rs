@@ -57,6 +57,17 @@ pub mod ffi {
     pub type Cube = Opaque;
     pub type Ncs = Opaque;
     pub type Campaign = Opaque;
+    pub type Conversation = Opaque;
+    pub type Talk = Opaque;
+
+    #[repr(C)]
+    pub struct PlotCheck {
+        pub plot: *const c_char,
+        pub flag: i32,
+        pub test: u8,
+        pub script: *const c_char,
+        pub parameter: i32,
+    }
 
     #[repr(C)]
     #[derive(Clone, Copy, Debug, Default)]
@@ -257,6 +268,29 @@ pub mod ffi {
         pub fn dl_gff3_text(gff: *const Gff3, path: *const c_char, out: *mut c_char, capacity: usize) -> i32;
         pub fn dl_gff3_int(gff: *const Gff3, path: *const c_char, out: *mut i64) -> i32;
         pub fn dl_gff3_count(gff: *const Gff3, path: *const c_char) -> u32;
+        pub fn dl_conversation_parse(data: *const u8, len: usize) -> *mut Conversation;
+        pub fn dl_conversation_free(conversation: *mut Conversation);
+        pub fn dl_conversation_line_count(conversation: *const Conversation) -> u32;
+        pub fn dl_conversation_line(
+            conversation: *const Conversation,
+            at: u32,
+            kind: *mut u8,
+            text: *mut u32,
+            speaker: *mut *const c_char,
+            listener: *mut *const c_char,
+            icon: *mut i32,
+            condition: *mut PlotCheck,
+            action: *mut PlotCheck,
+            fast_path: *mut u8,
+            skip: *mut u8,
+        ) -> i32;
+        pub fn dl_conversation_child_count(conversation: *const Conversation, at: u32) -> u32;
+        pub fn dl_conversation_child(conversation: *const Conversation, at: u32, child: u32) -> u32;
+        pub fn dl_conversation_start_count(conversation: *const Conversation) -> u32;
+        pub fn dl_conversation_start(conversation: *const Conversation, at: u32) -> u32;
+        pub fn dl_talk_parse(data: *const u8, len: usize) -> *mut Talk;
+        pub fn dl_talk_free(talk: *mut Talk);
+        pub fn dl_talk_string(talk: *mut Talk, id: u32, found: *mut i32) -> *const c_char;
         pub fn dl_campaign_parse(data: *const u8, len: usize) -> *mut Campaign;
         pub fn dl_campaign_free(campaign: *mut Campaign);
         pub fn dl_campaign_script(campaign: *const Campaign) -> *const c_char;
@@ -1367,6 +1401,150 @@ impl Index {
             )
         };
         cell_of(kind, number, &buffer).ok_or_else(last_error)
+    }
+}
+
+/// A conversation line's condition or action (core's PlotCheck): a plot's flag tested or set (the
+/// plot by its GUID; flag -1 for none; the test as the file has it), or a script with a parameter.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PlotCheck {
+    pub plot: String,
+    pub flag: i32,
+    pub test: u8,
+    pub script: String,
+    pub parameter: i32,
+}
+
+impl PlotCheck {
+    pub fn is_empty(&self) -> bool {
+        self.plot.is_empty() && self.flag == -1 && self.script.is_empty()
+    }
+}
+
+/// A conversation's line (core's ConversationLine).
+#[derive(Clone, Debug, Default)]
+pub struct ConversationLine {
+    /// Whether the player says it (an RPLY), else the NPC (an NTRY).
+    pub player: bool,
+    /// Its text's string reference (0xFFFFFFFF for none).
+    pub text: u32,
+    /// Who speaks it and to whom: a tag, OWNER or PLAYER.
+    pub speaker: String,
+    pub listener: String,
+    pub icon: i32,
+    pub condition: PlotCheck,
+    pub action: PlotCheck,
+    pub children: Vec<u32>,
+    pub fast_path: bool,
+    pub skip: bool,
+}
+
+/// A conversation (core's ConversationFile, a .dlg): its lines by index (None where one does not
+/// read), and the lines it may open with, first to last.
+#[derive(Clone, Debug, Default)]
+pub struct Conversation {
+    pub lines: Vec<Option<ConversationLine>>,
+    pub starts: Vec<u32>,
+}
+
+impl Conversation {
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
+        let raw = unsafe { ffi::dl_conversation_parse(bytes.as_ptr(), bytes.len()) };
+        if raw.is_null() {
+            return Err(last_error());
+        }
+        let check = |c: &ffi::PlotCheck| PlotCheck {
+            plot: text(c.plot),
+            flag: c.flag,
+            test: c.test,
+            script: text(c.script),
+            parameter: c.parameter,
+        };
+        let empty = || ffi::PlotCheck {
+            plot: std::ptr::null(),
+            flag: -1,
+            test: 0,
+            script: std::ptr::null(),
+            parameter: 0,
+        };
+        let lines = (0..unsafe { ffi::dl_conversation_line_count(raw) })
+            .map(|i| {
+                let (mut kind, mut t, mut icon, mut fast, mut skip) = (0u8, 0u32, 0i32, 0u8, 0u8);
+                let (mut speaker, mut listener): (*const c_char, *const c_char) = (std::ptr::null(), std::ptr::null());
+                let (mut condition, mut action) = (empty(), empty());
+                let read = unsafe {
+                    ffi::dl_conversation_line(
+                        raw,
+                        i,
+                        &mut kind,
+                        &mut t,
+                        &mut speaker,
+                        &mut listener,
+                        &mut icon,
+                        &mut condition,
+                        &mut action,
+                        &mut fast,
+                        &mut skip,
+                    )
+                };
+                (read != 0).then(|| ConversationLine {
+                    player: kind == 1,
+                    text: t,
+                    speaker: text(speaker),
+                    listener: text(listener),
+                    icon,
+                    condition: check(&condition),
+                    action: check(&action),
+                    children: (0..unsafe { ffi::dl_conversation_child_count(raw, i) })
+                        .map(|c| unsafe { ffi::dl_conversation_child(raw, i, c) })
+                        .collect(),
+                    fast_path: fast != 0,
+                    skip: skip != 0,
+                })
+            })
+            .collect();
+        let starts = (0..unsafe { ffi::dl_conversation_start_count(raw) })
+            .map(|i| unsafe { ffi::dl_conversation_start(raw, i) })
+            .collect();
+        unsafe { ffi::dl_conversation_free(raw) };
+        Ok(Self { lines, starts })
+    }
+}
+
+/// A talk table (core's TalkTableFile, a .tlk): its strings by reference.
+pub struct Talk(*mut ffi::Talk);
+
+// The table is read-only after parsing but for the shim's last-string buffer, used under &mut.
+unsafe impl Send for Talk {}
+unsafe impl Sync for Talk {}
+
+impl std::fmt::Debug for Talk {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Talk")
+    }
+}
+
+impl Talk {
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
+        let raw = unsafe { ffi::dl_talk_parse(bytes.as_ptr(), bytes.len()) };
+        if raw.is_null() {
+            Err(last_error())
+        } else {
+            Ok(Self(raw))
+        }
+    }
+
+    /// The string of a reference, None where the table has none.
+    pub fn string(&mut self, id: u32) -> Option<String> {
+        let mut found = 0;
+        let s = text(unsafe { ffi::dl_talk_string(self.0, id, &mut found) });
+        (found != 0).then_some(s)
+    }
+}
+
+impl Drop for Talk {
+    fn drop(&mut self) {
+        unsafe { ffi::dl_talk_free(self.0) };
     }
 }
 
