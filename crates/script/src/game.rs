@@ -8,6 +8,7 @@ use std::sync::Arc;
 use crate::functions::Functions;
 use crate::machine::Machine;
 use crate::value::{OBJECT_INVALID, Value};
+use crate::world::ObjectType;
 
 /// The game's data tables, as `GetM2DA*` read them: a cell of a table by its m2da_base number
 /// (with a table file's name for one of a group), its column and its row's id.
@@ -92,7 +93,6 @@ pub struct ObjectTemplate {
 /// Functions whose systems Paragon does not have yet (sound, ...), by number and argument
 /// count: they take their arguments and do nothing, and return nothing.
 const NOTHING_YET: &[(u16, u8)] = &[
-    (479, 3), // PlaySoundSet
     (702, 1), // SetCreaturesGlobalMaxTimeBeforeDecay: bodies do not decay yet
 ];
 
@@ -110,8 +110,15 @@ impl Functions<'_> {
             // #34: GetPartyLeader: the leader (+0x1E8), apart from control (party.rs).
             624 => m.push(Value::Object(crate::party::leader(self.world))),
             150 => {
+                // GetAppearanceType (0x0065D6D0, DAOLib dev/script_commands/bio_appearance.md): a
+                // creature's apr_base row, a placeable's placeable_types row, each a u16; -1 for
+                // anything else and no object.
                 let o = m.pop_object()?;
-                m.push(Value::Int(self.world.get(o).map_or(0, |o| o.appearance)));
+                let v = self.world.get(o).map_or(-1, |o| match o.kind {
+                    ObjectType::Creature | ObjectType::Placeable => o.appearance & 0xFFFF,
+                    _ => -1,
+                });
+                m.push(Value::Int(v));
             }
             275 => {
                 // The object's name: as `SetName` gave it, else its tag until names are read
@@ -204,19 +211,40 @@ impl Functions<'_> {
                 Value::Array(_, elements) => m.push(Value::Int(elements.len() as i32)),
                 v => return Err(format!("an array wanted, {v:?} found")),
             },
-            // GetGameMode: as SetGameMode (interface.rs) last set it, GM_EXPLORE at first.
-            529 => m.push(Value::Int(self.world.interface.game_mode)),
+            // GetGameMode (0x0065E490, DAOLib dev/script_commands/game_modes.md): the mode as the
+            // last switch set it, GM_EXPLORE at first; in GM_FLYCAM (6) the mode it was switched
+            // from, so a script never sees FlyCam unless FlyCam followed FlyCam.
+            529 => {
+                let ui = &self.world.interface;
+                let mode = if ui.game_mode == 6 {
+                    ui.previous_game_mode
+                } else {
+                    ui.game_mode
+                };
+                m.push(Value::Int(mode));
+            }
             // GetGameDifficulty: GAME_DIFFICULTY_NORMAL (1) until the options are kept.
             15 => m.push(Value::Int(1)),
             719 => {
+                // GetCreatureGoreLevel (0x0065D5D0, bio_appearance.md): a creature's gore (its
+                // appearance's +0x180); 0.0 for anything else. The exe's 0.0 with the gore option
+                // off (inferred) is not made: there are no options yet.
                 let o = m.pop_object()?;
-                m.push(Value::Float(self.world.get(o).map_or(0.0, |o| o.gore)));
+                let v = self
+                    .world
+                    .get(o)
+                    .filter(|o| o.kind == ObjectType::Creature)
+                    .map_or(0.0, |o| o.gore);
+                m.push(Value::Float(v));
             }
             720 => {
+                // SetCreatureGoreLevel (0x0065D650, bio_appearance.md): on a creature, within 0
+                // and 1 (a NaN passes the exe's compares, and Rust's clamp, as it is); the model's
+                // blood is the host's to draw from it.
                 let o = m.pop_object()?;
                 let g = m.pop_float()?;
-                if let Some(o) = self.world.get_mut(o) {
-                    o.gore = g;
+                if let Some(o) = self.world.get_mut(o).filter(|o| o.kind == ObjectType::Creature) {
+                    o.gore = g.clamp(0.0, 1.0);
                 }
             }
             // GetLowResTimer: the game's clock in milliseconds.
@@ -258,12 +286,18 @@ impl Functions<'_> {
                 m.push(Value::Int(set.into()));
             }
             661 => {
-                let owner = m.pop_object()?;
+                // SetPartyPlotFlag (0x0065FB90, DAOLib dev/script_commands/plotman.md): oParty is
+                // not read while there is a party (there always is here); the plot event's object
+                // 0 is the calling script's OBJECT_SELF; any non-zero value is TRUE. A plot the
+                // party's plot manager doesn't know: nothing.
+                m.pop_object()?;
                 let plot = m.pop_string()?;
                 let flag = m.pop_int()?;
                 let value = m.pop_int()? != 0;
                 let call_script = m.pop_int()? != 0;
-                self.set_plot_flag(&plot, flag, value, owner, call_script);
+                if self.plot(&plot).is_some() {
+                    self.set_plot_flag(&plot, flag, value, m.caller, call_script);
+                }
             }
             738 => {
                 let o = m.pop_object()?;
@@ -274,17 +308,23 @@ impl Functions<'_> {
                 m.push(Value::Float(v));
             }
             739 => {
-                // A property's type by properties.gda's Type (table 98): PROPERTY_TYPE_*.
-                m.pop_object()?;
+                // GetCreaturePropertyType (0x0066D120, DAOLib dev/script_commands/stats.md): the
+                // class of the property object the creature's store built from properties.gda's
+                // Type (PROPERTY_TYPE_*: attribute 1, simple 2, depletable 3; no row is derived);
+                // 0 for anything not a creature or a property the store has not (properties.rs's
+                // rows; none with no tables at hand).
+                let o = m.pop_object()?;
                 let property = m.pop_int()?;
-                let kind = self.data.and_then(|d| d.m2da_string(98, "Type", property, ""));
-                m.push(Value::Int(match kind.as_deref() {
-                    Some("ATTRIBUTE") => 1,
-                    Some("SIMPLE") => 2,
-                    Some("DEPLETABLE") => 3,
-                    Some("DERIVED") => 4,
-                    _ => 0,
-                }));
+                let creature = self.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature);
+                let rows = self.property_rows();
+                let v = match rows.get(&property).map(|r| r.kind) {
+                    Some(_) if !creature => 0,
+                    Some(crate::properties::Kind::Attribute) => 1,
+                    Some(crate::properties::Kind::Simple) => 2,
+                    Some(crate::properties::Kind::Depletable) => 3,
+                    None => 0,
+                };
+                m.push(Value::Int(v));
             }
             740 => {
                 let o = m.pop_object()?;

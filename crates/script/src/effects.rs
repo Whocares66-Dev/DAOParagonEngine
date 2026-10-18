@@ -378,7 +378,7 @@ impl Functions<'_> {
             if let Some(o) = self.world.get_mut(target) {
                 o.previous = Some(done.clone());
             }
-            self.world.command_completed(target, &done, crate::commands::CLEARED);
+            self.world.command_ended(target, &done, crate::commands::CLEARED, false);
         }
         if creature && !ghost && !self.world.dying.iter().any(|d| d.0 == target) {
             self.world.dying.push((target, killer, now));
@@ -621,6 +621,17 @@ impl Functions<'_> {
                 let duration = m.pop_float()?;
                 let creator = m.pop_object()?;
                 let ability = m.pop_int()?;
+                // A death effect on a creature immortal or in a deathblow (IsImmortal's answer)
+                // makes it mortal before Prepare (0x0065CA20: slot +0x168, then +0x16C(0); DAOLib
+                // dev/COMBAT.md and script_commands/objects.md), so it dies. That slot's write to
+                // the stats' property table (index 7 of +0x7C4's, 0.0) is not understood and not
+                // made.
+                if e.kind == TYPE_DEATH
+                    && self.world.get(target).is_some_and(|o| o.kind == ObjectType::Creature)
+                    && crate::creature::is_immortal(self.world, target) != 0
+                {
+                    crate::creature::set_immortal(self.world, target, 0);
+                }
                 prepare(&mut e, duration_type, duration, creator, ability);
                 self.apply_effect(target, e);
             }
@@ -757,12 +768,19 @@ impl Functions<'_> {
                 m.push(Value::Array(0x53, handles));
             }
             326 => {
+                // HasDeathEffect (0x00668A20, case 0x00668B85; DAOLib
+                // dev/script_commands/stats.md): a creature holding a death effect (duration type
+                // 6) still valid; dead by health alone, or anything not a creature, FALSE.
+                // bCheckForDeathEvent's further test (an entry of the effect's second data array,
+                // which nothing read sets) is not made.
                 let object = m.pop_object()?;
                 m.pop_int()?;
-                let dying = self
-                    .world
-                    .get(object)
-                    .is_some_and(|o| o.dead || o.effects.iter().any(|e| e.duration_type == DURATION_DEATH));
+                let dying = self.world.get(object).is_some_and(|o| {
+                    o.kind == ObjectType::Creature
+                        && o.effects
+                            .iter()
+                            .any(|e| e.duration_type == DURATION_DEATH && !e.invalid)
+                });
                 m.push(Value::Int(dying.into()));
             }
             192 => {
@@ -954,30 +972,51 @@ impl Functions<'_> {
                     }
                 }
             }
-            359 | 371 => {
-                // SignalDamage, SetProjectileImpactEvent: combat and projectiles are not played
-                // yet.
+            359 => {
+                // SignalDamage: combat is not played yet.
                 m.pop()?;
                 m.pop()?;
+            }
+            371 => {
+                // SetProjectileImpactEvent (0x00661E50, DAOLib dev/script_commands/objects.md): a
+                // copy of the event kept on the projectile for its impact (land_projectiles), a
+                // second call's in the first's place; nothing for anything not a projectile.
+                let o = m.pop_object()?;
+                let e = self.pop_event(m)?;
+                if let Some(p) = self.world.get_mut(o).and_then(|o| o.projectile.as_mut()) {
+                    p.impact = Some(e);
+                }
             }
             370 => {
-                // FireHomingProjectile: no projectile is made yet.
-                m.pop_int()?;
-                m.pop_vector()?;
-                m.pop_object()?;
-                m.pop_int()?;
-                m.pop_object()?;
-                m.push(Value::Object(OBJECT_INVALID));
+                // FireHomingProjectile (0x00661C70's case 0x172): no wide angle, the target point
+                // (0, 0, 0) and the target object as given, not checked.
+                let kind = m.pop_int()?;
+                let source = m.pop_vector()?;
+                let target = m.pop_object()?;
+                let crust = m.pop_int()?;
+                let event_target = m.pop_object()?;
+                let id = self.fire_projectile(m.caller, kind, source, [0.0; 3], target, crust, false, event_target);
+                m.push(Value::Object(id));
             }
             193 => {
-                // FireProjectile: no projectile is made yet.
-                m.pop_int()?;
-                m.pop_vector()?;
-                m.pop_vector()?;
-                m.pop_int()?;
-                m.pop_int()?;
-                m.pop_object()?;
-                m.push(Value::Object(OBJECT_INVALID));
+                // FireProjectile (0x00661C70's case 0xC1): the target object none.
+                let kind = m.pop_int()?;
+                let source = m.pop_vector()?;
+                let point = m.pop_vector()?;
+                let crust = m.pop_int()?;
+                let wide_angle = m.pop_int()? != 0;
+                let event_target = m.pop_object()?;
+                let id = self.fire_projectile(
+                    m.caller,
+                    kind,
+                    source,
+                    point,
+                    OBJECT_INVALID,
+                    crust,
+                    wide_angle,
+                    event_target,
+                );
+                m.push(Value::Object(id));
             }
             845 => {
                 // SetIndividualImpactAOEEvent (0x0065C580, DAOLib dev/script_commands/aoe.md):
@@ -1017,7 +1056,149 @@ impl Functions<'_> {
         }
         Ok(())
     }
+
+    /// A projectile a script fires (FireProjectile, FireHomingProjectile: the shared handler
+    /// 0x00661C70, DAOLib dev/script_commands/objects.md): none for nType 0 (OBJECT_INVALID);
+    /// else a `CProjectile` with the fields the handler writes, its owner none (-1, never set),
+    /// pushed by its id. Its flight is prj_base's row nType (ability.rs's `Flight`): it lands
+    /// when it has flown from its source to the target point, or to the homing target where it
+    /// stands now (inferred: the exe's flight, its steering and the wide angle's arc are not read;
+    /// a straight flight, the target's later moves not followed). With no tables at hand it lands
+    /// at once. The area it is put in is not read: OBJECT_SELF's (inferred).
+    #[allow(clippy::too_many_arguments)]
+    fn fire_projectile(
+        &mut self,
+        caller: u32,
+        kind: i32,
+        source: [f32; 3],
+        point: [f32; 3],
+        target: u32,
+        crust: i32,
+        wide_angle: bool,
+        event_target: u32,
+    ) -> u32 {
+        if kind == 0 {
+            return OBJECT_INVALID;
+        }
+        let area = match self.world.get(caller) {
+            Some(o) if o.kind == ObjectType::Area => caller,
+            Some(o) => o.area,
+            None => OBJECT_INVALID,
+        };
+        let aim = self.world.get(target).map_or(point, |o| o.position);
+        let distance = (0..3).map(|i| (aim[i] - source[i]).powi(2)).sum::<f32>().sqrt();
+        let seconds = self
+            .data
+            .and_then(|d| crate::ability::Flight::read(d, kind))
+            .map_or(0.0, |f| f.seconds_to(distance));
+        let lands_at = self.world.now + f64::from(seconds);
+        let id = self.world.add(ObjectType::Projectile, "", "", area, source);
+        if let Some(o) = self.world.get_mut(id) {
+            o.projectile = Some(Projectile {
+                kind,
+                point,
+                target,
+                crust,
+                wide_angle,
+                event_target,
+                impact: None,
+                lands_at,
+            });
+        }
+        id
+    }
 }
+
+/// A projectile a script fired, as the `CProjectile` (0x007E8410) keeps what the script handler
+/// writes (DAOLib dev/script_commands/objects.md): its prj_base row (+0x4A4), the target point
+/// (+0x4E0) and object (+0x4C0, none for FireProjectile), the crust effect (+0x4AC; which field the
+/// engine's crust is is not settled), the wide angle (+0x4B9), the event target (+0x4C4), the
+/// custom impact event (+0x4F4, SetProjectileImpactEvent's), and when its flight ends.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Projectile {
+    pub kind: i32,
+    pub point: [f32; 3],
+    pub target: u32,
+    pub crust: i32,
+    pub wide_angle: bool,
+    pub event_target: u32,
+    pub impact: Option<EventData>,
+    pub lands_at: f64,
+}
+
+/// The projectiles whose flight has ended land (the impact, 0x007E89F0, objects.md): each at
+/// the homing target where that is still there, else at its target point, then is destroyed
+/// (inferred: what becomes of a landed projectile is not read). The event goes to the event
+/// target, looked up with `GetObjectById`; with none (OBJECT_INVALID, the default, or an area,
+/// the module or the party) nothing is sent, since a script projectile has no owner to fall back
+/// on. A custom event of a type not 0 is sent in place of the default, its creator the
+/// projectile, nothing added to it. The default is EVENT_TYPE_ATTACK_IMPACT (29, 0x007E87C0):
+/// creator the projectile, object 0 the event target, ints 0 to 2 the attack record's result and
+/// damage effect and the projectile's +0x4B0, location 0 where it is and location 1 an
+/// orientation. A script projectile hits nothing and has no attack record, so object 0 stands
+/// alone and the ints are 0 (inferred), int 2 being 0 for it, not nType; location 1's orientation
+/// (0x007E6D80) is not read: none. A result of 0 (COMBAT_RESULT_INVALID) sends it to no one else.
+/// Both are queued due now, as `AIMaster::AddEventDeltaTime(0, 0, ...)` queues them.
+pub(crate) fn land_projectiles(world: &mut World) {
+    let now = world.now;
+    let mut due: Vec<u32> = world
+        .ids()
+        .into_iter()
+        .filter(|&id| {
+            world
+                .get(id)
+                .and_then(|o| o.projectile.as_ref())
+                .is_some_and(|p| p.lands_at <= now)
+        })
+        .collect();
+    due.sort_unstable();
+    for id in due {
+        let Some(o) = world.get(id) else { continue };
+        let (area, Some(p)) = (o.area, o.projectile.clone()) else {
+            continue;
+        };
+        let at = world.get(p.target).map_or(p.point, |t| t.position);
+        if world.object(p.event_target).is_some() {
+            let event = match p.impact.filter(|e| e.kind != 0) {
+                Some(mut e) => {
+                    e.creator = id;
+                    e
+                }
+                None => {
+                    let mut e = EventData::new(ATTACK_IMPACT);
+                    e.creator = id;
+                    e.target = p.event_target;
+                    e.objects = vec![p.event_target];
+                    e.ints = vec![0, 0, 0];
+                    e.locations = vec![
+                        crate::commands::Location {
+                            area,
+                            position: at,
+                            facing: 0.0,
+                        },
+                        crate::commands::Location {
+                            area,
+                            ..Default::default()
+                        },
+                    ];
+                    e
+                }
+            };
+            world.queue_to(
+                p.event_target,
+                crate::events::Queued {
+                    at: now,
+                    event,
+                    script: None,
+                },
+            );
+        }
+        world.destroy(id);
+    }
+}
+
+/// script.ldf's `EVENT_TYPE_ATTACK_IMPACT`.
+const ATTACK_IMPACT: i32 = 29;
 
 pub(crate) fn arity(command: u16) -> Option<u8> {
     Some(match command {
@@ -1615,10 +1796,13 @@ mod tests {
             world.add_command(victim, wait);
         }
         world.start_next(victim);
+        // Immortal: the death effect makes it mortal first (dev/COMBAT.md, corrected).
+        world.get_mut(victim).unwrap().state.insert("immortal", 1);
         let log = apply(&mut world, killer, victim, TYPE_DEATH, 3, 0.0);
         assert_eq!(log, ["33", "7", "42", "1", "0"]);
         let o = world.get(victim).unwrap();
         assert!(o.dead && o.current.is_none() && o.commands.is_empty());
+        assert_eq!(o.state.get("immortal"), Some(&0));
         assert_eq!(
             crate::combat::property(o, crate::combat::HEALTH, crate::combat::CURRENT),
             0.0
@@ -1651,6 +1835,122 @@ mod tests {
 
     /// SetIndividualImpactAOEEvent queues 1066 to OBJECT_SELF, to run the calling script within
     /// 150 ms (DAOLib dev/script_commands/aoe.md).
+    /// A death effect on an immortal creature makes it mortal before it is prepared (0x0065CA20).
+    #[test]
+    fn a_death_effect_makes_an_immortal_creature_mortal() {
+        let mut world = World::default();
+        let killer = creature(&mut world, "");
+        let victim = creature(&mut world, "keeper");
+        crate::creature::set_immortal(&mut world, victim, 1);
+        apply(&mut world, killer, victim, TYPE_DEATH, 3, 0.0);
+        assert_eq!(crate::creature::is_immortal(&world, victim), 0);
+        assert_eq!(world.get(victim).unwrap().state[crate::creature::HEALTH_MINIMUM], 0);
+    }
+
+    /// prj_base's row 3: 10 m/s, no acceleration.
+    struct Projectiles;
+
+    impl crate::game::Data for Projectiles {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+            match (table, column, row) {
+                (1006, "InitialSpeed" | "TopSpeed", 3) => Some(10.0),
+                (1006, "Acceleration", 3) => Some(0.0),
+                _ => None,
+            }
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// FireProjectile and FireHomingProjectile (objects.md): none for nType 0; a projectile that
+    /// lands when its flight ends and sends ATTACK_IMPACT, or the custom event, to its event target
+    /// alone; nothing without one.
+    #[test]
+    fn projectiles_fired_land_on_their_event_target() {
+        use crate::combat::tests::call;
+        use Value::{Int as I, Object as O};
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let me = world.add(ObjectType::Placeable, "catapult", "c", area, [0.0; 3]);
+        let v = |x: f32| Value::Float(x);
+        let fire = |w: &mut World, kind: i32, target: u32| {
+            let ops = vec![
+                Op::Const(Value::Object(target)),
+                Op::Const(Value::Int(0)),
+                Op::Const(Value::Int(0)),
+                Op::Const(v(0.0)),
+                Op::Const(v(20.0)),
+                Op::Const(v(0.0)),
+                Op::Const(v(0.0)),
+                Op::Const(v(0.0)),
+                Op::Const(v(0.0)),
+                Op::Const(Value::Int(kind)),
+                Op::Action { command: 193, args: 6 },
+                Op::Retn,
+            ];
+            let script = Arc::new(Script::assemble("test", ops));
+            let mut machine = Machine::default();
+            machine.caller = me;
+            let mut f = Functions::new(w);
+            f.data = Some(&Projectiles);
+            machine.run(&script, &mut f).unwrap();
+            match machine.stack() {
+                [Value::Object(id)] => *id,
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(fire(&mut world, 0, me), OBJECT_INVALID);
+        // 20 m at 10 m/s: two seconds.
+        let p = fire(&mut world, 3, me);
+        assert_eq!(call(&mut world, me, 207, &[O(p)]), [I(256)]);
+        assert_eq!(world.get(p).unwrap().area, area);
+        world.now = 1.0;
+        assert!(world.next_due().is_none());
+        world.now = 2.0;
+        let impact = world.next_due().unwrap().event;
+        assert_eq!((impact.kind, impact.creator, impact.target), (29, p, me));
+        assert_eq!(
+            (impact.objects.as_slice(), impact.ints.as_slice()),
+            (&[me][..], &[0, 0, 0][..])
+        );
+        assert_eq!(impact.locations[0].position, [0.0, 20.0, 0.0]);
+        assert!(world.get(p).is_none());
+        // No event target: nothing sent.
+        fire(&mut world, 3, OBJECT_INVALID);
+        world.now = 10.0;
+        assert!(world.next_due().is_none());
+        // A custom event in the default's place.
+        let p = fire(&mut world, 3, me);
+        let custom = call(&mut world, me, 106, &[I(1234)]);
+        call(&mut world, me, 371, &[O(p), custom[0].clone()]);
+        world.now = 20.0;
+        let impact = world.next_due().unwrap().event;
+        assert_eq!((impact.kind, impact.creator), (1234, p));
+        // Homing: at the target where it stands, (0, 0, 0) its point.
+        let target = world.add(ObjectType::Creature, "t", "t", area, [3.0, 4.0, 0.0]);
+        let ops = vec![
+            Op::Const(O(me)),
+            Op::Const(I(0)),
+            Op::Const(O(target)),
+            Op::Const(v(0.0)),
+            Op::Const(v(0.0)),
+            Op::Const(v(0.0)),
+            Op::Const(I(3)),
+            Op::Action { command: 370, args: 5 },
+            Op::Retn,
+        ];
+        let got = run(&mut world, me, ops);
+        let [O(h)] = got[..] else { panic!("{got:?}") };
+        assert_eq!(world.get(h).unwrap().projectile.as_ref().unwrap().target, target);
+        world.now = 30.0;
+        let impact = world.next_due().unwrap().event;
+        assert_eq!(impact.locations[0].position, [3.0, 4.0, 0.0]);
+    }
+
     #[test]
     fn an_individual_impact_runs_the_calling_script() {
         use crate::combat::tests::call;

@@ -83,7 +83,9 @@ pub struct CommandData {
 /// `StartNextCommand` 0x0073C7D0 ignores the start's answer, and `StepCommands` 0x0073D320 ends a
 /// command with no sub-actions as a success): CommandEquipItem and CommandUnequipItem always (their
 /// start, 0x007421D0, is `mov eax,1`); a move to an object that is not there (0x00746F00); and a
-/// move through places, a fly, a sheathing or a weapon switch by anything not a creature.
+/// move through places, a fly, a sheathing or a weapon switch by anything not a creature; a move to a
+/// location by anything not a creature (its start 0x00745630 adds sub-actions only through the
+/// object's creature cast, lib-agent-2's reading: its bDeactivateAtEnd never read).
 fn starts_empty(world: &World, object: u32, c: &CommandData) -> bool {
     let creature = world
         .get(object)
@@ -91,7 +93,7 @@ fn starts_empty(world: &World, object: u32, c: &CommandData) -> bool {
     match c.kind {
         EQUIP_ITEM | UNEQUIP_ITEM => true,
         MOVE_TO_OBJECT => !creature || c.objects.first().is_none_or(|&t| world.get(t).is_none()),
-        MOVE_TO_POINTS | FLY | SHEATHING | SWITCH_WEAPON_SETS => !creature,
+        MOVE_TO_LOCATION | MOVE_TO_POINTS | FLY | SHEATHING | SWITCH_WEAPON_SETS => !creature,
         _ => false,
     }
 }
@@ -150,6 +152,10 @@ pub const FLAG_RUN: usize = 1;
 /// flags 1 and 10 only); the engine's party follow (follow.rs) leaves such a move alone, where it
 /// retargets its own or a script's (lib-agent-2's party-rules reading).
 pub const FLAG_PLAYER: usize = 6;
+/// CommandMoveToLocation's flag 10, bDeactivateAtEnd (0x0066F080, lib-agent-2's reading): popped only
+/// when the call passes more than 2 arguments, which a compiled call always does here (the
+/// machine checks each call's count against script.ldf's 3).
+pub const FLAG_DEACTIVATE: usize = 10;
 
 impl CommandData {
     /// Its flag `index`, false where none is given.
@@ -305,7 +311,13 @@ impl World {
                 self.command_completed(object, &next, SUCCESSFUL);
                 continue;
             }
-            self.get_mut(object)?.current = Some(next);
+            // A creature's move to a location with bDeactivateAtEnd: the deactivation pending from its
+            // start (0x00745770, its byte +0x421 set after the sub-actions are added), so it answers
+            // inactive while it walks (Object::is_active).
+            let pending = next.kind == MOVE_TO_LOCATION && next.flag(FLAG_DEACTIVATE);
+            let o = self.get_mut(object)?;
+            o.deactivating |= pending;
+            o.current = Some(next);
         }
         self.get(object)?.current.as_ref()
     }
@@ -330,20 +342,12 @@ impl World {
     }
 
     /// Ends the object's current command with a status (`COMMAND_SUCCESSFUL`, a failure) and
-    /// sends its script `EVENT_TYPE_COMMAND_COMPLETE`.
+    /// sends its script `EVENT_TYPE_COMMAND_COMPLETE`: the host's arrival or failure, which the
+    /// exe's `StepCommands` ends with `ClearCurrentCommand(result, 1, ...)`, immediate.
     pub fn complete(&mut self, object: u32, status: i32) {
         let Some(o) = self.get_mut(object) else { return };
         let Some(done) = o.current.take() else { return };
-        // sf-creatures (#18): CommandMoveToLocation's bDeactivateAtEnd (its int 1): the mover is
-        // made inactive where it arrives, its queue cleared as SetObjectActive(FALSE) clears it.
-        // UT_ExitDestroy leaves by it (the Wilds' first squirrel, pre200tr_squirrel_run; the
-        // camp's gossips). Inferred from script.ldf's signature: the exe's arrival (0x0066F080's
-        // command carried out) is not read.
-        if status == SUCCESSFUL && done.kind == MOVE_TO_LOCATION && done.ints.get(1).is_some_and(|d| *d != 0) {
-            o.active = false;
-            o.commands.clear();
-        }
-        self.command_completed(object, &done, status);
+        self.command_ended(object, &done, status, true);
     }
 
     /// Clears an object's queue and the command under way, which completes as cleared, as the
@@ -353,7 +357,49 @@ impl World {
         let Some(o) = self.get_mut(object) else { return };
         o.commands.clear();
         if let Some(c) = o.current.take() {
-            self.command_completed(object, &c, CLEARED);
+            self.command_ended(object, &c, CLEARED, false);
+        }
+    }
+
+    /// A command taken off as under way ended: `command_completed`, then a pending deactivation
+    /// carried out. Lib-agent-2's reading of the move's end (0x00746D60; MoveToMultiLocations' end
+    /// 0x00746DC0 chains to it): the byte +0x421 is read first, whatever the result (arrival, a
+    /// failure, or a clear's -2); the shared end sends COMMAND_COMPLETE; then, the byte set, the
+    /// direct SetActive(false) (slot +0x140, no animation): the mark cleared, the object made
+    /// inactive and ClearAllCommands(1, 1) run, the rest of its queue dropped; a creature in the
+    /// active party only has its mark cleared (CCCreature 0x006B5D90, IsFollower). A failure also
+    /// stops the creature first (0x006A2A20): the host's walk stops with the failure it reports.
+    /// A stale mark, from an animated SetObjectActive(FALSE), would deactivate at such an end too;
+    /// that animated path is not modelled here, so only a move with the flag sets one.
+    ///
+    /// The order against COMMAND_COMPLETE, which Paragon always queues: on arrival or failure
+    /// (`immediate`) the exe runs the event at once, inside the end and before the deactivation,
+    /// and the deactivation's clear then drops whatever the handler queued. Here the deactivation
+    /// comes first and the handler runs later in the dispatch, so it sees the creature inactive
+    /// (where the exe's sees it active with the mark, which `GetObjectActive` answers FALSE all the
+    /// same) and the commands it queues are dropped after it runs (`deactivated_at_end`,
+    /// events::dispatch); commands other scripts give it in between are kept, as they would come
+    /// after the exe's deactivation. On a clear the exe queues the event and deactivates first, as
+    /// here; whether it delivers that event to the creature now inactive is not read (here it is).
+    pub(crate) fn command_ended(&mut self, object: u32, done: &CommandData, status: i32, immediate: bool) {
+        let pending =
+            matches!(done.kind, MOVE_TO_LOCATION | MOVE_TO_POINTS) && self.get(object).is_some_and(|o| o.deactivating);
+        self.command_completed(object, done, status);
+        if !pending {
+            return;
+        }
+        let member = crate::party::in_party(self, object);
+        let Some(o) = self.get_mut(object) else { return };
+        o.deactivating = false;
+        if member {
+            return;
+        }
+        o.active = false;
+        // ClearAllCommands(1, 1): nothing is under way now; what waits is dropped, silently (its
+        // treatment of queued commands is not read).
+        o.commands.clear();
+        if immediate {
+            self.deactivated_at_end.insert(object, (done.kind, status));
         }
     }
 
@@ -522,9 +568,12 @@ impl Functions<'_> {
             // The queue.
             533 => {
                 let object = m.pop_object()?;
-                let c = self.pop_command(m)?;
+                let mut c = self.pop_command(m)?;
                 let front = m.pop_int()? != 0;
-                m.pop_int()?; // bStatic: not read
+                // The handler overwrites the command's static word with bStatic (0x0066E19B,
+                // commands.md): a constructor's static (Deathblow's, Fly's) holds only when the
+                // script passes TRUE, and UT_ExitDestroy's walk-out is static by it.
+                c.is_static = m.pop_int()? != 0;
                 let behaviour = m.pop_int()?;
                 let added = self.world.get_mut(object).is_some() && c.kind != 0;
                 if added {
@@ -561,7 +610,7 @@ impl Functions<'_> {
                 if o.current.as_ref().is_some_and(|q| q.id == c.id) {
                     if o.current.as_ref().is_some_and(|q| !q.is_static) {
                         let current = o.current.take().expect("checked above");
-                        self.world.command_completed(object, &current, CLEARED);
+                        self.world.command_ended(object, &current, CLEARED, false);
                     }
                 } else if let Some(i) = o.commands.iter().position(|q| q.id == c.id) {
                     o.commands.remove(i);
@@ -632,11 +681,18 @@ impl Functions<'_> {
                 m.push(v);
             }
             559 | 581 => {
+                // CommandMoveToLocation (0x0066F080, lib-agent-2's reading): flag 1 bRunToLocation,
+                // flag 10 bDeactivateAtEnd, no ints in the exe; int 0 holds the run too, where the
+                // host reads it (Paragon's own).
                 let l = self.pop_location(m)?;
-                let ints = if command == 559 {
-                    vec![m.pop_int()?, m.pop_int()?]
+                let (ints, flags) = if command == 559 {
+                    let run = m.pop_int()? != 0;
+                    let deactivate = m.pop_int()? != 0;
+                    let mut flags = vec![false; FLAG_DEACTIVATE + 1];
+                    (flags[FLAG_RUN], flags[FLAG_DEACTIVATE]) = (run, deactivate);
+                    (vec![i32::from(run)], flags)
                 } else {
-                    Vec::new()
+                    (Vec::new(), Vec::new())
                 };
                 let v = self.keep_command(CommandData {
                     kind: if command == 559 {
@@ -645,6 +701,7 @@ impl Functions<'_> {
                         JUMP_TO_LOCATION
                     },
                     ints,
+                    flags,
                     location: Some(l),
                     ..CommandData::default()
                 });
@@ -902,7 +959,7 @@ impl Functions<'_> {
                 let object = m.pop_object()?;
                 let current = self.world.get_mut(object).and_then(|o| o.current.take());
                 if let Some(c) = current {
-                    self.world.command_completed(object, &c, CLEARED);
+                    self.world.command_ended(object, &c, CLEARED, false);
                 }
             }
             562 | 563 => {
@@ -1117,7 +1174,7 @@ impl Functions<'_> {
         let current = if cleared { o.current.take() } else { None };
         let had = o.commands.len() < queued || current.is_some();
         if let Some(c) = current {
-            self.world.command_completed(object, &c, CLEARED);
+            self.world.command_ended(object, &c, CLEARED, false);
         }
         had
     }
@@ -1252,11 +1309,17 @@ mod tests {
         // GetPreviousCommand: the cleared one.
         let previous = call(&mut w, c, 20, &[O(c)]).remove(0);
         assert_eq!(command(&w, &previous).kind, WAIT);
-        // A fly is static: not cleared while under way.
+        // A fly is made static, but AddCommand overwrites that with its bStatic: queued with
+        // FALSE it is cleared while under way, with TRUE it is not.
         let here = call(&mut w, c, 457, &[O(c)]).remove(0);
         let fly = call(&mut w, c, 811, &[here]).remove(0);
         assert!(command(&w, &fly).is_static);
         add(&mut w, c, &fly);
+        w.start_next(c);
+        call(&mut w, c, 535, &[O(c), fly.clone()]);
+        assert!(w.idle(c));
+        assert_eq!(completions(&mut w), [(FLY, CLEARED)]);
+        call(&mut w, c, 533, &[O(c), fly.clone(), I(0), I(1), I(0)]);
         w.start_next(c);
         call(&mut w, c, 535, &[O(c), fly]);
         assert_eq!(w.get(c).unwrap().current.as_ref().map(|c| c.kind), Some(FLY));

@@ -15,11 +15,59 @@ use crate::machine::Machine;
 use crate::value::{OBJECT_INVALID, Value};
 use crate::world::ObjectType;
 
+/// A sound function's request for the host's audio (DAOLib dev/script_commands/sounds.md),
+/// queued in `Interface::sounds` in the order made; the host takes them.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SoundRequest {
+    /// PlaySound (0x0065CEB0): an FMOD event path started once at the position its object had at
+    /// the call (it does not follow the object); an unknown event fails silently.
+    Play {
+        event: String,
+        area: u32,
+        position: [f32; 3],
+    },
+    /// StopSound (0x00651190): every instance PlaySound started whose full path (the event's group
+    /// path and name) equals it, exactly; a sound object's own event is not among them.
+    Stop { event: String },
+    /// SetMusicIntensity (0x0065D070): the music event's parameter (its +0x8C), the transition 0;
+    /// nothing where no music event plays. SetMusicVolumeStateByTag writes the same parameter;
+    /// the last writer wins.
+    MusicIntensity(f32),
+    /// SetMusicVolumeStateByTag (0x0065D1B0): a music-volume trigger's state changed; applied
+    /// to the music event at once (with the trigger's transition) only while the player is in
+    /// the trigger, else when the player enters it.
+    MusicVolumeState { trigger: u32, state: i32 },
+    /// A sound object's event started (again, if it plays: no check), at its position with its
+    /// area's reverb there (PlaySoundObject, ActivateSoundByTag); nothing where it has no event
+    /// instance (not in the world).
+    StartObject(u32),
+    /// A sound object's event stopped (StopSoundObject, ActivateSoundByTag).
+    StopObject(u32),
+    /// PlaySoundSet (0x006624C0): a line of a creature's soundset, for the host to choose and
+    /// play as the backend does (0x006B5740): see `Interface::sounds`.
+    SoundSet {
+        creature: u32,
+        entry: i32,
+        probability: f32,
+    },
+}
+
+/// A sound object's Active (+0x4A0, the template's `Active`, saved) and playing (+0x4A1) flags,
+/// keys in its `Object.state`. Active is taken as 1 where the host gives none.
+pub const SOUND_ACTIVE: &str = "sound_active";
+pub const SOUND_PLAYING: &str = "sound_playing";
+/// A trigger that is a music-volume trigger (`CCTriggerAudioMusicVolume`), where the host says
+/// so (1), and its music state (+0x510), keys in its `Object.state`.
+pub const MUSIC_VOLUME_TRIGGER: &str = "music_volume_trigger";
+pub const MUSIC_VOLUME_STATE: &str = "music_volume_state";
+
 /// What the interface and the game's meta functions keep, in the world.
 #[derive(Clone, Debug)]
 pub struct Interface {
     /// `SetGameMode`'s `GM_*` (script.ldf), `GM_EXPLORE` (0) at first.
     pub game_mode: i32,
+    /// The mode the last switch left (the mode controller's +0x88), GM_INVALID (-1) before any.
+    pub previous_game_mode: i32,
     /// `SetTrainingMode`'s mode, 0 for off.
     pub training_mode: i32,
     /// The plot `SetStoryPlot` named the story's, empty for none.
@@ -55,12 +103,27 @@ pub struct Interface {
     pub cheat_used: bool,
     pub completion: f32,
     pub paused: bool,
+    /// The sound functions' requests to the host's audio, in order, until the host takes them.
+    /// A soundset line (`SoundRequest::SoundSet`) is chosen by the host as the exe's backend does
+    /// (0x006B5740, sounds.md): COMBAT DEATH (18) forced, any other not while the creature speaks;
+    /// the creature's soundset's `sst_<name>` Count by entry and `sse_<name>` StrID at row
+    /// entry*100 + variation, a shuffle bag per soundset and entry when Count > 1; the probability
+    /// the override where not 0, else ss_types' Probability (times ss_probabilitymodif's at the
+    /// Count where BUseProbablityModifier is set), played when at least (rand(100) + 1) / 100.
+    pub sounds: Vec<SoundRequest>,
+    /// The store OpenStore last opened, for the host's store GUI (the full-screen GUI `Store`).
+    pub store: Option<u32>,
+    /// SetPartyPickerStage's area (the party picker's stage, `.are` added) and table: the module's
+    /// +0x350 and +0x36C, `char_stage` and `partypicker` at first.
+    pub party_picker_area: String,
+    pub party_picker_table: String,
 }
 
 impl Default for Interface {
     fn default() -> Self {
         Self {
             game_mode: 0,
+            previous_game_mode: -1,
             training_mode: 0,
             story_plot: String::new(),
             max_level: 25,
@@ -82,6 +145,10 @@ impl Default for Interface {
             cheat_used: false,
             completion: 0.0,
             paused: false,
+            sounds: Vec::new(),
+            store: None,
+            party_picker_area: "char_stage".into(),
+            party_picker_table: "partypicker".into(),
         }
     }
 }
@@ -99,12 +166,9 @@ const NOTHING_YET: &[(u16, u8)] = &[
     (321, 2), // SetDeathHint: no death screen
     (696, 3), // WorldMapStartTravelling: no travel or random encounters yet
     (697, 0), // WorldMapCompleteRandomEncounter
-    (477, 2), // PlaySound: no sound yet
-    (480, 1), // PlaySoundObject
-    (481, 1), // StopSoundObject
     (182, 2), // SetSoundSet
-    (488, 2), // SetMusicVolumeStateByTag: no music yet
-    (486, 1), // SetMusicIntensity
+    // PlayMusic and StopMusic: one handler (0x0065CFD0) that pops the name and does nothing
+    // (sounds.md); music is the area's and its music-volume triggers'.
     (484, 1), // PlayMusic
     (332, 0), // RevealCurrentMap: no area map yet
     (309, 0), // OpenFadeMap
@@ -125,8 +189,7 @@ const NOTHING_YET: &[(u16, u8)] = &[
     (848, 2), // HighlightGuiElement
     (849, 1), // SetZoomLevel: the camera is Paragon's own
     (329, 2), // LockQuickslotBar: no quickbar
-    (478, 1), // StopSound: no sound yet
-    (485, 1), // StopMusic: no music yet
+    (485, 1), // StopMusic
     (361, 1), // SetLoadImage: no loading screen
     (619, 0), // ShowAllCodexEntries: no codex yet
     (850, 1), // RemoveQuest: no journal yet
@@ -137,7 +200,6 @@ const NOTHING_YET: &[(u16, u8)] = &[
     (791, 6), // AddGeneralScoreboardEntry: the scoreboards are shown by no GUI, read by no getter
     (792, 4), // SetChampionshipScoreboardEntry
     (793, 4), // SetTournamentScoreboardEntry
-    (858, 2), // SetPartyPickerStage: no party picker GUI to stage
     (16, 0),  // DebugSpawnScriptDebugger: no script debugger
     (338, 2), // DEBUG_SendRawInputEvent: no input is faked
     (339, 2), // DEBUG_SetCursorPosition
@@ -147,7 +209,6 @@ const NOTHING_YET: &[(u16, u8)] = &[
 /// named in the log, none being shown.
 const GUIS: &[(u16, u8, &str)] = &[
     (794, 0, "party picker"),            // ShowPartyPickerGUI
-    (447, 1, "store"),                   // OpenStore
     (410, 3, "inventory"),               // OpenInventory
     (779, 1, "chanter's board"),         // ShowChantersGUI
     (355, 1, "crafting"),                // ShowCraftingGUI
@@ -167,7 +228,130 @@ const GUIS: &[(u16, u8, &str)] = &[
     (790, 0, "tournament scoreboard"),   // ShowTournamentScoreboardGUI
 ];
 
+/// The sound functions `sound_function` answers.
+const SOUNDS: &[u16] = &[477, 478, 480, 481, 486, 487, 488, 479];
+
 impl Functions<'_> {
+    /// The objects of a kind and a tag in the controlled creature's area, as the exe walks that
+    /// area's object list for ActivateSoundByTag and SetMusicVolumeStateByTag (sounds.md); the
+    /// tag compared exactly (inferred: a plain string compare). None with no controlled creature.
+    fn in_players_area(&self, kind: ObjectType, tag: &str) -> Vec<u32> {
+        let Some(area) = self.world.get(crate::party::controlled(self.world)).map(|o| o.area) else {
+            return Vec::new();
+        };
+        self.world
+            .ids()
+            .into_iter()
+            .filter(|&id| {
+                self.world
+                    .get(id)
+                    .is_some_and(|o| o.kind == kind && o.area == area && o.tag == tag)
+            })
+            .collect()
+    }
+
+    /// A sound function (DAOLib dev/script_commands/sounds.md): what it changes kept on the
+    /// objects, what the audio should do queued for the host (`Interface::sounds`). None fails the
+    /// script.
+    fn sound_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+        let mut queue = Vec::new();
+        match command {
+            477 => {
+                // PlaySound: at the object's position now; nothing for no object, an area, the
+                // module or the party (not CCObjects), or an empty name.
+                let o = m.pop_object()?;
+                let event = m.pop_string()?.to_string();
+                if let Some(x) = self
+                    .world
+                    .get(o)
+                    .filter(|x| !matches!(x.kind, ObjectType::Area | ObjectType::Module | ObjectType::Party))
+                    && !event.is_empty()
+                {
+                    queue.push(SoundRequest::Play {
+                        event,
+                        area: x.area,
+                        position: x.position,
+                    });
+                }
+            }
+            478 => {
+                let event = m.pop_string()?.to_string();
+                queue.push(SoundRequest::Stop { event });
+            }
+            480 | 481 => {
+                // PlaySoundObject (0x0065BD40), StopSoundObject (0x0065BD90): a sound object's
+                // playing flag, its Active left as it is (so not saved as on; and an Active sound
+                // stopped this way the sound object's tick may start again: the host's).
+                let o = m.pop_object()?;
+                let play = command == 480;
+                if let Some(x) = self.world.get_mut(o).filter(|x| x.kind == ObjectType::Sound) {
+                    x.state.insert(SOUND_PLAYING, play.into());
+                    queue.push(if play {
+                        SoundRequest::StartObject(o)
+                    } else {
+                        SoundRequest::StopObject(o)
+                    });
+                }
+            }
+            486 => {
+                let intensity = m.pop_int()?;
+                queue.push(SoundRequest::MusicIntensity(intensity as f32));
+            }
+            487 => {
+                // ActivateSoundByTag (0x0065D0C0 over 0x007C2190): each sound object of the tag in
+                // the controlled creature's area given Active, any non-zero as 1, and played or
+                // stopped where that changes it; the same value again restarts nothing. Sound
+                // objects of other areas are not touched.
+                let tag = m.pop_string()?;
+                let active = m.pop_int()? != 0;
+                for id in self.in_players_area(ObjectType::Sound, &tag) {
+                    let Some(x) = self.world.get_mut(id) else { continue };
+                    if (x.state.get(SOUND_ACTIVE).copied().unwrap_or(1) != 0) == active {
+                        continue;
+                    }
+                    x.state.insert(SOUND_ACTIVE, active.into());
+                    x.state.insert(SOUND_PLAYING, active.into());
+                    queue.push(if active {
+                        SoundRequest::StartObject(id)
+                    } else {
+                        SoundRequest::StopObject(id)
+                    });
+                }
+            }
+            488 => {
+                // SetMusicVolumeStateByTag (0x0065D1B0 over 0x00799350): each music-volume
+                // trigger of the tag in the controlled creature's area given the state, unchecked.
+                let tag = m.pop_string()?;
+                let state = m.pop_int()?;
+                for id in self.in_players_area(ObjectType::Trigger, &tag) {
+                    let Some(x) = self.world.get_mut(id) else { continue };
+                    if x.state.get(MUSIC_VOLUME_TRIGGER).copied().unwrap_or(0) == 0 {
+                        continue;
+                    }
+                    x.state.insert(MUSIC_VOLUME_STATE, state);
+                    queue.push(SoundRequest::MusicVolumeState { trigger: id, state });
+                }
+            }
+            _ => {
+                // PlaySoundSet (0x006624C0): a creature alone; fProbabilityOverride 0 for the
+                // tables' probability. Whether a GUI stage's stand-in speaks it instead is the
+                // host's.
+                let o = m.pop_object()?;
+                let entry = m.pop_int()?;
+                let probability = m.pop_float()?;
+                if self.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature) {
+                    queue.push(SoundRequest::SoundSet {
+                        creature: o,
+                        entry,
+                        probability,
+                    });
+                }
+            }
+        }
+        self.world.interface.sounds.extend(queue);
+        Ok(())
+    }
+
     /// An interface, sound or meta function by its number (one `arity` lists).
     pub(crate) fn interface_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         if command == 801 {
@@ -278,6 +462,22 @@ impl Functions<'_> {
             self.world.cutscene_replacements = replacements;
             return Ok(());
         }
+        if command == 362 {
+            // ShowStartMenu (0x0066A5A0, DAOLib dev/script_commands/game_modes.md): the game
+            // unpaused, then GM_PREGAME (8) asked for, unforced; the switch unloads the module
+            // (inferred). The main menu, the credits it shows first with bShowCredits (GUI scene
+            // 62), the music's flag, a pending module's load in its place and the telemetry are
+            // the host's, which has none of them: the request is named in the log.
+            let credits = m.pop_int()? != 0;
+            self.world.interface.paused = false;
+            self.world.set_game_mode(8, false);
+            self.log.push(if credits {
+                "gui: start menu, credits first".to_owned()
+            } else {
+                "gui: start menu".to_owned()
+            });
+            return Ok(());
+        }
         if let Some(&(_, args, name)) = GUIS.iter().find(|g| g.0 == command) {
             // The first argument, where it is a name, says which (the movie, the cutscene, ...).
             let mut what = String::new();
@@ -291,6 +491,53 @@ impl Functions<'_> {
             } else {
                 format!("gui: {name} {what}")
             });
+            return Ok(());
+        }
+        if SOUNDS.contains(&command) {
+            return self.sound_function(m, command);
+        }
+        if command == 447 {
+            // OpenStore (0x0065A8B0, DAOLib dev/script_commands/stores.md): a store object alone
+            // is sent OpenStoreMessage, which opens the full-screen GUI `Store` (GUI mode, which
+            // pauses) over it; anything else nothing. The GUI, its prices and its buying and
+            // selling are the host's.
+            let store = m.pop_object()?;
+            if self.world.get(store).is_some_and(|o| o.kind == ObjectType::Store) {
+                self.world.interface.store = Some(store);
+                self.log.push("gui: store".into());
+            }
+            return Ok(());
+        }
+        if command == 858 {
+            // SetPartyPickerStage (0x0065F8F0, DAOLib dev/script_commands/plotman.md): the stage
+            // area's name, then the table's, into the module, unchecked. The party picker's GUI
+            // and stage are the host's.
+            let area = m.pop_string()?.to_string();
+            let table = m.pop_string()?.to_string();
+            self.world.interface.party_picker_area = area;
+            self.world.interface.party_picker_table = table;
+            return Ok(());
+        }
+        if command == 750 {
+            // SetStoryPlot (0x00663DA0, plotman.md): the plot's resref, by GUID or resref, as the
+            // journal's story plot; "" for a plot not known, which clears it.
+            let plot = m.pop_string()?;
+            let resref = self.plot(&plot).map(|p| p.resref.clone()).unwrap_or_default();
+            self.world.interface.story_plot = resref;
+            return Ok(());
+        }
+        if command == 307 {
+            // SetLocName (0x00664440, DAOLib dev/script_commands/bio_appearance.md): the object's
+            // name attribute (+0xD4) given the string id with its text empty, so a name SetName
+            // gave it is gone; the strref is not checked. Nothing for no object. Inferred: that
+            // GetNameStrref reads the same attribute's id.
+            let o = m.pop_object()?;
+            let id = m.pop_int()?;
+            if let Some(x) = self.world.get_mut(o) {
+                x.strings.remove("name");
+                x.state.insert("name_strref", id);
+                self.world.interface.names.insert(o, id);
+            }
             return Ok(());
         }
         let ui = &mut self.world.interface;
@@ -345,7 +592,6 @@ impl Functions<'_> {
                 m.push(Value::String(Arc::from("")));
             }
             842 => ui.training_mode = m.pop_int()?,
-            750 => ui.story_plot = m.pop_string()?.to_string(),
             760 => {
                 let o = m.pop_object()?;
                 if m.pop_int()? != 0 {
@@ -431,22 +677,6 @@ impl Functions<'_> {
             }
             627 => ui.cheat_used = true,
             188 => ui.paused = m.pop_int()? != 0,
-            307 => {
-                let o = m.pop_object()?;
-                let id = m.pop_int()?;
-                ui.names.insert(o, id);
-            }
-            487 => {
-                // ActivateSoundByTag: every sound object of the tag made active or not.
-                let tag = m.pop_string()?;
-                let active = m.pop_int()? != 0;
-                let ids: Vec<u32> = (0..).map_while(|n| self.world.by_tag(&tag, n)).collect();
-                for id in ids {
-                    if let Some(o) = self.world.get_mut(id).filter(|o| o.kind == ObjectType::Sound) {
-                        o.active = active;
-                    }
-                }
-            }
             // GetTime: the game's clock in seconds (the scripts' AI timers count seconds).
             705 => m.push(Value::Int(self.world.now as i32)),
             // GetPlayTime: this playthrough's seconds; the session's until saves are kept.
@@ -553,6 +783,11 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
     }
     Some(match command {
         840 | 312 | 757 | 387 | 627 | 705 | 830 | 331 | 851 | 189 | 601 | 602 | 836 | 694 => 0,
+        // OpenStore, StopSound, PlaySoundObject, StopSoundObject, SetMusicIntensity
+        447 | 478 | 480 | 481 | 486 => 1,
+        // PlaySound, SetMusicVolumeStateByTag, SetPartyPickerStage
+        477 | 488 | 858 => 2,
+        479 => 3, // PlaySoundSet
         179 | 704 | 530 | 842 | 750 | 633 | 384 | 311 | 653 | 755 | 756 | 752 | 616 | 603 | 638 | 629 | 844 | 188
         | 828 | 310 | 650 | 618 | 831 => 1,
         809 | 747 | 760 | 385 | 652 | 754 | 617 | 307 | 487 | 357 | 213 | 330 | 649 | 600 | 640 | 857 => 2,
@@ -584,6 +819,26 @@ mod tests {
 
     fn s(text: &str) -> Op {
         Op::Const(Value::String(Arc::from(text)))
+    }
+
+    /// GetGameMode hides FlyCam behind the mode it followed; ShowStartMenu unpauses and asks for
+    /// GM_PREGAME (game_modes.md).
+    #[test]
+    fn flycam_hidden_and_the_start_menu() {
+        let mut world = World::default();
+        world.set_game_mode(1, false);
+        world.set_game_mode(6, false);
+        let mode = vec![Op::Action { command: 529, args: 0 }, Op::Retn];
+        let (_, stack) = run(&mut world, mode.clone());
+        assert_eq!(stack, [Value::Int(1)]);
+        world.set_game_mode(6, true);
+        let (_, stack) = run(&mut world, mode);
+        assert_eq!(stack, [Value::Int(6)]);
+        world.interface.paused = true;
+        let (log, _) = run(&mut world, vec![int(1), Op::Action { command: 362, args: 1 }, Op::Retn]);
+        assert_eq!(log, ["gui: start menu, credits first"]);
+        assert!(!world.interface.paused);
+        assert_eq!(world.interface.game_mode, 8);
     }
 
     #[test]
@@ -696,7 +951,145 @@ mod tests {
         assert_eq!(ui.world_map_locations[&lothering], 2);
         assert_eq!(ui.world_map_player, (map, lothering));
         assert!(ui.world_map_open);
-        assert_eq!(ui.story_plot, "plt_main");
+        // No plots at hand: a plot not known clears the story plot.
+        assert_eq!(ui.story_plot, "");
+    }
+
+    #[test]
+    fn sounds_kept_on_their_objects_and_queued_for_the_host() {
+        let mut world = World::default();
+        let hero = world.hero();
+        let area = world.add(ObjectType::Area, "here", "here", world.module(), [0.0; 3]);
+        world.get_mut(hero).unwrap().area = area;
+        let other = world.add(ObjectType::Area, "other", "other", world.module(), [0.0; 3]);
+        let fire = world.add(ObjectType::Sound, "fire", "fire", area, [1.0, 2.0, 3.0]);
+        let far = world.add(ObjectType::Sound, "fire", "fire", other, [0.0; 3]);
+        let music = world.add(ObjectType::Trigger, "mus", "mus", area, [0.0; 3]);
+        let plain = world.add(ObjectType::Trigger, "mus", "mus", area, [0.0; 3]);
+        world.get_mut(music).unwrap().state.insert(MUSIC_VOLUME_TRIGGER, 1);
+        run(
+            &mut world,
+            vec![
+                // PlaySound(fire, "amb/fire"); PlaySound(fire, ""); StopSound("amb/fire").
+                s("amb/fire"),
+                Op::Const(Value::Object(fire)),
+                Op::Action { command: 477, args: 2 },
+                s(""),
+                Op::Const(Value::Object(fire)),
+                Op::Action { command: 477, args: 2 },
+                s("amb/fire"),
+                Op::Action { command: 478, args: 1 },
+                // ActivateSoundByTag("fire", FALSE) twice: the player's area alone, once.
+                int(0),
+                s("fire"),
+                Op::Action { command: 487, args: 2 },
+                int(0),
+                s("fire"),
+                Op::Action { command: 487, args: 2 },
+                // PlaySoundObject(fire): playing, Active left off.
+                Op::Const(Value::Object(fire)),
+                Op::Action { command: 480, args: 1 },
+                // SetMusicIntensity(3); SetMusicVolumeStateByTag("mus", 2).
+                int(3),
+                Op::Action { command: 486, args: 1 },
+                int(2),
+                s("mus"),
+                Op::Action { command: 488, args: 2 },
+                // PlaySoundSet(hero, 18, 0.0); on a sound object, nothing.
+                Op::Const(Value::Float(0.0)),
+                int(18),
+                Op::Const(Value::Object(hero)),
+                Op::Action { command: 479, args: 3 },
+                Op::Const(Value::Float(0.0)),
+                int(18),
+                Op::Const(Value::Object(fire)),
+                Op::Action { command: 479, args: 3 },
+                Op::Retn,
+            ],
+        );
+        assert_eq!(
+            world.interface.sounds,
+            [
+                SoundRequest::Play {
+                    event: "amb/fire".into(),
+                    area,
+                    position: [1.0, 2.0, 3.0]
+                },
+                SoundRequest::Stop {
+                    event: "amb/fire".into()
+                },
+                SoundRequest::StopObject(fire),
+                SoundRequest::StartObject(fire),
+                SoundRequest::MusicIntensity(3.0),
+                SoundRequest::MusicVolumeState {
+                    trigger: music,
+                    state: 2
+                },
+                SoundRequest::SoundSet {
+                    creature: hero,
+                    entry: 18,
+                    probability: 0.0
+                },
+            ]
+        );
+        let state = |id: u32, key| world.get(id).unwrap().state.get(key).copied();
+        assert_eq!(
+            (state(fire, SOUND_ACTIVE), state(fire, SOUND_PLAYING)),
+            (Some(0), Some(1))
+        );
+        assert_eq!(state(far, SOUND_ACTIVE), None);
+        assert_eq!(
+            (state(music, MUSIC_VOLUME_STATE), state(plain, MUSIC_VOLUME_STATE)),
+            (Some(2), None)
+        );
+    }
+
+    #[test]
+    fn plot_givers_names_stores_and_the_party_picker() {
+        let mut world = World::default();
+        let hero = world.hero();
+        let area = world.get(hero).unwrap().area;
+        let wp = world.add(ObjectType::Waypoint, "wp", "wp", area, [0.0; 3]);
+        let store = world.add(ObjectType::Store, "st", "st", area, [0.0; 3]);
+        world.get_mut(hero).unwrap().strings.insert("name", "Named".into());
+        let (log, _) = run(
+            &mut world,
+            vec![
+                // SetPlotGiver(hero, 2); SetPlotGiver(wp, 1): a creature's, as 1; a waypoint's not.
+                int(2),
+                Op::Const(Value::Object(hero)),
+                Op::Action { command: 751, args: 2 },
+                int(1),
+                Op::Const(Value::Object(wp)),
+                Op::Action { command: 751, args: 2 },
+                // SetLocName(hero, 1234): SetName's name gone.
+                int(1234),
+                Op::Const(Value::Object(hero)),
+                Op::Action { command: 307, args: 2 },
+                // OpenStore(hero): nothing; OpenStore(store).
+                Op::Const(Value::Object(hero)),
+                Op::Action { command: 447, args: 1 },
+                Op::Const(Value::Object(store)),
+                Op::Action { command: 447, args: 1 },
+                // SetPartyPickerStage("stage", "picker").
+                s("picker"),
+                s("stage"),
+                Op::Action { command: 858, args: 2 },
+                Op::Retn,
+            ],
+        );
+        let h = world.get(hero).unwrap();
+        assert_eq!(h.state.get("plot_giver"), Some(&1));
+        assert_eq!(h.strings.get("name"), None);
+        assert_eq!(h.state.get("name_strref"), Some(&1234));
+        assert_eq!(world.get(wp).unwrap().state.get("plot_giver"), None);
+        assert_eq!(log, ["gui: store"]);
+        let ui = &world.interface;
+        assert_eq!(ui.store, Some(store));
+        assert_eq!(
+            (ui.party_picker_area.as_str(), ui.party_picker_table.as_str()),
+            ("stage", "picker")
+        );
     }
 
     #[test]
@@ -714,7 +1107,7 @@ mod tests {
                 s("Hello"),
                 Op::Const(Value::Object(hero)),
                 Op::Action { command: 744, args: 5 },
-                // OpenStore(hero).
+                // OpenStore(hero): not a store, nothing.
                 Op::Const(Value::Object(hero)),
                 Op::Action { command: 447, args: 1 },
                 // PlayMusic("x"): nothing.
@@ -738,7 +1131,7 @@ mod tests {
                 Op::Retn,
             ],
         );
-        assert_eq!(log, ["floaty: Hello", "gui: store"]);
+        assert_eq!(log, ["floaty: Hello"]);
         assert_eq!(
             stack,
             [

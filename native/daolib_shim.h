@@ -430,6 +430,10 @@ extern "C"
     const char *dl_campaign_script(const dl_campaign *campaign);
     const char *dl_campaign_entry_area(const dl_campaign *campaign);
     void dl_campaign_entry(const dl_campaign *campaign, float position[3], float orientation[3]);
+    // The tree's areas, in the tree's order: the area's resref, its tag and its area list (the tag of
+    // the top-level group it is under: "pre01al_kings_camp"; its own for an area at the top).
+    uint32_t dl_campaign_area_count(const dl_campaign *campaign);
+    const char *dl_campaign_area(const dl_campaign *campaign, uint32_t at, const char **tag, const char **list);
     uint32_t dl_campaign_variable_count(const dl_campaign *campaign);
     const char *dl_campaign_variable(const dl_campaign *campaign, uint32_t at, uint8_t *type, uint8_t *kind,
                                      int32_t *integer, float *real, const char **text);

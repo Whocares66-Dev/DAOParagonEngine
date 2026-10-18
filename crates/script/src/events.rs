@@ -140,6 +140,21 @@ pub fn dispatch(world: &mut World, scripts: &mut dyn Scripts, data: Option<&dyn 
             functions.data = data;
             functions.sync_passives(target);
         }
+        // The COMMAND_COMPLETE of a move whose end deactivated its mover (World::command_ended): the
+        // commands its handler gives the mover are dropped after it, as the exe's deactivation,
+        // which follows the handler there, clears them; those it held before are kept.
+        let kept = (kind == crate::commands::COMMAND_COMPLETE
+            && world
+                .deactivated_at_end
+                .get(&target)
+                .is_some_and(|&(k, s)| queued.event.ints.get(..2) == Some(&[k, s][..])))
+        .then(|| {
+            world.deactivated_at_end.remove(&target);
+            world
+                .get(target)
+                .map(|o| o.commands.iter().map(|c| c.id).collect::<Vec<u64>>())
+                .unwrap_or_default()
+        });
         let name = event_script(world, data, target, kind, queued.script.as_deref());
         if gated(world, target, kind) || name.is_empty() {
             continue;
@@ -149,6 +164,11 @@ pub fn dispatch(world: &mut World, scripts: &mut dyn Scripts, data: Option<&dyn 
             event.target = target;
         }
         run_logged(world, scripts, data, &mut done, &name, target, event);
+        if let Some(kept) = kept
+            && let Some(o) = world.get_mut(target)
+        {
+            o.commands.retain(|c| kept.contains(&c.id));
+        }
         if gated(world, target, LISTENER) {
             continue;
         }

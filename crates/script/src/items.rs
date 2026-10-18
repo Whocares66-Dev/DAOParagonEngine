@@ -132,7 +132,7 @@ pub struct ItemData {
 }
 
 impl ItemData {
-    fn of(t: &ItemTemplate) -> Self {
+    pub(crate) fn of(t: &ItemTemplate) -> Self {
         Self {
             base_item: t.base_item,
             material: t.material,
@@ -565,6 +565,16 @@ impl Functions<'_> {
                 && slots & (1 << SLOT_OFFHAND) == 0)
     }
 
+    /// What a creature holds in its active set's main and off hands, by bitm_base's Type (0 for
+    /// an empty hand), and whether the main hand's is two-handed (combat.rs's use conditions); [`Self::hands`] is the same read for the weapon style.
+    pub(crate) fn hand_types(&self, creature: u32) -> (i32, i32, bool) {
+        let set = active_set(self.world, creature);
+        let kind = |i: Option<u32>| i.and_then(|i| self.base_column(i, "Type")).unwrap_or(0);
+        let main = in_slot(self.world, creature, SLOT_MAIN, set);
+        let off = in_slot(self.world, creature, SLOT_OFFHAND, set);
+        (kind(main), kind(off), main.is_some_and(|m| self.two_handed(m)))
+    }
+
     /// The hands' weapons as the exe reads them for a choice by weapon (the active set's main and
     /// off hand, `0x007F4EA0`, set -1; inferred: the active one): each as its bitm_base `Type` and
     /// whether its `EquippableSlots` is 1, the main hand's bit alone (`0x00A664C0`); none for an
@@ -782,6 +792,20 @@ impl Functions<'_> {
             .unwrap_or(OBJECT_INVALID)
     }
 
+    /// An item out of whoever holds it, not destroyed: `ScriptBackend::ForScript_RemoveItem(item,
+    /// -1)`'s take (0x00762100) as `DestroyObject` with no delay makes it (objects.rs), UNEQUIP
+    /// where it was equipped and INVENTORY_REMOVED to the holder, as `remove_item` sends them.
+    pub(crate) fn take_item(&mut self, item: u32) {
+        let (owner, slot) = self.detach(item);
+        if owner == OBJECT_INVALID {
+            return;
+        }
+        if let Some(slot) = slot {
+            self.equip_event(EVENT_UNEQUIP, owner, item, slot);
+        }
+        self.inventory_event(EVENT_INVENTORY_REMOVED, owner, item);
+    }
+
     /// An item out of whoever holds it (UNEQUIP where it was equipped) and destroyed.
     fn remove_and_destroy(&mut self, item: u32) {
         let (owner, slot) = self.detach(item);
@@ -883,6 +907,10 @@ impl Functions<'_> {
                     i.stack = stack;
                     i.droppable = droppable;
                 }
+            }
+            // Its tag given as it is made: registered under it (World::by_tag).
+            if !tag.is_empty() {
+                self.world.register(item);
             }
             self.put_in(target, item);
             self.inventory_event(EVENT_INVENTORY_ADDED, target, item);
@@ -1082,17 +1110,43 @@ impl Functions<'_> {
             }
             return Ok(());
         }
-        // A store's values: kept on it for when stores are played.
+        // A store's values (DAOLib dev/script_commands/stores.md): kept on a store object alone
+        // (the exe's cast slot 20); for anything else a getter answers its default and a setter
+        // does nothing.
+        let store_value = |w: &World, store: u32, key: &str, default: i32| {
+            w.get(store)
+                .filter(|o| o.kind == ObjectType::Store)
+                .map(|o| o.state.get(key).copied().unwrap_or(default))
+        };
+        if matches!(command, 449 | 452 | 313) {
+            let store = m.pop_object()?;
+            let v = if command == 449 {
+                // SetStoreMoney is registered with GetStoreMoney's handler (0x0065A980): it pops
+                // the store, pushes its money and returns, nMoney never popped and nothing set.
+                // The script's stack is then two cells off what its compiler expected, as in the
+                // exe (whose VM does not check the depth). No shipped script calls it.
+                store_value(self.world, store, "store_money", -1).unwrap_or(-1)
+            } else {
+                // GetStoreMarkUp and GetStoreMarkDown share one handler (0x0065AB50) that pushes
+                // the store's MaxBuyPrice (+0x478), not its mark-up or mark-down; 100 for no store.
+                // No shipped script calls either.
+                store_value(self.world, store, "store_max_buy_price", -1).unwrap_or(100)
+            };
+            m.push(Value::Int(v));
+            return Ok(());
+        }
         if let Some(&(_, _, key, default)) = STORES.iter().find(|s| s.0 == command) {
             let store = m.pop_object()?;
-            let v = self.world.get(store).and_then(|o| o.state.get(key)).copied();
-            m.push(Value::Int(v.unwrap_or(default)));
+            let v = store_value(self.world, store, key, default).unwrap_or(default);
+            m.push(Value::Int(v));
             return Ok(());
         }
         if let Some(&(_, _, key, _)) = STORES.iter().find(|s| s.1 == command) {
+            // SetStoreMaxBuyPrice, SetStoreMarkUp, SetStoreMarkDown: the int as given, no clamp;
+            // the prices it enters are the store GUI's (the host's).
             let store = m.pop_object()?;
             let v = m.pop_int()?;
-            if let Some(o) = self.world.get_mut(store) {
+            if let Some(o) = self.world.get_mut(store).filter(|o| o.kind == ObjectType::Store) {
                 o.state.insert(key, v);
             }
             return Ok(());
@@ -1470,18 +1524,29 @@ mod tests {
         use Value::{Int as I, Object as O};
         let mut w = World::default();
         let store = w.add(ObjectType::Store, "store", "store", w.module(), [0.0; 3]);
-        // Infinite money and no price limit, 100% mark-up and mark-down, until set.
+        // Infinite money and no price limit until set.
         assert_eq!(call(&mut w, store, 448, &[O(store)]), [I(-1)]);
         assert_eq!(call(&mut w, store, 450, &[O(store)]), [I(-1)]);
-        assert_eq!(call(&mut w, store, 452, &[O(store)]), [I(100)]);
-        call(&mut w, store, 449, &[O(store), I(500)]);
+        // GetStoreMarkUp and GetStoreMarkDown answer the MaxBuyPrice (0x0065AB50).
+        assert_eq!(call(&mut w, store, 452, &[O(store)]), [I(-1)]);
         call(&mut w, store, 451, &[O(store), I(90)]);
         call(&mut w, store, 453, &[O(store), I(150)]);
         call(&mut w, store, 314, &[O(store), I(25)]);
-        assert_eq!(call(&mut w, store, 448, &[O(store)]), [I(500)]);
         assert_eq!(call(&mut w, store, 450, &[O(store)]), [I(90)]);
-        assert_eq!(call(&mut w, store, 452, &[O(store)]), [I(150)]);
-        assert_eq!(call(&mut w, store, 313, &[O(store)]), [I(25)]);
+        assert_eq!(call(&mut w, store, 452, &[O(store)]), [I(90)]);
+        assert_eq!(call(&mut w, store, 313, &[O(store)]), [I(90)]);
+        let o = w.get(store).unwrap();
+        assert_eq!((o.state["store_markup"], o.state["store_markdown"]), (150, 25));
+        // SetStoreMoney is the getter: the money pushed, nMoney left on the stack, nothing set.
+        assert_eq!(call(&mut w, store, 449, &[O(store), I(500)]), [I(500), I(-1)]);
+        assert_eq!(call(&mut w, store, 448, &[O(store)]), [I(-1)]);
+        // Anything not a store: the defaults, and nothing kept.
+        let chest = w.add(ObjectType::Placeable, "chest", "chest", w.module(), [0.0; 3]);
+        call(&mut w, store, 451, &[O(chest), I(7)]);
+        assert!(w.get(chest).unwrap().state.is_empty());
+        assert_eq!(call(&mut w, store, 450, &[O(chest)]), [I(-1)]);
+        assert_eq!(call(&mut w, store, 452, &[O(chest)]), [I(100)]);
+        assert_eq!(call(&mut w, store, 313, &[O(OBJECT_INVALID)]), [I(100)]);
         // No item: no sub-items, no stack, cannot be used.
         assert_eq!(
             call(&mut w, store, 821, &[O(OBJECT_INVALID)]),

@@ -202,6 +202,104 @@ impl Functions<'_> {
         self.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature)
     }
 
+    /// Whether a creature could take an ability, as `CCCreatureStats` 0x0071BEF0 answers
+    /// IsAbilityAvailable (DAOLib dev/script_commands/stats.md): the ability has an abi_base row;
+    /// the creature's level (property 15) is at least its PrereqLevel; it has the PrereqAbility,
+    /// where one is named; the PrereqAttribute's total is at least the PrereqAttValue, where one
+    /// is named (the record's fields named by the load order, inferred). Whether it has the
+    /// ability already is not asked. Not made: the talents of a combat-training GUI type
+    /// (guitypes' CombatTraining) against the rank in it, the record's column for that (+0x1F8)
+    /// not being found; and the exe's 0 for a creature with no interface ability holder
+    /// (stats+0x1B4, inferred: those outside the party's ability GUI). With no tables at hand
+    /// there is no row, so FALSE.
+    fn ability_available(&mut self, o: u32, ability: i32) -> bool {
+        let Some(d) = self.data else { return false };
+        let column = |c: &str| d.m2da_int(1, c, ability, "");
+        if column("AbilityType").is_none() {
+            return false;
+        }
+        let level = self.property(o, 15, TOTAL).unwrap_or(0.0);
+        if level < column("PrereqLevel").unwrap_or(0) as f32 {
+            return false;
+        }
+        let needs = column("PrereqAbility").unwrap_or(0);
+        if needs != 0 && !self.world.get(o).is_some_and(|c| c.abilities.contains(&needs)) {
+            return false;
+        }
+        let attribute = column("PrereqAttribute").unwrap_or(0);
+        attribute == 0
+            || self.property(o, attribute, TOTAL).unwrap_or(0.0) >= column("PrereqAttValue").unwrap_or(0) as f32
+    }
+
+    /// Whether a creature meets an ability's use conditions, as `CCCreatureStats` 0x0071C310
+    /// tests them for CanUseConditionedAbility (DAOLib dev/script_commands/abilities.md): those of
+    /// abi_base's Conditions also in `asked`; none, TRUE. The weapon bits (melee 0x1, shield 0x2,
+    /// ranged 0x4, dual weapons 0x40, two-handed 0x80) by the active set's main and off hand
+    /// items' bitm_base Type (the item's class, +0x6E0, inferred to be it: 2 melee, 3 shield, 6
+    /// ranged): ranged a ranged main hand, deciding alone; melee a melee weapon in either hand or
+    /// an empty main hand; shield one in the off hand; dual a melee weapon in each; two-handed a
+    /// two-handed melee weapon, failing at once. The bits each overwrite one flag, so the last
+    /// tested decides (the order taken is the bits', inferred: melee and shield give shield's
+    /// answer, as read). The class bits (warrior 0x800, mage 0x200, rogue 0x400), when any is
+    /// asked, need CurrentClass's (property 27) bit, another class passing. The mode bit (0x10)
+    /// needs Condition_Mode's modal ability on (inferred: 0x0066DD60 not read). Not made: the
+    /// appearance group (0x100, Condition_AppGroup against 0x0071A210's group, not read), which
+    /// passes; behind the target (0x8) the exe does not test either (the scripts do).
+    fn conditions_met(&mut self, o: u32, ability: i32, asked: i32) -> bool {
+        let column = |f: &Self, c: &str| f.data.and_then(|d| d.m2da_int(1, c, ability, "")).unwrap_or(0);
+        let mask = column(self, "Conditions") & asked;
+        if mask == 0 {
+            return true;
+        }
+        if mask & 0xC7 != 0 {
+            let (main, off, two_handed) = self.hand_types(o);
+            let melee = |t: i32| t == 2;
+            let ok = if mask & 0x4 != 0 {
+                main == 6
+            } else {
+                let mut ok = true;
+                if mask & 0x1 != 0 {
+                    ok = melee(main) || melee(off) || main == 0;
+                }
+                if mask & 0x2 != 0 {
+                    ok = off == 3;
+                }
+                if mask & 0x40 != 0 {
+                    ok = melee(main) && melee(off);
+                }
+                if mask & 0x80 != 0 {
+                    if !(melee(main) && two_handed) {
+                        return false;
+                    }
+                    ok = true;
+                }
+                ok
+            };
+            if !ok {
+                return false;
+            }
+        }
+        if mask & 0xE00 != 0 {
+            let class = self.property(o, 27, TOTAL).unwrap_or(0.0) as i32;
+            let needs = match class {
+                1 => 0x800,
+                2 => 0x200,
+                3 => 0x400,
+                _ => 0,
+            };
+            if needs != 0 && mask & needs == 0 {
+                return false;
+            }
+        }
+        if mask & 0x10 != 0 {
+            let mode = column(self, "Condition_Mode");
+            if mode != 0 && !self.world.get(o).is_some_and(|c| c.creature.modal.contains(&mode)) {
+                return false;
+            }
+        }
+        true
+    }
+
     /// Whether a creature has a tactic at `index`, counted from 1 to its number of tactics (the
     /// exe's entry by index, 0x007ADCF0, takes index - 1 unsigned).
     fn has_tactic(&self, o: u32, index: i32) -> bool {
@@ -225,12 +323,12 @@ impl Functions<'_> {
     }
 
     /// Whether a creature perceives a hostile, living one.
+    /// Whether a creature perceives a hostile (0x006AC230, get_nearest.md): each of its perception
+    /// list asked `IsObjectHostile`, with no test of death or activity, so one that died counts
+    /// until perception drops it. Nothing is updated.
     fn perceives_hostiles(&self, o: u32) -> bool {
-        self.creature_data(o).is_some_and(|c| {
-            c.perceived
-                .iter()
-                .any(|&p| self.world.get(p).is_some_and(|p| !p.dead) && hostile_to(self.world, o, p))
-        })
+        self.creature_data(o)
+            .is_some_and(|c| c.perceived.iter().any(|&p| hostile_to(self.world, o, p)))
     }
 
     fn tactic(&self, o: u32, index: i32) -> Tactic {
@@ -245,38 +343,76 @@ impl Functions<'_> {
         match command {
             // Properties.
             233 => {
-                // GetHealth: -1 for no object.
+                // GetHealth (0x0065A1E0, the object's slot +0x120; DAOLib
+                // dev/script_commands/stats.md): a creature's health's current, truncated; a
+                // placeable's health (+0x66C, as SetPlaceableHealth keeps it); a waypoint's slot
+                // answers 1; every other object, and no object, -1.
                 let o = m.pop_object()?;
-                let v = self.property(o, HEALTH, CURRENT).map_or(-1, |v| v as i32);
+                let v = match self.world.get(o).map(|o| o.kind) {
+                    Some(ObjectType::Creature) => self.property(o, HEALTH, CURRENT).map_or(0, |v| v as i32),
+                    Some(ObjectType::Placeable) => self
+                        .world
+                        .get(o)
+                        .map_or(0, |o| o.state.get("health").copied().unwrap_or(0)),
+                    Some(ObjectType::Waypoint) => 1,
+                    _ => -1,
+                };
                 m.push(Value::Int(v));
             }
-            236 | 241 | 245 => {
-                // SetMaxHealth, SetCreatureMaxStamina, SetCreatureMaxMana: the base such that the
-                // total is as asked, the current no more (stamina and mana one property).
+            236 => {
+                // SetMaxHealth (0x0065A330, stats.md): the value sign-extended from its low 16
+                // bits. A creature's slot (0x006AB5B0) sets its health's CURRENT, not its maximum
+                // (script.ldf's "maximum health" is not what the exe does): within its minimum and
+                // its total, the base and modifier untouched. A placeable's (0x00750F70) keeps it as
+                // its maximum (+0x670), its health left as it is. Anything else, nothing.
+                let o = m.pop_object()?;
+                let n = i32::from(m.pop_int()? as i16);
+                match self.world.get(o).map(|o| o.kind) {
+                    Some(ObjectType::Creature) => self.set_property(o, HEALTH, CURRENT, n as f32),
+                    Some(ObjectType::Placeable) => {
+                        if let Some(o) = self.world.get_mut(o) {
+                            o.state.insert(crate::objects::MAX_HEALTH, n);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            241 | 245 => {
+                // SetCreatureMaxStamina, SetCreatureMaxMana (one handler, 0x0066CE90, stats.md):
+                // property 8's SetBase, so the maximum is the value plus WIL's share and the
+                // modifier; the current is pulled down to a lower total, not filled to a higher.
+                // A creature alone.
                 let o = m.pop_object()?;
                 let n = m.pop_int()? as f32;
-                let p = if command == 236 { HEALTH } else { MANA_STAMINA };
-                if let (Some(total), Some(base)) = (self.property(o, p, TOTAL), self.property(o, p, BASE)) {
-                    // The base less what the modifier and the engine's share add to it.
-                    self.set_property(o, p, BASE, n - (total - base));
+                if self.is_creature(o) {
+                    self.set_property(o, MANA_STAMINA, BASE, n);
                 }
             }
             242 | 244 | 238 | 240 => {
-                // GetCreatureMana, GetCreatureMaxMana, GetCreatureStamina, GetCreatureMaxStamina.
+                // GetCreatureMana, GetCreatureMaxMana, GetCreatureStamina, GetCreatureMaxStamina
+                // (0x0066CC30 and 0x0066CDC0, each pair one handler, stats.md): property 8's
+                // current or total, truncated, whatever the class; -1 for anything not a creature.
                 let o = m.pop_object()?;
                 let kind = if command == 242 || command == 238 {
                     CURRENT
                 } else {
                     TOTAL
                 };
-                let v = self.property(o, MANA_STAMINA, kind).map_or(0, |v| v as i32);
+                let v = if self.is_creature(o) {
+                    self.property(o, MANA_STAMINA, kind).map_or(0, |v| v as i32)
+                } else {
+                    -1
+                };
                 m.push(Value::Int(v));
             }
             243 | 239 => {
-                // SetCreatureMana, SetCreatureStamina: one property, one function in the exe.
+                // SetCreatureMana, SetCreatureStamina (one handler, 0x0066CD00, stats.md): property
+                // 8's current, within its minimum and its total; a creature alone.
                 let o = m.pop_object()?;
                 let n = m.pop_int()?;
-                self.set_property(o, MANA_STAMINA, CURRENT, n as f32);
+                if self.is_creature(o) {
+                    self.set_property(o, MANA_STAMINA, CURRENT, n as f32);
+                }
             }
             741 => {
                 // UpdateCreatureProperty: adds to a current or a modifier; the others are not
@@ -288,20 +424,30 @@ impl Functions<'_> {
                 self.update_property(o, p, kind, delta);
             }
             248 => {
+                // GetCreatureAttribute (0x0066D0A0 over GetCreatureProperty's helper 0x0066CF60,
+                // stats.md): the value truncated; -1 for anything not a creature or a value type
+                // outside 1 to 4 (the helper's -1.0).
                 let o = m.pop_object()?;
                 let p = m.pop_int()?;
                 let kind = m.pop_int()?;
-                let v = self.property(o, p, kind).map_or(0, |v| v as i32);
+                let v = if self.is_creature(o) && (TOTAL..=crate::properties::MODIFIER).contains(&kind) {
+                    self.property(o, p, kind).map_or(-1, |v| v as i32)
+                } else {
+                    -1
+                };
                 m.push(Value::Int(v));
             }
             333 => {
-                // ClearCreatureProperties (0x00795C10): each property's base, and a depletable's
-                // current, back to its default, max(Min, 0) (health's Min 1); the modifiers, the
-                // passives' and the items' stats among them, kept (read in the exe by
-                // lib-agent-2, 2026-10-18, lib-agent-2-scalepass.md). No event is raised.
+                // ClearCreatureProperties (0x00795C10 by 0x0066BE50, stats.md): each property of
+                // the main list (ids below 1000) given max(Min, 0) within Max as its base and, a
+                // depletable, its current, as the template load resets them (so health 1,
+                // DamageScale 1, Healing_Effect_Factor 100, not script.ldf's "all else 0"). The
+                // modifiers are kept, ids of 1000 and up untouched; no event, no notice. A creature
+                // alone.
                 let o = m.pop_object()?;
-                if let Some(o) = self.world.get_mut(o) {
-                    o.properties.retain(|&(_, kind), _| kind == crate::properties::MODIFIER);
+                if let Some(o) = self.world.get_mut(o).filter(|o| o.kind == ObjectType::Creature) {
+                    o.properties
+                        .retain(|&(p, kind), _| p >= 1000 || kind == crate::properties::MODIFIER);
                 }
             }
 
@@ -366,19 +512,24 @@ impl Functions<'_> {
                 m.push(Value::Int(yes.into()));
             }
             164 => {
+                // IsPerceivingHostiles (0x006AC230, DAOLib dev/script_commands/get_nearest.md):
+                // any hostile in the creature's perception list; FALSE for anything not a
+                // creature.
                 let o = m.pop_object()?;
-                let yes = self.perceives_hostiles(o);
+                let creature = self.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature);
+                let yes = creature && self.perceives_hostiles(o);
                 m.push(Value::Int(yes.into()));
             }
             165 => {
-                // The creature's party: the player's for a member of it, else itself alone.
+                // IsPartyPerceivingHostiles (0x0062F9F0, get_nearest.md): the creature is only a
+                // gate (FALSE unless it is a creature); the answer is the active party's, whoever
+                // asks: any member perceiving a hostile. The pool outside the party is not asked.
                 let o = m.pop_object()?;
-                let party = if crate::party::in_party(self.world, o) {
-                    crate::party::members(self.world)
-                } else {
-                    vec![o]
-                };
-                let yes = party.into_iter().any(|p| self.perceives_hostiles(p));
+                let creature = self.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature);
+                let yes = creature
+                    && crate::party::members_in_order(self.world)
+                        .into_iter()
+                        .any(|p| self.perceives_hostiles(p));
                 m.push(Value::Int(yes.into()));
             }
             166 => {
@@ -484,27 +635,36 @@ impl Functions<'_> {
                 m.push(Value::Array(INTS, found.into_iter().map(Value::Int).collect()));
             }
             610 => {
-                // Whether a point could be spent on it: its prerequisites (abi_base's and the
-                // class's lists) are not read, so none is offered.
-                m.pop_object()?;
-                m.pop_int()?;
-                m.push(Value::Int(0));
+                // IsAbilityAvailable (0x0065A690 over 0x0071BEF0, stats.md).
+                let o = m.pop_object()?;
+                let ability = m.pop_int()?;
+                let yes = self.is_creature(o) && self.ability_available(o, ability);
+                m.push(Value::Int(yes.into()));
             }
             615 => {
-                // The abilities it has (creature.rs's), by abi_base's (m2da 1) AbilityType and
-                // GUIType where a filter asks and the tables are at hand.
+                // GetAbilityCount (0x0071A2F0, stats.md): the stats keep an ability in its
+                // AbilityType's list (1 talents, 2 spells, 3 skills, 4 item abilities); nType 0
+                // counts the four, 1 to 4 one, any other the talents (0x007199D0's fallback).
+                // nGUIType 0 counts all, another only those of that GUIType; an ability with no
+                // abi_base row is in no list. Anything not a creature, 0.
                 let o = m.pop_object()?;
                 let kind = m.pop_int()?;
                 let gui = m.pop_int()?;
                 let abilities: Vec<i32> = self
                     .world
                     .get(o)
+                    .filter(|o| o.kind == ObjectType::Creature)
                     .map_or(Vec::new(), |o| o.abilities.iter().copied().collect());
+                let types = match kind {
+                    0 => 1..=4,
+                    1..=4 => kind..=kind,
+                    _ => 1..=1,
+                };
                 let data = self.data;
                 let column = |a: i32, c: &str| data.and_then(|d| d.m2da_int(1, c, a, ""));
                 let n = abilities
                     .into_iter()
-                    .filter(|&a| kind == 0 || column(a, "AbilityType") == Some(kind))
+                    .filter(|&a| column(a, "AbilityType").is_some_and(|t| types.contains(&t)))
                     .filter(|&a| gui == 0 || column(a, "GUIType") == Some(gui))
                     .count();
                 m.push(Value::Int(n as i32));
@@ -524,13 +684,13 @@ impl Functions<'_> {
                 m.push(Value::Int(0));
             }
             819 => {
-                // CanUseConditionedAbility: abi_base's conditions (a shield, a melee weapon, ...)
-                // are not checked, nothing being equipped yet, so none holds an ability back: TRUE,
-                // as GetConditionedAbilities (816) turns none off. No shipped script calls it.
-                m.pop_object()?;
-                m.pop_int()?;
-                m.pop_int()?;
-                m.push(Value::Int(1));
+                // CanUseConditionedAbility (0x0066C1F0 over 0x0071C310, DAOLib
+                // dev/script_commands/abilities.md); no shipped script calls it.
+                let o = m.pop_object()?;
+                let ability = m.pop_int()?;
+                let conditions = m.pop_int()?;
+                let yes = self.is_creature(o) && self.conditions_met(o, ability, conditions);
+                m.push(Value::Int(yes.into()));
             }
 
             // Tactics: kept as scripts set them; nothing plays them yet.
@@ -714,16 +874,30 @@ impl Functions<'_> {
                 }
             }
             178 => {
-                // -1 goes back to the original; bSetAsOriginal makes this the original.
+                // SetAppearanceType (0x00674C80, DAOLib dev/script_commands/bio_appearance.md), on
+                // a creature alone: only -1 (back to the original row) or a row above 0, taken as
+                // its low 16 bits. bSetAsOriginal with a row makes it the original first; the same
+                // row as now changes nothing. The row is not checked against apr_base, and the
+                // racial type is not touched. The model rebuilt, the head morph cleared for a new
+                // row, and the exe's refusal of a row whose ModelType the creature's graphics
+                // object cannot take, are the host's.
                 let o = m.pop_object()?;
                 let id = m.pop_int()?;
                 let as_original = m.pop_int()? != 0;
-                if let Some(o) = self.world.get_mut(o) {
-                    let original = *o.creature.original_appearance.get_or_insert(o.appearance);
-                    o.appearance = if id == -1 { original } else { id };
-                    if as_original {
-                        o.creature.original_appearance = Some(o.appearance);
+                if !(id == -1 || id > 0) {
+                    return Ok(());
+                }
+                let row = id & 0xFFFF;
+                if let Some(o) = self.world.get_mut(o).filter(|o| o.kind == ObjectType::Creature) {
+                    let original = o.creature.original_appearance.get_or_insert(o.appearance);
+                    if as_original && id > 0 {
+                        *original = row;
                     }
+                    let original = *original;
+                    if id > 0 && row == o.appearance {
+                        return Ok(());
+                    }
+                    o.appearance = if id == -1 { original } else { row };
                 }
             }
             388 => {
@@ -949,6 +1123,176 @@ pub(crate) mod tests {
 
     use Value::{Float as F, Int as I, Object as O};
 
+    /// abi_base (m2da 1) as the ability tests need it: 100 a talent (GUIType 5) at level 3 and
+    /// STR 12, conditioned on melee and shield; 101 a spell (GUIType 6) after 100, for a warrior or
+    /// a mage; 102 an item ability conditioned on modal ability 200. 103 has no row.
+    struct AbilityRows;
+
+    impl crate::game::Data for AbilityRows {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            if table != 1 {
+                return None;
+            }
+            let cells: &[(&str, i32)] = match row {
+                100 => &[
+                    ("AbilityType", 1),
+                    ("GUIType", 5),
+                    ("PrereqLevel", 3),
+                    ("PrereqAttribute", 1),
+                    ("PrereqAttValue", 12),
+                    ("Conditions", 0x3),
+                ],
+                101 => &[
+                    ("AbilityType", 2),
+                    ("GUIType", 6),
+                    ("PrereqAbility", 100),
+                    ("Conditions", 0xA00),
+                ],
+                102 => &[("AbilityType", 4), ("Conditions", 0x10), ("Condition_Mode", 200)],
+                _ => return None,
+            };
+            Some(cells.iter().find(|c| c.0 == column).map_or(0, |c| c.1))
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        /// properties.gda's Type for STR, health and the level.
+        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+            let kind = match (table, column, row) {
+                (98, "Type", 1) => "ATTRIBUTE",
+                (98, "Type", 7) => "DEPLETABLE",
+                (98, "Type", 15) => "SIMPLE",
+                _ => return None,
+            };
+            Some(kind.into())
+        }
+    }
+
+    /// `call` with the abilities' table at hand.
+    fn call_abi(world: &mut World, command: u16, args: &[Value]) -> Vec<Value> {
+        let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
+        ops.push(Op::Action {
+            command,
+            args: args.len() as u8,
+        });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        let mut f = Functions::new(world);
+        f.data = Some(&AbilityRows);
+        machine.run(&script, &mut f).unwrap();
+        machine.stack().to_vec()
+    }
+
+    #[test]
+    fn abilities_available_counted_removed_and_conditioned() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        // IsAbilityAvailable: level 3 and STR 12 for 100; 100 had for 101; a row needed.
+        assert_eq!(call_abi(&mut w, 610, &[O(c), I(100)]), [I(0)]);
+        call(&mut w, c, 740, &[O(c), I(15), F(3.0), I(BASE)]);
+        assert_eq!(call_abi(&mut w, 610, &[O(c), I(100)]), [I(0)]);
+        call(&mut w, c, 740, &[O(c), I(1), F(12.0), I(BASE)]);
+        assert_eq!(call_abi(&mut w, 610, &[O(c), I(100)]), [I(1)]);
+        assert_eq!(call_abi(&mut w, 610, &[O(c), I(101)]), [I(0)]);
+        w.get_mut(c).unwrap().abilities.extend([100, 101, 102, 103]);
+        assert_eq!(call_abi(&mut w, 610, &[O(c), I(101)]), [I(1)]);
+        assert_eq!(call_abi(&mut w, 610, &[O(c), I(103)]), [I(0)]);
+        assert_eq!(call_abi(&mut w, 610, &[O(OBJECT_INVALID), I(100)]), [I(0)]);
+        // GetAbilityCount: no row, no list; another type counts the talents.
+        let count = |w: &mut World, kind, gui| call_abi(w, 615, &[O(c), I(kind), I(gui)]);
+        assert_eq!(count(&mut w, 0, 0), [I(3)]);
+        assert_eq!(count(&mut w, 1, 0), [I(1)]);
+        assert_eq!(count(&mut w, 4, 0), [I(1)]);
+        assert_eq!(count(&mut w, 9, 0), [I(1)]);
+        assert_eq!(count(&mut w, 0, 6), [I(1)]);
+        // CanUseConditionedAbility: melee and shield come to shield's answer, none held.
+        let can = |w: &mut World, ability, asked| call_abi(w, 819, &[O(c), I(ability), I(asked)]);
+        assert_eq!(can(&mut w, 100, -1), [I(0)]);
+        assert_eq!(can(&mut w, 100, 0x1), [I(1)]);
+        assert_eq!(can(&mut w, 100, 0x4), [I(1)]);
+        // A rogue may not use the warrior's or mage's; a mage may.
+        call(&mut w, c, 740, &[O(c), I(27), F(3.0), I(BASE)]);
+        assert_eq!(can(&mut w, 101, -1), [I(0)]);
+        call(&mut w, c, 740, &[O(c), I(27), F(2.0), I(BASE)]);
+        assert_eq!(can(&mut w, 101, -1), [I(1)]);
+        // The mode's modal ability on.
+        assert_eq!(can(&mut w, 102, -1), [I(0)]);
+        w.get_mut(c).unwrap().creature.modal.insert(200);
+        assert_eq!(can(&mut w, 102, -1), [I(1)]);
+        assert_eq!(call_abi(&mut w, 819, &[O(OBJECT_INVALID), I(103), I(-1)]), [I(0)]);
+        // RemoveAbility: an item ability and one with no row are kept.
+        for a in [102, 103, 101] {
+            call_abi(&mut w, 254, &[O(c), I(a)]);
+        }
+        let mut left: Vec<i32> = w.get(c).unwrap().abilities.iter().copied().collect();
+        left.sort_unstable();
+        assert_eq!(left, [100, 102, 103]);
+        // GetCreaturePropertyType: the store's class; 0 for a property it has not, or no creature.
+        let area = w.get(c).unwrap().area;
+        let p = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+        let kind = |w: &mut World, o, property| call_abi(w, 739, &[O(o), I(property)]);
+        assert_eq!(kind(&mut w, c, 1), [I(1)]);
+        assert_eq!(kind(&mut w, c, 15), [I(2)]);
+        assert_eq!(kind(&mut w, c, 7), [I(3)]);
+        assert_eq!(kind(&mut w, c, 99), [I(0)]);
+        assert_eq!(kind(&mut w, p, 7), [I(0)]);
+    }
+
+    #[test]
+    fn appearance_gender_race_gore_and_death_effect() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let area = w.get(c).unwrap().area;
+        let p = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+        let wp = w.add(ObjectType::Waypoint, "w", "w", area, [0.0; 3]);
+        // SetAppearanceType: -1 or a row above 0, its low 16 bits.
+        call(&mut w, c, 178, &[O(c), I(42), I(0)]);
+        assert_eq!(call(&mut w, c, 150, &[O(c)]), [I(42)]);
+        call(&mut w, c, 178, &[O(c), I(0), I(0)]);
+        call(&mut w, c, 178, &[O(c), I(-2), I(0)]);
+        assert_eq!(call(&mut w, c, 150, &[O(c)]), [I(42)]);
+        call(&mut w, c, 178, &[O(c), I(-1), I(0)]);
+        assert_eq!(call(&mut w, c, 150, &[O(c)]), [I(0)]);
+        call(&mut w, c, 178, &[O(c), I(7), I(1)]);
+        call(&mut w, c, 178, &[O(c), I(65536 + 9), I(0)]);
+        assert_eq!(call(&mut w, c, 150, &[O(c)]), [I(9)]);
+        call(&mut w, c, 178, &[O(c), I(-1), I(0)]);
+        assert_eq!(call(&mut w, c, 150, &[O(c)]), [I(7)]);
+        // A placeable's row; -1 for a waypoint or nothing; no change but a creature's.
+        w.get_mut(p).unwrap().appearance = 3;
+        call(&mut w, c, 178, &[O(p), I(5), I(0)]);
+        assert_eq!(call(&mut w, c, 150, &[O(p)]), [I(3)]);
+        assert_eq!(call(&mut w, c, 150, &[O(wp)]), [I(-1)]);
+        assert_eq!(call(&mut w, c, 150, &[O(OBJECT_INVALID)]), [I(-1)]);
+        // Gender and race: -1 but for a creature; the race set on a creature alone.
+        assert_eq!(call(&mut w, c, 263, &[O(c)]), [I(1)]);
+        assert_eq!(call(&mut w, c, 263, &[O(p)]), [I(-1)]);
+        assert_eq!(call(&mut w, c, 269, &[O(OBJECT_INVALID)]), [I(-1)]);
+        call(&mut w, c, 270, &[O(p), I(2)]);
+        call(&mut w, c, 270, &[O(c), I(2)]);
+        assert_eq!(call(&mut w, c, 269, &[O(p)]), [I(-1)]);
+        assert_eq!(call(&mut w, c, 269, &[O(c)]), [I(2)]);
+        // Gore: within 0 and 1, a creature's.
+        call(&mut w, c, 720, &[O(c), F(2.5)]);
+        call(&mut w, c, 720, &[O(p), F(0.5)]);
+        assert_eq!(call(&mut w, c, 719, &[O(c)]), [F(1.0)]);
+        assert_eq!(call(&mut w, c, 719, &[O(p)]), [F(0.0)]);
+        // HasDeathEffect: a valid death effect held, not death by health alone.
+        w.get_mut(c).unwrap().dead = true;
+        assert_eq!(call(&mut w, c, 326, &[O(c), I(0)]), [I(0)]);
+        let death = crate::effects::EffectData {
+            duration_type: 6,
+            ..Default::default()
+        };
+        w.get_mut(c).unwrap().effects.push(death.clone());
+        w.get_mut(p).unwrap().effects.push(death);
+        assert_eq!(call(&mut w, c, 326, &[O(c), I(0)]), [I(1)]);
+        assert_eq!(call(&mut w, c, 326, &[O(p), I(0)]), [I(0)]);
+        w.get_mut(c).unwrap().effects[0].invalid = true;
+        assert_eq!(call(&mut w, c, 326, &[O(c), I(1)]), [I(0)]);
+    }
+
     #[test]
     fn health_and_mana() {
         let mut w = World::default();
@@ -956,19 +1300,24 @@ pub(crate) mod tests {
         // GetHealth of nothing is -1; a creature's health 1 before anything sets it (its Min).
         assert_eq!(call(&mut w, c, 233, &[O(OBJECT_INVALID)]), [I(-1)]);
         assert_eq!(call(&mut w, c, 233, &[O(c)]), [I(1)]);
-        // A maximum of 50 does not fill the current (the scripts' spawn does); set, then -20.
-        call(&mut w, c, 236, &[O(c), I(50)]);
-        assert_eq!(call(&mut w, c, 233, &[O(c)]), [I(1)]);
-        call(&mut w, c, 740, &[O(c), I(HEALTH), F(50.0), I(CURRENT)]);
-        assert_eq!(call(&mut w, c, 233, &[O(c)]), [I(50)]);
-        call(&mut w, c, 741, &[O(c), I(HEALTH), F(-20.0), I(CURRENT)]);
+        // SetMaxHealth sets the current, not the maximum (0x006AB5B0): within the total.
+        call(&mut w, c, 740, &[O(c), I(HEALTH), F(50.0), I(BASE)]);
+        call(&mut w, c, 236, &[O(c), I(30)]);
         assert_eq!(call(&mut w, c, 233, &[O(c)]), [I(30)]);
+        assert_eq!(call(&mut w, c, 235, &[O(c)]), [I(50)]);
         assert_eq!(call(&mut w, c, 248, &[O(c), I(HEALTH), I(TOTAL)]), [I(50)]);
+        call(&mut w, c, 236, &[O(c), I(80)]);
+        assert_eq!(call(&mut w, c, 233, &[O(c)]), [I(50)]);
+        // The value's low 16 bits, sign-extended.
+        call(&mut w, c, 236, &[O(c), I(65536 + 20)]);
+        assert_eq!(call(&mut w, c, 233, &[O(c)]), [I(20)]);
+        call(&mut w, c, 741, &[O(c), I(HEALTH), F(10.0), I(CURRENT)]);
+        assert_eq!(call(&mut w, c, 233, &[O(c)]), [I(30)]);
         // GetCreatureProperty (game.rs) reads the same.
         assert_eq!(call(&mut w, c, 738, &[O(c), I(HEALTH), I(CURRENT)]), [F(30.0)]);
-        // A lower maximum takes the current down with it; no current below 0.
-        call(&mut w, c, 236, &[O(c), I(20)]);
-        assert_eq!(call(&mut w, c, 233, &[O(c)]), [I(20)]);
+        // GetCreatureAttribute: -1 for a value type outside 1 to 4.
+        assert_eq!(call(&mut w, c, 248, &[O(c), I(HEALTH), I(5)]), [I(-1)]);
+        // No current below 0.
         call(&mut w, c, 741, &[O(c), I(HEALTH), F(-100.0), I(CURRENT)]);
         assert_eq!(call(&mut w, c, 233, &[O(c)]), [I(0)]);
         // Mana is held to its total: 0 before a maximum is given; stamina is the same property.
@@ -978,6 +1327,36 @@ pub(crate) mod tests {
         call(&mut w, c, 239, &[O(c), I(15)]);
         assert_eq!(call(&mut w, c, 242, &[O(c)]), [I(10)]);
         assert_eq!(call(&mut w, c, 244, &[O(c)]), [I(10)]);
+    }
+
+    #[test]
+    fn health_of_placeables_waypoints_and_the_rest() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let area = w.get(c).unwrap().area;
+        let p = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+        let wp = w.add(ObjectType::Waypoint, "w", "w", area, [0.0; 3]);
+        let item = w.add(ObjectType::Item, "i", "i", area, [0.0; 3]);
+        // A placeable's maximum is SetMaxHealth's, its health left as it is.
+        assert_eq!(call(&mut w, c, 233, &[O(p)]), [I(0)]);
+        call(&mut w, c, 236, &[O(p), I(70)]);
+        assert_eq!(call(&mut w, c, 235, &[O(p)]), [I(70)]);
+        assert_eq!(call(&mut w, c, 233, &[O(p)]), [I(0)]);
+        // A waypoint's health is 1, its maximum -1; an item's both -1.
+        assert_eq!(call(&mut w, c, 233, &[O(wp)]), [I(1)]);
+        assert_eq!(call(&mut w, c, 235, &[O(wp)]), [I(-1)]);
+        assert_eq!(call(&mut w, c, 233, &[O(item)]), [I(-1)]);
+        call(&mut w, c, 236, &[O(item), I(5)]);
+        assert_eq!(call(&mut w, c, 235, &[O(item)]), [I(-1)]);
+        // Mana, stamina and the attributes are a creature's: -1 for anything else.
+        for command in [238, 240, 242, 244] {
+            assert_eq!(call(&mut w, c, command, &[O(p)]), [I(-1)]);
+            assert_eq!(call(&mut w, c, command, &[O(OBJECT_INVALID)]), [I(-1)]);
+        }
+        assert_eq!(call(&mut w, c, 248, &[O(p), I(HEALTH), I(TOTAL)]), [I(-1)]);
+        call(&mut w, c, 241, &[O(p), I(40)]);
+        call(&mut w, c, 239, &[O(p), I(40)]);
+        assert!(w.get(p).unwrap().properties.is_empty());
     }
 
     #[test]
@@ -994,11 +1373,23 @@ pub(crate) mod tests {
         call(&mut w, c, 245, &[O(c), I(25)]);
         assert_eq!(call(&mut w, c, 244, &[O(c)]), [I(25)]);
         assert_eq!(call(&mut w, c, 238, &[O(c)]), [I(25)]);
-        // ClearCreatureProperties: health 1, the rest 0.
-        call(&mut w, c, 236, &[O(c), I(50)]);
+        // SetCreatureMaxMana sets the base: the modifier adds to it.
+        call(
+            &mut w,
+            c,
+            740,
+            &[O(c), I(MANA_STAMINA), F(5.0), I(crate::properties::MODIFIER)],
+        );
+        call(&mut w, c, 245, &[O(c), I(25)]);
+        assert_eq!(call(&mut w, c, 244, &[O(c)]), [I(30)]);
+        // ClearCreatureProperties: health 1, the bases and currents to their defaults, the
+        // modifiers kept.
+        call(&mut w, c, 740, &[O(c), I(HEALTH), F(50.0), I(BASE)]);
         call(&mut w, c, 333, &[O(c)]);
         assert_eq!(call(&mut w, c, 233, &[O(c)]), [I(1)]);
-        assert_eq!(call(&mut w, c, 240, &[O(c)]), [I(0)]);
+        assert_eq!(call(&mut w, c, 235, &[O(c)]), [I(1)]);
+        assert_eq!(call(&mut w, c, 240, &[O(c)]), [I(5)]);
+        assert_eq!(call(&mut w, c, 238, &[O(c)]), [I(0)]);
         // SetDead and IsDead.
         call(&mut w, c, 729, &[O(c), I(1)]);
         assert_eq!(call(&mut w, c, 237, &[O(c)]), [I(1)]);
@@ -1044,6 +1435,27 @@ pub(crate) mod tests {
         assert_eq!(call(&mut w, c, 195, &[O(c), I(10), s("")]), [F(2.0)]);
         w.now = 7.0;
         assert_eq!(call(&mut w, c, 195, &[O(c), I(10), s("")]), [F(0.0)]);
+    }
+
+    /// IsPerceivingHostiles counts a dead hostile still in the list; IsPartyPerceivingHostiles
+    /// answers the active party's for any creature, nothing for anything else (get_nearest.md).
+    #[test]
+    fn perceiving_hostiles_alone_and_as_a_party() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let area = w.get(c).unwrap().area;
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().area = area;
+        let foe = w.add(ObjectType::Creature, "foe", "foe", area, [5.0, 0.0, 0.0]);
+        let thing = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+        w.get_mut(foe).unwrap().state.insert("group", 1);
+        w.get_mut(foe).unwrap().dead = true;
+        w.get_mut(hero).unwrap().creature.perceived.push(foe);
+        assert_eq!(call(&mut w, c, 164, &[O(hero)]), [I(1)]);
+        assert_eq!(call(&mut w, c, 164, &[O(c)]), [I(0)]);
+        assert_eq!(call(&mut w, c, 165, &[O(c)]), [I(1)]);
+        assert_eq!(call(&mut w, c, 165, &[O(thing)]), [I(0)]);
+        assert_eq!(call(&mut w, c, 165, &[O(OBJECT_INVALID)]), [I(0)]);
     }
 
     #[test]

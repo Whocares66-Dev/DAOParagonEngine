@@ -10,7 +10,7 @@ use std::sync::Arc;
 use crate::events::{EventData, Queued, Scripts, run_event};
 use crate::machine::{Host, Machine};
 use crate::value::{Engine, OBJECT_INVALID, Value};
-use crate::world::{EngineData, World};
+use crate::world::{EngineData, ObjectType, World};
 
 /// The type byte of an event's handle: ENGINE_STRUCTURE_0 (script.ldf), 0x10 and up as NWN's.
 const EVENT: u8 = 0x10;
@@ -406,11 +406,16 @@ impl Host for Functions<'_> {
             }
             141 => {
                 let object = m.pop_object()?;
-                m.push(Value::Int(self.world.get(object).is_some_and(|o| o.active).into()));
+                m.push(Value::Int(self.world.get(object).is_some_and(|o| o.is_active()).into()));
             }
             206 => {
+                // IsObjectValid (0x006593C0, DAOLib dev/script_commands/objects.md): any object
+                // there, an area and the module too, but not the party, which the exe's object
+                // array does not answer as one. An object whose destroy is pending stays valid
+                // until the destroy event comes.
                 let object = m.pop_object()?;
-                m.push(Value::Int(self.world.get(object).is_some().into()));
+                let valid = self.world.get(object).is_some_and(|o| o.kind != ObjectType::Party);
+                m.push(Value::Int(valid.into()));
             }
             207 => {
                 let object = m.pop_object()?;
@@ -431,14 +436,20 @@ impl Host for Functions<'_> {
                 ));
             }
             211 => {
+                // GetObjectByTag: the module's tag index (World::by_tag); a negative nNth
+                // finds nothing.
                 let tag = m.pop_string()?;
                 let nth = m.pop_int()?;
                 let found = usize::try_from(nth).ok().and_then(|n| self.world.by_tag(&tag, n));
                 m.push(Value::Object(found.unwrap_or(OBJECT_INVALID)));
             }
             223 => {
+                // GetArea (0x00655000, objects.md): the object's area by `GetObjectById`, so an
+                // area, the module or the party gives OBJECT_INVALID, not itself or the module.
                 let object = m.pop_object()?;
-                m.push(Value::Object(self.world.get(object).map_or(OBJECT_INVALID, |o| o.area)));
+                m.push(Value::Object(
+                    self.world.object(object).map_or(OBJECT_INVALID, |o| o.area),
+                ));
             }
             224 => m.push(Value::Object(self.world.module())),
             84 => {
@@ -601,7 +612,6 @@ mod tests {
     use super::*;
     use crate::events::dispatch;
     use crate::machine::{Op, Script};
-    use crate::world::ObjectType;
 
     fn s(text: &str) -> Op {
         Op::Const(Value::String(Arc::from(text)))
@@ -626,7 +636,7 @@ mod tests {
                 Op::Const(Value::Int(3)),
                 s("AMBIENT_SYSTEM_STATE"),
                 Op::Const(Value::Int(0)),
-                s("BHM100CR_TEMPLAR"),
+                s("bhm100cr_templar"),
                 Op::Action { command: 211, args: 2 },
                 Op::Action { command: 64, args: 3 },
                 Op::Const(Value::Int(0)),
@@ -817,26 +827,105 @@ mod tests {
 
     /// sf-creatures (#18): a tag both areas use finds the one in the hero's area first, the
     /// other after it.
+    /// GetObjectByTag (211) as lib-agent-2 read it: a case-sensitive tag, the newest registration
+    /// first, SetTag registering again.
     #[test]
-    fn a_tag_found_in_the_heros_area_first() {
+    fn get_object_by_tag_case_and_order() {
+        use crate::combat::tests::call;
+        use Value::{Int as I, Object as O};
         let mut world = World::default();
-        let day = world.add(ObjectType::Area, "pre100ar_kings_camp", "", world.module(), [0.0; 3]);
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let first = world.add(ObjectType::Creature, "pre100cr_duncan", "", area, [0.0; 3]);
+        let second = world.add(ObjectType::Placeable, "pre100cr_duncan", "", area, [0.0; 3]);
+        let by_tag = |w: &mut World, tag: &str, nth: i32| call(w, area, 211, &[Value::String(tag.into()), I(nth)]);
+        assert_eq!(by_tag(&mut world, "PRE100CR_DUNCAN", 0), [O(OBJECT_INVALID)]);
+        assert_eq!(by_tag(&mut world, "pre100cr_duncan", 0), [O(second)]);
+        assert_eq!(by_tag(&mut world, "pre100cr_duncan", 1), [O(first)]);
+        assert_eq!(by_tag(&mut world, "pre100cr_duncan", 2), [O(OBJECT_INVALID)]);
+        assert_eq!(by_tag(&mut world, "pre100cr_duncan", -1), [O(OBJECT_INVALID)]);
+        // SetTag to the same tag puts it first again.
+        call(
+            &mut world,
+            area,
+            210,
+            &[O(first), Value::String("pre100cr_duncan".into())],
+        );
+        assert_eq!(by_tag(&mut world, "pre100cr_duncan", 0), [O(first)]);
+        assert_eq!(by_tag(&mut world, "pre100cr_duncan", 1), [O(second)]);
+    }
+
+    /// GetObjectByTag's scope: the current area list's areas and their objects, the party pool
+    /// wherever it is with what it holds, and the module; another list's objects not.
+    #[test]
+    fn get_object_by_tag_scope() {
+        let mut world = World::default();
+        world.set_area_lists([
+            ("pre100ar_kings_camp".to_owned(), "pre01al_kings_camp".to_owned()),
+            (
+                "pre100ar_kings_camp_night".to_owned(),
+                "pre04al_kings_camp_night".to_owned(),
+            ),
+            (
+                "charge_betrayal_ostagar".to_owned(),
+                "pre04al_kings_camp_night".to_owned(),
+            ),
+        ]);
+        let module = world.module();
+        let day = world.add(
+            ObjectType::Area,
+            "pre100ar_kings_camp",
+            "pre100ar_kings_camp",
+            module,
+            [0.0; 3],
+        );
         let night = world.add(
             ObjectType::Area,
             "pre100ar_kings_camp_night",
-            "",
-            world.module(),
+            "pre100ar_kings_camp_night",
+            module,
+            [0.0; 3],
+        );
+        let charge = world.add(
+            ObjectType::Area,
+            "charge_betrayal_ostagar",
+            "charge_betrayal_ostagar",
+            module,
             [0.0; 3],
         );
         let by_day = world.add(ObjectType::Creature, "pre100cr_duncan", "", day, [0.0; 3]);
         let by_night = world.add(ObjectType::Creature, "pre100cr_duncan", "", night, [0.0; 3]);
-        let hero = world.hero();
-        world.get_mut(hero).unwrap().area = day;
-        assert_eq!(world.by_tag("PRE100CR_DUNCAN", 0), Some(by_day));
-        world.get_mut(hero).unwrap().area = night;
-        assert_eq!(world.by_tag("pre100cr_duncan", 0), Some(by_night));
-        assert_eq!(world.by_tag("pre100cr_duncan", 1), Some(by_day));
-        assert_eq!(world.by_tag("pre100cr_duncan", 2), None);
+        let elsewhere = world.add(ObjectType::Placeable, "pre_charge", "", charge, [0.0; 3]);
+        // A follower of the pool, in the day camp, and what it holds.
+        let alistair = world.add(ObjectType::Creature, "gen00fl_alistair", "", day, [0.0; 3]);
+        world.get_mut(alistair).unwrap().state.insert("follower_state", 2);
+        let sword = world.add(ObjectType::Item, "gen_im_sword", "", OBJECT_INVALID, [0.0; 3]);
+        world.get_mut(sword).unwrap().item = Some(crate::items::ItemData {
+            owner: alistair,
+            ..crate::items::ItemData::of(&Default::default())
+        });
+        world.get_mut(module).unwrap().tag = "sp_module".into();
+        // No list known yet: everything, the newest first.
+        assert_eq!(world.tagged("pre100cr_duncan"), [by_night, by_day]);
+        world.enter(day);
+        assert_eq!(world.current_list.as_deref(), Some("pre01al_kings_camp"));
+        assert_eq!(world.tagged("pre100cr_duncan"), [by_day]);
+        assert_eq!(world.by_tag("pre100ar_kings_camp_night", 0), None);
+        assert_eq!(world.by_tag("pre_charge", 0), None);
+        world.enter(night);
+        assert_eq!(world.tagged("pre100cr_duncan"), [by_night]);
+        // Another area of the list, not the one entered; the area itself by its tag.
+        assert_eq!(world.by_tag("pre_charge", 0), Some(elsewhere));
+        assert_eq!(world.by_tag("charge_betrayal_ostagar", 0), Some(charge));
+        assert_eq!(world.by_tag("pre100ar_kings_camp", 0), None);
+        // The pool's member left in the day camp, and its item, are found from the night's list.
+        assert_eq!(world.by_tag("gen00fl_alistair", 0), Some(alistair));
+        assert_eq!(world.by_tag("gen_im_sword", 0), Some(sword));
+        assert_eq!(world.by_tag("player", 0), Some(world.hero()));
+        assert_eq!(world.by_tag("sp_module", 0), Some(module));
+        // Out of the pool, it stays with its area.
+        world.get_mut(alistair).unwrap().state.remove("follower_state");
+        assert_eq!(world.by_tag("gen00fl_alistair", 0), None);
+        assert_eq!(world.by_tag("gen_im_sword", 0), None);
     }
 
     #[test]
@@ -846,33 +935,152 @@ mod tests {
         assert_eq!(script_stem("creature_core"), "creature_core");
     }
 
-    /// sf-creatures (#18): a move made with bDeactivateAtEnd (UT_ExitDestroy's) leaves its mover
-    /// inactive where it arrives, its queue dropped; one without, or one that fails, does not.
+    /// A CommandMoveToLocation made by the script function (559), with bDeactivateAtEnd or not.
+    fn move_to(world: &mut World, deactivate: bool) -> crate::commands::CommandData {
+        use crate::commands::Location;
+        let at = world.keep(EngineData::Location(Location::default()));
+        let script = Arc::new(Script::assemble(
+            "test",
+            vec![
+                Op::Const(Value::Int(deactivate.into())),
+                Op::Const(Value::Int(1)),
+                Op::Const(Value::Engine(Engine {
+                    kind: crate::commands::LOCATION,
+                    id: at,
+                })),
+                Op::Action { command: 559, args: 3 },
+                Op::Retn,
+            ],
+        ));
+        let mut machine = Machine::default();
+        machine.run(&script, &mut Functions::new(world)).unwrap();
+        let Some(Value::Engine(Engine { id, .. })) = machine.stack().last().cloned() else {
+            panic!("no command made");
+        };
+        match world.engine(id) {
+            Some(EngineData::Command(c)) => c.clone(),
+            _ => panic!("no command kept"),
+        }
+    }
+
+    /// GetObjectActive (141) of an object.
+    fn active(world: &mut World, o: u32) -> bool {
+        crate::combat::tests::call(world, o, 141, &[Value::Object(o)]) == [Value::Int(1)]
+    }
+
+    /// CommandMoveToLocation's bDeactivateAtEnd as lib-agent-2 read it (0x0066F080, 0x00745630,
+    /// 0x00746D60): the mover answers inactive from the move's start, and the move's end, by
+    /// arrival, failure or a clear, deactivates it and drops its queue; a move without the flag
+    /// leaves it be.
     #[test]
     fn a_move_that_deactivates_at_its_end() {
+        use crate::commands::{CLEARED, FLAG_DEACTIVATE, FLAG_RUN, SUCCESSFUL};
         let mut world = World::default();
-        let squirrel = world.add(ObjectType::Creature, "pre200cr_squirrel", "", world.module(), [0.0; 3]);
-        let move_to = |deactivate: i32| crate::commands::CommandData {
-            kind: crate::commands::MOVE_TO_LOCATION,
-            ints: vec![1, deactivate],
-            location: Some(crate::commands::Location::default()),
-            ..crate::commands::CommandData::default()
-        };
-        world.add_command(squirrel, move_to(0));
-        world.start_next(squirrel);
-        world.complete(squirrel, crate::commands::SUCCESSFUL);
-        assert!(world.get(squirrel).unwrap().active);
-        world.add_command(squirrel, move_to(1));
-        world.start_next(squirrel);
-        world.complete(squirrel, -4);
-        assert!(world.get(squirrel).unwrap().active);
-        world.add_command(squirrel, move_to(1));
-        world.add_command(squirrel, move_to(0));
-        world.start_next(squirrel);
-        world.complete(squirrel, crate::commands::SUCCESSFUL);
-        let o = world.get(squirrel).unwrap();
-        assert!(!o.active);
-        assert!(o.commands.is_empty() && o.current.is_none());
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let plain = move_to(&mut world, false);
+        let leaving = move_to(&mut world, true);
+        assert!(leaving.flag(FLAG_DEACTIVATE) && leaving.flag(FLAG_RUN) && !plain.flag(FLAG_DEACTIVATE));
+        // Without the flag: nothing happens at its end.
+        let walker = world.add(ObjectType::Creature, "walker", "", area, [0.0; 3]);
+        world.add_command(walker, plain.clone());
+        world.start_next(walker);
+        assert!(active(&mut world, walker));
+        world.complete(walker, SUCCESSFUL);
+        assert!(world.get(walker).unwrap().active);
+        // Arrival, a failure (-4, no path) and a clear each deactivate.
+        for end in [SUCCESSFUL, -4, CLEARED] {
+            let c = world.add(ObjectType::Creature, "gossip", "", area, [0.0; 3]);
+            world.add_command(c, leaving.clone());
+            world.add_command(c, plain.clone());
+            world.start_next(c);
+            // Inactive to the scripts while it walks, though still in the world.
+            assert!(!active(&mut world, c), "{end}");
+            assert!(world.get(c).unwrap().active);
+            if end == CLEARED {
+                crate::combat::tests::call(&mut world, c, 540, &[Value::Object(c)]);
+            } else {
+                world.complete(c, end);
+            }
+            let o = world.get(c).unwrap();
+            assert!(!o.active && !o.deactivating, "{end}");
+            assert!(o.commands.is_empty() && o.current.is_none(), "{end}");
+            assert_eq!(
+                o.previous.as_ref().map(|p| p.kind),
+                Some(crate::commands::MOVE_TO_LOCATION)
+            );
+        }
+    }
+
+    /// A member of the active party is not deactivated by its move's end, only its mark cleared
+    /// (CCCreature's SetActive 0x006B5D90); a placeable's move completes at once with success, the
+    /// flag never read (0x00745630).
+    #[test]
+    fn a_move_that_deactivates_spares_the_party_and_other_objects() {
+        use crate::commands::SUCCESSFUL;
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let leaving = move_to(&mut world, true);
+        let member = world.add(ObjectType::Creature, "gen00fl_alistair", "", area, [0.0; 3]);
+        world.get_mut(member).unwrap().state.insert("follower_state", 1);
+        world.add_command(member, leaving.clone());
+        world.start_next(member);
+        assert!(!active(&mut world, member));
+        world.complete(member, SUCCESSFUL);
+        assert!(active(&mut world, member));
+        let chest = world.add(ObjectType::Placeable, "chest", "", area, [0.0; 3]);
+        world.add_command(chest, leaving);
+        assert!(world.start_next(chest).is_none());
+        let o = world.get(chest).unwrap();
+        assert!(o.active && !o.deactivating);
+        assert_eq!(
+            o.previous.as_ref().map(|p| p.kind),
+            Some(crate::commands::MOVE_TO_LOCATION)
+        );
+        let completions: Vec<Vec<i32>> = std::iter::from_fn(|| world.next_due())
+            .filter(|q| q.event.kind == crate::commands::COMMAND_COMPLETE && q.event.target == chest)
+            .map(|q| q.event.ints)
+            .collect();
+        assert_eq!(completions, [vec![crate::commands::MOVE_TO_LOCATION, SUCCESSFUL, 0]]);
+    }
+
+    /// The commands a deactivated mover's COMPLETE handler gives it are dropped after it runs (the
+    /// exe runs the handler before the deactivation, whose clear drops them); those another script
+    /// gives it are kept.
+    #[test]
+    fn commands_from_the_complete_handler_of_a_deactivated_mover_are_dropped() {
+        use crate::commands::SUCCESSFUL;
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let leaving = move_to(&mut world, true);
+        let gossip = world.add(ObjectType::Creature, "gossip", "", area, [0.0; 3]);
+        world.get_mut(gossip).unwrap().script = "wait_more".into();
+        // wait_more: AddCommand(OBJECT_SELF, CommandWait(1.0), FALSE, FALSE, 0).
+        let wait_more = Script::assemble(
+            "wait_more",
+            vec![
+                Op::Const(Value::Int(0)),
+                Op::Const(Value::Int(0)),
+                Op::Const(Value::Int(0)),
+                Op::Const(Value::Float(1.0)),
+                Op::Action { command: 578, args: 1 },
+                Op::Const(Value::Object(0)),
+                Op::Action { command: 533, args: 5 },
+                Op::Retn,
+            ],
+        );
+        let mut scripts = Table([("wait_more".to_owned(), Arc::new(wait_more))].into_iter().collect());
+        world.add_command(gossip, leaving.clone());
+        world.start_next(gossip);
+        world.complete(gossip, SUCCESSFUL);
+        dispatch(&mut world, &mut scripts, None);
+        assert!(world.idle(gossip));
+        // Once only: its next COMPLETE's handler keeps what it queues.
+        let plain = move_to(&mut world, false);
+        world.add_command(gossip, plain);
+        world.start_next(gossip);
+        world.complete(gossip, SUCCESSFUL);
+        dispatch(&mut world, &mut scripts, None);
+        assert_eq!(world.get(gossip).unwrap().commands.len(), 1);
     }
 
     #[test]

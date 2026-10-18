@@ -435,6 +435,13 @@ pub mod ffi {
         pub fn dl_campaign_script(campaign: *const Campaign) -> *const c_char;
         pub fn dl_campaign_entry_area(campaign: *const Campaign) -> *const c_char;
         pub fn dl_campaign_entry(campaign: *const Campaign, position: *mut f32, orientation: *mut f32);
+        pub fn dl_campaign_area_count(campaign: *const Campaign) -> u32;
+        pub fn dl_campaign_area(
+            campaign: *const Campaign,
+            at: u32,
+            tag: *mut *const c_char,
+            list: *mut *const c_char,
+        ) -> *const c_char;
         pub fn dl_campaign_variable_count(campaign: *const Campaign) -> u32;
         pub fn dl_campaign_variable(
             campaign: *const Campaign,
@@ -2169,7 +2176,7 @@ pub enum CampaignValue {
 
 /// A campaign's info (core's campaign::CampaignOf, a .cif): the module's script, where a new game
 /// starts (its area, position and facing direction), and the module's variables (name, the
-/// scripts' type: 1 int, 2 float, 3 string, 12 resource; value).
+/// scripts' type: 1 int, 2 float, 3 string, 12 resource; value), and its tree's areas.
 #[derive(Clone, Debug)]
 pub struct Campaign {
     pub script: String,
@@ -2177,6 +2184,18 @@ pub struct Campaign {
     pub entry_position: [f32; 3],
     pub entry_orientation: [f32; 3],
     pub variables: Vec<(String, u8, CampaignValue)>,
+    /// Each area of the tree: its resref, its tag, and its area list, the tag of the top-level
+    /// group it is under (the single player campaign's "pre01al_kings_camp", whose RIM is
+    /// al_pre01al_kings_camp).
+    pub areas: Vec<CampaignArea>,
+}
+
+/// An area of a campaign's tree (`Campaign::areas`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CampaignArea {
+    pub resref: String,
+    pub tag: String,
+    pub list: String,
 }
 
 impl Campaign {
@@ -2203,12 +2222,24 @@ impl Campaign {
                 (name, kind, value)
             })
             .collect();
+        let areas = (0..unsafe { ffi::dl_campaign_area_count(raw) })
+            .map(|i| {
+                let (mut tag, mut list): (*const c_char, *const c_char) = (std::ptr::null(), std::ptr::null());
+                let resref = text(unsafe { ffi::dl_campaign_area(raw, i, &mut tag, &mut list) });
+                CampaignArea {
+                    resref,
+                    tag: text(tag),
+                    list: text(list),
+                }
+            })
+            .collect();
         let out = Self {
             script: text(unsafe { ffi::dl_campaign_script(raw) }),
             entry_area: text(unsafe { ffi::dl_campaign_entry_area(raw) }),
             entry_position,
             entry_orientation,
             variables,
+            areas,
         };
         unsafe { ffi::dl_campaign_free(raw) };
         Ok(out)

@@ -26,6 +26,8 @@ pub enum ObjectType {
     Waypoint,
     Sound,
     Party,
+    /// A projectile a script fired (FireProjectile, FireHomingProjectile: effects.rs).
+    Projectile,
 }
 
 impl ObjectType {
@@ -42,7 +44,16 @@ impl ObjectType {
             ObjectType::Waypoint => 4096,
             ObjectType::Sound => 16384,
             ObjectType::Party => 32768,
+            ObjectType::Projectile => 256,
         }
+    }
+
+    /// Whether the exe's object is a `CCObject`, which `CClientExoApp::GetObjectById`
+    /// (0x005D5BE0) answers: everything but the module, an area and the party (DAOLib
+    /// dev/script_commands/objects.md). The handlers that look an object up with it treat those
+    /// three as invalid.
+    pub fn is_object(self) -> bool {
+        !matches!(self, ObjectType::Module | ObjectType::Area | ObjectType::Party)
     }
 }
 
@@ -80,6 +91,18 @@ pub struct Object {
     /// Its facing as `GetFacing` gives it.
     pub facing: f32,
     pub active: bool,
+    /// A deactivation pending: the exe's creature byte +0x421, set by a CommandMoveToLocation with
+    /// bDeactivateAtEnd when it starts (0x00745770, lib-agent-2's reading) and cleared by
+    /// SetActive. While set the object answers inactive (`is_active`); the move's end, however it
+    /// ends, deactivates it (commands.rs). The exe's animated SetObjectActive(FALSE) sets it too
+    /// (0x00661B1F); that animation is not played here, so nothing else sets it.
+    pub deactivating: bool,
+    /// Its place in the tag index's order (`World::by_tag`): the world's registration count when
+    /// it was added or last given a tag, the newest first among equal tags.
+    pub registered: u64,
+    /// An area's area list, the campaign's group of areas it is built with (`World::by_tag`); empty
+    /// for none known and for every other object.
+    pub list: String,
     /// The script its events go to (`.ncs` without the extension); empty for none.
     pub script: String,
     pub locals: Locals,
@@ -127,6 +150,17 @@ pub struct Object {
     /// What it holds and has not equipped: a creature's backpack, a placeable's or a store's
     /// contents, in the order they came.
     pub inventory: Vec<u32>,
+    /// A projectile's own values (effects.rs); none for any other object.
+    pub projectile: Option<crate::effects::Projectile>,
+}
+
+impl Object {
+    /// Whether a destroy event destroys it (+0x2BC): as `SetDestroyable` or the host (the
+    /// template's IsDestroyable) set it, else TRUE, `CCObject`'s constructor's (0x00699AFD); never
+    /// the module, an area or the party, which are not `CCObject`s.
+    pub fn destroyable(&self) -> bool {
+        self.kind.is_object() && self.state.get("destroyable").is_none_or(|&v| v != 0)
+    }
 }
 
 /// What an engine structure's handle stands for.
@@ -215,6 +249,18 @@ pub struct World {
     /// them in GM_DIALOG, 0x006BE500, lib-agent-2's reading): no commands, no effect ageing, no
     /// regeneration. The host fills it as a conversation starts and empties it as it ends.
     pub frozen: std::collections::HashSet<u32>,
+    /// How many tag registrations there have been (`Object::registered`).
+    registrations: u64,
+    /// Each area's list by its resref and its tag, lowercase: the campaign's tree (the host's).
+    area_lists: HashMap<String, String>,
+    /// The area list the party is in: the list of the area last entered (`enter`); none where the
+    /// lists are not known, and then `by_tag` searches every object.
+    pub current_list: Option<String>,
+    /// Creatures deactivated at the end of a move that arrived or failed (`commands.rs`), with the
+    /// commands they held then: the commands their COMPLETE handler queues are dropped after it
+    /// runs (events::dispatch), as the exe's deactivation, which follows the handler, clears them.
+    /// The value: the command's type and status, as its COMPLETE carries them.
+    pub(crate) deactivated_at_end: HashMap<u32, (i32, i32)>,
 }
 
 impl Default for World {
@@ -252,6 +298,10 @@ impl Default for World {
             property_rows: None,
             dying: Vec::new(),
             frozen: Default::default(),
+            registrations: 0,
+            area_lists: HashMap::new(),
+            current_list: None,
+            deactivated_at_end: HashMap::new(),
         };
         world.module = world.add(ObjectType::Module, "", "", OBJECT_INVALID, [0.0; 3]);
         // The hero (the player's creature, tag "player") and the party, which exist from the
@@ -274,6 +324,14 @@ impl World {
     pub fn add(&mut self, kind: ObjectType, tag: &str, resref: &str, area: u32, position: [f32; 3]) -> u32 {
         let id = self.next;
         self.next += 1;
+        self.registrations += 1;
+        let list = if kind == ObjectType::Area {
+            self.list_named(resref)
+                .or_else(|| self.list_named(tag))
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
         self.objects.insert(
             id,
             Object {
@@ -285,6 +343,9 @@ impl World {
                 position,
                 facing: 0.0,
                 active: true,
+                deactivating: false,
+                registered: self.registrations,
+                list,
                 script: String::new(),
                 locals: Locals::default(),
                 commands: VecDeque::new(),
@@ -308,9 +369,29 @@ impl World {
                 equipped: Default::default(),
                 weapon_sets: Default::default(),
                 inventory: Vec::new(),
+                projectile: None,
             },
         );
         id
+    }
+
+    /// An object as `CClientExoApp::GetObjectById` (0x005D5BE0) finds it: none for the module, an
+    /// area or the party (`ObjectType::is_object`).
+    pub fn object(&self, id: u32) -> Option<&Object> {
+        self.get(id).filter(|o| o.kind.is_object())
+    }
+
+    pub fn object_mut(&mut self, id: u32) -> Option<&mut Object> {
+        self.get_mut(id).filter(|o| o.kind.is_object())
+    }
+
+    /// An object's tag set as `SetTag` (0x006693E0) sets it: taken out of the module's tag index
+    /// and put back with the tag, so it is the latest of its tag (`register`).
+    pub fn retag(&mut self, id: u32, tag: &str) {
+        if let Some(o) = self.objects.get_mut(&id) {
+            o.tag = tag.to_owned();
+        }
+        self.register(id);
     }
 
     pub fn module(&self) -> u32 {
@@ -443,7 +524,13 @@ impl World {
     /// `module_core` sets each party member's combat state from it (`SetCombatStateParty`).
     pub fn set_game_mode(&mut self, mode: i32, force: bool) {
         let old = std::mem::replace(&mut self.interface.game_mode, mode);
-        if (old == mode && !force) || self.module == OBJECT_INVALID {
+        if old == mode && !force {
+            return;
+        }
+        // The controller keeps the mode it left (+0x88), which GetGameMode answers in FlyCam's
+        // place (DAOLib dev/script_commands/game_modes.md).
+        self.interface.previous_game_mode = old;
+        if self.module == OBJECT_INVALID {
             return;
         }
         let mut event = EventData::new(GAMEMODE_CHANGE);
@@ -496,10 +583,23 @@ impl World {
         for item in held {
             self.destroy(item);
         }
+        // A creature's destructor (0x006BAFE0) destroys its body bag with it (DAOLib
+        // dev/script_commands/objects.md, DestroyObject).
+        if o.kind == ObjectType::Creature
+            && let Some(&bag) = o.state.get("body_bag")
+            && self.get(bag as u32).is_some_and(|b| b.kind == ObjectType::Placeable)
+        {
+            self.destroy(bag as u32);
+        }
         Some(o)
     }
 
-    /// Removes the objects whose `destroy_at` has come.
+    /// The destroy events due (`DestroyObject`'s engine event 0xB, DAOLib
+    /// dev/script_commands/objects.md): each object whose `destroy_at` has come is destroyed if it
+    /// is destroyable (`CCObject`'s handler, 0x00698A50, tests +0x2BC as the event arrives), but
+    /// never the hero (`CCCreature`'s handler, 0x006A25C0, drops the event for CharType 1). One
+    /// not destroyed keeps its destroy pending (+0x2BD), so no later `DestroyObject` takes it:
+    /// its `destroy_at` is never.
     pub fn destroy_due(&mut self) {
         let mut due: Vec<u32> = self
             .objects
@@ -509,7 +609,12 @@ impl World {
             .collect();
         due.sort_unstable();
         for id in due {
-            self.destroy(id);
+            let hero = self.hero;
+            match self.objects.get_mut(&id) {
+                Some(o) if o.id == hero || !o.destroyable() => o.destroy_at = Some(f64::INFINITY),
+                Some(_) => _ = self.destroy(id),
+                None => {}
+            }
         }
     }
 
@@ -521,6 +626,7 @@ impl World {
 
     /// The next event due, as `next_due`, with the object it is delivered to.
     pub fn next_due_to(&mut self) -> Option<(u32, Queued)> {
+        crate::effects::land_projectiles(self);
         self.destroy_due();
         let (at, _) = self
             .queue
@@ -532,22 +638,121 @@ impl World {
         Some((to, queued))
     }
 
-    /// The `nth` object (from 0) with a tag, in the order they were added; tags compare without
-    /// case, as the toolset's do. sf-creatures (#18): those in the hero's area come first. The
-    /// game lets an area list's objects go when the party moves to another list's area, so its
-    /// GetObjectByTag does not find them; Paragon keeps every area visited (transition.rs), and
-    /// the king's camp by night (pre100ar_kings_camp_night) has its own Duncan, archers and
-    /// guards under the day camp's tags, which a first-added-first order would find instead
-    /// (inferred: the exe's tag search and the lists' unloading are not read).
+    /// The `nth` object (from 0) with a tag, as GetObjectByTag (211) finds it in the module's tag
+    /// index (+0x198), read by lib-agent-2 (2026-10-18): the index is sorted by an ordinal,
+    /// case-sensitive compare of the tag, and an object is inserted at the lower bound of its tag
+    /// (0x005FF370, 0x00602650), before every entry of the same tag; the search answers entry
+    /// [lower bound + nth] (checked). So among equal tags the newest registration comes first:
+    /// one is made when an object is added and again at every SetTag, even to the same tag
+    /// (`Object::registered`). No active test and no type filter.
+    ///
+    /// The index holds the current area list's areas and their objects (a swap builds every area
+    /// of the new list, 0x006FABB0, and deletes the old list's, 0x006FBEE0, each object and area
+    /// leaving the index as it goes: checked for areas and creatures), and what outlives a swap:
+    /// the party pool's creatures and the items they hold (dev/PARTY.md, "A list swap"), and the
+    /// module. Paragon never unloads an area (transition.rs), so the index is this filter over
+    /// every object: `in_index`. Host departure: the exe builds every area of the list at the
+    /// swap, Paragon an area only when it is entered, so an object of an area of the current list
+    /// not entered yet is not found until it is. Where no list is known (`current_list` none: a
+    /// level shown alone, the tests) every object is searched.
     pub fn by_tag(&self, tag: &str, nth: usize) -> Option<u32> {
-        let here = self.get(self.hero).map(|h| h.area);
-        let mut found: Vec<(bool, u32)> = self
+        self.tagged(tag).get(nth).copied()
+    }
+
+    /// Every object `by_tag` finds with a tag, in its order.
+    /// The tag is compared exactly, case and all, each side cut to its first 64 UTF-16 units as
+    /// the index holds them, and the party is never found: it is not in the index
+    /// (`CCModule::ForScript_GetObjectByTag` 0x005FF450, DAOLib dev/script_commands/objects.md).
+    pub fn tagged(&self, tag: &str) -> Vec<u32> {
+        fn cut(tag: &str) -> Vec<u16> {
+            tag.encode_utf16().take(64).collect()
+        }
+        let wanted = cut(tag);
+        let pool = match &self.current_list {
+            Some(_) => crate::party::pool(self),
+            None => Vec::new(),
+        };
+        let mut found: Vec<(u64, u32)> = self
             .objects
             .values()
-            .filter(|o| o.tag.eq_ignore_ascii_case(tag))
-            .map(|o| (Some(o.area) != here, o.id))
+            .filter(|o| o.kind != ObjectType::Party && cut(&o.tag) == wanted && self.in_index(o, &pool))
+            .map(|o| (o.registered, o.id))
             .collect();
-        found.sort_unstable();
-        found.get(nth).map(|&(_, id)| id)
+        found.sort_unstable_by(|a, b| b.cmp(a));
+        found.into_iter().map(|(_, id)| id).collect()
+    }
+
+    /// Whether the exe's tag index would hold an object (`by_tag`): the module (and the party, which
+    /// `tagged` leaves out all the same); an
+    /// area of the current list; a creature of the party pool; an item by whoever holds it; any
+    /// other object by its area.
+    fn in_index(&self, o: &Object, pool: &[u32]) -> bool {
+        let Some(list) = &self.current_list else { return true };
+        let mut o = o;
+        // Bounded: an item held by an item is not expected, a cycle never.
+        for _ in 0..8 {
+            match o.kind {
+                ObjectType::Module | ObjectType::Party => return true,
+                ObjectType::Area => return o.list == *list,
+                _ if pool.contains(&o.id) => return true,
+                _ => {}
+            }
+            let holder = o.item.as_ref().map_or(OBJECT_INVALID, |i| i.owner);
+            let next = if holder != OBJECT_INVALID { holder } else { o.area };
+            match self.get(next) {
+                Some(n) => o = n,
+                None => return false,
+            }
+        }
+        false
+    }
+
+    /// A tag registered again (SetTag, 0x00602650's insert after a removal): the object goes before
+    /// every other of its tag.
+    pub fn register(&mut self, id: u32) {
+        self.registrations += 1;
+        let at = self.registrations;
+        if let Some(o) = self.objects.get_mut(&id) {
+            o.registered = at;
+        }
+    }
+
+    /// The campaign's area lists (the host's, from its .cif): each area's resref and tag with the
+    /// list (the tree's top-level group) it belongs to. Areas already added take theirs.
+    pub fn set_area_lists(&mut self, areas: impl IntoIterator<Item = (String, String)>) {
+        self.area_lists = areas.into_iter().map(|(a, l)| (a.to_ascii_lowercase(), l)).collect();
+        let lists: Vec<(u32, String)> = self
+            .objects
+            .values()
+            .filter(|o| o.kind == ObjectType::Area)
+            .map(|o| {
+                let list = self.list_named(&o.resref).or_else(|| self.list_named(&o.tag));
+                (o.id, list.unwrap_or_default())
+            })
+            .collect();
+        for (id, list) in lists {
+            if let Some(o) = self.objects.get_mut(&id) {
+                o.list = list;
+            }
+        }
+    }
+
+    fn list_named(&self, area: &str) -> Option<String> {
+        self.area_lists.get(&area.to_ascii_lowercase()).cloned()
+    }
+
+    /// The party entered an area: its list becomes the current one (none for an area of no known
+    /// list, and then `by_tag` searches everything).
+    pub fn enter(&mut self, area: u32) {
+        self.current_list = self.get(area).map(|a| a.list.clone()).filter(|l| !l.is_empty());
+    }
+}
+
+impl Object {
+    /// Whether it is active as the exe's test answers (0x00699FA0: +0x2C5 set and +0x421 clear,
+    /// dev/PARTY.md): active and no deactivation pending. `GetObjectActive` and the searches'
+    /// filter (0x0067FEC0) ask it.
+    pub fn is_active(&self) -> bool {
+        self.active && !self.deactivating
     }
 }

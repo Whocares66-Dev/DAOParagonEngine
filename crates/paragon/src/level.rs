@@ -2785,6 +2785,8 @@ pub fn spawn_area(
     if let Some(h) = world.0.get_mut(hero) {
         h.area = area_object;
     }
+    // Its area list the current one, which GetObjectByTag searches (World::by_tag).
+    world.0.enter(area_object);
     if !module_loaded.0 {
         module_loaded.0 = true;
         for kind in [20, 19] {

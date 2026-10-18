@@ -24,7 +24,8 @@ const STATES: &[(u16, u16, &str, i32)] = &[
     (317, 0, "package", 0),
     (318, 0, "package_ai", 0),
     (763, 0, "combatant", 0), // CREATURE_TYPE_COMBATANT unless the template says otherwise
-    // Immortal: its health is kept from falling below 1 (combat.rs).
+    // Immortal: read and set by is_immortal and set_immortal; a creature's health kept from
+    // falling below 1 (properties.rs).
     (219, 220, "immortal", 0),
     // A humanoid is built from parts (apr_base's ModelType starting with P): the host says.
     (363, 0, "humanoid", 0),
@@ -44,7 +45,8 @@ const STATES: &[(u16, u16, &str, i32)] = &[
     (0, 471, "reaction_override", 0),
     // Whether the Survival skill can track it: a creature can until a script says otherwise.
     (765, 764, "can_be_tracked", 1),
-    // Drawn however far or hidden: kept for the host, which culls nothing by it yet.
+    // Drawn however far or hidden: kept, but nothing in the exe reads the byte (+0x2C6) it writes,
+    // and it is not saved (DAOLib dev/script_commands/objects.md), so the host culls nothing by it.
     (0, 187, "always_visible", 0),
     // Whether the player may change its equipment: kept for the interface, which has none yet.
     (0, 391, "can_change_equipment", 1),
@@ -63,7 +65,49 @@ pub fn state_key(name: &str) -> Option<&'static str> {
 /// GetStealthEnabled, SetStealthEnabled, GetCreatureCanBeTracked, SetCreatureCanBeTracked,
 /// SetCreatureRank.
 /// SetCanChangeEquipment too, which keeps the int as a flag (inventory.md, 0x00665C80).
-const CREATURE_ONLY: &[u16] = &[759, 758, 765, 764, 766, 391];
+/// SetCreatureRacialType (0x0065A600, bio_appearance.md): any int, on a creature; the model rebuilt
+/// from its own appearance is the host's, the scripts doing the rest (Chargen_SelectRace).
+const CREATURE_ONLY: &[u16] = &[759, 758, 765, 764, 766, 391, 270];
+
+/// The flags of a `CCObject` (DAOLib dev/script_commands/objects.md): SetObjectAlwaysVisible,
+/// IsPlot, SetPlot, IsImmortal, Engine_SetImmortal. Their handlers find the object with
+/// `GetObjectById`, so an area, the module or the party answers 0 and is not set.
+const OBJECT_ONLY: &[u16] = &[187, 217, 218, 219, 220];
+
+/// A creature's Health "don't regenerate" flag (the property's +0x74), which `SetPlot` sets: the
+/// key in its state, read by properties.rs's regeneration.
+pub(crate) const HEALTH_NO_REGEN: &str = "health_no_regen";
+
+/// A creature's Health minimum (the property's +0x78), 1 while `Engine_SetImmortal` has made it
+/// immortal: the key in its state, read by properties.rs's clamp of the current.
+pub(crate) const HEALTH_MINIMUM: &str = "health_minimum";
+
+/// `IsImmortal` (219, main-vtable slot +0x168, objects.md): the immortal int as stored (+0x2C0)
+/// for an object not a creature, so 5 set gives 5; for a creature (0x006A3750) 1 when it is
+/// non-zero or the creature's command under way is a deathblow (COMMAND_TYPE_DEATHBLOW, 38), else
+/// 0. No object, an area, the module or the party: 0.
+pub(crate) fn is_immortal(world: &crate::world::World, o: u32) -> i32 {
+    let Some(x) = world.object(o) else { return 0 };
+    let stored = x.state.get("immortal").copied().unwrap_or(0);
+    if x.kind != ObjectType::Creature {
+        return stored;
+    }
+    let deathblow = x.current.as_ref().is_some_and(|c| c.kind == crate::commands::DEATHBLOW);
+    i32::from(stored != 0 || deathblow)
+}
+
+/// `Engine_SetImmortal` (220, slot +0x16C, objects.md): the int stored as given (+0x2C0). A
+/// creature's (0x006AD130) also sets its Health's minimum to 1 for a non-zero int, 0 for zero
+/// (Health's slot 12, 0x0079C490), so any later set of its current health stays at 1 or more
+/// (properties.rs). Nothing for no object, an area, the module or the party. The death effect
+/// calls it with 0 on an immortal creature before it is prepared (effects.rs).
+pub(crate) fn set_immortal(world: &mut crate::world::World, o: u32, v: i32) {
+    let Some(x) = world.object_mut(o) else { return };
+    x.state.insert("immortal", v);
+    if x.kind == ObjectType::Creature {
+        x.state.insert(HEALTH_MINIMUM, i32::from(v != 0));
+    }
+}
 
 /// What a GetNearestObject* asks for besides the type: a tag, a group, a hostility to the
 /// object, or nothing more.
@@ -109,7 +153,7 @@ impl Functions<'_> {
             // Inactive ones too when a tag is asked for (GetNearestObjectByTag): the exe's filter
             // (0x0067FEC0) leaves out an inactive object only when no tag is given (lib-agent-2,
             // DAOLib dev/PARTY.md); the other searches find active ones only.
-            .filter(|o| o.area == area && (o.active || matches!(what, Nearest::Tag(t) if !t.is_empty())))
+            .filter(|o| o.area == area && (o.is_active() || matches!(what, Nearest::Tag(t) if !t.is_empty())))
             .filter(|o| include_self || o.id != from)
             .filter(|o| kind == -1 || o.kind.bit() & kind != 0)
             .filter(|o| !living || !o.dead)
@@ -138,7 +182,35 @@ impl Functions<'_> {
     /// An object-state function by its number (one `arity` lists).
     pub(crate) fn creature_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         let only_creatures = CREATURE_ONLY.contains(&command);
-        let fits = |o: &crate::world::Object| !only_creatures || o.kind == ObjectType::Creature;
+        let only_objects = OBJECT_ONLY.contains(&command);
+        let fits = |o: &crate::world::Object| {
+            (!only_creatures || o.kind == ObjectType::Creature) && (!only_objects || o.kind.is_object())
+        };
+        if matches!(command, 263 | 269) {
+            // GetCreatureGender (0x0065A400), GetCreatureRacialType (0x0065A590): a creature's,
+            // -1 for anything else and no object (DAOLib dev/script_commands/bio_appearance.md).
+            let key = if command == 263 { "gender" } else { "race" };
+            let o = m.pop_object()?;
+            let v = match self.world.get(o) {
+                Some(o) if o.kind == ObjectType::Creature => {
+                    o.state.get(key).copied().unwrap_or(if command == 263 { 1 } else { 0 })
+                }
+                _ => -1,
+            };
+            m.push(Value::Int(v));
+            return Ok(());
+        }
+        if command == 219 {
+            let o = m.pop_object()?;
+            m.push(Value::Int(is_immortal(self.world, o)));
+            return Ok(());
+        }
+        if command == 220 {
+            let o = m.pop_object()?;
+            let v = m.pop_int()?;
+            set_immortal(self.world, o, v);
+            return Ok(());
+        }
         if let Some(&(_, _, key, default)) = STATES.iter().find(|s| s.0 == command) {
             let o = m.pop_object()?;
             let v = match self.world.get(o) {
@@ -170,9 +242,21 @@ impl Functions<'_> {
         if let Some(&(_, _, key, _)) = STATES.iter().find(|s| s.1 == command) {
             let o = m.pop_object()?;
             let v = m.pop_int()?;
-            let v = if command == 391 { i32::from(v != 0) } else { v };
-            if let Some(o) = self.world.get_mut(o).filter(|o| fits(o)) {
-                o.state.insert(key, v);
+            // SetCanChangeEquipment, SetObjectAlwaysVisible (0x00661C00) and SetPlot (0x00659B70)
+            // keep the int as a flag.
+            let v = if matches!(command, 391 | 187 | 218) {
+                i32::from(v != 0)
+            } else {
+                v
+            };
+            if let Some(x) = self.world.get_mut(o).filter(|o| fits(o)) {
+                x.state.insert(key, v);
+                // SetPlot on a creature (0x006AD1A0) also sets its Health's "don't regenerate"
+                // flag (+0x74), so a creature made plot by script stops regenerating health
+                // (properties.rs); a template's Plot does not (objects.md).
+                if command == 218 && x.kind == ObjectType::Creature {
+                    x.state.insert(HEALTH_NO_REGEN, v);
+                }
             }
             return Ok(());
         }
@@ -258,18 +342,20 @@ impl Functions<'_> {
                 self.sync_passives(o);
             }
             254 => {
-                // RemoveAbility: its passive off (properties.rs); an item's ability (abi_base's
-                // AbilityType 4) is refused and keeps its passive (lib-agent-2-scalepass.md).
+                // RemoveAbility (0x00669AB0, case 254; DAOLib dev/script_commands/stats.md): on a
+                // creature, an ability above 0 with an abi_base row whose AbilityType is not 4: an
+                // item ability is silently kept, as AddAbility refuses one. No event. With no
+                // tables at hand the row is not asked for. Its passive, cooldown, blend tree and
+                // interface entries go with it in the exe; here its passive goes off (properties.rs), the rest
+                // having none to drop.
                 let o = m.pop_object()?;
                 let ability = m.pop_int()?;
-                let item = self
-                    .data
-                    .and_then(|d| d.m2da_int(1, "AbilityType", ability, ""))
-                    .is_some_and(|t| t == 4);
-                if !item {
-                    if let Some(c) = self.world.get_mut(o) {
-                        c.abilities.remove(&ability);
-                    }
+                let kind = self.data.map(|d| d.m2da_int(1, "AbilityType", ability, ""));
+                let removable = ability > 0 && !matches!(kind, Some(None) | Some(Some(4)));
+                if let Some(c) = self.world.get_mut(o).filter(|c| c.kind == ObjectType::Creature)
+                    && removable
+                {
+                    c.abilities.remove(&ability);
                     self.sync_passives(o);
                 }
             }
@@ -434,6 +520,40 @@ mod tests {
         assert_eq!(call(&mut w, c, 726, &[O(c), I(90152)]), [I(0)]);
         call(&mut w, c, 725, &[O(c), I(90151), I(0)]);
         assert_eq!(call(&mut w, c, 726, &[O(c), I(90151)]), [I(0)]);
+    }
+
+    /// IsImmortal, Engine_SetImmortal, IsPlot, SetPlot and SetObjectAlwaysVisible (DAOLib
+    /// dev/script_commands/objects.md): a placeable's immortal int as stored, a creature's 0 or 1
+    /// and 1 in a deathblow; the flags kept as 0 or 1; nothing for an area.
+    #[test]
+    fn immortal_plot_and_always_visible_flags() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+        let c = w.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+        call(&mut w, c, 220, &[O(p), I(5)]);
+        assert_eq!(call(&mut w, c, 219, &[O(p)]), [I(5)]);
+        call(&mut w, c, 220, &[O(c), I(5)]);
+        assert_eq!(call(&mut w, c, 219, &[O(c)]), [I(1)]);
+        call(&mut w, c, 220, &[O(c), I(0)]);
+        assert_eq!(call(&mut w, c, 219, &[O(c)]), [I(0)]);
+        w.get_mut(c).unwrap().current = Some(crate::commands::CommandData {
+            kind: crate::commands::DEATHBLOW,
+            ..Default::default()
+        });
+        assert_eq!(call(&mut w, c, 219, &[O(c)]), [I(1)]);
+        for o in [area, w.module()] {
+            call(&mut w, c, 220, &[O(o), I(1)]);
+            call(&mut w, c, 218, &[O(o), I(1)]);
+            call(&mut w, c, 187, &[O(o), I(1)]);
+            assert_eq!(call(&mut w, c, 219, &[O(o)]), [I(0)]);
+            assert_eq!(call(&mut w, c, 217, &[O(o)]), [I(0)]);
+            assert!(w.get(o).unwrap().state.is_empty());
+        }
+        call(&mut w, c, 218, &[O(p), I(9)]);
+        assert_eq!(call(&mut w, c, 217, &[O(p)]), [I(1)]);
+        call(&mut w, c, 187, &[O(p), I(9)]);
+        assert_eq!(w.get(p).unwrap().state["always_visible"], 1);
     }
 
     #[test]

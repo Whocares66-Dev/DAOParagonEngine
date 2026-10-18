@@ -40,6 +40,9 @@ pub const PLACEABLE_STATE_BEFORE: &str = "placeable_state_before";
 /// The use action under way (`GetPlaceableAction`), which the host sets as a use begins and
 /// `SetPlaceableActionResult` clears.
 pub const PLACEABLE_ACTION: &str = "placeable_action";
+/// A placeable's maximum health (+0x670), as SetMaxHealth keeps it (combat.rs); its health is
+/// "health" (+0x66C).
+pub const MAX_HEALTH: &str = "max_health";
 
 /// A placeable's or trap's int field by its getter's number (and setter's, 0 for none), its key
 /// in the object's state and its default: the template's where the host gives it, else as
@@ -74,6 +77,10 @@ const FIELDS: &[(u16, u16, &str, i32)] = &[
 /// else, `NOT_PLACEABLE`), base type, AutoRemoveKey, KeyRequired, KeyName, PickLock, Rank,
 /// TreasureCategory and LocPopupText.
 const PLACEABLE_ONLY: &[u16] = &[411, 413, 416, 286, 153, 154, 155, 156, 157, 818, 817, 356];
+
+/// The fields whose getters answer 0 for anything not a `CCObject` (HasConversation,
+/// GetNameStrref).
+const OBJECT_ONLY: &[u16] = &[444, 838];
 
 /// What `GetPlaceableState` (0x0065F590, placeables.md) answers for an object that is not a
 /// placeable.
@@ -325,9 +332,34 @@ impl Functions<'_> {
             AOE_ONLY.contains(&command)
                 || PLACEABLE_ONLY.contains(&command) && w.get(o).is_none_or(|o| o.kind != ObjectType::Placeable)
         };
+        if command == 751 {
+            // SetPlotGiver (0x00663E90, the object's slot 98, 0x0074E6A0; DAOLib
+            // dev/script_commands/plotman.md): a creature's or placeable's flag (+0x25A, saved as
+            // SavegameIsPlotGiver), any non-zero as 1; anything else nothing. The journal's list of
+            // plot givers and the overhead icon (PlotGiver, or PlotDestination for one the party
+            // counts a destination, with the PlotAssist option on), refreshed when the flag
+            // changes, are the host's to draw from the flag.
+            let o = m.pop_object()?;
+            let giver = m.pop_int()? != 0;
+            if let Some(o) = self
+                .world
+                .get_mut(o)
+                .filter(|o| matches!(o.kind, ObjectType::Creature | ObjectType::Placeable))
+            {
+                o.state.insert("plot_giver", giver.into());
+            }
+            return Ok(());
+        }
         if let Some(&(_, _, key, default)) = FIELDS.iter().find(|f| f.0 != 0 && f.0 == command) {
             let o = m.pop_object()?;
-            let v = if refused(self.world, o) {
+            // HasConversation (0x0065DB60, DAOLib dev/script_commands/dialog.md) and
+            // GetNameStrref (0x00669370, objects.md) find the object with `GetObjectById`: an
+            // object not there, an area, the module or the party answers 0 (the name's strref
+            // too, not -1).
+            let unread = OBJECT_ONLY.contains(&command) && self.world.object(o).is_none();
+            let v = if unread {
+                0
+            } else if refused(self.world, o) {
                 if command == 286 { NOT_PLACEABLE } else { 0 }
             } else {
                 self.state_of(o, key, default)
@@ -374,7 +406,7 @@ impl Functions<'_> {
                     ids.sort_unstable();
                     ids.into_iter()
                         .filter_map(|id| self.world.get(id))
-                        .filter(|o| o.area == f.area && (o.active || !tag.is_empty()))
+                        .filter(|o| o.area == f.area && (o.is_active() || !tag.is_empty()))
                         .filter(|o| o.tag.eq_ignore_ascii_case(&tag))
                         .filter(|o| include_self || o.id != from)
                         .map(|o| {
@@ -395,6 +427,8 @@ impl Functions<'_> {
                 m.pop_int()?;
                 if let Some(o) = self.world.get_mut(o) {
                     o.active = active;
+                    // SetActive clears a deactivation pending either way (0x00698CD0, dev/PARTY.md).
+                    o.deactivating = false;
                     if !active {
                         o.commands.clear();
                         o.current = None;
@@ -429,38 +463,47 @@ impl Functions<'_> {
                 m.push(Value::Int(hostile.into()));
             }
             214 => {
-                // DestroyObject: now, or after nDelay milliseconds (the world removes it when it
-                // takes its next events).
+                // DestroyObject (0x006599E0, DAOLib dev/script_commands/objects.md): never inside
+                // the calling script. Its slot +0x198 (0x00696A60) sets the destroy pending
+                // (+0x2BD) and queues the engine event 0xB nDelay milliseconds on, which the
+                // world's next events deliver (World::destroy_due: destroyable objects only, never
+                // the hero); with one already pending it does nothing, so the first delay wins.
+                // An item with no delay first leaves its holder at once, destroyable or not
+                // (CCItem's slot, 0x00752C90). Not for an area, the module or the party. Plot and
+                // immortal are not consulted. A negative delay is due at once (inferred: the exe's
+                // due time is in the past).
                 let o = m.pop_object()?;
                 let delay = m.pop_int()?;
-                if delay <= 0 {
-                    self.world.destroy(o);
-                } else {
-                    let at = self.world.now + f64::from(delay) / 1000.0;
-                    if let Some(o) = self.world.get_mut(o) {
-                        o.destroy_at = Some(at);
-                    }
+                let Some(x) = self.world.object(o) else {
+                    return Ok(());
+                };
+                if x.destroy_at.is_some() {
+                    return Ok(());
+                }
+                if delay == 0 && x.kind == ObjectType::Item {
+                    self.take_item(o);
+                }
+                let at = self.world.now + f64::from(delay.max(0)) / 1000.0;
+                if let Some(x) = self.world.get_mut(o) {
+                    x.destroy_at = Some(at);
                 }
             }
             215 => {
-                // IsDestroyable: as SetDestroyable set it; else anything but the module, an area,
-                // the party and the hero.
+                // IsDestroyable (0x00659A50): the flag +0x2BC, as SetDestroyable or the template
+                // set it, TRUE by default (Object::destroyable); FALSE for no object, an area, the
+                // module or the party.
                 let o = m.pop_object()?;
-                let hero = self.world.hero();
-                let yes = self.world.get(o).is_some_and(|o| match o.state.get("destroyable") {
-                    Some(&v) => v != 0,
-                    None => {
-                        o.id != hero && !matches!(o.kind, ObjectType::Module | ObjectType::Area | ObjectType::Party)
-                    }
-                });
+                let yes = self.world.get(o).is_some_and(|o| o.destroyable());
                 m.push(Value::Int(yes.into()));
             }
             216 => {
-                // SetDestroyable: kept for IsDestroyable. DestroyObject does not read it (whether
-                // the exe refuses to destroy an object so marked is not read).
+                // SetDestroyable (0x00659AB0): `bDestroyable != 0` into +0x2BC, which the destroy
+                // event reads as it arrives (World::destroy_due); an object whose destroy is
+                // already pending is not destroyed by a later DestroyObject all the same. Nothing
+                // for an area, the module or the party.
                 let o = m.pop_object()?;
                 let v = m.pop_int()?;
-                if let Some(o) = self.world.get_mut(o) {
+                if let Some(o) = self.world.object_mut(o) {
                     o.state.insert("destroyable", (v != 0).into());
                 }
             }
@@ -564,23 +607,42 @@ impl Functions<'_> {
                 }
             }
             210 => {
+                // SetTag (0x006693E0, objects.md): the object out of the module's tag index and
+                // back in with the tag as given (World::retag, which registers it again). An empty tag does nothing, so a
+                // tag cannot be cleared; nor does an area, the module or the party. The tag
+                // "player" is kept by the hero alone: any other object keeps its old tag, put
+                // back in the index all the same.
                 let o = m.pop_object()?;
                 let tag = m.pop_string()?;
-                if let Some(o) = self.world.get_mut(o) {
-                    o.tag = tag.to_string();
+                let Some(x) = self.world.object(o) else {
+                    return Ok(());
+                };
+                if tag.is_empty() {
+                    return Ok(());
                 }
+                let tag = if &*tag == "player" && o != self.world.hero() {
+                    x.tag.clone()
+                } else {
+                    tag.to_string()
+                };
+                self.world.retag(o, &tag);
             }
             235 => {
-                // Deprecated_GetMaxHealth: the health the host or scripts gave it; -1 for no
-                // object.
+                // Deprecated_GetMaxHealth (0x0065A2C0, the object's slot +0x128; DAOLib
+                // dev/script_commands/stats.md): a creature's health's total, truncated; a
+                // placeable's maximum (+0x670, as SetMaxHealth keeps it); every other object, a
+                // waypoint too, and no object, -1.
                 let o = m.pop_object()?;
-                let v = self.world.get(o).map_or(-1, |o| {
-                    o.state
-                        .get("max_health")
-                        .or(o.state.get("health"))
-                        .copied()
-                        .unwrap_or(0)
-                });
+                let v = match self.world.get(o).map(|o| o.kind) {
+                    Some(ObjectType::Creature) => self
+                        .property(o, crate::combat::HEALTH, crate::properties::TOTAL)
+                        .map_or(0, |v| v as i32),
+                    Some(ObjectType::Placeable) => self
+                        .world
+                        .get(o)
+                        .map_or(0, |o| o.state.get(MAX_HEALTH).copied().unwrap_or(0)),
+                    _ => -1,
+                };
                 m.push(Value::Int(v));
             }
             // Place and facing.
@@ -719,10 +781,22 @@ impl Functions<'_> {
                 m.push(v);
             }
             606 => {
-                // GetMeleeRingPosition: the rings round a creature are not kept; its own position.
+                // GetMeleeRingPosition (0x0066CAC0, objects.md): the centre of the creature's ring
+                // nRingIndex, (0, 0, 0) for anything not a creature or an index not below its
+                // ring count (compared unsigned, so a negative one too). A creature has ring 0
+                // and rings 1 to 9 where its appearance has meleering1 to 9 rows, which the host
+                // gives as "melee_rings" (1 where it gives none). The centre is the creature's
+                // position, as each update places it; the ring's own offset along the facing, or
+                // a model node's place, is not read: left out.
                 let o = m.pop_object()?;
-                m.pop_int()?;
-                m.push_vector(self.world.get(o).map_or([0.0; 3], |o| o.position));
+                let ring = m.pop_int()?;
+                let v = self
+                    .world
+                    .get(o)
+                    .filter(|o| o.kind == ObjectType::Creature)
+                    .filter(|o| (ring as u32) < o.state.get("melee_rings").copied().unwrap_or(1) as u32)
+                    .map_or([0.0; 3], |o| o.position);
+                m.push_vector(v);
             }
             186 => {
                 // GetVisualEffectLocation (0x006646B0, DAOLib dev/script_commands/
@@ -919,7 +993,10 @@ impl Functions<'_> {
             }
             // Conversations: not played yet.
             344 => m.push(Value::Int(0)),
-            438 => m.push(Value::Object(OBJECT_INVALID)),
+            // GetPCSpeaker (0x00661870, DAOLib dev/script_commands/dialog.md): the creature the
+            // player controls, whatever conversation runs or none; no conversation state is read,
+            // so a controlled follower is answered rather than the hero.
+            438 => m.push(Value::Object(crate::party::controlled(self.world))),
             440 => {
                 // BeginConversation(oInitiator, oTarget, rDialogFile): asked of the host, which
                 // plays the target's conversation (or the one named) and says so (dialogue.rs).
@@ -1249,22 +1326,37 @@ mod tests {
         assert_eq!(ids(run(&mut world, at, filter)), [thing]);
     }
 
+    /// DestroyObject (objects.md): never inside the script, the event delivered with the world's
+    /// next events; a non-destroyable object or the hero left with its destroy pending, so a later
+    /// call does nothing; the first delay wins; an area is not destroyed.
     #[test]
-    fn destroy_now_and_later() {
+    fn destroy_by_its_event() {
+        use crate::combat::tests::call;
+        use Value::{Int as I, Object as O};
         let mut world = World::default();
         let area = area_with(&mut world);
         let a = world.add(ObjectType::Placeable, "a", "a", area, [0.0; 3]);
         let b = world.add(ObjectType::Placeable, "b", "b", area, [0.0; 3]);
-        run(
+        // Still valid in the script that destroyed it.
+        let got = run(
             &mut world,
             a,
-            vec![int(0), object(a), Op::Action { command: 214, args: 2 }],
+            vec![
+                object(a),
+                Op::Action { command: 206, args: 1 },
+                int(0),
+                object(a),
+                Op::Action { command: 214, args: 2 },
+            ],
         );
+        assert_eq!(got, [I(1)]);
+        assert_eq!(world.get(a).map(|o| o.destroy_at), Some(Some(0.0)));
         run(
             &mut world,
             b,
             vec![int(1500), object(b), Op::Action { command: 214, args: 2 }],
         );
+        world.next_due();
         assert!(world.get(a).is_none());
         assert_eq!(world.destroyed, [a]);
         world.now = 1.0;
@@ -1274,15 +1366,147 @@ mod tests {
         world.next_due();
         assert!(world.get(b).is_none());
         assert_eq!(world.destroyed, [a, b]);
-        // SetDestroyable overrides IsDestroyable's default either way.
-        use crate::combat::tests::call;
+
+        // Not destroyable: the event is dropped and the destroy stays pending.
         let c = world.add(ObjectType::Placeable, "c", "c", area, [0.0; 3]);
+        assert_eq!(call(&mut world, c, 215, &[O(c)]), [I(1)]);
+        call(&mut world, c, 216, &[O(c), I(7)]);
+        assert_eq!(world.get(c).unwrap().state["destroyable"], 1);
+        call(&mut world, c, 216, &[O(c), I(0)]);
+        assert_eq!(call(&mut world, c, 215, &[O(c)]), [I(0)]);
+        call(&mut world, c, 214, &[O(c), I(0)]);
+        world.next_due();
+        assert!(world.get(c).is_some());
+        call(&mut world, c, 216, &[O(c), I(1)]);
+        call(&mut world, c, 214, &[O(c), I(0)]);
+        world.next_due();
+        assert!(world.get(c).is_some());
+
+        // The hero: destroyable by its flag, but never destroyed.
         let hero = world.hero();
-        assert_eq!(call(&mut world, c, 215, &[Value::Object(c)]), [Value::Int(1)]);
-        call(&mut world, c, 216, &[Value::Object(c), Value::Int(0)]);
-        assert_eq!(call(&mut world, c, 215, &[Value::Object(c)]), [Value::Int(0)]);
-        call(&mut world, c, 216, &[Value::Object(hero), Value::Int(1)]);
-        assert_eq!(call(&mut world, c, 215, &[Value::Object(hero)]), [Value::Int(1)]);
+        assert_eq!(call(&mut world, c, 215, &[O(hero)]), [I(1)]);
+        call(&mut world, c, 214, &[O(hero), I(0)]);
+        world.next_due();
+        assert!(world.get(hero).is_some());
+
+        // The first delay wins.
+        let d = world.add(ObjectType::Placeable, "d", "d", area, [0.0; 3]);
+        call(&mut world, d, 214, &[O(d), I(5000)]);
+        call(&mut world, d, 214, &[O(d), I(0)]);
+        world.next_due();
+        assert!(world.get(d).is_some());
+        world.now = 7.0;
+        world.next_due();
+        assert!(world.get(d).is_none());
+
+        // An area, the module and the party: not destroyable, not destroyed, not set.
+        for o in [area, world.module(), world.party()] {
+            call(&mut world, c, 216, &[O(o), I(1)]);
+            assert_eq!(call(&mut world, c, 215, &[O(o)]), [I(0)]);
+            call(&mut world, c, 214, &[O(o), I(0)]);
+            world.next_due();
+            assert!(world.get(o).is_some_and(|x| x.destroy_at.is_none()));
+        }
+    }
+
+    /// A creature destroyed takes its body bag with it.
+    #[test]
+    fn a_creature_destroyed_takes_its_body_bag() {
+        let mut world = World::default();
+        let area = area_with(&mut world);
+        let c = world.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+        let bag = world.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, [0.0; 3]);
+        world.get_mut(c).unwrap().state.insert("body_bag", bag as i32);
+        world.destroy(c);
+        assert!(world.get(bag).is_none());
+    }
+
+    /// SetTag and GetObjectByTag (objects.md): an empty tag and an area refused, "player" kept by
+    /// the hero alone; the tag compared exactly, cut at 64; the latest tagged first.
+    #[test]
+    fn tags_by_the_modules_index() {
+        use crate::combat::tests::call;
+        use Value::{Int as I, Object as O};
+        let mut world = World::default();
+        let area = area_with(&mut world);
+        let hero = world.hero();
+        world.get_mut(hero).unwrap().area = area;
+        let a = world.add(ObjectType::Creature, "guard", "a", area, [0.0; 3]);
+        let b = world.add(ObjectType::Creature, "guard", "b", area, [0.0; 3]);
+        let tag = |t: &str| Value::String(Arc::from(t));
+        // The latest made first.
+        assert_eq!(call(&mut world, a, 211, &[tag("guard"), I(0)]), [O(b)]);
+        assert_eq!(call(&mut world, a, 211, &[tag("guard"), I(1)]), [O(a)]);
+        assert_eq!(call(&mut world, a, 211, &[tag("guard"), I(-1)]), [O(OBJECT_INVALID)]);
+        assert_eq!(call(&mut world, a, 211, &[tag("GUARD"), I(0)]), [O(OBJECT_INVALID)]);
+        // Retagged with its own tag: now the latest.
+        call(&mut world, a, 210, &[O(a), tag("guard")]);
+        assert_eq!(call(&mut world, a, 211, &[tag("guard"), I(0)]), [O(a)]);
+        // An empty tag and an area: nothing.
+        call(&mut world, a, 210, &[O(a), tag("")]);
+        assert_eq!(world.get(a).unwrap().tag, "guard");
+        call(&mut world, a, 210, &[O(area), tag("elsewhere")]);
+        assert_eq!(world.get(area).unwrap().tag, "area");
+        // "player" refused but for the hero; the old tag put back as the latest.
+        call(&mut world, b, 210, &[O(b), tag("player")]);
+        assert_eq!(world.get(b).unwrap().tag, "guard");
+        assert_eq!(call(&mut world, a, 211, &[tag("guard"), I(0)]), [O(b)]);
+        call(&mut world, hero, 210, &[O(hero), tag("player")]);
+        assert_eq!(world.get(hero).unwrap().tag, "player");
+        // Cut at 64 characters on both sides.
+        let long = "x".repeat(64);
+        let c = world.add(ObjectType::Placeable, &format!("{long}a"), "c", area, [0.0; 3]);
+        assert_eq!(call(&mut world, a, 211, &[tag(&format!("{long}b")), I(0)]), [O(c)]);
+    }
+
+    /// GetArea, GetNameStrref and HasConversation look the object up with GetObjectById: an area
+    /// or the module answers none; IsObjectValid takes an area but not the party.
+    #[test]
+    fn areas_are_not_objects_to_these() {
+        use crate::combat::tests::call;
+        use Value::{Int as I, Object as O};
+        let mut world = World::default();
+        let area = area_with(&mut world);
+        let c = world.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+        assert_eq!(call(&mut world, c, 223, &[O(c)]), [O(area)]);
+        assert_eq!(call(&mut world, c, 223, &[O(area)]), [O(OBJECT_INVALID)]);
+        assert_eq!(call(&mut world, c, 838, &[O(c)]), [I(-1)]);
+        assert_eq!(call(&mut world, c, 838, &[O(area)]), [I(0)]);
+        assert_eq!(call(&mut world, c, 838, &[O(OBJECT_INVALID)]), [I(0)]);
+        world.get_mut(area).unwrap().state.insert("has_conversation", 1);
+        assert_eq!(call(&mut world, c, 444, &[O(area)]), [I(0)]);
+        assert_eq!(call(&mut world, c, 206, &[O(area)]), [I(1)]);
+        let (module, party) = (world.module(), world.party());
+        assert_eq!(call(&mut world, c, 206, &[O(module)]), [I(1)]);
+        assert_eq!(call(&mut world, c, 206, &[O(party)]), [I(0)]);
+    }
+
+    /// GetMeleeRingPosition: a creature's ring centre while the index is below its ring count,
+    /// else (0, 0, 0).
+    #[test]
+    fn melee_ring_centres() {
+        let mut world = World::default();
+        let area = area_with(&mut world);
+        let c = world.add(ObjectType::Creature, "c", "c", area, [1.0, 2.0, 3.0]);
+        let p = world.add(ObjectType::Placeable, "p", "p", area, [4.0, 5.0, 6.0]);
+        let ring =
+            |w: &mut World, o: u32, i: i32| run(w, c, vec![int(i), object(o), Op::Action { command: 606, args: 2 }]);
+        let v = |x: f32, y: f32, z: f32| vec![Value::Float(x), Value::Float(y), Value::Float(z)];
+        assert_eq!(ring(&mut world, c, 0), v(1.0, 2.0, 3.0));
+        assert_eq!(ring(&mut world, c, 1), v(0.0, 0.0, 0.0));
+        assert_eq!(ring(&mut world, c, -1), v(0.0, 0.0, 0.0));
+        assert_eq!(ring(&mut world, p, 0), v(0.0, 0.0, 0.0));
+        world.get_mut(c).unwrap().state.insert("melee_rings", 3);
+        assert_eq!(ring(&mut world, c, 2), v(1.0, 2.0, 3.0));
+    }
+
+    /// GetPCSpeaker: the controlled creature, a conversation or none.
+    #[test]
+    fn the_pc_speaker_is_the_controlled_creature() {
+        let mut world = World::default();
+        let hero = world.hero();
+        let got = run(&mut world, hero, vec![Op::Action { command: 438, args: 0 }]);
+        assert_eq!(got, [Value::Object(hero)]);
     }
 
     /// Templates for CreateObject: a demon's.

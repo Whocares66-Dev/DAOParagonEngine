@@ -192,6 +192,9 @@ fn change_area(world: &mut World) {
                     o.facing = facing;
                     o.commands.clear();
                     o.current = None;
+                    // A member's move ending clears its deactivation pending and no more
+                    // (World::command_ended); this drop of its move is silent, so it is cleared here.
+                    o.deactivating = false;
                 }
                 // sf-creatures (#18): placed, so that a member already drawn (one the area itself
                 // places, entered again: the camp's Alistair, Daveth and Jory back from the Wilds,

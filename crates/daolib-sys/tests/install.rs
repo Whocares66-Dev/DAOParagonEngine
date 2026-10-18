@@ -317,3 +317,24 @@ fn a_conversations_voice_bank() {
     assert_eq!(c.voice_bank, "bhm100_jowan");
     assert_eq!(c.lines[0].as_ref().map(|l| l.text), Some(36667));
 }
+
+/// The single player campaign's tree: each area under its area list, the top-level group (the day
+/// and night camps in two lists, the night's with the betrayal's charge).
+#[test]
+fn a_campaigns_area_lists() {
+    let Some(game) = game() else { return };
+    let file = game.join("modules").join("single player").join("singleplayer.cif");
+    let campaign = daolib_sys::Campaign::parse(&std::fs::read(file).expect("cif")).expect("parse cif");
+    let list_of = |area: &str| {
+        campaign
+            .areas
+            .iter()
+            .find(|a| a.resref == area)
+            .map(|a| a.list.as_str())
+    };
+    assert_eq!(list_of("pre100ar_kings_camp"), Some("pre01al_kings_camp"));
+    assert_eq!(list_of("pre100ar_kings_camp_night"), Some("pre04al_kings_camp_night"));
+    assert_eq!(list_of("charge_betrayal_ostagar"), Some("pre04al_kings_camp_night"));
+    assert_eq!(list_of("bhm100ar_tower_level_1"), Some("bhm100ar_tower_level_1"));
+    assert!(campaign.areas.len() > 190, "{}", campaign.areas.len());
+}

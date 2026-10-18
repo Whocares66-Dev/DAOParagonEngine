@@ -201,6 +201,9 @@ struct dl_campaign
     core::campaign::Campaign campaign;
     std::string script, entryArea;
     std::vector<std::string> names, texts;
+    // Each area of the tree: its resref, its tag, and its area list (the tag of the root's child
+    // it is under, its own for an area at the top).
+    std::vector<std::array<std::string, 3>> areas;
 };
 
 struct dl_ldf
@@ -2428,6 +2431,17 @@ extern "C"
                 const auto *text = std::get_if<std::wstring>(&v.value);
                 out->texts.push_back(text ? Utf8(*text) : std::string());
             }
+            for (const auto &top : out->campaign.areas.children)
+            {
+                const std::string list = Utf8(top.tag);
+                auto walk = [&](auto &self, const core::campaign::Node &node) -> void {
+                    if (!node.area.empty())
+                        out->areas.push_back({Utf8(node.area), Utf8(node.tag), list});
+                    for (const auto &child : node.children)
+                        self(self, child);
+                };
+                walk(walk, top);
+            }
             return out.release();
         });
     }
@@ -2454,6 +2468,23 @@ extern "C"
             position[i] = campaign->campaign.entryPosition[i];
             orientation[i] = campaign->campaign.entryOrientation[i];
         }
+    }
+
+    uint32_t dl_campaign_area_count(const dl_campaign *campaign)
+    {
+        return static_cast<uint32_t>(campaign->areas.size());
+    }
+
+    const char *dl_campaign_area(const dl_campaign *campaign, uint32_t at, const char **tag, const char **list)
+    {
+        *tag = "";
+        *list = "";
+        if (at >= campaign->areas.size())
+            return "";
+        const auto &a = campaign->areas[at];
+        *tag = a[1].c_str();
+        *list = a[2].c_str();
+        return a[0].c_str();
     }
 
     uint32_t dl_campaign_variable_count(const dl_campaign *campaign)

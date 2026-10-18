@@ -37,6 +37,13 @@ fn distance_squared(a: [f32; 3], b: [f32; 3]) -> f32 {
     (0..3).map(|i| (a[i] - b[i]).powi(2)).sum()
 }
 
+/// On the ground alone, x and y: the distance `0x0067A000` measures for staying perceived (its z
+/// term multiplied as 0: DAOLib dev/COMBAT.md, corrected by lib-agent-2), so the 60 m is
+/// horizontal.
+fn ground_distance_squared(a: [f32; 3], b: [f32; 3]) -> f32 {
+    (0..2).map(|i| (a[i] - b[i]).powi(2)).sum()
+}
+
 fn stealthed(world: &World, id: u32) -> bool {
     world
         .get(id)
@@ -256,7 +263,7 @@ fn update(
             x.area != area
                 || x.dead
                 || !x.active
-                || distance_squared(at, x.position) >= KEEP_RANGE * KEEP_RANGE
+                || ground_distance_squared(at, x.position) >= KEEP_RANGE * KEEP_RANGE
                 || (stealthed(world, o) && hostile_to(world, perceiver, o))
         }
     };
@@ -295,8 +302,9 @@ fn update(
     }
 
     // (3) Newcomers: within the perception range (a sphere), not itself nor already perceived; a
-    // hostile one only in sight and not in stealth. The party's own range for the controlled
-    // creature, and the stealth detection, are not done.
+    // hostile one only in sight and not in stealth. The party's own range for the party's leader
+    // (+0x1E8, not the controlled creature: DAOLib dev/COMBAT.md, corrected), and the stealth
+    // detection, are not done.
     for &o in candidates {
         if o == perceiver || world.get(perceiver).is_some_and(|p| p.creature.perceived.contains(&o)) {
             continue;
@@ -434,8 +442,9 @@ mod tests {
         let (mut w, area, me, foe) = setup(1, [10.0, 0.0, 0.0]);
         perceive(&mut w, SEE);
         events(&mut w);
-        // Out of the perception range but within 60 m: still perceived.
-        w.get_mut(foe).unwrap().position = [59.0, 0.0, 0.0];
+        // Out of the perception range but within 60 m on the ground: still perceived, however
+        // far above (the distance is x and y alone).
+        w.get_mut(foe).unwrap().position = [59.0, 0.0, 30.0];
         perceive(&mut w, SEE);
         assert!(events(&mut w).is_empty());
         w.get_mut(foe).unwrap().position = [60.0, 0.0, 0.0];

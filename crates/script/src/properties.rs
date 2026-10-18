@@ -125,13 +125,22 @@ pub(crate) fn get(rows: &Rows, o: &Object, property: i32, kind: i32) -> f32 {
     }
 }
 
-/// A depletable's current kept within 0 and its total, as each of the exe's setters leaves it.
+/// A depletable's current kept within its minimum and its total, as each of the exe's setters
+/// leaves it. The minimum (+0x78) is 0, but an immortal creature's Health's is 1, as
+/// `Engine_SetImmortal` sets it (creature.rs's set_immortal; DAOLib dev/script_commands/objects.md).
 fn clamp_current(rows: &Rows, o: &mut Object, property: i32) {
     if row(rows, property).kind == Kind::Depletable
         && let Some(&current) = o.properties.get(&(property, CURRENT))
     {
         let total = get(rows, o, property, TOTAL).max(0.0);
-        o.properties.insert((property, CURRENT), current.clamp(0.0, total));
+        let minimum = if property == crate::combat::HEALTH
+            && o.state.get(crate::creature::HEALTH_MINIMUM).is_some_and(|&m| m != 0)
+        {
+            1.0f32.min(total)
+        } else {
+            0.0
+        };
+        o.properties.insert((property, CURRENT), current.clamp(minimum, total));
     }
 }
 
@@ -398,7 +407,11 @@ pub fn regenerate(f: &mut Functions<'_>, seconds: f32) {
             o.creature.regenerate_ms -= every;
             for (p, r) in &depletables {
                 let by = if in_combat { r.regen_combat } else { r.regen };
-                if by == 0 {
+                // A depletable's step (0x0079CAD0) skips while its "don't regenerate" flag (+0x74)
+                // is set: Health's, by SetPlot on a creature (creature.rs).
+                let held = *p == crate::combat::HEALTH
+                    && o.state.get(crate::creature::HEALTH_NO_REGEN).is_some_and(|&v| v != 0);
+                if by == 0 || held {
                     continue;
                 }
                 let step = get(&rows, o, by, TOTAL);
@@ -517,6 +530,40 @@ mod tests {
         assert_eq!(get(&rows, o, 7, CURRENT), 20.0);
     }
 
+    /// SetPlot on a creature holds its health's regeneration; Engine_SetImmortal keeps its current
+    /// health at 1 or more until made mortal again (DAOLib dev/script_commands/objects.md).
+    #[test]
+    fn plot_holds_regeneration_and_immortal_keeps_one_health() {
+        use crate::combat::tests::call;
+        use crate::value::Value::{Float as F, Int as I, Object as O};
+        let mut w = World::default();
+        w.property_rows = Some(Arc::new(rows()));
+        let rows = rows();
+        let c = creature(&mut w);
+        {
+            let o = w.get_mut(c).unwrap();
+            set(&rows, o, 7, BASE, 50.0);
+            set(&rows, o, 7, CURRENT, 10.0);
+            set(&rows, o, 14, BASE, 4.0);
+        }
+        call(&mut w, c, 218, &[O(c), I(3)]);
+        assert_eq!(call(&mut w, c, 217, &[O(c)]), [I(1)]);
+        super::regenerate(&mut Functions::new(&mut w), 3.0);
+        assert_eq!(get(&rows, w.get(c).unwrap(), 7, CURRENT), 10.0);
+        call(&mut w, c, 218, &[O(c), I(0)]);
+        super::regenerate(&mut Functions::new(&mut w), 3.0);
+        assert_eq!(get(&rows, w.get(c).unwrap(), 7, CURRENT), 14.0);
+
+        call(&mut w, c, 220, &[O(c), I(5)]);
+        assert_eq!(call(&mut w, c, 219, &[O(c)]), [I(1)]);
+        call(&mut w, c, 741, &[O(c), I(7), F(-100.0), I(CURRENT)]);
+        assert_eq!(get(&rows, w.get(c).unwrap(), 7, CURRENT), 1.0);
+        call(&mut w, c, 220, &[O(c), I(0)]);
+        assert_eq!(call(&mut w, c, 219, &[O(c)]), [I(0)]);
+        call(&mut w, c, 741, &[O(c), I(7), F(-100.0), I(CURRENT)]);
+        assert_eq!(get(&rows, w.get(c).unwrap(), 7, CURRENT), 0.0);
+    }
+
     #[test]
     fn health_regenerates_each_three_seconds_and_two_in_combat() {
         let mut w = World::default();
@@ -591,6 +638,8 @@ mod tests {
                 // GOLEM_PROPERTIES taken as an item's ability (AbilityType 4) by 90104.
                 (TABLE_ABILITIES, "Passive_ID", 90104) => Some(17),
                 (TABLE_ABILITIES, "AbilityType", 90104) => Some(4),
+                // Every other ability a row of its own kind (RemoveAbility needs one).
+                (TABLE_ABILITIES, "AbilityType", _) => Some(1),
                 // A passive of health +20 (18).
                 (TABLE_ABILITIES, "Passive_ID", 90200) => Some(18),
                 (TABLE_PASSIVES, "Prop1", 18) => Some(7),

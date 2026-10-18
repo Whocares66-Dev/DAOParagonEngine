@@ -283,8 +283,10 @@ pub(crate) fn speaker_of(world: &ScriptWorld, owner: u32, line: &ConversationLin
     } else {
         // The tag's first active object: the engine never plays a line with an inactive speaker,
         // so one with none falls back to the owner (lib-agent-2's reading of the lines).
-        (0..)
-            .map_while(|n| world.0.by_tag(tag, n))
+        world
+            .0
+            .tagged(tag)
+            .into_iter()
             .find(|&id| world.0.get(id).is_some_and(|o| o.active))
             .unwrap_or(owner)
     }

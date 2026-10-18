@@ -342,6 +342,32 @@ mod tests {
     }
 
     #[test]
+    fn set_party_plot_flag_of_a_plot_not_known_does_nothing() {
+        let (mut world, mut scripts) = setup();
+        let hero = world.hero();
+        let s = |t: &str| Op::Const(Value::String(t.into()));
+        // SetPartyPlotFlag(OBJECT_INVALID, "nope", 6, TRUE, FALSE): oParty not read, the plot not
+        // known: nothing kept.
+        let ops = vec![
+            Op::Const(Value::Int(0)),
+            Op::Const(Value::Int(1)),
+            Op::Const(Value::Int(6)),
+            s("nope"),
+            Op::Const(Value::Object(OBJECT_INVALID)),
+            Op::Action { command: 661, args: 5 },
+            Op::Retn,
+        ];
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&OnePlot);
+        f.scripts = Some(&mut scripts);
+        let mut machine = Machine::default();
+        machine.caller = hero;
+        machine.run(&script, &mut f).unwrap();
+        assert!(!f.plot_flag("nope", 6, hero, false));
+    }
+
+    #[test]
     fn get_and_set_party_plot_flag_from_a_script() {
         let (mut world, mut scripts) = setup();
         let hero = world.hero();

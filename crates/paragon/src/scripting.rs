@@ -66,8 +66,17 @@ pub fn world_of_campaign(game: &std::path::Path, install: &daolib_sys::Index) ->
                     }
                 }
             }
+            // The area lists GetObjectByTag is bounded by (World::by_tag): each area's list, the
+            // tree's top-level group (pre01al_kings_camp: pre100ar_kings_camp alone;
+            // pre04al_kings_camp_night: the night camp and charge_betrayal_ostagar).
+            let lists = campaign.areas.len();
+            world.set_area_lists(campaign.areas.into_iter().flat_map(|a| {
+                [(a.resref, a.list.clone()), (a.tag, a.list)]
+                    .into_iter()
+                    .filter(|(name, _)| !name.is_empty())
+            }));
             info!(
-                "campaign: module script {}, starts in {}",
+                "campaign: module script {}, starts in {}, {lists} areas in lists",
                 campaign.script, campaign.entry_area
             );
         }
