@@ -10,6 +10,7 @@
 mod ambient;
 mod anim;
 mod area;
+mod camera;
 mod character;
 mod convert;
 mod cutscene;
@@ -130,7 +131,12 @@ fn main() -> AppExit {
         #[cfg(feature = "remote")]
         remote::ParagonRemotePlugin,
     ))
-    .add_plugins((hud::HudPlugin, sky::SkyPlugin, doors::DoorsPlugin))
+    .add_plugins((
+        hud::HudPlugin,
+        sky::SkyPlugin,
+        doors::DoorsPlugin,
+        camera::GameCameraPlugin,
+    ))
     .insert_resource(grade::AreaGradeSetting(area_grade))
     .insert_resource(Install(Arc::new(index)))
     .insert_resource(MaterialDefinitions(Arc::new(materials)))

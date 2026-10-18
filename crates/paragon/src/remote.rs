@@ -32,6 +32,7 @@ impl Plugin for ParagonRemotePlugin {
                 .with_method_main("paragon/travel", travel)
                 .with_method_main("paragon/spawn", spawn)
                 .with_method_main("paragon/select", select)
+                .with_method_main("paragon/record", record)
                 .with_method_main("paragon/screenshot", screenshot)
                 .with_method_main("paragon/camera", camera)
                 .with_method_main("paragon/creatures", creatures)
@@ -51,7 +52,9 @@ impl Plugin for ParagonRemotePlugin {
                 // sf-objects: a creature property set, for testing.
                 .with_method_main("paragon/property", property),
             RemoteHttpPlugin::default().with_port(port),
-        ));
+        ))
+        .init_resource::<Recording>()
+        .add_systems(Last, record_frames);
     }
 }
 
@@ -176,8 +179,74 @@ fn screenshot(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     Ok(json!({ "path": path }))
 }
 
+/// Frames being saved for a video: where, how many a second, until when, and how many so far.
+#[derive(Resource, Default)]
+struct Recording {
+    prefix: String,
+    every: f64,
+    next: f64,
+    until: f64,
+    count: u32,
+}
+
+/// Saves the window's frames for `seconds` (default 10) at `fps` (default 15) as `<prefix>NNNNN.png`,
+/// for making a video of (ffmpeg); the frames are written a frame or two after they are taken.
+fn record(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let prefix = param(&params, "prefix")
+        .and_then(Value::as_str)
+        .ok_or_else(|| bad("record wants a prefix"))?
+        .to_owned();
+    let fps = param(&params, "fps").and_then(Value::as_f64).unwrap_or(15.0).max(1.0);
+    let seconds = param(&params, "seconds").and_then(Value::as_f64).unwrap_or(10.0);
+    let now = world.resource::<Time<Real>>().elapsed_secs_f64();
+    *world.resource_mut::<Recording>() = Recording {
+        prefix: prefix.clone(),
+        every: 1.0 / fps,
+        next: now,
+        until: now + seconds,
+        count: 0,
+    };
+    Ok(json!({ "prefix": prefix, "fps": fps, "seconds": seconds }))
+}
+
+fn record_frames(mut commands: Commands, time: Res<Time<Real>>, mut recording: ResMut<Recording>) {
+    let now = time.elapsed_secs_f64();
+    if recording.prefix.is_empty() || now < recording.next {
+        return;
+    }
+    if now > recording.until {
+        info!("recorded {} frames as {}", recording.count, recording.prefix);
+        recording.prefix.clear();
+        return;
+    }
+    let path = format!("{}{:05}.png", recording.prefix, recording.count);
+    commands.spawn(Screenshot::primary_window()).observe(save_to_disk(path));
+    recording.count += 1;
+    recording.next += recording.every;
+}
+
 /// Reads the camera, or with `position` and `target` (game coordinates) places it.
 fn camera(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    // With yaw, pitch (degrees) or zoom (0 tactical to 1 close), the game's camera is set and
+    // drives the camera; with a position and target, the camera is placed and the game's let go.
+    if ["yaw", "pitch", "zoom"].iter().any(|k| param(&params, k).is_some()) {
+        let mut game = world.resource_mut::<crate::camera::GameCamera>();
+        game.on = true;
+        if let Some(yaw) = param(&params, "yaw").and_then(Value::as_f64) {
+            game.yaw = (yaw as f32).to_radians();
+        }
+        if let Some(pitch) = param(&params, "pitch").and_then(Value::as_f64) {
+            game.pitch = (pitch as f32).to_radians();
+        }
+        if let Some(zoom) = param(&params, "zoom").and_then(Value::as_f64) {
+            game.zoom = (zoom as f32).clamp(0.0, 1.0);
+            game.zoom_goal = game.zoom;
+        }
+        return Ok(json!({ "game": true }));
+    }
+    if param(&params, "position").is_some() {
+        world.resource_mut::<crate::camera::GameCamera>().on = false;
+    }
     let mut cameras = world.query_filtered::<(&mut Transform, Option<&mut FreeCameraState>), With<Camera3d>>();
     let Some((mut at, state)) = cameras.iter_mut(world).next() else {
         return Err(bad("no camera"));

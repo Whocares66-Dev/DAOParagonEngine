@@ -16,9 +16,6 @@ pub struct WalkPlugin;
 impl Plugin for WalkPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Route>()
-            .insert_resource(Follow(
-                std::env::var_os("PARAGON_FOLLOW").is_some() || std::env::var_os("PARAGON_NEW_GAME").is_some(),
-            ))
             .add_systems(
                 Startup,
                 (
@@ -28,17 +25,7 @@ impl Plugin for WalkPlugin {
                 )
                     .chain(),
             )
-            .add_systems(
-                Update,
-                (
-                    toggle_overlay,
-                    click_route,
-                    draw_route,
-                    walk,
-                    toggle_follow,
-                    follow.after(walk),
-                ),
-            );
+            .add_systems(Update, (toggle_overlay, click_route, draw_route, walk));
     }
 }
 
@@ -301,11 +288,16 @@ fn turn_between(from: f32, to: f32) -> f32 {
 fn walk(
     time: Res<Time>,
     grid: Option<Res<Grid>>,
-    mut walkers: Query<(&mut Transform, &mut Walker, Option<&mut AnimationPlayer>)>,
+    mut walkers: Query<(
+        &mut Transform,
+        &mut Walker,
+        Option<&mut AnimationPlayer>,
+        Option<&crate::scripting::Performer>,
+    )>,
 ) {
     let Some(grid) = grid else { return };
     let dt = time.delta_secs();
-    for (mut at, mut walker, player) in &mut walkers {
+    for (mut at, mut walker, player, performer) in &mut walkers {
         let moving = walker.next < walker.path.len();
         let here = at.translation.truncate();
         let way = walker
@@ -351,10 +343,13 @@ fn walk(
                     player.stop(walk);
                 }
             }
+            // The pause stops while walking. A creature that carries out commands (the hero) has
+            // its pause back from them, not from here: its cast, its swing, its stance are not to be
+            // stood over by the pause.
             if let Some(pause) = walker.pause {
                 if walking {
                     player.stop(pause);
-                } else if !player.is_playing_animation(pause) {
+                } else if performer.is_none() && !player.is_playing_animation(pause) {
                     player.play(pause).repeat();
                 }
             }
@@ -383,46 +378,5 @@ fn route_to_walker(route: Res<Route>, mut walkers: Query<&mut Walker, With<crate
     if let Ok(mut walker) = walkers.single_mut() {
         walker.path = route.path.clone();
         walker.next = 1;
-    }
-}
-
-/// Whether the camera follows the creature (F flips it; PARAGON_FOLLOW from the start).
-#[derive(Resource)]
-struct Follow(bool);
-
-fn toggle_follow(keys: Res<ButtonInput<KeyCode>>, mut following: ResMut<Follow>) {
-    if keys.just_pressed(KeyCode::KeyF) {
-        following.0 = !following.0;
-    }
-}
-
-/// The camera behind and above the creature, looking the way it faces, as the game's explore
-/// camera sits: four metres back and two and a half up, at its chest. The free camera rests meanwhile.
-fn follow(
-    following: Res<Follow>,
-    walkers: Query<(Entity, &GlobalTransform), (With<Walker>, With<crate::level::Player>)>,
-    mut cameras: Query<&mut Transform, With<Camera3d>>,
-    mut last: Local<Option<(Entity, Vec3)>>,
-) {
-    // The camera moves with the creature walked, kept where it is from it, the view the player's
-    // own (the free camera turns it), as the game's camera follows the party's leader. A creature
-    // drawn anew (an area entered, the hero redrawn) is taken up where it is.
-    let Ok((entity, walker)) = walkers.single() else {
-        *last = None;
-        return;
-    };
-    let at = walker.translation();
-    let moved = match *last {
-        Some((e, was)) if e == entity => at - was,
-        _ => Vec3::ZERO,
-    };
-    *last = Some((entity, at));
-    // More than a walk's step in a frame is a jump (a creature drawn anew reads its place a frame
-    // late): not followed; an area transition places the camera itself.
-    if !following.0 || moved == Vec3::ZERO || moved.length() > 3.0 {
-        return;
-    }
-    for mut camera in &mut cameras {
-        camera.translation += moved;
     }
 }
