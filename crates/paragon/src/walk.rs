@@ -184,7 +184,7 @@ fn ground_hit(grid: &WalkGrid, ray: Ray3d) -> Option<Vec2> {
     None
 }
 
-fn click_route(
+pub(crate) fn click_route(
     mouse: Res<ButtonInput<MouseButton>>,
     grid: Option<Res<Grid>>,
     window: Query<&Window, With<PrimaryWindow>>,
@@ -192,9 +192,11 @@ fn click_route(
     mut route: ResMut<Route>,
     mut walkers: Query<(&Transform, &mut Walker, Option<&crate::scripting::ScriptObject>), With<crate::level::Player>>,
     mut world: ResMut<crate::scripting::ScriptWorld>,
+    taken: Res<crate::hud::ClickTaken>,
 ) {
     let Some(grid) = grid else { return };
-    if !mouse.just_pressed(MouseButton::Left) {
+    // A click on a creature selects it (hud.rs), and is not a walk.
+    if !mouse.just_pressed(MouseButton::Left) || taken.0 {
         return;
     }
     let (Ok(window), Ok((camera, eye))) = (window.single(), camera.single()) else {

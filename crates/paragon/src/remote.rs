@@ -31,6 +31,7 @@ impl Plugin for ParagonRemotePlugin {
                 .with_method_main("paragon/quit", quit)
                 .with_method_main("paragon/travel", travel)
                 .with_method_main("paragon/spawn", spawn)
+                .with_method_main("paragon/select", select)
                 .with_method_main("paragon/screenshot", screenshot)
                 .with_method_main("paragon/camera", camera)
                 .with_method_main("paragon/creatures", creatures)
@@ -126,6 +127,20 @@ fn spawn(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     };
     let id = script.add(kind, &template, &template, area, at);
     Ok(json!({ "object": id }))
+}
+
+/// Selects a creature, as a left click on it does (hud.rs): by `id`, or `tag`; none with neither.
+fn select(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let id = match (
+        param(&params, "id").and_then(Value::as_u64),
+        param(&params, "tag").and_then(Value::as_str),
+    ) {
+        (Some(id), _) => Some(id as u32),
+        (None, Some(tag)) => Some(object_of(world, tag)?),
+        (None, None) => None,
+    };
+    world.resource_mut::<crate::hud::Selected>().0 = id;
+    Ok(json!({ "selected": id }))
 }
 
 /// An area transition to `area` at the waypoint tagged `waypoint`, as DoAreaTransition asks one.

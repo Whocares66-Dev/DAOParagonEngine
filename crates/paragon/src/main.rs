@@ -16,6 +16,7 @@ mod cutscene;
 mod dialogue;
 mod follow;
 mod grade;
+mod hud;
 mod interact;
 mod irradiance;
 mod level;
@@ -124,6 +125,7 @@ fn main() -> AppExit {
         interact::InteractPlugin,
         cutscene::CutscenePlugin,
         follow::FollowPlugin,
+        hud::HudPlugin,
         #[cfg(feature = "remote")]
         remote::ParagonRemotePlugin,
     ))

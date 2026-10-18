@@ -1,0 +1,351 @@
+//! The interface's first pieces (issue #19), in Bevy UI on the interface's camera: the hero's
+//! health and mana or stamina bars, a quickbar of the hero's abilities (abi_base's talents and
+//! spells it has, UseType 4, the active ones, by NameStrRef), the creature selected (a left click
+//! on it) with its health, and a ring under it.
+//!
+//! 1 to 0 use the quickbar's abilities at the creature selected, or at the hero for one that
+//! targets its user (TargetType 1), as a click on the quickbar does in the game: what the hero was
+//! doing cleared, then USE_ABILITY. Not the game's look (its Scaleform movies, #19), nor yet its
+//! icons, tooltips, cooldowns shown or the party's portraits.
+//!
+//! Stand-in, marked: a bar's maximum is the highest value seen, until the script crate gives the
+//! properties' totals to the host.
+
+use crate::scripting::{ScriptObject, ScriptWorld};
+use bevy::platform::collections::HashMap;
+use bevy::prelude::*;
+use bevy::window::PrimaryWindow;
+
+/// The creature the player has selected, by its object.
+#[derive(Resource, Default)]
+pub struct Selected(pub Option<u32>);
+
+/// Whether this frame's left click was taken by the interface (a creature selected), so it is not a
+/// walk too.
+#[derive(Resource, Default)]
+pub struct ClickTaken(pub bool);
+
+#[derive(Component)]
+struct HudText;
+
+#[derive(Component)]
+enum Bar {
+    Health,
+    Mana,
+    Target,
+}
+
+#[derive(Component)]
+struct QuickbarText;
+
+#[derive(Component)]
+struct TargetText;
+
+pub struct HudPlugin;
+
+impl Plugin for HudPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<Selected>()
+            .init_resource::<ClickTaken>()
+            .add_systems(Startup, setup)
+            .add_systems(
+                Update,
+                (pick.before(crate::walk::click_route), quickbar_keys, update, ring),
+            );
+    }
+}
+
+fn bar(parent: &mut ChildSpawnerCommands, kind: Bar, colour: Color) {
+    parent
+        .spawn((
+            Node {
+                width: Val::Px(220.0),
+                height: Val::Px(10.0),
+                margin: UiRect::top(Val::Px(4.0)),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.6)),
+        ))
+        .with_children(|b| {
+            b.spawn((
+                kind,
+                Node {
+                    width: Val::Percent(100.0),
+                    height: Val::Percent(100.0),
+                    ..default()
+                },
+                BackgroundColor(colour),
+            ));
+        });
+}
+
+fn setup(mut commands: Commands) {
+    let font = |size: f32| TextFont {
+        font_size: bevy::text::FontSize::Px(size),
+        ..default()
+    };
+    // The hero: name, health, mana or stamina; bottom left.
+    commands
+        .spawn(Node {
+            position_type: PositionType::Absolute,
+            left: Val::Px(16.0),
+            bottom: Val::Px(16.0),
+            flex_direction: FlexDirection::Column,
+            ..default()
+        })
+        .with_children(|p| {
+            p.spawn((HudText, Text::new(""), font(16.0), TextColor(Color::WHITE)));
+            bar(p, Bar::Health, Color::srgb(0.7, 0.1, 0.1));
+            bar(p, Bar::Mana, Color::srgb(0.2, 0.35, 0.85));
+        });
+    // The quickbar: bottom middle.
+    commands.spawn((
+        QuickbarText,
+        Text::new(""),
+        font(15.0),
+        TextColor(Color::srgb(0.95, 0.9, 0.75)),
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::Percent(30.0),
+            right: Val::Percent(30.0),
+            bottom: Val::Px(16.0),
+            justify_content: JustifyContent::Center,
+            ..default()
+        },
+    ));
+    // The creature selected: top middle.
+    commands
+        .spawn(Node {
+            position_type: PositionType::Absolute,
+            left: Val::Percent(40.0),
+            right: Val::Percent(40.0),
+            top: Val::Px(12.0),
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Center,
+            ..default()
+        })
+        .with_children(|p| {
+            p.spawn((TargetText, Text::new(""), font(16.0), TextColor(Color::WHITE)));
+            bar(p, Bar::Target, Color::srgb(0.75, 0.2, 0.1));
+        });
+}
+
+/// An object's property value (properties.gda's row, value type 3 the current); none where unset.
+fn value(o: &paragon_script::Object, property: i32, kind: i32) -> Option<f32> {
+    o.properties.get(&(property, kind)).copied()
+}
+
+/// The hero's active talents and spells, in its order: each ability's id, its name, and whether it
+/// targets its user.
+fn quickbar(
+    install: &daolib_sys::Index,
+    talks: &crate::dialogue::Talks,
+    world: &ScriptWorld,
+) -> Vec<(i32, String, bool)> {
+    let Some(hero) = world.0.get(world.0.hero()) else {
+        return Vec::new();
+    };
+    let mut abilities: Vec<i32> = hero.abilities.iter().copied().collect();
+    abilities.sort_unstable();
+    let number = |id: i32, column: &str| {
+        install
+            .worksheet_cell(1, id, column)
+            .ok()
+            .and_then(|c| c.number())
+            .map(|n| n as i32)
+    };
+    abilities
+        .into_iter()
+        .filter(|&id| number(id, "UseType") == Some(4) && matches!(number(id, "AbilityType"), Some(1 | 2)))
+        .filter_map(|id| {
+            let name = talks.string(number(id, "NameStrRef")? as u32)?;
+            Some((id, name, number(id, "TargetType") == Some(1)))
+        })
+        .take(10)
+        .collect()
+}
+
+/// A left click on a creature selects it (the nearest to the ray within 0.8 m of its middle).
+#[allow(clippy::too_many_arguments)]
+fn pick(
+    mouse: Res<ButtonInput<MouseButton>>,
+    window: Query<&Window, With<PrimaryWindow>>,
+    cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+    creatures: Query<(&ScriptObject, &GlobalTransform, &Visibility)>,
+    world: Res<ScriptWorld>,
+    mut selected: ResMut<Selected>,
+    mut taken: ResMut<ClickTaken>,
+) {
+    taken.0 = false;
+    if !mouse.just_pressed(MouseButton::Left) {
+        return;
+    }
+    let (Ok(window), Some((camera, eye))) = (window.single(), cameras.iter().find(|(c, _)| c.is_active)) else {
+        return;
+    };
+    let Some(ray) = window
+        .cursor_position()
+        .and_then(|c| camera.viewport_to_world(eye, c).ok())
+    else {
+        return;
+    };
+    let hero = world.0.hero();
+    let hit = creatures
+        .iter()
+        .filter(|(o, _, v)| o.0 != hero && **v != Visibility::Hidden)
+        .filter(|(o, _, _)| {
+            world
+                .0
+                .get(o.0)
+                .is_some_and(|w| w.kind == paragon_script::ObjectType::Creature && w.active)
+        })
+        .filter_map(|(o, at, _)| {
+            // Its middle, a metre up (Bevy is Y up).
+            let middle = at.translation() + Vec3::Y;
+            let along = (middle - ray.origin).dot(*ray.direction);
+            (along > 0.0).then(|| (o.0, (ray.origin + *ray.direction * along).distance(middle)))
+        })
+        .filter(|(_, d)| *d < 0.8)
+        .min_by(|a, b| a.1.total_cmp(&b.1));
+    if let Some((object, _)) = hit {
+        selected.0 = Some(object);
+        taken.0 = true;
+        info!("selected {}", world.0.get(object).map_or("?", |o| o.tag.as_str()));
+    }
+}
+
+/// 1 to 0: the quickbar's abilities used.
+fn quickbar_keys(
+    keys: Res<ButtonInput<KeyCode>>,
+    dialogue: Res<crate::dialogue::Dialogue>,
+    install: Res<crate::level::Install>,
+    talks: Option<Res<crate::dialogue::Talks>>,
+    selected: Res<Selected>,
+    mut world: ResMut<ScriptWorld>,
+) {
+    if dialogue.is_playing() {
+        return;
+    }
+    const KEYS: [KeyCode; 10] = [
+        KeyCode::Digit1,
+        KeyCode::Digit2,
+        KeyCode::Digit3,
+        KeyCode::Digit4,
+        KeyCode::Digit5,
+        KeyCode::Digit6,
+        KeyCode::Digit7,
+        KeyCode::Digit8,
+        KeyCode::Digit9,
+        KeyCode::Digit0,
+    ];
+    let Some(slot) = KEYS.iter().position(|k| keys.just_pressed(*k)) else {
+        return;
+    };
+    let Some(talks) = talks else { return };
+    let bar = quickbar(&install.0, &talks, &world);
+    let Some((ability, name, on_self)) = bar.get(slot).cloned() else {
+        return;
+    };
+    let hero = world.0.hero();
+    let target = if on_self { Some(hero) } else { selected.0 };
+    let Some(target) = target.filter(|t| world.0.get(*t).is_some_and(|o| !o.dead)) else {
+        info!("{name}: nothing selected");
+        return;
+    };
+    info!("use {name} at {}", world.0.get(target).map_or("?", |o| o.tag.as_str()));
+    world.0.clear_all_commands(hero);
+    world.0.add_command(
+        hero,
+        paragon_script::CommandData {
+            kind: paragon_script::USE_ABILITY,
+            ints: vec![ability],
+            floats: vec![0.0, 0.0, 0.0, -1.0],
+            objects: vec![target],
+            strings: vec![String::new()],
+            ..paragon_script::CommandData::default()
+        },
+    );
+}
+
+#[allow(clippy::type_complexity)]
+fn update(
+    world: Res<ScriptWorld>,
+    install: Res<crate::level::Install>,
+    talks: Option<Res<crate::dialogue::Talks>>,
+    selected: Res<Selected>,
+    mut highest: Local<HashMap<(u32, i32), f32>>,
+    mut texts: ParamSet<(
+        Query<&mut Text, With<HudText>>,
+        Query<&mut Text, With<QuickbarText>>,
+        Query<&mut Text, With<TargetText>>,
+    )>,
+    mut bars: Query<(&Bar, &mut Node)>,
+) {
+    let w = &world.0;
+    let hero_id = w.hero();
+    let Some(hero) = w.get(hero_id) else { return };
+    // A bar's fill: the current value over the highest seen (a stand-in for the total).
+    let mut fill = |id: u32, o: &paragon_script::Object, property: i32| -> (f32, f32) {
+        let now = value(o, property, 3).unwrap_or(0.0);
+        let top = highest.entry((id, property)).or_insert(now);
+        *top = top.max(now);
+        (now, if *top > 0.0 { now / *top } else { 0.0 })
+    };
+    let (health, health_fill) = fill(hero_id, hero, 7);
+    let (mana, mana_fill) = fill(hero_id, hero, 8);
+    let name = hero.strings.get("name").cloned().unwrap_or_else(|| "Hero".into());
+    let target = selected.0.and_then(|t| w.get(t).map(|o| (t, o)));
+    let target_fill = target.map(|(t, o)| fill(t, o, 7));
+    if let Ok(mut text) = texts.p0().single_mut() {
+        let shown = format!("{name}   {health:.0} health   {mana:.0} mana");
+        if text.0 != shown {
+            text.0 = shown;
+        }
+    }
+    if let Some(talks) = talks
+        && let Ok(mut text) = texts.p1().single_mut()
+    {
+        let shown = quickbar(&install.0, &talks, &world)
+            .iter()
+            .enumerate()
+            .map(|(i, (_, name, _))| format!("{} {name}", (i + 1) % 10))
+            .collect::<Vec<_>>()
+            .join("    ");
+        if text.0 != shown {
+            text.0 = shown;
+        }
+    }
+    if let Ok(mut text) = texts.p2().single_mut() {
+        let shown = match target {
+            Some((_, o)) if o.dead => format!("{} (dead)", o.tag),
+            Some((_, o)) => o.tag.clone(),
+            None => String::new(),
+        };
+        if text.0 != shown {
+            text.0 = shown;
+        }
+    }
+    for (kind, mut node) in &mut bars {
+        let f = match kind {
+            Bar::Health => health_fill,
+            Bar::Mana => mana_fill,
+            Bar::Target => target_fill.map_or(0.0, |(_, f)| f),
+        };
+        let width = Val::Percent((f * 100.0).clamp(0.0, 100.0));
+        if node.width != width {
+            node.width = width;
+        }
+    }
+}
+
+/// A ring on the ground under the creature selected.
+fn ring(selected: Res<Selected>, creatures: Query<(&ScriptObject, &GlobalTransform)>, mut gizmos: Gizmos) {
+    let Some(target) = selected.0 else { return };
+    if let Some((_, at)) = creatures.iter().find(|(o, _)| o.0 == target) {
+        let iso = Isometry3d::new(
+            at.translation() + Vec3::Y * 0.05,
+            Quat::from_rotation_x(std::f32::consts::FRAC_PI_2),
+        );
+        gizmos.circle(iso, 0.7, Color::srgb(0.9, 0.2, 0.1));
+    }
+}
