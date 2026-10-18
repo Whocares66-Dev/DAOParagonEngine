@@ -42,6 +42,7 @@ impl Plugin for ParagonRemotePlugin {
                 .with_method_main("paragon/dialogue", dialogue)
                 .with_method_main("paragon/choose", choose)
                 .with_method_main("paragon/pause", pause)
+                .with_method_main("paragon/cutscene", cutscene)
                 .with_method_main("paragon/trace", trace)
                 .with_method_main("paragon/chargen", chargen)
                 .with_method_main("paragon/object", object)
@@ -111,9 +112,10 @@ fn status(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
     // A conversation's participants, whose update stops (World.frozen).
     let mut frozen: Vec<u32> = world.resource::<ScriptWorld>().0.frozen.iter().copied().collect();
     frozen.sort_unstable();
+    let cutscene = cutscene_status(world.resource::<crate::cutscene::Cutscenes>());
     Ok(
         json!({ "seconds": elapsed, "paused": paused, "area": area, "conversation": talking, "gameMode": mode,
-        "frozen": frozen }),
+        "frozen": frozen, "cutscene": cutscene }),
     )
 }
 
@@ -589,6 +591,32 @@ fn choose(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     }
     world.resource_mut::<DialogueInput>().0 = Some(reply.map_or(0, |r| r.max(1)));
     Ok(json!({ "chosen": reply }))
+}
+
+/// The cutscene playing: its name, time, run time, whether it is a line's and has ended. With
+/// `name`, that cutscene is loaded as a script's LoadCutscene loads one (no replacements); with
+/// `skip` true, it is skipped as Space skips it.
+fn cutscene(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    if let Some(name) = param(&params, "name").and_then(Value::as_str) {
+        let mut script = world.resource_mut::<ScriptWorld>();
+        script.0.set_game_mode(5, true);
+        script.0.cutscene = Some(name.to_owned());
+        script.0.cutscene_replacements.clear();
+        return Ok(json!({ "loading": name }));
+    }
+    let mut cutscenes = world.resource_mut::<crate::cutscene::Cutscenes>();
+    if param(&params, "skip").and_then(Value::as_bool) == Some(true) {
+        cutscenes.skip = true;
+    }
+    Ok(cutscene_status(&cutscenes))
+}
+
+fn cutscene_status(cutscenes: &crate::cutscene::Cutscenes) -> Value {
+    match &cutscenes.playing {
+        Some(p) => json!({ "name": p.name, "seconds": p.t, "runTime": p.run_time(), "line": p.is_line_cut(),
+            "ended": p.ended, "holdingReplies": p.holding_replies() }),
+        None => Value::Null,
+    }
 }
 
 /// Pauses or goes on (the virtual clock: scripts, commands and animation stop with it).

@@ -292,12 +292,15 @@ fn turn_between(from: f32, to: f32) -> f32 {
 fn walk(
     time: Res<Time>,
     grid: Option<Res<Grid>>,
-    mut walkers: Query<(
-        &mut Transform,
-        &mut Walker,
-        Option<&mut AnimationPlayer>,
-        Option<&crate::scripting::Performer>,
-    )>,
+    mut walkers: Query<
+        (
+            &mut Transform,
+            &mut Walker,
+            Option<&mut AnimationPlayer>,
+            Option<&crate::scripting::Performer>,
+        ),
+        Without<crate::cutscene::Acting>,
+    >,
 ) {
     let Some(grid) = grid else { return };
     let dt = time.delta_secs();

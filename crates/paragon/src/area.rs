@@ -70,6 +70,8 @@ pub struct Area {
     pub creatures: Vec<Placed>,
     pub placeables: Vec<Placed>,
     pub waypoints: Vec<Placed>,
+    /// Its StageList: where a conversation line's cut is set, by tag (cutscene.rs).
+    pub stages: Vec<Placed>,
     pub triggers: Vec<Trigger>,
     /// Its row of areadata.gda: the int AREA_ID in its own VarTable, which the engine reads when
     /// the area loads (0x00688340) and grades the frame by (0x0067AFD0; lib-agent-2).
@@ -130,6 +132,7 @@ impl Area {
             creatures: area.creatures.iter().map(Placed::from).collect(),
             placeables: area.placeables.iter().map(Placed::from).collect(),
             waypoints: area.waypoints.iter().map(Placed::from).collect(),
+            stages: area.stages.iter().map(Placed::from).collect(),
             triggers: area
                 .triggers
                 .iter()

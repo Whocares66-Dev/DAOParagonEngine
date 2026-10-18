@@ -131,6 +131,13 @@ impl Dialogue {
         self.0.is_some()
     }
 
+    /// The NPC line shown: the conversation's file, the line's index, the line, and the owner.
+    pub fn current_line(&self) -> Option<(String, u32, ConversationLine, u32)> {
+        let playing = self.0.as_ref()?;
+        let l = line(&playing.conversation, playing.line)?.clone();
+        Some((playing.file.clone(), playing.line, l, playing.owner))
+    }
+
     /// Who speaks, the line, and the replies offered, as shown.
     pub fn view(&self, talks: &mut Talks) -> Option<(String, String, Vec<String>)> {
         let playing = self.0.as_ref()?;
@@ -156,6 +163,15 @@ impl Dialogue {
     }
 }
 
+/// Whether a line's cut holds the replies back (cutscene.rs): until its timer, the line's cut's run
+/// time less 0.3 s, or until it is skipped past its last marker (0x0068DC10).
+#[derive(Resource, Default)]
+pub struct RepliesHeld(pub bool);
+
+/// The conversation's systems, which the cutscenes' run before.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct DialogueSystems;
+
 /// A choice given from outside (the remote control): the reply's number from 1, or 0 to go on past
 /// a line with none; taken as the keys are.
 #[derive(Resource, Default)]
@@ -164,6 +180,8 @@ pub struct DialogueInput(pub Option<usize>);
 struct Playing {
     owner: u32,
     owner_tag: String,
+    /// The conversation's file, without its extension.
+    file: String,
     conversation: Conversation,
     /// The NPC line shown, and the player lines it offers.
     line: u32,
@@ -230,7 +248,7 @@ fn voice_of(voices: &Voices, world: &ScriptWorld, c: &Conversation, l: &Conversa
 }
 
 /// The object who speaks a line: its tag's, the owner for OWNER or none, the hero for PLAYER.
-fn speaker_of(world: &ScriptWorld, owner: u32, line: &ConversationLine) -> u32 {
+pub(crate) fn speaker_of(world: &ScriptWorld, owner: u32, line: &ConversationLine) -> u32 {
     let tag = line.speaker.as_str();
     if tag.is_empty() || tag.eq_ignore_ascii_case("OWNER") {
         owner
@@ -295,6 +313,7 @@ impl Plugin for DialoguePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Dialogue>()
             .init_resource::<DialogueInput>()
+            .init_resource::<RepliesHeld>()
             .add_message::<StartConversation>()
             .add_systems(Startup, setup_text)
             .add_systems(
@@ -302,7 +321,8 @@ impl Plugin for DialoguePlugin {
                 (
                     talk_key, test_talk, asked, start, choose, voice_line, show, bark_on, bark_place,
                 )
-                    .chain(),
+                    .chain()
+                    .in_set(DialogueSystems),
             );
     }
 }
@@ -646,6 +666,7 @@ fn start(
         let mut playing = Playing {
             owner: s.owner,
             owner_tag: s.tag.clone(),
+            file: file.to_owned(),
             conversation,
             line: first,
             replies: Vec::new(),
@@ -766,8 +787,13 @@ fn choose(
     mut cache: ResMut<ScriptCache>,
     talks: Res<Talks>,
     mut dialogue: ResMut<Dialogue>,
+    held: Res<RepliesHeld>,
 ) {
     let Some(playing) = dialogue.0.as_mut() else { return };
+    // A line's cut holding its replies: nothing is chosen until it lets them go.
+    if held.0 {
+        return;
+    }
     let owner = playing.owner;
     let mut run = Runner {
         world: &mut world,
@@ -877,6 +903,7 @@ fn show(
     mut dialogue: ResMut<Dialogue>,
     talks: Res<Talks>,
     world: Res<ScriptWorld>,
+    held: Res<RepliesHeld>,
     mut text: Query<(&mut Text, &mut BackgroundColor), With<DialogueText>>,
 ) {
     let Ok((mut text, mut back)) = text.single_mut() else {
@@ -904,10 +931,13 @@ fn show(
     } else {
         format!("{speaker}: {words}\n")
     };
-    if playing.replies.is_empty() {
+    if held.0 {
+        // A line's cut playing: its replies come at its timer.
+        shown.push_str("\n[Space: skip]");
+    } else if playing.replies.is_empty() {
         shown.push_str("\n[Space]");
     }
-    for (i, r) in playing.replies.iter().enumerate() {
+    for (i, r) in playing.replies.iter().enumerate().filter(|_| !held.0) {
         let said = line(&playing.conversation, *r).map(|l| l.text).unwrap_or(u32::MAX);
         let words = talks.text(said);
         let words = if words.is_empty() {

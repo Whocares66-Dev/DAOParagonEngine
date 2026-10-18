@@ -138,6 +138,7 @@ struct dl_conversation
         core::ConversationLine line;
         std::string speaker, listener, conditionPlot, conditionScript, actionPlot, actionScript;
         std::vector<std::string> switchTags; // its switches' tags in UTF-8, in their order
+        std::string cutscene, stage;          // its cut's name and stage in UTF-8
     };
     std::vector<std::optional<Line>> lines;
     std::vector<std::uint32_t> starts;
@@ -152,8 +153,41 @@ struct dl_walk_patches
 struct dl_cutscene
 {
     core::cutscene::Cutscene cutscene;
-    std::string endScript, area;
+    std::string endScript, area, blendTree, stage;
+    // Each actor's and each action's text in UTF-8, as the C structs hand it out.
+    struct ActionText
+    {
+        std::string kind, animation, voBank, sound, tag, lookAt, effect, movie;
+    };
+    struct ActorText
+    {
+        std::string name, model, creature, mappingTag;
+        std::vector<ActionText> actions;
+    };
+    std::vector<ActorText> actors;
 };
+
+// A cutscene as a handle, its text made UTF-8 once.
+static dl_cutscene *CutsceneHandle(core::cutscene::Cutscene cutscene)
+{
+    auto out = std::make_unique<dl_cutscene>();
+    out->cutscene = std::move(cutscene);
+    const auto &c = out->cutscene;
+    out->endScript = Utf8(c.endScript);
+    out->area = Utf8(c.area);
+    out->blendTree = Utf8(c.blendTree);
+    out->stage = Utf8(c.stage);
+    for (const auto &actor : c.actors)
+    {
+        dl_cutscene::ActorText text{Utf8(actor.name), Utf8(actor.model), Utf8(actor.creature), Utf8(actor.mappingTag),
+                                    {}};
+        for (const auto &a : actor.actions)
+            text.actions.push_back({a.kind, Utf8(a.animation), Utf8(a.voBank), Utf8(a.sound), Utf8(a.tag),
+                                    Utf8(a.lookAt), Utf8(a.effect), Utf8(a.movie)});
+        out->actors.push_back(std::move(text));
+    }
+    return out.release();
+}
 
 struct dl_talk
 {
@@ -2005,6 +2039,8 @@ extern "C"
                                         {}};
                 for (const auto &s : line->switches)
                     l.switchTags.push_back(Utf8(s.tag));
+                l.cutscene = Utf8(line->cutscene);
+                l.stage = Utf8(line->stageName);
                 out->lines.emplace_back(std::move(l));
             }
             out->starts = out->file->Starts();
@@ -2040,6 +2076,32 @@ extern "C"
             return 0;
         const auto &l = conversation->lines[at]->line;
         return !l.cutscene.empty() || l.cutsceneInLine ? 1 : 0;
+    }
+
+    int dl_conversation_line_cut(const dl_conversation *conversation, uint32_t at, const char **cutscene,
+                                 const char **stage, uint8_t *at_current_location, uint8_t *in_line)
+    {
+        if (at >= conversation->lines.size() || !conversation->lines[at])
+            return 0;
+        const auto &l = *conversation->lines[at];
+        *cutscene = l.cutscene.c_str();
+        *stage = l.stage.c_str();
+        *at_current_location = l.line.stageAtCurrentLocation ? 1 : 0;
+        *in_line = l.line.cutsceneInLine ? 1 : 0;
+        return 1;
+    }
+
+    dl_cutscene *dl_conversation_line_cutscene(const dl_conversation *conversation, uint32_t at)
+    {
+        return Guard([&]() -> dl_cutscene * {
+            auto cutscene = conversation->file->LineCutscene(at);
+            if (!cutscene)
+            {
+                Fail("the line holds no cutscene");
+                return nullptr;
+            }
+            return CutsceneHandle(std::move(*cutscene));
+        });
     }
 
     uint32_t dl_conversation_line_count(const dl_conversation *conversation)
@@ -2169,11 +2231,7 @@ extern "C"
                 Fail("not a cutscene");
                 return nullptr;
             }
-            auto out = std::make_unique<dl_cutscene>();
-            out->cutscene = std::move(*cutscene);
-            out->endScript = Utf8(out->cutscene.endScript);
-            out->area = Utf8(out->cutscene.area);
-            return out.release();
+            return CutsceneHandle(std::move(*cutscene));
         });
     }
 
@@ -2205,6 +2263,119 @@ extern "C"
     uint32_t dl_cutscene_actor_count(const dl_cutscene *cutscene)
     {
         return static_cast<uint32_t>(cutscene->cutscene.actors.size());
+    }
+
+    uint32_t dl_cutscene_fps(const dl_cutscene *cutscene)
+    {
+        return cutscene->cutscene.fps;
+    }
+
+    const char *dl_cutscene_blend_tree(const dl_cutscene *cutscene)
+    {
+        return cutscene->blendTree.c_str();
+    }
+
+    const char *dl_cutscene_stage(const dl_cutscene *cutscene)
+    {
+        return cutscene->stage.c_str();
+    }
+
+    int dl_cutscene_play_until_vo(const dl_cutscene *cutscene)
+    {
+        return cutscene->cutscene.playUntilVoCompletes != 0 ? 1 : 0;
+    }
+
+    int dl_cutscene_actor_at(const dl_cutscene *cutscene, uint32_t at, dl_cutscene_actor *out)
+    {
+        if (at >= cutscene->cutscene.actors.size())
+            return 0;
+        const auto &a = cutscene->cutscene.actors[at];
+        const auto &text = cutscene->actors[at];
+        *out = {};
+        out->name = text.name.c_str();
+        out->id = a.id;
+        out->model = text.model.c_str();
+        out->creature = text.creature.c_str();
+        out->mapping_tag = text.mappingTag.c_str();
+        out->camera_target = a.cameraTarget;
+        out->pose = a.pose;
+        std::copy(a.originPosition.begin(), a.originPosition.end(), out->origin_position);
+        std::copy(a.originOrientation.begin(), a.originOrientation.end(), out->origin_orientation);
+        std::copy(a.finalPosition.begin(), a.finalPosition.end(), out->final_position);
+        std::copy(a.finalOrientation.begin(), a.finalOrientation.end(), out->final_orientation);
+        out->master = a.master;
+        out->scale = a.scale;
+        out->actions = static_cast<uint32_t>(a.actions.size());
+        return 1;
+    }
+
+    // An actor's action; null where there is none.
+    static const core::cutscene::Action *ActionOf(const dl_cutscene *cutscene, uint32_t actor, uint32_t at)
+    {
+        if (actor >= cutscene->cutscene.actors.size() || at >= cutscene->cutscene.actors[actor].actions.size())
+            return nullptr;
+        return &cutscene->cutscene.actors[actor].actions[at];
+    }
+
+    int dl_cutscene_action_at(const dl_cutscene *cutscene, uint32_t actor, uint32_t at, dl_cutscene_action *out)
+    {
+        const auto *a = ActionOf(cutscene, actor, at);
+        if (a == nullptr)
+            return 0;
+        const auto &text = cutscene->actors[actor].actions[at];
+        *out = {};
+        out->kind = text.kind.c_str();
+        out->type = a->type;
+        out->start = a->start;
+        out->stop = a->stop;
+        out->category = a->category;
+        out->curves = static_cast<uint32_t>(a->curves.size());
+        out->animation = text.animation.c_str();
+        out->speed = a->speed;
+        out->start_offset = a->startOffset;
+        out->text = a->text.strref;
+        out->vo_bank = text.voBank.c_str();
+        out->sound = text.sound.c_str();
+        out->actor = a->actor;
+        out->node = a->node;
+        out->tag = text.tag.c_str();
+        out->look_at = text.lookAt.c_str();
+        out->visible = a->visible ? 1 : 0;
+        out->draw_main = a->drawMain ? 1 : 0;
+        out->draw_off = a->drawOff ? 1 : 0;
+        out->effect = text.effect.c_str();
+        out->movie = text.movie.c_str();
+        return 1;
+    }
+
+    uint32_t dl_cutscene_curve(const dl_cutscene *cutscene, uint32_t actor, uint32_t action, uint32_t curve,
+                               float *base)
+    {
+        const auto *a = ActionOf(cutscene, actor, action);
+        if (a == nullptr || curve >= a->curves.size())
+            return 0;
+        *base = a->curves[curve].base;
+        return static_cast<uint32_t>(a->curves[curve].vertices.size());
+    }
+
+    int dl_cutscene_curve_vertex(const dl_cutscene *cutscene, uint32_t actor, uint32_t action, uint32_t curve,
+                                 uint32_t at, float vertex[2], uint8_t *type, float control1[2], float control2[2])
+    {
+        const auto *a = ActionOf(cutscene, actor, action);
+        if (a == nullptr || curve >= a->curves.size() || at >= a->curves[curve].vertices.size())
+            return 0;
+        const auto &c = a->curves[curve];
+        vertex[0] = c.vertices[at].time;
+        vertex[1] = c.vertices[at].value;
+        // The transition after the vertex to the next; none after the last.
+        const core::cutscene::Transition none;
+        const auto &t = at < c.transitions.size() ? c.transitions[at] : none;
+        *type = t.type;
+        control1[0] = t.control1.time;
+        control1[1] = t.control1.value;
+        control2[0] = t.control2.time;
+        control2[1] = t.control2.value;
+        return 1;
     }
 
     dl_talk *dl_talk_parse(const uint8_t *data, size_t len)
@@ -3093,6 +3264,24 @@ extern "C"
             if (!clip || clip->node == nullptr || clip->node->file.empty())
                 return 0;
             const auto file = Utf8(clip->node->file);
+            if (file.size() + 1 > capacity)
+                return 0;
+            std::memcpy(out, file.c_str(), file.size() + 1);
+            return 1;
+        });
+    }
+
+    int dl_tree_node_clip(const dl_index *index, const char *tree, const char *node, char *out, size_t capacity)
+    {
+        return Guard([&]() -> int {
+            const core::anb::Tree *found = TreeNamed(index, tree);
+            if (found == nullptr)
+                return 0;
+            const std::string name(node);
+            const auto *n = found->Find(std::wstring(name.begin(), name.end()));
+            if (n == nullptr || n->file.empty())
+                return 0;
+            const auto file = Utf8(n->file);
             if (file.size() + 1 > capacity)
                 return 0;
             std::memcpy(out, file.c_str(), file.size() + 1);

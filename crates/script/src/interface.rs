@@ -253,13 +253,29 @@ impl Functions<'_> {
             // LoadCutscene(rCutscene, oPlayer, bPlayImmediately, aTags, aReplacements,
             // bActorsHaveWeapons): the cutscene is loaded and plays at once, in GM_CUTSCENE (5),
             // PlayCutscene doing nothing after (DAOLib dev/CUTSCENES.md); the host plays it and runs
-            // its end script.
+            // its end script. oPlayer, bPlayImmediately and bActorsHaveWeapons are popped and not
+            // used; each tag of aTags is the actor whose mapping tag it is, played by the object
+            // at the same place of aReplacements (lib-agent-2's reading, 0x007E3390).
             let cutscene = m.pop_string()?.to_string();
-            for _ in 0..5 {
-                m.pop()?;
-            }
+            m.pop()?;
+            m.pop()?;
+            let tags = m.pop()?;
+            let objects = m.pop()?;
+            m.pop()?;
+            let replacements = match (tags, objects) {
+                (Value::Array(_, tags), Value::Array(_, objects)) => tags
+                    .iter()
+                    .zip(&objects)
+                    .filter_map(|(t, o)| match (t, o) {
+                        (Value::String(t), Value::Object(o)) => Some((t.to_string(), *o)),
+                        _ => None,
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            };
             self.world.set_game_mode(5, true);
             self.world.cutscene = Some(cutscene);
+            self.world.cutscene_replacements = replacements;
             return Ok(());
         }
         if let Some(&(_, args, name)) = GUIS.iter().find(|g| g.0 == command) {

@@ -392,6 +392,9 @@ extern "C"
     // An animation's clip file in one named tree (a placeable's BlendTree), without the
     // Replacement fallback (placeables take none: a missing node plays nothing); 0 for none.
     int dl_anim_clip_in_tree(const dl_index *index, const char *tree, int32_t animation, char *out, size_t capacity);
+    // A node's clip file in one named tree by the node's name, in any case (core's anb::Tree::Find):
+    // a cutscene's animation in its own blend tree; 0 for none.
+    int dl_tree_node_clip(const dl_index *index, const char *tree, const char *node, char *out, size_t capacity);
     // The same with the creature's combat trees first (CombatModelTree, CombatMoveTree): its stance and
     // its moves in combat.
     int dl_anim_clip_combat(const dl_index *index, int32_t appearance, int32_t gender, int32_t animation, char *out,
@@ -454,6 +457,13 @@ extern "C"
     int32_t dl_conversation_switch(const dl_conversation *conversation, uint32_t at, uint32_t index, const char **tag);
     // Whether a line plays a cutscene (a named .cut or one held in the line).
     int dl_conversation_line_has_cutscene(const dl_conversation *conversation, uint32_t at);
+    // A line's cut (DAOLib #179): the .cut it names ("" for none), its ConversationStageName (12100),
+    // whether the stage is put at the speaker (StageAtCurrentLocation, 12104), and whether the line
+    // holds its own cut (read with dl_conversation_line_cutscene); 0 where there is no line.
+    int dl_conversation_line_cut(const dl_conversation *conversation, uint32_t at, const char **cutscene,
+                                 const char **stage, uint8_t *at_current_location, uint8_t *in_line);
+    // The cut a line holds in the file (core's ConversationFile::LineCutscene); null for none.
+    dl_cutscene *dl_conversation_line_cutscene(const dl_conversation *conversation, uint32_t at);
     uint32_t dl_conversation_child_count(const dl_conversation *conversation, uint32_t at);
     uint32_t dl_conversation_child(const dl_conversation *conversation, uint32_t at, uint32_t child);
     // The conversation's voice bank (ConversationVOBank, 12004): the FMOD project and sample bank its
@@ -471,6 +481,66 @@ extern "C"
     float dl_cutscene_run_time(const dl_cutscene *cutscene);
     int dl_cutscene_area_required(const dl_cutscene *cutscene);
     uint32_t dl_cutscene_actor_count(const dl_cutscene *cutscene);
+    // Its frames a second (0 where the file has none: the engine takes 30), its own blend tree
+    // (CutsceneBlendtree, an ANBT: "jowan_attacks.cub"), its stage (CutsceneStageResRef, "" for
+    // none) and whether a line's cut waits on its voices (CutscenePlayUntilVoCompletes).
+    uint32_t dl_cutscene_fps(const dl_cutscene *cutscene);
+    const char *dl_cutscene_blend_tree(const dl_cutscene *cutscene);
+    const char *dl_cutscene_stage(const dl_cutscene *cutscene);
+    int dl_cutscene_play_until_vo(const dl_cutscene *cutscene);
+
+    // An actor of a cutscene (core's cutscene::Actor): a camera, the master, or a figure, which a
+    // mapping tag binds to the area's creature of that tag. Quaternions (x, y, z, w).
+    typedef struct dl_cutscene_actor
+    {
+        const char *name;
+        uint32_t id;
+        const char *model;       // "tools_null" for a camera or the master
+        const char *creature;    // its template; "" for none
+        const char *mapping_tag; // "" for none
+        int32_t camera_target;   // an actor's id; -1 for none
+        int32_t pose;            // CutsceneActorPose: its pose clip pose_<n>; -1 for none
+        float origin_position[3];
+        float origin_orientation[4];
+        float final_position[3];
+        float final_orientation[4];
+        uint8_t master;
+        float scale;
+        uint32_t actions;
+    } dl_cutscene_actor;
+    int dl_cutscene_actor_at(const dl_cutscene *cutscene, uint32_t at, dl_cutscene_actor *out);
+
+    // One of an actor's actions, in the file's order (core's cutscene::Action): the fields of its
+    // own template, the others "", 0 or -1.
+    typedef struct dl_cutscene_action
+    {
+        const char *kind;  // its template: "AANI", "TRAK", "ASLN"
+        uint8_t type;      // CutsceneActionType: 4 an animation, 11 the active camera, 17 a position track
+        float start, stop; // seconds; a stop of 1e10 is the cutscene's end
+        uint8_t category;
+        uint32_t curves;
+        const char *animation; // AANI: its node in the cut's blend tree
+        float speed, start_offset;
+        uint32_t text;               // ASLN's line, AANF's (a string reference; 0xFFFFFFFF for none)
+        const char *vo_bank;         // ASLN
+        const char *sound;           // ACSP
+        int32_t actor;               // another actor's id: AACC's camera, ACHT's look, ALNK's target
+        int32_t node;                // ALNK
+        const char *tag;             // AJSC's and AJSP's stage tag
+        const char *look_at;         // AJSP
+        uint8_t visible;             // ACVI
+        uint8_t draw_main, draw_off; // ADW_
+        const char *effect;          // AFBE
+        const char *movie;           // APBM
+    } dl_cutscene_action;
+    int dl_cutscene_action_at(const dl_cutscene *cutscene, uint32_t actor, uint32_t at, dl_cutscene_action *out);
+    // One of an action's curves: its base (the value with no vertices) and how many vertices; each
+    // vertex's (time, value), and the transition after it to the next (type 0 a 2-D Bezier, 1
+    // linear, 2 step; the Bezier's controls absolute (time, value) points).
+    uint32_t dl_cutscene_curve(const dl_cutscene *cutscene, uint32_t actor, uint32_t action, uint32_t curve,
+                               float *base);
+    int dl_cutscene_curve_vertex(const dl_cutscene *cutscene, uint32_t actor, uint32_t action, uint32_t curve,
+                                 uint32_t at, float vertex[2], uint8_t *type, float control1[2], float control2[2]);
 
     // -- A placeable's walk-grid patches (core's navigation::PatchesOf, a .pwk), one a state in the
     // engine's order: each patch's size, cell size, base (x, y), padding, and its cells' kinds.

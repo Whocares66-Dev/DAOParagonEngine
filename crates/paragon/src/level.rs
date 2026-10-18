@@ -1956,6 +1956,11 @@ pub struct Weapons(pub Vec<Wielded>);
 #[derive(Component)]
 pub struct DrawnAs(pub i32);
 
+/// A creature's skeleton's rest translations as posed, by node in lower case: what a clip's
+/// translation keys are deltas from, for clips made after it is drawn (a cutscene's).
+#[derive(Component, Clone)]
+pub struct ClipRest(pub bevy::platform::collections::HashMap<String, Vec3>);
+
 /// A creature whose appearance the scripts changed (a shape taken, SetAppearanceType) let go, for
 /// draw_made to draw again from its appearance; the hero is redrawn in place (redraw_hero).
 pub fn redraw_changed(
@@ -2019,14 +2024,19 @@ struct Drawing<'l, 'a, 'w, 's> {
 
 impl Drawing<'_, '_, '_, '_> {
     fn place(&mut self, name: String, at: &crate::area::Placed) -> Entity {
-        self.commands
-            .spawn((
-                Name::new(name),
-                Transform::from_translation(at.at).with_rotation(at.turn),
-                Visibility::default(),
-                ChildOf(self.root),
-            ))
-            .id()
+        let entity = self.commands.spawn_empty().id();
+        self.place_into(entity, name, at)
+    }
+
+    /// An entity made already put where an object is placed, under the root.
+    fn place_into(&mut self, entity: Entity, name: String, at: &crate::area::Placed) -> Entity {
+        self.commands.entity(entity).insert((
+            Name::new(name),
+            Transform::from_translation(at.at).with_rotation(at.turn),
+            Visibility::default(),
+            ChildOf(self.root),
+        ));
+        entity
     }
 
     /// An object's light: the lamps reaching a ball of a metre and a half about its middle (a metre
@@ -2070,7 +2080,18 @@ impl Drawing<'_, '_, '_, '_> {
 
     /// A creature assembled from its template where it is placed.
     fn draw_creature(&mut self, placed: &crate::area::Placed, look: Option<&daolib_sys::Look>) -> (Entity, Creature) {
-        let entity = self.place(format!("creature {}", placed.template), placed);
+        let entity = self.commands.spawn_empty().id();
+        self.draw_creature_into(entity, placed, look)
+    }
+
+    /// The same into an entity made already (a cutscene's figure).
+    fn draw_creature_into(
+        &mut self,
+        entity: Entity,
+        placed: &crate::area::Placed,
+        look: Option<&daolib_sys::Look>,
+    ) -> (Entity, Creature) {
+        let entity = self.place_into(entity, format!("creature {}", placed.template), placed);
         let lighting = match self.lights {
             Some(lights) => lights.for_figure(placed.at + Vec3::Z, self.ambient, self.fills_from),
             None => self.lighting_at(placed.at),
@@ -2234,6 +2255,7 @@ impl Drawing<'_, '_, '_, '_> {
             player,
             transitions,
             AnimationGraphHandle(self.graphs.add(graph)),
+            ClipRest(built.rest.clone()),
             crate::scripting::AmbientClock::default(),
             performer,
             Walker {
@@ -2405,6 +2427,84 @@ pub fn draw_made(
             if creature { "creature" } else { "placeable" },
             placed.template
         );
+    }
+}
+
+/// A cutscene's figures (cutscene.rs's `Figure`: an actor with no creature of the area's) drawn into
+/// their own entities, each from its template assembled and animated as an area's creature is, or as
+/// its model alone; no object of the script world's.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_figures(
+    mut commands: Commands,
+    install: Res<Install>,
+    definitions: Res<MaterialDefinitions>,
+    defaults: Res<DefaultTextures>,
+    light: Res<AreaLight>,
+    look: Res<AreaLook>,
+    level_lights: Option<Res<LevelLights>>,
+    roots: Query<Entity, With<LevelRoot>>,
+    mut assets: DrawAssets,
+    (mut bindposes, mut clips, mut graphs): (
+        ResMut<Assets<SkinnedMeshInverseBindposes>>,
+        ResMut<Assets<AnimationClip>>,
+        ResMut<Assets<AnimationGraph>>,
+    ),
+    mut figures: Query<(Entity, &mut crate::cutscene::Figure)>,
+    mut idles: Local<HashMap<(String, String), Option<(Handle<AnimationClip>, f32)>>>,
+) {
+    let Ok(root) = roots.single() else { return };
+    if figures.iter().all(|(_, f)| f.drawn) {
+        return;
+    }
+    let (lamps, fills_from) = level_lights
+        .as_ref()
+        .map_or((Vec::new(), 0), |lights| lights.lamps_and_fills());
+    let mut loader = Loader {
+        install: &install.0,
+        definitions: &definitions.0,
+        meshes: &mut assets.meshes,
+        standard: &mut assets.standard,
+        statics: &mut assets.statics,
+        terrains: &mut assets.terrains,
+        skies: &mut assets.skies,
+        characters: &mut assets.characters,
+        images: &mut assets.images,
+        defaults: &defaults,
+        lamps,
+        probes: level_lights.as_ref().map(|l| l.probes.clone()).unwrap_or_default(),
+        look: *look,
+        cache: Cache::default(),
+    };
+    let mut d = Drawing {
+        loader: &mut loader,
+        commands: &mut commands,
+        bindposes: &mut bindposes,
+        clips: &mut clips,
+        graphs: &mut graphs,
+        idles: &mut idles,
+        lights: level_lights.as_deref(),
+        ambient: light.ambient,
+        fills_from,
+        root,
+    };
+    for (entity, mut figure) in &mut figures {
+        if figure.drawn {
+            continue;
+        }
+        figure.drawn = true;
+        let placed = crate::area::Placed {
+            template: figure.template.clone(),
+            tag: figure.template.clone(),
+            at: figure.at,
+            turn: figure.turn,
+            active: true,
+            vars: Vec::new(),
+            team: None,
+            state: 0,
+        };
+        let (entity, built) = d.draw_creature_into(entity, &placed, None);
+        d.animate_creature(entity, &placed, &built);
+        info!("cutscene figure {}: {} meshes", figure.template, built.drawn);
     }
 }
 
@@ -3187,9 +3287,11 @@ pub fn spawn_character(
     let combat_pause = combat_node(1);
     let combat_run = combat_node(70);
     if animated {
-        commands
-            .entity(walker)
-            .insert((AnimationPlayer::default(), AnimationGraphHandle(graphs.add(graph))));
+        commands.entity(walker).insert((
+            AnimationPlayer::default(),
+            AnimationGraphHandle(graphs.add(graph)),
+            ClipRest(built.rest.clone()),
+        ));
     }
     // The appearance's speeds (apr_base): the template's, else PARAGON_APPEARANCE's, else 1, the
     // humanoids'.

@@ -1,0 +1,94 @@
+//! Prints a cutscene: its length, frames a second, blend tree and stage, and each actor with its
+//! actions (type, times, curves' vertices): `cargo run --example cutscene -- bhmcs_intro`, or a
+//! conversation's line's cut `-- bhm100_jowan 23`.
+use daolib_sys::{Conversation, Cutscene, Index};
+fn main() {
+    let name = std::env::args()
+        .nth(1)
+        .expect("a cutscene's name, or a conversation's and a line");
+    let game = std::env::var_os("PARAGON_GAME").map_or_else(
+        || std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins"),
+        std::path::PathBuf::from,
+    );
+    let index = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).unwrap();
+    let cut = match std::env::args().nth(2).and_then(|l| l.parse::<u32>().ok()) {
+        Some(at) => {
+            let bytes = index.read(&format!("{name}.dlg")).unwrap();
+            let c = Conversation::parse(&bytes).unwrap();
+            let l = c.lines[at as usize].as_ref().unwrap();
+            println!(
+                "line {at}: cut {:?} in line {} stage {:?} at speaker {} speaker {:?}",
+                l.cutscene_name, l.cutscene_in_line, l.stage, l.stage_at_speaker, l.speaker
+            );
+            if l.cutscene_in_line {
+                Cutscene::of_line(&bytes, at).unwrap()
+            } else {
+                let n = l.cutscene_name.strip_suffix(".cut").unwrap_or(&l.cutscene_name);
+                Cutscene::parse(&index.read(&format!("{n}.cut")).unwrap()).unwrap()
+            }
+        }
+        None => Cutscene::parse(&index.read(&format!("{name}.cut")).unwrap()).unwrap(),
+    };
+    println!(
+        "{:.2} s at {} fps, tree {:?}, stage {:?}, area {:?}, end script {:?}",
+        cut.run_time, cut.fps, cut.blend_tree, cut.stage, cut.area, cut.end_script
+    );
+    let verbose = std::env::var_os("CUT_CURVES").is_some();
+    for a in &cut.actors {
+        println!(
+            "actor {} {:?} model {:?} creature {:?} tag {:?} target {:?} pose {:?} origin {:?} {:?} final {:?} {:?}",
+            a.id,
+            a.name,
+            a.model,
+            a.creature,
+            a.mapping_tag,
+            a.camera_target,
+            a.pose,
+            a.origin_position,
+            a.origin_orientation,
+            a.final_position,
+            a.final_orientation
+        );
+        for x in &a.actions {
+            let mut extra = String::new();
+            for (k, v) in [
+                ("anim", &x.animation),
+                ("vo", &x.vo_bank),
+                ("tag", &x.tag),
+                ("effect", &x.effect),
+                ("sound", &x.sound),
+            ] {
+                if !v.is_empty() {
+                    extra.push_str(&format!(" {k} {v:?}"));
+                }
+            }
+            if x.actor >= 0 {
+                extra.push_str(&format!(" actor {}", x.actor));
+            }
+            if x.text != u32::MAX && x.text != 0 {
+                extra.push_str(&format!(" text {}", x.text));
+            }
+            println!(
+                "  {} {:2} cat {:2} {:8.3}..{:8.3} speed {:.2} off {:.2} curves {}{extra}",
+                x.kind,
+                x.kind_type,
+                x.category,
+                x.start,
+                x.stop.min(9999.0),
+                x.speed,
+                x.start_offset,
+                x.curves.len()
+            );
+            if verbose {
+                for c in &x.curves {
+                    let v: Vec<String> = c
+                        .vertices
+                        .iter()
+                        .map(|v| format!("({:.2},{:.2},{})", v.time, v.value, v.transition))
+                        .collect();
+                    println!("      base {:.2}: {}", c.base, v.join(" "));
+                }
+            }
+        }
+    }
+}

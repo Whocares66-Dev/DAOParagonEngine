@@ -1,63 +1,1278 @@
-//! Cutscenes (issue #22): a cutscene a script loads (LoadCutscene, `World.cutscene`) is read
-//! (core's cutscene::CutsceneOf) and, as Paragon does not play them yet (their actors, camera,
-//! animations and lines are read, not drawn), skipped as the game skips one: its end script run by
-//! ExecuteScript on no object, with no event (DAOLib dev/CUTSCENES.md), and the game back to
-//! exploring. The end script (gen00cs_cutscene_end and kin, through CS_CutsceneEnd) sets the plot
-//! flag the cutscene was loaded with and has its speaker talk.
+//! Cutscenes (issue #29), played as lib-agent-2 read the engine's player (DAOLib dev/CUTSCENES.md
+//! and its reading of 2026-10-18, "A cutscene as the engine plays it"; the .cut is core's
+//! cutscene::CutsceneOf through the shim).
+//!
+//! A script's cutscene (LoadCutscene, `World.cutscene`) plays in cutscene mode (5); a conversation
+//! line's cut plays in dialogue mode (4), for the line shown (dialogue.rs). Both are the same player:
+//!
+//! - The clock (0x007E3D30): seconds accumulate from the third update on, and are shown as the
+//!   nearest of the cut's frames, t = round(acc FPS) / FPS (CutsceneFPS, 30 where the file has none).
+//!   At the last frame the cut has ended.
+//! - An action is live within 1e-4 s of its interval, its local time t - start. Every action's start
+//!   and stop in (prev, t] is stepped through in turn (0x007DD4C0): so an action that has stopped
+//!   was last updated at its stop, and an instant one (a camera cut, a line) holds from its start
+//!   until the next of its kind. Here each frame's state is found as of t by those rules.
+//! - A curve is sampled at the cut's own time (0x007D2440): no vertices its base, clamped before the
+//!   first and after the last, a vertex's own value within 1e-4 of it; between, the transition's type
+//!   1 linear, 2 step, 0 a 2-D cubic Bezier through absolute (time, value) controls, s found by
+//!   bisection (0x007CCDF0, 0x007CCEF0). (Core's own sampler is on DAOLib #184's branch, not yet
+//!   merged; this follows the same reading.)
+//! - A position track (17) puts its actor at S.p + R(S.q)(O.p + R(O.q) c), an orientation track
+//!   (18) turns it S.q O.q Rz(c0) Rx(c1) Ry(c2), in degrees; S the stage, O the actor's origin. A
+//!   script's cutscene has no stage (identity: the world's frame); a line's is the area's StageList
+//!   entry of the line's ConversationStageName nearest the hero (its yaw alone), where the cut names
+//!   a stage, or with StageAtCurrentLocation the speaker's place, facing the hero.
+//! - An actor with a mapping tag drives the area's creature of that tag (LoadCutscene's replacement
+//!   first): at binding it is made active and shown, the module is sent
+//!   EVENT_TYPE_CREATURE_ENTERS_DIALOGUE (86), and its commands are cleared (0x007F2460); it is
+//!   held from its own update (World.frozen) while it acts. An actor with none (or a tag not found)
+//!   is a figure of its own (level.rs's `draw_figures`): its CreatureResRef assembled, or its model;
+//!   no object, no AI.
+//! - An animation (4) is a node of the cut's own blend tree (CutsceneBlendtree, by the action's
+//!   name), played at speed x (tLocal capped at its length less 1 ms) + offset, weighted by its
+//!   curve 0 over 100; the actor's pose clip (pose_<CutsceneActorPose>, from the same tree) fills
+//!   what the weights leave. There is no cross-fade of the engine's own.
+//! - The camera is the actor the last MakeActiveCamera (11) named, a hard cut, looking along its
+//!   +y with +z up, driven unsmoothed; re-aimed at its CutsceneCameraTarget where it has one (yaw
+//!   and pitch, its roll kept). Its CameraFOV (13) over the screen's aspect is the vertical field
+//!   (0x007CDC90).
+//! - A spoken line (23) would play its voice and face (FMOD and FaceFX, #30, not yet); its subtitle
+//!   shows from its start until the next line or the end, for there is no duration without the
+//!   voice. The clock never waits for a voice.
+//! - A script's cutscene ends at its last frame, or skipped (Space or Escape) to its next skip
+//!   marker (47) first and only then to its end (0x00691D60). Its creatures go back to where they
+//!   were bound, the game goes back to exploring, and its end script (CutsceneEndScript) runs by
+//!   ExecuteScript on no object (0x006925E9).
+//! - A line's cut holds its last frame until the conversation's next line; the replies wait for
+//!   the line's timer (RunTime - 0.3 s; dialogue.rs's `RepliesHeld`), and Space seeks to its next
+//!   skip marker, else offers them at once (0x0068DC10). Its end script never runs. As it is let
+//!   go each creature a track moved is left at its FinalPos and FinalOri on the stage, flattened
+//!   (the hero, with StageAtCurrentLocation, back where it was; 0x007E10A0).
+//! - A stage place (JumpToPlace, 25) puts its actor at the .stg's place of its tag on the stage
+//!   (0x007DC720); the .stg is not read yet, and the actor's FinalPos and FinalOri, which are that
+//!   place in a staged cut, stand for it (not snapped to the walk mesh, nor turned to its look-at).
+//!
+//! Not yet: stage cameras (JumpToCamera, 24), which want the .stg read; frame-buffer effects (19:
+//! da_dof, da_colorfade), shakes (20), head tracking, links to another actor, visibility (32), drawn
+//! weapons (41), sounds, voices and faces, movies (42: bhmcs_intro's first 39 s are a .bik, its
+//! scene's camera shown under them here); effects' models (fxm_, fxa_: #28); the clips' events;
+//! the cutscene screen itself (bars over the top and bottom stand in for it).
 
-use crate::scripting::{ScriptCache, ScriptWorld};
+use crate::scripting::{ScriptCache, ScriptObject, ScriptWorld};
+use bevy::animation::transition::AnimationTransitions;
+use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
+use bevy::window::PrimaryWindow;
+use daolib_sys::{ConversationLine, Cutscene, CutsceneAction, CutsceneActor, CutsceneCurve};
+
+/// Within this of a vertex a curve is that vertex's value, and an action is live this far past
+/// its interval (0x00B10B98).
+const NEAR: f32 = 1e-4;
+/// The Bezier's bisection: at most twenty halvings, to within 1e-5 s (0x00B23124).
+const BEZIER_HALVINGS: usize = 20;
+const BEZIER_TOLERANCE: f32 = 1e-5;
+/// The frames a second of a file with none (0x007E1910).
+const DEFAULT_FPS: u32 = 30;
+/// A line cut's timer is its run time less this (0x007F0960).
+const LINE_EARLY: f32 = 0.3;
+/// The field of view of a camera with no CameraFOV, in degrees (a conversation's camera's, 0x0068D74E).
+const DEFAULT_FOV: f32 = 40.0;
+/// The action types played here.
+const ANIMATION: u8 = 4;
+const ACTIVE_CAMERA: u8 = 11;
+const CAMERA_FOV: u8 = 13;
+const POSITION: u8 = 17;
+const ORIENTATION: u8 = 18;
+const SPEAK_LINE: u8 = 23;
+const JUMP_TO_PLACE: u8 = 25;
+const SKIP_MARKER: u8 = 47;
+/// EVENT_TYPE_CREATURE_ENTERS_DIALOGUE, sent to the module for each creature bound.
+const ENTERS_DIALOGUE: i32 = 86;
 
 pub struct CutscenePlugin;
 
 impl Plugin for CutscenePlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, skip_cutscenes);
+        app.init_resource::<Cutscenes>()
+            .add_systems(Startup, setup_subtitle)
+            .add_systems(
+                Update,
+                (
+                    load,
+                    follow_dialogue,
+                    prepare,
+                    skip,
+                    advance,
+                    hold_replies,
+                    settle,
+                    show_subtitle,
+                )
+                    .chain()
+                    .before(crate::dialogue::DialogueSystems),
+            )
+            .add_systems(
+                PostUpdate,
+                drive_camera
+                    .after(crate::camera::place)
+                    .before(TransformSystems::Propagate),
+            );
     }
 }
 
-fn skip_cutscenes(
+/// The cutscene playing, if one is; and a skip asked for from outside (the remote control).
+#[derive(Resource, Default)]
+pub struct Cutscenes {
+    pub playing: Option<Playing>,
+    pub skip: bool,
+}
+
+/// A conversation's line a cut plays for: the conversation's file and the line's index.
+type LineKey = (String, u32);
+
+pub struct Playing {
+    pub name: String,
+    cut: Cutscene,
+    fps: f32,
+    acc: f32,
+    updates: u32,
+    /// The time shown, on the cut's frames.
+    pub t: f32,
+    pub ended: bool,
+    /// The stage: where the cut is set, and its heading.
+    stage: (Vec3, Quat),
+    /// The line it plays for; None for a script's cutscene.
+    line: Option<LineKey>,
+    /// With StageAtCurrentLocation, the hero is put back as it is let go.
+    at_speaker: bool,
+    /// A line cut skipped past its last marker: its replies offered.
+    replies_offered: bool,
+    actors: Vec<Acted>,
+    /// The skip markers' starts, in order.
+    markers: Vec<f32>,
+    /// The creatures it held from their update that were not held already.
+    froze: Vec<u32>,
+    /// The camera as of t: where, turned how (the game's frame), and its field of view in degrees
+    /// as the cut gives it.
+    camera: Option<(Vec3, Quat, f32)>,
+    /// The line whose subtitle shows (a string reference).
+    subtitle: Option<u32>,
+}
+
+/// An actor as played: what draws it, and its place as of t.
+#[derive(Default)]
+struct Acted {
+    entity: Option<Entity>,
+    /// The area's creature it drives.
+    object: Option<u32>,
+    /// A figure of its own (level.rs's `draw_figures`), despawned at the end.
+    figure: bool,
+    /// Where its creature was when bound.
+    bound_at: Option<Transform>,
+    position: Option<Vec3>,
+    orientation: Option<Quat>,
+    /// Its roll in degrees, kept as its camera target re-aims it.
+    roll: f32,
+    /// Its field of view as a camera (degrees), from its CameraFOV.
+    fov: Option<f32>,
+    /// Its animations' clips by action, and its pose clip, each with its length and whether it
+    /// is an overlay (additive, or of an overlay tree: mh_o.eyelids), which the pose's share leaves
+    /// out.
+    clips: HashMap<usize, Clip>,
+    pose: Option<Clip>,
+    prepared: bool,
+}
+
+/// A clip on an actor's graph: its node, its length, and whether it is an overlay.
+#[derive(Clone, Copy)]
+struct Clip {
+    node: AnimationNodeIndex,
+    length: f32,
+    overlay: bool,
+}
+
+/// A figure a cutscene wants drawn: an actor with no creature of the area's, drawn into this
+/// entity by level.rs from its template (or its model), `drawn` once it is.
+#[derive(Component, Clone)]
+pub struct Figure {
+    pub template: String,
+    pub at: Vec3,
+    pub turn: Quat,
+    pub drawn: bool,
+}
+
+/// An entity a cutscene drives: its transform and clips are the cut's while it plays (walk.rs leaves
+/// it be).
+#[derive(Component)]
+pub struct Acting;
+
+/// A creature a cutscene let go, its pause and its walker's facing to be given back (`settle`).
+#[derive(Component)]
+struct Released;
+
+/// The time the clock shows after some seconds: the nearest of the cut's frames.
+pub fn frame_time(seconds: f32, fps: f32) -> f32 {
+    (seconds * fps + 0.5).floor() / fps
+}
+
+fn bezier(p0: f32, p1: f32, p2: f32, p3: f32, s: f32) -> f32 {
+    let r = 1.0 - s;
+    r * r * r * p0 + 3.0 * r * r * s * p1 + 3.0 * r * s * s * p2 + s * s * s * p3
+}
+
+/// A curve's value at a time on the cut's clock, as the engine samples it (0x007D2440).
+pub fn value_at(curve: &CutsceneCurve, time: f32) -> f32 {
+    let v = &curve.vertices;
+    let (Some(first), Some(last)) = (v.first(), v.last()) else {
+        return curve.base;
+    };
+    if time <= first.time {
+        return first.value;
+    }
+    if last.time <= time {
+        return last.value;
+    }
+    let mut k = 0;
+    for next in 1..v.len() {
+        if (v[next].time - time).abs() < NEAR {
+            return v[next].value;
+        }
+        if time < v[next].time {
+            k = next - 1;
+            break;
+        }
+    }
+    let (from, to) = (&v[k], &v[k + 1]);
+    match from.transition {
+        1 => from.value + (to.value - from.value) * ((time - from.time) / (to.time - from.time)),
+        2 => from.value,
+        0 => {
+            let (mut low, mut high, mut s) = (0.0f32, 1.0f32, 0.0f32);
+            for _ in 0..BEZIER_HALVINGS {
+                s = low + (high - low) * 0.5;
+                let error = bezier(from.time, from.control1[0], from.control2[0], to.time, s) - time;
+                if error.abs() <= BEZIER_TOLERANCE {
+                    break;
+                }
+                if error > 0.0 {
+                    high = s;
+                } else {
+                    low = s;
+                }
+            }
+            bezier(from.value, from.control1[1], from.control2[1], to.value, s)
+        }
+        // Any other type reads as the curve's base.
+        _ => curve.base,
+    }
+}
+
+/// An action's curve at a time; 0 for a curve it lacks.
+fn sample(action: &CutsceneAction, curve: usize, time: f32) -> f32 {
+    action.curves.get(curve).map_or(0.0, |c| value_at(c, time))
+}
+
+fn quat(q: [f32; 4]) -> Quat {
+    let q = Quat::from_array(q);
+    if q.length_squared() > 1e-6 {
+        q.normalize()
+    } else {
+        Quat::IDENTITY
+    }
+}
+
+/// Where a position track puts its actor at a time (0x007D0660).
+pub fn position_at(actor: &CutsceneActor, track: &CutsceneAction, time: f32, stage: (Vec3, Quat)) -> Vec3 {
+    let c = Vec3::new(sample(track, 0, time), sample(track, 1, time), sample(track, 2, time));
+    let local = Vec3::from_array(actor.origin_position) + quat(actor.origin_orientation) * c;
+    stage.0 + stage.1 * local
+}
+
+/// A turn of a yaw about z, a pitch about x and a roll about y, in degrees, in that order
+/// (0x004EE200).
+fn euler(yaw: f32, pitch: f32, roll: f32) -> Quat {
+    Quat::from_rotation_z(yaw.to_radians())
+        * Quat::from_rotation_x(pitch.to_radians())
+        * Quat::from_rotation_y(roll.to_radians())
+}
+
+/// How an orientation track turns its actor at a time (0x007CF6B0).
+pub fn orientation_at(actor: &CutsceneActor, track: &CutsceneAction, time: f32, stage: (Vec3, Quat)) -> Quat {
+    let e = euler(sample(track, 0, time), sample(track, 1, time), sample(track, 2, time));
+    stage.1 * quat(actor.origin_orientation) * e
+}
+
+/// Whether an action is live at a time: within 1e-4 s of its interval.
+fn live(action: &CutsceneAction, t: f32) -> bool {
+    action.start - NEAR <= t && t <= action.stop + NEAR
+}
+
+impl Playing {
+    fn new(name: String, cut: Cutscene, stage: (Vec3, Quat), line: Option<LineKey>) -> Self {
+        let fps = if cut.fps == 0 {
+            DEFAULT_FPS as f32
+        } else {
+            cut.fps as f32
+        };
+        let mut markers: Vec<f32> = cut
+            .actors
+            .iter()
+            .flat_map(|a| a.actions.iter())
+            .filter(|x| x.kind_type == SKIP_MARKER)
+            .map(|x| x.start)
+            .collect();
+        markers.sort_by(f32::total_cmp);
+        let actors = cut.actors.iter().map(|_| Acted::default()).collect();
+        Self {
+            name,
+            cut,
+            fps,
+            acc: 0.0,
+            updates: 0,
+            t: 0.0,
+            ended: false,
+            stage,
+            line,
+            at_speaker: false,
+            replies_offered: false,
+            actors,
+            markers,
+            froze: Vec::new(),
+            camera: None,
+            subtitle: None,
+        }
+    }
+
+    /// Its last frame's time.
+    fn last(&self) -> f32 {
+        frame_time(self.cut.run_time, self.fps)
+    }
+
+    pub fn run_time(&self) -> f32 {
+        self.cut.run_time
+    }
+
+    pub fn is_line_cut(&self) -> bool {
+        self.line.is_some()
+    }
+
+    /// Whether a line cut's replies are still held: before its timer, its run time less 0.3 s.
+    pub fn holding_replies(&self) -> bool {
+        self.line.is_some() && !self.replies_offered && !self.ended && self.t < self.cut.run_time - LINE_EARLY
+    }
+
+    /// The clock moved on by a frame's seconds (the first two updates by none), and the state as of
+    /// the time shown found.
+    fn step(&mut self, dt: f32) {
+        if self.updates < 2 {
+            self.updates += 1;
+        } else if !self.ended {
+            self.acc += dt;
+        }
+        self.t = frame_time(self.acc, self.fps).min(self.last());
+        if self.t >= self.last() {
+            self.ended = true;
+        }
+        self.pose_all();
+    }
+
+    /// Seeks to the next skip marker past the time shown; false where there is none.
+    fn seek_marker(&mut self) -> bool {
+        match self.markers.iter().copied().find(|m| *m > self.t + NEAR) {
+            Some(m) => {
+                self.acc = m;
+                self.t = frame_time(m, self.fps);
+                self.pose_all();
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Each actor's place, turn and field of view as of t, the camera and the subtitle.
+    fn pose_all(&mut self) {
+        let t = self.t;
+        let mut camera_id = None;
+        let mut camera_from = f32::NEG_INFINITY;
+        let mut line = None;
+        let mut line_from = f32::NEG_INFINITY;
+        for (actor, acted) in self.cut.actors.iter().zip(&mut self.actors) {
+            for x in &actor.actions {
+                if x.start - NEAR > t {
+                    continue;
+                }
+                // An action that has stopped was last stepped at its stop.
+                let at = t.min(x.stop);
+                match x.kind_type {
+                    POSITION => acted.position = Some(position_at(actor, x, at, self.stage)),
+                    ORIENTATION => {
+                        acted.orientation = Some(orientation_at(actor, x, at, self.stage));
+                        acted.roll = sample(x, 2, at);
+                    }
+                    CAMERA_FOV => acted.fov = Some(sample(x, 0, at)),
+                    // A stage place (category 10, after the tracks): the .stg's place by tag, which
+                    // is not read yet; the actor's FinalPos and FinalOri are that place on the
+                    // stage (lib-agent-2: "in staged cuts the tracks are empty and the pose comes
+                    // from here, and FinalPos is the stage-local place"), so they stand for it.
+                    JUMP_TO_PLACE => {
+                        let (s, q) = self.stage;
+                        acted.position = Some(s + q * Vec3::from_array(actor.final_position));
+                        acted.orientation = Some(q * quat(actor.final_orientation));
+                    }
+                    ACTIVE_CAMERA if x.start >= camera_from => {
+                        camera_from = x.start;
+                        camera_id = u32::try_from(x.actor).ok();
+                    }
+                    SPEAK_LINE if x.start >= line_from => {
+                        line_from = x.start;
+                        line = (x.text != u32::MAX).then_some(x.text);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        self.subtitle = line;
+        self.camera = camera_id.and_then(|id| {
+            let at = self.cut.actors.iter().position(|a| a.id == id)?;
+            let acted = &self.actors[at];
+            let eye = acted.position?;
+            let mut turn = acted.orientation.unwrap_or(self.stage.1);
+            // Re-aimed at its target: yaw and pitch toward it, its roll kept.
+            if let Some(target) = self.cut.actors[at]
+                .camera_target
+                .and_then(|id| self.cut.actors.iter().position(|a| a.id == id))
+                .and_then(|i| self.actors[i].position)
+            {
+                let way = (target - eye).normalize_or_zero();
+                if way != Vec3::ZERO {
+                    let yaw = (-way.x).atan2(way.y).to_degrees();
+                    let pitch = way.z.clamp(-1.0, 1.0).asin().to_degrees();
+                    turn = euler(yaw, pitch, acted.roll);
+                }
+            }
+            Some((eye, turn, acted.fov.unwrap_or(DEFAULT_FOV)))
+        });
+    }
+
+    /// An actor's animations live at t, each its action, weight and clip time.
+    fn weights(&self, actor: usize) -> Vec<(usize, f32, f32)> {
+        let t = self.t;
+        let mut out = Vec::new();
+        for (i, x) in self.cut.actors[actor].actions.iter().enumerate() {
+            if x.kind_type != ANIMATION || !live(x, t) {
+                continue;
+            }
+            let local = (t - x.start).min(x.stop - x.start - 0.001).max(0.0);
+            let clip_time = x.speed * local + x.start_offset;
+            let weight = (sample(x, 0, t) / 100.0).clamp(0.0, 1.0);
+            out.push((i, weight, clip_time));
+        }
+        out
+    }
+}
+
+/// The subtitle of a script's cutscene, at the bottom of the screen.
+#[derive(Component)]
+struct Subtitle;
+
+/// The bars over the top and bottom of the screen while a script's cutscene plays, over the HUD. A
+/// stand-in for the cutscene screen (GUICutscene, opened at the mode's entry): its movie is not
+/// read, nor the bars' height, taken here as an eighth of the screen each.
+#[derive(Component)]
+struct Letterbox;
+
+const LETTERBOX: f32 = 12.5;
+
+fn setup_subtitle(mut commands: Commands) {
+    for top in [true, false] {
+        commands.spawn((
+            Letterbox,
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(0.0),
+                right: Val::Px(0.0),
+                top: if top { Val::Px(0.0) } else { Val::Auto },
+                bottom: if top { Val::Auto } else { Val::Px(0.0) },
+                height: Val::Percent(LETTERBOX),
+                ..default()
+            },
+            BackgroundColor(Color::BLACK),
+            GlobalZIndex(10),
+            Visibility::Hidden,
+        ));
+    }
+    commands.spawn((
+        Subtitle,
+        GlobalZIndex(11),
+        Text::new(""),
+        TextFont {
+            font_size: bevy::text::FontSize::Px(22.0),
+            ..default()
+        },
+        TextColor(Color::srgb(0.95, 0.92, 0.85)),
+        TextShadow::default(),
+        TextLayout::justify(Justify::Center),
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::Percent(10.0),
+            right: Val::Percent(10.0),
+            bottom: Val::Percent(LETTERBOX / 3.0),
+            ..default()
+        },
+    ));
+}
+
+/// The stage of a line's cut: with StageAtCurrentLocation the speaker's place, heading from the
+/// speaker to the hero (0x007CD030, 0x007CD040); else, where the cut names a stage, the area's
+/// StageList entry of the line's ConversationStageName nearest the hero, its heading's yaw alone
+/// (0x007D2AA0); else none.
+fn line_stage(
+    cut: &Cutscene,
+    line: &ConversationLine,
+    area: Option<&crate::area::Area>,
+    hero: Vec3,
+    speaker: Option<Vec3>,
+) -> (Vec3, Quat) {
+    if line.stage_at_speaker
+        && let Some(speaker) = speaker
+    {
+        let way = (hero - speaker).truncate();
+        return (speaker, Quat::from_rotation_z((-way.x).atan2(way.y)));
+    }
+    if cut.stage.is_empty() || line.stage.is_empty() {
+        return (Vec3::ZERO, Quat::IDENTITY);
+    }
+    let from_hero = |p: Vec3| p.truncate().distance(hero.truncate());
+    let nearest = area.and_then(|a| {
+        a.stages
+            .iter()
+            .filter(|s| s.tag.eq_ignore_ascii_case(&line.stage))
+            .min_by(|a, b| from_hero(a.at).total_cmp(&from_hero(b.at)))
+    });
+    match nearest {
+        Some(s) => {
+            let f = s.turn * Vec3::Y;
+            (s.at, Quat::from_rotation_z((-f.x).atan2(f.y)))
+        }
+        None => {
+            warn!("line cut: no stage {} in the area", line.stage);
+            (Vec3::ZERO, Quat::IDENTITY)
+        }
+    }
+}
+
+/// The object an actor's mapping tag binds: LoadCutscene's replacement for the tag, else the
+/// conversation's owner for OWNER and the hero for PLAYER, else the area's object of that tag (its
+/// first active one).
+fn bound_object(world: &ScriptWorld, actor: &CutsceneActor, replacements: &[(String, u32)]) -> Option<u32> {
+    let tag = actor.mapping_tag.as_str();
+    if tag.is_empty() {
+        return None;
+    }
+    if let Some((_, o)) = replacements.iter().find(|(t, _)| t.eq_ignore_ascii_case(tag)) {
+        return Some(*o);
+    }
+    if tag.eq_ignore_ascii_case("PLAYER") {
+        return Some(world.0.hero());
+    }
+    let mut any = None;
+    for n in 0.. {
+        let Some(id) = world.0.by_tag(tag, n) else { break };
+        if world.0.get(id).is_some_and(|o| o.active) {
+            return Some(id);
+        }
+        any.get_or_insert(id);
+    }
+    any
+}
+
+/// Binds a cut's actors: a mapped one to the area's creature (made active and shown, the module
+/// told, its commands cleared, held from its update), any other that moves or plays to a figure of
+/// its own.
+fn bind(
+    commands: &mut Commands,
+    playing: &mut Playing,
+    world: &mut ScriptWorld,
+    replacements: &[(String, u32)],
+    creatures: &Query<(Entity, &ScriptObject, &Transform)>,
+) {
+    for (i, actor) in playing.cut.actors.iter().enumerate() {
+        let acted = &mut playing.actors[i];
+        if let Some(object) = bound_object(world, actor, replacements)
+            && let Some((entity, _, at)) = creatures.iter().find(|(_, o, _)| o.0 == object)
+        {
+            acted.entity = Some(entity);
+            acted.object = Some(object);
+            acted.bound_at = Some(*at);
+            if let Some(o) = world.0.get_mut(object) {
+                o.active = true;
+            }
+            // Event 86 to the module (its fields not read: the creature as creator and object 0).
+            let module = world.0.module();
+            let mut e = paragon_script::EventData::new(ENTERS_DIALOGUE);
+            e.target = module;
+            e.creator = object;
+            e.objects = vec![object];
+            let now = world.0.now;
+            world.0.queue(paragon_script::Queued {
+                at: now,
+                event: e,
+                script: None,
+            });
+            world.0.clear_all_commands(object);
+            if world.0.frozen.insert(object) {
+                playing.froze.push(object);
+            }
+            commands.entity(entity).insert(Acting);
+            continue;
+        }
+        let acts = actor
+            .actions
+            .iter()
+            .any(|x| matches!(x.kind_type, ANIMATION | POSITION | ORIENTATION));
+        let null = actor.model.is_empty() || actor.model.eq_ignore_ascii_case("tools_null");
+        // An effect's model (fxm_, fxa_: the mercury, a transition's glow) is the effects' to draw
+        // (#28), not a figure's.
+        let effect = actor.model.to_ascii_lowercase().starts_with("fx");
+        if actor.master || !acts || effect || (null && actor.creature.is_empty()) {
+            continue;
+        }
+        let template = if actor.creature.is_empty() {
+            actor.model.clone()
+        } else {
+            actor.creature.trim_end_matches(".utc").to_owned()
+        };
+        // Drawn where its origin puts it until its tracks say otherwise.
+        let at = playing.stage.0 + playing.stage.1 * Vec3::from_array(actor.origin_position);
+        let turn = playing.stage.1 * quat(actor.origin_orientation);
+        let entity = commands
+            .spawn((
+                Name::new(format!("cutscene figure {}", actor.name)),
+                Figure {
+                    template,
+                    at,
+                    turn,
+                    drawn: false,
+                },
+                Acting,
+            ))
+            .id();
+        acted.entity = Some(entity);
+        acted.figure = true;
+    }
+    info!(
+        "cutscene {}: {} actors bound to the area's creatures, {} figures",
+        playing.name,
+        playing.actors.iter().filter(|a| a.object.is_some()).count(),
+        playing.actors.iter().filter(|a| a.figure).count()
+    );
+}
+
+/// A cutscene let go: its figures gone, its creatures put back (a script's where they were bound; a
+/// line's at their final places on the stage, flattened, where a track moved them) and given back
+/// their own update.
+fn release(commands: &mut Commands, playing: Playing, world: &mut ScriptWorld) {
+    let hero = world.0.hero();
+    for (actor, acted) in playing.cut.actors.iter().zip(&playing.actors) {
+        let Some(entity) = acted.entity else { continue };
+        if acted.figure {
+            commands.entity(entity).despawn();
+            continue;
+        }
+        let back = if playing.line.is_none() || (playing.at_speaker && acted.object == Some(hero)) {
+            acted.bound_at
+        } else if acted.position.is_some() {
+            let (s, q) = playing.stage;
+            let at = s + q * Vec3::from_array(actor.final_position);
+            let f = q * quat(actor.final_orientation) * Vec3::Y;
+            let yaw = (-f.x).atan2(f.y);
+            acted
+                .bound_at
+                .map(|b| b.with_translation(at).with_rotation(Quat::from_rotation_z(yaw)))
+        } else {
+            None
+        };
+        let mut e = commands.entity(entity);
+        e.remove::<Acting>().insert(Released);
+        if let Some(back) = back {
+            e.insert(back);
+            if let Some(object) = acted.object {
+                // Kept by the world as a script's place is, so the drawn one follows.
+                world.0.placed.push(object);
+                if let Some(o) = world.0.get_mut(object) {
+                    o.position = back.translation.to_array();
+                    o.facing = back.rotation.to_euler(EulerRot::ZYX).0.to_degrees();
+                }
+            }
+        }
+    }
+    for object in &playing.froze {
+        world.0.frozen.remove(object);
+    }
+    info!("cutscene {} let go at {:.2} s", playing.name, playing.t);
+}
+
+/// A script's cutscene loaded (LoadCutscene): read and bound, or, where it does not read, ended at
+/// once as a skipped one is (its end script run).
+#[allow(clippy::too_many_arguments)]
+fn load(
+    mut commands: Commands,
     install: Res<crate::level::Install>,
     talks: Option<Res<crate::dialogue::Talks>>,
     mut world: ResMut<ScriptWorld>,
     mut cache: ResMut<ScriptCache>,
+    mut cutscenes: ResMut<Cutscenes>,
+    shown: Res<crate::level::AreaToShow>,
+    creatures: Query<(Entity, &ScriptObject, &Transform)>,
 ) {
     let Some(name) = world.0.cutscene.take() else { return };
+    let replacements = std::mem::take(&mut world.0.cutscene_replacements);
     let stem = name.strip_suffix(".cut").unwrap_or(&name).to_owned();
-    let cutscene = install
-        .0
-        .read(&format!("{stem}.cut"))
-        .and_then(|b| daolib_sys::Cutscene::parse(&b));
-    // Back to exploring (the mode the engine returns to is not read).
-    world.0.set_game_mode(0, true);
-    let cutscene = match cutscene {
+    // One playing is let go first (a script's runs its end script).
+    if let Some(old) = cutscenes.playing.take() {
+        finish(&mut commands, old, &mut world, &install.0, &mut cache, talks.as_deref());
+    }
+    let cut = install.0.read(&format!("{stem}.cut")).and_then(|b| Cutscene::parse(&b));
+    let cut = match cut {
+        // Its area required and none current: the player fails to load and nothing happens.
+        Ok(c) if c.area_required && shown.0.is_none() => {
+            warn!("cutscene {stem}: no area current");
+            world.0.set_game_mode(0, true);
+            return;
+        }
         Ok(c) => c,
         Err(e) => {
             warn!("cutscene {stem}: {e}");
+            world.0.set_game_mode(0, true);
             return;
         }
     };
     info!(
-        "cutscene {stem} ({:.1} s, {} actors) skipped: its end script {}",
-        cutscene.run_time,
-        cutscene.actors,
-        if cutscene.end_script.is_empty() {
+        "cutscene {stem}: {:.1} s at {} fps, {} actors, tree {}, end script {}",
+        cut.run_time,
+        cut.fps,
+        cut.actors.len(),
+        cut.blend_tree,
+        if cut.end_script.is_empty() {
             "(none)"
         } else {
-            &cutscene.end_script
+            &cut.end_script
         }
     );
-    if cutscene.end_script.is_empty() {
+    let mut playing = Playing::new(stem, cut, (Vec3::ZERO, Quat::IDENTITY), None);
+    bind(&mut commands, &mut playing, &mut world, &replacements, &creatures);
+    cutscenes.playing = Some(playing);
+}
+
+/// A cutscene's end: let go, and for a script's the game back to exploring (the mode the engine
+/// returns to is the controller's, not read; exploring in play) and its end script run on no
+/// object.
+fn finish(
+    commands: &mut Commands,
+    playing: Playing,
+    world: &mut ScriptWorld,
+    install: &daolib_sys::Index,
+    cache: &mut ScriptCache,
+    talks: Option<&crate::dialogue::Talks>,
+) {
+    let script = playing.line.is_none().then(|| playing.cut.end_script.clone());
+    release(commands, playing, world);
+    let Some(script) = script else { return };
+    world.0.set_game_mode(0, true);
+    if script.is_empty() {
         return;
     }
-    if let Err(e) = crate::scripting::run_now(
-        &mut world,
-        &install.0,
-        &mut cache,
-        talks.as_deref(),
-        &cutscene.end_script,
-        paragon_script::OBJECT_INVALID,
-    ) {
-        warn!("cutscene {stem}'s end script {}: {e}", cutscene.end_script);
+    if let Err(e) = crate::scripting::run_now(world, install, cache, talks, &script, paragon_script::OBJECT_INVALID) {
+        warn!("cutscene end script {script}: {e}");
+    }
+}
+
+/// A conversation line's cut: started as its line is shown, let go as the conversation goes on to
+/// another line or ends; the replies held until its timer.
+#[allow(clippy::too_many_arguments)]
+fn follow_dialogue(
+    mut commands: Commands,
+    install: Res<crate::level::Install>,
+    dialogue: Res<crate::dialogue::Dialogue>,
+    mut world: ResMut<ScriptWorld>,
+    mut cutscenes: ResMut<Cutscenes>,
+    shown: Res<crate::level::AreaToShow>,
+    creatures: Query<(Entity, &ScriptObject, &Transform)>,
+    mut started: Local<Option<LineKey>>,
+) {
+    let current = dialogue.current_line();
+    let key = current.as_ref().map(|(file, at, ..)| (file.clone(), *at));
+    if cutscenes
+        .playing
+        .as_ref()
+        .is_some_and(|p| p.line.is_some() && p.line != key)
+        && let Some(old) = cutscenes.playing.take()
+    {
+        release(&mut commands, old, &mut world);
+    }
+    if key.is_none() {
+        *started = None;
+    }
+    if let Some((file, at, line, owner)) = current
+        && line.cutscene
+        && cutscenes.playing.is_none()
+        && started.as_ref() != key.as_ref()
+    {
+        *started = key.clone();
+        let cut = if line.cutscene_in_line {
+            install
+                .0
+                .read(&format!("{file}.dlg"))
+                .and_then(|b| Cutscene::of_line(&b, at))
+        } else {
+            let stem = line.cutscene_name.strip_suffix(".cut").unwrap_or(&line.cutscene_name);
+            install.0.read(&format!("{stem}.cut")).and_then(|b| Cutscene::parse(&b))
+        };
+        match cut {
+            Ok(cut) => {
+                let place = |id: u32| world.0.get(id).map(|o| Vec3::from_array(o.position));
+                let hero = place(world.0.hero()).unwrap_or(Vec3::ZERO);
+                let speaker = place(crate::dialogue::speaker_of(&world, owner, &line));
+                let stage = line_stage(&cut, &line, shown.0.as_ref(), hero, speaker);
+                let name = if line.cutscene_name.is_empty() {
+                    format!("{file} line {at}")
+                } else {
+                    line.cutscene_name.clone()
+                };
+                info!(
+                    "line cut {name} for {file} line {at}: {:.1} s, {} actors, stage {:?}",
+                    cut.run_time,
+                    cut.actors.len(),
+                    stage.0
+                );
+                let mut playing = Playing::new(name, cut, stage, key);
+                playing.at_speaker = line.stage_at_speaker;
+                let owner_tag = [("OWNER".to_owned(), owner)];
+                bind(&mut commands, &mut playing, &mut world, &owner_tag, &creatures);
+                cutscenes.playing = Some(playing);
+            }
+            Err(e) => warn!("line cut of {file} line {at}: {e}"),
+        }
+    }
+}
+
+/// The conversation's replies held while a line's cut holds them.
+fn hold_replies(cutscenes: Res<Cutscenes>, mut held: ResMut<crate::dialogue::RepliesHeld>) {
+    let hold = cutscenes.playing.as_ref().is_some_and(Playing::holding_replies);
+    if held.0 != hold {
+        held.0 = hold;
+    }
+}
+
+/// Each actor's clips made ready once it is drawn: its animations' clips from the cut's own blend
+/// tree, and its pose's, added to its graph; what it was playing stopped, its walk stopped.
+#[allow(clippy::type_complexity)]
+fn prepare(
+    install: Res<crate::level::Install>,
+    mut cutscenes: ResMut<Cutscenes>,
+    mut graphs: ResMut<Assets<AnimationGraph>>,
+    mut clip_assets: ResMut<Assets<AnimationClip>>,
+    mut actors: Query<(
+        Option<&AnimationGraphHandle>,
+        Option<&crate::level::ClipRest>,
+        Option<&mut AnimationPlayer>,
+        Option<&mut AnimationTransitions>,
+        Option<&mut crate::level::Walker>,
+        Option<&Figure>,
+        Has<Transform>,
+    )>,
+) {
+    let Some(playing) = cutscenes.playing.as_mut() else {
+        return;
+    };
+    let tree = playing.cut.blend_tree.clone();
+    for (i, acted) in playing.actors.iter_mut().enumerate() {
+        if acted.prepared {
+            continue;
+        }
+        let Some(entity) = acted.entity else {
+            acted.prepared = true;
+            continue;
+        };
+        let Ok((graph, rest, player, transitions, walker, figure, placed)) = actors.get_mut(entity) else {
+            continue;
+        };
+        // A figure is ready once level.rs has drawn it (its transform and clips put on together).
+        if figure.is_some_and(|f| !f.drawn) || (figure.is_some() && !placed) {
+            continue;
+        }
+        acted.prepared = true;
+        if let Some(mut walker) = walker {
+            walker.path.clear();
+            walker.next = 0;
+            walker.speed = 0.0;
+        }
+        let (Some(graph), Some(rest), Some(mut player)) = (graph, rest, player) else {
+            continue;
+        };
+        let Some(mut graph) = graphs.get_mut(&graph.0) else {
+            continue;
+        };
+        let mut made: HashMap<String, Option<Clip>> = HashMap::default();
+        let mut node_of = |file: String, graph: &mut AnimationGraph| {
+            *made.entry(file.clone()).or_insert_with(|| {
+                let clip = install.0.read(&file).and_then(|b| daolib_sys::Clip::parse(&b));
+                match clip {
+                    Ok(clip) => {
+                        let handle = clip_assets.add(crate::anim::bevy_clip(&clip, &rest.0).0);
+                        let overlay = clip.additive || file.to_ascii_lowercase().contains("_o.");
+                        Some(Clip {
+                            node: graph.add_clip(handle, 1.0, graph.root),
+                            length: clip.length,
+                            overlay,
+                        })
+                    }
+                    Err(e) => {
+                        warn!("cutscene clip {file}: {e}");
+                        None
+                    }
+                }
+            })
+        };
+        let actor = &playing.cut.actors[i];
+        for (n, x) in actor.actions.iter().enumerate() {
+            if x.kind_type != ANIMATION {
+                continue;
+            }
+            match install.0.tree_node_clip(&tree, &x.animation) {
+                Some(file) => {
+                    if let Some(node) = node_of(file, &mut *graph) {
+                        acted.clips.insert(n, node);
+                    }
+                }
+                None => warn!("cutscene {}: {tree} has no {}", playing.name, x.animation),
+            }
+        }
+        if let Some(pose) = actor.pose {
+            match install.0.tree_node_clip(&tree, &format!("pose_{pose}")) {
+                Some(file) => acted.pose = node_of(file, &mut *graph),
+                None => debug!("cutscene {}: {tree} has no pose_{pose}", playing.name),
+            }
+        }
+        player.stop_all();
+        if let Some(mut transitions) = transitions {
+            *transitions = AnimationTransitions::new();
+        }
+        debug!(
+            "cutscene {}: actor {} with {} clips",
+            playing.name,
+            actor.name,
+            acted.clips.len()
+        );
+    }
+}
+
+/// Space or Escape (or the remote control's skip): a script's cutscene to its next skip marker,
+/// else to its end; a line's cut to its next skip marker, else its replies offered at once.
+fn skip(
+    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut input: ResMut<crate::dialogue::DialogueInput>,
+    mut cutscenes: ResMut<Cutscenes>,
+) {
+    let asked = std::mem::take(&mut cutscenes.skip);
+    let Some(playing) = cutscenes.playing.as_mut() else {
+        return;
+    };
+    let line = playing.line.is_some();
+    if line && !playing.holding_replies() {
+        return;
+    }
+    let pressed = keys.just_pressed(KeyCode::Space) || (!line && keys.just_pressed(KeyCode::Escape));
+    // While a line cut holds its replies a choice given from outside skips, as Space does.
+    let given = line && input.0.take().is_some();
+    if !(asked || pressed || given) {
+        return;
+    }
+    keys.clear_just_pressed(KeyCode::Space);
+    if playing.seek_marker() {
+        info!("cutscene {} skipped to {:.2} s", playing.name, playing.t);
+    } else if line {
+        playing.replies_offered = true;
+    } else {
+        playing.ended = true;
+        info!("cutscene {} skipped to its end", playing.name);
+    }
+}
+
+/// The clock moved on, the actors placed and their clips weighted; a script's cutscene finished at
+/// its end.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn advance(
+    mut commands: Commands,
+    time: Res<Time>,
+    install: Res<crate::level::Install>,
+    talks: Option<Res<crate::dialogue::Talks>>,
+    mut world: ResMut<ScriptWorld>,
+    mut cache: ResMut<ScriptCache>,
+    mut cutscenes: ResMut<Cutscenes>,
+    mut actors: Query<(&mut Transform, Option<&mut AnimationPlayer>)>,
+) {
+    let Some(playing) = cutscenes.playing.as_mut() else {
+        return;
+    };
+    let was_ended = playing.ended;
+    playing.step(time.delta_secs());
+    for (i, acted) in playing.actors.iter().enumerate() {
+        let Some(entity) = acted.entity.filter(|_| acted.prepared) else {
+            continue;
+        };
+        let Ok((mut at, player)) = actors.get_mut(entity) else {
+            continue;
+        };
+        if let Some(p) = acted.position {
+            at.translation = p;
+        }
+        if let Some(q) = acted.orientation {
+            at.rotation = q;
+        }
+        let Some(mut player) = player else { continue };
+        if acted.clips.is_empty() && acted.pose.is_none() {
+            continue;
+        }
+        // The pose takes what the weights leave, overlays not counted (0x007D62A3).
+        let mut playing_now: Vec<(AnimationNodeIndex, f32, f32, f32)> = Vec::new();
+        let mut total = 0.0;
+        for (n, weight, clip_time) in playing.weights(i) {
+            if let Some(clip) = acted.clips.get(&n) {
+                if !clip.overlay {
+                    total += weight;
+                }
+                playing_now.push((clip.node, weight, clip_time, clip.length));
+            }
+        }
+        let rest = (1.0f32 - total).max(0.0);
+        if let Some(pose) = acted.pose
+            && rest > 0.0
+        {
+            playing_now.push((pose.node, rest, playing.t, pose.length));
+        }
+        let wanted: Vec<AnimationNodeIndex> = playing_now.iter().map(|p| p.0).collect();
+        let stale: Vec<AnimationNodeIndex> = player
+            .playing_animations()
+            .map(|(node, _)| *node)
+            .filter(|node| !wanted.contains(node))
+            .collect();
+        for node in stale {
+            player.stop(node);
+        }
+        for (node, weight, clip_time, length) in playing_now {
+            // A clip past its length wraps (inferred in the reading).
+            let seek = if length > 0.0 {
+                clip_time.rem_euclid(length)
+            } else {
+                clip_time
+            };
+            if !player.is_playing_animation(node) {
+                player.play(node);
+            }
+            if let Some(active) = player.animation_mut(node) {
+                active.set_weight(weight).set_speed(0.0).set_seek_time(seek);
+            }
+        }
+    }
+    if playing.ended && !was_ended {
+        info!("cutscene {} at its end ({:.2} s)", playing.name, playing.t);
+    }
+    // A script's cutscene ends at its last frame; a line's holds it.
+    if playing.ended
+        && playing.line.is_none()
+        && let Some(done) = cutscenes.playing.take()
+    {
+        finish(
+            &mut commands,
+            done,
+            &mut world,
+            &install.0,
+            &mut cache,
+            talks.as_deref(),
+        );
+    }
+}
+
+/// A creature let go has its pause back and its walker turned as it was left.
+fn settle(
+    mut commands: Commands,
+    mut released: Query<
+        (
+            Entity,
+            &Transform,
+            Option<&mut AnimationPlayer>,
+            Option<&mut AnimationTransitions>,
+            Option<&crate::scripting::Performer>,
+            Option<&mut crate::level::Walker>,
+        ),
+        With<Released>,
+    >,
+) {
+    for (entity, at, player, transitions, performer, walker) in &mut released {
+        if let Some(mut walker) = walker {
+            walker.facing = at.rotation.to_euler(EulerRot::ZYX).0;
+            walker.path.clear();
+            walker.next = 0;
+            walker.speed = 0.0;
+        }
+        if let Some(mut player) = player {
+            player.stop_all();
+            if let (Some(mut transitions), Some(performer)) = (transitions, performer) {
+                transitions
+                    .play(&mut player, performer.pause, std::time::Duration::ZERO)
+                    .repeat();
+            }
+        }
+        commands.entity(entity).remove::<Released>();
+    }
+}
+
+/// A script's cutscene's subtitle: the line spoken last, until the next or the end; its bars while
+/// it plays.
+fn show_subtitle(
+    cutscenes: Res<Cutscenes>,
+    talks: Option<Res<crate::dialogue::Talks>>,
+    mut text: Query<&mut Text, With<Subtitle>>,
+    mut bars: Query<&mut Visibility, With<Letterbox>>,
+    mut shown: Local<Option<u32>>,
+) {
+    let script = cutscenes.playing.as_ref().filter(|p| p.line.is_none());
+    let barred = if script.is_some() {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    };
+    for mut bar in &mut bars {
+        if *bar != barred {
+            *bar = barred;
+        }
+    }
+    let wanted = script.and_then(|p| p.subtitle);
+    if *shown == wanted {
+        return;
+    }
+    *shown = wanted;
+    let Ok(mut text) = text.single_mut() else { return };
+    text.0 = wanted
+        .and_then(|id| talks.as_ref().and_then(|t| t.string(id)))
+        .unwrap_or_default();
+}
+
+/// The cut's camera on the scene's: the game's frame turned to Bevy's (a camera looking along its
+/// +y with +z up, Bevy's along -z with +y up), unsmoothed; its field of view the cut's over the
+/// screen's aspect, as the vertical one. The field of view it found is given back after.
+fn drive_camera(
+    cutscenes: Res<Cutscenes>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    mut cameras: Query<(&mut Transform, &mut Projection), With<Camera3d>>,
+    mut before: Local<Option<f32>>,
+) {
+    let Some((eye, turn, fov)) = cutscenes.playing.as_ref().and_then(|p| p.camera) else {
+        if let Some(fov) = before.take() {
+            for (_, mut projection) in &mut cameras {
+                if let Projection::Perspective(p) = projection.as_mut() {
+                    p.fov = fov;
+                }
+            }
+        }
+        return;
+    };
+    let aspect = windows
+        .single()
+        .map(|w| w.width() / w.height().max(1.0))
+        .unwrap_or(16.0 / 9.0);
+    let bevy = |p: Vec3| Vec3::new(p.x, p.z, -p.y);
+    let forward = bevy(turn * Vec3::Y);
+    let up = bevy(turn * Vec3::Z);
+    for (mut camera, mut projection) in &mut cameras {
+        *camera = Transform::from_translation(bevy(eye)).looking_to(forward, up);
+        if let Projection::Perspective(p) = projection.as_mut() {
+            before.get_or_insert(p.fov);
+            p.fov = (fov / aspect).to_radians();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use daolib_sys::CurveVertex;
+
+    fn vertex(time: f32, value: f32, transition: u8) -> CurveVertex {
+        CurveVertex {
+            time,
+            value,
+            transition,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_curve_is_its_base_clamped_linear_stepped_and_bezier() {
+        let mut curve = CutsceneCurve {
+            base: 7.0,
+            vertices: Vec::new(),
+        };
+        assert_eq!(value_at(&curve, 3.0), 7.0);
+        curve.vertices = vec![vertex(1.0, 10.0, 1), vertex(3.0, 30.0, 2), vertex(5.0, 50.0, 0)];
+        assert_eq!(value_at(&curve, 0.0), 10.0);
+        assert_eq!(value_at(&curve, 9.0), 50.0);
+        assert!((value_at(&curve, 2.0) - 20.0).abs() < 1e-4);
+        assert_eq!(value_at(&curve, 4.0), 30.0);
+        // A vertex's own value within 1e-4 of it.
+        assert_eq!(value_at(&curve, 3.00005), 30.0);
+        // A Bezier whose controls lie on the straight line is the straight line.
+        let mut bezier = vertex(0.0, 0.0, 0);
+        bezier.control1 = [1.0, 10.0];
+        bezier.control2 = [2.0, 20.0];
+        let line = CutsceneCurve {
+            base: 0.0,
+            vertices: vec![bezier, vertex(3.0, 30.0, 1)],
+        };
+        assert!((value_at(&line, 1.5) - 15.0).abs() < 1e-2);
+        // Another type reads as the base.
+        let odd = CutsceneCurve {
+            base: -1.0,
+            vertices: vec![vertex(0.0, 0.0, 9), vertex(1.0, 1.0, 1)],
+        };
+        assert_eq!(value_at(&odd, 0.5), -1.0);
+    }
+
+    #[test]
+    fn the_clock_shows_the_nearest_frame() {
+        assert_eq!(frame_time(0.016, 30.0), 0.0);
+        assert!((frame_time(0.02, 30.0) - 1.0 / 30.0).abs() < 1e-6);
+        assert!((frame_time(1.004, 100.0) - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_track_places_and_turns_through_its_origin_and_the_stage() {
+        let curve = |v: f32| CutsceneCurve {
+            base: v,
+            vertices: Vec::new(),
+        };
+        let actor = CutsceneActor {
+            origin_position: [1.0, 0.0, 0.0],
+            origin_orientation: Quat::from_rotation_z(std::f32::consts::FRAC_PI_2).to_array(),
+            ..Default::default()
+        };
+        let track = CutsceneAction {
+            curves: vec![curve(0.0), curve(2.0), curve(0.0)],
+            ..Default::default()
+        };
+        // The origin turned a quarter about z: its +y is the world's -x.
+        let p = position_at(&actor, &track, 0.0, (Vec3::ZERO, Quat::IDENTITY));
+        assert!((p - Vec3::new(-1.0, 0.0, 0.0)).length() < 1e-5);
+        let stage = (Vec3::new(10.0, 0.0, 0.0), Quat::from_rotation_z(std::f32::consts::PI));
+        let p = position_at(&actor, &track, 0.0, stage);
+        assert!((p - Vec3::new(11.0, 0.0, 0.0)).length() < 1e-5);
+        // Yaw 90 about z then nothing: +y looks along -x.
+        let turn = CutsceneAction {
+            curves: vec![curve(90.0), curve(0.0), curve(0.0)],
+            ..Default::default()
+        };
+        let still = CutsceneActor::default();
+        let q = orientation_at(&still, &turn, 0.0, (Vec3::ZERO, Quat::IDENTITY));
+        assert!((q * Vec3::Y - Vec3::new(-1.0, 0.0, 0.0)).length() < 1e-5);
     }
 }

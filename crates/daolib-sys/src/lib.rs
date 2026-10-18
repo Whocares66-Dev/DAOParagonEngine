@@ -71,6 +71,49 @@ pub mod ffi {
         pub parameter: i32,
     }
 
+    #[repr(C)]
+    pub struct CutsceneActor {
+        pub name: *const c_char,
+        pub id: u32,
+        pub model: *const c_char,
+        pub creature: *const c_char,
+        pub mapping_tag: *const c_char,
+        pub camera_target: i32,
+        pub pose: i32,
+        pub origin_position: [f32; 3],
+        pub origin_orientation: [f32; 4],
+        pub final_position: [f32; 3],
+        pub final_orientation: [f32; 4],
+        pub master: u8,
+        pub scale: f32,
+        pub actions: u32,
+    }
+
+    #[repr(C)]
+    pub struct CutsceneAction {
+        pub kind: *const c_char,
+        pub kind_type: u8,
+        pub start: f32,
+        pub stop: f32,
+        pub category: u8,
+        pub curves: u32,
+        pub animation: *const c_char,
+        pub speed: f32,
+        pub start_offset: f32,
+        pub text: u32,
+        pub vo_bank: *const c_char,
+        pub sound: *const c_char,
+        pub actor: i32,
+        pub node: i32,
+        pub tag: *const c_char,
+        pub look_at: *const c_char,
+        pub visible: u8,
+        pub draw_main: u8,
+        pub draw_off: u8,
+        pub effect: *const c_char,
+        pub movie: *const c_char,
+    }
+
     pub type Ldf = Opaque;
     pub type Plot = Opaque;
 
@@ -349,6 +392,41 @@ pub mod ffi {
         pub fn dl_cutscene_run_time(cutscene: *const Cutscene) -> f32;
         pub fn dl_cutscene_area_required(cutscene: *const Cutscene) -> i32;
         pub fn dl_cutscene_actor_count(cutscene: *const Cutscene) -> u32;
+        pub fn dl_cutscene_fps(cutscene: *const Cutscene) -> u32;
+        pub fn dl_cutscene_blend_tree(cutscene: *const Cutscene) -> *const c_char;
+        pub fn dl_cutscene_stage(cutscene: *const Cutscene) -> *const c_char;
+        pub fn dl_cutscene_play_until_vo(cutscene: *const Cutscene) -> i32;
+        pub fn dl_cutscene_actor_at(cutscene: *const Cutscene, at: u32, out: *mut CutsceneActor) -> i32;
+        pub fn dl_cutscene_action_at(cutscene: *const Cutscene, actor: u32, at: u32, out: *mut CutsceneAction) -> i32;
+        pub fn dl_cutscene_curve(cutscene: *const Cutscene, actor: u32, action: u32, curve: u32, base: *mut f32)
+        -> u32;
+        pub fn dl_cutscene_curve_vertex(
+            cutscene: *const Cutscene,
+            actor: u32,
+            action: u32,
+            curve: u32,
+            at: u32,
+            vertex: *mut f32,
+            kind: *mut u8,
+            control1: *mut f32,
+            control2: *mut f32,
+        ) -> i32;
+        pub fn dl_conversation_line_cut(
+            conversation: *const Conversation,
+            at: u32,
+            cutscene: *mut *const c_char,
+            stage: *mut *const c_char,
+            at_current_location: *mut u8,
+            in_line: *mut u8,
+        ) -> i32;
+        pub fn dl_conversation_line_cutscene(conversation: *const Conversation, at: u32) -> *mut Cutscene;
+        pub fn dl_tree_node_clip(
+            index: *const Index,
+            tree: *const c_char,
+            node: *const c_char,
+            out: *mut c_char,
+            capacity: usize,
+        ) -> i32;
         pub fn dl_talk_parse(data: *const u8, len: usize) -> *mut Talk;
         pub fn dl_talk_free(talk: *mut Talk);
         pub fn dl_talk_string(talk: *mut Talk, id: u32, found: *mut i32) -> *const c_char;
@@ -1520,6 +1598,16 @@ impl Index {
     }
 
     /// The same with the creature's combat trees first: its stance and moves in combat.
+    /// A node's clip file in one named tree by the node's name, in any case (a cutscene's
+    /// animation in its own blend tree, its `.cub`).
+    pub fn tree_node_clip(&self, tree: &str, node: &str) -> Option<String> {
+        let (tree, node) = (c_text(tree).ok()?, c_text(node).ok()?);
+        let mut buffer = [0 as c_char; 256];
+        (unsafe { ffi::dl_tree_node_clip(self.0, tree.as_ptr(), node.as_ptr(), buffer.as_mut_ptr(), buffer.len()) }
+            != 0)
+            .then(|| text(buffer.as_ptr()))
+    }
+
     pub fn anim_clip_combat(&self, appearance: i32, gender: i32, animation: i32) -> Option<String> {
         let mut buffer = [0 as c_char; 256];
         (unsafe { ffi::dl_anim_clip_combat(self.0, appearance, gender, animation, buffer.as_mut_ptr(), buffer.len()) }
@@ -1650,6 +1738,13 @@ pub struct ConversationLine {
     pub switches: Vec<(String, i32)>,
     /// Whether it plays a cutscene.
     pub cutscene: bool,
+    /// Its cut (DAOLib #179): the .cut it names (empty for none, or for one it holds itself:
+    /// `cutscene_in_line`, read with Cutscene::of_line), its ConversationStageName, and whether the
+    /// stage is put at the speaker (StageAtCurrentLocation).
+    pub cutscene_name: String,
+    pub cutscene_in_line: bool,
+    pub stage: String,
+    pub stage_at_speaker: bool,
 }
 
 /// A conversation (core's ConversationFile, a .dlg): its lines by index (None where one does not
@@ -1707,6 +1802,9 @@ impl Conversation {
                 unsafe {
                     ffi::dl_conversation_line_play(raw, i, &mut ambient, &mut no_vo, &mut revert, &mut animation)
                 };
+                let (mut cut, mut stage, mut at_speaker, mut in_line): (*const c_char, *const c_char, u8, u8) =
+                    (std::ptr::null(), std::ptr::null(), 0, 0);
+                unsafe { ffi::dl_conversation_line_cut(raw, i, &mut cut, &mut stage, &mut at_speaker, &mut in_line) };
                 (read != 0).then(|| ConversationLine {
                     player: kind == 1,
                     text: t,
@@ -1733,6 +1831,10 @@ impl Conversation {
                         })
                         .collect(),
                     cutscene: unsafe { ffi::dl_conversation_line_has_cutscene(raw, i) } != 0,
+                    cutscene_name: text(cut),
+                    cutscene_in_line: in_line != 0,
+                    stage: text(stage),
+                    stage_at_speaker: at_speaker != 0,
                 })
             })
             .collect();
@@ -1795,14 +1897,95 @@ pub fn walk_patches(bytes: &[u8]) -> Result<Vec<WalkPatch>> {
 }
 
 /// A cutscene (core's cutscene::CutsceneOf, a .cut): the script run when it ends or is skipped, its
-/// length, its area (and whether one must be current), and how many actors it has.
-#[derive(Clone, Debug)]
+/// length, its area (and whether one must be current), its frames a second (0 for none: the engine
+/// takes 30), its own blend tree, its stage, and its actors with their actions.
+#[derive(Clone, Debug, Default)]
 pub struct Cutscene {
     pub end_script: String,
     pub run_time: f32,
     pub area: String,
     pub area_required: bool,
-    pub actors: u32,
+    pub fps: u32,
+    pub blend_tree: String,
+    pub stage: String,
+    pub play_until_vo: bool,
+    pub actors: Vec<CutsceneActor>,
+}
+
+/// A cutscene's actor (core's cutscene::Actor): a camera, the master, or a figure, which a mapping
+/// tag binds to the area's creature of that tag. Quaternions (x, y, z, w).
+#[derive(Clone, Debug, Default)]
+pub struct CutsceneActor {
+    pub name: String,
+    pub id: u32,
+    /// "tools_null" for a camera or the master.
+    pub model: String,
+    /// Its template; empty for none.
+    pub creature: String,
+    pub mapping_tag: String,
+    /// The actor's id the camera is aimed at; None for none.
+    pub camera_target: Option<u32>,
+    /// CutsceneActorPose: its pose clip pose_<n>.
+    pub pose: Option<i32>,
+    pub origin_position: [f32; 3],
+    pub origin_orientation: [f32; 4],
+    pub final_position: [f32; 3],
+    pub final_orientation: [f32; 4],
+    pub master: bool,
+    pub scale: f32,
+    pub actions: Vec<CutsceneAction>,
+}
+
+/// One of an actor's actions (core's cutscene::Action): the fields of its own template, the others
+/// empty, 0 or -1.
+#[derive(Clone, Debug, Default)]
+pub struct CutsceneAction {
+    /// Its template: "AANI", "TRAK", "ASLN".
+    pub kind: String,
+    /// CutsceneActionType: 4 an animation, 11 the active camera, 13 the field of view, 17 a
+    /// position track, 18 an orientation track, 23 a spoken line, 47 a skip marker.
+    pub kind_type: u8,
+    /// Seconds into the cutscene; a stop of 1e10 is its end.
+    pub start: f32,
+    pub stop: f32,
+    pub category: u8,
+    pub curves: Vec<CutsceneCurve>,
+    pub animation: String,
+    pub speed: f32,
+    pub start_offset: f32,
+    /// A spoken line's string reference (0xFFFFFFFF for none).
+    pub text: u32,
+    pub vo_bank: String,
+    pub sound: String,
+    /// Another actor's id: the active camera's, a look's, a link's; -1 for none.
+    pub actor: i32,
+    pub node: i32,
+    pub tag: String,
+    pub look_at: String,
+    pub visible: bool,
+    pub draw_main: bool,
+    pub draw_off: bool,
+    pub effect: String,
+    pub movie: String,
+}
+
+/// A curve of an action: its base (its value with no vertices) and its vertices on the cutscene's
+/// clock.
+#[derive(Clone, Debug, Default)]
+pub struct CutsceneCurve {
+    pub base: f32,
+    pub vertices: Vec<CurveVertex>,
+}
+
+/// A curve's vertex (time, value) and the transition after it to the next: 0 a 2-D cubic Bezier
+/// whose controls are absolute (time, value) points, 1 linear, 2 step.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CurveVertex {
+    pub time: f32,
+    pub value: f32,
+    pub transition: u8,
+    pub control1: [f32; 2],
+    pub control2: [f32; 2],
 }
 
 impl Cutscene {
@@ -1811,16 +1994,131 @@ impl Cutscene {
         if raw.is_null() {
             return Err(last_error());
         }
-        let out = Self {
+        let out = Self::of(raw);
+        unsafe { ffi::dl_cutscene_free(raw) };
+        Ok(out)
+    }
+
+    /// The cut a conversation's line holds in its own file (ConversationFile::LineCutscene), from
+    /// the conversation's bytes.
+    pub fn of_line(conversation: &[u8], line: u32) -> Result<Self> {
+        let raw = unsafe { ffi::dl_conversation_parse(conversation.as_ptr(), conversation.len()) };
+        if raw.is_null() {
+            return Err(last_error());
+        }
+        let cut = unsafe { ffi::dl_conversation_line_cutscene(raw, line) };
+        let out = if cut.is_null() {
+            Err(last_error())
+        } else {
+            let out = Self::of(cut);
+            unsafe { ffi::dl_cutscene_free(cut) };
+            Ok(out)
+        };
+        unsafe { ffi::dl_conversation_free(raw) };
+        out
+    }
+
+    fn of(raw: *const ffi::Cutscene) -> Self {
+        let actors = (0..unsafe { ffi::dl_cutscene_actor_count(raw) })
+            .filter_map(|a| {
+                let mut f: ffi::CutsceneActor = unsafe { std::mem::zeroed() };
+                if unsafe { ffi::dl_cutscene_actor_at(raw, a, &mut f) } == 0 {
+                    return None;
+                }
+                let actions = (0..f.actions).filter_map(|n| cutscene_action(raw, a, n)).collect();
+                Some(CutsceneActor {
+                    name: text(f.name),
+                    id: f.id,
+                    model: text(f.model),
+                    creature: text(f.creature),
+                    mapping_tag: text(f.mapping_tag),
+                    camera_target: u32::try_from(f.camera_target).ok(),
+                    pose: (f.pose >= 0).then_some(f.pose),
+                    origin_position: f.origin_position,
+                    origin_orientation: f.origin_orientation,
+                    final_position: f.final_position,
+                    final_orientation: f.final_orientation,
+                    master: f.master != 0,
+                    scale: f.scale,
+                    actions,
+                })
+            })
+            .collect();
+        Self {
             end_script: text(unsafe { ffi::dl_cutscene_end_script(raw) }),
             run_time: unsafe { ffi::dl_cutscene_run_time(raw) },
             area: text(unsafe { ffi::dl_cutscene_area(raw) }),
             area_required: unsafe { ffi::dl_cutscene_area_required(raw) } != 0,
-            actors: unsafe { ffi::dl_cutscene_actor_count(raw) },
-        };
-        unsafe { ffi::dl_cutscene_free(raw) };
-        Ok(out)
+            fps: unsafe { ffi::dl_cutscene_fps(raw) },
+            blend_tree: text(unsafe { ffi::dl_cutscene_blend_tree(raw) }),
+            stage: text(unsafe { ffi::dl_cutscene_stage(raw) }),
+            play_until_vo: unsafe { ffi::dl_cutscene_play_until_vo(raw) } != 0,
+            actors,
+        }
     }
+}
+
+/// An actor's action of a cutscene handle, with its curves; None where there is none.
+fn cutscene_action(raw: *const ffi::Cutscene, actor: u32, at: u32) -> Option<CutsceneAction> {
+    let mut g: ffi::CutsceneAction = unsafe { std::mem::zeroed() };
+    if unsafe { ffi::dl_cutscene_action_at(raw, actor, at, &mut g) } == 0 {
+        return None;
+    }
+    let curves = (0..g.curves)
+        .map(|c| {
+            let mut base = 0.0;
+            let count = unsafe { ffi::dl_cutscene_curve(raw, actor, at, c, &mut base) };
+            let vertices = (0..count)
+                .map(|k| {
+                    let (mut v, mut c1, mut c2, mut kind) = ([0f32; 2], [0f32; 2], [0f32; 2], 0u8);
+                    unsafe {
+                        ffi::dl_cutscene_curve_vertex(
+                            raw,
+                            actor,
+                            at,
+                            c,
+                            k,
+                            v.as_mut_ptr(),
+                            &mut kind,
+                            c1.as_mut_ptr(),
+                            c2.as_mut_ptr(),
+                        )
+                    };
+                    CurveVertex {
+                        time: v[0],
+                        value: v[1],
+                        transition: kind,
+                        control1: c1,
+                        control2: c2,
+                    }
+                })
+                .collect();
+            CutsceneCurve { base, vertices }
+        })
+        .collect();
+    Some(CutsceneAction {
+        kind: text(g.kind),
+        kind_type: g.kind_type,
+        start: g.start,
+        stop: g.stop,
+        category: g.category,
+        curves,
+        animation: text(g.animation),
+        speed: g.speed,
+        start_offset: g.start_offset,
+        text: g.text,
+        vo_bank: text(g.vo_bank),
+        sound: text(g.sound),
+        actor: g.actor,
+        node: g.node,
+        tag: text(g.tag),
+        look_at: text(g.look_at),
+        visible: g.visible != 0,
+        draw_main: g.draw_main != 0,
+        draw_off: g.draw_off != 0,
+        effect: text(g.effect),
+        movie: text(g.movie),
+    })
 }
 
 /// A talk table (core's TalkTableFile, a .tlk): its strings by reference.

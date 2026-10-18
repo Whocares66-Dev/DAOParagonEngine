@@ -161,6 +161,8 @@ pub struct World {
     party: u32,
     /// The cutscene a script loaded (LoadCutscene), for the host to play and end.
     pub cutscene: Option<String>,
+    /// Its replacements: each actor's mapping tag and the object that plays it.
+    pub cutscene_replacements: Vec<(String, u32)>,
     /// Conversations the scripts asked for (BeginConversation): initiator, target (whose
     /// conversation it is), and the conversation named ("" for the target's own). The host takes
     /// them.
@@ -238,6 +240,7 @@ impl Default for World {
             lines_spoken: Default::default(),
             placed: Vec::new(),
             cutscene: None,
+            cutscene_replacements: Vec::new(),
             hostile: HashMap::new(),
             interface: Default::default(),
             max_inventory: 70,

@@ -302,7 +302,7 @@ fn drive_leader(
 
 /// The camera about its pivot over the walked creature, from its own transform this frame.
 #[allow(clippy::type_complexity)]
-fn place(
+pub(crate) fn place(
     time: Res<Time>,
     install: Res<crate::level::Install>,
     world: Res<crate::scripting::ScriptWorld>,
