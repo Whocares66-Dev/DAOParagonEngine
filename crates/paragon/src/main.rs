@@ -69,11 +69,16 @@ fn main() -> AppExit {
         }
     };
 
-    // The area's colour grade (the frame's last pass on the vanilla path), by PARAGON_AREA_ID until
-    // areas are loaded: lak303d is the mage origin's tower, 54.
-    let area_grade = std::env::var("PARAGON_AREA_ID")
-        .ok()
-        .and_then(|s| s.parse::<i32>().ok())
+    // The area's colour grade (the frame's last pass on the vanilla path): the area's own AREA_ID,
+    // or PARAGON_AREA_ID's for a level shown alone (lak303d, the mage origin's tower, is 54).
+    let area_grade = area
+        .as_ref()
+        .and_then(|a| a.area_id)
+        .or_else(|| {
+            std::env::var("PARAGON_AREA_ID")
+                .ok()
+                .and_then(|s| s.parse::<i32>().ok())
+        })
         .and_then(|id| {
             grade::of_area(&index, id)
                 .map_err(|e| eprintln!("area {id}: no grade: {e}"))

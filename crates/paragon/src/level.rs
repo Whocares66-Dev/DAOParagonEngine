@@ -38,6 +38,31 @@ pub struct MaterialDefinitions(pub Arc<Materials>);
 #[derive(Resource)]
 pub struct LevelName(pub String);
 
+/// The level's lamps and probes, kept for what is placed on it after (an area's objects), which
+/// the vanilla path's prop shader lights as it does the level's own props.
+#[derive(Resource)]
+pub struct LevelLights {
+    lamps: Vec<LevelLamp>,
+    probes: Vec<LevelProbe>,
+}
+
+impl LevelLights {
+    /// What lights an object of that centre and radius (the game's space): the lamps that reach
+    /// it, as a level's prop is given them, the nearest probe, and the ambient.
+    fn for_object(&self, centre: Vec3, radius: f32, ambient: Vec3) -> ObjectLighting {
+        ObjectLighting {
+            lamps: lamps_for(&self.lamps, centre, radius),
+            ambient,
+            probe: self
+                .probes
+                .iter()
+                .enumerate()
+                .min_by(|a, b| a.1.at.distance(centre).total_cmp(&b.1.at.distance(centre)))
+                .map(|(i, _)| i),
+        }
+    }
+}
+
 /// The area being shown, when the name given was an area's: what it places is spawned on its level.
 #[derive(Resource)]
 pub struct AreaToShow(pub Option<crate::area::Area>);
@@ -109,6 +134,7 @@ struct StaticKey {
 }
 
 /// A lamp of the level, from a room's layout, in the level's space (the game's, Z up).
+#[derive(Clone)]
 struct LevelLamp {
     name: String,
     at: Vec3,
@@ -117,6 +143,7 @@ struct LevelLamp {
 }
 
 /// A light probe of the level, from a room's layout, in the level's space.
+#[derive(Clone)]
 struct LevelProbe {
     at: Vec3,
     irradiance: [f32; 48],
@@ -1165,6 +1192,10 @@ pub fn spawn_level(
             },
         ));
     }
+    commands.insert_resource(LevelLights {
+        lamps: loader.lamps.clone(),
+        probes: loader.probes.clone(),
+    });
     let cache = &loader.cache;
     info!(
         "{}: {} rooms, {} lamps, {} models placed, {} meshes drawn ({} with the game's own shader); {} distinct models, {} chunks, {} materials, {} images, in {:.1} s",
@@ -1478,9 +1509,11 @@ fn spawn_creature(
 
 /// What the area places, on its level: its placeables by their models and its active creatures
 /// assembled from their templates, each where the area puts it and turned as it says, in the
-/// level's (the game's) space. A humanoid plays one of the game's crowd idles
-/// (cs_crowd.idle01 to 09, by its place in the area's list): a stopgap until how the engine
-/// chooses a creature's idle is read (asked of lib-agent-2).
+/// level's (the game's) space. A humanoid stands in the humanoid blend tree's "pause", the rest
+/// every animation returns to: mh_m.p.ani, looped (lib-agent-2: apr_base's ModelTree is
+/// humanoid.anb, its node "pause" that clip; female clips exist only where they differ). The
+/// overlay tree's head and eyes (mh_o.headmid) and the engine's idle twitches are not layered
+/// on yet.
 #[allow(clippy::too_many_arguments)]
 pub fn spawn_area(
     mut commands: Commands,
@@ -1490,6 +1523,7 @@ pub fn spawn_area(
     light: Res<AreaLight>,
     look: Res<AreaLook>,
     shown: Res<AreaToShow>,
+    level_lights: Option<Res<LevelLights>>,
     roots: Query<Entity, With<LevelRoot>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut standard: ResMut<Assets<StandardMaterial>>,
@@ -1510,15 +1544,20 @@ pub fn spawn_area(
         statics: &mut statics,
         images: &mut images,
         defaults: &defaults,
-        lamps: Vec::new(),
-        probes: Vec::new(),
+        lamps: level_lights.as_ref().map(|l| l.lamps.clone()).unwrap_or_default(),
+        probes: level_lights.as_ref().map(|l| l.probes.clone()).unwrap_or_default(),
         look: *look,
         cache: Cache::default(),
     };
-    let lighting = ObjectLighting {
-        lamps: Vec::new(),
-        ambient: light.ambient,
-        probe: None,
+    // An object's light: the lamps reaching a ball of a metre and a half about its middle (a metre
+    // above its place), its nearest probe, the area's ambient.
+    let lighting_at = |at: Vec3| match &level_lights {
+        Some(lights) => lights.for_object(at + Vec3::Z, 1.5, light.ambient),
+        None => ObjectLighting {
+            lamps: Vec::new(),
+            ambient: light.ambient,
+            probe: None,
+        },
     };
     let place = |commands: &mut Commands, name: String, at: &crate::area::Placed| {
         commands
@@ -1537,6 +1576,7 @@ pub fn spawn_area(
             continue;
         };
         let entity = place(&mut commands, format!("placeable {}", placed.template), placed);
+        let lighting = lighting_at(placed.at);
         let mut own = Assembly::default();
         drawn += spawn_model_tree(
             &mut loader,
@@ -1554,9 +1594,10 @@ pub fn spawn_area(
     let mut creatures = 0;
     // Each idle clip as Bevy's, by the clip and the skeleton whose rest it is made against.
     let mut idles: HashMap<(String, String), Option<Handle<AnimationClip>>> = HashMap::default();
-    for (i, placed) in area.creatures.iter().filter(|c| c.active).enumerate() {
+    for placed in area.creatures.iter().filter(|c| c.active) {
         debug!("creature {} at {:?}", placed.template, placed.at);
         let entity = place(&mut commands, format!("creature {}", placed.template), placed);
+        let lighting = lighting_at(placed.at);
         let built = spawn_creature(
             &mut loader,
             &mut commands,
@@ -1573,7 +1614,7 @@ pub fn spawn_area(
         if skeleton.as_bytes().get(2) != Some(&b'_') || built.appearance.is_none() {
             continue;
         }
-        let idle = format!("cs_crowd.idle{:02}.ani", i % 9 + 1);
+        let idle = "mh_m.p.ani".to_owned();
         let clip = idles
             .entry((idle.clone(), skeleton.to_ascii_lowercase()))
             .or_insert_with(|| {

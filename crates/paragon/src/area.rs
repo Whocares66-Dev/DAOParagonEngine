@@ -28,6 +28,9 @@ pub struct Area {
     pub creatures: Vec<Placed>,
     pub placeables: Vec<Placed>,
     pub waypoints: Vec<Placed>,
+    /// Its row of areadata.gda: the int AREA_ID in its own VarTable, which the engine reads when
+    /// the area loads (0x00688340) and grades the frame by (0x0067AFD0; lib-agent-2).
+    pub area_id: Option<i32>,
 }
 
 fn placed(file: &Gff3, list: &str, name: &str) -> Vec<Placed> {
@@ -63,6 +66,10 @@ impl Area {
             creatures: placed(&file, "CreatureList", "TemplateResRef"),
             placeables: placed(&file, "PlaceableList", "TemplateResRef"),
             waypoints: placed(&file, "WaypointList", "Tag"),
+            area_id: (0..file.count("VarTable"))
+                .find(|&i| file.text(&format!("VarTable[{i}]/Name")).as_deref() == Some("AREA_ID"))
+                .and_then(|i| file.int(&format!("VarTable[{i}]/Value")))
+                .map(|v| v as i32),
         })
     }
 }
@@ -96,6 +103,7 @@ mod tests {
         assert_eq!(area.layout.to_ascii_lowercase(), "lak303d");
         assert!(area.creatures.iter().any(|c| c.template == "bhm400cr_irving"));
         assert!(area.placeables.len() >= 20);
+        assert_eq!(area.area_id, Some(54));
         assert_eq!(
             placeable_model(&install, "bhm100ip_tower_entrance").as_deref(),
             Some("PLC_DblWdDrR_01_0")
