@@ -425,6 +425,11 @@ extern "C"
     int dl_conversation_line(const dl_conversation *conversation, uint32_t at, uint8_t *kind, uint32_t *text,
                              const char **speaker, const char **listener, int32_t *icon, dl_plot_check *condition,
                              dl_plot_check *action, uint8_t *fast_path, uint8_t *skip);
+    // How the line at `at` plays (DAOLib #174): spoken in the world as a bark, without its voice in
+    // the game, its animation undone at its end, and its animation (a row of the Animations table;
+    // 0xFFFFFFFF for none).
+    int dl_conversation_line_play(const dl_conversation *conversation, uint32_t at, uint8_t *ambient, uint8_t *no_vo,
+                                  uint8_t *revert, uint32_t *animation);
     uint32_t dl_conversation_child_count(const dl_conversation *conversation, uint32_t at);
     uint32_t dl_conversation_child(const dl_conversation *conversation, uint32_t at, uint32_t child);
     uint32_t dl_conversation_start_count(const dl_conversation *conversation);

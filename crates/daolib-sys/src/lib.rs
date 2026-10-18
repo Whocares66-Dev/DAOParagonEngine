@@ -306,6 +306,14 @@ pub mod ffi {
             fast_path: *mut u8,
             skip: *mut u8,
         ) -> i32;
+        pub fn dl_conversation_line_play(
+            conversation: *const Conversation,
+            at: u32,
+            ambient: *mut u8,
+            no_vo: *mut u8,
+            revert: *mut u8,
+            animation: *mut u32,
+        ) -> i32;
         pub fn dl_conversation_child_count(conversation: *const Conversation, at: u32) -> u32;
         pub fn dl_conversation_child(conversation: *const Conversation, at: u32, child: u32) -> u32;
         pub fn dl_conversation_start_count(conversation: *const Conversation) -> u32;
@@ -1567,6 +1575,13 @@ pub struct ConversationLine {
     pub children: Vec<u32>,
     pub fast_path: bool,
     pub skip: bool,
+    /// Spoken in the world as a bark, not in dialogue mode (a conversation whose opening line is so
+    /// is ambient throughout, lib-agent-2's reading).
+    pub ambient: bool,
+    pub no_vo_in_game: bool,
+    pub revert_animation: bool,
+    /// A row of the Animations table played with it; None for none.
+    pub animation: Option<u32>,
 }
 
 /// A conversation (core's ConversationFile, a .dlg): its lines by index (None where one does not
@@ -1617,6 +1632,10 @@ impl Conversation {
                         &mut skip,
                     )
                 };
+                let (mut ambient, mut no_vo, mut revert, mut animation) = (0u8, 0u8, 0u8, u32::MAX);
+                unsafe {
+                    ffi::dl_conversation_line_play(raw, i, &mut ambient, &mut no_vo, &mut revert, &mut animation)
+                };
                 (read != 0).then(|| ConversationLine {
                     player: kind == 1,
                     text: t,
@@ -1630,6 +1649,10 @@ impl Conversation {
                         .collect(),
                     fast_path: fast != 0,
                     skip: skip != 0,
+                    ambient: ambient != 0,
+                    no_vo_in_game: no_vo != 0,
+                    revert_animation: revert != 0,
+                    animation: (animation != u32::MAX).then_some(animation),
                 })
             })
             .collect();

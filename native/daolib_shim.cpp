@@ -1988,6 +1988,19 @@ extern "C"
         return 1;
     }
 
+    int dl_conversation_line_play(const dl_conversation *conversation, uint32_t at, uint8_t *ambient, uint8_t *no_vo,
+                                  uint8_t *revert, uint32_t *animation)
+    {
+        if (at >= conversation->lines.size() || !conversation->lines[at])
+            return 0;
+        const auto &l = conversation->lines[at]->line;
+        *ambient = l.ambient ? 1 : 0;
+        *no_vo = l.noVoInGame ? 1 : 0;
+        *revert = l.revertAnimation ? 1 : 0;
+        *animation = l.animation;
+        return 1;
+    }
+
     uint32_t dl_conversation_child_count(const dl_conversation *conversation, uint32_t at)
     {
         return at < conversation->lines.size() && conversation->lines[at]
