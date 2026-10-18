@@ -24,6 +24,9 @@
 // and the mask as they are. Then diffuse x colour + (highlight x 3 + reflection) x its colour x
 // the rim, the tint colour's divide (mml_vTintColor), the fog, and the opacity as alpha.
 //
+// Until the face, eye and hair families are ported, their surfaces draw with this shader too
+// (variant 2): their colour baked as their own shaders make it (convert.rs), lit as a figure is.
+//
 // Not yet: the probe's cube for the reflection (smpCubemap0, taken as black), the effects'
 // light in [9]/[11] (g_bShaderControlBooleans[0]), gore (smpGore, nothing below its threshold),
 // the remote material decal (g_bShaderControlBooleans[4]), the depth for depth of field (oC1).
@@ -44,7 +47,8 @@ struct DaoCharacter {
     misc: vec4<f32>,
     light_position_reach: array<vec4<f32>, 4>, // in Bevy's space
     light_color: array<vec4<f32>, 4>,
-    // x: 0 Ch1ArmTnt, 1 Ch1NoTnt
+    // x: 0 Ch1ArmTnt, 1 Ch1NoTnt, 2 a colour baked in its family's way; y 1 where cut out below
+    // half the texture's alpha (a hair card)
     variant: vec4<f32>,
     irradiance: array<vec4<f32>, 12>, // g_mLightParams: red's rows, green's, blue's
     tint_mask: array<vec4<f32>, 10>,  // mml_vTintMaskColours
@@ -150,6 +154,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let falloff = rim(edge, material.falloff.z) * material.falloff.w;
 
     let decal = textureSample(decal_texture, decal_sampler, in.uv);
+    // A baked colour (a face's, a hair card's) cut out where its alpha is under a half.
+    if (material.variant.y > 0.5 && decal.a < 0.5) {
+        discard;
+    }
     var colour_of = decal.rgb;
     var highlight_of = mask.rgb;
     if (material.variant.x < 0.5) {

@@ -206,7 +206,8 @@ pub struct DaoCharacterParams {
     pub misc: Vec4,
     pub light_position_reach: [Vec4; 4],
     pub light_color: [Vec4; 4],
-    /// x: 0 Ch1ArmTnt, 1 Ch1NoTnt.
+    /// x: 0 Ch1ArmTnt, 1 Ch1NoTnt, 2 a colour baked in its own family's way (a face's, a hair
+    /// card's: convert.rs), lit as Ch1NoTnt; y 1 where cut out below half the texture's alpha.
     pub variant: Vec4,
     pub irradiance: [Vec4; 12],
     /// mml_vTintMaskColours: the opacities, then a diffuse and a specular colour per mask channel.
@@ -270,11 +271,16 @@ pub struct DaoCharacter {
     #[texture(7)]
     #[sampler(8)]
     pub specular_mask: Handle<Image>,
+    pub alpha_mode: AlphaMode,
 }
 
 impl Material for DaoCharacter {
     fn fragment_shader() -> ShaderRef {
         "embedded://paragon/shaders/dao_character.wesl".into()
+    }
+
+    fn alpha_mode(&self) -> AlphaMode {
+        self.alpha_mode
     }
 }
 

@@ -609,6 +609,24 @@ impl Loader<'_> {
         let tint_mask = texture("mml_ttintmask", &defaults.black);
         let normal_map = texture("mml_tnormalmap", &defaults.flat_normal);
         let specular_mask = texture("mml_tspecularmask", &defaults.specular_mask);
+        let params = self.character_params(object, lighting);
+        self.characters.add(crate::material::DaoCharacter {
+            params,
+            decal,
+            tint_mask,
+            normal_map,
+            specular_mask,
+            alpha_mode: AlphaMode::Opaque,
+        })
+    }
+
+    /// A figure part's uniform block: its lights, probe and ambient, the area's sun and fog, the
+    /// object's parameters over Character.mat's defaults.
+    fn character_params(
+        &self,
+        object: &MaterialObject,
+        lighting: &ObjectLighting,
+    ) -> crate::material::DaoCharacterParams {
         let mut params = crate::material::DaoCharacterParams {
             ambient: lighting.ambient.extend(1.0),
             ..default()
@@ -653,13 +671,7 @@ impl Loader<'_> {
                 *row = Vec4::from_array(*v);
             }
         }
-        self.characters.add(crate::material::DaoCharacter {
-            params,
-            decal,
-            tint_mask,
-            normal_map,
-            specular_mask,
-        })
+        params
     }
 
     /// A material tinted as its family colours it, baked (convert.rs): HairAlpha.mat's hair cards
@@ -671,7 +683,8 @@ impl Loader<'_> {
         name: &str,
         look: &convert::FaceLook,
         textures: &[(String, String)],
-    ) -> Option<Handle<StandardMaterial>> {
+        lighting: &ObjectLighting,
+    ) -> Option<(Handle<StandardMaterial>, Handle<crate::material::DaoCharacter>)> {
         let lower = name.to_ascii_lowercase();
         let key = lower.strip_suffix(".mao").unwrap_or(&lower).to_owned();
         let object = self.object(&key)?;
@@ -707,7 +720,33 @@ impl Loader<'_> {
             ),
             _ => return None,
         };
-        Some(self.standard.add(StandardMaterial {
+        // The vanilla path's: the character shader over the baked colour as stored (the shader works
+        // in the game's gamma space), the surface's own normal map, lit as a figure is.
+        let mut stored = image.clone();
+        stored.texture_descriptor.format = bevy::render::render_resource::TextureFormat::Rgba8Unorm;
+        let normal_map = textures
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case("mml_tnormalmap"))
+            .map(|(_, t)| t.as_str())
+            .or_else(|| object.texture("mml_tnormalmap"))
+            .and_then(|t| self.image(t, false))
+            .unwrap_or_else(|| self.defaults.flat_normal.clone());
+        let mut params = self.character_params(&object, lighting);
+        params.variant.x = 2.0;
+        params.variant.y = if matches!(alpha_mode, AlphaMode::Mask(_)) {
+            1.0
+        } else {
+            0.0
+        };
+        let character = self.characters.add(crate::material::DaoCharacter {
+            params,
+            decal: self.images.add(stored),
+            tint_mask: self.defaults.black.clone(),
+            normal_map,
+            specular_mask: self.defaults.specular_mask.clone(),
+            alpha_mode,
+        });
+        let standard = self.standard.add(StandardMaterial {
             base_color_texture: Some(self.images.add(image)),
             perceptual_roughness: 0.7,
             reflectance: 0.2,
@@ -715,7 +754,8 @@ impl Loader<'_> {
             double_sided: true,
             cull_mode: None,
             ..default()
-        }))
+        });
+        Some((standard, character))
     }
 
     /// A stand-in for a family not yet ported: Bevy's StandardMaterial with the diffuse texture,
@@ -1493,10 +1533,11 @@ fn spawn_model_tree(
                         .map_or(0.0, |v| v[3]),
                 },
                 own.map_or(&[][..], |p| p.textures.as_slice()),
+                lighting,
             )
         {
-            materials.vanilla = Vanilla::Standard(tinted.clone());
-            materials.enhanced = tinted;
+            materials.vanilla = Vanilla::Character(tinted.1);
+            materials.enhanced = tinted.0;
         }
         let mut entity = commands.entity(entities[i]);
         entity.insert((Mesh3d(handle), materials));
