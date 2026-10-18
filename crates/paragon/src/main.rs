@@ -11,6 +11,7 @@ mod anim;
 mod character;
 mod convert;
 mod grade;
+mod irradiance;
 mod level;
 mod material;
 mod render_path;

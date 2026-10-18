@@ -772,16 +772,26 @@ fn lamps_for(lamps: &[LevelLamp], centre: Vec3, radius: f32) -> Vec<usize> {
     chosen
 }
 
-/// A room's layout: its lamps, ambient light and probes, in the level's space.
-fn room_lights(install: &Index, room: &Room, lamps: &mut Vec<LevelLamp>, probes: &mut Vec<LevelProbe>) -> Option<Vec3> {
+/// A room's layout: its lamps, ambient light and probes, in the level's space; and its figures'
+/// lights (`fills`): a room's `_lc` layout, the far-off lights of a reach of 1000 m that light
+/// figures alone (playerlight1 to 3 in the Circle, MMHNodeLightAffectDomain 1; elgara-agent's
+/// notes: the level's lamps never light figures, these do). Told apart by the file's suffix until
+/// core reads the affect domain.
+fn room_lights(
+    install: &Index,
+    room: &Room,
+    lamps: &mut Vec<LevelLamp>,
+    fills: &mut Vec<LevelLamp>,
+    probes: &mut Vec<LevelProbe>,
+) -> Option<Vec3> {
     let (at, turn) = room.transform();
     let room_matrix = Mat4::from_rotation_translation(quat(turn), Vec3::from_array(at));
     let mut ambient = None;
-    for placed in room
-        .models()
-        .iter()
-        .filter(|m| m.file.to_ascii_lowercase().ends_with("_ll"))
-    {
+    for placed in room.models().iter().filter(|m| {
+        let file = m.file.to_ascii_lowercase();
+        file.ends_with("_ll") || file.ends_with("_lc")
+    }) {
+        let figures = placed.file.to_ascii_lowercase().ends_with("_lc");
         let Ok(layout) = install
             .read(&format!("{}.mmh", placed.file))
             .and_then(|b| Layout::parse(&b))
@@ -795,7 +805,7 @@ fn room_lights(install: &Index, room: &Room, lamps: &mut Vec<LevelLamp>, probes:
                 Vec3::from_array(placed.at),
             );
         for lamp in &layout.lamps {
-            lamps.push(LevelLamp {
+            (if figures { &mut *fills } else { &mut *lamps }).push(LevelLamp {
                 name: lamp.name.clone(),
                 at: matrix.transform_point3(Vec3::from_array(lamp.at)),
                 colour: Vec3::from_array(lamp.colour),
@@ -947,10 +957,13 @@ pub fn spawn_level(
 
     // Every room's lamps and ambient light first: an object near a room's edge is lit by the next
     // room's lamps as well. A room whose layout has no ambient light takes the level's commonest.
+    let mut fills = Vec::new();
     let ambients: Vec<Option<Vec3>> = rooms
         .iter()
-        .map(|(_, room)| room_lights(&install.0, room, &mut loader.lamps, &mut loader.probes))
+        .map(|(_, room)| room_lights(&install.0, room, &mut loader.lamps, &mut fills, &mut loader.probes))
         .collect();
+    // A fill is the area's, the same in every room that has the layout: kept once.
+    fills.dedup_by(|a, b| a.name == b.name && a.at.distance(b.at) < 0.01);
     let mut counted: HashMap<[u32; 3], (usize, Vec3)> = HashMap::default();
     for ambient in ambients.iter().flatten() {
         counted
@@ -1108,6 +1121,41 @@ pub fn spawn_level(
 
     if placed_count > 0 {
         *bounds = LevelBounds { min: low, max: high };
+    }
+    // The probes and the figures' fills as an irradiance volume, over the placed models and the
+    // probes, for what has no lightmap (irradiance.rs); the lightmapped level is left to its
+    // lightmaps.
+    let probe_points = loader.probes.iter().map(|p| Vec3::new(p.at.x, p.at.z, -p.at.y));
+    let (box_low, box_high) = probe_points.fold((low, high), |(l, h), p| (l.min(p), h.max(p)));
+    let volume = |fills: &[(Vec3, Vec3, f32)]| {
+        crate::irradiance::volume(
+            loader.probes.iter().map(|p| (p.at, &p.irradiance)),
+            fills,
+            box_low - Vec3::splat(2.0),
+            box_high + Vec3::splat(2.0),
+        )
+    };
+    let with_fills = volume(&fills.iter().map(|f| (f.at, f.colour, f.radius)).collect::<Vec<_>>());
+    if let (Some((with_fills, place)), Some((without, _))) = (with_fills, volume(&[])) {
+        info!(
+            "irradiance volume from {} probes and {} fills over {:?}",
+            loader.probes.len(),
+            fills.len(),
+            place.scale
+        );
+        commands.spawn((
+            Name::new("Probes"),
+            place,
+            bevy::light::IrradianceVolume {
+                intensity: 1.0,
+                affects_lightmapped_meshes: false,
+                ..default()
+            },
+            crate::render_path::PathVolumes {
+                vanilla: loader.images.add(with_fills),
+                enhanced: loader.images.add(without),
+            },
+        ));
     }
     let cache = &loader.cache;
     info!(

@@ -27,7 +27,11 @@ impl Plugin for RenderPathPlugin {
             .init_resource::<AreaLook>()
             .add_systems(
                 Update,
-                (flip_on_key, (swap_materials, set_up_cameras, set_ambient, show_lights)).chain(),
+                (
+                    flip_on_key,
+                    (swap_materials, swap_volumes, set_up_cameras, set_ambient, show_lights),
+                )
+                    .chain(),
             );
     }
 }
@@ -87,6 +91,28 @@ fn flip_on_key(keys: Res<ButtonInput<KeyCode>>, mut path: ResMut<RenderPath>) {
             RenderPath::Enhanced => RenderPath::Vanilla,
         };
         info!("render path: {:?}", *path);
+    }
+}
+
+/// What lights the figures on each path, as an irradiance volume's voxels (irradiance.rs): on the
+/// vanilla path the game's figure lighting, the nearest probe and the area's fills; on the enhanced
+/// path the probes alone, the level's own light as photographed, and no fills (the user,
+/// 2026-10-17: "Fills & tone mapping are hacks that the OG game relies on too hard").
+#[derive(Component)]
+pub struct PathVolumes {
+    pub vanilla: Handle<Image>,
+    pub enhanced: Handle<Image>,
+}
+
+fn swap_volumes(path: Res<RenderPath>, mut volumes: Query<(&PathVolumes, &mut bevy::light::IrradianceVolume)>) {
+    for (choice, mut volume) in &mut volumes {
+        let voxels = match *path {
+            RenderPath::Vanilla => &choice.vanilla,
+            RenderPath::Enhanced => &choice.enhanced,
+        };
+        if volume.voxels != *voxels {
+            volume.voxels = voxels.clone();
+        }
     }
 }
 
