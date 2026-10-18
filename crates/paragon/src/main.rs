@@ -94,6 +94,7 @@ fn main() -> AppExit {
                 .ok()
         });
 
+    let script_world = scripting::world_of_campaign(&game, &index);
     let mut app = App::new();
     // PARAGON_FPS: the frame rate in the log, once a second.
     if std::env::var_os("PARAGON_FPS").is_some() {
@@ -134,7 +135,7 @@ fn main() -> AppExit {
     })
     .insert_resource(ClearColor(Color::srgb(0.35, 0.45, 0.6)))
     .insert_resource(level::AreaToShow(area))
-    .insert_resource(scripting::ScriptWorld(scripting::world_of_campaign(&game)))
+    .insert_resource(scripting::ScriptWorld(script_world))
     .insert_resource(dialogue::Talks::read(&game))
     .add_systems(Startup, (level::spawn_level, level::spawn_area, spawn_camera).chain())
     .add_systems(

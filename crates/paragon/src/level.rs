@@ -125,7 +125,7 @@ pub struct Walker {
 /// Where the creature walked starts, in the game's x and y: an area transition's waypoint, else
 /// PARAGON_START, else the grid's middle.
 #[derive(Resource, Default)]
-pub struct StartAt(pub Option<Vec2>);
+pub struct StartAt(pub Option<Vec2>, pub Option<Quat>);
 
 /// Whether the module's own load events (MODULE_LOAD, MODULE_START) have been sent: once, with
 /// the first area; an area entered later sends only its own.
@@ -2052,7 +2052,7 @@ pub fn spawn_area(
     // Each idle clip as Bevy's, by the clip and the creature whose rest it is made against.
     let mut idles: HashMap<(String, String), Option<(Handle<AnimationClip>, f32)>> = HashMap::default();
     let mut ambient = 0;
-    for placed in area.creatures.iter().filter(|c| c.active) {
+    for placed in &area.creatures {
         debug!("creature {} at {:?}", placed.template, placed.at);
         let entity = place(&mut commands, format!("creature {}", placed.template), placed);
         let lighting = match &level_lights {
@@ -2071,6 +2071,59 @@ pub fn spawn_area(
         );
         drawn += built.drawn;
         creatures += 1;
+        // Every creature is an object of the script world, drawn or not, active or not (a script
+        // wakes the inactive with SetObjectActive: the Fade's demons, Mouse's other shapes).
+        let object = world.0.add(
+            paragon_script::ObjectType::Creature,
+            &placed.tag,
+            &placed.template,
+            area_object,
+            placed.at.to_array(),
+        );
+        // Its script and its template's variables, the instance's ints over them; then the
+        // engine's EVENT_TYPE_SPAWN (3), which the creature's script (creature_core) handles.
+        let template = crate::area::template_script(&install.0, &format!("{}.utc", placed.template));
+        if let Some(o) = world.0.get_mut(object) {
+            o.active = placed.active;
+            o.appearance = built.appearance.unwrap_or(0);
+            let parts = built
+                .appearance
+                .and_then(|a| install.0.table_cell("apr_base.gda", a, "ModelType").ok());
+            let humanoid = parts.and_then(|c| c.text().map(|t| t.to_ascii_lowercase().starts_with('p')));
+            o.state.insert("humanoid", humanoid.unwrap_or(false).into());
+            if let Some(t) = template {
+                if !t.dialog.is_empty() {
+                    commands
+                        .entity(entity)
+                        .insert(crate::dialogue::Dialog(t.dialog.clone()));
+                }
+                o.script = t.script;
+                o.locals = t.locals;
+                o.state.extend(t.state);
+                // Its perception range: ranges.gda's PrimaryRange at its PerceptionClass (the
+                // script crate's default where it has none).
+                if let Some(range) = t
+                    .perception_class
+                    .and_then(|c| install.0.worksheet_cell(134, c, "PrimaryRange").ok()?.number())
+                {
+                    o.creature.perception_range = range as f32;
+                }
+            }
+            for (name, value) in &placed.vars {
+                o.locals.ints.insert(name.clone(), *value as i32);
+            }
+        }
+        let mut spawn = paragon_script::EventData::new(3);
+        spawn.target = object;
+        world.0.queue(paragon_script::Queued {
+            at: 0.0,
+            event: spawn,
+            script: None,
+        });
+        commands.entity(entity).insert(crate::scripting::ScriptObject(object));
+        if !placed.active {
+            commands.entity(entity).insert(Visibility::Hidden);
+        }
         // A humanoid (an assembled part's race and gender prefix, "hm_", "ef_") stands about.
         let Some(skeleton) = built.models.first() else { continue };
         if skeleton.as_bytes().get(2) != Some(&b'_') || built.appearance.is_none() {
@@ -2123,53 +2176,6 @@ pub fn spawn_area(
                 }
             }
         }
-        let object = world.0.add(
-            paragon_script::ObjectType::Creature,
-            &placed.tag,
-            &placed.template,
-            area_object,
-            placed.at.to_array(),
-        );
-        // Its script and its template's variables, the instance's ints over them; then the
-        // engine's EVENT_TYPE_SPAWN (3), which the creature's script (creature_core) handles.
-        let template = crate::area::template_script(&install.0, &format!("{}.utc", placed.template));
-        if let Some(o) = world.0.get_mut(object) {
-            o.active = placed.active;
-            o.appearance = built.appearance.unwrap_or(0);
-            let parts = built
-                .appearance
-                .and_then(|a| install.0.table_cell("apr_base.gda", a, "ModelType").ok());
-            let humanoid = parts.and_then(|c| c.text().map(|t| t.to_ascii_lowercase().starts_with('p')));
-            o.state.insert("humanoid", humanoid.unwrap_or(false).into());
-            if let Some(t) = template {
-                if !t.dialog.is_empty() {
-                    commands
-                        .entity(entity)
-                        .insert(crate::dialogue::Dialog(t.dialog.clone()));
-                }
-                o.script = t.script;
-                o.locals = t.locals;
-                o.state.extend(t.state);
-                // Its perception range: ranges.gda's PrimaryRange at its PerceptionClass (the
-                // script crate's default where it has none).
-                if let Some(range) = t
-                    .perception_class
-                    .and_then(|c| install.0.worksheet_cell(134, c, "PrimaryRange").ok()?.number())
-                {
-                    o.creature.perception_range = range as f32;
-                }
-            }
-            for (name, value) in &placed.vars {
-                o.locals.ints.insert(name.clone(), *value as i32);
-            }
-        }
-        let mut spawn = paragon_script::EventData::new(3);
-        spawn.target = object;
-        world.0.queue(paragon_script::Queued {
-            at: 0.0,
-            event: spawn,
-            script: None,
-        });
         let walk_at = walk.map(|w| {
             chosen.push(w);
             chosen.len() - 1
@@ -2207,7 +2213,6 @@ pub fn spawn_area(
             player,
             transitions,
             AnimationGraphHandle(graphs.add(graph)),
-            crate::scripting::ScriptObject(object),
             crate::scripting::AmbientClock::default(),
             performer,
             Walker {
@@ -2279,6 +2284,7 @@ pub fn spawn_character(
         return;
     };
     let grid = &grid.0;
+    let turn = start_at.as_ref().and_then(|s| s.1);
     let start = start_at.and_then(|s| s.0).or_else(|| {
         std::env::var("PARAGON_START")
             .ok()
@@ -2366,6 +2372,13 @@ pub fn spawn_character(
         Some(walker),
     );
     let mut state = Walker::default();
+    // Turned as the waypoint it arrives at is, as a creature an area places is.
+    if let Some(turn) = turn {
+        state.facing = turn.to_euler(EulerRot::ZXY).0;
+        commands
+            .entity(walker)
+            .insert(Transform::from_translation(at).with_rotation(Quat::from_rotation_z(state.facing)));
+    }
     // PARAGON_FACING: the game's facing in degrees (0 along -y, 90 along -x, as Eluvian reads a
     // creature's); the model looks along its +y at a turn of 0, so the turn is 180 less it.
     if let Some(facing) = std::env::var("PARAGON_FACING")
@@ -2407,6 +2420,14 @@ pub fn spawn_character(
         commands
             .entity(walker)
             .insert((AnimationPlayer::default(), AnimationGraphHandle(graphs.add(graph))));
+    }
+    // The commands the scripts (and the remote control) give the hero are carried out as any
+    // creature's: its pause between them; its walk cycle is walk's, as for a click.
+    if let Some(pause) = state.pause {
+        commands.entity(walker).insert((
+            crate::scripting::Performer::new(pause, Default::default()),
+            bevy::animation::transition::AnimationTransitions::new(),
+        ));
     }
     // The appearance's speeds (apr_base): the template's, else PARAGON_APPEARANCE's, else 1, the
     // humanoids'.

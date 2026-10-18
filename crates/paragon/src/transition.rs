@@ -55,7 +55,7 @@ fn change_area(world: &mut World) {
     world.insert_resource(crate::grade::AreaGradeSetting(grade));
     world.insert_resource(LevelName(area.layout.to_ascii_lowercase()));
     world.insert_resource(LevelBounds::default());
-    world.insert_resource(StartAt(start.map(|(at, _)| at.truncate())));
+    world.insert_resource(StartAt(start.map(|(at, _)| at.truncate()), start.map(|(_, turn)| turn)));
     world.insert_resource(AreaToShow(Some(area)));
     // The next, loaded as the first was.
     let run = |_: &mut World, what: &str, result: Result<(), String>| {

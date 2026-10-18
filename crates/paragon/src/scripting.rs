@@ -29,8 +29,18 @@ pub struct ScriptWorld(pub World);
 /// The script world of a new game: its module takes the campaign's script and variables (the
 /// single player campaign's `modules/single player/singleplayer.cif`, core's campaign::CampaignOf,
 /// DAOLib #168): sp_module, which MODULE_LOAD and MODULE_START go to.
-pub fn world_of_campaign(game: &std::path::Path) -> World {
+pub fn world_of_campaign(game: &std::path::Path, install: &daolib_sys::Index) -> World {
     let mut world = World::default();
+    // The hero is the engine's player creature, default_player.utc's (its event script
+    // player_core and its variables), which character creation then changes in place.
+    let hero = world.hero();
+    if let (Some(h), Some(t)) = (
+        world.get_mut(hero),
+        crate::area::template_script(install, "default_player.utc"),
+    ) {
+        h.script = t.script;
+        h.locals = t.locals;
+    }
     let file = game.join("modules").join("single player").join("singleplayer.cif");
     let campaign = std::fs::read(&file)
         .map_err(|e| e.to_string())
@@ -334,7 +344,7 @@ impl Plugin for ScriptPlugin {
                 Update,
                 (ambient_continue, run_scripts, carry_out, places_to_world).chain(),
             )
-            .add_systems(Update, (test_move, new_game));
+            .add_systems(Update, (test_move, new_game, show_active));
     }
 }
 
@@ -590,6 +600,24 @@ fn run_scripts(
                 trace.push(format!("{now:.2} s: event {kind} to {target}: {name} failed: {e}"));
                 warn!("script {name} on event {kind} of {target}: {e}");
             }
+        }
+    }
+}
+
+/// What the scripts made active (SetObjectActive) is drawn, the inactive hidden.
+fn show_active(world: Res<ScriptWorld>, mut objects: Query<(&ScriptObject, &mut Visibility)>) {
+    if !world.is_changed() {
+        return;
+    }
+    for (object, mut visibility) in &mut objects {
+        let Some(o) = world.0.get(object.0) else { continue };
+        let wanted = if o.active {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        if *visibility != wanted {
+            *visibility = wanted;
         }
     }
 }
