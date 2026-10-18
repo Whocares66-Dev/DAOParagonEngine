@@ -435,6 +435,12 @@ extern "C"
     // The line's Visibility (12206) as the file has it: 0 always offered, 1 once in a conversation, 2
     // once in a game (the engine's IsLineAvailable, 0x007F05B0 and 0x007F0C80); 0 where there is none.
     int32_t dl_conversation_line_visibility(const dl_conversation *conversation, uint32_t at);
+    // A line's switches (DAOLib #178): how many, and each one's tag and value (0 none, 1 activate
+    // at its start, 2 activate after it, 3 deactivate at its start, 4 deactivate after it).
+    uint32_t dl_conversation_switch_count(const dl_conversation *conversation, uint32_t at);
+    int32_t dl_conversation_switch(const dl_conversation *conversation, uint32_t at, uint32_t index, const char **tag);
+    // Whether a line plays a cutscene (a named .cut or one held in the line).
+    int dl_conversation_line_has_cutscene(const dl_conversation *conversation, uint32_t at);
     uint32_t dl_conversation_child_count(const dl_conversation *conversation, uint32_t at);
     uint32_t dl_conversation_child(const dl_conversation *conversation, uint32_t at, uint32_t child);
     uint32_t dl_conversation_start_count(const dl_conversation *conversation);

@@ -136,6 +136,7 @@ struct dl_conversation
     {
         core::ConversationLine line;
         std::string speaker, listener, conditionPlot, conditionScript, actionPlot, actionScript;
+        std::vector<std::string> switchTags; // its switches' tags in UTF-8, in their order
     };
     std::vector<std::optional<Line>> lines;
     std::vector<std::uint32_t> starts;
@@ -1966,7 +1967,10 @@ extern "C"
                                         Utf8(line->condition.plot),
                                         Utf8(line->condition.script),
                                         Utf8(line->action.plot),
-                                        Utf8(line->action.script)};
+                                        Utf8(line->action.script),
+                                        {}};
+                for (const auto &s : line->switches)
+                    l.switchTags.push_back(Utf8(s.tag));
                 out->lines.emplace_back(std::move(l));
             }
             out->starts = out->file->Starts();
@@ -1977,6 +1981,30 @@ extern "C"
     void dl_conversation_free(dl_conversation *conversation)
     {
         delete conversation;
+    }
+
+    uint32_t dl_conversation_switch_count(const dl_conversation *conversation, uint32_t at)
+    {
+        return at < conversation->lines.size() && conversation->lines[at]
+                   ? static_cast<uint32_t>(conversation->lines[at]->line.switches.size())
+                   : 0;
+    }
+
+    int32_t dl_conversation_switch(const dl_conversation *conversation, uint32_t at, uint32_t index, const char **tag)
+    {
+        if (index >= dl_conversation_switch_count(conversation, at))
+            return 0;
+        const auto &l = *conversation->lines[at];
+        *tag = l.switchTags[index].c_str();
+        return static_cast<int32_t>(l.line.switches[index].value);
+    }
+
+    int dl_conversation_line_has_cutscene(const dl_conversation *conversation, uint32_t at)
+    {
+        if (at >= conversation->lines.size() || !conversation->lines[at])
+            return 0;
+        const auto &l = conversation->lines[at]->line;
+        return !l.cutscene.empty() || l.cutsceneInLine ? 1 : 0;
     }
 
     uint32_t dl_conversation_line_count(const dl_conversation *conversation)

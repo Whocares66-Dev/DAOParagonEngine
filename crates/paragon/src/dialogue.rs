@@ -113,9 +113,12 @@ pub struct Dialogue(Option<Playing>);
 // Read by the remote control alone (remote.rs).
 #[cfg_attr(not(feature = "remote"), allow(dead_code))]
 impl Dialogue {
-    /// Ends the conversation playing without its end (an area transition takes the party away).
-    pub fn stop(&mut self) {
-        self.0 = None;
+    /// Ends the conversation playing without its end (an area transition takes the party away):
+    /// its participants unfrozen, the game mode it came from back.
+    pub fn stop(&mut self, world: &mut ScriptWorld) {
+        if let Some(playing) = self.0.take() {
+            finish(world, &playing);
+        }
     }
 
     pub fn is_playing(&self) -> bool {
@@ -161,6 +164,8 @@ struct Playing {
     replies: Vec<u32>,
     /// The lines spoken that show once in a conversation (Visibility 1).
     once: HashSet<u32>,
+    /// The game mode it came from, gone back to at its end.
+    before: i32,
 }
 
 /// Opens a creature's conversation (the creature, its tag, the conversation's name).
@@ -200,8 +205,56 @@ fn speaker_of(world: &ScriptWorld, owner: u32, line: &ConversationLine) -> u32 {
     } else if tag.eq_ignore_ascii_case("PLAYER") {
         world.0.hero()
     } else {
-        world.0.by_tag(tag, 0).unwrap_or(owner)
+        // The tag's first active object: the engine never plays a line with an inactive speaker,
+        // so one with none falls back to the owner (lib-agent-2's reading of the lines).
+        (0..)
+            .map_while(|n| world.0.by_tag(tag, n))
+            .find(|&id| world.0.get(id).is_some_and(|o| o.active))
+            .unwrap_or(owner)
     }
+}
+
+/// A line's switches of one time (its start, or after it): each object of the tag, inactive ones
+/// included, activated or deactivated (ConversationLineActive, DAOLib #178).
+fn switch(world: &mut ScriptWorld, l: &ConversationLine, at_start: bool) {
+    for (tag, value) in &l.switches {
+        let (activate, start) = match value {
+            1 => (true, true),
+            2 => (true, false),
+            3 => (false, true),
+            4 => (false, false),
+            _ => continue,
+        };
+        if start != at_start || tag.is_empty() {
+            continue;
+        }
+        if let Some(o) = world.0.by_tag(tag, 0).and_then(|id| world.0.get_mut(id)) {
+            o.active = activate;
+        }
+    }
+}
+
+/// Whether an NPC line is passed over: its skip set, or no text and no cutscene; an ambient line on
+/// no text alone (lib-agent-2's reading). It is not shown, but it is spoken and its action done.
+fn passed_over(talks: &Talks, l: &ConversationLine) -> bool {
+    let empty = talks.text(l.text).is_empty();
+    !l.player
+        && if l.ambient {
+            empty
+        } else {
+            l.skip || (empty && !l.cutscene)
+        }
+}
+
+/// A conversation's end: its participants unfrozen, the game mode it came from back (forced), the
+/// owner's ambient behaviour going on.
+fn finish(world: &mut ScriptWorld, playing: &Playing) {
+    let hero = world.0.hero();
+    world.0.frozen.remove(&playing.owner);
+    world.0.frozen.remove(&hero);
+    let back = if playing.before == 4 { 0 } else { playing.before };
+    world.0.set_game_mode(back, true);
+    end(world, playing.owner);
 }
 
 pub struct DialoguePlugin;
@@ -362,11 +415,58 @@ fn first_holding(
     })
 }
 
-/// Shows an NPC line: its action done, the replies it offers found. None ends the conversation.
+/// Shows an NPC line: its switches at its start, its action done, the replies it offers found. A
+/// line passed over goes on by itself where none of its replies has text (through the first that
+/// holds) or it has none (to its first NPC child that holds). None ends the conversation.
 fn arrive(run: &mut Runner<'_>, playing: &mut Playing, npc: u32) -> bool {
+    let mut npc = npc;
+    for _ in 0..64 {
+        if !show_line(run, playing, npc) {
+            return false;
+        }
+        let l = match line(&playing.conversation, npc) {
+            Some(l) => l.clone(),
+            None => return false,
+        };
+        if !passed_over(run.talks, &l) {
+            return true;
+        }
+        let worded = playing
+            .replies
+            .iter()
+            .any(|&r| line(&playing.conversation, r).is_some_and(|r| !run.talks.text(r.text).is_empty()));
+        if worded {
+            return true;
+        }
+        switch(run.world, &l, false);
+        let next = match playing.replies.first().copied() {
+            Some(reply) => {
+                let Some(r) = line(&playing.conversation, reply).cloned() else {
+                    return false;
+                };
+                switch(run.world, &r, true);
+                run.act(&r.action);
+                spoken(run.world, &mut playing.once, reply, &r);
+                switch(run.world, &r, false);
+                first_holding(run, &playing.conversation, &r.children, false, &playing.once)
+            }
+            None => first_holding(run, &playing.conversation, &l.children, false, &playing.once),
+        };
+        match next {
+            Some(n) => npc = n,
+            None => return false,
+        }
+    }
+    false
+}
+
+/// An NPC line made the one shown: its switches at its start, its action, kept as spoken, and the
+/// replies it offers.
+fn show_line(run: &mut Runner<'_>, playing: &mut Playing, npc: u32) -> bool {
     let Some(l) = line(&playing.conversation, npc).cloned() else {
         return false;
     };
+    switch(run.world, &l, true);
     run.act(&l.action);
     spoken(run.world, &mut playing.once, npc, &l);
     playing.line = npc;
@@ -445,6 +545,7 @@ fn start(
                     commands.entity(entity).despawn();
                 }
             }
+            switch(run.world, &opening, true);
             run.act(&opening.action);
             spoken(run.world, &mut once, first, &opening);
             info!("bark {file} by {}", s.tag);
@@ -487,10 +588,19 @@ fn start(
             line: first,
             replies: Vec::new(),
             once,
+            before: run.world.0.interface.game_mode,
         };
         if arrive(&mut run, &mut playing, first) {
             info!("conversation {file} with {}", s.tag);
+            // Dialogue mode (4), forced, as the engine's own switch is; its participants, the
+            // owner and the hero, frozen (lib-agent-2: only they stop; the world goes on).
+            let hero = run.world.0.hero();
+            run.world.0.set_game_mode(4, true);
+            run.world.0.frozen.insert(s.owner);
+            run.world.0.frozen.insert(hero);
             dialogue.0 = Some(playing);
+        } else {
+            end(run.world, s.owner);
         }
     }
 }
@@ -622,9 +732,11 @@ fn choose(
             return;
         }
         // An NPC line with no replies goes on to its first NPC child that holds, else ends.
-        let children = line(&playing.conversation, playing.line)
-            .map(|l| l.children.clone())
-            .unwrap_or_default();
+        let left = line(&playing.conversation, playing.line).cloned();
+        if let Some(left) = &left {
+            switch(run.world, left, false);
+        }
+        let children = left.map(|l| l.children).unwrap_or_default();
         first_holding(&mut run, &playing.conversation, &children, false, &playing.once)
     } else {
         let Some(reply) = chosen.and_then(|i| playing.replies.get(i).copied()) else {
@@ -633,14 +745,20 @@ fn choose(
         let Some(r) = line(&playing.conversation, reply).cloned() else {
             return;
         };
+        if let Some(left) = line(&playing.conversation, playing.line).cloned() {
+            switch(run.world, &left, false);
+        }
+        switch(run.world, &r, true);
         run.act(&r.action);
         spoken(run.world, &mut playing.once, reply, &r);
+        switch(run.world, &r, false);
         first_holding(&mut run, &playing.conversation, &r.children, false, &playing.once)
     };
     let going_on = next.is_some_and(|n| arrive(&mut run, playing, n));
     if !going_on {
-        dialogue.0 = None;
-        end(&mut world, owner);
+        if let Some(playing) = dialogue.0.take() {
+            finish(&mut world, &playing);
+        }
         info!("conversation ends");
     }
 }
@@ -648,6 +766,7 @@ fn choose(
 fn show(
     mut dialogue: ResMut<Dialogue>,
     talks: Res<Talks>,
+    world: Res<ScriptWorld>,
     mut text: Query<(&mut Text, &mut BackgroundColor), With<DialogueText>>,
 ) {
     let Ok((mut text, mut back)) = text.single_mut() else {
@@ -663,12 +782,18 @@ fn show(
     let Some(npc) = line(&playing.conversation, playing.line).cloned() else {
         return;
     };
-    let speaker = if npc.speaker.is_empty() || npc.speaker.eq_ignore_ascii_case("OWNER") {
-        playing.owner_tag.clone()
+    // Who speaks as resolved (an inactive speaker's line is the owner's); a passed-over line shows
+    // its replies alone.
+    let speaker = world
+        .0
+        .get(speaker_of(&world, playing.owner, &npc))
+        .map_or_else(|| playing.owner_tag.clone(), |o| o.tag.clone());
+    let words = talks.text(npc.text);
+    let mut shown = if words.is_empty() {
+        String::new()
     } else {
-        npc.speaker.clone()
+        format!("{speaker}: {words}\n")
     };
-    let mut shown = format!("{speaker}: {}\n", talks.text(npc.text));
     if playing.replies.is_empty() {
         shown.push_str("\n[Space]");
     }

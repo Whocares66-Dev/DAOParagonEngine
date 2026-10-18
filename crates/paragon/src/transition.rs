@@ -55,7 +55,9 @@ fn change_area(world: &mut World) {
         warn!("area transition to {tag}: no waypoint {waypoint}; starting at the grid's middle");
     }
     info!("area transition to {tag} at {waypoint}: level {}", area.layout);
-    world.resource_mut::<crate::dialogue::Dialogue>().stop();
+    world.resource_scope(|world, mut dialogue: Mut<crate::dialogue::Dialogue>| {
+        dialogue.stop(&mut world.resource_mut::<ScriptWorld>());
+    });
     // The area left: its level and everything placed under it.
     let roots: Vec<Entity> = world.query_filtered::<Entity, With<LevelRoot>>().iter(world).collect();
     for root in roots {

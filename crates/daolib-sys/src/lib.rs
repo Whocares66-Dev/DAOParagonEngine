@@ -306,6 +306,14 @@ pub mod ffi {
             fast_path: *mut u8,
             skip: *mut u8,
         ) -> i32;
+        pub fn dl_conversation_switch_count(conversation: *const Conversation, at: u32) -> u32;
+        pub fn dl_conversation_switch(
+            conversation: *const Conversation,
+            at: u32,
+            index: u32,
+            tag: *mut *const c_char,
+        ) -> i32;
+        pub fn dl_conversation_line_has_cutscene(conversation: *const Conversation, at: u32) -> i32;
         pub fn dl_conversation_line_play(
             conversation: *const Conversation,
             at: u32,
@@ -1587,6 +1595,11 @@ pub struct ConversationLine {
     pub visibility: i32,
     /// A row of the Animations table played with it; None for none.
     pub animation: Option<u32>,
+    /// The objects it activates or deactivates, each a tag and when (1 activate at its start, 2
+    /// after it, 3 deactivate at its start, 4 after it).
+    pub switches: Vec<(String, i32)>,
+    /// Whether it plays a cutscene.
+    pub cutscene: bool,
 }
 
 /// A conversation (core's ConversationFile, a .dlg): its lines by index (None where one does not
@@ -1659,6 +1672,14 @@ impl Conversation {
                     revert_animation: revert != 0,
                     visibility: unsafe { ffi::dl_conversation_line_visibility(raw, i) },
                     animation: (animation != u32::MAX).then_some(animation),
+                    switches: (0..unsafe { ffi::dl_conversation_switch_count(raw, i) })
+                        .filter_map(|k| {
+                            let mut tag: *const c_char = std::ptr::null();
+                            let value = unsafe { ffi::dl_conversation_switch(raw, i, k, &mut tag) };
+                            (value != 0).then(|| (text(tag), value))
+                        })
+                        .collect(),
+                    cutscene: unsafe { ffi::dl_conversation_line_has_cutscene(raw, i) } != 0,
                 })
             })
             .collect();

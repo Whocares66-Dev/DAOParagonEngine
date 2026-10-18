@@ -728,7 +728,10 @@ fn run_scripts(
     // Perception, each frame while exploring or fighting, over the places places_to_world mirrored
     // last frame: what each creature perceives, APPEAR and DISAPPEAR queued for this dispatch.
     // Line of sight is answered yes: the level's ray test isn't wired; the host can give it later.
-    paragon_script::perceive(&mut world.0, &|_, _, _| true);
+    // Not in dialogue mode (4): perception stops for all while a conversation plays.
+    if world.0.interface.game_mode != 4 {
+        paragon_script::perceive(&mut world.0, &|_, _, _| true);
+    }
     let mut scripts = InstallScripts {
         install: &install.0,
         cache: &mut cache.0,
@@ -878,8 +881,9 @@ fn carry_out(
     let now = time.elapsed_secs();
     let trace = std::env::var_os("PARAGON_SCRIPT_TRACE").is_some();
     for (object, mut performer, mut player, mut transitions, mut at, mut walker) in &mut creatures {
-        // sf-creatures: the dead do nothing (their death is `die`'s).
-        if world.0.get(object.0).is_some_and(|o| o.dead) {
+        // sf-creatures: the dead do nothing (their death is `die`'s); nor do a conversation's
+        // participants (World.frozen), whose update the engine skips in dialogue mode.
+        if world.0.get(object.0).is_some_and(|o| o.dead) || world.0.frozen.contains(&object.0) {
             continue;
         }
         // S5: an attack under way goes on.
@@ -2024,6 +2028,9 @@ fn use_abilities(
     }
     for (entity, object, at, mut walker, performer, player, transitions, casting, parent) in &mut casters {
         let object = object.0;
+        if abilities.world.0.frozen.contains(&object) {
+            continue;
+        }
         let state = match casting {
             Some(c) => *c,
             None => {
