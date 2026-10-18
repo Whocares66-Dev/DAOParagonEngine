@@ -1996,12 +1996,26 @@ pub fn spawn_area(
             area_object,
             placed.at.to_array(),
         );
+        // Its script and its template's variables, the instance's ints over them; then the
+        // engine's EVENT_TYPE_SPAWN (3), which the creature's script (creature_core) handles.
+        let template = crate::area::template_script(&install.0, &format!("{}.utc", placed.template));
         if let Some(o) = world.0.get_mut(object) {
             o.active = placed.active;
+            if let Some((script, locals)) = template {
+                o.script = script;
+                o.locals = locals;
+            }
             for (name, value) in &placed.vars {
                 o.locals.ints.insert(name.clone(), *value as i32);
             }
         }
+        let mut spawn = paragon_script::EventData::new(3);
+        spawn.target = object;
+        world.0.queue(paragon_script::Queued {
+            at: 0.0,
+            event: spawn,
+            script: None,
+        });
         let lengths: Vec<f32> = chosen.iter().map(|(_, l)| *l).collect();
         let (graph, nodes) = AnimationGraph::from_clips(chosen.into_iter().map(|(h, _)| h));
         let mut draw =

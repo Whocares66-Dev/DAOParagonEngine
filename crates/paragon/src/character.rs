@@ -70,7 +70,9 @@ pub fn assemble(install: &Index, utc: &str) -> Result<CharacterParts, String> {
         found
     };
     if !resolved.parts {
+        // One model, its head morph's parts over it where it has one (the classroom's children).
         parts.skeleton = model(&resolved.model, &mut parts);
+        head_morph(install, &resolved, &mut parts);
         return Ok(parts);
     }
     // The tint file an item's material or tint override names.
@@ -134,6 +136,12 @@ pub fn assemble(install: &Index, utc: &str) -> Result<CharacterParts, String> {
             }
         }
     }
+    head_morph(install, &resolved, &mut parts);
+    Ok(parts)
+}
+
+/// The head's morph: its parts' models (those the helmet leaves) and vertices.
+fn head_morph(install: &Index, resolved: &Resolved, parts: &mut CharacterParts) {
     if !resolved.head_morph.is_empty() {
         match install.read(&resolved.head_morph).and_then(|b| Morph::parse(&b)) {
             Ok(mut morph) => {
@@ -171,7 +179,6 @@ pub fn assemble(install: &Index, utc: &str) -> Result<CharacterParts, String> {
             Err(e) => parts.notes.push(format!("{}: {e}", resolved.head_morph)),
         }
     }
-    Ok(parts)
 }
 
 #[cfg(test)]

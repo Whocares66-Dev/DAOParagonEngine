@@ -89,6 +89,27 @@ pub fn template_var(install: &Index, template: &str, name: &str) -> Option<i64> 
         .and_then(|i| file.int(&format!("VarTable[{i}]/Value")))
 }
 
+/// A template's script and VarTable (`<template>.<extension>`): its EventScript, and each
+/// variable as (name, value) by its type: 1 int, 2 float, 3 and 12 string (12 a resource), 4
+/// object (none set in a template).
+pub fn template_script(install: &Index, template: &str) -> Option<(String, paragon_script::Locals)> {
+    let file = install.read(template).and_then(|b| Gff3::parse(&b)).ok()?;
+    let mut locals = paragon_script::Locals::default();
+    for i in 0..file.count("VarTable") {
+        let Some(name) = file.text(&format!("VarTable[{i}]/Name")) else {
+            continue;
+        };
+        let value = format!("VarTable[{i}]/Value");
+        match file.int(&format!("VarTable[{i}]/Type")) {
+            Some(1) => _ = locals.ints.insert(name, file.int(&value).unwrap_or(0) as i32),
+            Some(2) => _ = locals.floats.insert(name, file.float(&value).unwrap_or(0.0) as f32),
+            Some(3 | 12) => _ = locals.strings.insert(name, file.text(&value).unwrap_or_default()),
+            _ => {}
+        }
+    }
+    Some((file.text("EventScript").unwrap_or_default(), locals))
+}
+
 /// A placeable's model: its template's Appearance, a row of placeable_types.gda, its ModelName.
 pub fn placeable_model(install: &Index, template: &str) -> Option<String> {
     let file = install
