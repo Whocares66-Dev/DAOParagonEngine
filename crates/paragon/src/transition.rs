@@ -36,6 +36,17 @@ impl Plugin for TransitionPlugin {
 }
 
 fn change_area(world: &mut World) {
+    // A transition asked for while a script's cutscene plays waits for its end (the plot that loads
+    // bhm500cs_harrowing asks for the Fade at once; in the game the cutscene plays first. Inferred:
+    // how the mode controller takes a loading request in cutscene mode is not read).
+    if world
+        .resource::<crate::cutscene::Cutscenes>()
+        .playing
+        .as_ref()
+        .is_some_and(|p| !p.is_line_cut())
+    {
+        return;
+    }
     let Some((tag, waypoint)) = world.resource_mut::<ScriptWorld>().0.area_transition.take() else {
         return;
     };

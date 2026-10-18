@@ -131,6 +131,14 @@ impl Dialogue {
         self.0.is_some()
     }
 
+    /// Whether the line shown offers one reply alone, an empty continue (which the engine takes by
+    /// itself once the line's cut has finished, 0x0068DED1).
+    pub fn lone_continue(&self, talks: &Talks) -> bool {
+        self.0.as_ref().is_some_and(|p| {
+            p.replies.len() == 1 && line(&p.conversation, p.replies[0]).is_some_and(|r| talks.text(r.text).is_empty())
+        })
+    }
+
     /// The NPC line shown: the conversation's file, the line's index, the line, and the owner.
     pub fn current_line(&self) -> Option<(String, u32, ConversationLine, u32)> {
         let playing = self.0.as_ref()?;
@@ -167,6 +175,11 @@ impl Dialogue {
 /// time less 0.3 s, or until it is skipped past its last marker (0x0068DC10).
 #[derive(Resource, Default)]
 pub struct RepliesHeld(pub bool);
+
+/// A line the next conversation opened opens at, its conditions not asked (the remote control's
+/// `talk` with a `line`: for trying a line deep in a conversation, a line's cut).
+#[derive(Resource, Default)]
+pub struct OpenAt(pub Option<u32>);
 
 /// The conversation's systems, which the cutscenes' run before.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
@@ -314,6 +327,7 @@ impl Plugin for DialoguePlugin {
         app.init_resource::<Dialogue>()
             .init_resource::<DialogueInput>()
             .init_resource::<RepliesHeld>()
+            .init_resource::<OpenAt>()
             .add_message::<StartConversation>()
             .add_systems(Startup, setup_text)
             .add_systems(
@@ -583,6 +597,7 @@ fn start(
     mut speak: MessageWriter<Speak>,
     mut dialogue: ResMut<Dialogue>,
     barks: Query<(Entity, &Bark)>,
+    mut open_at: ResMut<OpenAt>,
 ) {
     for s in starts.read() {
         let mut run = Runner {
@@ -605,7 +620,11 @@ fn start(
             }
         };
         let mut once = HashSet::new();
-        let Some(first) = first_holding(&mut run, &conversation, &conversation.starts.clone(), false, &once) else {
+        let first = match open_at.0.take() {
+            Some(at) => Some(at),
+            None => first_holding(&mut run, &conversation, &conversation.starts.clone(), false, &once),
+        };
+        let Some(first) = first else {
             info!("conversation {file}: no opening line holds");
             continue;
         };

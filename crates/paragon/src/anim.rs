@@ -13,7 +13,10 @@
 //! ground's plane is taken out of the curve and kept as the clip's speed (metres
 //! a second), at which the creature is then moved: the feet keep to the ground.
 //! (The game's own speeds, apr_base.gda's Game_WalkSpeed against Anim_WalkSpeed,
-//! are lib-agent's lead, not yet read in the exe.)
+//! are lib-agent's lead, not yet read in the exe.) A cutscene's clips keep their root's travel
+//! (`bevy_clip_travelling`): there the clip carries the figure from where its track puts it (a
+//! templar thrown back, Jowan running off; inferred, how the cutscene player composes the two is
+//! not read).
 
 use bevy::animation::{AnimationTargetId, animated_field};
 use bevy::platform::collections::HashMap;
@@ -32,6 +35,15 @@ pub fn target_of(node: &str) -> AnimationTargetId {
 /// lower case), and its root's speed over the ground (metres a second; 0 for a clip that doesn't
 /// travel).
 pub fn bevy_clip(clip: &Clip, rest: &HashMap<String, Vec3>) -> (AnimationClip, f32) {
+    clip_of(clip, rest, false)
+}
+
+/// A game clip as a Bevy one with its root's travel kept (a cutscene's).
+pub fn bevy_clip_travelling(clip: &Clip, rest: &HashMap<String, Vec3>) -> AnimationClip {
+    clip_of(clip, rest, true).0
+}
+
+fn clip_of(clip: &Clip, rest: &HashMap<String, Vec3>, travelling: bool) -> (AnimationClip, f32) {
     let mut out = AnimationClip::default();
     let mut speed = 0.0;
     for channel in &clip.channels {
@@ -60,7 +72,7 @@ pub fn bevy_clip(clip: &Clip, rest: &HashMap<String, Vec3>) -> (AnimationClip, f
                 .iter()
                 .map(|(t, v)| (*t, base + Vec3::new(v[0], v[1], v[2])))
                 .collect();
-            if channel.node == ROOT {
+            if channel.node == ROOT && !travelling {
                 let (first, last) = (points[0], points[points.len() - 1]);
                 let travel = (last.1 - first.1).truncate();
                 let span = (last.0 - first.0).max(1e-3);

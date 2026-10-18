@@ -146,6 +146,8 @@ pub struct Playing {
     at_speaker: bool,
     /// A line cut skipped past its last marker: its replies offered.
     replies_offered: bool,
+    /// A line cut's lone empty continue taken, once it finished.
+    continued: bool,
     actors: Vec<Acted>,
     /// The skip markers' starts, in order.
     markers: Vec<f32>,
@@ -232,11 +234,11 @@ pub fn value_at(curve: &CutsceneCurve, time: f32) -> f32 {
         return last.value;
     }
     let mut k = 0;
-    for next in 1..v.len() {
-        if (v[next].time - time).abs() < NEAR {
-            return v[next].value;
+    for (next, vertex) in v.iter().enumerate().skip(1) {
+        if (vertex.time - time).abs() < NEAR {
+            return vertex.value;
         }
-        if time < v[next].time {
+        if time < vertex.time {
             k = next - 1;
             break;
         }
@@ -334,6 +336,7 @@ impl Playing {
             line,
             at_speaker: false,
             replies_offered: false,
+            continued: false,
             actors,
             markers,
             froze: Vec::new(),
@@ -347,12 +350,40 @@ impl Playing {
         frame_time(self.cut.run_time, self.fps)
     }
 
+    // Read by the remote control alone (remote.rs).
+    #[cfg_attr(not(feature = "remote"), allow(dead_code))]
     pub fn run_time(&self) -> f32 {
         self.cut.run_time
     }
 
     pub fn is_line_cut(&self) -> bool {
         self.line.is_some()
+    }
+
+    /// Each actor as of t, for looking at (the remote control): its name, the object it drives,
+    /// where it is in the game's frame, and its facing's yaw in degrees; and the camera's actor.
+    #[cfg_attr(not(feature = "remote"), allow(dead_code))]
+    pub fn actor_places(&self) -> (Vec<(String, Option<u32>, Option<[f32; 3]>, Option<f32>)>, Option<String>) {
+        let places = self
+            .cut
+            .actors
+            .iter()
+            .zip(&self.actors)
+            .map(|(actor, acted)| {
+                let yaw = acted.orientation.map(|q| {
+                    let f = q * Vec3::Y;
+                    (-f.x).atan2(f.y).to_degrees()
+                });
+                (actor.name.clone(), acted.object, acted.position.map(|p| p.to_array()), yaw)
+            })
+            .collect();
+        let camera = self.camera.and_then(|(eye, ..)| {
+            self.actors
+                .iter()
+                .position(|a| a.position == Some(eye))
+                .map(|i| self.cut.actors[i].name.clone())
+        });
+        (places, camera)
     }
 
     /// Whether a line cut's replies are still held: before its timer, its run time less 0.3 s.
@@ -622,7 +653,7 @@ fn bind(
             if world.0.frozen.insert(object) {
                 playing.froze.push(object);
             }
-            commands.entity(entity).insert(Acting);
+            commands.entity(entity).try_insert(Acting);
             continue;
         }
         let acts = actor
@@ -675,7 +706,7 @@ fn release(commands: &mut Commands, playing: Playing, world: &mut ScriptWorld) {
     for (actor, acted) in playing.cut.actors.iter().zip(&playing.actors) {
         let Some(entity) = acted.entity else { continue };
         if acted.figure {
-            commands.entity(entity).despawn();
+            commands.entity(entity).try_despawn();
             continue;
         }
         let back = if playing.line.is_none() || (playing.at_speaker && acted.object == Some(hero)) {
@@ -692,9 +723,9 @@ fn release(commands: &mut Commands, playing: Playing, world: &mut ScriptWorld) {
             None
         };
         let mut e = commands.entity(entity);
-        e.remove::<Acting>().insert(Released);
+        e.try_remove::<Acting>().try_insert(Released);
         if let Some(back) = back {
-            e.insert(back);
+            e.try_insert(back);
             if let Some(object) = acted.object {
                 // Kept by the world as a script's place is, so the drawn one follows.
                 world.0.placed.push(object);
@@ -812,8 +843,10 @@ fn follow_dialogue(
     if key.is_none() {
         *started = None;
     }
+    // A Skip line's cut never plays (PlayLine passes it over first, 0x007F20E5).
     if let Some((file, at, line, owner)) = current
         && line.cutscene
+        && !line.skip
         && cutscenes.playing.is_none()
         && started.as_ref() != key.as_ref()
     {
@@ -855,11 +888,28 @@ fn follow_dialogue(
     }
 }
 
-/// The conversation's replies held while a line's cut holds them.
-fn hold_replies(cutscenes: Res<Cutscenes>, mut held: ResMut<crate::dialogue::RepliesHeld>) {
+/// The conversation's replies held while a line's cut holds them; a lone empty continue taken by
+/// itself once the cut has finished (0x0068DED1; finished is ended, there being no voices yet).
+fn hold_replies(
+    mut cutscenes: ResMut<Cutscenes>,
+    mut held: ResMut<crate::dialogue::RepliesHeld>,
+    dialogue: Res<crate::dialogue::Dialogue>,
+    talks: Res<crate::dialogue::Talks>,
+    mut input: ResMut<crate::dialogue::DialogueInput>,
+) {
     let hold = cutscenes.playing.as_ref().is_some_and(Playing::holding_replies);
     if held.0 != hold {
         held.0 = hold;
+    }
+    if let Some(playing) = cutscenes.playing.as_mut()
+        && playing.line.is_some()
+        && playing.ended
+        && !playing.continued
+    {
+        playing.continued = true;
+        if dialogue.lone_continue(&talks) {
+            input.0 = Some(1);
+        }
     }
 }
 
@@ -918,7 +968,7 @@ fn prepare(
                 let clip = install.0.read(&file).and_then(|b| daolib_sys::Clip::parse(&b));
                 match clip {
                     Ok(clip) => {
-                        let handle = clip_assets.add(crate::anim::bevy_clip(&clip, &rest.0).0);
+                        let handle = clip_assets.add(crate::anim::bevy_clip_travelling(&clip, &rest.0));
                         let overlay = clip.additive || file.to_ascii_lowercase().contains("_o.");
                         Some(Clip {
                             node: graph.add_clip(handle, 1.0, graph.root),
@@ -940,7 +990,7 @@ fn prepare(
             }
             match install.0.tree_node_clip(&tree, &x.animation) {
                 Some(file) => {
-                    if let Some(node) = node_of(file, &mut *graph) {
+                    if let Some(node) = node_of(file, &mut graph) {
                         acted.clips.insert(n, node);
                     }
                 }
@@ -949,7 +999,7 @@ fn prepare(
         }
         if let Some(pose) = actor.pose {
             match install.0.tree_node_clip(&tree, &format!("pose_{pose}")) {
-                Some(file) => acted.pose = node_of(file, &mut *graph),
+                Some(file) => acted.pose = node_of(file, &mut graph),
                 None => debug!("cutscene {}: {tree} has no pose_{pose}", playing.name),
             }
         }
@@ -1123,7 +1173,7 @@ fn settle(
                     .repeat();
             }
         }
-        commands.entity(entity).remove::<Released>();
+        commands.entity(entity).try_remove::<Released>();
     }
 }
 

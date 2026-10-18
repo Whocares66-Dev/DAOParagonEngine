@@ -564,6 +564,10 @@ fn talk(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
                 .ok_or_else(|| bad(format!("{tag} has no conversation")))?
         }
     };
+    // With `line`, the conversation opens at that line, its conditions not asked.
+    if let Some(at) = param(&params, "line").and_then(Value::as_u64) {
+        world.resource_mut::<crate::dialogue::OpenAt>().0 = Some(at as u32);
+    }
     world.write_message(StartConversation {
         owner: object,
         tag: tag.to_owned(),
@@ -608,7 +612,21 @@ fn cutscene(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     if param(&params, "skip").and_then(Value::as_bool) == Some(true) {
         cutscenes.skip = true;
     }
-    Ok(cutscene_status(&cutscenes))
+    let mut status = cutscene_status(&cutscenes);
+    // With `actors` true, each actor's place as of the time shown, and the camera's actor.
+    if param(&params, "actors").and_then(Value::as_bool) == Some(true)
+        && let Some(playing) = &cutscenes.playing
+        && let Value::Object(map) = &mut status
+    {
+        let (places, camera) = playing.actor_places();
+        let actors: Vec<Value> = places
+            .into_iter()
+            .map(|(name, object, at, yaw)| json!({ "name": name, "object": object, "position": at, "yaw": yaw }))
+            .collect();
+        map.insert("actors".into(), Value::Array(actors));
+        map.insert("camera".into(), json!(camera));
+    }
+    Ok(status)
 }
 
 fn cutscene_status(cutscenes: &crate::cutscene::Cutscenes) -> Value {
