@@ -2798,6 +2798,25 @@ pub fn spawn_character(
         state.pause = Some(graph.add_clip(clips.add(bevy_clip), 1.0, graph.root));
         animated = true;
     }
+    // Its swings, casts and death from its trees, as any creature's, for the commands it is given
+    // and its death (scripting.rs).
+    let mut own_clips: HashMap<i32, (AnimationNodeIndex, f32)> = HashMap::default();
+    if let Some(appearance) = built.appearance {
+        for id in crate::scripting::SWINGS
+            .into_iter()
+            .chain(crate::scripting::CASTS)
+            .chain(crate::scripting::DEATHS)
+        {
+            let clip = install
+                .0
+                .anim_clip(appearance, built.gender, id)
+                .and_then(|f| install.0.read(&f).and_then(|b| daolib_sys::Clip::parse(&b)).ok());
+            if let Some(clip) = clip {
+                let (bevy_clip, _) = crate::anim::bevy_clip(&clip, &built.rest);
+                own_clips.insert(id, (graph.add_clip(clips.add(bevy_clip), 1.0, graph.root), clip.length));
+            }
+        }
+    }
     if animated {
         commands
             .entity(walker)
@@ -2807,7 +2826,7 @@ pub fn spawn_character(
     // creature's: its pause between them; its walk cycle is walk's, as for a click.
     if let Some(pause) = state.pause {
         commands.entity(walker).insert((
-            crate::scripting::Performer::new(pause, Default::default()),
+            crate::scripting::Performer::new(pause, own_clips.into_iter().collect()),
             bevy::animation::transition::AnimationTransitions::new(),
         ));
     }

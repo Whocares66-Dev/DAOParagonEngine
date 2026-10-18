@@ -7,7 +7,6 @@
 use crate::level::{Install, LevelName, Walker};
 use crate::walkgrid::WalkGrid;
 use bevy::asset::RenderAssetUsages;
-use bevy::camera_controller::free_camera::FreeCameraState;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
@@ -17,7 +16,9 @@ pub struct WalkPlugin;
 impl Plugin for WalkPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Route>()
-            .insert_resource(Follow(std::env::var_os("PARAGON_FOLLOW").is_some()))
+            .insert_resource(Follow(
+                std::env::var_os("PARAGON_FOLLOW").is_some() || std::env::var_os("PARAGON_NEW_GAME").is_some(),
+            ))
             .add_systems(
                 Startup,
                 (
@@ -189,7 +190,8 @@ fn click_route(
     window: Query<&Window, With<PrimaryWindow>>,
     camera: Query<(&Camera, &GlobalTransform)>,
     mut route: ResMut<Route>,
-    mut walkers: Query<(&Transform, &mut Walker), With<crate::level::Player>>,
+    mut walkers: Query<(&Transform, &mut Walker, Option<&crate::scripting::ScriptObject>), With<crate::level::Player>>,
+    mut world: ResMut<crate::scripting::ScriptWorld>,
 ) {
     let Some(grid) = grid else { return };
     if !mouse.just_pressed(MouseButton::Left) {
@@ -206,8 +208,33 @@ fn click_route(
         info!("no walkable ground under the cursor");
         return;
     };
-    // With a creature in the level, a click is where it walks to.
-    if let Ok((at, mut walker)) = walkers.single_mut() {
+    // With a creature in the level, a click is where it walks to: as the game's, a move order to the
+    // hero (what it was doing cleared, a cast cut short), carried out as the scripts' are; none for a
+    // dead hero.
+    if let Ok((at, mut walker, object)) = walkers.single_mut() {
+        if let Some(object) = object {
+            let w = &mut world.0;
+            if w.get(object.0).is_some_and(|o| o.dead) {
+                return;
+            }
+            let area = w.get(object.0).map_or(0, |o| o.area);
+            w.clear_all_commands(object.0);
+            w.add_command(
+                object.0,
+                paragon_script::CommandData {
+                    kind: paragon_script::MOVE_TO_LOCATION,
+                    ints: vec![0, 0],
+                    location: Some(paragon_script::Location {
+                        area,
+                        position: [hit.x, hit.y, at.translation.z],
+                        facing: 0.0,
+                    }),
+                    ..paragon_script::CommandData::default()
+                },
+            );
+            route.start = None;
+            return;
+        }
         match grid.0.find_path(at.translation.truncate(), hit) {
             Some(path) => {
                 route.path = path.clone();
@@ -371,22 +398,29 @@ fn toggle_follow(keys: Res<ButtonInput<KeyCode>>, mut following: ResMut<Follow>)
 /// camera sits: four metres back and two and a half up, at its chest. The free camera rests meanwhile.
 fn follow(
     following: Res<Follow>,
-    walkers: Query<&GlobalTransform, (With<Walker>, With<crate::level::Player>)>,
-    mut cameras: Query<(&mut Transform, Option<&mut FreeCameraState>), With<Camera3d>>,
+    walkers: Query<(Entity, &GlobalTransform), (With<Walker>, With<crate::level::Player>)>,
+    mut cameras: Query<&mut Transform, With<Camera3d>>,
+    mut last: Local<Option<(Entity, Vec3)>>,
 ) {
-    let Ok(walker) = walkers.single() else { return };
-    for (mut camera, state) in &mut cameras {
-        if let Some(mut state) = state {
-            state.enabled = !following.0;
-        }
-        if !following.0 {
-            continue;
-        }
-        let at = walker.translation();
-        // The model's +y (its local frame is the game's), taken to Bevy's space by its global turn.
-        let ahead = walker.rotation() * Vec3::Y;
-        let ahead = Vec3::new(ahead.x, 0.0, ahead.z).normalize_or(Vec3::NEG_Z);
-        let eye = at - ahead * 4.0 + Vec3::Y * 2.5;
-        *camera = Transform::from_translation(eye).looking_at(at + Vec3::Y * 1.5, Vec3::Y);
+    // The camera moves with the creature walked, kept where it is from it, the view the player's
+    // own (the free camera turns it), as the game's camera follows the party's leader. A creature
+    // drawn anew (an area entered, the hero redrawn) is taken up where it is.
+    let Ok((entity, walker)) = walkers.single() else {
+        *last = None;
+        return;
+    };
+    let at = walker.translation();
+    let moved = match *last {
+        Some((e, was)) if e == entity => at - was,
+        _ => Vec3::ZERO,
+    };
+    *last = Some((entity, at));
+    // More than a walk's step in a frame is a jump (a creature drawn anew reads its place a frame
+    // late): not followed; an area transition places the camera itself.
+    if !following.0 || moved == Vec3::ZERO || moved.length() > 3.0 {
+        return;
+    }
+    for mut camera in &mut cameras {
+        camera.translation += moved;
     }
 }
