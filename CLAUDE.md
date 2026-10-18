@@ -31,7 +31,7 @@ crates/script/      paragon-script: the game's script virtual machine (dev/plan.
 tools/build.ps1     cargo inside Visual Studio's x64 environment (tools/env.ps1: CMake, Ninja and cl for build.rs)
 tools/check.ps1     rustfmt, clippy with warnings as errors, the tests: before a merge
 tools/paragon_mcp.py  the remote control as MCP tools (.mcp.json's "paragon"): launch, screenshot, camera, creatures,
-                    command, event, talk, dialogue, choose, pause, trace
+                    command, event, talk, dialogue, choose, pause, trace, cutscene
 dev/                the study (FEASIBILITY.md); plan.md, the behaviour and scripting engine's plan; BASELINE.md, the
                     engine read whole by subsystem and Paragon counted against it
 scratch/            ignored: extracted files, screenshots
