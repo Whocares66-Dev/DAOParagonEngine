@@ -60,6 +60,8 @@ struct DaoStatic {
 @group(constants::MATERIAL_BIND_GROUP) @binding(8) var specular_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(9) var emissive_texture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(10) var emissive_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(11) var reflection_texture: texture_cube<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(12) var reflection_sampler: sampler;
 
 // What a light adds: diffuse in xyz of the first, the highlight in the second. The game's
 // highlight counts only where the surface faces the light (its cmp on N.L).
@@ -172,7 +174,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let s = saturate((edge - start) / (1.0 - start));
     let rim = s * s * (3.0 - 2.0 * s) * material.falloff.w;
 
-    let reflection = vec3<f32>(0.0) * material.misc.y; // the probe's cube, black until bound
+    // The room probe's cube by the eye reflected about the normal in the level's axes (Bevy's
+    // (x, y, z) is the game's (x, -z, y)), at a picture of (1 - exponent / 255) x 9 (Static1's and
+    // Prop1's texldl), times mml_fSpecularReflectionMult.
+    let n_game = vec3<f32>(n.x, -n.z, n.y);
+    let v_game = vec3<f32>(v.x, -v.z, v.y);
+    let r_game = 2.0 * dot(n_game, v_game) * n_game - v_game;
+    let lod = (1.0 - exponent / 255.0) * 9.0;
+    let reflection = textureSampleLevel(reflection_texture, reflection_sampler, r_game, lod).rgb * material.misc.y;
     let total_specular = (specular * shadow * max(lightmap.a, 0.2)) * 3.0 + reflection;
 
     var colour = total_specular * mask.rgb * rim + total_diffuse * decal.rgb;

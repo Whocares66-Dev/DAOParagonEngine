@@ -199,6 +199,10 @@ pub struct DaoStatic {
     #[texture(9)]
     #[sampler(10)]
     pub emissive_mask: Handle<Image>,
+    /// The object's room probe's reflection cube (smpCubemap0).
+    #[texture(11, dimension = "cube")]
+    #[sampler(12)]
+    pub reflection: Handle<Image>,
     pub alpha_mode: AlphaMode,
 }
 

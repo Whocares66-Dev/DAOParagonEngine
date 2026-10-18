@@ -602,6 +602,7 @@ impl Loader<'_> {
                 *row = Vec4::from_array(*v);
             }
         }
+        let reflection = self.probe_cube(lighting);
         let handle = self.statics.add(DaoStatic {
             params,
             decal,
@@ -609,6 +610,7 @@ impl Loader<'_> {
             normal_map,
             specular_mask,
             emissive_mask,
+            reflection,
             alpha_mode: variant.alpha_mode(),
         });
         self.cache.statics.insert(cache_key, handle.clone());
