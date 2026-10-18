@@ -2015,6 +2015,8 @@ impl Drawing<'_, '_, '_, '_> {
         let entity = self.place(format!("placeable {}", placed.template), placed);
         let lighting = self.lighting_at(placed.at);
         let mut own = Assembly::default();
+        // Its nodes animated by it (a door's leaf, a chest's lid: rigid nodes its state's clips move,
+        // doors.rs), their rest translations kept for the clips' offsets.
         let drawn = spawn_model_tree(
             self.loader,
             self.commands,
@@ -2022,10 +2024,13 @@ impl Drawing<'_, '_, '_, '_> {
             entity,
             &model,
             &lighting,
-            None,
+            Some(entity),
             &mut own,
             true,
         );
+        self.commands
+            .entity(entity)
+            .insert(crate::doors::PlaceableRest(own.translations.clone()));
         Some((entity, drawn))
     }
 

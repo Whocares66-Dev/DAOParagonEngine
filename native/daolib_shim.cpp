@@ -3047,6 +3047,25 @@ extern "C"
         return character->gender;
     }
 
+    int dl_anim_clip_in_tree(const dl_index *index, const char *tree, int32_t animation, char *out, size_t capacity)
+    {
+        return Guard([&]() -> int {
+            const auto *animations = MergedOf(index, 0);
+            const core::anb::Tree *found = TreeNamed(index, tree);
+            if (animations == nullptr || found == nullptr)
+                return 0;
+            const core::anb::Tree *trees[] = {found};
+            const auto clip = core::anb::ClipOf(*animations, animation, trees, false);
+            if (!clip || clip->node == nullptr || clip->node->file.empty())
+                return 0;
+            const auto file = Utf8(clip->node->file);
+            if (file.size() + 1 > capacity)
+                return 0;
+            std::memcpy(out, file.c_str(), file.size() + 1);
+            return 1;
+        });
+    }
+
     int dl_anim_clip(const dl_index *index, int32_t appearance, int32_t gender, int32_t animation, char *out,
                      size_t capacity)
     {

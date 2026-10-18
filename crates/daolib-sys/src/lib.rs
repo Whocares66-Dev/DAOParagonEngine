@@ -415,6 +415,13 @@ pub mod ffi {
         pub fn dl_character_is_parts(character: *const Character) -> i32;
         pub fn dl_character_appearance(character: *const Character) -> i32;
         pub fn dl_character_gender(character: *const Character) -> i32;
+        pub fn dl_anim_clip_in_tree(
+            index: *const Index,
+            tree: *const c_char,
+            animation: i32,
+            out: *mut c_char,
+            capacity: usize,
+        ) -> i32;
         pub fn dl_anim_clip(
             index: *const Index,
             appearance: i32,
@@ -1491,6 +1498,15 @@ impl Index {
 
     /// An animation's clip file for a creature of an appearance and gender (core's anb::ClipOf over
     /// the trees apr_base gives it; the order they are looked in is provisional, the shim says).
+    /// An animation's clip file in one named tree (a placeable's BlendTree), without the
+    /// Replacement fallback.
+    pub fn anim_clip_in_tree(&self, tree: &str, animation: i32) -> Option<String> {
+        let tree = c_text(tree).ok()?;
+        let mut buffer = [0 as c_char; 256];
+        (unsafe { ffi::dl_anim_clip_in_tree(self.0, tree.as_ptr(), animation, buffer.as_mut_ptr(), buffer.len()) } != 0)
+            .then(|| text(buffer.as_ptr()))
+    }
+
     pub fn anim_clip(&self, appearance: i32, gender: i32, animation: i32) -> Option<String> {
         let mut buffer = [0 as c_char; 256];
         (unsafe { ffi::dl_anim_clip(self.0, appearance, gender, animation, buffer.as_mut_ptr(), buffer.len()) } != 0)

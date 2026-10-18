@@ -103,7 +103,13 @@ fn status(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
     let talking = world.resource::<Dialogue>().is_playing();
     // sf-creatures: the scripts' game mode (GM_*: 2 GM_DEAD once the party is dead).
     let mode = world.resource::<ScriptWorld>().0.interface.game_mode;
-    Ok(json!({ "seconds": elapsed, "paused": paused, "area": area, "conversation": talking, "gameMode": mode }))
+    // A conversation's participants, whose update stops (World.frozen).
+    let mut frozen: Vec<u32> = world.resource::<ScriptWorld>().0.frozen.iter().copied().collect();
+    frozen.sort_unstable();
+    Ok(
+        json!({ "seconds": elapsed, "paused": paused, "area": area, "conversation": talking, "gameMode": mode,
+        "frozen": frozen }),
+    )
 }
 
 /// Quits, as closing the window does.

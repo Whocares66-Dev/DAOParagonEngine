@@ -134,18 +134,22 @@ pub fn use_object(world: &mut ScriptWorld, install: &daolib_sys::Index, object: 
         .get(object)
         .and_then(|o| placeable_action(install, &o.resref, o.state.get("placeable_state").copied().unwrap_or(0)))
         .unwrap_or(0);
-    // The order runs EVENT_TYPE_PLACEABLE_ONCLICK (78) at once on the user's own script, object 0
-    // the placeable (lib-agent-2's reading of Orders::UseObject).
+    // The order runs EVENT_TYPE_PLACEABLE_ONCLICK (78) at once on the user's own script (lib-agent-2's
+    // reading of Orders::UseObject), the event's target the placeable and its creator the user:
+    // player_core passes it on to its target (SignalEvent(GetEventTarget(ev), ev)).
     let mut click = paragon_script::EventData::new(78);
-    click.target = user;
+    click.target = object;
     click.creator = user;
     click.objects = vec![object];
     let at = world.0.now;
-    world.0.queue(paragon_script::Queued {
-        at,
-        event: click,
-        script: None,
-    });
+    world.0.queue_to(
+        user,
+        paragon_script::Queued {
+            at,
+            event: click,
+            script: None,
+        },
+    );
     world.0.clear_all_commands(user);
     world.0.add_command(
         user,

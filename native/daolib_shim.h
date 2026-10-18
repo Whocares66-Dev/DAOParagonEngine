@@ -384,6 +384,9 @@ extern "C"
     // appearance (a female's "_fem" tree where there is one). The order the engine looks in its
     // trees is not read: the overrides first, then ModelTree, MovementTree, OverlayTree, then the
     // combat trees. 1 with the file in `out`, 0 for none.
+    // An animation's clip file in one named tree (a placeable's BlendTree), without the
+    // Replacement fallback (placeables take none: a missing node plays nothing); 0 for none.
+    int dl_anim_clip_in_tree(const dl_index *index, const char *tree, int32_t animation, char *out, size_t capacity);
     int dl_anim_clip(const dl_index *index, int32_t appearance, int32_t gender, int32_t animation, char *out,
                      size_t capacity);
     // A full-face helmet's eyes for an eyes model (core's FullFaceEyes).
