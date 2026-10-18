@@ -1472,6 +1472,23 @@ extern "C"
         });
     }
 
+    int dl_gff3_float(const dl_gff3 *gff, const char *path, double *out)
+    {
+        return Guard([&]() -> int {
+            const auto at = gff->Find(path);
+            if (!at)
+                return 0;
+            const auto &[s, label] = *at;
+            if (auto f = s.Get<float>(label))
+                *out = *f;
+            else if (auto d = s.Get<double>(label))
+                *out = *d;
+            else
+                return 0;
+            return 1;
+        });
+    }
+
     // -- Table cells
 
 } // extern "C"

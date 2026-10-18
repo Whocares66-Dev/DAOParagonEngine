@@ -38,6 +38,10 @@ pub struct MaterialDefinitions(pub Arc<Materials>);
 #[derive(Resource)]
 pub struct LevelName(pub String);
 
+/// The area being shown, when the name given was an area's: what it places is spawned on its level.
+#[derive(Resource)]
+pub struct AreaToShow(pub Option<crate::area::Area>);
+
 /// The level's root: everything read is under it, turned from the game's Z up to Bevy's Y up.
 #[derive(Component)]
 pub struct LevelRoot;
@@ -1349,6 +1353,222 @@ fn spawn_model_tree(
     drawn
 }
 
+/// What a creature was drawn with.
+struct Creature {
+    /// Its models, the skeleton first.
+    models: Vec<String>,
+    /// Its row of apr_base, when it is a template.
+    appearance: Option<i32>,
+    drawn: usize,
+}
+
+/// A creature spawned under `parent`: a template (`<file>.utc`) assembled from its parts
+/// (character.rs: its skeleton, pieces, head morph with its tints, offsets and parameters, and its
+/// weapons sheathed), or any other name as one model. Its skeleton's nodes are driven by
+/// `animated_by`'s clips, where there is one.
+#[allow(clippy::too_many_arguments)]
+fn spawn_creature(
+    loader: &mut Loader,
+    commands: &mut Commands,
+    bindposes: &mut Assets<SkinnedMeshInverseBindposes>,
+    parent: Entity,
+    file: &str,
+    lighting: &ObjectLighting,
+    animated_by: Option<Entity>,
+) -> Creature {
+    let install = loader.install;
+    // A creature's template (PARAGON_CHARACTER naming a .utc) is assembled from its parts; any
+    // other name is one model.
+    let mut assembly = Assembly::default();
+    let mut appearance = None;
+    let mut weapons: Vec<(String, String, f32)> = Vec::new();
+    let mut models = vec![file.to_owned()];
+    if install.read(&format!("{file}.utc")).is_ok() {
+        match crate::character::assemble(install, file) {
+            Ok(parts) => {
+                info!("{file}: {parts:?}");
+                appearance = parts.appearance;
+                weapons = parts.weapons.clone();
+                models = parts.skeleton.into_iter().chain(parts.pieces).collect();
+                if let Some(head) = parts.head {
+                    // The morph's tints by the part they colour: by the part's name, as lib-agent read
+                    // the slots (0 skin for the head, 2 eyes, 3 hair).
+                    for part in head.parts.iter().filter(|p| !p.is_empty()) {
+                        let lower = part.to_ascii_lowercase();
+                        let slot = if lower.contains("_har_") {
+                            3
+                        } else if lower.contains("_uem_") {
+                            2
+                        } else if lower.contains("_uhm_") || lower.contains("_uhf_") || lower.contains("_hed_") {
+                            0
+                        } else {
+                            continue;
+                        };
+                        if let Some(name) = head.tints.get(slot).filter(|t| !t.is_empty())
+                            && let Ok(tint) = install.read(&format!("{name}.tnt")).and_then(|b| convert::tint(&b))
+                        {
+                            assembly.tints.insert(lower, tint);
+                        }
+                    }
+                    assembly.offsets = head
+                        .bones
+                        .iter()
+                        .map(|(name, at)| (name.to_ascii_lowercase(), Vec3::from_array(*at)))
+                        .collect();
+                    assembly.parameters = head
+                        .parameters
+                        .into_iter()
+                        .map(|(name, p)| (name.to_ascii_lowercase(), p))
+                        .collect();
+                    models.extend(head.parts.into_iter().filter(|p| !p.is_empty()));
+                    assembly.places = head
+                        .meshes
+                        .into_iter()
+                        .map(|(name, places)| (name.to_ascii_lowercase(), places))
+                        .collect();
+                }
+            }
+            Err(e) => warn!("{file}: {e}"),
+        }
+    }
+    let mut drawn = 0;
+    for (i, model) in models.iter().enumerate() {
+        drawn += spawn_model_tree(
+            loader,
+            commands,
+            bindposes,
+            parent,
+            model,
+            lighting,
+            animated_by,
+            &mut assembly,
+            i == 0,
+        );
+    }
+    // Weapons, sheathed: each model's tree under the body's prop node it hangs from.
+    for (weapon, prop, push) in &weapons {
+        let Some(&node) = assembly.bones.get(prop) else {
+            warn!("{weapon}: the body has no {prop}");
+            continue;
+        };
+        // The push along the creature's +y, in the node's own frame, a translation only.
+        let turn = assembly
+            .rest
+            .get(prop)
+            .map_or(Quat::IDENTITY, |m| m.to_scale_rotation_translation().1);
+        let node = commands
+            .spawn((
+                Name::new(format!("{weapon} sheathed")),
+                Transform::from_translation(turn.inverse() * Vec3::Y * *push),
+                Visibility::default(),
+                ChildOf(node),
+            ))
+            .id();
+        let mut own = Assembly::default();
+        drawn += spawn_model_tree(
+            loader, commands, bindposes, node, weapon, lighting, None, &mut own, true,
+        );
+    }
+    Creature {
+        models,
+        appearance,
+        drawn,
+    }
+}
+
+/// What the area places, on its level: its placeables by their models and its active creatures
+/// assembled from their templates, standing at rest (no clip drives them yet), each where the
+/// area puts it and turned as it says, in the level's (the game's) space.
+#[allow(clippy::too_many_arguments)]
+pub fn spawn_area(
+    mut commands: Commands,
+    install: Res<Install>,
+    definitions: Res<MaterialDefinitions>,
+    defaults: Res<DefaultTextures>,
+    light: Res<AreaLight>,
+    look: Res<AreaLook>,
+    shown: Res<AreaToShow>,
+    roots: Query<Entity, With<LevelRoot>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut standard: ResMut<Assets<StandardMaterial>>,
+    mut statics: ResMut<Assets<DaoStatic>>,
+    mut images: ResMut<Assets<Image>>,
+    mut bindposes: ResMut<Assets<SkinnedMeshInverseBindposes>>,
+) {
+    let (Some(area), Ok(root)) = (&shown.0, roots.single()) else {
+        return;
+    };
+    let mut loader = Loader {
+        install: &install.0,
+        definitions: &definitions.0,
+        meshes: &mut meshes,
+        standard: &mut standard,
+        statics: &mut statics,
+        images: &mut images,
+        defaults: &defaults,
+        lamps: Vec::new(),
+        probes: Vec::new(),
+        look: *look,
+        cache: Cache::default(),
+    };
+    let lighting = ObjectLighting {
+        lamps: Vec::new(),
+        ambient: light.ambient,
+        probe: None,
+    };
+    let place = |commands: &mut Commands, name: String, at: &crate::area::Placed| {
+        commands
+            .spawn((
+                Name::new(name),
+                Transform::from_translation(at.at).with_rotation(at.turn),
+                Visibility::default(),
+                ChildOf(root),
+            ))
+            .id()
+    };
+    let (mut placeables, mut drawn) = (0, 0);
+    for placed in area.placeables.iter().filter(|p| p.active) {
+        let Some(model) = crate::area::placeable_model(&install.0, &placed.template) else {
+            warn!("placeable {}: no model", placed.template);
+            continue;
+        };
+        let entity = place(&mut commands, format!("placeable {}", placed.template), placed);
+        let mut own = Assembly::default();
+        drawn += spawn_model_tree(
+            &mut loader,
+            &mut commands,
+            &mut bindposes,
+            entity,
+            &model,
+            &lighting,
+            None,
+            &mut own,
+            true,
+        );
+        placeables += 1;
+    }
+    let mut creatures = 0;
+    for placed in area.creatures.iter().filter(|c| c.active) {
+        debug!("creature {} at {:?}", placed.template, placed.at);
+        let entity = place(&mut commands, format!("creature {}", placed.template), placed);
+        let built = spawn_creature(
+            &mut loader,
+            &mut commands,
+            &mut bindposes,
+            entity,
+            &placed.template,
+            &lighting,
+            None,
+        );
+        drawn += built.drawn;
+        creatures += 1;
+    }
+    info!(
+        "area {}: {placeables} placeables and {creatures} creatures placed, {drawn} meshes",
+        area.tag
+    );
+}
+
 /// A creature to walk the level with, at the start: PARAGON_CHARACTER's model (a man in heavy
 /// armour, hm_arm_hvya_0, unless said), at PARAGON_START ("x,y" in the level) or the walkable cell
 /// nearest the grid's middle, with PARAGON_WALK's clip as its walk cycle (mov.walkf.ani, the
@@ -1415,66 +1635,26 @@ pub fn spawn_character(
             ChildOf(root),
         ))
         .id();
-    // A creature's template (PARAGON_CHARACTER naming a .utc) is assembled from its parts; any
-    // other name is one model.
-    let mut assembly = Assembly::default();
-    let mut appearance = None;
-    let mut weapons: Vec<(String, String, f32)> = Vec::new();
-    let mut models = vec![file.clone()];
-    if install.0.read(&format!("{file}.utc")).is_ok() {
-        match crate::character::assemble(&install.0, &file) {
-            Ok(parts) => {
-                info!("{file}: {parts:?}");
-                appearance = parts.appearance;
-                weapons = parts.weapons.clone();
-                models = parts.skeleton.into_iter().chain(parts.pieces).collect();
-                if let Some(head) = parts.head {
-                    // The morph's tints by the part they colour: by the part's name, as lib-agent read
-                    // the slots (0 skin for the head, 2 eyes, 3 hair).
-                    for part in head.parts.iter().filter(|p| !p.is_empty()) {
-                        let lower = part.to_ascii_lowercase();
-                        let slot = if lower.contains("_har_") {
-                            3
-                        } else if lower.contains("_uem_") {
-                            2
-                        } else if lower.contains("_uhm_") || lower.contains("_uhf_") || lower.contains("_hed_") {
-                            0
-                        } else {
-                            continue;
-                        };
-                        if let Some(name) = head.tints.get(slot).filter(|t| !t.is_empty())
-                            && let Ok(tint) = install.0.read(&format!("{name}.tnt")).and_then(|b| convert::tint(&b))
-                        {
-                            assembly.tints.insert(lower, tint);
-                        }
-                    }
-                    assembly.offsets = head
-                        .bones
-                        .iter()
-                        .map(|(name, at)| (name.to_ascii_lowercase(), Vec3::from_array(*at)))
-                        .collect();
-                    assembly.parameters = head
-                        .parameters
-                        .into_iter()
-                        .map(|(name, p)| (name.to_ascii_lowercase(), p))
-                        .collect();
-                    models.extend(head.parts.into_iter().filter(|p| !p.is_empty()));
-                    assembly.places = head
-                        .meshes
-                        .into_iter()
-                        .map(|(name, places)| (name.to_ascii_lowercase(), places))
-                        .collect();
-                }
-            }
-            Err(e) => warn!("{file}: {e}"),
-        }
-    }
+    let lighting = ObjectLighting {
+        lamps: Vec::new(),
+        ambient: area.ambient,
+        probe: None,
+    };
+    let built = spawn_creature(
+        &mut loader,
+        &mut commands,
+        &mut bindposes,
+        walker,
+        &file,
+        &lighting,
+        Some(walker),
+    );
     let mut state = Walker::default();
     match walk {
         Ok(clip) => {
             // The skeleton's rest translations, for the clip's deltas.
             let rest: bevy::platform::collections::HashMap<String, Vec3> = loader
-                .model(&models[0])
+                .model(built.models.first().map_or(file.as_str(), String::as_str))
                 .map(|m| {
                     m.nodes()
                         .iter()
@@ -1498,7 +1678,8 @@ pub fn spawn_character(
     }
     // The appearance's speeds (apr_base): the template's, else PARAGON_APPEARANCE's, else 1, the
     // humanoids'.
-    let appearance: i32 = appearance
+    let appearance: i32 = built
+        .appearance
         .or_else(|| std::env::var("PARAGON_APPEARANCE").ok().and_then(|s| s.parse().ok()))
         .unwrap_or(1);
     let speed_of = |column: &str| {
@@ -1517,60 +1698,9 @@ pub fn spawn_character(
         state.walk_speed, state.clip_speed
     );
     commands.entity(walker).insert(state);
-    let lighting = ObjectLighting {
-        lamps: Vec::new(),
-        ambient: area.ambient,
-        probe: None,
-    };
-    let mut drawn = 0;
-    for (i, model) in models.iter().enumerate() {
-        drawn += spawn_model_tree(
-            &mut loader,
-            &mut commands,
-            &mut bindposes,
-            walker,
-            model,
-            &lighting,
-            Some(walker),
-            &mut assembly,
-            i == 0,
-        );
-    }
-    // Weapons, sheathed: each model's tree under the body's prop node it hangs from.
-    for (weapon, prop, push) in &weapons {
-        let Some(&node) = assembly.bones.get(prop) else {
-            warn!("{weapon}: the body has no {prop}");
-            continue;
-        };
-        // The push along the creature's +y, in the node's own frame, a translation only.
-        let turn = assembly
-            .rest
-            .get(prop)
-            .map_or(Quat::IDENTITY, |m| m.to_scale_rotation_translation().1);
-        let node = commands
-            .spawn((
-                Name::new(format!("{weapon} sheathed")),
-                Transform::from_translation(turn.inverse() * Vec3::Y * *push),
-                Visibility::default(),
-                ChildOf(node),
-            ))
-            .id();
-        let mut own = Assembly::default();
-        drawn += spawn_model_tree(
-            &mut loader,
-            &mut commands,
-            &mut bindposes,
-            node,
-            weapon,
-            &lighting,
-            None,
-            &mut own,
-            true,
-        );
-    }
     info!(
-        "character {file} at {at:?}: {} models, {} weapons, {drawn} meshes",
-        models.len(),
-        weapons.len()
+        "character {file} at {at:?}: {} models, {} meshes",
+        built.models.len(),
+        built.drawn
     );
 }

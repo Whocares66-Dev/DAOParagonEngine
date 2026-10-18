@@ -230,6 +230,7 @@ pub mod ffi {
         pub fn dl_gff3_text(gff: *const Gff3, path: *const c_char, out: *mut c_char, capacity: usize) -> i32;
         pub fn dl_gff3_int(gff: *const Gff3, path: *const c_char, out: *mut i64) -> i32;
         pub fn dl_gff3_count(gff: *const Gff3, path: *const c_char) -> u32;
+        pub fn dl_gff3_float(gff: *const Gff3, path: *const c_char, out: *mut f64) -> i32;
         pub fn dl_table_cell(
             index: *const Index,
             table: *const c_char,
@@ -1281,6 +1282,12 @@ impl Gff3 {
 
     pub fn count(&self, path: &str) -> u32 {
         c_text(path).map_or(0, |p| unsafe { ffi::dl_gff3_count(self.0, p.as_ptr()) })
+    }
+
+    pub fn float(&self, path: &str) -> Option<f64> {
+        let p = c_text(path).ok()?;
+        let mut out = 0f64;
+        (unsafe { ffi::dl_gff3_float(self.0, p.as_ptr(), &mut out) } != 0).then_some(out)
     }
 }
 

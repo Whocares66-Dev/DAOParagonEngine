@@ -8,6 +8,7 @@
 //! PARAGON_SIZE="w,h" sizes the window, to match a picture of the game's).
 
 mod anim;
+mod area;
 mod character;
 mod convert;
 mod grade;
@@ -42,6 +43,22 @@ fn main() -> AppExit {
             eprintln!("no install read at {}: {e}", game.display());
             return AppExit::error();
         }
+    };
+
+    // An area (`<name>.are`) is shown on its level, with what it places; any other name is a level.
+    let (level, area) = match area::Area::read(&index, &level) {
+        Ok(area) => {
+            info!(
+                "area {}: level {}, {} creatures, {} placeables, {} waypoints",
+                area.tag,
+                area.layout,
+                area.creatures.len(),
+                area.placeables.len(),
+                area.waypoints.len()
+            );
+            (area.layout.to_ascii_lowercase(), Some(area))
+        }
+        Err(_) => (level, None),
     };
 
     let materials = match Materials::open(&game) {
@@ -95,7 +112,8 @@ fn main() -> AppExit {
         ambient: level::ambient_override(),
     })
     .insert_resource(ClearColor(Color::srgb(0.35, 0.45, 0.6)))
-    .add_systems(Startup, (level::spawn_level, spawn_camera).chain())
+    .insert_resource(level::AreaToShow(area))
+    .add_systems(Startup, (level::spawn_level, level::spawn_area, spawn_camera).chain())
     .add_systems(
         Update,
         screenshot_and_quit.run_if(|| std::env::var_os("PARAGON_SCREENSHOT").is_some()),
