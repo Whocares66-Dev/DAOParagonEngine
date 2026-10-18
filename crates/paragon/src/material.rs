@@ -318,16 +318,39 @@ impl Material for DaoCharacter {
     fn alpha_mode(&self) -> AlphaMode {
         self.alpha_mode
     }
+
+    /// A blended part writes depth as it blends (Character_alpha.sta: DS_ZWRITEENABLE with
+    /// DS_ALPHABLENDENABLE), so a robe's folds hide one another as they do opaque.
+    fn specialize(
+        _pipeline: &bevy::pbr::MaterialPipeline,
+        descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
+        _layout: &bevy::mesh::MeshVertexBufferLayoutRef,
+        key: bevy::pbr::MaterialPipelineKey<Self>,
+    ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
+        use bevy::pbr::MeshPipelineKey;
+        if key.mesh_key.intersection(MeshPipelineKey::BLEND_RESERVED_BITS) == MeshPipelineKey::BLEND_ALPHA
+            && let Some(depth) = descriptor.depth_stencil.as_mut()
+        {
+            depth.depth_write_enabled = Some(true);
+        }
+        Ok(())
+    }
 }
 
 /// Which of the game's character shaders draws a pixel shader (in lower case): 0 Ch1ArmTnt,
-/// 1 Ch1NoTnt.
+/// 1 Ch1NoTnt, each also as its Ch1Alph twin, which differs only in taking the decal's alpha
+/// times the opacity as its alpha (Ch1AlphArmTnt.psh against Ch1ArmTnt.psh), blended.
 pub fn character_variant(pixel_shader: &str) -> Option<u8> {
     match pixel_shader {
-        "ch1armtnt.psh" => Some(0),
-        "ch1notnt.psh" => Some(1),
+        "ch1armtnt.psh" | "ch1alpharmtnt.psh" => Some(0),
+        "ch1notnt.psh" | "ch1alphnotnt.psh" => Some(1),
         _ => None,
     }
+}
+
+/// Whether a character pixel shader blends by the decal's alpha (a Ch1Alph one).
+pub fn character_blends(pixel_shader: &str) -> bool {
+    pixel_shader.starts_with("ch1alph")
 }
 
 /// Reads a material object's "x y z w" vector parameter.

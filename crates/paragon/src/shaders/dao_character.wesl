@@ -269,5 +269,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let kept = max(min(exp(-d2 * material.fog_colour.w), 1.0), material.fog.x);
         colour = material.fog_colour.rgb + kept * (colour - material.fog_colour.rgb);
     }
+    // Ch1Alph's alpha: the decal's times the opacity, blended; the state's alpha test drops
+    // what is wholly clear.
+    if (material.variant.z > 0.5) {
+        let alpha = decal.a * material.misc.x;
+        if (alpha <= 0.0) { discard; }
+        return vec4<f32>(gamma_to_linear(colour), alpha);
+    }
     return vec4<f32>(gamma_to_linear(colour), material.misc.x);
 }

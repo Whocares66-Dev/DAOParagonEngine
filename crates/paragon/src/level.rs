@@ -646,7 +646,11 @@ impl Loader<'_> {
             specular_mask,
             noise: self.defaults.black.clone(),
             reflection,
-            alpha_mode: AlphaMode::Opaque,
+            alpha_mode: if crate::material::character_blends(&object.pixel_shader) {
+                AlphaMode::Blend
+            } else {
+                AlphaMode::Opaque
+            },
         })
     }
 
@@ -716,6 +720,11 @@ impl Loader<'_> {
             params.misc.y = reflection;
         }
         params.variant.x = f32::from(crate::material::character_variant(&object.pixel_shader).unwrap_or(0));
+        params.variant.z = if crate::material::character_blends(&object.pixel_shader) {
+            1.0
+        } else {
+            0.0
+        };
         if let Some((direction, colour)) = self.look.sun {
             params.sun_direction = bevy_space(direction).normalize_or_zero().extend(1.0);
             params.sun_color = colour.extend(1.0);
