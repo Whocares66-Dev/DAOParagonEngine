@@ -2123,12 +2123,13 @@ pub fn spawn_area(
             script: None,
         });
         commands.entity(entity).insert(crate::scripting::ScriptObject(object));
+        crate::scripting::give_template_items(&mut world.0, &install.0, object, &placed.template);
         if !placed.active {
             commands.entity(entity).insert(Visibility::Hidden);
         }
-        // A humanoid (an assembled part's race and gender prefix, "hm_", "ef_") stands about.
-        let Some(skeleton) = built.models.first() else { continue };
-        if skeleton.as_bytes().get(2) != Some(&b'_') || built.appearance.is_none() {
+        // Animated by its trees, a humanoid or not (the rat, the wolves, the wisps), where it has
+        // a skeleton and an appearance.
+        if built.models.is_empty() || built.appearance.is_none() {
             continue;
         }
         let ambient_on = placed
@@ -2157,9 +2158,11 @@ pub fn spawn_area(
         };
         let mut chosen = vec![pause];
         let mut ids = vec![1];
-        // The walk cycle, for the moves its commands ask (the humanoid walk; a creature's own walk
-        // by its movement tree is not looked up yet), kept apart from the animations by row.
-        let walk = make("mov.walkf.ani".to_owned());
+        // The walk cycle, for the moves its commands ask: its trees' walkf (anim_base row 56),
+        // else the humanoid one; kept apart from the animations by row.
+        let walk = clip_of(56)
+            .and_then(&mut make)
+            .or_else(|| make("mov.walkf.ani".to_owned()));
         // S5: the swings of its attack commands (scripting.rs), anim_combat's Attack v1 and Miss
         // v1; the rows the engine picks by the results (0x0069F530) are not read yet.
         // S5: the conjures and casts of its abilities (scripting.rs, "S5: abilities").

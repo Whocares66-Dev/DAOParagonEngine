@@ -415,6 +415,15 @@ struct InstallData<'a> {
 /// script.ldf's `GENDER_FEMALE`.
 const GENDER_FEMALE: i32 = 2;
 
+/// A creature given its template's items as its spawn gives them (paragon_script's
+/// give_template_items): its weapons and armour equipped, its backpack's. No script runs.
+pub fn give_template_items(world: &mut World, install: &daolib_sys::Index, creature: u32, utc: &str) {
+    let data = InstallData::new(install, None);
+    let mut functions = paragon_script::Functions::new(world);
+    functions.data = Some(&data);
+    paragon_script::give_template_items(&mut functions, creature, utc);
+}
+
 impl<'a> InstallData<'a> {
     fn new(install: &'a daolib_sys::Index, talks: Option<&'a crate::dialogue::Talks>) -> Self {
         Self {
