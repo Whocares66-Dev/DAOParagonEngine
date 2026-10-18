@@ -456,6 +456,9 @@ extern "C"
     int dl_conversation_line_has_cutscene(const dl_conversation *conversation, uint32_t at);
     uint32_t dl_conversation_child_count(const dl_conversation *conversation, uint32_t at);
     uint32_t dl_conversation_child(const dl_conversation *conversation, uint32_t at, uint32_t child);
+    // The conversation's voice bank (ConversationVOBank, 12004): the FMOD project and sample bank its
+    // lines' voice is in, `<bank>/VO/<strref>_m` (DAOLib dev/PARAGON_AUDIO.md); empty where it has none.
+    const char *dl_conversation_voice_bank(const dl_conversation *conversation);
     uint32_t dl_conversation_start_count(const dl_conversation *conversation);
     uint32_t dl_conversation_start(const dl_conversation *conversation, uint32_t at);
 

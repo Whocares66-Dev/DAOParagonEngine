@@ -8,7 +8,7 @@ The large pieces between Paragon and the game, as of 2026-10-18, in the order th
 |---|---|---|---|---|
 | Visual effects: particles, crust effects (the wisps), spells' conjure, cast, projectile and impact, fires, auras | #28 | nothing drawn | PARAGON_VFX.md, EFFECTS.md and the core reader on gh-181-vfx (#181) | subagent |
 | Cutscenes: script cutscenes, conversations' line cuts, stage cameras, letterbox | #29 | not played; the .cut read through the shim | CUTSCENES.md; curves on gh-184-cutscene-curves (#184); ConversationLine's stage fields (#179) | subagent |
-| Sound: voice, music, ambience, effects and interface sounds (FMOD Ex banks); lip-sync after | #30 | none | not yet read: the bank formats and the engine's triggers | subagent (reading and a plan first) |
+| Sound: voice, music, ambience, effects and interface sounds (FMOD Ex banks); lip-sync after | #30 | conversations' and barks' voice (a stopgap FSB4 reader, dev/AUDIO.md); the rest none | PARAGON_AUDIO.md: the banks surveyed, the exe's VO path; core's readers and the triggers asked | paragon-agent; lib-agent-2 reading the triggers, lib-agent the readers (#191, #192) |
 | Animation: draw and sheathe, clip events, combat clips for every creature, the overlay tree, faces | #33 | weapons move to the hand without a clip; the hero's swings and casts play | apr_base, the blend trees; asked: drawing and sheathing, clip events (DAOLib dev/PARAGON_ANIMATION.md) | paragon-agent, waiting on the reading |
 | Trees and grass (SpeedTree) | #31 | none | TREES.md; room tree nodes on gh-182-room-trees (#182) | subagent |
 | Frame effects: da_bloom, da_fade, depth of field | #32 | da_bloom, da_fade and the grade in (9ebe3c8); not yet da_dof, minlod, the back buffer's alpha | FRAME_EFFECTS.md | paragon-agent |

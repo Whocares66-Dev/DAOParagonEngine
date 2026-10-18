@@ -1,7 +1,7 @@
 //! The shim over this machine's install: skipped where there is none
 //! (PARAGON_GAME names another).
 
-use daolib_sys::{Index, Mao, Mesh, Model, Plot, PlotFlag, Room, Usage};
+use daolib_sys::{Conversation, Index, Mao, Mesh, Model, Plot, PlotFlag, Room, Usage};
 use std::path::PathBuf;
 
 fn game() -> Option<PathBuf> {
@@ -305,4 +305,15 @@ fn an_area_objects_own_strings_and_floats() {
             .vars
             .contains(&("AMBIENT_ANIM_PATTERN_OVERRIDE".to_owned(), 70))
     );
+}
+
+#[test]
+fn a_conversations_voice_bank() {
+    let Some(game) = game() else { return };
+    let cache = std::env::temp_dir().join("paragon-index");
+    let index = Index::build(&game, None, Some(&cache)).expect("index");
+    // Jowan's in the mage origin: its lines' voice is bhm100_jowan/VO/<strref>_m, line 0's 36667.
+    let c = Conversation::parse(&index.read("bhm100_jowan.dlg").expect("conversation")).expect("parse");
+    assert_eq!(c.voice_bank, "bhm100_jowan");
+    assert_eq!(c.lines[0].as_ref().map(|l| l.text), Some(36667));
 }

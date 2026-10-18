@@ -25,14 +25,20 @@
 //! A conversation whose opening line is ambient (ConversationLineAmbient) is a bark, as
 //! lib-agent-2 read the engine (DAOLib #174, dev/ notes on ambient lines): no dialogue mode, no
 //! camera and no replies, play going on. Each line floats over its speaker's head, shown only when
-//! the hero is within 35 m of it, for 7 s (the engine's time for a line without its voice; Paragon
-//! plays no voice yet), its action done; then the first player child that holds is taken by itself
-//! and answered by its first NPC child that holds, while the lines are ambient. A bark clears the
-//! barks of its owner and speaker, and a conversation the barks of its owner.
+//! the hero is within 35 m of it, for its voice's length but 2 s at least, or 7 s without a voice,
+//! its action done; then the first player child that holds is taken by itself and answered by its
+//! first NPC child that holds, while the lines are ambient. A bark clears the barks of its owner and
+//! speaker, and a conversation the barks of its owner.
+//!
+//! A line's voice (audio.rs, #30) is its text's string reference in the conversation's voice bank,
+//! the female variant first for a female hero, none for a line marked NoVOIngame. A conversation's
+//! line that offers no reply, or only an empty "continue", goes on by itself when its voice ends
+//! (inferred from play, not yet read in the exe); one without a voice waits for Space as before.
 //!
 //! T talks to the nearest creature with a conversation within 4 m of the camera; 1 to 9 choose a
 //! reply, Space goes on past a line with none; PARAGON_TALK="tag" opens one at the start.
 
+use crate::audio::{Hush, Speak, VoiceClip, VoiceSlot, Voices, bark_seconds};
 use crate::scripting::{ScriptCache, ScriptObject, ScriptWorld};
 use bevy::prelude::*;
 use daolib_sys::{Conversation, ConversationLine, PlotCheck, Talk};
@@ -166,6 +172,9 @@ struct Playing {
     once: HashSet<u32>,
     /// The game mode it came from, gone back to at its end.
     before: i32,
+    /// The line whose voice was asked for, and when that voice ends (none without one).
+    voiced: Option<u32>,
+    voice_until: Option<f32>,
 }
 
 /// Opens a creature's conversation (the creature, its tag, the conversation's name).
@@ -179,9 +188,7 @@ pub struct StartConversation {
 #[derive(Component)]
 struct DialogueText;
 
-/// How long an ambient line stays without its voice (the engine's 7 s), and how near the hero must
-/// be to its speaker for it to show.
-const BARK_SECONDS: f32 = 7.0;
+/// How near the hero must be to a bark's speaker for its line to show (and its voice to play).
 const BARK_RANGE: f32 = 35.0;
 
 /// A bark under way: its text over its speaker, the line shown and when it ends.
@@ -195,6 +202,31 @@ struct Bark {
     until: f32,
     /// The lines spoken that show once in a conversation (Visibility 1).
     once: HashSet<u32>,
+}
+
+/// Whether the hero is female (gender 2), who hears a line's female voice where there is one.
+fn hero_female(world: &ScriptWorld) -> bool {
+    world
+        .0
+        .get(world.0.hero())
+        .is_some_and(|h| h.state.get("gender") == Some(&2))
+}
+
+/// Whether the hero is within a bark's range of its speaker.
+fn near_hero(world: &ScriptWorld, speaker: u32) -> bool {
+    let at = |id: u32| world.0.get(id).map(|o| Vec3::from_array(o.position));
+    match (at(speaker), at(world.0.hero())) {
+        (Some(s), Some(h)) => s.distance(h) <= BARK_RANGE,
+        _ => false,
+    }
+}
+
+/// A line's voice, unless it is the player's or marked to play without one in the game.
+fn voice_of(voices: &Voices, world: &ScriptWorld, c: &Conversation, l: &ConversationLine) -> Option<VoiceClip> {
+    if l.no_vo_in_game || l.player {
+        return None;
+    }
+    voices.voice(&c.voice_bank, l.text, hero_female(world))
 }
 
 /// The object who speaks a line: its tag's, the owner for OWNER or none, the hero for PLAYER.
@@ -267,7 +299,10 @@ impl Plugin for DialoguePlugin {
             .add_systems(Startup, setup_text)
             .add_systems(
                 Update,
-                (talk_key, test_talk, asked, start, choose, show, bark_on, bark_place).chain(),
+                (
+                    talk_key, test_talk, asked, start, choose, voice_line, show, bark_on, bark_place,
+                )
+                    .chain(),
             );
     }
 }
@@ -524,6 +559,8 @@ fn start(
     mut world: ResMut<ScriptWorld>,
     mut cache: ResMut<ScriptCache>,
     talks: Res<Talks>,
+    voices: Res<Voices>,
+    mut speak: MessageWriter<Speak>,
     mut dialogue: ResMut<Dialogue>,
     barks: Query<(Entity, &Bark)>,
 ) {
@@ -565,14 +602,17 @@ fn start(
             run.act(&opening.action);
             spoken(run.world, &mut once, first, &opening);
             info!("bark {file} by {}", s.tag);
-            commands.spawn((
+            let voice = near_hero(run.world, speaker)
+                .then(|| voice_of(&voices, run.world, &conversation, &opening))
+                .flatten();
+            let bark = commands.spawn((
                 Bark {
                     owner: s.owner,
                     owner_tag: s.tag.clone(),
                     speaker,
                     conversation,
                     line: first,
-                    until: time.elapsed_secs() + BARK_SECONDS,
+                    until: time.elapsed_secs() + bark_seconds(voice.as_ref().map(|v| v.seconds)),
                     once,
                 },
                 Text::new(talks.text(opening.text)),
@@ -589,6 +629,12 @@ fn start(
                 },
                 Visibility::Hidden,
             ));
+            if let Some(clip) = voice {
+                speak.write(Speak {
+                    slot: VoiceSlot::Bark(bark.id()),
+                    clip,
+                });
+            }
             continue;
         }
         // A conversation clears its owner's barks.
@@ -605,6 +651,8 @@ fn start(
             replies: Vec::new(),
             once,
             before: run.world.0.interface.game_mode,
+            voiced: None,
+            voice_until: None,
         };
         if arrive(&mut run, &mut playing, first) {
             info!("conversation {file} with {}", s.tag);
@@ -710,6 +758,7 @@ fn test_talk(
 
 /// 1 to 9 choose a reply; Space goes on past a line that offers none.
 fn choose(
+    time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
     mut input: ResMut<DialogueInput>,
     install: Res<crate::level::Install>,
@@ -739,12 +788,18 @@ fn choose(
         KeyCode::Digit9,
     ];
     let given = input.0.take();
+    // A voiced line that offers nothing to choose goes on when its voice ends (inferred): no reply,
+    // or a lone empty "continue", which is then taken.
+    let voice_done = playing.voice_until.is_some_and(|t| time.elapsed_secs() >= t);
+    let lone_continue = playing.replies.len() == 1
+        && line(&playing.conversation, playing.replies[0]).is_some_and(|r| talks.text(r.text).is_empty());
     let chosen = digits
         .iter()
         .position(|k| keys.just_pressed(*k))
-        .or_else(|| given.filter(|g| *g > 0).map(|g| g - 1));
+        .or_else(|| given.filter(|g| *g > 0).map(|g| g - 1))
+        .or_else(|| (voice_done && lone_continue).then_some(0));
     let next = if playing.replies.is_empty() {
-        if !keys.just_pressed(KeyCode::Space) && given != Some(0) {
+        if !keys.just_pressed(KeyCode::Space) && given != Some(0) && !voice_done {
             return;
         }
         // An NPC line with no replies goes on to its first NPC child that holds, else ends.
@@ -776,6 +831,45 @@ fn choose(
             finish(&mut world, &playing);
         }
         info!("conversation ends");
+    }
+}
+
+/// The voice of the conversation's line shown, asked for once as the line comes; stopped when the
+/// conversation ends.
+fn voice_line(
+    time: Res<Time>,
+    world: Res<ScriptWorld>,
+    voices: Res<Voices>,
+    mut dialogue: ResMut<Dialogue>,
+    mut speak: MessageWriter<Speak>,
+    mut hush: MessageWriter<Hush>,
+    mut was_playing: Local<bool>,
+) {
+    let Some(playing) = dialogue.0.as_mut() else {
+        if std::mem::take(&mut *was_playing) {
+            hush.write(Hush(VoiceSlot::Conversation));
+        }
+        return;
+    };
+    *was_playing = true;
+    if playing.voiced == Some(playing.line) {
+        return;
+    }
+    playing.voiced = Some(playing.line);
+    let voice =
+        line(&playing.conversation, playing.line).and_then(|l| voice_of(&voices, &world, &playing.conversation, l));
+    playing.voice_until = voice.as_ref().map(|v| time.elapsed_secs() + v.seconds);
+    match voice {
+        Some(clip) => {
+            info!("voice {} ({:.1} s)", clip.name, clip.seconds);
+            speak.write(Speak {
+                slot: VoiceSlot::Conversation,
+                clip,
+            });
+        }
+        None => {
+            hush.write(Hush(VoiceSlot::Conversation));
+        }
     }
 }
 
@@ -838,6 +932,8 @@ fn bark_on(
     mut world: ResMut<ScriptWorld>,
     mut cache: ResMut<ScriptCache>,
     talks: Res<Talks>,
+    voices: Res<Voices>,
+    mut speak: MessageWriter<Speak>,
     mut barks: Query<(Entity, &mut Bark, &mut Text)>,
 ) {
     let now = time.elapsed_secs();
@@ -875,7 +971,16 @@ fn bark_on(
                 spoken(run.world, &mut bark.once, n, &l);
                 bark.speaker = speaker_of(run.world, owner, &l);
                 bark.line = n;
-                bark.until = now + BARK_SECONDS;
+                let voice = near_hero(run.world, bark.speaker)
+                    .then(|| voice_of(&voices, run.world, &bark.conversation, &l))
+                    .flatten();
+                bark.until = now + bark_seconds(voice.as_ref().map(|v| v.seconds));
+                if let Some(clip) = voice {
+                    speak.write(Speak {
+                        slot: VoiceSlot::Bark(entity),
+                        clip,
+                    });
+                }
                 text.0 = talks.text(l.text);
             }
             None => {
@@ -897,13 +1002,8 @@ fn bark_place(
     let Some((camera, eye)) = cameras.iter().find(|(c, _)| c.is_active) else {
         return;
     };
-    let hero = world.0.get(world.0.hero()).map(|h| Vec3::from_array(h.position));
     for (bark, mut node, mut visibility, computed) in &mut barks {
-        let speaker = world.0.get(bark.speaker);
-        let near = match (speaker, hero) {
-            (Some(s), Some(h)) => Vec3::from_array(s.position).distance(h) <= BARK_RANGE,
-            _ => false,
-        };
+        let near = near_hero(&world, bark.speaker);
         // Over the head: the speaker's place two metres up, in Bevy's axes.
         let head = speakers
             .iter()

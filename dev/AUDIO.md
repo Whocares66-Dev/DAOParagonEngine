@@ -1,0 +1,40 @@
+# Sound: the plan (#30)
+
+Paragon played no sound until feat-audio: no voice, music, ambience, effects or interface sounds. This is Paragon's side of it; what the game's files are, what the exe was seen to do, and what core is asked to read are in DAOLib's `dev/PARAGON_AUDIO.md` (a reader of a game format goes there, not here).
+
+## What the game has
+
+FMOD Ex 4.x: event projects (`.fev`, FEV1) over sample banks (`.fsb`, FSB4), 9,052 banks in the GOG install, all plain. Voice is MPEG layer III (24 kHz mono), 54 hours of it per language in the campaign alone; effects and ambience mostly IMA ADPCM; music MPEG-1 layer III in streamed banks. The game plays events by path (`project/group/event`), never samples: a line's voice is the event `<vobank>/VO/<strref>_m` (`_f` for a female hero where it exists), an area's sound object an event path, a footstep a table's event by surface. FMOD's interactive music is not used; the music is the engine's own theme machine over `music.fev`'s events.
+
+## Where it stands (feat-audio)
+
+- `crates/paragon/src/audio.rs`: `SoundPlugin`. Bevy's audio (bevy_audio 0.20 over rodio 0.22 and cpal, already in Bevy's defaults) with Bevy's `mp3` feature added (rodio's MP3 is symphonia, MPL-2.0). `Pcm`, a `Decodable` asset of samples made in code or decoded. `VoiceSource`, the trait a line's voice comes from: `InstallVoices` (the banks), `Tone` (PARAGON_VOICE=tone: 1.5 s for every line, for trying the plumbing), `Silent` (PARAGON_VOICE=off). `Speak` and `Hush` messages play and stop a voice in a slot (the conversation, or a bark's entity); a bark's voice stops with its entity.
+- `crates/paragon/src/fsb.rs`: the **stopgap**. FSB4's sample table read by name and a sample's bytes handed over as stored; MPEG only. To be deleted when core reads the banks.
+- `dialogue.rs`: a line's voice from its conversation's voice bank (the shim's new `dl_conversation_voice_bank`, core's `ConversationFile::VoiceBank`), the female variant first for a female hero, none for a NoVOIngame or player line. A bark lasts its voice's length but at least 2 s, 7 s without (lib-agent-2's reading); its voice plays only within the 35 m its text shows in. A conversation's line with no reply, or only an empty "continue", goes on by itself when its voice ends: inferred from play, asked of lib-agent-2 (PARAGON_AUDIO.md question 3).
+- A line's time is its sample's length from the bank's header, not the sound playing: a machine without an audio device times lines the same.
+- Not yet: cutscenes' speak-line actions (`cutscene.rs`), 3-D placement, the FEV's volumes, categories and `#duck`/`#music` properties, everything that is not voice.
+
+## Playback: Bevy's audio first, a mixer when the categories need one
+
+Bevy's audio is enough for voice: a sink per sound, volume and speed, a simple spatial sink. It lacks what FMOD gives the game beyond that: categories (buses) with volumes the options set and ducking moves, filters (occlusion's lowpass, `FMOD Lowpass Simple` envelopes), reverb (`master_reverb` presets and the reverb triggers), FMOD's rolloff (min and max distance, inverse; rodio's spatial sink is inverse-square with no range), cones, priorities and voice limits, streaming from disk.
+
+So: keep the API Paragon's own (`Speak`/`Hush`, slots, categories to come) and the backend behind it. When ambience and music arrive (they need categories, ducking and fades), move the backend to kira (MIT or Apache-2.0: mixer tracks with volume and filter and reverb effects, tweened volumes, spatial emitters with distance attenuation; to be checked against Bevy 0.20 then) or a small mixer of Paragon's own on cpal if kira's model fights FMOD's. FMOD itself is not an option: its licence is not GPL-compatible, and the game's DLLs are the player's, not Paragon's to ship.
+
+## Decoding and streaming
+
+- MPEG layer III (all voice, music, some effects): symphonia, through rodio's decoder (as now) or directly once samples are decoded ahead of play.
+- IMA ADPCM (most effects and ambience): FMOD's Xbox-IMA layout, 36-byte blocks of 64 samples a channel; asked of core with the bank reader (60 lines of C++), or a Rust decoder in Paragon if core gives raw bytes only.
+- Voice lines are small (a few tens of kB); read on demand, as now. Music tracks are samples of a 310 MB bank, a few MB each: read the track's range, decode in the background (Bevy's async task pool), or stream with a `Decodable` over the file range. No bank is ever read whole.
+
+## 3-D
+
+FMOD's listener is between the player and the camera, 0.17 of the way to the camera (`sound_settings.gda` row 17; how the exe sets it is asked). Emitters at their object's place (the game's Z-up files, already under Paragon's turned root, so Bevy's `GlobalTransform`), the event's min and max distance and rolloff, the area sound object's `MaxDistanceMult` and cones, ×1.8 rolloff for sounds started in cutscenes (row 14). VO's own placement (3-D at the speaker, or 2-D) is asked (question 2).
+
+## The order
+
+1. Voice in conversations and barks (done here, with the stopgap); then the cutscenes' speak-line actions, so the line cuts' voice plays and PlayUntilVoCompletes (5018) can end a cut on it.
+2. Lip-sync: the `.fxe` faces (`<strref>_m.fxe` in `modulefacialanimations.erf`, a core reader) on the voice's clock (#33).
+3. Core's bank reader in, the stopgap out; core's project reader: VO through its events, `#duck`/`#music`.
+4. Music (the area's MusicPreset theme, exploring and combat, the scripts' PlayMusic and SetMusicIntensity) and area ambience (the `.are` SoundList), on a mixer with categories and ducking.
+5. Footsteps by surface, animation events, weapons and spells' sounds, the interface's, sound sets.
+6. Reverb triggers, occlusion, the options' volumes.

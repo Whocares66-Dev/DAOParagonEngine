@@ -326,6 +326,7 @@ pub mod ffi {
         pub fn dl_conversation_line_visibility(conversation: *const Conversation, at: u32) -> i32;
         pub fn dl_conversation_child_count(conversation: *const Conversation, at: u32) -> u32;
         pub fn dl_conversation_child(conversation: *const Conversation, at: u32, child: u32) -> u32;
+        pub fn dl_conversation_voice_bank(conversation: *const Conversation) -> *const c_char;
         pub fn dl_conversation_start_count(conversation: *const Conversation) -> u32;
         pub fn dl_conversation_start(conversation: *const Conversation, at: u32) -> u32;
         pub fn dl_walk_patches_parse(data: *const u8, len: usize) -> *mut WalkPatches;
@@ -1657,6 +1658,9 @@ pub struct ConversationLine {
 pub struct Conversation {
     pub lines: Vec<Option<ConversationLine>>,
     pub starts: Vec<u32>,
+    /// Its voice bank (ConversationVOBank, 12004): a line's voice is `<bank>/VO/<strref>_m` (or
+    /// `_f`); empty where it has none.
+    pub voice_bank: String,
 }
 
 impl Conversation {
@@ -1735,8 +1739,13 @@ impl Conversation {
         let starts = (0..unsafe { ffi::dl_conversation_start_count(raw) })
             .map(|i| unsafe { ffi::dl_conversation_start(raw, i) })
             .collect();
+        let voice_bank = text(unsafe { ffi::dl_conversation_voice_bank(raw) });
         unsafe { ffi::dl_conversation_free(raw) };
-        Ok(Self { lines, starts })
+        Ok(Self {
+            lines,
+            starts,
+            voice_bank,
+        })
     }
 }
 

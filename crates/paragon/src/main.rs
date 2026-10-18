@@ -10,6 +10,7 @@
 mod ambient;
 mod anim;
 mod area;
+mod audio;
 mod camera;
 mod character;
 mod convert;
@@ -18,6 +19,7 @@ mod dialogue;
 mod doors;
 mod follow;
 mod frame;
+mod fsb;
 mod grade;
 mod hud;
 mod interact;
@@ -138,6 +140,7 @@ fn main() -> AppExit {
         sky::SkyPlugin,
         doors::DoorsPlugin,
         camera::GameCameraPlugin,
+        audio::SoundPlugin,
     ))
     .insert_resource(grade::AreaGradeSetting(area_grade))
     .insert_resource(Install(Arc::new(index)))
@@ -151,6 +154,7 @@ fn main() -> AppExit {
     .insert_resource(level::AreaToShow(area))
     .insert_resource(scripting::ScriptWorld(script_world))
     .insert_resource(dialogue::Talks::read(&game))
+    .insert_resource(audio::Voices::from_env(&game))
     .add_systems(Startup, (level::spawn_level, level::spawn_area, spawn_camera).chain())
     .add_systems(
         Update,

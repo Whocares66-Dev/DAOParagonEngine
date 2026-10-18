@@ -141,6 +141,7 @@ struct dl_conversation
     };
     std::vector<std::optional<Line>> lines;
     std::vector<std::uint32_t> starts;
+    std::string voiceBank; // ConversationVOBank (12004), in UTF-8
 };
 
 struct dl_walk_patches
@@ -2007,6 +2008,7 @@ extern "C"
                 out->lines.emplace_back(std::move(l));
             }
             out->starts = out->file->Starts();
+            out->voiceBank = Utf8(out->file->VoiceBank());
             return out.release();
         });
     }
@@ -2096,6 +2098,11 @@ extern "C"
     {
         return child < dl_conversation_child_count(conversation, at) ? conversation->lines[at]->line.children[child]
                                                                         : 0xFFFFFFFF;
+    }
+
+    const char *dl_conversation_voice_bank(const dl_conversation *conversation)
+    {
+        return conversation->voiceBank.c_str();
     }
 
     uint32_t dl_conversation_start_count(const dl_conversation *conversation)
