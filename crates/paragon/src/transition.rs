@@ -93,22 +93,55 @@ fn change_area(world: &mut World) {
             .map_err(|e| e.to_string());
         run(world, "character", r);
     }
-    // sf-objects: the party's other members come along, at the waypoint the hero arrives at,
-    // their commands dropped (draw_made draws them in the new area). Inferred: the engine's
-    // transition takes the whole party (DoAreaTransition: "the party"); where it places each
-    // about the waypoint is not read.
+    // The party's other members come along (followers outside it too), each at its slot of the
+    // engine's formation about the waypoint (lib-agent-2's reading of 0x006C73C0): slot k is the
+    // member's place in the party less one, its offset (x right, y forward, metres) turned to the
+    // waypoint's facing, on the nearest walkable ground within 2 m; all facing the waypoint's way;
+    // their commands dropped (draw_made draws them in the new area). Not yet: the side swap by the
+    // party's flag, the walk test to the leader and GetSafeLocation's search.
+    const FORMATION: [(f32, f32); 11] = [
+        (-1.0, -0.5),
+        (1.0, -0.5),
+        (0.0, -1.0),
+        (-2.0, -1.0),
+        (2.0, -1.0),
+        (-3.0, -1.0),
+        (3.0, -1.0),
+        (-1.0, -2.0),
+        (1.0, -2.0),
+        (-3.0, -2.0),
+        (3.0, -2.0),
+    ];
+    let grid = world.get_resource::<crate::walk::Grid>().map(|g| g.0.clone());
     {
         let mut script = world.resource_mut::<ScriptWorld>();
         let hero = script.0.hero();
-        let arrival = start.map(|(at, _)| at.to_array());
-        if let Some((area, at)) = script.0.get(hero).map(|h| (h.area, arrival.unwrap_or(h.position))) {
-            for member in paragon_script::party_members(&script.0) {
-                if member == hero {
-                    continue;
+        let arrival = start.map(|(at, turn)| (at, turn));
+        if let Some((area, at, turn)) = script.0.get(hero).map(|h| {
+            let (at, turn) = arrival.unwrap_or((Vec3::from_array(h.position), Quat::IDENTITY));
+            (h.area, at, turn)
+        }) {
+            let mut members: Vec<u32> = paragon_script::party_members(&script.0)
+                .into_iter()
+                .filter(|m| *m != hero)
+                .collect();
+            members.extend(script.0.party_state.non_party.iter().copied().filter(|m| *m != hero));
+            let right = turn * Vec3::X;
+            let ahead = turn * Vec3::Y;
+            let facing = turn.to_euler(EulerRot::ZYX).0.to_degrees();
+            for (slot, member) in members.into_iter().enumerate() {
+                let (x, y) = FORMATION[slot.min(FORMATION.len() - 1)];
+                let mut spot = at + right * x + ahead * y;
+                if let Some(grid) = &grid
+                    && let Some(ground) = grid.nearest_walkable(spot.truncate(), 2.0)
+                {
+                    let (row, column) = grid.cell_of(ground);
+                    spot = ground.extend(grid.height(row, column));
                 }
                 if let Some(o) = script.0.get_mut(member) {
                     o.area = area;
-                    o.position = at;
+                    o.position = spot.to_array();
+                    o.facing = facing;
                     o.commands.clear();
                     o.current = None;
                 }

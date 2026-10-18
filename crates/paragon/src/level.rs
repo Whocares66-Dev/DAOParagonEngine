@@ -1824,6 +1824,19 @@ struct Creature {
 /// weapons sheathed), or any other name as one model. Its skeleton's nodes are driven by
 /// `animated_by`'s clips, where there is one.
 #[allow(clippy::too_many_arguments)]
+/// EVENT_TYPE_SPAWN (3) queued to an object, its creator itself, as an area's load sends each
+/// object it places once.
+fn spawn_event(world: &mut paragon_script::World, object: u32) {
+    let mut spawn = paragon_script::EventData::new(3);
+    spawn.target = object;
+    spawn.creator = object;
+    world.queue(paragon_script::Queued {
+        at: 0.0,
+        event: spawn,
+        script: None,
+    });
+}
+
 /// The appearance a creature was drawn with (apr_base's row; 0 for a model alone).
 #[derive(Component)]
 pub struct DrawnAs(pub i32);
@@ -2501,6 +2514,9 @@ pub fn spawn_area(
             ),
         };
         made.insert((1, i), id);
+        if !kept.contains_key(&(1, i)) {
+            spawn_event(&mut world.0, id);
+        }
         if kept.contains_key(&(1, i)) {
             if t.outline.len() >= 3 {
                 outlines.push((id, t.outline.clone()));
@@ -2613,6 +2629,11 @@ pub fn spawn_area(
         made.insert((3, i), object);
         if let (None, Some(o)) = (again, world.0.get_mut(object)) {
             o.active = placed.active;
+        }
+        // Its SPAWN (3), once, on the area's first visit (lib-agent-2: placed objects are added
+        // from the area's waiting list before the party is placed; one restored gets none).
+        if again.is_none() {
+            spawn_event(&mut world.0, object);
         }
         if again.is_some() {
         } else if let (Some(o), Some(t)) = (
