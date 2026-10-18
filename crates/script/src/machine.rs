@@ -261,6 +261,8 @@ pub struct Machine {
     pub budget: u64,
     /// The object the script runs for: what `OBJECT_SELF` is.
     pub caller: u32,
+    /// The script running (`GetCurrentScriptName`).
+    pub script: String,
 }
 
 impl Default for Machine {
@@ -272,6 +274,7 @@ impl Default for Machine {
             state: None,
             budget: BUDGET,
             caller: OBJECT_INVALID,
+            script: String::new(),
         }
     }
 }
@@ -348,6 +351,7 @@ impl Machine {
     }
 
     fn execute(&mut self, script: &Arc<Script>, mut at: usize, host: &mut dyn Host) -> Result<(), Error> {
+        self.script.clone_from(&script.name);
         let mut spent = 0u64;
         loop {
             let Some(instruction) = script.code.get(at) else {

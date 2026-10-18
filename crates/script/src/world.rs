@@ -76,6 +76,8 @@ pub struct Object {
     /// Its commands waiting, and the one under way.
     pub commands: VecDeque<CommandData>,
     pub current: Option<CommandData>,
+    /// The command it last finished (`GetPreviousCommand`).
+    pub previous: Option<CommandData>,
     /// What `SetCommandResult` last set.
     pub command_result: i32,
     pub dead: bool,
@@ -186,6 +188,7 @@ impl World {
                 locals: Locals::default(),
                 commands: VecDeque::new(),
                 current: None,
+                previous: None,
                 command_result: 0,
                 dead: false,
                 appearance: 0,

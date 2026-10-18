@@ -189,7 +189,7 @@ fn click_route(
     window: Query<&Window, With<PrimaryWindow>>,
     camera: Query<(&Camera, &GlobalTransform)>,
     mut route: ResMut<Route>,
-    mut walkers: Query<(&Transform, &mut Walker)>,
+    mut walkers: Query<(&Transform, &mut Walker), With<crate::level::Player>>,
 ) {
     let Some(grid) = grid else { return };
     if !mouse.just_pressed(MouseButton::Left) {
@@ -347,7 +347,7 @@ fn walk(
 }
 
 /// A route found at the start (PARAGON_ROUTE) is the creature's to walk, where there is one.
-fn route_to_walker(route: Res<Route>, mut walkers: Query<&mut Walker>) {
+fn route_to_walker(route: Res<Route>, mut walkers: Query<&mut Walker, With<crate::level::Player>>) {
     if route.path.len() < 2 {
         return;
     }
@@ -371,7 +371,7 @@ fn toggle_follow(keys: Res<ButtonInput<KeyCode>>, mut following: ResMut<Follow>)
 /// camera sits: four metres back and two and a half up, at its chest. The free camera rests meanwhile.
 fn follow(
     following: Res<Follow>,
-    walkers: Query<&GlobalTransform, With<Walker>>,
+    walkers: Query<&GlobalTransform, (With<Walker>, With<crate::level::Player>)>,
     mut cameras: Query<(&mut Transform, Option<&mut FreeCameraState>), With<Camera3d>>,
 ) {
     let Ok(walker) = walkers.single() else { return };

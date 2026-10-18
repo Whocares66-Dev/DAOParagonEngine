@@ -10,7 +10,10 @@
 
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use paragon_script::{CommandData, PLAY_ANIMATION, SUCCESSFUL, WAIT, World};
+use paragon_script::{
+    CommandData, JUMP_TO_LOCATION, JUMP_TO_OBJECT, MOVE_AWAY_FROM_OBJECT, MOVE_TO_LOCATION, MOVE_TO_OBJECT,
+    MOVE_TO_POINTS, PLAY_ANIMATION, SHEATHING, SUCCESSFUL, SWITCH_WEAPON_SETS, TURN, WAIT, World,
+};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -68,7 +71,11 @@ pub struct ScriptObject(pub u32);
 pub struct Performer {
     pub pause: AnimationNodeIndex,
     pub clips: HashMap<i32, (AnimationNodeIndex, f32)>,
+    /// Its walk cycle and the rate it plays at (its walking speed over the cycle's).
+    pub walk: Option<(AnimationNodeIndex, f32)>,
     until: Option<f32>,
+    /// Whether what it is doing is a move along its walker's path, done when the path is.
+    moving: bool,
 }
 
 impl Performer {
@@ -76,7 +83,9 @@ impl Performer {
         Self {
             pause,
             clips,
+            walk: None,
             until: None,
+            moving: false,
         }
     }
 }
@@ -89,7 +98,11 @@ pub struct ScriptPlugin;
 impl Plugin for ScriptPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ScriptWorld>()
-            .add_systems(Update, (ambient_continue, run_scripts, carry_out).chain());
+            .add_systems(
+                Update,
+                (ambient_continue, run_scripts, carry_out, places_to_world).chain(),
+            )
+            .add_systems(Update, test_move);
     }
 }
 
@@ -264,17 +277,33 @@ fn run_scripts(
 /// begun when there is one and nothing under way.
 fn carry_out(
     time: Res<Time>,
+    grid: Option<Res<crate::walk::Grid>>,
     mut world: ResMut<ScriptWorld>,
     mut creatures: Query<(
         &ScriptObject,
         &mut Performer,
         &mut AnimationPlayer,
         &mut AnimationTransitions,
+        &mut Transform,
+        &mut crate::level::Walker,
     )>,
 ) {
     let now = time.elapsed_secs();
     let trace = std::env::var_os("PARAGON_SCRIPT_TRACE").is_some();
-    for (object, mut performer, mut player, mut transitions) in &mut creatures {
+    for (object, mut performer, mut player, mut transitions, mut at, mut walker) in &mut creatures {
+        // A move is done when its path is walked and the creature has stopped.
+        if performer.moving {
+            if walker.next < walker.path.len() || walker.speed > 0.01 {
+                continue;
+            }
+            performer.moving = false;
+            world.0.complete(object.0, SUCCESSFUL);
+            if trace {
+                info!("{now:.2} s: object {} arrives", object.0);
+            }
+            let pause = performer.pause;
+            transitions.play(&mut player, pause, BLEND).repeat();
+        }
         if let Some(until) = performer.until {
             if now < until {
                 continue;
@@ -296,6 +325,110 @@ fn carry_out(
                 object.0, command.kind, command.ints, command.floats
             );
         }
+        // A turn to a facing (the game's degrees, as GetFacing gives them); sheathing and weapon
+        // switches succeed at once, the weapons not being moved yet.
+        if command.kind == TURN {
+            walker.facing = command.floats.first().copied().unwrap_or(0.0).to_radians();
+            at.rotation = Quat::from_rotation_z(walker.facing);
+            world.0.complete(object.0, SUCCESSFUL);
+            continue;
+        }
+        if matches!(command.kind, SHEATHING | SWITCH_WEAPON_SETS) {
+            world.0.complete(object.0, SUCCESSFUL);
+            continue;
+        }
+        // A move through several places, from the one asked (looping is not done), or away from
+        // an object by a distance: a path over the grid through each.
+        if matches!(command.kind, MOVE_TO_POINTS | MOVE_AWAY_FROM_OBJECT) {
+            let here = at.translation.truncate();
+            let goals: Vec<Vec2> = if command.kind == MOVE_TO_POINTS {
+                let first = command.ints.get(1).copied().unwrap_or(0).max(0) as usize;
+                command
+                    .locations
+                    .iter()
+                    .skip(first)
+                    .map(|l| Vec2::new(l.position[0], l.position[1]))
+                    .collect()
+            } else {
+                let from = command
+                    .objects
+                    .first()
+                    .and_then(|o| world.0.get(*o))
+                    .map(|o| o.position);
+                let away = command.floats.first().copied().unwrap_or(0.0);
+                from.map(|p| {
+                    let d = (here - Vec2::new(p[0], p[1])).normalize_or(Vec2::X);
+                    vec![here + d * away]
+                })
+                .unwrap_or_default()
+            };
+            let mut path: Vec<Vec3> = Vec::new();
+            let mut from = here;
+            let mut whole = true;
+            for goal in goals {
+                match grid.as_ref().and_then(|g| g.0.find_path(from, goal)) {
+                    Some(leg) => {
+                        path.extend(leg.into_iter().skip(usize::from(!path.is_empty())));
+                        from = goal;
+                    }
+                    None => whole = false,
+                }
+            }
+            if !whole || path.len() < 2 {
+                world.0.complete(object.0, if whole { SUCCESSFUL } else { -4 });
+                continue;
+            }
+            walker.path = path;
+            walker.next = 1;
+            performer.moving = true;
+            if let Some((walk, rate)) = performer.walk {
+                transitions.play(&mut player, walk, BLEND).repeat().set_speed(rate);
+            }
+            continue;
+        }
+        // Moves and jumps: to a location's place, or to an object's.
+        if matches!(
+            command.kind,
+            MOVE_TO_LOCATION | MOVE_TO_OBJECT | JUMP_TO_LOCATION | JUMP_TO_OBJECT
+        ) {
+            let target = match command.kind {
+                MOVE_TO_LOCATION | JUMP_TO_LOCATION => command.location.map(|l| l.position),
+                _ => command
+                    .objects
+                    .first()
+                    .and_then(|o| world.0.get(*o))
+                    .map(|o| o.position),
+            };
+            let Some(target) = target.map(Vec3::from_array) else {
+                world.0.complete(object.0, FAILED);
+                continue;
+            };
+            if matches!(command.kind, JUMP_TO_LOCATION | JUMP_TO_OBJECT) {
+                at.translation = target;
+                walker.path.clear();
+                walker.next = 0;
+                world.0.complete(object.0, SUCCESSFUL);
+                continue;
+            }
+            let path = grid
+                .as_ref()
+                .and_then(|g| g.0.find_path(at.translation.truncate(), target.truncate()));
+            match path {
+                Some(path) if path.len() >= 2 => {
+                    walker.path = path;
+                    walker.next = 1;
+                    performer.moving = true;
+                    if let Some((walk, rate)) = performer.walk {
+                        transitions.play(&mut player, walk, BLEND).repeat().set_speed(rate);
+                    }
+                }
+                // Already there.
+                Some(_) => world.0.complete(object.0, SUCCESSFUL),
+                // COMMAND_FAILED_INVALID_PATH (-4).
+                None => world.0.complete(object.0, -4),
+            }
+            continue;
+        }
         match begin(&command, &performer, now) {
             Some((until, node)) => {
                 if let Some(node) = node {
@@ -304,6 +437,60 @@ fn carry_out(
                 performer.until = Some(until);
             }
             None => world.0.complete(object.0, FAILED),
+        }
+    }
+}
+
+/// PARAGON_MOVE="tag,x,y": the creature of that tag is given CommandMoveToLocation to (x, y) in the
+/// game's coordinates once the area is up, for trying moves where no script asks for one.
+fn test_move(mut world: ResMut<ScriptWorld>, time: Res<Time>, mut done: Local<bool>) {
+    if *done || time.elapsed_secs() < 3.0 {
+        return;
+    }
+    *done = true;
+    let Ok(spec) = std::env::var("PARAGON_MOVE") else {
+        return;
+    };
+    let parts: Vec<&str> = spec.split(',').collect();
+    let (Some(tag), Some(x), Some(y)) = (
+        parts.first(),
+        parts.get(1).and_then(|v| v.trim().parse::<f32>().ok()),
+        parts.get(2).and_then(|v| v.trim().parse::<f32>().ok()),
+    ) else {
+        warn!("PARAGON_MOVE wants \"tag,x,y\"");
+        return;
+    };
+    let Some(object) = world.0.by_tag(tag, 0) else {
+        warn!("PARAGON_MOVE: no object tagged {tag}");
+        return;
+    };
+    let area = world.0.get(object).map_or(0, |o| o.area);
+    if let Some(o) = world.0.get_mut(object) {
+        o.commands.clear();
+    }
+    world.0.add_command(
+        object,
+        CommandData {
+            kind: MOVE_TO_LOCATION,
+            ints: vec![0, 0],
+            location: Some(paragon_script::Location {
+                area,
+                position: [x, y, 0.0],
+                facing: 0.0,
+            }),
+            ..CommandData::default()
+        },
+    );
+    info!("PARAGON_MOVE: {tag} (object {object}) to {x}, {y}");
+}
+
+/// Each creature's place and facing into the script world, as it moves (GetPosition, GetLocation,
+/// the nearest objects).
+fn places_to_world(mut world: ResMut<ScriptWorld>, creatures: Query<(&ScriptObject, &Transform)>) {
+    for (object, at) in &creatures {
+        if let Some(o) = world.0.get_mut(object.0) {
+            o.position = at.translation.to_array();
+            o.facing = at.rotation.to_euler(EulerRot::ZYX).0.to_degrees();
         }
     }
 }

@@ -104,6 +104,11 @@ pub struct LevelRoot;
 /// speed it walks at (apr_base's Game_WalkSpeed for its appearance), the speed its walk cycle
 /// covers at its own rate (Anim_WalkSpeed), its speed now and its facing now (radians, a model
 /// looking along its +y at 0).
+/// The creature walked from clicks (spawn_character's), apart from the area's creatures, who
+/// walk as their commands say.
+#[derive(Component)]
+pub struct Player;
+
 #[derive(Component, Default)]
 pub struct Walker {
     pub path: Vec<Vec3>,
@@ -2002,6 +2007,9 @@ pub fn spawn_area(
         };
         let mut chosen = vec![pause];
         let mut ids = vec![1];
+        // The walk cycle, for the moves its commands ask (the humanoid walk; a creature's own walk
+        // by its movement tree is not looked up yet), kept apart from the animations by row.
+        let walk = make("mov.walkf.ani".to_owned());
         let mut actions = Vec::new();
         if ambient_on {
             for (id, times) in crate::ambient::actions(&install.0, pattern) {
@@ -2046,6 +2054,10 @@ pub fn spawn_area(
             event: spawn,
             script: None,
         });
+        let walk_at = walk.map(|w| {
+            chosen.push(w);
+            chosen.len() - 1
+        });
         let lengths: Vec<f32> = chosen.iter().map(|(_, l)| *l).collect();
         let (graph, nodes) = AnimationGraph::from_clips(chosen.into_iter().map(|(h, _)| h));
         let mut draw =
@@ -2064,13 +2076,30 @@ pub fn spawn_area(
             .zip(nodes.iter().zip(&lengths))
             .map(|(&id, (&node, &length))| (id, (node, length)))
             .collect();
+        // Its speeds (apr_base): it walks at Game_WalkSpeed, its cycle covering Anim_WalkSpeed.
+        let speed_of = |column: &str| {
+            built
+                .appearance
+                .and_then(|a| install.0.table_number("apr_base.gda", a, column).ok())
+                .map(|v| v as f32)
+        };
+        let walk_speed = speed_of("Game_WalkSpeed").unwrap_or(1.54);
+        let clip_speed = speed_of("Anim_WalkSpeed").unwrap_or(1.0);
+        let mut performer = crate::scripting::Performer::new(nodes[0], clips_by_id);
+        performer.walk = walk_at.map(|i| (nodes[i], walk_speed / clip_speed.max(0.01)));
         commands.entity(entity).insert((
             player,
             transitions,
             AnimationGraphHandle(graphs.add(graph)),
             crate::scripting::ScriptObject(object),
             crate::scripting::AmbientClock::default(),
-            crate::scripting::Performer::new(nodes[0], clips_by_id),
+            performer,
+            Walker {
+                walk_speed,
+                clip_speed,
+                facing: placed.turn.to_euler(EulerRot::ZYX).0,
+                ..Walker::default()
+            },
         ));
         // Its batches are the scripts' (creature_core, rules_core, sys_ambient_h's
         // Ambient_DoSomething), given as commands; the clips above are its pattern's.
@@ -2164,6 +2193,7 @@ pub fn spawn_character(
     let walker = commands
         .spawn((
             Name::new(format!("character {file}")),
+            Player,
             Transform::from_translation(at),
             Visibility::default(),
             ChildOf(root),

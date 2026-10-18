@@ -21,6 +21,8 @@ pub struct EventData {
     pub floats: Vec<f32>,
     pub objects: Vec<u32>,
     pub strings: Vec<String>,
+    pub locations: Vec<crate::commands::Location>,
+    pub resources: Vec<String>,
 }
 
 impl EventData {

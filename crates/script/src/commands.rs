@@ -25,6 +25,19 @@ pub const WAIT: i32 = 13;
 pub const PLAY_ANIMATION: i32 = 14;
 pub const MOVE_TO_LOCATION: i32 = 20;
 pub const MOVE_TO_OBJECT: i32 = 21;
+/// More of commands.gda's rows, which script.ldf leaves unnamed.
+pub const ATTACK: i32 = 1;
+pub const MOVE_AWAY_FROM_OBJECT: i32 = 16;
+pub const START_CONVERSATION: i32 = 18;
+pub const MOVE_TO_POINTS: i32 = 22;
+pub const USE_ABILITY: i32 = 25;
+pub const USE_OBJECT: i32 = 31;
+pub const INTERACT: i32 = 37;
+pub const DEATHBLOW: i32 = 38;
+pub const SHEATHING: i32 = 39;
+pub const SWITCH_WEAPON_SETS: i32 = 40;
+pub const TURN: i32 = 41;
+pub const FLY: i32 = 42;
 
 /// script.ldf's `EVENT_TYPE_COMMAND_COMPLETE`.
 pub const COMMAND_COMPLETE: i32 = 36;
@@ -51,6 +64,16 @@ pub struct CommandData {
     pub floats: Vec<f32>,
     pub objects: Vec<u32>,
     pub location: Option<Location>,
+    /// A move through several places (CommandMoveToMultiLocations).
+    pub locations: Vec<Location>,
+    pub strings: Vec<String>,
+}
+
+fn put<T: Clone>(list: &mut Vec<T>, index: usize, zero: T, value: T) {
+    if list.len() <= index {
+        list.resize(index + 1, zero);
+    }
+    list[index] = value;
 }
 
 impl World {
@@ -86,9 +109,9 @@ impl World {
     /// Ends the object's current command with a status (`COMMAND_SUCCESSFUL`, a failure) and
     /// sends its script `EVENT_TYPE_COMMAND_COMPLETE`.
     pub fn complete(&mut self, object: u32, status: i32) {
-        let Some(done) = self.get_mut(object).and_then(|o| o.current.take()) else {
-            return;
-        };
+        let Some(o) = self.get_mut(object) else { return };
+        let Some(done) = o.current.take() else { return };
+        o.previous = Some(done.clone());
         self.command_completed(object, done.kind, status);
     }
 
@@ -108,6 +131,25 @@ impl World {
 }
 
 impl Functions<'_> {
+    // TO CLEAN UP: these two copy functions.rs's event_value and pop_event, kept apart only while
+    // paragon-agent-2's work on functions.rs is out of tree; use those (made pub(crate)) once it
+    // is merged, and remove these.
+    /// An event's handle (engine structure 0, type byte 0x10), kept in the world.
+    fn keep_event_data(&mut self, e: crate::events::EventData) -> Value {
+        let id = self.world.keep(EngineData::Event(e));
+        Value::Engine(Engine { kind: 0x10, id })
+    }
+
+    fn pop_event_data(&mut self, m: &mut Machine) -> Result<crate::events::EventData, String> {
+        match m.pop()? {
+            Value::Engine(Engine { kind: 0x10, id }) => Ok(match self.world.engine(id) {
+                Some(EngineData::Event(e)) => e.clone(),
+                _ => crate::events::EventData::new(0),
+            }),
+            v => Err(format!("an event wanted, {v:?} found")),
+        }
+    }
+
     pub(crate) fn keep_location(&mut self, l: Location) -> Value {
         let id = self.world.keep(EngineData::Location(l));
         Value::Engine(Engine { kind: LOCATION, id })
@@ -354,6 +396,227 @@ impl Functions<'_> {
                 });
                 m.push(v);
             }
+            // SetCommandInt, SetCommandFloat, SetCommandObject: the command with an argument set
+            // (SetCommandInt returns nothing in script.ldf, the others the command).
+            545 | 547 | 551 => {
+                let mut c = self.pop_command(m)?;
+                let value = m.pop()?;
+                let i = usize::try_from(m.pop_int()?).map_err(|_| "a negative command index")?;
+                match (command, value) {
+                    (545, Value::Int(v)) => put(&mut c.ints, i, 0, v),
+                    (547, Value::Float(v)) => put(&mut c.floats, i, 0.0, v),
+                    (551, Value::Object(v)) => put(&mut c.objects, i, OBJECT_INVALID, v),
+                    (_, v) => return Err(format!("SetCommand ({command}) given {v:?}")),
+                }
+                if command != 545 {
+                    let v = self.keep_command(c);
+                    m.push(v);
+                }
+            }
+            644 => {
+                let places = match m.pop()? {
+                    Value::Array(_, elements) => elements,
+                    v => return Err(format!("a location[] wanted, {v:?} found")),
+                };
+                let mut locations = Vec::new();
+                for p in places {
+                    m.push(p);
+                    locations.push(self.pop_location(m)?);
+                }
+                let run = m.pop_int()?;
+                let first = m.pop_int()?;
+                let looped = m.pop_int()?;
+                let v = self.keep_command(CommandData {
+                    kind: MOVE_TO_POINTS,
+                    ints: vec![run, first, looped],
+                    locations,
+                    ..CommandData::default()
+                });
+                m.push(v);
+            }
+            566 => {
+                let target = m.pop_object()?;
+                let forced = m.pop_int()?;
+                let v = self.keep_command(CommandData {
+                    kind: ATTACK,
+                    ints: vec![forced],
+                    objects: vec![target],
+                    ..CommandData::default()
+                });
+                m.push(v);
+            }
+            327 => {
+                let facing = m.pop_float()?;
+                let v = self.keep_command(CommandData {
+                    kind: TURN,
+                    floats: vec![facing],
+                    ..CommandData::default()
+                });
+                m.push(v);
+            }
+            582 => {
+                let ability = m.pop_int()?;
+                let target = m.pop_object()?;
+                let point = m.pop_vector()?;
+                let conjure = m.pop_float()?;
+                let item = m.pop_string()?.to_string();
+                let v = self.keep_command(CommandData {
+                    kind: USE_ABILITY,
+                    ints: vec![ability],
+                    floats: vec![point[0], point[1], point[2], conjure],
+                    objects: vec![target],
+                    strings: vec![item],
+                    ..CommandData::default()
+                });
+                m.push(v);
+            }
+            586 => {
+                let target = m.pop_object()?;
+                let action = m.pop_int()?;
+                let v = self.keep_command(CommandData {
+                    kind: USE_OBJECT,
+                    ints: vec![action],
+                    objects: vec![target],
+                    ..CommandData::default()
+                });
+                m.push(v);
+            }
+            561 => {
+                let target = m.pop_object()?;
+                let away = m.pop_float()?;
+                let run = m.pop_int()?;
+                let v = self.keep_command(CommandData {
+                    kind: MOVE_AWAY_FROM_OBJECT,
+                    ints: vec![run],
+                    floats: vec![away],
+                    objects: vec![target],
+                    ..CommandData::default()
+                });
+                m.push(v);
+            }
+            811 => {
+                let l = self.pop_location(m)?;
+                let v = self.keep_command(CommandData {
+                    kind: FLY,
+                    location: Some(l),
+                    ..CommandData::default()
+                });
+                m.push(v);
+            }
+            162 => {
+                let set = m.pop_int()?;
+                let v = self.keep_command(CommandData {
+                    kind: SWITCH_WEAPON_SETS,
+                    ints: vec![set],
+                    ..CommandData::default()
+                });
+                m.push(v);
+            }
+            158 | 159 => {
+                // Sheathing, with whether it sheathes (1) or draws (0).
+                let v = self.keep_command(CommandData {
+                    kind: SHEATHING,
+                    ints: vec![i32::from(command == 158)],
+                    ..CommandData::default()
+                });
+                m.push(v);
+            }
+            246 => {
+                let target = m.pop_object()?;
+                let death = m.pop_int()?;
+                let v = self.keep_command(CommandData {
+                    kind: DEATHBLOW,
+                    ints: vec![death],
+                    objects: vec![target],
+                    ..CommandData::default()
+                });
+                m.push(v);
+            }
+            579 => {
+                let target = m.pop_object()?;
+                let dialog = m.pop_string()?.to_string();
+                let v = self.keep_command(CommandData {
+                    kind: START_CONVERSATION,
+                    objects: vec![target],
+                    strings: vec![dialog],
+                    ..CommandData::default()
+                });
+                m.push(v);
+            }
+            587 => {
+                // InteractWithObject gives the creature an interaction at once (as a command at
+                // the front of its queue: how the engine runs it is not read).
+                let creature = m.pop_object()?;
+                let target = m.pop_object()?;
+                let ints = (0..5).map(|_| m.pop_int()).collect::<Result<Vec<_>, _>>()?;
+                let c = CommandData {
+                    kind: INTERACT,
+                    ints,
+                    objects: vec![target],
+                    ..CommandData::default()
+                };
+                let id = self.world.next_command_id();
+                if let Some(o) = self.world.get_mut(creature) {
+                    o.commands.push_front(CommandData { id, ..c });
+                }
+            }
+            20 => {
+                let object = m.pop_object()?;
+                let c = self
+                    .world
+                    .get(object)
+                    .and_then(|o| o.previous.clone())
+                    .unwrap_or_default();
+                let v = self.keep_command(c);
+                m.push(v);
+            }
+            // The running script: its name, and as a resource with its extension.
+            145 => m.push(Value::String(m.script.clone().into())),
+            308 => m.push(Value::Resource(format!("{}.ncs", m.script).into())),
+            // Events' locations and resources.
+            131 | 735 => {
+                let e = self.pop_event_data(m)?;
+                let i = usize::try_from(m.pop_int()?).unwrap_or(usize::MAX);
+                if command == 131 {
+                    let l = e.locations.get(i).copied().unwrap_or(Location {
+                        area: OBJECT_INVALID,
+                        ..Location::default()
+                    });
+                    let v = self.keep_location(l);
+                    m.push(v);
+                } else {
+                    m.push(Value::Resource(e.resources.get(i).cloned().unwrap_or_default().into()));
+                }
+            }
+            132 | 734 => {
+                let mut e = self.pop_event_data(m)?;
+                let i = usize::try_from(m.pop_int()?).map_err(|_| "a negative event index")?;
+                if command == 132 {
+                    let l = self.pop_location(m)?;
+                    put(
+                        &mut e.locations,
+                        i,
+                        Location {
+                            area: OBJECT_INVALID,
+                            ..Location::default()
+                        },
+                        l,
+                    );
+                } else {
+                    let r = m.pop_string()?.to_string();
+                    put(&mut e.resources, i, String::new(), r);
+                }
+                let v = self.keep_event_data(e);
+                m.push(v);
+            }
+            122 => {
+                let object = m.pop_object()?;
+                let script = m.pop_string()?;
+                let stem = script.strip_suffix(".ncs").unwrap_or(&script).to_owned();
+                if let Some(o) = self.world.get_mut(object) {
+                    o.script = stem;
+                }
+            }
             _ => unreachable!("arity() lists only these"),
         }
         Ok(())
@@ -396,6 +659,17 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         581 => 1,                         // CommandJumpToLocation
         560 => 5,                         // CommandMoveToObject
         580 => 1,                         // CommandJumpToObject
+        545 | 547 | 551 => 3,             // SetCommandInt, Float, Object
+        644 => 4,                         // CommandMoveToMultiLocations
+        566 | 586 | 246 | 579 => 2,       // CommandAttack, UseObject, DeathBlow, StartConversation
+        327 | 811 | 162 | 20 => 1,        // CommandTurn, Fly, SwitchWeaponSet, GetPreviousCommand
+        582 => 5,                         // CommandUseAbility
+        561 => 3,                         // CommandMoveAwayFromObject
+        158 | 159 | 145 | 308 => 0,       // Sheathe, Unsheathe, GetCurrentScriptName, Resource
+        587 => 7,                         // InteractWithObject
+        131 | 735 => 2,                   // GetEventLocation, GetEventResource
+        132 | 734 => 3,                   // SetEventLocation, SetEventResource
+        122 => 2,                         // SetEventScript
         _ => return None,
     })
 }
