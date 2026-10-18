@@ -4511,6 +4511,7 @@ name = "paragon"
 version = "0.1.0"
 dependencies = [
  "bevy",
+ "cc",
  "daolib-sys",
  "paragon-script",
  "serde_json",

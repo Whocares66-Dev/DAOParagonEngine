@@ -1,0 +1,535 @@
+// spt_bake: a SpeedTree (.spt) baked into a mesh, once, on the player's machine (issue #31).
+//
+// The game's trees and grass are SpeedTree RT 4.1 files: parameters, not meshes. Their geometry
+// is made only by the game's own speedtreert.dll, which is 32-bit, so this small x86 tool loads
+// it from the player's install, makes each tree as the engine does and writes what it made to a
+// cache outside the repository, which Paragon (64-bit) reads (crates/paragon/src/trees.rs).
+// Nothing of the game's is in this file or the repository: the DLL is the player's, called here.
+//
+//     spt_bake <speedtreert.dll> <out_dir> <tree.spt>...
+//
+// writes <out_dir>/<tree>.ptree for each, and a line per tree on stdout ("ok <name>" or
+// "failed <name>: <why>"); exits 1 if any failed.
+//
+// The calls are the engine's (DAOLib dev/TREES.md, read by lib-agent-2; checked here in the exe's
+// decompilation, 2026-10-18): SpeedTreeLibrary's constructor (0x0053674C) sets the texture flip
+// (SetTextureFlip(true): v is 1 - v, as Direct3D's textures run) before any tree; AddTree (0x00536D30) loads the file from memory
+// (0x00531C56), the level's model (0x00537400 -> 0x00533DA0) sets every lighting method to
+// dynamic (0) and every wind method to the GPU's (0), SetTreeSize(-1, -1) (the file's own size;
+// the DLL refuses sizes of 0 or less), Compute(NULL, seed 1, true), leaf rocking on and drop to
+// billboard on, then GetGeometry once per kind (0x005339E0: 1 branches, 2 fronds, 4 leaves,
+// 8 billboards). With the seed fixed, every instance of a tree shares this one geometry.
+//
+// SGeometry's layout has no public header; it was read by dumping what GetGeometry fills, with
+// the exe's readers (0x005339E0, 0x0052C0A0) to confirm (scratch probe, 2026-10-18). In 32-bit
+// words:
+//   SGeometry: [0..23] branches (SIndexed), [24..47] fronds (SIndexed), [48] the number of leaf
+//     levels of detail, [49] SLeaf* (one per level, 0x48 bytes each), [50..] the 360° billboard:
+//     [50] width, [51] height, [52] its number of images, [53] their texture coordinates (8 floats
+//     each: the .spt's token 10003); the rest (the horizontal billboard) not read.
+//   SIndexed: [0] levels of detail, [1] int[lod] strips, [2] int*[lod] strip lengths,
+//     [3] int**[lod] strips (indices), [4] vertices, [5] colours (static lighting only),
+//     [6] normals, [7] binormals, [8] tangents, [9] coordinates (3 floats each), [10] [11] wind
+//     weights (1 float each), [12] [13] wind matrix indices (1 byte each), [14] (-1 here; not
+//     read), [15] the alpha test value, [16..23] texture coordinates per layer (2 floats each;
+//     0 diffuse, 1 detail, 2 normal map, ... 7 self-shadow).
+//   SLeaf (a vtable first): [1] its discrete level, [2] leaves, [3] [4] two floats not read,
+//     [5] each leaf's map (1 byte), [6] each leaf's card (1 byte; the exe's 0x0052C0A0 indexes
+//     the cards by it), [7] centres (3 floats), [8] colours (RGBA bytes), [9] dimming (1 float),
+//     [10] normals, [11] binormals, [12] tangents (3 floats each), [13] [14] wind weights,
+//     [15] [16] wind matrix indices, [17] SCard* (9 words each).
+//   SCard: width, height, pivot (u, v), two angle offsets, float* texture coordinates (4 corners,
+//     u v each), float* corners (4, x y z w each, about the centre, for the default camera: x
+//     toward the eye, y right, z up), SMesh* (a leaf mesh where it has 3 indices or more; the
+//     exe's test, 0x0052C0A0).
+//   SMesh: [0] vertices, [1] coordinates, [2] normals, [3] [4] not read, [5] texture
+//     coordinates, [6] indices, [7] int* indices (inferred from the exe's test; no tree of the
+//     Fade has one: written, not yet seen).
+//   SMapBank (GetMapBank): [0] the branch maps (char*[8], a layer each), [1] [2] the leaf maps'
+//     count and char**[n], [3] [4] the fronds', [5] the composite map (char*[8]: the leaves' and
+//     fronds' atlas, <level>_Diffuse.dds), [6] the billboards' (char*[8]).
+//
+// The file written (.ptree), little-endian, every field 4 bytes and every array padded to 4:
+//   "PTRE", u32 version (1)
+//   f32[6] the tree's box (min x y z, max x y z), in the tree's space (Z up, the file's units)
+//   6 strings (u32 length, the bytes, padding): the branches' diffuse and normal maps, the
+//     composite's diffuse and normal maps, the billboards' diffuse and normal maps; "" for none
+//   2 indexed sets, branches then fronds, each:
+//     f32 alpha test value; u32 vertices n; f32 position[3n], normal[3n], binormal[3n],
+//     tangent[3n], uv diffuse[2n], uv detail[2n], wind weight[2n]; u8 wind matrix[2n];
+//     u32 levels; per level u32 index count, u32 indices (a triangle list, each triangle turned
+//     so that its corners go anticlockwise seen from the side its vertices' normals face)
+//   the leaves: u32 levels; per level u32 leaves n, f32 centre[3n], normal[3n], binormal[3n],
+//     tangent[3n], dimming[n], wind weight[2n]; u32 colour[n] (RGBA bytes); u8 map[n], card[n],
+//     wind matrix[2n]
+//   the cards: u32 count; each f32 width, height, pivot[2], angles[2], uv[8], corners[12]
+//     (x y z of each), u32 mesh vertices m (0 for a card), and where m > 0 f32 position[3m],
+//     normal[3m], uv[2m], u32 index count, u32 indices
+//   the billboard: f32 width, height; u32 images k; f32 uv[8k]
+#include <windows.h>
+
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <vector>
+
+namespace
+{
+using Construct = void(__thiscall *)(void *);
+using LoadFromMemory = bool(__thiscall *)(void *, const unsigned char *, unsigned int);
+using SetTreeSize = void(__thiscall *)(void *, float, float);
+using Compute = bool(__thiscall *)(void *, const float *, unsigned int, bool);
+using GetGeometry = void(__thiscall *)(void *, void *, unsigned int);
+using SetMethod = void(__thiscall *)(void *, int);
+using SetFlag = void(__thiscall *)(void *, bool);
+using GetBox = void(__thiscall *)(const void *, float *);
+using GetBank = void(__thiscall *)(const void *, void *);
+using SetStatic = void(__cdecl *)(bool);
+using CurrentError = const char *(__cdecl *)();
+
+// The DLL's functions the engine calls, by their mangled names.
+struct SpeedTree
+{
+    Construct construct = nullptr;
+    Construct constructGeometry = nullptr;
+    Construct constructBank = nullptr;
+    LoadFromMemory load = nullptr;
+    SetTreeSize setSize = nullptr;
+    Compute compute = nullptr;
+    GetGeometry geometry = nullptr;
+    SetMethod lighting[3] = {};
+    SetMethod wind[3] = {};
+    SetFlag leafRocking = nullptr;
+    SetStatic dropToBillboard = nullptr;
+    SetStatic textureFlip = nullptr;
+    GetBox box = nullptr;
+    GetBank bank = nullptr;
+    CurrentError error = nullptr;
+
+    bool Bind(HMODULE dll, std::string &missing)
+    {
+        auto get = [&](auto &out, const char *name) {
+            out = reinterpret_cast<std::remove_reference_t<decltype(out)>>(GetProcAddress(dll, name));
+            if (!out)
+                missing = name;
+        };
+        get(construct, "??0CSpeedTreeRT@@QAE@XZ");
+        get(constructGeometry, "??0SGeometry@CSpeedTreeRT@@QAE@XZ");
+        get(constructBank, "??0SMapBank@CSpeedTreeRT@@QAE@XZ");
+        get(load, "?LoadTree@CSpeedTreeRT@@QAE_NPBEI@Z");
+        get(setSize, "?SetTreeSize@CSpeedTreeRT@@QAEXMM@Z");
+        get(compute, "?Compute@CSpeedTreeRT@@QAE_NPBMI_N@Z");
+        get(geometry, "?GetGeometry@CSpeedTreeRT@@QAEXAAUSGeometry@1@I@Z");
+        get(lighting[0], "?SetBranchLightingMethod@CSpeedTreeRT@@QAEXW4ELightingMethod@1@@Z");
+        get(lighting[1], "?SetLeafLightingMethod@CSpeedTreeRT@@QAEXW4ELightingMethod@1@@Z");
+        get(lighting[2], "?SetFrondLightingMethod@CSpeedTreeRT@@QAEXW4ELightingMethod@1@@Z");
+        get(wind[0], "?SetBranchWindMethod@CSpeedTreeRT@@QAEXW4EWindMethod@1@@Z");
+        get(wind[1], "?SetLeafWindMethod@CSpeedTreeRT@@QAEXW4EWindMethod@1@@Z");
+        get(wind[2], "?SetFrondWindMethod@CSpeedTreeRT@@QAEXW4EWindMethod@1@@Z");
+        get(leafRocking, "?SetLeafRockingState@CSpeedTreeRT@@QAEX_N@Z");
+        get(dropToBillboard, "?SetDropToBillboard@CSpeedTreeRT@@SAX_N@Z");
+        get(textureFlip, "?SetTextureFlip@CSpeedTreeRT@@SAX_N@Z");
+        get(box, "?GetBoundingBox@CSpeedTreeRT@@QBEXPAM@Z");
+        get(bank, "?GetMapBank@CSpeedTreeRT@@QBEXAAUSMapBank@1@@Z");
+        get(error, "?GetCurrentError@CSpeedTreeRT@@SAPBDXZ");
+        return missing.empty();
+    }
+};
+
+// Room for the DLL's objects, whose sizes are not published: the engine's tree class derives
+// from CSpeedTreeRT with its own fields from +0x1C0, and keeps an SGeometry in 0x198 bytes
+// (0x005339E0's slots are 0x1C0 apart, 0x28 of the engine's before each).
+constexpr size_t kTreeRoom = 0x2000;
+constexpr size_t kGeometryRoom = 0x1000;
+
+using Words = const uint32_t *;
+
+template <typename T> const T *At(Words w, int i)
+{
+    return reinterpret_cast<const T *>(static_cast<uintptr_t>(w[i]));
+}
+
+float FloatAt(Words w, int i)
+{
+    float f;
+    std::memcpy(&f, &w[i], 4);
+    return f;
+}
+
+class Out
+{
+  public:
+    std::vector<uint8_t> bytes;
+
+    void U32(uint32_t v)
+    {
+        Raw(&v, 4);
+    }
+    void F32(float v)
+    {
+        Raw(&v, 4);
+    }
+    void Raw(const void *p, size_t n)
+    {
+        const auto *b = static_cast<const uint8_t *>(p);
+        bytes.insert(bytes.end(), b, b + n);
+    }
+    void Pad()
+    {
+        while (bytes.size() % 4)
+            bytes.push_back(0);
+    }
+    // n values of `per` floats, or zeros where the DLL gave none.
+    void Floats(const float *p, size_t n, size_t per)
+    {
+        if (p)
+            Raw(p, n * per * 4);
+        else
+            bytes.insert(bytes.end(), n * per * 4, 0);
+    }
+    void Bytes(const uint8_t *p, size_t n)
+    {
+        if (p)
+            Raw(p, n);
+        else
+            bytes.insert(bytes.end(), n, 0);
+    }
+    void String(const char *s)
+    {
+        size_t n = s ? std::strlen(s) : 0;
+        U32(static_cast<uint32_t>(n));
+        Raw(s, n);
+        Pad();
+    }
+};
+
+// Two arrays of one value per vertex (the wind's two weights, or matrices) as pairs.
+template <typename T> std::vector<T> Interleave(const T *a, const T *b, size_t n)
+{
+    std::vector<T> out(n * 2);
+    for (size_t i = 0; i < n; ++i)
+    {
+        out[i * 2] = a ? a[i] : T{};
+        out[i * 2 + 1] = b ? b[i] : T{};
+    }
+    return out;
+}
+
+// A level's strips as a triangle list, each triangle turned to agree with its normals.
+std::vector<uint32_t> Triangles(Words set, int lod, const float *xyz, const float *normals, uint32_t vertices)
+{
+    std::vector<uint32_t> out;
+    const int *strips = At<int>(set, 1);
+    const int *const *lengths = At<const int *>(set, 2);
+    const int *const *const *indices = At<const int *const *>(set, 3);
+    if (!strips || !lengths || !indices)
+        return out;
+    for (int s = 0; s < strips[lod]; ++s)
+    {
+        const int *strip = indices[lod][s];
+        for (int i = 0; i + 2 < lengths[lod][s]; ++i)
+        {
+            uint32_t a = strip[i], b = strip[i + 1], c = strip[i + 2];
+            if (a == b || b == c || a == c || a >= vertices || b >= vertices || c >= vertices)
+                continue;
+            if (i % 2)
+                std::swap(a, b);
+            if (normals)
+            {
+                float e1[3], e2[3], n[3], sum = 0;
+                for (int k = 0; k < 3; ++k)
+                {
+                    e1[k] = xyz[b * 3 + k] - xyz[a * 3 + k];
+                    e2[k] = xyz[c * 3 + k] - xyz[a * 3 + k];
+                }
+                n[0] = e1[1] * e2[2] - e1[2] * e2[1];
+                n[1] = e1[2] * e2[0] - e1[0] * e2[2];
+                n[2] = e1[0] * e2[1] - e1[1] * e2[0];
+                for (int k = 0; k < 3; ++k)
+                    sum += n[k] * (normals[a * 3 + k] + normals[b * 3 + k] + normals[c * 3 + k]);
+                if (sum < 0)
+                    std::swap(b, c);
+            }
+            out.insert(out.end(), {a, b, c});
+        }
+    }
+    return out;
+}
+
+void WriteIndexed(Out &out, Words set)
+{
+    uint32_t n = set[4];
+    const float *xyz = At<float>(set, 9);
+    const float *normals = At<float>(set, 6);
+    if (!xyz)
+        n = 0;
+    out.F32(FloatAt(set, 15));
+    out.U32(n);
+    out.Floats(xyz, n, 3);
+    out.Floats(normals, n, 3);
+    out.Floats(At<float>(set, 7), n, 3);
+    out.Floats(At<float>(set, 8), n, 3);
+    out.Floats(At<float>(set, 16), n, 2);
+    out.Floats(At<float>(set, 17), n, 2);
+    auto weights = Interleave(At<float>(set, 10), At<float>(set, 11), n);
+    out.Floats(weights.data(), n, 2);
+    auto matrices = Interleave(At<uint8_t>(set, 12), At<uint8_t>(set, 13), n);
+    out.Bytes(matrices.data(), n * 2);
+    out.Pad();
+    uint32_t lods = n ? set[0] : 0;
+    out.U32(lods);
+    for (uint32_t lod = 0; lod < lods; ++lod)
+    {
+        auto triangles = Triangles(set, static_cast<int>(lod), xyz, normals, n);
+        out.U32(static_cast<uint32_t>(triangles.size()));
+        out.Raw(triangles.data(), triangles.size() * 4);
+    }
+}
+
+void WriteLeaves(Out &out, Words geometry)
+{
+    uint32_t lods = geometry[48];
+    const uint8_t *leaves = At<uint8_t>(geometry, 49);
+    if (!leaves)
+        lods = 0;
+    out.U32(lods);
+    int cards = 0;
+    Words cardTable = nullptr;
+    for (uint32_t lod = 0; lod < lods; ++lod)
+    {
+        auto leaf = reinterpret_cast<Words>(leaves + lod * 0x48);
+        uint32_t n = leaf[2];
+        out.U32(n);
+        out.Floats(At<float>(leaf, 7), n, 3);
+        out.Floats(At<float>(leaf, 10), n, 3);
+        out.Floats(At<float>(leaf, 11), n, 3);
+        out.Floats(At<float>(leaf, 12), n, 3);
+        out.Floats(At<float>(leaf, 9), n, 1);
+        auto weights = Interleave(At<float>(leaf, 13), At<float>(leaf, 14), n);
+        out.Floats(weights.data(), n, 2);
+        out.Floats(reinterpret_cast<const float *>(At<uint32_t>(leaf, 8)), n, 1);
+        out.Bytes(At<uint8_t>(leaf, 5), n);
+        const uint8_t *card = At<uint8_t>(leaf, 6);
+        out.Bytes(card, n);
+        auto matrices = Interleave(At<uint8_t>(leaf, 15), At<uint8_t>(leaf, 16), n);
+        out.Bytes(matrices.data(), n * 2);
+        out.Pad();
+        for (uint32_t i = 0; card && i < n; ++i)
+            cards = card[i] + 1 > cards ? card[i] + 1 : cards;
+        if (n && !cardTable)
+            cardTable = At<uint32_t>(leaf, 17);
+    }
+    if (!cardTable)
+        cards = 0;
+    out.U32(static_cast<uint32_t>(cards));
+    for (int c = 0; c < cards; ++c)
+    {
+        Words card = cardTable + c * 9;
+        for (int k = 0; k < 6; ++k)
+            out.F32(FloatAt(card, k));
+        out.Floats(At<float>(card, 6), 4, 2);
+        const float *corners = At<float>(card, 7);
+        for (int k = 0; k < 4; ++k)
+            out.Floats(corners ? corners + k * 4 : nullptr, 1, 3);
+        Words mesh = At<uint32_t>(card, 8);
+        bool isMesh = mesh && static_cast<int>(mesh[6]) >= 3 && mesh[0] > 0;
+        uint32_t m = isMesh ? mesh[0] : 0;
+        out.U32(m);
+        if (m)
+        {
+            out.Floats(At<float>(mesh, 1), m, 3);
+            out.Floats(At<float>(mesh, 2), m, 3);
+            out.Floats(At<float>(mesh, 5), m, 2);
+            out.U32(mesh[6]);
+            out.Raw(At<int>(mesh, 7), mesh[6] * 4);
+        }
+    }
+}
+
+void WriteBillboard(Out &out, Words geometry)
+{
+    uint32_t images = geometry[52];
+    const float *uv = At<float>(geometry, 53);
+    if (!uv || images > 256)
+        images = 0;
+    out.F32(images ? FloatAt(geometry, 50) : 0.0F);
+    out.F32(images ? FloatAt(geometry, 51) : 0.0F);
+    out.U32(images);
+    out.Floats(uv, images, 8);
+}
+
+// One map's name from the bank's char*[8] at word i, layer `layer`; "" where none.
+const char *MapName(Words bank, int i, int layer)
+{
+    const char *const *maps = At<const char *>(bank, i);
+    return maps && maps[layer] ? maps[layer] : "";
+}
+
+struct Baked
+{
+    std::vector<uint8_t> bytes;
+    std::string error;
+};
+
+// The tree made and written, as the engine makes it. Plain C++ objects only outside the SEH
+// guard below.
+bool BakeInto(const SpeedTree &st, const std::vector<uint8_t> &spt, Out &out, std::string &error)
+{
+    void *tree = std::calloc(1, kTreeRoom);
+    st.construct(tree);
+    if (!st.load(tree, spt.data(), static_cast<unsigned>(spt.size())))
+    {
+        error = std::string("LoadTree: ") + st.error();
+        return false;
+    }
+    for (int i = 0; i < 3; ++i)
+    {
+        st.lighting[i](tree, 0);
+        st.wind[i](tree, 0);
+    }
+    st.setSize(tree, -1.0F, -1.0F);
+    if (!st.compute(tree, nullptr, 1, true))
+    {
+        error = std::string("Compute: ") + st.error();
+        return false;
+    }
+    st.leafRocking(tree, true);
+    st.dropToBillboard(true);
+
+    out.Raw("PTRE", 4);
+    out.U32(1);
+    float box[6] = {};
+    st.box(tree, box);
+    out.Raw(box, sizeof box);
+
+    void *bank = std::calloc(1, kGeometryRoom);
+    st.constructBank(bank);
+    st.bank(tree, bank);
+    auto b = static_cast<Words>(bank);
+    out.String(MapName(b, 0, 0));
+    out.String(MapName(b, 0, 2));
+    out.String(MapName(b, 5, 0));
+    out.String(MapName(b, 5, 2));
+    out.String(MapName(b, 6, 0));
+    out.String(MapName(b, 6, 2));
+
+    // A fresh SGeometry for each kind, as the engine keeps one per kind.
+    auto geometry = [&](unsigned kind) {
+        void *g = std::calloc(1, kGeometryRoom);
+        st.constructGeometry(g);
+        st.geometry(tree, g, kind);
+        return static_cast<Words>(g);
+    };
+    WriteIndexed(out, geometry(1));
+    WriteIndexed(out, geometry(2) + 24);
+    WriteLeaves(out, geometry(4));
+    WriteBillboard(out, geometry(8));
+    // The DLL's objects are left for the process's end: their destructors are not needed.
+    return true;
+}
+
+bool Guarded(const SpeedTree &st, const std::vector<uint8_t> &spt, Out &out, std::string &error, bool &crashed)
+{
+    __try
+    {
+        return BakeInto(st, spt, out, error);
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        crashed = true;
+        return false;
+    }
+}
+
+bool ReadFile(const std::wstring &path, std::vector<uint8_t> &out)
+{
+    FILE *f = nullptr;
+    if (_wfopen_s(&f, path.c_str(), L"rb") != 0 || !f)
+        return false;
+    std::fseek(f, 0, SEEK_END);
+    long n = std::ftell(f);
+    std::fseek(f, 0, SEEK_SET);
+    out.resize(n > 0 ? static_cast<size_t>(n) : 0);
+    bool ok = std::fread(out.data(), 1, out.size(), f) == out.size();
+    std::fclose(f);
+    return ok;
+}
+
+// Written to a temporary file first, then moved over: a reader never sees half a file.
+bool WriteFile(const std::wstring &path, const std::vector<uint8_t> &bytes)
+{
+    std::wstring partial = path + L".partial";
+    FILE *f = nullptr;
+    if (_wfopen_s(&f, partial.c_str(), L"wb") != 0 || !f)
+        return false;
+    bool ok = std::fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size();
+    ok = std::fclose(f) == 0 && ok;
+    return ok && MoveFileExW(partial.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING);
+}
+
+std::wstring Stem(const std::wstring &path)
+{
+    size_t slash = path.find_last_of(L"\\/");
+    std::wstring name = slash == std::wstring::npos ? path : path.substr(slash + 1);
+    size_t dot = name.find_last_of(L'.');
+    return dot == std::wstring::npos ? name : name.substr(0, dot);
+}
+
+std::string Narrow(const std::wstring &s)
+{
+    int n = WideCharToMultiByte(CP_UTF8, 0, s.c_str(), -1, nullptr, 0, nullptr, nullptr);
+    std::string out(n > 0 ? n - 1 : 0, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, s.c_str(), -1, out.data(), n, nullptr, nullptr);
+    return out;
+}
+} // namespace
+
+int wmain(int argc, wchar_t **argv)
+{
+    if (argc < 4)
+    {
+        std::fprintf(stderr, "usage: spt_bake <speedtreert.dll> <out_dir> <tree.spt>...\n");
+        return 2;
+    }
+    // The DLL asks for Microsoft.VC80.CRT by its embedded manifest, which the loader honours.
+    HMODULE dll = LoadLibraryW(argv[1]);
+    if (!dll)
+    {
+        std::fprintf(stderr, "cannot load %s (error %lu)\n", Narrow(argv[1]).c_str(), GetLastError());
+        return 2;
+    }
+    SpeedTree st;
+    std::string missing;
+    if (!st.Bind(dll, missing))
+    {
+        std::fprintf(stderr, "%s lacks %s\n", Narrow(argv[1]).c_str(), missing.c_str());
+        return 2;
+    }
+    st.textureFlip(true);
+    std::wstring outDir = argv[2];
+    int failed = 0;
+    for (int i = 3; i < argc; ++i)
+    {
+        std::wstring stem = Stem(argv[i]);
+        std::vector<uint8_t> spt;
+        std::string error;
+        Out out;
+        bool crashed = false;
+        if (!ReadFile(argv[i], spt))
+            error = "cannot read it";
+        else if (!Guarded(st, spt, out, error, crashed))
+            error = crashed ? "the DLL faulted" : error;
+        else if (!WriteFile(outDir + L"\\" + stem + L".ptree", out.bytes))
+            error = "cannot write its mesh";
+        if (error.empty())
+            std::printf("ok %s\n", Narrow(stem).c_str());
+        else
+        {
+            std::printf("failed %s: %s\n", Narrow(stem).c_str(), error.c_str());
+            ++failed;
+        }
+        std::fflush(stdout);
+    }
+    return failed ? 1 : 0;
+}

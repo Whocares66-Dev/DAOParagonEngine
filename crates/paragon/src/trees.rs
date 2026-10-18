@@ -1,0 +1,607 @@
+//! A level's SpeedTree trees and grass (issue #31; DAOLib dev/TREES.md, read by lib-agent-2).
+//!
+//! The level's layout lists its trees' `.spt` files (EnvAreaTreecontrollerList) and each room
+//! places them (EnvRoomTreenodeList, core's level::PlacedTree, DAOLib #182). An `.spt` holds a
+//! tree's parameters, not its mesh: the geometry is made only by the game's own speedtreert.dll,
+//! which is 32-bit, so tools/spt_bake (built by this crate's build.rs) makes each tree once, on the
+//! player's machine, into a cache beside the index's (`<temp>/paragon-trees`), keyed by the file's
+//! bytes; this reads the cache, running the baker for the trees it lacks. Nothing of the game's goes
+//! into the repository.
+//!
+//! An instance is placed as the engine places it (0x005CBF21): at the room's place plus the room's
+//! turn of its own, turned about Z alone by the heading of node ⊗ room, scaled evenly, tinted.
+//! Every instance of a tree shares its mesh (the seed is fixed, 1), so Bevy batches them.
+//!
+//! Drawn: the branches, the fronds and the leaf cards of the first level of detail, by the game's
+//! SpeedTree shaders on the vanilla path (material.rs's DaoTree) and by StandardMaterial on the
+//! enhanced (the cards there stand still, level across the leaf's normal: a stand-in). Not yet: the
+//! wind, the levels of detail and the billboards past them (0x0052E260), leaf meshes, the draw
+//! distance's steps.
+
+use crate::material::{DaoTree, DaoTreeParams, TreePart};
+use crate::render_path::{AreaLook, PathMaterials, Vanilla};
+use bevy::asset::RenderAssetUsages;
+use bevy::mesh::{Indices, PrimitiveTopology};
+use bevy::platform::collections::HashMap;
+use bevy::prelude::*;
+use daolib_sys::{Index, LevelLayout, Room};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// The baker this crate's build made, unless PARAGON_SPT_BAKE names another; empty where the build
+/// had no x86 compiler.
+fn baker() -> Option<PathBuf> {
+    let path = std::env::var("PARAGON_SPT_BAKE").unwrap_or_else(|_| env!("PARAGON_SPT_BAKE").to_owned());
+    (!path.is_empty()).then(|| PathBuf::from(path))
+}
+
+/// Where the baked trees are kept between runs, beside the index's cache.
+fn cache_dir() -> PathBuf {
+    std::env::temp_dir().join("paragon-trees")
+}
+
+/// What the baker makes, by revision: a change to what it writes (the format, or the calls it makes
+/// before the DLL computes) makes new cache entries.
+const BAKE_REVISION: &[u8] = b"PTRE1 flipped";
+
+/// A tree's cache key: its name and FNV-1a of its bytes and of the baker's revision, so a changed
+/// file or baker makes a new entry.
+fn key(name: &str, bytes: &[u8]) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in BAKE_REVISION.iter().chain(bytes) {
+        hash = (hash ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("{}-{hash:016x}", name.trim_end_matches(".spt"))
+}
+
+/// The baked trees the level needs, by `.spt` name in lower case: read from the cache, the ones
+/// it lacks baked first by tools/spt_bake from the game's DLL.
+fn baked_trees(install: &Index, game: &Path, names: &[String]) -> HashMap<String, Baked> {
+    let dir = cache_dir();
+    let mut keys = Vec::new();
+    let mut missing = Vec::new();
+    for name in names {
+        let bytes = match install.read(name) {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                warn!("tree {name}: {e}");
+                continue;
+            }
+        };
+        let key = key(name, &bytes);
+        if !dir.join(format!("{key}.ptree")).exists() {
+            missing.push((key.clone(), bytes));
+        }
+        keys.push((name.clone(), key));
+    }
+    if !missing.is_empty() {
+        bake(&dir, game, &missing);
+    }
+    keys.into_iter()
+        .filter_map(|(name, key)| {
+            let path = dir.join(format!("{key}.ptree"));
+            match std::fs::read(&path)
+                .map_err(|e| e.to_string())
+                .and_then(|b| Baked::read(&b))
+            {
+                Ok(baked) => Some((name, baked)),
+                Err(e) => {
+                    warn!("tree {name} ({}): {e}", path.display());
+                    None
+                }
+            }
+        })
+        .collect()
+}
+
+/// Runs the baker over the trees not yet baked: their bytes written beside the cache as
+/// `<key>.spt` for it to read, then taken away.
+fn bake(dir: &Path, game: &Path, trees: &[(String, Vec<u8>)]) {
+    let Some(baker) = baker() else {
+        warn!("no tree baker was built (no Visual Studio x86 compiler): trees are not drawn");
+        return;
+    };
+    if let Err(e) = std::fs::create_dir_all(dir) {
+        warn!("{}: {e}", dir.display());
+        return;
+    }
+    let inputs: Vec<PathBuf> = trees
+        .iter()
+        .filter_map(|(key, bytes)| {
+            let path = dir.join(format!("{key}.spt"));
+            std::fs::write(&path, bytes).ok().map(|_| path)
+        })
+        .collect();
+    let started = std::time::Instant::now();
+    let dll = game.join("bin_ship").join("speedtreert.dll");
+    match Command::new(&baker).arg(&dll).arg(dir).args(&inputs).output() {
+        Ok(output) => {
+            let said = String::from_utf8_lossy(&output.stdout);
+            for line in said.lines().filter(|l| !l.starts_with("ok ")) {
+                warn!("tree baker: {line}");
+            }
+            if !output.stderr.is_empty() {
+                warn!("tree baker: {}", String::from_utf8_lossy(&output.stderr).trim());
+            }
+            info!(
+                "baked {} trees with {} in {:.2} s",
+                said.lines().filter(|l| l.starts_with("ok ")).count(),
+                dll.display(),
+                started.elapsed().as_secs_f32()
+            );
+        }
+        Err(e) => warn!("tree baker {}: {e}", baker.display()),
+    }
+    for input in inputs {
+        let _ = std::fs::remove_file(input);
+    }
+}
+
+/// A branch or frond set as the baker writes it (tools/spt_bake/spt_bake.cpp says the format).
+#[derive(Default)]
+struct Indexed {
+    alpha_test: f32,
+    positions: Vec<[f32; 3]>,
+    normals: Vec<[f32; 3]>,
+    binormals: Vec<[f32; 3]>,
+    tangents: Vec<[f32; 3]>,
+    uv: Vec<[f32; 2]>,
+    /// Triangle lists, a level of detail each.
+    lods: Vec<Vec<u32>>,
+}
+
+/// A level of detail's leaves.
+#[derive(Default)]
+struct Leaves {
+    centres: Vec<[f32; 3]>,
+    normals: Vec<[f32; 3]>,
+    cards: Vec<u8>,
+}
+
+/// A leaf card: its texture coordinates and its corners about the leaf's centre (x toward the
+/// eye, y right, z up), four of each.
+struct Card {
+    uv: [[f32; 2]; 4],
+    corners: [[f32; 3]; 4],
+}
+
+/// A tree as tools/spt_bake made it.
+struct Baked {
+    /// The branches' diffuse and normal maps, the composite's (fronds' and leaves') diffuse.
+    bark: String,
+    bark_normal: String,
+    composite: String,
+    branches: Indexed,
+    fronds: Indexed,
+    leaves: Vec<Leaves>,
+    cards: Vec<Card>,
+}
+
+/// A little-endian reader over the baker's file.
+struct Reader<'a> {
+    bytes: &'a [u8],
+    at: usize,
+}
+
+impl Reader<'_> {
+    fn take(&mut self, n: usize) -> Result<&[u8], String> {
+        let end = self.at.checked_add(n).filter(|&e| e <= self.bytes.len());
+        let end = end.ok_or_else(|| format!("ends early, at {}", self.at))?;
+        let out = &self.bytes[self.at..end];
+        self.at = end;
+        Ok(out)
+    }
+
+    fn pad(&mut self) {
+        self.at = self.at.next_multiple_of(4);
+    }
+
+    fn u32(&mut self) -> Result<u32, String> {
+        let b = self.take(4)?;
+        Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    }
+
+    fn f32(&mut self) -> Result<f32, String> {
+        self.u32().map(f32::from_bits)
+    }
+
+    fn floats<const N: usize>(&mut self, n: usize) -> Result<Vec<[f32; N]>, String> {
+        let b = self.take(n * N * 4)?;
+        Ok(b.chunks_exact(N * 4)
+            .map(|v| std::array::from_fn(|i| f32::from_le_bytes([v[i * 4], v[i * 4 + 1], v[i * 4 + 2], v[i * 4 + 3]])))
+            .collect())
+    }
+
+    fn count(&mut self) -> Result<usize, String> {
+        let n = self.u32()? as usize;
+        // No count runs past the file: a bad file fails here, not in an allocation.
+        if n > self.bytes.len() {
+            return Err(format!("a count of {n} at {}", self.at - 4));
+        }
+        Ok(n)
+    }
+
+    fn string(&mut self) -> Result<String, String> {
+        let n = self.count()?;
+        let s = String::from_utf8_lossy(self.take(n)?).into_owned();
+        self.pad();
+        Ok(s)
+    }
+
+    fn indexed(&mut self) -> Result<Indexed, String> {
+        let alpha_test = self.f32()?;
+        let n = self.count()?;
+        let positions = self.floats::<3>(n)?;
+        let normals = self.floats::<3>(n)?;
+        let binormals = self.floats::<3>(n)?;
+        let tangents = self.floats::<3>(n)?;
+        let uv = self.floats::<2>(n)?;
+        self.floats::<2>(n)?; // the detail layer's coordinates
+        self.floats::<2>(n)?; // the wind's weights
+        self.take(n * 2)?; // the wind's matrices
+        self.pad();
+        let lods = (0..self.count()?)
+            .map(|_| {
+                let count = self.count()?;
+                Ok(self
+                    .take(count * 4)?
+                    .chunks_exact(4)
+                    .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+                    .collect())
+            })
+            .collect::<Result<Vec<Vec<u32>>, String>>()?;
+        if lods.iter().flatten().any(|&i| i as usize >= n) {
+            return Err("an index past the vertices".into());
+        }
+        Ok(Indexed {
+            alpha_test,
+            positions,
+            normals,
+            binormals,
+            tangents,
+            uv,
+            lods,
+        })
+    }
+}
+
+impl Baked {
+    fn read(bytes: &[u8]) -> Result<Self, String> {
+        let mut r = Reader { bytes, at: 0 };
+        if r.take(4)? != b"PTRE" || r.u32()? != 1 {
+            return Err("not a baked tree of this version".into());
+        }
+        r.floats::<3>(2)?; // the box
+        let bark = r.string()?;
+        let bark_normal = r.string()?;
+        let composite = r.string()?;
+        for _ in 0..3 {
+            r.string()?; // the composite's normal map, the billboards' maps
+        }
+        let branches = r.indexed()?;
+        let fronds = r.indexed()?;
+        let mut leaves = Vec::new();
+        for _ in 0..r.count()? {
+            let n = r.count()?;
+            let centres = r.floats::<3>(n)?;
+            let normals = r.floats::<3>(n)?;
+            r.floats::<3>(n)?; // binormals
+            r.floats::<3>(n)?; // tangents
+            r.floats::<1>(n)?; // dimming
+            r.floats::<2>(n)?; // the wind's weights
+            r.take(n * 4)?; // colours
+            r.take(n)?; // maps
+            let cards = r.take(n)?.to_vec();
+            r.take(n * 2)?; // the wind's matrices
+            r.pad();
+            leaves.push(Leaves {
+                centres,
+                normals,
+                cards,
+            });
+        }
+        let mut cards = Vec::new();
+        for _ in 0..r.count()? {
+            r.floats::<6>(1)?; // width, height, pivot, angles
+            let uv = r.floats::<2>(4)?;
+            let corners = r.floats::<3>(4)?;
+            let mesh = r.count()?;
+            if mesh > 0 {
+                r.floats::<3>(mesh * 2)?;
+                r.floats::<2>(mesh)?;
+                let n = r.count()?;
+                r.take(n * 4)?;
+            }
+            cards.push(Card {
+                uv: [uv[0], uv[1], uv[2], uv[3]],
+                corners: [corners[0], corners[1], corners[2], corners[3]],
+            });
+        }
+        Ok(Self {
+            bark,
+            bark_normal,
+            composite,
+            branches,
+            fronds,
+            leaves,
+            cards,
+        })
+    }
+}
+
+/// A branch or frond set's first level of detail as a Bevy mesh; none where it has no triangles.
+/// Bevy keeps the binormal as the tangent's w, the side of cross(normal, tangent) it lies on.
+fn indexed_mesh(set: &Indexed) -> Option<Mesh> {
+    let triangles = set.lods.first().filter(|t| !t.is_empty())?;
+    let tangents: Vec<[f32; 4]> = (0..set.positions.len())
+        .map(|i| {
+            let (n, t, b) = (
+                Vec3::from_array(set.normals[i]),
+                Vec3::from_array(set.tangents[i]),
+                Vec3::from_array(set.binormals[i]),
+            );
+            let w = if n.cross(t).dot(b) < 0.0 { -1.0 } else { 1.0 };
+            t.extend(w).to_array()
+        })
+        .collect();
+    Some(
+        Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, set.positions.clone())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, set.normals.clone())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, set.uv.clone())
+            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, vec![[0.0f32, 0.0]; set.positions.len()])
+            .with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, tangents)
+            .with_inserted_indices(Indices::U32(triangles.clone())),
+    )
+}
+
+/// The side a card's corners lie along where it stands still: level, across the leaf's normal
+/// (dao_tree.wesl's card_right, which undoes it).
+fn card_right(normal: Vec3) -> Vec3 {
+    let across = Vec3::Z.cross(normal);
+    if across.length() > 0.001 {
+        across.normalize()
+    } else {
+        Vec3::X
+    }
+}
+
+/// The first level of detail's leaf cards as a mesh: four corners each, placed still about the
+/// leaf's centre (for the enhanced path), with the corner's right and up in UV_1 for the vanilla
+/// path's shader to turn to the eye.
+fn leaf_mesh(baked: &Baked) -> Option<Mesh> {
+    let leaves = baked.leaves.first().filter(|l| !l.centres.is_empty())?;
+    let n = leaves.centres.len();
+    let (mut positions, mut normals, mut uv, mut corners, mut tangents) = (
+        Vec::with_capacity(n * 4),
+        Vec::with_capacity(n * 4),
+        Vec::with_capacity(n * 4),
+        Vec::with_capacity(n * 4),
+        Vec::with_capacity(n * 4),
+    );
+    let mut indices = Vec::with_capacity(n * 6);
+    for i in 0..n {
+        let Some(card) = baked.cards.get(leaves.cards[i] as usize) else {
+            continue;
+        };
+        let centre = Vec3::from_array(leaves.centres[i]);
+        let normal = Vec3::from_array(leaves.normals[i]).normalize_or(Vec3::Z);
+        let right = card_right(normal);
+        let first = positions.len() as u32;
+        for k in 0..4 {
+            let [_, r, u] = card.corners[k];
+            positions.push((centre + right * r + Vec3::Z * u).to_array());
+            normals.push(normal.to_array());
+            uv.push(card.uv[k]);
+            corners.push([r, u]);
+            tangents.push(right.extend(1.0).to_array());
+        }
+        indices.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+    }
+    Some(
+        Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, corners)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, tangents)
+            .with_inserted_indices(Indices::U32(indices)),
+    )
+}
+
+/// What the trees are drawn with.
+pub struct TreeAssets<'a> {
+    pub meshes: &'a mut Assets<Mesh>,
+    pub standard: &'a mut Assets<StandardMaterial>,
+    pub trees: &'a mut Assets<DaoTree>,
+    /// A texture as stored (`false`) or decoded as sRGB (`true`), by name.
+    pub image: &'a mut dyn FnMut(&str, bool) -> Option<Handle<Image>>,
+    pub flat_normal: Handle<Image>,
+}
+
+/// A tree's parts as meshes, with what each is drawn from.
+struct Parts {
+    meshes: Vec<(TreePart, Handle<Mesh>, f32)>,
+    bark: String,
+    bark_normal: String,
+    composite: String,
+}
+
+/// Places the level's trees and grass under `root` (the level's root, in the game's space).
+pub fn spawn(
+    commands: &mut Commands,
+    install: &Index,
+    game: &Path,
+    layout: &LevelLayout,
+    rooms: &[(String, Room)],
+    root: Entity,
+    look: &AreaLook,
+    mut assets: TreeAssets,
+) {
+    let placed: Vec<(Vec3, Quat, daolib_sys::PlacedTree)> = rooms
+        .iter()
+        .flat_map(|(_, room)| {
+            let (at, turn) = room.transform();
+            let (at, turn) = (Vec3::from_array(at), Quat::from_array(turn).normalize());
+            room.trees().into_iter().map(move |tree| (at, turn, tree))
+        })
+        .collect();
+    if placed.is_empty() {
+        return;
+    }
+    let started = std::time::Instant::now();
+    let file = |id: i32| -> Option<String> {
+        let name = layout.trees.get(usize::try_from(id).ok()?)?.to_ascii_lowercase();
+        Some(if name.ends_with(".spt") {
+            name
+        } else {
+            format!("{name}.spt")
+        })
+    };
+    let mut used: Vec<String> = placed.iter().filter_map(|(_, _, t)| file(t.tree)).collect();
+    used.sort();
+    used.dedup();
+    let baked = baked_trees(install, game, &used);
+
+    let mut parts: HashMap<String, Parts> = HashMap::default();
+    for (name, tree) in &baked {
+        let mut meshes = Vec::new();
+        if let Some(mesh) = indexed_mesh(&tree.branches) {
+            meshes.push((TreePart::Branch, assets.meshes.add(mesh), 0.0));
+        }
+        if let Some(mesh) = indexed_mesh(&tree.fronds) {
+            // The alpha test value as the DLL gives it (0.2 for the Fade's grass).
+            meshes.push((
+                TreePart::Frond,
+                assets.meshes.add(mesh),
+                tree.fronds.alpha_test.max(0.01),
+            ));
+        }
+        if let Some(mesh) = leaf_mesh(tree) {
+            meshes.push((TreePart::Leaf, assets.meshes.add(mesh), 0.2));
+        }
+        parts.insert(
+            name.clone(),
+            Parts {
+                meshes,
+                bark: tree.bark.clone(),
+                bark_normal: tree.bark_normal.clone(),
+                composite: tree.composite.clone(),
+            },
+        );
+    }
+
+    // The map names the .spt gives (BK_x_hydra.tga) are the game's .dds by their stem.
+    let stem = |name: &str| -> String {
+        let name = name.rsplit(['\\', '/']).next().unwrap_or(name);
+        name.rsplit_once('.').map_or(name, |(s, _)| s).to_ascii_lowercase()
+    };
+    let level_tint = Vec4::from_array(layout.tree_tint);
+    let mut materials: HashMap<(String, TreePart, [u32; 4]), PathMaterials> = HashMap::default();
+    let mut drawn = 0usize;
+    for (room_at, room_turn, tree) in &placed {
+        let Some(name) = file(tree.tree) else { continue };
+        let Some(tree_parts) = parts.get(&name) else { continue };
+        // 0x005CBF21: the room's place plus its turn of the tree's; the heading of node ⊗ room,
+        // atan2(-2(xy - wz), 1 - 2(x² + z²)): where the tree's y axis points, about Z.
+        let at = *room_at + *room_turn * Vec3::from_array(tree.at);
+        let q = *room_turn * Quat::from_array(tree.turn).normalize();
+        let heading = (-2.0 * (q.x * q.y - q.w * q.z)).atan2(1.0 - 2.0 * (q.x * q.x + q.z * q.z));
+        let transform = Transform {
+            translation: at,
+            rotation: Quat::from_rotation_z(heading),
+            scale: Vec3::splat(tree.scale),
+        };
+        let tint = Vec4::from_array(tree.tint) * level_tint;
+        for (part, mesh, cut) in &tree_parts.meshes {
+            let key = (name.clone(), *part, tint.to_array().map(f32::to_bits));
+            let materials = materials
+                .entry(key)
+                .or_insert_with(|| {
+                    let (diffuse, normal) = match part {
+                        TreePart::Branch => (stem(&tree_parts.bark), stem(&tree_parts.bark_normal)),
+                        _ => (stem(&tree_parts.composite), String::new()),
+                    };
+                    tree_materials(*part, *cut, &diffuse, &normal, tint, look, &mut assets)
+                })
+                .clone();
+            commands.spawn((
+                Name::new(format!("tree {name}")),
+                transform,
+                Mesh3d(mesh.clone()),
+                materials,
+                ChildOf(root),
+            ));
+            drawn += 1;
+        }
+    }
+    info!(
+        "{} trees and grass placed of {} files ({} baked), {} meshes drawn, in {:.2} s",
+        placed.len(),
+        used.len(),
+        baked.len(),
+        drawn,
+        started.elapsed().as_secs_f32()
+    );
+}
+
+/// Both paths' materials of a tree's part with a tint.
+fn tree_materials(
+    part: TreePart,
+    cut: f32,
+    diffuse: &str,
+    normal: &str,
+    tint: Vec4,
+    look: &AreaLook,
+    assets: &mut TreeAssets,
+) -> PathMaterials {
+    let mut image = |name: &str, srgb: bool| (!name.is_empty()).then(|| (assets.image)(name, srgb)).flatten();
+    let stored = image(diffuse, false).unwrap_or_default();
+    let normal_stored = image(normal, false).unwrap_or_else(|| assets.flat_normal.clone());
+    let srgb = image(diffuse, true);
+    let mut params = DaoTreeParams {
+        color_multiplier: tint,
+        variant: Vec4::new(part as u8 as f32, cut, 0.0, 0.0),
+        ..default()
+    };
+    if let Some((direction, colour)) = look.sun {
+        // The game's axes in Bevy's: (x, y, z) is (x, z, -y).
+        params.sun_direction = Vec3::new(direction.x, direction.z, -direction.y)
+            .normalize_or_zero()
+            .extend(1.0);
+        params.sun_color = colour.extend(1.0);
+    }
+    if let Some((colour, intensity, cap)) = look.fog {
+        params.fog_colour = colour.extend(intensity * intensity);
+        params.fog = Vec4::new(1.0 - cap, 1.0, 0.0, 0.0);
+    }
+    let vanilla = assets.trees.add(DaoTree {
+        params,
+        diffuse: stored,
+        normal_map: normal_stored.clone(),
+    });
+    // The enhanced path: the same textures in Bevy's conventions, the tint as the base colour.
+    let two_sided = part != TreePart::Branch;
+    let enhanced = assets.standard.add(StandardMaterial {
+        base_color: Color::srgba(tint.x, tint.y, tint.z, 1.0),
+        base_color_texture: srgb,
+        normal_map_texture: (part == TreePart::Branch && !normal.is_empty()).then_some(normal_stored),
+        perceptual_roughness: 0.9,
+        alpha_mode: if cut > 0.0 {
+            AlphaMode::Mask(cut)
+        } else {
+            AlphaMode::Opaque
+        },
+        double_sided: two_sided,
+        cull_mode: if two_sided {
+            None
+        } else {
+            Some(bevy::render::render_resource::Face::Back)
+        },
+        ..default()
+    });
+    PathMaterials {
+        vanilla: Vanilla::Tree(vanilla),
+        enhanced,
+    }
+}

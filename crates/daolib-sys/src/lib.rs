@@ -42,6 +42,17 @@ pub mod ffi {
         pub part_count: u32,
     }
 
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default)]
+    pub struct dl_placed_tree {
+        pub at: [f32; 3],
+        pub turn: [f32; 4],
+        pub scale: f32,
+        pub tree: i32,
+        pub tint: [f32; 4],
+        pub draw_distance: i32,
+    }
+
     pub type Index = Opaque;
     pub type Bytes = Opaque;
     pub type Mesh = Opaque;
@@ -242,6 +253,8 @@ pub mod ffi {
         pub fn dl_room_part_name(room: *const Room, model: u32, part: u32) -> *const c_char;
         pub fn dl_room_part_atlas(room: *const Room, model: u32, part: u32) -> *const c_char;
         pub fn dl_room_part_offset_scale(room: *const Room, model: u32, part: u32, out: *mut f32) -> i32;
+        pub fn dl_room_tree_count(room: *const Room) -> u32;
+        pub fn dl_room_tree(room: *const Room, at: u32, out: *mut dl_placed_tree) -> i32;
 
         pub fn dl_mao_parse(text: *const c_char, len: usize) -> *mut Mao;
         pub fn dl_mao_free(mao: *mut Mao);
@@ -294,6 +307,9 @@ pub mod ffi {
         pub fn dl_level_atmosphere_count(level: *const Level) -> u32;
         pub fn dl_level_atmosphere_name(level: *const Level, at: u32) -> *const c_char;
         pub fn dl_level_atmosphere_floats(level: *const Level, at: u32, out: *mut *const f32) -> u32;
+        pub fn dl_level_tree_count(level: *const Level) -> u32;
+        pub fn dl_level_tree(level: *const Level, at: u32) -> *const c_char;
+        pub fn dl_level_tree_tint(level: *const Level, tint: *mut f32);
 
         pub fn dl_grid_parse(arl: *const u8, len: usize) -> *mut Grid;
         pub fn dl_grid_free(grid: *mut Grid);
@@ -1066,6 +1082,21 @@ pub struct Placed {
     pub parts: Vec<LightmapPart>,
 }
 
+/// A SpeedTree tree or grass placed in a room (core's level::PlacedTree, DAOLib #182), in the
+/// room's space.
+#[derive(Clone, Copy, Debug)]
+pub struct PlacedTree {
+    pub at: [f32; 3],
+    pub turn: [f32; 4],
+    pub scale: f32,
+    /// Its model: an index into the level layout's trees ([`LevelLayout::trees`]).
+    pub tree: i32,
+    /// Red, green, blue, alpha.
+    pub tint: [f32; 4],
+    /// The engine's step of how far it is drawn, 0 to 3.
+    pub draw_distance: i32,
+}
+
 impl Room {
     pub fn parse(bytes: &[u8]) -> Result<Self> {
         let raw = unsafe { ffi::dl_room_parse(bytes.as_ptr(), bytes.len()) };
@@ -1117,6 +1148,25 @@ impl Room {
                     turn: raw.turn,
                     scale: raw.scale,
                     parts,
+                }
+            })
+            .collect()
+    }
+
+    /// The room's SpeedTree trees and grass.
+    pub fn trees(&self) -> Vec<PlacedTree> {
+        let count = unsafe { ffi::dl_room_tree_count(self.0) };
+        (0..count)
+            .map(|t| {
+                let mut raw = ffi::dl_placed_tree::default();
+                unsafe { ffi::dl_room_tree(self.0, t, &mut raw) };
+                PlacedTree {
+                    at: raw.at,
+                    turn: raw.turn,
+                    scale: raw.scale,
+                    tree: raw.tree,
+                    tint: raw.tint,
+                    draw_distance: raw.draw_distance,
                 }
             })
             .collect()
@@ -1372,6 +1422,11 @@ pub struct LevelLayout {
     pub effects: Vec<FrameEffect>,
     /// The atmosphere's values by field name: "AtmoFogColor", "AtmoFogIntensity", ...
     pub atmosphere: Vec<(String, Vec<f32>)>,
+    /// The level's SpeedTree files (`.spt`, as the layout names them); a room's trees count in
+    /// this order.
+    pub trees: Vec<String>,
+    /// Their tint, rgba (EnvTreeColorLevelTint).
+    pub tree_tint: [f32; 4],
 }
 
 impl LevelLayout {
@@ -1406,12 +1461,19 @@ impl LevelLayout {
                 (text(unsafe { ffi::dl_level_atmosphere_name(raw, i) }), values)
             })
             .collect();
+        let trees = (0..unsafe { ffi::dl_level_tree_count(raw) })
+            .map(|i| text(unsafe { ffi::dl_level_tree(raw, i) }))
+            .collect();
+        let mut tree_tint = [1f32; 4];
+        unsafe { ffi::dl_level_tree_tint(raw, tree_tint.as_mut_ptr()) };
         let layout = Self {
             sky_dome: text(unsafe { ffi::dl_level_sky_dome(raw) }),
             sun_direction,
             sun_colour,
             effects,
             atmosphere,
+            trees,
+            tree_tint,
         };
         unsafe { ffi::dl_level_free(raw) };
         Ok(layout)

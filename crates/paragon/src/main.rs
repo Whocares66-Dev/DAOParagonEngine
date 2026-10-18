@@ -33,6 +33,7 @@ mod render_path;
 mod scripting;
 mod sky;
 mod transition;
+mod trees;
 mod vfx;
 mod walk;
 mod walkgrid;
@@ -146,6 +147,7 @@ fn main() -> AppExit {
     ))
     .insert_resource(grade::AreaGradeSetting(area_grade))
     .insert_resource(Install(Arc::new(index)))
+    .insert_resource(level::GameDir(game.clone()))
     .insert_resource(MaterialDefinitions(Arc::new(materials)))
     .insert_resource(LevelName(level))
     .init_resource::<LevelBounds>()

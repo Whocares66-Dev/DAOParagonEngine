@@ -327,6 +327,7 @@ struct dl_level
         std::vector<std::pair<std::string, float>> parameters;
     };
     std::vector<Effect> effects;
+    std::vector<std::string> trees;
 };
 
 struct dl_gff4
@@ -844,6 +845,25 @@ extern "C"
         return 1;
     }
 
+    uint32_t dl_room_tree_count(const dl_room *room)
+    {
+        return static_cast<uint32_t>(room->room.trees.size());
+    }
+
+    int dl_room_tree(const dl_room *room, uint32_t at, dl_placed_tree *out)
+    {
+        if (at >= room->room.trees.size())
+            return 0;
+        const auto &tree = room->room.trees[at];
+        std::memcpy(out->at, tree.at.data(), sizeof(out->at));
+        std::memcpy(out->turn, tree.turn.data(), sizeof(out->turn));
+        out->scale = tree.scale;
+        out->tree = tree.tree;
+        std::memcpy(out->tint, tree.tint.data(), sizeof(out->tint));
+        out->draw_distance = tree.drawDistance;
+        return 1;
+    }
+
     // -- Material objects
 
     dl_mao *dl_mao_parse(const char *text, size_t len)
@@ -1166,6 +1186,8 @@ extern "C"
             }
             out->layout = std::move(*layout);
             out->skyDome = Utf8(out->layout.skyDome);
+            for (const auto &tree : out->layout.trees)
+                out->trees.push_back(Utf8(tree));
             for (const auto &effect : out->layout.effects)
             {
                 dl_level::Effect e{Utf8(effect.name), {}};
@@ -1225,6 +1247,21 @@ extern "C"
     const char *dl_level_atmosphere_name(const dl_level *level, uint32_t at)
     {
         return at < level->layout.atmosphere.size() ? level->layout.atmosphere[at].name.c_str() : "";
+    }
+
+    uint32_t dl_level_tree_count(const dl_level *level)
+    {
+        return static_cast<uint32_t>(level->trees.size());
+    }
+
+    const char *dl_level_tree(const dl_level *level, uint32_t at)
+    {
+        return at < level->trees.size() ? level->trees[at].c_str() : "";
+    }
+
+    void dl_level_tree_tint(const dl_level *level, float tint[4])
+    {
+        std::memcpy(tint, level->layout.treeTint.data(), sizeof(float) * 4);
     }
 
     uint32_t dl_level_atmosphere_floats(const dl_level *level, uint32_t at, const float **out)

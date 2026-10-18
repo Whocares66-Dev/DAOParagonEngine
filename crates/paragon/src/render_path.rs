@@ -72,6 +72,7 @@ pub enum Vanilla {
     Character(Handle<crate::material::DaoCharacter>),
     Terrain(Handle<crate::material::DaoTerrain>),
     Sky(Handle<crate::material::DaoSky>),
+    Tree(Handle<crate::material::DaoTree>),
     Standard(Handle<StandardMaterial>),
 }
 
@@ -136,6 +137,7 @@ fn swap_materials(
             MeshMaterial3d<crate::material::DaoCharacter>,
             MeshMaterial3d<crate::material::DaoTerrain>,
             MeshMaterial3d<crate::material::DaoSky>,
+            MeshMaterial3d<crate::material::DaoTree>,
             MeshMaterial3d<StandardMaterial>,
         )>();
         match (*path, &materials.vanilla) {
@@ -143,6 +145,7 @@ fn swap_materials(
             (RenderPath::Vanilla, Vanilla::Character(m)) => entity.insert(MeshMaterial3d(m.clone())),
             (RenderPath::Vanilla, Vanilla::Terrain(m)) => entity.insert(MeshMaterial3d(m.clone())),
             (RenderPath::Vanilla, Vanilla::Sky(m)) => entity.insert(MeshMaterial3d(m.clone())),
+            (RenderPath::Vanilla, Vanilla::Tree(m)) => entity.insert(MeshMaterial3d(m.clone())),
             (RenderPath::Vanilla, Vanilla::Standard(m)) => entity.insert(MeshMaterial3d(m.clone())),
             (RenderPath::Enhanced, _) => entity.insert(MeshMaterial3d(materials.enhanced.clone())),
         };

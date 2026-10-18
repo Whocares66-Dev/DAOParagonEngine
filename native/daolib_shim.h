@@ -164,6 +164,21 @@ extern "C"
     // u and v offset, u and v scale into the atlas.
     int dl_room_part_offset_scale(const dl_room *room, uint32_t model, uint32_t part, float out[4]);
 
+    // A SpeedTree tree or grass placed in the room (core's level::PlacedTree, DAOLib #182), in the
+    // room's space.
+    typedef struct dl_placed_tree
+    {
+        float at[3];
+        float turn[4]; // x, y, z, w
+        float scale;
+        int32_t tree;  // an index into the level layout's trees (dl_level_tree)
+        float tint[4]; // red, green, blue, alpha
+        int32_t draw_distance; // the engine's step of how far it is drawn, 0 to 3
+    } dl_placed_tree;
+
+    uint32_t dl_room_tree_count(const dl_room *room);
+    int dl_room_tree(const dl_room *room, uint32_t at, dl_placed_tree *out);
+
     // -- A material object (.mao, XML).
 
     dl_mao *dl_mao_parse(const char *text, size_t len);
@@ -254,6 +269,11 @@ extern "C"
     uint32_t dl_level_atmosphere_count(const dl_level *level);
     const char *dl_level_atmosphere_name(const dl_level *level, uint32_t at);
     uint32_t dl_level_atmosphere_floats(const dl_level *level, uint32_t at, const float **out);
+    // The level's SpeedTree files, as the layout names them (EnvAreaTreecontrollerList), a room's
+    // trees counting in this order; and their tint (EnvTreeColorLevelTint, rgba).
+    uint32_t dl_level_tree_count(const dl_level *level);
+    const char *dl_level_tree(const dl_level *level, uint32_t at);
+    void dl_level_tree_tint(const dl_level *level, float tint[4]);
 
     // -- A level's walk grid (core's navigation::GridOf, from its .arl): cells row by row, each a
     // byte (its kind the low four bits) and a height (in dl_grid_height_unit metres); and the

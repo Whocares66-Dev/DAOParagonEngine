@@ -114,6 +114,30 @@ fn a_levels_layout() {
 }
 
 #[test]
+fn a_levels_trees() {
+    let Some(game) = game() else { return };
+    let index = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+    // The Harrowing's Fade (DAOLib dev/TREES.md): 9 trees listed, 343 placed, of the first five; a tile's far copy (_1) places them again.
+    let level = daolib_sys::LevelLayout::parse(&index.read("oth000d.arl").expect("arl")).expect("parse arl");
+    println!("trees {:?}, tint {:?}", level.trees, level.tree_tint);
+    assert_eq!(level.trees.len(), 9);
+    let mut placed = Vec::new();
+    for name in index
+        .names()
+        .filter(|n| n.starts_with("oth000d") && n.ends_with(".rml") && !n.ends_with("_1.rml"))
+    {
+        let room = Room::parse(&index.read(&name).expect("room")).expect("parse room");
+        placed.extend(room.trees());
+    }
+    assert_eq!(placed.len(), 343);
+    assert!(
+        placed
+            .iter()
+            .all(|t| (0..5).contains(&t.tree) && t.scale > 0.2 && t.scale < 0.5)
+    );
+}
+
+#[test]
 fn an_areas_colour_grade() {
     let Some(game) = game() else { return };
     let index = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");

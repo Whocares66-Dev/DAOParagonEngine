@@ -26,6 +26,11 @@ use std::f32::consts::FRAC_PI_2;
 use std::sync::Arc;
 use std::time::Instant;
 
+/// Where the game is installed (PARAGON_GAME, else GOG's): its bin_ship holds the DLLs the
+/// tools load, the tree baker's speedtreert.dll.
+#[derive(Resource, Clone)]
+pub struct GameDir(pub std::path::PathBuf);
+
 /// The game's install, read once: every resource in the game's order.
 #[derive(Resource, Clone)]
 pub struct Install(pub Arc<Index>);
@@ -334,48 +339,7 @@ impl Loader<'_> {
         if let Some(found) = self.cache.images.get(&key) {
             return found.clone();
         }
-        let image = self
-            .install
-            .read(&key.0)
-            .map_err(|e| e.to_string())
-            .and_then(|bytes| {
-                // A plain 16 bits a pixel (A4R4G4B4: the creatures' tint masks, the hair cards'
-                // packed texture) through core's decoder: Bevy's DDS reading of it gives the
-                // channels in another order, which turned the hair's cover (its blue) to nothing.
-                let plain_16 = bytes.len() > 92
-                    && u32::from_le_bytes([bytes[88], bytes[89], bytes[90], bytes[91]]) == 16
-                    && u32::from_le_bytes([bytes[84], bytes[85], bytes[86], bytes[87]]) == 0;
-                if plain_16 && let Ok(picture) = daolib_sys::Picture::decode(&bytes, false) {
-                    use bevy::render::render_resource::TextureFormat;
-                    let format = if srgb {
-                        TextureFormat::Rgba8UnormSrgb
-                    } else {
-                        TextureFormat::Rgba8Unorm
-                    };
-                    let mut image = convert::with_mips(&picture, format, |_| {});
-                    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
-                        address_mode_u: ImageAddressMode::Repeat,
-                        address_mode_v: ImageAddressMode::Repeat,
-                        ..ImageSamplerDescriptor::linear()
-                    });
-                    return Ok(image);
-                }
-                Image::from_buffer(
-                    &bytes,
-                    ImageType::Extension("dds"),
-                    CompressedImageFormats::BC,
-                    srgb,
-                    // The game's textures tile (a wall's coordinates run from -4.9 to 3.75); Bevy's
-                    // linear sampler clamps at the edge, which smears the last texel across.
-                    ImageSampler::Descriptor(ImageSamplerDescriptor {
-                        address_mode_u: ImageAddressMode::Repeat,
-                        address_mode_v: ImageAddressMode::Repeat,
-                        ..ImageSamplerDescriptor::linear()
-                    }),
-                    RenderAssetUsages::RENDER_WORLD,
-                )
-                .map_err(|e| e.to_string())
-            })
+        let image = read_image(self.install, &key.0, srgb)
             .map(|image| self.images.add(image))
             .map_err(|e| self.cache.missing.push(format!("{}: {e}", key.0)))
             .ok();
@@ -1039,6 +1003,48 @@ impl Loader<'_> {
 }
 
 /// Unsigned normalised D3DDECLTYPEs, which the core gives in [0, 1]: D3DCOLOR, UBYTE4N, USHORT2N, USHORT4N.
+/// A texture of the game's (`<name>.dds`), decoded as sRGB for Bevy's own materials, or as stored
+/// for the game's shaders, which work in gamma space; tiling.
+pub fn read_image(install: &Index, file: &str, srgb: bool) -> Result<Image, String> {
+    let bytes = install.read(file).map_err(|e| e.to_string())?;
+    // A plain 16 bits a pixel (A4R4G4B4: the creatures' tint masks, the hair cards'
+    // packed texture) through core's decoder: Bevy's DDS reading of it gives the
+    // channels in another order, which turned the hair's cover (its blue) to nothing.
+    let plain_16 = bytes.len() > 92
+        && u32::from_le_bytes([bytes[88], bytes[89], bytes[90], bytes[91]]) == 16
+        && u32::from_le_bytes([bytes[84], bytes[85], bytes[86], bytes[87]]) == 0;
+    if plain_16 && let Ok(picture) = daolib_sys::Picture::decode(&bytes, false) {
+        use bevy::render::render_resource::TextureFormat;
+        let format = if srgb {
+            TextureFormat::Rgba8UnormSrgb
+        } else {
+            TextureFormat::Rgba8Unorm
+        };
+        let mut image = convert::with_mips(&picture, format, |_| {});
+        image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+            address_mode_u: ImageAddressMode::Repeat,
+            address_mode_v: ImageAddressMode::Repeat,
+            ..ImageSamplerDescriptor::linear()
+        });
+        return Ok(image);
+    }
+    Image::from_buffer(
+        &bytes,
+        ImageType::Extension("dds"),
+        CompressedImageFormats::BC,
+        srgb,
+        // The game's textures tile (a wall's coordinates run from -4.9 to 3.75); Bevy's
+        // linear sampler clamps at the edge, which smears the last texel across.
+        ImageSampler::Descriptor(ImageSamplerDescriptor {
+            address_mode_u: ImageAddressMode::Repeat,
+            address_mode_v: ImageAddressMode::Repeat,
+            ..ImageSamplerDescriptor::linear()
+        }),
+        RenderAssetUsages::RENDER_WORLD,
+    )
+    .map_err(|e| e.to_string())
+}
+
 fn unsigned_normalised(format: Option<u8>) -> bool {
     matches!(format, Some(4 | 8 | 11 | 12))
 }
@@ -1356,10 +1362,12 @@ pub fn spawn_level(
     mut meshes: ResMut<Assets<Mesh>>,
     mut standard: ResMut<Assets<StandardMaterial>>,
     mut statics: ResMut<Assets<DaoStatic>>,
-    (mut terrains, mut skies, mut bindposes): (
+    (mut terrains, mut skies, mut bindposes, mut tree_materials, game): (
         ResMut<Assets<crate::material::DaoTerrain>>,
         ResMut<Assets<crate::material::DaoSky>>,
         ResMut<Assets<SkinnedMeshInverseBindposes>>,
+        ResMut<Assets<crate::material::DaoTree>>,
+        Res<GameDir>,
     ),
     mut characters: ResMut<Assets<crate::material::DaoCharacter>>,
     mut images: ResMut<Assets<Image>>,
@@ -1383,7 +1391,8 @@ pub fn spawn_level(
         look: AreaLook::default(),
         cache: Cache::default(),
     };
-    // The level's layout: its sun, fog and glow.
+    // The level's layout: its sun, fog and glow; and its trees.
+    let mut level_layout = None;
     match install
         .0
         .read(&format!("{}.arl", level.0))
@@ -1400,6 +1409,7 @@ pub fn spawn_level(
             {
                 clear.0 = Color::srgb(colour.x, colour.y, colour.z);
             }
+            level_layout = Some(layout);
         }
         Err(e) => warn!("{}.arl: {e}", level.0),
     }
@@ -1625,6 +1635,47 @@ pub fn spawn_level(
                 entities.push(entity.id());
             }
         }
+    }
+
+    // The rooms' SpeedTree trees and grass (trees.rs), baked by the game's DLL where not yet.
+    if let Some(layout) = &level_layout {
+        let install: &Index = loader.install;
+        let Loader {
+            meshes,
+            standard,
+            images,
+            defaults,
+            look,
+            ..
+        } = &mut loader;
+        let mut read: HashMap<(String, bool), Option<Handle<Image>>> = HashMap::default();
+        let mut image = |name: &str, srgb: bool| -> Option<Handle<Image>> {
+            let file = format!("{}.dds", name.to_ascii_lowercase());
+            read.entry((file.clone(), srgb))
+                .or_insert_with(|| {
+                    read_image(install, &file, srgb)
+                        .map_err(|e| warn!("tree texture {file}: {e}"))
+                        .ok()
+                        .map(|i| images.add(i))
+                })
+                .clone()
+        };
+        crate::trees::spawn(
+            &mut commands,
+            install,
+            &game.0,
+            layout,
+            &rooms,
+            world,
+            look,
+            crate::trees::TreeAssets {
+                meshes,
+                standard,
+                trees: &mut tree_materials,
+                image: &mut image,
+                flat_normal: defaults.flat_normal.clone(),
+            },
+        );
     }
 
     if placed_count > 0 {
