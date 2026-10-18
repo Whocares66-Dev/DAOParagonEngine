@@ -52,6 +52,16 @@ pub mod ffi {
     pub type Grid = Opaque;
     pub type Clip = Opaque;
     pub type Gff3 = Opaque;
+    pub type Area = Opaque;
+
+    #[repr(C)]
+    #[derive(Default)]
+    pub struct dl_area_object {
+        pub at: [f32; 3],
+        pub turn: [f32; 4],
+        pub active: i32,
+        pub importance: i32,
+    }
     pub type Morph = Opaque;
 
     #[repr(C)]
@@ -230,6 +240,19 @@ pub mod ffi {
         pub fn dl_gff3_text(gff: *const Gff3, path: *const c_char, out: *mut c_char, capacity: usize) -> i32;
         pub fn dl_gff3_int(gff: *const Gff3, path: *const c_char, out: *mut i64) -> i32;
         pub fn dl_gff3_count(gff: *const Gff3, path: *const c_char) -> u32;
+        pub fn dl_area_parse(data: *const u8, len: usize) -> *mut Area;
+        pub fn dl_area_free(area: *mut Area);
+        pub fn dl_area_tag(area: *const Area) -> *const c_char;
+        pub fn dl_area_layout(area: *const Area) -> *const c_char;
+        pub fn dl_area_id(area: *const Area, out: *mut i32) -> i32;
+        pub fn dl_area_count(area: *const Area, kind: u32) -> u32;
+        pub fn dl_area_object_at(area: *const Area, kind: u32, at: u32, out: *mut dl_area_object) -> i32;
+        pub fn dl_area_object_template(area: *const Area, kind: u32, at: u32) -> *const c_char;
+        pub fn dl_area_object_tag(area: *const Area, kind: u32, at: u32) -> *const c_char;
+        pub fn dl_area_object_var_count(area: *const Area, kind: u32, at: u32) -> u32;
+        pub fn dl_area_object_var_name(area: *const Area, kind: u32, at: u32, var: u32) -> *const c_char;
+        pub fn dl_area_object_var_int(area: *const Area, kind: u32, at: u32, var: u32, out: *mut i64) -> i32;
+        pub fn dl_area_placeable_state(area: *const Area, at: u32, out: *mut i32) -> i32;
         pub fn dl_gff3_float(gff: *const Gff3, path: *const c_char, out: *mut f64) -> i32;
         pub fn dl_table_cell(
             index: *const Index,
@@ -1252,6 +1275,86 @@ impl Index {
             )
         };
         cell_of(kind, number, &buffer).ok_or_else(last_error)
+    }
+}
+
+/// Something an area places (core's area::Placed): its template (empty for a waypoint), tag,
+/// place and turn (x, y, z, w) in the level, whether it is active, and the ints of its own
+/// VarTable, which the area sets over its template's.
+#[derive(Clone, Debug)]
+pub struct AreaObject {
+    pub template: String,
+    pub tag: String,
+    pub at: [f32; 3],
+    pub turn: [f32; 4],
+    pub active: bool,
+    pub vars: Vec<(String, i64)>,
+    /// A placeable's InitialState; 0 for the other kinds.
+    pub state: i32,
+}
+
+/// An area (`.are`), as core's area::AreaOf reads it: its level's layout, its row of
+/// areadata.gda (AREA_ID), and what it places.
+#[derive(Clone, Debug, Default)]
+pub struct Area {
+    pub tag: String,
+    pub layout: String,
+    pub area_id: Option<i32>,
+    pub creatures: Vec<AreaObject>,
+    pub placeables: Vec<AreaObject>,
+    pub waypoints: Vec<AreaObject>,
+    pub stores: Vec<AreaObject>,
+    pub stages: Vec<AreaObject>,
+}
+
+impl Area {
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
+        let raw = unsafe { ffi::dl_area_parse(bytes.as_ptr(), bytes.len()) };
+        if raw.is_null() {
+            return Err(last_error());
+        }
+        let objects = |kind: u32| -> Vec<AreaObject> {
+            (0..unsafe { ffi::dl_area_count(raw, kind) })
+                .filter_map(|i| {
+                    let mut o = ffi::dl_area_object::default();
+                    (unsafe { ffi::dl_area_object_at(raw, kind, i, &mut o) } != 0).then(|| {
+                        let vars = (0..unsafe { ffi::dl_area_object_var_count(raw, kind, i) })
+                            .filter_map(|v| {
+                                let mut value = 0i64;
+                                (unsafe { ffi::dl_area_object_var_int(raw, kind, i, v, &mut value) } != 0)
+                                    .then(|| (text(unsafe { ffi::dl_area_object_var_name(raw, kind, i, v) }), value))
+                            })
+                            .collect();
+                        let mut state = 0i32;
+                        if kind == 1 {
+                            unsafe { ffi::dl_area_placeable_state(raw, i, &mut state) };
+                        }
+                        AreaObject {
+                            template: text(unsafe { ffi::dl_area_object_template(raw, kind, i) }),
+                            tag: text(unsafe { ffi::dl_area_object_tag(raw, kind, i) }),
+                            at: o.at,
+                            turn: o.turn,
+                            active: o.active != 0,
+                            vars,
+                            state,
+                        }
+                    })
+                })
+                .collect()
+        };
+        let mut id = 0i32;
+        let area = Self {
+            tag: text(unsafe { ffi::dl_area_tag(raw) }),
+            layout: text(unsafe { ffi::dl_area_layout(raw) }),
+            area_id: (unsafe { ffi::dl_area_id(raw, &mut id) } != 0).then_some(id),
+            creatures: objects(0),
+            placeables: objects(1),
+            waypoints: objects(2),
+            stores: objects(3),
+            stages: objects(4),
+        };
+        unsafe { ffi::dl_area_free(raw) };
+        Ok(area)
     }
 }
 

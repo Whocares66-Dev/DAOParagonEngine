@@ -3,6 +3,7 @@
 // to UTF-8 once, at parse, so an accessor is a lookup.
 #include "daolib_shim.h"
 
+#include "dao/core/Area.h"
 #include "dao/core/Clip.h"
 #include "dao/core/Dds.h"
 #include "dao/core/Erf.h"
@@ -212,6 +213,31 @@ struct dl_clip
 {
     core::clip::Clip clip;
     std::vector<std::string> nodes, whats;
+};
+
+struct dl_area
+{
+    core::area::Area area;
+
+    // The placed part of an object of a kind, if there is one at that place.
+    const core::area::Placed *Object(uint32_t kind, uint32_t at) const
+    {
+        switch (kind)
+        {
+        case 0:
+            return at < area.creatures.size() ? &area.creatures[at].placed : nullptr;
+        case 1:
+            return at < area.placeables.size() ? &area.placeables[at].placed : nullptr;
+        case 2:
+            return at < area.waypoints.size() ? &area.waypoints[at].placed : nullptr;
+        case 3:
+            return at < area.stores.size() ? &area.stores[at] : nullptr;
+        case 4:
+            return at < area.stages.size() ? &area.stages[at] : nullptr;
+        default:
+            return nullptr;
+        }
+    }
 };
 
 struct dl_gff3
@@ -1398,6 +1424,129 @@ extern "C"
     }
 
     // -- Templates
+
+    // -- Areas
+
+    dl_area *dl_area_parse(const uint8_t *data, size_t len)
+    {
+        return Guard([&]() -> dl_area * {
+            const auto bytes = Copied(data, len);
+            const auto file = core::gff3::File::Parse(bytes);
+            if (!file)
+            {
+                Fail("not a GFF3 file");
+                return nullptr;
+            }
+            auto area = core::area::AreaOf(*file);
+            if (!area)
+            {
+                Fail("not an area");
+                return nullptr;
+            }
+            auto out = std::make_unique<dl_area>();
+            out->area = std::move(*area);
+            return out.release();
+        });
+    }
+
+    void dl_area_free(dl_area *area)
+    {
+        delete area;
+    }
+
+    const char *dl_area_tag(const dl_area *area)
+    {
+        return area->area.tag.c_str();
+    }
+
+    const char *dl_area_layout(const dl_area *area)
+    {
+        return area->area.layout.c_str();
+    }
+
+    int dl_area_id(const dl_area *area, int32_t *out)
+    {
+        const auto id = area->area.AreaId();
+        if (!id)
+            return 0;
+        *out = *id;
+        return 1;
+    }
+
+    uint32_t dl_area_count(const dl_area *area, uint32_t kind)
+    {
+        switch (kind)
+        {
+        case 0:
+            return static_cast<uint32_t>(area->area.creatures.size());
+        case 1:
+            return static_cast<uint32_t>(area->area.placeables.size());
+        case 2:
+            return static_cast<uint32_t>(area->area.waypoints.size());
+        case 3:
+            return static_cast<uint32_t>(area->area.stores.size());
+        case 4:
+            return static_cast<uint32_t>(area->area.stages.size());
+        default:
+            return 0;
+        }
+    }
+
+    int dl_area_object_at(const dl_area *area, uint32_t kind, uint32_t at, dl_area_object *out)
+    {
+        const auto *placed = area->Object(kind, at);
+        if (!placed)
+            return 0;
+        std::memcpy(out->at, placed->at.data(), sizeof(out->at));
+        std::memcpy(out->turn, placed->turn.data(), sizeof(out->turn));
+        out->active = placed->active;
+        out->importance = placed->importance;
+        return 1;
+    }
+
+    const char *dl_area_object_template(const dl_area *area, uint32_t kind, uint32_t at)
+    {
+        const auto *placed = area->Object(kind, at);
+        return placed ? placed->templateResRef.c_str() : "";
+    }
+
+    const char *dl_area_object_tag(const dl_area *area, uint32_t kind, uint32_t at)
+    {
+        const auto *placed = area->Object(kind, at);
+        return placed ? placed->tag.c_str() : "";
+    }
+
+    uint32_t dl_area_object_var_count(const dl_area *area, uint32_t kind, uint32_t at)
+    {
+        const auto *placed = area->Object(kind, at);
+        return placed ? static_cast<uint32_t>(placed->variables.size()) : 0;
+    }
+
+    const char *dl_area_object_var_name(const dl_area *area, uint32_t kind, uint32_t at, uint32_t var)
+    {
+        const auto *placed = area->Object(kind, at);
+        return placed && var < placed->variables.size() ? placed->variables[var].name.c_str() : "";
+    }
+
+    int dl_area_object_var_int(const dl_area *area, uint32_t kind, uint32_t at, uint32_t var, int64_t *out)
+    {
+        const auto *placed = area->Object(kind, at);
+        if (!placed || var >= placed->variables.size())
+            return 0;
+        const auto *value = std::get_if<std::int32_t>(&placed->variables[var].value);
+        if (!value)
+            return 0;
+        *out = *value;
+        return 1;
+    }
+
+    int dl_area_placeable_state(const dl_area *area, uint32_t at, int32_t *out)
+    {
+        if (at >= area->area.placeables.size())
+            return 0;
+        *out = area->area.placeables[at].initialState;
+        return 1;
+    }
 
     dl_gff3 *dl_gff3_parse(const uint8_t *data, size_t len)
     {

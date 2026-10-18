@@ -33,6 +33,7 @@ extern "C"
     typedef struct dl_grid dl_grid;
     typedef struct dl_clip dl_clip;
     typedef struct dl_gff3 dl_gff3;
+    typedef struct dl_area dl_area;
     typedef struct dl_morph dl_morph;
 
     // The last failure on this thread, as a sentence.
@@ -258,6 +259,31 @@ extern "C"
     // -- A template (.utc, .uti: GFF3, core's gff3::File), its fields by a path of labels:
     // "Appearance Data/HeadMorph", "Equip_ItemList[1]/TemplateResRef". A stopgap, as the generic
     // GFF4 access is, until core resolves a character's parts itself (asked of lib-agent).
+
+    // -- An area (.are; core's area::AreaOf): its level, its AREA_ID, and what it places, by kind
+    // (0 creatures, 1 placeables, 2 waypoints, 3 stores, 4 stages), each object's template, tag,
+    // place, turn (x, y, z, w), active flag and int variables.
+    typedef struct dl_area_object
+    {
+        float at[3];
+        float turn[4];
+        int32_t active;
+        int32_t importance;
+    } dl_area_object;
+
+    dl_area *dl_area_parse(const uint8_t *data, size_t len);
+    void dl_area_free(dl_area *area);
+    const char *dl_area_tag(const dl_area *area);
+    const char *dl_area_layout(const dl_area *area);
+    int dl_area_id(const dl_area *area, int32_t *out); // 0 if it has no AREA_ID
+    uint32_t dl_area_count(const dl_area *area, uint32_t kind);
+    int dl_area_object_at(const dl_area *area, uint32_t kind, uint32_t at, dl_area_object *out);
+    const char *dl_area_object_template(const dl_area *area, uint32_t kind, uint32_t at);
+    const char *dl_area_object_tag(const dl_area *area, uint32_t kind, uint32_t at);
+    uint32_t dl_area_object_var_count(const dl_area *area, uint32_t kind, uint32_t at);
+    const char *dl_area_object_var_name(const dl_area *area, uint32_t kind, uint32_t at, uint32_t var);
+    int dl_area_object_var_int(const dl_area *area, uint32_t kind, uint32_t at, uint32_t var, int64_t *out);
+    int dl_area_placeable_state(const dl_area *area, uint32_t at, int32_t *out); // its InitialState
 
     dl_gff3 *dl_gff3_parse(const uint8_t *data, size_t len);
     void dl_gff3_free(dl_gff3 *gff);
