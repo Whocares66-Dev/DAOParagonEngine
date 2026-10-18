@@ -1312,6 +1312,7 @@ pub fn spawn_level(
     mut characters: ResMut<Assets<crate::material::DaoCharacter>>,
     mut images: ResMut<Assets<Image>>,
     mut bounds: ResMut<LevelBounds>,
+    mut clear: ResMut<ClearColor>,
 ) {
     let started = Instant::now();
     let mut loader = Loader {
@@ -1335,7 +1336,18 @@ pub fn spawn_level(
         .read(&format!("{}.arl", level.0))
         .and_then(|b| LevelLayout::parse(&b))
     {
-        Ok(layout) => loader.look = area_look(&layout),
+        Ok(layout) => {
+            loader.look = area_look(&layout);
+            // Behind a sky dome, its fog's colour (a stand-in until Sky.mat is ported): the
+            // game's sky shader draws the dome at the area's atmosphere alpha (a hundredth out of
+            // doors in most levels, the Fade's too) and fogs it to the fog's colour at the horizon,
+            // so what shows is mostly what is behind it, the fog's colour.
+            if !layout.sky_dome.is_empty()
+                && let Some((colour, _, _)) = loader.look.fog
+            {
+                clear.0 = Color::srgb(colour.x, colour.y, colour.z);
+            }
+        }
         Err(e) => warn!("{}.arl: {e}", level.0),
     }
     *look = loader.look;
