@@ -20,6 +20,7 @@
 #include "dao/core/Morph.h"
 #include "dao/core/Ncs.h"
 #include "dao/core/Gff4.h"
+#include "dao/core/HeadPreset.h"
 #include "dao/core/Grid.h"
 #include "dao/core/Install.h"
 #include "dao/core/Ldf.h"
@@ -31,6 +32,7 @@
 
 #include <Windows.h>
 
+#include <cctype>
 #include <cstring>
 #include <exception>
 #include <filesystem>
@@ -2712,6 +2714,33 @@ extern "C"
 
     // -- Morphs
 
+    // A morph handed out: its strings in UTF-8, in the core's order.
+    static dl_morph *MorphOut(core::morph::Morph morph)
+    {
+        auto out = std::make_unique<dl_morph>();
+        out->morph = std::move(morph);
+        for (const auto &p : out->morph.parts)
+            out->parts.push_back(Utf8(p));
+        for (const auto &n : out->morph.nodes)
+        {
+            out->names.push_back(Utf8(n.name));
+            dl_morph::Strings s;
+            for (const auto &t : n.textures)
+            {
+                s.texture_names.push_back(Utf8(t.name));
+                s.textures.push_back(Utf8(t.texture));
+            }
+            for (const auto &v : n.vectors)
+                s.vector_names.push_back(Utf8(v.name));
+            for (const auto &f : n.floats)
+                s.float_names.push_back(Utf8(f.name));
+            out->strings.push_back(std::move(s));
+        }
+        for (const auto &t : out->morph.tints)
+            out->tints.push_back(Utf8(t));
+        return out.release();
+    }
+
     dl_morph *dl_morph_parse(const uint8_t *data, size_t len)
     {
         return Guard([&]() -> dl_morph * {
@@ -2724,28 +2753,66 @@ extern "C"
                 Fail("not a morph");
                 return nullptr;
             }
-            auto out = std::make_unique<dl_morph>();
-            out->morph = std::move(*morph);
-            for (const auto &p : out->morph.parts)
-                out->parts.push_back(Utf8(p));
-            for (const auto &n : out->morph.nodes)
+            return MorphOut(std::move(*morph));
+        });
+    }
+
+    dl_morph *dl_head_compose(const dl_index *index, const uint8_t *data, size_t len)
+    {
+        return Guard([&]() -> dl_morph * {
+            Parsed parsed;
+            if (!parsed.Parse(data, len, "head preset"))
+                return nullptr;
+            const auto preset = core::preset::PresetOf(*parsed.file);
+            if (!preset)
             {
-                out->names.push_back(Utf8(n.name));
-                dl_morph::Strings s;
-                for (const auto &t : n.textures)
-                {
-                    s.texture_names.push_back(Utf8(t.name));
-                    s.textures.push_back(Utf8(t.texture));
-                }
-                for (const auto &v : n.vectors)
-                    s.vector_names.push_back(Utf8(v.name));
-                for (const auto &f : n.floats)
-                    s.float_names.push_back(Utf8(f.name));
-                out->strings.push_back(std::move(s));
+                Fail("not a head preset");
+                return nullptr;
             }
-            for (const auto &t : out->morph.tints)
-                out->tints.push_back(Utf8(t));
-            return out.release();
+            // A resource's bytes by its name in lower case, the copy the game takes.
+            const auto read = [&](std::string name) -> std::optional<std::vector<std::byte>> {
+                for (auto &c : name)
+                    c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                const auto *copies = index->index->Find(name);
+                if (!copies)
+                    return std::nullopt;
+                for (const auto &copy : *copies)
+                    if (index->index->Readable(copy))
+                        if (auto bytes = index->index->Read(copy))
+                            return bytes;
+                return std::nullopt;
+            };
+            // A model's one mesh chunk: its hierarchy (.mmh) names its mesh (.msh).
+            const core::preset::MeshOfModel meshOf =
+                [&](std::wstring_view model) -> std::optional<core::preset::MeshVertices> {
+                const auto mmh = read(Utf8(model) + ".mmh");
+                const auto hierarchyFile = mmh ? core::gff4::File::Parse(*mmh) : std::nullopt;
+                const auto hierarchy = hierarchyFile ? core::model::HierarchyOf(*hierarchyFile) : std::nullopt;
+                if (!hierarchy)
+                    return std::nullopt;
+                auto meshName = Utf8(hierarchy->meshFile);
+                if (meshName.find('.') == std::string::npos)
+                    meshName += ".msh";
+                const auto msh = read(meshName);
+                const auto meshFile = msh ? core::gff4::File::Parse(*msh) : std::nullopt;
+                const auto mesh = meshFile ? core::model::MeshOf(*meshFile) : std::nullopt;
+                if (!mesh || mesh->chunks.empty())
+                    return std::nullopt;
+                const auto &chunk = mesh->chunks.front();
+                const auto *positions = chunk.Find(core::model::Usage::Position);
+                const auto *uvs = chunk.Find(core::model::Usage::TexCoord);
+                if (!positions || !uvs)
+                    return std::nullopt;
+                core::preset::MeshVertices out;
+                for (const auto &p : core::model::Floats(chunk, *positions))
+                    out.positions.push_back({p[0], p[1], p[2]});
+                for (const auto &t : core::model::Floats(chunk, *uvs))
+                    out.uvs.push_back({t[0], t[1]});
+                if (out.uvs.size() != out.positions.size())
+                    return std::nullopt;
+                return out;
+            };
+            return MorphOut(core::preset::ComposeHead(*preset, meshOf));
         });
     }
 

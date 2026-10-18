@@ -468,6 +468,7 @@ pub mod ffi {
             text: *mut c_char,
             capacity: usize,
         ) -> i32;
+        pub fn dl_head_compose(index: *const Index, data: *const u8, len: usize) -> *mut Morph;
         pub fn dl_morph_parse(data: *const u8, len: usize) -> *mut Morph;
         pub fn dl_morph_free(morph: *mut Morph);
         pub fn dl_morph_tint_count(morph: *const Morph) -> u32;
@@ -2363,7 +2364,16 @@ pub struct MorphParameters {
 
 impl Morph {
     pub fn parse(bytes: &[u8]) -> Result<Self> {
-        let raw = unsafe { ffi::dl_morph_parse(bytes.as_ptr(), bytes.len()) };
+        Self::of(unsafe { ffi::dl_morph_parse(bytes.as_ptr(), bytes.len()) })
+    }
+
+    /// The head a preset (`.mop`) makes (core's preset::ComposeHead): its parts, tints and the
+    /// face's, eyes' and lashes' vertices blended from its morph targets; no bones.
+    pub fn compose(index: &Index, preset: &[u8]) -> Result<Self> {
+        Self::of(unsafe { ffi::dl_head_compose(index.0, preset.as_ptr(), preset.len()) })
+    }
+
+    fn of(raw: *mut ffi::Morph) -> Result<Self> {
         if raw.is_null() {
             return Err(last_error());
         }

@@ -518,6 +518,9 @@ extern "C"
     // mesh nodes' vertices placed again (x, y, z, w each, in the chunk's order).
 
     dl_morph *dl_morph_parse(const uint8_t *data, size_t len);
+    // The head a preset (.mop) makes (core's preset::ComposeHead): its parts, tints and the face's,
+    // eyes' and lashes' vertices blended from its morph targets, read from the install; no bones.
+    dl_morph *dl_head_compose(const dl_index *index, const uint8_t *data, size_t len);
     void dl_morph_free(dl_morph *morph);
     // Its tint files by slot (core's Morph::tints): [0] skin, [2] eyes, [3] hair, [10] and [11]
     // stubble, as lib-agent read the names; "" for an empty slot.

@@ -68,15 +68,16 @@ pub fn assemble_look(install: &Index, look: &Look) -> Result<CharacterParts, Str
 }
 
 /// The hero's looks as the script world has them: its appearance (the race's, Chargen_SelectRace)
-/// and gender, and the head the appearance scene resets to, no morph and the face, eyes and hair
-/// rows 1 (DAOLib dev/CHARGEN.md), as the scene is not offered yet, and what it has equipped (each
-/// slot's item's template); none before a race is chosen.
+/// and gender, the head the appearance scene offers first, its race and gender's first preset in
+/// chargenmorphcfg.xml (`<race><gender>_cps_p01.mop`, composed; DAOLib dev/CHARGEN.md), as the
+/// scene is not offered yet, and what it has equipped (each slot's item's template); none before a
+/// race is chosen.
 pub fn hero_look(world: &paragon_script::World) -> Option<Look> {
     let hero = world.get(world.hero())?;
     (hero.appearance > 0).then(|| Look {
         appearance: hero.appearance,
         gender: hero.state.get("gender").copied().unwrap_or(1),
-        head_morph: String::new(),
+        head_morph: hero_preset(hero.state.get("race").copied(), hero.state.get("gender").copied()),
         hair_color: 0,
         skin_tint: 0,
         eyes_color: 0,
@@ -91,6 +92,19 @@ pub fn hero_look(world: &paragon_script::World) -> Option<Look> {
             .filter_map(|(slot, item)| world.get(*item).map(|i| (*slot, i.resref.clone())))
             .collect(),
     })
+}
+
+/// The first head preset of a race (1 dwarf, 2 elf, 3 human) and gender (1 male, 2 female); empty
+/// for another.
+fn hero_preset(race: Option<i32>, gender: Option<i32>) -> String {
+    let race = match race {
+        Some(1) => 'd',
+        Some(2) => 'e',
+        Some(3) => 'h',
+        _ => return String::new(),
+    };
+    let gender = if gender == Some(2) { 'f' } else { 'm' };
+    format!("{race}{gender}_cps_p01.mop")
 }
 
 fn parts_of(install: &Index, resolved: &Resolved) -> CharacterParts {
@@ -180,7 +194,16 @@ fn parts_of(install: &Index, resolved: &Resolved) -> CharacterParts {
 /// The head's morph: its parts' models (those the helmet leaves) and vertices.
 fn head_morph(install: &Index, resolved: &Resolved, parts: &mut CharacterParts) {
     if !resolved.head_morph.is_empty() {
-        match install.read(&resolved.head_morph).and_then(|b| Morph::parse(&b)) {
+        // A head preset (.mop, the hero's) is composed into its morph (core's ComposeHead).
+        let preset = resolved.head_morph.to_ascii_lowercase().ends_with(".mop");
+        let read = install.read(&resolved.head_morph).and_then(|b| {
+            if preset {
+                Morph::compose(install, &b)
+            } else {
+                Morph::parse(&b)
+            }
+        });
+        match read {
             Ok(mut morph) => {
                 // What the helmet leaves, by the morph's part slots: 0 the face, 1 the eyes, 2 the
                 // hair, 3 the beard, 5 the lashes. A full-face helmet leaves the eyes alone, the
