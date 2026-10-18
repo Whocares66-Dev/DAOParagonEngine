@@ -12,6 +12,8 @@ use daolib_sys::{Gff3, Index};
 #[derive(Clone, Debug)]
 pub struct Placed {
     pub template: String,
+    /// Its own tag (the template's name where it has none).
+    pub tag: String,
     pub at: Vec3,
     pub turn: Quat,
     pub active: bool,
@@ -53,6 +55,11 @@ impl From<&daolib_sys::AreaObject> for Placed {
                 o.tag.clone()
             } else {
                 o.template.clone()
+            },
+            tag: if o.tag.is_empty() {
+                o.template.clone()
+            } else {
+                o.tag.clone()
             },
             at: Vec3::from_array(o.at),
             turn: Quat::from_xyzw(x, y, z, w).normalize(),

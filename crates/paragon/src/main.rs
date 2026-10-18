@@ -22,6 +22,7 @@ mod plots;
 mod remote;
 mod render_path;
 mod scripting;
+mod transition;
 mod walk;
 mod walkgrid;
 
@@ -115,6 +116,7 @@ fn main() -> AppExit {
         walk::WalkPlugin,
         scripting::ScriptPlugin,
         dialogue::DialoguePlugin,
+        transition::TransitionPlugin,
         #[cfg(feature = "remote")]
         remote::ParagonRemotePlugin,
     ))

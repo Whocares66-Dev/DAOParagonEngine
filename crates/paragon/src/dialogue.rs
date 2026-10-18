@@ -97,6 +97,11 @@ pub struct Dialogue(Option<Playing>);
 // Read by the remote control alone (remote.rs).
 #[cfg_attr(not(feature = "remote"), allow(dead_code))]
 impl Dialogue {
+    /// Ends the conversation playing without its end (an area transition takes the party away).
+    pub fn stop(&mut self) {
+        self.0 = None;
+    }
+
     pub fn is_playing(&self) -> bool {
         self.0.is_some()
     }

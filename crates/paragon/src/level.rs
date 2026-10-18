@@ -122,6 +122,16 @@ pub struct Walker {
     pub facing: f32,
 }
 
+/// Where the creature walked starts, in the game's x and y: an area transition's waypoint, else
+/// PARAGON_START, else the grid's middle.
+#[derive(Resource, Default)]
+pub struct StartAt(pub Option<Vec2>);
+
+/// Whether the module's own load events (MODULE_LOAD, MODULE_START) have been sent: once, with
+/// the first area; an area entered later sends only its own.
+#[derive(Resource, Default)]
+pub struct ModuleLoaded(pub bool);
+
 /// The box of every placed model's origin, in Bevy's space, for the camera.
 #[derive(Resource, Default)]
 pub struct LevelBounds {
@@ -1863,6 +1873,7 @@ pub fn spawn_area(
     mut clips: ResMut<Assets<AnimationClip>>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
     mut world: ResMut<crate::scripting::ScriptWorld>,
+    mut module_loaded: ResMut<ModuleLoaded>,
 ) {
     let (Some(area), Ok(root)) = (&shown.0, roots.single()) else {
         return;
@@ -1885,15 +1896,33 @@ pub fn spawn_area(
     if let Some(h) = world.0.get_mut(hero) {
         h.area = area_object;
     }
-    for kind in [20, 19] {
-        let mut e = paragon_script::EventData::new(kind);
-        e.target = module;
-        e.creator = module;
-        world.0.queue(paragon_script::Queued {
-            at: 0.0,
-            event: e,
-            script: None,
-        });
+    if !module_loaded.0 {
+        module_loaded.0 = true;
+        for kind in [20, 19] {
+            let mut e = paragon_script::EventData::new(kind);
+            e.target = module;
+            e.creator = module;
+            let at = world.0.now;
+            world.0.queue(paragon_script::Queued {
+                at,
+                event: e,
+                script: None,
+            });
+        }
+    }
+    // The waypoints, objects the scripts find by tag (a transition's destination, a patrol's).
+    for wp in &area.waypoints {
+        let id = world.0.add(
+            paragon_script::ObjectType::Waypoint,
+            &wp.tag,
+            &wp.template,
+            area_object,
+            wp.at.to_array(),
+        );
+        if let Some(o) = world.0.get_mut(id) {
+            o.active = wp.active;
+            o.facing = wp.turn.to_euler(EulerRot::ZYX).0.to_degrees();
+        }
     }
     let (lamps, fills_from) = level_lights
         .as_ref()
@@ -2022,7 +2051,7 @@ pub fn spawn_area(
         }
         let object = world.0.add(
             paragon_script::ObjectType::Creature,
-            &placed.template,
+            &placed.tag,
             &placed.template,
             area_object,
             placed.at.to_array(),
@@ -2115,14 +2144,24 @@ pub fn spawn_area(
     // After the creatures' SPAWNs: the hero ENTERs the module and the area, then the area's load
     // (lib-agent-2, 0x006C8EF0): AREALOAD_PRELOADEXIT (38) under the load screen, then
     // AREALOAD_POSTLOADEXIT (39) when the rooms are in. Paragon has its rooms in at once.
-    for (target, kind) in [(module, 8), (area_object, 8), (area_object, 38), (area_object, 39)] {
+    // Then AREALOAD_SPECIAL (40), "sent by the engine ... for playing things like cutscenes and
+    // movies when you enter an area" (bhm000ar_generic_area); where the engine raises it is not
+    // read (lib-agent-2), so it is sent here after the load, provisionally.
+    for (target, kind) in [
+        (module, 8),
+        (area_object, 8),
+        (area_object, 38),
+        (area_object, 39),
+        (area_object, 40),
+    ] {
         let mut e = paragon_script::EventData::new(kind);
         e.target = target;
         // The hero: the area scripts read the load events' creator as the player
         // (bhm000ar_generic_area's `oPC = GetEventCreator(ev)`), though the probe's logs showed 0.
         e.creator = hero;
+        let at = world.0.now;
         world.0.queue(paragon_script::Queued {
-            at: 0.0,
+            at,
             event: e,
             script: None,
         });
@@ -2152,25 +2191,28 @@ pub fn spawn_character(
     mut clips: ResMut<Assets<AnimationClip>>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
     script_world: Option<Res<crate::scripting::ScriptWorld>>,
+    start_at: Option<Res<StartAt>>,
 ) {
     let (Some(grid), Ok(root)) = (grid, roots.single()) else {
         return;
     };
     let grid = &grid.0;
-    let start = std::env::var("PARAGON_START")
-        .ok()
-        .and_then(|s| {
-            let v: Vec<f32> = s.split(',').filter_map(|v| v.trim().parse().ok()).collect();
-            (v.len() == 2).then(|| Vec2::new(v[0], v[1]))
-        })
-        .or_else(|| {
-            let middle = (grid.rows / 2, grid.columns / 2);
-            (0..grid.rows)
-                .flat_map(|r| (0..grid.columns).map(move |c| (r, c)))
-                .filter(|&(r, c)| grid.walkable(r, c))
-                .min_by_key(|&(r, c)| (r - middle.0).pow(2) + (c - middle.1).pow(2))
-                .map(|(r, c)| grid.centre(r, c).truncate())
-        });
+    let start = start_at.and_then(|s| s.0).or_else(|| {
+        std::env::var("PARAGON_START")
+            .ok()
+            .and_then(|s| {
+                let v: Vec<f32> = s.split(',').filter_map(|v| v.trim().parse().ok()).collect();
+                (v.len() == 2).then(|| Vec2::new(v[0], v[1]))
+            })
+            .or_else(|| {
+                let middle = (grid.rows / 2, grid.columns / 2);
+                (0..grid.rows)
+                    .flat_map(|r| (0..grid.columns).map(move |c| (r, c)))
+                    .filter(|&(r, c)| grid.walkable(r, c))
+                    .min_by_key(|&(r, c)| (r - middle.0).pow(2) + (c - middle.1).pow(2))
+                    .map(|(r, c)| grid.centre(r, c).truncate())
+            })
+    });
     let Some(start) = start else { return };
     let (row, column) = grid.cell_of(start);
     let at = start.extend(grid.height(row, column));

@@ -51,7 +51,7 @@ struct Overlay;
 
 /// The clicked ends and the path between them, in the level's space.
 #[derive(Resource, Default)]
-struct Route {
+pub struct Route {
     start: Option<Vec2>,
     path: Vec<Vec3>,
 }
@@ -60,7 +60,7 @@ fn bevy_space(p: Vec3) -> Vec3 {
     Vec3::new(p.x, p.z, -p.y)
 }
 
-fn read_grid(
+pub fn read_grid(
     mut commands: Commands,
     mut route: ResMut<Route>,
     install: Res<Install>,
