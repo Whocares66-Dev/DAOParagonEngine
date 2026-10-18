@@ -172,6 +172,31 @@ pub fn tinted_hair(packed: &[u8], tint: &[Vec4; 10]) -> daolib_sys::Result<Image
     Ok(with_mips(&picture, TextureFormat::Rgba8UnormSrgb, |_| {}))
 }
 
+/// An eye's colour baked as Eye0.psh makes it before lighting (elgara-agent's decompilation): the
+/// tint mask's red, green and blue times the diffuse opacity weigh C[2], C[4] and C[6], and their
+/// sum is how far the diffuse texture goes to that colour (the iris). The alpha stays the
+/// texture's (the cornea's highlight is scaled by it in the game).
+pub fn tinted_eye(diffuse: &[u8], mask: &[u8], tint: &[Vec4; 10]) -> daolib_sys::Result<Image> {
+    let mut picture = Picture::decode(diffuse, false)?;
+    let mask = Picture::decode(mask, false)?;
+    let (width, height) = (picture.width as f32, picture.height as f32);
+    for (i, px) in picture.rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let (u, v) = (
+            ((i as u32 % picture.width) as f32 + 0.5) / width,
+            ((i as u32 / picture.width) as f32 + 0.5) / height,
+        );
+        let w = texel(&mask, u, v).truncate() * tint[0].truncate();
+        let iris = tint[2].truncate() * w.x + tint[4].truncate() * w.y + tint[6].truncate() * w.z;
+        let base = Vec3::new(f32::from(px[0]), f32::from(px[1]), f32::from(px[2])) / 255.0;
+        let out = base
+            .lerp(iris, (w.x + w.y + w.z).clamp(0.0, 1.0))
+            .clamp(Vec3::ZERO, Vec3::ONE)
+            * 255.0;
+        *px = [out.x.round() as u8, out.y.round() as u8, out.z.round() as u8, px[3]];
+    }
+    Ok(with_mips(&picture, TextureFormat::Rgba8UnormSrgb, |_| {}))
+}
+
 /// What Face's pixel shader colours a surface with besides its textures: the tint, and the morph's
 /// facial hair colour, facial hair weights (the second, the one taken with the emotion masks
 /// black) and age weight (mml_fAgeBlendWeight[2].w, likewise).

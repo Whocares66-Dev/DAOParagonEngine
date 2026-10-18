@@ -54,6 +54,7 @@ struct DaoCharacter {
     tint_mask: array<vec4<f32>, 10>,  // mml_vTintMaskColours
     fog_colour: vec4<f32>,            // mml_vFogParams[0]: rgb, and w the intensity squared
     fog: vec4<f32>,                   // x one less the cap; y 1 where the level has fog
+    hair: vec4<f32>,                  // mml_vHairParameters (variant 3)
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> material: DaoCharacter;
@@ -65,6 +66,8 @@ struct DaoCharacter {
 @group(constants::MATERIAL_BIND_GROUP) @binding(6) var normal_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(7) var specular_texture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(8) var specular_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(9) var noise_texture: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(10) var noise_sampler: sampler;
 
 // n^T M n for one of the probe's matrices, rows at `first`; n = (normal, 1) in the game's space.
 fn irradiance(first: u32, n: vec4<f32>) -> f32 {
@@ -107,8 +110,81 @@ fn rim(edge: f32, width: f32) -> f32 {
     return s * s * (3.0 - 2.0 * s);
 }
 
+// HairAlpha.mat's hair cards, Hair0.vsh and Hair0.psh (from the same listings, hair0.psh.asm):
+// the packed texture's red shifts the strand's direction along the normal (x 0.4 - 0.2), its green
+// chooses between the tint's colours, its blue is the card's cover and its alpha the highlight's
+// mask. Each light gives a wrapped diffuse (N.L x 0.75 + 0.25) and two highlights along the strand,
+// sin(T', H) to the 8 x y and to the z of mml_vHairParameters, the first white times its x, the
+// second in the tint's specular colours; the ambient is the probe's and the area's, as Char1's but
+// with no rim. The colours: C2 x green + C4 x noise + C6 x (1 - green) for the diffuse, C3, C5, C7
+// the same for the second highlight; the noise is the tint noise texture at the coordinates times
+// w.
+fn hair(in: VertexOutput) -> vec4<f32> {
+    let p = in.world_position.xyz;
+    let to_eye = view.world_position - p;
+    let v = normalize(to_eye);
+    let n = normalize(in.world_normal);
+    let packed = textureSample(decal_texture, decal_sampler, in.uv);
+    // The strand's way: the mesh's tangent (a card's author-given direction), shifted along the
+    // normal; where a mesh gives none, a way across the normal (no NaN into the colour).
+    let given = in.world_tangent.xyz;
+    let across = normalize(cross(n, select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(n.y) > 0.9)));
+    let tangent = select(across, normalize(given), dot(given, given) > 1e-8);
+    let shifted = n * (packed.r * 0.4 - 0.2) + tangent;
+    let strand = select(tangent, normalize(shifted), dot(shifted, shifted) > 1e-8);
+    var diffuse = vec3<f32>(0.0);
+    var first = vec3<f32>(0.0);
+    var second = vec3<f32>(0.0);
+    let count = u32(material.misc.z);
+    for (var i = 0u; i < count; i++) {
+        let to_light = material.light_position_reach[i].xyz - p;
+        let d = max(length(to_light), 0.001);
+        let l = to_light / d;
+        let f = cos(saturate(d / material.light_position_reach[i].w) * PI * 0.5);
+        let fall = f * f;
+        let colour = material.light_color[i].rgb;
+        let along = dot(strand, normalize(v + l));
+        let s = sqrt(max(1.0 - along * along, 1e-6));
+        diffuse += fall * max(dot(n, l) * 0.75 + 0.25, 0.0) * colour;
+        first += fall * pow(s, 8.0 * material.hair.y) * colour;
+        second += fall * pow(s, material.hair.z) * colour;
+    }
+    if (material.sun_direction.w > 0.0) {
+        let l = -material.sun_direction.xyz;
+        let colour = material.sun_color.rgb;
+        let along = dot(strand, normalize(v + l));
+        let s = sqrt(max(1.0 - along * along, 1e-6));
+        diffuse += max(dot(n, l) * 0.75 + 0.25, 0.0) * colour;
+        first += pow(s, 8.0 * material.hair.y) * colour;
+        second += pow(s, material.hair.z) * colour;
+    }
+    let g = vec4<f32>(n.x, -n.z, n.y, 1.0);
+    let ambient = vec3<f32>(irradiance(0u, g), irradiance(4u, g), irradiance(8u, g)) + material.ambient.rgb;
+    let tm = material.tint_mask;
+    let noise = textureSample(noise_texture, noise_sampler, in.uv * material.hair.w).r;
+    let green = packed.g;
+    let diffuse_of = tm[2].rgb * green + tm[4].rgb * noise + tm[6].rgb * (1.0 - green);
+    let highlight_of = tm[3].rgb * green + tm[5].rgb * noise + tm[7].rgb * (1.0 - green);
+    var colour = (diffuse + ambient) * diffuse_of + packed.a * (first * material.hair.x + second * highlight_of);
+    colour = saturate(colour / (vec3<f32>(1.0) - material.tint.rgb)) * (1.0 - material.tint.a);
+    if (material.fog.y > 0.0) {
+        let d2 = dot(to_eye, to_eye);
+        let kept = max(min(exp(-d2 * material.fog_colour.w), 1.0), material.fog.x);
+        colour = material.fog_colour.rgb + kept * (colour - material.fog_colour.rgb);
+    }
+    return vec4<f32>(gamma_to_linear(colour), 1.0);
+}
+
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
+    if (material.variant.x > 2.5) {
+        // A hair card's cover is its packed texture's blue (Hair0_Pass1's alpha), kept in four bits:
+        // the strands are at 7 and 8 of 15 (0.47, 0.53), so the cut is below the lower.
+        if (textureSample(decal_texture, decal_sampler, in.uv).b < 0.4) {
+            discard;
+        }
+        return hair(in);
+    }
     let p = in.world_position.xyz;
     let to_eye = view.world_position - p; // TEXCOORD4.xyz, the camera less the place
     let v = normalize(to_eye);

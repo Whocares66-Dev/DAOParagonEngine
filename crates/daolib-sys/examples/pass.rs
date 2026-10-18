@@ -18,5 +18,10 @@ fn main() {
             ),
             Err(e) => println!("{} {:?}: {e}", pair[0], pair.get(1)),
         }
+        if let Ok(p) = materials.pass(&pair[0], pair.get(1).map_or("", String::as_str)) {
+            for parameter in p.parameters.iter().filter(|p| !p.internal) {
+                println!("    {} ({}) = {:?}", parameter.name, parameter.kind, parameter.default);
+            }
+        }
     }
 }

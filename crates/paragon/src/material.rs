@@ -206,14 +206,18 @@ pub struct DaoCharacterParams {
     pub misc: Vec4,
     pub light_position_reach: [Vec4; 4],
     pub light_color: [Vec4; 4],
-    /// x: 0 Ch1ArmTnt, 1 Ch1NoTnt, 2 a colour baked in its own family's way (a face's, a hair
-    /// card's: convert.rs), lit as Ch1NoTnt; y 1 where cut out below half the texture's alpha.
+    /// x: 0 Ch1ArmTnt, 1 Ch1NoTnt, 2 a colour baked in its own family's way (a face's: convert.rs),
+    /// lit as Ch1NoTnt; 3 HairAlpha's hair cards (Hair0.psh); y 1 where cut out below half the
+    /// texture's alpha.
     pub variant: Vec4,
     pub irradiance: [Vec4; 12],
     /// mml_vTintMaskColours: the opacities, then a diffuse and a specular colour per mask channel.
     pub tint_mask: [Vec4; 10],
     pub fog_colour: Vec4,
     pub fog: Vec4,
+    /// mml_vHairParameters (variant 3): x the white highlight's strength, y and z the two
+    /// highlights' exponents (the first's times 8), w the noise texture's scale.
+    pub hair: Vec4,
 }
 
 impl Default for DaoCharacterParams {
@@ -237,6 +241,7 @@ impl Default for DaoCharacterParams {
             tint_mask,
             fog_colour: Vec4::ZERO,
             fog: Vec4::ZERO,
+            hair: Vec4::new(1.0, 1.0, 1.0, 1.0),
         }
     }
 }
@@ -271,6 +276,10 @@ pub struct DaoCharacter {
     #[texture(7)]
     #[sampler(8)]
     pub specular_mask: Handle<Image>,
+    /// A hair card's noise texture (mml_tTintNoise); unused by the other variants.
+    #[texture(9)]
+    #[sampler(10)]
+    pub noise: Handle<Image>,
     pub alpha_mode: AlphaMode,
 }
 

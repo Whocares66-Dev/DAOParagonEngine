@@ -305,6 +305,27 @@ impl Loader<'_> {
             .read(&key.0)
             .map_err(|e| e.to_string())
             .and_then(|bytes| {
+                // A plain 16 bits a pixel (A4R4G4B4: the creatures' tint masks, the hair cards'
+                // packed texture) through core's decoder: Bevy's DDS reading of it gives the
+                // channels in another order, which turned the hair's cover (its blue) to nothing.
+                let plain_16 = bytes.len() > 92
+                    && u32::from_le_bytes([bytes[88], bytes[89], bytes[90], bytes[91]]) == 16
+                    && u32::from_le_bytes([bytes[84], bytes[85], bytes[86], bytes[87]]) == 0;
+                if plain_16 && let Ok(picture) = daolib_sys::Picture::decode(&bytes, false) {
+                    use bevy::render::render_resource::TextureFormat;
+                    let format = if srgb {
+                        TextureFormat::Rgba8UnormSrgb
+                    } else {
+                        TextureFormat::Rgba8Unorm
+                    };
+                    let mut image = convert::with_mips(&picture, format, |_| {});
+                    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+                        address_mode_u: ImageAddressMode::Repeat,
+                        address_mode_v: ImageAddressMode::Repeat,
+                        ..ImageSamplerDescriptor::linear()
+                    });
+                    return Ok(image);
+                }
                 Image::from_buffer(
                     &bytes,
                     ImageType::Extension("dds"),
@@ -616,6 +637,7 @@ impl Loader<'_> {
             tint_mask,
             normal_map,
             specular_mask,
+            noise: self.defaults.black.clone(),
             alpha_mode: AlphaMode::Opaque,
         })
     }
@@ -707,6 +729,10 @@ impl Loader<'_> {
                 convert::tinted_hair(&read("mml_tpackedtexture")?, &look.tint).ok()?,
                 AlphaMode::Mask(0.5),
             ),
+            "eye.mat" if object.pixel_shader == "eye0.psh" => (
+                convert::tinted_eye(&read("mml_tdiffuse")?, &read("mml_ttintmask")?, &look.tint).ok()?,
+                AlphaMode::Opaque,
+            ),
             "face.mat" => (
                 convert::tinted_face(
                     &read("mml_tdiffuse")?,
@@ -738,12 +764,40 @@ impl Loader<'_> {
         } else {
             0.0
         };
+        let mut decal = self.images.add(stored);
+        let mut noise = self.defaults.black.clone();
+        // A hair card is drawn by Hair0.psh's own port (variant 3): its packed texture as stored,
+        // its tint noise, the tint and the hair parameters.
+        let mut alpha_mode = alpha_mode;
+        if object.definition == "hairalpha.mat" {
+            params.variant.x = 3.0;
+            params.variant.y = 0.0;
+            alpha_mode = AlphaMode::Mask(0.4);
+            params.tint_mask = look.tint;
+            if let Some(hair) = object.parameters.get("mml_vhairparameters").and_then(|v| vector(v)) {
+                params.hair = hair;
+            }
+            let own = |slot: &str| {
+                textures
+                    .iter()
+                    .find(|(n, _)| n.eq_ignore_ascii_case(slot))
+                    .map(|(_, t)| t.clone())
+                    .or_else(|| object.texture(slot).map(str::to_owned))
+            };
+            if let Some(packed) = own("mml_tpackedtexture").and_then(|t| self.image(&t, false)) {
+                decal = packed;
+            }
+            if let Some(n) = own("mml_ttintnoise").and_then(|t| self.image(&t, false)) {
+                noise = n;
+            }
+        }
         let character = self.characters.add(crate::material::DaoCharacter {
             params,
-            decal: self.images.add(stored),
+            decal,
             tint_mask: self.defaults.black.clone(),
             normal_map,
             specular_mask: self.defaults.specular_mask.clone(),
+            noise,
             alpha_mode,
         });
         let standard = self.standard.add(StandardMaterial {
