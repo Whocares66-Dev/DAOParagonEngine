@@ -5,8 +5,14 @@ license.workspace = true
 version.workspace = true
 rust-version.workspace = true
 
+[features]
+# The remote control server (issue #16): built in only with this, listening only with
+# PARAGON_REMOTE set.
+remote = ["bevy/bevy_remote", "dep:serde_json"]
+
 [dependencies]
 bevy.workspace = true
+serde_json = { version = "1", optional = true }
 daolib-sys.workspace = true
 paragon-script.workspace = true
 

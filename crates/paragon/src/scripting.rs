@@ -61,6 +61,38 @@ pub fn world_of_campaign(game: &std::path::Path) -> World {
     world
 }
 
+/// What the scripts did lately, numbered from 1: events delivered and commands begun and ended,
+/// the last thousand kept (for the remote control's `paragon/trace`).
+#[derive(Resource, Default)]
+pub struct ScriptTrace {
+    lines: std::collections::VecDeque<(u64, String)>,
+    next: u64,
+}
+
+// Read by the remote control alone (remote.rs).
+#[cfg_attr(not(feature = "remote"), allow(dead_code))]
+impl ScriptTrace {
+    pub fn push(&mut self, line: String) {
+        self.next += 1;
+        self.lines.push_back((self.next, line));
+        if self.lines.len() > 1000 {
+            self.lines.pop_front();
+        }
+    }
+
+    /// The lines after the `after`th.
+    pub fn since(&self, after: u64) -> impl Iterator<Item = (u64, &str)> {
+        self.lines
+            .iter()
+            .filter(move |(n, _)| *n > after)
+            .map(|(n, l)| (*n, l.as_str()))
+    }
+
+    pub fn last(&self) -> u64 {
+        self.next
+    }
+}
+
 /// The scripts read so far, by name, shared by the event dispatcher and the conversations.
 #[derive(Resource, Default)]
 pub struct ScriptCache(HashMap<String, Option<Arc<paragon_script::Script>>>);
@@ -133,6 +165,7 @@ impl Plugin for ScriptPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ScriptWorld>()
             .init_resource::<ScriptCache>()
+            .init_resource::<ScriptTrace>()
             .add_systems(
                 Update,
                 (ambient_continue, run_scripts, carry_out, places_to_world).chain(),
@@ -290,6 +323,7 @@ fn run_scripts(
     install: Res<crate::level::Install>,
     mut world: ResMut<ScriptWorld>,
     mut cache: ResMut<ScriptCache>,
+    mut trace: ResMut<ScriptTrace>,
 ) {
     world.0.now = time.elapsed_secs_f64();
     let mut scripts = InstallScripts {
@@ -302,8 +336,13 @@ fn run_scripts(
         info!("script: {line}");
     }
     for (name, target, kind, result) in done.ran {
-        if let Err(e) = result {
-            warn!("script {name} on event {kind} of {target}: {e}");
+        let now = world.0.now;
+        match result {
+            Ok(()) => trace.push(format!("{now:.2} s: event {kind} to {target}: {name}")),
+            Err(e) => {
+                trace.push(format!("{now:.2} s: event {kind} to {target}: {name} failed: {e}"));
+                warn!("script {name} on event {kind} of {target}: {e}");
+            }
         }
     }
 }
@@ -324,6 +363,7 @@ fn carry_out(
     )>,
     dialogs: Query<(&ScriptObject, &crate::dialogue::Dialog)>,
     mut conversations: MessageWriter<crate::dialogue::StartConversation>,
+    mut trace_lines: ResMut<ScriptTrace>,
 ) {
     let now = time.elapsed_secs();
     let trace = std::env::var_os("PARAGON_SCRIPT_TRACE").is_some();
@@ -335,6 +375,7 @@ fn carry_out(
             }
             performer.moving = false;
             world.0.complete(object.0, SUCCESSFUL);
+            trace_lines.push(format!("{now:.2} s: object {} arrives", object.0));
             if trace {
                 info!("{now:.2} s: object {} arrives", object.0);
             }
@@ -347,6 +388,7 @@ fn carry_out(
             }
             performer.until = None;
             world.0.complete(object.0, SUCCESSFUL);
+            trace_lines.push(format!("{now:.2} s: object {} completes its command", object.0));
             if trace {
                 info!("{now:.2} s: object {} completes its command", object.0);
             }
@@ -356,6 +398,10 @@ fn carry_out(
         let Some(command) = world.0.start_next(object.0).cloned() else {
             continue;
         };
+        trace_lines.push(format!(
+            "{now:.2} s: object {} begins command {} {:?} {:?}",
+            object.0, command.kind, command.ints, command.floats
+        ));
         if trace {
             info!(
                 "{now:.2} s: object {} begins command {} {:?} {:?}",

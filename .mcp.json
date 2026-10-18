@@ -20,6 +20,12 @@
         "--game",
         "C:/Program Files (x86)/GOG Galaxy/Games/Dragon Age Origins"
       ]
+    },
+    "paragon": {
+      "command": "python",
+      "args": [
+        "C:/project/DAOParagonEngine/tools/paragon_mcp.py"
+      ]
     }
   }
 }

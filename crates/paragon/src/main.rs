@@ -17,6 +17,8 @@ mod grade;
 mod irradiance;
 mod level;
 mod material;
+#[cfg(feature = "remote")]
+mod remote;
 mod render_path;
 mod scripting;
 mod walk;
@@ -112,6 +114,8 @@ fn main() -> AppExit {
         walk::WalkPlugin,
         scripting::ScriptPlugin,
         dialogue::DialoguePlugin,
+        #[cfg(feature = "remote")]
+        remote::ParagonRemotePlugin,
     ))
     .insert_resource(grade::AreaGradeSetting(area_grade))
     .insert_resource(Install(Arc::new(index)))

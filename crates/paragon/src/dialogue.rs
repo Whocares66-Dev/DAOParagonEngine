@@ -69,6 +69,43 @@ impl Talks {
 #[derive(Resource, Default)]
 pub struct Dialogue(Option<Playing>);
 
+// Read by the remote control alone (remote.rs).
+#[cfg_attr(not(feature = "remote"), allow(dead_code))]
+impl Dialogue {
+    pub fn is_playing(&self) -> bool {
+        self.0.is_some()
+    }
+
+    /// Who speaks, the line, and the replies offered, as shown.
+    pub fn view(&self, talks: &mut Talks) -> Option<(String, String, Vec<String>)> {
+        let playing = self.0.as_ref()?;
+        let npc = line(&playing.conversation, playing.line)?;
+        let speaker = if npc.speaker.is_empty() || npc.speaker.eq_ignore_ascii_case("OWNER") {
+            playing.owner_tag.clone()
+        } else {
+            npc.speaker.clone()
+        };
+        let replies = playing
+            .replies
+            .iter()
+            .map(|r| {
+                let words = talks.text(line(&playing.conversation, *r).map_or(u32::MAX, |l| l.text));
+                if words.is_empty() {
+                    "[Continue]".to_owned()
+                } else {
+                    words
+                }
+            })
+            .collect();
+        Some((speaker, talks.text(npc.text), replies))
+    }
+}
+
+/// A choice given from outside (the remote control): the reply's number from 1, or 0 to go on past
+/// a line with none; taken as the keys are.
+#[derive(Resource, Default)]
+pub struct DialogueInput(pub Option<usize>);
+
 struct Playing {
     owner: u32,
     owner_tag: String,
@@ -94,6 +131,7 @@ pub struct DialoguePlugin;
 impl Plugin for DialoguePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Dialogue>()
+            .init_resource::<DialogueInput>()
             .add_message::<StartConversation>()
             .add_systems(Startup, setup_text)
             .add_systems(Update, (talk_key, test_talk, asked, start, choose, show).chain());
@@ -353,6 +391,7 @@ fn test_talk(
 /// 1 to 9 choose a reply; Space goes on past a line that offers none.
 fn choose(
     keys: Res<ButtonInput<KeyCode>>,
+    mut input: ResMut<DialogueInput>,
     install: Res<crate::level::Install>,
     mut world: ResMut<ScriptWorld>,
     mut cache: ResMut<ScriptCache>,
@@ -377,9 +416,13 @@ fn choose(
         KeyCode::Digit8,
         KeyCode::Digit9,
     ];
-    let chosen = digits.iter().position(|k| keys.just_pressed(*k));
+    let given = input.0.take();
+    let chosen = digits
+        .iter()
+        .position(|k| keys.just_pressed(*k))
+        .or_else(|| given.filter(|g| *g > 0).map(|g| g - 1));
     let next = if playing.replies.is_empty() {
-        if !keys.just_pressed(KeyCode::Space) {
+        if !keys.just_pressed(KeyCode::Space) && given != Some(0) {
             return;
         }
         // An NPC line with no replies goes on to its first NPC child that holds, else ends.
