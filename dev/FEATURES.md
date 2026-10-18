@@ -6,11 +6,11 @@ The large pieces between Paragon and the game, as of 2026-10-18, in the order th
 
 | Feature | Issue | Where it stands | Reading | Who |
 |---|---|---|---|---|
-| Visual effects: particles, crust effects (the wisps), spells' conjure, cast, projectile and impact, fires, auras | #28 | played as the engine plays them (vfx.rs): the wisps' crusts, conjures, projectiles and the scripts' impacts, VFX.mat's sprite and volume families on both paths; not yet ribbons, mesh particles, distortion, soft particles, the effects' lights and sounds, the cast clips' VFXInstant | EFFECTS.md (its runtime section is lib-agent-2's reading) and the core reader on gh-181-vfx (#181) | subagent |
+| Visual effects: particles, crust effects (the wisps), spells' conjure, cast, projectile and impact, fires, auras | #28 | played and drawn (a524ece): crusts (the wisps), conjure, projectiles held, flying and landing, impacts, lights, ribbons, spawn volumes, distortion; not yet mesh particles, the alternate decal, soft particles, sounds | EFFECTS.md (its runtime section is lib-agent-2's reading) and the core reader on gh-181-vfx (#181) | paragon-agent
 | Cutscenes: script cutscenes, conversations' line cuts, stage cameras, letterbox | #29 | script cutscenes and line cuts played (cutscene.rs: cameras, tracks, clips, subtitles, skip markers, the stage); not yet the .stg (stage places stand at FinalPos, no stage cameras), the conversation camera, effects, voices, movies | CUTSCENES.md; curves on gh-184-cutscene-curves (#184); ConversationLine's stage fields (#179) | paragon-agent (the .stg asked of lib-agent) |
 | Sound: voice, music, ambience, effects and interface sounds (FMOD Ex banks); lip-sync after | #30 | conversations' and barks' voice (a stopgap FSB4 reader, dev/AUDIO.md); the rest none | PARAGON_AUDIO.md: the banks surveyed, the exe's VO path; core's readers and the triggers asked | paragon-agent; lib-agent-2 reading the triggers, lib-agent the readers (#191, #192) |
 | Animation: draw and sheathe, clip events, combat clips for every creature, the overlay tree, faces | #33 | weapons drawn and sheathed by the engine's queued command, without its clip yet (1671042); the hero's swings and casts play | apr_base, the blend trees; asked: drawing and sheathing, clip events (DAOLib dev/PARAGON_ANIMATION.md) | paragon-agent, waiting on the reading |
-| Trees and grass (SpeedTree) | #31 | none | TREES.md; room tree nodes on gh-182-room-trees (#182) | subagent |
+| Trees and grass (SpeedTree) | #31 | baked by the game's DLL once and drawn (66df9be, 27588d7): placed by the rooms, LOD and billboards; not yet wind | TREES.md, room tree nodes (#182, merged); wind needs the .wnd reader (#196) | paragon-agent
 | Frame effects: da_bloom, da_fade, depth of field | #32 | da_bloom, da_fade and the grade in (9ebe3c8); not yet da_dof, minlod, the back buffer's alpha | FRAME_EFFECTS.md | paragon-agent |
 | The rest of the renderer: water (#25), shadows, decals, the remaining shader families, the probes' reflections | #25, #26 | terrain, sky, static, character, grade ported | elgara-agent's listings | later |
 
@@ -18,10 +18,10 @@ The large pieces between Paragon and the game, as of 2026-10-18, in the order th
 
 | Feature | Issue | Where it stands | Reading | Who |
 |---|---|---|---|---|
-| Every script function as its handler does it | #11, #27 | all 676 answered; 186 read | dev/script_commands/ (lib-agent-2, in batches) | paragon-agent-2, checking each batch |
+| Every script function as its handler does it | #11, #27 | all 676 answered; 665 read; every group checked (#35 to #60) | dev/script_commands/ (lib-agent-2, in batches) | paragon-agent-2, checking each batch |
 | Combat: hit and damage, resistances, effects, threat, the AI, abilities beyond the first, death and loot | #21 | casting with cooldowns, some attacks | COMBAT.md, the handlers as read | paragon-agent-2 |
 | Perception and stealth: sight through doors and rooms, detection | #21 | the scripts' hooks merged (49b0bb4); the geometry not yet | COMBAT.md; rooms' numbers and connections (DAOLib #186), the level's and placeables' collision (#189) | paragon-agent, waiting on #186 and #189 |
-| The party: followers following, control switching, selection, tactics | #34 | the pool kept; placed on arrival | not yet read | paragon-agent-2 (from Ostagar) |
+| The party: followers following, control switching, selection, tactics | #34 | following, group moves, the party attack, control, tactics objects (b7b00f1) | PARTY.md | paragon-agent-2 (from Ostagar) |
 | Doors, triggers, transitions, travel | #18 | the origin's played; Ostagar being played on | | paragon-agent-2 |
 
 ## Deferred by the user ("UI we can deal with later")
