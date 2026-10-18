@@ -577,14 +577,18 @@ impl Functions<'_> {
                 m.push(v);
             }
             561 => {
+                // CommandMoveAwayFromObject (0x0066F430, commands.md): a MoveToObject (type 21), its
+                // range 0.5 and 0, float 4 the distance away, flag 1 run, flag 5 set.
                 let target = m.pop_object()?;
                 let away = m.pop_float()?;
-                let run = m.pop_int()?;
+                let run = m.pop_int()? != 0;
+                let mut flags = vec![false; 6];
+                (flags[1], flags[5]) = (run, true);
                 let v = self.keep_command(CommandData {
-                    kind: MOVE_AWAY_FROM_OBJECT,
-                    ints: vec![run],
-                    floats: vec![away],
+                    kind: MOVE_TO_OBJECT,
+                    floats: vec![0.5, 0.0, 0.0, 0.0, away],
                     objects: vec![target],
+                    flags,
                     ..CommandData::default()
                 });
                 m.push(v);

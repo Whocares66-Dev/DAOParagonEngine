@@ -316,7 +316,7 @@ fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         ("attack" | "ability", _) if by_id.is_some() => by_id,
         ("attack", Some(t)) => Some(object_of(world, t)?),
         ("attack", None) => return Err(bad("attack wants a target (a tag)")),
-        ("ability", Some(t)) => Some(object_of(world, t)?),
+        ("ability" | "talk", Some(t)) => Some(object_of(world, t)?),
         _ => None,
     };
     let script = &mut world.resource_mut::<ScriptWorld>().0;
@@ -337,6 +337,19 @@ fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
             },
             ints: vec![0, 0],
             location: Some(place().ok_or_else(|| bad("move and jump want `to`: [x, y]"))?),
+            ..CommandData::default()
+        },
+        // A conversation started as CommandStartConversation starts one: its walk, then the
+        // dialogue event to the target (`dialog` names a file, else the target's own).
+        "talk" => CommandData {
+            kind: paragon_script::START_CONVERSATION,
+            objects: vec![target.ok_or_else(|| bad("talk wants a target (a tag)"))?],
+            strings: vec![
+                param(&params, "dialog")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned(),
+            ],
             ..CommandData::default()
         },
         "turn" => CommandData {

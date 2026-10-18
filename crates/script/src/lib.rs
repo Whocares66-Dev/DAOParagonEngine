@@ -57,7 +57,7 @@ pub use events::{Dispatched, EventData, Queued, Scripts, dispatch, run_event};
 pub use functions::{Functions, arity_of};
 pub use game::{Data, ObjectTemplate};
 pub use interface::Interface;
-pub use items::{ItemData, ItemTemplate, TemplateItem, TemplateItems, give_template_items};
+pub use items::{ItemData, ItemTemplate, TemplateItem, TemplateItems, give_template_items, switch_weapon_set};
 pub use machine::{Error, Host, Instruction, Machine, Op, Pair, SavedState, Script};
 pub use objects::{PLACEABLE_ACTION, PLACEABLE_STATE, PLACEABLE_STATE_BEFORE};
 pub use party::{controlled, members as party_members, pool as party_pool};

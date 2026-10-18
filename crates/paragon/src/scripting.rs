@@ -11,9 +11,9 @@
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_script::{
-    ATTACK, CommandData, JUMP_TO_LOCATION, JUMP_TO_OBJECT, MOVE_AWAY_FROM_OBJECT, MOVE_TO_LOCATION, MOVE_TO_OBJECT,
-    MOVE_TO_POINTS, PLAY_ANIMATION, SHEATHING, START_CONVERSATION, SUCCESSFUL, SWITCH_WEAPON_SETS, TURN, USE_ABILITY,
-    USE_OBJECT, WAIT, World,
+    ATTACK, CommandData, FLY, JUMP_TO_LOCATION, JUMP_TO_OBJECT, MOVE_TO_LOCATION, MOVE_TO_OBJECT, MOVE_TO_POINTS,
+    PLAY_ANIMATION, SHEATHING, START_CONVERSATION, SUCCESSFUL, SWITCH_WEAPON_SETS, TURN, USE_ABILITY, USE_OBJECT, WAIT,
+    World,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -320,6 +320,11 @@ pub struct Performer {
     attack: Option<AttackState>,
     /// The placeable a use-object command walks to, used when the walk ends.
     using: Option<u32>,
+    /// The one a start-conversation command walks to, and the dialog named, spoken to when the
+    /// walk ends.
+    talking: Option<(u32, String)>,
+    /// Whether its weapons hang drawn (the drawn state the scripts keep, `weapons_unsheathed`).
+    drawn: bool,
     /// Its stances: exploring's pause and walk, and combat's (its combat trees' pause and run, and
     /// the run's ground speed and its cycle's), swapped in as it enters and leaves combat (`stance`).
     pub exploring: Option<Stance>,
@@ -346,6 +351,8 @@ impl Performer {
             moving: false,
             attack: None,
             using: None,
+            talking: None,
+            drawn: false,
             exploring: None,
             fighting: None,
             in_combat: false,
@@ -864,7 +871,7 @@ fn die(
 /// and pause are walk.rs's (its Walker's), swapped the same way.
 fn stance(
     mut commands: Commands,
-    world: Res<ScriptWorld>,
+    mut world: ResMut<ScriptWorld>,
     mut creatures: Query<(
         &ScriptObject,
         &mut Performer,
@@ -875,6 +882,23 @@ fn stance(
     )>,
 ) {
     for (object, mut performer, mut walker, mut player, mut transitions, weapons) in &mut creatures {
+        // Its weapons where its drawn state says (Sheathing, sub-action 48: commands.md), at once:
+        // the draw's and the sheathing's clips (anim_base 178 and 101) are not played yet.
+        let drawn = world
+            .0
+            .get(object.0)
+            .is_some_and(|o| o.state.get("weapons_unsheathed").copied().unwrap_or(0) != 0);
+        if drawn != performer.drawn {
+            performer.drawn = drawn;
+            for w in weapons.iter().flat_map(|w| &w.0) {
+                let (node, at) = if drawn {
+                    w.drawn.unwrap_or(w.sheathed)
+                } else {
+                    w.sheathed
+                };
+                commands.entity(w.holder).insert((ChildOf(node), at));
+            }
+        }
         let Some(o) = world.0.get(object.0) else { continue };
         let fighting = o.state.get("combat_state").copied().unwrap_or(0) != 0 && !o.dead;
         if fighting == performer.in_combat {
@@ -887,17 +911,32 @@ fn stance(
         }) else {
             continue;
         };
+        let idle = o.current.is_none() && !performer.moving && performer.until.is_none() && performer.attack.is_none();
         performer.in_combat = fighting;
         performer.pause = to.pause;
-        // Its weapons drawn into its hands in combat, sheathed out of it (at once: the draw's and
-        // the sheathing's animations are not played yet).
-        for w in weapons.iter().flat_map(|w| &w.0) {
-            let (node, at) = if fighting {
-                w.drawn.unwrap_or(w.sheathed)
-            } else {
-                w.sheathed
-            };
-            commands.entity(w.holder).insert((ChildOf(node), at));
+        // Drawn on entering combat, sheathed on leaving it, as CCCreature::SetCombatState's enter
+        // and leave (0x006ABA40, 0x006ABBF0) do it for a humanoid (lib-agent-2, 2026-10-18): a
+        // Sheathing command queued, a draw only when it has no command (an attack draws at its
+        // swing, `use_abilities`'s), a sheathe behind whatever it has. One under way (whose upper
+        // body plays the overlay instead, no command) changes its drawn state at once. Not yet:
+        // the commands' 0-99 ms and 1-3 s delays, the template's WeaponsDrawn.
+        // A humanoid (apr_base's ModelType P), or one drawn with weapon models, which only
+        // humanoids carry.
+        let humanoid = o.state.get("humanoid").copied().unwrap_or(0) != 0 || weapons.is_some();
+        let free = o.current.is_none() && o.commands.is_empty();
+        if humanoid && performer.moving {
+            if let Some(o) = world.0.get_mut(object.0) {
+                o.state.insert("weapons_unsheathed", i32::from(fighting));
+            }
+        } else if humanoid && (free || !fighting) {
+            world.0.add_command(
+                object.0,
+                CommandData {
+                    kind: SHEATHING,
+                    ints: vec![i32::from(fighting), 0],
+                    ..CommandData::default()
+                },
+            );
         }
         if performer.walk.is_some() {
             performer.walk = to.walk;
@@ -908,7 +947,6 @@ fn stance(
         }
         walker.walk_speed = to.speed;
         walker.clip_speed = to.clip_speed;
-        let idle = o.current.is_none() && !performer.moving && performer.until.is_none() && performer.attack.is_none();
         if idle {
             transitions.play(&mut player, to.pause, BLEND).repeat();
         }
@@ -952,8 +990,6 @@ fn carry_out(
         &mut Transform,
         &mut crate::level::Walker,
     )>,
-    dialogs: Query<(&ScriptObject, &crate::dialogue::Dialog)>,
-    mut conversations: MessageWriter<crate::dialogue::StartConversation>,
     mut trace_lines: ResMut<ScriptTrace>,
 ) {
     let now = time.elapsed_secs();
@@ -997,6 +1033,7 @@ fn carry_out(
             performer.moving = false;
             performer.until = None;
             performer.using = None;
+            performer.talking = None;
             walker.path.clear();
             walker.next = 0;
             let pause = performer.pause;
@@ -1010,6 +1047,9 @@ fn carry_out(
             performer.moving = false;
             if let Some(target) = performer.using.take() {
                 use_placeable(&mut world.0, target, object.0);
+            }
+            if let Some((target, file)) = performer.talking.take() {
+                speak_to(&mut world.0, target, object.0, file);
             }
             world.0.complete(object.0, SUCCESSFUL);
             trace_lines.push(format!("{now:.2} s: object {} arrives", object.0));
@@ -1051,6 +1091,10 @@ fn carry_out(
         }
         // S5: an attack, begun here and carried out each frame by `Attacking::carry_out`.
         if command.kind == ATTACK {
+            // Still sheathed when the swing starts, it draws (sub-action 50: lib-agent-2), at once.
+            if let Some(o) = world.0.get_mut(object.0) {
+                o.state.insert("weapons_unsheathed", 1);
+            }
             let target = command
                 .objects
                 .first()
@@ -1087,28 +1131,50 @@ fn carry_out(
             attack.carry_out(object.0, &mut body);
             continue;
         }
-        // A conversation: the dialog named, else the target's own, its owner the one whose it is.
+        // A conversation, as CommandStartConversation's start does it (0x007452A0, commands.md): the
+        // speaker walks within reach of the target, then EVENT_TYPE_DIALOGUE (18) is run on the
+        // target's script, its creator the speaker and resource 0 the dialog named (rules_core's
+        // UT_Talk begins it). Reach: a creature's (InteractRadius 0) is max(3, PerSpace + 1), taken
+        // as 3; a placeable's is a spot before it, here the walkable ground nearest it.
         if command.kind == START_CONVERSATION {
             let target = command
                 .objects
                 .first()
                 .copied()
                 .unwrap_or(paragon_script::OBJECT_INVALID);
-            let named = command.strings.first().filter(|s| !s.is_empty()).cloned();
-            let (owner, file) = match named {
-                Some(file) => (object.0, Some(file)),
-                None => (
-                    target,
-                    dialogs.iter().find(|(o, _)| o.0 == target).map(|(_, d)| d.0.clone()),
-                ),
+            let file = command.strings.first().cloned().unwrap_or_default();
+            let Some(there) = world.0.get(target).map(|o| (Vec3::from_array(o.position), o.kind)) else {
+                // The exe faults on a missing target (no check at 0x00745355).
+                world.0.complete(object.0, FAILED);
+                continue;
             };
-            match file {
-                Some(file) => {
-                    let tag = world.0.get(owner).map(|o| o.tag.clone()).unwrap_or_default();
-                    conversations.write(crate::dialogue::StartConversation { owner, tag, file });
-                    world.0.complete(object.0, SUCCESSFUL);
+            let here = at.translation;
+            let placeable = there.1 == paragon_script::ObjectType::Placeable;
+            if !placeable && here.truncate().distance(there.0.truncate()) <= TALK_REACH {
+                speak_to(&mut world.0, target, object.0, file);
+                continue;
+            }
+            let path = grid.as_ref().and_then(|g| {
+                if placeable {
+                    let goal = g.0.nearest_walkable(there.0.truncate(), 3.0)?;
+                    g.0.find_path(here.truncate(), goal)
+                } else {
+                    g.0.find_path(here.truncate(), there.0.truncate())
+                        .map(|p| within(p, there.0.truncate(), TALK_REACH))
                 }
-                None => world.0.complete(object.0, FAILED),
+            });
+            match path {
+                Some(path) if path.len() >= 2 => {
+                    walker.path = path;
+                    walker.next = 1;
+                    performer.moving = true;
+                    performer.talking = Some((target, file));
+                    if let Some((walk, rate)) = performer.walk {
+                        transitions.play(&mut player, walk, BLEND).repeat().set_speed(rate);
+                    }
+                }
+                Some(_) => speak_to(&mut world.0, target, object.0, file),
+                None => world.0.complete(object.0, -4),
             }
             continue;
         }
@@ -1120,35 +1186,53 @@ fn carry_out(
             world.0.complete(object.0, SUCCESSFUL);
             continue;
         }
-        if matches!(command.kind, SHEATHING | SWITCH_WEAPON_SETS) {
+        // Sheathing (sub-action 48, commands.md): int 0 of 0 sheathes, 1 draws, any other value
+        // toggles; the weapons follow the drawn state (`stance`).
+        if command.kind == SHEATHING {
+            if let Some(o) = world.0.get_mut(object.0) {
+                let now = o.state.get("weapons_unsheathed").copied().unwrap_or(0) != 0;
+                let drawn = match command.ints.first().copied().unwrap_or(0) {
+                    0 => false,
+                    1 => true,
+                    _ => !now,
+                };
+                o.state.insert("weapons_unsheathed", i32::from(drawn));
+            }
             world.0.complete(object.0, SUCCESSFUL);
             continue;
         }
-        // A move through several places, from the one asked (looping is not done), or away from
-        // an object by a distance: a path over the grid through each.
-        if matches!(command.kind, MOVE_TO_POINTS | MOVE_AWAY_FROM_OBJECT) {
+        // A weapon switch (sub-action 22, ForScript_SwitchWeaponSet): the set made active, the drawn
+        // state kept. Not yet: the new set's models drawn on the creature.
+        if command.kind == SWITCH_WEAPON_SETS {
+            let set = command.ints.first().copied().unwrap_or(-1);
+            paragon_script::switch_weapon_set(&mut world.0, object.0, set);
+            world.0.complete(object.0, SUCCESSFUL);
+            continue;
+        }
+        // A flight (sub-action 47, commands.md): done once at the place and facing. Stand-in: put
+        // there at once, the fly animations not read.
+        if command.kind == FLY {
+            if let Some(l) = command.location {
+                at.translation = Vec3::from_array(l.position);
+                walker.facing = l.facing.to_radians();
+                at.rotation = Quat::from_rotation_z(walker.facing);
+                walker.path.clear();
+                walker.next = 0;
+            }
+            world.0.complete(object.0, SUCCESSFUL);
+            continue;
+        }
+        // A move through several places, from the one asked (looping is not done): a path over the
+        // grid through each.
+        if command.kind == MOVE_TO_POINTS {
             let here = at.translation.truncate();
-            let goals: Vec<Vec2> = if command.kind == MOVE_TO_POINTS {
-                let first = command.ints.get(1).copied().unwrap_or(0).max(0) as usize;
-                command
-                    .locations
-                    .iter()
-                    .skip(first)
-                    .map(|l| Vec2::new(l.position[0], l.position[1]))
-                    .collect()
-            } else {
-                let from = command
-                    .objects
-                    .first()
-                    .and_then(|o| world.0.get(*o))
-                    .map(|o| o.position);
-                let away = command.floats.first().copied().unwrap_or(0.0);
-                from.map(|p| {
-                    let d = (here - Vec2::new(p[0], p[1])).normalize_or(Vec2::X);
-                    vec![here + d * away]
-                })
-                .unwrap_or_default()
-            };
+            let first = command.ints.get(1).copied().unwrap_or(0).max(0) as usize;
+            let goals: Vec<Vec2> = command
+                .locations
+                .iter()
+                .skip(first)
+                .map(|l| Vec2::new(l.position[0], l.position[1]))
+                .collect();
             let mut path: Vec<Vec3> = Vec::new();
             let mut from = here;
             let mut whole = true;
@@ -1216,6 +1300,45 @@ fn carry_out(
                     }
                 }
                 _ => world.0.complete(object.0, -4),
+            }
+            continue;
+        }
+        // A move to an object (0x00746F00, commands.md): to a placeable, its use spot (here the
+        // walkable ground nearest it, as for a use); to anything else, within float 0's range of it
+        // (ApproachRanged), or away from it by float 4 where that is set (MoveAwayFromObject:
+        // inferred, the sub-action's reading of float 4).
+        if command.kind == MOVE_TO_OBJECT
+            && let Some(target) = command.objects.first().and_then(|o| world.0.get(*o))
+        {
+            let there = Vec3::from_array(target.position).truncate();
+            let placeable = target.kind == paragon_script::ObjectType::Placeable;
+            let here = at.translation.truncate();
+            let range = command.floats.first().copied().unwrap_or(0.0);
+            let away = command.floats.get(4).copied().unwrap_or(0.0);
+            let path = grid.as_ref().and_then(|g| {
+                if placeable {
+                    let goal = g.0.nearest_walkable(there, 3.0)?;
+                    g.0.find_path(here, goal)
+                } else if away > 0.0 {
+                    let d = (here - there).normalize_or(Vec2::X);
+                    g.0.find_path(here, here + d * away)
+                } else if here.distance(there) <= range {
+                    Some(vec![at.translation])
+                } else {
+                    g.0.find_path(here, there).map(|p| within(p, there, range))
+                }
+            });
+            match path {
+                Some(path) if path.len() >= 2 => {
+                    walker.path = path;
+                    walker.next = 1;
+                    performer.moving = true;
+                    if let Some((walk, rate)) = performer.walk {
+                        transitions.play(&mut player, walk, BLEND).repeat().set_speed(rate);
+                    }
+                }
+                Some(_) => world.0.complete(object.0, SUCCESSFUL),
+                None => world.0.complete(object.0, -4),
             }
             continue;
         }
@@ -2239,6 +2362,48 @@ fn places_to_world(
         o.position = at.translation.to_array();
         o.facing = at.rotation.to_euler(EulerRot::ZYX).0.to_degrees();
     }
+}
+
+/// How near a creature the one who starts a conversation with it walks: max(3, PerSpace + 1), the
+/// creatures' PerSpace being under 2 (commands.md, CommandStartConversation).
+const TALK_REACH: f32 = 3.0;
+
+/// A path cut where it first comes within `range` of `target`: a move that stops in reach.
+fn within(path: Vec<Vec3>, target: Vec2, range: f32) -> Vec<Vec3> {
+    let mut out: Vec<Vec3> = Vec::with_capacity(path.len());
+    for p in path {
+        if let Some(&from) = out.last()
+            && p.truncate().distance(target) <= range
+        {
+            // Into the last leg as far as the edge of reach.
+            let (a, b) = (from.truncate(), p.truncate());
+            let t = (1..=16)
+                .map(|step| step as f32 / 16.0)
+                .find(|&s| a.lerp(b, s).distance(target) <= range)
+                .unwrap_or(1.0);
+            out.push(from.lerp(p, t));
+            return out;
+        }
+        out.push(p);
+    }
+    out
+}
+
+/// EVENT_TYPE_DIALOGUE (18) run on a creature's or placeable's script, as a start-conversation
+/// command's sub-action 12 runs it: its creator the speaker, resource 0 the dialog named; the
+/// command done with success.
+fn speak_to(world: &mut paragon_script::World, target: u32, speaker: u32, file: String) {
+    let mut e = paragon_script::EventData::new(18);
+    e.target = target;
+    e.creator = speaker;
+    e.resources = vec![file];
+    let at = world.now;
+    world.queue(paragon_script::Queued {
+        at,
+        event: e,
+        script: None,
+    });
+    world.complete(speaker, SUCCESSFUL);
 }
 
 /// How near a placeable its user walks before using it (a stand-in, the engine's use point unread).

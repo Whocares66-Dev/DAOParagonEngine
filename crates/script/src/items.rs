@@ -172,6 +172,21 @@ fn active_set(world: &World, creature: u32) -> i32 {
         .unwrap_or(0)
 }
 
+/// A creature's weapon set switched as `CommandSwitchWeaponSet`'s sub-action 22 does it
+/// (`CCCreature::ForScript_SwitchWeaponSet` 0x006A8FA0, commands.md): -1 the next set after the
+/// active one, a set past the creature's two (compared unsigned) nothing.
+pub fn switch_weapon_set(world: &mut World, creature: u32, set: i32) {
+    const SETS: i32 = 2;
+    let next = if set == -1 {
+        (active_set(world, creature) + 1) % SETS
+    } else {
+        set
+    };
+    if (next as u32) < SETS as u32 {
+        crate::functions::Functions::new(world).switch_weapon_set(creature, next);
+    }
+}
+
 /// What an object holds in a slot of a weapon set (-1 the active one).
 fn in_slot(world: &World, creature: u32, slot: i32, set: i32) -> Option<u32> {
     let o = world.get(creature)?;
