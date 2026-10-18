@@ -1500,8 +1500,10 @@ struct Assembly {
     /// a head part's over it for the face. What a clip's translations are offsets from.
     translations: HashMap<String, Vec3>,
     /// The morph's face bone offsets by bone name in lower case: added to the bone's rest
-    /// translation in its pose (the engine's ObjectNode, lib-agent-2), not in the bind the skin
-    /// was made against, so the face's vertices move with them.
+    /// translation (the engine's ObjectNode, lib-agent-2), in its pose and in the bind the skin is
+    /// made against alike, so they move the pivots a clip turns the face about and not the
+    /// vertices at rest (Morrigan's eyes, 7 mm off, sank behind her lids when only the pose had
+    /// them).
     offsets: HashMap<String, Vec3>,
 }
 
@@ -1542,8 +1544,15 @@ fn spawn_model_tree(
             rotation: quat(node.rotation),
             scale: Vec3::splat(node.scale),
         };
-        rest.push(node.parent.map_or(Mat4::IDENTITY, |p| rest[p]) * local.to_matrix());
         let key = node.name.to_ascii_lowercase();
+        // The skin is bound to the bones' rest with the morph's offsets (the engine's rest, which
+        // its skinning inverts), so an offset moves the pivot a clip turns a bone about, not the
+        // vertices at rest: the morph's vertices are already where the face is.
+        let bound = Transform {
+            translation: local.translation + assembly.offsets.get(&key).copied().unwrap_or_default(),
+            ..local
+        };
+        rest.push(node.parent.map_or(Mat4::IDENTITY, |p| rest[p]) * bound.to_matrix());
         if !skeleton
             && node.bone.is_some()
             && let Some(&shared) = assembly.bones.get(&key)
