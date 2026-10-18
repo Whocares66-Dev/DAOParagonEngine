@@ -39,6 +39,10 @@ Each is a slice through several workstreams that can be seen to work and compare
 - **S5, a fight.** Perception, hostility, `rules_core`'s combat round, attacks with their animations, damage, death and the body.
 - **S6, the rest of play.** Abilities and effects, the party and followers, the game modes, saves.
 
+## The goal (2026-10-18)
+
+The user: "Make it a goal to be able to play through the mage origin." From character creation (made as the game makes a character, then other origins and classes tested the same way), through the Harrowing in the Fade, the tower and the rest of the origin, played through the remote control (#16) and checked against the game. Tracking issue #22: character creation #17 (with lib-agent), doors, triggers and transitions #18, combat #21 (paragon-agent-2), the interface #19, saving #20.
+
 ## Now
 
 - Workstream 1, #8: asked of lib-agent (DAOLib `dev/PARAGON_NCS.md`): the `.ncs` reader and disassembler in core, with DA:O's extensions read in the exe.
