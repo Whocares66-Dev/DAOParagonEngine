@@ -41,6 +41,7 @@ extern "C"
     typedef struct dl_conversation dl_conversation;
     typedef struct dl_talk dl_talk;
     typedef struct dl_cutscene dl_cutscene;
+    typedef struct dl_walk_patches dl_walk_patches;
 
     // A plot check or action (core's PlotCheck): a plot's flag tested or set (the plot by its GUID,
     // 32 hex digits; flag -1 for none; test as the file has it), or a script run with a parameter.
@@ -455,6 +456,15 @@ extern "C"
     float dl_cutscene_run_time(const dl_cutscene *cutscene);
     int dl_cutscene_area_required(const dl_cutscene *cutscene);
     uint32_t dl_cutscene_actor_count(const dl_cutscene *cutscene);
+
+    // -- A placeable's walk-grid patches (core's navigation::PatchesOf, a .pwk), one a state in the
+    // engine's order: each patch's size, cell size, base (x, y), padding, and its cells' kinds.
+    dl_walk_patches *dl_walk_patches_parse(const uint8_t *data, size_t len);
+    void dl_walk_patches_free(dl_walk_patches *patches);
+    uint32_t dl_walk_patches_count(const dl_walk_patches *patches);
+    int dl_walk_patch(const dl_walk_patches *patches, uint32_t state, int32_t *columns, int32_t *rows, float *cell_size,
+                      float base[2], float *padding);
+    const uint8_t *dl_walk_patch_cells(const dl_walk_patches *patches, uint32_t state); // columns * rows bytes
 
     // -- A talk table (core's TalkTableFile, a .tlk): a string by its reference, "" for none.
     dl_talk *dl_talk_parse(const uint8_t *data, size_t len);

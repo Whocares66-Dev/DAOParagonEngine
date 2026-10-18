@@ -10,6 +10,7 @@
 #include "dao/core/Clip.h"
 #include "dao/core/Conversation.h"
 #include "dao/core/Cutscene.h"
+#include "dao/core/WalkPatch.h"
 #include "dao/core/TalkTable.h"
 #include "dao/core/Dds.h"
 #include "dao/core/Erf.h"
@@ -140,6 +141,11 @@ struct dl_conversation
     };
     std::vector<std::optional<Line>> lines;
     std::vector<std::uint32_t> starts;
+};
+
+struct dl_walk_patches
+{
+    std::vector<core::navigation::Grid> patches;
 };
 
 struct dl_cutscene
@@ -2073,6 +2079,48 @@ extern "C"
     uint32_t dl_conversation_start(const dl_conversation *conversation, uint32_t at)
     {
         return at < conversation->starts.size() ? conversation->starts[at] : 0xFFFFFFFF;
+    }
+
+    dl_walk_patches *dl_walk_patches_parse(const uint8_t *data, size_t len)
+    {
+        return Guard([&]() -> dl_walk_patches * {
+            Parsed parsed;
+            if (!parsed.Parse(data, len, "walk patches"))
+                return nullptr;
+            auto out = std::make_unique<dl_walk_patches>();
+            out->patches = core::navigation::PatchesOf(*parsed.file);
+            return out.release();
+        });
+    }
+
+    void dl_walk_patches_free(dl_walk_patches *patches)
+    {
+        delete patches;
+    }
+
+    uint32_t dl_walk_patches_count(const dl_walk_patches *patches)
+    {
+        return static_cast<uint32_t>(patches->patches.size());
+    }
+
+    int dl_walk_patch(const dl_walk_patches *patches, uint32_t state, int32_t *columns, int32_t *rows, float *cell_size,
+                      float base[2], float *padding)
+    {
+        if (state >= patches->patches.size())
+            return 0;
+        const auto &p = patches->patches[state];
+        *columns = p.columns;
+        *rows = p.rows;
+        *cell_size = p.cellSize;
+        base[0] = p.base[0];
+        base[1] = p.base[1];
+        *padding = p.padding;
+        return 1;
+    }
+
+    const uint8_t *dl_walk_patch_cells(const dl_walk_patches *patches, uint32_t state)
+    {
+        return state < patches->patches.size() ? patches->patches[state].cells.data() : nullptr;
     }
 
     dl_cutscene *dl_cutscene_parse(const uint8_t *data, size_t len)

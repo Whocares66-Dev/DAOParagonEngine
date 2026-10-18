@@ -23,6 +23,8 @@ pub struct Placed {
     /// (the plots find a team by GetTeam: the Fade's spirit wolves are team 4 here, -1 in their
     /// template).
     pub team: Option<(i32, i32)>,
+    /// A placeable's InitialState: its state controller's row (PLC_STATE_*); 0 for the others.
+    pub state: i32,
 }
 
 impl Placed {
@@ -82,6 +84,7 @@ impl From<&daolib_sys::AreaObject> for Placed {
             active: o.active,
             vars: o.vars.clone(),
             team: o.team,
+            state: o.state,
         }
     }
 }

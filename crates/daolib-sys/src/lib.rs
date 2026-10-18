@@ -60,6 +60,7 @@ pub mod ffi {
     pub type Conversation = Opaque;
     pub type Talk = Opaque;
     pub type Cutscene = Opaque;
+    pub type WalkPatches = Opaque;
 
     #[repr(C)]
     pub struct PlotCheck {
@@ -327,6 +328,19 @@ pub mod ffi {
         pub fn dl_conversation_child(conversation: *const Conversation, at: u32, child: u32) -> u32;
         pub fn dl_conversation_start_count(conversation: *const Conversation) -> u32;
         pub fn dl_conversation_start(conversation: *const Conversation, at: u32) -> u32;
+        pub fn dl_walk_patches_parse(data: *const u8, len: usize) -> *mut WalkPatches;
+        pub fn dl_walk_patches_free(patches: *mut WalkPatches);
+        pub fn dl_walk_patches_count(patches: *const WalkPatches) -> u32;
+        pub fn dl_walk_patch(
+            patches: *const WalkPatches,
+            state: u32,
+            columns: *mut i32,
+            rows: *mut i32,
+            cell_size: *mut f32,
+            base: *mut f32,
+            padding: *mut f32,
+        ) -> i32;
+        pub fn dl_walk_patch_cells(patches: *const WalkPatches, state: u32) -> *const u8;
         pub fn dl_cutscene_parse(data: *const u8, len: usize) -> *mut Cutscene;
         pub fn dl_cutscene_free(cutscene: *mut Cutscene);
         pub fn dl_cutscene_end_script(cutscene: *const Cutscene) -> *const c_char;
@@ -1689,6 +1703,51 @@ impl Conversation {
         unsafe { ffi::dl_conversation_free(raw) };
         Ok(Self { lines, starts })
     }
+}
+
+/// One state's walk-grid patch of a placeable: its cells (row by row, a byte each, the kind the
+/// low four bits) in the placeable's own space, a cell's point base + index * cell + padding.
+#[derive(Clone, Debug, Default)]
+pub struct WalkPatch {
+    pub columns: i32,
+    pub rows: i32,
+    pub cell: f32,
+    pub base: [f32; 2],
+    pub padding: f32,
+    pub cells: Vec<u8>,
+}
+
+/// A placeable's walk-grid patches (core's navigation::PatchesOf, a .pwk), one a state, in the
+/// engine's order.
+pub fn walk_patches(bytes: &[u8]) -> Result<Vec<WalkPatch>> {
+    let raw = unsafe { ffi::dl_walk_patches_parse(bytes.as_ptr(), bytes.len()) };
+    if raw.is_null() {
+        return Err(last_error());
+    }
+    let out = (0..unsafe { ffi::dl_walk_patches_count(raw) })
+        .map(|state| {
+            let mut p = WalkPatch::default();
+            unsafe {
+                ffi::dl_walk_patch(
+                    raw,
+                    state,
+                    &mut p.columns,
+                    &mut p.rows,
+                    &mut p.cell,
+                    p.base.as_mut_ptr(),
+                    &mut p.padding,
+                )
+            };
+            let n = (p.columns.max(0) * p.rows.max(0)) as usize;
+            let cells = unsafe { ffi::dl_walk_patch_cells(raw, state) };
+            if !cells.is_null() && n > 0 {
+                p.cells = unsafe { std::slice::from_raw_parts(cells, n) }.to_vec();
+            }
+            p
+        })
+        .collect();
+    unsafe { ffi::dl_walk_patches_free(raw) };
+    Ok(out)
 }
 
 /// A cutscene (core's cutscene::CutsceneOf, a .cut): the script run when it ends or is skipped, its

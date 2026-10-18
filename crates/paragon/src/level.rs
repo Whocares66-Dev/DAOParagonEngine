@@ -2230,6 +2230,7 @@ pub fn draw_made(
                         active: o.active,
                         vars: Vec::new(),
                         team: None,
+                        state: 0,
                     },
                     creature,
                 )
@@ -2713,6 +2714,9 @@ pub fn spawn_area(
         made.insert((3, i), object);
         if let (None, Some(o)) = (again, world.0.get_mut(object)) {
             o.active = placed.active;
+            // Its state from the area's InitialState, as the engine's load sets it
+            // (SetPlaceableState(InitialState, 1): no transition, the state's idle and patch).
+            o.state.insert(paragon_script::PLACEABLE_STATE, placed.state.max(0));
         }
         // Its SPAWN (3), once, on the area's first visit (lib-agent-2: placed objects are added
         // from the area's waiting list before the party is placed; one restored gets none).

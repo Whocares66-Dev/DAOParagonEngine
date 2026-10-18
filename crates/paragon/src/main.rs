@@ -14,6 +14,7 @@ mod character;
 mod convert;
 mod cutscene;
 mod dialogue;
+mod doors;
 mod follow;
 mod grade;
 mod hud;
@@ -126,11 +127,10 @@ fn main() -> AppExit {
         interact::InteractPlugin,
         cutscene::CutscenePlugin,
         follow::FollowPlugin,
-        hud::HudPlugin,
-        sky::SkyPlugin,
         #[cfg(feature = "remote")]
         remote::ParagonRemotePlugin,
     ))
+    .add_plugins((hud::HudPlugin, sky::SkyPlugin, doors::DoorsPlugin))
     .insert_resource(grade::AreaGradeSetting(area_grade))
     .insert_resource(Install(Arc::new(index)))
     .insert_resource(MaterialDefinitions(Arc::new(materials)))

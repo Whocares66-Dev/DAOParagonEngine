@@ -94,6 +94,60 @@ impl WalkGrid {
             .min_by(|a, b| a.distance(p).total_cmp(&b.distance(p)))
     }
 
+    /// Sets a cell's kind, the low four bits of its byte, keeping the high four; nothing off the grid.
+    pub fn set_kind(&mut self, row: i32, column: i32, kind: u8) {
+        if let Some(i) = self.index(row, column) {
+            self.bytes[i] = (self.bytes[i] & 0xF0) | (kind & 0x0F);
+        }
+    }
+
+    /// The level's cell under each of a placeable's patch's cells, with the patch cell's kind, as
+    /// the engine visits them (0x00A46CC0, DAOLib's navigation::Footprint): column by column, each
+    /// cell's point turned from +y to the facing (x and y alone) and moved to the place.
+    fn footprint(&self, patch: &daolib_sys::WalkPatch, at: Vec2, facing: Vec2) -> Vec<(i32, i32, u8)> {
+        let length = facing.length();
+        let (cos, sin) = if length > 0.0 {
+            (facing.y / length, -facing.x / length)
+        } else {
+            (1.0, 0.0)
+        };
+        let mut out = Vec::new();
+        for column in 0..patch.columns {
+            for row in 0..patch.rows {
+                let px = patch.base[0] + column as f32 * patch.cell + patch.padding;
+                let py = patch.base[1] + row as f32 * patch.cell + patch.padding;
+                let x = cos * px - sin * py + at.x;
+                let y = sin * px + cos * py + at.y;
+                let kind = patch
+                    .cells
+                    .get((row * patch.columns + column) as usize)
+                    .map_or(1, |b| b & 0x0F);
+                let (r, c) = self.cell_of(Vec2::new(x, y));
+                out.push((r, c, kind));
+            }
+        }
+        out
+    }
+
+    /// A placeable's patch stamped in as it enters a state: the patch's kind where the level's is
+    /// under 8 (a closed door 7, blocked 8).
+    pub fn stamp(&mut self, patch: &daolib_sys::WalkPatch, at: Vec2, facing: Vec2) {
+        for (row, column, kind) in self.footprint(patch, at, facing) {
+            if self.kind(row, column) < 8 {
+                self.set_kind(row, column, kind);
+            }
+        }
+    }
+
+    /// A placeable's patch taken out as it leaves a state: a 7 or an 8 under any of its cells is 1.
+    pub fn unstamp(&mut self, patch: &daolib_sys::WalkPatch, at: Vec2, facing: Vec2) {
+        for (row, column, _) in self.footprint(patch, at, facing) {
+            if matches!(self.kind(row, column), 7 | 8) {
+                self.set_kind(row, column, 1);
+            }
+        }
+    }
+
     pub fn walkable_count(&self) -> usize {
         self.bytes.iter().filter(|b| (*b & 0x0F) < 5).count()
     }
