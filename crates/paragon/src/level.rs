@@ -120,6 +120,8 @@ pub struct Walker {
     pub clip_speed: f32,
     pub speed: f32,
     pub facing: f32,
+    /// A facing it turns to while it stands (a turn command's), until it faces it.
+    pub turning: Option<f32>,
 }
 
 /// The objects each area's file placed, by the area's tag and each entry's kind (0 the area, 1 a

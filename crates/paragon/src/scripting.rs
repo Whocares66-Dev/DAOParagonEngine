@@ -1034,6 +1034,7 @@ fn carry_out(
             performer.until = None;
             performer.using = None;
             performer.talking = None;
+            walker.turning = None;
             walker.path.clear();
             walker.next = 0;
             let pause = performer.pause;
@@ -1041,7 +1042,7 @@ fn carry_out(
         }
         // A move is done when its path is walked and the creature has stopped.
         if performer.moving {
-            if walker.next < walker.path.len() || walker.speed > 0.01 {
+            if walker.next < walker.path.len() || walker.speed > 0.01 || walker.turning.is_some() {
                 continue;
             }
             performer.moving = false;
@@ -1178,12 +1179,11 @@ fn carry_out(
             }
             continue;
         }
-        // A turn to a facing (the game's degrees, as GetFacing gives them); sheathing and weapon
-        // switches succeed at once, the weapons not being moved yet.
+        // A turn to a facing (the game's degrees, as GetFacing gives them): turned toward at the
+        // mover's rate (sub-action 42, TurnToward: commands.md), done once faced.
         if command.kind == TURN {
-            walker.facing = command.floats.first().copied().unwrap_or(0.0).to_radians();
-            at.rotation = Quat::from_rotation_z(walker.facing);
-            world.0.complete(object.0, SUCCESSFUL);
+            walker.turning = Some(command.floats.first().copied().unwrap_or(0.0).to_radians());
+            performer.moving = true;
             continue;
         }
         // Sheathing (sub-action 48, commands.md): int 0 of 0 sheathes, 1 draws, any other value

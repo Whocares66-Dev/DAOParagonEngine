@@ -316,10 +316,18 @@ fn walk(
             walker.speed += (wanted - walker.speed).clamp(-change, change);
         }
 
-        // The facing: toward the way, as fast as the angle allows.
-        if way.length_squared() > 1e-6 {
-            let target = f32::atan2(-way.x, way.y);
+        // The facing: toward the way, or standing toward the facing a turn asks for, as fast as
+        // the angle allows.
+        let toward = if way.length_squared() > 1e-6 {
+            Some(f32::atan2(-way.x, way.y))
+        } else {
+            walker.turning
+        };
+        if let Some(target) = toward {
             let angle = turn_between(walker.facing, target);
+            if walker.turning.is_some() && !moving && angle.abs() < 1e-3 {
+                walker.turning = None;
+            }
             let degrees = angle.abs().to_degrees();
             let most = (dt * 180.0 / (0.4 - 0.28 * degrees / 180.0)).to_radians();
             walker.facing += angle.clamp(-most, most);
