@@ -9,9 +9,9 @@ The large pieces between Paragon and the game, as of 2026-10-18, in the order th
 | Visual effects: particles, crust effects (the wisps), spells' conjure, cast, projectile and impact, fires, auras | #28 | nothing drawn | PARAGON_VFX.md, EFFECTS.md and the core reader on gh-181-vfx (#181) | subagent |
 | Cutscenes: script cutscenes, conversations' line cuts, stage cameras, letterbox | #29 | not played; the .cut read through the shim | CUTSCENES.md; curves on gh-184-cutscene-curves (#184); ConversationLine's stage fields (#179) | subagent |
 | Sound: voice, music, ambience, effects and interface sounds (FMOD Ex banks); lip-sync after | #30 | none | not yet read: the bank formats and the engine's triggers | subagent (reading and a plan first) |
-| Animation: draw and sheathe, clip events, combat clips for every creature, the overlay tree, faces | #33 | weapons move to the hand without a clip; the hero's swings and casts play | apr_base, the blend trees; .evt and .fxe not read | paragon-agent |
+| Animation: draw and sheathe, clip events, combat clips for every creature, the overlay tree, faces | #33 | weapons move to the hand without a clip; the hero's swings and casts play | apr_base, the blend trees; asked: drawing and sheathing, clip events (DAOLib dev/PARAGON_ANIMATION.md) | paragon-agent, waiting on the reading |
 | Trees and grass (SpeedTree) | #31 | none | TREES.md; room tree nodes on gh-182-room-trees (#182) | subagent |
-| Frame effects: da_bloom, da_fade, depth of field | #32 | only the colour grade (da_hsvmatrix) | FRAME_EFFECTS.md | paragon-agent |
+| Frame effects: da_bloom, da_fade, depth of field | #32 | da_bloom, da_fade and the grade in (9ebe3c8); not yet da_dof, minlod, the back buffer's alpha | FRAME_EFFECTS.md | paragon-agent |
 | The rest of the renderer: water (#25), shadows, decals, the remaining shader families, the probes' reflections | #25, #26 | terrain, sky, static, character, grade ported | elgara-agent's listings | later |
 
 ## The rules
@@ -20,7 +20,7 @@ The large pieces between Paragon and the game, as of 2026-10-18, in the order th
 |---|---|---|---|---|
 | Every script function as its handler does it | #11, #27 | all 676 answered; 186 read | dev/script_commands/ (lib-agent-2, in batches) | paragon-agent-2, checking each batch |
 | Combat: hit and damage, resistances, effects, threat, the AI, abilities beyond the first, death and loot | #21 | casting with cooldowns, some attacks | COMBAT.md, the handlers as read | paragon-agent-2 |
-| Perception and stealth: sight through doors and rooms, detection | #21 | the scripts' hooks merged (49b0bb4); the geometry not yet | COMBAT.md | paragon-agent |
+| Perception and stealth: sight through doors and rooms, detection | #21 | the scripts' hooks merged (49b0bb4); the geometry not yet | COMBAT.md; rooms' numbers and connections (DAOLib #186), the level's and placeables' collision (#189) | paragon-agent, waiting on #186 and #189 |
 | The party: followers following, control switching, selection, tactics | #34 | the pool kept; placed on arrival | not yet read | paragon-agent-2 (from Ostagar) |
 | Doors, triggers, transitions, travel | #18 | the origin's played; Ostagar being played on | | paragon-agent-2 |
 
