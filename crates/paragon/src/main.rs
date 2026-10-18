@@ -14,6 +14,7 @@ mod character;
 mod convert;
 mod cutscene;
 mod dialogue;
+mod follow;
 mod grade;
 mod interact;
 mod irradiance;
@@ -122,6 +123,7 @@ fn main() -> AppExit {
         transition::TransitionPlugin,
         interact::InteractPlugin,
         cutscene::CutscenePlugin,
+        follow::FollowPlugin,
         #[cfg(feature = "remote")]
         remote::ParagonRemotePlugin,
     ))

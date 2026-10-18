@@ -50,7 +50,7 @@ pub(crate) fn in_party(world: &World, o: u32) -> bool {
 }
 
 /// The party, the hero first, then its followers by id.
-pub(crate) fn members(world: &World) -> Vec<u32> {
+pub fn members(world: &World) -> Vec<u32> {
     with_states(world, &[ACTIVE, LOCKED_ACTIVE])
 }
 
@@ -73,7 +73,7 @@ fn with_states(world: &World, states: &[i32]) -> Vec<u32> {
 
 /// The creature the player controls, who leads the party: the hero unless another was made so
 /// and is still in the party.
-pub(crate) fn controlled(world: &World) -> u32 {
+pub fn controlled(world: &World) -> u32 {
     let c = world.party_state.controlled;
     if c != OBJECT_INVALID && world.get(c).is_some() && in_party(world, c) {
         c

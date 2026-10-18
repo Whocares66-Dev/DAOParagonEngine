@@ -28,6 +28,7 @@ impl Plugin for ParagonRemotePlugin {
         app.add_plugins((
             RemotePlugin::default()
                 .with_method_main("paragon/status", status)
+                .with_method_main("paragon/quit", quit)
                 .with_method_main("paragon/screenshot", screenshot)
                 .with_method_main("paragon/camera", camera)
                 .with_method_main("paragon/creatures", creatures)
@@ -93,6 +94,12 @@ fn status(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
         .map(|a| a.tag.clone());
     let talking = world.resource::<Dialogue>().is_playing();
     Ok(json!({ "seconds": elapsed, "paused": paused, "area": area, "conversation": talking }))
+}
+
+/// Quits, as closing the window does.
+fn quit(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
+    world.write_message(AppExit::Success);
+    Ok(json!({ "quitting": true }))
 }
 
 /// Saves the window's next frame to `path` (a PNG); the file appears a frame or two later.

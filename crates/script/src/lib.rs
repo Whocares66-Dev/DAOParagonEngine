@@ -49,6 +49,7 @@ pub use functions::{Functions, arity_of};
 pub use game::Data;
 pub use interface::Interface;
 pub use machine::{Error, Host, Instruction, Machine, Op, Pair, SavedState, Script};
+pub use party::{controlled, members as party_members};
 pub use perception::{APPEAR, DEFAULT_RANGE, DISAPPEAR, EYE_HEIGHT, HERO_RANGE, KEEP_RANGE, perceive};
 pub use plots::{FIRST_DEFINED, GET_PLOT, PlotData, PlotFlagData, SET_PLOT};
 pub use value::{Engine, Kind, OBJECT_INVALID, Value};
