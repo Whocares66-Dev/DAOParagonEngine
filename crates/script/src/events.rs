@@ -77,9 +77,51 @@ pub fn run_event(
     result
 }
 
+/// script.ldf's `EVENT_TYPE_LISTENER`: what a listener is sent when an event it listens for has
+/// reached its target's script (`RegisterEventListener`).
+pub const LISTENER: i32 = 21;
+
+/// The table of the engine's events, engineevents.gda (m2da_base 114): a script by event type.
+const ENGINE_EVENTS: i32 = 114;
+
+/// Whether an object has switched an event type off (`EnablevEvent`: the gate 0x00698490 over its
+/// disabled set, DAOLib dev/script_commands/events.md).
+pub(crate) fn gated(world: &World, object: u32, kind: i32) -> bool {
+    world.get(object).is_some_and(|o| o.disabled_events.contains(&kind))
+}
+
+/// The script `RunEventScript` (0x00698960, events.md) runs an event with on an object:
+/// engineevents.gda's Script at the row whose ID is the event type where it names one (the shipped
+/// table sends 33 to 36 and 65, APPLY_EFFECT to COMMAND_COMPLETE and ITEM_ONHIT, to rules_core
+/// whatever the object's script); else the event's own (`own`: DelayEvent's scriptname, taken to
+/// be the event's own script, inferred); else the object's. Empty for none.
+pub(crate) fn event_script(
+    world: &World,
+    data: Option<&dyn crate::game::Data>,
+    object: u32,
+    kind: i32,
+    own: Option<&str>,
+) -> String {
+    data.and_then(|d| d.m2da_string(ENGINE_EVENTS, "Script", kind, ""))
+        .filter(|s| !s.is_empty())
+        .or_else(|| own.filter(|s| !s.is_empty()).map(str::to_owned))
+        .or_else(|| world.get(object).map(|o| o.script.clone()))
+        .unwrap_or_default()
+}
+
 /// Delivers every queued event due by the world's time, in the order they fall due (and queued),
 /// each to its target's script or the one it names; events queued by those scripts and due are
 /// delivered in the same call.
+///
+/// As the engine delivers one to an object (0x006985F0, DAOLib dev/script_commands/events.md): the
+/// script chosen as `event_script` says; an event type the object has switched off
+/// (`EnablevEvent`), or no script, and the event is dropped; the target set to the object where
+/// it names none; then, after its script, each listener of the target's events of the type
+/// (`RegisterEventListener`) in the order they registered, once per registration, is sent a new
+/// `EVENT_TYPE_LISTENER` (21), its creator the target and nothing else of the original (no
+/// script command reads the event the engine parks with the listener), through the listener's own
+/// gate and script; none is told when the target has switched 21 off, and a listener gone is
+/// skipped.
 pub fn dispatch(world: &mut World, scripts: &mut dyn Scripts, data: Option<&dyn crate::game::Data>) -> Dispatched {
     let mut done = Dispatched::default();
     // Bounded, so a script that signals itself each time cannot hold the frame.
@@ -88,33 +130,53 @@ pub fn dispatch(world: &mut World, scripts: &mut dyn Scripts, data: Option<&dyn 
             break;
         };
         let kind = queued.event.kind;
-        // An event type its object has switched off (EnablevEvent) is not sent; who listens to the
-        // target's events of the type (RegisterEventListener) is sent it too, after (the order
-        // the engine sends them in is not read).
-        let disabled = world.get(target).is_some_and(|o| o.disabled_events.contains(&kind));
-        let mut runs: Vec<(u32, Option<String>)> = Vec::new();
-        if !disabled {
-            runs.push((target, queued.script.clone()));
+        let name = event_script(world, data, target, kind, queued.script.as_deref());
+        if gated(world, target, kind) || name.is_empty() {
+            continue;
         }
-        runs.extend(world.listeners_of(target, kind).into_iter().map(|l| (l, None)));
-        for (runner, named) in runs {
-            let name = named
-                .or_else(|| world.get(runner).map(|o| o.script.clone()))
-                .unwrap_or_default();
+        let mut event = queued.event;
+        if event.target == crate::value::OBJECT_INVALID {
+            event.target = target;
+        }
+        run_logged(world, scripts, data, &mut done, &name, target, event);
+        if gated(world, target, LISTENER) {
+            continue;
+        }
+        for listener in world.listeners_of(target, kind) {
+            if world.get(listener).is_none() || gated(world, listener, LISTENER) {
+                continue;
+            }
+            let name = event_script(world, data, listener, LISTENER, None);
             if name.is_empty() {
                 continue;
             }
-            let Some(script) = scripts.load(&name) else {
-                done.log.push(format!("no script {name} for event {kind} of {target}"));
-                continue;
-            };
-            let mut functions = Functions::new(world);
-            functions.scripts = Some(scripts);
-            functions.data = data;
-            let result = run_event(&mut functions, &script, runner, queued.event.clone());
-            done.log.append(&mut functions.log);
-            done.ran.push((name, runner, kind, result));
+            let mut heard = EventData::new(LISTENER);
+            (heard.creator, heard.target) = (target, listener);
+            run_logged(world, scripts, data, &mut done, &name, listener, heard);
         }
     }
     done
+}
+
+/// Runs one event's script on an object for `dispatch`, what it printed and how it ended kept.
+fn run_logged(
+    world: &mut World,
+    scripts: &mut dyn Scripts,
+    data: Option<&dyn crate::game::Data>,
+    done: &mut Dispatched,
+    name: &str,
+    runner: u32,
+    event: EventData,
+) {
+    let kind = event.kind;
+    let Some(script) = scripts.load(name) else {
+        done.log.push(format!("no script {name} for event {kind} of {runner}"));
+        return;
+    };
+    let mut functions = Functions::new(world);
+    functions.scripts = Some(scripts);
+    functions.data = data;
+    let result = run_event(&mut functions, &script, runner, event);
+    done.log.append(&mut functions.log);
+    done.ran.push((name.to_owned(), runner, kind, result));
 }

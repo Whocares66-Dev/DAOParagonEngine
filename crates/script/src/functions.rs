@@ -67,15 +67,39 @@ impl<'a> Functions<'a> {
         result.map_err(|e| format!("in {e}"))
     }
 
-    /// Runs an event at once on an object's own event script, as the engine's
-    /// `CCObject::RunEventScript` does (APPLY_EFFECT, REMOVE_EFFECT, COMMAND_PENDING): not queued,
-    /// the object its OBJECT_SELF. An object with no script runs nothing.
-    pub fn run_on_object(&mut self, object: u32, mut e: EventData) -> Result<(), String> {
-        let name = self.world.get(object).map(|o| o.script.clone()).unwrap_or_default();
-        if e.target == crate::value::OBJECT_INVALID {
+    /// Runs an event at once on an object, as the engine's `CCObject::RunEventScript` (0x00698960)
+    /// does (APPLY_EFFECT, REMOVE_EFFECT, COMMAND_PENDING): not queued, the object its OBJECT_SELF,
+    /// the script engineevents.gda names for the type (rules_core for these), else the object's
+    /// (events::event_script); then delivered as `deliver` says. No script runs nothing.
+    pub fn run_on_object(&mut self, object: u32, e: EventData) -> Result<(), String> {
+        let name = crate::events::event_script(self.world, self.data, object, e.kind, None);
+        self.deliver(object, e, &name)
+    }
+
+    /// An event delivered at once to an object with a script, as the engine's 0x006985F0 does
+    /// (DAOLib dev/script_commands/events.md): nothing for an object not there, a type it has
+    /// switched off (`EnablevEvent`) or no script; the target set to the object where the event
+    /// names none; the script run; then each listener of the object's events of the type told, as
+    /// `events::dispatch` tells them.
+    pub(crate) fn deliver(&mut self, object: u32, mut e: EventData, name: &str) -> Result<(), String> {
+        if self.world.get(object).is_none() || crate::events::gated(self.world, object, e.kind) || name.is_empty() {
+            return Ok(());
+        }
+        if e.target == OBJECT_INVALID {
             e.target = object;
         }
-        self.handle_event(object, e, &name)
+        let kind = e.kind;
+        let ran = self.handle_event(object, e, name);
+        let mut heard = Ok(());
+        if !crate::events::gated(self.world, object, crate::events::LISTENER) {
+            for listener in self.world.listeners_of(object, kind) {
+                let mut e = EventData::new(crate::events::LISTENER);
+                e.creator = object;
+                let name = crate::events::event_script(self.world, self.data, listener, e.kind, None);
+                heard = heard.and(self.deliver(listener, e, &name));
+            }
+        }
+        ran.and(heard)
     }
 
     pub(crate) fn event_value(&mut self, event: EventData) -> Value {
@@ -83,7 +107,12 @@ impl<'a> Functions<'a> {
         Value::Engine(Engine { kind: EVENT, id })
     }
 
-    /// The event a handle on the stack stands for; an empty one for the null handle.
+    /// The event a handle on the stack stands for; an empty one for the null handle. That is the
+    /// event `RSADD` makes (type 0, no creator or target), which the null handle stands for here.
+    /// The exe also has a null event, an array's element past its end, which most event functions
+    /// do not test for and fault on, and a few answer apart (SetEventType pushes it back null,
+    /// GetEventInteger answers -1: DAOLib dev/script_commands/events.md); here it is the empty
+    /// event, as safe.
     pub(crate) fn pop_event(&mut self, m: &mut Machine) -> Result<EventData, String> {
         match m.pop()? {
             Value::Engine(Engine { kind: EVENT, id }) => Ok(match self.world.engine(id) {
@@ -271,21 +300,30 @@ impl Host for Functions<'_> {
                 self.log.push(format!("probe: {s} {f}"));
             }
             8 => {
-                // Deprecated_ExecuteScript: the script run at once on the target (its
-                // OBJECT_SELF), with no event, the caller going on when it ends.
+                // Deprecated_ExecuteScript (0x00653DE0, DAOLib dev/script_commands/actionsys.md):
+                // the script run at once, nested, with no event, the caller going on when it ends.
+                // Its OBJECT_SELF is the target where that is an object; for one that is not, the
+                // script still runs, OBJECT_SELF invalid (script.ldf's "will fail" is not so). An
+                // empty name, or a script that does not load, runs nothing (RunScript returns at
+                // once; its result is not read).
                 let name = m.pop_string()?;
                 let target = m.pop_object()?;
-                if name.is_empty() || self.world.get(target).is_none() {
+                if name.is_empty() {
                     return Ok(());
                 }
+                let target = if self.world.get(target).is_some() {
+                    target
+                } else {
+                    OBJECT_INVALID
+                };
                 let scripts = self
                     .scripts
                     .as_deref_mut()
                     .ok_or("Deprecated_ExecuteScript with no scripts to run")?;
                 let stem = script_stem(&name);
-                let script = scripts
-                    .load(stem)
-                    .ok_or_else(|| format!("Deprecated_ExecuteScript: no script {name}"))?;
+                let Some(script) = scripts.load(stem) else {
+                    return Ok(());
+                };
                 let mut inner = Functions {
                     world: &mut *self.world,
                     log: Vec::new(),
@@ -482,9 +520,21 @@ impl Host for Functions<'_> {
                 });
             }
             114 | 116 | 118 | 120 => {
+                // On a copy, pushed back (DAOLib dev/script_commands/events.md: 0x006507C0 and on):
+                // the list grown to the index, new slots zero; the object id stored as given. The
+                // exe takes the index unsigned: -1 resizes the list to 0, emptying it, and writes
+                // the value to a dummy (SetEventInteger checked, the others inferred to share its
+                // shape); -2 and below ask for ~4G entries (inferred: an allocation failure).
+                // Here -1 empties the list and any lower index changes nothing.
                 let mut e = self.pop_event(m)?;
-                let index = usize::try_from(m.pop_int()?).map_err(|_| "a negative event index")?;
-                fn put<T: Clone>(list: &mut Vec<T>, index: usize, zero: T, value: T) {
+                let index = m.pop_int()?;
+                fn put<T: Clone>(list: &mut Vec<T>, index: i32, zero: T, value: T) {
+                    let Ok(index) = usize::try_from(index) else {
+                        if index == -1 {
+                            list.clear();
+                        }
+                        return;
+                    };
                     if list.len() <= index {
                         list.resize(index + 1, zero);
                     }
@@ -877,6 +927,177 @@ mod tests {
         let first = Functions::new(&mut world).random_unit();
         let second = Functions::new(&mut world).random_unit();
         assert_ne!(first, second);
+    }
+
+    /// A script printing its event's type and creator.
+    fn printer(name: &str) -> Script {
+        Script::assemble(
+            name,
+            vec![
+                Op::Const(Value::Int(0)),
+                Op::Action { command: 108, args: 0 },
+                Op::Action { command: 111, args: 1 },
+                Op::Action { command: 50, args: 1 },
+                s(name),
+                Op::Add(crate::machine::Pair::StringString),
+                Op::Action { command: 2, args: 2 },
+                Op::Const(Value::Int(0)),
+                Op::Const(Value::Int(0)),
+                Op::Action { command: 108, args: 0 },
+                Op::Action { command: 109, args: 1 },
+                Op::Action { command: 3, args: 2 },
+                Op::Retn,
+            ],
+        )
+    }
+
+    fn table(names: &[&str]) -> Table {
+        Table(names.iter().map(|&n| (n.to_owned(), Arc::new(printer(n)))).collect())
+    }
+
+    /// engineevents.gda: rules_core for APPLY_EFFECT (33), as the shipped table has it.
+    struct EngineEvents;
+
+    impl crate::game::Data for EngineEvents {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+            (table == 114 && column == "Script").then(|| if row == 33 { "rules_core" } else { "" }.to_owned())
+        }
+    }
+
+    fn signal(world: &mut World, target: u32, kind: i32) {
+        let mut e = EventData::new(kind);
+        e.target = target;
+        let at = world.now;
+        world.queue(Queued {
+            at,
+            event: e,
+            script: None,
+        });
+    }
+
+    /// Listeners (DAOLib dev/script_commands/events.md): each registration hears once, after the
+    /// target's script, an EVENT_TYPE_LISTENER from the target and nothing else; LISTENER itself
+    /// and types from 105 are not taken; a target that switched the type off, or has no script,
+    /// tells no one.
+    #[test]
+    fn listeners_hear_a_listener_event_after_the_target() {
+        let mut world = World::default();
+        let target = world.add(ObjectType::Creature, "t", "t", world.module(), [0.0; 3]);
+        let listener = world.add(ObjectType::Creature, "l", "l", world.module(), [0.0; 3]);
+        world.get_mut(target).unwrap().script = "t_core".into();
+        world.get_mut(listener).unwrap().script = "l_core".into();
+        let mut scripts = table(&["t_core", "l_core"]);
+        let register = |w: &mut World, kind: i32| {
+            crate::combat::tests::call(
+                w,
+                target,
+                124,
+                &[Value::Object(target), Value::Object(listener), Value::Int(kind)],
+            );
+        };
+        register(&mut world, 5);
+        register(&mut world, 5);
+        register(&mut world, 21);
+        register(&mut world, 1001);
+        signal(&mut world, target, 5);
+        let done = dispatch(&mut world, &mut scripts, None);
+        let t = format!("{target:x}");
+        assert_eq!(done.log, ["5t_core", "7f000000", "21l_core", &t, "21l_core", &t]);
+        signal(&mut world, target, 1001);
+        assert_eq!(dispatch(&mut world, &mut scripts, None).log, ["1001t_core", "7f000000"]);
+        // Unregistered: every registration taken off.
+        crate::combat::tests::call(
+            &mut world,
+            target,
+            125,
+            &[Value::Object(target), Value::Object(listener), Value::Int(5)],
+        );
+        signal(&mut world, target, 5);
+        assert_eq!(dispatch(&mut world, &mut scripts, None).log, ["5t_core", "7f000000"]);
+        // Switched off at the target: neither it nor its listener runs.
+        register(&mut world, 5);
+        world.get_mut(target).unwrap().disabled_events.insert(5);
+        signal(&mut world, target, 5);
+        assert!(dispatch(&mut world, &mut scripts, None).log.is_empty());
+        // No script at the target: no one told.
+        world.get_mut(target).unwrap().disabled_events.clear();
+        world.get_mut(target).unwrap().script.clear();
+        signal(&mut world, target, 5);
+        assert!(dispatch(&mut world, &mut scripts, None).log.is_empty());
+    }
+
+    /// engineevents.gda's script wins over the object's (RunEventScript, events.md).
+    #[test]
+    fn engine_events_go_to_the_tables_script() {
+        let mut world = World::default();
+        let c = world.add(ObjectType::Creature, "c", "c", world.module(), [0.0; 3]);
+        world.get_mut(c).unwrap().script = "creature_core".into();
+        let mut scripts = table(&["creature_core", "rules_core"]);
+        signal(&mut world, c, 33);
+        signal(&mut world, c, 3);
+        let done = dispatch(&mut world, &mut scripts, Some(&EngineEvents));
+        assert_eq!(done.log, ["33rules_core", "7f000000", "3creature_core", "7f000000"]);
+        // At once too (run_on_object).
+        let mut f = Functions::new(&mut world);
+        f.scripts = Some(&mut scripts);
+        f.data = Some(&EngineEvents);
+        f.run_on_object(c, EventData::new(33)).unwrap();
+        assert_eq!(f.log, ["33rules_core", "7f000000"]);
+    }
+
+    /// Deprecated_ExecuteScript runs the script with OBJECT_SELF invalid for a target that is
+    /// not there, and nothing for a script that does not load (actionsys.md).
+    #[test]
+    fn a_script_executed_on_no_object() {
+        let mut world = World::default();
+        let mut scripts = table(&["bark"]);
+        let script = |name: &str| {
+            Arc::new(Script::assemble(
+                "test",
+                vec![
+                    Op::Const(Value::Object(0x1234)),
+                    Op::Const(Value::Resource(Arc::from(name))),
+                    Op::Action { command: 8, args: 2 },
+                    Op::Retn,
+                ],
+            ))
+        };
+        let mut functions = Functions::new(&mut world);
+        functions.scripts = Some(&mut scripts);
+        Machine::default().run(&script("bark"), &mut functions).unwrap();
+        assert_eq!(functions.log, ["0bark", "7f000000"]);
+        functions.log.clear();
+        Machine::default().run(&script("nothing"), &mut functions).unwrap();
+        assert!(functions.log.is_empty());
+    }
+
+    /// SetEventInteger with -1 empties the list (the exe's unsigned resize); lower indices change
+    /// nothing.
+    #[test]
+    fn negative_event_indices() {
+        let mut world = World::default();
+        let mut e = EventData::new(5);
+        e.ints = vec![1, 2];
+        let v = Functions::new(&mut world).event_value(e);
+        let call = |w: &mut World, ev: Value, index: i32| {
+            let out = crate::combat::tests::call(w, 0, 114, &[ev, Value::Int(index), Value::Int(9)]);
+            match out[0] {
+                Value::Engine(Engine { id, .. }) => match w.engine(id) {
+                    Some(EngineData::Event(e)) => e.ints.clone(),
+                    _ => panic!(),
+                },
+                _ => panic!(),
+            }
+        };
+        assert_eq!(call(&mut world, v.clone(), -2), [1, 2]);
+        assert_eq!(call(&mut world, v.clone(), -1), Vec::<i32>::new());
+        assert_eq!(call(&mut world, v, 3), [1, 2, 0, 9]);
     }
 
     #[test]

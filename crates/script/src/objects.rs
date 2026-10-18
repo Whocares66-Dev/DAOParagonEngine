@@ -66,11 +66,23 @@ const FIELDS: &[(u16, u16, &str, i32)] = &[
     (838, 0, "name_strref", -1),
 ];
 
-/// The trap fields a placeable alone has (GetTrapDetectionDifficulty, GetTrapDisarmDifficulty,
-/// SetTrapDetected): the getters answer 0 and the setter does nothing for anything else, a
-/// trigger's trap too (DAOLib dev/script_commands/inventory.md, 0x00668A20 and 0x0074FBD0).
-/// SetTrapDetected's walk-grid patch for the pathfinder (0x0074E5E0) is not made.
-const PLACEABLE_ONLY: &[u16] = &[411, 413, 416];
+/// The fields a placeable alone has: the getters answer 0 and the setter does nothing for
+/// anything else. The trap's (GetTrapDetectionDifficulty, GetTrapDisarmDifficulty,
+/// SetTrapDetected), a trigger's trap too (DAOLib dev/script_commands/inventory.md, 0x00668A20 and
+/// 0x0074FBD0; SetTrapDetected's walk-grid patch for the pathfinder, 0x0074E5E0, is not made);
+/// and the placeable's own (placeables.md, each by `GetPlaceableById`): its state (-1 for anything
+/// else, `NOT_PLACEABLE`), base type, AutoRemoveKey, KeyRequired, KeyName, PickLock, Rank,
+/// TreasureCategory and LocPopupText.
+const PLACEABLE_ONLY: &[u16] = &[411, 413, 416, 286, 153, 154, 155, 156, 157, 818, 817, 356];
+
+/// What `GetPlaceableState` (0x0065F590, placeables.md) answers for an object that is not a
+/// placeable.
+const NOT_PLACEABLE: i32 = -1;
+
+/// The area of effect's fields (GetAOEFlags, SetAOEFlags: 0x00668A20 and 0x0066BE50, DAOLib
+/// dev/script_commands/aoe.md), by its cast: 0 and nothing for any other object. No object of the
+/// world is an area of effect yet (EffectAreaOfEffect makes none), so none has them.
+const AOE_ONLY: &[u16] = &[334, 335];
 
 /// The radius of an ability's area (`GetClusterCenter`, effect_access.md): persistent.gda's (96)
 /// Radius at its AOE_Idx where that is not 0, else its AOE_Param1; doubled for an AOE_Type of 1.
@@ -310,12 +322,13 @@ impl Functions<'_> {
     /// An object, place and space function by its number (one `arity` lists).
     pub(crate) fn object_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         let refused = |w: &crate::world::World, o: u32| {
-            PLACEABLE_ONLY.contains(&command) && w.get(o).is_none_or(|o| o.kind != ObjectType::Placeable)
+            AOE_ONLY.contains(&command)
+                || PLACEABLE_ONLY.contains(&command) && w.get(o).is_none_or(|o| o.kind != ObjectType::Placeable)
         };
         if let Some(&(_, _, key, default)) = FIELDS.iter().find(|f| f.0 != 0 && f.0 == command) {
             let o = m.pop_object()?;
             let v = if refused(self.world, o) {
-                0
+                if command == 286 { NOT_PLACEABLE } else { 0 }
             } else {
                 self.state_of(o, key, default)
             };
@@ -337,7 +350,12 @@ impl Functions<'_> {
         }
         if let Some(&(_, key)) = TEXTS.iter().find(|t| t.0 == command) {
             let o = m.pop_object()?;
-            let s = self.world.get(o).and_then(|o| o.strings.get(key)).cloned();
+            let s = self
+                .world
+                .get(o)
+                .filter(|_| !refused(self.world, o))
+                .and_then(|o| o.strings.get(key))
+                .cloned();
             m.push(Value::String(Arc::from(s.unwrap_or_default())));
             return Ok(());
         }
@@ -666,13 +684,18 @@ impl Functions<'_> {
                 m.push(v);
             }
             465 => {
-                // The facing along the orientation on the ground; a vertical or empty one leaves
-                // the facing as it was.
+                // SetLocationOrientation (0x0065B860, DAOLib dev/script_commands/locations.md): the
+                // vector stored normalized, and an empty or tiny one (|v|² ≤ 1e-6) as (1, 0, 0),
+                // a facing of -90. A location keeps a facing here, the facing along the vector on
+                // the ground (a vertical one -180, as the exe reads (0, 0, 1) back); its z and
+                // length are not kept (GetOrientationFromLocation gives the flat direction).
                 let mut l = self.pop_location(m)?;
-                let [x, y, _] = m.pop_vector()?;
-                if x != 0.0 || y != 0.0 {
-                    l.facing = facing_along(x, y);
-                }
+                let [x, y, z] = m.pop_vector()?;
+                l.facing = if x * x + y * y + z * z <= 1e-6 {
+                    -90.0
+                } else {
+                    facing_along(x, y)
+                };
                 let v = self.keep_location(l);
                 m.push(v);
             }
@@ -789,6 +812,9 @@ impl Functions<'_> {
                 m.push(Value::Array(OBJECTS, Vec::new()));
             }
             336 => {
+                // IsInAOE (0x0066E040, aoe.md): whether the creature's list of the areas of effect
+                // it has entered, as their scans keep it, holds the id; FALSE for anything not a
+                // creature. No area of effect is made yet, so none has been entered.
                 m.pop_object()?;
                 m.pop_object()?;
                 m.push(Value::Int(0));
@@ -826,9 +852,19 @@ impl Functions<'_> {
                 }
             }
             153 => {
-                // Its base type: its appearance's row, which the host gives it.
+                // GetPlaceableBaseType (0x0065EFC0, placeables.md): placeable_types' (93) BaseType
+                // at its Appearance's row, read at its template's load into a byte (so its low 8
+                // bits); 0 where the row or the tables are missing (the constructor's default, not
+                // read), and for anything not a placeable. "base_type" where the host gives one.
                 let o = m.pop_object()?;
-                let v = self.state_of(o, "base_type", self.world.get(o).map_or(0, |o| o.appearance));
+                let v = match self.world.get(o).filter(|_| !refused(self.world, o)) {
+                    None => 0,
+                    Some(p) => p.state.get("base_type").copied().unwrap_or_else(|| {
+                        self.data
+                            .and_then(|d| d.m2da_int(93, "BaseType", p.appearance, ""))
+                            .map_or(0, |t| t & 0xFF)
+                    }),
+                };
                 m.push(Value::Int(v));
             }
             // The plot actions control.
@@ -1726,5 +1762,74 @@ mod tests {
         assert_eq!(get(&mut world, trigger), [Value::Int(0)]);
         assert_eq!(world.get(trap).unwrap().state["trap_detected"], 3);
         assert!(!world.get(trigger).unwrap().state.contains_key("trap_detected"));
+    }
+
+    /// placeable_types' BaseType 220 for appearance 7.
+    struct BaseTypes;
+
+    impl crate::game::Data for BaseTypes {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            (table == 93 && column == "BaseType" && row == 7).then_some(220)
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// The placeables' getters answer a placeable alone (-1 for GetPlaceableState, else 0 or "");
+    /// no object is an area of effect (DAOLib dev/script_commands/placeables.md, aoe.md).
+    #[test]
+    fn placeable_and_aoe_fields_by_the_objects_kind() {
+        use crate::combat::tests::call;
+        use Value::{Int as I, Object as O};
+        let mut world = World::default();
+        let area = area_with(&mut world);
+        let chest = world.add(ObjectType::Placeable, "chest", "chest", area, [0.0; 3]);
+        let c = world.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+        for o in [chest, c] {
+            let w = world.get_mut(o).unwrap();
+            w.state.insert("pick_lock_level", 30);
+            w.strings.insert("key_tag", "key".into());
+            w.appearance = 7;
+        }
+        assert_eq!(call(&mut world, c, 286, &[O(chest)]), [I(0)]);
+        assert_eq!(call(&mut world, c, 286, &[O(c)]), [I(-1)]);
+        assert_eq!(call(&mut world, c, 286, &[O(OBJECT_INVALID)]), [I(-1)]);
+        assert_eq!(call(&mut world, c, 157, &[O(chest)]), [I(30)]);
+        assert_eq!(call(&mut world, c, 157, &[O(c)]), [I(0)]);
+        assert_eq!(call(&mut world, c, 156, &[O(chest)]), [Value::String("key".into())]);
+        assert_eq!(call(&mut world, c, 156, &[O(c)]), [Value::String("".into())]);
+        // The base type is placeable_types', not the appearance; 0 with no tables.
+        assert_eq!(call(&mut world, c, 153, &[O(chest)]), [I(0)]);
+        let ops = vec![object(chest), Op::Action { command: 153, args: 1 }, Op::Retn];
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        let mut functions = Functions::new(&mut world);
+        functions.data = Some(&BaseTypes);
+        machine.run(&script, &mut functions).unwrap();
+        assert_eq!(machine.stack(), [I(220)]);
+        // SetAOEFlags on what is not an area of effect: nothing.
+        call(&mut world, c, 335, &[O(chest), I(1)]);
+        assert_eq!(call(&mut world, c, 334, &[O(chest)]), [I(0)]);
+    }
+
+    /// SetLocationOrientation stores an empty vector as (1, 0, 0): facing -90 (locations.md).
+    #[test]
+    fn an_empty_orientation_faces_minus_90() {
+        let mut world = World::default();
+        let area = area_with(&mut world);
+        let mut ops = vec![float(0.0), float(0.0), float(0.0)];
+        ops.extend(location(area, 1.0, 1.0, 45.0));
+        ops.push(Op::Action { command: 465, args: 2 });
+        let got = run(&mut world, area, ops);
+        assert_eq!(location_of(&world, &got[0]).facing, -90.0);
+        let mut ops = vec![float(0.0), float(0.0), float(1.0)];
+        ops.extend(location(area, 1.0, 1.0, 45.0));
+        ops.push(Op::Action { command: 465, args: 2 });
+        let got = run(&mut world, area, ops);
+        assert_eq!(location_of(&world, &got[0]).facing, -180.0);
     }
 }

@@ -313,16 +313,24 @@ impl Functions<'_> {
                 }
             }
             325 => {
-                // SetClassRank: kept by class (combat.rs's CreatureData).
+                // SetClassRank (0x0065F490, DAOLib dev/script_commands/placeables.md): a creature's
+                // class list (combat.rs's CreatureData), by class: a rank of 0 takes the class off
+                // (and does nothing for one not there), any other is set or added, unchecked.
+                // Nothing is recomputed and no event sent. Anything not a creature: nothing.
                 let o = m.pop_object()?;
                 let class = m.pop_int()?;
                 let rank = m.pop_int()?;
-                if let Some(o) = self.world.get_mut(o) {
-                    o.creature.class_ranks.insert(class, rank);
+                if let Some(o) = self.world.get_mut(o).filter(|o| o.kind == ObjectType::Creature) {
+                    if rank == 0 {
+                        o.creature.class_ranks.remove(&class);
+                    } else {
+                        o.creature.class_ranks.insert(class, rank);
+                    }
                 }
             }
             623 => {
-                // GetClassRank: as set, else 0 (the template's class levels are not given it).
+                // GetClassRank (0x0065F510): the class's rank in a creature's list, else 0; as set
+                // (the template's class list, SavegameCreatureClassRankList's, is not given it).
                 let o = m.pop_object()?;
                 let class = m.pop_int()?;
                 let rank = self
@@ -446,6 +454,12 @@ mod tests {
         call(&mut w, c, 325, &[O(c), I(2), I(5)]);
         assert_eq!(call(&mut w, c, 623, &[O(c), I(2)]), [I(5)]);
         assert_eq!(call(&mut w, c, 623, &[O(c), I(1)]), [I(0)]);
+        // A rank of 0 takes the class off; a placeable keeps no classes.
+        call(&mut w, c, 325, &[O(c), I(2), I(0)]);
+        assert!(w.get(c).unwrap().creature.class_ranks.is_empty());
+        let p = w.add(ObjectType::Placeable, "p", "p", w.module(), [0.0; 3]);
+        call(&mut w, c, 325, &[O(p), I(2), I(5)]);
+        assert_eq!(call(&mut w, c, 623, &[O(p), I(2)]), [I(0)]);
         // Of another group (2, friendly: not hostile to the player's), overridden hostile, then
         // reset to its group's. Within the hero's own group an override counts for nothing.
         call(&mut w, c, 470, &[O(c), I(2)]);

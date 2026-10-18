@@ -329,13 +329,14 @@ impl World {
         self.party
     }
 
-    /// An object listens to another's events of a type (RegisterEventListener).
+    /// An object listens to another's events of a type (RegisterEventListener): appended, with no
+    /// check for one already there, so registering twice hears twice (0x0069B270, DAOLib
+    /// dev/script_commands/events.md).
     pub fn listen(&mut self, target: u32, listener: u32, kind: i32) {
-        if !self.listeners.contains(&(target, listener, kind)) {
-            self.listeners.push((target, listener, kind));
-        }
+        self.listeners.push((target, listener, kind));
     }
 
+    /// Every registration of the listener for the type taken off (UnregisterEventListener).
     pub fn unlisten(&mut self, target: u32, listener: u32, kind: i32) {
         self.listeners.retain(|l| *l != (target, listener, kind));
     }

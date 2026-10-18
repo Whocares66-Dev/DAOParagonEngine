@@ -32,11 +32,9 @@ pub struct Interface {
     /// Party members flagged able to level up, and each one's auto level-up setting.
     pub can_level_up: HashSet<u32>,
     pub auto_level_up: HashMap<u32, i32>,
-    /// Map pins by object, enabled or not; one never set is off (the template's own state is not
-    /// read).
+    /// Map pins (waypoints) by object, as `SetMapPinState` set their MapNoteEnabled; one never set
+    /// has its template's (GetMapPinState).
     pub map_pins: HashMap<u32, bool>,
-    /// Map patches' states by object (-1 invisible); one never set is invisible, as a pin is off.
-    pub map_patches: HashMap<u32, i32>,
     /// The abilities in each creature's quickslots (`SetQuickslot`), by creature and slot.
     pub quickslots: HashMap<(u32, i32), i32>,
     /// The world map: its GUI status (`WM_GUI_STATUS_*`), the primary and secondary maps, where
@@ -70,7 +68,6 @@ impl Default for Interface {
             can_level_up: HashSet::new(),
             auto_level_up: HashMap::new(),
             map_pins: HashMap::new(),
-            map_patches: HashMap::new(),
             quickslots: HashMap::new(),
             world_map_gui: 0,
             world_map_primary: OBJECT_INVALID,
@@ -352,13 +349,29 @@ impl Functions<'_> {
             311 => ui.party_picker = m.pop_int()?,
             312 => m.push(Value::Int(ui.party_picker)),
             652 => {
+                // SetMapPinState (0x0065ED90, DAOLib dev/script_commands/waypatches.md): a
+                // waypoint's MapNoteEnabled, any non-zero as 1; anything not a waypoint, nothing.
+                // Whether the map shows it (the engine's shown-pins list: HasMapNote set, in the
+                // player's area) is the map's to judge.
                 let pin = m.pop_object()?;
                 let on = m.pop_int()? != 0;
-                ui.map_pins.insert(pin, on);
+                if self.world.get(pin).is_some_and(|o| o.kind == ObjectType::Waypoint) {
+                    self.world.interface.map_pins.insert(pin, on);
+                }
             }
             653 => {
+                // GetMapPinState (0x0065EE00, waypatches.md): a waypoint's MapNoteEnabled as set,
+                // else its template's ("map_note_enabled" where the host gives it, else 0); -1 for
+                // anything not a waypoint.
                 let pin = m.pop_object()?;
-                m.push(Value::Int(ui.map_pins.get(&pin).copied().unwrap_or(false).into()));
+                let v = match self.world.get(pin).filter(|o| o.kind == ObjectType::Waypoint) {
+                    None => -1,
+                    Some(o) => match self.world.interface.map_pins.get(&pin) {
+                        Some(&on) => on.into(),
+                        None => o.state.get("map_note_enabled").copied().unwrap_or(0),
+                    },
+                };
+                m.push(Value::Int(v));
             }
             753 => {
                 let location = m.pop_object()?;
@@ -457,16 +470,15 @@ impl Functions<'_> {
                 let slot = m.pop_int()?;
                 m.push(Value::Int(ui.quickslots.get(&(o, slot)).copied().unwrap_or(0)));
             }
-            // The map patches. The exe registers no implementation of 649 and 650, nor 651 and
-            // 654 at all (DAOLib dev/script_commands.csv): no shipped script calls them.
-            649 => {
-                let patch = m.pop_object()?;
-                let state = m.pop_int()?;
-                ui.map_patches.insert(patch, state);
-            }
-            650 => {
-                let patch = m.pop_object()?;
-                m.push(Value::Int(ui.map_patches.get(&patch).copied().unwrap_or(-1)));
+            // SetMapPatchState, GetMapPatchState: the exe registers a null function for 649 and
+            // 650 (as COMMAND_SETAREAPROPERTIES and COMMAND_SETMAXITEMSTACKSIZE), so its
+            // ExecuteCommand (0x0064DD60) answers -642 before popping anything and the calling
+            // script aborts, whatever the arguments (DAOLib dev/script_commands/waypatches.md).
+            // No shipped script calls them; there are no map patches.
+            649 | 650 => {
+                return Err(format!(
+                    "script function {command} has no implementation in the game (-642): the script aborts"
+                ));
             }
             // GetPlayerMapPatch, GetPlayerMapPin: the nth object of the tag, the one player's
             // areas being the world's.
@@ -783,7 +795,7 @@ mod tests {
     }
 
     #[test]
-    fn quickslots_patches_and_counts_are_kept() {
+    fn quickslots_map_patches_and_counts_are_kept() {
         let mut world = World::default();
         let hero = world.hero();
         let patch = world.add(ObjectType::Waypoint, "mp_patch", "mp_patch", world.module(), [0.0; 3]);
@@ -802,14 +814,6 @@ mod tests {
                 int(3),
                 Op::Const(Value::Object(hero)),
                 Op::Action { command: 330, args: 2 },
-                // GetMapPatchState(patch) before and after SetMapPatchState(patch, 2).
-                Op::Const(Value::Object(patch)),
-                Op::Action { command: 650, args: 1 },
-                int(2),
-                Op::Const(Value::Object(patch)),
-                Op::Action { command: 649, args: 2 },
-                Op::Const(Value::Object(patch)),
-                Op::Action { command: 650, args: 1 },
                 // GetPlayerMapPatch(hero, "mp_patch", 0).
                 int(0),
                 s("mp_patch"),
@@ -841,8 +845,6 @@ mod tests {
             [
                 Value::Int(10100),
                 Value::Int(0),
-                Value::Int(-1),
-                Value::Int(2),
                 Value::Object(patch),
                 Value::Int(6),
                 Value::Int(1),
@@ -882,5 +884,33 @@ mod tests {
         w.get_mut(c).unwrap().abilities.insert(10500);
         call(&mut w, c, 320, &[O(c), I(0)]);
         assert!(w.get(c).unwrap().abilities.contains(&10500));
+    }
+
+    /// SetMapPinState sets a waypoint's alone, any non-zero as 1; GetMapPinState is -1 for anything
+    /// else. SetMapPatchState aborts the script, as the exe's null function does (waypatches.md).
+    #[test]
+    fn map_pins_are_waypoints_and_patches_abort() {
+        use crate::combat::tests::call;
+        use Value::{Int as I, Object as O};
+        let mut world = World::default();
+        let pin = world.add(ObjectType::Waypoint, "wp", "wp", world.module(), [0.0; 3]);
+        let c = world.add(ObjectType::Creature, "c", "c", world.module(), [0.0; 3]);
+        assert_eq!(call(&mut world, c, 653, &[O(pin)]), [I(0)]);
+        call(&mut world, c, 652, &[O(pin), I(5)]);
+        assert_eq!(call(&mut world, c, 653, &[O(pin)]), [I(1)]);
+        call(&mut world, c, 652, &[O(c), I(1)]);
+        assert_eq!(call(&mut world, c, 653, &[O(c)]), [I(-1)]);
+        assert!(!world.interface.map_pins.contains_key(&c));
+        let ops = vec![
+            int(1),
+            Op::Const(Value::Object(pin)),
+            Op::Action { command: 649, args: 2 },
+            Op::Retn,
+        ];
+        let script = Arc::new(Script::assemble("test", ops));
+        let error = Machine::default()
+            .run(&script, &mut Functions::new(&mut world))
+            .unwrap_err();
+        assert!(error.what.contains("-642"), "{error}");
     }
 }

@@ -12,7 +12,7 @@ use crate::events::{EventData, Queued};
 use crate::functions::Functions;
 use crate::machine::Machine;
 use crate::value::{Engine, OBJECT_INVALID, Value};
-use crate::world::{EngineData, World};
+use crate::world::{EngineData, ObjectType, World};
 
 /// The type byte of a location's handle and a command's (ENGINE_STRUCTURE_1 and 2, 0x10 up).
 pub const LOCATION: u8 = 0x11;
@@ -100,6 +100,26 @@ fn starts_empty(world: &World, object: u32, c: &CommandData) -> bool {
 /// RemoveCommandByIndex, GetCommandByIndex), so -1 is 65535 and 65536 is 0.
 fn queue_index(index: i32) -> usize {
     usize::from(index as u16)
+}
+
+/// A facing as the exe reads one back from a location's orientation (`GetFacingFromLocation`,
+/// `Vector::ToAngle` 0x004EE570: atan2(-x, -y) in degrees, DAOLib dev/script_commands/
+/// locations.md): from -180 to 180, 180 itself kept.
+pub(crate) fn facing_from(facing: f32) -> f32 {
+    let f = facing.rem_euclid(360.0);
+    if f > 180.0 { f - 360.0 } else { f }
+}
+
+/// Whether a name is a resource's as the exe's check 0x004C55F0 takes it (`GetEventResource`,
+/// DAOLib dev/script_commands/events.md): 1 to 32 characters, each a letter, a digit or one of
+/// `_ - ( ) .` and space, with a `.` at index 1 or later and at most 3 characters after the last.
+fn resource_name(name: &str) -> bool {
+    let n = name.chars().count();
+    (1..=32).contains(&n)
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '(' | ')' | ' ' | '.'))
+        && name.rfind('.').is_some_and(|dot| dot >= 1 && name.len() - dot - 1 <= 3)
 }
 
 fn put<T: Clone>(list: &mut Vec<T>, index: usize, zero: T, value: T) {
@@ -282,8 +302,14 @@ impl Functions<'_> {
                 m.push(v);
             }
             455 => {
+                // IsLocationValid (0x0065AE20, DAOLib dev/script_commands/locations.md): its area
+                // must be an area (GetAreaById), and a location at (0, 0, 0) with an empty
+                // orientation is not valid either. A facing here always has a direction, so the
+                // second test never fails (a location whose orientation the exe has empty: a
+                // default one, GetEventLocation's).
                 let l = self.pop_location(m)?;
-                m.push(Value::Int(self.world.get(l.area).is_some().into()));
+                let valid = self.world.get(l.area).is_some_and(|a| a.kind == ObjectType::Area);
+                m.push(Value::Int(valid.into()));
             }
             457 => {
                 let object = m.pop_object()?;
@@ -302,10 +328,20 @@ impl Functions<'_> {
                 m.push(v);
             }
             458 => {
+                // SetLocation (0x0065B3B0, locations.md): at once, not a command; none is queued or
+                // cleared, the place not checked for walkable ground. The area changes only to an
+                // area: a location whose area is not one (OBJECT_INVALID, a creature's id) still
+                // places the object, at its position and facing, in the area it is in. A
+                // creature's first entry to an area queuing it EVENT_TYPE_SPAWN (0x006B6BC0, read
+                // in outline) is not made: the world's creatures are spawned where they are made.
                 let object = m.pop_object()?;
                 let l = self.pop_location(m)?;
+                let to_area = self.world.get(l.area).is_some_and(|a| a.kind == ObjectType::Area);
                 if let Some(o) = self.world.get_mut(object) {
-                    (o.area, o.position, o.facing) = (l.area, l.position, l.facing);
+                    if to_area {
+                        o.area = l.area;
+                    }
+                    (o.position, o.facing) = (l.position, l.facing);
                 }
                 self.world.place(object);
             }
@@ -318,8 +354,10 @@ impl Functions<'_> {
                 m.push(Value::Object(l.area));
             }
             463 => {
+                // GetFacingFromLocation (0x0065B630, locations.md): the facing read back from the
+                // orientation, so from -180 to 180 (a 270 given reads back as -90), not as given.
                 let l = self.pop_location(m)?;
-                m.push(Value::Float(l.facing));
+                m.push(Value::Float(facing_from(l.facing)));
             }
             // The queue.
             533 => {
@@ -761,19 +799,36 @@ impl Functions<'_> {
                 }
             }
             124 | 125 => {
+                // RegisterEventListener (0x00658DB0, DAOLib dev/script_commands/events.md) ignores
+                // EVENT_TYPE_LISTENER (21) and any type from 105 up (a signed compare: negative
+                // types are taken), so the scripts' own events (1000 up) cannot be listened to;
+                // the listener is not looked up. UnregisterEventListener (0x00658F20) has no such
+                // filter. Who hears what, and when: events::dispatch.
                 let target = m.pop_object()?;
                 let listener = m.pop_object()?;
                 let kind = m.pop_int()?;
-                if command == 124 {
-                    self.world.listen(target, listener, kind);
-                } else {
+                if command == 125 {
                     self.world.unlisten(target, listener, kind);
+                } else if kind != crate::events::LISTENER && kind < 105 {
+                    self.world.listen(target, listener, kind);
                 }
             }
             133 => {
+                // HandleEvent_String (0x006588E0, events.md): the event handed to OBJECT_SELF at
+                // once with sName as the script, or its own script where sName is empty; not
+                // through engineevents.gda. As any delivery (Functions::deliver): an event type it
+                // has switched off or no script runs nothing, and its listeners are told after.
+                // The exe does not cut ".ncs" from sName (inferred: such a name does not load);
+                // here it is cut, as for HandleEvent.
                 let e = self.pop_event(m)?;
                 let name = m.pop_string()?;
-                self.handle_event(m.caller, e, &name)?;
+                let caller = m.caller;
+                let name = if name.is_empty() {
+                    self.world.get(caller).map(|o| o.script.clone()).unwrap_or_default()
+                } else {
+                    name.to_string()
+                };
+                self.deliver(caller, e, &name)?;
             }
             // The running script: its name, and as a resource with its extension.
             145 => m.push(Value::String(m.script.clone().into())),
@@ -783,41 +838,69 @@ impl Functions<'_> {
                 let e = self.pop_event(m)?;
                 let i = usize::try_from(m.pop_int()?).unwrap_or(usize::MAX);
                 if command == 131 {
-                    let l = e.locations.get(i).copied().unwrap_or(Location {
-                        area: OBJECT_INVALID,
-                        ..Location::default()
+                    // GetEventLocation (0x00658470, events.md): the event keeps a position alone
+                    // (its vector), (0, 0, 0) past the end; the area is its creator's where the
+                    // creator is now, 0 (not OBJECT_INVALID) for a creator that is not there; the
+                    // orientation (0, 0, 0), a facing of 0 here (a location keeps a facing, not a
+                    // vector: the exe's empty orientation reads back as -90 through
+                    // GetFacingFromLocation, not represented).
+                    let area = self.world.get(e.creator).map_or(0, |o| o.area);
+                    let position = e.locations.get(i).map_or([0.0; 3], |l| l.position);
+                    let v = self.keep_location(Location {
+                        area,
+                        position,
+                        facing: 0.0,
                     });
-                    let v = self.keep_location(l);
                     m.push(v);
                 } else {
-                    m.push(Value::Resource(e.resources.get(i).cloned().unwrap_or_default().into()));
+                    // GetEventResource (0x00659090): a name that is not a resource's name (1 to 32
+                    // characters of letters, digits, `_-() .`, with an extension of up to 3 after
+                    // a `.` not first) reads back empty.
+                    let r = e.resources.get(i).filter(|r| resource_name(r)).cloned();
+                    m.push(Value::Resource(r.unwrap_or_default().into()));
                 }
             }
             132 | 734 => {
+                // SetEventLocation (0x006585F0) keeps the location's position alone, its area and
+                // orientation dropped; SetEventResource (0x006591D0) the name as given, unchecked.
+                // A negative index: the exe takes it unsigned and resizes past it (inferred
+                // unsafe); here nothing changes.
                 let mut e = self.pop_event(m)?;
-                let i = usize::try_from(m.pop_int()?).map_err(|_| "a negative event index")?;
+                let i = usize::try_from(m.pop_int()?).ok();
                 if command == 132 {
                     let l = self.pop_location(m)?;
-                    put(
-                        &mut e.locations,
-                        i,
-                        Location {
-                            area: OBJECT_INVALID,
-                            ..Location::default()
-                        },
-                        l,
-                    );
+                    let kept = Location {
+                        area: OBJECT_INVALID,
+                        position: l.position,
+                        facing: 0.0,
+                    };
+                    if let Some(i) = i {
+                        put(
+                            &mut e.locations,
+                            i,
+                            Location {
+                                area: OBJECT_INVALID,
+                                ..Location::default()
+                            },
+                            kept,
+                        );
+                    }
                 } else {
                     let r = m.pop_string()?.to_string();
-                    put(&mut e.resources, i, String::new(), r);
+                    if let Some(i) = i {
+                        put(&mut e.resources, i, String::new(), r);
+                    }
                 }
                 let v = self.event_value(e);
                 m.push(v);
             }
             122 => {
+                // SetEventScript (0x00658AA0, events.md): the name cut at its first `.`
+                // (R"x.ncs" is x); empty clears the script, so its events then run nothing. Not
+                // checked to exist; events already queued run the new one.
                 let object = m.pop_object()?;
                 let script = m.pop_string()?;
-                let stem = crate::functions::script_stem(&script).to_owned();
+                let stem = script.split('.').next().unwrap_or_default().to_owned();
                 if let Some(o) = self.world.get_mut(object) {
                     o.script = stem;
                 }
@@ -1083,5 +1166,107 @@ mod tests {
         let o = w.get(c).unwrap();
         assert_eq!(o.commands.len(), 0);
         assert_eq!(o.current.as_ref().unwrap().ints, [9, 2, 4]);
+    }
+
+    fn location(w: &World, v: &Value) -> Location {
+        match v {
+            Value::Engine(Engine { kind: LOCATION, id }) => match w.engine(*id) {
+                Some(EngineData::Location(l)) => *l,
+                other => panic!("{other:?}"),
+            },
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn event(w: &World, v: &Value) -> EventData {
+        match v {
+            Value::Engine(Engine { id, .. }) => match w.engine(*id) {
+                Some(EngineData::Event(e)) => e.clone(),
+                other => panic!("{other:?}"),
+            },
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// The locations' handlers (DAOLib dev/script_commands/locations.md).
+    #[test]
+    fn locations_as_the_exe_reads_them() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let area = w.get(c).unwrap().area;
+        let keep = |w: &mut World, l: Location| Functions::new(w).keep_location(l);
+        let at = |area: u32, facing: f32| Location {
+            area,
+            position: [1.0, 2.0, 0.0],
+            facing,
+        };
+        // Valid only in an area: a creature's id is not one.
+        let good = keep(&mut w, at(area, 0.0));
+        let bad = keep(&mut w, at(c, 0.0));
+        assert_eq!(call(&mut w, c, 455, &[good]), [I(1)]);
+        assert_eq!(call(&mut w, c, 455, &[bad]), [I(0)]);
+        // A facing reads back from -180 to 180.
+        let turned = keep(&mut w, at(area, 270.0));
+        assert_eq!(call(&mut w, c, 463, &[turned]), [F(-90.0)]);
+        // SetLocation to a location whose area is not an area: placed, in the area it is in.
+        let other = w.add(ObjectType::Creature, "o", "o", area, [5.0, 5.0, 0.0]);
+        let moved = keep(
+            &mut w,
+            Location {
+                facing: 90.0,
+                ..at(c, 0.0)
+            },
+        );
+        call(&mut w, c, 458, &[O(other), moved]);
+        let o = w.get(other).unwrap();
+        assert_eq!((o.area, o.position, o.facing), (area, [1.0, 2.0, 0.0], 90.0));
+    }
+
+    /// GetEventLocation and SetEventLocation keep a position alone, the area the creator's;
+    /// GetEventResource answers a name that is a resource's alone; SetEventScript cuts at the first
+    /// `.` (events.md).
+    #[test]
+    fn events_locations_resources_and_scripts() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let area = w.get(c).unwrap().area;
+        let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), [0.0; 3]);
+        let l = Functions::new(&mut w).keep_location(Location {
+            area: elsewhere,
+            position: [3.0, 4.0, 5.0],
+            facing: 45.0,
+        });
+        let mut e = EventData::new(1001);
+        e.creator = c;
+        let ev = Functions::new(&mut w).event_value(e);
+        let ev = call(&mut w, c, 132, &[ev, I(0), l]).remove(0);
+        let got = call(&mut w, c, 131, &[ev.clone(), I(0)]).remove(0);
+        let got = location(&w, &got);
+        assert_eq!((got.area, got.position, got.facing), (area, [3.0, 4.0, 5.0], 0.0));
+        // With a creator that is not there, area 0.
+        let mut orphan = event(&w, &ev);
+        orphan.creator = OBJECT_INVALID;
+        let orphan = Functions::new(&mut w).event_value(orphan);
+        let got = call(&mut w, c, 131, &[orphan, I(0)]).remove(0);
+        assert_eq!(location(&w, &got).area, 0);
+        // Resources: stored as given, read back checked.
+        let mut ev = ev;
+        for (i, name) in ["rules_core.ncs", "rules_core", "a.b.c.ncsx", "x.utc"]
+            .iter()
+            .enumerate()
+        {
+            ev = call(&mut w, c, 734, &[ev, I(i as i32), Value::Resource((*name).into())]).remove(0);
+        }
+        let read = |w: &mut World, ev: &Value, i: i32| call(w, c, 735, &[ev.clone(), I(i)]);
+        assert_eq!(read(&mut w, &ev, 0), [Value::Resource("rules_core.ncs".into())]);
+        assert_eq!(read(&mut w, &ev, 1), [Value::Resource("".into())]);
+        assert_eq!(read(&mut w, &ev, 2), [Value::Resource("".into())]);
+        assert_eq!(read(&mut w, &ev, 3), [Value::Resource("x.utc".into())]);
+        assert_eq!(event(&w, &ev).resources[1], "rules_core");
+        // SetEventScript.
+        call(&mut w, c, 122, &[O(c), Value::Resource("creature_core.ncs".into())]);
+        assert_eq!(w.get(c).unwrap().script, "creature_core");
+        call(&mut w, c, 122, &[O(c), Value::Resource("a.b".into())]);
+        assert_eq!(w.get(c).unwrap().script, "a");
     }
 }

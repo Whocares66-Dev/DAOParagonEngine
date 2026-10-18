@@ -980,9 +980,37 @@ impl Functions<'_> {
                 m.push(Value::Object(OBJECT_INVALID));
             }
             845 => {
-                // SetIndividualImpactAOEEvent: an ability's impact on one target, not played yet.
-                for _ in 0..5 {
-                    m.pop()?;
+                // SetIndividualImpactAOEEvent (0x0065C580, DAOLib dev/script_commands/aoe.md):
+                // EVENT_TYPE_SPELLSCRIPT_INDIVIDUAL_IMPACT (1066), creator OBJECT_SELF, int 0 the
+                // ability, objects 0 and 1 the caster and target and 2 the location's area,
+                // floats 0 to 2 its position, string 0 the running script's name; queued to
+                // OBJECT_SELF nBaseDelay + Random(150) milliseconds on, to run that script (the
+                // calling spell script, which reads the event back), not the object's own. Nothing
+                // is checked. An OBJECT_SELF not there: the exe's event goes nowhere; none queued.
+                // A negative delay wraps to a huge one in the exe (inferred): none queued.
+                // Here the delivery is a DelayEvent's with a script, so the object's switched-off
+                // types and its listeners count, which the exe's AI event 0x1D does not consult
+                // (inferred from its handler storing the event and running the script).
+                let caster = m.pop_object()?;
+                let target = m.pop_object()?;
+                let ability = m.pop_int()?;
+                let l = self.pop_location(m)?;
+                let delay = m.pop_int()?;
+                let me = m.caller;
+                let delay = delay.saturating_add(self.random(150));
+                if self.world.get(me).is_some() && delay >= 0 {
+                    let mut e = EventData::new(1066);
+                    (e.creator, e.target) = (me, me);
+                    e.ints = vec![ability];
+                    e.objects = vec![caster, target, l.area];
+                    e.floats = l.position.to_vec();
+                    e.strings = vec![m.script.clone()];
+                    let at = self.world.now + f64::from(delay) / 1000.0;
+                    self.world.queue(crate::events::Queued {
+                        at,
+                        event: e,
+                        script: Some(m.script.clone()),
+                    });
                 }
             }
             _ => unreachable!("arity() lists only these"),
@@ -1619,5 +1647,33 @@ mod tests {
         apply(&mut world, killer, spared, TYPE_DEATH, 3, 0.0);
         let o = world.get(spared).unwrap();
         assert!(!o.dead && o.effects.is_empty() && world.dying.is_empty());
+    }
+
+    /// SetIndividualImpactAOEEvent queues 1066 to OBJECT_SELF, to run the calling script within
+    /// 150 ms (DAOLib dev/script_commands/aoe.md).
+    #[test]
+    fn an_individual_impact_runs_the_calling_script() {
+        use crate::combat::tests::call;
+        use Value::{Int as I, Object as O};
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let me = world.add(ObjectType::Creature, "me", "me", area, [0.0; 3]);
+        let them = world.add(ObjectType::Creature, "them", "them", area, [0.0; 3]);
+        let l = Functions::new(&mut world).keep_location(crate::commands::Location {
+            area,
+            position: [1.0, 2.0, 3.0],
+            facing: 0.0,
+        });
+        call(&mut world, me, 845, &[O(me), O(them), I(12), l, I(0)]);
+        world.now = 0.15;
+        let q = world.next_due().unwrap();
+        assert_eq!((q.event.kind, q.event.creator, q.event.target), (1066, me, me));
+        assert_eq!(q.event.ints, [12]);
+        assert_eq!(q.event.objects, [me, them, area]);
+        assert_eq!(q.event.floats, [1.0, 2.0, 3.0]);
+        assert_eq!(
+            (q.event.strings.as_slice(), q.script.as_deref()),
+            (&["test".to_owned()][..], Some("test"))
+        );
     }
 }
