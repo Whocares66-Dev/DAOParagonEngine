@@ -1239,6 +1239,14 @@ struct Assembly {
     parameters: HashMap<String, daolib_sys::MorphParameters>,
     /// The skeleton's nodes' rest places in the model, by name in lower case.
     rest: HashMap<String, Mat4>,
+    /// Whether the model being spawned is one of the head's parts, whose bones' rest (with the
+    /// morph's offsets) the skeleton's copies of them take: in the game a face bone rests at the
+    /// head model's place, not the body's (lib-agent-2, read in play, issue #3; the body's copies
+    /// of the jaw and mouth are up to 34 mm off, which pursed the lips).
+    head_part: bool,
+    /// Each skeleton bone's rest translation as posed, by name in lower case: the skeleton's,
+    /// a head part's over it for the face. What a clip's translations are offsets from.
+    translations: HashMap<String, Vec3>,
     /// The morph's face bone offsets by bone name in lower case: added to the bone's rest
     /// translation in its pose (the engine's ObjectNode, lib-agent-2), not in the bind the skin
     /// was made against, so the face's vertices move with them.
@@ -1288,6 +1296,15 @@ fn spawn_model_tree(
             && node.bone.is_some()
             && let Some(&shared) = assembly.bones.get(&key)
         {
+            // A head part's bone rests where the head model has it, the morph's offset added.
+            if assembly.head_part {
+                let posed = Transform {
+                    translation: local.translation + assembly.offsets.get(&key).copied().unwrap_or_default(),
+                    ..local
+                };
+                commands.entity(shared).insert(posed);
+                assembly.translations.insert(key, posed.translation);
+            }
             entities.push(shared);
             continue;
         }
@@ -1302,6 +1319,7 @@ fn spawn_model_tree(
             entity.insert((crate::anim::target_of(&node.name), bevy::animation::AnimatedBy(player)));
         }
         if skeleton {
+            assembly.translations.insert(key.clone(), posed.translation);
             assembly
                 .rest
                 .insert(key.clone(), *rest.last().expect("this node's rest"));
@@ -1391,6 +1409,8 @@ struct Creature {
     /// Its row of apr_base, when it is a template.
     appearance: Option<i32>,
     drawn: usize,
+    /// Its skeleton's rest translations as posed (the face's the head's), for its clips.
+    rest: bevy::platform::collections::HashMap<String, Vec3>,
 }
 
 /// A creature spawned under `parent`: a template (`<file>.utc`) assembled from its parts
@@ -1414,6 +1434,8 @@ fn spawn_creature(
     let mut appearance = None;
     let mut weapons: Vec<(String, String, f32)> = Vec::new();
     let mut models = vec![file.to_owned()];
+    // How many of the models are the body's; the head's parts follow.
+    let mut body = usize::MAX;
     if install.read(&format!("{file}.utc")).is_ok() {
         match crate::character::assemble(install, file) {
             Ok(parts) => {
@@ -1451,6 +1473,7 @@ fn spawn_creature(
                         .into_iter()
                         .map(|(name, p)| (name.to_ascii_lowercase(), p))
                         .collect();
+                    body = models.len();
                     models.extend(head.parts.into_iter().filter(|p| !p.is_empty()));
                     assembly.places = head
                         .meshes
@@ -1464,6 +1487,7 @@ fn spawn_creature(
     }
     let mut drawn = 0;
     for (i, model) in models.iter().enumerate() {
+        assembly.head_part = i >= body;
         drawn += spawn_model_tree(
             loader,
             commands,
@@ -1504,6 +1528,7 @@ fn spawn_creature(
         models,
         appearance,
         drawn,
+        rest: assembly.translations.into_iter().collect(),
     }
 }
 
@@ -1591,7 +1616,7 @@ pub fn spawn_area(
         placeables += 1;
     }
     let mut creatures = 0;
-    // Each idle clip as Bevy's, by the clip and the skeleton whose rest it is made against.
+    // Each idle clip as Bevy's, by the clip and the creature whose rest it is made against.
     let mut idles: HashMap<(String, String), Option<(Handle<AnimationClip>, f32)>> = HashMap::default();
     let mut ambient = 0;
     for placed in area.creatures.iter().filter(|c| c.active) {
@@ -1625,16 +1650,10 @@ pub fn spawn_area(
         // Each clip as Bevy's once a skeleton, with its length.
         let mut make = |name: String| -> Option<(Handle<AnimationClip>, f32)> {
             idles
-                .entry((name.clone(), skeleton.to_ascii_lowercase()))
+                .entry((name.clone(), placed.template.to_ascii_lowercase()))
                 .or_insert_with(|| {
                     let clip = install.0.read(&name).and_then(|b| daolib_sys::Clip::parse(&b)).ok()?;
-                    let rest: bevy::platform::collections::HashMap<String, Vec3> = loader
-                        .model(skeleton)?
-                        .nodes()
-                        .iter()
-                        .map(|n| (n.name.to_ascii_lowercase(), Vec3::from_array(n.translation)))
-                        .collect();
-                    Some((clips.add(crate::anim::bevy_clip(&clip, &rest).0), clip.length))
+                    Some((clips.add(crate::anim::bevy_clip(&clip, &built.rest).0), clip.length))
                 })
                 .clone()
         };
@@ -1771,17 +1790,10 @@ pub fn spawn_character(
     let mut state = Walker::default();
     match walk {
         Ok(clip) => {
-            // The skeleton's rest translations, for the clip's deltas.
-            let rest: bevy::platform::collections::HashMap<String, Vec3> = loader
-                .model(built.models.first().map_or(file.as_str(), String::as_str))
-                .map(|m| {
-                    m.nodes()
-                        .iter()
-                        .map(|n| (n.name.to_ascii_lowercase(), Vec3::from_array(n.translation)))
-                        .collect()
-                })
-                .unwrap_or_default();
-            let (bevy_clip, _) = crate::anim::bevy_clip(&clip, &rest);
+            // The skeleton's rest translations as posed (the face's the head's), for the clip's
+            // deltas.
+            let rest = &built.rest;
+            let (bevy_clip, _) = crate::anim::bevy_clip(&clip, rest);
             let (graph, node) = AnimationGraph::from_clip(clips.add(bevy_clip));
             commands
                 .entity(walker)
