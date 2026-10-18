@@ -55,6 +55,20 @@ pub mod ffi {
     pub type Area = Opaque;
     pub type Character = Opaque;
     pub type Cube = Opaque;
+    pub type Ncs = Opaque;
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default)]
+    pub struct NcsInstruction {
+        pub offset: u32,
+        pub opcode: u8,
+        pub kind: u8,
+        pub length: u32,
+        pub value: i32,
+        pub second: i32,
+        pub third: i32,
+        pub real: f32,
+    }
 
     #[repr(C)]
     #[derive(Default)]
@@ -242,6 +256,13 @@ pub mod ffi {
         pub fn dl_gff3_text(gff: *const Gff3, path: *const c_char, out: *mut c_char, capacity: usize) -> i32;
         pub fn dl_gff3_int(gff: *const Gff3, path: *const c_char, out: *mut i64) -> i32;
         pub fn dl_gff3_count(gff: *const Gff3, path: *const c_char) -> u32;
+        pub fn dl_ncs_parse(data: *const u8, len: usize) -> *mut Ncs;
+        pub fn dl_ncs_free(ncs: *mut Ncs);
+        pub fn dl_ncs_count(ncs: *const Ncs) -> u32;
+        pub fn dl_ncs_whole(ncs: *const Ncs, stopped: *mut u32) -> i32;
+        pub fn dl_ncs_instruction_at(ncs: *const Ncs, at: u32, out: *mut NcsInstruction);
+        pub fn dl_ncs_text(ncs: *const Ncs, at: u32) -> *const c_char;
+        pub fn dl_ncs_disassemble(ncs: *mut Ncs) -> *const c_char;
         pub fn dl_cube_decode(data: *const u8, len: usize) -> *mut Cube;
         pub fn dl_cube_free(cube: *mut Cube);
         pub fn dl_cube_pictures(cube: *const Cube) -> u32;
@@ -1329,6 +1350,68 @@ impl Index {
             )
         };
         cell_of(kind, number, &buffer).ok_or_else(last_error)
+    }
+}
+
+/// A compiled script's instruction (core's ncs::Instruction), as decoded: its offset in the
+/// file (the code starts at 13), opcode, type byte, length, and operands (all others 0), with
+/// CONST's string or resource.
+#[derive(Clone, Debug, Default)]
+pub struct NcsInstruction {
+    pub offset: u32,
+    pub opcode: u8,
+    pub kind: u8,
+    pub length: u32,
+    pub value: i32,
+    pub second: i32,
+    pub third: i32,
+    pub real: f32,
+    pub text: String,
+}
+
+/// A compiled script (core's ncs::ScriptOf): its instructions, whether every byte decoded (else
+/// where it stopped), and its disassembly.
+#[derive(Clone, Debug)]
+pub struct Ncs {
+    pub code: Vec<NcsInstruction>,
+    pub whole: bool,
+    pub stopped: u32,
+    pub disassembly: String,
+}
+
+impl Ncs {
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
+        let raw = unsafe { ffi::dl_ncs_parse(bytes.as_ptr(), bytes.len()) };
+        if raw.is_null() {
+            return Err(last_error());
+        }
+        let code = (0..unsafe { ffi::dl_ncs_count(raw) })
+            .map(|i| {
+                let mut out = ffi::NcsInstruction::default();
+                unsafe { ffi::dl_ncs_instruction_at(raw, i, &mut out) };
+                NcsInstruction {
+                    offset: out.offset,
+                    opcode: out.opcode,
+                    kind: out.kind,
+                    length: out.length,
+                    value: out.value,
+                    second: out.second,
+                    third: out.third,
+                    real: out.real,
+                    text: text(unsafe { ffi::dl_ncs_text(raw, i) }),
+                }
+            })
+            .collect();
+        let mut stopped = 0;
+        let whole = unsafe { ffi::dl_ncs_whole(raw, &mut stopped) } != 0;
+        let disassembly = text(unsafe { ffi::dl_ncs_disassemble(raw) });
+        unsafe { ffi::dl_ncs_free(raw) };
+        Ok(Self {
+            code,
+            whole,
+            stopped,
+            disassembly,
+        })
     }
 }
 

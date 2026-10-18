@@ -14,6 +14,7 @@
 #include "dao/core/Gff3.h"
 #include "dao/core/M2da.h"
 #include "dao/core/Morph.h"
+#include "dao/core/Ncs.h"
 #include "dao/core/Gff4.h"
 #include "dao/core/Grid.h"
 #include "dao/core/Install.h"
@@ -116,6 +117,12 @@ struct dl_index
     mutable std::map<std::int64_t, std::optional<core::m2da::Merged>> merged;
     // Animation trees by file name in lower case, as asked for.
     mutable std::map<std::string, std::optional<core::anb::Tree>> trees;
+};
+
+struct dl_ncs
+{
+    core::ncs::Script script;
+    std::string disassembly;
 };
 
 struct dl_cube
@@ -1805,6 +1812,59 @@ extern "C"
             std::memcpy(out, made.c_str(), made.size() + 1);
             return 1;
         });
+    }
+
+    dl_ncs *dl_ncs_parse(const uint8_t *data, size_t len)
+    {
+        return Guard([&]() -> dl_ncs * {
+            const auto bytes = Copied(data, len);
+            auto script = core::ncs::ScriptOf(bytes);
+            if (!script)
+            {
+                Fail("not a compiled script");
+                return nullptr;
+            }
+            auto out = std::make_unique<dl_ncs>();
+            out->script = std::move(*script);
+            return out.release();
+        });
+    }
+
+    void dl_ncs_free(dl_ncs *ncs)
+    {
+        delete ncs;
+    }
+
+    uint32_t dl_ncs_count(const dl_ncs *ncs)
+    {
+        return static_cast<uint32_t>(ncs->script.code.size());
+    }
+
+    int dl_ncs_whole(const dl_ncs *ncs, uint32_t *stopped)
+    {
+        *stopped = ncs->script.stopped;
+        return ncs->script.whole ? 1 : 0;
+    }
+
+    void dl_ncs_instruction_at(const dl_ncs *ncs, uint32_t at, dl_ncs_instruction *out)
+    {
+        *out = {};
+        if (at >= ncs->script.code.size())
+            return;
+        const auto &i = ncs->script.code[at];
+        *out = {i.offset, static_cast<uint8_t>(i.opcode), i.type, i.length, i.value, i.second, i.third, i.real};
+    }
+
+    const char *dl_ncs_text(const dl_ncs *ncs, uint32_t at)
+    {
+        return at < ncs->script.code.size() ? ncs->script.code[at].text.c_str() : "";
+    }
+
+    const char *dl_ncs_disassemble(dl_ncs *ncs)
+    {
+        if (ncs->disassembly.empty())
+            ncs->disassembly = core::ncs::Disassemble(ncs->script);
+        return ncs->disassembly.c_str();
     }
 
     dl_cube *dl_cube_decode(const uint8_t *data, size_t len)

@@ -14,6 +14,7 @@
 //! instructions by hand, for tests.
 
 mod commands;
+mod decode;
 mod events;
 mod functions;
 mod machine;
@@ -24,6 +25,7 @@ pub use commands::{
     CLEARED, COMMAND_COMPLETE, CommandData, JUMP_TO_LOCATION, JUMP_TO_OBJECT, Location, MOVE_TO_LOCATION,
     MOVE_TO_OBJECT, PLAY_ANIMATION, SUCCESSFUL, WAIT,
 };
+pub use decode::{Fields, op_of};
 pub use events::{Dispatched, EventData, Queued, Scripts, dispatch, run_event};
 pub use functions::Functions;
 pub use machine::{Error, Host, Instruction, Machine, Op, Pair, SavedState, Script};

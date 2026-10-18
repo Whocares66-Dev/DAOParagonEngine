@@ -36,6 +36,21 @@ extern "C"
     typedef struct dl_area dl_area;
     typedef struct dl_character dl_character;
     typedef struct dl_cube dl_cube;
+    typedef struct dl_ncs dl_ncs;
+
+    // A compiled script's instruction (core's ncs::Instruction), its operands as its opcode and
+    // type byte have them, all others 0.
+    typedef struct dl_ncs_instruction
+    {
+        uint32_t offset; // in the file; the code starts at 13
+        uint8_t opcode;
+        uint8_t type;
+        uint32_t length;
+        int32_t value;
+        int32_t second;
+        int32_t third;
+        float real;
+    } dl_ncs_instruction;
     typedef struct dl_morph dl_morph;
 
     // The last failure on this thread, as a sentence.
@@ -336,6 +351,16 @@ extern "C"
     uint32_t dl_cube_pictures(const dl_cube *cube); // as many as every face has
     // A face's picture: its side in pixels, its bytes (side x side x 4); 0 where there is none.
     uint32_t dl_cube_picture(const dl_cube *cube, uint32_t face, uint32_t picture, const uint8_t **rgba);
+
+    // -- A compiled script (core's ncs::ScriptOf): its instructions; whole is 0 where decoding
+    // stopped early, at `stopped`.
+    dl_ncs *dl_ncs_parse(const uint8_t *data, size_t len);
+    void dl_ncs_free(dl_ncs *ncs);
+    uint32_t dl_ncs_count(const dl_ncs *ncs);
+    int dl_ncs_whole(const dl_ncs *ncs, uint32_t *stopped);
+    void dl_ncs_instruction_at(const dl_ncs *ncs, uint32_t at, dl_ncs_instruction *out);
+    const char *dl_ncs_text(const dl_ncs *ncs, uint32_t at); // CONST's string or resource
+    const char *dl_ncs_disassemble(dl_ncs *ncs);           // one instruction a line
 
     dl_gff3 *dl_gff3_parse(const uint8_t *data, size_t len);
     void dl_gff3_free(dl_gff3 *gff);
