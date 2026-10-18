@@ -7,7 +7,7 @@ So far parity has been worked from the outside in: a side-by-side shows a gap, t
 ## Where things stand (2026-10-18)
 
 - The exe (GOG 1.05) has 60,371 functions and 44,026 data items in the address library. 1,741 functions are named, about 3%: 600 script command handlers, 150 script backend, 148 GUI, the rest scattered.
-- The script functions, the first bounded set, measured by `cargo run -p paragon-script --example coverage`: of the 676 declared in script.ldf, the exe's handler is named for 490, DAOLib's notes describe 186, and Paragon's machine answers all 676. Most of the machine was written from what the scripts expect, not from the handlers: answering is not the same as being faithful.
+- The script functions, the first bounded set, measured by `cargo run -p paragon-script --example coverage`: of the 676 declared in script.ldf, 669 have a handler in the exe (DAOLib's dev/script_commands.csv, by address) and every one of those is named in the address library, but DAOLib's notes describe only 186, while Paragon's machine answers all 676. The gap is the reading, not the names. Most of the machine was written from what the scripts expect, not from the handlers: answering is not the same as being faithful.
 
 ## The unit of work: a subsystem
 
