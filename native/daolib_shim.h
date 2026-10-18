@@ -263,7 +263,9 @@ extern "C"
     float dl_grid_height_unit(void);
     const uint8_t *dl_grid_cells(const dl_grid *grid);  // columns * rows
     const int16_t *dl_grid_heights(const dl_grid *grid); // columns * rows
-    const int8_t *dl_grid_rooms(const dl_grid *grid);    // columns * rows, -1 for none
+    // AreaGridSoundData, a byte a cell (core's Grid::sounds, not a room: DAOLib #187), -1 at the
+    // edges: the low nibble the footstep surface's row, the high the vegetation's.
+    const int8_t *dl_grid_sounds(const dl_grid *grid);
     // The coarse levels: how many, and of one its block size in cells and its blocks across and down.
     uint32_t dl_grid_level_count(const dl_grid *grid);
     void dl_grid_level(const dl_grid *grid, uint32_t level, int32_t *block_cells, int32_t *columns, int32_t *rows);

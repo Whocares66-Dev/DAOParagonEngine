@@ -1393,9 +1393,9 @@ extern "C"
         return grid->grid.heights.data();
     }
 
-    const int8_t *dl_grid_rooms(const dl_grid *grid)
+    const int8_t *dl_grid_sounds(const dl_grid *grid)
     {
-        return grid->grid.rooms.data();
+        return grid->grid.sounds.data();
     }
 
     uint32_t dl_grid_level_count(const dl_grid *grid)

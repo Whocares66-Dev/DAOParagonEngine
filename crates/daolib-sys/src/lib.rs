@@ -296,7 +296,7 @@ pub mod ffi {
         pub fn dl_grid_height_unit() -> f32;
         pub fn dl_grid_cells(grid: *const Grid) -> *const u8;
         pub fn dl_grid_heights(grid: *const Grid) -> *const i16;
-        pub fn dl_grid_rooms(grid: *const Grid) -> *const i8;
+        pub fn dl_grid_sounds(grid: *const Grid) -> *const i8;
         pub fn dl_grid_level_count(grid: *const Grid) -> u32;
         pub fn dl_grid_level(grid: *const Grid, level: u32, block_cells: *mut i32, columns: *mut i32, rows: *mut i32);
         pub fn dl_grid_entrance_count(grid: *const Grid, level: u32, block: u32) -> u32;
@@ -1416,8 +1416,9 @@ pub struct Grid {
     /// A height a cell, in `height_unit` metres above z = 0.
     pub heights: Vec<i16>,
     pub height_unit: f32,
-    /// A room a cell, -1 for none.
-    pub rooms: Vec<i8>,
+    /// AreaGridSoundData, a byte a cell (-1 at the edges): the low nibble the footstep surface's
+    /// row, the high the vegetation's (DAOLib #187: not a room, as xoreos had it).
+    pub sounds: Vec<i8>,
     /// The pathfinder's coarse levels: the first, and the second where the file has one.
     pub levels: Vec<GridLevel>,
 }
@@ -1445,10 +1446,10 @@ impl Grid {
         } else {
             unsafe { std::slice::from_raw_parts(ffi::dl_grid_heights(raw), count) }.to_vec()
         };
-        let rooms = if count == 0 {
+        let sounds = if count == 0 {
             Vec::new()
         } else {
-            unsafe { std::slice::from_raw_parts(ffi::dl_grid_rooms(raw), count) }.to_vec()
+            unsafe { std::slice::from_raw_parts(ffi::dl_grid_sounds(raw), count) }.to_vec()
         };
         let levels = (0..unsafe { ffi::dl_grid_level_count(raw) })
             .map(|l| {
@@ -1488,7 +1489,7 @@ impl Grid {
             cells,
             heights,
             height_unit: unsafe { ffi::dl_grid_height_unit() },
-            rooms,
+            sounds,
             levels,
         };
         unsafe { ffi::dl_grid_free(raw) };
