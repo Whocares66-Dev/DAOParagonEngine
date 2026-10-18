@@ -1,24 +1,57 @@
 //! Effects (dev/plan.md, workstream 8): engine structure 3 (script.ldf), an effect's type, its
 //! creator, ability, duration, flags and animation, and its arguments by index, made by `Effect`
-//! and its setters and kept on the object it is applied to. Applying one is the scripts' business
-//! in Dragon Age (the effect's script answers `EVENT_TYPE_APPLY_EFFECT`, 33, and says whether it
-//! holds with `SetIsCurrentEffectValid`); that event and the effects' expiry are not raised yet:
-//! an applied effect is kept until removed.
+//! and its setters and kept on the object it is applied to.
+//!
+//! Applying and removing, as the exe does it (DAOLib's dev/COMBAT.md, "Effects"): an effect of the
+//! engine's own types (1 to 11) is handled natively and raises no event; any other type raises
+//! `EVENT_TYPE_APPLY_EFFECT` (33) at once on the target's own event script, the effect as the
+//! event's effect 0 (`GetCurrentEffect`), and is kept on the target's list after it unless the
+//! script said it does not hold (`SetIsCurrentEffectValid(FALSE)`): during the event the effect is
+//! not yet in `GetEffects`. Removing one (`RemoveEffect` and kin, or its time running out) raises
+//! `EVENT_TYPE_REMOVE_EFFECT` (34) at once the same way, then takes it out. An instant effect runs
+//! its APPLY and is never kept; a temporary one ends at its duration, when the host calls
+//! [`expire_effects`].
 
+use crate::events::EventData;
 use crate::functions::Functions;
 use crate::machine::Machine;
 use crate::value::{Engine, OBJECT_INVALID, Value};
-use crate::world::EngineData;
+use crate::world::{EngineData, ObjectType};
 
 /// The type byte of an effect's handle (ENGINE_STRUCTURE_3, 0x10 up).
 pub const EFFECT: u8 = 0x13;
 
-/// script.ldf's `EFFECT_DURATION_TYPE_INSTANT` and `EFFECT_DURATION_TYPE_DEATH`.
+/// script.ldf's `EFFECT_DURATION_TYPE_INSTANT`, `_TEMPORARY` and `_DEATH`.
 const DURATION_INSTANT: i32 = 1;
+const DURATION_TEMPORARY: i32 = 2;
 const DURATION_DEATH: i32 = 6;
+
+/// script.ldf's `EVENT_TYPE_APPLY_EFFECT` and `EVENT_TYPE_REMOVE_EFFECT`.
+const EVENT_APPLY: i32 = 33;
+const EVENT_REMOVE: i32 = 34;
+
+/// The last of the engine's native effect types (1 to 11: VISUAL_EFFECT 4, AOE 5, CAMERA_SHAKE 6,
+/// DEATH 7, PARALYZE 8, MOVEMENT_RATE 9, ALPHA 10, MOVEMENT_RATE_DEBUFF 11), which raise no
+/// APPLY_EFFECT event.
+const LAST_NATIVE: i32 = 11;
+
+/// How deep effect events may raise one another before the next is dropped.
+const DEPTH: u32 = 32;
+
+/// events_h's `EVENT_TYPE_DEATH`.
+const EVENT_DEATH: i32 = 4;
+
+/// 2da_constants_h's `ABILITY_TRAIT_GHOST`.
+const ABILITY_TRAIT_GHOST: i32 = 150_004;
+
+/// How long a death left to the default takes, in seconds: a host that plays no death animation
+/// has its creatures' deaths finished this long after the death effect took them (a stand-in for
+/// the animation's length, not the game's).
+pub const DEATH_DELAY: f64 = 2.0;
 
 /// The `EFFECT_TYPE_*` the engine's own constructors make (effect_constants_h.nss; the exe's
 /// ScriptCommand::EFFECT* give the same numbers).
+const TYPE_DEATH: i32 = 7;
 const TYPE_AOE: i32 = 5;
 const TYPE_MODIFY_PROPERTY: i32 = 1012;
 const TYPE_DAMAGE: i32 = 1013;
@@ -48,6 +81,77 @@ pub struct EffectData {
     pub floats: Vec<f32>,
     pub objects: Vec<u32>,
     pub strings: Vec<String>,
+    /// When a temporary effect ends, on the world's clock (`World::now`, seconds): set when it is
+    /// applied, its duration on.
+    pub ends: Option<f64>,
+}
+
+/// The effect events being run at once, kept on the world because each runs in its own nested
+/// `Functions` (and through `HandleEvent`, which hands a copy of the event on to rules_core), so
+/// nothing on the script's own `Functions` or event reaches back to the code that raised it.
+///
+/// `valid` is the validity of the effect whose APPLY_EFFECT (or REMOVE_EFFECT) event is running:
+/// set TRUE before the event, written by `SetIsCurrentEffectValid` (the exe writes the effect's
+/// own invalid word), read after it. Each raise saves the one before and restores it, so an
+/// effect applied from inside another's handler has its own. None while no effect event runs:
+/// then `SetIsCurrentEffectValid` writes nothing.
+#[derive(Debug, Default)]
+pub(crate) struct Running {
+    valid: Option<bool>,
+    /// The effects whose REMOVE_EFFECT is running (holder, id): a handler removing its own effect
+    /// again raises nothing more.
+    removing: Vec<(u32, i32)>,
+    depth: u32,
+}
+
+/// Ends every temporary effect whose time is up by the world's clock (`World::now`), each with its
+/// REMOVE_EFFECT event on its holder's script, and finishes each death left in `World::dying`
+/// [`DEATH_DELAY`] or more ago ([`finish_death`]). The host calls this each frame, after moving
+/// the clock on; nothing else expires effects.
+pub fn expire_effects(functions: &mut Functions<'_>) {
+    let now = functions.world.now;
+    let mut due = Vec::new();
+    for holder in functions.world.ids() {
+        if let Some(o) = functions.world.get(holder) {
+            due.extend(
+                o.effects
+                    .iter()
+                    .filter(|e| e.ends.is_some_and(|t| t <= now))
+                    .map(|e| (holder, e.id)),
+            );
+        }
+    }
+    for (holder, id) in due {
+        functions.remove_effect(holder, id);
+    }
+    let finished: Vec<u32> = functions
+        .world
+        .dying
+        .iter()
+        .filter(|d| now - d.2 >= DEATH_DELAY)
+        .map(|d| d.0)
+        .collect();
+    for creature in finished {
+        finish_death(functions, creature);
+    }
+}
+
+/// A creature's death finished, as the exe's death sub-action does when its death animation ends:
+/// EVENT_TYPE_DEATH (4) run at once on the creature's own script, its creator the killer (the
+/// death effect's creator, as `World::dying` keeps it). Playing the death animation is the
+/// host's: it takes the creature's entry out of `World::dying` and calls this when the animation
+/// ends; a creature not there is finished with no killer. What the engine does for a party member
+/// besides (the party's state) is not read.
+pub fn finish_death(functions: &mut Functions<'_>, creature: u32) {
+    let dying = &mut functions.world.dying;
+    let killer = dying.iter().find(|d| d.0 == creature).map_or(OBJECT_INVALID, |d| d.1);
+    dying.retain(|d| d.0 != creature);
+    let mut event = EventData::new(EVENT_DEATH);
+    event.creator = killer;
+    event.target = creature;
+    if let Err(error) = functions.run_on_object(creature, event) {
+        functions.log.push(format!("death of {creature}: {error}"));
+    }
 }
 
 fn put<T: Clone>(list: &mut Vec<T>, index: usize, zero: T, value: T) {
@@ -73,17 +177,137 @@ impl Functions<'_> {
         }
     }
 
-    /// Puts an effect on an object: an instant effect does its work and is gone; the rest are
-    /// kept, each given its id.
+    /// Puts an effect on an object, as ApplyEffectOnObject does: on a creature, placeable or item
+    /// alone (an area of effect too, when there are any), the rest dropped. Given its id; a
+    /// scripted type's APPLY_EFFECT run on the target's script, and dropped if that marked it
+    /// invalid; a native type handled here. An instant effect is then gone, the rest kept.
     fn apply_effect(&mut self, target: u32, mut e: EffectData) {
+        let now = self.world.now;
+        let Some(o) = self.world.get_mut(target) else { return };
+        if !matches!(o.kind, ObjectType::Creature | ObjectType::Placeable | ObjectType::Item) {
+            return;
+        }
+        o.next_effect += 1;
+        e.id = o.next_effect;
+        if e.kind == TYPE_DEATH {
+            // The exe's native death handler (0x007A12E0) makes it a death effect first, then
+            // raises its APPLY_EFFECT itself, so the scripts' Effects_HandleApplyEffectDeath runs.
+            e.duration_type = DURATION_DEATH;
+        }
+        if e.duration_type == DURATION_TEMPORARY {
+            e.ends = Some(now + f64::from(e.duration));
+        }
+        let scripted = !(1..=LAST_NATIVE).contains(&e.kind) || e.kind == TYPE_DEATH;
+        if scripted && !self.raise_effect_event(EVENT_APPLY, target, &e) {
+            return;
+        }
+        if e.kind == TYPE_DEATH {
+            self.apply_death_natively(target, e.creator);
+        }
+        // The other native types (visual effects, areas of effect, camera shakes, paralysis,
+        // movement rates, alpha) are kept, so GetHasEffects sees them; what they show or do is
+        // not played yet.
         if e.duration_type == DURATION_INSTANT {
             return;
         }
         if let Some(o) = self.world.get_mut(target) {
-            o.next_effect += 1;
-            e.id = o.next_effect;
             o.effects.push(e);
         }
+    }
+
+    /// The engine's own work for a death effect (EFFECT_TYPE_DEATH, 7) its script left valid
+    /// (the exe's 0x007A12E0, read by lib-agent-2): the target's health 0 (the exe's IsDead is
+    /// health at or below 0; Paragon's dead flag follows it), a deathblow it was in ended, and,
+    /// for a creature, its death handed to the host. What else the native side removes is not
+    /// read: the scripts remove the effects they choose. A placeable's death and a ghost's the
+    /// scripts send DEATH for themselves, so they are not handed on.
+    fn apply_death_natively(&mut self, target: u32, killer: u32) {
+        let now = self.world.now;
+        let Some(o) = self.world.get_mut(target) else { return };
+        o.properties
+            .insert((crate::combat::HEALTH, crate::combat::CURRENT), 0.0);
+        o.dead = true;
+        if o.current.as_ref().is_some_and(|c| c.kind == crate::commands::DEATHBLOW) {
+            o.current = None;
+        }
+        // A ghost (effect_death_h: HasAbility(ABILITY_TRAIT_GHOST)) is sent DEATH by the script;
+        // that the engine's death sub-action is skipped for it too is inferred from the scripts.
+        let ghost = o.abilities.contains(&ABILITY_TRAIT_GHOST);
+        if o.kind == ObjectType::Creature && !ghost && !self.world.dying.iter().any(|d| d.0 == target) {
+            self.world.dying.push((target, killer, now));
+        }
+    }
+
+    /// Takes an effect off its holder by its id, its REMOVE_EFFECT run first on the holder's
+    /// script; one not there, or whose REMOVE_EFFECT is already running, is left alone.
+    pub(crate) fn remove_effect(&mut self, holder: u32, id: i32) {
+        if self.world.effect_events.removing.contains(&(holder, id)) {
+            return;
+        }
+        let Some(e) = self
+            .world
+            .get(holder)
+            .and_then(|o| o.effects.iter().find(|e| e.id == id))
+            .cloned()
+        else {
+            return;
+        };
+        self.world.effect_events.removing.push((holder, id));
+        self.raise_effect_event(EVENT_REMOVE, holder, &e);
+        self.world.effect_events.removing.retain(|&r| r != (holder, id));
+        if let Some(o) = self.world.get_mut(holder) {
+            o.effects.retain(|x| x.id != id);
+        }
+    }
+
+    /// Takes off an object's effects a test picks, each with its REMOVE_EFFECT.
+    fn remove_effects_where(&mut self, holder: u32, pick: impl Fn(&EffectData) -> bool) {
+        let ids: Vec<i32> = self.world.get(holder).map_or(Vec::new(), |o| {
+            o.effects.iter().filter(|e| pick(e)).map(|e| e.id).collect()
+        });
+        for id in ids {
+            self.remove_effect(holder, id);
+        }
+    }
+
+    /// Runs an APPLY_EFFECT or REMOVE_EFFECT event at once on an object's own script, the effect
+    /// as its effect 0, and says whether the effect still holds after (TRUE unless the script
+    /// called `SetIsCurrentEffectValid(FALSE)`). A failing script is logged, not passed on: the
+    /// script that applied or removed the effect goes on. Too deep, the event is dropped and the
+    /// effect does not hold.
+    fn raise_effect_event(&mut self, kind: i32, object: u32, effect: &EffectData) -> bool {
+        if self.world.effect_events.depth >= DEPTH {
+            self.log.push(format!(
+                "effect {} ({}) on {object}: event {kind} raised {DEPTH} deep, not run",
+                effect.id, effect.kind
+            ));
+            return false;
+        }
+        let mut event = EventData::new(kind);
+        // The event's creator as the effect's: inferred, not read.
+        event.creator = effect.creator;
+        event.target = object;
+        event.effects = vec![effect.clone()];
+        let previous = self.world.effect_events.valid.replace(true);
+        self.world.effect_events.depth += 1;
+        let result = self.run_on_object(object, event);
+        self.world.effect_events.depth -= 1;
+        let valid = std::mem::replace(&mut self.world.effect_events.valid, previous).unwrap_or(true);
+        if let Err(error) = result {
+            self.log.push(format!(
+                "effect {} ({}) on {object}: event {kind}: {error}",
+                effect.id, effect.kind
+            ));
+        }
+        valid
+    }
+
+    /// The effect of the event running, where it is an effect's (APPLY_EFFECT or REMOVE_EFFECT).
+    fn current_effect(&self) -> Option<&EffectData> {
+        self.event
+            .as_ref()
+            .filter(|e| e.kind == EVENT_APPLY || e.kind == EVENT_REMOVE)
+            .and_then(|e| e.effects.first())
     }
 
     /// A modify property effect's changes made to (or, `sign` -1, taken from) a creature's
@@ -214,39 +438,30 @@ impl Functions<'_> {
             598 => {
                 let target = m.pop_object()?;
                 let e = self.pop_effect(m)?;
-                if let Some(o) = self.world.get_mut(target) {
-                    o.effects.retain(|x| x.id != e.id);
-                }
+                self.remove_effect(target, e.id);
             }
             593 => {
                 let target = m.pop_object()?;
                 let kind = m.pop_int()?;
                 let ability = m.pop_int()?;
                 let creator = m.pop_object()?;
-                if let Some(o) = self.world.get_mut(target) {
-                    o.effects.retain(|e| {
-                        !((kind == 0 || e.kind == kind)
-                            && (ability <= 0 || e.ability == ability)
-                            && (creator == OBJECT_INVALID || e.creator == creator))
-                    });
-                }
+                self.remove_effects_where(target, |e| {
+                    (kind == 0 || e.kind == kind)
+                        && (ability <= 0 || e.ability == ability)
+                        && (creator == OBJECT_INVALID || e.creator == creator)
+                });
             }
             594 => {
                 let target = m.pop_object()?;
                 m.pop_int()?;
                 m.pop_int()?;
-                if let Some(o) = self.world.get_mut(target) {
-                    o.effects.clear();
-                }
+                self.remove_effects_where(target, |_| true);
             }
             139 => {
                 let creator = m.pop_object()?;
                 let ability = m.pop_int()?;
                 for id in self.world.ids() {
-                    if let Some(o) = self.world.get_mut(id) {
-                        o.effects
-                            .retain(|e| !(e.creator == creator && (ability <= 0 || e.ability == ability)));
-                    }
+                    self.remove_effects_where(id, |e| e.creator == creator && (ability <= 0 || e.ability == ability));
                 }
             }
             712 => {
@@ -327,13 +542,20 @@ impl Functions<'_> {
                 }
             }
             681 => {
-                // The effect an effect's script is handling: none until EVENT_TYPE_APPLY_EFFECT
-                // is raised.
-                let v = self.keep_effect(EffectData::default());
+                // GetCurrentEffect: the running APPLY_EFFECT or REMOVE_EFFECT event's effect 0;
+                // in any other event, none.
+                let e = self.current_effect().cloned().unwrap_or_default();
+                let v = self.keep_effect(e);
                 m.push(v);
             }
             682 => {
-                m.pop_int()?;
+                // SetIsCurrentEffectValid: in an APPLY_EFFECT or REMOVE_EFFECT event alone, read
+                // by the code that raised it once the event is done (`Running`).
+                let valid = m.pop_int()? != 0;
+                let running = self.current_effect().is_some();
+                if let (true, Some(v)) = (running, self.world.effect_events.valid.as_mut()) {
+                    *v = valid;
+                }
             }
             833 => {
                 // EffectDamage: the amount in float 0, the damage type, flags and impact effect in
@@ -439,13 +661,6 @@ impl Functions<'_> {
                     self.apply_effect(member, e);
                 }
             }
-            695 => {
-                // The damage effect an attack carries: no attacks are played yet, so none.
-                m.pop_object()?;
-                m.pop_int()?;
-                let v = self.keep_effect(EffectData::default());
-                m.push(v);
-            }
             359 | 371 => {
                 // SignalDamage, SetProjectileImpactEvent: combat and projectiles are not played
                 // yet.
@@ -499,7 +714,6 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         834 => 5,       // EffectImpact
         854 | 855 => 1, // ApplyEffectModifyProperty, RemoveEffectModifyProperty
         148 => 6,       // Engine_ApplyEffectOnParty
-        695 => 2,       // GetAttackImpactDamageEffect
         359 | 371 => 2, // SignalDamage, SetProjectileImpactEvent
         370 => 5,       // FireHomingProjectile
         193 => 6,       // FireProjectile
@@ -691,5 +905,214 @@ mod tests {
         let on = &world.get(hero).unwrap().effects;
         assert_eq!((on.len(), on[0].kind, on[0].creator, on[0].id), (1, 1013, c, 1));
         assert!(world.get(c).unwrap().effects.is_empty());
+    }
+
+    struct Table(std::collections::HashMap<String, Arc<Script>>);
+
+    impl crate::events::Scripts for Table {
+        fn load(&mut self, name: &str) -> Option<Arc<Script>> {
+            self.0.get(name).cloned()
+        }
+    }
+
+    /// An object's event script: prints its event's type, the current effect's type, integer 0
+    /// and id, and whether OBJECT_SELF has any effect (`GetHasEffects`); with `reject`, it then
+    /// marks the effect invalid (`SetIsCurrentEffectValid(FALSE)`).
+    fn handler(reject: bool) -> Arc<Script> {
+        let int = |i| Op::Const(Value::Int(i));
+        let print = |mut get: Vec<Op>| {
+            let mut ops = vec![int(0)];
+            ops.append(&mut get);
+            ops.push(Op::Action { command: 0, args: 2 });
+            ops
+        };
+        let current = Op::Action { command: 681, args: 0 };
+        let mut ops = Vec::new();
+        ops.extend(print(vec![
+            Op::Action { command: 108, args: 0 },
+            Op::Action { command: 111, args: 1 },
+        ]));
+        ops.extend(print(vec![current.clone(), Op::Action { command: 604, args: 1 }]));
+        ops.extend(print(vec![
+            int(0),
+            current.clone(),
+            Op::Action { command: 683, args: 2 },
+        ]));
+        ops.extend(print(vec![current, Op::Action { command: 614, args: 1 }]));
+        ops.extend(print(vec![
+            int(0),
+            int(0),
+            Op::Const(Value::Object(0)),
+            Op::Action { command: 177, args: 3 },
+        ]));
+        if reject {
+            ops.extend([int(0), Op::Action { command: 682, args: 1 }]);
+        }
+        ops.push(Op::Retn);
+        Arc::new(Script::assemble("handler", ops))
+    }
+
+    fn table() -> Table {
+        Table(
+            [("keeper", handler(false)), ("rejecter", handler(true))]
+                .into_iter()
+                .map(|(n, s)| (n.to_string(), s))
+                .collect(),
+        )
+    }
+
+    /// `ApplyEffectOnObject(duration_type, e, target, duration)` by `caller`, `e` an `Effect(kind)`
+    /// with integer 0 42; what the scripts printed.
+    fn apply(world: &mut World, caller: u32, target: u32, kind: i32, duration_type: i32, duration: f32) -> Vec<String> {
+        let ops = vec![
+            Op::Const(Value::Int(0)),
+            Op::Const(Value::Object(0)),
+            Op::Const(Value::Float(duration)),
+            Op::Const(Value::Object(target)),
+            Op::Const(Value::Int(42)),
+            Op::Const(Value::Int(0)),
+            Op::Const(Value::Int(kind)),
+            Op::Action { command: 19, args: 1 },
+            Op::Action { command: 684, args: 3 },
+            Op::Const(Value::Int(duration_type)),
+            Op::Action { command: 597, args: 6 },
+            Op::Retn,
+        ];
+        run_with(world, caller, ops)
+    }
+
+    fn run_with(world: &mut World, caller: u32, ops: Vec<Op>) -> Vec<String> {
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = caller;
+        let mut scripts = table();
+        let mut functions = Functions::new(world);
+        functions.scripts = Some(&mut scripts);
+        machine.run(&script, &mut functions).unwrap();
+        functions.log
+    }
+
+    fn expire(world: &mut World) -> Vec<String> {
+        let mut scripts = table();
+        let mut functions = Functions::new(world);
+        functions.scripts = Some(&mut scripts);
+        expire_effects(&mut functions);
+        functions.log
+    }
+
+    fn creature(world: &mut World, script: &str) -> u32 {
+        let c = world.add(ObjectType::Creature, "c", "c", world.module(), [0.0; 3]);
+        world.get_mut(c).unwrap().script = script.into();
+        c
+    }
+
+    #[test]
+    fn applied_through_the_targets_script() {
+        let mut world = World::default();
+        let keeper = creature(&mut world, "keeper");
+        let rejecter = creature(&mut world, "rejecter");
+        // Valid: the APPLY_EFFECT handler sees the effect, not yet on the list, and it is kept.
+        let log = apply(&mut world, keeper, keeper, TYPE_DAMAGE, 3, 0.0);
+        assert_eq!(log, ["33", "1013", "42", "1", "0"]);
+        assert_eq!(world.get(keeper).unwrap().effects.len(), 1);
+        // Marked invalid: dropped.
+        let log = apply(&mut world, keeper, rejecter, TYPE_DAMAGE, 3, 0.0);
+        assert_eq!(log, ["33", "1013", "42", "1", "0"]);
+        assert!(world.get(rejecter).unwrap().effects.is_empty());
+        // Instant: its APPLY_EFFECT runs, it is never kept.
+        let log = apply(&mut world, keeper, keeper, TYPE_DAMAGE, DURATION_INSTANT, 0.0);
+        assert_eq!(log, ["33", "1013", "42", "2", "1"]);
+        assert_eq!(world.get(keeper).unwrap().effects.len(), 1);
+        // A native type (a visual effect, 4): no event, kept.
+        assert!(apply(&mut world, keeper, keeper, 4, 3, 0.0).is_empty());
+        assert_eq!(world.get(keeper).unwrap().effects.len(), 2);
+        // Not a creature, placeable or item: dropped.
+        let module = world.module();
+        assert!(apply(&mut world, keeper, module, TYPE_DAMAGE, 3, 0.0).is_empty());
+        assert!(world.get(module).unwrap().effects.is_empty());
+        // A target with no script: kept, nothing run.
+        let bare = creature(&mut world, "");
+        assert!(apply(&mut world, keeper, bare, TYPE_DAMAGE, 3, 0.0).is_empty());
+        assert_eq!(world.get(bare).unwrap().effects.len(), 1);
+        // GetCurrentEffect outside an effect's event: none.
+        let log = run_with(
+            &mut world,
+            keeper,
+            vec![
+                Op::Const(Value::Int(0)),
+                Op::Action { command: 681, args: 0 },
+                Op::Action { command: 604, args: 1 },
+                Op::Action { command: 0, args: 2 },
+                Op::Retn,
+            ],
+        );
+        assert_eq!(log, ["0"]);
+    }
+
+    #[test]
+    fn removed_and_expired_through_the_holders_script() {
+        let mut world = World::default();
+        let keeper = creature(&mut world, "keeper");
+        apply(&mut world, keeper, keeper, TYPE_DAMAGE, 3, 0.0);
+        // RemoveEffect(keeper, the effect): REMOVE_EFFECT runs while it is still on, then it goes.
+        let handle = Value::Engine(Engine {
+            kind: EFFECT,
+            id: world.keep(EngineData::Effect(EffectData {
+                id: 1,
+                ..EffectData::default()
+            })),
+        });
+        let log = run_with(
+            &mut world,
+            keeper,
+            vec![
+                Op::Const(handle),
+                Op::Const(Value::Object(keeper)),
+                Op::Action { command: 598, args: 2 },
+                Op::Retn,
+            ],
+        );
+        assert_eq!(log, ["34", "1013", "42", "1", "1"]);
+        assert!(world.get(keeper).unwrap().effects.is_empty());
+        // Temporary, 5 s: kept until its time is up, then REMOVE_EFFECT and gone.
+        world.now = 10.0;
+        apply(&mut world, keeper, keeper, TYPE_DAMAGE, DURATION_TEMPORARY, 5.0);
+        assert_eq!(world.get(keeper).unwrap().effects[0].ends, Some(15.0));
+        world.now = 14.9;
+        assert!(expire(&mut world).is_empty());
+        world.now = 15.0;
+        assert_eq!(expire(&mut world), ["34", "1013", "42", "2", "1"]);
+        assert!(world.get(keeper).unwrap().effects.is_empty());
+    }
+
+    #[test]
+    fn death_kills_and_hands_the_death_on() {
+        let mut world = World::default();
+        let killer = creature(&mut world, "");
+        let victim = creature(&mut world, "keeper");
+        world.now = 1.0;
+        let log = apply(&mut world, killer, victim, TYPE_DEATH, 3, 0.0);
+        assert_eq!(log, ["33", "7", "42", "1", "0"]);
+        let o = world.get(victim).unwrap();
+        assert!(o.dead);
+        assert_eq!(
+            crate::combat::property(o, crate::combat::HEALTH, crate::combat::CURRENT),
+            0.0
+        );
+        // Made a death effect, and kept.
+        assert_eq!((o.effects.len(), o.effects[0].duration_type), (1, DURATION_DEATH));
+        assert_eq!(world.dying, [(victim, killer, 1.0)]);
+        // Left to the default: DEATH runs on the creature's script after DEATH_DELAY, the killer
+        // its creator; no effect is current in it.
+        world.now = 2.9;
+        assert!(expire(&mut world).is_empty());
+        world.now = 3.0;
+        assert_eq!(expire(&mut world), ["4", "0", "0", "0", "1"]);
+        assert!(world.dying.is_empty());
+        // A death its script marks invalid kills no one.
+        let spared = creature(&mut world, "rejecter");
+        apply(&mut world, killer, spared, TYPE_DEATH, 3, 0.0);
+        let o = world.get(spared).unwrap();
+        assert!(!o.dead && o.effects.is_empty() && world.dying.is_empty());
     }
 }

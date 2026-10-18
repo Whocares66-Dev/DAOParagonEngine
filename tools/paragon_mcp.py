@@ -121,8 +121,8 @@ TOOLS = {
     "paragon_command": (
         forward("paragon/command"),
         "Give a creature (tag) a command: kind move|jump with to [x, y]; turn with facing (degrees); play "
-        "with animation (a row of the animation tables) and loops; wait with seconds. clear: empty its "
-        "queue first.",
+        "with animation (a row of the animation tables) and loops; wait with seconds; attack with target "
+        "(the tag of the creature to swing at once, as CommandAttack). clear: empty its queue first.",
         {
             "tag": "string",
             "kind": "string",
@@ -131,6 +131,7 @@ TOOLS = {
             "animation": "number",
             "loops": "number",
             "seconds": "number",
+            "target": "string",
             "clear": "boolean",
         },
     ),

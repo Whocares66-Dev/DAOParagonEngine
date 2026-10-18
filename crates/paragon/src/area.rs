@@ -133,6 +133,8 @@ pub struct TemplateScript {
     pub state: Vec<(&'static str, i32)>,
     /// Its conversation (DialogResRef); empty for none.
     pub dialog: String,
+    /// Its PerceptionClass, a row of ranges.gda (m2da 134), where it has one.
+    pub perception_class: Option<i32>,
 }
 
 /// A template's script, VarTable and state (`<template>.<extension>`): each variable as (name,
@@ -173,6 +175,7 @@ pub fn template_script(install: &Index, template: &str) -> Option<TemplateScript
         locals,
         state,
         dialog: file.text("DialogResRef").unwrap_or_default(),
+        perception_class: file.int("PerceptionClass").map(|v| v as i32),
     })
 }
 

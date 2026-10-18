@@ -1,0 +1,442 @@
+//! The attack command, the scripts' side (milestone S5; DAOLib dev/COMBAT.md, "The attack
+//! command", read in the exe): one `CommandAttack` is one swing. The engine does not resolve the
+//! blow: once the attacker is in reach and facing its target it runs `EVENT_TYPE_COMMAND_PENDING`
+//! at once on the attacker's script, where `rules_core` (`Combat_HandleCommandAttack`) rolls each
+//! hand and hands the results back with `SetAttackResult` (691), the swing's time with
+//! `SetAttackDuration` (353). The swing played, its impact sends the attacker
+//! `EVENT_TYPE_ATTACK_IMPACT` per hand, whose handler fetches the damage with
+//! `GetAttackImpactDamageEffect` (695) and applies it. The host walks, turns and plays the swing
+//! ([`attack_pending`] and [`attack_impact`] are its calls); the records are kept here.
+
+use crate::effects::{EFFECT, EffectData};
+use crate::events::{EventData, Queued};
+use crate::functions::Functions;
+use crate::machine::Machine;
+use crate::value::{Engine, OBJECT_INVALID, Value};
+use crate::world::{EngineData, World};
+
+/// script.ldf's `EVENT_TYPE_COMMAND_PENDING` and `EVENT_TYPE_ATTACK_IMPACT`.
+pub const COMMAND_PENDING: i32 = 35;
+pub const ATTACK_IMPACT: i32 = 29;
+
+/// script.ldf's `COMBAT_RESULT_MISS` and `COMBAT_RESULT_DEATHBLOW`.
+pub const RESULT_MISS: i32 = 3;
+pub const RESULT_DEATHBLOW: i32 = 4;
+
+/// script.ldf's `COMMAND_FAILED`, `COMMAND_FAILED_COMMAND_CLEARED`,
+/// `COMMAND_FAILED_TARGET_DESTROYED`.
+pub const FAILED: i32 = -1;
+pub const CLEARED: i32 = -2;
+pub const TARGET_DESTROYED: i32 = -7;
+
+/// A creature's personal space when its appearance's is not known (apr_base's `PerSpace` of the
+/// elves, humans and dwarves; DAOLib dev/TURN_BASED.md).
+pub const DEFAULT_PER_SPACE: f32 = 0.35;
+
+/// What melee reach adds to both personal spaces, between centres (the exe's slot 33,
+/// `0x006A3D00`; DAOLib dev/TURN_BASED.md, "How close a melee attack strikes from").
+pub const MELEE_REACH: f32 = 1.2;
+
+/// m2da_base's number of apr_base (the scripts' `TABLE_APPEARANCE`).
+const TABLE_APPEARANCE: i32 = 2;
+
+/// How many impact effects an attacker keeps for `GetAttackImpactDamageEffect` (the engine's
+/// store, `0x007C3840`, is not read for its size): a swing's two and some to spare.
+const KEPT_EFFECTS: usize = 8;
+
+/// One hand's record of an attack, as `SetAttackResult` leaves it: the result (`COMBAT_RESULT_*`,
+/// 0 for no attack with the hand), the target (the attack command's object 0), and the id of its
+/// damage effect (0 for a miss, which keeps none).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hand {
+    pub result: i32,
+    pub target: u32,
+    pub effect: i32,
+}
+
+impl Default for Hand {
+    fn default() -> Self {
+        Self {
+            result: 0,
+            target: OBJECT_INVALID,
+            effect: 0,
+        }
+    }
+}
+
+/// An attacker's record of its swing (the exe's combat record, `0x006A0160` and `0x006A0170`
+/// for the main and off hand), the times the scripts set, and the damage effects kept for the
+/// impacts by id.
+#[derive(Clone, Debug, Default)]
+pub struct AttackRecord {
+    pub hands: [Hand; 2],
+    /// `SetAttackDuration`'s seconds, and `SetAimLoopDuration`'s.
+    pub duration: Option<f32>,
+    pub aim_loop: Option<f32>,
+    pub effects: Vec<(i32, EffectData)>,
+    next_effect: i32,
+}
+
+/// What `COMMAND_PENDING` decided: each hand's record and the swing's times.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Swing {
+    pub hands: [Hand; 2],
+    pub duration: Option<f32>,
+    pub aim_loop: Option<f32>,
+}
+
+impl Swing {
+    /// Whether every hand that attacks misses (the swing animation of a miss).
+    pub fn missed(&self) -> bool {
+        self.hands
+            .iter()
+            .filter(|h| h.result != 0)
+            .all(|h| h.result == RESULT_MISS)
+    }
+}
+
+/// A creature's personal space: apr_base's `PerSpace` by its appearance, else
+/// [`DEFAULT_PER_SPACE`].
+pub fn per_space(f: &Functions<'_>, object: u32) -> f32 {
+    let appearance = f.world.get(object).map_or(0, |o| o.appearance);
+    f.data
+        .and_then(|d| d.m2da_float(TABLE_APPEARANCE, "PerSpace", appearance, ""))
+        .filter(|s| *s > 0.0)
+        .unwrap_or(DEFAULT_PER_SPACE)
+}
+
+/// The distance between centres a melee attack strikes from: both personal spaces and 1.2 m.
+pub fn reach(f: &Functions<'_>, attacker: u32, target: u32) -> f32 {
+    per_space(f, attacker) + per_space(f, target) + MELEE_REACH
+}
+
+/// The swing's resolution, as `CSSubActionHandler::Swing` (`0x007A87C0`) asks for it: −7 for a
+/// target gone or dead; else `COMMAND_PENDING` run at once on the attacker's script and the
+/// results it left read back. The swing goes on with at least one hand's result set and neither a
+/// deathblow; with none set it fails (−1). A deathblow answers −2 (cleared): the scripts have put
+/// `CommandDeathBlow` in front, which clears the attack.
+pub fn attack_pending(f: &mut Functions<'_>, attacker: u32, target: u32) -> Result<Swing, i32> {
+    if !f.world.get(target).is_some_and(|o| !o.dead) {
+        return Err(TARGET_DESTROYED);
+    }
+    let Some(o) = f.world.get_mut(attacker) else {
+        return Err(FAILED);
+    };
+    let record = &mut o.creature.attack;
+    record.hands = [Hand::default(); 2];
+    record.duration = None;
+    record.aim_loop = None;
+    let mut e = EventData::new(COMMAND_PENDING);
+    e.creator = attacker;
+    e.target = attacker;
+    e.ints = vec![crate::commands::ATTACK, 1];
+    e.objects = vec![attacker, target];
+    if let Err(error) = f.run_on_object(attacker, e) {
+        f.log.push(format!("COMMAND_PENDING of {attacker}: {error}"));
+    }
+    let record = &f.world.get(attacker).ok_or(FAILED)?.creature.attack;
+    let swing = Swing {
+        hands: record.hands,
+        duration: record.duration,
+        aim_loop: record.aim_loop,
+    };
+    if swing.hands.iter().any(|h| h.result == RESULT_DEATHBLOW) {
+        return Err(CLEARED);
+    }
+    if swing.hands.iter().all(|h| h.result == 0) {
+        return Err(FAILED);
+    }
+    Ok(swing)
+}
+
+/// The swing's impact (the exe's `0x006A6080`): `EVENT_TYPE_ATTACK_IMPACT` queued, due now, for
+/// each hand that attacks, to the attacker's script: creator the attacker, object 0 the attacker
+/// and 1 the target, int 0 the hand's result and 1 its damage effect's id; its target field the
+/// target, as the engine's, and delivered to the attacker (`World::queue_to`). The weapons'
+/// on-hit events are not raised: Paragon has no items equipped yet.
+pub fn attack_impact(world: &mut World, attacker: u32, target: u32, swing: &Swing) {
+    for hand in swing.hands.iter().filter(|h| h.result != 0) {
+        let mut e = EventData::new(ATTACK_IMPACT);
+        e.creator = attacker;
+        e.target = target;
+        e.objects = vec![attacker, target];
+        e.ints = vec![hand.result, hand.effect];
+        let at = world.now;
+        world.queue_to(
+            attacker,
+            Queued {
+                at,
+                event: e,
+                script: None,
+            },
+        );
+    }
+}
+
+impl Functions<'_> {
+    fn pop_attack_effect(&mut self, m: &mut Machine) -> Result<EffectData, String> {
+        match m.pop()? {
+            Value::Engine(Engine { kind: EFFECT, id }) => Ok(match self.world.engine(id) {
+                Some(EngineData::Effect(e)) => e.clone(),
+                _ => EffectData::default(),
+            }),
+            v => Err(format!("an effect wanted, {v:?} found")),
+        }
+    }
+
+    /// An attack function by its number (one `arity` lists).
+    pub(crate) fn attack_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+        match command {
+            691 => {
+                // SetAttackResult (0x0065DE40): per hand the result, the target (the current
+                // command's object 0) and, but for a miss, the effect kept under a new id.
+                let attacker = m.pop_object()?;
+                let result1 = m.pop_int()?;
+                let effect1 = self.pop_attack_effect(m)?;
+                let result2 = m.pop_int()?;
+                let effect2 = self.pop_attack_effect(m)?;
+                let Some(o) = self.world.get_mut(attacker) else {
+                    return Ok(());
+                };
+                let target = o
+                    .current
+                    .as_ref()
+                    .and_then(|c| c.objects.first().copied())
+                    .unwrap_or(OBJECT_INVALID);
+                let record = &mut o.creature.attack;
+                for (hand, (result, effect)) in [(result1, effect1), (result2, effect2)].into_iter().enumerate() {
+                    let mut id = 0;
+                    if result != 0 && result != RESULT_MISS {
+                        record.next_effect += 1;
+                        id = record.next_effect;
+                        record.effects.push((id, effect));
+                        if record.effects.len() > KEPT_EFFECTS {
+                            record.effects.remove(0);
+                        }
+                    }
+                    record.hands[hand] = Hand {
+                        result,
+                        target,
+                        effect: id,
+                    };
+                }
+            }
+            353 | 394 => {
+                // SetAttackDuration, SetAimLoopDuration: seconds for the swing the host plays.
+                let object = m.pop_object()?;
+                let seconds = m.pop_float()?;
+                if let Some(o) = self.world.get_mut(object) {
+                    if command == 353 {
+                        o.creature.attack.duration = Some(seconds);
+                    } else {
+                        o.creature.attack.aim_loop = Some(seconds);
+                    }
+                }
+            }
+            695 => {
+                // GetAttackImpactDamageEffect (0x0065E180): the kept effect of that id, else an
+                // empty one.
+                let attacker = m.pop_object()?;
+                let id = m.pop_int()?;
+                let e = self
+                    .world
+                    .get(attacker)
+                    .and_then(|o| o.creature.attack.effects.iter().find(|(i, _)| *i == id))
+                    .map(|(_, e)| e.clone())
+                    .unwrap_or_default();
+                let kept = self.world.keep(EngineData::Effect(e));
+                m.push(Value::Engine(Engine { kind: EFFECT, id: kept }));
+            }
+            _ => unreachable!("arity() lists only these"),
+        }
+        Ok(())
+    }
+}
+
+/// The arguments the attack functions take (script.ldf).
+pub(crate) fn arity(command: u16) -> Option<u8> {
+    Some(match command {
+        691 => 5,             // SetAttackResult
+        353 | 394 | 695 => 2, // SetAttackDuration, SetAimLoopDuration, GetAttackImpactDamageEffect
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::commands::{ATTACK, CommandData};
+    use crate::events::Scripts;
+    use crate::machine::{Op, Script};
+    use crate::world::ObjectType;
+
+    struct Table(HashMap<String, Arc<Script>>);
+
+    impl Scripts for Table {
+        fn load(&mut self, name: &str) -> Option<Arc<Script>> {
+            self.0.get(name).cloned()
+        }
+    }
+
+    /// apr_base's PerSpace: appearance 7 a giant spider's 0.7, the rest unknown.
+    struct Appearances;
+
+    impl crate::game::Data for Appearances {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+            (table == TABLE_APPEARANCE && column == "PerSpace" && row == 7).then_some(0.7)
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// EffectImpact(damage, OBJECT_INVALID, 0, 0, 0) pushed.
+    fn impact(damage: f32) -> Vec<Op> {
+        vec![
+            Op::Const(Value::Int(0)),
+            Op::Const(Value::Int(0)),
+            Op::Const(Value::Int(0)),
+            Op::Const(Value::Object(OBJECT_INVALID)),
+            Op::Const(Value::Float(damage)),
+            Op::Action { command: 834, args: 5 },
+        ]
+    }
+
+    /// An attacker whose script answers COMMAND_PENDING with SetAttackResult(self, result1,
+    /// impact 5, result2, impact 9) and SetAttackDuration(self, 1.25); and its target.
+    fn fight(result1: i32, result2: i32) -> (World, Table, u32, u32) {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let attacker = world.add(ObjectType::Creature, "attacker", "attacker", area, [0.0; 3]);
+        let target = world.add(ObjectType::Creature, "target", "target", area, [2.0, 0.0, 0.0]);
+        world.get_mut(attacker).unwrap().script = "attacker_core".into();
+        world.get_mut(target).unwrap().appearance = 7;
+        // The attack command under way, as the host has it while it swings.
+        world.add_command(
+            attacker,
+            CommandData {
+                kind: ATTACK,
+                ints: vec![0],
+                objects: vec![target],
+                ..CommandData::default()
+            },
+        );
+        world.start_next(attacker);
+        let mut ops = impact(9.0);
+        ops.push(Op::Const(Value::Int(result2)));
+        ops.extend(impact(5.0));
+        ops.push(Op::Const(Value::Int(result1)));
+        ops.push(Op::Const(Value::Object(attacker)));
+        ops.push(Op::Action { command: 691, args: 5 });
+        ops.push(Op::Const(Value::Float(1.25)));
+        ops.push(Op::Const(Value::Object(attacker)));
+        ops.push(Op::Action { command: 353, args: 2 });
+        ops.push(Op::Retn);
+        let scripts = Table(HashMap::from([(
+            "attacker_core".to_owned(),
+            Arc::new(Script::assemble("attacker_core", ops)),
+        )]));
+        (world, scripts, attacker, target)
+    }
+
+    fn pending(world: &mut World, scripts: &mut Table, attacker: u32, target: u32) -> Result<Swing, i32> {
+        let mut f = Functions::new(world);
+        f.scripts = Some(scripts);
+        attack_pending(&mut f, attacker, target)
+    }
+
+    #[test]
+    fn pending_reads_back_the_results() {
+        let (mut world, mut scripts, attacker, target) = fight(1, RESULT_MISS);
+        let swing = pending(&mut world, &mut scripts, attacker, target).unwrap();
+        // The hit keeps its effect (id 1), the miss none; both aimed at the command's target.
+        assert_eq!(
+            swing.hands,
+            [
+                Hand {
+                    result: 1,
+                    target,
+                    effect: 1
+                },
+                Hand {
+                    result: RESULT_MISS,
+                    target,
+                    effect: 0
+                },
+            ]
+        );
+        assert_eq!(swing.duration, Some(1.25));
+        assert!(!swing.missed());
+        // GetAttackImpactDamageEffect(attacker, 1) is the main hand's impact, 5 damage.
+        let stack = crate::combat::tests::call(&mut world, attacker, 695, &[Value::Object(attacker), Value::Int(1)]);
+        let Value::Engine(Engine { kind: EFFECT, id }) = stack[0] else {
+            panic!("{stack:?}")
+        };
+        let Some(EngineData::Effect(e)) = world.engine(id) else {
+            panic!("no effect")
+        };
+        assert_eq!(e.floats, [5.0]);
+        // An id not kept is an empty effect.
+        let stack = crate::combat::tests::call(&mut world, attacker, 695, &[Value::Object(attacker), Value::Int(2)]);
+        let Value::Engine(Engine { id, .. }) = stack[0] else {
+            panic!()
+        };
+        assert!(matches!(world.engine(id), Some(EngineData::Effect(e)) if *e == EffectData::default()));
+    }
+
+    #[test]
+    fn pending_fails_without_a_result_or_a_living_target() {
+        let (mut world, mut scripts, attacker, target) = fight(0, 0);
+        assert_eq!(pending(&mut world, &mut scripts, attacker, target), Err(FAILED));
+        let (mut world, mut scripts, attacker, target) = fight(RESULT_DEATHBLOW, 0);
+        assert_eq!(pending(&mut world, &mut scripts, attacker, target), Err(CLEARED));
+        let (mut world, mut scripts, attacker, target) = fight(1, 0);
+        world.get_mut(target).unwrap().dead = true;
+        assert_eq!(
+            pending(&mut world, &mut scripts, attacker, target),
+            Err(TARGET_DESTROYED)
+        );
+        world.destroy(target);
+        assert_eq!(
+            pending(&mut world, &mut scripts, attacker, target),
+            Err(TARGET_DESTROYED)
+        );
+    }
+
+    #[test]
+    fn impacts_queued_per_hand() {
+        let (mut world, mut scripts, attacker, target) = fight(2, 1);
+        let swing = pending(&mut world, &mut scripts, attacker, target).unwrap();
+        world.now = 3.0;
+        attack_impact(&mut world, attacker, target, &swing);
+        let mut events = Vec::new();
+        while let Some((to, q)) = world.next_due_to() {
+            assert_eq!(to, attacker);
+            events.push(q.event);
+        }
+        let ints: Vec<_> = events.iter().map(|e| (e.kind, e.ints.clone())).collect();
+        assert_eq!(ints, [(ATTACK_IMPACT, vec![2, 1]), (ATTACK_IMPACT, vec![1, 2])]);
+        assert!(
+            events
+                .iter()
+                .all(|e| e.creator == attacker && e.target == target && e.objects == [attacker, target])
+        );
+    }
+
+    #[test]
+    fn reach_from_personal_spaces() {
+        let (mut world, _, attacker, target) = fight(1, 0);
+        let mut f = Functions::new(&mut world);
+        // No tables: both 0.35.
+        assert!((reach(&f, attacker, target) - 1.9).abs() < 1e-6);
+        f.data = Some(&Appearances);
+        // A human against a giant spider: 0.35 + 0.7 + 1.2.
+        assert!((reach(&f, attacker, target) - 2.25).abs() < 1e-6);
+    }
+}

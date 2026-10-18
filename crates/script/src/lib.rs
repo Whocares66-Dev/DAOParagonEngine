@@ -13,6 +13,7 @@
 //! The instructions come from core's decoder through the shim; [`Script::assemble`] lays out
 //! instructions by hand, for tests.
 
+mod attack;
 mod combat;
 mod commands;
 mod creature;
@@ -26,23 +27,29 @@ mod items;
 mod machine;
 mod objects;
 mod party;
+mod perception;
 mod plots;
 mod strings;
 mod value;
 mod world;
 
+pub use attack::{
+    ATTACK_IMPACT, AttackRecord, COMMAND_PENDING, DEFAULT_PER_SPACE, Hand, MELEE_REACH, RESULT_DEATHBLOW, RESULT_MISS,
+    Swing, TARGET_DESTROYED, attack_impact, attack_pending, per_space, reach,
+};
 pub use commands::{
     ATTACK, CLEARED, COMMAND_COMPLETE, CommandData, DEATHBLOW, FLY, INTERACT, JUMP_TO_LOCATION, JUMP_TO_OBJECT,
     Location, MOVE_AWAY_FROM_OBJECT, MOVE_TO_LOCATION, MOVE_TO_OBJECT, MOVE_TO_POINTS, PLAY_ANIMATION, SHEATHING,
     START_CONVERSATION, SUCCESSFUL, SWITCH_WEAPON_SETS, TURN, USE_ABILITY, USE_OBJECT, WAIT,
 };
 pub use decode::{Fields, op_of};
-pub use effects::EffectData;
+pub use effects::{DEATH_DELAY, EffectData, expire_effects, finish_death};
 pub use events::{Dispatched, EventData, Queued, Scripts, dispatch, run_event};
 pub use functions::{Functions, arity_of};
 pub use game::Data;
 pub use interface::Interface;
 pub use machine::{Error, Host, Instruction, Machine, Op, Pair, SavedState, Script};
+pub use perception::{APPEAR, DEFAULT_RANGE, DISAPPEAR, EYE_HEIGHT, HERO_RANGE, KEEP_RANGE, perceive};
 pub use plots::{FIRST_DEFINED, GET_PLOT, PlotData, PlotFlagData, SET_PLOT};
 pub use value::{Engine, Kind, OBJECT_INVALID, Value};
 pub use world::{Locals, Object, ObjectType, World};
