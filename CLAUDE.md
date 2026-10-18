@@ -44,7 +44,7 @@ scratch/            ignored: extracted files, screenshots
 .\tools\build.ps1 test -p daolib-sys           # the shim over this machine's install
 .\tools\build.ps1 run -p paragon -- lak303d    # a level, free camera: WASD, QE, right mouse
 .\tools\build.ps1 run -p paragon -- bhm100ar_tower_level_1   # an area: its level, placeables and creatures
-.	oolsuild.ps1 build -p paragon --features remote          # with the remote control (issue #16), on 127.0.0.1 when
+.\tools\build.ps1 build -p paragon --features remote          # with the remote control (issue #16), on 127.0.0.1 when
                                                                # PARAGON_REMOTE=<port> is set; tools/paragon_mcp.py drives it
 ```
 
