@@ -297,7 +297,7 @@ extern "C"
 
     // -- An area (.are; core's area::AreaOf): its level, its AREA_ID, and what it places, by kind
     // (0 creatures, 1 placeables, 2 waypoints, 3 stores, 4 stages, 5 triggers), each object's template, tag,
-    // place, turn (x, y, z, w), active flag and int variables.
+    // place, turn (x, y, z, w), active flag and variables (ints, floats, strings and resources).
     typedef struct dl_area_object
     {
         float at[3];
@@ -319,6 +319,11 @@ extern "C"
     uint32_t dl_area_object_var_count(const dl_area *area, uint32_t kind, uint32_t at);
     const char *dl_area_object_var_name(const dl_area *area, uint32_t kind, uint32_t at, uint32_t var);
     int dl_area_object_var_int(const dl_area *area, uint32_t kind, uint32_t at, uint32_t var, int64_t *out);
+    // A variable's type as written (1 int, 2 float, 3 string, 12 resource), its float, and its text
+    // (a string's or a resource's; null for one of another type).
+    uint8_t dl_area_object_var_type(const dl_area *area, uint32_t kind, uint32_t at, uint32_t var);
+    int dl_area_object_var_float(const dl_area *area, uint32_t kind, uint32_t at, uint32_t var, float *out);
+    const char *dl_area_object_var_text(const dl_area *area, uint32_t kind, uint32_t at, uint32_t var);
     int dl_area_placeable_state(const dl_area *area, uint32_t at, int32_t *out); // its InitialState
     // A creature's or placeable's (kind 0 or 1) own TeamId and Rank, which the area sets over its template's.
     int dl_area_object_team(const dl_area *area, uint32_t kind, uint32_t at, int32_t *team, int32_t *rank);

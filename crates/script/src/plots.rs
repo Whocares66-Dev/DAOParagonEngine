@@ -175,7 +175,7 @@ impl Functions<'_> {
     /// nothing), as the engine's RunScript and GetRunScriptReturnValue do.
     pub(crate) fn run_for_answer(&mut self, name: &str, caller: u32, event: EventData) -> Result<i32, String> {
         let scripts = self.scripts.as_deref_mut().ok_or("no scripts to run")?;
-        let stem = name.strip_suffix(".ncs").unwrap_or(name);
+        let stem = crate::functions::script_stem(name);
         let script = scripts.load(stem).ok_or_else(|| format!("no script {stem}"))?;
         let mut inner = Functions {
             world: &mut *self.world,

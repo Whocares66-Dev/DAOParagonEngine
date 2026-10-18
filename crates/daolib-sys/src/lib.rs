@@ -482,6 +482,9 @@ pub mod ffi {
         pub fn dl_area_object_var_count(area: *const Area, kind: u32, at: u32) -> u32;
         pub fn dl_area_object_var_name(area: *const Area, kind: u32, at: u32, var: u32) -> *const c_char;
         pub fn dl_area_object_var_int(area: *const Area, kind: u32, at: u32, var: u32, out: *mut i64) -> i32;
+        pub fn dl_area_object_var_type(area: *const Area, kind: u32, at: u32, var: u32) -> u8;
+        pub fn dl_area_object_var_float(area: *const Area, kind: u32, at: u32, var: u32, out: *mut f32) -> i32;
+        pub fn dl_area_object_var_text(area: *const Area, kind: u32, at: u32, var: u32) -> *const c_char;
         pub fn dl_area_placeable_state(area: *const Area, at: u32, out: *mut i32) -> i32;
         pub fn dl_area_object_team(area: *const Area, kind: u32, at: u32, team: *mut i32, rank: *mut i32) -> i32;
         pub fn dl_gff3_float(gff: *const Gff3, path: *const c_char, out: *mut f64) -> i32;
@@ -2335,6 +2338,11 @@ pub struct AreaObject {
     pub turn: [f32; 4],
     pub active: bool,
     pub vars: Vec<(String, i64)>,
+    /// The floats of its own VarTable (type 2).
+    pub floats: Vec<(String, f32)>,
+    /// The texts of its own VarTable: (name, type, text), type 3 a string and 12 a resource (a talk
+    /// trigger's TRIG_TALK_SPEAKER, an ambient trigger's AMBIENT_TARGET_FILTER).
+    pub texts: Vec<(String, u8, String)>,
     /// A placeable's InitialState; 0 for the other kinds.
     pub state: i32,
     /// A creature's or placeable's own TeamId and Rank, which the area sets over its template's;
@@ -2388,6 +2396,27 @@ impl Area {
                                     .then(|| (text(unsafe { ffi::dl_area_object_var_name(raw, kind, i, v) }), value))
                             })
                             .collect();
+                        let count = unsafe { ffi::dl_area_object_var_count(raw, kind, i) };
+                        let name = |v: u32| text(unsafe { ffi::dl_area_object_var_name(raw, kind, i, v) });
+                        let floats = (0..count)
+                            .filter_map(|v| {
+                                let mut value = 0f32;
+                                (unsafe { ffi::dl_area_object_var_float(raw, kind, i, v, &mut value) } != 0)
+                                    .then(|| (name(v), value))
+                            })
+                            .collect();
+                        let texts = (0..count)
+                            .filter_map(|v| {
+                                let p = unsafe { ffi::dl_area_object_var_text(raw, kind, i, v) };
+                                (!p.is_null()).then(|| {
+                                    (
+                                        name(v),
+                                        unsafe { ffi::dl_area_object_var_type(raw, kind, i, v) },
+                                        text(p),
+                                    )
+                                })
+                            })
+                            .collect();
                         let mut state = 0i32;
                         if kind == 1 {
                             unsafe { ffi::dl_area_placeable_state(raw, i, &mut state) };
@@ -2402,6 +2431,8 @@ impl Area {
                             turn: o.turn,
                             active: o.active != 0,
                             vars,
+                            floats,
+                            texts,
                             state,
                             team,
                         }

@@ -2307,6 +2307,8 @@ pub fn draw_made(
                         turn: Quat::from_rotation_z(o.facing.to_radians()),
                         active: o.active,
                         vars: Vec::new(),
+                        floats: Vec::new(),
+                        texts: Vec::new(),
                         team: None,
                         state: 0,
                     },
@@ -2732,9 +2734,7 @@ pub fn spawn_area(
                 }
                 None => o.script = t.script.clone(),
             }
-            for (name, value) in &t.placed.vars {
-                o.locals.ints.insert(name.clone(), *value as i32);
-            }
+            t.placed.set_vars(&mut o.locals);
         }
         if t.outline.len() >= 3 {
             outlines.push((id, t.outline.clone()));
@@ -2856,9 +2856,7 @@ pub fn spawn_area(
             o.state.extend(t.state);
             // Its Appearance, for its state controller (paragon-script's objects.rs).
             o.appearance = t.appearance.unwrap_or(0);
-            for (name, value) in &placed.vars {
-                o.locals.ints.insert(name.clone(), *value as i32);
-            }
+            placed.set_vars(&mut o.locals);
         }
         if !world.0.get(object).is_some_and(|o| o.active) {
             d.commands.entity(entity).insert(Visibility::Hidden);
@@ -2922,6 +2920,11 @@ pub fn spawn_area(
                     d.commands
                         .entity(entity)
                         .insert(crate::dialogue::Dialog(t.dialog.clone()));
+                    // sf-creatures (#18): kept with the object too, as CreateObject keeps a made
+                    // one's, so that it is drawn with it in another area (draw_made): the camp's
+                    // recruits in the Wilds, where pre200pt_dying_soldier's UT_Talk(oJory, oPC)
+                    // found none.
+                    o.strings.insert("dialog", t.dialog.clone());
                     // sf-creatures: HasConversation's answer, as a placeable's.
                     o.state.insert("has_conversation", 1);
                 }
@@ -2938,9 +2941,7 @@ pub fn spawn_area(
                     o.creature.perception_range = range as f32;
                 }
             }
-            for (name, value) in &placed.vars {
-                o.locals.ints.insert(name.clone(), *value as i32);
-            }
+            placed.set_vars(&mut o.locals);
             // Its own TeamId and Rank over its template's.
             if let Some((team, rank)) = placed.team {
                 o.state.insert("team", team);

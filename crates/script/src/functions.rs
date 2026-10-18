@@ -51,7 +51,7 @@ impl<'a> Functions<'a> {
             .scripts
             .as_deref_mut()
             .ok_or("HandleEvent with no scripts to run")?;
-        let stem = name.strip_suffix(".ncs").unwrap_or(name);
+        let stem = script_stem(name);
         let script = scripts
             .load(stem)
             .ok_or_else(|| format!("HandleEvent: no script {name}"))?;
@@ -145,6 +145,21 @@ fn arity(command: u16) -> Option<u8> {
         224 => 0,                   // GetModule
         _ => return None,
     })
+}
+
+/// A script named as the scripts name one (HandleEvent's resource, SetEventScript's, a plot's
+/// script), without its extension: ".ncs", or ".nss", as sp_module_item_acq's
+/// RESOURCE_SCRIPT_PRE_ITEM_ACQUIRED (R"preev_item_acquired.nss") names the prelude's handler for
+/// the darkspawn blood and the treaties (sf-creatures, #18; inferred: the exe's resource lookup
+/// is not read, but the game runs that handler, so the source's extension names the compiled
+/// script).
+pub(crate) fn script_stem(name: &str) -> &str {
+    let lower = name.to_ascii_lowercase();
+    if lower.ends_with(".ncs") || lower.ends_with(".nss") {
+        &name[..name.len() - 4]
+    } else {
+        name
+    }
 }
 
 /// The arguments a script function takes, by its declaration in script.ldf, from whichever
@@ -267,7 +282,7 @@ impl Host for Functions<'_> {
                     .scripts
                     .as_deref_mut()
                     .ok_or("Deprecated_ExecuteScript with no scripts to run")?;
-                let stem = name.strip_suffix(".ncs").unwrap_or(&name);
+                let stem = script_stem(&name);
                 let script = scripts
                     .load(stem)
                     .ok_or_else(|| format!("Deprecated_ExecuteScript: no script {name}"))?;
@@ -748,6 +763,66 @@ mod tests {
         assert_eq!(done.log, ["3", "14"]);
         let next = world.start_next(creature).unwrap();
         assert_eq!((next.kind, next.floats.as_slice()), (13, &[2.5][..]));
+    }
+
+    /// sf-creatures (#18): a tag both areas use finds the one in the hero's area first, the
+    /// other after it.
+    #[test]
+    fn a_tag_found_in_the_heros_area_first() {
+        let mut world = World::default();
+        let day = world.add(ObjectType::Area, "pre100ar_kings_camp", "", world.module(), [0.0; 3]);
+        let night = world.add(
+            ObjectType::Area,
+            "pre100ar_kings_camp_night",
+            "",
+            world.module(),
+            [0.0; 3],
+        );
+        let by_day = world.add(ObjectType::Creature, "pre100cr_duncan", "", day, [0.0; 3]);
+        let by_night = world.add(ObjectType::Creature, "pre100cr_duncan", "", night, [0.0; 3]);
+        let hero = world.hero();
+        world.get_mut(hero).unwrap().area = day;
+        assert_eq!(world.by_tag("PRE100CR_DUNCAN", 0), Some(by_day));
+        world.get_mut(hero).unwrap().area = night;
+        assert_eq!(world.by_tag("pre100cr_duncan", 0), Some(by_night));
+        assert_eq!(world.by_tag("pre100cr_duncan", 1), Some(by_day));
+        assert_eq!(world.by_tag("pre100cr_duncan", 2), None);
+    }
+
+    #[test]
+    fn a_script_named_with_its_extension() {
+        assert_eq!(script_stem("preev_item_acquired.nss"), "preev_item_acquired");
+        assert_eq!(script_stem("aoe_test.NCS"), "aoe_test");
+        assert_eq!(script_stem("creature_core"), "creature_core");
+    }
+
+    /// sf-creatures (#18): a move made with bDeactivateAtEnd (UT_ExitDestroy's) leaves its mover
+    /// inactive where it arrives, its queue dropped; one without, or one that fails, does not.
+    #[test]
+    fn a_move_that_deactivates_at_its_end() {
+        let mut world = World::default();
+        let squirrel = world.add(ObjectType::Creature, "pre200cr_squirrel", "", world.module(), [0.0; 3]);
+        let move_to = |deactivate: i32| crate::commands::CommandData {
+            kind: crate::commands::MOVE_TO_LOCATION,
+            ints: vec![1, deactivate],
+            location: Some(crate::commands::Location::default()),
+            ..crate::commands::CommandData::default()
+        };
+        world.add_command(squirrel, move_to(0));
+        world.start_next(squirrel);
+        world.complete(squirrel, crate::commands::SUCCESSFUL);
+        assert!(world.get(squirrel).unwrap().active);
+        world.add_command(squirrel, move_to(1));
+        world.start_next(squirrel);
+        world.complete(squirrel, -4);
+        assert!(world.get(squirrel).unwrap().active);
+        world.add_command(squirrel, move_to(1));
+        world.add_command(squirrel, move_to(0));
+        world.start_next(squirrel);
+        world.complete(squirrel, crate::commands::SUCCESSFUL);
+        let o = world.get(squirrel).unwrap();
+        assert!(!o.active);
+        assert!(o.commands.is_empty() && o.current.is_none());
     }
 
     #[test]

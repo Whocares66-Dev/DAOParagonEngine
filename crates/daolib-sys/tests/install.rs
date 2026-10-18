@@ -270,3 +270,39 @@ fn a_merged_tables_rows_columns_and_hashed_cells() {
     assert!(index.worksheet_rows(-5).is_err());
     assert!(index.worksheet_cell_hashed(1, abilities[0], 0x1234_5678).is_err());
 }
+
+/// sf-creatures (#18): an area's objects' own VarTables carry strings and floats as well as ints:
+/// the king's camp's vet talk trigger (a gen00tr_talk) names its speaker, and the ambient trigger
+/// at Duncan's fire its target and its frequency.
+#[test]
+fn an_area_objects_own_strings_and_floats() {
+    let Some(game) = game() else { return };
+    let cache = std::env::temp_dir().join("paragon-index");
+    let index = Index::build(&game, None, Some(&cache)).expect("index");
+    let area = daolib_sys::Area::parse(&index.read("pre100ar_kings_camp.are").expect("are")).expect("parse are");
+    let vet = area
+        .triggers
+        .iter()
+        .find(|t| t.object.tag == "pre100tr_vet_talk")
+        .expect("the vet's talk trigger");
+    assert!(
+        vet.object
+            .texts
+            .contains(&("TRIG_TALK_SPEAKER".to_owned(), 3, "pre100cr_vet".to_owned()))
+    );
+    let fire = area
+        .triggers
+        .iter()
+        .find(|t| t.object.tag == "gentr_ambient_duncan")
+        .expect("the ambient trigger at Duncan's fire");
+    assert!(
+        fire.object
+            .floats
+            .contains(&("AMBIENT_ANIM_FREQ_OVERRIDE".to_owned(), -1.0))
+    );
+    assert!(
+        fire.object
+            .vars
+            .contains(&("AMBIENT_ANIM_PATTERN_OVERRIDE".to_owned(), 70))
+    );
+}

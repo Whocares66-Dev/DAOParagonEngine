@@ -154,6 +154,15 @@ impl World {
     pub fn complete(&mut self, object: u32, status: i32) {
         let Some(o) = self.get_mut(object) else { return };
         let Some(done) = o.current.take() else { return };
+        // sf-creatures (#18): CommandMoveToLocation's bDeactivateAtEnd (its int 1): the mover is
+        // made inactive where it arrives, its queue cleared as SetObjectActive(FALSE) clears it.
+        // UT_ExitDestroy leaves by it (the Wilds' first squirrel, pre200tr_squirrel_run; the
+        // camp's gossips). Inferred from script.ldf's signature: the exe's arrival (0x0066F080's
+        // command carried out) is not read.
+        if status == SUCCESSFUL && done.kind == MOVE_TO_LOCATION && done.ints.get(1).is_some_and(|d| *d != 0) {
+            o.active = false;
+            o.commands.clear();
+        }
         self.command_completed(object, &done, status);
     }
 
@@ -808,7 +817,7 @@ impl Functions<'_> {
             122 => {
                 let object = m.pop_object()?;
                 let script = m.pop_string()?;
-                let stem = script.strip_suffix(".ncs").unwrap_or(&script).to_owned();
+                let stem = crate::functions::script_stem(&script).to_owned();
                 if let Some(o) = self.world.get_mut(object) {
                     o.script = stem;
                 }

@@ -19,6 +19,11 @@ pub struct Placed {
     pub active: bool,
     /// The ints of its own VarTable, which the area sets over its template's.
     pub vars: Vec<(String, i64)>,
+    /// sf-creatures (#18): the floats and texts of its own VarTable ((name, type, text): 3 a
+    /// string, 12 a resource), which the area sets over its template's as it does the ints: the
+    /// camp's vet talk trigger is a gen00tr_talk whose TRIG_TALK_SPEAKER, pre100cr_vet, is its own.
+    pub floats: Vec<(String, f32)>,
+    pub texts: Vec<(String, u8, String)>,
     /// A creature's or placeable's own TeamId and Rank, which the area sets over its template's
     /// (the plots find a team by GetTeam: the Fade's spirit wolves are team 4 here, -1 in their
     /// template).
@@ -28,6 +33,23 @@ pub struct Placed {
 }
 
 impl Placed {
+    /// Its own VarTable set over a template's variables: ints, floats, strings and resources.
+    pub fn set_vars(&self, locals: &mut paragon_script::Locals) {
+        for (name, value) in &self.vars {
+            locals.ints.insert(name.clone(), *value as i32);
+        }
+        for (name, value) in &self.floats {
+            locals.floats.insert(name.clone(), *value);
+        }
+        for (name, kind, value) in &self.texts {
+            if *kind == 12 {
+                locals.resources.insert(name.clone(), value.clone());
+            } else {
+                locals.strings.insert(name.clone(), value.clone());
+            }
+        }
+    }
+
     /// An int of its own VarTable, else of its template's (`<template>.<extension>`).
     pub fn var(&self, install: &Index, extension: &str, name: &str) -> Option<i64> {
         self.vars
@@ -83,6 +105,8 @@ impl From<&daolib_sys::AreaObject> for Placed {
             turn: Quat::from_xyzw(x, y, z, w).normalize(),
             active: o.active,
             vars: o.vars.clone(),
+            floats: o.floats.clone(),
+            texts: o.texts.clone(),
             team: o.team,
             state: o.state,
         }

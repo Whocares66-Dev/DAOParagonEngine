@@ -161,6 +161,14 @@ fn change_area(world: &mut World) {
                     o.commands.clear();
                     o.current = None;
                 }
+                // sf-creatures (#18): placed, so that a member already drawn (one the area itself
+                // places, entered again: the camp's Alistair, Daveth and Jory back from the Wilds,
+                // drawn by spawn_area where the script world had them, in the area left) is moved
+                // to its slot rather than its old place copied back from its entity
+                // (places_to_world).
+                if !script.0.placed.contains(&member) {
+                    script.0.placed.push(member);
+                }
             }
         }
     }

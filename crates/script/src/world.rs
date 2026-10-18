@@ -529,15 +529,21 @@ impl World {
     }
 
     /// The `nth` object (from 0) with a tag, in the order they were added; tags compare without
-    /// case, as the toolset's do.
+    /// case, as the toolset's do. sf-creatures (#18): those in the hero's area come first. The
+    /// game lets an area list's objects go when the party moves to another list's area, so its
+    /// GetObjectByTag does not find them; Paragon keeps every area visited (transition.rs), and
+    /// the king's camp by night (pre100ar_kings_camp_night) has its own Duncan, archers and
+    /// guards under the day camp's tags, which a first-added-first order would find instead
+    /// (inferred: the exe's tag search and the lists' unloading are not read).
     pub fn by_tag(&self, tag: &str, nth: usize) -> Option<u32> {
-        let mut found: Vec<u32> = self
+        let here = self.get(self.hero).map(|h| h.area);
+        let mut found: Vec<(bool, u32)> = self
             .objects
             .values()
             .filter(|o| o.tag.eq_ignore_ascii_case(tag))
-            .map(|o| o.id)
+            .map(|o| (Some(o.area) != here, o.id))
             .collect();
         found.sort_unstable();
-        found.get(nth).copied()
+        found.get(nth).map(|&(_, id)| id)
     }
 }

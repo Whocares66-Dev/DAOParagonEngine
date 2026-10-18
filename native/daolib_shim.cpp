@@ -1647,6 +1647,33 @@ extern "C"
         return 1;
     }
 
+    uint8_t dl_area_object_var_type(const dl_area *area, uint32_t kind, uint32_t at, uint32_t var)
+    {
+        const auto *placed = area->Object(kind, at);
+        return placed && var < placed->variables.size() ? placed->variables[var].type : 0;
+    }
+
+    int dl_area_object_var_float(const dl_area *area, uint32_t kind, uint32_t at, uint32_t var, float *out)
+    {
+        const auto *placed = area->Object(kind, at);
+        if (!placed || var >= placed->variables.size())
+            return 0;
+        const auto *value = std::get_if<float>(&placed->variables[var].value);
+        if (!value)
+            return 0;
+        *out = *value;
+        return 1;
+    }
+
+    const char *dl_area_object_var_text(const dl_area *area, uint32_t kind, uint32_t at, uint32_t var)
+    {
+        const auto *placed = area->Object(kind, at);
+        if (!placed || var >= placed->variables.size())
+            return nullptr;
+        const auto *value = std::get_if<std::string>(&placed->variables[var].value);
+        return value ? value->c_str() : nullptr;
+    }
+
     int dl_area_trigger(const dl_area *area, uint32_t at, int32_t *kind, const char **script)
     {
         if (at >= area->area.triggers.size())
