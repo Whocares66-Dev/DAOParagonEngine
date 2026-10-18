@@ -18,6 +18,11 @@ pub trait Data {
     fn plot(&self, _plot: &str) -> Option<std::sync::Arc<crate::plots::PlotData>> {
         None
     }
+    /// A placeable's state controller row for a state (placeable_types' StateController table, by
+    /// the placeable's appearance): Action0, Success0, Success0a, Action1, Success1, Success1a.
+    fn placeable_state(&self, _appearance: i32, _state: i32) -> Option<[i32; 6]> {
+        None
+    }
     fn m2da_float(&self, table: i32, column: &str, row: i32, file: &str) -> Option<f32>;
     fn m2da_string(&self, table: i32, column: &str, row: i32, file: &str) -> Option<String>;
     /// A string of the talk table by its id (`GetStringByStringId`); none where there is no
@@ -57,6 +62,30 @@ pub trait Data {
     fn creature_items(&self, _resref: &str) -> Option<crate::items::TemplateItems> {
         None
     }
+    /// A creature's or placeable's template (`<resref>.utc`, `<resref>.utp`, its extension given)
+    /// as `CreateObject` reads it, as an area's spawn reads a placed one; none where there is no
+    /// such template.
+    fn object_template(&self, _resref: &str) -> Option<ObjectTemplate> {
+        None
+    }
+}
+
+/// What an object takes of its template when it is made (`CreateObject`; an area's spawn reads
+/// the same fields of a placed one): its tag, its EventScript, its VarTable, its state (GroupId,
+/// TeamId, Rank, Plot, Immortal, ... as creature.rs keys them), its abilities (TalentList,
+/// SpellList, SkillList), its perception range (ranges.gda's PrimaryRange at its PerceptionClass),
+/// its appearance (apr_base's row, a creature's) and its conversation.
+#[derive(Clone, Debug, Default)]
+pub struct ObjectTemplate {
+    pub tag: String,
+    pub script: String,
+    pub locals: crate::world::Locals,
+    pub state: Vec<(&'static str, i32)>,
+    pub abilities: Vec<i32>,
+    pub perception_range: Option<f32>,
+    pub appearance: i32,
+    /// Its DialogResRef; empty for none.
+    pub dialog: String,
 }
 
 /// Functions whose systems Paragon does not have yet (sound, ...), by number and argument

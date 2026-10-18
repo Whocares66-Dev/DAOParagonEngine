@@ -85,6 +85,7 @@ fn cross_triggers(
 /// E: the nearest placeable within 2.5 m is used.
 fn use_key(
     keys: Res<ButtonInput<KeyCode>>,
+    install: Res<crate::level::Install>,
     mut world: ResMut<ScriptWorld>,
     usable: Query<&ScriptObject, With<Usable>>,
     cameras: Query<&GlobalTransform, With<Camera3d>>,
@@ -111,19 +112,28 @@ fn use_key(
             world
                 .0
                 .get(o.0)
+                // sf-objects: an inactive placeable (made hidden, level.rs) is not used.
+                .filter(|p| p.active)
                 .map(|p| (o.0, Vec2::new(p.position[0], p.position[1]).distance(from)))
         })
         .filter(|(_, d)| *d < 2.5)
         .min_by(|a, b| a.1.total_cmp(&b.1));
     match nearest {
-        Some((object, _)) => use_object(&mut world, object, hero),
+        Some((object, _)) => use_object(&mut world, &install.0, object, hero),
         None => info!("nothing to use within 2.5 m"),
     }
 }
 
 /// A placeable used by `user`: a use-object order, as a click gives it (what the user was doing
-/// cleared), carried out by its walk to the placeable and EVENT_TYPE_USE to its script.
-pub fn use_object(world: &mut ScriptWorld, object: u32, user: u32) {
+/// cleared), carried out by its walk to the placeable and EVENT_TYPE_USE to its script. The order's
+/// action (the command's int 0, which GetPlaceableAction reads as the use begins) is the one the
+/// placeable's state controller offers for its state (`placeable_action`).
+pub fn use_object(world: &mut ScriptWorld, install: &daolib_sys::Index, object: u32, user: u32) {
+    let action = world
+        .0
+        .get(object)
+        .and_then(|o| placeable_action(install, &o.resref, o.state.get("placeable_state").copied().unwrap_or(0)))
+        .unwrap_or(0);
     // The order runs EVENT_TYPE_PLACEABLE_ONCLICK (78) at once on the user's own script, object 0
     // the placeable (lib-agent-2's reading of Orders::UseObject).
     let mut click = paragon_script::EventData::new(78);
@@ -141,10 +151,28 @@ pub fn use_object(world: &mut ScriptWorld, object: u32, user: u32) {
         user,
         paragon_script::CommandData {
             kind: paragon_script::USE_OBJECT,
-            ints: vec![0],
+            ints: vec![action],
             objects: vec![object],
             ..paragon_script::CommandData::default()
         },
     );
     info!("use order: {}", world.0.get(object).map_or("?", |o| o.tag.as_str()));
+}
+
+/// A placeable's use action in a state, by its template (sf-objects; see `use_object`).
+fn placeable_action(install: &daolib_sys::Index, resref: &str, state: i32) -> Option<i32> {
+    let file = install
+        .read(&format!("{resref}.utp"))
+        .and_then(|b| daolib_sys::Gff3::parse(&b))
+        .ok()?;
+    let appearance = file.int("Appearance")? as i32;
+    let controller = install
+        .table_cell("placeable_types.gda", appearance, "StateController")
+        .ok()?
+        .text()?
+        .to_ascii_lowercase();
+    install
+        .table_number(&format!("{controller}.gda"), state, "Action0")
+        .ok()
+        .map(|a| a as i32)
 }

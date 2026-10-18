@@ -2191,6 +2191,12 @@ pub fn draw_made(
             });
             let (entity, built) = d.draw_creature(&placed, look.as_ref());
             d.animate_creature(entity, &placed, &built);
+            // sf-objects: its conversation, as CreateObject read it from its template.
+            if let Some(dialog) = world.0.get(id).and_then(|o| o.strings.get("dialog")) {
+                d.commands
+                    .entity(entity)
+                    .insert(crate::dialogue::Dialog(dialog.clone()));
+            }
             entity
         } else {
             match d.draw_placeable(&placed) {
@@ -2565,7 +2571,10 @@ pub fn spawn_area(
         root,
     };
     let (mut placeables, mut drawn) = (0, 0);
-    for (i, placed) in area.placeables.iter().filter(|p| p.active).enumerate() {
+    // sf-objects: the inactive too, hidden (show_active), as creatures are: a script wakes them with
+    // SetObjectActive (the Fade's exit, bhm600ip_exit_fade, by bhm600pt_harrowing's
+    // DEMON_FIGHTS_MOUSE_ENDING).
+    for (i, placed) in area.placeables.iter().enumerate() {
         if crate::area::placeable_model(&install.0, &placed.template).is_none() {
             warn!("placeable {}: no model", placed.template);
             continue;
@@ -2590,6 +2599,9 @@ pub fn spawn_area(
             )
         });
         made.insert((3, i), object);
+        if let (None, Some(o)) = (again, world.0.get_mut(object)) {
+            o.active = placed.active;
+        }
         if again.is_some() {
         } else if let (Some(o), Some(t)) = (
             world.0.get_mut(object),
@@ -2598,9 +2610,14 @@ pub fn spawn_area(
             o.script = t.script;
             o.locals = t.locals;
             o.state.extend(t.state);
+            // Its Appearance, for its state controller (paragon-script's objects.rs).
+            o.appearance = t.appearance.unwrap_or(0);
             for (name, value) in &placed.vars {
                 o.locals.ints.insert(name.clone(), *value as i32);
             }
+        }
+        if !world.0.get(object).is_some_and(|o| o.active) {
+            d.commands.entity(entity).insert(Visibility::Hidden);
         }
         d.commands
             .entity(entity)

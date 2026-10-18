@@ -172,11 +172,30 @@ impl Functions<'_> {
                 let has = self.world.get(o).is_some_and(|o| o.abilities.contains(&ability));
                 m.push(Value::Int(has.into()));
             }
+            725 => {
+                // Engine_SetModalAbilityGUI: the modal ability switched on or off, as the upkeep
+                // effect's apply and removal (effect_upkeep_h) say. Inferred: that the state
+                // IsModalAbilityActive reads is the one this sets (script.ldf names each in the
+                // other's @sa; the exe's store is not read).
+                let o = m.pop_object()?;
+                let ability = m.pop_int()?;
+                let on = m.pop_int()? != 0;
+                if let Some(o) = self.world.get_mut(o) {
+                    if on {
+                        o.creature.modal.insert(ability);
+                    } else {
+                        o.creature.modal.remove(&ability);
+                    }
+                }
+            }
             726 => {
-                // A modal ability (a sustained one) switched on: none is, abilities not being used yet.
-                m.pop_object()?;
-                m.pop_int()?;
-                m.push(Value::Int(0));
+                // IsModalAbilityActive: as Engine_SetModalAbilityGUI set it. Without it the AI
+                // switches a modal ability on again each time it may (the Rage demon's
+                // MONSTER_AURA_FIRE, 90151, every frame).
+                let o = m.pop_object()?;
+                let ability = m.pop_int()?;
+                let on = self.world.get(o).is_some_and(|o| o.creature.modal.contains(&ability));
+                m.push(Value::Int(on.into()));
             }
             253 => {
                 let o = m.pop_object()?;
@@ -308,6 +327,7 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         37 | 466 => 2,        // GetDistanceBetween, GetGroupHostility
         252 => 2,             // HasAbility
         253 => 3,             // AddAbility
+        725 => 3,             // Engine_SetModalAbilityGUI
         726 => 2,             // IsModalAbilityActive
         433 => 6,             // GetNearestObject
         434 => 3,             // GetNearestObjectToLocation
@@ -329,6 +349,20 @@ mod tests {
     use crate::combat::tests::call;
     use crate::value::Value::{Int as I, Object as O};
     use crate::world::{ObjectType, World};
+
+    #[test]
+    fn a_modal_ability_switched_on_and_off() {
+        // Engine_SetModalAbilityGUI(creature, ability, on), as the upkeep effect's apply and
+        // removal call it; IsModalAbilityActive reads it (the Rage demon's MONSTER_AURA_FIRE).
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", w.module(), [0.0; 3]);
+        assert_eq!(call(&mut w, c, 726, &[O(c), I(90151)]), [I(0)]);
+        call(&mut w, c, 725, &[O(c), I(90151), I(1)]);
+        assert_eq!(call(&mut w, c, 726, &[O(c), I(90151)]), [I(1)]);
+        assert_eq!(call(&mut w, c, 726, &[O(c), I(90152)]), [I(0)]);
+        call(&mut w, c, 725, &[O(c), I(90151), I(0)]);
+        assert_eq!(call(&mut w, c, 726, &[O(c), I(90151)]), [I(0)]);
+    }
 
     #[test]
     fn class_ranks_reaction_and_tracking() {

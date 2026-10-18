@@ -144,6 +144,9 @@ pub struct TemplateScript {
     /// SkillList's SkillIDs, each of which the exe's template load gives it (0x0071ECD0, the list
     /// and field by the ability's kind, 1 talent, 2 spell, 3 skill, each added by 0x0071EAC0).
     pub abilities: Vec<i32>,
+    /// Its Appearance: a placeable's row of placeable_types (m2da 93), which names its state
+    /// controller.
+    pub appearance: Option<i32>,
 }
 
 /// A template's script, VarTable and state (`<template>.<extension>`): each variable as (name,
@@ -186,6 +189,7 @@ pub fn template_script(install: &Index, template: &str) -> Option<TemplateScript
         state,
         dialog: file.text("DialogResRef").unwrap_or_default(),
         perception_class: file.int("PerceptionClass").map(|v| v as i32),
+        appearance: file.int("Appearance").map(|v| v as i32),
         abilities: [
             ("TalentList", "TalentNumber"),
             ("SpellList", "SpellNumber"),

@@ -432,6 +432,9 @@ extern "C"
     // 0xFFFFFFFF for none).
     int dl_conversation_line_play(const dl_conversation *conversation, uint32_t at, uint8_t *ambient, uint8_t *no_vo,
                                   uint8_t *revert, uint32_t *animation);
+    // The line's Visibility (12206) as the file has it: 0 always offered, 1 once in a conversation, 2
+    // once in a game (the engine's IsLineAvailable, 0x007F05B0 and 0x007F0C80); 0 where there is none.
+    int32_t dl_conversation_line_visibility(const dl_conversation *conversation, uint32_t at);
     uint32_t dl_conversation_child_count(const dl_conversation *conversation, uint32_t at);
     uint32_t dl_conversation_child(const dl_conversation *conversation, uint32_t at, uint32_t child);
     uint32_t dl_conversation_start_count(const dl_conversation *conversation);

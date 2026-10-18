@@ -202,6 +202,7 @@ impl Functions<'_> {
                 if let Some(o) = self.world.get_mut(object) {
                     o.facing = facing;
                 }
+                self.world.place(object);
             }
             21 => {
                 let object = m.pop_object()?;
@@ -246,6 +247,7 @@ impl Functions<'_> {
                 if let Some(o) = self.world.get_mut(object) {
                     (o.area, o.position, o.facing) = (l.area, l.position, l.facing);
                 }
+                self.world.place(object);
             }
             459 => {
                 let l = self.pop_location(m)?;

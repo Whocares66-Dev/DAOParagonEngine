@@ -454,6 +454,28 @@ impl<'a> InstallData<'a> {
 }
 
 impl paragon_script::Data for InstallData<'_> {
+    /// A placeable state controller's row: placeable_types' StateController names the table
+    /// (statecnt_door, ...), read by its file as the exe reads it by name.
+    fn placeable_state(&self, appearance: i32, state: i32) -> Option<[i32; 6]> {
+        let name = self.install.worksheet_cell(93, appearance, "StateController").ok()?;
+        let table = format!("{}.gda", name.text()?.to_ascii_lowercase());
+        let cell = |column: &str| {
+            self.install
+                .table_cell(&table, state, column)
+                .ok()
+                .and_then(|c| c.number())
+                .map(|n| n as i32)
+        };
+        Some([
+            cell("Action0")?,
+            cell("Success0")?,
+            cell("Success0a")?,
+            cell("Action1")?,
+            cell("Success1")?,
+            cell("Success1a")?,
+        ])
+    }
+
     fn plot(&self, plot: &str) -> Option<Arc<paragon_script::PlotData>> {
         crate::plots::plot(self.install, plot)
     }
@@ -514,6 +536,52 @@ impl paragon_script::Data for InstallData<'_> {
 
     fn m2da_columns(&self, table: i32) -> Option<i32> {
         i32::try_from(self.install.worksheet_columns(table).ok()?.len()).ok()
+    }
+
+    // -- Objects' templates (paragon-script's CreateObject; added for runtime-created objects).
+
+    /// A `.utc`'s or `.utp`'s script, VarTable, state, abilities and conversation as an area's
+    /// spawn reads them (area.rs's `template_script`), with its Tag, its appearance (a creature's
+    /// Appearance Data/Appearance_Type, a placeable's Appearance) and its perception range
+    /// (ranges.gda's PrimaryRange at its PerceptionClass); a creature's `humanoid` state as
+    /// level.rs gives a placed one (apr_base's ModelType starting with P).
+    fn object_template(&self, resref: &str) -> Option<paragon_script::ObjectTemplate> {
+        let t = crate::area::template_script(self.install, resref)?;
+        let file = self
+            .install
+            .read(resref)
+            .and_then(|b| daolib_sys::Gff3::parse(&b))
+            .ok()?;
+        let creature = resref.ends_with(".utc");
+        let appearance = if creature {
+            file.int("Appearance Data/Appearance_Type")
+                .or_else(|| file.int("Appearance"))
+        } else {
+            file.int("Appearance")
+        }
+        .map_or(0, |v| v as i32);
+        let mut state = t.state;
+        if creature && appearance > 0 {
+            let humanoid = self
+                .install
+                .table_cell("apr_base.gda", appearance, "ModelType")
+                .ok()
+                .and_then(|c| c.text().map(|t| t.to_ascii_lowercase().starts_with('p')));
+            state.push(("humanoid", humanoid.unwrap_or(false).into()));
+        }
+        Some(paragon_script::ObjectTemplate {
+            tag: file.text("Tag").unwrap_or_default(),
+            script: t.script,
+            locals: t.locals,
+            state,
+            abilities: t.abilities,
+            perception_range: t
+                .perception_class
+                .and_then(|c| self.install.worksheet_cell(134, c, "PrimaryRange").ok()?.number())
+                .map(|r| r as f32),
+            appearance,
+            dialog: t.dialog,
+        })
     }
 
     // -- Items' templates (paragon-script's items.rs).
@@ -2065,13 +2133,26 @@ fn test_move(mut world: ResMut<ScriptWorld>, time: Res<Time>, mut done: Local<bo
 }
 
 /// Each creature's place and facing into the script world, as it moves (GetPosition, GetLocation,
-/// the nearest objects).
-fn places_to_world(mut world: ResMut<ScriptWorld>, creatures: Query<(&ScriptObject, &Transform)>) {
-    for (object, at) in &creatures {
-        if let Some(o) = world.0.get_mut(object.0) {
-            o.position = at.translation.to_array();
-            o.facing = at.rotation.to_euler(EulerRot::ZYX).0.to_degrees();
+/// the nearest objects); first, a creature a script placed or turned (SetPosition, SetFacing, ...:
+/// the world's `placed`) is moved there, so the script's place is not lost to the drawn one (#22:
+/// Mouse's human form set where the mouse is, bhm600cr_mouse's EVENT_TYPE_DIALOGUE).
+fn places_to_world(
+    mut world: ResMut<ScriptWorld>,
+    mut creatures: Query<(&ScriptObject, &mut Transform, Option<&mut crate::level::Walker>)>,
+) {
+    let placed = std::mem::take(&mut world.0.placed);
+    for (object, mut at, walker) in &mut creatures {
+        let Some(o) = world.0.get_mut(object.0) else { continue };
+        if placed.contains(&object.0) {
+            at.translation = Vec3::from_array(o.position);
+            at.rotation = Quat::from_rotation_z(o.facing.to_radians());
+            if let Some(mut walker) = walker {
+                walker.facing = o.facing.to_radians();
+            }
+            continue;
         }
+        o.position = at.translation.to_array();
+        o.facing = at.rotation.to_euler(EulerRot::ZYX).0.to_degrees();
     }
 }
 

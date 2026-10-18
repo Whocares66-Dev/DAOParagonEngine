@@ -44,7 +44,12 @@ impl Plugin for ParagonRemotePlugin {
                 .with_method_main("paragon/trace", trace)
                 .with_method_main("paragon/chargen", chargen)
                 .with_method_main("paragon/object", object)
-                .with_method_main("paragon/use", use_placeable),
+                .with_method_main("paragon/use", use_placeable)
+                // sf-valor: debug switches for driving a fight past what a test needs to see.
+                .with_method_main("paragon/immortal", immortal)
+                .with_method_main("paragon/plot", plot)
+                // sf-objects: a creature property set, for testing.
+                .with_method_main("paragon/property", property),
             RemoteHttpPlugin::default().with_port(port),
         ));
     }
@@ -499,6 +504,9 @@ fn object_json(world: &World, id: u32) -> Value {
         "strings": o.locals.strings,
         "properties": properties,
         "abilities": abilities,
+        // sf-objects: its perception list and modal abilities on (paragon-script's combat.rs).
+        "perceived": o.creature.perceived,
+        "modal": o.creature.modal,
         "effects": o.effects.len(),
         // Items (paragon-script's items.rs): equipped by slot, the backpack, each by id and
         // template; an item's own holder and stack.
@@ -524,9 +532,37 @@ fn use_placeable(In(params): In<Option<Value>>, world: &mut World) -> BrpResult 
         .and_then(Value::as_str)
         .ok_or_else(|| bad("use wants a tag"))?;
     let object = object_of(world, tag)?;
+    let install = world.resource::<crate::level::Install>().0.clone();
     let mut script = world.resource_mut::<ScriptWorld>();
     let hero = script.0.hero();
-    crate::interact::use_object(&mut script, object, hero);
+    crate::interact::use_object(&mut script, &install, object, hero);
+    Ok(json!({ "object": object }))
+}
+
+/// sf-objects: sets a creature's property (properties.gda's row) of a value type (1 total, 2
+/// base, 3 current, 4 modifier) as SetCreatureProperty would, for testing a fight's end: `tag`
+/// or `id`, `property`, `kind`, `value`.
+fn property(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let object = match param(&params, "id").and_then(Value::as_u64) {
+        Some(id) => id as u32,
+        None => object_of(
+            world,
+            param(&params, "tag")
+                .and_then(Value::as_str)
+                .ok_or_else(|| bad("property wants a tag or an id"))?,
+        )?,
+    };
+    let int = |name: &str| param(&params, name).and_then(Value::as_i64).map(|v| v as i32);
+    let (Some(property), Some(kind)) = (int("property"), int("kind")) else {
+        return Err(bad("property wants `property` and `kind`"));
+    };
+    let value = param(&params, "value")
+        .and_then(Value::as_f64)
+        .ok_or_else(|| bad("property wants a value"))? as f32;
+    let mut script = world.resource_mut::<ScriptWorld>();
+    if let Some(o) = script.0.get_mut(object) {
+        o.properties.insert((property, kind), value);
+    }
     Ok(json!({ "object": object }))
 }
 
@@ -539,4 +575,50 @@ fn trace(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         .map(|(n, line)| json!({ "n": n, "line": line }))
         .collect();
     Ok(json!({ "lines": lines, "last": trace.last() }))
+}
+
+/// sf-valor, debug: an object made immortal or not (its `Immortal`, as `SetImmortal` sets it:
+/// the damage scripts keep its health from falling below 1).
+fn immortal(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let tag = param(&params, "tag")
+        .and_then(Value::as_str)
+        .ok_or_else(|| bad("immortal wants a tag"))?;
+    let object = object_of(world, tag)?;
+    let value = param(&params, "value").and_then(Value::as_bool).unwrap_or(true);
+    let script = &mut world.resource_mut::<ScriptWorld>().0;
+    if let Some(o) = script.get_mut(object) {
+        o.state.insert("immortal", value.into());
+    }
+    Ok(json!({ "object": object, "immortal": value }))
+}
+
+/// sf-valor, debug: a plot's flag set as a conversation's action sets it (the plot's script told
+/// first), the hero its owner: `{plot, flag, value}`, the plot by name or GUID.
+fn plot(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let name = param(&params, "plot")
+        .and_then(Value::as_str)
+        .ok_or_else(|| bad("plot wants a plot"))?
+        .to_owned();
+    let flag = param(&params, "flag")
+        .and_then(Value::as_i64)
+        .ok_or_else(|| bad("plot wants a flag"))? as i32;
+    let value = param(&params, "value").and_then(Value::as_bool).unwrap_or(true);
+    let install = world.resource::<crate::level::Install>().0.clone();
+    world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
+        world.resource_scope(|world, talks: Mut<Talks>| {
+            let mut script = world.resource_mut::<ScriptWorld>();
+            let hero = script.0.hero();
+            crate::scripting::set_plot_flag(
+                &mut script,
+                &install,
+                &mut cache,
+                Some(&talks),
+                &name,
+                flag,
+                value,
+                hero,
+            );
+        })
+    });
+    Ok(json!({ "plot": name, "flag": flag, "value": value }))
 }

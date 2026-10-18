@@ -33,14 +33,22 @@ const PERSONAL_SPACE: f32 = 0.5;
 const SHAPE_SPHERE: i32 = 1;
 const SHAPE_CONE: i32 = 2;
 
+/// A placeable's state as its controller numbers it (`GetPlaceableState`), and the one it was in
+/// before the last change, for the host's transition animation: the keys in `Object.state`.
+pub const PLACEABLE_STATE: &str = "placeable_state";
+pub const PLACEABLE_STATE_BEFORE: &str = "placeable_state_before";
+/// The use action under way (`GetPlaceableAction`), which the host sets as a use begins and
+/// `SetPlaceableActionResult` clears.
+pub const PLACEABLE_ACTION: &str = "placeable_action";
+
 /// A placeable's or trap's int field by its getter's number (and setter's, 0 for none), its key
 /// in the object's state and its default: the template's where the host gives it, else as
 /// scripts set it.
 const FIELDS: &[(u16, u16, &str, i32)] = &[
-    (286, 287, "placeable_state", 0),
+    (286, 287, PLACEABLE_STATE, 0),
     // The use action under way (PLACEABLE_ACTION_*), which the host sets as it sends
     // EVENT_TYPE_USE.
-    (152, 0, "placeable_action", 0),
+    (152, 0, PLACEABLE_ACTION, 0),
     (818, 0, "treasure_rank", 0),
     (817, 0, "treasure_category", 0),
     (154, 0, "auto_remove_key", 0),
@@ -156,6 +164,27 @@ impl Functions<'_> {
     }
 
     /// An object's state by key, or its default.
+    /// A placeable's state controller row for a state (its current one by default): none where
+    /// the data tables or its appearance's controller are not at hand.
+    fn placeable_row(&self, o: u32, state: Option<i32>) -> Option<[i32; 6]> {
+        let p = self.world.get(o)?;
+        let state = state.unwrap_or_else(|| p.state.get(PLACEABLE_STATE).copied().unwrap_or(0));
+        self.data?.placeable_state(p.appearance, state)
+    }
+
+    /// SetPlaceableState (0x0074F9D0, lib-agent-2's reading): the state stored, the one it left kept
+    /// for the host (which plays the controller's transition [old][new], then the idle [new][new],
+    /// and swaps the walk-grid patch); a state that offers no action makes the placeable inactive.
+    pub(crate) fn set_placeable_state(&mut self, o: u32, state: i32) {
+        let row = self.placeable_row(o, Some(state));
+        let Some(p) = self.world.get_mut(o) else { return };
+        let old = p.state.insert(PLACEABLE_STATE, state).unwrap_or(0);
+        p.state.insert(PLACEABLE_STATE_BEFORE, old);
+        if row.is_some_and(|r| r[0] == 0 && r[3] == 0) {
+            p.active = false;
+        }
+    }
+
     fn state_of(&self, o: u32, key: &str, default: i32) -> i32 {
         self.world
             .get(o)
@@ -174,7 +203,9 @@ impl Functions<'_> {
         if let Some(&(_, _, key, _)) = FIELDS.iter().find(|f| f.1 != 0 && f.1 == command) {
             let o = m.pop_object()?;
             let v = m.pop_int()?;
-            if let Some(o) = self.world.get_mut(o) {
+            if key == PLACEABLE_STATE {
+                self.set_placeable_state(o, v);
+            } else if let Some(o) = self.world.get_mut(o) {
                 o.state.insert(key, v);
             }
             return Ok(());
@@ -287,8 +318,16 @@ impl Functions<'_> {
                 }
             }
             306 => {
-                // CreateObject: the template's contents are not read (the host may fill them in);
-                // its tag is taken to be its name, as the toolset's templates mostly have it.
+                // CreateObject(nType, rTemplate, lLocation, sOverrideScript, bSpawnActive,
+                // bNoPermDeath): the object made from its template as an area's spawn makes a
+                // placed one (level.rs): its tag, script, VarTable, state, abilities, perception
+                // range and appearance (Data::object_template), a creature's items equipped and in
+                // its backpack, then a creature's EVENT_TYPE_SPAWN queued. The override script, where
+                // given, is its script in the template's place. Where the host has no such template
+                // the object is made bare, its tag the template's name.
+                // Inferred (no reading of the exe's CreateObject yet): that a created creature is
+                // sent SPAWN as a placed one is (creature_core's SPAWN handler is its setup), and
+                // that the items come before it.
                 let kind = m.pop_int()?;
                 let template = m.pop_string()?;
                 let l = self.pop_location(m)?;
@@ -296,14 +335,57 @@ impl Functions<'_> {
                 let active = m.pop_int()? != 0;
                 m.pop_int()?; // bNoPermDeath: pools are not kept
                 let name = template.strip_suffix(".utc").or_else(|| template.strip_suffix(".utp"));
-                let name = name.unwrap_or(&template).to_string();
+                let name = name.unwrap_or(&template).to_ascii_lowercase();
                 let made = match kind_of(kind) {
                     Some(k) if self.world.get(l.area).is_some() => {
-                        let id = self.world.add(k, &name, &name, l.area, l.position);
+                        let extension = match k {
+                            ObjectType::Creature => Some("utc"),
+                            ObjectType::Placeable => Some("utp"),
+                            _ => None,
+                        };
+                        let read = extension
+                            .zip(self.data)
+                            .and_then(|(x, d)| d.object_template(&format!("{name}.{x}")));
+                        let tag = read.as_ref().map_or(name.as_str(), |t| {
+                            if t.tag.is_empty() {
+                                name.as_str()
+                            } else {
+                                t.tag.as_str()
+                            }
+                        });
+                        let id = self.world.add(k, tag, &name, l.area, l.position);
                         let o = self.world.get_mut(id).expect("just added");
                         o.facing = l.facing;
                         o.active = active;
-                        o.script = script.to_string();
+                        if let Some(t) = read {
+                            o.script = t.script;
+                            o.locals = t.locals;
+                            o.state.extend(t.state);
+                            o.abilities.extend(t.abilities);
+                            o.appearance = t.appearance;
+                            if let Some(range) = t.perception_range {
+                                o.creature.perception_range = range;
+                            }
+                            if !t.dialog.is_empty() {
+                                o.strings.insert("dialog", t.dialog);
+                            }
+                        }
+                        if !script.is_empty() {
+                            o.script = script.to_string();
+                        }
+                        if k == ObjectType::Creature {
+                            if self.data.is_some() {
+                                self.load_items_from_template(id, &name, true);
+                            }
+                            let mut spawn = crate::events::EventData::new(3);
+                            spawn.target = id;
+                            let at = self.world.now;
+                            self.world.queue(crate::events::Queued {
+                                at,
+                                event: spawn,
+                                script: None,
+                            });
+                        }
                         id
                     }
                     _ => OBJECT_INVALID,
@@ -363,6 +445,7 @@ impl Functions<'_> {
                 if let Some(o) = self.world.get_mut(o) {
                     o.position = p;
                 }
+                self.world.place(o);
             }
             656 => {
                 let o = m.pop_object()?;
@@ -380,6 +463,7 @@ impl Functions<'_> {
                 {
                     o.facing = facing_along(x, y);
                 }
+                self.world.place(o);
             }
             464 => {
                 let l = self.pop_location(m)?;
@@ -412,6 +496,7 @@ impl Functions<'_> {
                         o.facing = facing_along(x, y);
                     }
                 }
+                self.world.place(o);
             }
             24 => {
                 // bInvert TRUE (the default) faces the target; FALSE turns the other way, as the
@@ -430,6 +515,7 @@ impl Functions<'_> {
                         };
                     }
                 }
+                self.world.place(o);
             }
             460 => {
                 let mut l = self.pop_location(m)?;
@@ -586,16 +672,24 @@ impl Functions<'_> {
             }
             // Placeables.
             151 => {
-                // The placeable's state machine (its placeables.gda state controller) is not read:
-                // the action and its result are kept for the host.
+                // SetPlaceableActionResult (0x0074FC10, lib-agent-2's reading): on success, the
+                // state its controller's row gives the action (SuccessN, or SuccessNa with the
+                // variation) set as SetPlaceableState does; -1 changes nothing. The action under
+                // way (GetPlaceableAction) is cleared either way.
                 let o = m.pop_object()?;
                 let action = m.pop_int()?;
-                let success = m.pop_int()?;
-                let variation = m.pop_int()?;
-                if let Some(o) = self.world.get_mut(o) {
-                    o.state.insert("action_result_action", action);
-                    o.state.insert("action_result_success", success);
-                    o.state.insert("action_result_variation", variation);
+                let success = m.pop_int()? != 0;
+                let variation = m.pop_int()? != 0;
+                let row = self.placeable_row(o, None);
+                if let Some(p) = self.world.get_mut(o) {
+                    p.state.remove(PLACEABLE_ACTION);
+                }
+                let to = row.and_then(|r| {
+                    let n = [0, 3].into_iter().find(|&n| r[n] == action && action != 0)?;
+                    Some(if variation { r[n + 2] } else { r[n + 1] })
+                });
+                if let Some(to) = to.filter(|&to| success && to != -1) {
+                    self.set_placeable_state(o, to);
                 }
             }
             153 => {
@@ -909,6 +1003,22 @@ mod tests {
             ],
         );
         assert!(world.get(a).unwrap().facing.abs() < 1e-3);
+        // Each kept for the host to move what shows it (a once); then SetPosition(b, ...).
+        assert_eq!(world.placed, [a]);
+        run(
+            &mut world,
+            a,
+            vec![
+                int(1),
+                float(1.0),
+                float(2.0),
+                float(3.0),
+                object(b),
+                Op::Action { command: 22, args: 3 },
+            ],
+        );
+        assert_eq!(world.get(b).unwrap().position, [1.0, 2.0, 3.0]);
+        assert_eq!(world.placed, [a, b]);
     }
 
     #[test]
@@ -1001,6 +1111,92 @@ mod tests {
         assert_eq!(call(&mut world, c, 215, &[Value::Object(c)]), [Value::Int(0)]);
         call(&mut world, c, 216, &[Value::Object(hero), Value::Int(1)]);
         assert_eq!(call(&mut world, c, 215, &[Value::Object(hero)]), [Value::Int(1)]);
+    }
+
+    /// Templates for CreateObject: a demon's.
+    struct Templates;
+
+    impl crate::game::Data for Templates {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn object_template(&self, resref: &str) -> Option<crate::game::ObjectTemplate> {
+            (resref == "bhm600cr_demon.utc").then(|| {
+                let mut locals = crate::world::Locals::default();
+                locals.ints.insert("CREATURE_SPAWNED".into(), 0);
+                crate::game::ObjectTemplate {
+                    tag: "the_demon".into(),
+                    script: "bhm600cr_demon".into(),
+                    locals,
+                    state: vec![("group", 3), ("team", 2), ("rank", 3)],
+                    abilities: vec![90081, 90102],
+                    perception_range: Some(30.0),
+                    appearance: 27,
+                    dialog: "bhm600_demon_new".into(),
+                }
+            })
+        }
+    }
+
+    fn create(world: &mut World, area: u32, template: &str, script: &str, active: i32) -> u32 {
+        let ops = vec![
+            int(0),
+            int(active),
+            s(script),
+            float(0.0),
+            float(1.0),
+            float(2.0),
+            float(0.0),
+            object(area),
+            Op::Action { command: 454, args: 3 },
+            Op::Const(Value::Resource(Arc::from(template))),
+            int(32),
+            Op::Action { command: 306, args: 6 },
+            Op::Retn,
+        ];
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = area;
+        let mut functions = Functions::new(world);
+        functions.data = Some(&Templates);
+        machine.run(&script, &mut functions).unwrap();
+        let [Value::Object(made)] = machine.stack()[..] else {
+            panic!("{:?}", machine.stack())
+        };
+        made
+    }
+
+    #[test]
+    fn create_reads_its_template_and_spawns() {
+        let mut world = World::default();
+        let area = area_with(&mut world);
+        let waiting = world.waiting();
+        let demon = create(&mut world, area, "bhm600cr_demon.utc", "", 0);
+        let o = world.get(demon).unwrap();
+        assert_eq!((o.tag.as_str(), o.resref.as_str()), ("the_demon", "bhm600cr_demon"));
+        assert_eq!(
+            (o.script.as_str(), o.appearance, o.active),
+            ("bhm600cr_demon", 27, false)
+        );
+        assert_eq!((o.state["group"], o.state["team"], o.state["rank"]), (3, 2, 3));
+        assert!(o.abilities.contains(&90081) && o.abilities.contains(&90102));
+        assert_eq!(o.creature.perception_range, 30.0);
+        assert_eq!(o.locals.ints.get("CREATURE_SPAWNED"), Some(&0));
+        assert_eq!(o.strings.get("dialog").map(String::as_str), Some("bhm600_demon_new"));
+        // Its EVENT_TYPE_SPAWN waits.
+        assert_eq!(world.waiting(), waiting + 1);
+        // An override script takes the template's place; an unknown template makes a bare object.
+        let other = create(&mut world, area, "bhm600cr_demon.utc", "my_script", 1);
+        assert_eq!(world.get(other).unwrap().script, "my_script");
+        let bare = create(&mut world, area, "nobody.utc", "", 1);
+        let o = world.get(bare).unwrap();
+        assert_eq!((o.tag.as_str(), o.script.as_str(), o.appearance), ("nobody", "", 0));
     }
 
     #[test]
@@ -1208,5 +1404,73 @@ mod tests {
             ],
         );
         assert_eq!(got, [player, property, Value::Engine(Engine { kind: PLAYER, id: 0 })]);
+    }
+
+    /// statecnt_door's rows: Closed_Unlocked (0) OPEN to 2 or 4, Closed_Locked (1) UNLOCK to 0,
+    /// Open (2) and Open_2 (4) CLOSE to 0, Dead (3) no action.
+    struct Door;
+
+    impl crate::game::Data for Door {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn placeable_state(&self, appearance: i32, state: i32) -> Option<[i32; 6]> {
+            (appearance == 1).then_some(())?;
+            Some(match state {
+                0 => [1, 2, 4, 0, 0, 0],
+                1 => [3, 0, 0, 0, 0, 0],
+                2 | 4 => [2, 0, 0, 0, 0, 0],
+                _ => [0; 6],
+            })
+        }
+    }
+
+    #[test]
+    fn a_door_opens_and_closes_by_its_state_controller() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let door = world.add(ObjectType::Placeable, "door", "genip_door", area, [0.0; 3]);
+        world.get_mut(door).unwrap().appearance = 1;
+        world.get_mut(door).unwrap().state.insert(PLACEABLE_STATE, 0);
+        let result = |world: &mut World, action: i32, success: i32, variation: i32| {
+            let script = Arc::new(Script::assemble(
+                "test",
+                vec![
+                    Op::Const(Value::Int(variation)),
+                    Op::Const(Value::Int(success)),
+                    Op::Const(Value::Int(action)),
+                    Op::Const(Value::Object(door)),
+                    Op::Action { command: 151, args: 4 },
+                    Op::Retn,
+                ],
+            ));
+            let mut f = Functions::new(world);
+            f.data = Some(&Door);
+            Machine::default().run(&script, &mut f).unwrap();
+        };
+        let state = |world: &World| world.get(door).unwrap().state[PLACEABLE_STATE];
+        // OPEN, the variation: the other way (4); the action under way cleared.
+        world.get_mut(door).unwrap().state.insert(PLACEABLE_ACTION, 1);
+        result(&mut world, 1, 1, 1);
+        assert_eq!(state(&world), 4);
+        assert_eq!(world.get(door).unwrap().state[PLACEABLE_STATE_BEFORE], 0);
+        assert!(!world.get(door).unwrap().state.contains_key(PLACEABLE_ACTION));
+        // CLOSE from Open_2 back to 0; a failed OPEN changes nothing; an action the state does not
+        // offer neither.
+        result(&mut world, 2, 1, 0);
+        assert_eq!(state(&world), 0);
+        result(&mut world, 1, 0, 0);
+        assert_eq!(state(&world), 0);
+        result(&mut world, 3, 1, 0);
+        assert_eq!(state(&world), 0);
+        result(&mut world, 1, 1, 0);
+        assert_eq!(state(&world), 2);
+        assert!(world.get(door).unwrap().active);
     }
 }

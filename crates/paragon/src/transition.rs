@@ -91,6 +91,28 @@ fn change_area(world: &mut World) {
             .map_err(|e| e.to_string());
         run(world, "character", r);
     }
+    // sf-objects: the party's other members come along, at the waypoint the hero arrives at,
+    // their commands dropped (draw_made draws them in the new area). Inferred: the engine's
+    // transition takes the whole party (DoAreaTransition: "the party"); where it places each
+    // about the waypoint is not read.
+    {
+        let mut script = world.resource_mut::<ScriptWorld>();
+        let hero = script.0.hero();
+        let arrival = start.map(|(at, _)| at.to_array());
+        if let Some((area, at)) = script.0.get(hero).map(|h| (h.area, arrival.unwrap_or(h.position))) {
+            for member in paragon_script::party_members(&script.0) {
+                if member == hero {
+                    continue;
+                }
+                if let Some(o) = script.0.get_mut(member) {
+                    o.area = area;
+                    o.position = at;
+                    o.commands.clear();
+                    o.current = None;
+                }
+            }
+        }
+    }
     // The camera behind and above where the party arrives (Bevy's (x, y, z) is the game's
     // (x, z, -y)), looking the way the waypoint faces.
     if let Some((at, turn)) = start {

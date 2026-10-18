@@ -12,9 +12,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::functions::Functions;
-#[cfg(test)]
-use crate::world::World;
-use crate::world::{Object, ObjectType};
+use crate::world::{Object, ObjectType, World};
 
 /// script.ldf's `PROPERTY_VALUE_*`.
 pub(crate) const TOTAL: i32 = 1;
@@ -159,6 +157,14 @@ pub(crate) fn update(rows: &Rows, o: &mut Object, property: i32, kind: i32, delt
     }
 }
 
+/// An object's property as `GetCreatureProperty` answers it, for the host (a HUD's bars): over
+/// properties.gda's rows as read so far (`World.property_rows`, read on the scripts' first use);
+/// 0 for no object.
+pub fn property(world: &World, object: u32, property: i32, kind: i32) -> f32 {
+    let rows = world.property_rows.clone().unwrap_or_default();
+    world.get(object).map_or(0.0, |o| get(&rows, o, property, kind))
+}
+
 impl Functions<'_> {
     /// properties.gda's rows, read once from the data tables and kept on the world; none where
     /// there are no tables (then `row`'s stand-ins).
@@ -203,7 +209,8 @@ impl Functions<'_> {
 /// living creature counts the milliseconds and, each 3 s out of combat (2 s in it), adds to each
 /// depletable's current the total of its regeneration property (properties.gda's NonCombatEffect
 /// or CombatEffect) within its limits. Needs properties.gda's rows (the functions' data tables):
-/// with none, nothing regenerates. The host calls it each frame with the frame's seconds.
+/// with none, nothing regenerates. The host calls it each frame with the frame's seconds; it also
+/// holds a frozen object's effects (`World.frozen`) still for those seconds.
 pub fn regenerate(f: &mut Functions<'_>, seconds: f32) {
     let rows = f.property_rows();
     if rows.is_empty() {
@@ -216,7 +223,18 @@ pub fn regenerate(f: &mut Functions<'_>, seconds: f32) {
         .map(|(id, r)| (*id, *r))
         .collect();
     for id in world.ids() {
+        let frozen = world.frozen.contains(&id);
         let Some(o) = world.get_mut(id) else { continue };
+        // A frozen object (a conversation's participant) neither regenerates nor ages its effects:
+        // their end times move on with the clock.
+        if frozen {
+            for e in &mut o.effects {
+                if let Some(ends) = &mut e.ends {
+                    *ends += f64::from(seconds);
+                }
+            }
+            continue;
+        }
         if o.kind != ObjectType::Creature || o.dead {
             continue;
         }
@@ -376,5 +394,31 @@ mod tests {
         w.get_mut(c).unwrap().dead = true;
         regenerate(&mut w, 10.0);
         assert_eq!(get(&rows, w.get(c).unwrap(), 7, CURRENT), 16.0);
+    }
+
+    #[test]
+    fn a_frozen_creature_neither_regenerates_nor_ages_its_effects() {
+        let mut w = World::default();
+        w.property_rows = Some(Arc::new(rows()));
+        let rows = rows();
+        let c = creature(&mut w);
+        {
+            let o = w.get_mut(c).unwrap();
+            set(&rows, o, 7, BASE, 50.0);
+            set(&rows, o, 7, CURRENT, 10.0);
+            set(&rows, o, 14, BASE, 4.0);
+            o.effects.push(crate::effects::EffectData {
+                ends: Some(5.0),
+                ..Default::default()
+            });
+        }
+        w.frozen.insert(c);
+        super::regenerate(&mut Functions::new(&mut w), 6.0);
+        let o = w.get(c).unwrap();
+        assert_eq!(get(&rows, o, 7, CURRENT), 10.0);
+        assert_eq!(o.effects[0].ends, Some(11.0));
+        w.frozen.clear();
+        super::regenerate(&mut Functions::new(&mut w), 3.0);
+        assert_eq!(get(&rows, w.get(c).unwrap(), 7, CURRENT), 14.0);
     }
 }

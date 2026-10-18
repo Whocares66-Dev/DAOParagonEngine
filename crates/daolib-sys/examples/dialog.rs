@@ -18,10 +18,16 @@ fn main() {
         let Some(line) = line else { continue };
         let text = talks.iter_mut().find_map(|t| t.string(line.text)).unwrap_or_default();
         println!(
-            "{i} {} {}: {text:?} -> {:?}",
+            "{i} {} {}: {text:?} -> {:?}{}{}",
             if line.player { "PC " } else { "NPC" },
             line.speaker,
-            line.children
+            line.children,
+            if line.ambient { " ambient" } else { "" },
+            match line.visibility {
+                1 => " once",
+                2 => " once-a-game",
+                _ => "",
+            }
         );
         if !line.condition.is_empty() {
             println!("    if {:?}", line.condition);

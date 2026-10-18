@@ -2018,6 +2018,12 @@ extern "C"
         return 1;
     }
 
+    int32_t dl_conversation_line_visibility(const dl_conversation *conversation, uint32_t at)
+    {
+        return at < conversation->lines.size() && conversation->lines[at] ? conversation->lines[at]->line.visibility
+                                                                          : 0;
+    }
+
     uint32_t dl_conversation_child_count(const dl_conversation *conversation, uint32_t at)
     {
         return at < conversation->lines.size() && conversation->lines[at]
