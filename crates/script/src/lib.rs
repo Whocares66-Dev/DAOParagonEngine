@@ -13,6 +13,7 @@
 //! The instructions come from core's decoder through the shim; [`Script::assemble`] lays out
 //! instructions by hand, for tests.
 
+mod combat;
 mod commands;
 mod creature;
 mod decode;
@@ -20,8 +21,11 @@ mod effects;
 mod events;
 mod functions;
 mod game;
+mod interface;
 mod items;
 mod machine;
+mod objects;
+mod party;
 mod strings;
 mod value;
 mod world;
@@ -33,8 +37,9 @@ pub use commands::{
 pub use decode::{Fields, op_of};
 pub use effects::EffectData;
 pub use events::{Dispatched, EventData, Queued, Scripts, dispatch, run_event};
-pub use functions::Functions;
+pub use functions::{Functions, arity_of};
 pub use game::Data;
+pub use interface::Interface;
 pub use machine::{Error, Host, Instruction, Machine, Op, Pair, SavedState, Script};
 pub use value::{Engine, Kind, OBJECT_INVALID, Value};
 pub use world::{Locals, Object, ObjectType, World};

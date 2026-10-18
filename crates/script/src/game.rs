@@ -15,20 +15,41 @@ pub trait Data {
     fn m2da_int(&self, table: i32, column: &str, row: i32, file: &str) -> Option<i32>;
     fn m2da_float(&self, table: i32, column: &str, row: i32, file: &str) -> Option<f32>;
     fn m2da_string(&self, table: i32, column: &str, row: i32, file: &str) -> Option<String>;
+    /// A string of the talk table by its id (`GetStringByStringId`); none where there is no
+    /// talk table or no such string.
+    fn string(&self, _id: i32) -> Option<String> {
+        None
+    }
+    /// How many rows a table has (`GetM2DARows`).
+    fn m2da_rows(&self, _table: i32, _file: &str) -> Option<i32> {
+        None
+    }
+    /// The ID of a table's row by its index from 0 (`GetM2DARowIdFromRowIndex`).
+    fn m2da_row_id(&self, _table: i32, _index: i32, _file: &str) -> Option<i32> {
+        None
+    }
+    /// An int cell by its column's hashed name (`GetHashedM2DAInt`; the hash as the scripts'
+    /// constants give it, e.g. ai_main_h_2's HASH_USECHANCE for "UseChance").
+    fn m2da_int_hashed(&self, _table: i32, _column_hash: i32, _row: i32) -> Option<i32> {
+        None
+    }
+    /// How many columns a table has, its ID column too (`GetM2DAColumns`).
+    fn m2da_columns(&self, _table: i32) -> Option<i32> {
+        None
+    }
+    /// A string of the talk table in a gender's variant (`GetTlkTableString`'s `GENDER_*`); none
+    /// where the talk table has no such variant, the string then being `string`'s.
+    fn string_of_gender(&self, _id: i32, _gender: i32) -> Option<String> {
+        None
+    }
 }
 
 /// Functions whose systems Paragon does not have yet (sound, ...), by number and argument
 /// count: they take their arguments and do nothing, and return nothing.
 const NOTHING_YET: &[(u16, u8)] = &[
     (479, 3), // PlaySoundSet
-    (748, 4), // SetQuickslot: the interface
-    (773, 3), // SetNumTactics: the tactics are not played yet
-    (769, 2), // SetFollowPartyLeader: no followers yet
     (702, 1), // SetCreaturesGlobalMaxTimeBeforeDecay: bodies do not decay yet
 ];
-
-/// script.ldf's `GM_EXPLORE`: the mode while nothing else is.
-const GM_EXPLORE: i32 = 0;
 
 impl Functions<'_> {
     /// A game-state function by its number (one `arity` lists).
@@ -40,16 +61,22 @@ impl Functions<'_> {
             return Ok(());
         }
         match command {
-            502 | 624 => m.push(Value::Object(self.world.hero())),
+            502 => m.push(Value::Object(self.world.hero())),
+            // GetPartyLeader: the creature the player controls (party.rs).
+            624 => m.push(Value::Object(crate::party::controlled(self.world))),
             150 => {
                 let o = m.pop_object()?;
                 m.push(Value::Int(self.world.get(o).map_or(0, |o| o.appearance)));
             }
             275 => {
-                // The object's name: its tag until names are read from the talk table.
+                // The object's name: as `SetName` gave it, else its tag until names are read
+                // from the talk table.
                 let o = m.pop_object()?;
                 m.push(Value::String(Arc::from(
-                    self.world.get(o).map(|o| o.tag.clone()).unwrap_or_default(),
+                    self.world
+                        .get(o)
+                        .map(|o| o.strings.get("name").unwrap_or(&o.tag).clone())
+                        .unwrap_or_default(),
                 )));
             }
             500 => {
@@ -57,26 +84,35 @@ impl Functions<'_> {
                 m.push(Value::Int((o == self.world.hero()).into()));
             }
             129 => {
-                // A follower is a party member other than the hero; the party is the hero alone
-                // until followers are recruited.
-                m.pop_object()?;
-                m.push(Value::Int(0));
+                // A member of the player's party, the hero too (core_h's IsPartyMember is this):
+                // party.rs.
+                let o = m.pop_object()?;
+                m.push(Value::Int(crate::party::in_party(self.world, o).into()));
             }
             399 => {
-                // FOLLOWER_STATE_INVALID for all but a recruited follower.
-                m.pop_object()?;
-                m.push(Value::Int(0));
+                // As SetFollowerState set it; FOLLOWER_STATE_INVALID until then.
+                let o = m.pop_object()?;
+                let state = self.world.get(o).and_then(|o| o.state.get("follower_state"));
+                m.push(Value::Int(state.copied().unwrap_or(0)));
             }
             83 => {
                 m.pop_object()?;
                 m.push(Value::Object(self.world.party()));
             }
             504 => {
+                // The player's party (party.rs), whichever creature is asked about.
                 m.pop_object()?;
-                m.push(Value::Array(0x43, vec![Value::Object(self.world.hero())]));
+                let party = crate::party::members(self.world)
+                    .into_iter()
+                    .map(Value::Object)
+                    .collect();
+                m.push(Value::Array(0x43, party));
             }
-            // GetPartyPoolList: the party and the followers who could join it; the hero alone.
-            395 => m.push(Value::Array(0x43, vec![Value::Object(self.world.hero())])),
+            // GetPartyPoolList: the party and the followers who could join it (party.rs).
+            395 => {
+                let pool = crate::party::pool(self.world).into_iter().map(Value::Object).collect();
+                m.push(Value::Array(0x43, pool));
+            }
             149 => {
                 let v = m.pop()?;
                 let s = match v {
@@ -119,7 +155,8 @@ impl Functions<'_> {
                 Value::Array(_, elements) => m.push(Value::Int(elements.len() as i32)),
                 v => return Err(format!("an array wanted, {v:?} found")),
             },
-            529 => m.push(Value::Int(GM_EXPLORE)),
+            // GetGameMode: as SetGameMode (interface.rs) last set it, GM_EXPLORE at first.
+            529 => m.push(Value::Int(self.world.interface.game_mode)),
             // GetGameDifficulty: GAME_DIFFICULTY_NORMAL (1) until the options are kept.
             15 => m.push(Value::Int(1)),
             719 => {
@@ -170,12 +207,11 @@ impl Functions<'_> {
                 let o = m.pop_object()?;
                 let property = m.pop_int()?;
                 let kind = m.pop_int()?;
+                // A total or current never set derived from the others (combat.rs).
                 let v = self
                     .world
                     .get(o)
-                    .and_then(|o| o.properties.get(&(property, kind)))
-                    .copied()
-                    .unwrap_or(0.0);
+                    .map_or(0.0, |o| crate::combat::property(o, property, kind));
                 m.push(Value::Float(v));
             }
             739 => {
@@ -217,6 +253,21 @@ impl Functions<'_> {
                     )),
                 });
             }
+            // GetM2DAColumns: 0 where the table is not there.
+            12 => {
+                let table = m.pop_int()?;
+                let columns = self.data.and_then(|d| d.m2da_columns(table));
+                m.push(Value::Int(columns.unwrap_or(0)));
+            }
+            // GetTlkTableString: the gender's variant, else the string; empty where there is none.
+            14 => {
+                let id = m.pop_int()?;
+                let gender = m.pop_int()?;
+                let s = self
+                    .data
+                    .and_then(|d| d.string_of_gender(id, gender).or_else(|| d.string(id)));
+                m.push(Value::String(Arc::from(s.unwrap_or_default())));
+            }
             _ => unreachable!("arity() lists only these"),
         }
         Ok(())
@@ -243,6 +294,8 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         660 => 4,                // GetPartyPlotFlag
         661 => 5,                // SetPartyPlotFlag
         175 => 8,                // SendGameEventRunDatabase
+        12 => 1,                 // GetM2DAColumns
+        14 => 2,                 // GetTlkTableString
         9 | 13 | 138 | 667 => 4, // GetM2DAString, Float, Int
         _ => return None,
     })

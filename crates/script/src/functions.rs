@@ -83,6 +83,10 @@ fn arity(command: u16) -> Option<u8> {
         0 | 2 => 2,                 // PrintInteger, PrintString (the value, bPrepend)
         1 => 4,                     // PrintFloat (fFloat, nWidth, nDecimals, bPrepend)
         5 => 1,                     // PrintToLog
+        3 | 4 => 2,                 // PrintObject, PrintVector (the value, bPrepend)
+        130 => 1,                   // PrintToLogAndFlush
+        680 => 2,                   // Probe (sOutput, fValue)
+        8 => 2,                     // Deprecated_ExecuteScript (rScript, oTarget)
         25 => 1,                    // Random
         48..=51 => 1,               // IntToFloat, FloatToInt, IntToString, StringToInt
         52 => 3,                    // FloatToString (fFloat, nWidth, nDecimals)
@@ -110,6 +114,23 @@ fn arity(command: u16) -> Option<u8> {
     })
 }
 
+/// The arguments a script function takes, by its declaration in script.ldf, from whichever
+/// module answers it: None for one not here yet. Checked against script.ldf itself by
+/// `tests/ldf.rs`.
+pub fn arity_of(command: u16) -> Option<u8> {
+    arity(command)
+        .or_else(|| crate::commands::arity(command))
+        .or_else(|| crate::game::arity(command))
+        .or_else(|| crate::creature::arity(command))
+        .or_else(|| crate::items::arity(command))
+        .or_else(|| crate::strings::arity(command))
+        .or_else(|| crate::effects::arity(command))
+        .or_else(|| crate::interface::arity(command))
+        .or_else(|| crate::objects::arity(command))
+        .or_else(|| crate::combat::arity(command))
+        .or_else(|| crate::party::arity(command))
+}
+
 impl Host for Functions<'_> {
     fn call(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
         // COMMAND_ISPACKAGELOADED, registered by the exe but not in script.ldf: whether a DLC
@@ -121,14 +142,7 @@ impl Host for Functions<'_> {
             m.push(Value::Int(0));
             return Ok(());
         }
-        let wanted = arity(command)
-            .or_else(|| crate::commands::arity(command))
-            .or_else(|| crate::game::arity(command))
-            .or_else(|| crate::creature::arity(command))
-            .or_else(|| crate::items::arity(command))
-            .or_else(|| crate::strings::arity(command))
-            .or_else(|| crate::effects::arity(command))
-            .ok_or_else(|| format!("script function {command} is not here yet"))?;
+        let wanted = arity_of(command).ok_or_else(|| format!("script function {command} is not here yet"))?;
         if args != wanted {
             return Err(format!(
                 "script function {command} takes {wanted} arguments, given {args}"
@@ -152,6 +166,18 @@ impl Host for Functions<'_> {
         if crate::effects::arity(command).is_some() {
             return self.effect_function(m, command);
         }
+        if crate::interface::arity(command).is_some() {
+            return self.interface_function(m, command);
+        }
+        if crate::objects::arity(command).is_some() {
+            return self.object_function(m, command);
+        }
+        if crate::combat::arity(command).is_some() {
+            return self.combat_function(m, command);
+        }
+        if crate::party::arity(command).is_some() {
+            return self.party_function(m, command);
+        }
         match command {
             0 => {
                 let n = m.pop_int()?;
@@ -170,9 +196,58 @@ impl Host for Functions<'_> {
                 m.pop_int()?;
                 self.log.push(s.to_string());
             }
-            5 => {
+            5 | 130 => {
                 let s = m.pop_string()?;
                 self.log.push(s.to_string());
+            }
+            3 => {
+                // The object's id, as ObjectToString writes it.
+                let o = m.pop_object()?;
+                m.pop_int()?;
+                self.log.push(format!("{o:x}"));
+            }
+            4 => {
+                // As VectorToString writes it.
+                let v = m.pop_vector()?;
+                m.pop_int()?;
+                self.log.push(format!("{:.3} {:.3} {:.3}", v[0], v[1], v[2]));
+            }
+            680 => {
+                // Probe: the game's stat tracking, to the log.
+                let s = m.pop_string()?;
+                let f = m.pop_float()?;
+                self.log.push(format!("probe: {s} {f}"));
+            }
+            8 => {
+                // Deprecated_ExecuteScript: the script run at once on the target (its
+                // OBJECT_SELF), with no event, the caller going on when it ends.
+                let name = m.pop_string()?;
+                let target = m.pop_object()?;
+                if name.is_empty() || self.world.get(target).is_none() {
+                    return Ok(());
+                }
+                let scripts = self
+                    .scripts
+                    .as_deref_mut()
+                    .ok_or("Deprecated_ExecuteScript with no scripts to run")?;
+                let stem = name.strip_suffix(".ncs").unwrap_or(&name);
+                let script = scripts
+                    .load(stem)
+                    .ok_or_else(|| format!("Deprecated_ExecuteScript: no script {name}"))?;
+                let mut inner = Functions {
+                    world: &mut *self.world,
+                    log: Vec::new(),
+                    seed: self.seed,
+                    event: None,
+                    scripts: Some(scripts),
+                    data: self.data,
+                };
+                let mut machine = Machine::default();
+                machine.caller = target;
+                let result = machine.run(&script, &mut inner);
+                self.seed = inner.seed;
+                self.log.append(&mut inner.log);
+                result.map_err(|e| format!("in {e}"))?;
             }
             25 => {
                 let below = m.pop_int()?;
@@ -662,6 +737,50 @@ mod tests {
         assert_eq!(done.log, ["3", "14"]);
         let next = world.start_next(creature).unwrap();
         assert_eq!((next.kind, next.floats.as_slice()), (13, &[2.5][..]));
+    }
+
+    #[test]
+    fn a_script_executed_on_an_object() {
+        let mut world = World::default();
+        let dog = world.add(ObjectType::Creature, "dog", "dog", world.module(), [0.0; 3]);
+        // bark: print OBJECT_SELF's tag and object.
+        let bark = Script::assemble(
+            "bark",
+            vec![
+                Op::Const(Value::Int(0)),
+                Op::Const(Value::Object(0)),
+                Op::Action { command: 209, args: 1 },
+                Op::Action { command: 2, args: 2 },
+                Op::Const(Value::Int(0)),
+                Op::Const(Value::Object(0)),
+                Op::Action { command: 3, args: 2 },
+                Op::Retn,
+            ],
+        );
+        let mut scripts = Table([("bark".to_owned(), Arc::new(bark))].into_iter().collect());
+        // Deprecated_ExecuteScript(R"bark.ncs", dog); then go on.
+        let script = Arc::new(Script::assemble(
+            "test",
+            vec![
+                Op::Const(Value::Object(dog)),
+                Op::Const(Value::Resource(Arc::from("bark.ncs"))),
+                Op::Action { command: 8, args: 2 },
+                Op::Const(Value::Int(0)),
+                s("after"),
+                Op::Action { command: 2, args: 2 },
+                Op::Retn,
+            ],
+        ));
+        let mut functions = Functions::new(&mut world);
+        functions.scripts = Some(&mut scripts);
+        Machine::default().run(&script, &mut functions).unwrap();
+        let expected = ["dog".to_owned(), format!("{dog:x}"), "after".to_owned()];
+        assert_eq!(functions.log, expected);
+        // With no scripts to run it from, an error.
+        let error = Machine::default()
+            .run(&script, &mut Functions::new(&mut world))
+            .unwrap_err();
+        assert!(error.what.contains("no scripts"), "{error}");
     }
 
     #[test]

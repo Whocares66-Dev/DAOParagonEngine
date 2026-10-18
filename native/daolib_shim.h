@@ -37,6 +37,7 @@ extern "C"
     typedef struct dl_character dl_character;
     typedef struct dl_cube dl_cube;
     typedef struct dl_ncs dl_ncs;
+    typedef struct dl_ldf dl_ldf;
 
     // A compiled script's instruction (core's ncs::Instruction), its operands as its opcode and
     // type byte have them, all others 0.
@@ -362,6 +363,17 @@ extern "C"
     void dl_ncs_instruction_at(const dl_ncs *ncs, uint32_t at, dl_ncs_instruction *out);
     const char *dl_ncs_text(const dl_ncs *ncs, uint32_t at); // CONST's string or resource
     const char *dl_ncs_disassemble(dl_ncs *ncs);           // one instruction a line
+
+    // -- script.ldf's declarations (core's ldf::LdfOf): each engine function by its command
+    // number, its name, its return type and its parameters, "type name = default" each.
+    dl_ldf *dl_ldf_parse(const char *text, size_t len);
+    void dl_ldf_free(dl_ldf *ldf);
+    uint32_t dl_ldf_count(const dl_ldf *ldf);
+    // The function at `at`, in the file's order: its number and how many parameters it has.
+    int32_t dl_ldf_number(const dl_ldf *ldf, uint32_t at, uint32_t *parameters);
+    const char *dl_ldf_name(const dl_ldf *ldf, uint32_t at);
+    const char *dl_ldf_returns(const dl_ldf *ldf, uint32_t at);
+    const char *dl_ldf_parameter(dl_ldf *ldf, uint32_t at, uint32_t parameter);
 
     dl_gff3 *dl_gff3_parse(const uint8_t *data, size_t len);
     void dl_gff3_free(dl_gff3 *gff);

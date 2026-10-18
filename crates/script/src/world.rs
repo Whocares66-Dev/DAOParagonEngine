@@ -53,6 +53,12 @@ pub struct Locals {
     pub objects: HashMap<String, u32>,
     pub events: HashMap<String, EventData>,
     pub effects: HashMap<String, EffectData>,
+    /// Resources by name (`GetLocalResource`), held as their names.
+    pub resources: HashMap<String, String>,
+    pub locations: HashMap<String, Location>,
+    /// Players and item properties by name, as the handles the scripts gave (objects.rs).
+    pub players: HashMap<String, crate::value::Value>,
+    pub item_properties: HashMap<String, crate::value::Value>,
 }
 
 /// One of the game's objects.
@@ -95,9 +101,16 @@ pub struct Object {
     pub effects: Vec<EffectData>,
     pub next_effect: i32,
     /// Its properties (properties.gda's rows) by (property, value type: total, base, current,
-    /// modifier), as `SetCreatureProperty` sets them; 0 where never set. How the engine derives a
-    /// total from the others is not read.
+    /// modifier), as `SetCreatureProperty` sets them; 0 where never set, a total or a current
+    /// never set derived from the others (combat.rs's `property`).
     pub properties: HashMap<(i32, i32), f32>,
+    /// Its text fields by name: its name as `SetName` gave it, a placeable's key tag and popup
+    /// text (objects.rs), the template's where the host gives them.
+    pub strings: HashMap<&'static str, String>,
+    /// When `DestroyObject` is to remove it, in the world's seconds.
+    pub destroy_at: Option<f64>,
+    /// Its threat table, cooldowns, perception list, tactics and heartbeat (combat.rs, party.rs).
+    pub creature: crate::combat::CreatureData,
 }
 
 /// What an engine structure's handle stands for.
@@ -130,6 +143,21 @@ pub struct World {
     plots: HashMap<(String, i32), bool>,
     /// Groups set hostile to one another, either way round.
     hostile: HashMap<(i32, i32), bool>,
+    /// What the interface, the options and the game's meta functions keep (interface.rs): the
+    /// game mode, the world map, map pins, level-up flags, achievements, ...
+    pub interface: crate::interface::Interface,
+    /// The party's inventory slots (`GetMaxInventorySize`): sys_chargen's INVENTORY_SIZE_BASE, 70,
+    /// until a script sets it.
+    pub max_inventory: i32,
+    /// The objects destroyed since the host last took them, so it removes what shows them.
+    pub destroyed: Vec<u32>,
+    /// The area transition a script asked for (`DoAreaTransition`): the area's tag and the
+    /// waypoint's, for the host to carry out.
+    pub area_transition: Option<(String, String)>,
+    /// The plot actions control (objects.rs).
+    pub plot_actions: crate::objects::PlotActions,
+    /// Who the player controls and who follows outside the party (party.rs).
+    pub party_state: crate::party::PartyData,
 }
 
 impl Default for World {
@@ -149,6 +177,12 @@ impl Default for World {
             party: OBJECT_INVALID,
             plots: HashMap::new(),
             hostile: HashMap::new(),
+            interface: Default::default(),
+            max_inventory: 70,
+            destroyed: Vec::new(),
+            area_transition: None,
+            plot_actions: Default::default(),
+            party_state: Default::default(),
         };
         world.module = world.add(ObjectType::Module, "", "", OBJECT_INVALID, [0.0; 3]);
         // The hero (the player's creature, tag "player") and the party, which exist from the
@@ -197,6 +231,9 @@ impl World {
                 effects: Vec::new(),
                 next_effect: 0,
                 properties: HashMap::new(),
+                strings: HashMap::new(),
+                destroy_at: None,
+                creature: Default::default(),
             },
         );
         id
@@ -279,8 +316,31 @@ impl World {
         self.queue.len()
     }
 
-    /// Takes the next event due by now: the earliest, and of those the first queued.
+    /// Removes an object, and says so in `destroyed`.
+    pub fn destroy(&mut self, id: u32) -> Option<Object> {
+        let o = self.objects.remove(&id)?;
+        self.destroyed.push(id);
+        Some(o)
+    }
+
+    /// Removes the objects whose `destroy_at` has come.
+    pub fn destroy_due(&mut self) {
+        let mut due: Vec<u32> = self
+            .objects
+            .values()
+            .filter(|o| o.destroy_at.is_some_and(|at| at <= self.now))
+            .map(|o| o.id)
+            .collect();
+        due.sort_unstable();
+        for id in due {
+            self.destroy(id);
+        }
+    }
+
+    /// Takes the next event due by now: the earliest, and of those the first queued. The
+    /// objects due to be destroyed go first.
     pub fn next_due(&mut self) -> Option<Queued> {
+        self.destroy_due();
         let (at, _) = self
             .queue
             .iter()

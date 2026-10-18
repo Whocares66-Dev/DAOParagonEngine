@@ -56,6 +56,7 @@ pub mod ffi {
     pub type Character = Opaque;
     pub type Cube = Opaque;
     pub type Ncs = Opaque;
+    pub type Ldf = Opaque;
 
     #[repr(C)]
     #[derive(Clone, Copy, Debug, Default)]
@@ -257,6 +258,13 @@ pub mod ffi {
         pub fn dl_gff3_int(gff: *const Gff3, path: *const c_char, out: *mut i64) -> i32;
         pub fn dl_gff3_count(gff: *const Gff3, path: *const c_char) -> u32;
         pub fn dl_ncs_parse(data: *const u8, len: usize) -> *mut Ncs;
+        pub fn dl_ldf_parse(text: *const c_char, len: usize) -> *mut Ldf;
+        pub fn dl_ldf_free(ldf: *mut Ldf);
+        pub fn dl_ldf_count(ldf: *const Ldf) -> u32;
+        pub fn dl_ldf_number(ldf: *const Ldf, at: u32, parameters: *mut u32) -> i32;
+        pub fn dl_ldf_name(ldf: *const Ldf, at: u32) -> *const c_char;
+        pub fn dl_ldf_returns(ldf: *const Ldf, at: u32) -> *const c_char;
+        pub fn dl_ldf_parameter(ldf: *mut Ldf, at: u32, parameter: u32) -> *const c_char;
         pub fn dl_ncs_free(ncs: *mut Ncs);
         pub fn dl_ncs_count(ncs: *const Ncs) -> u32;
         pub fn dl_ncs_whole(ncs: *const Ncs, stopped: *mut u32) -> i32;
@@ -1414,6 +1422,40 @@ impl Ncs {
             disassembly,
         })
     }
+}
+
+/// One engine function as script.ldf declares it (core's ldf::Function): its command number,
+/// name, return type, and parameters as written ("int nType = 0").
+#[derive(Clone, Debug, Default)]
+pub struct LdfFunction {
+    pub number: i32,
+    pub name: String,
+    pub returns: String,
+    pub parameters: Vec<String>,
+}
+
+/// script.ldf's declarations (core's ldf::LdfOf): the engine functions, in the file's order.
+pub fn ldf_functions(source: &[u8]) -> Result<Vec<LdfFunction>> {
+    let raw = unsafe { ffi::dl_ldf_parse(source.as_ptr().cast(), source.len()) };
+    if raw.is_null() {
+        return Err(last_error());
+    }
+    let functions = (0..unsafe { ffi::dl_ldf_count(raw) })
+        .map(|at| {
+            let mut count = 0;
+            let number = unsafe { ffi::dl_ldf_number(raw, at, &mut count) };
+            LdfFunction {
+                number,
+                name: text(unsafe { ffi::dl_ldf_name(raw, at) }),
+                returns: text(unsafe { ffi::dl_ldf_returns(raw, at) }),
+                parameters: (0..count)
+                    .map(|p| text(unsafe { ffi::dl_ldf_parameter(raw, at, p) }))
+                    .collect(),
+            }
+        })
+        .collect();
+    unsafe { ffi::dl_ldf_free(raw) };
+    Ok(functions)
 }
 
 /// A cube map (core's dds::DecodeCube): its largest picture's side, and each face's pictures (red,
