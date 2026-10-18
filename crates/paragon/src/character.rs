@@ -69,8 +69,8 @@ pub fn assemble_look(install: &Index, look: &Look) -> Result<CharacterParts, Str
 
 /// The hero's looks as the script world has them: its appearance (the race's, Chargen_SelectRace)
 /// and gender, and the head the appearance scene resets to, no morph and the face, eyes and hair
-/// rows 1 (DAOLib dev/CHARGEN.md), as the scene is not offered yet; none before a race is chosen.
-/// Its equipment is not given: items are not objects of the world yet.
+/// rows 1 (DAOLib dev/CHARGEN.md), as the scene is not offered yet, and what it has equipped (each
+/// slot's item's template); none before a race is chosen.
 pub fn hero_look(world: &paragon_script::World) -> Option<Look> {
     let hero = world.get(world.hero())?;
     (hero.appearance > 0).then(|| Look {
@@ -85,7 +85,11 @@ pub fn hero_look(world: &paragon_script::World) -> Option<Look> {
         tattoo_tint: 0,
         tattoo: 0,
         head_rows: [1, 1, 1, 0xFF, 0xFF, 0xFF],
-        equipment: Vec::new(),
+        equipment: hero
+            .equipped
+            .iter()
+            .filter_map(|(slot, item)| world.get(*item).map(|i| (*slot, i.resref.clone())))
+            .collect(),
     })
 }
 

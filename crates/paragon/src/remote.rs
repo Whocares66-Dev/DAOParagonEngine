@@ -400,8 +400,7 @@ fn chargen(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
 
 /// An object in full: its tag, template, place, script, state, locals, properties, abilities and
 /// effects, and the area transition asked for if any. By `tag`, `id`, or the hero with neither.
-/// With `script`, its event script is set first (for trying a creature with another script: the
-/// hero is made without default_player's EventScript, player_core).
+/// With `script`, its event script is set first (for trying a creature with another script).
 fn object(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let id = match (
         param(&params, "tag").and_then(Value::as_str),

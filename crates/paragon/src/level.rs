@@ -1901,22 +1901,11 @@ pub fn spawn_area(
     // The module's load, as the engine raises it (lib-agent-2, 0x00605430): MODULE_LOAD (20) and,
     // for a new game, MODULE_START (19), to the module. Its script is the campaign's, not read yet
     // (the .cif, asked of lib-agent), so they reach none for now.
+    // The hero's event script is default_player.utc's, given when the world is made
+    // (scripting::world_of_campaign).
     let hero = world.0.hero();
-    // The hero's event script, its template's (default_player.utc's EventScript, player_core),
-    // where it has none yet: its COMMAND_PENDING and the rest go through it.
-    let hero_template = world
-        .0
-        .get(hero)
-        .filter(|h| h.script.is_empty())
-        .map(|h| h.resref.clone());
-    let hero_script = hero_template
-        .and_then(|t| crate::area::template_script(&install.0, &format!("{t}.utc")))
-        .map(|t| t.script);
     if let Some(h) = world.0.get_mut(hero) {
         h.area = area_object;
-        if let Some(script) = hero_script {
-            h.script = script;
-        }
     }
     if !module_loaded.0 {
         module_loaded.0 = true;
