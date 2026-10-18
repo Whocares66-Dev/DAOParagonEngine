@@ -14,7 +14,8 @@
 //!   over max(0.3, 0.6 (1 - d / 15)) s within 15 m, cut beyond; camera.rs).
 //!
 //! This replaced paragon-agent's stand-in, which walked followers directly to 2 m of the leader.
-//! Not yet: running (a follow move runs; the host's mover walks every move at the walking speed).
+//! A move that runs (the follow's always; a click's as the party's run/walk toggle says) runs at
+//! the appearance's Game_RunSpeed with its runf cycle (walk.rs, scripting.rs's `runs`).
 
 use crate::level::{Player, Walker};
 use crate::scripting::{ScriptObject, ScriptWorld};
@@ -25,10 +26,12 @@ const STEP: f32 = 0.25;
 
 /// A formation spot on free ground (`paragon_script::Ground`): the engine's cleanup takes the
 /// nearest free cell within 2 m back toward the leader (0x0073E7F0) and makes no reachability
-/// test, its mover then finding a way; this host's mover fails a move it finds no way for, so the
-/// spot is stepped back toward the leader, 0.25 m at a time, to the first walkable point with a
-/// straight walkable line to the leader (the arrival's walk test, 0xA626F0, taken for both), the
-/// leader's own place at the last. On the grid's height.
+/// test, its mover then finding a way (the arrival adds a straight-walk test, 0xA626F0); this
+/// host's mover fails a move it finds no way for, so the spot is stepped back toward the leader,
+/// 0.25 m at a time, to the first walkable point with a straight walkable line to the leader, the
+/// leader's own place at the last. On the grid's height. A departure for the walk (the straight
+/// line and the reach past 2 m are the arrival's), kept until the walk grid answers what the
+/// engine's IsFree does.
 pub fn free_toward(grid: &crate::walkgrid::WalkGrid, spot: [f32; 3], toward: [f32; 3]) -> Option<[f32; 3]> {
     let (from, to) = (Vec2::new(spot[0], spot[1]), Vec2::new(toward[0], toward[1]));
     let walkable = |p: Vec2| {
@@ -142,4 +145,43 @@ fn follow_party(
     crate::scripting::with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
         paragon_script::party_follow(f, seconds, Some(ground));
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The hero drawn twice after a transition: the area left's stale drawing, marked and unseen,
+    /// and the one walked in the area entered (`Player`): the mark moves to the walked one.
+    #[test]
+    fn the_mark_goes_to_the_drawing_seen() {
+        let mut app = App::new();
+        app.init_resource::<ScriptWorld>()
+            .insert_resource(crate::camera::GameCamera::default())
+            .add_systems(Update, mark_controlled);
+        let hero = app.world().resource::<ScriptWorld>().0.hero();
+        let stale = app
+            .world_mut()
+            .spawn((
+                ScriptObject(hero),
+                Walker::default(),
+                Controlled,
+                InheritedVisibility::HIDDEN,
+                Transform::default(),
+            ))
+            .id();
+        let fresh = app
+            .world_mut()
+            .spawn((
+                ScriptObject(hero),
+                Walker::default(),
+                Player,
+                InheritedVisibility::VISIBLE,
+                Transform::default(),
+            ))
+            .id();
+        app.update();
+        assert!(app.world().get::<Controlled>(fresh).is_some());
+        assert!(app.world().get::<Controlled>(stale).is_none());
+    }
 }

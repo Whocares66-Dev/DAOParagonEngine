@@ -425,6 +425,11 @@ impl Functions<'_> {
         if creature && !ghost && !self.world.dying.iter().any(|d| d.0 == target) {
             self.world.dying.push((target, killer, now));
         }
+        // #34: a selected creature dying is deselected (0x00639DB0, DAOLib dev/PARTY.md), so
+        // control passes on where it was the only one.
+        if creature {
+            crate::party::on_death(self.world, target);
+        }
     }
 
     /// Takes an effect off its holder by its id, its REMOVE_EFFECT run first on the holder's

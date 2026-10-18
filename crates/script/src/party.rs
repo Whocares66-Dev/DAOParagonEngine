@@ -33,8 +33,13 @@ pub struct PartyData {
     pub leader: u32,
     /// `AddNonPartyFollower`'s, in order.
     pub non_party: Vec<u32>,
-    /// #34: the party's HoldPositions (+0xA4): the follow stops while it is set.
+    /// #34: the party's HoldPositions (+0xA4, ToggleHoldPartyMessage 0x0062F1F0): the follow and
+    /// its jumps stop while it is set, and the conversation's end places no one.
     pub hold: bool,
+    /// #34: the party's run/walk toggle (+0x4A8, ToggleRunWalk 0x0062EC60): whether the player's
+    /// move orders run. Its first value is not read; on, as the game's party runs until told to
+    /// walk (inferred from play).
+    pub run: bool,
     /// #34: the follow's clock and sides (follow.rs).
     pub follow: crate::follow::FollowState,
     /// #34: how the creatures walking a path move, the host's to give each frame (follow.rs).
@@ -48,6 +53,7 @@ impl Default for PartyData {
             leader: OBJECT_INVALID,
             non_party: Vec::new(),
             hold: false,
+            run: true,
             follow: Default::default(),
             motion: Default::default(),
         }
@@ -55,11 +61,33 @@ impl Default for PartyData {
 }
 
 /// Whether a creature has an entry in the party's follower map (the exe's party+0x2A8, which
-/// holds the sub-state, the lock and follow-the-leader): taken to be a member of the pool, whose
-/// adder (0x0063A020) makes the entries (DAOLib dev/PARTY.md; where the map's entries are made
-/// and erased is not read past that).
+/// holds the sub-state, the lock and follow-the-leader): a member of the pool, whose adder
+/// (0x0063A020) makes the entries and whose erase (0x0063B8B0, SetFollowerState INVALID) drops
+/// them (DAOLib dev/PARTY.md).
 fn has_follower_entry(world: &World, o: u32) -> bool {
-    pool(world).contains(&o)
+    in_pool(world, o)
+}
+
+/// Whether a creature is in the party's pool (+0x244): the hero, or a follower with a state but
+/// INVALID (`pool`, without the walk of every object).
+pub fn in_pool(world: &World, o: u32) -> bool {
+    o == world.hero()
+        || matches!(
+            follower_state(world, o),
+            ACTIVE | AVAILABLE | UNAVAILABLE | SUSPENDED | LOCKED_ACTIVE
+        )
+}
+
+/// #34: the follower map's values a new entry starts with (0x0063A0D5/0x0063A0D9: follow 1, locked
+/// 0; the sub-state 0), and the tactics object a creature gets with it (0x0063A100) or loses with
+/// it (0x006A3710): both made anew when a creature joins the pool and when it leaves it.
+fn renew_follower_entry(world: &mut World, o: u32) {
+    if let Some(c) = world.get_mut(o) {
+        for key in ["follow_party_leader", "follower_substate", "follower_locked"] {
+            c.state.remove(key);
+        }
+        crate::combat::fresh_tactics(&mut c.creature);
+    }
 }
 
 fn is_creature(world: &World, o: u32) -> bool {
@@ -105,15 +133,20 @@ fn with_states(world: &World, states: &[i32]) -> Vec<u32> {
     found
 }
 
-// #34: control and selection, as lib-agent-2 read the exe (2026-10-18): the selection is a list
-// on the party; control is its first entry, derived on every change (CCParty::SetSelection
-// 0x006368F0 and its observer 0x00637220); the leader (+0x1E8) is apart and doesn't move with a
-// switch. A switch gives the new controlled creature AI level 4 and the old one 3 (2 in a fight)
-// through CCCreature::UpdateAILevel, keeps both command queues, and focuses the camera (the
-// host's). EVENT_TYPE_ON_SELECT (89) comes only from a click's select (Party::Select 0x00639E50).
-// Departures: a member leaving the party, dying or destroyed drops out of the selection when it
-// is read (`selection`), where the engine replaces the selection there and then; no AI level
-// is given for such an implicit change.
+// #34: control and selection, as lib-agent-2 read the exe (DAOLib dev/PARTY.md, "Control and
+// selection, as the engine runs it", 2026-10-18): the selection is a list on the party (+0x184);
+// control is its first entry, derived on every change (CCParty::SetSelection 0x006368F0 and its
+// observer 0x00637220); the leader (+0x1E8) is apart and doesn't move with a switch. SetSelection
+// takes any creature, in the party or not (SetPrimaryControlled's). A switch gives the new
+// controlled creature AI level 4 and the old one 3 (2 in a fight) through
+// CCCreature::UpdateAILevel, keeps both command queues, and focuses the camera (the host's).
+// EVENT_TYPE_ON_SELECT (89) comes only from a click's select (Party::Select 0x00639E50). The
+// selection is replaced where the engine replaces it: the controlled creature leaving the active
+// party (0x006377E0: the first active member made the selection), a selected one dying (Deselect
+// 0x00639DB0), made uncontrollable (0x00636C00).
+// Departures: an empty selection (the engine's controlled id -1) reads as the hero alone, the host
+// always wanting a creature to follow; a destroyed creature drops out when the selection is read;
+// ON_SELECT is queued for the frame, not run within the select (RunEventScript, 0x00639F58).
 
 /// script.ldf's `EVENT_TYPE_ON_SELECT`.
 pub const ON_SELECT: i32 = 89;
@@ -123,7 +156,7 @@ const AI_CONTROLLED: i32 = 4;
 const AI_FIGHTING: i32 = 2;
 const AI_MEMBER: i32 = 3;
 
-/// The selection as it stands: the selected creatures still in the party, in the order selected;
+/// The selection as it stands: the selected creatures that still exist, in the order selected;
 /// the hero alone where none is.
 pub fn selection(world: &World) -> Vec<u32> {
     let mut s: Vec<u32> = world
@@ -131,7 +164,7 @@ pub fn selection(world: &World) -> Vec<u32> {
         .selection
         .iter()
         .copied()
-        .filter(|&o| world.get(o).is_some_and(|c| c.kind == ObjectType::Creature) && in_party(world, o))
+        .filter(|&o| is_creature(world, o))
         .collect();
     if s.is_empty() {
         s.push(world.hero());
@@ -193,10 +226,8 @@ pub fn set_selection(world: &mut World, o: u32) -> bool {
         return false;
     }
     let old = controlled(world);
-    // Only a member of the party (the engine takes any creature; one outside the party would be
-    // controlled here only once it joined, so it is not kept).
-    let creature = world.get(o).is_some_and(|c| c.kind == ObjectType::Creature) && in_party(world, o);
-    world.party_state.selection = if creature { vec![o] } else { Vec::new() };
+    // Any creature (step 4: id not -1 and a creature), in the party or not.
+    world.party_state.selection = if is_creature(world, o) { vec![o] } else { Vec::new() };
     let new = controlled(world);
     if new != old {
         update_ai_level(world, old);
@@ -205,14 +236,34 @@ pub fn set_selection(world: &mut World, o: u32) -> bool {
     true
 }
 
+/// Whether a creature may be selected (Party::Select's test, and the cycling's): controllable
+/// (+0x7F9) and alive. Who is offered (the party's members) is the callers'.
 fn selectable(world: &World, o: u32) -> bool {
-    world
-        .get(o)
-        .is_some_and(|c| !c.dead && c.state.get("controllable").copied().unwrap_or(1) != 0)
-        && in_party(world, o)
+    world.get(o).is_some_and(|c| {
+        c.kind == ObjectType::Creature && !c.dead && c.state.get("controllable").copied().unwrap_or(1) != 0
+    })
 }
 
-/// A click's select (Party::Select 0x00639E50), of a controllable living member: `add` false makes
+/// #34: a creature dead (the death's Deselect, 0x00639DB0, DAOLib dev/COMBAT.md): out of the
+/// selection; the only one selected gives way to the next character.
+pub fn on_death(world: &mut World, o: u32) {
+    if world.party_state.selection.contains(&o) {
+        deselect(world, o);
+    }
+}
+
+/// #34: a creature taken out of the active party (0x006377E0): if it was the controlled creature,
+/// the active party's first is made the selection (0x0063784E-0x00637882, no controllable test),
+/// or none; its AI level given again (0x006378F8).
+fn left_active_party(world: &mut World, o: u32, was_controlled: bool) {
+    if was_controlled {
+        let first = members_in_order(world).first().copied().unwrap_or(OBJECT_INVALID);
+        set_selection(world, first);
+    }
+    update_ai_level(world, o);
+}
+
+/// A click's select (Party::Select 0x00639E50), of a controllable living creature: `add` false makes
 /// it the selection, so controlled, and sends it ON_SELECT (89, the id in both object slots); `add`
 /// true (Shift) appends it, or takes it out where others are selected, control kept.
 pub fn select(world: &mut World, o: u32, add: bool) -> bool {
@@ -293,7 +344,7 @@ pub fn select_all(world: &mut World) {
 /// tactics screen's AI button sets it, the host's here. Only followers have tactics (a
 /// follower-map entry's): one outside the pool has none and answers false.
 pub fn party_ai(world: &World, o: u32) -> bool {
-    pool(world).contains(&o) && world.get(o).is_some_and(|c| !c.creature.party_ai_off)
+    is_creature(world, o) && in_pool(world, o) && world.get(o).is_some_and(|c| !c.creature.party_ai_off)
 }
 
 /// Switches a follower's party AI (the tactics screen's AI button).
@@ -304,6 +355,58 @@ pub fn set_party_ai(world: &mut World, o: u32, on: bool) {
 }
 
 impl Functions<'_> {
+    /// SetFollowerState (706, 0x0065E6E0 to the switch 0x0063B9A0, DAOLib dev/PARTY.md): INVALID
+    /// (0) takes it out of the active party and the pool, its follower-map entry erased (not the
+    /// hero, nor the active party's sole member: 0x006377E0 and 0x0063B8B0 refuse); ACTIVE (1)
+    /// and LOCKEDACTIVE (7) put it in the pool and the active party, activating it; AVAILABLE (2),
+    /// UNAVAILABLE (3) and SUSPENDED (5) out of the active party, in the pool; 4 and LOADING (6)
+    /// nothing. Joining the pool makes its follower-map entry and tactics anew; the controlled
+    /// creature leaving the active party gives control to the active party's first (#34).
+    fn set_follower_state(&mut self, o: u32, state: i32) {
+        if !is_creature(self.world, o) || matches!(state, 4 | 6) || !(0..=7).contains(&state) {
+            return;
+        }
+        let hero = self.world.hero();
+        let was_member = in_party(self.world, o);
+        let sole = was_member && members(self.world).len() <= 1;
+        if state == 0 && (o == hero || sole) {
+            return;
+        }
+        let was_in_pool = in_pool(self.world, o);
+        let was_controlled = o == controlled(self.world);
+        if state == 0 {
+            if let Some(c) = self.world.get_mut(o) {
+                c.state.remove("follower_state");
+            }
+            renew_follower_entry(self.world, o);
+        } else {
+            self.set_state(o, "follower_state", state);
+            if !was_in_pool {
+                renew_follower_entry(self.world, o);
+            }
+            if matches!(state, ACTIVE | LOCKED_ACTIVE)
+                && let Some(c) = self.world.get_mut(o)
+            {
+                c.active = true;
+            }
+        }
+        // A creature joining the pool has its money moved into the party's purse, as its inventory
+        // is replaced by the party's (0x0063A020 to 0x006A8C10: DAOLib dev/script_commands/
+        // items.md, "The party's inventory is one object"); its own items stay its own here (each
+        // creature keeps its own).
+        if !was_in_pool && o != hero && in_pool(self.world, o) {
+            let own = self.state(o, "money", 0);
+            if let Some(c) = self.world.get_mut(o) {
+                c.state.remove("money");
+            }
+            let purse = self.state(hero, "money", 0).saturating_add(own);
+            self.set_state(hero, "money", purse);
+        }
+        if was_member && !in_party(self.world, o) {
+            left_active_party(self.world, o, was_controlled);
+        }
+    }
+
     fn state(&self, o: u32, key: &str, default: i32) -> i32 {
         self.world
             .get(o)
@@ -424,28 +527,9 @@ impl Functions<'_> {
 
             // Followers.
             706 => {
-                // The party is made of the followers' states (members, pool); one leaving the
-                // party gives control back to the hero (controlled()). The exe's setter
-                // (0x0063B9A0) does nothing for 4 and LOADING (6).
                 let o = m.pop_object()?;
                 let state = m.pop_int()?;
-                if !matches!(state, 4 | 6) {
-                    let was_in_pool = pool(self.world).contains(&o);
-                    self.set_state(o, "follower_state", state);
-                    // A creature joining the pool has its money moved into the party's purse,
-                    // as its inventory is replaced by the party's (0x0063A020 to 0x006A8C10:
-                    // DAOLib dev/script_commands/items.md, "The party's inventory is one
-                    // object"); its own items stay its own here (each creature keeps its own).
-                    let hero = self.world.hero();
-                    if !was_in_pool && o != hero && pool(self.world).contains(&o) {
-                        let own = self.state(o, "money", 0);
-                        if let Some(c) = self.world.get_mut(o) {
-                            c.state.remove("money");
-                        }
-                        let purse = self.state(hero, "money", 0).saturating_add(own);
-                        self.set_state(hero, "money", purse);
-                    }
-                }
+                self.set_follower_state(o, state);
             }
             400 | 146 => {
                 // GetFollowerSubState, IsFollowerLocked (0x006328E0, 0x006329B0, Party.md): the
@@ -482,13 +566,11 @@ impl Functions<'_> {
             }
             768 => {
                 // GetFollowPartyLeader (0x00632A80, Party.md): the follower map's entry +9; TRUE
-                // for a creature with no entry (the backend's default). An entry never set reads
-                // as a party member other than the leader following (inferred: where the entry's
-                // first value comes from is not read; area_core sets it TRUE on followers joining).
+                // for a creature with no entry (the backend's default). #34: a new entry is made
+                // with it 1 (0x0063A0D5, DAOLib dev/PARTY.md), whoever the creature is.
                 let o = m.pop_object()?;
                 let v = if has_follower_entry(self.world, o) {
-                    let default = in_party(self.world, o) && o != controlled(self.world);
-                    self.state(o, "follow_party_leader", default.into())
+                    self.state(o, "follow_party_leader", 1)
                 } else {
                     1
                 };
@@ -566,44 +648,38 @@ impl Functions<'_> {
             }
             396 => {
                 // AddToParty (oCreatureToAdd, oPlayer), registered by the exe and commented out of
-                // script.ldf; its second object is popped and never used. The exe makes the
-                // creature a party member, as SetFollowerState with FOLLOWER_STATE_ACTIVE does
-                // (ScriptBackend::ForScript_ADDTOPARTY, lib-agent-2's reading).
+                // script.ldf; its second object is popped and never used. SetFollowerState(o,
+                // ACTIVE) (0x0065E560, DAOLib dev/PARTY.md).
                 let o = m.pop_object()?;
                 m.pop_object()?;
-                if self.world.get(o).is_some() && o != self.world.hero() {
-                    self.set_state(o, "follower_state", ACTIVE);
-                }
+                self.set_follower_state(o, ACTIVE);
             }
             397 => {
                 // RemoveFromParty (oCreature): SetFollowerState(oCreature, INVALID) (0x0065E5C0 to
-                // 0x0063B9A0, lib-agent-2's reading): out of the party and the pool, its follower
-                // state erased, so it reads INVALID. Not the hero, nor the party's only member.
+                // 0x0063B9A0, 0x0065E5FF checked by lib-agent-2).
                 let o = m.pop_object()?;
-                let only = members(self.world).len() <= 1;
-                if o != self.world.hero()
-                    && !only
-                    && let Some(c) = self.world.get_mut(o)
-                {
-                    c.state.remove("follower_state");
-                }
+                self.set_follower_state(o, 0);
             }
             728 => {
-                // Its place in the formation behind the leader: the formation is not read, so
-                // the leader's own place.
-                m.pop_object()?;
+                // #34: GetFollowerWouldBeLocation (0x00632640 to 0x00760810(..., arrival 0), DAOLib
+                // dev/PARTY.md): its slot of the walking formation about the controlled creature
+                // (follow.rs's `would_be_location`), facing as the controlled creature faces. Not
+                // done here: the free-cell cleanup, which the host's walk grid gives the follow
+                // (the script machine has no grid).
+                let o = m.pop_object()?;
                 let leader = controlled(self.world);
-                let l = self.world.get(leader).map_or(
-                    Location {
+                let spot = crate::follow::would_be_location(self.world, o, leader);
+                let l = match (self.world.get(leader), spot) {
+                    (Some(l), Some(spot)) => Location {
+                        area: l.area,
+                        position: spot,
+                        facing: l.facing,
+                    },
+                    _ => Location {
                         area: OBJECT_INVALID,
                         ..Location::default()
                     },
-                    |o| Location {
-                        area: o.area,
-                        position: o.position,
-                        facing: o.facing,
-                    },
-                );
+                };
                 let v = self.keep_location(l);
                 m.push(v);
             }
@@ -704,10 +780,12 @@ mod tests {
         assert_eq!(party(&mut w), [Value::Array(0x43, vec![O(hero)])]);
         assert_eq!(call(&mut w, hero, 129, &[O(hero)]), [I(1)]);
         assert_eq!(call(&mut w, hero, 129, &[O(f)]), [I(0)]);
-        // Not a member: not controlled.
+        // Not a member, still controlled (#34: SetSelection takes any creature); then back.
         call(&mut w, hero, 815, &[O(f)]);
-        assert_eq!(call(&mut w, hero, 168, &[]), [O(hero)]);
+        assert_eq!(call(&mut w, hero, 168, &[]), [O(f)]);
         assert_eq!(call(&mut w, hero, 624, &[]), [O(hero)]);
+        call(&mut w, hero, 815, &[O(hero)]);
+        assert_eq!(call(&mut w, hero, 168, &[]), [O(hero)]);
         // The hero is ACTIVE from the start (RewardXP's "is party member"); a follower INVALID
         // until set.
         assert_eq!(call(&mut w, hero, 399, &[O(hero)]), [I(ACTIVE)]);
@@ -782,9 +860,9 @@ mod tests {
         assert_eq!(call(&mut w, hero, 146, &[O(a)]), [I(0)]);
         call(&mut w, hero, 147, &[O(a), I(1)]);
         assert_eq!(call(&mut w, hero, 146, &[O(a)]), [I(1)]);
-        // A follower in the party follows the leader until told not to; one in the pool outside
-        // it does not.
-        assert_eq!(call(&mut w, hero, 768, &[O(a)]), [I(0)]);
+        // A new follower-map entry follows (#34: made with 1, 0x0063A0D5), in the party or not,
+        // until told not to.
+        assert_eq!(call(&mut w, hero, 768, &[O(a)]), [I(1)]);
         call(&mut w, hero, 706, &[O(a), I(ACTIVE)]);
         call(&mut w, hero, 706, &[O(b), I(ACTIVE)]);
         assert_eq!(call(&mut w, hero, 768, &[O(a)]), [I(1)]);
@@ -936,6 +1014,60 @@ mod tests {
     }
 
     #[test]
+    fn control_passes_on_leaving_the_party_and_dying() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let a = w.add(ObjectType::Creature, "a", "", w.module(), [0.0; 3]);
+        let b = w.add(ObjectType::Creature, "b", "", w.module(), [0.0; 3]);
+        call(&mut w, hero, 706, &[O(a), I(ACTIVE)]);
+        call(&mut w, hero, 706, &[O(b), I(ACTIVE)]);
+        // The controlled creature leaving the active party: the active party's first is selected.
+        call(&mut w, hero, 815, &[O(a)]);
+        call(&mut w, hero, 706, &[O(a), I(AVAILABLE)]);
+        assert_eq!(selection(&w), [hero]);
+        // A selected one dying is deselected; the only one selected gives way to the next.
+        select(&mut w, b, false);
+        select(&mut w, hero, true);
+        on_death(&mut w, hero);
+        assert_eq!(selection(&w), [b]);
+        w.get_mut(b).unwrap().dead = true;
+        on_death(&mut w, b);
+        // The only one selected, dead: the next character alive (the hero) is selected.
+        assert_eq!(controlled(&w), hero);
+        // Joining the active party activates; the sole member can't be made INVALID.
+        w.get_mut(a).unwrap().active = false;
+        call(&mut w, hero, 706, &[O(a), I(ACTIVE)]);
+        assert!(w.get(a).unwrap().active);
+        call(&mut w, hero, 706, &[O(hero), I(0)]);
+        assert!(in_pool(&w, hero));
+    }
+
+    #[test]
+    fn the_follower_would_be_location() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let area = w.add(ObjectType::Area, "area", "", w.module(), [0.0; 3]);
+        w.get_mut(hero).unwrap().area = area;
+        let a = w.add(ObjectType::Creature, "a", "", area, [0.0; 3]);
+        let b = w.add(ObjectType::Creature, "b", "", area, [0.0; 3]);
+        call(&mut w, hero, 706, &[O(a), I(ACTIVE)]);
+        call(&mut w, hero, 706, &[O(b), I(ACTIVE)]);
+        // The hero at the origin facing +y: a in slot 0, b in slot 1, behind and to each side.
+        let near = |p: [f32; 3], q: [f32; 3]| (0..3).all(|i| (p[i] - q[i]).abs() < 1e-4);
+        let spot = crate::follow::would_be_location(&w, a, hero).unwrap();
+        assert!(near(spot, [-1.5, -1.0, 0.0]), "{spot:?}");
+        let spot = crate::follow::would_be_location(&w, b, hero).unwrap();
+        assert!(near(spot, [1.5, -1.0, 0.0]), "{spot:?}");
+        // One in neither list: count - 2 (the exe's count), here slot 1.
+        let stranger = w.add(ObjectType::Creature, "s", "", area, [0.0; 3]);
+        let spot = crate::follow::would_be_location(&w, stranger, hero).unwrap();
+        assert!(near(spot, [1.5, -1.0, 0.0]), "{spot:?}");
+        // The controlled creature itself: past the table, the leader's own place.
+        w.get_mut(hero).unwrap().position = [3.0, 4.0, 0.0];
+        assert_eq!(crate::follow::would_be_location(&w, hero, hero), Some([3.0, 4.0, 0.0]));
+    }
+
+    #[test]
     fn tactics_rules() {
         let mut w = World::default();
         let hero = w.hero();
@@ -958,5 +1090,20 @@ mod tests {
         assert_eq!(call(&mut w, hero, 774, &[O(f), I(1)]), [I(1)]);
         set_party_ai(&mut w, f, true);
         assert_eq!(call(&mut w, hero, 772, &[O(f)]), [I(3)]);
+        // #34: one outside the pool has no tactics: 0 rows, nothing kept.
+        call(&mut w, hero, 773, &[O(stranger), I(5), I(0)]);
+        call(&mut w, hero, 367, &[O(stranger), I(1)]);
+        assert_eq!(call(&mut w, hero, 772, &[O(stranger)]), [I(0)]);
+        assert_eq!(call(&mut w, hero, 777, &[O(stranger), I(1)]), [I(0)]);
+        // Joining the pool, a new object: 4 rows, on; leaving it (INVALID), dropped; back, anew.
+        call(&mut w, hero, 706, &[O(stranger), I(AVAILABLE)]);
+        assert_eq!(call(&mut w, hero, 772, &[O(stranger)]), [I(4)]);
+        assert_eq!(call(&mut w, hero, 772, &[O(hero)]), [I(4)]);
+        call(&mut w, hero, 706, &[O(f), I(0)]);
+        assert_eq!(call(&mut w, hero, 772, &[O(f)]), [I(0)]);
+        assert_eq!(call(&mut w, hero, 774, &[O(f), I(1)]), [I(0)]);
+        call(&mut w, hero, 706, &[O(f), I(ACTIVE)]);
+        assert_eq!(call(&mut w, hero, 772, &[O(f)]), [I(4)]);
+        assert_eq!(call(&mut w, hero, 777, &[O(f), I(1)]), [I(0)]);
     }
 }

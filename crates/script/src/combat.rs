@@ -38,6 +38,22 @@ pub struct Tactic {
 /// script.ldf's `EVENT_TYPE_LOAD_TACTICS_PRESET`.
 const LOAD_TACTICS_PRESET: i32 = 83;
 
+/// #34: the rows a new tactics object has (`PartyTactics`' ctor 0x007B1120 resizes its list to 4,
+/// 0x007B162E; DAOLib dev/PARTY.md, "Tactics: the engine's share").
+pub const TACTICS_AT_FIRST: i32 = 4;
+
+/// #34: a creature's tactics as a new `PartyTactics` has them (0x007B1120): 4 rows, on (`Enabled`
+/// 1), no presets. A creature gets one when it enters the party's follower map (0x0063A100, in
+/// 0x0063A020) and loses it when its entry is erased (0x006A3710 from 0x0063B8B0); party.rs makes
+/// and drops it with the pool.
+pub(crate) fn fresh_tactics(c: &mut CreatureData) {
+    c.tactics.clear();
+    c.num_tactics = TACTICS_AT_FIRST;
+    c.tactic_preset = 0;
+    c.tactic_presets.clear();
+    c.party_ai_off = false;
+}
+
 /// A creature's cast record as `SetAbilityResult` fills it (the exe's 0x50-byte record behind
 /// creature+0xB54: DAOLib dev/script_commands/spells_combat.md).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -300,10 +316,25 @@ impl Functions<'_> {
         true
     }
 
+    /// #34: whether a creature has a tactics object (creature +0xC00): only one in the party's
+    /// follower map, the pool's (DAOLib dev/PARTY.md: "non-followers have no object: every getter
+    /// answers its default, and GetNumTactics answers 0"; a monster runs its package table).
+    fn has_tactics(&self, o: u32) -> bool {
+        self.is_creature(o) && crate::party::in_pool(self.world, o)
+    }
+
+    /// The tactics data of a creature with a tactics object, to change.
+    fn tactics_mut(&mut self, o: u32) -> Option<&mut CreatureData> {
+        if !self.has_tactics(o) {
+            return None;
+        }
+        self.creature_only_mut(o)
+    }
+
     /// Whether a creature has a tactic at `index`, counted from 1 to its number of tactics (the
     /// exe's entry by index, 0x007ADCF0, takes index - 1 unsigned).
     fn has_tactic(&self, o: u32, index: i32) -> bool {
-        self.is_creature(o)
+        self.has_tactics(o)
             && self
                 .creature_data(o)
                 .is_some_and(|c| (1..=c.num_tactics).contains(&index))
@@ -332,6 +363,9 @@ impl Functions<'_> {
     }
 
     fn tactic(&self, o: u32, index: i32) -> Tactic {
+        if !self.has_tactics(o) {
+            return Tactic::default();
+        }
         self.creature_data(o)
             .and_then(|c| c.tactics.get(&index))
             .copied()
@@ -693,12 +727,18 @@ impl Functions<'_> {
                 m.push(Value::Int(yes.into()));
             }
 
-            // Tactics: kept as scripts set them; nothing plays them yet.
+            // Tactics: kept as scripts set them; the engine evaluates none (the scripts' ai_main_h_2
+            // does: DAOLib dev/PARTY.md, "Does the engine evaluate tactics? No"). #34: only a
+            // creature in the party's pool has them (`has_tactics`); the rest answer the defaults.
             772 | 365 => {
-                // #34: GetNumTactics (0x0066D580) answers 0 while the party AI is off.
+                // #34: GetNumTactics (0x0066D580) answers 0 while the party AI is off, or with no
+                // tactics. GetTacticPresetID (0x00651650) answers the preset SetTacticPresetID made
+                // the creature's (PresetType 2), else 0; the screen's Dirty, which also makes it 0,
+                // is the interface's, not kept.
                 let o = m.pop_object()?;
                 let v = self
                     .creature_data(o)
+                    .filter(|_| self.has_tactics(o))
                     .map_or(0, |c| if command == 772 { c.num_tactics } else { c.tactic_preset });
                 let off = command == 772 && self.creature_data(o).is_some_and(|c| c.party_ai_off);
                 m.push(Value::Int(if off { 0 } else { v }));
@@ -711,7 +751,7 @@ impl Functions<'_> {
                 let o = m.pop_object()?;
                 let n = m.pop_int()?;
                 m.pop_int()?;
-                if let Some(c) = self.creature_only_mut(o)
+                if let Some(c) = self.tactics_mut(o)
                     && n >= 0
                 {
                     c.num_tactics = n;
@@ -722,7 +762,7 @@ impl Functions<'_> {
                 // AddTacticPresetID (0x007AF4E0): any id, once, on a creature.
                 let o = m.pop_object()?;
                 let preset = m.pop_int()?;
-                if let Some(c) = self.creature_only_mut(o)
+                if let Some(c) = self.tactics_mut(o)
                     && !c.tactic_presets.contains(&preset)
                 {
                     c.tactic_presets.push(preset);
@@ -735,7 +775,7 @@ impl Functions<'_> {
                 // its scripts to fill them, and only then is the preset its own.
                 let o = m.pop_object()?;
                 let preset = m.pop_int()?;
-                let Some(c) = self.creature_only_mut(o).filter(|c| c.tactic_presets.contains(&preset)) else {
+                let Some(c) = self.tactics_mut(o).filter(|c| c.tactic_presets.contains(&preset)) else {
                     return Ok(());
                 };
                 for i in 1..=c.num_tactics {
@@ -809,7 +849,7 @@ impl Functions<'_> {
                 };
                 if self.has_tactic(o, index)
                     && self.tactic_allowed(&t)
-                    && let Some(c) = self.creature_only_mut(o)
+                    && let Some(c) = self.tactics_mut(o)
                 {
                     c.tactics.insert(index, t);
                 }
@@ -1462,6 +1502,8 @@ pub(crate) mod tests {
     fn perception_tactics_and_appearance() {
         let mut w = World::default();
         let c = creature(&mut w);
+        // #34: tactics are a follower's: in the pool, no rows yet.
+        w.get_mut(c).unwrap().state.insert("follower_state", 2);
         let area = w.get(c).unwrap().area;
         let near = w.add(ObjectType::Creature, "n", "n", area, [10.0, 0.0, 0.0]);
         let far = w.add(ObjectType::Creature, "f", "f", area, [100.0, 0.0, 0.0]);
@@ -1672,6 +1714,8 @@ pub(crate) mod tests {
     fn tactics_counted_from_one_presets_loaded() {
         let mut w = World::default();
         let c = creature(&mut w);
+        // #34: tactics are a follower's: in the pool, no rows yet.
+        w.get_mut(c).unwrap().state.insert("follower_state", 2);
         let entry = |i: i32| [O(c), I(i), I(1), I(2), I(3), I(4), I(5)];
         // No tactics yet: out of range, not set; the target object 0 out of range.
         call(&mut w, c, 319, &entry(1));

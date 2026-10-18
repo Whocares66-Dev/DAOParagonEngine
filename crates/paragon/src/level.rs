@@ -123,6 +123,12 @@ pub struct Walker {
     pub pause: Option<AnimationNodeIndex>,
     pub walk_speed: f32,
     pub clip_speed: f32,
+    /// #34: its run cycle (anim_base row 70, runf), the speed it runs at (apr_base's Game_RunSpeed)
+    /// and the speed the cycle covers (Anim_RunSpeed); and whether its move now runs.
+    pub run: Option<AnimationNodeIndex>,
+    pub run_speed: f32,
+    pub run_clip_speed: f32,
+    pub running: bool,
     pub speed: f32,
     pub facing: f32,
     /// A facing it turns to while it stands (a turn command's), until it faces it.
@@ -2223,6 +2229,8 @@ impl Drawing<'_, '_, '_, '_> {
             .filter(|f| Some(f) != clip_of(1).as_ref())
             .and_then(&mut make);
         let combat_run = combat_of(70).and_then(&mut make);
+        // #34: the run cycle, its trees' runf (anim_base row 70), for the moves that run.
+        let run = clip_of(70).and_then(&mut make);
         // The walk cycle, for the moves its commands ask: its trees' walkf (anim_base row 56),
         // else the humanoid one; kept apart from the animations by row.
         let walk = clip_of(56)
@@ -2264,6 +2272,10 @@ impl Drawing<'_, '_, '_, '_> {
             chosen.push(c);
             chosen.len() - 1
         });
+        let run_at = run.map(|r| {
+            chosen.push(r);
+            chosen.len() - 1
+        });
         let lengths: Vec<f32> = chosen.iter().map(|(_, l)| *l).collect();
         let (graph, nodes) = AnimationGraph::from_clips(chosen.into_iter().map(|(h, _)| h));
         let mut draw =
@@ -2291,31 +2303,38 @@ impl Drawing<'_, '_, '_, '_> {
         };
         let walk_speed = speed_of("Game_WalkSpeed").unwrap_or(1.54);
         let clip_speed = speed_of("Anim_WalkSpeed").unwrap_or(1.0);
+        let run_speed = speed_of("Game_RunSpeed").filter(|v| *v > 0.0).unwrap_or(walk_speed);
+        let run_clip_speed = speed_of("Anim_RunSpeed").filter(|v| *v > 0.0).unwrap_or(run_speed);
         let mut performer = crate::scripting::Performer::new(nodes[0], clips_by_id);
         performer.walk = walk_at.map(|i| (nodes[i], walk_speed / clip_speed.max(0.01)));
+        performer.run = run_at.map(|i| (nodes[i], run_speed / run_clip_speed.max(0.01)));
         performer.exploring = Some(crate::scripting::Stance {
             pause: nodes[0],
             walk: performer.walk,
             speed: walk_speed,
             clip_speed,
+            run: performer.run,
+            run_speed,
+            run_clip_speed,
         });
         let combat_speed = speed_of("Game_CbtSpeed").filter(|v| *v > 0.0).unwrap_or(walk_speed);
         let combat_clip_speed = speed_of("Anim_CbtSpeed").filter(|v| *v > 0.0).unwrap_or(combat_speed);
+        let fighting_walk = combat_run_at
+            .map(|i| (nodes[i], combat_speed / combat_clip_speed.max(0.01)))
+            .or(performer.walk);
+        let (fighting_speed, fighting_clip_speed) = if combat_run_at.is_some() {
+            (combat_speed, combat_clip_speed)
+        } else {
+            (walk_speed, clip_speed)
+        };
         performer.fighting = Some(crate::scripting::Stance {
             pause: combat_pause_at.map_or(nodes[0], |i| nodes[i]),
-            walk: combat_run_at
-                .map(|i| (nodes[i], combat_speed / combat_clip_speed.max(0.01)))
-                .or(performer.walk),
-            speed: if combat_run_at.is_some() {
-                combat_speed
-            } else {
-                walk_speed
-            },
-            clip_speed: if combat_run_at.is_some() {
-                combat_clip_speed
-            } else {
-                clip_speed
-            },
+            walk: fighting_walk,
+            speed: fighting_speed,
+            clip_speed: fighting_clip_speed,
+            run: fighting_walk,
+            run_speed: fighting_speed,
+            run_clip_speed: fighting_clip_speed,
         });
         self.commands.entity(entity).insert((
             player,
@@ -2327,6 +2346,9 @@ impl Drawing<'_, '_, '_, '_> {
             Walker {
                 walk_speed,
                 clip_speed,
+                run: run_at.map(|i| nodes[i]),
+                run_speed,
+                run_clip_speed,
                 facing: placed.turn.to_euler(EulerRot::ZYX).0,
                 ..Walker::default()
             },
@@ -3356,6 +3378,15 @@ pub fn spawn_character(
     };
     let combat_pause = combat_node(1);
     let combat_run = combat_node(70);
+    // #34: its run cycle, its trees' runf (anim_base row 70), for the moves that run.
+    if let Some(clip) = built
+        .appearance
+        .and_then(|a| install.0.anim_clip(a, built.gender, 70))
+        .and_then(|f| install.0.read(&f).and_then(|b| daolib_sys::Clip::parse(&b)).ok())
+    {
+        let (bevy_clip, _) = crate::anim::bevy_clip(&clip, &built.rest);
+        state.run = Some(graph.add_clip(clips.add(bevy_clip), 1.0, graph.root));
+    }
     if animated {
         commands.entity(walker).insert((
             AnimationPlayer::default(),
@@ -3380,34 +3411,45 @@ pub fn spawn_character(
     state.clip_speed = speed_of("Anim_WalkSpeed")
         .filter(|v| *v > 0.0)
         .unwrap_or(state.walk_speed);
+    state.run_speed = speed_of("Game_RunSpeed")
+        .filter(|v| *v > 0.0)
+        .unwrap_or(state.walk_speed);
+    state.run_clip_speed = speed_of("Anim_RunSpeed")
+        .filter(|v| *v > 0.0)
+        .unwrap_or(state.run_speed);
     // The commands the scripts (and the remote control) give the hero are carried out as any
     // creature's: its pause between them; its walk cycle is walk's, as for a click. Its stances,
     // exploring's and combat's (scripting.rs's `stance` swaps them).
     if let Some(pause) = state.pause {
         let mut performer = crate::scripting::Performer::new(pause, own_clips.into_iter().collect());
+        performer.run = state.run.map(|r| (r, 1.0));
         performer.exploring = Some(crate::scripting::Stance {
             pause,
             walk: state.walk.map(|w| (w, 1.0)),
             speed: state.walk_speed,
             clip_speed: state.clip_speed,
+            run: performer.run,
+            run_speed: state.run_speed,
+            run_clip_speed: state.run_clip_speed,
         });
         let combat_speed = speed_of("Game_CbtSpeed")
             .filter(|v| *v > 0.0)
             .unwrap_or(state.walk_speed);
         let combat_clip_speed = speed_of("Anim_CbtSpeed").filter(|v| *v > 0.0).unwrap_or(combat_speed);
+        let (fighting_speed, fighting_clip_speed) = if combat_run.is_some() {
+            (combat_speed, combat_clip_speed)
+        } else {
+            (state.walk_speed, state.clip_speed)
+        };
+        let fighting_walk = combat_run.or(state.walk).map(|w| (w, 1.0));
         performer.fighting = Some(crate::scripting::Stance {
             pause: combat_pause.unwrap_or(pause),
-            walk: combat_run.or(state.walk).map(|w| (w, 1.0)),
-            speed: if combat_run.is_some() {
-                combat_speed
-            } else {
-                state.walk_speed
-            },
-            clip_speed: if combat_run.is_some() {
-                combat_clip_speed
-            } else {
-                state.clip_speed
-            },
+            walk: fighting_walk,
+            speed: fighting_speed,
+            clip_speed: fighting_clip_speed,
+            run: fighting_walk,
+            run_speed: fighting_speed,
+            run_clip_speed: fighting_clip_speed,
         });
         commands
             .entity(walker)

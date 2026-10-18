@@ -25,16 +25,25 @@
 //! gives the creatures' movement (`Motion`) and where the ground is free (`Ground`), and carries out
 //! the commands as any others.
 //!
-//! Departures, each the host's to give later: the walk's free-cell cleanup is the host's nearest
-//! walkable ground (`Ground`), not the follower's own MovementController's IsFree and its search
-//! back toward the leader; the arrival's straight-walk test and GetSafeLocation are not made; a
-//! slot past 10 (GetSafeLocation within 4 m) is never reached, as the update skips it; the
-//! catch-up value (+0xB0C) has no reader and is not kept; the creature's +0x7B0 record test is
-//! taken as "a creature, active".
+//! The player's orders to the selection (DAOLib dev/PARTY.md, "Orders to the selected"): a move
+//! (`group_move`, 0x006389F0) sends the controlled creature to the point and each other selected
+//! creature to its walking slot about it, each start put off 300 ms more than the last's; an attack
+//! (`party_attack`, 0x00712830's case 4) sends every selected creature at the same target.
+//!
+//! Departures, each the host's to give later: the walk's free-cell cleanup is the host's walk
+//! grid (`Ground`, the spot stepped back toward the leader to walkable ground with a straight
+//! line to it), not the follower's own MovementController's IsFree and its search within 2 m;
+//! the arrival's GetSafeLocation is not made; a slot past 10 (GetSafeLocation within 4 m) is the
+//! leader's own place (`would_be_location`, only GetFollowerWouldBeLocation asks it, as the
+//! update skips such a slot); the catch-up value (+0xB0C) has no reader and is not kept; the
+//! creature's +0x7B0 record test is taken as "a creature, active"; the attack target a click
+//! leaves in a member's combat data (+0xC60 +4, which ShouldMove reads) is not kept, its Attack
+//! command alone keeping the follow off; the movers whose effects disable input or movement (mask
+//! 0x81) are not left out, those effect flags not being kept.
 
 use crate::attack::per_space;
 use crate::commands::{
-    CommandData, DEATHBLOW, FLAG_PLAYER, FLAG_RUN, JUMP_TO_LOCATION, Location, MOVE_TO_LOCATION, PLAY_ANIMATION,
+    ATTACK, CommandData, DEATHBLOW, FLAG_PLAYER, FLAG_RUN, JUMP_TO_LOCATION, Location, MOVE_TO_LOCATION, PLAY_ANIMATION,
 };
 use crate::functions::Functions;
 use crate::party::{controlled, members_in_order, pool};
@@ -91,12 +100,14 @@ const KEPT: f32 = crate::perception::KEEP_RANGE;
 const MODES: [i32; 2] = [0, 1];
 
 /// The party's follow state: its 0.5 s accumulator (party +0x224), the time since the sides last
-/// swapped (+0x228) and whether they are swapped (the byte +0x450 being 0).
+/// swapped (+0x228) and whether they are swapped (the byte +0x450 being 0); and the last move
+/// order's time and point (the steering's, 0x00764020).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FollowState {
     pub timer: f32,
     pub since_flip: f32,
     pub swapped: bool,
+    pub last_order: Option<(f64, [f32; 3])>,
 }
 
 /// How a creature moves, as the host's mover has it: where its path ends (the movement
@@ -140,20 +151,40 @@ fn distance_2d(a: [f32; 3], b: [f32; 3]) -> f32 {
     (a[0] - b[0]).hypot(a[1] - b[1])
 }
 
-/// A follower's slot behind `leader` (0x00631D90): its index in the active party less one, the one
-/// at the head taking the leader's place; a non-party follower after the party; none for one in
-/// neither.
-pub fn slot_of(world: &World, follower: u32, leader: u32) -> Option<usize> {
+/// A follower's slot behind `leader` as the exe counts it (0x00631D90, checked by lib-agent-2):
+/// with i its index in the active party, i - 1, the one at index 0 taking the leader's (L - 1, L
+/// -1 for a leader outside it); one not in the party count - 1 + j, j its index among the
+/// non-party followers, -1 in neither (so a creature in neither gets count - 2). Negative is past
+/// the table, as the exe's unsigned compare takes it.
+fn slot_raw(world: &World, follower: u32, leader: u32) -> i32 {
     let party = members_in_order(world);
-    if let Some(i) = party.iter().position(|&m| m == follower) {
-        if i == 0 {
-            let l = party.iter().position(|&m| m == leader)?;
-            return l.checked_sub(1);
-        }
-        return Some(i - 1);
+    let index = |list: &[u32], o: u32| list.iter().position(|&m| m == o).map_or(-1, |i| i as i32);
+    match index(&party, follower) {
+        0 => index(&party, leader) - 1,
+        i if i > 0 => i - 1,
+        _ => party.len() as i32 - 1 + index(&non_party(world), follower),
     }
-    let j = non_party(world).iter().position(|&m| m == follower)?;
-    Some(party.len() - 1 + j)
+}
+
+/// A follower's slot behind `leader` (0x00631D90): its index in the active party less one, the one
+/// at the head taking the leader's place; a non-party follower after the party; none for one past
+/// the count.
+pub fn slot_of(world: &World, follower: u32, leader: u32) -> Option<usize> {
+    if !members_in_order(world).contains(&follower) && !non_party(world).contains(&follower) {
+        return None;
+    }
+    usize::try_from(slot_raw(world, follower, leader)).ok()
+}
+
+/// GetFollowerWouldBeLocation's answer (0x00632640 to 0x00760810(..., arrival 0)): the walking
+/// slot about `leader` of the slot the exe counts for `o`, whoever it is (`slot_raw`); a slot past
+/// 10 is a safe place within 4 m of the leader (GetSafeLocation 0x0073E370), here the leader's own.
+pub fn would_be_location(world: &World, o: u32, leader: u32) -> Option<[f32; 3]> {
+    let slot = slot_raw(world, o, leader);
+    match usize::try_from(slot) {
+        Ok(slot) if slot < SLOTS => would_be(world, leader, slot, false, None),
+        _ => world.get(leader).map(|l| l.position),
+    }
 }
 
 /// The non-party followers (AddNonPartyFollower), those in the party left out.
@@ -258,10 +289,14 @@ fn follows(world: &World, o: u32) -> bool {
         .is_none_or(|f| *f != 0)
 }
 
+/// The int a move keeps its start's delay in, milliseconds (the click's move's int 0, 0x006ADF70;
+/// here after CommandMoveToLocation's run and bDeactivateAtEnd): the host starts the walk then.
+pub const MOVE_DELAY: usize = 2;
+
 /// Gives a creature a move to `spot`, as the follow (0x0069EF30) and a click (0x006ADF70) do: a
 /// move under way retargeted in place (no COMMAND_COMPLETE), else the queue's moves dropped and a
-/// new one queued. `run` its flag 1, `player` its flag 6.
-pub fn issue_move(world: &mut World, o: u32, spot: Location, run: bool, player: bool) {
+/// new one queued, its start put off `delay_ms`. `run` its flag 1, `player` its flag 6.
+pub fn issue_move(world: &mut World, o: u32, spot: Location, run: bool, player: bool, delay_ms: i32) {
     let Some(obj) = world.get_mut(o) else { return };
     if let Some(c) = obj.current.as_mut().filter(|c| c.kind == MOVE_TO_LOCATION) {
         c.location = Some(spot);
@@ -281,7 +316,7 @@ pub fn issue_move(world: &mut World, o: u32, spot: Location, run: bool, player: 
         o,
         CommandData {
             kind: MOVE_TO_LOCATION,
-            ints: vec![run.into(), 0],
+            ints: vec![run.into(), 0, delay_ms],
             location: Some(spot),
             flags,
             ..CommandData::default()
@@ -337,7 +372,7 @@ pub fn follow_update(f: &mut Functions<'_>, ground: Option<Ground>) {
                 position: spot,
                 facing: 0.0,
             };
-            issue_move(f.world, follower, at, true, false);
+            issue_move(f.world, follower, at, true, false, 0);
             continue;
         }
         // Far behind: its commands cleared, turned to the leader's facing, and a jump to its slot
@@ -381,15 +416,44 @@ pub fn replan(world: &mut World) {
     world.party_state.follow.timer = PERIOD;
 }
 
-/// A player's move order (the group move 0x006389F0): the controlled creature to `point`, each
-/// other selected member to its walking slot about it, turned the way from the controlled creature
-/// to it; all player's orders, run as the party's run/walk toggle says. A point behind the
-/// controlled creature swaps the sides. Not yet: each member's start put off 300 ms after the
-/// last's (the move's delay), and the members whose input or movement an effect disables.
+/// How long a click's same point is ignored, seconds, and how near is the same, metres squared
+/// (0x00764020: 1000 ms, 0.01 squared, 0x00AF7498).
+const REPEAT_WITHIN: f64 = 1.0;
+const SAME_POINT: f32 = 0.01;
+/// A point this near the controlled creature's own move's end gives no new order (0x00764020).
+const SAME_DESTINATION: f32 = 0.1;
+/// Each mover's start put off by this much more than the last's, milliseconds (0x006389F0).
+const STAGGER_MS: i32 = 300;
+
+/// A player's move order (the steering's 0x00764020, then the group move 0x006389F0, DAOLib
+/// dev/PARTY.md, "Orders to the selected"): the same point again within a second, or one within
+/// 0.1 m of the controlled creature's own move's end, does nothing. Else the controlled creature
+/// to `point`, and each other selected creature to its walking slot about it (`slot_of` from the
+/// controlled creature; the party's sides), turned the way from the controlled creature to it;
+/// all player's orders (flag 6), run as `run` (the party's run/walk toggle, +0x4A8) says. Each
+/// other mover's start is put off min(slot + 1, movers) x 300 ms, 300 ms more where the controlled
+/// creature is farther from the point than it (inferred: the reading has "than the last mover"),
+/// a fifth of that while the controlled creature's combat state is 1. A point behind the
+/// controlled creature swaps the sides.
 pub fn group_move(world: &mut World, point: [f32; 3], run: bool, ground: Option<Ground>) {
     let leader = controlled(world);
     let Some(l) = world.get(leader) else { return };
     let (area, from, facing) = (l.area, l.position, l.facing);
+    let now = world.now;
+    if let Some((at, last)) = world.party_state.follow.last_order
+        && now - at < REPEAT_WITHIN
+        && (last[0] - point[0]).powi(2) + (last[1] - point[1]).powi(2) <= SAME_POINT
+    {
+        return;
+    }
+    if doing(world, leader)
+        .filter(|c| c.kind == MOVE_TO_LOCATION)
+        .and_then(|c| c.location)
+        .is_some_and(|to| distance_2d(to.position, point) <= SAME_DESTINATION)
+    {
+        return;
+    }
+    world.party_state.follow.last_order = Some((now, point));
     let way = [point[0] - from[0], point[1] - from[1]];
     let ahead = forward(facing);
     if ahead[0] * way[0] + ahead[1] * way[1] <= 0.0 {
@@ -406,9 +470,13 @@ pub fn group_move(world: &mut World, point: [f32; 3], run: bool, ground: Option<
         position,
         facing: 0.0,
     };
-    issue_move(world, leader, at(point), run, true);
+    issue_move(world, leader, at(point), run, true, 0);
     let swapped = world.party_state.follow.swapped;
-    for member in crate::party::selection(world) {
+    let movers = crate::party::selection(world);
+    let count = movers.len() as i32;
+    let leader_off = distance_2d(from, point);
+    let fighting = combat_state(world, leader) == 1;
+    for member in movers {
         if member == leader {
             continue;
         }
@@ -422,7 +490,40 @@ pub fn group_move(world: &mut World, point: [f32; 3], run: bool, ground: Option<
             point[2],
         ];
         let spot = ground.and_then(|g| g(spot, point)).unwrap_or(spot);
-        issue_move(world, member, at(spot), run, true);
+        let off = world.get(member).map_or(0.0, |o| distance_2d(o.position, point));
+        let mut delay = (slot as i32 + 1).min(count) * STAGGER_MS;
+        if leader_off > off {
+            delay += STAGGER_MS;
+        }
+        if fighting {
+            delay /= 5;
+        }
+        issue_move(world, member, at(spot), run, true, delay);
+    }
+}
+
+/// A click's attack (the primary click 0x00712830, case 4, `Orders::Attack` 0x007F6410): every
+/// selected creature alive is given an attack on the same target, the player's order, what it was
+/// doing given up (the order goes to the front of its queue; the host's player's orders clear the
+/// queue, as a click's move does).
+pub fn party_attack(world: &mut World, target: u32) {
+    for member in crate::party::selection(world) {
+        if world.get(member).is_none_or(|o| o.dead) || member == target {
+            continue;
+        }
+        world.clear_all_commands(member);
+        let mut flags = vec![false; FLAG_PLAYER + 1];
+        flags[FLAG_PLAYER] = true;
+        world.add_command(
+            member,
+            CommandData {
+                kind: ATTACK,
+                ints: vec![0],
+                objects: vec![target],
+                flags,
+                ..CommandData::default()
+            },
+        );
     }
 }
 
@@ -686,13 +787,46 @@ mod tests {
         let c = w.get(hero).unwrap().commands.front().unwrap().clone();
         assert!(c.flag(FLAG_PLAYER) && c.flag(FLAG_RUN) && c.ints[0] == 1);
         assert_eq!(goal(&w, f[0]), None);
-        // All selected: each to its slot about the point.
+        // The same point again within a second: nothing; another, all selected: each to its slot
+        // about it, 300 ms more apart each.
         crate::party::select_all(&mut w);
         group_move(&mut w, [0.0, 10.0, 0.0], false, None);
-        assert_eq!(goal(&w, f[1]), Some((MOVE_TO_LOCATION, [1.5, 9.0, 0.0], false)));
+        assert_eq!(goal(&w, f[1]), None);
+        group_move(&mut w, [0.0, 12.0, 0.0], false, None);
+        assert_eq!(goal(&w, f[1]), Some((MOVE_TO_LOCATION, [1.5, 11.0, 0.0], false)));
+        let delay = |w: &World, o: u32| w.get(o).unwrap().commands.front().unwrap().ints[MOVE_DELAY];
+        assert_eq!((delay(&w, f[0]), delay(&w, f[1])), (300, 600));
         // The conversation's end puts those past 60 m on their slots.
         party_after_conversation(&mut w, None);
         assert!(near(w.get(f[0]).unwrap().position, [-1.5, -1.0, 0.0]));
         assert!(w.placed.contains(&f[0]));
+    }
+
+    #[test]
+    fn a_group_move_s_delays_and_the_party_attack() {
+        let (mut w, f) = party(2, [0.0, 2.0, 0.0]);
+        let hero = w.hero();
+        crate::party::select_all(&mut w);
+        // The members nearer the point than the controlled creature: 300 ms more each; in a fight
+        // a fifth of it.
+        w.get_mut(hero).unwrap().state.insert("combat_state", 1);
+        group_move(&mut w, [0.0, 10.0, 0.0], true, None);
+        let delay = |w: &World, o: u32| w.get(o).unwrap().commands.front().unwrap().ints[MOVE_DELAY];
+        assert_eq!((delay(&w, f[0]), delay(&w, f[1])), (120, 180));
+        // A point within 0.1 m of the controlled creature's own move's end: nothing new.
+        w.now = 5.0;
+        w.get_mut(f[0]).unwrap().commands.clear();
+        group_move(&mut w, [0.05, 10.0, 0.0], true, None);
+        assert_eq!(goal(&w, f[0]), None);
+        // The attack: every selected one at the target, the player's order.
+        let foe = w.add(ObjectType::Creature, "foe", "", w.module(), [0.0, 30.0, 0.0]);
+        party_attack(&mut w, foe);
+        for o in [hero, f[0], f[1]] {
+            let c = w.get(o).unwrap().commands.front().unwrap().clone();
+            assert_eq!(
+                (c.kind, c.objects.clone(), c.flag(FLAG_PLAYER)),
+                (ATTACK, vec![foe], true)
+            );
+        }
     }
 }

@@ -414,9 +414,10 @@ fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
 
 /// #34: the party as the engine keeps it, after what is asked: `control` (a tag or an id) selects
 /// a member as a click does (control to it, ON_SELECT), `add` adds one to the selection (Shift),
-/// `all` toggles select all, `hold` sets HoldPositions, `follow` {tag, on} sets a follower's
-/// follow flag, `ai` {tag, on} its party AI, and `order` [x, y] gives the player's move order
-/// to the selection (the click's). Answers the selection, the controlled creature, the leader and
+/// `all` toggles select all, `hold` sets HoldPositions, `run` the party's run/walk toggle,
+/// `follow` {tag, on} sets a follower's follow flag, `ai` {tag, on} its party AI, `order` [x, y]
+/// gives the player's move order to the selection (the click's), and `attack` (a tag or an id)
+/// sends every selected creature at it (the click's attack). Answers the selection, the controlled creature, the leader and
 /// each member's slot, place, command and whether the controlled creature perceives it.
 fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let who = |world: &World, v: &Value| -> Result<u32, BrpError> {
@@ -437,6 +438,7 @@ fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let follow = switch("follow")?;
     let ai = switch("ai")?;
     let order = float3(param(&params, "order"));
+    let attack = param(&params, "attack").map(|v| who(world, v)).transpose()?;
     let grid = world.get_resource::<crate::walk::Grid>().map(|g| g.0.clone());
     let script = &mut world.resource_mut::<ScriptWorld>().0;
     if let Some(o) = control {
@@ -450,6 +452,9 @@ fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     }
     if let Some(hold) = param(&params, "hold").and_then(Value::as_bool) {
         script.party_state.hold = hold;
+    }
+    if let Some(run) = param(&params, "run").and_then(Value::as_bool) {
+        script.party_state.run = run;
     }
     if let Some((o, on)) = follow
         && let Some(c) = script.get_mut(o)
@@ -474,7 +479,11 @@ fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
             .get(paragon_script::controlled(script))
             .map_or(0.0, |o| o.position[2]);
         let ground = |spot: [f32; 3], toward: [f32; 3]| crate::follow::free_toward(grid.as_ref()?, spot, toward);
-        paragon_script::group_move(script, [point[0], point[1], z], false, Some(&ground));
+        let run = script.party_state.run;
+        paragon_script::group_move(script, [point[0], point[1], z], run, Some(&ground));
+    }
+    if let Some(target) = attack {
+        paragon_script::party_attack(script, target);
     }
     let controlled = paragon_script::controlled(script);
     let perceived = script
@@ -514,6 +523,7 @@ fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         "controlled": controlled,
         "leader": paragon_script::leader(script),
         "hold": script.party_state.hold,
+        "run": script.party_state.run,
         "swapped": script.party_state.follow.swapped,
         "moving": script.party_state.motion.get(&controlled).map(|m| m.destination),
         "members": members,

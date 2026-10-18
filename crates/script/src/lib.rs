@@ -60,8 +60,9 @@ pub use effects::{
 };
 pub use events::{Dispatched, EventData, Queued, Scripts, dispatch, run_event};
 pub use follow::{
-    ARRIVAL, FollowState, Ground, Motion, SLOTS, WALKING, flip_sides, follow_update, group_move, issue_move,
-    party_after_conversation, party_follow, replan, should_move, slot_of, would_be,
+    ARRIVAL, FollowState, Ground, MOVE_DELAY, Motion, SLOTS, WALKING, flip_sides, follow_update, group_move,
+    issue_move, party_after_conversation, party_attack, party_follow, replan, should_move, slot_of, would_be,
+    would_be_location,
 };
 pub use functions::{Functions, arity_of};
 pub use game::{Data, ObjectTemplate};
@@ -70,8 +71,8 @@ pub use items::{ItemData, ItemTemplate, TemplateItem, TemplateItems, give_templa
 pub use machine::{Error, Host, Instruction, Machine, Op, Pair, SavedState, Script};
 pub use objects::{PLACEABLE_ACTION, PLACEABLE_STATE, PLACEABLE_STATE_BEFORE};
 pub use party::{
-    ON_SELECT, controlled, deselect, leader, members as party_members, members_in_order, party_ai, pool as party_pool,
-    select, select_all, select_next, selection, set_party_ai, set_selection,
+    ON_SELECT, controlled, deselect, in_pool, leader, members as party_members, members_in_order, on_death, party_ai,
+    pool as party_pool, select, select_all, select_next, selection, set_party_ai, set_selection,
 };
 pub use perception::{APPEAR, DEFAULT_RANGE, DISAPPEAR, EYE_HEIGHT, HERO_RANGE, KEEP_RANGE, perceive};
 pub use perception::{blocks_sight, perceive_with};

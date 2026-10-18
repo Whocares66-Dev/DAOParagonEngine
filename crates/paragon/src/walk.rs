@@ -205,8 +205,8 @@ pub(crate) fn click_route(
     // controlled creature, carried out as the scripts' are; none for a dead one. #34: the party's
     // group move (paragon-script's group_move, 0x006389F0): the player's order (the follow leaves
     // it), the other selected members each to its slot about the point, a move under way
-    // retargeted in place; what else they were doing cleared (a cast cut short). Walked, not run:
-    // the party's run/walk toggle (+0x4A8) isn't kept, and the host walks every move.
+    // retargeted in place; what else they were doing cleared (a cast cut short). Run or walked as
+    // the party's run/walk toggle (+0x4A8) says.
     if let Ok((at, mut walker, object)) = walkers.single_mut() {
         if let Some(object) = object {
             let w = &mut world.0;
@@ -224,7 +224,8 @@ pub(crate) fn click_route(
                 }
             }
             let ground = |spot: [f32; 3], toward: [f32; 3]| crate::follow::free_toward(&grid.0, spot, toward);
-            paragon_script::group_move(w, [hit.x, hit.y, at.translation.z], false, Some(&ground));
+            let run = w.party_state.run;
+            paragon_script::group_move(w, [hit.x, hit.y, at.translation.z], run, Some(&ground));
             route.start = None;
             return;
         }
@@ -313,8 +314,16 @@ fn walk(
             .map(|t| t.truncate() - here)
             .unwrap_or(Vec2::ZERO);
 
-        // The speed: toward the walking speed while there is a way to go, toward 0 at its end.
-        let wanted = if moving { walker.walk_speed } else { 0.0 };
+        // #34: its run (speed and cycle) where its move runs and it has one, else its walk.
+        let run = walker.running && walker.run.is_some();
+        let (cycle, other, pace, clip_speed) = if run {
+            (walker.run, walker.walk, walker.run_speed, walker.run_clip_speed)
+        } else {
+            (walker.walk, walker.run, walker.walk_speed, walker.clip_speed)
+        };
+        // The speed: toward the walking (or running) speed while there is a way to go, toward 0 at
+        // its end.
+        let wanted = if moving { pace } else { 0.0 };
         let previous = Vec2::from_angle(walker.facing + std::f32::consts::FRAC_PI_2);
         if moving && way.length_squared() > 1e-6 && previous.dot(way) < 0.0 && walker.speed > 0.0 {
             walker.speed = wanted;
@@ -344,10 +353,10 @@ fn walk(
         // The walk cycle, at the creature's speed over its own; the pause while it stands. The
         // engine blends between them, which is not read: here one stops as the other starts.
         if let Some(mut player) = player {
-            let walking = walker.speed > 0.01 && walker.walk.is_some();
-            if let Some(walk) = walker.walk {
+            let walking = walker.speed > 0.01 && cycle.is_some();
+            if let Some(walk) = cycle {
                 if walking {
-                    let rate = walker.speed / walker.clip_speed.max(0.01);
+                    let rate = walker.speed / clip_speed.max(0.01);
                     if !player.is_playing_animation(walk) {
                         player.play(walk).repeat();
                     }
@@ -357,6 +366,12 @@ fn walk(
                 } else if player.is_playing_animation(walk) {
                     player.stop(walk);
                 }
+            }
+            // The other cycle stops (a walk turned to a run, or back).
+            if let Some(other) = other.filter(|o| Some(*o) != cycle)
+                && player.is_playing_animation(other)
+            {
+                player.stop(other);
             }
             // The pause stops while walking. A creature that carries out commands (the hero) has
             // its pause back from them, not from here: its cast, its swing, its stance are not to be

@@ -319,6 +319,11 @@ impl Default for World {
             OBJECT_INVALID,
             [0.0; 3],
         );
+        // #34: the hero is in the party's pool from the start, so it has tactics, a new object's
+        // (combat.rs's `fresh_tactics`).
+        if let Some(h) = world.objects.get_mut(&world.hero) {
+            crate::combat::fresh_tactics(&mut h.creature);
+        }
         world
     }
 }

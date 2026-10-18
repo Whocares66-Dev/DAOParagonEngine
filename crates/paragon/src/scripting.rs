@@ -340,6 +340,12 @@ pub struct Performer {
     /// #34: where its move to a location is going, so a move retargeted in place (the party
     /// follow's, a click's) is found its way again.
     goal: Option<Vec3>,
+    /// #34: its run cycle and the rate it plays at (its running speed over the cycle's), for a
+    /// move that runs (the follow's always, a click's as the party's toggle says).
+    pub run: Option<(AnimationNodeIndex, f32)>,
+    /// #34: when a move to a location whose start a group move put off (paragon-script's
+    /// MOVE_DELAY) sets off.
+    start_at: Option<f32>,
     /// Its stances: exploring's pause and walk, and combat's (its combat trees' pause and run, and
     /// the run's ground speed and its cycle's), swapped in as it enters and leaves combat (`stance`).
     pub exploring: Option<Stance>,
@@ -347,13 +353,27 @@ pub struct Performer {
     in_combat: bool,
 }
 
-/// A stance's idle, its move cycle at its rate, and the move's ground speed and its cycle's.
+/// A stance's idle, its move cycle at its rate, and the move's ground speed and its cycle's; and
+/// its run's (#34; combat's is its run again, the combat trees having one cycle).
 #[derive(Clone, Copy, Debug)]
 pub struct Stance {
     pub pause: AnimationNodeIndex,
     pub walk: Option<(AnimationNodeIndex, f32)>,
     pub speed: f32,
     pub clip_speed: f32,
+    pub run: Option<(AnimationNodeIndex, f32)>,
+    pub run_speed: f32,
+    pub run_clip_speed: f32,
+}
+
+/// #34: whether a command's move runs: a move to a location's flag 1 or CommandMoveToLocation's
+/// bRun (its int 0), a move to an object's flag 1.
+fn runs(command: &CommandData) -> bool {
+    match command.kind {
+        MOVE_TO_LOCATION => command.flag(paragon_script::FLAG_RUN) || command.ints.first().is_some_and(|r| *r != 0),
+        MOVE_TO_OBJECT => command.flag(paragon_script::FLAG_RUN),
+        _ => false,
+    }
 }
 
 impl Performer {
@@ -370,10 +390,17 @@ impl Performer {
             talking: None,
             drawn: false,
             goal: None,
+            run: None,
+            start_at: None,
             exploring: None,
             fighting: None,
             in_combat: false,
         }
+    }
+
+    /// #34: the cycle a move plays, its run's where it runs and has one.
+    fn cycle(&self, running: bool) -> Option<(AnimationNodeIndex, f32)> {
+        if running { self.run.or(self.walk) } else { self.walk }
     }
 }
 
@@ -957,13 +984,17 @@ fn stance(
         }
         if performer.walk.is_some() {
             performer.walk = to.walk;
+            performer.run = to.run;
         }
         if walker.walk.is_some() {
             walker.walk = to.walk.map(|(node, _)| node);
+            walker.run = to.run.map(|(node, _)| node);
             walker.pause = Some(to.pause);
         }
         walker.walk_speed = to.speed;
         walker.clip_speed = to.clip_speed;
+        walker.run_speed = to.run_speed;
+        walker.run_clip_speed = to.run_clip_speed;
         if idle {
             transitions.play(&mut player, to.pause, BLEND).repeat();
         }
@@ -1041,7 +1072,7 @@ fn carry_out(
         }
         // A move or a timed command the scripts cleared (ClearAllCommands) stops where it is: its
         // command gone, or an ability begun in its place (use_abilities' to carry out, not this).
-        if (performer.moving || performer.until.is_some())
+        if (performer.moving || performer.until.is_some() || performer.start_at.is_some())
             && world
                 .0
                 .get(object.0)
@@ -1050,6 +1081,7 @@ fn carry_out(
             performer.moving = false;
             performer.until = None;
             performer.animation = None;
+            performer.start_at = None;
             performer.using = None;
             performer.talking = None;
             walker.turning = None;
@@ -1059,9 +1091,22 @@ fn carry_out(
             let pause = performer.pause;
             transitions.play(&mut player, pause, BLEND).repeat();
         }
+        // #34: a move whose start a group move put off (0x006ADF70's delay) sets off when it is
+        // due, its way found as a retargeted move's is (below), to where its command says then.
+        if let Some(due) = performer.start_at {
+            if now < due {
+                continue;
+            }
+            performer.start_at = None;
+            performer.moving = true;
+            performer.goal = Some(at.translation);
+            if let Some((cycle, rate)) = performer.cycle(walker.running) {
+                transitions.play(&mut player, cycle, BLEND).repeat().set_speed(rate);
+            }
+        }
         // #34: a move to a location retargeted in place (the party follow's each 0.5 s, a click's
-        // on a move under way): the same command, its way found again from where it is; none found,
-        // it fails as a move with no way does.
+        // on a move under way): the same command, its way found again from where it is, run or
+        // walked as it now says; none found, it fails as a move with no way does.
         if performer.moving
             && let Some(goal) = performer.goal
             && let Some(to) = world.0.get(object.0).and_then(|o| {
@@ -1074,6 +1119,9 @@ fn carry_out(
         {
             let to = Vec3::from_array(to.position);
             performer.goal = Some(to);
+            if let Some(c) = world.0.get(object.0).and_then(|o| o.current.as_ref()) {
+                walker.running = runs(c);
+            }
             match grid
                 .as_ref()
                 .and_then(|g| g.0.find_path(at.translation.truncate(), to.truncate()))
@@ -1157,6 +1205,8 @@ fn carry_out(
         let Some(command) = world.0.start_next(object.0).cloned() else {
             continue;
         };
+        // #34: run or walked, as the move says; anything else walks.
+        walker.running = runs(&command);
         // S5: a use-ability command is carried out by `use_abilities`, from the next frame.
         if command.kind == USE_ABILITY {
             continue;
@@ -1421,7 +1471,7 @@ fn carry_out(
                     walker.path = path;
                     walker.next = 1;
                     performer.moving = true;
-                    if let Some((walk, rate)) = performer.walk {
+                    if let Some((walk, rate)) = performer.cycle(walker.running) {
                         transitions.play(&mut player, walk, BLEND).repeat().set_speed(rate);
                     }
                 }
@@ -1454,6 +1504,12 @@ fn carry_out(
                 world.0.complete(object.0, SUCCESSFUL);
                 continue;
             }
+            // #34: a group move's member sets off after its delay (paragon-script's MOVE_DELAY).
+            let delay = command.ints.get(paragon_script::MOVE_DELAY).copied().unwrap_or(0);
+            if command.kind == MOVE_TO_LOCATION && delay > 0 {
+                performer.start_at = Some(now + delay as f32 / 1000.0);
+                continue;
+            }
             let path = grid
                 .as_ref()
                 .and_then(|g| g.0.find_path(at.translation.truncate(), target.truncate()));
@@ -1464,7 +1520,7 @@ fn carry_out(
                     performer.moving = true;
                     // #34: kept for a retarget in place.
                     performer.goal = (command.kind == MOVE_TO_LOCATION).then_some(target);
-                    if let Some((walk, rate)) = performer.walk {
+                    if let Some((walk, rate)) = performer.cycle(walker.running) {
                         transitions.play(&mut player, walk, BLEND).repeat().set_speed(rate);
                     }
                 }
