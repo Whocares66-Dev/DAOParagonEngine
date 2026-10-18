@@ -437,6 +437,7 @@ pub mod ffi {
         pub fn dl_area_object_var_int(area: *const Area, kind: u32, at: u32, var: u32, out: *mut i64) -> i32;
         pub fn dl_area_placeable_state(area: *const Area, at: u32, out: *mut i32) -> i32;
         pub fn dl_gff3_float(gff: *const Gff3, path: *const c_char, out: *mut f64) -> i32;
+        pub fn dl_gff3_struct_id(gff: *const Gff3, path: *const c_char, out: *mut u32) -> i32;
         pub fn dl_table_cell(
             index: *const Index,
             table: *const c_char,
@@ -2326,6 +2327,14 @@ impl Gff3 {
         let p = c_text(path).ok()?;
         let mut out = 0f64;
         (unsafe { ffi::dl_gff3_float(self.0, p.as_ptr(), &mut out) } != 0).then_some(out)
+    }
+
+    /// The struct ID of the struct a path names ("Equip_ItemList[1]": an equipped item's
+    /// INVENTORY_SLOT_*).
+    pub fn struct_id(&self, path: &str) -> Option<u32> {
+        let p = c_text(path).ok()?;
+        let mut out = 0u32;
+        (unsafe { ffi::dl_gff3_struct_id(self.0, p.as_ptr(), &mut out) } != 0).then_some(out)
     }
 }
 

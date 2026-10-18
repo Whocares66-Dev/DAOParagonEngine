@@ -488,6 +488,9 @@ extern "C"
     uint32_t dl_gff3_count(const dl_gff3 *gff, const char *path);
     // A float field (or a double's) at a path; 0 where there is none.
     int dl_gff3_float(const dl_gff3 *gff, const char *path, double *out);
+    // The struct ID of the struct a path names ("Equip_ItemList[1]": a creature template's equipped
+    // item, whose ID is its INVENTORY_SLOT_*); 0 where there is none.
+    int dl_gff3_struct_id(const dl_gff3 *gff, const char *path, uint32_t *out);
 
     // -- A data table's cell as text or a number: of the table file the game takes (`table`,
     // "apr_base.gda") or of a merged table by its m2da_base ID, merged as the game merges it (core's

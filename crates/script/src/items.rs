@@ -1,37 +1,238 @@
-//! Script functions of items (dev/plan.md, workstream 3). Items are not objects of the world yet
-//! (a creature's inventory and equipment are not given to it), so every item a script asks of
-//! is no item: its properties read 0, an inventory is empty, equipping fails and nothing is made;
-//! a setter on an item, and a move or removal of items, does nothing.
+//! Script functions of items (dev/plan.md, workstream 3), and items as the engine keeps them
+//! (DAOLib dev/ITEMS.md, read in the exe by lib-agent-2): objects of the world of type Item, each
+//! made from its template (`.uti`), held by a creature (equipped, by slot and weapon set, or in its
+//! backpack), a placeable or a store. Equipping adds the item's stats (itemstats × materialrules)
+//! to the creature's property modifiers and runs EVENT_TYPE_EQUIP on it at once; unequipping takes
+//! them off and runs UNEQUIP. A creature's template items come with `LoadItemsFromTemplate` and
+//! `give_template_items`.
+//!
+//! Not yet: an item's own properties (the `.uti`'s PropertiesList, AddItemProperty), the party's
+//! shared inventory (each creature keeps its own), item visual effects, heraldry, storing and
+//! restoring the party's and followers' inventories; those take their arguments and do nothing.
 
+use crate::events::{EventData, Queued};
 use crate::functions::Functions;
+use crate::game::Data;
 use crate::machine::Machine;
+use crate::properties::MODIFIER;
 use crate::value::{OBJECT_INVALID, Value};
-use crate::world::ObjectType;
+use crate::world::{Locals, ObjectType, World};
+
+/// script.ldf's `INVENTORY_SLOT_*` the engine treats apart.
+pub const SLOT_MAIN: i32 = 0;
+pub const SLOT_OFFHAND: i32 = 1;
+pub const SLOT_RANGEDAMMO: i32 = 2;
+pub const SLOT_BITE: i32 = 13;
+pub const SLOT_INVALID: i32 = 255;
+
+/// The slots each weapon set has its own of (the rest are the creature's whatever the set).
+const WEAPON_SLOTS: [i32; 3] = [SLOT_MAIN, SLOT_OFFHAND, SLOT_RANGEDAMMO];
+
+/// The m2da tables items read: bitm_base, materialtypes, itemstatdefines, itemstats,
+/// materialrules (DAOLib dev/gda_tables.csv).
+const BITM_BASE: i32 = 6;
+const MATERIAL_TYPES: i32 = 89;
+const ITEM_STAT_DEFINES: i32 = 109;
+const ITEM_STATS: i32 = 110;
+const MATERIAL_RULES: i32 = 159;
+
+/// script.ldf's `EVENT_TYPE_*` of items.
+const EVENT_INVENTORY_ADDED: i32 = 6;
+const EVENT_INVENTORY_REMOVED: i32 = 7;
+const EVENT_EQUIP: i32 = 11;
+const EVENT_UNEQUIP: i32 = 12;
+
+/// bitm_base's Type: a melee weapon, a shield, a staff, a bow or crossbow, ammunition.
+const TYPE_MELEE: i32 = 2;
+const TYPE_SHIELD: i32 = 3;
+const TYPE_STAFF: i32 = 5;
+const TYPE_RANGED: i32 = 6;
+const TYPE_AMMO: i32 = 7;
+
+/// script.ldf's `GET_ITEMS_OPTION_*`.
+const OPTION_BACKPACK: i32 = 0;
+const OPTION_EQUIPPED: i32 = 2;
+
+/// An item template (`.uti`) as an item is made from it.
+#[derive(Clone, Debug, Default)]
+pub struct ItemTemplate {
+    /// Its BaseItem, a row of bitm_base.
+    pub base_item: i32,
+    /// Its Material: a row of materialtypes (the item's MaterialType).
+    pub material: i32,
+    pub material_progress: i32,
+    /// Its StackSize, 1 where it has none.
+    pub stack: i32,
+    pub tag: String,
+    /// Its Cost.
+    pub value: i32,
+    pub plot: bool,
+    pub unique: bool,
+    pub damaged: bool,
+    pub heraldry: i32,
+    /// Its AbilityID, -1 for none.
+    pub ability: i32,
+    /// Its Script, empty for none.
+    pub script: String,
+    /// Its VarTable.
+    pub locals: Locals,
+}
+
+/// One of a creature template's items: its `.uti`, its slot (the entry's GFF3 struct ID, an
+/// `INVENTORY_SLOT_*`; 255 in the backpack's list), its weapon set (SetNumber, -1 where absent),
+/// and the entry's Droppable and Stealable, which go over the template's.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TemplateItem {
+    pub resref: String,
+    pub slot: i32,
+    pub set: i32,
+    pub droppable: bool,
+    pub stealable: bool,
+}
+
+/// A creature template's items: its Equip_ItemList and its ItemList (the backpack).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TemplateItems {
+    pub equipped: Vec<TemplateItem>,
+    pub backpack: Vec<TemplateItem>,
+}
+
+/// An item's own values.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ItemData {
+    pub base_item: i32,
+    /// Its MaterialType, a row of materialtypes.
+    pub material: i32,
+    pub material_progress: i32,
+    pub stack: i32,
+    /// Who holds it, equipped or not; OBJECT_INVALID for no one.
+    pub owner: u32,
+    pub droppable: bool,
+    pub stealable: bool,
+    pub indestructible: bool,
+    pub irremovable: bool,
+    pub plot: bool,
+    pub unique: bool,
+    pub damaged: bool,
+    pub heraldry: i32,
+    pub value: i32,
+    pub ability: i32,
+    /// What its stats added to its wearer's property modifiers while equipped: (property,
+    /// amount), taken off as they were put on.
+    pub applied: Vec<(i32, f32)>,
+}
+
+impl ItemData {
+    fn of(t: &ItemTemplate) -> Self {
+        Self {
+            base_item: t.base_item,
+            material: t.material,
+            material_progress: t.material_progress,
+            stack: t.stack.max(1),
+            owner: OBJECT_INVALID,
+            droppable: true,
+            stealable: false,
+            indestructible: false,
+            irremovable: false,
+            plot: t.plot,
+            unique: t.unique,
+            damaged: t.damaged,
+            heraldry: t.heraldry,
+            value: t.value,
+            ability: t.ability,
+            applied: Vec::new(),
+        }
+    }
+}
+
+/// An item destroyed leaves whoever held it: out of its slot or inventory, what its stats added
+/// to the wearer's modifiers taken off (World::destroy, which has no scripts to tell).
+pub(crate) fn release(world: &mut World, id: u32, item: &ItemData) {
+    let Some(owner) = world.get_mut(item.owner) else {
+        return;
+    };
+    owner.equipped.retain(|_, i| *i != id);
+    owner.weapon_sets.retain(|_, i| *i != id);
+    owner.inventory.retain(|i| *i != id);
+    for (p, v) in &item.applied {
+        *owner.properties.entry((*p, MODIFIER)).or_insert(0.0) -= v;
+    }
+}
+
+/// A creature's active weapon set (`SwitchWeaponSet`'s, combat.rs), 0 until switched.
+fn active_set(world: &World, creature: u32) -> i32 {
+    world
+        .get(creature)
+        .and_then(|o| o.state.get("weapon_set"))
+        .copied()
+        .unwrap_or(0)
+}
+
+/// What an object holds in a slot of a weapon set (-1 the active one).
+fn in_slot(world: &World, creature: u32, slot: i32, set: i32) -> Option<u32> {
+    let o = world.get(creature)?;
+    if set < 0 || set == active_set(world, creature) || !WEAPON_SLOTS.contains(&slot) {
+        o.equipped.get(&slot).copied()
+    } else {
+        o.weapon_sets.get(&(set, slot)).copied()
+    }
+}
+
+/// `GetItemStat`: itemstats at the base item's row, the stat's column (itemstatdefines' Label),
+/// times materialrules at the material's row (materialtypes' Material) and the same column; a
+/// multiplier of 0 or less, or none, counts as 1.
+fn stat_of(data: &dyn Data, base_item: i32, material_type: i32, stat: i32) -> f32 {
+    let Some(label) = data.m2da_string(ITEM_STAT_DEFINES, "Label", stat, "") else {
+        return 0.0;
+    };
+    let value = data.m2da_float(ITEM_STATS, &label, base_item, "").unwrap_or(0.0);
+    let material = data
+        .m2da_int(MATERIAL_TYPES, "Material", material_type, "")
+        .unwrap_or(0);
+    let factor = if material > 0 {
+        data.m2da_float(MATERIAL_RULES, &label, material, "")
+    } else {
+        None
+    };
+    value * factor.filter(|f| *f > 0.0).unwrap_or(1.0)
+}
+
+/// The stats an item adds to its wearer's properties: each itemstatdefines row with a
+/// CreatureProp, by (property, amount), the amounts not 0.
+fn stats_of(data: &dyn Data, base_item: i32, material_type: i32) -> Vec<(i32, f32)> {
+    let ids: Vec<i32> = match data.m2da_rows(ITEM_STAT_DEFINES, "") {
+        Some(n) => (0..n)
+            .filter_map(|i| data.m2da_row_id(ITEM_STAT_DEFINES, i, ""))
+            .collect(),
+        None => (0..=12).collect(),
+    };
+    ids.into_iter()
+        .filter_map(|stat| {
+            let property = data.m2da_int(ITEM_STAT_DEFINES, "CreatureProp", stat, "")?;
+            if property <= 0 {
+                return None;
+            }
+            let v = stat_of(data, base_item, material_type, stat);
+            (v != 0.0).then_some((property, v))
+        })
+        .collect()
+}
 
 /// The getters of an item's own values (one object, an int back): base type, stack size, equip
 /// slot, indestructible, material, value, unique, stealable, ability, material progression,
-/// droppable; heraldry, irremovable, damaged, and the maximum stack size (0 for no item, its doc
-/// comment).
+/// droppable; heraldry, irremovable, damaged, and the maximum stack size. 0 for no item.
 const GETTERS: &[u16] = &[
     135, 300, 358, 378, 136, 291, 368, 641, 190, 369, 295, 171, 376, 646, 299,
 ];
 
-/// Functions that take their arguments and do nothing while there are no items, by number and
-/// argument count.
+/// The setters of an item's own values (an object and an int): material type, stack size,
+/// droppable, irremovable, indestructible, damaged.
+const SETTERS: &[u16] = &[137, 301, 296, 375, 377, 645];
+
+/// Functions that take their arguments and do nothing yet, by number and argument count.
 const NOTHING_YET: &[(u16, u8)] = &[
-    (137, 2), // SetItemMaterialType
-    (379, 3), // RemoveItemsByTag
-    (349, 3), // MoveItem
-    (350, 2), // MoveAllItems
-    (377, 2), // SetItemIndestructible
-    (296, 2), // SetItemDroppable
-    (303, 3), // AddItemProperty
+    (303, 3), // AddItemProperty: item properties are not kept yet
     (304, 2), // RemoveItemProperty
-    (403, 2), // RemoveItem
-    (375, 2), // SetItemIrremovable
-    (301, 2), // SetItemStackSize
-    (645, 2), // SetItemDamaged
-    (340, 3), // LoadItemsFromTemplate: no items are made yet
     (345, 1), // StorePartyInventory
     (346, 2), // StoreFollowerInventory
     (347, 1), // RestorePartyInventory
@@ -57,11 +258,548 @@ const STORES: &[(u16, u16, &str, i32)] = &[
 /// GetItemsInInventory's number (script.ldf).
 const ITEMS_IN_INVENTORY: u16 = 180;
 
+/// Gives a creature its template's items as its spawn does (the exe's template load calls the
+/// same as `LoadItemsFromTemplate` with bReplaceInventory): the equipped ones in their slots and
+/// the backpack's. `utc` is the template's resref, with or without ".utc"; nothing where the
+/// functions have no data or the template is not there.
+pub fn give_template_items(f: &mut Functions<'_>, creature: u32, utc: &str) {
+    f.load_items_from_template(creature, utc, true);
+}
+
 impl Functions<'_> {
+    fn item(&self, id: u32) -> Option<&ItemData> {
+        self.world.get(id)?.item.as_ref()
+    }
+
+    fn item_mut(&mut self, id: u32) -> Option<&mut ItemData> {
+        self.world.get_mut(id)?.item.as_mut()
+    }
+
+    /// A bitm_base int of an item's base item.
+    fn base_column(&self, item: u32, column: &str) -> Option<i32> {
+        let base = self.item(item)?.base_item;
+        self.data?.m2da_int(BITM_BASE, column, base, "")
+    }
+
+    /// `GetItemStat` of an item; 0 for no item or no tables.
+    pub(crate) fn item_stat(&self, item: u32, stat: i32) -> f32 {
+        match (self.data, self.item(item)) {
+            (Some(data), Some(i)) => stat_of(data, i.base_item, i.material, stat),
+            _ => 0.0,
+        }
+    }
+
+    /// Makes an item from its template, held by no one; none where there is no such template.
+    fn make_item(&mut self, resref: &str) -> Option<u32> {
+        let resref = resref.to_ascii_lowercase();
+        let resref = resref.strip_suffix(".uti").unwrap_or(&resref);
+        let t = self.data?.item_template(resref)?;
+        let tag = if t.tag.is_empty() { resref } else { &t.tag };
+        let id = self.world.add(ObjectType::Item, tag, resref, OBJECT_INVALID, [0.0; 3]);
+        let o = self.world.get_mut(id)?;
+        o.item = Some(ItemData::of(&t));
+        o.script = t.script;
+        o.locals = t.locals;
+        Some(id)
+    }
+
+    /// Puts an item in an object's inventory (the backpack), the object its owner.
+    fn put_in(&mut self, owner: u32, item: u32) {
+        let Some(o) = self.world.get_mut(owner) else {
+            return;
+        };
+        if !o.inventory.contains(&item) {
+            o.inventory.push(item);
+        }
+        let (area, position) = (o.area, o.position);
+        if let Some(o) = self.world.get_mut(item) {
+            o.area = area;
+            o.position = position;
+            if let Some(i) = &mut o.item {
+                i.owner = owner;
+            }
+        }
+    }
+
+    /// Takes an item off whoever holds it: out of its slot (what its stats added taken off) or
+    /// its inventory. Answers the holder and the slot it was equipped in (of the active set),
+    /// for the caller to raise UNEQUIP once the item is where it goes.
+    fn detach(&mut self, item: u32) -> (u32, Option<i32>) {
+        let owner = self.item(item).map_or(OBJECT_INVALID, |i| i.owner);
+        let mut slot = None;
+        if let Some(o) = self.world.get_mut(owner) {
+            slot = o.equipped.iter().find(|(_, i)| **i == item).map(|(s, _)| *s);
+            if let Some(s) = slot {
+                o.equipped.remove(&s);
+            }
+            o.weapon_sets.retain(|_, i| *i != item);
+            o.inventory.retain(|i| *i != item);
+        }
+        if slot.is_some() {
+            let applied = self.item_mut(item).map(|i| std::mem::take(&mut i.applied));
+            for (p, v) in applied.unwrap_or_default() {
+                self.update_property(owner, p, MODIFIER, -v);
+            }
+        }
+        if let Some(i) = self.item_mut(item) {
+            i.owner = OBJECT_INVALID;
+        }
+        (owner, slot)
+    }
+
+    /// Adds an equipped item's stats to its wearer's property modifiers, and keeps what it added.
+    fn add_stats(&mut self, creature: u32, item: u32) {
+        let (Some(data), Some(i)) = (self.data, self.item(item)) else {
+            return;
+        };
+        let stats = stats_of(data, i.base_item, i.material);
+        for (p, v) in &stats {
+            self.update_property(creature, *p, MODIFIER, *v);
+        }
+        if let Some(i) = self.item_mut(item) {
+            i.applied = stats;
+        }
+    }
+
+    /// EQUIP or UNEQUIP, delivered at once to the creature: object 0 the item, int 0 the slot,
+    /// int 1 the global flag bit (not read: 0).
+    fn equip_event(&mut self, kind: i32, creature: u32, item: u32, slot: i32) {
+        let mut e = EventData::new(kind);
+        e.creator = creature;
+        e.target = creature;
+        e.objects = vec![item];
+        e.ints = vec![slot, 0];
+        if let Err(error) = self.run_on_object(creature, e) {
+            self.log.push(format!("event {kind} of {creature}: {error}"));
+        }
+    }
+
+    /// INVENTORY_ADDED or INVENTORY_REMOVED to an inventory's owner, queued: object 0 the item,
+    /// int 0 0 (1 when delivered at once, which nothing here does).
+    fn inventory_event(&mut self, kind: i32, owner: u32, item: u32) {
+        if self.world.get(owner).is_none() {
+            return;
+        }
+        let mut e = EventData::new(kind);
+        e.creator = owner;
+        e.target = owner;
+        e.objects = vec![item];
+        e.ints = vec![0];
+        let at = self.world.now;
+        self.world.queue(Queued {
+            at,
+            event: e,
+            script: None,
+        });
+    }
+
+    /// Whether an item is two-handed: a bow or crossbow, or a melee weapon or staff only the main
+    /// hand takes (inferred from bitm_base; the exe's test, 0x00A664C0, is not read).
+    fn two_handed(&self, item: u32) -> bool {
+        let kind = self.base_column(item, "Type").unwrap_or(0);
+        let slots = self.base_column(item, "EquippableSlots").unwrap_or(0);
+        kind == TYPE_RANGED
+            || (matches!(kind, TYPE_MELEE | TYPE_STAFF)
+                && slots & (1 << SLOT_MAIN) != 0
+                && slots & (1 << SLOT_OFFHAND) == 0)
+    }
+
+    /// `CCCreature::Equip`: an item into a slot of a weapon set (255 lets the item choose: its
+    /// first EquippableSlots slot free, else its first; -1 the active set). What the slot held
+    /// goes to the inventory; a two-hander clears the other hand; a melee weapon, shield or staff
+    /// clears the set's ammunition. In the active set the item's stats go on and EQUIP runs at
+    /// once; in another set it waits there (inferred: its stats and event come with the switch).
+    /// False where the creature or the item is not, or the slot does not take the item.
+    pub(crate) fn equip(&mut self, creature: u32, item: u32, slot: i32, set: i32) -> bool {
+        if self.world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) || self.item(item).is_none() {
+            return false;
+        }
+        let mask = self.base_column(item, "EquippableSlots");
+        let kind = self.base_column(item, "Type").unwrap_or(0);
+        let active = active_set(self.world, creature);
+        let set = if set < 0 { active } else { set };
+        let slot = if slot == SLOT_INVALID {
+            let slots: Vec<i32> = (0..32).filter(|s| mask.unwrap_or(0) & (1 << s) != 0).collect();
+            let free = slots.iter().find(|s| in_slot(self.world, creature, **s, set).is_none());
+            match free.or(slots.first()) {
+                Some(s) => *s,
+                None => return false,
+            }
+        } else {
+            // Where bitm_base is not at hand, any slot takes it.
+            if mask.is_some_and(|m| !(0..32).contains(&slot) || m & (1 << slot) == 0) {
+                return false;
+            }
+            slot
+        };
+        if in_slot(self.world, creature, slot, set) == Some(item) {
+            return true;
+        }
+        let (from, was) = self.detach(item);
+        if let Some(s) = was {
+            self.equip_event(EVENT_UNEQUIP, from, item, s);
+        }
+        if let Some(old) = in_slot(self.world, creature, slot, set) {
+            self.unequip(old);
+        }
+        let main = in_slot(self.world, creature, SLOT_MAIN, set);
+        let off = in_slot(self.world, creature, SLOT_OFFHAND, set);
+        if slot == SLOT_MAIN
+            && self.two_handed(item)
+            && let Some(off) = off
+        {
+            self.unequip(off);
+        }
+        if slot == SLOT_OFFHAND
+            && let Some(main) = main.filter(|m| self.two_handed(*m))
+        {
+            self.unequip(main);
+        }
+        if matches!(kind, TYPE_MELEE | TYPE_SHIELD | TYPE_STAFF)
+            && slot != SLOT_RANGEDAMMO
+            && let Some(ammo) = in_slot(self.world, creature, SLOT_RANGEDAMMO, set)
+        {
+            self.unequip(ammo);
+        }
+        // Ammunition the main hand does not shoot clears the hands (read in outline).
+        if kind == TYPE_AMMO {
+            let base = self.item(item).map_or(0, |i| i.base_item);
+            let shoots = main.and_then(|m| self.base_column(m, "Ammo")).unwrap_or(0);
+            if shoots == 0 || shoots != base {
+                for hand in [SLOT_MAIN, SLOT_OFFHAND] {
+                    if let Some(h) = in_slot(self.world, creature, hand, set) {
+                        self.unequip(h);
+                    }
+                }
+            }
+        }
+        let in_active = set == active || !WEAPON_SLOTS.contains(&slot);
+        let Some(o) = self.world.get_mut(creature) else {
+            return false;
+        };
+        if in_active {
+            o.equipped.insert(slot, item);
+        } else {
+            o.weapon_sets.insert((set, slot), item);
+        }
+        let (area, position) = (o.area, o.position);
+        if let Some(o) = self.world.get_mut(item) {
+            o.area = area;
+            o.position = position;
+            if let Some(i) = &mut o.item {
+                i.owner = creature;
+            }
+        }
+        if in_active {
+            self.add_stats(creature, item);
+            self.equip_event(EVENT_EQUIP, creature, item, slot);
+        }
+        true
+    }
+
+    /// `CCCreature::Unequip`: an equipped item out of its slot into its wearer's inventory, its
+    /// stats off and UNEQUIP run at once. False where it is not equipped.
+    pub(crate) fn unequip(&mut self, item: u32) -> bool {
+        let owner = self.item(item).map_or(OBJECT_INVALID, |i| i.owner);
+        let equipped = self
+            .world
+            .get(owner)
+            .is_some_and(|o| o.equipped.values().chain(o.weapon_sets.values()).any(|i| *i == item));
+        if !equipped {
+            return false;
+        }
+        let (owner, slot) = self.detach(item);
+        self.put_in(owner, item);
+        if let Some(slot) = slot {
+            self.equip_event(EVENT_UNEQUIP, owner, item, slot);
+        }
+        true
+    }
+
+    /// Switches a creature's weapon set: the active set's weapons wait in their set, their stats
+    /// off, and the new set's take their slots, their stats on (the equip events the switch
+    /// raises are not raised yet).
+    pub(crate) fn switch_weapon_set(&mut self, creature: u32, next: i32) {
+        let now = active_set(self.world, creature);
+        if now == next || self.world.get(creature).is_none() {
+            return;
+        }
+        for slot in WEAPON_SLOTS {
+            let Some(item) = self.world.get_mut(creature).and_then(|o| o.equipped.remove(&slot)) else {
+                continue;
+            };
+            let applied = self.item_mut(item).map(|i| std::mem::take(&mut i.applied));
+            for (p, v) in applied.unwrap_or_default() {
+                self.update_property(creature, p, MODIFIER, -v);
+            }
+            if let Some(o) = self.world.get_mut(creature) {
+                o.weapon_sets.insert((now, slot), item);
+            }
+        }
+        if let Some(o) = self.world.get_mut(creature) {
+            o.state.insert("weapon_set", next);
+        }
+        for slot in WEAPON_SLOTS {
+            let Some(item) = self
+                .world
+                .get_mut(creature)
+                .and_then(|o| o.weapon_sets.remove(&(next, slot)))
+            else {
+                continue;
+            };
+            if let Some(o) = self.world.get_mut(creature) {
+                o.equipped.insert(slot, item);
+            }
+            self.add_stats(creature, item);
+        }
+    }
+
+    /// `GetItemInEquipSlot`: for the main hand a natural weapon (BITE) first; an item being
+    /// destroyed is none.
+    pub(crate) fn item_in_equip_slot(&self, creature: u32, slot: i32, set: i32) -> u32 {
+        let bite = (slot == SLOT_MAIN)
+            .then(|| {
+                self.world
+                    .get(creature)
+                    .and_then(|o| o.equipped.get(&SLOT_BITE).copied())
+            })
+            .flatten();
+        bite.or_else(|| in_slot(self.world, creature, slot, set))
+            .filter(|i| self.world.get(*i).is_some_and(|o| o.destroy_at.is_none()))
+            .unwrap_or(OBJECT_INVALID)
+    }
+
+    /// An item out of whoever holds it (UNEQUIP where it was equipped) and destroyed.
+    fn remove_and_destroy(&mut self, item: u32) {
+        let (owner, slot) = self.detach(item);
+        if let Some(slot) = slot {
+            self.equip_event(EVENT_UNEQUIP, owner, item, slot);
+        }
+        self.world.destroy(item);
+    }
+
+    /// `LoadItemsFromTemplate`: the creature's equipped items destroyed; with `replace`, its
+    /// backpack too and the template's ItemList loaded into it; then each Equip_ItemList entry
+    /// made and equipped in its slot and set, into the backpack where the slot does not take it.
+    pub(crate) fn load_items_from_template(&mut self, creature: u32, template: &str, replace: bool) {
+        let template = template.to_ascii_lowercase();
+        let template = template.strip_suffix(".utc").unwrap_or(&template);
+        if self.world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) {
+            return;
+        }
+        let Some(items) = self.data.and_then(|d| d.creature_items(template)) else {
+            self.log.push(format!("LoadItemsFromTemplate: no template {template}"));
+            return;
+        };
+        let held: Vec<u32> = self.world.get(creature).map_or_else(Vec::new, |o| {
+            o.equipped.values().chain(o.weapon_sets.values()).copied().collect()
+        });
+        for item in held {
+            self.remove_and_destroy(item);
+        }
+        if replace {
+            let backpack = self
+                .world
+                .get(creature)
+                .map(|o| o.inventory.clone())
+                .unwrap_or_default();
+            for item in backpack {
+                self.remove_and_destroy(item);
+            }
+        }
+        let made = |f: &mut Self, entry: &TemplateItem| {
+            let item = f.make_item(&entry.resref);
+            match item.and_then(|i| f.item_mut(i)) {
+                Some(i) => {
+                    i.droppable = entry.droppable;
+                    i.stealable = entry.stealable;
+                }
+                None => f.log.push(format!("{template}: no item {}", entry.resref)),
+            }
+            item
+        };
+        for entry in &items.equipped {
+            if let Some(item) = made(self, entry)
+                && !self.equip(creature, item, entry.slot, entry.set)
+            {
+                self.put_in(creature, item);
+            }
+        }
+        if replace {
+            for entry in &items.backpack {
+                if let Some(item) = made(self, entry) {
+                    self.put_in(creature, item);
+                }
+            }
+        }
+    }
+
+    /// `CreateItemOnObject`: the items made into the target's inventory (a creature, placeable or
+    /// store): a stackable one split by its maximum stack, an unstackable one as that many items;
+    /// each tagged if a tag is given, and droppable as asked; INVENTORY_ADDED queued for each.
+    /// The first item, or none.
+    fn create_items(&mut self, resref: &str, target: u32, count: i32, tag: &str, droppable: bool) -> u32 {
+        let holds = self
+            .world
+            .get(target)
+            .is_some_and(|o| matches!(o.kind, ObjectType::Creature | ObjectType::Placeable | ObjectType::Store));
+        if count <= 0 || !holds {
+            return OBJECT_INVALID;
+        }
+        let Some(first) = self.make_item(resref) else {
+            return OBJECT_INVALID;
+        };
+        let most = self.base_column(first, "StackSize").unwrap_or(1).max(1);
+        let stacks: Vec<i32> = if most > 1 {
+            let mut s = vec![most; (count / most) as usize];
+            if count % most != 0 {
+                s.push(count % most);
+            }
+            s
+        } else {
+            vec![1; count as usize]
+        };
+        for (n, stack) in stacks.into_iter().enumerate() {
+            let item = if n == 0 { Some(first) } else { self.make_item(resref) };
+            let Some(item) = item else { continue };
+            if let Some(o) = self.world.get_mut(item) {
+                if !tag.is_empty() {
+                    o.tag = tag.to_owned();
+                }
+                if let Some(i) = &mut o.item {
+                    i.stack = stack;
+                    i.droppable = droppable;
+                }
+            }
+            self.put_in(target, item);
+            self.inventory_event(EVENT_INVENTORY_ADDED, target, item);
+        }
+        first
+    }
+
+    /// The items an object holds: equipped (each weapon set's) and in its backpack, by
+    /// `GET_ITEMS_OPTION_*`.
+    fn held(&self, o: u32, option: i32) -> Vec<u32> {
+        let Some(o) = self.world.get(o) else {
+            return Vec::new();
+        };
+        let mut items = Vec::new();
+        if option != OPTION_BACKPACK {
+            items.extend(o.equipped.values().chain(o.weapon_sets.values()));
+        }
+        if option != OPTION_EQUIPPED {
+            items.extend(&o.inventory);
+        }
+        items
+    }
+
+    fn held_by_tag(&self, o: u32, tag: &str) -> Vec<u32> {
+        self.held(o, 1)
+            .into_iter()
+            .filter(|i| self.world.get(*i).is_some_and(|i| i.tag.eq_ignore_ascii_case(tag)))
+            .collect()
+    }
+
+    /// Removes up to `n` (all for a negative) of an item's stack; the whole stack leaves its
+    /// holder (INVENTORY_REMOVED queued) and is destroyed (inferred: an item no one holds is not
+    /// kept). Answers how many were removed.
+    fn remove_item(&mut self, item: u32, n: i32) -> i32 {
+        let Some(stack) = self.item(item).map(|i| i.stack) else {
+            return 0;
+        };
+        if n >= 0 && n < stack {
+            if let Some(i) = self.item_mut(item) {
+                i.stack -= n;
+            }
+            return n;
+        }
+        let owner = self.item(item).map_or(OBJECT_INVALID, |i| i.owner);
+        self.remove_and_destroy(item);
+        self.inventory_event(EVENT_INVENTORY_REMOVED, owner, item);
+        stack
+    }
+
+    /// An item from one object's inventory into another's (out of its slot if equipped).
+    fn move_item(&mut self, item: u32, to: u32) {
+        if self.world.get(to).is_none() {
+            return;
+        }
+        let (from, slot) = self.detach(item);
+        self.put_in(to, item);
+        if let Some(slot) = slot {
+            self.equip_event(EVENT_UNEQUIP, from, item, slot);
+        }
+        self.inventory_event(EVENT_INVENTORY_REMOVED, from, item);
+        self.inventory_event(EVENT_INVENTORY_ADDED, to, item);
+    }
+
+    /// `SetItemMaterialType`: on a wearer, the old material's stats off and the new one's on.
+    fn set_material(&mut self, item: u32, material: i32) {
+        let owner = self.item(item).map_or(OBJECT_INVALID, |i| i.owner);
+        let worn = self
+            .world
+            .get(owner)
+            .is_some_and(|o| o.equipped.values().any(|i| *i == item));
+        if worn {
+            let applied = self.item_mut(item).map(|i| std::mem::take(&mut i.applied));
+            for (p, v) in applied.unwrap_or_default() {
+                self.update_property(owner, p, MODIFIER, -v);
+            }
+        }
+        if let Some(i) = self.item_mut(item) {
+            i.material = material;
+        }
+        if worn {
+            self.add_stats(owner, item);
+        }
+    }
+
     pub(crate) fn item_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         if GETTERS.contains(&command) {
-            m.pop_object()?;
-            m.push(Value::Int(0));
+            let item = m.pop_object()?;
+            let v = if command == 299 {
+                self.base_column(item, "StackSize").unwrap_or(0)
+            } else if command == 358 {
+                let o = self.item(item).map(|i| i.owner);
+                o.and_then(|o| self.world.get(o))
+                    .and_then(|o| o.equipped.iter().find(|(_, i)| **i == item).map(|(s, _)| *s))
+                    .unwrap_or(if self.item(item).is_some() { SLOT_INVALID } else { 0 })
+            } else {
+                self.item(item).map_or(0, |i| match command {
+                    135 => i.base_item,
+                    300 => i.stack,
+                    378 => i.indestructible.into(),
+                    136 => i.material,
+                    // GetItemValue: the template's Cost (what material and properties add is not
+                    // read).
+                    291 => i.value,
+                    368 => i.unique.into(),
+                    641 => i.stealable.into(),
+                    190 => i.ability,
+                    369 => i.material_progress,
+                    295 => i.droppable.into(),
+                    171 => i.heraldry,
+                    376 => i.irremovable.into(),
+                    _ => i.damaged.into(),
+                })
+            };
+            m.push(Value::Int(v));
+            return Ok(());
+        }
+        if SETTERS.contains(&command) {
+            let item = m.pop_object()?;
+            let v = m.pop_int()?;
+            if command == 137 {
+                self.set_material(item, v);
+            } else if let Some(i) = self.item_mut(item) {
+                match command {
+                    301 => i.stack = v,
+                    296 => i.droppable = v != 0,
+                    375 => i.irremovable = v != 0,
+                    377 => i.indestructible = v != 0,
+                    _ => i.damaged = v != 0,
+                }
+            }
             return Ok(());
         }
         // A store's values: kept on it for when stores are played.
@@ -86,45 +824,147 @@ impl Functions<'_> {
                 let o = m.pop_object()?;
                 let creature = o == OBJECT_INVALID || self.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature);
                 m.push(Value::Int(if creature { self.world.max_inventory } else { -1 }));
-                return Ok(());
             }
             405 => {
                 let size = m.pop_int()?;
                 m.pop_object()?;
                 self.world.max_inventory = size;
-                return Ok(());
             }
-            _ => {}
-        }
-        let args = arity(command).expect("listed");
-        for _ in 0..args {
-            m.pop()?;
-        }
-        match command {
-            // GetItemsInInventory: an empty object[].
-            ITEMS_IN_INVENTORY => m.push(Value::Array(0x43, Vec::new())),
-            // EquipItem, UnequipItem: failed.
-            392 | 393 => m.push(Value::Int(0)),
-            // CreateItemOnObject, GetItemPossessedBy: no item.
-            212 | 675 => m.push(Value::Object(OBJECT_INVALID)),
-            // GetItemPropertyPower, CountItemsByTag.
-            784 | 380 => m.push(Value::Int(0)),
-            // GetItemStat.
-            305 => m.push(Value::Float(0.0)),
-            // GetItemProperties, GetItemVisualEffectsIDs: an empty int[].
-            316 | 781 => m.push(Value::Array(0x40, Vec::new())),
-            // GetItemSubItems: an empty object[], "no slots available to attach items".
-            821 => m.push(Value::Array(0x43, Vec::new())),
-            // GetItemAttackRating.
-            134 => m.push(Value::Float(0.0)),
-            // CanUseItem: whether the creature meets all the item's requirements; there is no
-            // item to meet them for, so FALSE (no shipped script calls it; the item usability
-            // event's answer, SetCanUseItem, is creature.rs's).
-            812 => m.push(Value::Int(0)),
-            // ScaleEquippedItems: no items to scale.
-            386 => {}
-            c if NOTHING_YET.iter().any(|n| n.0 == c) => {}
-            _ => unreachable!("arity() lists only these"),
+            ITEMS_IN_INVENTORY => {
+                let o = m.pop_object()?;
+                let option = m.pop_int()?;
+                let base = m.pop_int()?;
+                let tag = m.pop_string()?;
+                let no_plot = m.pop_int()? != 0;
+                let items = self
+                    .held(o, option)
+                    .into_iter()
+                    .filter(|i| {
+                        let Some(object) = self.world.get(*i) else {
+                            return false;
+                        };
+                        let data = object.item.as_ref();
+                        (base == 0 || data.is_some_and(|d| d.base_item == base))
+                            && (tag.is_empty() || object.tag.eq_ignore_ascii_case(&tag))
+                            && !(no_plot && data.is_some_and(|d| d.plot))
+                    })
+                    .map(Value::Object)
+                    .collect();
+                m.push(Value::Array(0x43, items));
+            }
+            392 => {
+                let creature = m.pop_object()?;
+                let item = m.pop_object()?;
+                let slot = m.pop_int()?;
+                let set = m.pop_int()?;
+                let done = self.equip(creature, item, slot, set);
+                m.push(Value::Int(done.into()));
+            }
+            393 => {
+                let creature = m.pop_object()?;
+                let item = m.pop_object()?;
+                let done = self.item(item).is_some_and(|i| i.owner == creature) && self.unequip(item);
+                m.push(Value::Int(done.into()));
+            }
+            212 => {
+                let resref = m.pop_string()?;
+                let target = m.pop_object()?;
+                let count = m.pop_int()?;
+                let tag = m.pop_string()?;
+                m.pop_int()?; // bSuppressNotification: the on-screen notice, not drawn
+                let droppable = m.pop_int()? != 0;
+                let first = self.create_items(&resref, target, count, &tag, droppable);
+                m.push(Value::Object(first));
+            }
+            340 => {
+                let creature = m.pop_object()?;
+                let template = m.pop_string()?;
+                let replace = m.pop_int()? != 0;
+                self.load_items_from_template(creature, &template, replace);
+            }
+            403 => {
+                let item = m.pop_object()?;
+                let n = m.pop_int()?;
+                self.remove_item(item, n);
+            }
+            379 => {
+                let o = m.pop_object()?;
+                let tag = m.pop_string()?;
+                let mut n = m.pop_int()?;
+                for item in self.held_by_tag(o, &tag) {
+                    if n == 0 {
+                        break;
+                    }
+                    let removed = self.remove_item(item, n);
+                    if n > 0 {
+                        n -= removed;
+                    }
+                }
+            }
+            380 => {
+                let o = m.pop_object()?;
+                let tag = m.pop_string()?;
+                let count = self
+                    .held_by_tag(o, &tag)
+                    .into_iter()
+                    .map(|i| self.item(i).map_or(0, |i| i.stack))
+                    .sum();
+                m.push(Value::Int(count));
+            }
+            675 => {
+                let o = m.pop_object()?;
+                let tag = m.pop_string()?;
+                let first = self.held_by_tag(o, &tag).first().copied();
+                m.push(Value::Object(first.unwrap_or(OBJECT_INVALID)));
+            }
+            349 => {
+                let from = m.pop_object()?;
+                let to = m.pop_object()?;
+                let item = m.pop_object()?;
+                if self.item(item).is_some_and(|i| i.owner == from) {
+                    self.move_item(item, to);
+                }
+            }
+            350 => {
+                // MoveAllItems: the backpack's (inferred: what is equipped stays).
+                let from = m.pop_object()?;
+                let to = m.pop_object()?;
+                if from != to {
+                    for item in self.held(from, OPTION_BACKPACK) {
+                        self.move_item(item, to);
+                    }
+                }
+            }
+            305 => {
+                let item = m.pop_object()?;
+                let stat = m.pop_int()?;
+                m.push(Value::Float(self.item_stat(item, stat)));
+            }
+            _ => {
+                let args = arity(command).expect("listed");
+                for _ in 0..args {
+                    m.pop()?;
+                }
+                match command {
+                    // GetItemPropertyPower: item properties are not kept yet.
+                    784 => m.push(Value::Int(0)),
+                    // GetItemProperties, GetItemVisualEffectsIDs: an empty int[].
+                    316 | 781 => m.push(Value::Array(0x40, Vec::new())),
+                    // GetItemSubItems: an empty object[], "no slots available to attach items"
+                    // (runes are not kept yet).
+                    821 => m.push(Value::Array(0x43, Vec::new())),
+                    // GetItemAttackRating: not read yet.
+                    134 => m.push(Value::Float(0.0)),
+                    // CanUseItem: whether the creature meets all the item's requirements, not read
+                    // yet, so FALSE (no shipped script calls it; the item usability event's
+                    // answer, SetCanUseItem, is creature.rs's).
+                    812 => m.push(Value::Int(0)),
+                    // ScaleEquippedItems: the material types by level, not read yet.
+                    386 => {}
+                    c if NOTHING_YET.iter().any(|n| n.0 == c) => {}
+                    _ => unreachable!("arity() lists only these"),
+                }
+            }
         }
         Ok(())
     }
@@ -133,6 +973,9 @@ impl Functions<'_> {
 pub(crate) fn arity(command: u16) -> Option<u8> {
     if GETTERS.contains(&command) {
         return Some(1);
+    }
+    if SETTERS.contains(&command) {
+        return Some(2);
     }
     if let Some(&(_, args)) = NOTHING_YET.iter().find(|n| n.0 == command) {
         return Some(args);
@@ -148,6 +991,11 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         392 => 4,
         393 => 2,
         212 => 6,
+        340 => 3, // LoadItemsFromTemplate
+        403 => 2, // RemoveItem
+        379 => 3, // RemoveItemsByTag
+        349 => 3, // MoveItem
+        350 => 2, // MoveAllItems
         784 => 3,
         386 => 2,
         675 | 380 => 2,       // GetItemPossessedBy, CountItemsByTag
@@ -162,12 +1010,11 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
     use std::sync::Arc;
 
-    use crate::functions::Functions;
-    use crate::machine::{Machine, Op, Script};
-    use crate::value::{OBJECT_INVALID, Value};
-    use crate::world::World;
+    use super::*;
+    use crate::machine::{Op, Script};
 
     #[test]
     fn inventory_size_kept_and_items_none() {
@@ -206,7 +1053,6 @@ mod tests {
     #[test]
     fn stores_keep_their_values() {
         use crate::combat::tests::call;
-        use crate::world::ObjectType;
         use Value::{Int as I, Object as O};
         let mut w = World::default();
         let store = w.add(ObjectType::Store, "store", "store", w.module(), [0.0; 3]);
@@ -229,5 +1075,274 @@ mod tests {
         );
         assert_eq!(call(&mut w, store, 299, &[O(OBJECT_INVALID)]), [I(0)]);
         assert_eq!(call(&mut w, store, 812, &[O(store), O(OBJECT_INVALID)]), [I(0)]);
+    }
+
+    /// The tables and templates a few items need: bitm_base, itemstatdefines, itemstats,
+    /// materialtypes and materialrules as the game's rows have them (cut down), robes, light
+    /// boots of material type 60 (leather, Material 2 here), a longsword, a greatsword, a kite
+    /// shield and arrows; the template "mage" equips the robe (4) and boots (6) and carries a
+    /// sword in its backpack.
+    #[derive(Default)]
+    struct Tables {
+        ints: HashMap<(i32, String, i32), i32>,
+        floats: HashMap<(i32, String, i32), f32>,
+        strings: HashMap<(i32, String, i32), String>,
+        items: HashMap<String, ItemTemplate>,
+        creatures: HashMap<String, TemplateItems>,
+    }
+
+    impl Tables {
+        fn new() -> Self {
+            let mut t = Tables::default();
+            let mut int = |table, column: &str, row, v| _ = t.ints.insert((table, column.to_ascii_lowercase(), row), v);
+            // bitm_base: EquippableSlots, Type, StackSize, Ammo.
+            for (base, slots, kind, stack, ammo) in [
+                (38, 16, 4, 1, 0), // clothing
+                (1, 64, 4, 1, 0),  // light boots
+                (2, 3, 2, 1, 0),   // longsword
+                (5, 1, 2, 1, 0),   // greatsword
+                (6, 2, 3, 1, 0),   // kite shield
+                (19, 1, 6, 1, 27), // shortbow
+                (27, 4, 7, 99, 0), // arrows
+            ] {
+                int(BITM_BASE, "EquippableSlots", base, slots);
+                int(BITM_BASE, "Type", base, kind);
+                int(BITM_BASE, "StackSize", base, stack);
+                int(BITM_BASE, "Ammo", base, ammo);
+            }
+            int(MATERIAL_TYPES, "Material", 60, 2);
+            int(MATERIAL_TYPES, "Material", 82, 0);
+            for (id, label, property) in [(1, "Armor", 11), (2, "Damage", 0), (3, "Defense", 10)] {
+                int(ITEM_STAT_DEFINES, "CreatureProp", id, property);
+                t.strings.insert((ITEM_STAT_DEFINES, "label".into(), id), label.into());
+            }
+            let mut float =
+                |table, column: &str, row, v| _ = t.floats.insert((table, column.to_ascii_lowercase(), row), v);
+            float(ITEM_STATS, "Armor", 1, 0.75);
+            float(ITEM_STATS, "Damage", 2, 7.0);
+            float(ITEM_STATS, "Defense", 6, 5.0);
+            float(MATERIAL_RULES, "Armor", 2, 1.2);
+            float(MATERIAL_RULES, "Damage", 2, 1.1);
+            float(MATERIAL_RULES, "Defense", 2, 0.0);
+            let item = |base, material, tag: &str| ItemTemplate {
+                base_item: base,
+                material,
+                stack: 1,
+                tag: tag.into(),
+                ability: -1,
+                ..Default::default()
+            };
+            for (resref, base, material) in [
+                ("robe", 38, 82),
+                ("boots", 1, 60),
+                ("sword", 2, 60),
+                ("greatsword", 5, 60),
+                ("shield", 6, 60),
+                ("arrows", 27, 0),
+            ] {
+                t.items.insert(resref.into(), item(base, material, resref));
+            }
+            let entry = |resref: &str, slot| TemplateItem {
+                resref: resref.into(),
+                slot,
+                set: -1,
+                droppable: false,
+                stealable: false,
+            };
+            t.creatures.insert(
+                "mage".into(),
+                TemplateItems {
+                    equipped: vec![entry("robe", 4), entry("boots", 6)],
+                    backpack: vec![entry("sword", 255)],
+                },
+            );
+            t
+        }
+    }
+
+    impl Data for Tables {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _file: &str) -> Option<i32> {
+            self.ints.get(&(table, column.to_ascii_lowercase(), row)).copied()
+        }
+        fn m2da_float(&self, table: i32, column: &str, row: i32, _file: &str) -> Option<f32> {
+            self.floats.get(&(table, column.to_ascii_lowercase(), row)).copied()
+        }
+        fn m2da_string(&self, table: i32, column: &str, row: i32, _file: &str) -> Option<String> {
+            self.strings.get(&(table, column.to_ascii_lowercase(), row)).cloned()
+        }
+        fn item_template(&self, resref: &str) -> Option<ItemTemplate> {
+            self.items.get(resref).cloned()
+        }
+        fn creature_items(&self, resref: &str) -> Option<TemplateItems> {
+            self.creatures.get(resref).cloned()
+        }
+    }
+
+    /// Calls a script function with arguments, with the tables, and answers what it left.
+    fn call(world: &mut World, data: &Tables, caller: u32, command: u16, args: &[Value]) -> Vec<Value> {
+        let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
+        ops.push(Op::Action {
+            command,
+            args: args.len() as u8,
+        });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        machine.caller = caller;
+        let mut f = Functions::new(world);
+        f.data = Some(data);
+        machine.run(&script, &mut f).unwrap();
+        machine.stack().to_vec()
+    }
+
+    use Value::{Float as F, Int as I, Object as O};
+
+    fn s(text: &str) -> Value {
+        Value::String(Arc::from(text))
+    }
+
+    fn armour(w: &World, c: u32) -> f32 {
+        crate::combat::property(w.get(c).unwrap(), 11, crate::properties::TOTAL)
+    }
+
+    fn creature(w: &mut World) -> u32 {
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+        w.add(ObjectType::Creature, "c", "c", area, [0.0; 3])
+    }
+
+    #[test]
+    fn created_equipped_and_unequipped() {
+        let data = Tables::new();
+        let mut w = World::default();
+        let c = creature(&mut w);
+        // CreateItemOnObject("boots.uti", c): into the backpack, INVENTORY_ADDED queued.
+        let boots = call(&mut w, &data, c, 212, &[s("boots.uti"), O(c), I(1), s(""), I(0), I(1)]);
+        let [O(boots)] = boots[..] else { panic!("{boots:?}") };
+        assert_eq!(w.get(c).unwrap().inventory, [boots]);
+        assert_eq!(w.get(boots).unwrap().kind, ObjectType::Item);
+        assert_eq!(w.get(boots).unwrap().tag, "boots");
+        assert_eq!(w.waiting(), 1);
+        // Not a chest: refused. In its slot (255 lets it choose): 0.75 × leather's 1.2 armour.
+        assert_eq!(call(&mut w, &data, c, 392, &[O(c), O(boots), I(4), I(-1)]), [I(0)]);
+        assert_eq!(call(&mut w, &data, c, 392, &[O(c), O(boots), I(255), I(-1)]), [I(1)]);
+        assert_eq!(w.get(c).unwrap().equipped.get(&6), Some(&boots));
+        assert!(w.get(c).unwrap().inventory.is_empty());
+        assert!((armour(&w, c) - 0.9).abs() < 1e-6);
+        assert_eq!(call(&mut w, &data, c, 401, &[I(6), O(c), I(-1)]), [O(boots)]);
+        assert_eq!(call(&mut w, &data, c, 358, &[O(boots)]), [I(6)]);
+        assert_eq!(call(&mut w, &data, c, 305, &[O(boots), I(1)]), [F(0.75 * 1.2)]);
+        // Unequipped: back to the backpack, its armour off.
+        assert_eq!(call(&mut w, &data, c, 393, &[O(c), O(boots)]), [I(1)]);
+        assert!(w.get(c).unwrap().equipped.is_empty());
+        assert_eq!(w.get(c).unwrap().inventory, [boots]);
+        assert_eq!(armour(&w, c), 0.0);
+        assert_eq!(call(&mut w, &data, c, 358, &[O(boots)]), [I(255)]);
+        // Equipped again and destroyed: out of its slot, its armour off.
+        call(&mut w, &data, c, 392, &[O(c), O(boots), I(6), I(-1)]);
+        call(&mut w, &data, c, 214, &[O(boots), I(0)]);
+        assert!(w.get(c).unwrap().equipped.is_empty());
+        assert_eq!(armour(&w, c), 0.0);
+    }
+
+    #[test]
+    fn stacks_hands_and_material() {
+        let data = Tables::new();
+        let mut w = World::default();
+        let c = creature(&mut w);
+        // 250 arrows: stacks of 99, 99 and 52; two swords: two items.
+        let arrows = call(
+            &mut w,
+            &data,
+            c,
+            212,
+            &[s("arrows"), O(c), I(250), s("quiver"), I(0), I(1)],
+        );
+        let [O(arrows)] = arrows[..] else { panic!() };
+        assert_eq!(call(&mut w, &data, c, 300, &[O(arrows)]), [I(99)]);
+        assert_eq!(call(&mut w, &data, c, 380, &[O(c), s("quiver")]), [I(250)]);
+        call(&mut w, &data, c, 212, &[s("sword"), O(c), I(2), s(""), I(0), I(0)]);
+        assert_eq!(call(&mut w, &data, c, 380, &[O(c), s("sword")]), [I(2)]);
+        let sword = call(&mut w, &data, c, 675, &[O(c), s("sword")]);
+        let [O(sword)] = sword[..] else { panic!() };
+        assert_eq!(call(&mut w, &data, c, 295, &[O(sword)]), [I(0)]);
+        // Sword and shield; a greatsword clears the shield into the backpack.
+        let shield = call(&mut w, &data, c, 212, &[s("shield"), O(c), I(1), s(""), I(0), I(1)]);
+        let [O(shield)] = shield[..] else { panic!() };
+        call(&mut w, &data, c, 392, &[O(c), O(sword), I(0), I(-1)]);
+        call(&mut w, &data, c, 392, &[O(c), O(shield), I(1), I(-1)]);
+        assert_eq!(w.get(c).unwrap().equipped.len(), 2);
+        let great = call(&mut w, &data, c, 212, &[s("greatsword"), O(c), I(1), s(""), I(0), I(1)]);
+        let [O(great)] = great[..] else { panic!() };
+        call(&mut w, &data, c, 392, &[O(c), O(great), I(0), I(-1)]);
+        let o = w.get(c).unwrap();
+        assert_eq!(o.equipped.values().copied().collect::<Vec<_>>(), [great]);
+        assert!(o.inventory.contains(&sword) && o.inventory.contains(&shield));
+        // The shield's defense: 5 × leather's (0, counted as 1); a second set holds the sword.
+        call(&mut w, &data, c, 392, &[O(c), O(shield), I(1), I(-1)]);
+        assert_eq!(w.get(c).unwrap().equipped.get(&0), None);
+        let defense = |w: &World| crate::combat::property(w.get(c).unwrap(), 10, crate::properties::MODIFIER);
+        assert_eq!(defense(&w), 5.0);
+        call(&mut w, &data, c, 392, &[O(c), O(sword), I(0), I(1)]);
+        assert_eq!(w.get(c).unwrap().weapon_sets.get(&(1, 0)), Some(&sword));
+        assert_eq!(call(&mut w, &data, c, 401, &[I(0), O(c), I(1)]), [O(sword)]);
+        assert_eq!(call(&mut w, &data, c, 401, &[I(0), O(c), I(-1)]), [O(OBJECT_INVALID)]);
+        // Switched to set 1: the sword in hand, the shield waiting in set 0, its defense off.
+        call(&mut w, &data, c, 273, &[O(c), I(1)]);
+        assert_eq!(call(&mut w, &data, c, 401, &[I(0), O(c), I(-1)]), [O(sword)]);
+        assert_eq!(w.get(c).unwrap().weapon_sets.get(&(0, 1)), Some(&shield));
+        assert_eq!(defense(&w), 0.0);
+        // The boots' material changed while worn: leather's armour off, iron-less's on.
+        let boots = call(&mut w, &data, c, 212, &[s("boots"), O(c), I(1), s(""), I(0), I(1)]);
+        let [O(boots)] = boots[..] else { panic!() };
+        call(&mut w, &data, c, 392, &[O(c), O(boots), I(255), I(-1)]);
+        assert!((armour(&w, c) - 0.9).abs() < 1e-6);
+        call(&mut w, &data, c, 137, &[O(boots), I(82)]);
+        assert!((armour(&w, c) - 0.75).abs() < 1e-6);
+        // RemoveItemsByTag: 100 arrows, one stack and one from the next.
+        call(&mut w, &data, c, 379, &[O(c), s("quiver"), I(100)]);
+        assert_eq!(call(&mut w, &data, c, 380, &[O(c), s("quiver")]), [I(150)]);
+        // Moved to a chest, all of the backpack.
+        let chest = w.add(ObjectType::Placeable, "chest", "chest", w.module(), [0.0; 3]);
+        call(&mut w, &data, c, 350, &[O(c), O(chest)]);
+        assert!(w.get(c).unwrap().inventory.is_empty());
+        let in_chest = call(&mut w, &data, c, 180, &[O(chest), I(1), I(0), s(""), I(0)]);
+        let [Value::Array(_, in_chest)] = &in_chest[..] else {
+            panic!()
+        };
+        assert_eq!(in_chest.len(), 4); // two arrow stacks, the second sword and the greatsword
+    }
+
+    #[test]
+    fn loaded_from_a_template() {
+        let data = Tables::new();
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let old = call(&mut w, &data, c, 212, &[s("sword"), O(c), I(1), s(""), I(0), I(1)]);
+        let [O(old)] = old[..] else { panic!() };
+        call(&mut w, &data, c, 392, &[O(c), O(old), I(0), I(-1)]);
+        // Without bReplaceInventory: the equipped sword destroyed, robe and boots worn, the
+        // backpack left.
+        call(&mut w, &data, c, 340, &[O(c), s("mage"), I(0)]);
+        let o = w.get(c).unwrap();
+        assert!(w.get(old).is_none());
+        assert_eq!(o.equipped.keys().copied().collect::<Vec<_>>(), [4, 6]);
+        assert!(o.inventory.is_empty());
+        let robe = o.equipped[&4];
+        assert_eq!(w.get(robe).unwrap().resref, "robe");
+        assert_eq!(call(&mut w, &data, c, 295, &[O(robe)]), [I(0)]);
+        assert!((armour(&w, c) - 0.9).abs() < 1e-6);
+        // Again, replacing: the old ones gone, the armour not counted twice, the sword carried.
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        give_template_items(&mut f, c, "mage.utc");
+        let o = w.get(c).unwrap();
+        assert!(w.get(robe).is_none());
+        assert_eq!(o.equipped.len(), 2);
+        assert_eq!(o.inventory.len(), 1);
+        assert!((armour(&w, c) - 0.9).abs() < 1e-6);
+        // The creature destroyed takes its items with it.
+        let held: Vec<u32> = o.equipped.values().chain(&o.inventory).copied().collect();
+        w.destroy(c);
+        assert!(held.iter().all(|i| w.get(*i).is_none()));
     }
 }

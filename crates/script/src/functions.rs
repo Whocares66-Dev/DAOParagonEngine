@@ -21,8 +21,6 @@ pub struct Functions<'a> {
     pub world: &'a mut World,
     /// What the printing functions wrote, in order.
     pub log: Vec<String>,
-    /// `Random`'s state: xorshift, seeded by the host.
-    pub seed: u64,
     /// The event the script is handling (`GetCurrentEvent`).
     pub event: Option<EventData>,
     /// Where `HandleEvent` finds the scripts it runs.
@@ -36,7 +34,6 @@ impl<'a> Functions<'a> {
         Self {
             world,
             log: Vec::new(),
-            seed: 0x9E37_79B9_7F4A_7C15,
             event: None,
             scripts: None,
             data: None,
@@ -61,13 +58,11 @@ impl<'a> Functions<'a> {
         let mut inner = Functions {
             world: &mut *self.world,
             log: Vec::new(),
-            seed: self.seed,
             event: None,
             scripts: Some(scripts),
             data: self.data,
         };
         let result = run_event(&mut inner, &script, caller, e);
-        self.seed = inner.seed;
         self.log.append(&mut inner.log);
         result.map_err(|e| format!("in {e}"))
     }
@@ -104,15 +99,14 @@ impl<'a> Functions<'a> {
         (self.random(1 << 24) as f32) / (1u32 << 24) as f32
     }
 
+    /// `Random`'s next number below `below`, from the world's generator (xorshift): kept on the
+    /// world, not on the functions, so each script run goes on from where the last left it.
     fn random(&mut self, below: i32) -> i32 {
-        self.seed ^= self.seed << 13;
-        self.seed ^= self.seed >> 7;
-        self.seed ^= self.seed << 17;
-        if below <= 0 {
-            0
-        } else {
-            (self.seed % below as u64) as i32
-        }
+        let seed = &mut self.world.random;
+        *seed ^= *seed << 13;
+        *seed ^= *seed >> 7;
+        *seed ^= *seed << 17;
+        if below <= 0 { 0 } else { (*seed % below as u64) as i32 }
     }
 }
 
@@ -280,7 +274,6 @@ impl Host for Functions<'_> {
                 let mut inner = Functions {
                     world: &mut *self.world,
                     log: Vec::new(),
-                    seed: self.seed,
                     event: None,
                     scripts: Some(scripts),
                     data: self.data,
@@ -288,7 +281,6 @@ impl Host for Functions<'_> {
                 let mut machine = Machine::default();
                 machine.caller = target;
                 let result = machine.run(&script, &mut inner);
-                self.seed = inner.seed;
                 self.log.append(&mut inner.log);
                 result.map_err(|e| format!("in {e}"))?;
             }
@@ -800,6 +792,16 @@ mod tests {
             .run(&script, &mut Functions::new(&mut world))
             .unwrap_err();
         assert!(error.what.contains("no scripts"), "{error}");
+    }
+
+    /// Each script run goes on with the world's random numbers: two runs, as two events would
+    /// be, do not draw the same (each once drew the first number of one fixed seed).
+    #[test]
+    fn random_numbers_go_on_from_run_to_run() {
+        let mut world = World::default();
+        let first = Functions::new(&mut world).random_unit();
+        let second = Functions::new(&mut world).random_unit();
+        assert_ne!(first, second);
     }
 
     #[test]

@@ -116,6 +116,15 @@ pub struct Object {
     pub destroy_at: Option<f64>,
     /// Its threat table, cooldowns, perception list, tactics and heartbeat (combat.rs, party.rs).
     pub creature: crate::combat::CreatureData,
+    /// An item's own values (items.rs); none for any other object.
+    pub item: Option<crate::items::ItemData>,
+    /// A creature's equipped items by slot (`INVENTORY_SLOT_*`): its active weapon set's.
+    pub equipped: std::collections::BTreeMap<i32, u32>,
+    /// The weapons of its weapon sets not active, by (set, slot).
+    pub weapon_sets: std::collections::BTreeMap<(i32, i32), u32>,
+    /// What it holds and has not equipped: a creature's backpack, a placeable's or a store's
+    /// contents, in the order they came.
+    pub inventory: Vec<u32>,
 }
 
 /// What an engine structure's handle stands for.
@@ -135,6 +144,9 @@ pub struct World {
     module: u32,
     /// The game's time in seconds, which the host moves on.
     pub now: f64,
+    /// The scripts' random numbers' state (`Random`, `RandomFloat`; xorshift), which the host may
+    /// seed; carried from one script run to the next.
+    pub random: u64,
     /// The events waiting: the order queued, the object each is delivered to, the event.
     queue: Vec<(u64, u32, Queued)>,
     queued: u64,
@@ -179,6 +191,8 @@ pub struct World {
     /// The effect events being run at once (effects.rs): the applied effect's validity, the
     /// effects being removed, how deep.
     pub(crate) effect_events: crate::effects::Running,
+    /// properties.gda's rows, read once (properties.rs).
+    pub(crate) property_rows: Option<std::sync::Arc<crate::properties::Rows>>,
     /// Creatures a death effect took, for the host to play their death (effects.rs): the
     /// creature, its killer and when. A host playing the death animation takes its entry out and
     /// calls `finish_death` when it ends; one left here is finished by `expire_effects` after
@@ -194,6 +208,7 @@ impl Default for World {
             next: 2,
             module: OBJECT_INVALID,
             now: 0.0,
+            random: 0x9E37_79B9_7F4A_7C15,
             queue: Vec::new(),
             queued: 0,
             engines: HashMap::new(),
@@ -214,6 +229,7 @@ impl Default for World {
             plot_actions: Default::default(),
             party_state: Default::default(),
             effect_events: Default::default(),
+            property_rows: None,
             dying: Vec::new(),
         };
         world.module = world.add(ObjectType::Module, "", "", OBJECT_INVALID, [0.0; 3]);
@@ -268,6 +284,10 @@ impl World {
                 strings: HashMap::new(),
                 destroy_at: None,
                 creature: Default::default(),
+                item: None,
+                equipped: Default::default(),
+                weapon_sets: Default::default(),
+                inventory: Vec::new(),
             },
         );
         id
@@ -394,10 +414,24 @@ impl World {
         self.queue.len()
     }
 
-    /// Removes an object, and says so in `destroyed`.
+    /// Removes an object, and says so in `destroyed`. An item leaves whoever holds it (items.rs);
+    /// the items an object holds go with it.
     pub fn destroy(&mut self, id: u32) -> Option<Object> {
         let o = self.objects.remove(&id)?;
         self.destroyed.push(id);
+        if let Some(item) = &o.item {
+            crate::items::release(self, id, item);
+        }
+        let held: Vec<u32> = o
+            .equipped
+            .values()
+            .chain(o.weapon_sets.values())
+            .chain(&o.inventory)
+            .copied()
+            .collect();
+        for item in held {
+            self.destroy(item);
+        }
         Some(o)
     }
 

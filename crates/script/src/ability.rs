@@ -1,0 +1,623 @@
+//! The use-ability command, the scripts' side (milestone S5; DAOLib dev/ABILITIES.md, read in the
+//! exe by lib-agent-2, and dev/TURN_BASED.md, "A command's timed phases"). One
+//! `CommandUseAbility` (582, `COMMAND_TYPE_USE_ABILITY` 25) is one use: the engine checks the
+//! caster may use it ([`can_use`], the step at `0x00743F50`), walks into its range and turns, runs
+//! `EVENT_TYPE_COMMAND_PENDING` at once on the caster's own script ([`ability_pending`];
+//! `rules_core` hands it to `ability_core`, which answers with `SetCommandResult`), conjures, runs
+//! `EVENT_TYPE_ABILITY_CAST_START` at once on `ability_core` ([`cast_start`]; the scripts take the
+//! cost there), plays the cast, and at its impact queues `EVENT_TYPE_ABILITY_CAST_IMPACT` to the
+//! caster with the script `ability_core` ([`cast_impact`]), which runs the spell's own script.
+//! An ability with a projectile sends `EVENT_TYPE_ABILITY_PROJECTILE_LAUNCHED` at the launch
+//! ([`projectile_launched`]; `ability_core` sets the cooldown there) and its impact comes when the
+//! projectile arrives ([`Flight::seconds_to`]). The cost and the cooldown are the scripts', never
+//! set here. The host walks, turns, plays the clips and times the phases; the rows and events are
+//! made here.
+
+use crate::attack::{COMMAND_PENDING, FAILED};
+use crate::commands::{Location, USE_ABILITY};
+use crate::events::{EventData, Queued};
+use crate::functions::Functions;
+use crate::game::Data;
+use crate::value::OBJECT_INVALID;
+use crate::world::World;
+
+/// script.ldf's `EVENT_TYPE_ABILITY_CAST_IMPACT` and `EVENT_TYPE_ABILITY_CAST_START`; and
+/// `EVENT_TYPE_ABILITY_PROJECTILE_LAUNCHED`, not in script.ldf (`ability_core`'s `case 93`).
+pub const ABILITY_CAST_IMPACT: i32 = 31;
+pub const ABILITY_CAST_START: i32 = 32;
+pub const PROJECTILE_LAUNCHED: i32 = 93;
+
+/// The script the engine names for an ability's cast and impact (`0x006985F0`, given the name).
+pub const ABILITY_CORE: &str = "ability_core";
+
+/// script.ldf's `COMMAND_RESULT_SUCCESS`, what `ability_core` answers COMMAND_PENDING with when the
+/// ability may go on.
+pub const RESULT_SUCCESS: i32 = 1;
+
+/// script.ldf's `COMMAND_FAILED_DISABLED` (−8): the caster may not use abilities of the type.
+pub const DISABLED: i32 = -8;
+
+/// The farthest an ability is used from: a ranges.gda `PrimaryRange` is capped here
+/// (`0x0069F330`).
+pub const MAX_RANGE: f32 = 60.0;
+
+/// m2da_base's numbers of the tables read (the scripts' `TABLE_*`; DAOLib dev/gda_tables.csv):
+/// abi_* (Abilities), ranges, spellconjuringspeeds, anim_* (Animations), prj_base (Projectiles).
+const TABLE_ABILITIES: i32 = 1;
+const TABLE_RANGES: i32 = 134;
+const TABLE_CONJURING_SPEEDS: i32 = 135;
+const TABLE_ANIMATIONS: i32 = 0;
+const TABLE_PROJECTILES: i32 = 1006;
+
+/// The columns of an ability's abi_* row the engine reads to carry it out.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct AbilityRow {
+    pub id: i32,
+    /// 1 talent, 2 spell, 3 skill, 4 item (`ABILITY_TYPE_*`).
+    pub ability_type: i32,
+    pub cost: f32,
+    pub target_type: i32,
+    /// Its ranges.gda row; 0 for melee reach.
+    pub range: i32,
+    /// Its spellconjuringspeeds.gda row.
+    pub speed: i32,
+    /// anim_* rows of its conjure and its cast, 0 for none.
+    pub conjure_anim: i32,
+    pub cast_anim: i32,
+    /// Its prj_base row, 0 for none.
+    pub projectile: i32,
+    pub flags: i32,
+}
+
+impl AbilityRow {
+    /// The ability's row; none where `AbilityType`, `TargetType` or `Range` cannot be read (the
+    /// step then queues nothing and the command ends, `0x00743F50`).
+    pub fn read(data: &dyn Data, ability: i32) -> Option<Self> {
+        let int = |c: &str| data.m2da_int(TABLE_ABILITIES, c, ability, "");
+        Some(Self {
+            id: ability,
+            ability_type: int("AbilityType")?,
+            target_type: int("TargetType")?,
+            range: int("Range")?,
+            cost: data.m2da_float(TABLE_ABILITIES, "Cost", ability, "").unwrap_or(0.0),
+            speed: int("Speed").unwrap_or(0),
+            conjure_anim: int("ConjureAnim").unwrap_or(0),
+            cast_anim: int("CastAnim").unwrap_or(0),
+            projectile: int("Projectile").unwrap_or(0),
+            flags: int("Flags").unwrap_or(0),
+        })
+    }
+
+    /// The distance it is used from: ranges.gda's `PrimaryRange` of its `Range`, capped at 60 m;
+    /// none for `Range` 0, used from melee reach (attack.rs's `reach`).
+    pub fn reach(&self, data: &dyn Data) -> Option<f32> {
+        (self.range != 0).then(|| {
+            data.m2da_float(TABLE_RANGES, "PrimaryRange", self.range, "")
+                .unwrap_or(0.0)
+                .clamp(0.0, MAX_RANGE)
+        })
+    }
+
+    /// How many loops of its conjure's loop clip it plays: spellconjuringspeeds.gda's `Speed` of
+    /// its `Speed` row (1 Instant 0, 2 Fast 1, 3 Normal 2, 4 Slow 4, 5 Ritual 6).
+    pub fn conjure_loops(&self, data: &dyn Data) -> i32 {
+        data.m2da_int(TABLE_CONJURING_SPEEDS, "Speed", self.speed, "")
+            .unwrap_or(0)
+            .max(0)
+    }
+
+    /// The anim_* row of its conjure's loop clip: anim_*'s `TransitionTo` of `ConjureAnim`
+    /// (`0x005CA6B0`); none without a conjure.
+    pub fn conjure_loop_anim(&self, data: &dyn Data) -> Option<i32> {
+        (self.conjure_anim > 0)
+            .then(|| data.m2da_int(TABLE_ANIMATIONS, "TransitionTo", self.conjure_anim, ""))
+            .flatten()
+            .filter(|r| *r > 0)
+    }
+}
+
+/// The conjure's seconds (the step's int 4, `0x00743F50`): the start clip's length and `loops`
+/// of the loop clip's when it loops at all, else 0 (DAOLib dev/ABILITIES.md, "Conjure and cast
+/// times": an Instant ability such as Arcane Bolt has no timed conjure; inferred from the formula,
+/// not seen in play; the same note's first reading has the start clip's length kept with no
+/// loops, which disagrees). A conjure time the command carries (`CommandUseAbility`'s
+/// `nConjureTime`, its float 3 here) above 0 replaces it (its exact arithmetic not settled).
+pub fn conjure_seconds(start: f32, looped: Option<f32>, loops: i32, command_time: f32) -> f32 {
+    if command_time > 0.0 {
+        return command_time;
+    }
+    match looped {
+        Some(l) if loops > 0 => start + l * loops as f32,
+        _ => 0.0,
+    }
+}
+
+/// A projectile's flight, prj_base's `InitialSpeed`, `Acceleration` and `TopSpeed` (m/s and m/s²,
+/// inferred; the engine's integration, `0x007E6900`, is not read).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Flight {
+    pub initial: f32,
+    pub acceleration: f32,
+    pub top: f32,
+}
+
+impl Flight {
+    /// A prj_base row's flight; none for row 0 or one not read.
+    pub fn read(data: &dyn Data, projectile: i32) -> Option<Self> {
+        if projectile <= 0 {
+            return None;
+        }
+        let float = |c: &str| data.m2da_float(TABLE_PROJECTILES, c, projectile, "");
+        let initial = float("InitialSpeed")?;
+        let acceleration = float("Acceleration").unwrap_or(0.0);
+        let top = float("TopSpeed").filter(|t| *t > 0.0).unwrap_or(initial.max(1.0));
+        Some(Self {
+            initial,
+            acceleration,
+            top,
+        })
+    }
+
+    /// The speed after `t` seconds: v = min(top, initial + acceleration × t) (inferred).
+    pub fn speed_at(&self, t: f32) -> f32 {
+        (self.initial + self.acceleration * t).min(self.top).max(0.0)
+    }
+
+    /// The seconds the projectile takes to fly `distance` metres, speeding up to its top speed and
+    /// holding it (inferred: a straight flight, no gravity, `Simulation` ignored).
+    pub fn seconds_to(&self, distance: f32) -> f32 {
+        let d = distance.max(0.0);
+        let v0 = self.initial.max(0.0).min(self.top);
+        let a = self.acceleration;
+        if a <= 0.0 {
+            return if v0 > 0.0 { d / v0 } else { 0.0 };
+        }
+        // Speeding up until the top speed, then flying at it.
+        let t1 = (self.top - v0) / a;
+        let d1 = v0 * t1 + 0.5 * a * t1 * t1;
+        if d <= d1 {
+            (-v0 + (v0 * v0 + 2.0 * a * d).sqrt()) / a
+        } else {
+            t1 + (d - d1) / self.top
+        }
+    }
+}
+
+/// The checks before anything is queued (`0x00743F50`): the caster alive, the ability's row read,
+/// and `CCCreatureStats::CanUseAbility`: the ability had, its cooldown run out, its `Cost` no more
+/// than the caster's mana or stamina (property 8's current; the engine's `× (1 + fatigue / 100)`
+/// is left out: fatigue is not kept yet). The target's validity for the `TargetType`
+/// (`0x00742E00`) is left to `ability_core`'s COMMAND_PENDING, which checks it again. Err is the
+/// command's status: −1 for any refusal (the engine queues nothing and the command ends).
+pub fn can_use(f: &Functions<'_>, caster: u32, ability: i32) -> Result<AbilityRow, i32> {
+    let o = f.world.get(caster).filter(|o| !o.dead).ok_or(FAILED)?;
+    let row = f.data.and_then(|d| AbilityRow::read(d, ability)).ok_or(FAILED)?;
+    if !o.abilities.contains(&ability) {
+        return Err(FAILED);
+    }
+    let now = f.world.now;
+    let cooling = o
+        .creature
+        .cooldowns
+        .iter()
+        .any(|((a, _), end)| *a == ability && *end > now);
+    if cooling {
+        return Err(FAILED);
+    }
+    // Its mana or stamina as the engine answers it (properties.rs), with the rows read so far.
+    let rows = f.world.property_rows.clone().unwrap_or_default();
+    let mana = crate::properties::get(&rows, o, crate::combat::MANA_STAMINA, crate::combat::CURRENT);
+    if row.cost > mana {
+        return Err(FAILED);
+    }
+    Ok(row)
+}
+
+/// The location an ability's events carry: the target's position, else the ground point, in the
+/// caster's area.
+fn location_of(world: &World, caster: u32, target: u32, point: [f32; 3]) -> Location {
+    Location {
+        area: world.get(caster).map_or(OBJECT_INVALID, |o| o.area),
+        position: world.get(target).map_or(point, |o| o.position),
+        facing: 0.0,
+    }
+}
+
+/// Sub-action 50 for an ability (`0x007A83F0`): `EVENT_TYPE_COMMAND_PENDING` run at once on the
+/// caster's own script, creator the caster; int 0 the command's type (25) and 1 the ability;
+/// objects the caster, the target and the item (Paragon's abilities have none: OBJECT_INVALID);
+/// location 0 the target's position or the ground point. The answer `SetCommandResult` left is
+/// read back: anything but `COMMAND_RESULT_SUCCESS` (1) fails the command, with −1 (the engine's
+/// step returns −1 whatever the scripts' failure).
+pub fn ability_pending(
+    f: &mut Functions<'_>,
+    caster: u32,
+    ability: i32,
+    target: u32,
+    point: [f32; 3],
+) -> Result<(), i32> {
+    let location = location_of(f.world, caster, target, point);
+    let Some(o) = f.world.get_mut(caster) else {
+        return Err(FAILED);
+    };
+    o.command_result = 0;
+    let mut e = EventData::new(COMMAND_PENDING);
+    e.creator = caster;
+    e.target = caster;
+    e.ints = vec![USE_ABILITY, ability];
+    e.objects = vec![caster, target, OBJECT_INVALID];
+    e.locations = vec![location];
+    if let Err(error) = f.run_on_object(caster, e) {
+        f.log
+            .push(format!("COMMAND_PENDING (ability {ability}) of {caster}: {error}"));
+    }
+    match f.world.get(caster).map(|o| o.command_result) {
+        Some(RESULT_SUCCESS) => Ok(()),
+        _ => Err(FAILED),
+    }
+}
+
+/// Sub-action 8, the use (`0x007A7440`): −1 with no caster or no row, or for a `Range` 0 ability
+/// at another creature out of melee reach (attack.rs's `reach`; the disabled flags, −8, are not
+/// kept yet); else `EVENT_TYPE_ABILITY_CAST_START` run at once with the script `ability_core`,
+/// creator and object 0 the caster, object 1 the item (none), object 2 the target, int 0 the
+/// ability, location 0 the target's place or the point. `ability_core` takes the cost here.
+pub fn cast_start(f: &mut Functions<'_>, caster: u32, ability: i32, target: u32, point: [f32; 3]) -> Result<(), i32> {
+    let Some(here) = f.world.get(caster).filter(|o| !o.dead).map(|o| o.position) else {
+        return Err(FAILED);
+    };
+    let row = f.data.and_then(|d| AbilityRow::read(d, ability)).ok_or(FAILED)?;
+    if row.range == 0
+        && target != caster
+        && let Some(there) = f.world.get(target).map(|o| o.position)
+    {
+        let d = (0..2).map(|i| (here[i] - there[i]).powi(2)).sum::<f32>().sqrt();
+        if d > crate::attack::reach(f, caster, target) {
+            return Err(FAILED);
+        }
+    }
+    let mut e = EventData::new(ABILITY_CAST_START);
+    e.creator = caster;
+    e.target = caster;
+    e.ints = vec![ability];
+    e.objects = vec![caster, OBJECT_INVALID, target];
+    e.locations = vec![location_of(f.world, caster, target, point)];
+    if let Err(error) = f.handle_event(caster, e, ABILITY_CORE) {
+        f.log
+            .push(format!("ABILITY_CAST_START (ability {ability}) of {caster}: {error}"));
+    }
+    Ok(())
+}
+
+/// The projectile's launch (the creature's slot 56, `0x006AFA50`): `EVENT_TYPE_ABILITY_PROJECTILE_
+/// LAUNCHED` run at once on the caster with `ability_core`, object 0 the caster, int 0 the ability,
+/// location 0 the projectile's target point (inferred). `ability_core` sets a projectile ability's
+/// cooldown here.
+pub fn projectile_launched(f: &mut Functions<'_>, caster: u32, ability: i32, target: u32, point: [f32; 3]) {
+    let mut e = EventData::new(PROJECTILE_LAUNCHED);
+    e.creator = caster;
+    e.target = caster;
+    e.ints = vec![ability];
+    e.objects = vec![caster, OBJECT_INVALID, target];
+    e.locations = vec![location_of(f.world, caster, target, point)];
+    if let Err(error) = f.handle_event(caster, e, ABILITY_CORE) {
+        f.log
+            .push(format!("PROJECTILE_LAUNCHED (ability {ability}) of {caster}: {error}"));
+    }
+}
+
+/// The impact (the cast animation's, `0x006AF430`, or a projectile's arrival, `0x007E71C0`):
+/// `EVENT_TYPE_ABILITY_CAST_IMPACT` queued, due now, to the caster with the script
+/// `ability_core`: creator and object 0 the caster, object 1 the item (none), object 2 the target
+/// and 3 and up any more hit; its target field the target. Ints as `ability_core` reads them: 0 the
+/// ability (also read as the legacy "resistance"), 1 the combat result (the cast record's +8: 0,
+/// not followed for a spell), 2 the impact's count (0, the first), 3 the hand (0, the main);
+/// location 0 the impact's place (the projectile's position, or the target's, or the point).
+pub fn cast_impact(world: &mut World, caster: u32, ability: i32, target: u32, point: [f32; 3], more: &[u32]) {
+    let mut e = EventData::new(ABILITY_CAST_IMPACT);
+    e.creator = caster;
+    e.target = target;
+    e.ints = vec![ability, 0, 0, 0];
+    e.objects = vec![caster, OBJECT_INVALID, target];
+    e.objects.extend_from_slice(more);
+    e.locations = vec![Location {
+        area: world.get(caster).map_or(OBJECT_INVALID, |o| o.area),
+        position: point,
+        facing: 0.0,
+    }];
+    let at = world.now;
+    world.queue_to(
+        caster,
+        Queued {
+            at,
+            event: e,
+            script: Some(ABILITY_CORE.to_owned()),
+        },
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::commands::{COMMAND_COMPLETE, CommandData};
+    use crate::events::Scripts;
+    use crate::machine::{Op, Script};
+    use crate::value::Value;
+    use crate::world::ObjectType;
+
+    const ARCANE_BOLT: i32 = 200254;
+
+    struct Table(HashMap<String, Arc<Script>>);
+
+    impl Scripts for Table {
+        fn load(&mut self, name: &str) -> Option<Arc<Script>> {
+            self.0.get(name).cloned()
+        }
+    }
+
+    /// Arcane Bolt's rows as the install has them.
+    struct Rows;
+
+    impl Data for Rows {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            match (table, column, row) {
+                (TABLE_ABILITIES, "AbilityType", ARCANE_BOLT) => Some(2),
+                (TABLE_ABILITIES, "TargetType", ARCANE_BOLT) => Some(4),
+                (TABLE_ABILITIES, "Range", ARCANE_BOLT) => Some(4),
+                (TABLE_ABILITIES, "Speed", ARCANE_BOLT) => Some(1),
+                (TABLE_ABILITIES, "ConjureAnim", ARCANE_BOLT) => Some(244),
+                (TABLE_ABILITIES, "CastAnim", ARCANE_BOLT) => Some(246),
+                (TABLE_ABILITIES, "Projectile", ARCANE_BOLT) => Some(137),
+                (TABLE_ABILITIES, "Flags", ARCANE_BOLT) => Some(0),
+                (TABLE_CONJURING_SPEEDS, "Speed", 1) => Some(0),
+                (TABLE_CONJURING_SPEEDS, "Speed", 2) => Some(1),
+                (TABLE_ANIMATIONS, "TransitionTo", 244) => Some(264),
+                _ => None,
+            }
+        }
+        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+            match (table, column, row) {
+                (TABLE_ABILITIES, "Cost", ARCANE_BOLT) => Some(15.0),
+                (TABLE_RANGES, "PrimaryRange", 4) => Some(35.0),
+                (TABLE_PROJECTILES, "InitialSpeed", 137) => Some(5.0),
+                (TABLE_PROJECTILES, "Acceleration", 137) => Some(10.0),
+                (TABLE_PROJECTILES, "TopSpeed", 137) => Some(40.0),
+                _ => None,
+            }
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// The current event's ints 0..4 and objects 0..4 stored on OBJECT_SELF as locals "i0".. and
+    /// "o0".. (GetEventInteger 113 and GetEventObject 117 over GetCurrentEvent 108; SetLocalInt 64,
+    /// SetLocalObject 73); then `tail`.
+    fn recorder(name: &str, tail: Vec<Op>) -> Arc<Script> {
+        let mut ops = Vec::new();
+        for i in 0..4 {
+            // SetLocalInt(OBJECT_SELF, "i<n>", GetEventInteger(GetCurrentEvent(), n)): pushed last
+            // argument first.
+            ops.push(Op::Const(Value::Int(i)));
+            ops.push(Op::Action { command: 108, args: 0 });
+            ops.push(Op::Action { command: 113, args: 2 });
+            ops.push(Op::Const(Value::String(format!("i{i}").into())));
+            ops.push(Op::Const(Value::Object(0)));
+            ops.push(Op::Action { command: 64, args: 3 });
+            ops.push(Op::Const(Value::Int(i)));
+            ops.push(Op::Action { command: 108, args: 0 });
+            ops.push(Op::Action { command: 117, args: 2 });
+            ops.push(Op::Const(Value::String(format!("o{i}").into())));
+            ops.push(Op::Const(Value::Object(0)));
+            ops.push(Op::Action { command: 73, args: 3 });
+        }
+        ops.extend(tail);
+        ops.push(Op::Retn);
+        Arc::new(Script::assemble(name, ops))
+    }
+
+    /// SetCommandResult(OBJECT_SELF, result) (716).
+    fn answer(result: i32) -> Vec<Op> {
+        vec![
+            Op::Const(Value::Int(result)),
+            Op::Const(Value::Object(0)),
+            Op::Action { command: 716, args: 2 },
+        ]
+    }
+
+    /// A caster with Arcane Bolt and 20 mana whose script answers COMMAND_PENDING with `result`,
+    /// a target 10 m away, and ability_core recording what it is given.
+    fn scene(result: i32) -> (World, Table, u32, u32) {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let caster = world.add(ObjectType::Creature, "mage", "mage", area, [0.0; 3]);
+        let target = world.add(ObjectType::Creature, "target", "target", area, [10.0, 0.0, 0.0]);
+        let o = world.get_mut(caster).unwrap();
+        o.script = "mage_core".into();
+        o.abilities.insert(ARCANE_BOLT);
+        // A maximum of 20 and its current filled, as the scripts' spawn leaves them.
+        o.properties
+            .insert((crate::combat::MANA_STAMINA, crate::combat::BASE), 20.0);
+        o.properties
+            .insert((crate::combat::MANA_STAMINA, crate::combat::CURRENT), 20.0);
+        world.add_command(
+            caster,
+            CommandData {
+                kind: USE_ABILITY,
+                ints: vec![ARCANE_BOLT],
+                floats: vec![0.0, 0.0, 0.0, -1.0],
+                objects: vec![target],
+                ..CommandData::default()
+            },
+        );
+        world.start_next(caster);
+        let scripts = Table(HashMap::from([
+            ("mage_core".to_owned(), recorder("mage_core", answer(result))),
+            (ABILITY_CORE.to_owned(), recorder(ABILITY_CORE, Vec::new())),
+        ]));
+        (world, scripts, caster, target)
+    }
+
+    fn ints(world: &World, o: u32) -> Vec<i32> {
+        (0..4)
+            .map(|i| {
+                world
+                    .get(o)
+                    .unwrap()
+                    .locals
+                    .ints
+                    .get(&format!("i{i}"))
+                    .copied()
+                    .unwrap_or(-99)
+            })
+            .collect()
+    }
+
+    fn objects(world: &World, o: u32) -> Vec<u32> {
+        (0..3)
+            .map(|i| {
+                world
+                    .get(o)
+                    .unwrap()
+                    .locals
+                    .objects
+                    .get(&format!("o{i}"))
+                    .copied()
+                    .unwrap_or(0)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn rows_read() {
+        let row = AbilityRow::read(&Rows, ARCANE_BOLT).unwrap();
+        assert_eq!(
+            (row.ability_type, row.range, row.projectile, row.cast_anim),
+            (2, 4, 137, 246)
+        );
+        assert_eq!(row.reach(&Rows), Some(35.0));
+        assert_eq!(row.conjure_loops(&Rows), 0);
+        assert_eq!(row.conjure_loop_anim(&Rows), Some(264));
+        assert!(AbilityRow::read(&Rows, 1).is_none());
+        // Instant: no timed conjure; one loop: start and loop; a command's own time wins.
+        assert_eq!(conjure_seconds(1.2, Some(0.8), 0, -1.0), 0.0);
+        assert!((conjure_seconds(1.2, Some(0.8), 2, -1.0) - 2.8).abs() < 1e-6);
+        assert_eq!(conjure_seconds(1.2, Some(0.8), 2, 0.5), 0.5);
+    }
+
+    #[test]
+    fn flight_speeds_up_to_its_top() {
+        let flight = Flight::read(&Rows, 137).unwrap();
+        // 10 m from 5 m/s at 10 m/s²: 5t + 5t² = 10, t = 1.
+        assert!((flight.seconds_to(10.0) - 1.0).abs() < 1e-5);
+        // Top speed (40) at 3.5 s after 78.75 m; 40 m more at 40 m/s.
+        assert!((flight.seconds_to(118.75) - 4.5).abs() < 1e-4);
+        assert_eq!(flight.speed_at(10.0), 40.0);
+        assert!(Flight::read(&Rows, 0).is_none());
+    }
+
+    #[test]
+    fn can_use_checks_ability_cooldown_and_mana() {
+        let (mut world, _, caster, _) = scene(RESULT_SUCCESS);
+        {
+            let mut f = Functions::new(&mut world);
+            f.data = Some(&Rows);
+            assert!(can_use(&f, caster, ARCANE_BOLT).is_ok());
+            assert_eq!(can_use(&f, caster, 1), Err(FAILED));
+        }
+        world
+            .get_mut(caster)
+            .unwrap()
+            .creature
+            .cooldowns
+            .insert((ARCANE_BOLT, String::new()), 6.0);
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&Rows);
+        assert_eq!(can_use(&f, caster, ARCANE_BOLT), Err(FAILED));
+        f.world.now = 7.0;
+        assert!(can_use(&f, caster, ARCANE_BOLT).is_ok());
+        f.world
+            .get_mut(caster)
+            .unwrap()
+            .properties
+            .insert((crate::combat::MANA_STAMINA, crate::combat::CURRENT), 10.0);
+        assert_eq!(can_use(&f, caster, ARCANE_BOLT), Err(FAILED));
+    }
+
+    #[test]
+    fn pending_runs_on_the_casters_script_and_reads_the_answer() {
+        let (mut world, mut scripts, caster, target) = scene(RESULT_SUCCESS);
+        let mut f = Functions::new(&mut world);
+        f.scripts = Some(&mut scripts);
+        f.data = Some(&Rows);
+        assert_eq!(ability_pending(&mut f, caster, ARCANE_BOLT, target, [0.0; 3]), Ok(()));
+        assert_eq!(ints(&world, caster)[..2], [USE_ABILITY, ARCANE_BOLT]);
+        assert_eq!(objects(&world, caster), [caster, target, OBJECT_INVALID]);
+        // A refusal (COMMAND_RESULT_FAILED_NO_RESOURCES, -5 say) fails the command with -1.
+        let (mut world, mut scripts, caster, target) = scene(-5);
+        let mut f = Functions::new(&mut world);
+        f.scripts = Some(&mut scripts);
+        assert_eq!(
+            ability_pending(&mut f, caster, ARCANE_BOLT, target, [0.0; 3]),
+            Err(FAILED)
+        );
+    }
+
+    #[test]
+    fn cast_start_and_launch_run_ability_core() {
+        let (mut world, mut scripts, caster, target) = scene(RESULT_SUCCESS);
+        let mut f = Functions::new(&mut world);
+        f.scripts = Some(&mut scripts);
+        f.data = Some(&Rows);
+        assert_eq!(cast_start(&mut f, caster, ARCANE_BOLT, target, [0.0; 3]), Ok(()));
+        // ability_core, not mage_core, ran it, as the caster: object 2 the target.
+        assert_eq!(ints(&world, caster)[0], ARCANE_BOLT);
+        assert_eq!(objects(&world, caster), [caster, OBJECT_INVALID, target]);
+        let mut f = Functions::new(&mut world);
+        f.scripts = Some(&mut scripts);
+        f.data = Some(&Rows);
+        f.world.get_mut(caster).unwrap().locals.ints.clear();
+        projectile_launched(&mut f, caster, ARCANE_BOLT, target, [0.0; 3]);
+        assert_eq!(ints(&world, caster)[0], ARCANE_BOLT);
+        // A dead caster casts nothing.
+        world.get_mut(caster).unwrap().dead = true;
+        let mut f = Functions::new(&mut world);
+        f.scripts = Some(&mut scripts);
+        f.data = Some(&Rows);
+        assert_eq!(cast_start(&mut f, caster, ARCANE_BOLT, target, [0.0; 3]), Err(FAILED));
+    }
+
+    #[test]
+    fn impact_queued_to_the_caster_on_ability_core() {
+        let (mut world, mut scripts, caster, target) = scene(RESULT_SUCCESS);
+        world.now = 2.0;
+        cast_impact(&mut world, caster, ARCANE_BOLT, target, [10.0, 0.0, 0.0], &[]);
+        let (to, q) = world.next_due_to().unwrap();
+        assert_eq!(to, caster);
+        assert_eq!(q.script.as_deref(), Some(ABILITY_CORE));
+        assert_eq!(q.event.kind, ABILITY_CAST_IMPACT);
+        assert_eq!(q.event.target, target);
+        assert_eq!(q.event.ints, [ARCANE_BOLT, 0, 0, 0]);
+        assert_eq!(q.event.objects, [caster, OBJECT_INVALID, target]);
+        assert_eq!(q.event.locations[0].position, [10.0, 0.0, 0.0]);
+        // Delivered by the dispatcher to ability_core as the caster.
+        cast_impact(&mut world, caster, ARCANE_BOLT, target, [10.0, 0.0, 0.0], &[]);
+        let done = crate::events::dispatch(&mut world, &mut scripts, Some(&Rows));
+        assert_eq!(done.ran.len(), 1);
+        assert_eq!(done.ran[0].0, ABILITY_CORE);
+        assert_eq!(done.ran[0].1, caster);
+        assert_eq!(ints(&world, caster), [ARCANE_BOLT, 0, 0, 0]);
+    }
+
+    #[test]
+    fn complete_carries_the_ability() {
+        let (mut world, _, caster, _) = scene(RESULT_SUCCESS);
+        world.complete(caster, 1);
+        let (_, q) = world.next_due_to().unwrap();
+        assert_eq!(q.event.kind, COMMAND_COMPLETE);
+        assert_eq!(q.event.ints, [USE_ABILITY, 1, ARCANE_BOLT]);
+    }
+}

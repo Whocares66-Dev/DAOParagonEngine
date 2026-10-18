@@ -1902,8 +1902,21 @@ pub fn spawn_area(
     // for a new game, MODULE_START (19), to the module. Its script is the campaign's, not read yet
     // (the .cif, asked of lib-agent), so they reach none for now.
     let hero = world.0.hero();
+    // The hero's event script, its template's (default_player.utc's EventScript, player_core),
+    // where it has none yet: its COMMAND_PENDING and the rest go through it.
+    let hero_template = world
+        .0
+        .get(hero)
+        .filter(|h| h.script.is_empty())
+        .map(|h| h.resref.clone());
+    let hero_script = hero_template
+        .and_then(|t| crate::area::template_script(&install.0, &format!("{t}.utc")))
+        .map(|t| t.script);
     if let Some(h) = world.0.get_mut(hero) {
         h.area = area_object;
+        if let Some(script) = hero_script {
+            h.script = script;
+        }
     }
     if !module_loaded.0 {
         module_loaded.0 = true;
@@ -2160,7 +2173,8 @@ pub fn spawn_area(
         let walk = make("mov.walkf.ani".to_owned());
         // S5: the swings of its attack commands (scripting.rs), anim_combat's Attack v1 and Miss
         // v1; the rows the engine picks by the results (0x0069F530) are not read yet.
-        for id in crate::scripting::SWINGS {
+        // S5: the conjures and casts of its abilities (scripting.rs, "S5: abilities").
+        for id in crate::scripting::SWINGS.into_iter().chain(crate::scripting::CASTS) {
             if let Some(made) = clip_of(id).and_then(&mut make) {
                 chosen.push(made);
                 ids.push(id);
