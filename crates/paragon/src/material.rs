@@ -639,97 +639,6 @@ impl Material for DaoVfx {
 
     /// The particle's vertex (place, uv, frame, colour), the family's blend as the game sets it
     /// (the shader's colour is not premultiplied), no culling, and no depth written.
-/// The uniform block of [`DaoTree`], laid out as `shaders/dao_tree.wesl`'s `DaoTree`.
-#[derive(ShaderType, Clone, Debug)]
-pub struct DaoTreeParams {
-    /// g_vColorMultiplier: the colour added to the sun's (the shaders' c14, c12 and c5), and in w how
-    /// much the trunk darkens toward the ground. The instance's tint times the level's
-    /// (EnvTreeColorTint, EnvTreeColorLevelTint): inferred, where the engine writes it not read.
-    pub color_multiplier: Vec4,
-    /// g_vLightDir as the way the light travels, in Bevy's space; w > 0 for a sun.
-    pub sun_direction: Vec4,
-    /// g_vLightDiffuse.
-    pub sun_color: Vec4,
-    pub fog_colour: Vec4,
-    pub fog: Vec4,
-    /// x the part, as [`TreePart`]; y the alpha below which a pixel is cut, 0 for none.
-    pub variant: Vec4,
-    /// The 360° billboard's width and height (the tree's units) and its number of images.
-    pub billboard_size: Vec4,
-    /// Each image's corners in the billboard atlas (g_v360TexCoords): right top and left top,
-    /// then left bottom and right bottom, (u, v) each; [`BILLBOARD_IMAGES`] at most.
-    pub billboard: [Vec4; 2 * BILLBOARD_IMAGES],
-}
-
-/// The most images of a tree's 360° billboard the material holds (the game's have 1, 4 or 8).
-pub const BILLBOARD_IMAGES: usize = 16;
-
-/// Which of a tree's parts a [`DaoTree`] draws, and so which of the SpeedTree shaders.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum TreePart {
-    /// SPT_Branch.mat: spt_branch.vsh/psh, the bark with its normal map.
-    Branch = 0,
-    /// SPT_Fronds.mat: spt_fronds.vsh/psh, the composite map lit per vertex, cut by its alpha.
-    Frond = 1,
-    /// SPT_LeafCards.mat: spt_leafcards.vsh/psh, cards turned to the eye.
-    Leaf = 2,
-    /// SPT_Billboards.mat: spt_billboards0.vsh/psh, the far picture, turned about Z to the eye.
-    Billboard = 3,
-}
-
-impl Default for DaoTreeParams {
-    fn default() -> Self {
-        Self {
-            color_multiplier: Vec4::ONE,
-            sun_direction: Vec4::ZERO,
-            sun_color: Vec4::ZERO,
-            fog_colour: Vec4::ZERO,
-            fog: Vec4::ZERO,
-            variant: Vec4::ZERO,
-            billboard_size: Vec4::ZERO,
-            billboard: [Vec4::ZERO; 2 * BILLBOARD_IMAGES],
-        }
-    }
-}
-
-/// The SpeedTree materials (SPT_Branch.mat, SPT_Fronds.mat, SPT_LeafCards.mat, the billboards'), their vertex
-/// shaders' placing and pixel shaders' lighting ported (`shaders/dao_tree.wesl`). Textures are
-/// bound as stored (not sRGB).
-#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
-#[bind_group_data(DaoTreeKey)]
-pub struct DaoTree {
-    #[uniform(0)]
-    pub params: DaoTreeParams,
-    /// smpDiffuseMap: the bark, or the level's composite map for fronds and leaves.
-    #[texture(1)]
-    #[sampler(2)]
-    pub diffuse: Handle<Image>,
-    /// smpNormalMap: the bark's, or the billboards' atlas of normals.
-    #[texture(3)]
-    #[sampler(4)]
-    pub normal_map: Handle<Image>,
-}
-
-impl Material for DaoTree {
-    fn vertex_shader() -> ShaderRef {
-        "embedded://paragon/shaders/dao_tree.wesl".into()
-    }
-
-    fn fragment_shader() -> ShaderRef {
-        "embedded://paragon/shaders/dao_tree.wesl".into()
-    }
-
-    /// Cut out, not blended: the SpeedTree states test the alpha.
-    fn alpha_mode(&self) -> AlphaMode {
-        if self.params.variant.y > 0.0 {
-            AlphaMode::Mask(self.params.variant.y)
-        } else {
-            AlphaMode::Opaque
-        }
-    }
-
-    /// The vertex layout the shader reads, and no culling for fronds and leaves, which are seen
-    /// from both sides. A branch is culled as the game's are.
     fn specialize(
         _pipeline: &bevy::pbr::MaterialPipeline,
         descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
@@ -764,16 +673,6 @@ impl Material for DaoTree {
                     alpha: colour,
                 });
             }
-        let vertex_layout = layout.0.get_layout(&[
-            Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
-            Mesh::ATTRIBUTE_NORMAL.at_shader_location(1),
-            Mesh::ATTRIBUTE_UV_0.at_shader_location(2),
-            Mesh::ATTRIBUTE_UV_1.at_shader_location(3),
-            Mesh::ATTRIBUTE_TANGENT.at_shader_location(4),
-        ])?;
-        descriptor.vertex.buffers = vec![vertex_layout];
-        if key.bind_group_data.two_sided {
-            descriptor.primitive.cull_mode = None;
         }
         Ok(())
     }
@@ -888,6 +787,121 @@ impl Material for DaoDistortion {
             }
         }
         Ok(())
+    }
+}
+
+/// The uniform block of [`DaoTree`], laid out as `shaders/dao_tree.wesl`'s `DaoTree`.
+#[derive(ShaderType, Clone, Debug)]
+pub struct DaoTreeParams {
+    /// g_vColorMultiplier: the colour added to the sun's (the shaders' c14, c12 and c5), and in w how
+    /// much the trunk darkens toward the ground. The instance's tint times the level's
+    /// (EnvTreeColorTint, EnvTreeColorLevelTint): inferred, where the engine writes it not read.
+    pub color_multiplier: Vec4,
+    /// g_vLightDir as the way the light travels, in Bevy's space; w > 0 for a sun.
+    pub sun_direction: Vec4,
+    /// g_vLightDiffuse.
+    pub sun_color: Vec4,
+    pub fog_colour: Vec4,
+    pub fog: Vec4,
+    /// x the part, as [`TreePart`]; y the alpha below which a pixel is cut, 0 for none.
+    pub variant: Vec4,
+    /// The 360° billboard's width and height (the tree's units) and its number of images.
+    pub billboard_size: Vec4,
+    /// Each image's corners in the billboard atlas (g_v360TexCoords): right top and left top,
+    /// then left bottom and right bottom, (u, v) each; [`BILLBOARD_IMAGES`] at most.
+    pub billboard: [Vec4; 2 * BILLBOARD_IMAGES],
+}
+
+/// The most images of a tree's 360° billboard the material holds (the game's have 1, 4 or 8).
+pub const BILLBOARD_IMAGES: usize = 16;
+
+/// Which of a tree's parts a [`DaoTree`] draws, and so which of the SpeedTree shaders.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TreePart {
+    /// SPT_Branch.mat: spt_branch.vsh/psh, the bark with its normal map.
+    Branch = 0,
+    /// SPT_Fronds.mat: spt_fronds.vsh/psh, the composite map lit per vertex, cut by its alpha.
+    Frond = 1,
+    /// SPT_LeafCards.mat: spt_leafcards.vsh/psh, cards turned to the eye.
+    Leaf = 2,
+    /// SPT_Billboards.mat: spt_billboards0.vsh/psh, the far picture, turned about Z to the eye.
+    Billboard = 3,
+}
+
+impl Default for DaoTreeParams {
+    fn default() -> Self {
+        Self {
+            color_multiplier: Vec4::ONE,
+            sun_direction: Vec4::ZERO,
+            sun_color: Vec4::ZERO,
+            fog_colour: Vec4::ZERO,
+            fog: Vec4::ZERO,
+            variant: Vec4::ZERO,
+            billboard_size: Vec4::ZERO,
+            billboard: [Vec4::ZERO; 2 * BILLBOARD_IMAGES],
+        }
+    }
+}
+
+/// The SpeedTree materials (SPT_Branch.mat, SPT_Fronds.mat, SPT_LeafCards.mat, the billboards'), their vertex
+/// shaders' placing and pixel shaders' lighting ported (`shaders/dao_tree.wesl`). Textures are
+/// bound as stored (not sRGB).
+#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+#[bind_group_data(DaoTreeKey)]
+pub struct DaoTree {
+    #[uniform(0)]
+    pub params: DaoTreeParams,
+    /// smpDiffuseMap: the bark, or the level's composite map for fronds and leaves.
+    #[texture(1)]
+    #[sampler(2)]
+    pub diffuse: Handle<Image>,
+    /// smpNormalMap: the bark's, or the billboards' atlas of normals.
+    #[texture(3)]
+    #[sampler(4)]
+    pub normal_map: Handle<Image>,
+}
+
+impl Material for DaoTree {
+    fn vertex_shader() -> ShaderRef {
+        "embedded://paragon/shaders/dao_tree.wesl".into()
+    }
+
+    fn fragment_shader() -> ShaderRef {
+        "embedded://paragon/shaders/dao_tree.wesl".into()
+    }
+
+    /// Cut out, not blended: the SpeedTree states test the alpha.
+    fn alpha_mode(&self) -> AlphaMode {
+        if self.params.variant.y > 0.0 {
+            AlphaMode::Mask(self.params.variant.y)
+        } else {
+            AlphaMode::Opaque
+        }
+    }
+
+    /// The vertex layout the shader reads, and no culling for fronds and leaves, which are seen
+    /// from both sides. A branch is culled as the game's are.
+    fn specialize(
+        _pipeline: &bevy::pbr::MaterialPipeline,
+        descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
+        layout: &bevy::mesh::MeshVertexBufferLayoutRef,
+        key: bevy::pbr::MaterialPipelineKey<Self>,
+    ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
+        let vertex_layout = layout.0.get_layout(&[
+            Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
+            Mesh::ATTRIBUTE_NORMAL.at_shader_location(1),
+            Mesh::ATTRIBUTE_UV_0.at_shader_location(2),
+            Mesh::ATTRIBUTE_UV_1.at_shader_location(3),
+            Mesh::ATTRIBUTE_TANGENT.at_shader_location(4),
+        ])?;
+        descriptor.vertex.buffers = vec![vertex_layout];
+        if key.bind_group_data.two_sided {
+            descriptor.primitive.cull_mode = None;
+        }
+        Ok(())
+    }
+}
+
 /// What [`DaoTree`]'s pipeline is keyed by: whether its part is seen from both sides.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(C)]
