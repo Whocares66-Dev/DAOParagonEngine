@@ -66,6 +66,7 @@ pub struct AreaLook {
 pub enum Vanilla {
     Static(Handle<DaoStatic>),
     Character(Handle<crate::material::DaoCharacter>),
+    Terrain(Handle<crate::material::DaoTerrain>),
     Standard(Handle<StandardMaterial>),
 }
 
@@ -128,11 +129,13 @@ fn swap_materials(
         entity.remove::<(
             MeshMaterial3d<DaoStatic>,
             MeshMaterial3d<crate::material::DaoCharacter>,
+            MeshMaterial3d<crate::material::DaoTerrain>,
             MeshMaterial3d<StandardMaterial>,
         )>();
         match (*path, &materials.vanilla) {
             (RenderPath::Vanilla, Vanilla::Static(m)) => entity.insert(MeshMaterial3d(m.clone())),
             (RenderPath::Vanilla, Vanilla::Character(m)) => entity.insert(MeshMaterial3d(m.clone())),
+            (RenderPath::Vanilla, Vanilla::Terrain(m)) => entity.insert(MeshMaterial3d(m.clone())),
             (RenderPath::Vanilla, Vanilla::Standard(m)) => entity.insert(MeshMaterial3d(m.clone())),
             (RenderPath::Enhanced, _) => entity.insert(MeshMaterial3d(materials.enhanced.clone())),
         };

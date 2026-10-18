@@ -234,6 +234,7 @@ struct Cache {
     /// By material object, lightmap atlas and the place in it, and the lamps and ambient light it
     /// is given: a lit, lightmapped part's own.
     statics: HashMap<StaticKey, Handle<DaoStatic>>,
+    terrains: HashMap<String, Handle<crate::material::DaoTerrain>>,
     images: HashMap<(String, bool), Option<Handle<Image>>>,
     /// The enhanced path's: a material per material object, and the textures made for it.
     enhanced: HashMap<String, Handle<StandardMaterial>>,
@@ -251,6 +252,7 @@ struct Loader<'a> {
     meshes: &'a mut Assets<Mesh>,
     standard: &'a mut Assets<StandardMaterial>,
     statics: &'a mut Assets<DaoStatic>,
+    terrains: &'a mut Assets<crate::material::DaoTerrain>,
     characters: &'a mut Assets<crate::material::DaoCharacter>,
     images: &'a mut Assets<Image>,
     defaults: &'a DefaultTextures,
@@ -443,6 +445,9 @@ impl Loader<'_> {
             }
             Some(object) if crate::material::character_variant(&object.pixel_shader).is_some() => {
                 Vanilla::Character(self.character_material(object, lighting))
+            }
+            Some(object) if object.pixel_shader == "terrain1.psh" => {
+                Vanilla::Terrain(self.terrain_material(&key, object, part, lighting))
             }
             _ => Vanilla::Standard(self.standard_material(&key, object.as_deref())),
         };
@@ -882,6 +887,87 @@ impl Loader<'_> {
         Some((standard, character))
     }
 
+    /// A terrain tile's ground (Terrain1, `shaders/dao_terrain.wesl`): the level's palette and
+    /// normal palette, the tile's masks and lightmap, the palette's layout and the layers' tiling
+    /// from the object, the area's sun, ambient and fog.
+    fn terrain_material(
+        &mut self,
+        key: &str,
+        object: &MaterialObject,
+        part: Option<&LightmapPart>,
+        lighting: &ObjectLighting,
+    ) -> Handle<crate::material::DaoTerrain> {
+        let (atlas, place) = match part {
+            Some(part) => (part.atlas.to_ascii_lowercase(), part.offset_scale),
+            None => (String::new(), [0.0, 0.0, 1.0, 1.0]),
+        };
+        let cache_key = format!("{key}|{atlas}|{place:?}");
+        if let Some(found) = self.cache.terrains.get(&cache_key) {
+            return found.clone();
+        }
+        let defaults = self.defaults;
+        let mut texture = |slot: &str, fallback: &Handle<Image>| {
+            object
+                .texture(slot)
+                .and_then(|name| self.image(name, false))
+                .unwrap_or_else(|| fallback.clone())
+        };
+        let palette = texture("palette", &defaults.black);
+        let normal_palette = texture("normal", &defaults.flat_normal);
+        let mask_v = texture("maskv", &defaults.black);
+        let mask_a = texture("maska", &defaults.black);
+        let mask_a2 = texture("maska2", &defaults.black);
+        let lightmap = if atlas.is_empty() {
+            None
+        } else {
+            self.image(&atlas, false)
+        }
+        .unwrap_or_else(|| self.defaults.black.clone());
+        let parameter = |name: &str| object.parameters.get(name).map(String::as_str);
+        let numbers = |name: &str| -> Vec<f32> {
+            parameter(name)
+                .map(|v| v.split_whitespace().filter_map(|n| n.parse().ok()).collect())
+                .unwrap_or_default()
+        };
+        let four = |v: &[f32], from: usize| {
+            Vec4::new(
+                v.get(from).copied().unwrap_or(0.0),
+                v.get(from + 1).copied().unwrap_or(0.0),
+                v.get(from + 2).copied().unwrap_or(0.0),
+                v.get(from + 3).copied().unwrap_or(0.0),
+            )
+        };
+        let scales = numbers("mml_muvscalevalues");
+        let tint_add = four(&numbers("mml_vtintaddvalue"), 0);
+        let mut params = crate::material::DaoTerrainParams {
+            lightmap_offset_scale: Vec4::from_array(place),
+            ambient: (lighting.ambient + tint_add.truncate()).extend(1.0),
+            palette_dimensions: four(&numbers("mml_vpalette_dimensions"), 0),
+            palette_parameters: four(&numbers("mml_vpalette_parameters"), 0),
+            uv_scale: [four(&scales, 0), four(&scales, 4)],
+            ..default()
+        };
+        if let Some((direction, colour)) = self.look.sun {
+            params.sun_direction = bevy_space(direction).normalize_or_zero().extend(1.0);
+            params.sun_color = colour.extend(1.0);
+        }
+        if let Some((colour, intensity, cap)) = self.look.fog {
+            params.fog_colour = colour.extend(intensity * intensity);
+            params.fog = Vec4::new(1.0 - cap, 1.0, 0.0, 0.0);
+        }
+        let handle = self.terrains.add(crate::material::DaoTerrain {
+            params,
+            palette,
+            lightmap,
+            mask_v,
+            mask_a,
+            mask_a2,
+            normal_palette,
+        });
+        self.cache.terrains.insert(cache_key, handle.clone());
+        handle
+    }
+
     /// A stand-in for a family not yet ported: Bevy's StandardMaterial with the diffuse texture,
     /// alpha tested where the definition's name says so. A terrain tile's ground (Terrain.mat,
     /// painted from a palette by masks in the game's shader, not ported yet) has no diffuse: its
@@ -1222,6 +1308,7 @@ pub fn spawn_level(
     mut meshes: ResMut<Assets<Mesh>>,
     mut standard: ResMut<Assets<StandardMaterial>>,
     mut statics: ResMut<Assets<DaoStatic>>,
+    mut terrains: ResMut<Assets<crate::material::DaoTerrain>>,
     mut characters: ResMut<Assets<crate::material::DaoCharacter>>,
     mut images: ResMut<Assets<Image>>,
     mut bounds: ResMut<LevelBounds>,
@@ -1233,6 +1320,7 @@ pub fn spawn_level(
         meshes: &mut meshes,
         standard: &mut standard,
         statics: &mut statics,
+        terrains: &mut terrains,
         characters: &mut characters,
         images: &mut images,
         defaults: &defaults,
@@ -2054,6 +2142,7 @@ pub fn draw_made(
         meshes: &mut assets.meshes,
         standard: &mut assets.standard,
         statics: &mut assets.statics,
+        terrains: &mut assets.terrains,
         characters: &mut assets.characters,
         images: &mut assets.images,
         defaults: &defaults,
@@ -2291,6 +2380,7 @@ pub struct DrawAssets<'w> {
     meshes: ResMut<'w, Assets<Mesh>>,
     standard: ResMut<'w, Assets<StandardMaterial>>,
     statics: ResMut<'w, Assets<DaoStatic>>,
+    terrains: ResMut<'w, Assets<crate::material::DaoTerrain>>,
     characters: ResMut<'w, Assets<crate::material::DaoCharacter>>,
     images: ResMut<'w, Assets<Image>>,
 }
@@ -2451,6 +2541,7 @@ pub fn spawn_area(
         meshes: &mut assets.meshes,
         standard: &mut assets.standard,
         statics: &mut assets.statics,
+        terrains: &mut assets.terrains,
         characters: &mut assets.characters,
         images: &mut assets.images,
         defaults: &defaults,
@@ -2713,6 +2804,7 @@ pub fn spawn_character(
         meshes: &mut assets.meshes,
         standard: &mut assets.standard,
         statics: &mut assets.statics,
+        terrains: &mut assets.terrains,
         characters: &mut assets.characters,
         images: &mut assets.images,
         defaults: &defaults,
