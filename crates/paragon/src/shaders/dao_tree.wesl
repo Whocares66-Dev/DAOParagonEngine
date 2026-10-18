@@ -1,5 +1,6 @@
-// The game's SpeedTree shaders (SPT_Branch.mat, SPT_Fronds.mat, SPT_LeafCards.mat): spt_branch.vsh
-// and .psh, spt_fronds.vsh and .psh, spt_leafcards.vsh and .psh, ported from the listings
+// The game's SpeedTree shaders (SPT_Branch.mat, SPT_Fronds.mat, SPT_LeafCards.mat and the
+// billboards'): spt_branch.vsh and .psh, spt_fronds.vsh and .psh, spt_leafcards.vsh and .psh,
+// spt_billboards0.vsh and .psh, ported from the listings
 // elgara-agent's tools/shader_hlsl.py work from (`fxc /dumpbin` of the game's own; DAOElgaraShaders,
 // build/scratch/materials/listings/spt_*.asm, read 2026-10-18). Their registers are named beside
 // the lines that read them.
@@ -12,12 +13,16 @@
 // at the end): the sun by N.L over g_vColorMultiplier's colour, times a darkening toward the
 // ground by height that g_vColorMultiplier's w scales, times the texture; then the fog.
 //
+// The level of detail is Bevy's visibility range (trees.rs gives each part the engine's near and
+// far), dithered across where the game fades: the geometry out, the billboard in.
+//
 // Not yet: the wind (g_amWindMatrices, the vertex's two matrices and weights, and the leaves'
 // rocking, g_vLeafAngles), the sun's shadow maps (smpShadowPartition1 and 2, taken as 1, which
 // leaves the shadow's terms of the darkening at their lit values), the branches' fade near the eye
-// (oC0.w), the depth for depth of field (oC1), the level of detail and the billboards.
+// (oC0.w), the depth for depth of field (oC1), the billboards' alpha test raised as they fade (o1.z)
+// and their own normals per image (g_amBBNormals), the geometry's coarser levels.
 
-import bevy_pbr::render::mesh_functions::{get_world_from_local, mesh_normal_local_to_world, mesh_tangent_local_to_world};
+import bevy_pbr::render::mesh_functions::{get_world_from_local, get_local_from_world, mesh_normal_local_to_world, mesh_tangent_local_to_world};
 import bevy_pbr::render::mesh_view_bindings::view;
 
 struct DaoTree {
@@ -26,8 +31,12 @@ struct DaoTree {
     sun_color: vec4<f32>,        // g_vLightDiffuse
     fog_colour: vec4<f32>,       // mml_vFogParams[0]: rgb, and w the intensity squared
     fog: vec4<f32>,              // x one less the cap; y 1 where the level has fog
-    variant: vec4<f32>,          // x 0 branch, 1 frond, 2 leaf card; y the alpha cut, 0 none
+    variant: vec4<f32>,          // x 0 branch, 1 frond, 2 leaf card, 3 billboard; y the alpha cut, 0 none
+    billboard_size: vec4<f32>,   // the billboard's width, height and number of images
+    billboard: array<vec4<f32>, 32>, // g_v360TexCoords: per image right top, left top; left bottom, right bottom
 };
+
+const TAU: f32 = 6.28318548;
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> material: DaoTree;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var diffuse_texture: texture_2d<f32>;
@@ -42,6 +51,7 @@ struct Vertex {
     @location(2) uv: vec2<f32>,
     // A leaf card's corner about its centre: right and up of the eye, in the tree's units (the
     // card's corners as the DLL gives them; spt_leafcards.vsh's v3 by its corner table c60..c63).
+    // A billboard's corner about the tree's foot: right of the eye and up.
     @location(3) corner: vec2<f32>,
     @location(4) tangent: vec4<f32>,
 };
@@ -55,6 +65,10 @@ struct VertexOutput {
     // The height above the tree's foot, in metres: the vsh's z after g_fTreeScale (spt_branch's
     // o1.w, spt_fronds' o1.z, spt_leafcards' o1.z), which the darkening goes by.
     @location(4) height: f32,
+    // A billboard's image (spt_billboards0.vsh's a0.x).
+    @location(5) @interpolate(flat) image: u32,
+    @if(VISIBILITY_RANGE_DITHER)
+    @location(6) @interpolate(flat) visibility_range_dither: i32,
 };
 
 // The side a card's corners lie along where it stands still (the mesh's own positions, which the
@@ -70,7 +84,29 @@ fn vertex(in: Vertex) -> VertexOutput {
     let world_from_local = get_world_from_local(in.instance_index);
     let scale = length(world_from_local[0].xyz); // g_fTreeScale: an instance scales evenly
     var world: vec4<f32>;
-    if (u32(material.variant.x) == 2u) {
+    out.uv = in.uv;
+    out.image = 0u;
+    let part = u32(material.variant.x);
+    if (part == 3u) {
+        // spt_billboards0.vsh: the quad turned about the tree's Z to face the eye's azimuth
+        // (g_vCameraAngles.x), its image the eye's bearing from the tree in the tree's own turn
+        // (the vsh's atan of eye - tree, plus the instance's rotation, v2.w) in steps of a turn
+        // over the images, rounded. Its texture coordinates are the image's corners.
+        let foot = world_from_local * vec4<f32>(0.0, 0.0, 0.0, 1.0);
+        let up = normalize(world_from_local[2].xyz);
+        let to_eye = view.world_position - foot.xyz;
+        let right = normalize(cross(up, to_eye - up * dot(to_eye, up)));
+        world = vec4<f32>(foot.xyz + (right * in.corner.x + up * in.corner.y) * scale, 1.0);
+        let eye_local = (get_local_from_world(in.instance_index) * vec4<f32>(view.world_position, 1.0)).xyz;
+        let images = max(material.billboard_size.z, 1.0);
+        let azimuth = fract(atan2(eye_local.y, eye_local.x) / TAU + 1.0);
+        out.image = u32(floor(azimuth * images + 0.5)) % u32(images);
+        // Left to right and bottom to top across the quad.
+        out.uv = vec2<f32>(in.corner.x / material.billboard_size.x + 0.5, in.corner.y / material.billboard_size.y);
+        out.height = in.corner.y * scale;
+        out.world_normal = normalize(cross(right, up));
+        out.world_tangent = vec4<f32>(right, 1.0);
+    } else if (part == 2u) {
         // spt_leafcards.vsh: the card's corner, turned by the eye's azimuth and pitch
         // (g_vCameraAngles), added to its centre. Here the eye's own right and up.
         let centre = in.position - (in.corner.x * card_right(in.normal) + vec3<f32>(0.0, 0.0, in.corner.y));
@@ -85,9 +121,15 @@ fn vertex(in: Vertex) -> VertexOutput {
     }
     out.world_position = world.xyz;
     out.clip_position = view.clip_from_world * world;
-    out.world_normal = mesh_normal_local_to_world(in.normal, in.instance_index);
-    out.world_tangent = mesh_tangent_local_to_world(world_from_local, in.tangent, in.instance_index);
-    out.uv = in.uv;
+    if (part != 3u) {
+        out.world_normal = mesh_normal_local_to_world(in.normal, in.instance_index);
+        out.world_tangent = mesh_tangent_local_to_world(world_from_local, in.tangent, in.instance_index);
+    }
+    @if(VISIBILITY_RANGE_DITHER)
+    {
+        out.visibility_range_dither = bevy_pbr::render::mesh_functions::get_visibility_range_dither_level(
+            in.instance_index, world_from_local[3]);
+    }
     return out;
 }
 
@@ -108,8 +150,18 @@ fn darkening(height: f32) -> f32 {
 
 @fragment
 fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    @if(VISIBILITY_RANGE_DITHER)
+    {
+        bevy_pbr::render::pbr_functions::visibility_range_dither(in.clip_position, in.visibility_range_dither);
+    }
     let part = u32(material.variant.x);
-    let decal = textureSample(diffuse_texture, diffuse_sampler, in.uv);
+    var uv = in.uv;
+    if (part == 3u) {
+        let top = mix(material.billboard[in.image * 2u].zw, material.billboard[in.image * 2u].xy, in.uv.x);
+        let bottom = mix(material.billboard[in.image * 2u + 1u].xy, material.billboard[in.image * 2u + 1u].zw, in.uv.x);
+        uv = mix(bottom, top, in.uv.y);
+    }
+    let decal = textureSample(diffuse_texture, diffuse_sampler, uv);
     if (material.variant.y > 0.0 && decal.a < material.variant.y) {
         discard;
     }
@@ -121,7 +173,17 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> @location(0
     }
     var lit: vec3<f32>;
     var kept: f32;
-    if (part == 0u) {
+    if (part == 3u) {
+        // spt_billboards0.psh: the atlas's normal (x y z, * 2 - 1) in the quad's frame, by the
+        // sun, over the colour (v5) by the darkening's w term alone.
+        let t = normalize(in.world_tangent.xyz);
+        let b = cross(geometric, t);
+        let nm = textureSample(normal_texture, normal_sampler, uv).xyz * 2.0 - 1.0;
+        let n = normalize(nm.x * t + nm.y * b + nm.z * geometric);
+        let w = material.color_multiplier.w;
+        lit = material.color_multiplier.rgb * ((w - 1.0) * 0.6 + 1.0) + max(dot(n, l), 0.0) * sun;
+        kept = 1.0;
+    } else if (part == 0u) {
         // spt_branch.psh: the normal map (x y z, * 2 - 1) in the tangent frame (v0, v1, v2), N.L at
         // least 0.05 (c17.w); the darkening then scaled up the trunk by (h - 0.5) 0.157 + 0.45
         // (c21.w, c22.x, c22.y) as much as w says.

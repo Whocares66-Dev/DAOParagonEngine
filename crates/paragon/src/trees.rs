@@ -12,15 +12,17 @@
 //! turn of its own, turned about Z alone by the heading of node ⊗ room, scaled evenly, tinted.
 //! Every instance of a tree shares its mesh (the seed is fixed, 1), so Bevy batches them.
 //!
-//! Drawn: the branches, the fronds and the leaf cards of the first level of detail, by the game's
-//! SpeedTree shaders on the vanilla path (material.rs's DaoTree) and by StandardMaterial on the
-//! enhanced (the cards there stand still, level across the leaf's normal: a stand-in). Not yet: the
-//! wind, the levels of detail and the billboards past them (0x0052E260), leaf meshes, the draw
-//! distance's steps.
+//! Drawn: the branches, the fronds and the leaf cards of the first level of detail, and past them
+//! the 360° billboard, by the game's SpeedTree shaders on the vanilla path (material.rs's DaoTree)
+//! and by StandardMaterial on the enhanced (the cards and billboards there stand still: a
+//! stand-in). Each instance's near and far are the engine's (0x0052E260), its draw distance's step
+//! included; Bevy's visibility range crossfades the geometry to the billboard. Not yet: the wind,
+//! the geometry's coarser levels between near and far, leaf meshes, the sun's shadows.
 
-use crate::material::{DaoTree, DaoTreeParams, TreePart};
+use crate::material::{BILLBOARD_IMAGES, DaoTree, DaoTreeParams, TreePart};
 use crate::render_path::{AreaLook, PathMaterials, Vanilla};
 use bevy::asset::RenderAssetUsages;
+use bevy::camera::visibility::VisibilityRange;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
@@ -42,7 +44,7 @@ fn cache_dir() -> PathBuf {
 
 /// What the baker makes, by revision: a change to what it writes (the format, or the calls it makes
 /// before the DLL computes) makes new cache entries.
-const BAKE_REVISION: &[u8] = b"PTRE1 flipped";
+const BAKE_REVISION: &[u8] = b"PTRE2";
 
 /// A tree's cache key: its name and FNV-1a of its bytes and of the baker's revision, so a changed
 /// file or baker makes a new entry.
@@ -167,14 +169,28 @@ struct Card {
 
 /// A tree as tools/spt_bake made it.
 struct Baked {
-    /// The branches' diffuse and normal maps, the composite's (fronds' and leaves') diffuse.
+    /// The tree's size (GetTreeSize), which its levels of detail go by.
+    size: f32,
+    /// The branches' diffuse and normal maps, the composite's (fronds' and leaves') diffuse, the
+    /// billboards' diffuse and normal atlases.
     bark: String,
     bark_normal: String,
     composite: String,
+    billboard_maps: (String, String),
     branches: Indexed,
     fronds: Indexed,
     leaves: Vec<Leaves>,
     cards: Vec<Card>,
+    billboard: Option<Billboard>,
+}
+
+/// The tree's 360° billboard: its quad's size and each image's corners in the atlas (right top,
+/// left top, left bottom, right bottom).
+#[derive(Clone)]
+struct Billboard {
+    width: f32,
+    height: f32,
+    images: Vec<[f32; 8]>,
 }
 
 /// A little-endian reader over the baker's file.
@@ -206,10 +222,14 @@ impl Reader<'_> {
     }
 
     fn floats<const N: usize>(&mut self, n: usize) -> Result<Vec<[f32; N]>, String> {
-        let b = self.take(n * N * 4)?;
-        Ok(b.chunks_exact(N * 4)
-            .map(|v| std::array::from_fn(|i| f32::from_le_bytes([v[i * 4], v[i * 4 + 1], v[i * 4 + 2], v[i * 4 + 3]])))
-            .collect())
+        let values: Vec<f32> = self
+            .take(n * N * 4)?
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|b| f32::from_le_bytes(*b))
+            .collect();
+        Ok(values.as_chunks::<N>().0.to_vec())
     }
 
     fn count(&mut self) -> Result<usize, String> {
@@ -245,8 +265,10 @@ impl Reader<'_> {
                 let count = self.count()?;
                 Ok(self
                     .take(count * 4)?
-                    .chunks_exact(4)
-                    .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|b| u32::from_le_bytes(*b))
                     .collect())
             })
             .collect::<Result<Vec<Vec<u32>>, String>>()?;
@@ -268,16 +290,17 @@ impl Reader<'_> {
 impl Baked {
     fn read(bytes: &[u8]) -> Result<Self, String> {
         let mut r = Reader { bytes, at: 0 };
-        if r.take(4)? != b"PTRE" || r.u32()? != 1 {
+        if r.take(4)? != b"PTRE" || r.u32()? != 2 {
             return Err("not a baked tree of this version".into());
         }
         r.floats::<3>(2)?; // the box
+        let size = r.f32()?;
+        r.f32()?; // the size's variance
         let bark = r.string()?;
         let bark_normal = r.string()?;
         let composite = r.string()?;
-        for _ in 0..3 {
-            r.string()?; // the composite's normal map, the billboards' maps
-        }
+        r.string()?; // the composite's normal map
+        let billboard_maps = (r.string()?, r.string()?);
         let branches = r.indexed()?;
         let fronds = r.indexed()?;
         let mut leaves = Vec::new();
@@ -317,14 +340,21 @@ impl Baked {
                 corners: [corners[0], corners[1], corners[2], corners[3]],
             });
         }
+        let (width, height) = (r.f32()?, r.f32()?);
+        let images = r.count()?;
+        let images = r.floats::<8>(images)?;
+        let billboard = (!images.is_empty()).then_some(Billboard { width, height, images });
         Ok(Self {
+            size,
             bark,
             bark_normal,
             composite,
+            billboard_maps,
             branches,
             fronds,
             leaves,
             cards,
+            billboard,
         })
     }
 }
@@ -419,12 +449,59 @@ pub struct TreeAssets<'a> {
     pub flat_normal: Handle<Image>,
 }
 
+/// The billboard as a mesh: a quad from the tree's foot, its corners' right and up in UV_1 for the
+/// vanilla path's shader to turn about Z to the eye; and, standing still for the enhanced path, two
+/// quads crossed, showing the first image (a stand-in).
+fn billboard_mesh(billboard: &Billboard) -> Mesh {
+    let (w, h) = (billboard.width * 0.5, billboard.height);
+    let image = billboard.images[0];
+    // Right top, left top, left bottom, right bottom: the table's order.
+    let corners = [[w, h], [-w, h], [-w, 0.0], [w, 0.0]];
+    let (mut positions, mut uv, mut corner, mut normals, mut tangents, mut indices) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for (right, toward) in [(Vec3::X, Vec3::NEG_Y), (Vec3::Y, Vec3::X)] {
+        let first = positions.len() as u32;
+        for (k, [x, z]) in corners.iter().enumerate() {
+            positions.push((right * *x + Vec3::Z * *z).to_array());
+            uv.push([image[k * 2], image[k * 2 + 1]]);
+            corner.push([*x, *z]);
+            normals.push(toward.to_array());
+            tangents.push(right.extend(1.0).to_array());
+        }
+        indices.extend([first, first + 2, first + 1, first, first + 3, first + 2]);
+    }
+    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, corner)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, tangents)
+        .with_inserted_indices(Indices::U32(indices))
+}
+
 /// A tree's parts as meshes, with what each is drawn from.
 struct Parts {
     meshes: Vec<(TreePart, Handle<Mesh>, f32)>,
+    size: f32,
     bark: String,
     bark_normal: String,
     composite: String,
+    billboard_maps: (String, String),
+    billboard: Option<Billboard>,
+}
+
+/// An instance's near and far, where its geometry fades to its billboard (0x0052E260,
+/// 0x0052CD60, lib-agent-2's reading): its size by its scale, between 2 and 30, takes near from
+/// 15 to 20 m and far from 35 to 120 m, each times its draw distance's factor (0x00BF73E0).
+fn lod_distances(size: f32, scale: f32, draw_distance: i32) -> (f32, f32) {
+    let factor = match draw_distance {
+        1 => 1.5,
+        2 => 2.0,
+        3 => 0.001,
+        _ => 1.0,
+    };
+    let t = ((size * scale).clamp(2.0, 30.0) - 2.0) / 28.0;
+    ((15.0 + 5.0 * t) * factor, (35.0 + 85.0 * t) * factor)
 }
 
 /// Places the level's trees and grass under `root` (the level's root, in the game's space).
@@ -480,13 +557,20 @@ pub fn spawn(
         if let Some(mesh) = leaf_mesh(tree) {
             meshes.push((TreePart::Leaf, assets.meshes.add(mesh), 0.2));
         }
+        if let Some(billboard) = &tree.billboard {
+            // The alpha test's floor as the billboards fade in (84 of 255, the vsh's c149.x).
+            meshes.push((TreePart::Billboard, assets.meshes.add(billboard_mesh(billboard)), 0.33));
+        }
         parts.insert(
             name.clone(),
             Parts {
                 meshes,
+                size: tree.size,
                 bark: tree.bark.clone(),
                 bark_normal: tree.bark_normal.clone(),
                 composite: tree.composite.clone(),
+                billboard_maps: tree.billboard_maps.clone(),
+                billboard: tree.billboard.clone(),
             },
         );
     }
@@ -513,6 +597,7 @@ pub fn spawn(
             scale: Vec3::splat(tree.scale),
         };
         let tint = Vec4::from_array(tree.tint) * level_tint;
+        let (near, far) = lod_distances(tree_parts.size, tree.scale, tree.draw_distance);
         for (part, mesh, cut) in &tree_parts.meshes {
             let key = (name.clone(), *part, tint.to_array().map(f32::to_bits));
             let materials = materials
@@ -520,16 +605,39 @@ pub fn spawn(
                 .or_insert_with(|| {
                     let (diffuse, normal) = match part {
                         TreePart::Branch => (stem(&tree_parts.bark), stem(&tree_parts.bark_normal)),
+                        TreePart::Billboard => (stem(&tree_parts.billboard_maps.0), stem(&tree_parts.billboard_maps.1)),
                         _ => (stem(&tree_parts.composite), String::new()),
                     };
-                    tree_materials(*part, *cut, &diffuse, &normal, tint, look, &mut assets)
+                    let billboard = tree_parts.billboard.as_ref().filter(|_| *part == TreePart::Billboard);
+                    tree_materials(*part, *cut, &diffuse, &normal, tint, billboard, look, &mut assets)
                 })
                 .clone();
+            // The engine's level of detail runs from 1 at near to 0 at far, by the distance
+            // squared, its geometry coarser as it falls and the billboard alone at 0. The coarser
+            // levels are not drawn yet: the geometry is whole until it crossfades to the billboard
+            // over the last 0.15 of the range (where the billboard fades in is inferred, not read).
+            // A tree without a billboard (the grass) is gone past far, as in the game.
+            let fade = (far * far - 0.15 * (far * far - near * near)).sqrt();
+            let range = match part {
+                TreePart::Billboard => VisibilityRange {
+                    start_margin: fade..far,
+                    end_margin: f32::MAX / 2.0..f32::MAX / 2.0,
+                    use_aabb: false,
+                },
+                // Seen from the eye on: a start of -1..0, not 0..0, whose zero width Bevy's dither
+                // (mesh_functions' get_visibility_range_dither_level) would divide by.
+                _ => VisibilityRange {
+                    start_margin: -1.0..0.0,
+                    end_margin: fade..far,
+                    use_aabb: false,
+                },
+            };
             commands.spawn((
                 Name::new(format!("tree {name}")),
                 transform,
                 Mesh3d(mesh.clone()),
                 materials,
+                range,
                 ChildOf(root),
             ));
             drawn += 1;
@@ -552,6 +660,7 @@ fn tree_materials(
     diffuse: &str,
     normal: &str,
     tint: Vec4,
+    billboard: Option<&Billboard>,
     look: &AreaLook,
     assets: &mut TreeAssets,
 ) -> PathMaterials {
@@ -575,6 +684,14 @@ fn tree_materials(
         params.fog_colour = colour.extend(intensity * intensity);
         params.fog = Vec4::new(1.0 - cap, 1.0, 0.0, 0.0);
     }
+    if let Some(billboard) = billboard {
+        let images = billboard.images.len().min(BILLBOARD_IMAGES);
+        params.billboard_size = Vec4::new(billboard.width, billboard.height, images as f32, 0.0);
+        for (i, image) in billboard.images.iter().take(images).enumerate() {
+            params.billboard[i * 2] = Vec4::new(image[0], image[1], image[2], image[3]);
+            params.billboard[i * 2 + 1] = Vec4::new(image[4], image[5], image[6], image[7]);
+        }
+    }
     let vanilla = assets.trees.add(DaoTree {
         params,
         diffuse: stored,
@@ -582,10 +699,11 @@ fn tree_materials(
     });
     // The enhanced path: the same textures in Bevy's conventions, the tint as the base colour.
     let two_sided = part != TreePart::Branch;
+    let normal_used = matches!(part, TreePart::Branch | TreePart::Billboard) && !normal.is_empty();
     let enhanced = assets.standard.add(StandardMaterial {
         base_color: Color::srgba(tint.x, tint.y, tint.z, 1.0),
         base_color_texture: srgb,
-        normal_map_texture: (part == TreePart::Branch && !normal.is_empty()).then_some(normal_stored),
+        normal_map_texture: normal_used.then_some(normal_stored),
         perceptual_roughness: 0.9,
         alpha_mode: if cut > 0.0 {
             AlphaMode::Mask(cut)

@@ -26,7 +26,8 @@
 //   SGeometry: [0..23] branches (SIndexed), [24..47] fronds (SIndexed), [48] the number of leaf
 //     levels of detail, [49] SLeaf* (one per level, 0x48 bytes each), [50..] the 360° billboard:
 //     [50] width, [51] height, [52] its number of images, [53] their texture coordinates (8 floats
-//     each: the .spt's token 10003); the rest (the horizontal billboard) not read.
+//     each, the .spt's token 10003: the corners right top, left top, left bottom, right bottom,
+//     u v each, v negated by the flip); the rest (the horizontal billboard) not read.
 //   SIndexed: [0] levels of detail, [1] int[lod] strips, [2] int*[lod] strip lengths,
 //     [3] int**[lod] strips (indices), [4] vertices, [5] colours (static lighting only),
 //     [6] normals, [7] binormals, [8] tangents, [9] coordinates (3 floats each), [10] [11] wind
@@ -50,8 +51,9 @@
 //     fronds' atlas, <level>_Diffuse.dds), [6] the billboards' (char*[8]).
 //
 // The file written (.ptree), little-endian, every field 4 bytes and every array padded to 4:
-//   "PTRE", u32 version (1)
+//   "PTRE", u32 version (2)
 //   f32[6] the tree's box (min x y z, max x y z), in the tree's space (Z up, the file's units)
+//   f32 the tree's size and its variance (GetTreeSize), which its levels of detail go by
 //   6 strings (u32 length, the bytes, padding): the branches' diffuse and normal maps, the
 //     composite's diffuse and normal maps, the billboards' diffuse and normal maps; "" for none
 //   2 indexed sets, branches then fronds, each:
@@ -84,6 +86,7 @@ using GetGeometry = void(__thiscall *)(void *, void *, unsigned int);
 using SetMethod = void(__thiscall *)(void *, int);
 using SetFlag = void(__thiscall *)(void *, bool);
 using GetBox = void(__thiscall *)(const void *, float *);
+using GetSize = void(__thiscall *)(const void *, float &, float &);
 using GetBank = void(__thiscall *)(const void *, void *);
 using SetStatic = void(__cdecl *)(bool);
 using CurrentError = const char *(__cdecl *)();
@@ -104,6 +107,7 @@ struct SpeedTree
     SetStatic dropToBillboard = nullptr;
     SetStatic textureFlip = nullptr;
     GetBox box = nullptr;
+    GetSize size = nullptr;
     GetBank bank = nullptr;
     CurrentError error = nullptr;
 
@@ -131,6 +135,7 @@ struct SpeedTree
         get(dropToBillboard, "?SetDropToBillboard@CSpeedTreeRT@@SAX_N@Z");
         get(textureFlip, "?SetTextureFlip@CSpeedTreeRT@@SAX_N@Z");
         get(box, "?GetBoundingBox@CSpeedTreeRT@@QBEXPAM@Z");
+        get(size, "?GetTreeSize@CSpeedTreeRT@@QBEXAAM0@Z");
         get(bank, "?GetMapBank@CSpeedTreeRT@@QBEXAAUSMapBank@1@@Z");
         get(error, "?GetCurrentError@CSpeedTreeRT@@SAPBDXZ");
         return missing.empty();
@@ -398,10 +403,14 @@ bool BakeInto(const SpeedTree &st, const std::vector<uint8_t> &spt, Out &out, st
     st.dropToBillboard(true);
 
     out.Raw("PTRE", 4);
-    out.U32(1);
+    out.U32(2);
     float box[6] = {};
     st.box(tree, box);
     out.Raw(box, sizeof box);
+    float size = 0, variance = 0;
+    st.size(tree, size, variance);
+    out.F32(size);
+    out.F32(variance);
 
     void *bank = std::calloc(1, kGeometryRoom);
     st.constructBank(bank);
