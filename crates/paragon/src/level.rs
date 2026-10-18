@@ -775,8 +775,8 @@ fn lamps_for(lamps: &[LevelLamp], centre: Vec3, radius: f32) -> Vec<usize> {
 /// A room's layout: its lamps, ambient light and probes, in the level's space; and its figures'
 /// lights (`fills`): a room's `_lc` layout, the far-off lights of a reach of 1000 m that light
 /// figures alone (playerlight1 to 3 in the Circle, MMHNodeLightAffectDomain 1; elgara-agent's
-/// notes: the level's lamps never light figures, these do). Told apart by the file's suffix until
-/// core reads the affect domain.
+/// notes: the level's lamps never light figures, these do), told apart by that domain (2 the
+/// level's; lib-agent-2: amn100d's _lc has a figures' light of 8 m too).
 fn room_lights(
     install: &Index,
     room: &Room,
@@ -791,7 +791,6 @@ fn room_lights(
         let file = m.file.to_ascii_lowercase();
         file.ends_with("_ll") || file.ends_with("_lc")
     }) {
-        let figures = placed.file.to_ascii_lowercase().ends_with("_lc");
         let Ok(layout) = install
             .read(&format!("{}.mmh", placed.file))
             .and_then(|b| Layout::parse(&b))
@@ -805,7 +804,12 @@ fn room_lights(
                 Vec3::from_array(placed.at),
             );
         for lamp in &layout.lamps {
-            (if figures { &mut *fills } else { &mut *lamps }).push(LevelLamp {
+            (if lamp.affect_domain == 1 {
+                &mut *fills
+            } else {
+                &mut *lamps
+            })
+            .push(LevelLamp {
                 name: lamp.name.clone(),
                 at: matrix.transform_point3(Vec3::from_array(lamp.at)),
                 colour: Vec3::from_array(lamp.colour),

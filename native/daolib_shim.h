@@ -152,6 +152,10 @@ extern "C"
         float period;    // seconds
         float period_delta;
         int32_t is_static;
+        // What it lights (core's affectDomain): 2 the level, as an _ll layout's lamps; 1 figures
+        // alone, as an _lc layout's.
+        int32_t affect_domain;
+        int32_t can_be_occluded;
     } dl_lamp;
 
     typedef struct dl_probe

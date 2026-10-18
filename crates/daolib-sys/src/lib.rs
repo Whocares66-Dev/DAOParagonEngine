@@ -74,6 +74,8 @@ pub mod ffi {
         pub period: f32,
         pub period_delta: f32,
         pub is_static: i32,
+        pub affect_domain: i32,
+        pub can_be_occluded: i32,
     }
 
     #[repr(C)]
@@ -702,6 +704,9 @@ pub struct Lamp {
     pub period: f32,
     pub period_delta: f32,
     pub is_static: bool,
+    /// What it lights: 2 the level (an _ll layout's lamps), 1 figures alone (an _lc layout's).
+    pub affect_domain: u8,
+    pub can_be_occluded: bool,
 }
 
 /// A light probe of a room's layout.
@@ -741,6 +746,8 @@ impl Layout {
                     period: lamp.period,
                     period_delta: lamp.period_delta,
                     is_static: lamp.is_static != 0,
+                    affect_domain: lamp.affect_domain as u8,
+                    can_be_occluded: lamp.can_be_occluded != 0,
                 }
             })
             .collect();

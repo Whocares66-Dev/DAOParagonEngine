@@ -801,6 +801,8 @@ extern "C"
         out->period = lamp.period;
         out->period_delta = lamp.periodDelta;
         out->is_static = lamp.isStatic ? 1 : 0;
+        out->affect_domain = lamp.affectDomain;
+        out->can_be_occluded = lamp.canBeOccluded ? 1 : 0;
         return 1;
     }
 
