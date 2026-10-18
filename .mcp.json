@@ -15,7 +15,7 @@
     },
     "ghilana": {
       "type": "stdio",
-      "command": "C:/project/ghilana-build/build/ghilana-release/ghilana.exe",
+      "command": "C:/SDKs/ghilana/ghilana.exe",
       "args": [
         "--game",
         "C:/Program Files (x86)/GOG Galaxy/Games/Dragon Age Origins"
