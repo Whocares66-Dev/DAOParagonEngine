@@ -13,6 +13,7 @@
 #include "dao/core/WalkPatch.h"
 #include "dao/core/TalkTable.h"
 #include "dao/core/Dds.h"
+#include "dao/core/Effect.h"
 #include "dao/core/Erf.h"
 #include "dao/core/GdaFile.h"
 #include "dao/core/GdaHash.h"
@@ -33,6 +34,8 @@
 
 #include <Windows.h>
 
+#include <algorithm>
+#include <array>
 #include <cctype>
 #include <cstring>
 #include <exception>
@@ -349,6 +352,21 @@ struct dl_clip
 {
     core::clip::Clip clip;
     std::vector<std::string> nodes, whats;
+};
+
+struct dl_effect
+{
+    core::effect::Effect effect;
+    std::vector<std::string> names, kinds;
+    std::vector<std::vector<std::string>> exports; // each item's exports' names
+    // Each emitter's texts (dl_effect_emitter_text), by item; empty for an item that is none.
+    std::vector<std::array<std::string, 5>> texts;
+};
+
+struct dl_events
+{
+    std::vector<core::clip::Event> events;
+    std::vector<std::string> texts;
 };
 
 struct dl_area
@@ -3371,6 +3389,314 @@ extern "C"
                             size_t capacity)
     {
         return AnimClipOf(index, appearance, gender, animation, true, out, capacity);
+    }
+
+    // -- Visual effects (core's effect::RowOf and EffectOf) and a clip's events (clip::EventsOf)
+
+    int dl_effect_row_of(const dl_index *index, int64_t id, dl_effect_row *out)
+    {
+        return Guard([&]() -> int {
+            const auto *effects = MergedOf(index, 8);
+            if (effects == nullptr)
+            {
+                Fail("no visual effects table (8)");
+                return 0;
+            }
+            const auto row = core::effect::RowOf(*effects, id);
+            if (!row)
+            {
+                Fail("the visual effects table has no row " + std::to_string(id));
+                return 0;
+            }
+            *out = dl_effect_row{};
+            const auto put = [](char *to, std::size_t capacity, std::wstring_view text) {
+                const auto utf8 = Utf8(text);
+                const auto n = std::min(utf8.size(), capacity - 1);
+                std::memcpy(to, utf8.data(), n);
+                to[n] = '\0';
+            };
+            out->id = row->id;
+            put(out->label, sizeof out->label, row->label);
+            put(out->type, sizeof out->type, row->type);
+            put(out->model, sizeof out->model, row->model);
+            put(out->tree, sizeof out->tree, row->tree);
+            out->crust = row->crust ? 1 : 0;
+            out->fixed_orientation = row->fixedOrientation ? 1 : 0;
+            out->align_to_ground = row->alignToGround ? 1 : 0;
+            out->pause_animate = row->pauseAnimate ? 1 : 0;
+            put(out->sound_impact, sizeof out->sound_impact, row->impact.name);
+            put(out->sound_duration, sizeof out->sound_duration, row->duration.name);
+            put(out->sound_cessation, sizeof out->sound_cessation, row->cessation.name);
+            for (const auto &sized : row->sizes)
+            {
+                if (out->model_count == 3)
+                    break;
+                put(out->models[out->model_count], sizeof out->models[0], sized.model);
+                out->sizes[out->model_count] = sized.size;
+                ++out->model_count;
+            }
+            put(out->tint, sizeof out->tint, row->tint);
+            return 1;
+        });
+    }
+
+    dl_effect *dl_effect_parse(const uint8_t *data, size_t len)
+    {
+        return Guard([&]() -> dl_effect * {
+            Parsed parsed;
+            if (!parsed.Parse(data, len, "effect model"))
+                return nullptr;
+            auto effect = core::effect::EffectOf(*parsed.file);
+            if (!effect)
+            {
+                Fail("not a model hierarchy");
+                return nullptr;
+            }
+            auto out = std::make_unique<dl_effect>();
+            out->effect = std::move(*effect);
+            for (const auto &item : out->effect.items)
+            {
+                out->names.push_back(Utf8(item.node.name));
+                out->kinds.push_back(item.node.kind);
+                auto &names = out->exports.emplace_back();
+                for (const auto &e : item.node.exports)
+                    names.push_back(Utf8(e.name));
+                auto &texts = out->texts.emplace_back();
+                if (item.emitter)
+                {
+                    texts[0] = Utf8(item.emitter->material);
+                    texts[1] = Utf8(item.emitter->materialLibrary);
+                    texts[2] = Utf8(item.emitter->meshParticleModel);
+                    texts[3] = Utf8(item.emitter->userParamName);
+                    texts[4] = Utf8(item.emitter->targetName);
+                }
+            }
+            return out.release();
+        });
+    }
+
+    void dl_effect_free(dl_effect *effect)
+    {
+        delete effect;
+    }
+
+    float dl_effect_presimulate_time(const dl_effect *effect)
+    {
+        return effect->effect.presimulateTime;
+    }
+
+    uint32_t dl_effect_item_count(const dl_effect *effect)
+    {
+        return static_cast<uint32_t>(effect->effect.items.size());
+    }
+
+    int dl_effect_item_at(const dl_effect *effect, uint32_t item, dl_effect_item *out)
+    {
+        if (item >= effect->effect.items.size())
+            return 0;
+        const auto &it = effect->effect.items[item];
+        *out = dl_effect_item{};
+        out->parent = it.node.parent;
+        std::memcpy(out->translation, it.node.translation.data(), sizeof out->translation);
+        std::memcpy(out->rotation, it.node.rotation.data(), sizeof out->rotation);
+        out->scale = it.node.scale.value_or(1.0f);
+        out->crust_hook = it.crustHook ? static_cast<int32_t>(*it.crustHook) : -1;
+        out->has_emitter = it.emitter ? 1 : 0;
+        out->has_light = it.light ? 1 : 0;
+        out->export_count = static_cast<uint32_t>(it.node.exports.size());
+        return 1;
+    }
+
+    const char *dl_effect_item_name(const dl_effect *effect, uint32_t item)
+    {
+        return item < effect->names.size() ? effect->names[item].c_str() : "";
+    }
+
+    const char *dl_effect_item_kind(const dl_effect *effect, uint32_t item)
+    {
+        return item < effect->kinds.size() ? effect->kinds[item].c_str() : "";
+    }
+
+    const char *dl_effect_export_name(const dl_effect *effect, uint32_t item, uint32_t at)
+    {
+        if (item >= effect->exports.size() || at >= effect->exports[item].size())
+            return "";
+        return effect->exports[item][at].c_str();
+    }
+
+    uint32_t dl_effect_export_parameter(const dl_effect *effect, uint32_t item, uint32_t at)
+    {
+        if (item >= effect->effect.items.size() || at >= effect->effect.items[item].node.exports.size())
+            return 0;
+        return effect->effect.items[item].node.exports[at].variableType;
+    }
+
+    int dl_effect_emitter(const dl_effect *effect, uint32_t item, dl_emitter *out)
+    {
+        if (item >= effect->effect.items.size() || !effect->effect.items[item].emitter)
+            return 0;
+        const auto &e = *effect->effect.items[item].emitter;
+        *out = dl_emitter{};
+        out->type = e.type;
+        out->birth_rate = e.birthRate;
+        out->birth_rate_range = e.birthRateRange;
+        out->life = e.life;
+        out->life_range = e.lifeRange;
+        out->scale_range = e.scaleRange;
+        out->initial_speed = e.initialSpeed;
+        out->initial_speed_range = e.initialSpeedRange;
+        out->acceleration = e.acceleration;
+        out->initial_rotation = e.initialRotation;
+        out->initial_rotation_range = e.initialRotationRange;
+        out->initial_rotation_speed = e.initialRotationSpeed;
+        out->initial_rotation_speed_range = e.initialRotationSpeedRange;
+        out->rotational_acceleration = e.rotationalAcceleration;
+        out->inv_movement_spread_update_delay = e.invMovementSpreadUpdateDelay;
+        out->spawn_spread_x = e.spawnSpreadX;
+        out->spawn_spread_y = e.spawnSpreadY;
+        out->movement_spread_x = e.movementSpreadX;
+        out->movement_spread_y = e.movementSpreadY;
+        out->gravity_multiplier = e.gravityMultiplier;
+        std::memcpy(out->world_axis_acceleration, e.worldAxisAcceleration.data(), sizeof(float) * 3);
+        out->object_space_acceleration = e.objectSpaceAcceleration ? 1 : 0;
+        out->birth_rate_per_meter = e.birthRateInParticlesPerMeter ? 1 : 0;
+        out->link_particles_together = e.linkParticlesTogether ? 1 : 0;
+        out->update_only_when_visible = e.updateOnlyWhenVisible ? 1 : 0;
+        out->inherit_velocity_instead_of_pos = e.inheritVelocityInsteadOfPos ? 1 : 0;
+        out->orientation_behavior = e.orientationBehavior;
+        out->particle_inheritance = e.particleInheritance;
+        out->flipbook_type = e.flipbookType;
+        out->flipbook_frames_per_second = e.flipbookFramesPerSecond;
+        out->flipbook_rows = e.flipbookRows;
+        out->flipbook_columns = e.flipbookColumns;
+        out->flipbook_random_start_frame = e.flipbookRandomStartFrame ? 1 : 0;
+        out->target_attraction = e.targetAttraction;
+        out->target_radius = e.targetRadius;
+        out->kill_particle_when_target_hit = e.killParticleWhenTargetHit ? 1 : 0;
+        out->has_mesh_particle = e.meshParticleModel.empty() ? 0 : 1;
+        std::memcpy(out->age_map_colour_multiplier, e.ageMapColourMultiplier.data(), sizeof(float) * 4);
+        out->age_map_scale_x_multiplier = e.ageMapScaleXMultiplier;
+        out->age_map_scale_y_multiplier = e.ageMapScaleYMultiplier;
+        out->age_key_count = static_cast<uint32_t>(e.ageMap.size());
+        out->uv_distribution_size = e.uvDistributionSize;
+        out->lod = e.lod;
+        out->use_variation_tint = e.useVariationTint ? 1 : 0;
+        out->volume_type = -1;
+        if (e.spawnVolume)
+        {
+            const auto &v = *e.spawnVolume;
+            out->volume_type = v.type;
+            out->spawn_within_volume = v.spawnWithinVolume ? 1 : 0;
+            out->invert_volume_normals = v.invertNormals ? 1 : 0;
+            out->normals_as_direction = v.normalsAsDirection ? 1 : 0;
+            out->volume_radius = v.radius;
+            out->cylinder_length = v.cylinderLength;
+            std::memcpy(out->cylinder_axis, v.cylinderAxis.data(), sizeof(float) * 3);
+            std::memcpy(out->box_min, v.boxMin.data(), sizeof(float) * 3);
+            std::memcpy(out->box_max, v.boxMax.data(), sizeof(float) * 3);
+        }
+        return 1;
+    }
+
+    const char *dl_effect_emitter_text(const dl_effect *effect, uint32_t item, uint32_t which)
+    {
+        if (item >= effect->texts.size() || which >= 5)
+            return "";
+        return effect->texts[item][which].c_str();
+    }
+
+    int dl_effect_emitter_age_map(const dl_effect *effect, uint32_t item, dl_age_key *out)
+    {
+        if (item >= effect->effect.items.size() || !effect->effect.items[item].emitter)
+            return 0;
+        const auto &keys = effect->effect.items[item].emitter->ageMap;
+        for (std::size_t i = 0; i < keys.size(); ++i)
+        {
+            out[i].life_elapsed = keys[i].lifeElapsed;
+            out[i].scale_x = keys[i].scaleX;
+            out[i].scale_y = keys[i].scaleY;
+            std::memcpy(out[i].colour, keys[i].colour.data(), sizeof(float) * 4);
+        }
+        return 1;
+    }
+
+    int dl_effect_light_of(const dl_effect *effect, uint32_t item, dl_effect_light *out)
+    {
+        if (item >= effect->effect.items.size() || !effect->effect.items[item].light)
+            return 0;
+        const auto &l = *effect->effect.items[item].light;
+        *out = dl_effect_light{};
+        std::memcpy(out->colour, l.colour.data(), sizeof(float) * 4);
+        out->radius = l.radius;
+        out->intensity_variation = l.intensityVariation;
+        out->intensity_period = l.intensityPeriod;
+        out->intensity_period_delta = l.intensityPeriodDelta;
+        out->affect_domain = l.affectDomain;
+        out->use_variation_tint = l.useVariationTint ? 1 : 0;
+        return 1;
+    }
+
+    uint32_t dl_effect_volume_mesh(const dl_effect *effect, uint32_t item, const float **points,
+                                   const uint16_t **indices, uint32_t *index_count)
+    {
+        *points = nullptr;
+        *indices = nullptr;
+        *index_count = 0;
+        if (item >= effect->effect.items.size() || !effect->effect.items[item].emitter ||
+            !effect->effect.items[item].emitter->spawnVolume)
+            return 0;
+        const auto &v = *effect->effect.items[item].emitter->spawnVolume;
+        static_assert(sizeof(core::effect::Vector) == sizeof(float) * 3);
+        *points = v.points.empty() ? nullptr : v.points.front().data();
+        *indices = v.indices.empty() ? nullptr : v.indices.data();
+        *index_count = static_cast<uint32_t>(v.indices.size());
+        return static_cast<uint32_t>(v.points.size());
+    }
+
+    dl_events *dl_events_parse(const uint8_t *data, size_t len)
+    {
+        return Guard([&]() -> dl_events * {
+            Parsed parsed;
+            if (!parsed.Parse(data, len, "events"))
+                return nullptr;
+            auto events = core::clip::EventsOf(*parsed.file);
+            if (!events)
+            {
+                Fail("not a clip's events");
+                return nullptr;
+            }
+            auto out = std::make_unique<dl_events>();
+            out->events = std::move(*events);
+            for (const auto &e : out->events)
+                out->texts.push_back(Utf8(e.text));
+            return out.release();
+        });
+    }
+
+    void dl_events_free(dl_events *events)
+    {
+        delete events;
+    }
+
+    uint32_t dl_events_count(const dl_events *events)
+    {
+        return static_cast<uint32_t>(events->events.size());
+    }
+
+    int dl_events_event(const dl_events *events, uint32_t at, double *time, uint32_t *id, uint32_t *target)
+    {
+        if (at >= events->events.size())
+            return 0;
+        const auto &e = events->events[at];
+        *time = e.time;
+        *id = e.id;
+        *target = e.target;
+        return 1;
+    }
+
+    const char *dl_events_text(const dl_events *events, uint32_t at)
+    {
+        return at < events->texts.size() ? events->texts[at].c_str() : "";
     }
 
 } // extern "C"

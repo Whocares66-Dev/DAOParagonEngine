@@ -261,6 +261,10 @@ pub struct World {
     /// runs (events::dispatch), as the exe's deactivation, which follows the handler, clears them.
     /// The value: the command's type and status, as its COMPLETE carries them.
     pub(crate) deactivated_at_end: HashMap<u32, (i32, i32)>,
+    /// Visual effects applied instant (`ApplyEffectVisualEffect` with EFFECT_DURATION_TYPE_INSTANT,
+    /// an impact): never kept on their target, so handed here for the host to play once: the
+    /// target and the effect. The host takes them.
+    pub instant_visuals: Vec<(u32, crate::effects::EffectData)>,
 }
 
 impl Default for World {
@@ -302,6 +306,7 @@ impl Default for World {
             area_lists: HashMap::new(),
             current_list: None,
             deactivated_at_end: HashMap::new(),
+            instant_visuals: Vec::new(),
         };
         world.module = world.add(ObjectType::Module, "", "", OBJECT_INVALID, [0.0; 3]);
         // The hero (the player's creature, tag "player") and the party, which exist from the

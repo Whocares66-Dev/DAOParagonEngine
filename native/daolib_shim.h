@@ -42,6 +42,8 @@ extern "C"
     typedef struct dl_talk dl_talk;
     typedef struct dl_cutscene dl_cutscene;
     typedef struct dl_walk_patches dl_walk_patches;
+    typedef struct dl_effect dl_effect;
+    typedef struct dl_events dl_events;
 
     // A plot check or action (core's PlotCheck): a plot's flag tested or set (the plot by its GUID,
     // 32 hex digits; flag -1 for none; test as the file has it), or a script run with a parameter.
@@ -717,6 +719,149 @@ extern "C"
     uint32_t dl_image_width(const dl_image *image);
     uint32_t dl_image_height(const dl_image *image);
     const uint8_t *dl_image_pixels(const dl_image *image); // width * height * 4 bytes
+
+    // -- A visual effect (core's effect::RowOf and effect::EffectOf, DAOLib #181, dev/EFFECTS.md):
+    // the visual effects table's row (table 8) naming its model and tree, and the model's nodes,
+    // each with its transform, its exports (what a clip's channels drive) and what its kind makes
+    // it: an emitter ("nemt") with every parameter and its age map, a point light ("nplt"), a
+    // crust hook ("crst"). Any model hierarchy parses: a creature's gives its own crust hooks.
+
+    typedef struct dl_effect_row
+    {
+        int64_t id;
+        char label[64];
+        char type[8];   // "D" duration, "F" fire and forget, "T", "C"
+        char model[64]; // ModelName, without .mmh, as written; "" for none
+        char tree[64];  // BlendTreeName, without .anb; "" for none
+        int32_t crust;  // CrustEffect
+        int32_t fixed_orientation;
+        int32_t align_to_ground;
+        int32_t pause_animate;
+        char sound_impact[128];
+        char sound_duration[128];
+        char sound_cessation[128];
+        // ModelName1 to 3 with Size1 to 3, those that name a model (core's Row::sizes): what the
+        // engine loads, by the owner's size (it never reads ModelName).
+        uint32_t model_count;
+        char models[3][64];
+        float sizes[3];
+        char tint[32]; // Tint as written: "0xAARRGGBB" or decimal; "" or "0" for none
+    } dl_effect_row;
+
+    // The row of the visual effects table the game takes for `id`; 0 for none.
+    int dl_effect_row_of(const dl_index *index, int64_t id, dl_effect_row *out);
+
+    typedef struct dl_effect_item
+    {
+        int32_t parent; // the item's index of its parent node, -1 for a top node
+        float translation[3];
+        float rotation[4]; // x, y, z, w
+        float scale;       // 1 where the file has none
+        int32_t crust_hook; // a "crst"'s MMHNodeCrustHookID, else -1
+        int32_t has_emitter;
+        int32_t has_light;
+        uint32_t export_count;
+    } dl_effect_item;
+
+    // An emitter's numbers and switches, as core's effect::Emitter names them (angles in degrees as
+    // the file has them, rotation speeds in revolutions a second).
+    typedef struct dl_emitter
+    {
+        uint32_t type; // 0 emits at its rate, 1 a burst an event arms
+        float birth_rate, birth_rate_range;
+        float life, life_range;
+        float scale_range;
+        float initial_speed, initial_speed_range;
+        float acceleration;
+        float initial_rotation, initial_rotation_range;
+        float initial_rotation_speed, initial_rotation_speed_range;
+        float rotational_acceleration;
+        float inv_movement_spread_update_delay;
+        float spawn_spread_x, spawn_spread_y;
+        float movement_spread_x, movement_spread_y;
+        float gravity_multiplier;
+        float world_axis_acceleration[3];
+        int32_t object_space_acceleration;
+        int32_t birth_rate_per_meter;
+        int32_t link_particles_together;
+        int32_t update_only_when_visible;
+        int32_t inherit_velocity_instead_of_pos;
+        uint32_t orientation_behavior;
+        uint32_t particle_inheritance;
+        uint32_t flipbook_type;
+        float flipbook_frames_per_second;
+        uint32_t flipbook_rows, flipbook_columns;
+        int32_t flipbook_random_start_frame;
+        float target_attraction, target_radius;
+        int32_t kill_particle_when_target_hit;
+        int32_t has_mesh_particle; // a mesh particle's model is named (dl_effect_emitter_text 2)
+        float age_map_colour_multiplier[4];
+        float age_map_scale_x_multiplier, age_map_scale_y_multiplier;
+        uint32_t age_key_count;
+        // Its spawn volume: -1 none, 0 a mesh, 1 a sphere, 2 a cylinder, 3 a box.
+        int32_t volume_type;
+        int32_t spawn_within_volume;
+        int32_t invert_volume_normals;
+        int32_t normals_as_direction;
+        float volume_radius;
+        float cylinder_length;
+        float cylinder_axis[3];
+        float box_min[3], box_max[3];
+        uint32_t uv_distribution_size; // a ribbon's v repeats every so many joints; 0 the whole
+        uint32_t lod;                  // MMHNodeEmitLod: its distance fade's class, 0 to 2
+        int32_t use_variation_tint;    // MMHUseVariationTint: the effect's tint is its colour multiplier
+    } dl_emitter;
+
+    // An age map key: the share of a particle's life, its scale x and y, its colour r, g, b, a.
+    typedef struct dl_age_key
+    {
+        float life_elapsed;
+        float scale_x, scale_y;
+        float colour[4];
+    } dl_age_key;
+
+    typedef struct dl_effect_light
+    {
+        float colour[4];
+        float radius;
+        float intensity_variation, intensity_period, intensity_period_delta;
+        uint32_t affect_domain;
+        int32_t use_variation_tint; // its colour times the effect's tint
+    } dl_effect_light;
+
+    dl_effect *dl_effect_parse(const uint8_t *data, size_t len);
+    void dl_effect_free(dl_effect *effect);
+    float dl_effect_presimulate_time(const dl_effect *effect); // seconds
+    uint32_t dl_effect_item_count(const dl_effect *effect);
+    // Items come in the model's node order, each before its children.
+    int dl_effect_item_at(const dl_effect *effect, uint32_t item, dl_effect_item *out);
+    const char *dl_effect_item_name(const dl_effect *effect, uint32_t item);
+    const char *dl_effect_item_kind(const dl_effect *effect, uint32_t item); // "nemt", "crst", ...
+    // An export's name ("rays_birthrate", what a clip's channel goes by) and what it drives (core's
+    // effect::Parameter, the MMHExportTagVariableType).
+    const char *dl_effect_export_name(const dl_effect *effect, uint32_t item, uint32_t at);
+    uint32_t dl_effect_export_parameter(const dl_effect *effect, uint32_t item, uint32_t at);
+    // An emitter's numbers; 0 for an item that is none.
+    int dl_effect_emitter(const dl_effect *effect, uint32_t item, dl_emitter *out);
+    // An emitter's text: 0 its material object (a .mao's name), 1 its material library, 2 its mesh
+    // particle's model, 3 its user parameter's name, 4 its target's name.
+    const char *dl_effect_emitter_text(const dl_effect *effect, uint32_t item, uint32_t which);
+    // Writes an emitter's age map keys (age_key_count), in the file's order.
+    int dl_effect_emitter_age_map(const dl_effect *effect, uint32_t item, dl_age_key *out);
+    int dl_effect_light_of(const dl_effect *effect, uint32_t item, dl_effect_light *out);
+    // A mesh spawn volume's own points (x, y, z each) and triangle list indices into them; returns
+    // the point count, 0 for an emitter with no mesh volume.
+    uint32_t dl_effect_volume_mesh(const dl_effect *effect, uint32_t item, const float **points,
+                                   const uint16_t **indices, uint32_t *index_count);
+
+    // -- A clip's events (<clip>.evt, core's clip::EventsOf): each its time in seconds, id,
+    // target and the text it names (an effect's emitter).
+
+    dl_events *dl_events_parse(const uint8_t *data, size_t len);
+    void dl_events_free(dl_events *events);
+    uint32_t dl_events_count(const dl_events *events);
+    int dl_events_event(const dl_events *events, uint32_t at, double *time, uint32_t *id, uint32_t *target);
+    const char *dl_events_text(const dl_events *events, uint32_t at);
 
 #ifdef __cplusplus
 }

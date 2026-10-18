@@ -33,6 +33,7 @@ mod render_path;
 mod scripting;
 mod sky;
 mod transition;
+mod vfx;
 mod walk;
 mod walkgrid;
 
@@ -141,6 +142,7 @@ fn main() -> AppExit {
         doors::DoorsPlugin,
         camera::GameCameraPlugin,
         audio::SoundPlugin,
+        vfx::VfxPlugin,
     ))
     .insert_resource(grade::AreaGradeSetting(area_grade))
     .insert_resource(Install(Arc::new(index)))

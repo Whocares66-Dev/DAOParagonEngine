@@ -16,11 +16,15 @@ impl Plugin for DaoMaterialPlugin {
         embedded_asset!(app, "shaders/dao_character.wesl");
         embedded_asset!(app, "shaders/dao_terrain.wesl");
         embedded_asset!(app, "shaders/dao_sky.wesl");
+        embedded_asset!(app, "shaders/dao_vfx.wesl");
+        embedded_asset!(app, "shaders/dao_distortion.wesl");
         app.add_plugins((
             MaterialPlugin::<DaoStatic>::default(),
             MaterialPlugin::<DaoCharacter>::default(),
             MaterialPlugin::<DaoTerrain>::default(),
             MaterialPlugin::<DaoSky>::default(),
+            MaterialPlugin::<DaoVfx>::default(),
+            MaterialPlugin::<DaoDistortion>::default(),
         ))
         .add_systems(PreStartup, make_defaults);
     }
@@ -106,6 +110,9 @@ pub struct DaoStaticParams {
     pub fog_colour: Vec4,
     /// x one less the fog's cap (mml_vFogParams[1].x); y 1 where the level has fog.
     pub fog: Vec4,
+    /// The dynamic light (g_vLightParams[9] and [11], with g_bShaderControlBooleans[0]): an
+    /// effect's light (vfx.rs), its place and reach in Bevy's space, its colour, w 1 where given.
+    pub dynamic_light: [Vec4; 2],
 }
 
 /// Which of the game's static shaders a [`DaoStatic`] is.
@@ -166,6 +173,7 @@ impl Default for DaoStaticParams {
             irradiance: [Vec4::ZERO; 12],
             fog_colour: Vec4::ZERO,
             fog: Vec4::ZERO,
+            dynamic_light: [Vec4::ZERO; 2],
         }
     }
 }
@@ -403,6 +411,8 @@ pub struct DaoCharacterParams {
     /// mml_vHairParameters (variant 3): x the white highlight's strength, y and z the two
     /// highlights' exponents (the first's times 8), w the noise texture's scale.
     pub hair: Vec4,
+    /// The dynamic light, as [`DaoStaticParams::dynamic_light`].
+    pub dynamic_light: [Vec4; 2],
 }
 
 impl Default for DaoCharacterParams {
@@ -427,6 +437,7 @@ impl Default for DaoCharacterParams {
             fog_colour: Vec4::ZERO,
             fog: Vec4::ZERO,
             hair: Vec4::new(1.0, 1.0, 1.0, 1.0),
+            dynamic_light: [Vec4::ZERO; 2],
         }
     }
 }
@@ -519,4 +530,259 @@ pub fn character_blends(pixel_shader: &str) -> bool {
 pub fn vector(value: &str) -> Option<Vec4> {
     let v: Vec<f32> = value.split_whitespace().filter_map(|s| s.parse().ok()).collect();
     (v.len() == 4).then(|| Vec4::new(v[0], v[1], v[2], v[3]))
+}
+
+/// A particle vertex's TEXCOORD0.zw: the particle's frame (a share of its contact sheet's frames)
+/// and the alternate decal's weight (vfx.rs, `shaders/dao_vfx.wesl`).
+pub const ATTRIBUTE_VFX_FRAME: bevy::mesh::MeshVertexAttribute = bevy::mesh::MeshVertexAttribute::new(
+    "Vfx_Frame",
+    988_540_931,
+    bevy::render::render_resource::VertexFormat::Float32x2,
+);
+
+/// The uniform block of [`DaoVfx`], laid out as `shaders/dao_vfx.wesl`'s `DaoVfx`.
+#[derive(ShaderType, Clone, Copy, Debug, PartialEq)]
+pub struct DaoVfxParams {
+    /// mml_vUserColorMultiplier.
+    pub user_colour: Vec4,
+    /// mml_vContactSheetParams (columns, rows, columns times rows), w 1 for a contact sheet.
+    pub contact_sheet: Vec4,
+    /// mml_vFogParams[0]: rgb, and w the intensity squared (0 where the level has no fog).
+    pub fog_colour: Vec4,
+    /// x one less the fog's cap (mml_vFogParams[1].x); y the family: 0 vfx0.psh, 1 vfx0_addv.psh;
+    /// z 1 for a volume texture's (vfx0_volumetexture.psh, vfx0_vt_addv.psh); w 1 where alpha is
+    /// tested above 0 (the VolTex families' states).
+    pub misc: Vec4,
+}
+
+impl Default for DaoVfxParams {
+    /// VFX.mat's defaults: a multiplier of 1, no contact sheet, no fog.
+    fn default() -> Self {
+        Self {
+            user_colour: Vec4::ONE,
+            contact_sheet: Vec4::new(1.0, 1.0, 1.0, 0.0),
+            fog_colour: Vec4::ZERO,
+            misc: Vec4::ZERO,
+        }
+    }
+}
+
+/// How a VFX.mat family blends (lib-agent-2's table of its semantics, DAOLib's dev/EFFECTS.md).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum VfxBlend {
+    /// Blend, ContactSheetBlend, Blend_Atm: SRCALPHA, INVSRCALPHA.
+    Alpha,
+    /// Addv, ContactSheetAddv, and the alternate decal's both: SRCALPHA, ONE.
+    Additive,
+}
+
+/// VFX.mat's sprite families (`shaders/dao_vfx.wesl` says which shaders): a particle emitter's
+/// quads, built each frame in the level's space, drawn with no culling, depth tested and not
+/// written (the families' render states), sorted with the transparent geometry. One for both
+/// render paths: the game's effects are their own light.
+#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+#[bind_group_data(DaoVfxKey)]
+pub struct DaoVfx {
+    #[uniform(0)]
+    pub params: DaoVfxParams,
+    #[texture(1)]
+    #[sampler(2)]
+    pub decal: Handle<Image>,
+    /// The VolTex families' decal (smpDecalVolume), sampled at (u, v, the particle's frame); a
+    /// stand-in for the others, as `decal` is for these.
+    #[texture(3, dimension = "3d")]
+    #[sampler(4)]
+    pub volume: Handle<Image>,
+    pub blend: VfxBlend,
+}
+
+/// The pipeline [`DaoVfx`] is drawn with: its blend.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct DaoVfxKey {
+    additive: bool,
+}
+
+impl From<&DaoVfx> for DaoVfxKey {
+    fn from(material: &DaoVfx) -> Self {
+        Self {
+            additive: material.blend == VfxBlend::Additive,
+        }
+    }
+}
+
+impl Material for DaoVfx {
+    fn vertex_shader() -> ShaderRef {
+        "embedded://paragon/shaders/dao_vfx.wesl".into()
+    }
+
+    fn fragment_shader() -> ShaderRef {
+        "embedded://paragon/shaders/dao_vfx.wesl".into()
+    }
+
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+
+    /// No prepass nor shadow: a particle writes no depth and casts no shadow (the families'
+    /// states), and its vertex is its own (the prepass's shader would want Bevy's).
+    fn enable_prepass() -> bool {
+        false
+    }
+
+    fn enable_shadows() -> bool {
+        false
+    }
+
+    /// The particle's vertex (place, uv, frame, colour), the family's blend as the game sets it
+    /// (the shader's colour is not premultiplied), no culling, and no depth written.
+    fn specialize(
+        _pipeline: &bevy::pbr::MaterialPipeline,
+        descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
+        layout: &bevy::mesh::MeshVertexBufferLayoutRef,
+        key: bevy::pbr::MaterialPipelineKey<Self>,
+    ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
+        use bevy::render::render_resource::{BlendComponent, BlendFactor, BlendOperation, BlendState};
+        let vertex_layout = layout.0.get_layout(&[
+            Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
+            Mesh::ATTRIBUTE_UV_0.at_shader_location(1),
+            ATTRIBUTE_VFX_FRAME.at_shader_location(2),
+            Mesh::ATTRIBUTE_COLOR.at_shader_location(3),
+        ])?;
+        descriptor.vertex.buffers = vec![vertex_layout];
+        descriptor.primitive.cull_mode = None;
+        if let Some(depth) = descriptor.depth_stencil.as_mut() {
+            depth.depth_write_enabled = Some(false);
+        }
+        let colour = BlendComponent {
+            src_factor: BlendFactor::SrcAlpha,
+            dst_factor: if key.bind_group_data.additive {
+                BlendFactor::One
+            } else {
+                BlendFactor::OneMinusSrcAlpha
+            },
+            operation: BlendOperation::Add,
+        };
+        if let Some(fragment) = descriptor.fragment.as_mut() {
+            for target in fragment.targets.iter_mut().flatten() {
+                target.blend = Some(BlendState {
+                    color: colour,
+                    alpha: colour,
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A material that takes one dynamic light (vfx.rs gives each mesh its best effect light).
+pub trait TakesDynamicLight: Material + Clone {
+    fn dynamic_light(&self) -> [Vec4; 2];
+    fn set_dynamic_light(&mut self, light: [Vec4; 2]);
+}
+
+impl TakesDynamicLight for DaoStatic {
+    fn dynamic_light(&self) -> [Vec4; 2] {
+        self.params.dynamic_light
+    }
+
+    fn set_dynamic_light(&mut self, light: [Vec4; 2]) {
+        self.params.dynamic_light = light;
+    }
+}
+
+impl TakesDynamicLight for DaoCharacter {
+    fn dynamic_light(&self) -> [Vec4; 2] {
+        self.params.dynamic_light
+    }
+
+    fn set_dynamic_light(&mut self, light: [Vec4; 2]) {
+        self.params.dynamic_light = light;
+    }
+}
+
+/// The uniform block of [`DaoDistortion`], laid out as `shaders/dao_distortion.wesl`'s.
+#[derive(ShaderType, Clone, Copy, Debug, PartialEq)]
+pub struct DaoDistortionParams {
+    /// mml_fdistortion_magnitude, mml_fdistortion_invert, mml_fdistortion_fade_distance,
+    /// mml_fdistortion_fade_multiplier.
+    pub params: Vec4,
+    /// mml_vContactSheetParams (columns, rows, frames), w 1 for DistortionVFX_CS.vsh.
+    pub contact_sheet: Vec4,
+}
+
+/// DADistortionMask.mat's Particle and Particle_CS with DADistortion.mat's composite, as one pass
+/// in Bevy's transmissive phase (`shaders/dao_distortion.wesl` says how): a distortion emitter's
+/// quads draw the frame behind them, offset.
+#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+pub struct DaoDistortion {
+    #[uniform(0)]
+    pub params: DaoDistortionParams,
+    /// mml_tDistortion, a normal map (x in alpha, y in green), bound as stored.
+    #[texture(1)]
+    #[sampler(2)]
+    pub distortion: Handle<Image>,
+    /// mml_tDistortionModifiers (Default_White where none).
+    #[texture(3)]
+    #[sampler(4)]
+    pub modifiers: Handle<Image>,
+}
+
+impl Material for DaoDistortion {
+    fn vertex_shader() -> ShaderRef {
+        "embedded://paragon/shaders/dao_distortion.wesl".into()
+    }
+
+    fn fragment_shader() -> ShaderRef {
+        "embedded://paragon/shaders/dao_distortion.wesl".into()
+    }
+
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Opaque
+    }
+
+    /// Drawn after the opaque pass, reading its copy of the frame.
+    fn reads_view_transmission_texture(&self) -> bool {
+        true
+    }
+
+    fn enable_prepass() -> bool {
+        false
+    }
+
+    fn enable_shadows() -> bool {
+        false
+    }
+
+    /// The particle's vertex with its facing and tangent, no culling, no depth written, no blend:
+    /// the frame redrawn.
+    fn specialize(
+        _pipeline: &bevy::pbr::MaterialPipeline,
+        descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
+        layout: &bevy::mesh::MeshVertexBufferLayoutRef,
+        _key: bevy::pbr::MaterialPipelineKey<Self>,
+    ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
+        let vertex_layout = layout.0.get_layout(&[
+            Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
+            Mesh::ATTRIBUTE_UV_0.at_shader_location(1),
+            ATTRIBUTE_VFX_FRAME.at_shader_location(2),
+            Mesh::ATTRIBUTE_COLOR.at_shader_location(3),
+            Mesh::ATTRIBUTE_NORMAL.at_shader_location(4),
+            Mesh::ATTRIBUTE_TANGENT.at_shader_location(5),
+        ])?;
+        descriptor.vertex.buffers = vec![vertex_layout];
+        // Bevy gives the fragment stage the def that declares the frame's copy; the one file is
+        // compiled for the vertex stage too.
+        descriptor.vertex.shader_defs.push("VIEW_TRANSMISSION_TEXTURE".into());
+        descriptor.primitive.cull_mode = None;
+        if let Some(depth) = descriptor.depth_stencil.as_mut() {
+            depth.depth_write_enabled = Some(false);
+        }
+        if let Some(fragment) = descriptor.fragment.as_mut() {
+            for target in fragment.targets.iter_mut().flatten() {
+                target.blend = None;
+            }
+        }
+        Ok(())
+    }
 }

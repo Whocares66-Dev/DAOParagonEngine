@@ -338,3 +338,81 @@ fn a_campaigns_area_lists() {
     assert_eq!(list_of("bhm100ar_tower_level_1"), Some("bhm100ar_tower_level_1"));
     assert!(campaign.areas.len() > 190, "{}", campaign.areas.len());
 }
+
+#[test]
+fn the_wisps_crust_effect() {
+    let Some(game) = game() else { return };
+    let cache = std::env::temp_dir().join("paragon-index");
+    let index = Index::build(&game, None, Some(&cache)).expect("index");
+
+    // apr_base's Cn_WISPa gives Crust_Effect 3006, "Wisp Crust" (DAOLib's dev/EFFECTS.md).
+    let row = index.effect_row(3006).expect("row 3006");
+    assert_eq!(row.model, "fxc_wisp_c");
+    assert_eq!(row.tree, "fxc_wisp_c");
+    assert_eq!(row.kind, "D");
+    assert!(row.crust);
+    assert_eq!(row.sizes.first().map(|s| s.0.as_str()), Some("fxc_wisp_c"));
+    assert!(index.effect_row(-5).is_err());
+    // The torch's three fires, by size (vfx_base 4007), and Heal's tint (90091).
+    let torch = index.effect_row(4007).expect("row 4007");
+    assert_eq!(torch.sizes.len(), 3);
+    assert!(torch.sizes[0].1 < torch.sizes[1].1 && torch.sizes[1].1 < torch.sizes[2].1);
+    assert_eq!(index.effect_row(90091).expect("row 90091").tint.trim(), "4283203583");
+
+    let effect = daolib_sys::Effect::parse(&index.read("fxc_wisp_c.mmh").expect("mmh")).expect("an effect's model");
+    let hook = effect.find("CrustHook1").expect("its hook");
+    assert_eq!(hook.crust_hook, Some(1));
+    let glow = effect
+        .find("glow")
+        .and_then(|g| g.emitter.as_ref())
+        .expect("the glow emitter");
+    assert_eq!(glow.birth_rate, 7.0);
+    assert_eq!(glow.particle_inheritance, 1);
+    assert!(!glow.age_map.is_empty());
+    assert!(!glow.material.is_empty());
+    let expiration = effect
+        .find("expiration")
+        .and_then(|e| e.emitter.as_ref())
+        .expect("expiration");
+    assert_eq!(expiration.kind, 1);
+    assert!(effect.items.iter().any(|i| i.light.is_some()));
+    assert!(
+        effect
+            .find("rays")
+            .is_some_and(|r| r.exports.iter().any(|e| e.name == "rays_birthrate" && e.parameter == 8))
+    );
+
+    // The phases by their animations' rows (vfxduration 501, vfxcessation 503; no impact, 502):
+    // the duration and the cessation, whose events fire the expiration's bursts.
+    assert_eq!(
+        index.anim_clip_in_tree("fxc_wisp_c.anb", 501).as_deref(),
+        Some("fxc_wisp_c.dura.ani")
+    );
+    assert_eq!(
+        index.anim_clip_in_tree("fxc_wisp_c.anb", 503).as_deref(),
+        Some("fxc_wisp_c.cess.ani")
+    );
+    assert_eq!(index.anim_clip_in_tree("fxc_wisp_c.anb", 502), None);
+    let events =
+        daolib_sys::clip_events(&index.read("fxc_wisp_c.cess.evt").expect("evt")).expect("the cessation's events");
+    assert!(
+        events
+            .iter()
+            .any(|e| e.id == 16 && e.text.eq_ignore_ascii_case("expiration"))
+    );
+
+    // A mesh spawn volume carries its own points and triangles (fxa_lit_cone_c's CO_Mesh*).
+    let cone = daolib_sys::Effect::parse(&index.read("fxa_lit_cone_c.mmh").expect("cone")).expect("cone");
+    let mesh = cone
+        .items
+        .iter()
+        .filter_map(|i| i.emitter.as_ref()?.spawn_volume.as_ref())
+        .find(|v| v.kind == 0)
+        .expect("a mesh volume");
+    assert!(!mesh.points.is_empty() && mesh.indices.len() % 3 == 0);
+    assert!(mesh.indices.iter().all(|&i| usize::from(i) < mesh.points.len()));
+
+    // A creature's own model gives its hooks the same way.
+    let wisp = daolib_sys::Effect::parse(&index.read("cn_wispa_0.mmh").expect("cn_wispa_0")).expect("a model");
+    assert!(wisp.items.iter().any(|i| i.crust_hook == Some(1)));
+}

@@ -66,6 +66,11 @@ pub struct AbilityRow {
     pub cast_anim: i32,
     /// Its prj_base row, 0 for none.
     pub projectile: i32,
+    /// Its conjure's visual effect (ConjureVFX, a row of the visual effects table), 0 for none.
+    pub conjure_vfx: i32,
+    /// Crust_ID: the caster's crust hook its projectile is held at before its release (crusts.gda's:
+    /// 2 Right Cast, 3 Left Cast, 5 Head; 0 the node Prop01), read by the projectile's maker alone.
+    pub crust: i32,
     pub flags: i32,
 }
 
@@ -84,6 +89,8 @@ impl AbilityRow {
             conjure_anim: int("ConjureAnim").unwrap_or(0),
             cast_anim: int("CastAnim").unwrap_or(0),
             projectile: int("Projectile").unwrap_or(0),
+            conjure_vfx: int("ConjureVFX").unwrap_or(0),
+            crust: int("Crust_ID").unwrap_or(0),
             flags: int("Flags").unwrap_or(0),
         })
     }

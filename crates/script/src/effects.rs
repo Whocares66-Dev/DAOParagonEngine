@@ -23,7 +23,7 @@ pub const EFFECT: u8 = 0x13;
 
 /// script.ldf's `EFFECT_DURATION_TYPE_INSTANT`, `_TEMPORARY` and `_DEATH`.
 const DURATION_INSTANT: i32 = 1;
-const DURATION_TEMPORARY: i32 = 2;
+pub const DURATION_TEMPORARY: i32 = 2;
 const DURATION_DEATH: i32 = 6;
 
 /// script.ldf's `EVENT_TYPE_APPLY_EFFECT` and `EVENT_TYPE_REMOVE_EFFECT`.
@@ -72,10 +72,11 @@ const VALUE_MODIFIER: i32 = 4;
 /// makes an unknown duration type, and the kinds (with DEATH) the removals leave be.
 const DURATION_PERMANENT: i32 = 3;
 const DURATION_EQUIPPED: i32 = 4;
-const DURATION_INNATE: i32 = 5;
+/// An effect of what the object is: a creature's crust effect, creature_core's on spawn.
+pub const DURATION_INNATE: i32 = 5;
 
-/// script.ldf's `EFFECT_TYPE_VISUAL_EFFECT`.
-const TYPE_VISUAL_EFFECT: i32 = 4;
+/// script.ldf's `EFFECT_TYPE_VISUAL_EFFECT`: its row of the visual effects table in int 0.
+pub const TYPE_VISUAL_EFFECT: i32 = 4;
 
 /// The engine's own arguments of an effect (`SetEffectEngine*`), kept apart from the scripts'
 /// (the exe's second `CDataArrays` at effect+0x54: DAOLib dev/script_commands/effect_access.md).
@@ -173,6 +174,38 @@ fn put_at<T: Clone>(list: &mut Vec<T>, index: i32, zero: T, value: T) {
         Err(_) if index == -1 => list.clear(),
         Err(_) => {}
     }
+}
+
+/// A visual effect the engine applies itself, not a script: an ability's conjure effect
+/// (abi_base's ConjureVFX), a temporary type-4 effect on the caster for the conjure's length,
+/// made as the use begins and running with its conjure (0x007445A7 in 0x00743F50, 0x007A66A0;
+/// lib-agent-2's reading, DAOLib's dev/EFFECTS.md). The host draws it while it is kept.
+pub fn apply_visual_effect(
+    functions: &mut Functions<'_>,
+    target: u32,
+    row: i32,
+    duration_type: i32,
+    duration: f32,
+    ability: i32,
+) {
+    let e = EffectData {
+        kind: TYPE_VISUAL_EFFECT,
+        creator: target,
+        ability,
+        duration_type,
+        duration,
+        ints: vec![row],
+        ..EffectData::default()
+    };
+    functions.apply_effect(target, e);
+}
+
+/// Takes off an object's visual effects of a row and ability: a use's end takes its conjure
+/// effect with it, interrupted or not (0x00746BA0).
+pub fn remove_visual_effects(functions: &mut Functions<'_>, target: u32, row: i32, ability: i32) {
+    functions.remove_effects_where(target, |e| {
+        e.kind == TYPE_VISUAL_EFFECT && e.ability == ability && e.ints.first() == Some(&row)
+    });
 }
 
 /// Ends every temporary effect whose time is up by the world's clock (`World::now`), each with its
@@ -334,9 +367,13 @@ impl Functions<'_> {
             self.apply_death_natively(target, e.creator);
         }
         // The other native types (visual effects, areas of effect, camera shakes, paralysis,
-        // movement rates, alpha) are kept, so GetHasEffects sees them; what they show or do is
-        // not played yet.
+        // movement rates, alpha) are kept, so GetHasEffects sees them; a visual effect the host
+        // draws from the list (paragon's vfx.rs), what the others show or do is not played yet.
+        // An instant visual effect is never kept, so it goes to the host to play once.
         if e.duration_type == DURATION_INSTANT {
+            if e.kind == TYPE_VISUAL_EFFECT {
+                self.world.instant_visuals.push((target, e));
+            }
             return;
         }
         if let Some(o) = self.world.get_mut(target) {
@@ -356,6 +393,11 @@ impl Functions<'_> {
         o.properties
             .insert((crate::combat::HEALTH, crate::combat::CURRENT), 0.0);
         o.dead = true;
+        // The death effect's apply removes the creature's innate visual effects, its crust (the
+        // exe's 0x007A12E0, lib-agent-2's reading; which of its three matchers it ANDs is
+        // inferred): the host plays their cessation as they go from the list.
+        o.effects
+            .retain(|e| !(e.kind == TYPE_VISUAL_EFFECT && e.duration_type == DURATION_INNATE));
         if o.current.as_ref().is_some_and(|c| c.kind == crate::commands::DEATHBLOW) {
             o.current = None;
         }
@@ -816,7 +858,7 @@ impl Functions<'_> {
                 else {
                     return Ok(());
                 };
-                let dying = o.effects.iter().any(|e| e.duration_type == DURATION_DEATH);
+                let dying = o.dead || o.effects.iter().any(|e| e.duration_type == DURATION_DEATH);
                 if duration_type == DURATION_INNATE && o.kind == ObjectType::Creature && dying {
                     return Ok(());
                 }
@@ -1249,6 +1291,48 @@ mod tests {
             },
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn visual_effects_kept_handed_over_and_taken_at_death() {
+        let mut world = World::default();
+        let c = world.add(ObjectType::Creature, "c", "c", world.module(), [0.0; 3]);
+        // creature_core's ApplyEffectVisualEffect(self, self, 3006, EFFECT_DURATION_TYPE_INNATE,
+        // 0.0), then an impact's ApplyEffectVisualEffect(self, self, 1514, INSTANT, 0.0, 200254).
+        let call = |vfx: i32, duration_type: i32, ability: i32| {
+            vec![
+                Op::Const(Value::Int(ability)),
+                Op::Const(Value::Float(0.0)),
+                Op::Const(Value::Int(duration_type)),
+                Op::Const(Value::Int(vfx)),
+                Op::Const(Value::Object(c)),
+                Op::Const(Value::Object(c)),
+                Op::Action { command: 635, args: 6 },
+            ]
+        };
+        let mut ops = call(3006, DURATION_INNATE, 0);
+        ops.extend(call(1514, DURATION_INSTANT, 200_254));
+        ops.push(Op::Retn);
+        run(&mut world, c, ops);
+        let kept: Vec<_> = world
+            .get(c)
+            .unwrap()
+            .effects
+            .iter()
+            .map(|e| (e.kind, e.ints.clone()))
+            .collect();
+        assert_eq!(kept, [(TYPE_VISUAL_EFFECT, vec![3006])]);
+        assert_eq!(world.instant_visuals.len(), 1);
+        assert_eq!(world.instant_visuals[0].1.ints, [1514]);
+        assert_eq!(world.instant_visuals[0].1.ability, 200_254);
+
+        // Death takes the crust, and it is not put back on the corpse.
+        Functions::new(&mut world).apply_death_natively(c, c);
+        assert!(world.get(c).unwrap().effects.is_empty());
+        let mut again = call(3006, DURATION_INNATE, 0);
+        again.push(Op::Retn);
+        run(&mut world, c, again);
+        assert!(world.get(c).unwrap().effects.is_empty());
     }
 
     #[test]

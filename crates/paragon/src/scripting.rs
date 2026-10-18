@@ -1809,6 +1809,8 @@ const CONJURE_CLIP_SECONDS: f32 = 1.0;
 /// The projectile drawn: its radius in metres and the height above the feet it flies at (neither
 /// read).
 const PROJECTILE_RADIUS: f32 = 0.12;
+/// m2da_base's Projectiles, prj_base.
+const PROJECTILES: i32 = 1006;
 const PROJECTILE_HEIGHT: f32 = 1.4;
 
 /// A creature's use-ability command under way.
@@ -1853,6 +1855,12 @@ enum CastPhase {
 pub struct Projectile {
     caster: u32,
     ability: i32,
+    /// Its prj_base row.
+    row: i32,
+    /// The caster's hook it is held at (abi_base's Crust_ID; 0 the node Prop01).
+    crust: i32,
+    /// Where it flies from, in the game's coordinates: where the caster held it.
+    start: Vec3,
     target: u32,
     from: Vec3,
     to: Vec3,
@@ -2000,12 +2008,22 @@ impl Abilities<'_> {
         if current == Some(state.command) {
             self.world.0.complete(object, status);
         }
+        self.end_conjure_effect(object, state);
         body.stand();
         let now = self.now;
         self.say(format!(
             "{now:.2} s: object {object} ends ability {}: {status}",
             state.ability
         ));
+    }
+
+    /// The use's conjure effect taken off its caster as the use ends, interrupted or not (the
+    /// command's end, 0x00746BA0): an interrupted conjure's goes to its cessation at once.
+    fn end_conjure_effect(&mut self, object: u32, state: &Casting) {
+        let (row, ability) = (state.row.conjure_vfx, state.ability);
+        if row > 0 {
+            self.with(|f| paragon_script::remove_visual_effects(f, object, row, ability));
+        }
     }
 
     /// Where the use is aimed: the target's place, else the ground point; none for a target gone
@@ -2032,6 +2050,7 @@ impl Abilities<'_> {
         let current = self.world.0.get(object).and_then(|o| o.current.as_ref()).map(|c| c.id);
         if current != Some(state.command) {
             body.stand();
+            self.end_conjure_effect(object, &state);
             self.say(format!(
                 "{now:.2} s: object {object}'s ability {} is cleared",
                 state.ability
@@ -2155,6 +2174,14 @@ impl Abilities<'_> {
         } else {
             command_time.max(0.0)
         };
+        // The conjure's visual effect (ConjureVFX): temporary on the caster for the conjure's
+        // length, started with the conjure where it has an animation (0x007A66A0), so its
+        // duration loops till the cast and its cessation plays then.
+        if state.row.conjure_vfx > 0 && state.row.conjure_anim > 0 {
+            let (row, ability) = (state.row.conjure_vfx, state.ability);
+            let temporary = paragon_script::DURATION_TEMPORARY;
+            self.with(|f| paragon_script::apply_visual_effect(f, object, row, temporary, seconds, ability));
+        }
         if seconds > 0.0 {
             if let Some((node, _)) = start {
                 body.play(node, false);
@@ -2232,6 +2259,9 @@ impl Abilities<'_> {
             return Some(Projectile {
                 caster: object,
                 ability,
+                row: state.row.projectile,
+                crust: state.row.crust,
+                start: from + Vec3::Z * PROJECTILE_HEIGHT,
                 target,
                 from,
                 to,
@@ -2289,8 +2319,21 @@ fn use_abilities(
         Option<&Casting>,
         Option<&ChildOf>,
     )>,
-    mut projectiles: Query<(Entity, &mut Projectile, &mut Transform), Without<ScriptObject>>,
+    mut projectiles: Query<
+        (Entity, &mut Projectile, &mut Transform, Has<crate::vfx::ModelEffect>),
+        Without<ScriptObject>,
+    >,
+    (children, hooks, names, globals, roots): (
+        Query<&Children>,
+        Query<&crate::vfx::CrustHook>,
+        Query<&Name>,
+        Query<&GlobalTransform>,
+        Query<&GlobalTransform, With<crate::level::LevelRoot>>,
+    ),
 ) {
+    let to_level = roots
+        .single()
+        .map_or(bevy::math::Affine3A::IDENTITY, |r| r.affine().inverse());
     let now = time.elapsed_secs();
     let mut abilities = Abilities {
         now,
@@ -2303,7 +2346,7 @@ fn use_abilities(
         log: std::env::var_os("PARAGON_SCRIPT_TRACE").is_some(),
     };
     // The projectiles: each flies on, strikes on arriving, and says what it did the frame after.
-    for (entity, mut p, mut at) in &mut projectiles {
+    for (entity, mut p, mut at, drawn_as_model) in &mut projectiles {
         if let Some(health) = p.struck {
             let after = current_of(&abilities.world.0, p.target, 7);
             let line = format!(
@@ -2311,13 +2354,35 @@ fn use_abilities(
                 p.ability, p.target
             );
             abilities.say(line);
-            commands.entity(entity).despawn();
+            if drawn_as_model {
+                // It stays where it stopped and is removed as CProjectile's states 3 and 4 do
+                // (vfx.rs's Landed): prj_base's ImpactTimeout and AlphaFade.
+                let cell = |column: &str| {
+                    install
+                        .0
+                        .worksheet_cell(PROJECTILES, p.row, column)
+                        .ok()
+                        .and_then(|c| c.number())
+                        .unwrap_or(0.0)
+                };
+                commands
+                    .entity(entity)
+                    .remove::<Projectile>()
+                    .insert(crate::vfx::Landed {
+                        timeout: cell("ImpactTimeout") as f32,
+                        alpha_fade: cell("AlphaFade") != 0.0,
+                        t: 0.0,
+                        ceasing: None,
+                    });
+            } else {
+                commands.entity(entity).despawn();
+            }
             continue;
         }
         let t = now - p.launched;
         let total = p.from.truncate().distance(p.to.truncate()).max(1e-3);
         let along = (flown(&p.flight, t, total) / total).min(1.0);
-        at.translation = p.from.lerp(p.to, along) + Vec3::Z * PROJECTILE_HEIGHT;
+        at.translation = p.start.lerp(p.to + Vec3::Z * PROJECTILE_HEIGHT, along);
         if now >= p.arrives {
             let health = current_of(&abilities.world.0, p.target, 7);
             paragon_script::cast_impact(
@@ -2336,7 +2401,9 @@ fn use_abilities(
             );
             abilities.say(line);
             p.struck = Some(health);
-            at.scale = Vec3::ZERO;
+            if !drawn_as_model {
+                at.scale = Vec3::ZERO;
+            }
         }
     }
     for (entity, object, at, mut walker, performer, player, transitions, casting, parent) in &mut casters {
@@ -2386,7 +2453,34 @@ fn use_abilities(
             Some(s) => _ = commands.entity(entity).insert(s),
             None => _ = commands.entity(entity).remove::<Casting>(),
         }
-        if let Some(p) = launched {
+        if let Some(mut p) = launched {
+            // Released from where the caster held it (0x007E80E0 reads the hold node's place).
+            if let Some(hold) = crate::vfx::hold_point(entity, p.crust, &children, &hooks, &names, &globals, to_level) {
+                p.start = hold;
+            }
+            // Its look: prj_base's ModelName, an effect's model, played on it as it flies and
+            // facing its way (vfx.rs); a sphere where it names none.
+            let model = (p.row > 0)
+                .then(|| install.0.worksheet_cell(PROJECTILES, p.row, "ModelName").ok())
+                .flatten()
+                .and_then(|c| c.text().map(str::to_owned))
+                .filter(|m| !m.trim().is_empty());
+            if let Some(model) = model {
+                let way = (p.to - p.from).truncate();
+                let turn = Quat::from_rotation_z(-way.x.atan2(way.y));
+                let start = Transform::from_translation(p.start).with_rotation(turn);
+                let mut spawned = commands.spawn((
+                    Name::new(format!("projectile {model}")),
+                    p,
+                    start,
+                    Visibility::default(),
+                    crate::vfx::ModelEffect(model),
+                ));
+                if let Some(parent) = parent {
+                    spawned.insert(ChildOf(parent.parent()));
+                }
+                continue;
+            }
             let mesh = meshes.add(Sphere::new(PROJECTILE_RADIUS));
             let material = materials.add(StandardMaterial {
                 base_color: Color::srgb(0.6, 0.7, 1.0),
@@ -2394,7 +2488,7 @@ fn use_abilities(
                 unlit: true,
                 ..default()
             });
-            let start = Transform::from_translation(p.from + Vec3::Z * PROJECTILE_HEIGHT);
+            let start = Transform::from_translation(p.start);
             let mut spawned = commands.spawn((
                 Name::new("projectile"),
                 p,

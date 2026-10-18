@@ -1765,6 +1765,18 @@ fn spawn_model_tree(
     let mesh_file = model.mesh_file();
     let nodes = model.nodes();
     let bones = model.bones();
+    // Its crust hooks' ids (MMHNodeCrustHookID), where it has any: what a crust effect's own hooks
+    // follow (vfx.rs). The model reader doesn't give them; core's effect reader reads any model.
+    let hooks: Vec<Option<u8>> = if nodes.iter().any(|n| n.kind == "crst") {
+        loader
+            .install
+            .read(&format!("{}.mmh", file.to_ascii_lowercase()))
+            .and_then(|bytes| daolib_sys::Effect::parse(&bytes))
+            .map(|e| e.items.iter().map(|i| i.crust_hook).collect())
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     let mut rest: Vec<Mat4> = Vec::with_capacity(nodes.len());
     let mut entities: Vec<Entity> = Vec::with_capacity(nodes.len());
     for node in &nodes {
@@ -1804,6 +1816,9 @@ fn spawn_model_tree(
             ..local
         };
         let mut entity = commands.spawn((Name::new(node.name.clone()), posed, Visibility::default(), ChildOf(up)));
+        if let Some(Some(hook)) = hooks.get(entities.len()) {
+            entity.insert(crate::vfx::CrustHook(*hook));
+        }
         // A node a clip can drive: its target by its name in lower case, as the clips name nodes.
         if skeleton && let Some(player) = animated_by {
             entity.insert((crate::anim::target_of(&node.name), bevy::animation::AnimatedBy(player)));

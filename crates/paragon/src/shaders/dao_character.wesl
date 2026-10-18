@@ -55,6 +55,9 @@ struct DaoCharacter {
     fog_colour: vec4<f32>,            // mml_vFogParams[0]: rgb, and w the intensity squared
     fog: vec4<f32>,                   // x one less the cap; y 1 where the level has fog
     hair: vec4<f32>,                  // mml_vHairParameters (variant 3)
+    // g_vLightParams[9] (place, reach) and [11] (colour; w 1 where there is one): an effect's light,
+    // lit as the lamps are and summed with them (Ch1ArmTnt.psh's r3 and r4)
+    dynamic_light: array<vec4<f32>, 2>,
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> material: DaoCharacter;
@@ -213,6 +216,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let d = max(length(to_light), 0.001);
         let fall = cos(saturate(d / material.light_position_reach[i].w) * PI * 0.5);
         let lit = light(n, v, to_light / d, material.light_color[i].rgb, exponent);
+        diffuse += fall * fall * lit.diffuse;
+        specular += fall * fall * lit.specular;
+    }
+    if (material.dynamic_light[1].w > 0.0) {
+        let to_light = material.dynamic_light[0].xyz - p;
+        let d = max(length(to_light), 0.001);
+        let fall = cos(saturate(d / material.dynamic_light[0].w) * PI * 0.5);
+        let lit = light(n, v, to_light / d, material.dynamic_light[1].rgb, exponent);
         diffuse += fall * fall * lit.diffuse;
         specular += fall * fall * lit.specular;
     }

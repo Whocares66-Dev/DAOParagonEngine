@@ -17,9 +17,12 @@
 // max(exp(-(I d)^2), 1 - cap) of its own colour and takes the rest of the fog's, d its distance
 // from the eye (Static1.vsh's TEXCOORD7, exp2 of -d^2 I^2 log2(e), at most 1).
 //
+// The dynamic light in [9] and [11] (g_bShaderControlBooleans[0], an effect's light: vfx.rs) is lit
+// as the lamps are, its diffuse added to the ambient and its highlight to theirs, outside the
+// lightmap's and the shadow's weighting (Static1.psh's r3 and r4).
+//
 // Not yet: the sun's shadow maps (smpShadowPartition1 and 2, the shadow taken as 1), the probe's
-// cube (smpCubemap0, its reflection taken as black), the extra light in [9] and [11]
-// (g_bShaderControlBooleans[0]), the depth for depth of field (oC1).
+// cube (smpCubemap0, its reflection taken as black), the depth for depth of field (oC1).
 
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::view;
@@ -47,6 +50,8 @@ struct DaoStatic {
     irradiance: array<vec4<f32>, 12>,
     fog_colour: vec4<f32>, // mml_vFogParams[0]: rgb, and w the intensity squared
     fog: vec4<f32>,        // mml_vFogParams[1].x: one less the cap; y 1 where the level has fog
+    // g_vLightParams[9] (place, reach) and [11] (colour; w 1 where there is one)
+    dynamic_light: array<vec4<f32>, 2>,
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> material: DaoStatic;
@@ -146,6 +151,16 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         diffuse += lit.diffuse;
         specular += lit.specular;
     }
+    var dynamic_diffuse = vec3<f32>(0.0);
+    var dynamic_specular = vec3<f32>(0.0);
+    if (material.dynamic_light[1].w > 0.0) {
+        let to_light = material.dynamic_light[0].xyz - p;
+        let d = max(length(to_light), 0.001);
+        let fall = cos(saturate(d / material.dynamic_light[0].w) * PI * 0.5);
+        let lit = light(n, v, to_light / d, material.dynamic_light[1].rgb, exponent);
+        dynamic_diffuse = fall * fall * lit.diffuse;
+        dynamic_specular = fall * fall * lit.specular;
+    }
 
     // The dynamic shadow, from the sun's maps, is 1 until they're drawn; the game never shadows a
     // surface facing away from the sun (r2.x = max(shadow, 1 - saturate(N.-sun * 10))).
@@ -159,7 +174,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // The lamps and sun count where the lightmap's alpha says the sun reached; the lightmap itself,
     // and the ambient colour, everywhere.
-    var ambient = material.ambient.rgb;
+    var ambient = material.ambient.rgb + dynamic_diffuse;
     if (prop) {
         // The probe in the game's space: Bevy's (x, y, z) is the game's (x, -z, y). Prop1.vsh works
         // per vertex on the vertex's normal; per pixel on the same normal here.
@@ -182,7 +197,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let r_game = 2.0 * dot(n_game, v_game) * n_game - v_game;
     let lod = (1.0 - exponent / 255.0) * 9.0;
     let reflection = textureSampleLevel(reflection_texture, reflection_sampler, r_game, lod).rgb * material.misc.y;
-    let total_specular = (specular * shadow * max(lightmap.a, 0.2)) * 3.0 + reflection;
+    let total_specular = (specular * shadow * max(lightmap.a, 0.2) + dynamic_specular) * 3.0 + reflection;
 
     var colour = total_specular * mask.rgb * rim + total_diffuse * decal.rgb;
     if (prop) {

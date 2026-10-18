@@ -8,6 +8,11 @@
 use std::ffi::{CStr, CString, c_char};
 use std::path::Path;
 
+mod effect;
+pub use effect::{
+    AgeKey, ClipEvent, Effect, EffectExport, EffectItem, EffectLight, EffectRow, Emitter, SpawnVolume, clip_events,
+};
+
 /// The shim's functions, as `native/daolib_shim.h` declares them.
 pub mod ffi {
     use std::ffi::c_char;
@@ -661,6 +666,153 @@ pub mod ffi {
         pub fn dl_image_width(image: *const Image) -> u32;
         pub fn dl_image_height(image: *const Image) -> u32;
         pub fn dl_image_pixels(image: *const Image) -> *const u8;
+    }
+
+    // A visual effect and a clip's events (native/daolib_shim.h's last sections).
+
+    pub type Effect = Opaque;
+    pub type Events = Opaque;
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug)]
+    pub struct dl_effect_row {
+        pub id: i64,
+        pub label: [c_char; 64],
+        pub kind: [c_char; 8],
+        pub model: [c_char; 64],
+        pub tree: [c_char; 64],
+        pub crust: i32,
+        pub fixed_orientation: i32,
+        pub align_to_ground: i32,
+        pub pause_animate: i32,
+        pub sound_impact: [c_char; 128],
+        pub sound_duration: [c_char; 128],
+        pub sound_cessation: [c_char; 128],
+        pub model_count: u32,
+        pub models: [[c_char; 64]; 3],
+        pub sizes: [f32; 3],
+        pub tint: [c_char; 32],
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default)]
+    pub struct dl_effect_item {
+        pub parent: i32,
+        pub translation: [f32; 3],
+        pub rotation: [f32; 4],
+        pub scale: f32,
+        pub crust_hook: i32,
+        pub has_emitter: i32,
+        pub has_light: i32,
+        pub export_count: u32,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default)]
+    pub struct dl_emitter {
+        pub kind: u32,
+        pub birth_rate: f32,
+        pub birth_rate_range: f32,
+        pub life: f32,
+        pub life_range: f32,
+        pub scale_range: f32,
+        pub initial_speed: f32,
+        pub initial_speed_range: f32,
+        pub acceleration: f32,
+        pub initial_rotation: f32,
+        pub initial_rotation_range: f32,
+        pub initial_rotation_speed: f32,
+        pub initial_rotation_speed_range: f32,
+        pub rotational_acceleration: f32,
+        pub inv_movement_spread_update_delay: f32,
+        pub spawn_spread_x: f32,
+        pub spawn_spread_y: f32,
+        pub movement_spread_x: f32,
+        pub movement_spread_y: f32,
+        pub gravity_multiplier: f32,
+        pub world_axis_acceleration: [f32; 3],
+        pub object_space_acceleration: i32,
+        pub birth_rate_per_meter: i32,
+        pub link_particles_together: i32,
+        pub update_only_when_visible: i32,
+        pub inherit_velocity_instead_of_pos: i32,
+        pub orientation_behavior: u32,
+        pub particle_inheritance: u32,
+        pub flipbook_type: u32,
+        pub flipbook_frames_per_second: f32,
+        pub flipbook_rows: u32,
+        pub flipbook_columns: u32,
+        pub flipbook_random_start_frame: i32,
+        pub target_attraction: f32,
+        pub target_radius: f32,
+        pub kill_particle_when_target_hit: i32,
+        pub has_mesh_particle: i32,
+        pub age_map_colour_multiplier: [f32; 4],
+        pub age_map_scale_x_multiplier: f32,
+        pub age_map_scale_y_multiplier: f32,
+        pub age_key_count: u32,
+        pub volume_type: i32,
+        pub spawn_within_volume: i32,
+        pub invert_volume_normals: i32,
+        pub normals_as_direction: i32,
+        pub volume_radius: f32,
+        pub cylinder_length: f32,
+        pub cylinder_axis: [f32; 3],
+        pub box_min: [f32; 3],
+        pub box_max: [f32; 3],
+        pub uv_distribution_size: u32,
+        pub lod: u32,
+        pub use_variation_tint: i32,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default)]
+    pub struct dl_age_key {
+        pub life_elapsed: f32,
+        pub scale_x: f32,
+        pub scale_y: f32,
+        pub colour: [f32; 4],
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default)]
+    pub struct dl_effect_light {
+        pub colour: [f32; 4],
+        pub radius: f32,
+        pub intensity_variation: f32,
+        pub intensity_period: f32,
+        pub intensity_period_delta: f32,
+        pub affect_domain: u32,
+        pub use_variation_tint: i32,
+    }
+
+    unsafe extern "C" {
+        pub fn dl_effect_row_of(index: *const Index, id: i64, out: *mut dl_effect_row) -> i32;
+        pub fn dl_effect_parse(data: *const u8, len: usize) -> *mut Effect;
+        pub fn dl_effect_free(effect: *mut Effect);
+        pub fn dl_effect_presimulate_time(effect: *const Effect) -> f32;
+        pub fn dl_effect_item_count(effect: *const Effect) -> u32;
+        pub fn dl_effect_item_at(effect: *const Effect, item: u32, out: *mut dl_effect_item) -> i32;
+        pub fn dl_effect_item_name(effect: *const Effect, item: u32) -> *const c_char;
+        pub fn dl_effect_item_kind(effect: *const Effect, item: u32) -> *const c_char;
+        pub fn dl_effect_export_name(effect: *const Effect, item: u32, at: u32) -> *const c_char;
+        pub fn dl_effect_export_parameter(effect: *const Effect, item: u32, at: u32) -> u32;
+        pub fn dl_effect_emitter(effect: *const Effect, item: u32, out: *mut dl_emitter) -> i32;
+        pub fn dl_effect_emitter_text(effect: *const Effect, item: u32, which: u32) -> *const c_char;
+        pub fn dl_effect_emitter_age_map(effect: *const Effect, item: u32, out: *mut dl_age_key) -> i32;
+        pub fn dl_effect_light_of(effect: *const Effect, item: u32, out: *mut dl_effect_light) -> i32;
+        pub fn dl_effect_volume_mesh(
+            effect: *const Effect,
+            item: u32,
+            points: *mut *const f32,
+            indices: *mut *const u16,
+            index_count: *mut u32,
+        ) -> u32;
+        pub fn dl_events_parse(data: *const u8, len: usize) -> *mut Events;
+        pub fn dl_events_free(events: *mut Events);
+        pub fn dl_events_count(events: *const Events) -> u32;
+        pub fn dl_events_event(events: *const Events, at: u32, time: *mut f64, id: *mut u32, target: *mut u32) -> i32;
+        pub fn dl_events_text(events: *const Events, at: u32) -> *const c_char;
     }
 }
 
