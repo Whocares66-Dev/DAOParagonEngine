@@ -394,6 +394,14 @@ impl Loader<'_> {
                 if let Some(diffuse) = object.texture("mml_tdiffuse") {
                     material.base_color_texture = self.image(diffuse, true);
                 }
+                // Lit physically, a surface with an emissive mask (the Circle's stained glass) is lit
+                // from behind: the night sky through it, a light of its own (physical.rs).
+                if crate::physical::enabled()
+                    && let Some(mask) = object.texture("mml_temissivemask")
+                {
+                    material.emissive_texture = self.image(mask, true);
+                    material.emissive = crate::physical::WINDOW_SKY;
+                }
                 let images = &mut *self.images;
                 if let Some(normal) = object.texture("mml_tnormalmap") {
                     material.normal_map_texture = Self::converted(

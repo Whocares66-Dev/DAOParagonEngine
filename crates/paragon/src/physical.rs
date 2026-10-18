@@ -100,6 +100,23 @@ pub fn fitting_of(model: &str) -> Option<&'static Fitting> {
     FITTINGS.iter().find(|f| lower.contains(f.name))
 }
 
+/// A light's colour from the table, whose hues were judged by eye in the game's gamma space
+/// (elgara-agent: "every number was judged by eye as a gamma-space multiplier"), as linear light
+/// of the same strength: its hue turned linear, its brightest channel kept. Taken as linear, the
+/// candle's 1 : 0.6 : 0.25 came out yellow ("lamps / candles should be warmer, not this piss
+/// yellow", the user, 2026-10-17); linear it is 1 : 0.32 : 0.05, a flame's orange.
+pub fn hue_to_linear(light: [f32; 3]) -> [f32; 3] {
+    let peak = light.iter().copied().fold(0.0f32, f32::max).max(1e-6);
+    let f = |c: f32| {
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    light.map(|c| f(c / peak) * peak)
+}
+
 /// A fitting's glowing ball: its emissive radiance, so that the ball (a sphere of radius r sends
 /// pi r^2 L candela) is a point of pi L candela, L the fitting's light.
 pub fn fitting_ball(
@@ -114,7 +131,7 @@ pub fn fitting_ball(
         .with_generated_tangents()
         .expect("a sphere's tangents");
     let mesh = meshes.add(mesh);
-    let [r, g, b] = fitting.light.map(|l| l / (fitting.radius * fitting.radius));
+    let [r, g, b] = hue_to_linear(fitting.light).map(|l| l / (fitting.radius * fitting.radius));
     let material = materials.add(StandardMaterial {
         base_color: Color::BLACK,
         emissive: LinearRgba::rgb(r, g, b),
@@ -123,6 +140,11 @@ pub fn fitting_ball(
     });
     (Mesh3d(mesh.clone()), MeshMaterial3d(material), RaytracingMesh3d(mesh))
 }
+
+/// The night sky seen through a window's glass, as radiance behind its emissive mask: the user's
+/// silver-blue (elgara-agent's tint of the Circle's glass, 0.78 : 0.9 : 1.15; "window should also
+/// be silver-blue"), at a strength first set by eye, a few candles' light a window.
+pub const WINDOW_SKY: LinearRgba = LinearRgba::rgb(0.78 * 6.0, 0.9 * 6.0, 1.15 * 6.0);
 
 /// A level's own light where the fittings do not make it: the Circle's moon through its windows
 /// (elgara-agent's beam, in its colour as a light and the way it travels, in the game's space).
