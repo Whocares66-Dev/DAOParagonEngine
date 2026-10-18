@@ -16,7 +16,6 @@
 //! until the engine's own are read (asked of lib-agent-2): the pivot's height, the pitch's change at
 //! the switch (at once here), and the rates of turning, zooming and panning.
 
-use crate::scripting::ScriptWorld;
 use bevy::camera_controller::free_camera::FreeCameraState;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
 use bevy::prelude::*;
@@ -138,29 +137,27 @@ fn controls(
     }
 }
 
-/// The camera about its focus, the walked creature's place as the script world has it.
+/// The camera about its focus, the walked creature's place this frame: its own transform (in the
+/// level's, the game's, axes under the level's root), after its walk has moved it, so that the
+/// camera does not trail it by a frame.
 fn place(
-    world: Res<ScriptWorld>,
     mut game: ResMut<GameCamera>,
-    walkers: Query<Entity, With<crate::level::Player>>,
+    walkers: Query<(Entity, &Transform), (With<crate::level::Player>, Without<Camera3d>)>,
     mut cameras: Query<&mut Transform, With<Camera3d>>,
 ) {
     if !game.on {
         return;
     }
-    let Ok(walker) = walkers.single() else { return };
-    let Some(hero) = world.0.get(world.0.hero()) else {
-        return;
-    };
+    let Ok((walker, at)) = walkers.single() else { return };
     // Behind the creature when it is new (an area entered): the yaw from it to behind its back.
     if game.behind_of != Some(walker) {
-        let facing = hero.facing.to_radians();
+        let facing = at.rotation.to_euler(EulerRot::ZYX).0;
         let forward = Vec2::new(-facing.sin(), facing.cos());
         game.yaw = (-forward.y).atan2(-forward.x);
         game.behind_of = Some(walker);
         game.pan = Vec2::ZERO;
     }
-    let focus = Vec3::from_array(hero.position) + game.pan.extend(0.0);
+    let focus = at.translation + game.pan.extend(0.0);
     let pivot = focus + Vec3::Z * PIVOT;
     let distance = TACTICAL + (CLOSE - TACTICAL) * game.zoom;
     let pitch = if game.tactical() {
