@@ -26,6 +26,7 @@ mod plots;
 mod remote;
 mod render_path;
 mod scripting;
+mod sky;
 mod transition;
 mod walk;
 mod walkgrid;
@@ -126,6 +127,7 @@ fn main() -> AppExit {
         cutscene::CutscenePlugin,
         follow::FollowPlugin,
         hud::HudPlugin,
+        sky::SkyPlugin,
         #[cfg(feature = "remote")]
         remote::ParagonRemotePlugin,
     ))

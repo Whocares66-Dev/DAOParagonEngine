@@ -235,6 +235,7 @@ struct Cache {
     /// is given: a lit, lightmapped part's own.
     statics: HashMap<StaticKey, Handle<DaoStatic>>,
     terrains: HashMap<String, Handle<crate::material::DaoTerrain>>,
+    skies: HashMap<String, Handle<crate::material::DaoSky>>,
     images: HashMap<(String, bool), Option<Handle<Image>>>,
     /// The enhanced path's: a material per material object, and the textures made for it.
     enhanced: HashMap<String, Handle<StandardMaterial>>,
@@ -253,6 +254,7 @@ struct Loader<'a> {
     standard: &'a mut Assets<StandardMaterial>,
     statics: &'a mut Assets<DaoStatic>,
     terrains: &'a mut Assets<crate::material::DaoTerrain>,
+    skies: &'a mut Assets<crate::material::DaoSky>,
     characters: &'a mut Assets<crate::material::DaoCharacter>,
     images: &'a mut Assets<Image>,
     defaults: &'a DefaultTextures,
@@ -449,6 +451,9 @@ impl Loader<'_> {
             Some(object) if object.pixel_shader == "terrain1.psh" => {
                 Vanilla::Terrain(self.terrain_material(&key, object, part, lighting))
             }
+            Some(object) if object.pixel_shader == "sky.psh" => Vanilla::Sky(self.sky_material(&key, object)),
+            // The clouds (Clouds.mat) are not ported: not drawn.
+            Some(object) if object.definition == "clouds.mat" => Vanilla::Standard(self.nothing_material()),
             _ => Vanilla::Standard(self.standard_material(&key, object.as_deref())),
         };
         let enhanced = self.enhanced_material(&key, object.as_deref());
@@ -968,6 +973,37 @@ impl Loader<'_> {
         handle
     }
 
+    /// A sky dome's sky (Sky.psh, `shaders/dao_sky.wesl`): the area's sky constants and the
+    /// object's celestial disc.
+    fn sky_material(&mut self, key: &str, object: &MaterialObject) -> Handle<crate::material::DaoSky> {
+        if let Some(found) = self.cache.skies.get(key) {
+            return found.clone();
+        }
+        let disc = object
+            .texture("celestialbody")
+            .and_then(|name| self.image(name, false))
+            .unwrap_or_else(|| self.defaults.black.clone());
+        let params = self.look.sky.unwrap_or_default();
+        let handle = self.skies.add(crate::material::DaoSky { params, disc });
+        self.cache.skies.insert(key.to_owned(), handle.clone());
+        handle
+    }
+
+    /// A material that draws nothing, for a family left out (the clouds).
+    fn nothing_material(&mut self) -> Handle<StandardMaterial> {
+        if let Some(found) = self.cache.standard.get("|nothing") {
+            return found.clone();
+        }
+        let handle = self.standard.add(StandardMaterial {
+            base_color: Color::NONE,
+            alpha_mode: AlphaMode::Blend,
+            unlit: true,
+            ..default()
+        });
+        self.cache.standard.insert("|nothing".to_owned(), handle.clone());
+        handle
+    }
+
     /// A stand-in for a family not yet ported: Bevy's StandardMaterial with the diffuse texture,
     /// alpha tested where the definition's name says so. A terrain tile's ground (Terrain.mat,
     /// painted from a palette by masks in the game's shader, not ported yet) has no diffuse: its
@@ -1248,7 +1284,11 @@ fn area_look(layout: &LevelLayout) -> AreaLook {
         .effect("da_bloom")
         .and_then(|e| e.parameter("GlowIntensity"))
         .unwrap_or(0.0);
-    AreaLook { sun, fog, glow }
+    let sky = (!layout.sky_dome.is_empty()).then(|| {
+        let value = |name: &str| layout.atmosphere(name).map(<[f32]>::to_vec);
+        crate::material::sky_params(&value, Vec3::from_array(layout.sun_direction))
+    });
+    AreaLook { sun, fog, glow, sky }
 }
 
 /// The level's sun as Bevy's directional light, for the enhanced path: as bright on a surface
@@ -1308,7 +1348,11 @@ pub fn spawn_level(
     mut meshes: ResMut<Assets<Mesh>>,
     mut standard: ResMut<Assets<StandardMaterial>>,
     mut statics: ResMut<Assets<DaoStatic>>,
-    mut terrains: ResMut<Assets<crate::material::DaoTerrain>>,
+    (mut terrains, mut skies, mut bindposes): (
+        ResMut<Assets<crate::material::DaoTerrain>>,
+        ResMut<Assets<crate::material::DaoSky>>,
+        ResMut<Assets<SkinnedMeshInverseBindposes>>,
+    ),
     mut characters: ResMut<Assets<crate::material::DaoCharacter>>,
     mut images: ResMut<Assets<Image>>,
     mut bounds: ResMut<LevelBounds>,
@@ -1322,6 +1366,7 @@ pub fn spawn_level(
         standard: &mut standard,
         statics: &mut statics,
         terrains: &mut terrains,
+        skies: &mut skies,
         characters: &mut characters,
         images: &mut images,
         defaults: &defaults,
@@ -1360,6 +1405,42 @@ pub fn spawn_level(
         ))
         .id();
 
+    // The sky dome, drawn by Sky.mat about the eye (sky.rs's follow_eye keeps it there).
+    if let Some(dome) = install
+        .0
+        .read(&format!("{}.arl", level.0))
+        .and_then(|b| LevelLayout::parse(&b))
+        .ok()
+        .map(|l| l.sky_dome)
+        .filter(|d| !d.is_empty())
+    {
+        let entity = commands
+            .spawn((
+                Name::new(format!("sky {dome}")),
+                crate::sky::SkyDome,
+                Transform::from_scale(Vec3::splat(crate::material::SKY_SCALE)),
+                Visibility::default(),
+                ChildOf(world),
+            ))
+            .id();
+        let lighting = ObjectLighting {
+            lamps: Vec::new(),
+            ambient: Vec3::ZERO,
+            probe: None,
+        };
+        let mut own = Assembly::default();
+        spawn_model_tree(
+            &mut loader,
+            &mut commands,
+            &mut bindposes,
+            entity,
+            &dome,
+            &lighting,
+            None,
+            &mut own,
+            true,
+        );
+    }
     let lightmaps = std::env::var_os("PARAGON_NO_LIGHTMAPS").is_none();
     let rooms: Vec<(String, Room)> = room_names(&install.0, &level.0)
         .into_iter()
@@ -2168,6 +2249,7 @@ pub fn draw_made(
         standard: &mut assets.standard,
         statics: &mut assets.statics,
         terrains: &mut assets.terrains,
+        skies: &mut assets.skies,
         characters: &mut assets.characters,
         images: &mut assets.images,
         defaults: &defaults,
@@ -2412,6 +2494,7 @@ pub struct DrawAssets<'w> {
     standard: ResMut<'w, Assets<StandardMaterial>>,
     statics: ResMut<'w, Assets<DaoStatic>>,
     terrains: ResMut<'w, Assets<crate::material::DaoTerrain>>,
+    skies: ResMut<'w, Assets<crate::material::DaoSky>>,
     characters: ResMut<'w, Assets<crate::material::DaoCharacter>>,
     images: ResMut<'w, Assets<Image>>,
 }
@@ -2576,6 +2659,7 @@ pub fn spawn_area(
         standard: &mut assets.standard,
         statics: &mut assets.statics,
         terrains: &mut assets.terrains,
+        skies: &mut assets.skies,
         characters: &mut assets.characters,
         images: &mut assets.images,
         defaults: &defaults,
@@ -2855,6 +2939,7 @@ pub fn spawn_character(
         standard: &mut assets.standard,
         statics: &mut assets.statics,
         terrains: &mut assets.terrains,
+        skies: &mut assets.skies,
         characters: &mut assets.characters,
         images: &mut assets.images,
         defaults: &defaults,

@@ -59,6 +59,8 @@ pub struct AreaLook {
     pub fog: Option<(Vec3, f32, f32)>,
     /// da_bloom's GlowIntensity.
     pub glow: f32,
+    /// The sky's constants, where the level has a sky dome.
+    pub sky: Option<crate::material::DaoSkyParams>,
 }
 
 /// A mesh's vanilla material: the game's shader where its family is ported, a stand-in otherwise.
@@ -67,6 +69,7 @@ pub enum Vanilla {
     Static(Handle<DaoStatic>),
     Character(Handle<crate::material::DaoCharacter>),
     Terrain(Handle<crate::material::DaoTerrain>),
+    Sky(Handle<crate::material::DaoSky>),
     Standard(Handle<StandardMaterial>),
 }
 
@@ -130,12 +133,14 @@ fn swap_materials(
             MeshMaterial3d<DaoStatic>,
             MeshMaterial3d<crate::material::DaoCharacter>,
             MeshMaterial3d<crate::material::DaoTerrain>,
+            MeshMaterial3d<crate::material::DaoSky>,
             MeshMaterial3d<StandardMaterial>,
         )>();
         match (*path, &materials.vanilla) {
             (RenderPath::Vanilla, Vanilla::Static(m)) => entity.insert(MeshMaterial3d(m.clone())),
             (RenderPath::Vanilla, Vanilla::Character(m)) => entity.insert(MeshMaterial3d(m.clone())),
             (RenderPath::Vanilla, Vanilla::Terrain(m)) => entity.insert(MeshMaterial3d(m.clone())),
+            (RenderPath::Vanilla, Vanilla::Sky(m)) => entity.insert(MeshMaterial3d(m.clone())),
             (RenderPath::Vanilla, Vanilla::Standard(m)) => entity.insert(MeshMaterial3d(m.clone())),
             (RenderPath::Enhanced, _) => entity.insert(MeshMaterial3d(materials.enhanced.clone())),
         };

@@ -1,0 +1,90 @@
+// The game's sky, Sky.psh with Sky.vsh (Sky.mat's "Sky" semantic, on a level's sky dome), ported
+// from the listings elgara-agent's tools made of the game's own (DAOElgaraShaders,
+// build/scratch/fog/sky.psh.txt and sky.vsh.txt) with lib-agent-2's reading of how the engine
+// fills mml_vSkyParams from the area's sky (2026-10-18, 0x0055BFA0; the constants checked in the
+// exe). Its registers, where it reads them, are named beside each line.
+//
+// The light of the sky along a view: the sun's in-scattering by air (Rayleigh) and haze (Mie, a
+// Henyey-Greenstein lobe) over a path whose length grows toward the horizon and away from the sun,
+// extinguished as exp(-(beta d)^2); fogged toward the fog's colour near the horizon; the celestial
+// disc (the sun or the moon, the Fade's tear) projected along the way to the sun and added; all
+// saturated. In the game's gamma space, the colour turned linear at the end.
+//
+// Departures, marked: the dome is drawn very large about the eye (its place is the camera's, as
+// Sky.vsh puts it, and Bevy's infinite reverse-Z keeps it behind all) instead of at the far plane
+// by its vertex shader; the dome's own place (TEXCOORD1) is reckoned here from the world's. The
+// disc is drawn only on the side facing the sun (the projection has none of its own; its texture's
+// border colour, 0, is kept by testing the coordinates). Not yet: the clouds (Clouds.mat).
+
+import bevy_pbr::render::forward_io::VertexOutput;
+import bevy_pbr::render::mesh_view_bindings::view;
+
+struct DaoSky {
+    params: array<vec4<f32>, 5>, // c0..c4: mml_vSkyParams[0..4]
+    disc_right: vec4<f32>,       // the disc's projection: its right (xyz) over the moon's scale (w)
+    disc_up: vec4<f32>,          // and its up
+    disc_toward: vec4<f32>,      // the way to the sun (L)
+    sun_direction: vec4<f32>,    // c7, g_vLightParams[2]: the way the sun's light travels, the game's axes
+    fog_colour: vec4<f32>,       // c8, mml_vFogParams[0]
+    fog: vec4<f32>,              // c9: x one less the cap, z the zenith in radians, w the dome's scale
+};
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> material: DaoSky;
+@group(constants::MATERIAL_BIND_GROUP) @binding(1) var disc_texture: texture_2d<f32>; // s0, smpCelestialBody
+@group(constants::MATERIAL_BIND_GROUP) @binding(2) var disc_sampler: sampler;
+
+fn gamma_to_linear(c: vec3<f32>) -> vec3<f32> {
+    let low = c / 12.92;
+    let high = pow((c + 0.055) / 1.055, vec3<f32>(2.4));
+    return select(high, low, c <= vec3<f32>(0.04045));
+}
+
+@fragment
+fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
+    // The dome's own place (TEXCOORD1, v0), in the game's axes: Bevy's (x, y, z) is the game's
+    // (x, -z, y).
+    let rel = (in.world_position.xyz - view.world_position) / material.fog.w;
+    let p = vec3<f32>(rel.x, -rel.z, rel.y);
+    let d = normalize(p);
+
+    // The path's length: 170000 (0.39 + 0.09 cos(phi) + 1 / (1 + 25 gamma^2)), phi = atan(z^2 /
+    // (x^2 + y^2)) as written, gamma the angle to the sun.
+    let flat = max(p.x * p.x + p.y * p.y, 1e-6);
+    let phi = atan(p.z * p.z / flat);
+    let to_sun = -material.sun_direction.xyz;
+    let cos_sun = dot(d, to_sun);
+    let gamma = acos(clamp(cos_sun, -1.0, 1.0));
+    let path = 170000.0 * (0.39 + 0.09 * cos(phi) + 1.0 / (1.0 + 25.0 * gamma * gamma));
+
+    let c0 = material.params[0];
+    let c1 = material.params[1];
+    let c2 = material.params[2];
+    let c3 = material.params[3];
+    let beta = c1.xyz;                                   // the air's and the haze's together
+    let extinction = exp(-(beta * path) * (beta * path));
+    let theta = saturate(cos_sun);
+    let hg = pow(max(c0.x - c0.y * theta, 1e-6), 1.5);  // Henyey-Greenstein's denominator
+    let scatter = (c3.xyz * (2.0 + 0.5 * theta * theta) + c2.xyz / hg) / max(beta, vec3<f32>(1e-12));
+    let sun = vec3<f32>(c1.w, c2.w, c3.w);              // the sun's colour times its intensity
+    let lin = scatter * sun * (1.0 - extinction);
+
+    // The fog, toward the horizon: f = exp(-z^3 / (0.063662 zenith)); none with no zenith.
+    var colour = lin;
+    let zenith = material.fog.z;
+    if (zenith > 0.0015708) {
+        let f = saturate(exp(-(d.z * d.z * d.z) / (0.0636620 * zenith)));
+        let cap = 1.0 - material.fog.x;
+        colour = lin + f * cap * (material.fog_colour.rgb - lin);
+    }
+
+    // The disc, along the way to the sun (Sky.vsh's TEXCOORD2 from mml_vSkyParams[5..8]).
+    let toward = dot(material.disc_toward.xyz, p);
+    if (toward > 0.0) {
+        let uv = vec2<f32>(dot(material.disc_right.xyz, p), dot(material.disc_up.xyz, p)) / material.disc_right.w + 0.5;
+        if (all(uv >= vec2<f32>(0.0)) && all(uv <= vec2<f32>(1.0))) {
+            let disc = textureSample(disc_texture, disc_sampler, uv);
+            colour += disc.rgb * disc.a * material.params[4].x;  // c4.x, the moon's alpha
+        }
+    }
+    return vec4<f32>(gamma_to_linear(saturate(colour)), 1.0);
+}
