@@ -20,39 +20,37 @@ const LOCKED_ACTIVE: i32 = 7;
 /// Approval's range in the game's interface, -100 to 100.
 const APPROVAL: i32 = 100;
 
-/// Who the player controls, and the creatures following outside the party.
+/// Who the player has selected and controls, who leads, the creatures following outside the party,
+/// and the follow's state (follow.rs).
 #[derive(Clone, Debug)]
 pub struct PartyData {
-    /// The main controlled creature and the party's leader (one in the game: the leader is the
-    /// creature the player controls); none for the hero.
-    pub controlled: u32,
-    /// The party's leader as `SetPartyLeader` made it (the exe's party+0x1E8, its own attribute,
-    /// not the controlled creature: DAOLib dev/script_commands/Party.md, 0x00636180); none for
-    /// the controlled creature. `SetPrimaryControlled` gives the lead back to the controlled one
-    /// (inferred: its 0x006368F0 is not read past the selection).
+    /// #34: the selection (party +0x184), in the order selected; the controlled creature is its
+    /// first (the observer 0x00637220), and `IsControlled` answers for any in it. Empty for the
+    /// hero alone.
+    pub selection: Vec<u32>,
+    /// #34: the party's leader (+0x1E8), `SetPartyLeader`'s, apart from control (a switch of control
+    /// leaves it); none for the hero, the first to join the party.
     pub leader: u32,
     /// `AddNonPartyFollower`'s, in order.
     pub non_party: Vec<u32>,
+    /// #34: the party's HoldPositions (+0xA4): the follow stops while it is set.
+    pub hold: bool,
+    /// #34: the follow's clock and sides (follow.rs).
+    pub follow: crate::follow::FollowState,
+    /// #34: how the creatures walking a path move, the host's to give each frame (follow.rs).
+    pub motion: std::collections::HashMap<u32, crate::follow::Motion>,
 }
 
 impl Default for PartyData {
     fn default() -> Self {
         Self {
-            controlled: OBJECT_INVALID,
+            selection: Vec::new(),
             leader: OBJECT_INVALID,
             non_party: Vec::new(),
+            hold: false,
+            follow: Default::default(),
+            motion: Default::default(),
         }
-    }
-}
-
-/// The party's leader (`GetPartyLeader`): as `SetPartyLeader` made it while it is there, else
-/// the creature the player controls.
-pub fn leader(world: &World) -> u32 {
-    let l = world.party_state.leader;
-    if l != OBJECT_INVALID && world.get(l).is_some() {
-        l
-    } else {
-        controlled(world)
     }
 }
 
@@ -107,14 +105,201 @@ fn with_states(world: &World, states: &[i32]) -> Vec<u32> {
     found
 }
 
-/// The creature the player controls, who leads the party: the hero unless another was made so
-/// and is still in the party.
+// #34: control and selection, as lib-agent-2 read the exe (2026-10-18): the selection is a list
+// on the party; control is its first entry, derived on every change (CCParty::SetSelection
+// 0x006368F0 and its observer 0x00637220); the leader (+0x1E8) is apart and doesn't move with a
+// switch. A switch gives the new controlled creature AI level 4 and the old one 3 (2 in a fight)
+// through CCCreature::UpdateAILevel, keeps both command queues, and focuses the camera (the
+// host's). EVENT_TYPE_ON_SELECT (89) comes only from a click's select (Party::Select 0x00639E50).
+// Departures: a member leaving the party, dying or destroyed drops out of the selection when it
+// is read (`selection`), where the engine replaces the selection there and then; no AI level
+// is given for such an implicit change.
+
+/// script.ldf's `EVENT_TYPE_ON_SELECT`.
+pub const ON_SELECT: i32 = 89;
+/// `CSERVERAIMASTER_AI_LEVEL_*` given on a switch: very high for the controlled, high in a fight,
+/// normal for a party member.
+const AI_CONTROLLED: i32 = 4;
+const AI_FIGHTING: i32 = 2;
+const AI_MEMBER: i32 = 3;
+
+/// The selection as it stands: the selected creatures still in the party, in the order selected;
+/// the hero alone where none is.
+pub fn selection(world: &World) -> Vec<u32> {
+    let mut s: Vec<u32> = world
+        .party_state
+        .selection
+        .iter()
+        .copied()
+        .filter(|&o| world.get(o).is_some_and(|c| c.kind == ObjectType::Creature) && in_party(world, o))
+        .collect();
+    if s.is_empty() {
+        s.push(world.hero());
+    }
+    s
+}
+
+/// The creature the player controls (`GetMainControlled`): the selection's first, the hero where
+/// none is selected. It is the party follow's leader.
 pub fn controlled(world: &World) -> u32 {
-    let c = world.party_state.controlled;
-    if c != OBJECT_INVALID && world.get(c).is_some() && in_party(world, c) {
-        c
+    selection(world)[0]
+}
+
+/// The party's leader (`GetPartyLeader`, party+0x1E8): `SetPartyLeader`'s while it exists, else
+/// the hero, the first member to join the empty party (0x006376A3). A switch of control leaves it
+/// (0x006368F0 only compares it: the party-rules reading of #34).
+pub fn leader(world: &World) -> u32 {
+    let l = world.party_state.leader;
+    if world.get(l).is_some() { l } else { world.hero() }
+}
+
+/// The active party in its order (+0x234): the hero first then its followers by id (`members`),
+/// the leader moved to the head (SetPartyLeader's reorder) where it is a member.
+pub fn members_in_order(world: &World) -> Vec<u32> {
+    let mut m = members(world);
+    let l = leader(world);
+    if let Some(i) = m.iter().position(|&o| o == l) {
+        let l = m.remove(i);
+        m.insert(0, l);
+    }
+    m
+}
+
+/// A creature's AI level as `UpdateAILevel` (0x006A53E0) gives it: 4 controlled, 2 fighting, 3 a
+/// party member; others left be.
+fn update_ai_level(world: &mut World, o: u32) {
+    let level = if o == controlled(world) {
+        AI_CONTROLLED
+    } else if world
+        .get(o)
+        .and_then(|c| c.state.get("combat_state"))
+        .is_some_and(|s| *s != 0)
+    {
+        AI_FIGHTING
+    } else if in_party(world, o) {
+        AI_MEMBER
     } else {
-        world.hero()
+        return;
+    };
+    if let Some(c) = world.get_mut(o) {
+        c.state.insert("ai_level", level);
+    }
+}
+
+/// The selection made one creature (CCParty::SetSelection 0x006368F0): false where it already is
+/// just that. Control passes to it, each AI level given; no command is cleared, no event raised.
+pub fn set_selection(world: &mut World, o: u32) -> bool {
+    if world.party_state.selection == [o] {
+        return false;
+    }
+    let old = controlled(world);
+    // Only a member of the party (the engine takes any creature; one outside the party would be
+    // controlled here only once it joined, so it is not kept).
+    let creature = world.get(o).is_some_and(|c| c.kind == ObjectType::Creature) && in_party(world, o);
+    world.party_state.selection = if creature { vec![o] } else { Vec::new() };
+    let new = controlled(world);
+    if new != old {
+        update_ai_level(world, old);
+        update_ai_level(world, new);
+    }
+    true
+}
+
+fn selectable(world: &World, o: u32) -> bool {
+    world
+        .get(o)
+        .is_some_and(|c| !c.dead && c.state.get("controllable").copied().unwrap_or(1) != 0)
+        && in_party(world, o)
+}
+
+/// A click's select (Party::Select 0x00639E50), of a controllable living member: `add` false makes
+/// it the selection, so controlled, and sends it ON_SELECT (89, the id in both object slots); `add`
+/// true (Shift) appends it, or takes it out where others are selected, control kept.
+pub fn select(world: &mut World, o: u32, add: bool) -> bool {
+    if !selectable(world, o) {
+        return false;
+    }
+    if add {
+        let s = selection(world);
+        if s.contains(&o) && s.len() > 1 {
+            deselect(world, o);
+        } else if !s.contains(&o) {
+            world.party_state.selection = s;
+            world.party_state.selection.push(o);
+        }
+        return true;
+    }
+    if set_selection(world, o) {
+        let mut event = crate::events::EventData::new(ON_SELECT);
+        event.creator = o;
+        event.target = o;
+        event.objects = vec![o, o];
+        let at = world.now;
+        world.queue(crate::events::Queued {
+            at,
+            event,
+            script: None,
+        });
+    }
+    true
+}
+
+/// A creature out of the selection (0x00639DB0): the only one selected gives way to the next
+/// character, else it is taken out.
+pub fn deselect(world: &mut World, o: u32) {
+    let s = selection(world);
+    if s == [o] {
+        select_next(world, 1);
+    } else {
+        world.party_state.selection = s.into_iter().filter(|&c| c != o).collect();
+    }
+}
+
+/// The next (`step` 1) or previous (-1) character made the selection (0x00636CD0), from the
+/// controlled creature in the party's order, past the uncontrollable and the dead.
+pub fn select_next(world: &mut World, step: i32) {
+    let party = members_in_order(world);
+    let n = party.len() as i32;
+    let at = party.iter().position(|&o| o == controlled(world)).unwrap_or(0) as i32;
+    if let Some(next) = (1..n)
+        .map(|i| party[(at + step * i).rem_euclid(n) as usize])
+        .find(|&o| selectable(world, o))
+    {
+        set_selection(world, next);
+    }
+}
+
+/// Select all, a toggle (ToggleFullPartySelectMessage 0x00636E40): all the living members selected
+/// collapse to the first selected; else every controllable living member is appended.
+pub fn select_all(world: &mut World) {
+    let living: Vec<u32> = members_in_order(world)
+        .into_iter()
+        .filter(|&o| world.get(o).is_some_and(|c| !c.dead))
+        .collect();
+    let mut s = selection(world);
+    if living.iter().all(|o| s.contains(o)) {
+        set_selection(world, s[0]);
+        return;
+    }
+    let more: Vec<u32> = living
+        .into_iter()
+        .filter(|&o| !s.contains(&o) && selectable(world, o))
+        .collect();
+    s.extend(more);
+    world.party_state.selection = s;
+}
+
+/// The party AI switch of a follower (`IsPartyAIEnabled`, the tactics' `Enabled`, +0x5C): the
+/// tactics screen's AI button sets it, the host's here. Only followers have tactics (a
+/// follower-map entry's): one outside the pool has none and answers false.
+pub fn party_ai(world: &World, o: u32) -> bool {
+    pool(world).contains(&o) && world.get(o).is_some_and(|c| !c.creature.party_ai_off)
+}
+
+/// Switches a follower's party AI (the tactics screen's AI button).
+pub fn set_party_ai(world: &mut World, o: u32, on: bool) {
+    if let Some(c) = world.get_mut(o) {
+        c.creature.party_ai_off = !on;
     }
 }
 
@@ -185,24 +370,25 @@ impl Functions<'_> {
             168 => m.push(Value::Object(controlled(self.world))),
             815 => {
                 // SetPrimaryControlled (0x00661050, DAOLib dev/script_commands/spells_combat.md):
-                // SetControllable(TRUE) on it, then, if it is alive, it is made the controlled
-                // creature (0x006368F0), in the active party only (script.ldf). The exe crashes on
-                // an invalid or non-creature object (SetControllable's null `this`, 0x00661092);
-                // here nothing is done.
+                // SetControllable(TRUE) on it, then, if it is alive, CCParty::SetSelection(id, 0, 1)
+                // (0x006368F0): the selection made it, so it is controlled (#34, party.rs's
+                // `set_selection`: a party member only, AI levels given, queues kept, no
+                // ON_SELECT). The leader is left (the switch only compares it, 0x00636B25: the
+                // party-rules reading of #34). The exe crashes on an invalid or non-creature object
+                // (SetControllable's null `this`, 0x00661092); here nothing is done.
                 let o = m.pop_object()?;
                 if is_creature(self.world, o) {
                     self.set_state(o, "controllable", 1);
-                    let alive = self.world.get(o).is_some_and(|c| !c.dead);
-                    if alive && in_party(self.world, o) {
-                        self.world.party_state.controlled = o;
-                        self.world.party_state.leader = OBJECT_INVALID;
+                    if self.world.get(o).is_some_and(|c| !c.dead) {
+                        set_selection(self.world, o);
                     }
                 }
             }
             625 => {
                 // SetPartyLeader (0x00636180, Party.md): the leader is any creature found, in the
-                // active party or not; who the player controls does not change. Not done: the
-                // talk table's gender set from it, and its move to the front of the active party.
+                // active party or not; who the player controls does not change. Its move to the
+                // front of the active party is `members_in_order`'s (#34). Not done: the talk
+                // table's gender set from it.
                 let o = m.pop_object()?;
                 if is_creature(self.world, o) {
                     self.world.party_state.leader = o;
@@ -210,21 +396,25 @@ impl Functions<'_> {
             }
             814 => {
                 // SetControllable (0x006A5F40, spells_combat.md): the flag on a creature alone. Made
-                // uncontrollable, it leaves the selection; if that left the party with no controlled
-                // creature, the first member of the active party (in its order) controllable and
-                // alive is made controlled, or none (here the hero, `controlled`'s fallback).
+                // uncontrollable, it leaves the selection (#34); if it was the controlled creature,
+                // the first member of the active party (in its order) controllable and alive is
+                // made the selection (0x00636C00), or none (here the hero, `controlled`'s fallback).
                 let o = m.pop_object()?;
                 let controllable = m.pop_int()? != 0;
                 if !is_creature(self.world, o) {
                     return Ok(());
                 }
                 self.set_state(o, "controllable", controllable.into());
-                if !controllable && o == controlled(self.world) {
-                    let next = members(self.world)
-                        .into_iter()
-                        .find(|&p| self.state(p, "controllable", 1) != 0 && self.world.get(p).is_some_and(|c| !c.dead))
-                        .unwrap_or(OBJECT_INVALID);
-                    self.world.party_state.controlled = next;
+                if !controllable && selection(self.world).contains(&o) {
+                    if o == controlled(self.world) {
+                        let first = members_in_order(self.world)
+                            .into_iter()
+                            .find(|&p| selectable(self.world, p))
+                            .unwrap_or(OBJECT_INVALID);
+                        set_selection(self.world, first);
+                    } else {
+                        self.world.party_state.selection.retain(|&p| p != o);
+                    }
                 }
             }
             341 => {
@@ -418,11 +608,10 @@ impl Functions<'_> {
                 m.push(v);
             }
             787 => {
-                // IsPartyAIEnabled (0x0066AC60, Party.md): the creature's tactics object's switch;
-                // FALSE for anything not a creature. The switch is not kept (who sets it is not
-                // read): a creature's reads enabled, the game's default.
+                // #34: IsPartyAIEnabled (0x0066AC60): the follower's tactics' Enabled, on unless
+                // switched off (party_ai); false for a creature with no tactics (not a follower).
                 let o = m.pop_object()?;
-                m.push(Value::Int(is_creature(self.world, o).into()));
+                m.push(Value::Int(party_ai(self.world, o).into()));
             }
 
             // The heartbeat: kept on the creature; the host raises its events.
@@ -515,9 +704,10 @@ mod tests {
         assert_eq!(party(&mut w), [Value::Array(0x43, vec![O(hero)])]);
         assert_eq!(call(&mut w, hero, 129, &[O(hero)]), [I(1)]);
         assert_eq!(call(&mut w, hero, 129, &[O(f)]), [I(0)]);
-        // Not a member: cannot lead.
-        call(&mut w, hero, 625, &[O(f)]);
+        // Not a member: not controlled.
+        call(&mut w, hero, 815, &[O(f)]);
         assert_eq!(call(&mut w, hero, 168, &[]), [O(hero)]);
+        assert_eq!(call(&mut w, hero, 624, &[]), [O(hero)]);
         // The hero is ACTIVE from the start (RewardXP's "is party member"); a follower INVALID
         // until set.
         assert_eq!(call(&mut w, hero, 399, &[O(hero)]), [I(ACTIVE)]);
@@ -526,8 +716,10 @@ mod tests {
         assert_eq!(call(&mut w, hero, 399, &[O(f)]), [I(ACTIVE)]);
         assert_eq!(party(&mut w), [Value::Array(0x43, vec![O(hero), O(f)])]);
         call(&mut w, hero, 815, &[O(f)]);
-        assert_eq!(call(&mut w, hero, 624, &[]), [O(f)]);
+        assert_eq!(call(&mut w, hero, 168, &[]), [O(f)]);
         assert_eq!(call(&mut w, hero, 714, &[O(f)]), [I(1)]);
+        // Control doesn't move the leader (#34).
+        assert_eq!(call(&mut w, hero, 624, &[]), [O(hero)]);
         // Leaving the party gives control back; it stays in the pool.
         call(&mut w, hero, 706, &[O(f), I(AVAILABLE)]);
         assert_eq!(call(&mut w, hero, 168, &[]), [O(hero)]);
@@ -626,10 +818,12 @@ mod tests {
         assert_eq!(call(&mut w, hero, 168, &[]), [O(hero)]);
         call(&mut w, hero, 625, &[O(door)]);
         assert_eq!(call(&mut w, hero, 624, &[]), [O(stranger)]);
-        // SetPrimaryControlled: control and the lead; a placeable changes nothing (the exe
-        // crashes); a dead member is made controllable, not controlled.
+        // SetPrimaryControlled: control, the lead left (#34: the switch only compares it); a
+        // placeable changes nothing (the exe crashes); a dead member is made controllable, not
+        // controlled.
         call(&mut w, hero, 815, &[O(a)]);
-        assert_eq!(call(&mut w, hero, 624, &[]), [O(a)]);
+        assert_eq!(call(&mut w, hero, 168, &[]), [O(a)]);
+        assert_eq!(call(&mut w, hero, 624, &[]), [O(stranger)]);
         call(&mut w, hero, 815, &[O(door)]);
         assert_eq!(call(&mut w, hero, 168, &[]), [O(a)]);
         w.get_mut(b).unwrap().dead = true;
@@ -692,5 +886,77 @@ mod tests {
         assert_eq!(call(&mut w, hero, 399, &[O(lily)]), [I(SUSPENDED)]);
         call(&mut w, hero, 706, &[O(jowan), I(0)]);
         assert_eq!(pool(&w), [hero, lily]);
+    }
+
+    #[test]
+    fn selection_control_and_the_leader() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let a = w.add(ObjectType::Creature, "a", "", w.module(), [0.0; 3]);
+        let b = w.add(ObjectType::Creature, "b", "", w.module(), [0.0; 3]);
+        call(&mut w, hero, 706, &[O(a), I(ACTIVE)]);
+        call(&mut w, hero, 706, &[O(b), I(ACTIVE)]);
+        assert_eq!(selection(&w), [hero]);
+        // A click's select: control to it, AI levels 4 and 3, ON_SELECT to it; queues kept.
+        w.add_command(hero, crate::commands::CommandData::default());
+        assert!(select(&mut w, a, false));
+        assert_eq!(controlled(&w), a);
+        assert_eq!(w.get(a).unwrap().state.get("ai_level"), Some(&4));
+        assert_eq!(w.get(hero).unwrap().state.get("ai_level"), Some(&3));
+        assert_eq!(w.get(hero).unwrap().commands.len(), 1);
+        let (to, q) = w.next_due_to().unwrap();
+        assert_eq!((to, q.event.kind, q.event.objects.clone()), (a, ON_SELECT, vec![a, a]));
+        // SetPrimaryControlled: no ON_SELECT.
+        call(&mut w, hero, 815, &[O(b)]);
+        assert_eq!(controlled(&w), b);
+        assert!(w.next_due_to().is_none());
+        // Shift adds without moving control; IsControlled answers for every one selected.
+        select(&mut w, hero, true);
+        assert_eq!(selection(&w), [b, hero]);
+        assert_eq!(call(&mut w, hero, 714, &[O(hero)]), [I(1)]);
+        assert_eq!(call(&mut w, hero, 714, &[O(a)]), [I(0)]);
+        select(&mut w, hero, true);
+        assert_eq!(selection(&w), [b]);
+        // Select all, and back to the first selected.
+        select_all(&mut w);
+        assert_eq!(selection(&w), [b, hero, a]);
+        select_all(&mut w);
+        assert_eq!(selection(&w), [b]);
+        // The next character, past the uncontrollable; the only one deselected gives way.
+        call(&mut w, hero, 814, &[O(hero), I(0)]);
+        select_next(&mut w, 1);
+        assert_eq!(controlled(&w), a);
+        deselect(&mut w, a);
+        assert_eq!(controlled(&w), b);
+        // SetPartyLeader leads without control, and heads the party's order.
+        call(&mut w, hero, 625, &[O(a)]);
+        assert_eq!(call(&mut w, hero, 624, &[]), [O(a)]);
+        assert_eq!(controlled(&w), b);
+        assert_eq!(members_in_order(&w), [a, hero, b]);
+    }
+
+    #[test]
+    fn tactics_rules() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let f = w.add(ObjectType::Creature, "f", "", w.module(), [0.0; 3]);
+        let stranger = w.add(ObjectType::Creature, "s", "", w.module(), [0.0; 3]);
+        call(&mut w, hero, 706, &[O(f), I(ACTIVE)]);
+        // Party AI: on for a follower, false for one with no tactics.
+        assert_eq!(call(&mut w, hero, 787, &[O(f)]), [I(1)]);
+        assert_eq!(call(&mut w, hero, 787, &[O(stranger)]), [I(0)]);
+        call(&mut w, hero, 773, &[O(f), I(3), I(0)]);
+        // A row is enabled only with a target, a condition and a command.
+        call(&mut w, hero, 319, &[O(f), I(1), I(1), I(1), I(2), I(3), I(0)]);
+        call(&mut w, hero, 319, &[O(f), I(2), I(1), I(1), I(0), I(3), I(0)]);
+        assert_eq!(call(&mut w, hero, 774, &[O(f), I(1)]), [I(1)]);
+        assert_eq!(call(&mut w, hero, 774, &[O(f), I(2)]), [I(0)]);
+        // Off: no tactics counted, the rows kept.
+        set_party_ai(&mut w, f, false);
+        assert_eq!(call(&mut w, hero, 787, &[O(f)]), [I(0)]);
+        assert_eq!(call(&mut w, hero, 772, &[O(f)]), [I(0)]);
+        assert_eq!(call(&mut w, hero, 774, &[O(f), I(1)]), [I(1)]);
+        set_party_ai(&mut w, f, true);
+        assert_eq!(call(&mut w, hero, 772, &[O(f)]), [I(3)]);
     }
 }

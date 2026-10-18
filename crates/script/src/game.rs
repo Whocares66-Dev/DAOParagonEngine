@@ -107,8 +107,7 @@ impl Functions<'_> {
         }
         match command {
             502 => m.push(Value::Object(self.world.hero())),
-            // GetPartyLeader (0x0066AC20, DAOLib dev/script_commands/Party.md): the party's leader
-            // attribute, which SetPartyLeader sets; else the creature the player controls (party.rs).
+            // #34: GetPartyLeader: the leader (+0x1E8), apart from control (party.rs).
             624 => m.push(Value::Object(crate::party::leader(self.world))),
             150 => {
                 let o = m.pop_object()?;

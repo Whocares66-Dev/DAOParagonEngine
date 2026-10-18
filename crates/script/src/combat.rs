@@ -93,6 +93,9 @@ pub struct CreatureData {
     pub num_tactics: i32,
     pub tactic_preset: i32,
     pub tactic_presets: Vec<i32>,
+    /// #34: its party AI switched off (the tactics' `Enabled` false, +0x5C; party.rs's
+    /// `party_ai`).
+    pub party_ai_off: bool,
     /// Its appearance before `SetAppearanceType` changed it.
     pub original_appearance: Option<i32>,
     /// Its heartbeat's interval in seconds, while it beats (`InitHeartbeat`). Raising
@@ -517,11 +520,13 @@ impl Functions<'_> {
 
             // Tactics: kept as scripts set them; nothing plays them yet.
             772 | 365 => {
+                // #34: GetNumTactics (0x0066D580) answers 0 while the party AI is off.
                 let o = m.pop_object()?;
                 let v = self
                     .creature_data(o)
                     .map_or(0, |c| if command == 772 { c.num_tactics } else { c.tactic_preset });
-                m.push(Value::Int(v));
+                let off = command == 772 && self.creature_data(o).is_some_and(|c| c.party_ai_off);
+                m.push(Value::Int(if off { 0 } else { v }));
             }
             773 => {
                 // SetNumTactics (0x0066D600, Party.md): a creature's tactics resized to n, those past
@@ -584,7 +589,9 @@ impl Functions<'_> {
                 let index = m.pop_int()?;
                 let t = self.tactic(o, index);
                 m.push(Value::Int(match command {
-                    774 => t.enabled.into(),
+                    // #34: IsTacticEnabled (0x0066ACC0): on, and a target, a condition and a
+                    // command all set; the party AI switch not read.
+                    774 => (t.enabled && t.target_type != 0 && t.condition != 0 && t.command != 0).into(),
                     775 => t.target_type,
                     776 => t.condition,
                     777 => t.command,
@@ -1248,7 +1255,8 @@ pub(crate) mod tests {
         call(&mut w, c, 367, &[O(c), I(8)]);
         call(&mut w, c, 366, &[O(c), I(8)]);
         assert_eq!(call(&mut w, c, 365, &[O(c)]), [I(8)]);
-        assert_eq!(call(&mut w, c, 774, &[O(c), I(1)]), [I(1)]);
+        // Reset enabled, but IsTacticEnabled wants a target, a condition and a command too (#34).
+        assert_eq!(call(&mut w, c, 774, &[O(c), I(1)]), [I(0)]);
         assert_eq!(call(&mut w, c, 776, &[O(c), I(1)]), [I(0)]);
         // A placeable has none.
         let p = w.add(ObjectType::Placeable, "p", "p", w.module(), [0.0; 3]);

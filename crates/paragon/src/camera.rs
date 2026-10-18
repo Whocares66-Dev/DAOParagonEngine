@@ -65,6 +65,10 @@ pub struct GameCamera {
     pitch_speed: f32,
     turn_ramp: f32,
     behind_of: Option<Entity>,
+    /// #34: a switch of control (follow.rs): where the camera's creature was, taken by `place`.
+    switched_from: Option<Vec3>,
+    /// #34: the ease to the newly controlled creature: from where, how far through and how long.
+    easing: Option<(Vec3, f32, f32)>,
 }
 
 impl Default for GameCamera {
@@ -82,6 +86,8 @@ impl Default for GameCamera {
             pitch_speed: 0.0,
             turn_ramp: 0.0,
             behind_of: None,
+            switched_from: None,
+            easing: None,
         }
     }
 }
@@ -90,6 +96,12 @@ impl GameCamera {
     /// The scene's zoom s, 0 tactical to 1 close.
     fn scene(&self) -> f32 {
         (self.zoom + 1.0) / 2.0
+    }
+
+    /// #34: control switched to another creature, the camera's creature having been at `from`: the
+    /// camera moves to it (FocusCameraOnObject, SetTarget) rather than being reset behind it.
+    pub fn focus_from(&mut self, from: Vec3) {
+        self.switched_from = Some(from);
     }
 
     /// How far into the tactical blend: 0 in the close view, 1 at the tactical view.
@@ -235,7 +247,8 @@ fn drive_leader(
             &mut crate::level::Walker,
             Option<&crate::scripting::ScriptObject>,
         ),
-        With<crate::level::Player>,
+        // #34: the controlled creature (follow.rs), not the hero alone.
+        With<crate::follow::Controlled>,
     >,
 ) {
     if !game.on || dialogue.is_playing() {
@@ -259,6 +272,13 @@ fn drive_leader(
         }
         if keys.any_just_pressed(keys_driving) {
             world.0.clear_all_commands(object.0);
+            // #34: the steering plans the follow at once (0x0062EB90), and a heading turned past
+            // 90 degrees from the creature's facing swaps the formation's sides (0x0062EB50).
+            paragon_script::replan(&mut world.0);
+            let facing = Vec2::from_angle(walker.facing + std::f32::consts::FRAC_PI_2);
+            if way != Vec2::ZERO && facing.dot(way) < 0.0 {
+                paragon_script::flip_sides(&mut world.0);
+            }
         }
     }
     if way == Vec2::ZERO {
@@ -289,7 +309,7 @@ fn place(
     mut game: ResMut<GameCamera>,
     walkers: Query<
         (Entity, &Transform, Option<&crate::scripting::ScriptObject>),
-        (With<crate::level::Player>, Without<Camera3d>),
+        (With<crate::follow::Controlled>, Without<Camera3d>),
     >,
     mut cameras: Query<(&mut Transform, &mut Projection), With<Camera3d>>,
 ) {
@@ -299,6 +319,22 @@ fn place(
     let Ok((walker, at, object)) = walkers.single() else {
         return;
     };
+    // #34: control switched (0x00637220's FocusCameraOnObject, SetTarget): within 15 m the pivot
+    // eases from the old creature over max(0.3, 0.6 (1 - d / 15)) s, beyond it cuts; the view is
+    // not reset behind the new one (src/dao/Camera.h).
+    if let Some(from) = game.switched_from.take() {
+        game.behind_of = Some(walker);
+        let d = from.distance(at.translation);
+        game.easing = (d < 15.0).then(|| (from, 0.0, (0.6 * (1.0 - d / 15.0)).max(0.3)));
+    }
+    let mut at = *at;
+    if let Some((from, done, length)) = game.easing {
+        let done = done + time.delta_secs();
+        let s = (done / length).min(1.0);
+        at.translation = from.lerp(at.translation, s * s * (3.0 - 2.0 * s));
+        game.easing = (s < 1.0).then_some((from, done, length));
+    }
+    let at = &at;
     // Its height: its appearance's (apr_base Height), eased.
     let tall = object
         .and_then(|o| world.0.get(o.0))

@@ -177,7 +177,11 @@ pub(crate) fn click_route(
     window: Query<&Window, With<PrimaryWindow>>,
     camera: Query<(&Camera, &GlobalTransform)>,
     mut route: ResMut<Route>,
-    mut walkers: Query<(&Transform, &mut Walker, Option<&crate::scripting::ScriptObject>), With<crate::level::Player>>,
+    // #34: the controlled creature (follow.rs), the hero unless control was switched.
+    mut walkers: Query<
+        (&Transform, &mut Walker, Option<&crate::scripting::ScriptObject>),
+        With<crate::follow::Controlled>,
+    >,
     mut world: ResMut<crate::scripting::ScriptWorld>,
     taken: Res<crate::hud::ClickTaken>,
 ) {
@@ -198,29 +202,29 @@ pub(crate) fn click_route(
         return;
     };
     // With a creature in the level, a click is where it walks to: as the game's, a move order to the
-    // hero (what it was doing cleared, a cast cut short), carried out as the scripts' are; none for a
-    // dead hero.
+    // controlled creature, carried out as the scripts' are; none for a dead one. #34: the party's
+    // group move (paragon-script's group_move, 0x006389F0): the player's order (the follow leaves
+    // it), the other selected members each to its slot about the point, a move under way
+    // retargeted in place; what else they were doing cleared (a cast cut short). Walked, not run:
+    // the party's run/walk toggle (+0x4A8) isn't kept, and the host walks every move.
     if let Ok((at, mut walker, object)) = walkers.single_mut() {
         if let Some(object) = object {
             let w = &mut world.0;
             if w.get(object.0).is_some_and(|o| o.dead) {
                 return;
             }
-            let area = w.get(object.0).map_or(0, |o| o.area);
-            w.clear_all_commands(object.0);
-            w.add_command(
-                object.0,
-                paragon_script::CommandData {
-                    kind: paragon_script::MOVE_TO_LOCATION,
-                    ints: vec![0, 0],
-                    location: Some(paragon_script::Location {
-                        area,
-                        position: [hit.x, hit.y, at.translation.z],
-                        facing: 0.0,
-                    }),
-                    ..paragon_script::CommandData::default()
-                },
-            );
+            for member in paragon_script::selection(w) {
+                let moving = w.get(member).is_some_and(|o| {
+                    o.current
+                        .as_ref()
+                        .is_some_and(|c| c.kind == paragon_script::MOVE_TO_LOCATION)
+                });
+                if !moving {
+                    w.clear_all_commands(member);
+                }
+            }
+            let ground = |spot: [f32; 3], toward: [f32; 3]| crate::follow::free_toward(&grid.0, spot, toward);
+            paragon_script::group_move(w, [hit.x, hit.y, at.translation.z], false, Some(&ground));
             route.start = None;
             return;
         }

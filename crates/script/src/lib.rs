@@ -21,6 +21,7 @@ mod creature;
 mod decode;
 mod effects;
 mod events;
+mod follow;
 mod functions;
 mod game;
 mod interface;
@@ -46,21 +47,28 @@ pub use attack::{
 };
 pub use combat::hostile_to;
 pub use commands::{
-    ATTACK, CLEARED, COMMAND_COMPLETE, CommandData, DEATHBLOW, FLY, INTERACT, JUMP_TO_LOCATION, JUMP_TO_OBJECT,
-    Location, MOVE_AWAY_FROM_OBJECT, MOVE_TO_LOCATION, MOVE_TO_OBJECT, MOVE_TO_POINTS, PLAY_ANIMATION, SHEATHING,
-    START_CONVERSATION, SUCCESSFUL, SWITCH_WEAPON_SETS, TURN, USE_ABILITY, USE_OBJECT, WAIT,
+    ATTACK, CLEARED, COMMAND_COMPLETE, CommandData, DEATHBLOW, FLAG_PLAYER, FLAG_RUN, FLY, INTERACT, JUMP_TO_LOCATION,
+    JUMP_TO_OBJECT, Location, MOVE_AWAY_FROM_OBJECT, MOVE_TO_LOCATION, MOVE_TO_OBJECT, MOVE_TO_POINTS, PLAY_ANIMATION,
+    SHEATHING, START_CONVERSATION, SUCCESSFUL, SWITCH_WEAPON_SETS, TURN, USE_ABILITY, USE_OBJECT, WAIT,
 };
 pub use creature::state_key;
 pub use decode::{Fields, op_of};
 pub use effects::{DEATH_DELAY, EffectData, expire_effects, finish_death, play_death};
 pub use events::{Dispatched, EventData, Queued, Scripts, dispatch, run_event};
+pub use follow::{
+    ARRIVAL, FollowState, Ground, Motion, SLOTS, WALKING, flip_sides, follow_update, group_move, issue_move,
+    party_after_conversation, party_follow, replan, should_move, slot_of, would_be,
+};
 pub use functions::{Functions, arity_of};
 pub use game::{Data, ObjectTemplate};
 pub use interface::Interface;
 pub use items::{ItemData, ItemTemplate, TemplateItem, TemplateItems, give_template_items, switch_weapon_set};
 pub use machine::{Error, Host, Instruction, Machine, Op, Pair, SavedState, Script};
 pub use objects::{PLACEABLE_ACTION, PLACEABLE_STATE, PLACEABLE_STATE_BEFORE};
-pub use party::{controlled, members as party_members, pool as party_pool};
+pub use party::{
+    ON_SELECT, controlled, deselect, leader, members as party_members, members_in_order, party_ai, pool as party_pool,
+    select, select_all, select_next, selection, set_party_ai, set_selection,
+};
 pub use perception::{APPEAR, DEFAULT_RANGE, DISAPPEAR, EYE_HEIGHT, HERO_RANGE, KEEP_RANGE, perceive};
 pub use perception::{blocks_sight, perceive_with};
 pub use plots::{FIRST_DEFINED, GET_PLOT, PlotData, PlotFlagData, SET_PLOT};

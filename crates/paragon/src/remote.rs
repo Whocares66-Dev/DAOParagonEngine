@@ -50,7 +50,9 @@ impl Plugin for ParagonRemotePlugin {
                 .with_method_main("paragon/immortal", immortal)
                 .with_method_main("paragon/plot", plot)
                 // sf-objects: a creature property set, for testing.
-                .with_method_main("paragon/property", property),
+                .with_method_main("paragon/property", property)
+                // #34: the party's selection, control, hold and follow, and the player's move order.
+                .with_method_main("paragon/party", party),
             RemoteHttpPlugin::default().with_port(port),
         ))
         .init_resource::<Recording>()
@@ -406,6 +408,114 @@ fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     }
     script.add_command(object, c);
     Ok(json!({ "object": object }))
+}
+
+/// #34: the party as the engine keeps it, after what is asked: `control` (a tag or an id) selects
+/// a member as a click does (control to it, ON_SELECT), `add` adds one to the selection (Shift),
+/// `all` toggles select all, `hold` sets HoldPositions, `follow` {tag, on} sets a follower's
+/// follow flag, `ai` {tag, on} its party AI, and `order` [x, y] gives the player's move order
+/// to the selection (the click's). Answers the selection, the controlled creature, the leader and
+/// each member's slot, place, command and whether the controlled creature perceives it.
+fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let who = |world: &World, v: &Value| -> Result<u32, BrpError> {
+        match v {
+            Value::Number(n) => n.as_u64().map(|n| n as u32).ok_or_else(|| bad("an id")),
+            Value::String(t) => object_of(world, t),
+            _ => Err(bad("a tag or an id")),
+        }
+    };
+    let control = param(&params, "control").map(|v| who(world, v)).transpose()?;
+    let add = param(&params, "add").map(|v| who(world, v)).transpose()?;
+    let switch = |name: &str| -> Result<Option<(u32, bool)>, BrpError> {
+        let Some(v) = param(&params, name) else { return Ok(None) };
+        let tag = v.get("tag").ok_or_else(|| bad(format!("{name} wants a tag")))?;
+        let on = v.get("on").and_then(Value::as_bool).unwrap_or(true);
+        Ok(Some((who(world, tag)?, on)))
+    };
+    let follow = switch("follow")?;
+    let ai = switch("ai")?;
+    let order = float3(param(&params, "order"));
+    let grid = world.get_resource::<crate::walk::Grid>().map(|g| g.0.clone());
+    let script = &mut world.resource_mut::<ScriptWorld>().0;
+    if let Some(o) = control {
+        paragon_script::select(script, o, false);
+    }
+    if let Some(o) = add {
+        paragon_script::select(script, o, true);
+    }
+    if param(&params, "all").and_then(Value::as_bool).unwrap_or(false) {
+        paragon_script::select_all(script);
+    }
+    if let Some(hold) = param(&params, "hold").and_then(Value::as_bool) {
+        script.party_state.hold = hold;
+    }
+    if let Some((o, on)) = follow
+        && let Some(c) = script.get_mut(o)
+    {
+        c.state.insert("follow_party_leader", on.into());
+    }
+    if let Some((o, on)) = ai {
+        paragon_script::set_party_ai(script, o, on);
+    }
+    if let Some(point) = order {
+        for member in paragon_script::selection(script) {
+            let moving = script.get(member).is_some_and(|o| {
+                o.current
+                    .as_ref()
+                    .is_some_and(|c| c.kind == paragon_script::MOVE_TO_LOCATION)
+            });
+            if !moving {
+                script.clear_all_commands(member);
+            }
+        }
+        let z = script
+            .get(paragon_script::controlled(script))
+            .map_or(0.0, |o| o.position[2]);
+        let ground = |spot: [f32; 3], toward: [f32; 3]| crate::follow::free_toward(grid.as_ref()?, spot, toward);
+        paragon_script::group_move(script, [point[0], point[1], z], false, Some(&ground));
+    }
+    let controlled = paragon_script::controlled(script);
+    let perceived = script
+        .get(controlled)
+        .map(|o| o.creature.perceived.clone())
+        .unwrap_or_default();
+    let mut members = paragon_script::members_in_order(script);
+    let outside: Vec<u32> = script
+        .party_state
+        .non_party
+        .iter()
+        .copied()
+        .filter(|m| !members.contains(m))
+        .collect();
+    members.extend(outside);
+    let members: Vec<Value> = members
+        .into_iter()
+        .filter_map(|m| {
+            let o = script.get(m)?;
+            Some(json!({
+                "id": m,
+                "tag": o.tag,
+                "slot": (m != controlled).then(|| paragon_script::slot_of(script, m, controlled)).flatten(),
+                "position": o.position,
+                "facing": o.facing,
+                "command": o.current.as_ref().map(|c| json!({ "kind": c.kind, "ints": c.ints,
+                    "to": c.location.map(|l| l.position), "player": c.flag(paragon_script::FLAG_PLAYER) })),
+                "queued": o.commands.len(),
+                "perceived": perceived.contains(&m),
+                "follow": o.state.get("follow_party_leader"),
+                "aiLevel": o.state.get("ai_level"),
+            }))
+        })
+        .collect();
+    Ok(json!({
+        "selection": paragon_script::selection(script),
+        "controlled": controlled,
+        "leader": paragon_script::leader(script),
+        "hold": script.party_state.hold,
+        "swapped": script.party_state.follow.swapped,
+        "moving": script.party_state.motion.get(&controlled).map(|m| m.destination),
+        "members": members,
+    }))
 }
 
 /// Sends an object an event of a type (its ints and objects as given), delivered this frame.

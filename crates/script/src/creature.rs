@@ -178,11 +178,10 @@ impl Functions<'_> {
         }
         match command {
             714 => {
-                // IsControlled (0x006316D0, Party.md): whether it is in the party's selection.
-                // Only the creature the player controls is kept (party.rs); the others the player
-                // has selected are the interface's.
+                // #34: IsControlled (0x006316D0): in the party's selection, the controlled
+                // creature or any other the player has selected with it (party.rs).
                 let o = m.pop_object()?;
-                m.push(Value::Int((o == crate::party::controlled(self.world)).into()));
+                m.push(Value::Int(crate::party::selection(self.world).contains(&o).into()));
             }
             37 => {
                 let a = m.pop_object()?;

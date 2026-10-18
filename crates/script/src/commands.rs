@@ -122,6 +122,27 @@ fn resource_name(name: &str) -> bool {
         && name.rfind('.').is_some_and(|dot| dot >= 1 && name.len() - dot - 1 <= 3)
 }
 
+/// #34: a move's flag 1, run (as `flags` holds it; CommandMoveToLocation keeps its run in int 0
+/// too).
+pub const FLAG_RUN: usize = 1;
+/// #34: a move's flag 6, given by the player: the click's move sets it (0x006ADF70, for the
+/// controlled creature and each member moved with it), CommandMoveToLocation (559) never (it sets
+/// flags 1 and 10 only); the engine's party follow (follow.rs) leaves such a move alone, where it
+/// retargets its own or a script's (lib-agent-2's party-rules reading).
+pub const FLAG_PLAYER: usize = 6;
+
+impl CommandData {
+    /// Its flag `index`, false where none is given.
+    pub fn flag(&self, index: usize) -> bool {
+        self.flags.get(index).copied().unwrap_or(false)
+    }
+
+    /// Sets its flag `index`, the flags before it kept or false.
+    pub fn set_flag(&mut self, index: usize, value: bool) {
+        put(&mut self.flags, index, false, value);
+    }
+}
+
 fn put<T: Clone>(list: &mut Vec<T>, index: usize, zero: T, value: T) {
     if list.len() <= index {
         list.resize(index + 1, zero);

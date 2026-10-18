@@ -279,7 +279,7 @@ pub fn set_plot_flag(
 
 /// The script functions over the world with the install's scripts and data, for one call; what
 /// the scripts print, logged.
-fn with_functions<T>(
+pub(crate) fn with_functions<T>(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
     cache: &mut ScriptCache,
@@ -325,6 +325,9 @@ pub struct Performer {
     talking: Option<(u32, String)>,
     /// Whether its weapons hang drawn (the drawn state the scripts keep, `weapons_unsheathed`).
     drawn: bool,
+    /// #34: where its move to a location is going, so a move retargeted in place (the party
+    /// follow's, a click's) is found its way again.
+    goal: Option<Vec3>,
     /// Its stances: exploring's pause and walk, and combat's (its combat trees' pause and run, and
     /// the run's ground speed and its cycle's), swapped in as it enters and leaves combat (`stance`).
     pub exploring: Option<Stance>,
@@ -353,6 +356,7 @@ impl Performer {
             using: None,
             talking: None,
             drawn: false,
+            goal: None,
             exploring: None,
             fighting: None,
             in_combat: false,
@@ -1035,10 +1039,50 @@ fn carry_out(
             performer.using = None;
             performer.talking = None;
             walker.turning = None;
+            performer.goal = None;
             walker.path.clear();
             walker.next = 0;
             let pause = performer.pause;
             transitions.play(&mut player, pause, BLEND).repeat();
+        }
+        // #34: a move to a location retargeted in place (the party follow's each 0.5 s, a click's
+        // on a move under way): the same command, its way found again from where it is; none found,
+        // it fails as a move with no way does.
+        if performer.moving
+            && let Some(goal) = performer.goal
+            && let Some(to) = world.0.get(object.0).and_then(|o| {
+                o.current
+                    .as_ref()
+                    .filter(|c| c.kind == MOVE_TO_LOCATION)
+                    .and_then(|c| c.location)
+            })
+            && Vec3::from_array(to.position).truncate().distance(goal.truncate()) > 0.01
+        {
+            let to = Vec3::from_array(to.position);
+            performer.goal = Some(to);
+            match grid
+                .as_ref()
+                .and_then(|g| g.0.find_path(at.translation.truncate(), to.truncate()))
+            {
+                Some(path) if path.len() >= 2 => {
+                    walker.path = path;
+                    walker.next = 1;
+                }
+                Some(_) => {
+                    walker.path.clear();
+                    walker.next = 0;
+                }
+                None => {
+                    performer.moving = false;
+                    performer.goal = None;
+                    walker.path.clear();
+                    walker.next = 0;
+                    world.0.complete(object.0, -4);
+                    let pause = performer.pause;
+                    transitions.play(&mut player, pause, BLEND).repeat();
+                    continue;
+                }
+            }
         }
         // A move is done when its path is walked and the creature has stopped.
         if performer.moving {
@@ -1046,6 +1090,7 @@ fn carry_out(
                 continue;
             }
             performer.moving = false;
+            performer.goal = None;
             if let Some(target) = performer.using.take() {
                 use_placeable(&mut world.0, target, object.0);
             }
@@ -1374,6 +1419,8 @@ fn carry_out(
                     walker.path = path;
                     walker.next = 1;
                     performer.moving = true;
+                    // #34: kept for a retarget in place.
+                    performer.goal = (command.kind == MOVE_TO_LOCATION).then_some(target);
                     if let Some((walk, rate)) = performer.walk {
                         transitions.play(&mut player, walk, BLEND).repeat().set_speed(rate);
                     }
