@@ -22,9 +22,8 @@ pub struct CharacterParts {
     /// The other parts (gloves, boots, the helmet, the neck), skinned to the skeleton's bones by
     /// name.
     pub pieces: Vec<String>,
-    /// Weapons and shields, sheathed: each model, the node it hangs from, and its push along the
-    /// creature's +y (0 but on the back's nodes).
-    pub weapons: Vec<(String, String, f32)>,
+    /// Weapons and shields: each model, and where it hangs sheathed and is held drawn.
+    pub weapons: Vec<WeaponPart>,
     /// The head's morph: its parts' models (those the helmet leaves) and vertices.
     pub head: Option<Morph>,
     /// A morph-less head's tint files by the slots a morph's are in (0 skin, 2 eyes, 3 hair), from
@@ -36,6 +35,18 @@ pub struct CharacterParts {
     pub tints: Vec<(String, String)>,
     /// What could not be resolved, for the log.
     pub notes: Vec<String>,
+}
+
+/// A weapon or shield and its two places: the node it hangs from sheathed and the one it is held
+/// by drawn (weaponparts: Prop10 on the back, Prop01 in the hand), each with its push along the
+/// creature's +y (0 but on the back's nodes).
+#[derive(Clone, Debug)]
+pub struct WeaponPart {
+    pub model: String,
+    pub sheathed: String,
+    pub sheathed_push: f32,
+    pub drawn: String,
+    pub drawn_push: f32,
 }
 
 /// A model's file name for a resolved name: with the level of detail's "_0" where that file is
@@ -176,9 +187,13 @@ fn parts_of(install: &Index, resolved: &Resolved) -> CharacterParts {
     }
     for weapon in &resolved.weapons {
         if let Some(found) = model(&weapon.model, &mut parts) {
-            parts
-                .weapons
-                .push((found, weapon.sheathed.to_ascii_lowercase(), weapon.sheathed_offset));
+            parts.weapons.push(WeaponPart {
+                model: found,
+                sheathed: weapon.sheathed.to_ascii_lowercase(),
+                sheathed_push: weapon.sheathed_offset,
+                drawn: weapon.drawn.to_ascii_lowercase(),
+                drawn_push: weapon.drawn_offset,
+            });
         }
     }
     if parts.skeleton.is_none() {
@@ -273,7 +288,7 @@ mod tests {
             parts
                 .weapons
                 .iter()
-                .any(|(w, node, _)| w == "w_lsw_ls03a_0" && node == "prop10")
+                .any(|w| w.model == "w_lsw_ls03a_0" && w.sheathed == "prop10")
         );
         assert!(parts.head.as_ref().is_some_and(|m| !m.parts.is_empty()));
     }

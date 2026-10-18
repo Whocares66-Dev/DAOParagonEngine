@@ -1918,6 +1918,18 @@ fn spawn_event(world: &mut paragon_script::World, object: u32) {
     });
 }
 
+/// A weapon's holder and its two places: the node and push it hangs at sheathed, and drawn.
+#[derive(Clone, Copy, Debug)]
+pub struct Wielded {
+    pub holder: Entity,
+    pub sheathed: (Entity, Transform),
+    pub drawn: Option<(Entity, Transform)>,
+}
+
+/// A creature's weapons, for drawing and sheathing them.
+#[derive(Component, Clone, Debug)]
+pub struct Weapons(pub Vec<Wielded>);
+
 /// The appearance a creature was drawn with (apr_base's row; 0 for a model alone).
 #[derive(Component)]
 pub struct DrawnAs(pub i32);
@@ -2402,7 +2414,7 @@ fn spawn_creature(
     let mut assembly = Assembly::default();
     let mut appearance = None;
     let mut gender = 1;
-    let mut weapons: Vec<(String, String, f32)> = Vec::new();
+    let mut weapons: Vec<crate::character::WeaponPart> = Vec::new();
     let mut models = vec![file.to_owned()];
     // How many of the models are the body's; the head's parts follow.
     let mut body = usize::MAX;
@@ -2500,28 +2512,55 @@ fn spawn_creature(
         );
     }
     // Weapons, sheathed: each model's tree under the body's prop node it hangs from.
-    for (weapon, prop, push) in &weapons {
-        let Some(&node) = assembly.bones.get(prop) else {
-            warn!("{weapon}: the body has no {prop}");
+    // Each weapon held by a holder under its sheathed node, and moved to its drawn node in combat
+    // (scripting.rs's `stance`).
+    let mut wielded = Vec::new();
+    for weapon in &weapons {
+        let Some(&sheathed) = assembly.bones.get(&weapon.sheathed) else {
+            warn!("{}: the body has no {}", weapon.model, weapon.sheathed);
             continue;
         };
         // The push along the creature's +y, in the node's own frame, a translation only.
-        let turn = assembly
-            .rest
-            .get(prop)
-            .map_or(Quat::IDENTITY, |m| m.to_scale_rotation_translation().1);
-        let node = commands
+        let push = |node: &str, push: f32| {
+            let turn = assembly
+                .rest
+                .get(node)
+                .map_or(Quat::IDENTITY, |m| m.to_scale_rotation_translation().1);
+            Transform::from_translation(turn.inverse() * Vec3::Y * push)
+        };
+        let at_sheathed = push(&weapon.sheathed, weapon.sheathed_push);
+        let holder = commands
             .spawn((
-                Name::new(format!("{weapon} sheathed")),
-                Transform::from_translation(turn.inverse() * Vec3::Y * *push),
+                Name::new(format!("{} held", weapon.model)),
+                at_sheathed,
                 Visibility::default(),
-                ChildOf(node),
+                ChildOf(sheathed),
             ))
             .id();
         let mut own = Assembly::default();
         drawn += spawn_model_tree(
-            loader, commands, bindposes, node, weapon, lighting, None, &mut own, true,
+            loader,
+            commands,
+            bindposes,
+            holder,
+            &weapon.model,
+            lighting,
+            None,
+            &mut own,
+            true,
         );
+        let drawn_at = assembly
+            .bones
+            .get(&weapon.drawn)
+            .map(|&bone| (bone, push(&weapon.drawn, weapon.drawn_push)));
+        wielded.push(Wielded {
+            holder,
+            sheathed: (sheathed, at_sheathed),
+            drawn: drawn_at,
+        });
+    }
+    if !wielded.is_empty() {
+        commands.entity(parent).insert(Weapons(wielded));
     }
     Creature {
         models,

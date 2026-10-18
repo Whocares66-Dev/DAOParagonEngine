@@ -860,6 +860,7 @@ fn die(
 /// the new idle at once; one under way keeps its clip until its command ends. The hero's walk cycle
 /// and pause are walk.rs's (its Walker's), swapped the same way.
 fn stance(
+    mut commands: Commands,
     world: Res<ScriptWorld>,
     mut creatures: Query<(
         &ScriptObject,
@@ -867,9 +868,10 @@ fn stance(
         &mut crate::level::Walker,
         &mut AnimationPlayer,
         &mut AnimationTransitions,
+        Option<&crate::level::Weapons>,
     )>,
 ) {
-    for (object, mut performer, mut walker, mut player, mut transitions) in &mut creatures {
+    for (object, mut performer, mut walker, mut player, mut transitions, weapons) in &mut creatures {
         let Some(o) = world.0.get(object.0) else { continue };
         let fighting = o.state.get("combat_state").copied().unwrap_or(0) != 0 && !o.dead;
         if fighting == performer.in_combat {
@@ -884,6 +886,16 @@ fn stance(
         };
         performer.in_combat = fighting;
         performer.pause = to.pause;
+        // Its weapons drawn into its hands in combat, sheathed out of it (at once: the draw's and
+        // the sheathing's animations are not played yet).
+        for w in weapons.iter().flat_map(|w| &w.0) {
+            let (node, at) = if fighting {
+                w.drawn.unwrap_or(w.sheathed)
+            } else {
+                w.sheathed
+            };
+            commands.entity(w.holder).insert((ChildOf(node), at));
+        }
         if performer.walk.is_some() {
             performer.walk = to.walk;
         }
