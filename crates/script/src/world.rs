@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 
+use crate::events::{EventData, Queued};
 use crate::value::OBJECT_INVALID;
 
 /// An object's type, as `GetObjectType` answers it: script.ldf's `OBJECT_TYPE_*`, one bit each.
@@ -46,6 +47,7 @@ pub struct Locals {
     pub floats: HashMap<String, f32>,
     pub strings: HashMap<String, String>,
     pub objects: HashMap<String, u32>,
+    pub events: HashMap<String, EventData>,
 }
 
 /// One of the game's objects.
@@ -66,12 +68,26 @@ pub struct Object {
     pub locals: Locals,
 }
 
-/// Every object, by id.
+/// What an engine structure's handle stands for.
+#[derive(Clone, Debug)]
+pub enum EngineData {
+    Event(EventData),
+}
+
+/// Every object, by id; the engine structures the scripts hold, by handle; the events waiting.
 #[derive(Debug)]
 pub struct World {
     objects: HashMap<u32, Object>,
     next: u32,
     module: u32,
+    /// The game's time in seconds, which the host moves on.
+    pub now: f64,
+    queue: Vec<(u64, Queued)>,
+    queued: u64,
+    // Handles are never freed yet: a script's stack, a saved action or a local may hold one, and
+    // what holds them is not tracked. Bounded by what the scripts make; to be collected later.
+    engines: HashMap<u64, EngineData>,
+    next_engine: u64,
 }
 
 impl Default for World {
@@ -81,6 +97,11 @@ impl Default for World {
             objects: HashMap::new(),
             next: 2,
             module: OBJECT_INVALID,
+            now: 0.0,
+            queue: Vec::new(),
+            queued: 0,
+            engines: HashMap::new(),
+            next_engine: 1,
         };
         world.module = world.add(ObjectType::Module, "", "", OBJECT_INVALID, [0.0; 3]);
         world
@@ -120,6 +141,40 @@ impl World {
 
     pub fn get_mut(&mut self, id: u32) -> Option<&mut Object> {
         self.objects.get_mut(&id)
+    }
+
+    /// Keeps an engine structure and returns its handle (never 0, the null handle).
+    pub fn keep(&mut self, data: EngineData) -> u64 {
+        let id = self.next_engine;
+        self.next_engine += 1;
+        self.engines.insert(id, data);
+        id
+    }
+
+    pub fn engine(&self, id: u64) -> Option<&EngineData> {
+        self.engines.get(&id)
+    }
+
+    /// Queues an event for its time.
+    pub fn queue(&mut self, queued: Queued) {
+        self.queued += 1;
+        self.queue.push((self.queued, queued));
+    }
+
+    /// How many events wait.
+    pub fn waiting(&self) -> usize {
+        self.queue.len()
+    }
+
+    /// Takes the next event due by now: the earliest, and of those the first queued.
+    pub fn next_due(&mut self) -> Option<Queued> {
+        let (at, _) = self
+            .queue
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, q))| q.at <= self.now)
+            .min_by(|(_, (a, qa)), (_, (b, qb))| qa.at.total_cmp(&qb.at).then(a.cmp(b)))?;
+        Some(self.queue.remove(at).1)
     }
 
     /// The `nth` object (from 0) with a tag, in the order they were added; tags compare without

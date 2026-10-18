@@ -3,22 +3,30 @@
 //! declaration's; a call with another count is an error, not a guess.
 //!
 //! Here so far: printing, conversions, strings, local variables, objects by tag and their
-//! fields, `Random`. Each family is added as the scripts in reach call it.
+//! fields, `Random`, and events. Each family is added as the scripts in reach call it.
 
 use std::sync::Arc;
 
+use crate::events::{EventData, Queued, Scripts, run_event};
 use crate::machine::{Host, Machine};
-use crate::value::{OBJECT_INVALID, Value};
-use crate::world::World;
+use crate::value::{Engine, OBJECT_INVALID, Value};
+use crate::world::{EngineData, World};
 
-/// The script functions over a world, for one script run on behalf of `caller` (`OBJECT_SELF`).
-#[derive(Debug)]
+/// The type byte of an event's handle: ENGINE_STRUCTURE_0 (script.ldf), 0x10 and up as NWN's.
+const EVENT: u8 = 0x10;
+
+/// The script functions over a world, for one script run on behalf of the machine's caller
+/// (`OBJECT_SELF`).
 pub struct Functions<'a> {
     pub world: &'a mut World,
     /// What the printing functions wrote, in order.
     pub log: Vec<String>,
     /// `Random`'s state: xorshift, seeded by the host.
     pub seed: u64,
+    /// The event the script is handling (`GetCurrentEvent`).
+    pub event: Option<EventData>,
+    /// Where `HandleEvent` finds the scripts it runs.
+    pub scripts: Option<&'a mut dyn Scripts>,
 }
 
 impl<'a> Functions<'a> {
@@ -27,6 +35,25 @@ impl<'a> Functions<'a> {
             world,
             log: Vec::new(),
             seed: 0x9E37_79B9_7F4A_7C15,
+            event: None,
+            scripts: None,
+        }
+    }
+
+    /// An event's handle, kept in the world.
+    fn event_value(&mut self, event: EventData) -> Value {
+        let id = self.world.keep(EngineData::Event(event));
+        Value::Engine(Engine { kind: EVENT, id })
+    }
+
+    /// The event a handle on the stack stands for; an empty one for the null handle.
+    fn pop_event(&mut self, m: &mut Machine) -> Result<EventData, String> {
+        match m.pop()? {
+            Value::Engine(Engine { kind: EVENT, id }) => Ok(match self.world.engine(id) {
+                Some(EngineData::Event(e)) => e.clone(),
+                None => EventData::new(0),
+            }),
+            v => Err(format!("an event wanted, {v:?} found")),
         }
     }
 
@@ -45,21 +72,32 @@ impl<'a> Functions<'a> {
 /// The arguments a command takes, by its declaration in script.ldf: None for one not here.
 fn arity(command: u16) -> Option<u8> {
     Some(match command {
-        0 | 2 => 2,             // PrintInteger, PrintString (the value, bPrepend)
-        1 => 4,                 // PrintFloat (fFloat, nWidth, nDecimals, bPrepend)
-        5 => 1,                 // PrintToLog
-        25 => 1,                // Random
-        48..=51 => 1,           // IntToFloat, FloatToInt, IntToString, StringToInt
-        52 => 3,                // FloatToString (fFloat, nWidth, nDecimals)
-        63 | 66 | 69 | 72 => 2, // GetLocalInt, GetLocalFloat, GetLocalString, GetLocalObject
-        64 | 67 | 70 | 73 => 3, // SetLocalInt, SetLocalFloat, SetLocalString, SetLocalObject
-        82 => 2,                // PrintToLogWindow
-        96 => 1,                // GetStringLength
-        141 => 1,               // GetObjectActive
-        206..=209 => 1,         // IsObjectValid, GetObjectType, GetResRef, GetTag
-        211 => 2,               // GetObjectByTag
-        223 => 1,               // GetArea
-        224 => 0,               // GetModule
+        0 | 2 => 2,                 // PrintInteger, PrintString (the value, bPrepend)
+        1 => 4,                     // PrintFloat (fFloat, nWidth, nDecimals, bPrepend)
+        5 => 1,                     // PrintToLog
+        25 => 1,                    // Random
+        48..=51 => 1,               // IntToFloat, FloatToInt, IntToString, StringToInt
+        52 => 3,                    // FloatToString (fFloat, nWidth, nDecimals)
+        63 | 66 | 69 | 72 => 2,     // GetLocalInt, GetLocalFloat, GetLocalString, GetLocalObject
+        64 | 67 | 70 | 73 => 3,     // SetLocalInt, SetLocalFloat, SetLocalString, SetLocalObject
+        82 => 2,                    // PrintToLogWindow
+        96 => 1,                    // GetStringLength
+        141 => 1,                   // GetObjectActive
+        206..=209 => 1,             // IsObjectValid, GetObjectType, GetResRef, GetTag
+        211 => 2,                   // GetObjectByTag
+        84 => 2,                    // GetLocalEvent
+        85 => 3,                    // SetLocalEvent
+        105 => 3,                   // SignalEvent (oObject, evEvent, bProcessImmediate)
+        106 | 107 => 1,             // Event, IsEventValid
+        108 => 0,                   // GetCurrentEvent
+        109 | 111 | 126 => 1,       // GetEventCreator, GetEventType, GetEventTarget
+        110 | 112 => 2,             // SetEventCreator, SetEventType
+        113 | 115 | 117 | 119 => 2, // GetEventInteger, Float, Object, String
+        114 | 116 | 118 | 120 => 3, // SetEventInteger, Float, Object, String
+        121 => 2,                   // HandleEvent (evEvent, rScriptName)
+        128 => 4,                   // DelayEvent (fSeconds, oObject, evEvent, scriptname)
+        223 => 1,                   // GetArea
+        224 => 0,                   // GetModule
         _ => return None,
     })
 }
@@ -198,6 +236,140 @@ impl Host for Functions<'_> {
                 m.push(Value::Object(self.world.get(object).map_or(OBJECT_INVALID, |o| o.area)));
             }
             224 => m.push(Value::Object(self.world.module())),
+            84 => {
+                let object = m.pop_object()?;
+                let name = m.pop_string()?;
+                let e = self
+                    .world
+                    .get(object)
+                    .and_then(|o| o.locals.events.get(&*name))
+                    .cloned()
+                    .unwrap_or_else(|| EventData::new(0));
+                let v = self.event_value(e);
+                m.push(v);
+            }
+            85 => {
+                let object = m.pop_object()?;
+                let name = m.pop_string()?.to_string();
+                let e = self.pop_event(m)?;
+                if let Some(o) = self.world.get_mut(object) {
+                    o.locals.events.insert(name, e);
+                }
+            }
+            105 => {
+                // Queued for now; bProcessImmediate's running it inside the call is not done yet.
+                let object = m.pop_object()?;
+                let mut e = self.pop_event(m)?;
+                m.pop_int()?;
+                e.target = object;
+                let at = self.world.now;
+                self.world.queue(Queued {
+                    at,
+                    event: e,
+                    script: None,
+                });
+            }
+            106 => {
+                let kind = m.pop_int()?;
+                let mut e = EventData::new(kind);
+                e.creator = m.caller;
+                let v = self.event_value(e);
+                m.push(v);
+            }
+            107 => {
+                let e = self.pop_event(m)?;
+                m.push(Value::Int((e.kind != 0).into()));
+            }
+            108 => {
+                let e = self.event.clone().unwrap_or_else(|| EventData::new(0));
+                let v = self.event_value(e);
+                m.push(v);
+            }
+            109 | 111 | 126 => {
+                let e = self.pop_event(m)?;
+                m.push(match command {
+                    109 => Value::Object(e.creator),
+                    111 => Value::Int(e.kind),
+                    _ => Value::Object(e.target),
+                });
+            }
+            110 | 112 => {
+                let mut e = self.pop_event(m)?;
+                let v = m.pop()?;
+                match (command, v) {
+                    (110, Value::Object(o)) => e.creator = o,
+                    (112, Value::Int(k)) => e.kind = k,
+                    (_, v) => return Err(format!("SetEvent ({command}) given {v:?}")),
+                }
+                let v = self.event_value(e);
+                m.push(v);
+            }
+            113 | 115 | 117 | 119 => {
+                let e = self.pop_event(m)?;
+                let index = usize::try_from(m.pop_int()?).unwrap_or(usize::MAX);
+                m.push(match command {
+                    113 => Value::Int(e.ints.get(index).copied().unwrap_or(0)),
+                    115 => Value::Float(e.floats.get(index).copied().unwrap_or(0.0)),
+                    117 => Value::Object(e.objects.get(index).copied().unwrap_or(OBJECT_INVALID)),
+                    _ => text(e.strings.get(index).cloned().unwrap_or_default()),
+                });
+            }
+            114 | 116 | 118 | 120 => {
+                let mut e = self.pop_event(m)?;
+                let index = usize::try_from(m.pop_int()?).map_err(|_| "a negative event index")?;
+                fn put<T: Clone>(list: &mut Vec<T>, index: usize, zero: T, value: T) {
+                    if list.len() <= index {
+                        list.resize(index + 1, zero);
+                    }
+                    list[index] = value;
+                }
+                match (command, m.pop()?) {
+                    (114, Value::Int(v)) => put(&mut e.ints, index, 0, v),
+                    (116, Value::Float(v)) => put(&mut e.floats, index, 0.0, v),
+                    (118, Value::Object(v)) => put(&mut e.objects, index, OBJECT_INVALID, v),
+                    (120, Value::String(v)) => put(&mut e.strings, index, String::new(), v.to_string()),
+                    (_, v) => return Err(format!("SetEvent ({command}) given {v:?}")),
+                }
+                let v = self.event_value(e);
+                m.push(v);
+            }
+            121 => {
+                // The script is a `resource` (R"rules_core"), taken as a string until core says
+                // how Dragon Age keeps one on the stack; empty runs nothing.
+                let e = self.pop_event(m)?;
+                let name = m.pop_string()?;
+                if name.is_empty() {
+                    return Ok(());
+                }
+                let scripts = self
+                    .scripts
+                    .as_deref_mut()
+                    .ok_or("HandleEvent with no scripts to run")?;
+                let script = scripts
+                    .load(&name)
+                    .ok_or_else(|| format!("HandleEvent: no script {name}"))?;
+                let mut inner = Functions {
+                    world: &mut *self.world,
+                    log: Vec::new(),
+                    seed: self.seed,
+                    event: None,
+                    scripts: Some(scripts),
+                };
+                let result = run_event(&mut inner, &script, m.caller, e);
+                self.seed = inner.seed;
+                self.log.append(&mut inner.log);
+                result.map_err(|e| format!("in {e}"))?;
+            }
+            128 => {
+                let seconds = m.pop_float()?;
+                let object = m.pop_object()?;
+                let mut e = self.pop_event(m)?;
+                let script = m.pop_string()?;
+                e.target = object;
+                let at = self.world.now + f64::from(seconds.max(0.0));
+                let script = (!script.is_empty()).then(|| script.to_string());
+                self.world.queue(Queued { at, event: e, script });
+            }
             _ => unreachable!("arity() lists only these"),
         }
         Ok(())
@@ -231,6 +403,7 @@ fn leading_int(s: &str) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::events::dispatch;
     use crate::machine::{Op, Script};
     use crate::world::ObjectType;
 
@@ -292,6 +465,86 @@ mod tests {
             .run(&script, &mut Functions::new(&mut world))
             .unwrap_err();
         assert!(error.what.contains("takes 2"), "{error}");
+    }
+
+    /// Scripts by name, from a table.
+    struct Table(std::collections::HashMap<String, Arc<Script>>);
+
+    impl Scripts for Table {
+        fn load(&mut self, name: &str) -> Option<Arc<Script>> {
+            self.0.get(name).cloned()
+        }
+    }
+
+    #[test]
+    fn events_queued_delayed_and_handled() {
+        let mut world = World::default();
+        let creature = world.add(ObjectType::Creature, "c", "c", world.module(), [0.0; 3]);
+        world.get_mut(creature).unwrap().script = "creature_core".into();
+        // creature_core: print the event's type, then pass it to rules_core.
+        let creature_core = Script::assemble(
+            "creature_core",
+            vec![
+                Op::Const(Value::Int(0)),
+                Op::Action { command: 108, args: 0 },
+                Op::Action { command: 111, args: 1 },
+                Op::Action { command: 50, args: 1 },
+                Op::Action { command: 2, args: 2 },
+                s("rules_core"),
+                Op::Action { command: 108, args: 0 },
+                Op::Action { command: 121, args: 2 },
+                Op::Retn,
+            ],
+        );
+        // rules_core: print the event's integer 0, and on a spawn (3) signal itself event 1001
+        // with DelayEvent 2 s later.
+        let rules_core = Script::assemble(
+            "rules_core",
+            vec![
+                Op::Const(Value::Int(0)),
+                Op::Const(Value::Int(0)),
+                Op::Action { command: 108, args: 0 },
+                Op::Action { command: 113, args: 2 },
+                Op::Action { command: 50, args: 1 },
+                Op::Action { command: 2, args: 2 },
+                Op::Action { command: 108, args: 0 },
+                Op::Action { command: 111, args: 1 },
+                Op::Const(Value::Int(3)),
+                Op::Equal(crate::machine::Pair::IntInt),
+                Op::Jz(36),
+                s(""),
+                Op::Const(Value::Int(1001)),
+                Op::Action { command: 106, args: 1 },
+                Op::Const(Value::Object(0)),
+                Op::Const(Value::Float(2.0)),
+                Op::Action { command: 128, args: 4 },
+                Op::Retn,
+            ],
+        );
+        let mut scripts = Table(
+            [("creature_core", creature_core), ("rules_core", rules_core)]
+                .into_iter()
+                .map(|(n, s)| (n.to_owned(), Arc::new(s)))
+                .collect(),
+        );
+        let mut spawn = EventData::new(3);
+        spawn.target = creature;
+        spawn.ints = vec![7];
+        world.queue(Queued {
+            at: 0.0,
+            event: spawn,
+            script: None,
+        });
+        let done = dispatch(&mut world, &mut scripts);
+        assert!(done.ran.iter().all(|r| r.3.is_ok()), "{:?}", done.ran);
+        assert_eq!(done.log, ["3", "7"]);
+        assert_eq!(world.waiting(), 1);
+        // Not yet due; then due two seconds on.
+        assert!(dispatch(&mut world, &mut scripts).ran.is_empty());
+        world.now = 2.0;
+        let done = dispatch(&mut world, &mut scripts);
+        assert_eq!(done.log, ["1001", "0"]);
+        assert_eq!(world.waiting(), 0);
     }
 
     #[test]

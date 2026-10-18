@@ -13,11 +13,13 @@
 //! The instructions come from core's decoder through the shim; [`Script::assemble`] lays out
 //! instructions by hand, for tests.
 
+mod events;
 mod functions;
 mod machine;
 mod value;
 mod world;
 
+pub use events::{Dispatched, EventData, Queued, Scripts, dispatch, run_event};
 pub use functions::Functions;
 pub use machine::{Error, Host, Instruction, Machine, Op, Pair, SavedState, Script};
 pub use value::{Engine, Kind, OBJECT_INVALID, Value};
