@@ -116,7 +116,7 @@ fn change_area(world: &mut World) {
     {
         let mut script = world.resource_mut::<ScriptWorld>();
         let hero = script.0.hero();
-        let arrival = start.map(|(at, turn)| (at, turn));
+        let arrival = start;
         if let Some((area, at, turn)) = script.0.get(hero).map(|h| {
             let (at, turn) = arrival.unwrap_or((Vec3::from_array(h.position), Quat::IDENTITY));
             (h.area, at, turn)
