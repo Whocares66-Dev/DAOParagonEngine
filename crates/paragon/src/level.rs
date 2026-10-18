@@ -2010,6 +2010,14 @@ pub fn spawn_area(
         // The walk cycle, for the moves its commands ask (the humanoid walk; a creature's own walk
         // by its movement tree is not looked up yet), kept apart from the animations by row.
         let walk = make("mov.walkf.ani".to_owned());
+        // S5: the swings of its attack commands (scripting.rs), anim_combat's Attack v1 and Miss
+        // v1; the rows the engine picks by the results (0x0069F530) are not read yet.
+        for id in crate::scripting::SWINGS {
+            if let Some(made) = clip_of(id).and_then(&mut make) {
+                chosen.push(made);
+                ids.push(id);
+            }
+        }
         let mut actions = Vec::new();
         if ambient_on {
             for (id, times) in crate::ambient::actions(&install.0, pattern) {
@@ -2047,6 +2055,14 @@ pub fn spawn_area(
                 o.script = t.script;
                 o.locals = t.locals;
                 o.state.extend(t.state);
+                // Its perception range: ranges.gda's PrimaryRange at its PerceptionClass (the
+                // script crate's default where it has none).
+                if let Some(range) = t
+                    .perception_class
+                    .and_then(|c| install.0.worksheet_cell(134, c, "PrimaryRange").ok()?.number())
+                {
+                    o.creature.perception_range = range as f32;
+                }
             }
             for (name, value) in &placed.vars {
                 o.locals.ints.insert(name.clone(), *value as i32);

@@ -47,8 +47,14 @@ pub struct CreatureData {
     pub threat: Vec<(u32, f32)>,
     /// When each ability's cooldown ends (the world's time), by ability and its item's tag.
     pub cooldowns: HashMap<(i32, String), f64>,
-    /// Its perception list: what `TriggerPerception` added, in order.
+    /// Its perception list, in the order perceived (perception.rs, `TriggerPerception`).
     pub perceived: Vec<u32>,
+    /// Whether each one perceived was hostile when last announced (APPEAR), so a change of
+    /// hostility is announced again (perception.rs).
+    pub announced: HashMap<u32, bool>,
+    /// How far it perceives newcomers, in metres; 0 for perception.rs's default (the engine's
+    /// source of the value is not read). The host sets it.
+    pub perception_range: f32,
     /// Its tactics by index, how many it may have, its preset and the presets added it.
     pub tactics: BTreeMap<i32, Tactic>,
     pub num_tactics: i32,
@@ -61,6 +67,8 @@ pub struct CreatureData {
     pub heartbeat: Option<f32>,
     /// Its rank in each class, as `SetClassRank` set it (creature.rs), by class.
     pub class_ranks: HashMap<i32, i32>,
+    /// Its attack's record: the swing's results, times and damage effects (attack.rs).
+    pub attack: crate::attack::AttackRecord,
 }
 
 /// An object's property of a value type, as the engine gives it: as set; else a total the base
@@ -259,9 +267,8 @@ impl Functions<'_> {
                 }
             }
 
-            // Perception: the engine's perception rings are not simulated, so a creature's
-            // perception list holds only what TriggerPerception put there (the host may add
-            // more as it sees fit). GetNearestObject*'s nCheckPerceived is not read against it
+            // Perception: the list is kept by perception.rs's update (the host calls it) and
+            // TriggerPerception. GetNearestObject*'s nCheckPerceived is not read against it
             // (creature.rs: every object counts as perceived there).
             170 => {
                 let a = m.pop_object()?;
@@ -287,8 +294,9 @@ impl Functions<'_> {
                 m.push(Value::Int(yes.into()));
             }
             166 => {
-                // Perceived if alive, not itself, in its area and within the visual radius. The
-                // engine's perception event (EVENT_TYPE_PERCEPTION_APPEAR) is not raised.
+                // Perceived if alive, not itself, in its area and within the visual radius; one
+                // newly perceived is announced with EVENT_TYPE_PERCEPTION_APPEAR, as the update
+                // announces it (inferred: the engine's TriggerPerception is not read).
                 let a = m.pop_object()?;
                 let b = m.pop_object()?;
                 let seen = match (self.world.get(a), self.world.get(b)) {
@@ -298,11 +306,8 @@ impl Functions<'_> {
                     }
                     _ => false,
                 };
-                if seen
-                    && let Some(c) = self.creature_data_mut(a)
-                    && !c.perceived.contains(&b)
-                {
-                    c.perceived.push(b);
+                if seen {
+                    crate::perception::appear(self.world, a, b);
                 }
                 m.push(Value::Int(seen.into()));
             }
@@ -322,6 +327,7 @@ impl Functions<'_> {
                 let o = m.pop_object()?;
                 if let Some(c) = self.creature_data_mut(o) {
                     c.perceived.clear();
+                    c.announced.clear();
                 }
             }
 
@@ -586,11 +592,10 @@ impl Functions<'_> {
             }
 
             // Combat and animation not played yet: their arguments taken, nothing done.
-            // SetBodybagDecayDelay, SpawnBodyBag, SetAttackDuration, SetAimLoopDuration,
-            // SetAttackResult (with its two damage effects), PlayAdditiveAnimation,
+            // SetBodybagDecayDelay, SpawnBodyBag, PlayAdditiveAnimation,
             // SetAbilityResult (61 shipped scripts report an ability's resistance check and
             // projectile target to the engine with it; abilities are not played yet).
-            698 | 672 | 353 | 394 | 691 | 196 | 715 => {
+            698 | 672 | 196 | 715 => {
                 for _ in 0..arity(command).expect("listed") {
                     m.pop()?;
                 }
@@ -620,8 +625,8 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         // SetMaxHealth, SetCreatureMana, SetCreatureStamina, GetThreatEnemy, GetThreatValueBy*,
         // ClearEnemyThreat, IsPerceiving, TriggerPerception, GetPerceivedCreatureList,
         // IsAbilityAvailable, GetConditionedAbilities, Set/AddTacticPresetID, the tactic getters,
-        // SwitchWeaponSet, SetBodybagDecayDelay, SpawnBodyBag, SetAttackDuration,
-        // SetAimLoopDuration
+        // SwitchWeaponSet, SetBodybagDecayDelay, SpawnBodyBag (SetAttackDuration and
+        // SetAimLoopDuration are attack.rs's)
         236
         | 243
         | 239
@@ -642,15 +647,13 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         | 374
         | 273
         | 698
-        | 672
-        | 353
-        | 394 => 2,
+        | 672 => 2,
         // GetCreatureAttribute, UpdateThreatTable, GetRemainingCooldown, GetAbilityCount,
         // SetNumTactics, SetAppearanceType, PlayAdditiveAnimation
         248 | 204 | 195 | 615 | 773 | 178 | 196 => 3,
         859 => 3,       // GetAbilityList, not in script.ldf (the exe's registration)
         741 | 194 => 4, // UpdateCreatureProperty, SetCooldown
-        205 | 691 => 5, // GetCreaturesInMeleeRing, SetAttackResult
+        205 => 5,       // GetCreaturesInMeleeRing (SetAttackResult is attack.rs's)
         319 => 7,       // SetTacticEntry
         _ => return None,
     })

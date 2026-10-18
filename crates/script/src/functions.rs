@@ -72,6 +72,17 @@ impl<'a> Functions<'a> {
         result.map_err(|e| format!("in {e}"))
     }
 
+    /// Runs an event at once on an object's own event script, as the engine's
+    /// `CCObject::RunEventScript` does (APPLY_EFFECT, REMOVE_EFFECT, COMMAND_PENDING): not queued,
+    /// the object its OBJECT_SELF. An object with no script runs nothing.
+    pub fn run_on_object(&mut self, object: u32, mut e: EventData) -> Result<(), String> {
+        let name = self.world.get(object).map(|o| o.script.clone()).unwrap_or_default();
+        if e.target == crate::value::OBJECT_INVALID {
+            e.target = object;
+        }
+        self.handle_event(object, e, &name)
+    }
+
     pub(crate) fn event_value(&mut self, event: EventData) -> Value {
         let id = self.world.keep(EngineData::Event(event));
         Value::Engine(Engine { kind: EVENT, id })
@@ -147,6 +158,7 @@ fn arity(command: u16) -> Option<u8> {
 /// `tests/ldf.rs`.
 pub fn arity_of(command: u16) -> Option<u8> {
     arity(command)
+        .or_else(|| crate::attack::arity(command))
         .or_else(|| crate::commands::arity(command))
         .or_else(|| crate::game::arity(command))
         .or_else(|| crate::creature::arity(command))
@@ -175,6 +187,9 @@ impl Host for Functions<'_> {
             return Err(format!(
                 "script function {command} takes {wanted} arguments, given {args}"
             ));
+        }
+        if crate::attack::arity(command).is_some() {
+            return self.attack_function(m, command);
         }
         if crate::commands::arity(command).is_some() {
             return self.command_function(m, command);

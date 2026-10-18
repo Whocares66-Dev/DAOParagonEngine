@@ -135,7 +135,8 @@ pub struct World {
     module: u32,
     /// The game's time in seconds, which the host moves on.
     pub now: f64,
-    queue: Vec<(u64, Queued)>,
+    /// The events waiting: the order queued, the object each is delivered to, the event.
+    queue: Vec<(u64, u32, Queued)>,
     queued: u64,
     // Handles are never freed yet: a script's stack, a saved action or a local may hold one, and
     // what holds them is not tracked. Bounded by what the scripts make; to be collected later.
@@ -173,6 +174,14 @@ pub struct World {
     pub plot_actions: crate::objects::PlotActions,
     /// Who the player controls and who follows outside the party (party.rs).
     pub party_state: crate::party::PartyData,
+    /// The effect events being run at once (effects.rs): the applied effect's validity, the
+    /// effects being removed, how deep.
+    pub(crate) effect_events: crate::effects::Running,
+    /// Creatures a death effect took, for the host to play their death (effects.rs): the
+    /// creature, its killer and when. A host playing the death animation takes its entry out and
+    /// calls `finish_death` when it ends; one left here is finished by `expire_effects` after
+    /// `effects::DEATH_DELAY`.
+    pub dying: Vec<(u32, u32, f64)>,
 }
 
 impl Default for World {
@@ -201,6 +210,8 @@ impl Default for World {
             area_transition: None,
             plot_actions: Default::default(),
             party_state: Default::default(),
+            effect_events: Default::default(),
+            dying: Vec::new(),
         };
         world.module = world.add(ObjectType::Module, "", "", OBJECT_INVALID, [0.0; 3]);
         // The hero (the player's creature, tag "player") and the party, which exist from the
@@ -361,10 +372,18 @@ impl World {
         self.engines.get(&id)
     }
 
-    /// Queues an event for its time.
+    /// Queues an event for its time, delivered to its target.
     pub fn queue(&mut self, queued: Queued) {
+        let to = queued.event.target;
+        self.queue_to(to, queued);
+    }
+
+    /// Queues an event for its time, delivered to `to` whatever its target field holds, as the
+    /// engine's `AIMaster::AddEventDeltaTime` takes the object to run it apart from the event
+    /// (PERCEPTION_APPEAR and ATTACK_IMPACT name another object as their target).
+    pub fn queue_to(&mut self, to: u32, queued: Queued) {
         self.queued += 1;
-        self.queue.push((self.queued, queued));
+        self.queue.push((self.queued, to, queued));
     }
 
     /// How many events wait.
@@ -396,14 +415,20 @@ impl World {
     /// Takes the next event due by now: the earliest, and of those the first queued. The
     /// objects due to be destroyed go first.
     pub fn next_due(&mut self) -> Option<Queued> {
+        self.next_due_to().map(|(_, q)| q)
+    }
+
+    /// The next event due, as `next_due`, with the object it is delivered to.
+    pub fn next_due_to(&mut self) -> Option<(u32, Queued)> {
         self.destroy_due();
         let (at, _) = self
             .queue
             .iter()
             .enumerate()
-            .filter(|(_, (_, q))| q.at <= self.now)
-            .min_by(|(_, (a, qa)), (_, (b, qb))| qa.at.total_cmp(&qb.at).then(a.cmp(b)))?;
-        Some(self.queue.remove(at).1)
+            .filter(|(_, (_, _, q))| q.at <= self.now)
+            .min_by(|(_, (a, _, qa)), (_, (b, _, qb))| qa.at.total_cmp(&qb.at).then(a.cmp(b)))?;
+        let (_, to, queued) = self.queue.remove(at);
+        Some((to, queued))
     }
 
     /// The `nth` object (from 0) with a tag, in the order they were added; tags compare without

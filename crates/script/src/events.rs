@@ -23,6 +23,9 @@ pub struct EventData {
     pub strings: Vec<String>,
     pub locations: Vec<crate::commands::Location>,
     pub resources: Vec<String>,
+    /// Its effects: an APPLY_EFFECT or REMOVE_EFFECT event's effect is effect 0
+    /// (`GetCurrentEffect`, effects.rs).
+    pub effects: Vec<crate::effects::EffectData>,
 }
 
 impl EventData {
@@ -81,8 +84,9 @@ pub fn dispatch(world: &mut World, scripts: &mut dyn Scripts, data: Option<&dyn 
     let mut done = Dispatched::default();
     // Bounded, so a script that signals itself each time cannot hold the frame.
     for _ in 0..10_000 {
-        let Some(queued) = world.next_due() else { break };
-        let target = queued.event.target;
+        let Some((target, queued)) = world.next_due_to() else {
+            break;
+        };
         let kind = queued.event.kind;
         // An event type its object has switched off (EnablevEvent) is not sent; who listens to the
         // target's events of the type (RegisterEventListener) is sent it too, after (the order

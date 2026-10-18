@@ -11,7 +11,7 @@
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_script::{
-    CommandData, JUMP_TO_LOCATION, JUMP_TO_OBJECT, MOVE_AWAY_FROM_OBJECT, MOVE_TO_LOCATION, MOVE_TO_OBJECT,
+    ATTACK, CommandData, JUMP_TO_LOCATION, JUMP_TO_OBJECT, MOVE_AWAY_FROM_OBJECT, MOVE_TO_LOCATION, MOVE_TO_OBJECT,
     MOVE_TO_POINTS, PLAY_ANIMATION, SHEATHING, START_CONVERSATION, SUCCESSFUL, SWITCH_WEAPON_SETS, TURN, WAIT, World,
 };
 use std::cell::RefCell;
@@ -203,6 +203,8 @@ pub struct Performer {
     until: Option<f32>,
     /// Whether what it is doing is a move along its walker's path, done when the path is.
     moving: bool,
+    /// Its attack command under way (S5, `Attacking::carry_out`).
+    attack: Option<AttackState>,
 }
 
 impl Performer {
@@ -213,6 +215,7 @@ impl Performer {
             walk: None,
             until: None,
             moving: false,
+            attack: None,
         }
     }
 }
@@ -457,6 +460,10 @@ fn run_scripts(
     talks: Option<Res<crate::dialogue::Talks>>,
 ) {
     world.0.now = time.elapsed_secs_f64();
+    // Perception, each frame while exploring or fighting, over the places places_to_world mirrored
+    // last frame: what each creature perceives, APPEAR and DISAPPEAR queued for this dispatch.
+    // Line of sight is answered yes: the level's ray test isn't wired; the host can give it later.
+    paragon_script::perceive(&mut world.0, &|_, _, _| true);
     let mut scripts = InstallScripts {
         install: &install.0,
         cache: &mut cache.0,
@@ -464,6 +471,15 @@ fn run_scripts(
     let data = InstallData::new(&install.0, talks.as_deref());
     let done = paragon_script::dispatch(&mut world.0, &mut scripts, Some(&data));
     for line in done.log {
+        info!("script: {line}");
+    }
+    // The temporary effects whose time is up, each with its REMOVE_EFFECT, and the deaths left to
+    // the default (no death animation is played yet): the host's to ask for each frame.
+    let mut functions = paragon_script::Functions::new(&mut world.0);
+    functions.scripts = Some(&mut scripts);
+    functions.data = Some(&data);
+    paragon_script::expire_effects(&mut functions);
+    for line in functions.log.drain(..) {
         info!("script: {line}");
     }
     for (name, target, kind, result) in done.ran {
@@ -480,10 +496,14 @@ fn run_scripts(
 
 /// Each creature's current command carried out: ended when its time is up (and the next taken),
 /// begun when there is one and nothing under way.
+#[allow(clippy::too_many_arguments)]
 fn carry_out(
     time: Res<Time>,
     grid: Option<Res<crate::walk::Grid>>,
     mut world: ResMut<ScriptWorld>,
+    install: Res<crate::level::Install>,
+    mut cache: ResMut<ScriptCache>,
+    talks: Option<Res<crate::dialogue::Talks>>,
     mut creatures: Query<(
         &ScriptObject,
         &mut Performer,
@@ -499,6 +519,28 @@ fn carry_out(
     let now = time.elapsed_secs();
     let trace = std::env::var_os("PARAGON_SCRIPT_TRACE").is_some();
     for (object, mut performer, mut player, mut transitions, mut at, mut walker) in &mut creatures {
+        // S5: an attack under way goes on.
+        if performer.attack.is_some() {
+            let mut attack = Attacking {
+                now,
+                grid: grid.as_deref(),
+                world: &mut world,
+                install: &install.0,
+                cache: &mut cache,
+                talks: talks.as_deref(),
+                trace: &mut trace_lines,
+                log: trace,
+            };
+            let mut body = Body {
+                performer: &mut performer,
+                player: &mut player,
+                transitions: &mut transitions,
+                at: &at,
+                walker: &mut walker,
+            };
+            attack.carry_out(object.0, &mut body);
+            continue;
+        }
         // A move is done when its path is walked and the creature has stopped.
         if performer.moving {
             if walker.next < walker.path.len() || walker.speed > 0.01 {
@@ -538,6 +580,44 @@ fn carry_out(
                 "{now:.2} s: object {} begins command {} {:?} {:?}",
                 object.0, command.kind, command.ints, command.floats
             );
+        }
+        // S5: an attack, begun here and carried out each frame by `Attacking::carry_out`.
+        if command.kind == ATTACK {
+            let target = command
+                .objects
+                .first()
+                .copied()
+                .unwrap_or(paragon_script::OBJECT_INVALID);
+            let reach = with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
+                paragon_script::reach(f, object.0, target)
+            });
+            performer.attack = Some(AttackState {
+                command: command.id,
+                target,
+                reach,
+                started: now,
+                goal: None,
+                swing: None,
+            });
+            let mut attack = Attacking {
+                now,
+                grid: grid.as_deref(),
+                world: &mut world,
+                install: &install.0,
+                cache: &mut cache,
+                talks: talks.as_deref(),
+                trace: &mut trace_lines,
+                log: trace,
+            };
+            let mut body = Body {
+                performer: &mut performer,
+                player: &mut player,
+                transitions: &mut transitions,
+                at: &at,
+                walker: &mut walker,
+            };
+            attack.carry_out(object.0, &mut body);
+            continue;
         }
         // A conversation: the dialog named, else the target's own, its owner the one whose it is.
         if command.kind == START_CONVERSATION {
@@ -677,6 +757,237 @@ fn carry_out(
             }
             None => world.0.complete(object.0, FAILED),
         }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// S5: the attack command (DAOLib dev/COMBAT.md, "The attack command"; dev/TURN_BASED.md, "How
+// close a melee attack strikes from"). One command is one swing: the attacker walks into reach
+// of its target, turns to face it, the scripts resolve the blow in COMMAND_PENDING
+// (`paragon_script::attack_pending`), the swing plays, its impact sends the attacker
+// ATTACK_IMPACT per hand (`paragon_script::attack_impact`), and the command ends with
+// COMMAND_SUCCESSFUL, after which the AI queues the next. Stand-ins, each marked below: every
+// attacker is melee (a ranged weapon's bitm_base Range needs items, which Paragon does not equip
+// yet); reach is the distance between centres alone (the engine's place on the target's melee
+// ring, within 1.25 m of which the attacker must also stand, is not kept); the turn to face is at
+// once (the engine turns to within a degree); the swing is anim_combat's Attack v1 or Miss v1 (the
+// engine's pick by the results, 0x0069F530, is not read); and the impact comes at a fixed
+// fraction of the swing (the engine's is the clip's animation event 1, which Paragon's clips do
+// not carry yet).
+// ---------------------------------------------------------------------------------------------
+
+/// anim_combat's Attack v1 and Miss v1: the swings an attack plays, for a hit and a miss.
+const ATTACK_SWING: i32 = 107;
+const MISS_SWING: i32 = 105;
+/// The swings a creature is given clips for (level.rs).
+pub const SWINGS: [i32; 2] = [ATTACK_SWING, MISS_SWING];
+/// A swing's length when neither the scripts (SetAttackDuration) nor a clip gives one.
+const SWING_SECONDS: f32 = 1.5;
+/// Stand-in: the impact at this fraction of the swing (the engine's is the clip's event 1).
+const IMPACT_AT: f32 = 0.5;
+/// How far the target may move from where the approach was walking before a new path is found.
+const REPATH: f32 = 0.5;
+/// How long an approach may take before it fails as `COMMAND_FAILED_TIMEOUT` (-10; the engine's
+/// limit is not read).
+const APPROACH_SECONDS: f32 = 30.0;
+const TIMEOUT: i32 = -10;
+/// `COMMAND_FAILED_INVALID_PATH`.
+const NO_PATH: i32 = -4;
+
+/// A creature's attack command under way.
+struct AttackState {
+    /// The command's id, to see it has not been cleared under the attack.
+    command: u64,
+    target: u32,
+    /// The distance between centres it strikes from (`paragon_script::reach`).
+    reach: f32,
+    started: f32,
+    /// Where the approach is walking to (the target's place when the path was found).
+    goal: Option<Vec2>,
+    swing: Option<SwingState>,
+}
+
+/// The swing played: the scripts' results, when it lands and when it ends.
+struct SwingState {
+    swing: paragon_script::Swing,
+    impact_at: f32,
+    impacted: bool,
+    until: f32,
+}
+
+/// What an attack needs of the frame besides the attacker's own components.
+struct Attacking<'a> {
+    now: f32,
+    grid: Option<&'a crate::walk::Grid>,
+    world: &'a mut ScriptWorld,
+    install: &'a daolib_sys::Index,
+    cache: &'a mut ScriptCache,
+    talks: Option<&'a crate::dialogue::Talks>,
+    trace: &'a mut ScriptTrace,
+    log: bool,
+}
+
+impl Attacking<'_> {
+    fn say(&mut self, line: String) {
+        if self.log {
+            info!("{line}");
+        }
+        self.trace.push(line);
+    }
+
+    /// The attack ends with a status: the command completed (if it is still the one under way),
+    /// the creature stopped and standing.
+    fn end(&mut self, object: u32, status: i32, body: &mut Body<'_>) {
+        let command = body.performer.attack.take().map(|a| a.command);
+        let current = self.world.0.get(object).and_then(|o| o.current.as_ref()).map(|c| c.id);
+        if command.is_some() && command == current {
+            self.world.0.complete(object, status);
+        }
+        body.stand();
+        let now = self.now;
+        self.say(format!("{now:.2} s: object {object} ends its attack: {status}"));
+    }
+
+    /// One frame of a creature's attack: its approach, its swing, or its end.
+    fn carry_out(&mut self, object: u32, body: &mut Body<'_>) {
+        let now = self.now;
+        let Some(state) = body.performer.attack.as_mut() else {
+            return;
+        };
+        let target = state.target;
+        // Cleared under it (ClearAllCommands, a deathblow put in front): nothing more to do.
+        let current = self.world.0.get(object).and_then(|o| o.current.as_ref()).map(|c| c.id);
+        if current != Some(state.command) {
+            body.performer.attack = None;
+            body.stand();
+            self.say(format!("{now:.2} s: object {object}'s attack is cleared"));
+            return;
+        }
+        // The swing: its impact (stand-in: at a fixed fraction of it), then its end.
+        if let Some(s) = state.swing.as_mut() {
+            if !s.impacted && now >= s.impact_at {
+                s.impacted = true;
+                paragon_script::attack_impact(&mut self.world.0, object, target, &s.swing);
+                let results: Vec<i32> = s.swing.hands.iter().map(|h| h.result).collect();
+                self.say(format!("{now:.2} s: object {object} strikes {target}: {results:?}"));
+            }
+            if now >= s.until {
+                self.end(object, SUCCESSFUL, body);
+            }
+            return;
+        }
+        // The target gone or dead: COMMAND_FAILED_TARGET_DESTROYED.
+        let Some(there) = self
+            .world
+            .0
+            .get(target)
+            .filter(|o| !o.dead)
+            .map(|o| Vec3::from_array(o.position))
+        else {
+            self.end(object, paragon_script::TARGET_DESTROYED, body);
+            return;
+        };
+        let here = body.at.translation;
+        // The approach: toward the target over the grid until within reach, found again when the
+        // target has moved from where it was or the path is walked. Stand-in: every attacker is
+        // melee (ranged weapons need items), and the melee ring's place is not kept.
+        if here.distance(there) > state.reach {
+            if now - state.started > APPROACH_SECONDS {
+                self.end(object, TIMEOUT, body);
+                return;
+            }
+            let walked = body.walker.next >= body.walker.path.len();
+            let moved = state.goal.is_none_or(|g| g.distance(there.truncate()) > REPATH);
+            if walked || moved {
+                let path = self.grid.and_then(|g| g.0.find_path(here.truncate(), there.truncate()));
+                match path {
+                    Some(path) if path.len() >= 2 => {
+                        if state.goal.is_none()
+                            && let Some((walk, rate)) = body.performer.walk
+                        {
+                            body.transitions.play(body.player, walk, BLEND).repeat().set_speed(rate);
+                        }
+                        state.goal = Some(there.truncate());
+                        body.walker.path = path;
+                        body.walker.next = 1;
+                    }
+                    _ => self.end(object, NO_PATH, body),
+                }
+            }
+            return;
+        }
+        // In reach: stop, face the target (stand-in: at once), and let the scripts resolve the
+        // blow.
+        body.walker.path.clear();
+        body.walker.next = 0;
+        let way = there.truncate() - here.truncate();
+        if way.length_squared() > 1e-6 {
+            body.walker.facing = f32::atan2(-way.x, way.y);
+        }
+        let resolved = with_functions(self.world, self.install, self.cache, self.talks, |f| {
+            paragon_script::attack_pending(f, object, target)
+        });
+        let swing = match resolved {
+            Ok(swing) => swing,
+            Err(status) => {
+                self.end(object, status, body);
+                return;
+            }
+        };
+        // The swing's clip (stand-in: Attack v1, or Miss v1 when every hand misses) and length:
+        // the scripts' SetAttackDuration for a humanoid (taken as armed: weapons are not equipped
+        // yet), else the clip's own less a fifth, else a default.
+        let row = if swing.missed() { MISS_SWING } else { ATTACK_SWING };
+        let clips = &body.performer.clips;
+        let clip = clips.get(&row).or_else(|| clips.get(&ATTACK_SWING)).copied();
+        let humanoid = self
+            .world
+            .0
+            .get(object)
+            .and_then(|o| o.state.get("humanoid"))
+            .is_some_and(|h| *h != 0);
+        let seconds = match (swing.duration.filter(|d| *d > 0.0), clip) {
+            (Some(d), _) if humanoid => d,
+            (_, Some((_, length))) => length * 0.8,
+            (Some(d), None) => d,
+            (None, None) => SWING_SECONDS,
+        };
+        let pause = body.performer.pause;
+        match clip {
+            Some((node, _)) => _ = body.transitions.play(body.player, node, BLEND),
+            None => _ = body.transitions.play(body.player, pause, BLEND).repeat(),
+        }
+        let results: Vec<i32> = swing.hands.iter().map(|h| h.result).collect();
+        self.say(format!(
+            "{now:.2} s: object {object} swings at {target}: {results:?} for {seconds:.2} s"
+        ));
+        if let Some(state) = body.performer.attack.as_mut() {
+            state.swing = Some(SwingState {
+                swing,
+                impact_at: now + seconds * IMPACT_AT,
+                impacted: false,
+                until: now + seconds,
+            });
+        }
+    }
+}
+
+/// An attacker's own components for the frame.
+struct Body<'a> {
+    performer: &'a mut Performer,
+    player: &'a mut AnimationPlayer,
+    transitions: &'a mut AnimationTransitions,
+    at: &'a Transform,
+    walker: &'a mut crate::level::Walker,
+}
+
+impl Body<'_> {
+    /// Stopped where it is, its pause playing.
+    fn stand(&mut self) {
+        self.walker.path.clear();
+        self.walker.next = 0;
+        let pause = self.performer.pause;
+        self.transitions.play(self.player, pause, BLEND).repeat();
     }
 }
 

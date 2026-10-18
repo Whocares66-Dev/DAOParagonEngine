@@ -241,16 +241,13 @@ impl Functions<'_> {
                 m.push(Value::Array(OBJECTS, ids.into_iter().map(Value::Object).collect()));
             }
             468 => {
-                // By their groups, as GetGroupHostility.
+                // By their groups, as GetGroupHostility, unless the target's reaction is
+                // overridden (SetReactionOverride): the same answer perception takes.
                 let a = m.pop_object()?;
                 let b = m.pop_object()?;
-                let hostile = match (self.world.get(a), self.world.get(b)) {
-                    (Some(a), Some(b)) => self.world.hostile(
-                        a.state.get("group").copied().unwrap_or(0),
-                        b.state.get("group").copied().unwrap_or(0),
-                    ),
-                    _ => false,
-                };
+                let hostile = self.world.get(a).is_some()
+                    && self.world.get(b).is_some()
+                    && crate::combat::hostile_to(self.world, a, b);
                 m.push(Value::Int(hostile.into()));
             }
             214 => {

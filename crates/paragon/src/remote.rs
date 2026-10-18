@@ -158,7 +158,8 @@ fn creatures(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
 }
 
 /// Gives a creature a command, as a script's AddCommand: `move` or `jump` to `to` (game x, y),
-/// `turn` to `facing`, `play` an `animation` (`loops`), `wait` `seconds`; `clear` first if asked.
+/// `turn` to `facing`, `play` an `animation` (`loops`), `wait` `seconds`, `attack` the creature
+/// tagged `target` (S5: one swing, as CommandAttack); `clear` first if asked.
 fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let tag = param(&params, "tag")
         .and_then(Value::as_str)
@@ -166,6 +167,12 @@ fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let object = object_of(world, tag)?;
     let kind = param(&params, "kind").and_then(Value::as_str).unwrap_or("");
     let num = |name: &str| param(&params, name).and_then(Value::as_f64);
+    // S5: the attack's target, by its tag.
+    let target = match (kind, param(&params, "target").and_then(Value::as_str)) {
+        ("attack", Some(t)) => Some(object_of(world, t)?),
+        ("attack", None) => return Err(bad("attack wants a target (a tag)")),
+        _ => None,
+    };
     let script = &mut world.resource_mut::<ScriptWorld>().0;
     let area = script.get(object).map_or(0, |o| o.area);
     let place = || {
@@ -206,7 +213,18 @@ fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
             floats: vec![num("seconds").unwrap_or(1.0) as f32],
             ..CommandData::default()
         },
-        other => return Err(bad(format!("no command kind {other:?}: move, jump, turn, play, wait"))),
+        // S5: CommandAttack(target, bForced 0).
+        "attack" => CommandData {
+            kind: paragon_script::ATTACK,
+            ints: vec![0],
+            objects: target.into_iter().collect(),
+            ..CommandData::default()
+        },
+        other => {
+            return Err(bad(format!(
+                "no command kind {other:?}: move, jump, turn, play, wait, attack"
+            )));
+        }
     };
     if param(&params, "clear").and_then(Value::as_bool).unwrap_or(false)
         && let Some(o) = script.get_mut(object)
