@@ -1510,10 +1510,9 @@ fn spawn_creature(
 /// What the area places, on its level: its placeables by their models and its active creatures
 /// assembled from their templates, each where the area puts it and turned as it says, in the
 /// level's (the game's) space. A humanoid stands in the humanoid blend tree's "pause", the rest
-/// every animation returns to: mh_m.p.ani, looped (lib-agent-2: apr_base's ModelTree is
-/// humanoid.anb, its node "pause" that clip; female clips exist only where they differ). The
-/// overlay tree's head and eyes (mh_o.headmid) and the engine's idle twitches are not layered
-/// on yet.
+/// every animation returns to (mh_m.p.ani, from a random phase), and one whose template enables
+/// the ambient system plays its pattern's batches (ambient.rs). The overlay tree's head and eyes
+/// (mh_o.headmid) are not layered on yet.
 #[allow(clippy::too_many_arguments)]
 pub fn spawn_area(
     mut commands: Commands,
@@ -1593,7 +1592,8 @@ pub fn spawn_area(
     }
     let mut creatures = 0;
     // Each idle clip as Bevy's, by the clip and the skeleton whose rest it is made against.
-    let mut idles: HashMap<(String, String), Option<Handle<AnimationClip>>> = HashMap::default();
+    let mut idles: HashMap<(String, String), Option<(Handle<AnimationClip>, f32)>> = HashMap::default();
+    let mut ambient = 0;
     for placed in area.creatures.iter().filter(|c| c.active) {
         debug!("creature {} at {:?}", placed.template, placed.at);
         let entity = place(&mut commands, format!("creature {}", placed.template), placed);
@@ -1609,36 +1609,81 @@ pub fn spawn_area(
         );
         drawn += built.drawn;
         creatures += 1;
-        // A humanoid (an assembled part's race and gender prefix, "hm_", "ef_") idles.
+        // A humanoid (an assembled part's race and gender prefix, "hm_", "ef_") stands about.
         let Some(skeleton) = built.models.first() else { continue };
         if skeleton.as_bytes().get(2) != Some(&b'_') || built.appearance.is_none() {
             continue;
         }
-        let idle = "mh_m.p.ani".to_owned();
-        let clip = idles
-            .entry((idle.clone(), skeleton.to_ascii_lowercase()))
-            .or_insert_with(|| {
-                let clip = install.0.read(&idle).and_then(|b| daolib_sys::Clip::parse(&b)).ok()?;
-                let rest: bevy::platform::collections::HashMap<String, Vec3> = loader
-                    .model(skeleton)?
-                    .nodes()
+        let ambient_on = placed
+            .var(&install.0, "utc", "AMBIENT_SYSTEM_STATE")
+            .is_some_and(|s| s & 3 != 0);
+        let pattern = placed
+            .var(&install.0, "utc", "AMBIENT_ANIM_PATTERN")
+            .map(|p| p as i32)
+            .filter(|p| *p > 0)
+            .unwrap_or(1);
+        // Each clip as Bevy's once a skeleton, with its length.
+        let mut make = |name: String| -> Option<(Handle<AnimationClip>, f32)> {
+            idles
+                .entry((name.clone(), skeleton.to_ascii_lowercase()))
+                .or_insert_with(|| {
+                    let clip = install.0.read(&name).and_then(|b| daolib_sys::Clip::parse(&b)).ok()?;
+                    let rest: bevy::platform::collections::HashMap<String, Vec3> = loader
+                        .model(skeleton)?
+                        .nodes()
+                        .iter()
+                        .map(|n| (n.name.to_ascii_lowercase(), Vec3::from_array(n.translation)))
+                        .collect();
+                    Some((clips.add(crate::anim::bevy_clip(&clip, &rest).0), clip.length))
+                })
+                .clone()
+        };
+        let Some(pause) = make(crate::ambient::clip_of(1).expect("the pause's clip")) else {
+            continue;
+        };
+        let mut chosen = vec![pause];
+        let mut actions = Vec::new();
+        if ambient_on {
+            for (id, times) in crate::ambient::actions(&install.0, pattern) {
+                if let Some(made) = crate::ambient::clip_of(id).and_then(&mut make) {
+                    chosen.push(made);
+                    actions.push((chosen.len() - 1, times));
+                }
+            }
+        }
+        let lengths: Vec<f32> = chosen.iter().map(|(_, l)| *l).collect();
+        let (graph, nodes) = AnimationGraph::from_clips(chosen.into_iter().map(|(h, _)| h));
+        let mut draw =
+            crate::ambient::Draw((u64::from(placed.at.x.to_bits()) << 32) ^ u64::from(placed.at.y.to_bits()));
+        let mut player = AnimationPlayer::default();
+        let mut transitions = bevy::animation::transition::AnimationTransitions::new();
+        let phase = draw.pause_phase();
+        let start = if phase < 0.0 { lengths[0] + phase } else { phase };
+        transitions
+            .play(&mut player, nodes[0], std::time::Duration::ZERO)
+            .repeat()
+            .seek_to(start.max(0.0));
+        commands
+            .entity(entity)
+            .insert((player, transitions, AnimationGraphHandle(graphs.add(graph))));
+        if !actions.is_empty() {
+            let next_batch = 2.0 + 10.0 * draw.unit();
+            commands.entity(entity).insert(crate::ambient::Ambient {
+                pause: nodes[0],
+                actions: actions
                     .iter()
-                    .map(|n| (n.name.to_ascii_lowercase(), Vec3::from_array(n.translation)))
-                    .collect();
-                Some(clips.add(crate::anim::bevy_clip(&clip, &rest).0))
-            })
-            .clone();
-        if let Some(clip) = clip {
-            let (graph, node) = AnimationGraph::from_clip(clip);
-            let mut player = AnimationPlayer::default();
-            player.play(node).repeat();
-            commands
-                .entity(entity)
-                .insert((player, AnimationGraphHandle(graphs.add(graph))));
+                    .map(|&(i, times)| (nodes[i], lengths[i], times))
+                    .collect(),
+                queue: Default::default(),
+                until: f32::INFINITY,
+                next_batch,
+                draw,
+            });
+            ambient += 1;
         }
     }
     info!(
-        "area {}: {placeables} placeables and {creatures} creatures placed, {drawn} meshes",
+        "area {}: {placeables} placeables and {creatures} creatures placed ({ambient} ambient), {drawn} meshes",
         area.tag
     );
 }

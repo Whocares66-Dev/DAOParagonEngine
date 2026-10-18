@@ -7,6 +7,7 @@
 //! watched (PARAGON_CAMERA="x,y,z,tx,ty,tz" places the camera, in Bevy's space;
 //! PARAGON_SIZE="w,h" sizes the window, to match a picture of the game's).
 
+mod ambient;
 mod anim;
 mod area;
 mod character;
@@ -107,6 +108,7 @@ fn main() -> AppExit {
         render_path::RenderPathPlugin,
         grade::GradePlugin,
         walk::WalkPlugin,
+        ambient::AmbientPlugin,
     ))
     .insert_resource(grade::AreaGradeSetting(area_grade))
     .insert_resource(Install(Arc::new(index)))

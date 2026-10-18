@@ -18,6 +18,19 @@ pub struct Placed {
     pub at: Vec3,
     pub turn: Quat,
     pub active: bool,
+    /// The ints of its own VarTable, which the area sets over its template's.
+    pub vars: Vec<(String, i64)>,
+}
+
+impl Placed {
+    /// An int of its own VarTable, else of its template's (`<template>.<extension>`).
+    pub fn var(&self, install: &Index, extension: &str, name: &str) -> Option<i64> {
+        self.vars
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, v)| *v)
+            .or_else(|| template_var(install, &format!("{}.{extension}", self.template), name))
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -48,6 +61,12 @@ fn placed(file: &Gff3, list: &str, name: &str) -> Vec<Placed> {
                 )
                 .normalize(),
                 active: file.int(&format!("{list}[{i}]/Active")).is_none_or(|a| a != 0),
+                vars: (0..file.count(&format!("{list}[{i}]/VarTable")))
+                    .filter_map(|v| {
+                        let at = format!("{list}[{i}]/VarTable[{v}]");
+                        Some((file.text(&format!("{at}/Name"))?, file.int(&format!("{at}/Value"))?))
+                    })
+                    .collect(),
             })
         })
         .collect()
@@ -72,6 +91,14 @@ impl Area {
                 .map(|v| v as i32),
         })
     }
+}
+
+/// An int of a template's VarTable (`<template>`, with its extension: "x.utc"), by its name.
+pub fn template_var(install: &Index, template: &str, name: &str) -> Option<i64> {
+    let file = install.read(template).and_then(|b| Gff3::parse(&b)).ok()?;
+    (0..file.count("VarTable"))
+        .find(|&i| file.text(&format!("VarTable[{i}]/Name")).as_deref() == Some(name))
+        .and_then(|i| file.int(&format!("VarTable[{i}]/Value")))
 }
 
 /// A placeable's model: its template's Appearance, a row of placeable_types.gda, its ModelName.
