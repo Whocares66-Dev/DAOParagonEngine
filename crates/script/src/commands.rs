@@ -64,6 +64,25 @@ impl World {
         o.current.as_ref()
     }
 
+    /// Gives an object a command at the back of its queue, as `AddCommand` does; false for no
+    /// such object.
+    pub fn add_command(&mut self, object: u32, mut command: CommandData) -> bool {
+        command.id = self.next_command_id();
+        match self.get_mut(object) {
+            Some(o) => {
+                o.commands.push_back(command);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Whether an object is doing nothing and has nothing queued.
+    pub fn idle(&self, object: u32) -> bool {
+        self.get(object)
+            .is_some_and(|o| o.current.is_none() && o.commands.is_empty())
+    }
+
     /// Ends the object's current command with a status (`COMMAND_SUCCESSFUL`, a failure) and
     /// sends its script `EVENT_TYPE_COMMAND_COMPLETE`.
     pub fn complete(&mut self, object: u32, status: i32) {

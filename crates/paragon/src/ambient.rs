@@ -14,9 +14,9 @@
 //! here). An animation's clip is its node in the creature's trees (core's anb::ClipOf, DAOLib
 //! #163, through the shim's `Index::anim_clip`), in an order of trees not yet read.
 
+use crate::scripting::{ScriptObject, ScriptWorld};
 use bevy::prelude::*;
-use std::collections::VecDeque;
-use std::time::Duration;
+use paragon_script::{CommandData, PLAY_ANIMATION};
 
 /// A pattern's actions as (anim_base ID, how many times): `id.loops`, 1.02 the pause twice, a
 /// whole number once; a negative one (a placeable's) left out.
@@ -68,19 +68,15 @@ impl Draw {
     }
 }
 
-/// An ambient creature's batches: its pause, its pattern's animations (graph node, seconds,
-/// times), what is queued, and when.
+/// An ambient creature's batches: its pattern's animations (their rows of the animation tables,
+/// and times each), when the next batch is due, and whether one is under way.
 #[derive(Component)]
 pub struct Ambient {
-    pub pause: AnimationNodeIndex,
-    pub actions: Vec<(AnimationNodeIndex, f32, u32)>,
-    pub queue: VecDeque<(AnimationNodeIndex, f32)>,
-    pub until: f32,
+    pub actions: Vec<(i32, u32)>,
     pub next_batch: f32,
+    pub busy: bool,
     pub draw: Draw,
 }
-
-const BLEND: Duration = Duration::from_millis(250);
 
 pub struct AmbientPlugin;
 
@@ -90,36 +86,40 @@ impl Plugin for AmbientPlugin {
     }
 }
 
-fn ambient(time: Res<Time>, mut creatures: Query<(&mut Ambient, &mut AnimationPlayer, &mut AnimationTransitions)>) {
+/// The stand-in for `Ambient_DoSomething` until the scripts run: when a creature is idle and its
+/// batch is due, three to five of its pattern's animations in a random order, each given as
+/// `CommandPlayAnimation(id, loops)` as the script gives them; the next batch 6 to 14 s after the
+/// last ends.
+fn ambient(time: Res<Time>, mut world: ResMut<ScriptWorld>, mut creatures: Query<(&ScriptObject, &mut Ambient)>) {
     let now = time.elapsed_secs();
-    for (mut ambient, mut player, mut transitions) in &mut creatures {
-        // At rest (pausing, nothing queued): a batch when its time comes.
-        if ambient.queue.is_empty() && ambient.until.is_infinite() {
-            if now < ambient.next_batch || ambient.actions.is_empty() {
-                continue;
-            }
-            // Three to five of the pattern's animations, in a random order.
-            let count = 3 + ambient.draw.below(3);
-            for _ in 0..count {
-                let choices = ambient.actions.len();
-                let pick = ambient.draw.below(choices);
-                let (node, seconds, times) = ambient.actions[pick];
-                ambient.queue.push_back((node, seconds * times as f32));
-            }
-            ambient.until = now;
-        }
-        if now < ambient.until {
+    for (object, mut ambient) in &mut creatures {
+        if !world.0.idle(object.0) {
             continue;
         }
-        if let Some((node, seconds)) = ambient.queue.pop_front() {
-            transitions.play(&mut player, node, BLEND).repeat();
-            ambient.until = now + seconds;
+        if ambient.busy {
+            ambient.busy = false;
+            ambient.next_batch = now + 6.0 + 8.0 * ambient.draw.unit();
             continue;
         }
-        // A batch done: back to the pause until the next.
-        let pause = ambient.pause;
-        transitions.play(&mut player, pause, BLEND).repeat();
-        ambient.until = f32::INFINITY;
-        ambient.next_batch = now + 6.0 + 8.0 * ambient.draw.unit();
+        if now < ambient.next_batch || ambient.actions.is_empty() {
+            continue;
+        }
+        let count = 3 + ambient.draw.below(3);
+        for _ in 0..count {
+            let choices = ambient.actions.len();
+            let pick = ambient.draw.below(choices);
+            let (animation, times) = ambient.actions[pick];
+            // Loops past AMBIENT_LOOP_FOREVER (90, sys_ambient_h) loop for ever, as -1.
+            let loops = if times >= 90 { -1 } else { times as i32 };
+            world.0.add_command(
+                object.0,
+                CommandData {
+                    kind: PLAY_ANIMATION,
+                    ints: vec![animation, loops, 0, 1],
+                    ..CommandData::default()
+                },
+            );
+        }
+        ambient.busy = true;
     }
 }

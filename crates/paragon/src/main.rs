@@ -17,6 +17,7 @@ mod irradiance;
 mod level;
 mod material;
 mod render_path;
+mod scripting;
 mod walk;
 mod walkgrid;
 
@@ -109,6 +110,7 @@ fn main() -> AppExit {
         grade::GradePlugin,
         walk::WalkPlugin,
         ambient::AmbientPlugin,
+        scripting::ScriptPlugin,
     ))
     .insert_resource(grade::AreaGradeSetting(area_grade))
     .insert_resource(Install(Arc::new(index)))

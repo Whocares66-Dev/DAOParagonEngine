@@ -1857,10 +1857,16 @@ pub fn spawn_area(
     mut bindposes: ResMut<Assets<SkinnedMeshInverseBindposes>>,
     mut clips: ResMut<Assets<AnimationClip>>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
+    mut world: ResMut<crate::scripting::ScriptWorld>,
 ) {
     let (Some(area), Ok(root)) = (&shown.0, roots.single()) else {
         return;
     };
+    // The area as an object of the script world, and each creature after it.
+    let module = world.0.module();
+    let area_object = world
+        .0
+        .add(paragon_script::ObjectType::Area, &area.tag, &area.tag, module, [0.0; 3]);
     let (lamps, fills_from) = level_lights
         .as_ref()
         .map_or((Vec::new(), 0), |lights| lights.lamps_and_fills());
@@ -1972,13 +1978,28 @@ pub fn spawn_area(
             continue;
         };
         let mut chosen = vec![pause];
+        let mut ids = vec![1];
         let mut actions = Vec::new();
         if ambient_on {
             for (id, times) in crate::ambient::actions(&install.0, pattern) {
                 if let Some(made) = clip_of(id).and_then(&mut make) {
                     chosen.push(made);
-                    actions.push((chosen.len() - 1, times));
+                    ids.push(id);
+                    actions.push((id, times));
                 }
+            }
+        }
+        let object = world.0.add(
+            paragon_script::ObjectType::Creature,
+            &placed.template,
+            &placed.template,
+            area_object,
+            placed.at.to_array(),
+        );
+        if let Some(o) = world.0.get_mut(object) {
+            o.active = placed.active;
+            for (name, value) in &placed.vars {
+                o.locals.ints.insert(name.clone(), *value as i32);
             }
         }
         let lengths: Vec<f32> = chosen.iter().map(|(_, l)| *l).collect();
@@ -1993,20 +2014,25 @@ pub fn spawn_area(
             .play(&mut player, nodes[0], std::time::Duration::ZERO)
             .repeat()
             .seek_to(start.max(0.0));
-        commands
-            .entity(entity)
-            .insert((player, transitions, AnimationGraphHandle(graphs.add(graph))));
+        // Its clips by animation for the commands it is given.
+        let clips_by_id = ids
+            .iter()
+            .zip(nodes.iter().zip(&lengths))
+            .map(|(&id, (&node, &length))| (id, (node, length)))
+            .collect();
+        commands.entity(entity).insert((
+            player,
+            transitions,
+            AnimationGraphHandle(graphs.add(graph)),
+            crate::scripting::ScriptObject(object),
+            crate::scripting::Performer::new(nodes[0], clips_by_id),
+        ));
         if !actions.is_empty() {
             let next_batch = 2.0 + 10.0 * draw.unit();
             commands.entity(entity).insert(crate::ambient::Ambient {
-                pause: nodes[0],
-                actions: actions
-                    .iter()
-                    .map(|&(i, times)| (nodes[i], lengths[i], times))
-                    .collect(),
-                queue: Default::default(),
-                until: f32::INFINITY,
+                actions,
                 next_batch,
+                busy: false,
                 draw,
             });
             ambient += 1;
