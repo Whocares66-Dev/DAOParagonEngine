@@ -558,6 +558,9 @@ extern "C"
     const char *dl_cutscene_blend_tree(const dl_cutscene *cutscene);
     const char *dl_cutscene_stage(const dl_cutscene *cutscene);
     int dl_cutscene_play_until_vo(const dl_cutscene *cutscene);
+    // CutsceneHenchmanTag (5050): the tag of the creature whose actor a stage camera's henchman
+    // lookup follows ("" for none).
+    const char *dl_cutscene_henchman_tag(const dl_cutscene *cutscene);
 
     // An actor of a cutscene (core's cutscene::Actor): a camera, the master, or a figure, which a
     // mapping tag binds to the area's creature of that tag. Quaternions (x, y, z, w).
@@ -602,6 +605,9 @@ extern "C"
         uint8_t draw_main, draw_off; // ADW_
         const char *effect;          // AFBE
         const char *movie;           // APBM
+        // AJSC: how its tag finds the stage camera (0x007DC450; DAOLib #203): the place of that tag's
+        // default camera (5570), the henchman's place's default camera (5571, first), else the tag.
+        uint8_t stage_camera_default, stage_camera_henchman;
     } dl_cutscene_action;
     int dl_cutscene_action_at(const dl_cutscene *cutscene, uint32_t actor, uint32_t at, dl_cutscene_action *out);
     // One of an action's curves: its base (the value with no vertices) and how many vertices; each

@@ -167,6 +167,8 @@ pub mod ffi {
         pub draw_off: u8,
         pub effect: *const c_char,
         pub movie: *const c_char,
+        pub stage_camera_default: u8,
+        pub stage_camera_henchman: u8,
     }
 
     pub type Ldf = Opaque;
@@ -469,6 +471,7 @@ pub mod ffi {
         pub fn dl_cutscene_blend_tree(cutscene: *const Cutscene) -> *const c_char;
         pub fn dl_cutscene_stage(cutscene: *const Cutscene) -> *const c_char;
         pub fn dl_cutscene_play_until_vo(cutscene: *const Cutscene) -> i32;
+        pub fn dl_cutscene_henchman_tag(cutscene: *const Cutscene) -> *const c_char;
         pub fn dl_cutscene_actor_at(cutscene: *const Cutscene, at: u32, out: *mut CutsceneActor) -> i32;
         pub fn dl_cutscene_action_at(cutscene: *const Cutscene, actor: u32, at: u32, out: *mut CutsceneAction) -> i32;
         pub fn dl_cutscene_curve(cutscene: *const Cutscene, actor: u32, action: u32, curve: u32, base: *mut f32)
@@ -2520,6 +2523,8 @@ pub struct Cutscene {
     pub blend_tree: String,
     pub stage: String,
     pub play_until_vo: bool,
+    /// CutsceneHenchmanTag: the creature whose actor a stage camera's henchman lookup follows.
+    pub henchman_tag: String,
     pub actors: Vec<CutsceneActor>,
 }
 
@@ -2578,6 +2583,10 @@ pub struct CutsceneAction {
     pub draw_off: bool,
     pub effect: String,
     pub movie: String,
+    /// AJSC (JumpToCamera): its tag is a place's, whose default camera is the camera (5570).
+    pub stage_camera_default: bool,
+    /// AJSC: the camera is the default camera of the henchman's first place (5571; first).
+    pub stage_camera_henchman: bool,
 }
 
 /// A curve of an action: its base (its value with no vertices) and its vertices on the cutscene's
@@ -2664,6 +2673,7 @@ impl Cutscene {
             blend_tree: text(unsafe { ffi::dl_cutscene_blend_tree(raw) }),
             stage: text(unsafe { ffi::dl_cutscene_stage(raw) }),
             play_until_vo: unsafe { ffi::dl_cutscene_play_until_vo(raw) } != 0,
+            henchman_tag: text(unsafe { ffi::dl_cutscene_henchman_tag(raw) }),
             actors,
         }
     }
@@ -2729,6 +2739,8 @@ fn cutscene_action(raw: *const ffi::Cutscene, actor: u32, at: u32) -> Option<Cut
         draw_off: g.draw_off != 0,
         effect: text(g.effect),
         movie: text(g.movie),
+        stage_camera_default: g.stage_camera_default != 0,
+        stage_camera_henchman: g.stage_camera_henchman != 0,
     })
 }
 

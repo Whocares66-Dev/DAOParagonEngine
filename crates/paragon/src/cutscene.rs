@@ -170,6 +170,9 @@ pub struct Playing {
     markers: Vec<f32>,
     /// The creatures it held from their update that were not held already.
     froze: Vec<u32>,
+    /// The actor bound to the creature tagged the cut's CutsceneHenchmanTag, which a stage camera's
+    /// henchman lookup follows (camera_tag).
+    henchman: Option<usize>,
     /// The camera as of t: where, turned how (the game's frame), and its field of view in degrees
     /// as the cut gives it.
     camera: Option<(Vec3, Quat, f32)>,
@@ -358,6 +361,7 @@ impl Playing {
             actors,
             markers,
             froze: Vec::new(),
+            henchman: None,
             camera: None,
             subtitle: None,
         }
@@ -496,13 +500,24 @@ impl Playing {
                             acted.orientation = Some(q * quat(actor.final_orientation));
                         }
                     }
-                    // A stage camera (0x007DF2F0): the .stg's camera of the action's tag, placed by
-                    // the stage's transform, its field of view through the cut's divide by the
-                    // aspect, as a camera track's; never aimed at its LookingAt, only lifted by it
-                    // (camera_lift). Not yet: LookingAtType 2's re-pitch (0x007DE220, not reduced).
+                    // A stage camera (0x007DF2F0): the .stg's camera camera_tag names, placed by the
+                    // stage's transform, its field of view through the cut's divide by the aspect,
+                    // as a camera track's; never aimed at its LookingAt, only lifted by it
+                    // (camera_lift). Where none is found the engine's pose stays its constructor's:
+                    // the world's origin, unturned, a field of view of 60, outside the stage.
+                    // Not yet: LookingAtType 2's re-pitch (0x007DE220, not reduced).
                     JUMP_TO_CAMERA => {
                         let (s, q) = self.stage;
-                        if let Some(camera) = self.stage_file.as_ref().and_then(|f| f.camera(&x.tag)) {
+                        let tag = self
+                            .stage_file
+                            .as_ref()
+                            .map(|f| camera_tag(x, f, &self.cut, self.henchman));
+                        let found = self
+                            .stage_file
+                            .as_ref()
+                            .zip(tag.as_deref())
+                            .and_then(|(f, t)| f.camera(t));
+                        if let Some(camera) = found {
                             let ground = crate::ground::current();
                             let lift =
                                 camera_lift(camera, self.stage, self.stage_file.as_ref(), &self.cut, ground.as_ref());
@@ -515,7 +530,11 @@ impl Playing {
                                 self.name, camera.tag, acted.position, acted.orientation
                             );
                         } else {
-                            warn!("cut {}: no stage camera {}", self.name, x.tag);
+                            acted.position = Some(Vec3::ZERO);
+                            acted.orientation = Some(Quat::IDENTITY);
+                            acted.fov = Some(60.0);
+                            acted.roll = 0.0;
+                            debug!("cut {}: no stage camera for {} ({:?})", self.name, x.tag, tag);
                         }
                     }
                     ACTIVE_CAMERA if x.start >= camera_from => {
@@ -624,6 +643,29 @@ fn setup_subtitle(mut commands: Commands) {
             ..default()
         },
     ));
+}
+
+/// The tag of the stage camera a JumpToCamera goes to (its first run, 0x007DF35F to 0x007DF45D;
+/// lib-agent-2, DAOLib dev/CUTSCENES.md, #203): with CutsceneActionStageCameraHenchman (5571, which
+/// wins) the default camera (StagePlaceDefaultCamera) of the place the henchman's actor is first
+/// sent to by a JumpToPlace, or the action's own tag where that actor has none, or "" where there
+/// is no henchman's actor; with CutsceneActionStageCameraDefault (5570) the default camera of the
+/// place the action's tag names (0x007D1E10, "" where no place has it); else the tag itself.
+fn camera_tag(x: &CutsceneAction, file: &daolib_sys::Stage, cut: &Cutscene, henchman: Option<usize>) -> String {
+    let default_of = |place: &str| file.place(place).map(|p| p.default_camera.clone()).unwrap_or_default();
+    if x.stage_camera_henchman {
+        let Some(actor) = henchman.and_then(|i| cut.actors.get(i)) else {
+            return String::new();
+        };
+        return match actor.actions.iter().find(|a| a.kind_type == JUMP_TO_PLACE) {
+            Some(first) => default_of(&first.tag),
+            None => x.tag.clone(),
+        };
+    }
+    if x.stage_camera_default {
+        return default_of(&x.tag);
+    }
+    x.tag.clone()
 }
 
 /// How far a stage camera is raised for its LookingAt (0x007DEAF0; lib-agent-2, 2026-10-19): with
@@ -766,6 +808,9 @@ fn bind(
             acted.bound_at = Some(*at);
             if let Some(o) = world.0.get_mut(object) {
                 o.active = true;
+                if !playing.cut.henchman_tag.is_empty() && o.tag.eq_ignore_ascii_case(&playing.cut.henchman_tag) {
+                    playing.henchman = Some(i);
+                }
             }
             // Event 86 to the module (its fields not read: the creature as creator and object 0).
             let module = world.0.module();
@@ -1438,6 +1483,61 @@ fn drive_camera(
 mod tests {
     use super::*;
     use daolib_sys::CurveVertex;
+
+    #[test]
+    fn a_jump_to_camera_finds_its_camera_by_the_henchmans_place_then_a_place_then_its_tag() {
+        let place = |tag: &str, camera: &str| daolib_sys::StagePlace {
+            tag: tag.into(),
+            position: [0.0; 3],
+            orientation: [0.0, 0.0, 0.0, 1.0],
+            default_camera: camera.into(),
+        };
+        let file = daolib_sys::Stage {
+            places: vec![place("node1", "cam2_1_2"), place("node2", "cam2_3_2")],
+            cameras: vec![],
+        };
+        let jump = |kind: u8, tag: &str| CutsceneAction {
+            kind_type: kind,
+            tag: tag.into(),
+            ..default()
+        };
+        // The henchman's actor is sent to node2 first, then node1.
+        let henchman = CutsceneActor {
+            name: "OWNER".into(),
+            actions: vec![jump(JUMP_TO_PLACE, "node2"), jump(JUMP_TO_PLACE, "node1")],
+            ..default()
+        };
+        let cut = Cutscene {
+            actors: vec![CutsceneActor::default(), henchman],
+            ..default()
+        };
+        let camera = |default, henchman_flag, tag: &str| CutsceneAction {
+            stage_camera_default: default,
+            stage_camera_henchman: henchman_flag,
+            ..jump(JUMP_TO_CAMERA, tag)
+        };
+        // alistair_main line 1351: the henchman flag, its tag an actor's.
+        assert_eq!(
+            camera_tag(&camera(false, true, "gen00fl_alistair"), &file, &cut, Some(1)),
+            "cam2_3_2"
+        );
+        // The henchman flag wins over the default one; no henchman's actor, no camera.
+        assert_eq!(
+            camera_tag(&camera(true, true, "node1"), &file, &cut, Some(1)),
+            "cam2_3_2"
+        );
+        assert_eq!(camera_tag(&camera(false, true, "node1"), &file, &cut, None), "");
+        // An actor with no JumpToPlace leaves the action's own tag.
+        assert_eq!(camera_tag(&camera(false, true, "cam9"), &file, &cut, Some(0)), "cam9");
+        // The default flag: the tag is a place's.
+        assert_eq!(camera_tag(&camera(true, false, "node1"), &file, &cut, None), "cam2_1_2");
+        assert_eq!(camera_tag(&camera(true, false, "nowhere"), &file, &cut, None), "");
+        // Neither: the tag is the camera's.
+        assert_eq!(
+            camera_tag(&camera(false, false, "cam1_2_1"), &file, &cut, None),
+            "cam1_2_1"
+        );
+    }
 
     #[test]
     fn a_stage_camera_is_lifted_by_the_ground_under_its_looking_at_places_for_types_1_and_3_only() {

@@ -162,7 +162,7 @@ struct dl_walk_patches
 struct dl_cutscene
 {
     core::cutscene::Cutscene cutscene;
-    std::string endScript, area, blendTree, stage;
+    std::string endScript, area, blendTree, stage, henchmanTag;
     // Each actor's and each action's text in UTF-8, as the C structs hand it out.
     struct ActionText
     {
@@ -186,6 +186,7 @@ static dl_cutscene *CutsceneHandle(core::cutscene::Cutscene cutscene)
     out->area = Utf8(c.area);
     out->blendTree = Utf8(c.blendTree);
     out->stage = Utf8(c.stage);
+    out->henchmanTag = Utf8(c.henchmanTag);
     for (const auto &actor : c.actors)
     {
         dl_cutscene::ActorText text{Utf8(actor.name), Utf8(actor.model), Utf8(actor.creature), Utf8(actor.mappingTag),
@@ -2870,6 +2871,11 @@ extern "C"
         return cutscene->cutscene.playUntilVoCompletes != 0 ? 1 : 0;
     }
 
+    const char *dl_cutscene_henchman_tag(const dl_cutscene *cutscene)
+    {
+        return cutscene->henchmanTag.c_str();
+    }
+
     int dl_cutscene_actor_at(const dl_cutscene *cutscene, uint32_t at, dl_cutscene_actor *out)
     {
         if (at >= cutscene->cutscene.actors.size())
@@ -2930,6 +2936,8 @@ extern "C"
         out->draw_off = a->drawOff ? 1 : 0;
         out->effect = text.effect.c_str();
         out->movie = text.movie.c_str();
+        out->stage_camera_default = a->stageCameraDefault ? 1 : 0;
+        out->stage_camera_henchman = a->stageCameraHenchman ? 1 : 0;
         return 1;
     }
 
