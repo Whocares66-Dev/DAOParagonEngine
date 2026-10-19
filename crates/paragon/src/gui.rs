@@ -704,6 +704,7 @@ fn drive(
             gui.invoke("MovieUtils", "UpdateAllLayouts", &[]);
         }
         // The data the movie observes, delivered as the engine delivers it.
+        tree.0.lock().unwrap().resolution = size;
         // (The tree is locked per lookup: the callbacks the batch runs ask the hook for more.)
         gui.pump_tokens(&mut |path| tree.0.lock().unwrap().get(path));
         if let Some((x, y)) = cursor {

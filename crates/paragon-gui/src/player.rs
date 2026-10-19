@@ -71,10 +71,22 @@ impl From<Value> for Reply {
 /// The movie's other files by their URL as the movie gives it: `gfxfontlib.swf` as SWF, or `img://name.dds` as a PNG.
 pub type Files = Box<dyn Fn(&str) -> Option<Vec<u8>>>;
 
+impl Observers {
+    /// A new observer, or an old one's token changed (it keeps its place).
+    fn add(&mut self, id: i64, path: String) {
+        match self.list.iter_mut().find(|(i, _, _)| *i == id) {
+            Some(entry) => *entry = (id, path, None),
+            None => self.list.push((id, path, None)),
+        }
+    }
+}
+
 /// What the token observers keep (`TokenManager.AddTokenObserverBatchData`): id, the token's path, the value last sent.
 #[derive(Default)]
 struct Observers {
-    list: std::collections::BTreeMap<i64, (String, Option<String>)>,
+    /// In the order they were registered: a later one is told later in a batch (the quickbar's expansion is told after its
+    /// screen width, and so ends as the game leaves it).
+    list: Vec<(i64, String, Option<String>)>,
     /// The ids of observers added by `ExternalInterface.call("AddTokenObserver")`, which the engine counts up from here.
     next_legacy: i64,
 }
@@ -140,7 +152,7 @@ impl ExternalInterfaceProvider for External {
             let mut observers = self.0.observers.borrow_mut();
             observers.next_legacy += 1;
             let id = 0x4000_0000 + observers.next_legacy;
-            observers.list.insert(id, (path.clone(), None));
+            observers.add(id, path.clone());
             return Value::Number(id as f64);
         }
         match self.0.host.borrow_mut().as_mut() {
@@ -536,16 +548,16 @@ impl Gui {
                             None
                         }
                     }) {
-                        observers.list.remove(&id);
+                        observers.list.retain(|(i, _, _)| *i != id);
                     }
                     for triple in added.chunks(3) {
                         if let [Value::Number(id), Value::String(path), _] = triple {
                             self.shared.traces.borrow_mut().push(format!("observe {id} {path}"));
-                            observers.list.insert(*id as i64, (path.clone(), None));
+                            observers.add(*id as i64, path.clone());
                         }
                     }
                 }
-                for (id, (path, last)) in &mut observers.list {
+                for (id, path, last) in &mut observers.list {
                     // Told once as it is (a path that is not there as an empty string: the portraits of members that
                     // are not there hide on it), and again when it changes.
                     let now = value(path).unwrap_or_default();
@@ -572,7 +584,7 @@ impl Gui {
             let mut observers = self.shared.observers.borrow_mut();
             for triple in more.chunks(3) {
                 if let [Value::Number(id), Value::String(path), _] = triple {
-                    observers.list.insert(*id as i64, (path.clone(), None));
+                    observers.add(*id as i64, path.clone());
                 }
             }
         }

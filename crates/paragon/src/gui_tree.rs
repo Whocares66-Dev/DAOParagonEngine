@@ -42,6 +42,8 @@ pub struct Tree {
     pub slots: Vec<Slot>,
     /// What the interface itself wrote (`SetValue`), by path.
     pub written: HashMap<String, String>,
+    /// The window's size, which the game's video options hold.
+    pub resolution: (u32, u32),
     /// The characters a text field takes none of, as `FilterKeyboardInput` set them.
     pub illegal: String,
     /// Paths asked and not found, for the log.
@@ -87,6 +89,12 @@ impl Tree {
                 _ => None,
             },
             "DebugOptions" => Some("0".into()),
+            // The configured resolution (DragonAge.ini's [VideoOptions]): the window's here.
+            "ClientOptions" => match rest {
+                ["VideoOptions", "ResolutionWidth"] => Some(self.resolution.0.to_string()),
+                ["VideoOptions", "ResolutionHeight"] => Some(self.resolution.1.to_string()),
+                _ => None,
+            },
             // The keys the game starts with (its default mappings): the quickslots 1 to 9 and 0, and a few screens.
             "InputMappings" => match rest {
                 ["Mappings", name, "PrimaryMappedKey"] => {
