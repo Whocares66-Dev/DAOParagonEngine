@@ -306,6 +306,7 @@ pub mod ffi {
         pub fn dl_level_free(level: *mut Level);
         pub fn dl_level_sky_dome(level: *const Level) -> *const c_char;
         pub fn dl_level_sun(level: *const Level, direction: *mut f32, colour: *mut f32);
+        pub fn dl_level_sun_char(level: *const Level, colour: *mut f32) -> i32;
         pub fn dl_level_effect_count(level: *const Level) -> u32;
         pub fn dl_level_effect_name(level: *const Level, effect: u32) -> *const c_char;
         pub fn dl_level_effect_parameter_count(level: *const Level, effect: u32) -> u32;
@@ -1470,6 +1471,8 @@ pub struct LevelLayout {
     pub sun_direction: [f32; 3],
     /// rgba, all 0 where the level has no sun.
     pub sun_colour: [f32; 4],
+    /// The sun's colour on figures (EnvAreaSunlightColorChar), where the file gives one.
+    pub sun_colour_char: Option<[f32; 4]>,
     pub effects: Vec<FrameEffect>,
     /// The atmosphere's values by field name: "AtmoFogColor", "AtmoFogIntensity", ...
     pub atmosphere: Vec<(String, Vec<f32>)>,
@@ -1537,6 +1540,10 @@ impl LevelLayout {
             sky_dome: text(unsafe { ffi::dl_level_sky_dome(raw) }),
             sun_direction,
             sun_colour,
+            sun_colour_char: {
+                let mut c = [0f32; 4];
+                (unsafe { ffi::dl_level_sun_char(raw, c.as_mut_ptr()) } != 0).then_some(c)
+            },
             effects,
             atmosphere,
             trees,

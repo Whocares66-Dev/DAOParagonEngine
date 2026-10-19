@@ -1438,6 +1438,15 @@ extern "C"
         std::memcpy(colour, level->layout.sunColour.data(), sizeof(float) * 4);
     }
 
+    int dl_level_sun_char(const dl_level *level, float colour[4])
+    {
+        const auto &c = level->layout.sunColourOnCharacters;
+        if (!c)
+            return 0;
+        std::memcpy(colour, c->data(), sizeof(float) * 4);
+        return 1;
+    }
+
     uint32_t dl_level_effect_count(const dl_level *level)
     {
         return static_cast<uint32_t>(level->effects.size());

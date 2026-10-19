@@ -751,7 +751,7 @@ impl Loader<'_> {
         } else {
             0.0
         };
-        if let Some((direction, colour)) = self.look.sun {
+        if let Some((direction, colour)) = self.look.sun_char {
             params.sun_direction = bevy_space(direction).normalize_or_zero().extend(1.0);
             params.sun_color = colour.extend(1.0);
         }
@@ -1338,6 +1338,11 @@ fn room_lights(
                 Vec3::from_array(placed.at),
             );
         for lamp in &layout.lamps {
+            let at = matrix.transform_point3(Vec3::from_array(lamp.at));
+            debug!(
+                "{}: lamp {} (domain {}) at {at:?}, colour {:?}, radius {}",
+                placed.file, lamp.name, lamp.affect_domain, lamp.colour, lamp.radius
+            );
             (if lamp.affect_domain == 1 {
                 &mut *fills
             } else {
@@ -1345,7 +1350,7 @@ fn room_lights(
             })
             .push(LevelLamp {
                 name: lamp.name.clone(),
-                at: matrix.transform_point3(Vec3::from_array(lamp.at)),
+                at,
                 colour: Vec3::from_array(lamp.colour),
                 radius: lamp.radius,
             });
@@ -1366,8 +1371,16 @@ fn room_lights(
 /// atmosphere's AtmoFogColor, AtmoFogIntensity and AtmoFogCap, where the intensity is not 0), its
 /// glow (da_bloom's GlowIntensity) and its frame effects.
 fn area_look(layout: &LevelLayout) -> AreaLook {
+    // The sun as the engine's LightManager gives it (GetSun 0x004625D0, lib-agent-2, #78): a chunked
+    // area's direction as stored, SunlightColor on level meshes and SunlightColorChar on figures; a
+    // room level (not chunked) none at all, whatever its .arl stores. Not yet: the figures' fade to
+    // 0.1 in a terrain level's rooms that occlude characters (CanBeOccludedChar).
     let colour = Vec3::new(layout.sun_colour[0], layout.sun_colour[1], layout.sun_colour[2]);
-    let sun = (colour.max_element() > 0.0).then(|| (Vec3::from_array(layout.sun_direction), colour));
+    let direction = Vec3::from_array(layout.sun_direction);
+    let sun = (layout.chunked && colour.max_element() > 0.0).then_some((direction, colour));
+    // Where the file has no SunlightColorChar the level's colour stands in (inferred).
+    let colour_char = layout.sun_colour_char.map_or(colour, |c| Vec3::new(c[0], c[1], c[2]));
+    let sun_char = (layout.chunked && colour_char.max_element() > 0.0).then_some((direction, colour_char));
     let fog = match (
         layout.atmosphere("AtmoFogColor"),
         layout.atmosphere("AtmoFogIntensity"),
@@ -1400,6 +1413,7 @@ fn area_look(layout: &LevelLayout) -> AreaLook {
     });
     AreaLook {
         sun,
+        sun_char,
         fog,
         glow,
         sky,

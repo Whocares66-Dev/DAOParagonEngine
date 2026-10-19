@@ -54,7 +54,11 @@ pub struct AreaLight {
 /// travels in the level's space (Z up).
 #[derive(Resource, Clone, Copy, Default, Debug)]
 pub struct AreaLook {
+    /// The sun on level meshes (direction, the way the light travels, and colour): a chunked area's
+    /// alone (LightManager's GetSun 0x004625D0; a room level's is black, lib-agent-2, #78).
     pub sun: Option<(Vec3, Vec3)>,
+    /// The sun on figures: the same direction, its colour EnvAreaSunlightColorChar; none in a room level.
+    pub sun_char: Option<(Vec3, Vec3)>,
     /// Colour, intensity (per metre) and cap.
     pub fog: Option<(Vec3, f32, f32)>,
     /// da_bloom's GlowIntensity.

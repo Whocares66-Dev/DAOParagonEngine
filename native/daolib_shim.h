@@ -267,6 +267,7 @@ extern "C"
     const char *dl_level_sky_dome(const dl_level *level); // a model: sb_day; "" for none
     // The sun: the way its light travels and its colour (rgba), all 0 where the level has none.
     void dl_level_sun(const dl_level *level, float direction[3], float colour[4]);
+    int dl_level_sun_char(const dl_level *level, float colour[4]); // SunlightColorChar; 0 if the file has none
     uint32_t dl_level_effect_count(const dl_level *level);
     const char *dl_level_effect_name(const dl_level *level, uint32_t effect); // "da_bloom"
     uint32_t dl_level_effect_parameter_count(const dl_level *level, uint32_t effect);
