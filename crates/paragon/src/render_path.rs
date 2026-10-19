@@ -81,6 +81,8 @@ pub enum Vanilla {
     Terrain(Handle<crate::material::DaoTerrain>),
     Sky(Handle<crate::material::DaoSky>),
     Water(Handle<crate::material::DaoWater>),
+    FlowingWater(Handle<crate::material::DaoFlowingWater>),
+    Lava(Handle<crate::material::DaoLava>),
     Tree(Handle<crate::material::DaoTree>),
     Standard(Handle<StandardMaterial>),
 }
@@ -147,6 +149,8 @@ fn swap_materials(
             MeshMaterial3d<crate::material::DaoTerrain>,
             MeshMaterial3d<crate::material::DaoSky>,
             MeshMaterial3d<crate::material::DaoWater>,
+            MeshMaterial3d<crate::material::DaoFlowingWater>,
+            MeshMaterial3d<crate::material::DaoLava>,
             MeshMaterial3d<crate::material::DaoTree>,
             MeshMaterial3d<StandardMaterial>,
         )>();
@@ -156,6 +160,8 @@ fn swap_materials(
             (RenderPath::Vanilla, Vanilla::Terrain(m)) => entity.insert(MeshMaterial3d(m.clone())),
             (RenderPath::Vanilla, Vanilla::Sky(m)) => entity.insert(MeshMaterial3d(m.clone())),
             (RenderPath::Vanilla, Vanilla::Water(m)) => entity.insert(MeshMaterial3d(m.clone())),
+            (RenderPath::Vanilla, Vanilla::FlowingWater(m)) => entity.insert(MeshMaterial3d(m.clone())),
+            (RenderPath::Vanilla, Vanilla::Lava(m)) => entity.insert(MeshMaterial3d(m.clone())),
             (RenderPath::Vanilla, Vanilla::Tree(m)) => entity.insert(MeshMaterial3d(m.clone())),
             (RenderPath::Vanilla, Vanilla::Standard(m)) => entity.insert(MeshMaterial3d(m.clone())),
             (RenderPath::Enhanced, _) => entity.insert(MeshMaterial3d(materials.enhanced.clone())),

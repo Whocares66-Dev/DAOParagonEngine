@@ -258,6 +258,8 @@ struct Cache {
     terrains: HashMap<String, Handle<crate::material::DaoTerrain>>,
     skies: HashMap<String, Handle<crate::material::DaoSky>>,
     waters: HashMap<String, Handle<crate::material::DaoWater>>,
+    flows: HashMap<String, Handle<crate::material::DaoFlowingWater>>,
+    lavas: HashMap<String, Handle<crate::material::DaoLava>>,
     images: HashMap<(String, bool), Option<Handle<Image>>>,
     /// The enhanced path's: a material per material object, and the textures made for it.
     enhanced: HashMap<String, Handle<StandardMaterial>>,
@@ -278,6 +280,8 @@ struct Loader<'a> {
     terrains: &'a mut Assets<crate::material::DaoTerrain>,
     skies: &'a mut Assets<crate::material::DaoSky>,
     waters: &'a mut Assets<crate::material::DaoWater>,
+    flows: &'a mut Assets<crate::material::DaoFlowingWater>,
+    lavas: &'a mut Assets<crate::material::DaoLava>,
     characters: &'a mut Assets<crate::material::DaoCharacter>,
     images: &'a mut Assets<Image>,
     defaults: &'a DefaultTextures,
@@ -375,9 +379,17 @@ impl Loader<'_> {
             Ok(mao) => {
                 let definition = mao.material().to_ascii_lowercase();
                 *self.cache.definitions.entry(definition.clone()).or_default() += 1;
+                // Stand-in: Lava.mat's objects name the semantics "Diffuse" and "Volume", which the
+                // definition does not have (it has "Opaque" and "OpaqueVolume", one pass each, in
+                // that order); how the game maps them is not read (asked of lib-agent-2).
+                let semantic = match (mao.material().to_ascii_lowercase().as_str(), mao.semantic().as_str()) {
+                    ("lava.mat", "Diffuse") => "Opaque".to_owned(),
+                    ("lava.mat", "Volume") => "OpaqueVolume".to_owned(),
+                    _ => mao.semantic(),
+                };
                 let pass = self
                     .definitions
-                    .pass(&mao.material(), &mao.semantic())
+                    .pass(&mao.material(), &semantic)
                     .map_err(|e| self.cache.missing.push(format!("{key}.mao's pass: {e}")))
                     .ok();
                 let pixel_shader = pass
@@ -418,11 +430,13 @@ impl Loader<'_> {
         object
     }
 
-    /// Whether a material object is Water.mat's.
+    /// Whether a material object is one whose shader reads the mesh's COLOR0: Water.mat's and
+    /// Lava.mat's.
     fn is_water(&mut self, name: &str) -> bool {
         let lower = name.to_ascii_lowercase();
         let key = lower.strip_suffix(".mao").unwrap_or(&lower).to_owned();
-        self.object(&key).is_some_and(|o| o.definition == "water.mat")
+        self.object(&key)
+            .is_some_and(|o| matches!(o.definition.as_str(), "water.mat" | "lava.mat"))
     }
 
     /// A mesh node's materials, both paths'.
@@ -444,6 +458,10 @@ impl Loader<'_> {
             Some(object) if matches!(object.pixel_shader.as_str(), "water0.psh" | "water0nospec.psh") => {
                 Vanilla::Water(self.water_material(&key, object, lighting))
             }
+            Some(object) if object.pixel_shader == "waterflowing0.psh" => {
+                Vanilla::FlowingWater(self.flowing_water_material(&key, object, lighting))
+            }
+            Some(object) if object.pixel_shader == "lava0.psh" => Vanilla::Lava(self.lava_material(&key, object)),
             // The clouds (Clouds.mat) are not ported: not drawn.
             Some(object) if object.definition == "clouds.mat" => Vanilla::Standard(self.nothing_material()),
             _ => Vanilla::Standard(self.standard_material(&key, object.as_deref())),
@@ -1041,6 +1059,116 @@ impl Loader<'_> {
         handle
     }
 
+    /// `count` vectors of four of a material object's array parameter.
+    fn vectors(object: &MaterialObject, name: &str, count: usize) -> Vec<Vec4> {
+        let numbers: Vec<f32> = object
+            .parameters
+            .get(name)
+            .map(|v| v.split_whitespace().filter_map(|s| s.parse().ok()).collect())
+            .unwrap_or_default();
+        (0..count)
+            .map(|i| {
+                let at = |j: usize| numbers.get(i * 4 + j).copied().unwrap_or(0.0);
+                Vec4::new(at(0), at(1), at(2), at(3))
+            })
+            .collect()
+    }
+
+    /// Flowing water (WaterFlowing0.psh, `shaders/dao_flowing_water.wesl`): the object's water
+    /// parameters (mat_*, and the mml_* the object carries), the area's sun and fog, the nearest
+    /// probe's cube.
+    fn flowing_water_material(
+        &mut self,
+        key: &str,
+        object: &MaterialObject,
+        lighting: &ObjectLighting,
+    ) -> Handle<crate::material::DaoFlowingWater> {
+        let cache_key = format!("{key}/{:?}", lighting.probe);
+        if let Some(found) = self.cache.flows.get(&cache_key) {
+            return found.clone();
+        }
+        let vsh = Self::vectors(object, "mat_vvshwaterparams", 3);
+        let psh = Self::vectors(object, "mat_vpshwaterparams", 2);
+        let diffuse = Self::vectors(object, "mml_vvshwaterdiffuseparams", 2);
+        let mask = Self::vectors(object, "mml_vvshwateralphamaskparams", 1);
+        let mut params = crate::material::DaoFlowingWaterParams {
+            vsh: [vsh[0], vsh[1], vsh[2]],
+            psh: [psh[0], psh[1]],
+            diffuse: [diffuse[0], diffuse[1]],
+            mask: mask[0],
+            vertex_colour: Vec4::new(0.0, 0.0, 0.0, 1.0),
+            water_fog: Vec4::new(0.0, 1.0, 0.0, 0.0),
+            ..default()
+        };
+        if let Some((direction, colour)) = self.look.sun {
+            params.sun_direction = direction.normalize_or_zero().extend(1.0);
+            params.sun_color = colour.extend(1.0);
+        }
+        if let Some((colour, _, _)) = self.look.fog {
+            params.fog_colour = colour.extend(1.0);
+            params.water_fog = self.look.water_fog;
+        }
+        let normal_map = object
+            .texture("mat_tnormalmap")
+            .and_then(|name| self.image(name, false))
+            .unwrap_or_else(|| self.defaults.flat_normal.clone());
+        let decal = object
+            .texture("mml_tdecal")
+            .and_then(|name| self.image(name, false))
+            .unwrap_or_else(|| self.defaults.black.clone());
+        let water_mask = object
+            .texture("mml_twatermask")
+            .and_then(|name| self.image(name, false))
+            .unwrap_or_else(|| self.defaults.black.clone());
+        let reflection = self.probe_cube(lighting);
+        let handle = self.flows.add(crate::material::DaoFlowingWater {
+            params,
+            normal_map,
+            reflection,
+            decal,
+            water_mask,
+        });
+        self.cache.flows.insert(cache_key, handle.clone());
+        handle
+    }
+
+    /// Lava (Lava0.psh, `shaders/dao_lava.wesl`): the object's mml_* parameters and its two textures.
+    fn lava_material(&mut self, key: &str, object: &MaterialObject) -> Handle<crate::material::DaoLava> {
+        if let Some(found) = self.cache.lavas.get(key) {
+            return found.clone();
+        }
+        let number = |name: &str, or: f32| -> f32 {
+            object
+                .parameters
+                .get(name)
+                .and_then(|v| v.split_whitespace().next()?.parse().ok())
+                .unwrap_or(or)
+        };
+        let params = crate::material::DaoLavaParams {
+            tint: Self::vectors(object, "mml_vlavatint", 1)[0],
+            lava: Vec4::new(
+                number("mml_flavabrightness", 1.0),
+                number("mml_flavacontrast", 1.0),
+                0.0,
+                0.0,
+            ),
+            scroll: Self::vectors(object, "mml_vuvscrollspeed", 1)[0],
+            mask_scroll: Self::vectors(object, "mml_vmaskuvscrollspeed", 1)[0],
+            vertex_colour: Vec4::new(0.0, 0.0, 0.0, 1.0),
+        };
+        let decal = object
+            .texture("mml_tdiffuse")
+            .and_then(|name| self.image(name, false))
+            .unwrap_or_else(|| self.defaults.black.clone());
+        let noise = object
+            .texture("mml_tnoise")
+            .and_then(|name| self.image(name, false))
+            .unwrap_or_else(|| self.defaults.black.clone());
+        let handle = self.lavas.add(crate::material::DaoLava { params, decal, noise });
+        self.cache.lavas.insert(key.to_owned(), handle.clone());
+        handle
+    }
+
     /// A material that draws nothing, for a family left out (the clouds).
     fn nothing_material(&mut self) -> Handle<StandardMaterial> {
         if let Some(found) = self.cache.standard.get("|nothing") {
@@ -1489,6 +1617,10 @@ pub fn spawn_level(
         Res<GameDir>,
     ),
     mut characters: ResMut<Assets<crate::material::DaoCharacter>>,
+    (mut flows, mut lavas): (
+        ResMut<Assets<crate::material::DaoFlowingWater>>,
+        ResMut<Assets<crate::material::DaoLava>>,
+    ),
     mut images: ResMut<Assets<Image>>,
     mut bounds: ResMut<LevelBounds>,
     mut clear: ResMut<ClearColor>,
@@ -1503,6 +1635,8 @@ pub fn spawn_level(
         terrains: &mut terrains,
         skies: &mut skies,
         waters: &mut waters,
+        flows: &mut flows,
+        lavas: &mut lavas,
         characters: &mut characters,
         images: &mut images,
         defaults: &defaults,
@@ -2724,6 +2858,8 @@ pub fn draw_made(
         terrains: &mut assets.terrains,
         skies: &mut assets.skies,
         waters: &mut assets.waters,
+        flows: &mut assets.flows,
+        lavas: &mut assets.lavas,
         characters: &mut assets.characters,
         images: &mut assets.images,
         defaults: &defaults,
@@ -2840,6 +2976,8 @@ pub fn draw_figures(
         terrains: &mut assets.terrains,
         skies: &mut assets.skies,
         waters: &mut assets.waters,
+        flows: &mut assets.flows,
+        lavas: &mut assets.lavas,
         characters: &mut assets.characters,
         images: &mut assets.images,
         defaults: &defaults,
@@ -3172,6 +3310,8 @@ pub struct DrawAssets<'w> {
     terrains: ResMut<'w, Assets<crate::material::DaoTerrain>>,
     skies: ResMut<'w, Assets<crate::material::DaoSky>>,
     waters: ResMut<'w, Assets<crate::material::DaoWater>>,
+    flows: ResMut<'w, Assets<crate::material::DaoFlowingWater>>,
+    lavas: ResMut<'w, Assets<crate::material::DaoLava>>,
     characters: ResMut<'w, Assets<crate::material::DaoCharacter>>,
     images: ResMut<'w, Assets<Image>>,
 }
@@ -3338,6 +3478,8 @@ pub fn spawn_area(
         terrains: &mut assets.terrains,
         skies: &mut assets.skies,
         waters: &mut assets.waters,
+        flows: &mut assets.flows,
+        lavas: &mut assets.lavas,
         characters: &mut assets.characters,
         images: &mut assets.images,
         defaults: &defaults,
@@ -3641,6 +3783,8 @@ pub fn spawn_character(
         terrains: &mut assets.terrains,
         skies: &mut assets.skies,
         waters: &mut assets.waters,
+        flows: &mut assets.flows,
+        lavas: &mut assets.lavas,
         characters: &mut assets.characters,
         images: &mut assets.images,
         defaults: &defaults,

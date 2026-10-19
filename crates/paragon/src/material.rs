@@ -18,6 +18,8 @@ impl Plugin for DaoMaterialPlugin {
         embedded_asset!(app, "shaders/dao_terrain.wesl");
         embedded_asset!(app, "shaders/dao_sky.wesl");
         embedded_asset!(app, "shaders/dao_water.wesl");
+        embedded_asset!(app, "shaders/dao_flowing_water.wesl");
+        embedded_asset!(app, "shaders/dao_lava.wesl");
         embedded_asset!(app, "shaders/dao_vfx.wesl");
         embedded_asset!(app, "shaders/dao_distortion.wesl");
         embedded_asset!(app, "shaders/dao_tree.wesl");
@@ -27,6 +29,8 @@ impl Plugin for DaoMaterialPlugin {
             MaterialPlugin::<DaoTerrain>::default(),
             MaterialPlugin::<DaoSky>::default(),
             MaterialPlugin::<DaoWater>::default(),
+            MaterialPlugin::<DaoFlowingWater>::default(),
+            MaterialPlugin::<DaoLava>::default(),
             MaterialPlugin::<DaoVfx>::default(),
             MaterialPlugin::<DaoDistortion>::default(),
             MaterialPlugin::<DaoTree>::default(),
@@ -436,6 +440,98 @@ impl Material for DaoWater {
 
     fn alpha_mode(&self) -> AlphaMode {
         AlphaMode::Blend
+    }
+}
+
+/// The uniform block of [`DaoFlowingWater`], laid out as `shaders/dao_flowing_water.wesl`'s.
+#[derive(ShaderType, Clone, Copy, Debug, Default, PartialEq)]
+pub struct DaoFlowingWaterParams {
+    /// g_vLightParams[2]: the way the sun's light travels, in the game's axes.
+    pub sun_direction: Vec4,
+    /// g_vLightParams[3].
+    pub sun_color: Vec4,
+    /// mat_vVSHWaterParams.
+    pub vsh: [Vec4; 3],
+    /// mat_vPSHWaterParams.
+    pub psh: [Vec4; 2],
+    /// mml_vVSHWaterDiffuseParams.
+    pub diffuse: [Vec4; 2],
+    /// mml_vVSHWaterAlphaMaskParams.
+    pub mask: Vec4,
+    /// mml_vFogParams[0].
+    pub fog_colour: Vec4,
+    /// mml_vWaterFogParams: x the density, y the least kept.
+    pub water_fog: Vec4,
+    /// The vertex colour a mesh lacks: Direct3D's (0, 0, 0, 1).
+    pub vertex_colour: Vec4,
+}
+
+/// Water.mat's "FlowingWater" semantic: WaterFlowing0.vsh with WaterFlowing0.psh
+/// (`shaders/dao_flowing_water.wesl`), blended over what is behind. Its distortion pass is not here.
+#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+pub struct DaoFlowingWater {
+    #[uniform(0)]
+    pub params: DaoFlowingWaterParams,
+    #[texture(1)]
+    #[sampler(2)]
+    pub normal_map: Handle<Image>,
+    /// The nearest probe's reflection cube (smpCubemap0).
+    #[texture(3, dimension = "cube")]
+    #[sampler(4)]
+    pub reflection: Handle<Image>,
+    /// smpDecal: the foam (mml_tDecal).
+    #[texture(5)]
+    #[sampler(6)]
+    pub decal: Handle<Image>,
+    /// smpWaterMask (mml_tWaterMask).
+    #[texture(7)]
+    #[sampler(8)]
+    pub water_mask: Handle<Image>,
+}
+
+impl Material for DaoFlowingWater {
+    fn fragment_shader() -> ShaderRef {
+        "embedded://paragon/shaders/dao_flowing_water.wesl".into()
+    }
+
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+}
+
+/// The uniform block of [`DaoLava`], laid out as `shaders/dao_lava.wesl`'s.
+#[derive(ShaderType, Clone, Copy, Debug, Default, PartialEq)]
+pub struct DaoLavaParams {
+    /// mml_vLavaTint.
+    pub tint: Vec4,
+    /// x mml_fLavaBrightness, y mml_fLavaContrast.
+    pub lava: Vec4,
+    /// mml_vUVScrollSpeed.
+    pub scroll: Vec4,
+    /// mml_vMaskUVScrollSpeed.
+    pub mask_scroll: Vec4,
+    /// The vertex colour a mesh lacks: Direct3D's (0, 0, 0, 1).
+    pub vertex_colour: Vec4,
+}
+
+/// Lava.mat's "Diffuse" semantic: Lava0.vsh with Lava0.psh (`shaders/dao_lava.wesl`), opaque and unlit.
+#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+pub struct DaoLava {
+    #[uniform(0)]
+    pub params: DaoLavaParams,
+    /// smpDecal (mml_tDiffuse).
+    #[texture(1)]
+    #[sampler(2)]
+    pub decal: Handle<Image>,
+    /// smpLavaNoise (mml_tNoise).
+    #[texture(3)]
+    #[sampler(4)]
+    pub noise: Handle<Image>,
+}
+
+impl Material for DaoLava {
+    fn fragment_shader() -> ShaderRef {
+        "embedded://paragon/shaders/dao_lava.wesl".into()
     }
 }
 
