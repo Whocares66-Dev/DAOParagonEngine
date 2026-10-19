@@ -85,6 +85,8 @@ pub struct Area {
     pub sounds: Vec<daolib_sys::AreaSound>,
     /// The id a save gave the area (savegame.rs).
     pub saved_id: Option<u32>,
+    /// What the save tree kept of the area object itself: its variables and effects.
+    pub saved_state: Option<(Vec<daolib_sys::save::Var>, Vec<daolib_sys::save::SavedEffect>)>,
 }
 
 /// A trigger an area places: its object, its kind (3 reverb, 4 sounds, 5 script; -1 from a
@@ -170,6 +172,7 @@ impl Area {
             reverb_preset: area.reverb_preset,
             sounds: area.sounds,
             saved_id: None,
+            saved_state: None,
         })
     }
 }

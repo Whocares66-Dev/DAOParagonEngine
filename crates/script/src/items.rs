@@ -132,6 +132,20 @@ pub struct ItemData {
     pub applied: Vec<(i32, f32)>,
     /// Visual effects added while it was not equipped (AddItemVisualEffect; the exe's +0x158).
     pub pending_effects: Vec<crate::effects::EffectData>,
+    /// What a save keeps of the item beyond its template: kept as saved, not yet interpreted (issue #20).
+    pub props: ItemProps,
+}
+
+/// An item's saved properties (ItemProperties, their powers and effect ids, sub-items, the crafting recipe, infinite):
+/// the lists of the engine's item object, kept so that a save written again holds them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ItemProps {
+    pub properties: Vec<i32>,
+    pub powers: Vec<i32>,
+    pub property_effects: Vec<i32>,
+    pub subitems: Vec<String>,
+    pub crafting_recipe: i32,
+    pub infinite: bool,
 }
 
 impl ItemData {
@@ -154,6 +168,7 @@ impl ItemData {
             ability: t.ability,
             applied: Vec::new(),
             pending_effects: Vec::new(),
+            props: ItemProps::default(),
         }
     }
 }
@@ -1535,6 +1550,7 @@ pub struct SavedItem {
     pub ability: i32,
     pub value: i32,
     pub locals: Locals,
+    pub props: ItemProps,
 }
 
 /// Where a restored item is.
@@ -1605,6 +1621,7 @@ pub fn restore_item(f: &mut Functions<'_>, owner: u32, saved: &SavedItem, holdin
         data.ability = saved.ability;
     }
     data.value = saved.value;
+    data.props = saved.props.clone();
     let mut locals = t.locals;
     for (k, v) in &saved.locals.ints {
         locals.ints.insert(k.clone(), *v);

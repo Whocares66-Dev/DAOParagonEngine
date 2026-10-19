@@ -21,6 +21,7 @@ impl Plugin for TransitionPlugin {
         app.init_resource::<StartAt>()
             .init_resource::<crate::level::ModuleLoaded>()
             .init_resource::<crate::level::AreaObjects>()
+            .init_resource::<crate::savegame::SaveTree>()
             .add_systems(Last, change_area)
             .add_systems(
                 Update,
@@ -51,7 +52,7 @@ fn change_area(world: &mut World) {
         return;
     };
     let install = world.resource::<Install>().0.clone();
-    let area = match crate::area::Area::read(&install, &tag) {
+    let mut area = match crate::area::Area::read(&install, &tag) {
         Ok(area) => area,
         Err(e) => {
             warn!("area transition to {tag}: {e}");
@@ -75,6 +76,14 @@ fn change_area(world: &mut World) {
     // back at its places in the area left (#63: Ostagar's gate to the Wilds, the gate guard's line).
     if let Err(e) = world.run_system_cached(crate::cutscene::let_go_line) {
         warn!("area transition: the line's cut: {e}");
+    }
+    // The area left is written into the save tree and its objects let go (the engine's 0x00683C80); the area
+    // entered is built from the tree's struct for it, under the ids it had, when there is one (0x0068B1B0), else
+    // from its templates.
+    crate::savegame::leave_area(world);
+    if let Some(saved) = world.resource::<crate::savegame::SaveTree>().area(&area.tag) {
+        crate::savegame::overlay_area(&mut area, &saved);
+        info!("area {} built from the save tree", area.tag);
     }
     // The area left: its level and everything placed under it, and any drawing of the hero left
     // outside it (one spawned for the area as its root went is left without a parent).

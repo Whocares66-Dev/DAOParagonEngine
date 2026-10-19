@@ -951,6 +951,7 @@ impl Plugin for ScriptPlugin {
                     carry_out,
                     die,
                     places_to_world,
+                    crate::savegame::end_loading,
                 )
                     .chain(),
             )

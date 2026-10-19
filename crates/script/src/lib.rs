@@ -74,7 +74,7 @@ pub use functions::{Functions, arity_of};
 pub use game::{Data, ObjectTemplate};
 pub use interface::{Interface, SoundRequest};
 pub use items::{
-    Holding, ItemData, ItemTemplate, SavedItem, TemplateItem, TemplateItems, destroy_item, equip_item,
+    Holding, ItemData, ItemProps, ItemTemplate, SavedItem, TemplateItem, TemplateItems, destroy_item, equip_item,
     give_template_items, restore_item, switch_weapon_set, unequip_item,
 };
 pub use loot::{
@@ -96,4 +96,4 @@ pub use perception::{blocks_sight, perceive_with};
 pub use plots::{FIRST_DEFINED, GET_PLOT, PlotData, PlotFlagData, SET_PLOT};
 pub use properties::{health_of, property, regenerate, restore_dead, restore_property};
 pub use value::{Engine, Kind, OBJECT_INVALID, Value};
-pub use world::{Locals, Object, ObjectType, World};
+pub use world::{Journal, JournalEntry, Locals, Object, ObjectType, World};

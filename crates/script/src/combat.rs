@@ -1743,6 +1743,7 @@ pub(crate) mod tests {
             ability: 0,
             applied: Vec::new(),
             pending_effects: Vec::new(),
+            props: Default::default(),
         });
         world.get_mut(holder).unwrap().inventory.push(id);
         id

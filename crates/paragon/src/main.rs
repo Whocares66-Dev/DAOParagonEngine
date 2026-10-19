@@ -221,6 +221,7 @@ fn main() -> AppExit {
             sent: false,
             from_save: true,
         });
+        app.insert_resource(savegame::SaveTree::of(l.save.clone()));
         app.insert_resource(l);
     }
     // PARAGON_GUI=<movie>: one of the game's Flash movies played over the frame (issue #19, Ruffle).

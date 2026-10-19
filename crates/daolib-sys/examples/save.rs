@@ -51,6 +51,12 @@ fn main() {
         p.selected,
         p.plots.len()
     );
+    println!(
+        "hero stats {:?}
+hero heroic {:?}",
+        &h.stats[..h.stats.len().min(8)],
+        h.heroic_stats
+    );
     println!("{} areas kept", save.area_tags.len());
     let started = std::time::Instant::now();
     if let Some(a) = save.area(&c.entry_area) {

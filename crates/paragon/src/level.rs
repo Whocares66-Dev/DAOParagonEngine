@@ -3396,6 +3396,7 @@ pub fn spawn_area(
     }
     // The area as an object of the script world, and each creature after it.
     let module = world.0.module();
+    let now = world.0.now;
     let area_object = match kept_object(&world, (0, 0)).flatten() {
         Some(id) => id,
         None => {
@@ -3411,6 +3412,10 @@ pub fn spawn_area(
                 a.script = area.script.clone();
                 if let Some(n) = area.area_id {
                     a.locals.ints.insert("AREA_ID".into(), n);
+                }
+                // What the save tree kept of the area object: its variables and effects, over the file's.
+                if let Some((vars, effects)) = &area.saved_state {
+                    crate::savegame::apply_area_state(a, vars, effects, now);
                 }
             }
             id
@@ -3430,6 +3435,8 @@ pub fn spawn_area(
     world.0.enter(area_object);
     if module_loaded.from_save {
         crate::savegame::adopt_party(&mut world.0, area_object);
+        // The load runs in mode 9 (Loading) until the area's last load event has run (savegame::end_loading).
+        world.0.set_game_mode(crate::savegame::GM_LOADING, true);
     }
     if !module_loaded.sent {
         module_loaded.sent = true;
@@ -3783,6 +3790,8 @@ pub fn spawn_area(
             script: None,
         });
     }
+    // The load is over for the areas that follow (a transition sends 38 and 39).
+    module_loaded.from_save = false;
     info!(
         "area {}: {placeables} placeables and {creatures} creatures placed ({ambient} ambient), {drawn} meshes",
         area.tag

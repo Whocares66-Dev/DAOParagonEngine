@@ -15,7 +15,7 @@ use crate::savegame;
 use bevy::prelude::*;
 use daolib_sys::save::{
     DataArrays, Quickslot, Save, SavedAppearance, SavedArea, SavedCampaign, SavedCreature, SavedEffect, SavedItem,
-    SavedParty, SavedPlaceable, SavedPlot, SavedTrigger, SavedWaypoint, Stat, Var, VarValue,
+    SavedParty, SavedPlaceable, SavedPlot, SavedQuest, SavedTrigger, SavedWaypoint, Stat, Var, VarValue,
 };
 use paragon_script::{EffectData, Locals, Object, ObjectType, World};
 use std::path::{Path, PathBuf};
@@ -119,6 +119,17 @@ fn effects_of(effects: &[EffectData], now: f64) -> Vec<SavedEffect> {
         .collect()
 }
 
+fn quest_of(e: &paragon_script::JournalEntry) -> SavedQuest {
+    SavedQuest {
+        resref: e.resref.clone(),
+        parent: e.parent.clone(),
+        group: e.group.clone(),
+        completed: e.completed,
+        title: e.title,
+        text: e.text,
+    }
+}
+
 fn quaternion(facing: f32) -> [f32; 4] {
     Quat::from_rotation_z(facing.to_radians()).to_array()
 }
@@ -136,17 +147,17 @@ fn item_of(world: &World, id: u32, position: [f32; 3]) -> Option<SavedItem> {
         base_cost: i.value,
         stack: i.stack,
         ability: i.ability,
-        properties: Vec::new(),
-        powers: Vec::new(),
-        property_effects: Vec::new(),
-        subitems: Vec::new(),
-        crafting_recipe: 0,
+        properties: i.props.properties.clone(),
+        powers: i.props.powers.clone(),
+        property_effects: i.props.property_effects.clone(),
+        subitems: i.props.subitems.clone(),
+        crafting_recipe: i.props.crafting_recipe,
         droppable: i.droppable,
         damaged: i.damaged,
         irremovable: i.irremovable,
         indestructible: i.indestructible,
         stealable: i.stealable,
-        infinite: false,
+        infinite: i.props.infinite,
         plot: i.plot,
         material: i.material,
         vars: vars_of(&o.locals),
@@ -228,7 +239,16 @@ fn creature_of(world: &World, id: u32, hero: bool) -> Option<SavedCreature> {
         skills: Vec::new(),
         modal_abilities: Vec::new(),
         stats: stats_of(o),
-        heroic_stats: Vec::new(),
+        heroic_stats: o
+            .heroic
+            .iter()
+            .map(|(property, base, modifier)| Stat {
+                property: *property,
+                base: *base,
+                modifier: *modifier,
+                current: None,
+            })
+            .collect(),
         quickslots: Vec::<Quickslot>::new(),
         auto_level_up: false,
         appearance: SavedAppearance {
@@ -292,11 +312,18 @@ fn placeable_of(world: &World, id: u32, o: &Object) -> SavedPlaceable {
     }
 }
 
+/// The objects that go with the party from area to area: the hero, the pool, the followers outside it.
+pub(crate) fn travelling(world: &World) -> Vec<u32> {
+    let mut all = paragon_script::party_pool(world);
+    all.push(world.hero());
+    all.extend(world.party_state.non_party.iter().copied());
+    all
+}
+
 /// The area object's saved struct: what the script world holds in it.
-fn area_of(world: &World, area: u32, outlines: &dyn Fn(u32) -> Vec<f32>) -> Option<SavedArea> {
+pub(crate) fn area_of(world: &World, area: u32, outlines: &dyn Fn(u32) -> Vec<f32>) -> Option<SavedArea> {
     let a = world.get(area)?;
-    let pool = paragon_script::party_pool(world);
-    let hero = world.hero();
+    let travelling = travelling(world);
     let mut out = SavedArea {
         tag: a.tag.clone(),
         id: area,
@@ -307,10 +334,7 @@ fn area_of(world: &World, area: u32, outlines: &dyn Fn(u32) -> Vec<f32>) -> Opti
     let mut ids = world.ids();
     ids.sort_unstable();
     for id in ids {
-        let Some(o) = world
-            .get(id)
-            .filter(|o| o.area == area && id != hero && !pool.contains(&id))
-        else {
+        let Some(o) = world.get(id).filter(|o| o.area == area && !travelling.contains(&id)) else {
             continue;
         };
         match o.kind {
@@ -341,9 +365,15 @@ fn area_of(world: &World, area: u32, outlines: &dyn Fn(u32) -> Vec<f32>) -> Opti
     Some(out)
 }
 
-/// The game as it is, written as a save. `base` is the save it was loaded from, whose areas not entered
-/// stay in the new save as they were, and whose journal and the like are copied.
-pub fn capture(world: &World, base: Option<&Save>, trigger_outline: &dyn Fn(u32) -> Vec<f32>) -> Result<Save, String> {
+/// The game as it is, written as a save: the area the party is in from the script world, every other area the
+/// save tree holds (those left, those of the save loaded) as the tree has it. `base` is the save it was loaded
+/// from, whose approval and recipes are copied (not yet in the script world).
+pub fn capture(
+    world: &World,
+    base: Option<&Save>,
+    tree: &savegame::SaveTree,
+    trigger_outline: &dyn Fn(u32) -> Vec<f32>,
+) -> Result<Save, String> {
     let hero = world.hero();
     let h = world.get(hero).ok_or("no hero")?;
     let here = world.get(h.area).map(|a| a.tag.clone()).unwrap_or_default();
@@ -356,20 +386,19 @@ pub fn capture(world: &World, base: Option<&Save>, trigger_outline: &dyn Fn(u32)
         .collect();
     area_objects.sort_unstable();
     for id in area_objects {
-        areas.extend(area_of(world, id, trigger_outline));
-    }
-    if let Some(b) = base {
-        for tag in &b.area_tags {
-            if !areas.iter().any(|a| a.tag.eq_ignore_ascii_case(tag))
-                && let Some(a) = b.area(tag)
-            {
-                areas.push(a);
+        if let Some(mut a) = area_of(world, id, trigger_outline) {
+            if let Some(before) = tree.area(&a.tag) {
+                a.rooms_viewed = before.rooms_viewed;
             }
+            areas.push(a);
         }
-        for a in &b.areas {
-            if !areas.iter().any(|x| x.tag.eq_ignore_ascii_case(&a.tag)) {
-                areas.push(a.clone());
-            }
+    }
+    // The areas not loaded are the tree's: those left, and those of the save the game came from.
+    for tag in tree.tags() {
+        if !areas.iter().any(|a| a.tag.eq_ignore_ascii_case(&tag))
+            && let Some(a) = tree.area(&tag)
+        {
+            areas.push(a);
         }
     }
     let module = world.get(world.module());
@@ -390,10 +419,30 @@ pub fn capture(world: &World, base: Option<&Save>, trigger_outline: &dyn Fn(u32)
             [t.x, t.y, t.z]
         },
         groups,
-        journal_active: base.map(|b| b.campaign.journal_active.clone()).unwrap_or_default(),
-        journal_completed: base.map(|b| b.campaign.journal_completed.clone()).unwrap_or_default(),
-        plot_actions: base.map(|b| b.campaign.plot_actions.clone()).unwrap_or_default(),
-        plot_actions_enabled: base.is_some_and(|b| b.campaign.plot_actions_enabled),
+        journal_active: world.journal.active.iter().map(quest_of).collect(),
+        journal_completed: world.journal.completed.iter().map(quest_of).collect(),
+        plot_actions: {
+            let mut ids: Vec<i32> = world
+                .plot_actions
+                .states
+                .keys()
+                .chain(world.plot_actions.counts.keys())
+                .copied()
+                .collect();
+            ids.sort_unstable();
+            ids.dedup();
+            ids.into_iter()
+                .map(|id| {
+                    [
+                        id,
+                        world.plot_actions.states.get(&id).copied().unwrap_or(0),
+                        world.plot_actions.counts.get(&id).copied().unwrap_or(-1),
+                        0,
+                    ]
+                })
+                .collect()
+        },
+        plot_actions_enabled: world.plot_actions.enabled,
         world_map: base.map(|b| b.campaign.world_map.clone()).unwrap_or_default(),
     };
     let party_id = world.party();
@@ -480,7 +529,8 @@ pub fn save_game(world: &mut bevy::ecs::world::World, name: &str) -> Result<Path
             .map(|(_, points)| points.iter().flat_map(|p| [p.x, p.y]).collect())
             .unwrap_or_default()
     };
-    let save = capture(&script.0, base.as_deref(), &outline)?;
+    let tree = world.get_resource::<savegame::SaveTree>().cloned().unwrap_or_default();
+    let save = capture(&script.0, base.as_deref(), &tree, &outline)?;
     let path = save_file(name);
     write(&save, &path)?;
     Ok(path)
@@ -516,7 +566,10 @@ mod tests {
             [0.0; 3],
         );
         savegame::adopt_party(&mut world, area);
-        let again = capture(&world, Some(&save), &|_| Vec::new()).expect("capture");
+        let again = capture(&world, Some(&save), &savegame::SaveTree::of(save.clone()), &|_| {
+            Vec::new()
+        })
+        .expect("capture");
         assert_eq!(again.hero.id, save.hero.id);
         assert_eq!(again.hero.equipment.len(), save.hero.equipment.len());
         assert_eq!(again.hero.stats.len(), save.hero.stats.len());

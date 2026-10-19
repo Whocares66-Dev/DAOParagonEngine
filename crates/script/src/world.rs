@@ -79,6 +79,24 @@ pub struct Locals {
     pub item_properties: HashMap<String, crate::value::Value>,
 }
 
+/// A journal entry as a save keeps it (`QEST`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct JournalEntry {
+    pub resref: String,
+    pub parent: String,
+    pub group: String,
+    pub completed: bool,
+    pub title: Option<u32>,
+    pub text: Option<u32>,
+}
+
+/// The journal: the quests active and completed.
+#[derive(Clone, Debug, Default)]
+pub struct Journal {
+    pub active: Vec<JournalEntry>,
+    pub completed: Vec<JournalEntry>,
+}
+
 /// One of the game's objects.
 #[derive(Clone, Debug)]
 pub struct Object {
@@ -136,6 +154,9 @@ pub struct Object {
     /// modifier), as `SetCreatureProperty` sets them; 0 where never set, a total or a current
     /// never set derived from the others (combat.rs's `property`).
     pub properties: HashMap<(i32, i32), f32>,
+    /// Its heroic stat list as a save keeps it (level, experience and the like: row, base, modifier), kept as saved,
+    /// not yet interpreted (issue #20).
+    pub heroic: Vec<(i32, f32, f32)>,
     /// Its text fields by name: its name as `SetName` gave it, a placeable's key tag and popup
     /// text (objects.rs), the template's where the host gives them.
     pub strings: HashMap<&'static str, String>,
@@ -243,6 +264,8 @@ pub struct World {
     pub additive_animations: Vec<(u32, i32)>,
     /// The plot actions control (objects.rs).
     pub plot_actions: crate::objects::PlotActions,
+    /// The journal as a save keeps it (issue #20): no script command writes it yet, so it is what a load gave.
+    pub journal: Journal,
     /// Who the player controls and who follows outside the party (party.rs).
     pub party_state: crate::party::PartyData,
     /// The effect events being run at once (effects.rs): the applied effect's validity, the
@@ -313,6 +336,7 @@ impl Default for World {
             area_transition: None,
             additive_animations: Vec::new(),
             plot_actions: Default::default(),
+            journal: Default::default(),
             party_state: Default::default(),
             effect_events: Default::default(),
             property_rows: None,
@@ -415,6 +439,7 @@ impl World {
                 effects: Vec::new(),
                 disabled_events: Default::default(),
                 properties: HashMap::new(),
+                heroic: Vec::new(),
                 strings: HashMap::new(),
                 destroy_at: None,
                 creature: Default::default(),
@@ -717,6 +742,11 @@ impl World {
     pub fn queue_to(&mut self, to: u32, queued: Queued) {
         self.queued += 1;
         self.queue.push((self.queued, to, queued));
+    }
+
+    /// Whether an event of this kind waits in the queue (a load ends its game mode when its last event has run).
+    pub fn has_queued(&self, kind: i32) -> bool {
+        self.queue.iter().any(|(_, _, q)| q.event.kind == kind)
     }
 
     /// How many events wait.

@@ -6,20 +6,71 @@
 //! the typed reader). What a load does is the engine's (DAOLib dev/LOAD_EVENTS.md, dev/SAVES.md):
 //! the area is built from its saved struct rather than its template, the objects restored from
 //! save data send no SPAWN, and the area's load events are the save's (AREALOADSAVE_SPECIAL 41,
-//! PRELOADEXIT 42, POSTLOADEXIT 43). A save is the same tree the engine keeps in memory between
-//! areas, so an area left and entered again could come back through it (not done yet).
+//! PRELOADEXIT 42, POSTLOADEXIT 43), the game in mode 9 (Loading) until the last has run.
 //!
-//! Not restored yet, each marked where it would go: the journal, the plot actions, the creatures'
-//! commands and tactics, the items' properties (their stats come from the template and material),
-//! the heroic (level and experience) lists, areas other than the one entered, the event queue.
+//! A save is the tree the engine keeps in memory all the time (client app +0x14C; DAOLib
+//! dev/LOAD_EVENTS.md, "Area lists"): [`SaveTree`] is that tree here. Leaving an area writes its struct
+//! into it ([`leave_area`], the engine's 0x00683C80) and lets its objects go; entering builds the area
+//! from the struct under the same object ids (0x0068B1B0 -> 0x006882C0), or from its templates when the
+//! tree has none. A save written later holds every area of the tree (capture.rs).
+//!
+//! Not restored yet: the creatures' commands and tactics and the event queue (the readings are not in
+//! `daolib_sys::save`); a heroic list and an item's properties are kept as saved, not interpreted.
 
 use crate::area::{Area, Placed};
 use bevy::prelude::*;
 use daolib_sys::save::{
-    Save, SavedCreature, SavedEffect, SavedItem, SavedPlaceable, SavedTrigger, SavedWaypoint, Var, VarValue,
+    Save, SavedArea, SavedCreature, SavedEffect, SavedItem, SavedPlaceable, SavedTrigger, SavedWaypoint, Var, VarValue,
 };
 use paragon_script::{EffectData, Functions, Holding, Locals, ObjectType, World};
+use std::collections::HashMap;
 use std::sync::Arc;
+
+/// The save tree the game keeps in memory: the areas of the save it was loaded from (read when asked
+/// for) and those written since by leaving them. A tag is "visited" when the tree holds it.
+#[derive(Resource, Default, Clone)]
+pub struct SaveTree {
+    base: Option<Arc<Save>>,
+    written: HashMap<String, SavedArea>,
+}
+
+impl SaveTree {
+    /// The tree of a game loaded from a save: its areas.
+    pub fn of(save: Arc<Save>) -> Self {
+        Self {
+            base: Some(save),
+            written: HashMap::new(),
+        }
+    }
+
+    /// The struct the tree holds for an area, as last written.
+    pub fn area(&self, tag: &str) -> Option<SavedArea> {
+        let key = tag.to_ascii_lowercase();
+        self.written
+            .get(&key)
+            .cloned()
+            .or_else(|| self.base.as_ref().and_then(|b| b.area(tag)))
+    }
+
+    /// An area's struct written (an area left).
+    pub fn write(&mut self, area: SavedArea) {
+        self.written.insert(area.tag.to_ascii_lowercase(), area);
+    }
+
+    /// The tags of every area the tree holds: those written, then the save's.
+    pub fn tags(&self) -> Vec<String> {
+        let mut tags: Vec<String> = self.written.values().map(|a| a.tag.clone()).collect();
+        tags.sort();
+        if let Some(b) = &self.base {
+            for t in b.area_tags.iter().chain(b.areas.iter().map(|a| &a.tag)) {
+                if !tags.iter().any(|x| x.eq_ignore_ascii_case(t)) {
+                    tags.push(t.clone());
+                }
+            }
+        }
+        tags
+    }
+}
 
 /// What a placed object carries of the save it was restored from.
 #[derive(Clone, Debug)]
@@ -153,6 +204,14 @@ fn item_of(i: &SavedItem) -> paragon_script::SavedItem {
         ability: i.ability,
         value: i.cost,
         locals: locals_of(&i.vars),
+        props: paragon_script::ItemProps {
+            properties: i.properties.clone(),
+            powers: i.powers.clone(),
+            property_effects: i.property_effects.clone(),
+            subitems: i.subitems.clone(),
+            crafting_recipe: i.crafting_recipe,
+            infinite: i.infinite,
+        },
     }
 }
 
@@ -207,7 +266,14 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         o.effects = c.effects.iter().map(|e| effect_of(e, now)).collect();
     }
     paragon_script::set_immortal(f.world, id, c.immortal.into());
-    // The heroic lists (level, experience) number their own rows: not restored yet.
+    // The heroic list (level, experience and the like), kept as saved: its rows are not interpreted yet.
+    if let Some(o) = f.world.get_mut(id) {
+        o.heroic = c
+            .heroic_stats
+            .iter()
+            .map(|s| (s.property, s.base, s.modifier))
+            .collect();
+    }
     for s in c.stats.iter().filter(|_| c.has_stats) {
         paragon_script::restore_property(f.world, id, s.property, s.base, s.modifier, s.current);
     }
@@ -297,6 +363,24 @@ pub fn world_from_save(game: &std::path::Path, install: &daolib_sys::Index, save
         world.restore_plot(&plot.guid, plot.words);
     }
     world.lines_spoken.extend(save.party.seen_lines.iter().copied());
+    // The journal, and the plot actions' states and counts.
+    let entry = |q: &daolib_sys::save::SavedQuest| paragon_script::JournalEntry {
+        resref: q.resref.clone(),
+        parent: q.parent.clone(),
+        group: q.group.clone(),
+        completed: q.completed,
+        title: q.title,
+        text: q.text,
+    };
+    world.journal = paragon_script::Journal {
+        active: save.campaign.journal_active.iter().map(entry).collect(),
+        completed: save.campaign.journal_completed.iter().map(entry).collect(),
+    };
+    world.plot_actions.enabled = save.campaign.plot_actions_enabled;
+    for [id, state, count, _updated] in &save.campaign.plot_actions {
+        world.plot_actions.states.insert(*id, *state);
+        world.plot_actions.counts.insert(*id, *count);
+    }
     // Which groups are hostile to which.
     let groups = &save.campaign.groups;
     for (a, hostile_a) in groups {
@@ -406,6 +490,7 @@ impl TagOrTemplate for SavedCreature {
 /// not), the triggers and waypoints of the file with what the save kept of each.
 pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea) {
     area.saved_id = Some(saved.id);
+    area.saved_state = Some((saved.vars.clone(), saved.effects.clone()));
     let tags_of = |placed: &[Placed], template: &str| -> Option<String> {
         placed.iter().find(|p| p.template == template).map(|p| p.tag.clone())
     };
@@ -545,6 +630,7 @@ pub fn load_game(world: &mut bevy::ecs::world::World, name: &str) -> Result<Stri
     world.insert_resource(StartAt(Some(Vec2::new(h.position[0], h.position[1])), Some(turn)));
     let tag = area.tag.clone();
     world.insert_resource(AreaToShow(Some(area)));
+    world.insert_resource(SaveTree::of(save.clone()));
     world.insert_resource(LoadedGame {
         name: name.to_owned(),
         save,
@@ -573,4 +659,91 @@ pub fn load_game(world: &mut bevy::ecs::world::World, name: &str) -> Result<Stri
         step(world).map_err(|e| format!("load: {what}: {e}"))?;
     }
     Ok(tag)
+}
+
+/// The game mode a load runs in (GM_LOADING, 9): `SetPosition` keeps a position as given in it
+/// (0x006B5EF0 skips the snap), and the game is in the mode from the load's start until the area's last
+/// load event has run.
+pub const GM_LOADING: i32 = 9;
+
+/// A load that has run its events leaves mode 9 (the engine's loading state ends when the area's
+/// POSTLOADEXIT, 43, has been handled; an area entered by a transition does not enter the mode here yet).
+pub fn end_loading(mut world: ResMut<crate::scripting::ScriptWorld>) {
+    let w = &mut world.0;
+    if w.interface.game_mode == GM_LOADING && !(41..=43).any(|kind| w.has_queued(kind)) {
+        w.set_game_mode(0, true);
+        info!("load: the area's load events have run, game mode 9 left");
+    }
+}
+
+/// The party leaves the area it is in (the engine's 0x00683C80): the area's struct, as its objects are,
+/// is written into the tree, and the objects of the area let go (a creature or placeable, trigger or
+/// waypoint, the items they hold with them, then the area's own object). The party, the hero and
+/// the followers that travel with them are not the area's. Returns the tag of the area written.
+pub fn leave_area(world: &mut bevy::ecs::world::World) -> Option<String> {
+    let outlines: Vec<(u32, Vec<Vec2>)> = world
+        .get_resource::<crate::interact::Triggers>()
+        .map(|t| t.0.clone())
+        .unwrap_or_default();
+    let outline = |id: u32| -> Vec<f32> {
+        outlines
+            .iter()
+            .find(|(i, _)| *i == id)
+            .map(|(_, points)| points.iter().flat_map(|p| [p.x, p.y]).collect())
+            .unwrap_or_default()
+    };
+    let mut tree = world.remove_resource::<SaveTree>().unwrap_or_default();
+    let tag = {
+        let mut script = world.resource_mut::<crate::scripting::ScriptWorld>();
+        let w = &mut script.0;
+        let area = w.get(w.hero()).map(|h| h.area)?;
+        let tag = w
+            .get(area)
+            .filter(|a| a.kind == ObjectType::Area)
+            .map(|a| a.tag.clone())?;
+        let mut saved = crate::capture::area_of(w, area, &outline)?;
+        if let Some(before) = tree.area(&tag) {
+            saved.rooms_viewed = before.rooms_viewed;
+        }
+        let (created, placeables) = (saved.creatures.len(), saved.placeables.len());
+        tree.write(saved);
+        // Let go: everything the area holds that is not the party's.
+        let travelling = crate::capture::travelling(w);
+        let mut gone: Vec<u32> = w
+            .ids()
+            .into_iter()
+            .filter(|id| {
+                w.get(*id).is_some_and(|o| {
+                    o.area == area
+                        && matches!(
+                            o.kind,
+                            ObjectType::Creature | ObjectType::Placeable | ObjectType::Trigger | ObjectType::Waypoint
+                        )
+                        && !travelling.contains(id)
+                })
+            })
+            .collect();
+        gone.sort_unstable();
+        for id in &gone {
+            w.destroy(*id);
+        }
+        w.destroy(area);
+        info!(
+            "area {tag} left: {created} creatures and {placeables} placeables written to the save tree, {} objects let go",
+            gone.len()
+        );
+        tag
+    };
+    if let Some(mut objects) = world.get_resource_mut::<crate::level::AreaObjects>() {
+        objects.0.remove(&tag.to_ascii_lowercase());
+    }
+    world.insert_resource(tree);
+    Some(tag)
+}
+
+/// What the save tree kept of the area object, put on the object made for it: its variables over the
+/// file's, and its effects.
+pub fn apply_area_state(a: &mut paragon_script::Object, vars: &[Var], effects: &[SavedEffect], now: f64) {
+    set_vars(&mut a.locals, vars);
+    a.effects = effects.iter().map(|e| effect_of(e, now)).collect();
 }
