@@ -1947,14 +1947,14 @@ const PLACE_FAR_MOVE: f32 = 1.5;
 const PLACE_NOISE: f32 = 0.05;
 /// `COMMAND_FAILED_NO_SPACE_IN_MELEE_RING`.
 const NO_SPACE: i32 = -5;
-/// Standing on the place: within this far of it in x and y a melee approach has arrived whatever the
-/// centres' distance says (the place's stand radius is the reach itself, so height or a rounding
-/// leaves the attacker a hair out of it; the exe's walk ends earlier, on first being in reach).
-/// Kept after the standing rule (checked live 2026-10-18, korcari wilds, wolves on the hero): without it
-/// 47 of 104 approaches ended -4. A wolf's stand radius adds its `MeleeRingOffset` (0.4), so its place is
-/// beyond both spaces and 1.2 m and `InMeleeReach` never holds there; the exe's reach for such a creature
-/// is not read.
-const ON_PLACE: f32 = 0.3;
+/// A melee approach's arrival: within this far of its ring place in x and y (the move update
+/// 0x007A9130 answers 1 within float 2 + 0.05 of the goal, float 2 never set by AttackStep, so 0;
+/// the goal is the place itself, float 1 = 0; lib-agent-2's reading, 2026-10-18,
+/// lib-agent-2-ring-reach.md). InMeleeReach is only the approach's early way out (0x007AA749 on its
+/// first run, 0x007AA8CF before each re-path), not its end: a wolf's place (its `MeleeRingOffset` 0.4
+/// in the stand radius) lies outside InMeleeReach by design, and the swing's InStrikingReach, a metre
+/// wider, lets the blow land from there.
+const ON_PLACE: f32 = 0.05;
 
 /// Whether the creature's combat state is set (the approach's standing limit doubles; the exe also
 /// wants its byte at +0xCFC, not read).

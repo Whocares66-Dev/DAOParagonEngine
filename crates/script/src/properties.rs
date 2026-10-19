@@ -156,6 +156,18 @@ pub(crate) fn set(rows: &Rows, o: &mut Object, property: i32, kind: i32, value: 
         _ => return,
     }
     clamp_current(rows, o, property);
+    // The exe's IsDead is health at or below 0 (effects.rs, `apply_death_natively`), and Paragon's
+    // dead flag follows it: a dead creature given health above 0 (the scripts' resurrection,
+    // effect_resurrection_h's SetCurrentHealth, then EVENT_TYPE_RESURRECTION) is alive again.
+    // Without this the revived kept IsDead TRUE, module_core's CheckResurrection never held and
+    // the party stayed in combat (the Korcari Wilds, after Alistair and Jory fell).
+    if property == crate::combat::HEALTH
+        && kind == CURRENT
+        && o.dead
+        && o.properties.get(&(property, CURRENT)).is_some_and(|v| *v > 0.0)
+    {
+        o.dead = false;
+    }
 }
 
 /// `UpdateCreatureProperty`: adds to a current or a modifier; a base or total is not changed.
@@ -816,5 +828,28 @@ mod tests {
         // Added again: on again, once.
         run(&mut w, 253, vec![Value::Object(c), Value::Int(90103), Value::Int(0)]);
         assert_eq!(modifier(&w, 11), 23.0);
+    }
+
+    /// Resurrection as the scripts make it: health set above 0 on a dead creature brings it back
+    /// (IsDead is health at or below 0); setting a living one's health to 0 does not kill it, the
+    /// death effect does.
+    #[test]
+    fn health_above_zero_brings_the_dead_back() {
+        let rows = rows();
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", 0, [0.0; 3]);
+        let o = w.get_mut(c).unwrap();
+        o.properties.insert((7, BASE), 100.0);
+        o.properties.insert((7, CURRENT), 0.0);
+        o.dead = true;
+        set(&rows, o, 7, CURRENT, 25.0);
+        assert!(!o.dead);
+        assert_eq!(get(&rows, o, 7, CURRENT), 25.0);
+        set(&rows, o, 7, CURRENT, 0.0);
+        assert!(!o.dead);
+        // A base change on the dead does not revive them.
+        o.dead = true;
+        set(&rows, o, 7, BASE, 120.0);
+        assert!(o.dead);
     }
 }
