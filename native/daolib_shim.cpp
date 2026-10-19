@@ -8,6 +8,8 @@
 #include "dao/core/Campaign.h"
 #include "dao/core/Character.h"
 #include "dao/core/Clip.h"
+#include "dao/core/Collision.h"
+#include "dao/core/RayCast.h"
 #include "dao/core/Conversation.h"
 #include "dao/core/Cutscene.h"
 #include "dao/core/WalkPatch.h"
@@ -37,6 +39,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cmath>
 #include <cstring>
 #include <exception>
 #include <filesystem>
@@ -348,6 +351,173 @@ struct dl_grid
 {
     core::navigation::Grid grid;
 };
+
+// -- Collision: a level's static shapes and placeables' as triangles, in trees by their bits0.
+
+namespace
+{
+using Tri = core::Triangle;
+using Pose = core::collision::Pose;
+
+Pose PoseOf(const std::array<float, 4> &q, const core::Point &t)
+{
+    const float x = q[0], y = q[1], z = q[2], w = q[3];
+    const float n = std::sqrt(x * x + y * y + z * z + w * w);
+    Pose pose;
+    pose.translation = t;
+    if (n < 1e-6F)
+        return pose;
+    const float a = x / n, b = y / n, c = z / n, d = w / n;
+    pose.rotation = {1 - 2 * (b * b + c * c), 2 * (a * b - c * d),     2 * (a * c + b * d),
+                     2 * (a * b + c * d),     1 - 2 * (a * a + c * c), 2 * (b * c - a * d),
+                     2 * (a * c - b * d),     2 * (b * c + a * d),     1 - 2 * (a * a + b * b)};
+    return pose;
+}
+
+void Quad(std::vector<Tri> &out, const core::Point &a, const core::Point &b, const core::Point &c, const core::Point &d)
+{
+    out.push_back({a, b, c});
+    out.push_back({a, c, d});
+}
+
+void BoxTriangles(std::vector<Tri> &out, const core::Point &h)
+{
+    auto p = [&](int i) { return core::Point{(i & 1) ? h[0] : -h[0], (i & 2) ? h[1] : -h[1], (i & 4) ? h[2] : -h[2]}; };
+    Quad(out, p(0), p(1), p(3), p(2));
+    Quad(out, p(4), p(6), p(7), p(5));
+    Quad(out, p(0), p(4), p(5), p(1));
+    Quad(out, p(2), p(3), p(7), p(6));
+    Quad(out, p(0), p(2), p(6), p(4));
+    Quad(out, p(1), p(5), p(7), p(3));
+}
+
+// A sphere (a capsule of no height), or a capsule along its y: rings of 8 about the axis; the caps
+// are hemispheres of 3 rings. `half` is half the distance between the caps' centres.
+void CapsuleTriangles(std::vector<Tri> &out, float radius, float half)
+{
+    constexpr int kSides = 8;
+    constexpr int kCapRings = 3;
+    constexpr float kPi = 3.14159265F;
+    std::vector<std::pair<float, float>> rings; // (radius about the axis, y along it)
+    for (int i = 0; i <= kCapRings; ++i)
+    {
+        const float a = kPi * 0.5F * static_cast<float>(i) / kCapRings; // 0 at the pole
+        rings.emplace_back(radius * std::sin(a), -half - radius * std::cos(a));
+    }
+    for (int i = kCapRings; i >= 0; --i)
+    {
+        const float a = kPi * 0.5F * static_cast<float>(i) / kCapRings;
+        rings.emplace_back(radius * std::sin(a), half + radius * std::cos(a));
+    }
+    auto at = [&](size_t ring, int side) {
+        const float t = 2 * kPi * static_cast<float>(side % kSides) / kSides;
+        return core::Point{rings[ring].first * std::cos(t), rings[ring].second, rings[ring].first * std::sin(t)};
+    };
+    for (size_t r = 0; r + 1 < rings.size(); ++r)
+        for (int s = 0; s < kSides; ++s)
+        {
+            out.push_back({at(r, s), at(r + 1, s), at(r + 1, s + 1)});
+            out.push_back({at(r, s), at(r + 1, s + 1), at(r, s + 1)});
+        }
+}
+
+// A set of triangles in trees, one for each distinct bits0.
+struct MaskedTrees
+{
+    std::map<std::uint32_t, std::vector<Tri>> pending;
+    std::vector<std::pair<std::uint32_t, std::shared_ptr<const core::TriangleTree>>> trees;
+
+    void Add(std::uint32_t bits0, const std::vector<Tri> &local, const Pose &pose)
+    {
+        auto &to = pending[bits0];
+        for (const auto &t : local)
+            to.push_back({core::collision::Apply(pose, t.a), core::collision::Apply(pose, t.b),
+                          core::collision::Apply(pose, t.c)});
+    }
+
+    void Build()
+    {
+        for (auto &[bits0, tris] : pending)
+            if (!tris.empty())
+                trees.emplace_back(bits0, std::make_shared<const core::TriangleTree>(tris));
+        pending.clear();
+    }
+};
+} // namespace
+
+struct dl_collision
+{
+    MaskedTrees level;
+    struct Prop
+    {
+        MaskedTrees trees;
+        bool enabled = true;
+    };
+    std::vector<Prop> props;
+    size_t triangles = 0;
+};
+
+namespace
+{
+// The nearest triangle of a collision scene a ray meets whose shape the mask meets, beyond `least`.
+bool NearestHit(const dl_collision &c, const core::Point &from, const core::Point &dir, std::uint32_t mask, float least,
+                float most, dl_collision_hit &hit)
+{
+    bool found = false;
+    float best = most;
+    auto tryTrees = [&](const MaskedTrees &set, int32_t prop) {
+        for (const auto &[bits0, tree] : set.trees)
+        {
+            if (!core::collision::Meets(bits0, mask))
+                continue;
+            if (auto h = tree->Cast(from, dir, least, best); h && h->distance <= best)
+            {
+                best = h->distance;
+                hit.distance = h->distance;
+                hit.bits0 = bits0;
+                hit.prop = prop;
+                hit.point[0] = from[0] + dir[0] * h->distance;
+                hit.point[1] = from[1] + dir[1] * h->distance;
+                hit.point[2] = from[2] + dir[2] * h->distance;
+                found = true;
+            }
+        }
+    };
+    tryTrees(c.level, -1);
+    for (size_t i = 0; i < c.props.size(); ++i)
+        if (c.props[i].enabled)
+            tryTrees(c.props[i].trees, static_cast<int32_t>(i));
+    return found;
+}
+
+// A shape's triangles in its own space; a mesh shape's from the level's meshes.
+std::vector<Tri> ShapeTriangles(core::collision::Kind kind, const core::Point &dimensions, float radius, float height,
+                                const core::collision::TriangleMesh *mesh)
+{
+    std::vector<Tri> local;
+    switch (kind)
+    {
+    case core::collision::Kind::Box:
+        BoxTriangles(local, dimensions);
+        break;
+    case core::collision::Kind::Sphere:
+        CapsuleTriangles(local, radius, 0);
+        break;
+    case core::collision::Kind::Capsule:
+        CapsuleTriangles(local, radius, height * 0.5F);
+        break;
+    case core::collision::Kind::Mesh:
+        if (mesh)
+            for (const auto &t : mesh->triangles)
+                if (t[0] < mesh->points.size() && t[1] < mesh->points.size() && t[2] < mesh->points.size())
+                    local.push_back({mesh->points[t[0]], mesh->points[t[1]], mesh->points[t[2]]});
+        break;
+    default:
+        break;
+    }
+    return local;
+}
+} // namespace
 
 struct dl_clip
 {
@@ -3742,6 +3912,132 @@ extern "C"
     const char *dl_events_text(const dl_events *events, uint32_t at)
     {
         return at < events->texts.size() ? events->texts[at].c_str() : "";
+    }
+
+    // -- Collision
+
+    dl_collision *dl_collision_new(void)
+    {
+        return new dl_collision{};
+    }
+
+    void dl_collision_free(dl_collision *c)
+    {
+        delete c;
+    }
+
+    int64_t dl_collision_add_level(dl_collision *c, const uint8_t *data, size_t len)
+    {
+        return Guard([&]() -> int64_t {
+            auto bytes = Copied(data, len);
+            auto physics = core::collision::StaticPhysicsOf(bytes);
+            if (!physics)
+            {
+                Fail("not a static physics collection");
+                return -1;
+            }
+            if (!physics->xml)
+            {
+                Fail("the static physics is a binary stream (the .arl's), of which core reads the records alone");
+                return -1;
+            }
+            int64_t shapes = 0;
+            for (const auto &actor : physics->actors)
+                for (const auto &shape : actor.shapes)
+                {
+                    const auto pose = core::collision::Compose(actor.globalPose, shape.localPose);
+                    const core::collision::TriangleMesh *mesh =
+                        shape.mesh >= 0 && static_cast<size_t>(shape.mesh) < physics->meshes.size()
+                            ? &physics->meshes[static_cast<size_t>(shape.mesh)]
+                            : nullptr;
+                    const auto local = ShapeTriangles(shape.kind, shape.dimensions, shape.radius, shape.height, mesh);
+                    if (local.empty())
+                        continue;
+                    c->triangles += local.size();
+                    c->level.Add(shape.groupsMask[0], local, pose);
+                    ++shapes;
+                }
+            c->level.Build();
+            return shapes;
+        });
+    }
+
+    int64_t dl_collision_add_prop(dl_collision *c, const uint8_t *phy, size_t len, const float at[3],
+                                  const float turn[4])
+    {
+        return Guard([&]() -> int64_t {
+            Parsed parsed;
+            if (!parsed.Parse(phy, len, "placeable collision"))
+                return -1;
+            const auto shapes = core::collision::ShapesOf(*parsed.file);
+            const auto placed = PoseOf({turn[0], turn[1], turn[2], turn[3]}, {at[0], at[1], at[2]});
+            dl_collision::Prop prop;
+            for (const auto &shape : shapes)
+            {
+                const auto local = ShapeTriangles(shape.kind, shape.dimensions, shape.radius, shape.height, nullptr);
+                if (local.empty())
+                    continue;
+                const auto pose = core::collision::Compose(placed, PoseOf(shape.rotation, shape.position));
+                prop.trees.Add(shape.mask, local, pose);
+                c->triangles += local.size();
+            }
+            prop.trees.Build();
+            if (prop.trees.trees.empty())
+                return -1;
+            c->props.push_back(std::move(prop));
+            return static_cast<int64_t>(c->props.size() - 1);
+        });
+    }
+
+    void dl_collision_prop_enable(dl_collision *c, uint32_t prop, int enabled)
+    {
+        if (prop < c->props.size())
+            c->props[prop].enabled = enabled != 0;
+    }
+
+    uint64_t dl_collision_triangle_count(const dl_collision *c)
+    {
+        return c->triangles;
+    }
+
+    int dl_collision_level_meets(const dl_collision *c, uint32_t mask)
+    {
+        for (const auto &tree : c->level.trees)
+            if (core::collision::Meets(tree.first, mask))
+                return 1;
+        return 0;
+    }
+
+    int dl_collision_cast(const dl_collision *c, const float from[3], const float to[3], uint32_t mask,
+                          dl_collision_hit *hit)
+    {
+        const core::Point a{from[0], from[1], from[2]};
+        const core::Point d{to[0] - from[0], to[1] - from[1], to[2] - from[2]};
+        const float length = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+        if (length <= 0)
+            return 0;
+        // The direction is a unit, so the hit's distance is in metres.
+        const core::Point unit{d[0] / length, d[1] / length, d[2] / length};
+        return NearestHit(*c, a, unit, mask, 1e-4F, length, *hit) ? 1 : 0;
+    }
+
+    uint32_t dl_collision_cast_all(const dl_collision *c, const float from[3], const float to[3], uint32_t mask,
+                                   dl_collision_hit *hits, uint32_t capacity)
+    {
+        const core::Point a{from[0], from[1], from[2]};
+        const core::Point d{to[0] - from[0], to[1] - from[1], to[2] - from[2]};
+        const float length = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+        if (length <= 0)
+            return 0;
+        const core::Point unit{d[0] / length, d[1] / length, d[2] / length};
+        uint32_t n = 0;
+        float least = 1e-4F;
+        while (n < capacity && NearestHit(*c, a, unit, mask, least, length, hits[n]))
+        {
+            least = hits[n].distance + 1e-3F;
+            ++n;
+        }
+        return n;
     }
 
 } // extern "C"

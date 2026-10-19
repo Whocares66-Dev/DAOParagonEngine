@@ -1,0 +1,105 @@
+//! A collision scene over core's static physics and placeables' shapes (native/daolib_shim.h, "Collision").
+
+use crate::{Result, ffi, last_error};
+
+/// Where a ray met a shape.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hit {
+    pub point: [f32; 3],
+    /// Metres from the ray's start.
+    pub distance: f32,
+    /// The mask of the shape met.
+    pub bits0: u32,
+    /// The placeable met (`Collision::add_prop`'s id); none for the level.
+    pub prop: Option<u32>,
+}
+
+impl From<ffi::dl_collision_hit> for Hit {
+    fn from(h: ffi::dl_collision_hit) -> Self {
+        Hit {
+            point: h.point,
+            distance: h.distance,
+            bits0: h.bits0,
+            prop: u32::try_from(h.prop).ok(),
+        }
+    }
+}
+
+/// A level's static shapes and its placeables' as triangles in trees; a ray meets a shape when
+/// `bits0 & mask != 0`. The game's space, z up.
+pub struct Collision(*mut ffi::Collision);
+
+// The scene is only written through &mut self; casts read it without shared state.
+unsafe impl Send for Collision {}
+unsafe impl Sync for Collision {}
+
+impl Drop for Collision {
+    fn drop(&mut self) {
+        unsafe { ffi::dl_collision_free(self.0) }
+    }
+}
+
+impl Default for Collision {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Collision {
+    /// An empty scene: no ray meets anything.
+    pub fn new() -> Self {
+        Self(unsafe { ffi::dl_collision_new() })
+    }
+
+    /// Adds a level's static shapes from its `.opf`; returns how many shapes it made.
+    pub fn add_level(&mut self, opf: &[u8]) -> Result<usize> {
+        let n = unsafe { ffi::dl_collision_add_level(self.0, opf.as_ptr(), opf.len()) };
+        usize::try_from(n).map_err(|_| last_error())
+    }
+
+    /// Adds a placeable's shapes from its model's `.phy`, at `at` turned by the quaternion `turn`
+    /// (x, y, z, w); its id, none for a model with no shapes.
+    pub fn add_prop(&mut self, phy: &[u8], at: [f32; 3], turn: [f32; 4]) -> Option<u32> {
+        let n = unsafe { ffi::dl_collision_add_prop(self.0, phy.as_ptr(), phy.len(), at.as_ptr(), turn.as_ptr()) };
+        u32::try_from(n).ok()
+    }
+
+    /// Switches a placeable's shapes off and on (a door's state).
+    pub fn set_prop_enabled(&mut self, prop: u32, enabled: bool) {
+        unsafe { ffi::dl_collision_prop_enable(self.0, prop, i32::from(enabled)) }
+    }
+
+    pub fn triangle_count(&self) -> u64 {
+        unsafe { ffi::dl_collision_triangle_count(self.0) }
+    }
+
+    /// Whether any of the level's own shapes (not the placeables') meets a ray of `mask`.
+    pub fn level_meets(&self, mask: u32) -> bool {
+        unsafe { ffi::dl_collision_level_meets(self.0, mask) != 0 }
+    }
+
+    /// The nearest shape the segment `from` to `to` meets under `mask`.
+    pub fn cast(&self, from: [f32; 3], to: [f32; 3], mask: u32) -> Option<Hit> {
+        // SAFETY: a plain C struct of numbers, all zero a valid value.
+        let mut hit: ffi::dl_collision_hit = unsafe { std::mem::zeroed() };
+        let met = unsafe { ffi::dl_collision_cast(self.0, from.as_ptr(), to.as_ptr(), mask, &mut hit) };
+        (met != 0).then(|| hit.into())
+    }
+
+    /// Every hit along the segment, nearest first, up to `capacity`.
+    pub fn cast_all(&self, from: [f32; 3], to: [f32; 3], mask: u32, capacity: usize) -> Vec<Hit> {
+        // SAFETY: as in `cast`.
+        let mut hits: Vec<ffi::dl_collision_hit> = vec![unsafe { std::mem::zeroed() }; capacity];
+        let n = unsafe {
+            ffi::dl_collision_cast_all(
+                self.0,
+                from.as_ptr(),
+                to.as_ptr(),
+                mask,
+                hits.as_mut_ptr(),
+                capacity as u32,
+            )
+        };
+        hits.into_iter().take(n as usize).map(Hit::from).collect()
+    }
+}

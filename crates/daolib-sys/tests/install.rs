@@ -440,3 +440,76 @@ fn the_wisps_crust_effect() {
     let wisp = daolib_sys::Effect::parse(&index.read("cn_wispa_0.mmh").expect("cn_wispa_0")).expect("a model");
     assert!(wisp.items.iter().any(|i| i.crust_hook == Some(1)));
 }
+
+/// The tower's collision: the ground under a point of the first level's floor is met, and a ray
+/// through a wall is not clear (DAOLib dev/COLLISION.md).
+#[test]
+fn the_towers_collision() {
+    let Some(game) = game() else { return };
+    let cache = std::env::temp_dir().join("paragon-index");
+    let index = Index::build(&game, None, Some(&cache)).expect("index");
+    let mut scene = daolib_sys::Collision::new();
+    let shapes = scene
+        .add_level(&index.read("lak303d.opf").expect("opf"))
+        .expect("shapes");
+    assert!(shapes > 100, "{shapes} shapes");
+    assert!(scene.triangle_count() > 1000);
+    // Walkable floor (0x02000000) is met by a ray straight down somewhere: march a few columns.
+    let mut found = 0;
+    for x in -40..40 {
+        for y in -40..40 {
+            let from = [x as f32 * 2.0, y as f32 * 2.0, 30.0];
+            if let Some(hit) = scene.cast(from, [from[0], from[1], -30.0], 0x0200_0000) {
+                assert!(hit.bits0 & 0x0200_0000 != 0);
+                found += 1;
+            }
+        }
+    }
+    println!("{found} columns meet walkable floor");
+    assert!(found > 10);
+}
+
+/// Where the tower's walk grid and its walkable floor disagree most, for choosing a place to look
+/// (run with --ignored).
+#[test]
+#[ignore]
+fn the_towers_floor_against_the_grid() {
+    let Some(game) = game() else { return };
+    let cache = std::env::temp_dir().join("paragon-index");
+    let index = Index::build(&game, None, Some(&cache)).expect("index");
+    let mut scene = daolib_sys::Collision::new();
+    let level = std::env::var("PARAGON_LEVEL").unwrap_or_else(|_| "lak303d".into());
+    scene
+        .add_level(&index.read(&format!("{level}.opf")).expect("opf"))
+        .expect("shapes");
+    let grid = daolib_sys::Grid::parse(&index.read(&format!("{level}.arl")).expect("arl")).expect("grid");
+    let mask = if scene.level_meets(0x0200_0000) {
+        0x0200_0000
+    } else {
+        0x24
+    };
+    let (columns, rows, cell, base) = (grid.columns, grid.rows, grid.cell_size, grid.base);
+    let mut worst: Vec<(f32, f32, f32, f32, f32)> = Vec::new();
+    for r in 0..rows {
+        for c in 0..columns {
+            let i = (r * columns + c) as usize;
+            if grid.cells[i] & 15 >= 7 {
+                continue;
+            }
+            let (x, y) = (base[0] + (c as f32 + 0.5) * cell, base[1] + (r as f32 + 0.5) * cell);
+            let gz = grid.heights[i] as f32 * grid.height_unit;
+            let from = [x, y, gz + 3.0];
+            if let Some(h) = scene.cast(from, [x, y, gz - 10.0], mask) {
+                worst.push(((h.point[2] - gz).abs(), x, y, gz, h.point[2]));
+            }
+        }
+    }
+    worst.sort_by(|a, b| b.0.total_cmp(&a.0));
+    for w in worst.iter().take(12) {
+        println!(
+            "diff {:.2} at ({:.1}, {:.1}): grid {:.2}, floor {:.2}",
+            w.0, w.1, w.2, w.3, w.4
+        );
+    }
+    println!("{} cells compared", worst.len());
+}

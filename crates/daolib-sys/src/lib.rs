@@ -8,6 +8,8 @@
 use std::ffi::{CStr, CString, c_char};
 use std::path::Path;
 
+mod collision;
+pub use collision::{Collision, Hit};
 mod effect;
 pub use effect::{
     AgeKey, ClipEvent, Effect, EffectExport, EffectItem, EffectLight, EffectRow, Emitter, SpawnVolume, clip_events,
@@ -689,6 +691,16 @@ pub mod ffi {
 
     pub type Effect = Opaque;
     pub type Events = Opaque;
+    pub type Collision = Opaque;
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug)]
+    pub struct dl_collision_hit {
+        pub point: [f32; 3],
+        pub distance: f32,
+        pub bits0: u32,
+        pub prop: i32,
+    }
 
     #[repr(C)]
     #[derive(Clone, Copy, Debug)]
@@ -830,6 +842,35 @@ pub mod ffi {
         pub fn dl_events_count(events: *const Events) -> u32;
         pub fn dl_events_event(events: *const Events, at: u32, time: *mut f64, id: *mut u32, target: *mut u32) -> i32;
         pub fn dl_events_text(events: *const Events, at: u32) -> *const c_char;
+
+        pub fn dl_collision_new() -> *mut Collision;
+        pub fn dl_collision_free(collision: *mut Collision);
+        pub fn dl_collision_add_level(collision: *mut Collision, opf: *const u8, len: usize) -> i64;
+        pub fn dl_collision_add_prop(
+            collision: *mut Collision,
+            phy: *const u8,
+            len: usize,
+            at: *const f32,
+            turn: *const f32,
+        ) -> i64;
+        pub fn dl_collision_prop_enable(collision: *mut Collision, prop: u32, enabled: i32);
+        pub fn dl_collision_triangle_count(collision: *const Collision) -> u64;
+        pub fn dl_collision_level_meets(collision: *const Collision, mask: u32) -> i32;
+        pub fn dl_collision_cast(
+            collision: *const Collision,
+            from: *const f32,
+            to: *const f32,
+            mask: u32,
+            hit: *mut dl_collision_hit,
+        ) -> i32;
+        pub fn dl_collision_cast_all(
+            collision: *const Collision,
+            from: *const f32,
+            to: *const f32,
+            mask: u32,
+            hits: *mut dl_collision_hit,
+            capacity: u32,
+        ) -> u32;
     }
 }
 

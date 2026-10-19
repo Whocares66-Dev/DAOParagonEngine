@@ -44,6 +44,7 @@ extern "C"
     typedef struct dl_walk_patches dl_walk_patches;
     typedef struct dl_effect dl_effect;
     typedef struct dl_events dl_events;
+    typedef struct dl_collision dl_collision;
 
     // A plot check or action (core's PlotCheck): a plot's flag tested or set (the plot by its GUID,
     // 32 hex digits; flag -1 for none; test as the file has it), or a script run with a parameter.
@@ -884,6 +885,40 @@ extern "C"
     uint32_t dl_events_count(const dl_events *events);
     int dl_events_event(const dl_events *events, uint32_t at, double *time, uint32_t *id, uint32_t *target);
     const char *dl_events_text(const dl_events *events, uint32_t at);
+
+    // -- Collision (core's collision::StaticPhysicsOf and ShapesOf over RayCast's triangle tree): a
+    // level's static shapes and placeables' shapes as triangles (boxes, spheres and capsules
+    // triangulated), kept in trees by each shape's bits0; a ray meets a shape when
+    // (bits0 & mask) != 0. Points are the game's (z up). DAOLib dev/COLLISION.md.
+
+    typedef struct dl_collision_hit
+    {
+        float point[3];
+        float distance; // metres from the ray's start
+        uint32_t bits0; // of the shape met
+        int32_t prop;   // the placeable met (dl_collision_add_prop's result), -1 for the level
+    } dl_collision_hit;
+
+    dl_collision *dl_collision_new(void);
+    void dl_collision_free(dl_collision *collision);
+    // Adds a level's static shapes from an .opf's bytes; returns the shapes made, -1 and an error
+    // for what core cannot read (an .arl's binary stream gives records alone).
+    int64_t dl_collision_add_level(dl_collision *collision, const uint8_t *opf, size_t len);
+    // Adds a placeable's shapes from its model's .phy, placed at `at` turned by the quaternion
+    // `turn` (x, y, z, w); returns its id, -1 for a model with no shapes.
+    int64_t dl_collision_add_prop(dl_collision *collision, const uint8_t *phy, size_t len, const float at[3],
+                                  const float turn[4]);
+    // Switches a placeable's shapes off and on (a door's state).
+    void dl_collision_prop_enable(dl_collision *collision, uint32_t prop, int enabled);
+    uint64_t dl_collision_triangle_count(const dl_collision *collision);
+    // Whether any of the level's own shapes (not the placeables') meets a ray of this mask.
+    int dl_collision_level_meets(const dl_collision *collision, uint32_t mask);
+    // The nearest hit of the segment from -> to; 1 with `hit` written, else 0.
+    int dl_collision_cast(const dl_collision *collision, const float from[3], const float to[3], uint32_t mask,
+                          dl_collision_hit *hit);
+    // Every hit along the segment, nearest first, up to capacity; returns how many.
+    uint32_t dl_collision_cast_all(const dl_collision *collision, const float from[3], const float to[3],
+                                   uint32_t mask, dl_collision_hit *hits, uint32_t capacity);
 
 #ifdef __cplusplus
 }
