@@ -14,6 +14,7 @@ rust-version = "1.99"
 bevy = { version = "=0.20.0", features = ["dds", "free_camera", "mp3", "pbr_specular_textures", "tonemapping_luts"] }
 daolib-sys = { path = "crates/daolib-sys" }
 paragon-script = { path = "crates/script" }
+paragon-gui = { path = "crates/paragon-gui" }
 
 # Correctness and cost; the checks of taste are left out. tools/check.ps1 fails on any warning.
 [workspace.lints.rust]

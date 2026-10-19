@@ -21,6 +21,8 @@ mod follow;
 mod frame;
 mod fsb;
 mod grade;
+#[cfg(feature = "gui")]
+mod gui;
 mod hud;
 mod interact;
 mod irradiance;
@@ -159,8 +161,13 @@ fn main() -> AppExit {
     .insert_resource(scripting::ScriptWorld(script_world))
     .insert_resource(dialogue::Talks::read(&game))
     .insert_resource(audio::Voices::from_env(&game))
-    .add_systems(Startup, (level::spawn_level, level::spawn_area, spawn_camera).chain())
-    .add_systems(
+    .add_systems(Startup, (level::spawn_level, level::spawn_area, spawn_camera).chain());
+    // PARAGON_GUI=<movie>: one of the game's Flash movies played over the frame (issue #19, Ruffle).
+    #[cfg(feature = "gui")]
+    if let Ok(movie) = std::env::var("PARAGON_GUI") {
+        app.add_plugins(gui::GuiPlugin(movie));
+    }
+    app.add_systems(
         Update,
         screenshot_and_quit.run_if(|| std::env::var_os("PARAGON_SCREENSHOT").is_some()),
     )

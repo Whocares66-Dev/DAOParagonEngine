@@ -1,0 +1,43 @@
+[package]
+name = "paragon-gui"
+description = "The game's Flash interface (Scaleform .gfx movies) on Ruffle: the movies made playable, and the player behind a feature"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[features]
+# Ruffle (MIT or Apache-2.0) is heavy: a feature, so the workspace's build is not slowed for everyone (issue #19).
+ruffle = [
+    "dep:ruffle_core",
+    "dep:ruffle_render",
+    "dep:ruffle_render_wgpu",
+    "dep:wgpu",
+    "dep:futures",
+    "dep:url",
+    "dep:async-channel",
+    "dep:image",
+    "dep:encoding_rs",
+    "dep:tracing-subscriber",
+]
+
+[dependencies]
+flate2 = "1"
+daolib-sys.workspace = true
+ruffle_core = { git = "https://github.com/ruffle-rs/ruffle", rev = "ea24ef78aa6c898e8170c1a603a496dd1131bd6c", optional = true, features = ["default_compatibility_rules"] }
+ruffle_render = { git = "https://github.com/ruffle-rs/ruffle", rev = "ea24ef78aa6c898e8170c1a603a496dd1131bd6c", optional = true }
+ruffle_render_wgpu = { git = "https://github.com/ruffle-rs/ruffle", rev = "ea24ef78aa6c898e8170c1a603a496dd1131bd6c", optional = true }
+wgpu = { version = "30.0.1", optional = true }
+futures = { version = "0.3", optional = true }
+url = { version = "2", optional = true }
+encoding_rs = { version = "0.8", optional = true }
+tracing-subscriber = { version = "0.3", optional = true }
+async-channel = { version = "2", optional = true }
+image = { version = "0.25", default-features = false, features = ["png"], optional = true }
+
+[lints]
+workspace = true
+
+[[example]]
+name = "render"
+required-features = ["ruffle"]

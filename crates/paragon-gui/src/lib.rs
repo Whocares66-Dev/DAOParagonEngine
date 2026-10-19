@@ -1,0 +1,8 @@
+//! The game's Flash interface on Ruffle (issue #19). `gfx` and `atlas` make the game's Scaleform movies and pictures
+//! into a plain SWF; with the `ruffle` feature, `player` plays one and hands its frames to Bevy.
+
+pub mod atlas;
+pub mod bridge;
+pub mod gfx;
+#[cfg(feature = "ruffle")]
+pub mod player;

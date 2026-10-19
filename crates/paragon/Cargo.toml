@@ -9,12 +9,15 @@ rust-version.workspace = true
 # The remote control server (issue #16): built in only with this, listening only with
 # PARAGON_REMOTE set.
 remote = ["bevy/bevy_remote", "dep:serde_json"]
+# The game's own Flash interface on Ruffle (issue #19): heavy, so a feature. PARAGON_GUI=<movie> plays one.
+gui = ["dep:paragon-gui", "paragon-gui/ruffle"]
 
 [dependencies]
 bevy.workspace = true
 serde_json = { version = "1", optional = true }
 daolib-sys.workspace = true
 paragon-script.workspace = true
+paragon-gui = { workspace = true, optional = true }
 
 [build-dependencies]
 # Finds Visual Studio's x86 compiler for tools/spt_bake (build.rs).

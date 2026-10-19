@@ -1,0 +1,191 @@
+//! A Scaleform `.gfx` movie made into a plain `.swf` a Flash player takes (issue #19).
+//!
+//! The game's movies are Flash 8 (ActionScript 2) in Scaleform's wrapping: the signature is `GFX` or `CFX` (zlib) for
+//! `FWS` or `CWS`, and the tags past 1000 are Scaleform's own. The ones the game's movies carry are `1000`
+//! (ExporterInfo) and `1001` (DefineExternalImage: a picture left out of the movie, named by file, which the engine
+//! gives from its texture atlases). Here the external image becomes a `DefineBitsLossless2` of the same character id,
+//! so the shapes that fill with it need no change, and the exporter's tags go.
+
+use std::io::{Read, Write};
+
+/// A picture in 8-bit RGBA, not premultiplied.
+#[derive(Clone, Debug)]
+pub struct Image {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+/// What a movie's header says and what was made of it.
+#[derive(Clone, Debug, Default)]
+pub struct Report {
+    pub signature: String,
+    pub version: u8,
+    pub tags: usize,
+    /// External images the movie names, and how many were given a picture.
+    pub external: usize,
+    pub resolved: usize,
+    pub missing: Vec<String>,
+    /// Scaleform tags dropped (code, count).
+    pub dropped: Vec<(u16, usize)>,
+}
+
+fn u16_at(b: &[u8], at: usize) -> Option<u16> {
+    Some(u16::from_le_bytes(b.get(at..at + 2)?.try_into().ok()?))
+}
+
+fn u32_at(b: &[u8], at: usize) -> Option<u32> {
+    Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?))
+}
+
+/// Makes `gfx` a `.swf` (uncompressed `FWS`). `image` is asked each external image's file name (`MainMenu_I1C.dds`).
+pub fn to_swf(gfx: &[u8], image: &mut dyn FnMut(&str) -> Option<Image>) -> Result<(Vec<u8>, Report), String> {
+    let sig = gfx.get(..3).ok_or("too short")?;
+    let version = *gfx.get(3).ok_or("too short")?;
+    let body = match sig {
+        b"CFX" | b"CWS" => {
+            let mut out = Vec::new();
+            flate2::read::ZlibDecoder::new(&gfx[8..])
+                .read_to_end(&mut out)
+                .map_err(|e| format!("inflate: {e}"))?;
+            out
+        }
+        b"GFX" | b"FWS" => gfx[8..].to_vec(),
+        _ => return Err(format!("not a movie: {:?}", String::from_utf8_lossy(sig))),
+    };
+    let mut report = Report {
+        signature: String::from_utf8_lossy(sig).into_owned(),
+        version,
+        ..Report::default()
+    };
+    // The frame rectangle, then the frame rate (u16) and the frame count (u16).
+    let nbits = (*body.first().ok_or("empty")? >> 3) as usize;
+    let rect = (5 + 4 * nbits).div_ceil(8);
+    let mut at = rect + 4;
+    let mut out = body[..at].to_vec();
+    while at + 2 <= body.len() {
+        let head = u16_at(&body, at).unwrap();
+        let (code, short) = (head >> 6, (head & 63) as usize);
+        let (len, hlen) = if short == 63 {
+            (u32_at(&body, at + 2).ok_or("cut tag")? as usize, 6)
+        } else {
+            (short, 2)
+        };
+        let data = body.get(at + hlen..at + hlen + len).ok_or("cut tag")?;
+        report.tags += 1;
+        match code {
+            1001 => {
+                report.external += 1;
+                // id, format, width, height (u16 each), the export name (u8 length), the file name (u8 length).
+                let id = u16_at(data, 0).ok_or("short 1001")?;
+                let mut p = 8;
+                let export = *data.get(p).ok_or("short 1001")? as usize;
+                p += 1 + export;
+                let name_len = *data.get(p).ok_or("short 1001")? as usize;
+                let name = String::from_utf8_lossy(data.get(p + 1..p + 1 + name_len).ok_or("short 1001")?).into_owned();
+                match image(&name) {
+                    Some(img) => {
+                        report.resolved += 1;
+                        push_lossless2(&mut out, id, &img);
+                    }
+                    None => report.missing.push(name),
+                }
+            }
+            1000..=1100 => match report.dropped.iter_mut().find(|(c, _)| *c == code) {
+                Some((_, n)) => *n += 1,
+                None => report.dropped.push((code, 1)),
+            },
+            _ => out.extend_from_slice(&body[at..at + hlen + len]),
+        }
+        at += hlen + len;
+        if code == 0 {
+            break;
+        }
+    }
+    let mut swf = Vec::with_capacity(out.len() + 8);
+    swf.extend_from_slice(b"FWS");
+    swf.push(version.max(8));
+    swf.extend_from_slice(&((out.len() + 8) as u32).to_le_bytes());
+    swf.extend_from_slice(&out);
+    Ok((swf, report))
+}
+
+fn push_tag(out: &mut Vec<u8>, code: u16, data: &[u8]) {
+    if data.len() < 63 {
+        out.extend_from_slice(&((code << 6) | data.len() as u16).to_le_bytes());
+    } else {
+        out.extend_from_slice(&((code << 6) | 63).to_le_bytes());
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    }
+    out.extend_from_slice(data);
+}
+
+/// DefineBitsLossless2: 32-bit ARGB, premultiplied, zlib.
+fn push_lossless2(out: &mut Vec<u8>, id: u16, img: &Image) {
+    let mut argb = Vec::with_capacity(img.rgba.len());
+    for p in img.rgba.as_chunks::<4>().0 {
+        let a = p[3] as u32;
+        let m = |c: u8| ((c as u32 * a + 127) / 255) as u8;
+        argb.extend_from_slice(&[p[3], m(p[0]), m(p[1]), m(p[2])]);
+    }
+    let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+    z.write_all(&argb).expect("memory");
+    let mut data = Vec::new();
+    data.extend_from_slice(&id.to_le_bytes());
+    data.push(5);
+    data.extend_from_slice(&(img.width as u16).to_le_bytes());
+    data.extend_from_slice(&(img.height as u16).to_le_bytes());
+    data.extend_from_slice(&z.finish().expect("memory"));
+    push_tag(out, 36, &data);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A movie of the shape the game's are: CFX, a frame rectangle, ExporterInfo, one external image, ShowFrame, End.
+    fn movie() -> Vec<u8> {
+        let mut body = vec![0x78, 0x00, 0x05, 0x5F, 0x00, 0x00, 0x0F, 0xA0, 0x00]; // a frame rectangle (nbits 15), 0
+        body.extend_from_slice(&[0, 0x0C, 1, 0]); // frame rate, frame count
+        let mut info = Vec::new();
+        push_tag(&mut info, 1000, &[0x14, 2, 0, 0, 0, 0, 14, 0, 0, 0]);
+        let mut ext = vec![7, 0, 14, 0, 2, 0, 1, 0, 0, 5];
+        ext.extend_from_slice(b"a.dds");
+        push_tag(&mut info, 1001, &ext);
+        push_tag(&mut info, 1, &[]);
+        push_tag(&mut info, 0, &[]);
+        body.extend_from_slice(&info);
+        let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+        z.write_all(&body).unwrap();
+        let mut gfx = b"CFX\x08".to_vec();
+        gfx.extend_from_slice(&((body.len() + 8) as u32).to_le_bytes());
+        gfx.extend_from_slice(&z.finish().unwrap());
+        gfx
+    }
+
+    #[test]
+    fn external_image_becomes_a_bitmap_of_the_same_id() {
+        let image = Image {
+            width: 2,
+            height: 1,
+            rgba: vec![255, 0, 0, 255, 0, 255, 0, 128],
+        };
+        let (swf, report) = to_swf(&movie(), &mut |name| (name == "a.dds").then(|| image.clone())).unwrap();
+        assert_eq!((report.external, report.resolved), (1, 1));
+        assert_eq!(report.dropped, vec![(1000, 1)]);
+        assert_eq!(&swf[..3], b"FWS");
+        assert_eq!(u32::from_le_bytes(swf[4..8].try_into().unwrap()) as usize, swf.len());
+        // DefineBitsLossless2 (36) with id 7, format 5, 2 by 1, then ShowFrame and End.
+        let head = u16::from_le_bytes([swf[21], swf[22]]);
+        assert_eq!(head >> 6, 36);
+        assert_eq!(&swf[23..30], &[7, 0, 5, 2, 0, 1, 0]);
+        let end = &swf[swf.len() - 4..];
+        assert_eq!(end, &[0x40, 0, 0, 0]);
+    }
+
+    #[test]
+    fn a_missing_picture_is_named() {
+        let (_, report) = to_swf(&movie(), &mut |_| None).unwrap();
+        assert_eq!(report.missing, vec!["a.dds".to_owned()]);
+    }
+}
