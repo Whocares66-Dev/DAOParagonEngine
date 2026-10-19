@@ -35,6 +35,7 @@
 #include "dao/core/MaterialObject.h"
 #include "dao/core/Model.h"
 #include "dao/core/Plot.h"
+#include "dao/core/Stage.h"
 
 #include <Windows.h>
 
@@ -295,6 +296,14 @@ struct dl_room
 struct dl_mao
 {
     core::mao::MaterialObject mao;
+};
+
+struct dl_stage
+{
+    Parsed parsed;
+    core::stage::Stage stage;
+    std::vector<std::string> placeTags, placeCameras;
+    std::vector<std::string> cameraTags, cameraFrom, cameraAt, cameraAtSecond;
 };
 
 struct dl_layout
@@ -1168,6 +1177,78 @@ extern "C"
     }
 
     // -- Room layouts
+
+    dl_stage *dl_stage_parse(const uint8_t *data, size_t len)
+    {
+        return Guard([&]() -> dl_stage * {
+            auto out = std::make_unique<dl_stage>();
+            if (!out->parsed.Parse(data, len, "stage"))
+                return nullptr;
+            auto stage = core::stage::StageOf(*out->parsed.file);
+            if (!stage)
+            {
+                Fail("not a stage");
+                return nullptr;
+            }
+            out->stage = std::move(*stage);
+            for (const auto &p : out->stage.places)
+            {
+                out->placeTags.push_back(Utf8(p.tag));
+                out->placeCameras.push_back(Utf8(p.defaultCamera));
+            }
+            for (const auto &c : out->stage.cameras)
+            {
+                out->cameraTags.push_back(Utf8(c.tag));
+                out->cameraFrom.push_back(Utf8(c.lookingFrom));
+                out->cameraAt.push_back(Utf8(c.lookingAtPrimary));
+                out->cameraAtSecond.push_back(Utf8(c.lookingAtSecondary));
+            }
+            return out.release();
+        });
+    }
+
+    void dl_stage_free(dl_stage *stage)
+    {
+        delete stage;
+    }
+
+    uint32_t dl_stage_place_count(const dl_stage *stage)
+    {
+        return static_cast<uint32_t>(stage->stage.places.size());
+    }
+
+    int dl_stage_place_at(const dl_stage *stage, uint32_t at, dl_stage_place *out)
+    {
+        if (at >= stage->stage.places.size())
+            return 0;
+        const auto &p = stage->stage.places[at];
+        out->tag = stage->placeTags[at].c_str();
+        out->default_camera = stage->placeCameras[at].c_str();
+        std::memcpy(out->position, p.position.data(), sizeof(float) * 3);
+        std::memcpy(out->orientation, p.orientation.data(), sizeof(float) * 4);
+        return 1;
+    }
+
+    uint32_t dl_stage_camera_count(const dl_stage *stage)
+    {
+        return static_cast<uint32_t>(stage->stage.cameras.size());
+    }
+
+    int dl_stage_camera_at(const dl_stage *stage, uint32_t at, dl_stage_camera *out)
+    {
+        if (at >= stage->stage.cameras.size())
+            return 0;
+        const auto &c = stage->stage.cameras[at];
+        out->tag = stage->cameraTags[at].c_str();
+        out->looking_from = stage->cameraFrom[at].c_str();
+        out->looking_at = stage->cameraAt[at].c_str();
+        out->looking_at_second = stage->cameraAtSecond[at].c_str();
+        out->looking_at_type = c.lookingAtType;
+        out->fov = c.fov;
+        std::memcpy(out->position, c.position.data(), sizeof(float) * 3);
+        std::memcpy(out->orientation, c.orientation.data(), sizeof(float) * 4);
+        return 1;
+    }
 
     dl_layout *dl_layout_parse(const uint8_t *data, size_t len)
     {

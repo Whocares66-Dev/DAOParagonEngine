@@ -49,10 +49,12 @@
 //!   go each creature a track moved is left at its FinalPos and FinalOri on the stage, flattened
 //!   (the hero, with StageAtCurrentLocation, back where it was; 0x007E10A0).
 //! - A stage place (JumpToPlace, 25) puts its actor at the .stg's place of its tag on the stage
-//!   (0x007DC720); the .stg is not read yet, and the actor's FinalPos and FinalOri, which are that
-//!   place in a staged cut, stand for it (not snapped to the walk mesh, nor turned to its look-at).
+//!   (0x007DC720), on the ground, facing the place's turn or its look-at place; a stage camera
+//!   (JumpToCamera, 24, 0x007DF2F0) puts its camera actor at the .stg's camera of its tag, with that
+//!   camera's turn and field of view. The .stg is core's stage::StageOf, read when a line's cut
+//!   names one (CutsceneStageResRef); without it FinalPos and FinalOri stand for a place.
 //!
-//! Not yet: stage cameras (JumpToCamera, 24), which want the .stg read; frame-buffer effects (19:
+//! Not yet: a stage camera's LookingFrom and LookingAt targets; frame-buffer effects (19:
 //! da_dof, da_colorfade), shakes (20), head tracking, links to another actor, visibility (32), drawn
 //! weapons (41), sounds, voices and faces, movies (42: bhmcs_intro's first 39 s are a .bik, its
 //! scene's camera shown under them here); effects' models (fxm_, fxa_: #28); the clips' events;
@@ -85,6 +87,7 @@ const POSITION: u8 = 17;
 const ORIENTATION: u8 = 18;
 const SPEAK_LINE: u8 = 23;
 const JUMP_TO_PLACE: u8 = 25;
+const JUMP_TO_CAMERA: u8 = 24;
 const SKIP_MARKER: u8 = 47;
 /// EVENT_TYPE_CREATURE_ENTERS_DIALOGUE, sent to the module for each creature bound.
 const ENTERS_DIALOGUE: i32 = 86;
@@ -151,6 +154,9 @@ pub struct Playing {
     pub ended: bool,
     /// The stage: where the cut is set, and its heading.
     stage: (Vec3, Quat),
+    /// The cut's stage file (CutsceneStageResRef's .stg): the places and cameras its JumpToPlace
+    /// and JumpToCamera actions name.
+    stage_file: Option<daolib_sys::Stage>,
     /// The line it plays for; None for a script's cutscene.
     line: Option<LineKey>,
     /// With StageAtCurrentLocation, the hero is put back as it is let go.
@@ -344,6 +350,7 @@ impl Playing {
             t: 0.0,
             ended: false,
             stage,
+            stage_file: None,
             line,
             at_speaker: false,
             replies_offered: false,
@@ -461,14 +468,51 @@ impl Playing {
                         acted.roll = sample(x, 2, at);
                     }
                     CAMERA_FOV => acted.fov = Some(sample(x, 0, at)),
-                    // A stage place (category 10, after the tracks): the .stg's place by tag, which
-                    // is not read yet; the actor's FinalPos and FinalOri are that place on the
-                    // stage (lib-agent-2: "in staged cuts the tracks are empty and the pose comes
-                    // from here, and FinalPos is the stage-local place"), so they stand for it.
+                    // A stage place (category 10, after the tracks; 0x007DC720): the .stg's place
+                    // of the action's tag, at S.p + R(S.q)·place.pos snapped to the ground
+                    // (0x007DA4F0; GroundHeight here, inferred the same), facing S.q ⊗ place.ori,
+                    // or the look-at place where the action names one (5580). Where the cut has
+                    // no stage file, or the place isn't in it, the actor's FinalPos and FinalOri
+                    // stand for it (the stage-local place in a staged cut, lib-agent-2).
                     JUMP_TO_PLACE => {
                         let (s, q) = self.stage;
-                        acted.position = Some(s + q * Vec3::from_array(actor.final_position));
-                        acted.orientation = Some(q * quat(actor.final_orientation));
+                        let file = self.stage_file.as_ref();
+                        if let Some(place) = file.and_then(|f| f.place(&x.tag)) {
+                            let mut at = s + q * Vec3::from_array(place.position);
+                            if let Some(ground) = crate::ground::current() {
+                                at.z = ground.height(at.to_array());
+                            }
+                            let mut turn = q * quat(place.orientation);
+                            if let Some(look) = file.and_then(|f| f.place(&x.look_at)) {
+                                let way = (s + q * Vec3::from_array(look.position) - at).truncate();
+                                if way != Vec2::ZERO {
+                                    turn = Quat::from_rotation_z((-way.x).atan2(way.y));
+                                }
+                            }
+                            acted.position = Some(at);
+                            acted.orientation = Some(turn);
+                        } else {
+                            acted.position = Some(s + q * Vec3::from_array(actor.final_position));
+                            acted.orientation = Some(q * quat(actor.final_orientation));
+                        }
+                    }
+                    // A stage camera (0x007DF2F0): the .stg's camera of the action's tag, placed by
+                    // the stage's transform, its field of view through the cut's divide by the
+                    // aspect, as a camera track's. Not yet: its LookingFrom and LookingAt targets.
+                    JUMP_TO_CAMERA => {
+                        let (s, q) = self.stage;
+                        if let Some(camera) = self.stage_file.as_ref().and_then(|f| f.camera(&x.tag)) {
+                            acted.position = Some(s + q * Vec3::from_array(camera.position));
+                            acted.orientation = Some(q * quat(camera.orientation));
+                            acted.fov = Some(camera.fov);
+                            acted.roll = 0.0;
+                            debug!(
+                                "cut {}: stage camera {} at {:?}, turned {:?}",
+                                self.name, camera.tag, acted.position, acted.orientation
+                            );
+                        } else {
+                            warn!("cut {}: no stage camera {}", self.name, x.tag);
+                        }
                     }
                     ACTIVE_CAMERA if x.start >= camera_from => {
                         camera_from = x.start;
@@ -930,6 +974,16 @@ fn follow_dialogue(
                 );
                 let mut playing = Playing::new(name, cut, stage, key);
                 playing.at_speaker = line.stage_at_speaker;
+                if !playing.cut.stage.is_empty() {
+                    let file = playing.cut.stage.to_ascii_lowercase();
+                    let file = file.strip_suffix(".stg").unwrap_or(&file);
+                    playing.stage_file = install
+                        .0
+                        .read(&format!("{file}.stg"))
+                        .and_then(|b| daolib_sys::Stage::parse(&b))
+                        .inspect_err(|e| warn!("line cut: stage {file}.stg: {e}"))
+                        .ok();
+                }
                 let owner_tag = [("OWNER".to_owned(), owner)];
                 bind(&mut commands, &mut playing, &mut world, &owner_tag, &creatures);
                 cutscenes.playing = Some(playing);

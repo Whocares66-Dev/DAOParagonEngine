@@ -68,6 +68,27 @@ pub mod ffi {
     pub type Mao = Opaque;
     pub type Image = Opaque;
     pub type Layout = Opaque;
+    pub type Stage = Opaque;
+
+    #[repr(C)]
+    pub struct dl_stage_place {
+        pub tag: *const c_char,
+        pub position: [f32; 3],
+        pub orientation: [f32; 4],
+        pub default_camera: *const c_char,
+    }
+
+    #[repr(C)]
+    pub struct dl_stage_camera {
+        pub tag: *const c_char,
+        pub position: [f32; 3],
+        pub orientation: [f32; 4],
+        pub fov: f32,
+        pub looking_from: *const c_char,
+        pub looking_at: *const c_char,
+        pub looking_at_second: *const c_char,
+        pub looking_at_type: u8,
+    }
     pub type Materials = Opaque;
     pub type Pass = Opaque;
     pub type Level = Opaque;
@@ -276,6 +297,12 @@ pub mod ffi {
         pub fn dl_mao_parameter_value(mao: *const Mao, at: u32) -> *const c_char;
 
         pub fn dl_layout_parse(data: *const u8, len: usize) -> *mut Layout;
+        pub fn dl_stage_parse(data: *const u8, len: usize) -> *mut Stage;
+        pub fn dl_stage_free(stage: *mut Stage);
+        pub fn dl_stage_place_count(stage: *const Stage) -> u32;
+        pub fn dl_stage_place_at(stage: *const Stage, at: u32, out: *mut dl_stage_place) -> i32;
+        pub fn dl_stage_camera_count(stage: *const Stage) -> u32;
+        pub fn dl_stage_camera_at(stage: *const Stage, at: u32, out: *mut dl_stage_camera) -> i32;
         pub fn dl_layout_free(layout: *mut Layout);
         pub fn dl_layout_lamp_count(layout: *const Layout) -> u32;
         pub fn dl_layout_lamp(layout: *const Layout, at: u32, out: *mut dl_lamp) -> i32;
@@ -1335,6 +1362,89 @@ pub struct Probe {
     pub cube: String,
     /// Red, green and blue 4x4 irradiance matrices; all 0 where never baked.
     pub irradiance: [f32; 48],
+}
+
+/// A stage's (`.stg`) place, in the stage's frame (core's stage::Place).
+#[derive(Clone, Debug, PartialEq)]
+pub struct StagePlace {
+    pub tag: String,
+    pub position: [f32; 3],
+    /// A quaternion (x, y, z, w).
+    pub orientation: [f32; 4],
+    /// The tag of the camera that frames it.
+    pub default_camera: String,
+}
+
+/// A stage's camera, in the stage's frame (core's stage::Camera).
+#[derive(Clone, Debug, PartialEq)]
+pub struct StageCamera {
+    pub tag: String,
+    pub position: [f32; 3],
+    /// A quaternion (x, y, z, w); the camera looks along its local +Y.
+    pub orientation: [f32; 4],
+    /// StageCameraFOV, degrees, as the file has it.
+    pub fov: f32,
+    pub looking_from: String,
+    pub looking_at: String,
+    pub looking_at_second: String,
+    pub looking_at_type: u8,
+}
+
+/// A stage (`.stg`): the places a cutscene's actors are put at and the cameras it cuts to
+/// (core's stage::StageOf, DAOLib #196; dev/CUTSCENES.md).
+#[derive(Clone, Debug, Default)]
+pub struct Stage {
+    pub places: Vec<StagePlace>,
+    pub cameras: Vec<StageCamera>,
+}
+
+impl Stage {
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
+        let raw = unsafe { ffi::dl_stage_parse(bytes.as_ptr(), bytes.len()) };
+        if raw.is_null() {
+            return Err(last_error());
+        }
+        let places = (0..unsafe { ffi::dl_stage_place_count(raw) })
+            .filter_map(|i| {
+                // SAFETY: a plain C struct of numbers and pointers, all zero a valid value.
+                let mut p: ffi::dl_stage_place = unsafe { std::mem::zeroed() };
+                (unsafe { ffi::dl_stage_place_at(raw, i, &mut p) } != 0).then(|| StagePlace {
+                    tag: text(p.tag),
+                    position: p.position,
+                    orientation: p.orientation,
+                    default_camera: text(p.default_camera),
+                })
+            })
+            .collect();
+        let cameras = (0..unsafe { ffi::dl_stage_camera_count(raw) })
+            .filter_map(|i| {
+                // SAFETY: as above.
+                let mut c: ffi::dl_stage_camera = unsafe { std::mem::zeroed() };
+                (unsafe { ffi::dl_stage_camera_at(raw, i, &mut c) } != 0).then(|| StageCamera {
+                    tag: text(c.tag),
+                    position: c.position,
+                    orientation: c.orientation,
+                    fov: c.fov,
+                    looking_from: text(c.looking_from),
+                    looking_at: text(c.looking_at),
+                    looking_at_second: text(c.looking_at_second),
+                    looking_at_type: c.looking_at_type,
+                })
+            })
+            .collect();
+        unsafe { ffi::dl_stage_free(raw) };
+        Ok(Self { places, cameras })
+    }
+
+    /// A place by its tag, exactly, as core's FindPlace.
+    pub fn place(&self, tag: &str) -> Option<&StagePlace> {
+        self.places.iter().find(|p| p.tag == tag)
+    }
+
+    /// A camera by its tag, exactly, as core's FindCamera.
+    pub fn camera(&self, tag: &str) -> Option<&StageCamera> {
+        self.cameras.iter().find(|c| c.tag == tag)
+    }
 }
 
 /// A room's layout (`<level>_<room>_ll.mmh`): its lamps, ambient light and probes.

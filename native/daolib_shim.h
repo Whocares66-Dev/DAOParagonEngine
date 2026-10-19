@@ -26,6 +26,31 @@ extern "C"
     typedef struct dl_mao dl_mao;
     typedef struct dl_image dl_image;
     typedef struct dl_layout dl_layout;
+    typedef struct dl_stage dl_stage;
+
+    // A stage's (.stg) place: its tag, position and orientation (x, y, z, w) in the stage's frame,
+    // and the camera that frames it.
+    typedef struct dl_stage_place
+    {
+        const char *tag;
+        float position[3];
+        float orientation[4];
+        const char *default_camera;
+    } dl_stage_place;
+
+    // A stage's camera: its tag, position and orientation in the stage's frame, its field of view
+    // (degrees, as the file has it), and what it looks from and at (tags; empty for none).
+    typedef struct dl_stage_camera
+    {
+        const char *tag;
+        float position[3];
+        float orientation[4];
+        float fov;
+        const char *looking_from;
+        const char *looking_at;
+        const char *looking_at_second;
+        uint8_t looking_at_type;
+    } dl_stage_camera;
     typedef struct dl_materials dl_materials;
     typedef struct dl_pass dl_pass;
     typedef struct dl_level dl_level;
@@ -218,6 +243,12 @@ extern "C"
         float irradiance[48]; // red, green and blue 4x4 matrices; all 0 where never baked
     } dl_probe;
 
+    dl_stage *dl_stage_parse(const uint8_t *data, size_t len); // core's stage::StageOf
+    void dl_stage_free(dl_stage *stage);
+    uint32_t dl_stage_place_count(const dl_stage *stage);
+    int dl_stage_place_at(const dl_stage *stage, uint32_t at, dl_stage_place *out);
+    uint32_t dl_stage_camera_count(const dl_stage *stage);
+    int dl_stage_camera_at(const dl_stage *stage, uint32_t at, dl_stage_camera *out);
     dl_layout *dl_layout_parse(const uint8_t *data, size_t len);
     void dl_layout_free(dl_layout *layout);
     uint32_t dl_layout_lamp_count(const dl_layout *layout);
