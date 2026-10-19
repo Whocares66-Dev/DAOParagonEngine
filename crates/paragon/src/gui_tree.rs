@@ -16,7 +16,43 @@ pub struct Member {
     pub portrait: Option<String>,
     /// Property (the attribute's number) to (current, total); the depletable ones have a current, the others read -1.
     pub attributes: HashMap<i32, (f32, f32)>,
+    /// Property to (base, modifier): what `Attributes.N.Base` and `.Modifier` read.
+    pub bases: HashMap<i32, (f32, f32)>,
     pub class_has_mana: bool,
+    /// The race (`Stats.Race`) and the hero's background, the ranks of the record's icons.
+    pub race: i32,
+    /// Whether the creature is in combat (`InCombat`), and its auto level-up switch (`Stats.AutoLevelUp`).
+    pub in_combat: bool,
+    pub auto_level: bool,
+    /// Whether it can level up from its sheet (`CanLevelUpFromCharacterSheet`).
+    pub can_level_up: bool,
+    /// The slot to item map of what it wears in its active weapon set, and which set that is.
+    pub equipment: HashMap<i32, ItemView>,
+    pub weapon_set: i32,
+    /// The abilities it has (`HasAbility`).
+    pub abilities: std::collections::HashSet<i32>,
+}
+
+/// Which full-screen screen the engine has up (`GameModeGUI`'s full-screen id): the book's scenes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Screen {
+    #[default]
+    None,
+    Inventory,
+    CharacterRecord,
+    LevelUp,
+}
+
+impl Screen {
+    /// The scene's name as `ToggleFullScreenGUI` is given it.
+    pub fn named(name: &str) -> Option<Self> {
+        Some(match name.trim() {
+            "Inventory" => Self::Inventory,
+            "CharacterRecord" => Self::CharacterRecord,
+            "LevelUp" => Self::LevelUp,
+            _ => return None,
+        })
+    }
 }
 
 /// One quickbar slot: an ability, with what its tooltip and icon read.
@@ -61,6 +97,43 @@ pub struct ItemView {
     pub unique: bool,
     pub damaged: bool,
     pub plot: bool,
+    /// bitm_base's EquippableSlots, a mask of the equipment slots (`Item.EquippableSlots`).
+    pub slots: i32,
+    /// The item's MaterialType (a row of materialtypes).
+    pub material: i32,
+    /// Its ability (`AbilityID`), -1 for none.
+    pub ability: i32,
+    /// Its row's StorePanel, which the inventory's category tabs filter by.
+    pub panel: i32,
+    pub irremovable: bool,
+}
+
+/// An ability listed for the level-up screen: its place in the list and what the screen reads of its abi_base row.
+#[derive(Clone, Debug, Default)]
+pub struct ChainView {
+    pub entry: paragon_script::ChainEntry,
+    pub name: String,
+    /// The row's numbers by the names the movie reads them under (`AbilityTemplate.<name>`).
+    pub columns: HashMap<&'static str, f32>,
+}
+
+impl ChainView {
+    /// A path below the member: `AbilityTemplate.*`, `DisplayState`.
+    fn field(&self, rest: &[&str]) -> Option<String> {
+        let column = |name: &str| self.columns.get(name).copied().map(number);
+        match rest {
+            ["AbilityTemplate", "Name"] => Some(self.name.clone()),
+            ["AbilityTemplate", "Rank"] => Some((self.entry.row + 1).to_string()),
+            ["AbilityTemplate", "RequiresCombatTraining"] => Some("0".into()),
+            ["AbilityTemplate", c] => column(c).or_else(|| Some("0".into())),
+            ["DisplayState"] => Some(self.entry.state.to_string()),
+            ["IsError"] | ["IsWarning"] | ["PendingActivation"] | ["Error"] | ["Warning"] | ["Status"] => {
+                Some("0".into())
+            }
+            ["CooldownPercentage"] => Some("0".into()),
+            _ => None,
+        }
+    }
 }
 
 /// The container the loot panel shows (`Container.*`, `GUIInventory.ContainerView`).
@@ -86,6 +159,19 @@ pub struct PaperdollView {
 
 #[derive(Default)]
 pub struct Tree {
+    /// The full-screen screen up (the book's), apart from the loot panel's container.
+    pub screen: Screen,
+    /// The creature the level-up screen works on (`CharGenCreature`, as the engine publishes it for `StartCharGen`'s creature).
+    pub levelup: u32,
+    /// A hide of the full-screen screen was asked: the screen gets its `FinishScene` before it is gone.
+    pub closing: bool,
+    /// The level-up's ability lists by type (1 talents, 2 spells, 3 skills), as `FindAbilityChains` made them.
+    pub chains: HashMap<i32, Vec<ChainView>>,
+    /// The screen has been told (`FinishScene`) and its messages are to be taken before it is gone.
+    pub finished: bool,
+    /// `GUIInventory.SetItemListFilter`: the category tab (0 all) and `Party.BackpackSort` (0 type, 1 name, 2 newest).
+    pub category: i32,
+    pub sort: i32,
     /// The loot panel's container, while one is open (the world's `OpenInventory`).
     pub container: Option<ContainerView>,
     /// `Party.BackpackSize` and `Party.BackpackMaxSize`.
@@ -150,14 +236,26 @@ impl ItemView {
             ["Cost"] => Some(self.cost.to_string()),
             ["Unique"] => flag(self.unique),
             ["Damaged"] => flag(self.damaged),
-            ["EquippableSlots"] | ["AbilityID"] | ["StoreFlag"] | ["RuneSlotMask"] | ["RecipeID"] => Some("0".into()),
-            ["NewlyAcquired"] | ["Irremovable"] | ["Indestructible"] | ["InfiniteStock"] => Some("0".into()),
+            ["ObjectID"] => Some(self.id.to_string()),
+            ["MaterialType"] => Some(self.material.to_string()),
+            ["EquippableSlots"] => Some(self.slots.to_string()),
+            // ITEM_ABILITY_INVALID (ItemUtils.as) where the item has none.
+            ["AbilityID"] => Some(if self.ability > 0 { self.ability } else { 200_000 }.to_string()),
+            ["Irremovable"] => flag(self.irremovable),
+            ["StoreFlag"] | ["RuneSlotMask"] | ["RecipeID"] => Some("0".into()),
+            ["NewlyAcquired"] | ["Indestructible"] | ["InfiniteStock"] | ["DefaultAmmo"] => Some("0".into()),
+            ["Properties"] | ["RuneSlots"] => Some("0".into()),
             _ => None,
         }
     }
 }
 
 impl Tree {
+    /// Whether a book screen is up (the loot panel or a full-screen one): the book is drawn, the world blurred.
+    pub fn book_up(&self) -> bool {
+        self.front_end == 2 && (self.container.is_some() || self.screen != Screen::None)
+    }
+
     /// A path's text, or none where the tree has nothing there.
     pub fn get(&self, path: &str) -> Option<String> {
         if let Some(v) = self.written.get(path) {
@@ -169,6 +267,25 @@ impl Tree {
             "GUI.MinimapOpen" => return Some("1".into()),
             "Area.Name" => return Some(self.area.clone()),
             _ => {}
+        }
+        // The creature the level-up works on, as `CharGenCreature`.
+        if self.screen == Screen::LevelUp
+            && let Some(tail) = path.strip_prefix("CharGenCreature.")
+        {
+            let at = self.members.iter().position(|m| m.id == self.levelup)?;
+            let parts: Vec<&str> = tail.split('.').collect();
+            return match parts.as_slice() {
+                [
+                    "Stats",
+                    list @ ("SkillChains" | "SpellChains" | "TalentChains"),
+                    n,
+                    rest @ ..,
+                ] => self.chain(list, n.parse().ok()?)?.field(rest),
+                ["Name"] => self.member(at, &["Name"]),
+                ["Portrait"] => self.member(at, &["Portrait"]),
+                ["ID"] => Some(self.levelup.to_string()),
+                rest => self.member(at, rest),
+            };
         }
         // The creature being made, under either of its names (`CharGenCreature`, or the screen's `GUI.SelectedChar` while
         // creation is up): its race, and its class (property 27) and background (property 37) as the creation movie asks them
@@ -191,6 +308,14 @@ impl Tree {
             "Party" => self.party(rest),
             // The screen's creature, under either name.
             "GUI" if rest.first() == Some(&"SelectedChar") => self.member(self.selected, &rest[1..]),
+            "GUI" => match rest {
+                ["GuiHighlights", _, _] | ["Dragging"] | ["DragData", ..] => Some("0".into()),
+                // The book the screens are read in, drawn behind and over them while one is up.
+                ["ShowBookBack"] => Some(u8::from(self.book_up()).to_string()),
+                _ => None,
+            },
+            "GameMode" if rest == ["CloseSceneCompletely"] => Some("1".into()),
+            "GUICharacterRecord" if rest == ["GameCompletionPercentage"] => Some("0".into()),
             "SelectedChar" => self.member(self.selected, rest),
             "GameModeController" => match rest {
                 ["CurrentGameMode"] => Some(self.game_mode.to_string()),
@@ -214,14 +339,14 @@ impl Tree {
                         .collect::<Vec<_>>()
                         .join(","),
                 ),
-                ["PartyBackpackView"] => Some(
+                ["PartyBackpackView"] | ["PartyPlotItemsView"] => Some(
                     self.backpack_items
                         .iter()
                         .map(|i| format!("{}x{}", i.id, i.stack))
                         .collect::<Vec<_>>()
                         .join(","),
                 ),
-                ["PartyBackpackView", n, tail @ ..] => {
+                ["PartyBackpackView", n, tail @ ..] | ["PartyPlotItemsView", n, tail @ ..] => {
                     let item = self.backpack_items.get(n.parse::<usize>().ok()?)?;
                     match tail {
                         ["GroupSize"] => Some("1".into()),
@@ -241,11 +366,9 @@ impl Tree {
                 }
                 _ => None,
             },
-            // The book the inventory is read in, drawn behind and over it while a screen of it is up.
-            "GUI" if rest == ["ShowBookBack"] => Some(u8::from(self.container.is_some()).to_string()),
             "GUIBookback" => match rest {
                 ["ShowBlack"] => Some("0".into()),
-                ["ShowContents"] => Some(u8::from(self.container.is_some()).to_string()),
+                ["ShowContents"] => Some(u8::from(self.book_up()).to_string()),
                 _ => None,
             },
             "Container" => {
@@ -406,10 +529,13 @@ impl Tree {
         match path {
             "Party.Members" => self.members.len(),
             "Party.Summons" | "Party.PoolMembers" | "Party.Approval" => 0,
-            "GUIInventory.PartyBackpackView" => self.backpack_items.len(),
+            "GUIInventory.PartyBackpackView" | "GUIInventory.PartyPlotItemsView" => self.backpack_items.len(),
             "Container.Inventory" | "GUIInventory.ContainerView" => {
                 self.container.as_ref().map_or(0, |c| c.items.len())
             }
+            "CharGenCreature.Stats.TalentChains" => self.chains.get(&1).map_or(0, Vec::len),
+            "CharGenCreature.Stats.SpellChains" => self.chains.get(&2).map_or(0, Vec::len),
+            "CharGenCreature.Stats.SkillChains" => self.chains.get(&3).map_or(0, Vec::len),
             "Conversation.Responses" => self.conversation.as_ref().map_or(0, |c| c.responses.len()),
             "GUI.SelectedChar.EffectList" | "SelectedChar.EffectList" => 0,
             _ => 0,
@@ -423,6 +549,8 @@ impl Tree {
                 self.member(i, tail)
             }
             ["Hero", "ID"] => Some(self.hero.to_string()),
+            ["BackpackSort"] => Some(self.sort.to_string()),
+            ["InCamp"] => Some("0".into()),
             ["MemberSelected", n] => {
                 let m = self.members.get(n.parse::<usize>().ok()?)?;
                 Some(u8::from(self.selection.contains(&m.id)).to_string())
@@ -449,13 +577,26 @@ impl Tree {
             ["UserSelected"] => Some(u8::from(self.selection.contains(&m.id)).to_string()),
             ["Attributes", n, which] => {
                 // An attribute the creature does not have reads 0.
-                let (current, total) = m.attributes.get(&n.parse::<i32>().ok()?).copied().unwrap_or((0.0, 0.0));
+                let p = n.parse::<i32>().ok()?;
+                let (current, total) = m.attributes.get(&p).copied().unwrap_or((0.0, 0.0));
+                let (base, modifier) = m.bases.get(&p).copied().unwrap_or((total, 0.0));
                 match *which {
                     "Current" => Some(number(current)),
-                    "Total" | "Base" => Some(number(total)),
+                    "Total" => Some(number(total)),
+                    "Base" => Some(number(base)),
+                    "Modifier" => Some(number(modifier)),
                     _ => None,
                 }
             }
+            ["Equipment", n] => m.equipment.get(&n.parse::<i32>().ok()?).map(|i| i.id.to_string()),
+            ["Equipment", n, field @ ..] => m.equipment.get(&n.parse::<i32>().ok()?)?.field(field),
+            ["EquipmentLayout"] => Some("0".into()),
+            ["CanChangeEquipment"] | ["CanSwitchWeaponSets"] => Some(u8::from(!m.in_combat).to_string()),
+            ["ActiveWeaponSet"] => Some(m.weapon_set.to_string()),
+            ["InCombat"] => Some(u8::from(m.in_combat).to_string()),
+            ["Stats", "AutoLevelUp"] => Some(u8::from(m.auto_level).to_string()),
+            ["Stats", "Race"] => Some(m.race.to_string()),
+            ["HeroicStats", _, "Total"] | ["HeroicPartyStats", _, "Total"] => Some("0".into()),
             ["Stats", "ClassHasMana"] => Some(u8::from(m.class_has_mana).to_string()),
             ["Stats", "QuickbarLocked"] => Some("0".into()),
             ["Stats", "QuickSlots", n] => {
@@ -491,6 +632,59 @@ impl Tree {
             ["SourceItem"] => Some("-1".into()),
             _ => None,
         }
+    }
+}
+
+impl Tree {
+    /// The level-up's list by its token name (`SkillChains` 3, `SpellChains` 2, `TalentChains` 1), a member of it.
+    pub fn chain(&self, list: &str, n: usize) -> Option<&ChainView> {
+        let kind = match list {
+            "TalentChains" => 1,
+            "SpellChains" => 2,
+            _ => 3,
+        };
+        self.chains.get(&kind)?.get(n)
+    }
+
+    /// A path's value as an observer is told it: a creature's node (`GUI.SelectedChar`, `SelectedChar`) is notified when
+    /// anything under it changes (the engine's data tree tells a parent of its children), so its text here is the creature's
+    /// id and a digest of what the screens read of it (the attributes' totals, bases and modifiers, what it wears, its
+    /// abilities, its name; not the bars, which change as it regenerates). `get` still answers its id alone, as the
+    /// movies read it.
+    pub fn observed(&self, path: &str) -> Option<String> {
+        if matches!(path, "GUI.SelectedChar" | "SelectedChar") {
+            use std::hash::{Hash, Hasher};
+            let m = self.members.get(self.selected)?;
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            m.name.hash(&mut h);
+            let mut props: Vec<_> = m.attributes.iter().collect();
+            props.sort_by_key(|(p, _)| **p);
+            for (p, (_, total)) in props {
+                p.hash(&mut h);
+                total.to_bits().hash(&mut h);
+                if let Some((base, modifier)) = m.bases.get(p) {
+                    base.to_bits().hash(&mut h);
+                    modifier.to_bits().hash(&mut h);
+                }
+            }
+            let mut worn: Vec<_> = m.equipment.iter().map(|(s, i)| (*s, i.id)).collect();
+            worn.sort_unstable();
+            worn.hash(&mut h);
+            m.abilities.len().hash(&mut h);
+            m.weapon_set.hash(&mut h);
+            m.auto_level.hash(&mut h);
+            return Some(format!("{}#{:x}", m.id, h.finish()));
+        }
+        self.get(path)
+    }
+
+    /// An item the interface has been given, by its id: the backpack's, the container's, or a member's worn.
+    pub fn item(&self, id: u32) -> Option<&ItemView> {
+        self.backpack_items
+            .iter()
+            .chain(self.container.iter().flat_map(|c| c.items.iter()))
+            .chain(self.members.iter().flat_map(|m| m.equipment.values()))
+            .find(|i| i.id == id)
     }
 }
 

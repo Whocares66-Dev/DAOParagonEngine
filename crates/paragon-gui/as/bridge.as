@@ -16,6 +16,11 @@ var nativeCall = flash.external.ExternalInterface.call;
 flash.external.ExternalInterface.call = function()
 {
    var r = nativeCall.apply(flash.external.ExternalInterface, arguments);
+   // The engine's GetAbilityAttributes sets this variable of the movie rather than answering it.
+   if(arguments[0] == "GetAbilityAttributes")
+   {
+      _root.ReturnedAbilityAttributes = r;
+   }
    if(typeof r == "string" && r.charCodeAt(0) == 1)
    {
       return r.substr(1);
@@ -230,3 +235,10 @@ flash.external.ExternalInterface.addCallback("daoTarget", null, function(all)
    }
    return t._target;
 });
+
+// The host's: which class the movie's scenes are (`SceneManager.sm_CurrentSceneClass`, set by the movie's `GUISystem.InitMovie`).
+// A movie loaded into this one (the book under the inventory's pages) shares the classes and sets its own there, which this puts back.
+_global.daoSceneClass = function(name)
+{
+   SceneManager.sm_CurrentSceneClass = eval(name);
+};

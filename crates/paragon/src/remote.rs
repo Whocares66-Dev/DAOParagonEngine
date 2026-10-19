@@ -887,6 +887,13 @@ fn property(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         )?,
     };
     let int = |name: &str| param(&params, name).and_then(Value::as_i64).map(|v| v as i32);
+    // `ability`: gives the creature that ability (an abi_base ID), for a test of the screens that list them.
+    if let Some(ability) = int("ability") {
+        if let Some(o) = world.resource_mut::<ScriptWorld>().0.get_mut(object) {
+            o.abilities.insert(ability);
+        }
+        return Ok(json!({ "object": object, "ability": ability }));
+    }
     let (Some(property), Some(kind)) = (int("property"), int("kind")) else {
         return Err(bad("property wants `property` and `kind`"));
     };
@@ -1060,6 +1067,22 @@ fn gui(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
             .map(|(movie, any, handler)| json!({ "movie": movie, "any": any, "handler": handler }))
             .collect();
         return Ok(json!({ "entities": found }));
+    }
+    if action == "set" {
+        let movie = param(&params, "movie").and_then(Value::as_str).unwrap_or("").to_owned();
+        let path = param(&params, "path").and_then(Value::as_str).unwrap_or("").to_owned();
+        let value = match param(&params, "value") {
+            Some(Value::Bool(b)) => paragon_gui::player::ExternalValue::Bool(*b),
+            Some(Value::Number(n)) => paragon_gui::player::ExternalValue::Number(n.as_f64().unwrap_or(0.0)),
+            Some(Value::String(t)) => paragon_gui::player::ExternalValue::String(t.clone()),
+            _ => paragon_gui::player::ExternalValue::Undefined,
+        };
+        return Ok(json!({ "set": crate::gui::set_variable(world, &movie, &path, value) }));
+    }
+    if action == "send" {
+        let text = param(&params, "text").and_then(Value::as_str).unwrap_or("").to_owned();
+        crate::gui::send(world, &text);
+        return Ok(json!({ "ok": true }));
     }
     if action == "type" {
         let text = param(&params, "text").and_then(Value::as_str).unwrap_or("").to_owned();

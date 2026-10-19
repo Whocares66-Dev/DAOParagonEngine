@@ -103,19 +103,19 @@ impl Plugin for PortraitPlugin {
 }
 
 /// A portraits-table row's camera: pitch, rotation (degrees), distance (metres), up and sideways offsets.
-struct Pose {
-    pitch: f32,
-    rotation: f32,
-    distance: f32,
-    z: f32,
-    x: f32,
+pub(crate) struct Pose {
+    pub(crate) pitch: f32,
+    pub(crate) rotation: f32,
+    pub(crate) distance: f32,
+    pub(crate) z: f32,
+    pub(crate) x: f32,
     /// LightXAdjust, LightYAdjust, LightZAdjust: where the light is from the head, in the camera's right, back and up
     /// (inferred: the columns are not read in the exe; the default row is a light from the camera's side, mostly behind it).
-    light: Vec3,
+    pub(crate) light: Vec3,
     /// The Expression column: the time, in seconds, the portrait expression clip is held at.
-    expression: f32,
+    pub(crate) expression: f32,
     /// The PortraitTint column: the backdrop's tint (`PortraitProperties.PortraitTint`).
-    tint: i32,
+    pub(crate) tint: i32,
 }
 
 /// The backdrop tint of a creature's row (the Default row's, 1, for the paperdoll: CharGenStartAppearanceScene copies it).
@@ -124,7 +124,7 @@ pub fn tint_of(install: &daolib_sys::Index, tag: &str) -> i32 {
 }
 
 impl Pose {
-    const DEFAULT: Pose = Pose {
+    pub(crate) const DEFAULT: Pose = Pose {
         pitch: -7.5,
         rotation: 23.5,
         distance: 0.675,
@@ -269,7 +269,7 @@ fn ask(
 
 /// The portrait camera and its light, which follow the figure's head.
 #[derive(Component)]
-struct Rig;
+pub(crate) struct Rig;
 
 /// What the studio reads of the figures and the camera (a system takes sixteen parameters).
 #[derive(bevy::ecs::system::SystemParam)]
@@ -608,7 +608,7 @@ fn env_f32(name: &str, default: f32) -> f32 {
 
 /// A copy of a figure for the picture: its meshes, bones and materials, none of what moves it (no animation player, no
 /// look-at, no script object), put 1000 m aside, shown, on the portrait layer.
-fn copy_of(commands: &mut Commands, root: Entity, locals: &Query<&mut Transform, Without<Rig>>) -> Entity {
+pub(crate) fn copy_of(commands: &mut Commands, root: Entity, locals: &Query<&mut Transform, Without<Rig>>) -> Entity {
     let clone = commands
         .entity(root)
         .clone_and_spawn_with_opt_in(|b| {
@@ -681,7 +681,7 @@ fn pose(
 /// The portrait's lights on a character material, as the engine has them (lib-agent-2, the rig el_lr_new_day2.mmh and the
 /// row's LightX/Y/Z as the rig's place in the portrait scene): three static point lights in the material's three slots, no
 /// ambient (the probe el_lp_outside_day has none), no sun, no lamps of the room.
-fn light(params: &mut DaoCharacterParams, aim: &Aim) {
+pub(crate) fn light(params: &mut DaoCharacterParams, aim: &Aim) {
     params.ambient = Vec4::new(0.0, 0.0, 0.0, params.ambient.w);
     params.sun_color = Vec4::ZERO;
     params.irradiance = [Vec4::ZERO; 12];
@@ -704,16 +704,16 @@ const RIG: [(Vec3, f32, Vec3); 3] = [
 
 /// Where the camera and its light go for a figure: the target (its head, offset), the direction from the target to the
 /// camera, up, and the distance.
-struct Aim {
-    target: Vec3,
-    direction: Vec3,
-    up: Vec3,
-    distance: f32,
+pub(crate) struct Aim {
+    pub(crate) target: Vec3,
+    pub(crate) direction: Vec3,
+    pub(crate) up: Vec3,
+    pub(crate) distance: f32,
     /// The portrait's lights: place (Bevy's space), radius, colour.
-    lights: [(Vec3, f32, Vec3); 3],
+    pub(crate) lights: [(Vec3, f32, Vec3); 3],
 }
 
-fn aim(
+pub(crate) fn aim(
     root: Entity,
     pose: &Pose,
     children: &Query<&Children>,

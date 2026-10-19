@@ -14,7 +14,7 @@
 //! install's atlases and textures, the game's missing-texture picture for a name not found.
 
 use crate::dialogue::Talks;
-use crate::gui_tree::{Member, Slot, Tree};
+use crate::gui_tree::{Member, Screen, Slot, Tree};
 use crate::hud::GuiTaken;
 use crate::level::Install;
 use crate::scripting::ScriptWorld;
@@ -109,7 +109,19 @@ impl Plugin for GuiPlugin {
             .init_resource::<TalkAsked>()
             .init_resource::<CharGenState>()
             .init_resource::<crate::gui_stage::Stage>()
-            .add_systems(Update, (actions, portrait_talk, screens, book_blur));
+            .add_systems(
+                Update,
+                (
+                    screen_keys,
+                    levelup_chains,
+                    actions,
+                    portrait_talk,
+                    screens,
+                    book_blur,
+                    screen_pause,
+                )
+                    .chain(),
+            );
         // Where the front end starts: the start menu if it is played, else creation if that is, else the game.
         let front = if self.0.iter().any(|m| m == "startmenu2") {
             0
@@ -119,6 +131,9 @@ impl Plugin for GuiPlugin {
         app.world().resource::<SharedTree>().0.lock().unwrap().front_end = front;
         if self.0.iter().any(|m| m == "portraits") {
             app.add_plugins(crate::gui_portrait::PortraitPlugin);
+        }
+        if self.0.iter().any(|m| m == "inventory" || m == "characterrecord") {
+            app.add_plugins(crate::gui_paperdoll::PaperdollPlugin);
         }
         if self.0.iter().any(|m| m == "chargen") {
             app.add_plugins(crate::gui_stage::StagePlugin);
@@ -211,13 +226,16 @@ fn blank_image(size: (u32, u32)) -> Image {
 
 /// The node a movie's picture is on.
 #[derive(Component)]
-struct MovieNode(String);
+pub(crate) struct MovieNode(pub(crate) String);
 
 /// Movies that are up only while the engine has their screen open (a scene shown, hidden again): the inventory's, for the
 /// loot panel, while a container is.
 fn screen_open(name: &str, tree: &Tree) -> bool {
     match name {
-        "inventory" | "bookfront" => tree.container.is_some() && tree.front_end == 2,
+        "inventory" => tree.front_end == 2 && (tree.container.is_some() || tree.screen == Screen::Inventory),
+        "characterrecord" => tree.front_end == 2 && tree.screen == Screen::CharacterRecord,
+        "levelup" => tree.front_end == 2 && tree.screen == Screen::LevelUp,
+        "bookfront" => tree.book_up(),
         "startmenu2" => tree.front_end == 0,
         "chargen" => tree.front_end == 1,
         // The conversation's scene is up in the conversation and cutscene modes alone (GM_CONVERSATION 4, GM_CUTSCENE 5),
@@ -232,14 +250,11 @@ fn screen_open(name: &str, tree: &Tree) -> bool {
 /// bit): in over 0.25 s, out over 1 s (lib-agent-2).
 fn book_blur(
     tree: Res<SharedTree>,
-    time: Res<Time>,
+    time: Res<Time<Real>>,
     mut amount: Local<f32>,
     mut cameras: Query<&mut crate::frame::GameFrameEffects>,
 ) {
-    let up = {
-        let tree = tree.0.lock().unwrap();
-        tree.container.is_some() && tree.front_end == 2
-    };
+    let up = tree.0.lock().unwrap().book_up();
     let step = time.delta_secs() / if up { 0.25 } else { 1.0 };
     *amount = if up {
         (*amount + step).min(1.0)
@@ -285,6 +300,8 @@ struct Movie {
     /// The book under the inventory's pages: when it was asked for, and whether it has begun.
     book: Option<f32>,
     book_begun: bool,
+    /// The paperdoll's frame art has been hidden (see `PAPERDOLL_ART`).
+    art_hidden: bool,
 }
 
 /// Movies that are always up over the game: the wheel and the keys are the game's while only these are shown, the front
@@ -301,6 +318,15 @@ const HUD: [&str; 11] = [
     "tooltips",
     "floatylayer",
     "armycontrol",
+];
+
+/// The clip over each page movie's paperdoll window that holds the window's frame art (365 by 485 round the 270 by 459 window;
+/// the movies name no clip, so by the instance names Ruffle gives them, which are the file's). The game's picture shows the figure
+/// on black between the page's own frame, the art being no part of what is drawn there (the figure's window is the green of
+/// `paperdoll.dds`, which gui_paperdoll.rs fills), so it is hidden.
+const PAPERDOLL_ART: [(&str, &str); 2] = [
+    ("inventory", "_root.instance29"),
+    ("characterrecord", "_root.instance37"),
 ];
 
 /// A key pressed (true) or released.
@@ -347,6 +373,7 @@ fn spawn_nodes(
             line_done: false,
             book: None,
             book_begun: false,
+            art_hidden: false,
         });
     }
 }
@@ -364,7 +391,7 @@ fn refresh_tree(
     dialogue: Res<crate::dialogue::Dialogue>,
     held: Res<crate::dialogue::RepliesHeld>,
     cutscenes: Res<crate::cutscene::Cutscenes>,
-    mut item_names: Local<std::collections::HashMap<String, (Option<u32>, String)>>,
+    mut item_names: Local<std::collections::HashMap<String, (Option<u32>, String, Option<u32>)>>,
     mut last_container: Local<Option<u32>>,
     mut subtitles: Local<Option<i32>>,
     time: Res<Time>,
@@ -465,11 +492,28 @@ fn refresh_tree(
                 ..Default::default()
             })
             .collect()
-    } else if tree.container.is_some() {
-        w.backpack(w.party())
+    } else if tree.container.is_some() || tree.screen == Screen::Inventory {
+        let category = tree.category;
+        let mut items: Vec<crate::gui_tree::ItemView> = w
+            .backpack(w.party())
             .iter()
             .filter_map(|&i| item_view(w, &install.0, &talks, &mut item_names, i))
-            .collect()
+            // The category tabs (inferred from bitm_base's StorePanel: 5 weapons, 1 armour, 4 accessories, the rest other).
+            .filter(|i| match category {
+                1 => i.panel == 5 && !i.plot,
+                2 => i.panel == 1 && !i.plot,
+                3 => i.panel == 4 && !i.plot,
+                4 => !matches!(i.panel, 1 | 4 | 5) && !i.plot,
+                6 => i.plot,
+                _ => true,
+            })
+            .collect();
+        match tree.sort {
+            1 => items.sort_by_key(|a| a.name.to_lowercase()),
+            2 => items.sort_by_key(|a| std::cmp::Reverse(a.id)),
+            _ => items.sort_by_key(|i| (i.panel, i.base_item)),
+        }
+        items
     } else {
         Vec::new()
     };
@@ -498,12 +542,14 @@ fn refresh_tree(
         tree.written
             .insert("GUI.TooltipText".into(), text.replace("\\r", "\r").replace("\\n", "\n"));
     }
+    let screen_up = tree.screen != Screen::None || tree.container.is_some();
     let ids = paragon_script::members_in_order(w);
     tree.members = ids
         .iter()
         .filter_map(|&id| {
             let o = w.get(id)?;
             let mut attributes = std::collections::HashMap::new();
+            let mut bases = std::collections::HashMap::new();
             // Every property the creature has, and the two bars (7 health, 8 mana or stamina).
             let mut properties: Vec<i32> = o.properties.keys().map(|(p, _)| *p).collect();
             properties.extend([7, 8]);
@@ -512,8 +558,35 @@ fn refresh_tree(
             for p in properties {
                 let total = paragon_script::property(w, id, p, 1);
                 attributes.insert(p, (paragon_script::property(w, id, p, 3), total));
+                bases.insert(
+                    p,
+                    (
+                        paragon_script::property(w, id, p, 2),
+                        paragon_script::property(w, id, p, 4),
+                    ),
+                );
             }
+            let equipment = if screen_up {
+                o.equipped
+                    .iter()
+                    .filter_map(|(slot, item)| Some((*slot, item_view(w, &install.0, &talks, &mut item_names, *item)?)))
+                    .collect()
+            } else {
+                Default::default()
+            };
+            let points: f32 = [34, 35, 36, 38]
+                .iter()
+                .map(|p| paragon_script::property(w, id, *p, 1))
+                .sum();
             Some(Member {
+                bases,
+                race: o.state.get("race").copied().unwrap_or(0),
+                in_combat: false,
+                auto_level: o.state.get("auto_level").copied().unwrap_or(0) != 0,
+                can_level_up: points > 0.0,
+                equipment,
+                weapon_set: o.state.get("weapon_set").copied().unwrap_or(0),
+                abilities: o.abilities.clone(),
                 id,
                 name: o.strings.get("name").cloned().unwrap_or_else(|| o.tag.clone()),
                 tag: o.tag.clone(),
@@ -648,12 +721,12 @@ fn item_view(
     w: &paragon_script::World,
     install: &daolib_sys::Index,
     talks: &Talks,
-    cache: &mut std::collections::HashMap<String, (Option<u32>, String)>,
+    cache: &mut std::collections::HashMap<String, (Option<u32>, String, Option<u32>)>,
     id: u32,
 ) -> Option<crate::gui_tree::ItemView> {
     let o = w.get(id)?;
     let data = o.item.as_ref()?;
-    let (name_ref, icon) = cache
+    let (name_ref, icon, description_ref) = cache
         .entry(o.resref.clone())
         .or_insert_with(|| {
             let file = install
@@ -666,6 +739,8 @@ fn item_view(
                     .and_then(|g| g.text("Icon"))
                     .map(|i| i.trim_end_matches(".dds").to_owned())
                     .unwrap_or_default(),
+                file.as_ref()
+                    .and_then(|g| g.strref("LocalizedDescription").or_else(|| g.strref("Description"))),
             )
         })
         .clone();
@@ -685,7 +760,12 @@ fn item_view(
         id,
         tag: o.tag.clone(),
         name,
-        description: String::new(),
+        description: description_ref.and_then(|r| talks.string(r)).unwrap_or_default(),
+        slots: base("EquippableSlots").and_then(|c| c.number()).map_or(0, |n| n as i32),
+        panel: base("StorePanel").and_then(|c| c.number()).map_or(0, |n| n as i32),
+        material: data.material,
+        ability: data.ability,
+        irremovable: data.irremovable,
         icon,
         base_item: data.base_item,
         stack: data.stack,
@@ -822,6 +902,78 @@ impl Host for Hook {
                 let number = if number.is_finite() { number } else { 0.0 };
                 Some(ExternalValue::String(format!("{number:.*}", decimals.trim().parse().unwrap_or(0))).into())
             }
+            // "<item> <stat>": itemstats at the item's base item for the stat's column (itemstatdefines' Label), times
+            // materialrules at the material's row, 1 where there is none (items.rs's stat_of, the engine's GetItemStat).
+            "GetItemStat" => {
+                let n: Vec<i64> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();
+                let [item, stat] = n.as_slice() else { return None };
+                let (base, material) = {
+                    let tree = self.tree.lock().unwrap();
+                    let i = tree.item(*item as u32)?;
+                    (i.base_item, i.material)
+                };
+                let text = |t: i32, row: i32, c: &str| {
+                    self.install
+                        .worksheet_cell(t, row, c)
+                        .ok()
+                        .and_then(|c| c.text().map(str::to_owned))
+                };
+                let number =
+                    |t: i32, row: i32, c: &str| self.install.worksheet_cell(t, row, c).ok().and_then(|c| c.number());
+                let label = text(109, *stat as i32, "Label").unwrap_or_default();
+                let value = number(110, base, &label).unwrap_or(0.0);
+                let mat = number(89, material, "Material").unwrap_or(0.0) as i32;
+                let factor = if mat > 0 { number(159, mat, &label) } else { None };
+                Some(ExternalValue::Number(value * factor.filter(|f| *f > 0.0).unwrap_or(1.0)).into())
+            }
+            // "<creature> <item>": whether it may use the item (its requirements met).
+            // A specialization's achievement and prerequisites (the level-up's class icons): both taken as met (the achievements
+            // are not kept, and the prerequisite rule is not read apart from `IsAbilityAvailable`).
+            "HasAchievement" | "HasAbilityPreRequisites" => Some(ExternalValue::Bool(true).into()),
+            "CreatureCanUseItem" => Some(ExternalValue::Bool(true).into()),
+            // "<item> <creature>": `<met>;<text>;` for each requirement: bitm_base's ReqProp1 and ReqProp2 against the
+            // creature's property (inferred: the engine's list is not read; the text is "<property name> <value>").
+            "GetItemRequirements" => {
+                let n: Vec<i64> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();
+                let item = *n.first()? as u32;
+                let creature = n.get(1).copied().unwrap_or(-1);
+                let tree = self.tree.lock().unwrap();
+                let base = tree.item(item)?.base_item;
+                let member = tree.members.iter().find(|m| i64::from(m.id) == creature);
+                let mut out = String::new();
+                for (p, v) in [("ReqProp1", "ReqProp1Val"), ("ReqProp2", "ReqProp2Val")] {
+                    let cell = |c: &str| self.install.worksheet_cell(6, base, c).ok().and_then(|c| c.number());
+                    let (Some(prop), Some(value)) = (cell(p), cell(v)) else {
+                        continue;
+                    };
+                    if prop <= 0.0 {
+                        continue;
+                    }
+                    let name = self
+                        .install
+                        .worksheet_cell(98, prop as i32, "NameStrID")
+                        .ok()
+                        .and_then(|c| c.number())
+                        .and_then(|r| self.talks.string(r as u32))
+                        .unwrap_or_default();
+                    let have = member
+                        .and_then(|m| m.attributes.get(&(prop as i32)))
+                        .map_or(0.0, |a| a.1);
+                    out += &format!("{};{} {};", u8::from(f64::from(have) >= value), name, value as i32);
+                }
+                Some(ExternalValue::String(out).into())
+            }
+            "HasAbility" => {
+                let n: Vec<i64> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();
+                let [creature, ability] = n.as_slice() else { return None };
+                let tree = self.tree.lock().unwrap();
+                let has = tree
+                    .members
+                    .iter()
+                    .find(|m| i64::from(m.id) == *creature)
+                    .is_some_and(|m| m.abilities.contains(&(*ability as i32)));
+                Some(ExternalValue::Bool(has).into())
+            }
             "GetNumMembers" => Some(ExternalValue::Number(self.tree.lock().unwrap().count(args.trim()) as f64).into()),
             "SetValue" | "SetValueUnicode" => {
                 if let Some((path, value)) = args.split_once(' ') {
@@ -887,12 +1039,48 @@ impl Host for Hook {
                 self.tree.lock().unwrap().illegal = path.to_owned();
                 ExternalValue::Undefined
             }
+            "CanLevelUpFromCharacterSheet" => {
+                let id = match args.first() {
+                    Some(ExternalValue::Number(n)) => *n as i64,
+                    _ => -1,
+                };
+                let tree = self.tree.lock().unwrap();
+                ExternalValue::Bool(tree.members.iter().any(|m| i64::from(m.id) == id && m.can_level_up))
+            }
+            "GetGender" => ExternalValue::Number(1.0),
+            // The level-up's ability of a list member (a token path): [ID, UseType, Icon, GUIType, PrereqAbilityID,
+            // DisplayState], which the bridge puts in `_root.ReturnedAbilityAttributes` as the engine does.
+            "GetAbilityAttributes" => {
+                let tree = self.tree.lock().unwrap();
+                let parts: Vec<&str> = path.split('.').collect();
+                debug!("gui: GetAbilityAttributes {path}");
+                match parts.as_slice() {
+                    ["CharGenCreature", "Stats", list, n] => {
+                        tree.chain(list, n.parse().unwrap_or(usize::MAX))
+                            .map_or(ExternalValue::Undefined, |c| {
+                                ExternalValue::List(vec![
+                                    ExternalValue::Number(f64::from(c.entry.id)),
+                                    ExternalValue::Number(f64::from(c.entry.use_type)),
+                                    ExternalValue::String(c.entry.icon.clone()),
+                                    ExternalValue::Number(f64::from(c.entry.gui_type)),
+                                    ExternalValue::Number(f64::from(c.entry.prereq)),
+                                    ExternalValue::Number(f64::from(c.entry.state)),
+                                ])
+                            })
+                    }
+                    _ => ExternalValue::Undefined,
+                }
+            }
             _ => {
                 self.log(format!("external {name} {args:?}"));
                 ExternalValue::Undefined
             }
         }
     }
+}
+
+fn names_have(names: &[String], wanted: &str) -> bool {
+    names.iter().any(|n| n == wanted)
 }
 
 /// What the movies share with the engine's side, in one parameter (a system takes sixteen).
@@ -991,6 +1179,7 @@ fn drive(
                 .collect::<Vec<char>>(),
         )
         .collect();
+    let movie_names: Vec<String> = movies.0.iter().map(|m| m.name.clone()).collect();
     let device = shared.0.device.lock().unwrap().clone();
     // The front screen: the last of the movies that is not one of the HUD's.
     let front = movies.0.iter().rposition(|m| !HUD.contains(&m.name.as_str()));
@@ -1016,12 +1205,46 @@ fn drive(
     })
     .collect();
     for (i, movie) in movies.0.iter_mut().enumerate() {
+        // A screen being closed is told so first (its `FinishScene`: a level-up sends its end there, an abort its refunds).
+        {
+            let mut t = tree.0.lock().unwrap();
+            let class = match (t.screen, movie.name.as_str()) {
+                (Screen::Inventory, "inventory") => Some("Inventory"),
+                (Screen::CharacterRecord, "characterrecord") => Some("CharacterRecord"),
+                (Screen::LevelUp, "levelup") => Some("LevelUp"),
+                _ => None,
+            };
+            if t.closing
+                && !t.finished
+                && let Some(class) = class
+            {
+                t.finished = true;
+                drop(t);
+                if let Some(gui) = movie.gui.as_mut() {
+                    gui.invoke(class, "FinishScene", &[]);
+                }
+            } else if t.closing && !t.finished && class.is_none() && t.screen != Screen::None {
+                // The screen's movie is not among those played: nothing to tell.
+                let wanted = match t.screen {
+                    Screen::Inventory => "inventory",
+                    Screen::CharacterRecord => "characterrecord",
+                    _ => "levelup",
+                };
+                if !names_have(&movie_names, wanted) {
+                    t.finished = true;
+                }
+            }
+        }
         // A screen the engine has closed is gone: its player is dropped, and made again when it is opened.
         if !screen_open(&movie.name, &tree.0.lock().unwrap()) {
             if movie.gui.is_some() || movie.started {
                 movie.gui = None;
                 movie.started = false;
                 movie.elapsed = 0.0;
+                // Made again with the screen: the book under it too.
+                movie.book = None;
+                movie.book_begun = false;
+                movie.art_hidden = false;
                 shared.0.frames.lock().unwrap()[i] = None;
             }
             continue;
@@ -1147,13 +1370,20 @@ fn drive(
             gui.invoke("_root", "StartSceneFromGame", &[]);
             gui.invoke("MovieUtils", "UpdateAllLayouts", &[]);
         }
+        if !movie.art_hidden
+            && movie.elapsed > 0.5
+            && let Some((_, clip)) = PAPERDOLL_ART.iter().find(|(m, _)| *m == movie.name)
+        {
+            movie.art_hidden = true;
+            gui.set_variable(&format!("{clip}._visible"), ExternalValue::Bool(false));
+        }
         // The data the movie observes, delivered as the engine delivers it.
         tree.0.lock().unwrap().resolution = size;
         // (The tree is locked per lookup: the callbacks the batch runs ask the hook for more.)
-        gui.pump_tokens(&mut |path| tree.0.lock().unwrap().get(path));
+        gui.pump_tokens(&mut |path| tree.0.lock().unwrap().observed(path));
         // The inventory's pages blend (multiply) with the book they are read in, which the game draws under them as another
         // scene: here the book's movie is loaded into the inventory's own, under everything, so the blend finds it.
-        if movie.name == "inventory" {
+        if matches!(movie.name.as_str(), "inventory" | "characterrecord" | "levelup") {
             if movie.book.is_none() {
                 movie.book = Some(movie.elapsed);
                 gui.invoke(
@@ -1174,6 +1404,14 @@ fn drive(
                 // `GUIBookback.ShowBlack` is 0: the black backing is hidden (its observer is made by an init function that
                 // runs as the clip is made, which a movie loaded in has been before it is started).
                 gui.set_variable("_root.daoBook.Background_mc._visible", ExternalValue::Bool(false));
+                // The book movie's own `GUISystem.InitMovie` made its class the scene class of the classes the two movies
+                // share: this movie's is put back, as its page turns (`SceneManager.PlayScene`) need it.
+                let class = match movie.name.as_str() {
+                    "inventory" => "Inventory",
+                    "characterrecord" => "CharacterRecord",
+                    _ => "LevelUp",
+                };
+                gui.invoke("_global", "daoSceneClass", &[ExternalValue::String(class.into())]);
             }
         }
         // The conversation movie is told when a line's voice ends (`Conversation.OnNPCLineFinished`, the engine's call from
@@ -1495,6 +1733,301 @@ fn chargen_message(
     true
 }
 
+/// The book screens' messages (the inventory, the character record, the level-up): which is up, and what the inventory's
+/// equip, unequip, drop, tabs, sort and character arrows do. True where it was one.
+fn screen_message(
+    message: &str,
+    tree: &SharedTree,
+    world: &mut ScriptWorld,
+    install: &daolib_sys::Index,
+    cache: &mut crate::scripting::ScriptCache,
+    talks: &Talks,
+) -> bool {
+    let (name, args) = message.split_once(' ').unwrap_or((message, ""));
+    let name = name.strip_prefix("GUI.").unwrap_or(name);
+    let n: Vec<i32> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();
+    let who = paragon_script::controlled(&world.0);
+    match name {
+        // `ToggleFullScreenGUI <scene>`: hides the scene if it is the one up, else shows it (any other full-screen
+        // GUI is hidden first).
+        "ToggleFullScreenGUI" | "ToggleFullScreenGUIMessage" | "SetFullScreenGUIMessage" => {
+            let mut tree = tree.0.lock().unwrap();
+            // Not in a conversation or a cutscene (the key is not bound there, and the navbar is not shown).
+            if matches!(tree.game_mode, 4 | 5) {
+                return true;
+            }
+            match Screen::named(args) {
+                Some(screen) if tree.screen == screen && name != "SetFullScreenGUIMessage" => {
+                    tree.screen = Screen::None
+                }
+                Some(screen) => {
+                    tree.screen = screen;
+                    world.0.interface.open_container = None;
+                }
+                None => debug!("gui: no screen {args} yet"),
+            }
+        }
+        // Spending the points: the level-up screen, for a creature (`GoToLevelUp <creature> <0>`).
+        "GoToLevelUp" => {
+            let mut tree = tree.0.lock().unwrap();
+            if matches!(tree.game_mode, 4 | 5) {
+                return true;
+            }
+            let c = n.first().and_then(|c| u32::try_from(*c).ok()).unwrap_or(who);
+            if paragon_script::party_members(&world.0).contains(&c) {
+                paragon_script::select(&mut world.0, c, false);
+            }
+            tree.levelup = c;
+            tree.screen = Screen::LevelUp;
+            world.0.interface.open_container = None;
+        }
+        // The level-up screen's events, as the engine raises them from its messages (DAOLib dev/CHARGEN.md): each is run at once
+        // on the module with the creature as object 0, and sys_chargen applies it.
+        "GUILevelUp.CharGenStart"
+        | "GUILevelUp.AutoLevelUp"
+        | "GUILevelUp.CharGenEnd"
+        | "GUILevelUp.CharGenAssignAbility"
+        | "GUILevelUp.CharGenSelectLevelupClass" => {
+            let Some(&creature) = n.first() else { return true };
+            let (kind, ints) = match name {
+                "GUILevelUp.CharGenStart" => (crate::scripting::CHARGEN_START, vec![1]),
+                "GUILevelUp.AutoLevelUp" => (56, vec![]),
+                "GUILevelUp.CharGenEnd" => (59, vec![n.get(1).copied().unwrap_or(1), n.get(2).copied().unwrap_or(1)]),
+                "GUILevelUp.CharGenAssignAbility" => {
+                    (51, vec![n.get(1).copied().unwrap_or(0), n.get(2).copied().unwrap_or(0)])
+                }
+                _ => (52, vec![n.get(1).copied().unwrap_or(0)]),
+            };
+            run_chargen(world, install, cache, talks, creature as u32, kind, ints);
+        }
+        "GUICharGen.CharGenAssignAttribute" | "GUICharGen.CharGenAssignAbility"
+            if tree.0.lock().unwrap().screen == Screen::LevelUp =>
+        {
+            let (Some(&creature), Some(&a), Some(&b)) = (n.first(), n.get(1), n.get(2)) else {
+                return true;
+            };
+            let kind = if name == "GUICharGen.CharGenAssignAttribute" {
+                50
+            } else {
+                51
+            };
+            run_chargen(world, install, cache, talks, creature as u32, kind, vec![a, b]);
+        }
+        "SelectNextCharacterMessage" | "SelectPreviousCharacterMessage" => {
+            let members = paragon_script::members_in_order(&world.0);
+            if let Some(at) = members.iter().position(|&m| m == who) {
+                let step = if name == "SelectNextCharacterMessage" {
+                    1
+                } else {
+                    members.len() - 1
+                };
+                paragon_script::select(&mut world.0, members[(at + step) % members.len()], false);
+            }
+        }
+        "SelectedChar.EquipItem" | "SelectedChar.UnequipItem" | "SelectedChar.DropItem" => {
+            let Some(&item) = n.first() else { return true };
+            let item = item as u32;
+            let slot = n.get(1).copied().unwrap_or(255);
+            let done = crate::scripting::with_functions(world, install, cache, Some(talks), |f| match name {
+                "SelectedChar.EquipItem" => paragon_script::equip_item(f, who, item, slot),
+                "SelectedChar.UnequipItem" => paragon_script::unequip_item(f, item),
+                _ => {
+                    paragon_script::destroy_item(f, item);
+                    true
+                }
+            });
+            info!("gui: {name} {item} {slot}: {done}");
+        }
+        "SelectedChar.SwitchWeaponSetNow" => {
+            if let Some(&set) = n.first() {
+                paragon_script::switch_weapon_set(&mut world.0, who, set);
+            }
+        }
+        // `FindAbilityChains <creature> <type> <mode>`: the level-up's list of that type for the creature, made by
+        // paragon-script's `ability_chains` (the one rule of what it has and can learn) and served under `CharGenCreature.Stats`.
+        "GameModeController.FindAbilityChains" => {
+            let (Some(&c), Some(&kind), Some(&mode)) = (n.first(), n.get(1), n.get(2)) else {
+                return true;
+            };
+            make_chains(tree, world, install, cache, talks, c as u32, kind, mode);
+        }
+        "GUIInventory.SetItemListFilter" => tree.0.lock().unwrap().category = n.first().copied().unwrap_or(0),
+        "GUIInventory.SetBackpackSort" => tree.0.lock().unwrap().sort = n.first().copied().unwrap_or(0),
+        "GUIInventory.ClearNewlyAcquiredFlag" => {}
+        _ => return false,
+    }
+    true
+}
+
+/// The level-up's list of a type for a creature, made by paragon-script's `ability_chains` (the one rule of what it has and can
+/// learn) and served under `CharGenCreature.Stats`.
+#[allow(clippy::too_many_arguments)]
+fn make_chains(
+    tree: &SharedTree,
+    world: &mut ScriptWorld,
+    install: &daolib_sys::Index,
+    cache: &mut crate::scripting::ScriptCache,
+    talks: &Talks,
+    creature: u32,
+    kind: i32,
+    mode: i32,
+) {
+    let entries = crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
+        paragon_script::ability_chains(f, creature, kind, mode)
+    });
+    let views = entries
+        .into_iter()
+        .map(|entry| {
+            let cell = |column: &str| {
+                install
+                    .worksheet_cell(1, entry.id, column)
+                    .ok()
+                    .and_then(|c| c.number())
+                    .map(|n| n as f32)
+            };
+            let mut columns = std::collections::HashMap::new();
+            for (name, column) in [
+                ("AbilityType", "AbilityType"),
+                ("Conditions", "Conditions"),
+                ("ConditionMode", "Condition_Mode"),
+                ("Cooldown", "Cooldown"),
+                ("Cost", "Cost"),
+                ("CostUpkeep", "CostUpkeep"),
+                ("PrereqLevel", "PrereqLevel"),
+                ("PrereqAttributeID", "PrereqAttribute"),
+                ("PrereqAttributeValue", "PrereqAttValue"),
+                ("Speed", "Speed"),
+                ("NameStrRef", "NameStrRef"),
+                ("DescStrRef", "DescStrRef"),
+                ("TooltipStrRef", "ToolTipStrRef"),
+            ] {
+                if let Some(v) = cell(column) {
+                    columns.insert(name, v);
+                }
+            }
+            let name = install
+                .worksheet_cell(1, entry.id, "Label")
+                .ok()
+                .and_then(|c| c.text().map(str::to_owned))
+                .unwrap_or_default();
+            crate::gui_tree::ChainView { entry, name, columns }
+        })
+        .collect::<Vec<_>>();
+    debug!(
+        "level-up: {} abilities of type {kind} listed for {creature} (mode {mode})",
+        views.len()
+    );
+    tree.0.lock().unwrap().chains.insert(kind, views);
+}
+
+/// While the level-up screen is up its three lists are kept for the creature (the engine answers `FindAbilityChains` as the
+/// message is sent, before the movie's next statement reads the list, which a message taken a frame later cannot do): made again
+/// when the creature's abilities, level or attributes change.
+#[allow(clippy::too_many_arguments)]
+fn levelup_chains(
+    tree: Res<SharedTree>,
+    mut world: ResMut<ScriptWorld>,
+    install: Res<Install>,
+    mut cache: ResMut<crate::scripting::ScriptCache>,
+    talks: Res<Talks>,
+    mut last: Local<Option<(u32, u64)>>,
+) {
+    let creature = {
+        let tree = tree.0.lock().unwrap();
+        if tree.screen != Screen::LevelUp {
+            *last = None;
+            return;
+        }
+        tree.levelup
+    };
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    if let Some(o) = world.0.get(creature) {
+        let mut abilities: Vec<i32> = o.abilities.iter().copied().collect();
+        abilities.sort_unstable();
+        abilities.hash(&mut h);
+        for p in 1..=6 {
+            paragon_script::property(&world.0, creature, p, 1)
+                .to_bits()
+                .hash(&mut h);
+        }
+        paragon_script::property(&world.0, creature, 15, 1)
+            .to_bits()
+            .hash(&mut h);
+    }
+    let now = (creature, h.finish());
+    if *last == Some(now) {
+        return;
+    }
+    *last = Some(now);
+    for kind in 1..=3 {
+        make_chains(&tree, &mut world, &install.0, &mut cache, &talks, creature, kind, 2);
+    }
+}
+
+/// One of the level-up screen's events on the module, its errors logged.
+fn run_chargen(
+    world: &mut ScriptWorld,
+    install: &daolib_sys::Index,
+    cache: &mut crate::scripting::ScriptCache,
+    talks: &Talks,
+    creature: u32,
+    kind: i32,
+    ints: Vec<i32>,
+) {
+    match crate::scripting::chargen_event_on(
+        world,
+        install,
+        cache,
+        Some(talks),
+        creature,
+        kind,
+        ints.clone(),
+        Vec::new(),
+    ) {
+        Ok(_) => info!("level-up: event {kind} {ints:?} for {creature}"),
+        Err(e) => warn!("level-up: event {kind}: {e}"),
+    }
+}
+
+/// The keys that open the book's screens (the explore context's own bindings: I, C, Escape closing the one up), as the
+/// messages they send.
+fn screen_keys(keys: Res<ButtonInput<KeyCode>>, tree: Res<SharedTree>, messages: Res<Messages>) {
+    let tree = tree.0.lock().unwrap();
+    if tree.front_end != 2 || matches!(tree.game_mode, 4 | 5) {
+        return;
+    }
+    let mut out = messages.0.lock().unwrap();
+    for (key, scene) in [(KeyCode::KeyI, "Inventory"), (KeyCode::KeyC, "CharacterRecord")] {
+        if keys.just_pressed(key) {
+            out.push(format!("GUI.ToggleFullScreenGUI {scene}"));
+        }
+    }
+    if keys.just_pressed(KeyCode::Escape) && (tree.screen != Screen::None || tree.container.is_some()) {
+        out.push("GUI.HideFullScreenGUI".into());
+    }
+}
+
+/// The game is paused while a full-screen screen is up (GameModeGUI's enter pauses, its leave unpauses unless it was paused).
+fn screen_pause(tree: Res<SharedTree>, mut time: ResMut<Time<Virtual>>, mut ours: Local<bool>) {
+    let up = {
+        let tree = tree.0.lock().unwrap();
+        tree.front_end == 2 && (tree.screen != Screen::None || tree.container.is_some())
+    };
+    if up && !*ours && !time.is_paused() {
+        time.pause();
+        *ours = true;
+    } else if !up && *ours {
+        time.unpause();
+        *ours = false;
+    }
+}
+
+/// A message as a movie sends it, for a test (the remote control's `gui` action `send`).
+pub fn send(world: &mut World, text: &str) {
+    world.resource::<Messages>().0.lock().unwrap().push(text.to_owned());
+}
+
 /// What the movies asked the engine to do. A click on a quickbar slot is `GameModeController.PerformAbility <ability>
 /// <creature> <item>`: the hero uses it, as a click on the placeholder's quickbar did.
 fn actions(
@@ -1513,8 +2046,12 @@ fn actions(
     time: Res<Time>,
 ) {
     let taken: Vec<String> = std::mem::take(&mut *messages.0.lock().unwrap());
+    let was_finished = tree.0.lock().unwrap().finished;
     for message in taken {
         if stage.message(&message, time.delta_secs()) {
+            continue;
+        }
+        if screen_message(&message, &tree, &mut world, &install.0, &mut cache, &talks) {
             continue;
         }
         if chargen_message(
@@ -1574,6 +2111,11 @@ fn actions(
             }
         } else if message == "Container.InventoryClosedMessage" || message == "GUI.HideFullScreenGUI" {
             world.0.interface.open_container = None;
+            // The screen is told it is closing (its `FinishScene`, where a level-up sends its end) before it is taken away.
+            let mut tree = tree.0.lock().unwrap();
+            if tree.screen != Screen::None {
+                tree.closing = true;
+            }
         } else if let Some(args) = message.strip_prefix("GUI.SelectedChar.SetQuickslot ") {
             // "<creature> <slot> <ability> [<item tag> <template>]": the slot now holds the ability (0 empties it).
             let n: Vec<i32> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();
@@ -1589,6 +2131,13 @@ fn actions(
         } else {
             debug!("gui: unhandled message {message}");
         }
+    }
+    // The screen told it is closing has had its messages taken: it is gone.
+    if was_finished {
+        let mut tree = tree.0.lock().unwrap();
+        tree.screen = Screen::None;
+        tree.closing = false;
+        tree.finished = false;
     }
 }
 
@@ -1606,6 +2155,18 @@ pub fn variable(world: &mut World, movie: &str, path: &str) -> String {
             || "(no such movie)".to_owned(),
             |gui| format!("{:?}", gui.get_variable(path)),
         )
+}
+
+/// A variable of a movie set by its path, for a test (the remote control's `gui` action `set`): a number, a bool or a string.
+pub fn set_variable(world: &mut World, movie: &str, path: &str, value: ExternalValue) -> bool {
+    let mut movies = world.non_send_mut::<Movies>();
+    movies
+        .0
+        .iter_mut()
+        .find(|m| m.name == movie)
+        .and_then(|m| m.gui.as_mut())
+        .map(|gui| gui.set_variable(path, value))
+        .is_some()
 }
 
 pub fn probe(world: &mut World) -> Vec<(String, String, String)> {

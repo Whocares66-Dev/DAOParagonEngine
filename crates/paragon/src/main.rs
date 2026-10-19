@@ -25,6 +25,8 @@ mod ground;
 #[cfg(feature = "gui")]
 mod gui;
 #[cfg(feature = "gui")]
+mod gui_paperdoll;
+#[cfg(feature = "gui")]
 mod gui_portrait;
 #[cfg(feature = "gui")]
 mod gui_stage;
@@ -193,6 +195,8 @@ fn main() -> AppExit {
                     "navbar",
                     "conversation",
                     "inventory",
+                    "characterrecord",
+                    "levelup",
                     "bookfront",
                     "tooltips",
                 ]

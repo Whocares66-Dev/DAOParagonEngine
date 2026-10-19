@@ -259,11 +259,28 @@ pub fn chargen_event(
     ints: Vec<i32>,
     strings: Vec<String>,
 ) -> Result<Vec<String>, String> {
+    let hero = world.0.hero();
+    chargen_event_on(world, install, cache, talks, hero, kind, ints, strings)
+}
+
+/// The same for the creature the screen works on: the hero in creation, the creature levelling up in the level-up screen
+/// (the engine's events carry the message's creature as object 0).
+#[allow(clippy::too_many_arguments)]
+pub fn chargen_event_on(
+    world: &mut ScriptWorld,
+    install: &daolib_sys::Index,
+    cache: &mut ScriptCache,
+    talks: Option<&crate::dialogue::Talks>,
+    creature: u32,
+    kind: i32,
+    ints: Vec<i32>,
+    strings: Vec<String>,
+) -> Result<Vec<String>, String> {
     let module = world.0.module();
     let mut e = paragon_script::EventData::new(kind);
     e.creator = module;
     e.target = module;
-    e.objects = vec![world.0.hero()];
+    e.objects = vec![creature];
     e.ints = ints;
     e.strings = strings;
     event_now(world, install, cache, talks, module, e).map_err(|e| format!("event {kind}: {e}"))
