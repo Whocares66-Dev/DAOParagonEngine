@@ -114,6 +114,8 @@ pub struct WalkGrid {
     /// The corner of cell (row 0, column 0), in the level's space (x, y).
     pub base: Vec2,
     bytes: Vec<u8>,
+    /// AreaGridSoundData, a byte a cell: the footstep surface (low nibble) and the vegetation (high).
+    sounds: Vec<i8>,
     heights: Vec<i16>,
     height_unit: f32,
     /// The pathfinder's coarse levels, for matching the engine's searches.
@@ -133,6 +135,7 @@ impl WalkGrid {
             cell: grid.cell_size,
             base: Vec2::new(grid.base[0], grid.base[1]),
             bytes: grid.cells,
+            sounds: grid.sounds,
             heights: grid.heights,
             height_unit: grid.height_unit,
             levels: grid.levels,
@@ -143,6 +146,16 @@ impl WalkGrid {
     fn index(&self, row: i32, column: i32) -> Option<usize> {
         (row >= 0 && column >= 0 && row < self.rows && column < self.columns)
             .then(|| (row * self.columns + column) as usize)
+    }
+
+    /// The sound byte of the cell a point is in (AreaGridSoundData: the low nibble the footstep
+    /// surface, the high the vegetation); 0 off the grid and for the grid's -1 edge cells.
+    pub fn sound_byte(&self, p: Vec2) -> u8 {
+        let (row, column) = self.cell_of(p);
+        self.index(row, column)
+            .and_then(|i| self.sounds.get(i).copied())
+            .filter(|b| *b >= 0)
+            .map_or(0, |b| b as u8)
     }
 
     /// A cell's kind: its byte's low four bits, 9 off the grid (0x00A49070).
@@ -823,6 +836,7 @@ mod tests {
             cell: 0.5,
             base: Vec2::ZERO,
             bytes,
+            sounds: Vec::new(),
             heights: vec![0; count],
             height_unit: 0.0,
             levels: Vec::new(),

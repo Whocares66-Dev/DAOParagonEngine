@@ -22,13 +22,14 @@ impl Plugin for GameSoundPlugin {
         let mixer = Mixer::new(Arc::new(SoundBank::new(&self.0)));
         let off = mixer.off;
         app.insert_resource(mixer)
+            .add_message::<crate::creature_sound::ClipSound>()
             .init_resource::<Started>()
             .add_plugins(MixerPlugin);
         if off {
             info!("sound: PARAGON_SOUND=off");
             return;
         }
-        app.add_plugins((MusicPlugin, AmbiencePlugin))
+        app.add_plugins((MusicPlugin, AmbiencePlugin, crate::creature_sound::CreatureSoundPlugin))
             .add_systems(Update, (script_requests, voice_music));
     }
 }

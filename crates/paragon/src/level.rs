@@ -2563,7 +2563,11 @@ impl Drawing<'_, '_, '_, '_> {
                 .or_insert_with(|| {
                     let clip = install.read(&name).and_then(|b| daolib_sys::Clip::parse(&b)).ok()?;
                     Some((
-                        self.clips.add(crate::anim::bevy_clip(&clip, &built.rest).0),
+                        self.clips.add({
+                            let mut c = crate::anim::bevy_clip(&clip, &built.rest).0;
+                            crate::creature_sound::add_events(install, &name, &mut c);
+                            c
+                        }),
                         clip.length,
                     ))
                 })
@@ -3875,7 +3879,8 @@ pub fn spawn_character(
     let mut animated = false;
     match walk {
         Ok(clip) => {
-            let (bevy_clip, _) = crate::anim::bevy_clip(&clip, &built.rest);
+            let (mut bevy_clip, _) = crate::anim::bevy_clip(&clip, &built.rest);
+            crate::creature_sound::add_events(&install.0, &walk_file, &mut bevy_clip);
             state.walk = Some(graph.add_clip(clips.add(bevy_clip), 1.0, graph.root));
             animated = true;
             info!(
@@ -3887,7 +3892,10 @@ pub fn spawn_character(
         Err(e) => warn!("{walk_file}: {e}"),
     }
     if let Some(clip) = &pause {
-        let (bevy_clip, _) = crate::anim::bevy_clip(clip, &built.rest);
+        let (mut bevy_clip, _) = crate::anim::bevy_clip(clip, &built.rest);
+        if let Some(f) = &pause_file {
+            crate::creature_sound::add_events(&install.0, f, &mut bevy_clip);
+        }
         state.pause = Some(graph.add_clip(clips.add(bevy_clip), 1.0, graph.root));
         animated = true;
     }
@@ -3918,9 +3926,14 @@ pub fn spawn_character(
             {
                 cast_events.insert(id, crate::scripting::cast_events(&install.0, file));
             }
-            let clip = file.and_then(|f| install.0.read(&f).and_then(|b| daolib_sys::Clip::parse(&b)).ok());
+            let clip = file
+                .as_ref()
+                .and_then(|f| install.0.read(f).and_then(|b| daolib_sys::Clip::parse(&b)).ok());
             if let Some(clip) = clip {
-                let (bevy_clip, _) = crate::anim::bevy_clip(&clip, &built.rest);
+                let (mut bevy_clip, _) = crate::anim::bevy_clip(&clip, &built.rest);
+                if let Some(f) = &file {
+                    crate::creature_sound::add_events(&install.0, f, &mut bevy_clip);
+                }
                 own_clips.insert(id, (graph.add_clip(clips.add(bevy_clip), 1.0, graph.root), clip.length));
             }
         }
@@ -3932,7 +3945,8 @@ pub fn spawn_character(
             continue;
         };
         if let Ok(clip) = install.0.read(&file).and_then(|b| daolib_sys::Clip::parse(&b)) {
-            let (bevy_clip, _) = crate::anim::bevy_clip(&clip, &built.rest);
+            let (mut bevy_clip, _) = crate::anim::bevy_clip(&clip, &built.rest);
+            crate::creature_sound::add_events(&install.0, &file, &mut bevy_clip);
             own_clips.insert(
                 row,
                 (graph.add_clip(clips.add(bevy_clip), 1.0, graph.root), clip.length),
@@ -3944,12 +3958,15 @@ pub fn spawn_character(
     // offsets the starts leave the cycle at.
     let mut offsets = HashMap::default();
     for row in crate::scripting::TRANSITIONS {
-        let clip = install
-            .0
-            .anim_clip(built.appearance.unwrap_or(1), built.gender, row)
-            .and_then(|f| install.0.read(&f).and_then(|b| daolib_sys::Clip::parse(&b)).ok());
+        let transition = install.0.anim_clip(built.appearance.unwrap_or(1), built.gender, row);
+        let clip = transition
+            .as_ref()
+            .and_then(|f| install.0.read(f).and_then(|b| daolib_sys::Clip::parse(&b)).ok());
         if let Some(clip) = clip {
-            let (bevy_clip, _) = crate::anim::bevy_clip(&clip, &built.rest);
+            let (mut bevy_clip, _) = crate::anim::bevy_clip(&clip, &built.rest);
+            if let Some(f) = &transition {
+                crate::creature_sound::add_events(&install.0, f, &mut bevy_clip);
+            }
             own_clips.insert(
                 row,
                 (graph.add_clip(clips.add(bevy_clip), 1.0, graph.root), clip.length),
@@ -3967,19 +3984,23 @@ pub fn spawn_character(
             .and_then(|style| install.0.anim_clip_in_tree(style, id))
             .or_else(|| install.0.anim_clip_combat(appearance, built.gender, id))?;
         let clip = install.0.read(&file).and_then(|b| daolib_sys::Clip::parse(&b)).ok()?;
-        let (bevy_clip, _) = crate::anim::bevy_clip(&clip, &built.rest);
+        let (mut bevy_clip, _) = crate::anim::bevy_clip(&clip, &built.rest);
+        crate::creature_sound::add_events(&install.0, &file, &mut bevy_clip);
         Some(graph.add_clip(clips.add(bevy_clip), 1.0, graph.root))
     };
     let combat_pause = combat_node(1);
     let combat_run = combat_node(70);
     let mut run_length = 0.0;
     // #34: its run cycle, its trees' runf (anim_base row 70), for the moves that run.
-    if let Some(clip) = built
-        .appearance
-        .and_then(|a| install.0.anim_clip(a, built.gender, 70))
-        .and_then(|f| install.0.read(&f).and_then(|b| daolib_sys::Clip::parse(&b)).ok())
+    let run_file = built.appearance.and_then(|a| install.0.anim_clip(a, built.gender, 70));
+    if let Some(clip) = run_file
+        .as_ref()
+        .and_then(|f| install.0.read(f).and_then(|b| daolib_sys::Clip::parse(&b)).ok())
     {
-        let (bevy_clip, _) = crate::anim::bevy_clip(&clip, &built.rest);
+        let (mut bevy_clip, _) = crate::anim::bevy_clip(&clip, &built.rest);
+        if let Some(f) = &run_file {
+            crate::creature_sound::add_events(&install.0, f, &mut bevy_clip);
+        }
         run_length = clip.length;
         state.run = Some(graph.add_clip(clips.add(bevy_clip), 1.0, graph.root));
     }

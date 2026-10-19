@@ -1,0 +1,409 @@
+//! The sounds creatures make as their clips play (#30): footsteps by the ground's surface, foley,
+//! swishes, weapon hits, body falls, the sheathing and drawing of weapons, and the clips' own
+//! `Playsound` events. All of it is the creature's animation-event sound player of the exe
+//! (`0x006B6290`, DAOLib dev/AUDIO.md "Q8. Animation events", lib-agent-2's reading), which runs on
+//! every event a clip raises and turns it into FMOD event paths through the `sound_*` tables.
+//!
+//! The clips' events ride the clips: [`add_events`] puts a clip's sound events (its `.evt`) into
+//! the Bevy clip, which raises them as it plays at whatever rate, looped or not, and [`ClipSound`]
+//! carries each to the one system here.
+//!
+//! Inferred, not read: the walk/run parameter's switch between walking and running is taken from
+//! how fast the creature moves (the engine ramps it by its movement state), the weapon emitter is
+//! the creature's body (the engine's is the wield slot's place), and the hit of an ability cast
+//! (`|PlayHit`) takes the creature's attack target.
+
+use crate::level::Install;
+use crate::mixer::{Listener, Mixer, Spatial, VoiceSpec, to_game};
+use crate::scripting::{ScriptObject, ScriptWorld};
+use crate::soundbank::parts;
+use bevy::platform::collections::HashMap;
+use bevy::prelude::*;
+use daolib_sys::Index;
+
+/// The animation event ids that make a sound (events.gda; AUDIO.md 8.2).
+const SOUND_IDS: [u32; 14] = [1, 3, 4, 5, 6, 7, 9, 10, 14, 17, 18, 19, 20, 28];
+
+/// A sound event of a clip, reached.
+#[derive(Message, Clone, Debug)]
+pub struct ClipSound {
+    pub entity: Entity,
+    pub id: u32,
+    pub text: String,
+    pub weight: f32,
+}
+
+/// A clip's sound events (`<stem>.evt`) put into the Bevy clip.
+pub fn add_events(install: &Index, file: &str, clip: &mut AnimationClip) {
+    let stem = file.strip_suffix(".ani").unwrap_or(file);
+    let events = install
+        .read(&format!("{stem}.evt"))
+        .ok()
+        .and_then(|b| daolib_sys::clip_events(&b).ok())
+        .unwrap_or_default();
+    for e in events.into_iter().filter(|e| SOUND_IDS.contains(&e.id)) {
+        let (id, text) = (e.id, e.text);
+        clip.add_event_fn(e.time as f32, move |commands, entity, _time, weight| {
+            commands.write_message(ClipSound {
+                entity,
+                id,
+                text: text.clone(),
+                weight,
+            });
+        });
+    }
+}
+
+/// The ground's sound byte under the creatures (set by the level; the game's coordinates).
+fn surface_byte(grid: Option<&crate::walk::Grid>, at: Vec3) -> u8 {
+    grid.map_or(0, |g| g.0.sound_byte(at.truncate()))
+}
+
+/// A table's cell as text, none when it is missing or empty.
+fn cell_text(install: &Index, table: &str, row: i32, column: &str) -> Option<String> {
+    match install.table_cell(table, row, column).ok()? {
+        daolib_sys::Cell::Text(t) if !t.trim().is_empty() => Some(t.trim().to_owned()),
+        _ => None,
+    }
+}
+
+fn cell_int(install: &Index, table: &str, row: i32, column: &str) -> Option<i32> {
+    install.table_number(table, row, column).ok().map(|v| v as i32)
+}
+
+/// What a creature's sounds are made of, from its appearance, its items and the ground.
+#[derive(Clone, Debug)]
+pub struct Materials {
+    pub footstep: String,
+    pub size: String,
+    pub armour: i32,
+    pub right: i32,
+    pub left: i32,
+}
+
+/// The armour material values the sound tables have rows for (AUDIO.md 8.2); the rest is Flesh (16).
+fn clamp_armour(v: i32) -> i32 {
+    if matches!(v, 10..=13 | 16..=18 | 23..=25) { v } else { 16 }
+}
+
+/// script.ldf's `INVENTORY_SLOT_CHEST`.
+const SLOT_CHEST: i32 = 4;
+
+/// A creature's sound materials (0x006A0910): apr_base's footstep type, size, unarmed material and
+/// default armour; the chest's material over the default; the hands' weapons' `InvSoundType`.
+pub fn materials(install: &Index, world: &paragon_script::World, id: u32) -> Option<Materials> {
+    let o = world.get(id)?;
+    let a = o.appearance.max(1);
+    let apr = "apr_base.gda";
+    let flag = |c: &str| cell_int(install, apr, a, c).unwrap_or(0) != 0;
+    let unarmed = cell_int(install, apr, a, "Sound_Unarmed").unwrap_or(19);
+    let mut armour = cell_int(install, apr, a, "Sound_Default_Armor").unwrap_or(16);
+    if !flag("Disabled_Armor_Sounds")
+        && let Some(item) = o.equipped.get(&SLOT_CHEST).and_then(|i| world.get(*i)).and_then(|i| i.item.as_ref())
+        && item.material > 0
+        && let Some(m) = cell_int(install, "materialtypes.gda", item.material, "Sound_MatType")
+        && m > 0
+    {
+        armour = m;
+    }
+    let hand = |slot: i32| {
+        if flag("Disabled_Weapon_Sounds") {
+            return unarmed;
+        }
+        o.equipped
+            .get(&slot)
+            .and_then(|i| world.get(*i))
+            .and_then(|i| i.item.as_ref())
+            .and_then(|i| cell_int(install, "bitm_base.gda", i.base_item, "InvSoundType"))
+            .unwrap_or(unarmed)
+    };
+    Some(Materials {
+        footstep: cell_text(install, apr, a, "Sound_Footstep_Type").unwrap_or_else(|| "Humanoid_Large".into()),
+        size: cell_text(install, apr, a, "Sound_Monster_Size").unwrap_or_else(|| "Medium".into()),
+        armour: clamp_armour(armour),
+        right: hand(0),
+        left: hand(1),
+    })
+}
+
+/// The label of a `sound_item_materials` row, the column its materials name in the hit and body
+/// fall tables (`Armor-Chain`).
+fn material_label(install: &Index, row: i32) -> Option<String> {
+    cell_text(install, "sound_item_materials.gda", row, "Label")
+}
+
+/// Plays an event once at a place, picking one wave of each of its parts. `at` is the game's
+/// space; none plays it unattenuated (the controlled creature's own sounds). Nothing plays for an
+/// event that does not exist (the data names some that don't) or is out of earshot.
+pub fn play_event(
+    mixer: &mut Mixer,
+    listener: &Listener,
+    path: &str,
+    at: Vec3,
+    attenuated: bool,
+    values: &[(&str, f32)],
+    what: &str,
+) {
+    if mixer.off || path.is_empty() {
+        return;
+    }
+    let Some(event) = mixer.bank.event(path) else {
+        debug!("sound: no event {path}");
+        return;
+    };
+    let max = event.event().max_distance;
+    let distance = if listener.placed { at.distance(listener.at) } else { 0.0 };
+    if attenuated && distance > max.max(1.0) {
+        debug!("sound: {what} {path} out of earshot ({:.0} m, event reaches {max:.0} m)", at.distance(listener.at));
+        return;
+    }
+    // The "(distance)" parameter is the emitter's distance from the listener, as FMOD sets it: the
+    // layers of a weapon's swish fade in over it.
+    let mut values = values.to_vec();
+    values.push(("(distance)", distance));
+    for part in parts(&event, &values) {
+        let Some(i) = part.pick(None) else { continue };
+        let (wave, _, file) = &part.entries[i];
+        let mut spec = VoiceSpec::new(format!("{what} {path} [{file}]"), wave.clone(), part.gain);
+        spec.pitch = part.pitch;
+        spec.looping = false;
+        spec.spatial = attenuated.then(|| Spatial {
+            at,
+            min: event.event().min_distance,
+            max,
+            envelope: part.distance_envelope().cloned(),
+        });
+        
+        mixer.play(spec);
+    }
+}
+
+/// Each creature's state for its sounds.
+#[derive(Default)]
+struct Voice {
+    /// The last step of each foot (right, left), wall-clock seconds.
+    last_foot: [f32; 2],
+    last_foley: f32,
+    /// The walk/run parameter, 0 to 1, and where the creature was.
+    gait: f32,
+    was: Option<Vec3>,
+    /// Distance moved since the last rustle in the vegetation, and the next threshold.
+    rustle: f32,
+    rustle_at: f32,
+}
+
+#[derive(Resource, Default)]
+struct Voices(HashMap<Entity, Voice>);
+
+/// The speed above which a creature is running (the walks are 1.5 to 2 m/s, the runs 3.6 and up).
+const RUN_SPEED: f32 = 2.6;
+/// A foot's steps are at least this far apart in wall-clock time (sound_settings row 3, hard-coded).
+const STEP_GAP: f32 = 0.56;
+/// The foley's, at least (row 4).
+const FOLEY_GAP: f32 = 0.26;
+
+pub struct CreatureSoundPlugin;
+
+impl Plugin for CreatureSoundPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<Voices>()
+            .add_systems(Update, (gait_and_vegetation, clip_sounds).chain());
+    }
+}
+
+/// The game's position of an entity, metres.
+fn game_at(g: &GlobalTransform) -> Vec3 {
+    to_game(g.translation())
+}
+
+/// Each creature's gait from its speed (the walk/run parameter ramps over a second), and the
+/// vegetation's rustle as it goes through it (0x006A5510): a one-shot every metre or so where the
+/// ground's high nibble is above 0.
+#[allow(clippy::too_many_arguments)]
+fn gait_and_vegetation(
+    time: Res<Time>,
+    install: Res<Install>,
+    world: Res<ScriptWorld>,
+    grid: Option<Res<crate::walk::Grid>>,
+    listener: Res<Listener>,
+    mut mixer: ResMut<Mixer>,
+    mut voices: ResMut<Voices>,
+    creatures: Query<(Entity, &GlobalTransform, &ScriptObject)>,
+) {
+    let dt = time.delta_secs();
+    if dt <= 0.0 || !listener.placed {
+        return;
+    }
+    for (entity, g, so) in &creatures {
+        let at = game_at(g);
+        let v = voices.0.entry(entity).or_default();
+        let moved = v.was.map_or(0.0, |w| (at - w).truncate().length());
+        v.was = Some(at);
+        let speed = moved / dt;
+        let running = speed > RUN_SPEED;
+        let moving = speed > 0.3;
+        v.gait = if running {
+            (v.gait + dt).min(1.0)
+        } else if moving {
+            (v.gait - dt).max(0.0)
+        } else {
+            0.0
+        };
+        if !moving || at.distance(listener.at) > 40.0 {
+            continue;
+        }
+        v.rustle += moved;
+        if v.rustle < v.rustle_at.max(0.8) {
+            continue;
+        }
+        v.rustle = 0.0;
+        v.rustle_at = 0.8 + 0.004 * (crate::soundbank::rand() * 100.0).floor();
+        let veg = surface_byte(grid.as_deref(), at) >> 4;
+        if veg == 0 {
+            continue;
+        }
+        let Some(m) = materials(&install.0, &world.0, so.0) else {
+            continue;
+        };
+        if let Some(path) = cell_text(&install.0, "sound_vegetation_type.gda", i32::from(veg), &m.size) {
+            let controlled = so.0 == world.0.hero();
+            play_event(&mut mixer, &listener, &path, at, !controlled, &[], "vegetation");
+        }
+    }
+}
+
+/// The creature's sounds for each sound event its clips raised (0x006B6290).
+#[allow(clippy::too_many_arguments)]
+fn clip_sounds(
+    mut events: MessageReader<ClipSound>,
+    real: Res<Time<Real>>,
+    install: Res<Install>,
+    world: Res<ScriptWorld>,
+    grid: Option<Res<crate::walk::Grid>>,
+    listener: Res<Listener>,
+    mut mixer: ResMut<Mixer>,
+    mut voices: ResMut<Voices>,
+    creatures: Query<(&GlobalTransform, &ScriptObject)>,
+    names: Query<&Name>,
+) {
+    let now = real.elapsed_secs();
+    let install = &install.0;
+    for ev in events.read() {
+        if ev.weight < 0.01 || mixer.off {
+            continue;
+        }
+        debug!(
+            "sound: clip event {} {:?} of {:?} {:?} (weight {:.2})",
+            ev.id,
+            ev.text,
+            ev.entity,
+            names.get(ev.entity).ok(),
+            ev.weight
+        );
+        let Ok((g, so)) = creatures.get(ev.entity) else {
+            continue;
+        };
+        let w = &world.0;
+        let Some(m) = materials(install, w, so.0) else { continue };
+        let ground = game_at(g);
+        let controlled = so.0 == w.hero();
+        let body = ground + Vec3::Z * 0.9;
+        let at = body;
+        let left = ev.text.contains("|Left");
+        let surface = i32::from(surface_byte(grid.as_deref(), ground) & 0xF);
+        let state = voices.0.entry(ev.entity).or_default();
+        let mut play = |path: Option<String>, values: &[(&str, f32)], what: &str| {
+            match path {
+                Some(p) => play_event(&mut mixer, &listener, &p, at, !controlled, values, what),
+                None => debug!(
+                    "sound: {what} of {} has no event (surface {surface}, {:?})",
+                    so.0, m
+                ),
+            }
+        };
+        let hand_material = |left: bool| if left { m.left } else { m.right };
+        let weapon_action = |left: bool, column: &str| {
+            cell_text(install, "sound_weapon_actions.gda", hand_material(left), column)
+        };
+        match ev.id {
+            14 => {
+                let foot = usize::from(left);
+                if now - state.last_foot[foot] < STEP_GAP {
+                    continue;
+                }
+                state.last_foot[foot] = now;
+                let path = if ev.text.contains("|Scuff") {
+                    cell_text(install, "sound_movement_scuffing.gda", surface, "ScuffingSound")
+                } else {
+                    cell_text(install, "sound_movement_footsteps.gda", surface, &m.footstep)
+                };
+                let walk_run = state.gait;
+                play(path, &[("walk/run", walk_run)], "footstep");
+            }
+            17 => {
+                if now - state.last_foley < FOLEY_GAP || ev.text.trim().is_empty() {
+                    continue;
+                }
+                state.last_foley = now;
+                let walk_run = state.gait;
+                play(
+                    cell_text(install, "sound_movement_foley.gda", m.armour, ev.text.trim()),
+                    &[("walk/run", walk_run)],
+                    "foley",
+                );
+            }
+            18 => {
+                play(
+                    cell_text(install, "sound_bodyfall_creat_size.gda", surface, &m.size),
+                    &[],
+                    "bodyfall",
+                );
+                let label = material_label(install, m.armour);
+                play(
+                    label.and_then(|l| cell_text(install, "sound_bodyfall_foley.gda", surface, &l)),
+                    &[],
+                    "bodyfall foley",
+                );
+            }
+            19 => play(weapon_action(left, "Swish"), &[], "swish"),
+            9 => play(weapon_action(left, "LoadProjectile"), &[], "load"),
+            10 => play(weapon_action(left, "Fire"), &[], "fire"),
+            3 => play(weapon_action(false, "Sheath"), &[], "draw"),
+            4 => play(weapon_action(true, "Sheath"), &[], "draw"),
+            5 => play(weapon_action(false, "Unsheath"), &[], "sheathe"),
+            6 => play(weapon_action(true, "Unsheath"), &[], "sheathe"),
+            20 | 28 => play(Some(ev.text.trim().to_owned()).filter(|t| !t.is_empty()), &[], "clip sound"),
+            1 | 7 => {
+                // An attack's impact (1) or a cast's hit (7 with `|PlayHit`): the weapon's material
+                // against what the target is made of (AUDIO.md 8.6).
+                if ev.id == 7 && !ev.text.contains("|PlayHit") {
+                    continue;
+                }
+                let Some(attacker) = w.get(so.0) else { continue };
+                let hands = &attacker.creature.attack.hands;
+                let record = hands[usize::from(left)];
+                if ev.id == 1 && matches!(record.result, 0 | 3 | 8) {
+                    continue;
+                }
+                let target = w.get(record.target);
+                let path = match target {
+                    Some(t) if t.kind == paragon_script::ObjectType::Creature => {
+                        let armour = materials(install, w, t.id).map_or(0, |m| m.armour);
+                        material_label(install, armour)
+                            .and_then(|l| cell_text(install, "sound_weapon_hits.gda", hand_material(left), &l))
+                    }
+                    Some(t) if t.kind == paragon_script::ObjectType::Placeable => {
+                        material_label(install, hand_material(left)).and_then(|l| {
+                            cell_text(install, "placeable_types.gda", t.appearance, &l)
+                        })
+                    }
+                    _ if ev.id == 7 => material_label(install, 0)
+                        .and_then(|l| cell_text(install, "sound_weapon_hits.gda", hand_material(left), &l)),
+                    _ => None,
+                };
+                play(path, &[], "hit");
+            }
+            _ => {}
+        }
+    }
+}

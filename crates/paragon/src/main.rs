@@ -16,6 +16,7 @@ mod camera;
 mod capture;
 mod character;
 mod convert;
+mod creature_sound;
 mod cutscene;
 mod dialogue;
 mod doors;
