@@ -223,6 +223,8 @@ pub struct World {
     /// What the interface, the options and the game's meta functions keep (interface.rs): the
     /// game mode, the world map, map pins, level-up flags, achievements, ...
     pub interface: crate::interface::Interface,
+    /// The creatures' melee rings and who holds their places (melee_ring.rs).
+    pub melee: crate::melee_ring::Rings,
     /// The party's inventory slots (`GetMaxInventorySize`): sys_chargen's INVENTORY_SIZE_BASE, 70,
     /// until a script sets it.
     pub max_inventory: i32,
@@ -293,6 +295,7 @@ impl Default for World {
             cutscene_replacements: Vec::new(),
             hostile: HashMap::new(),
             interface: Default::default(),
+            melee: Default::default(),
             max_inventory: 70,
             destroyed: Vec::new(),
             area_transition: None,

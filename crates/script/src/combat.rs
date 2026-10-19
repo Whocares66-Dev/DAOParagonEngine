@@ -604,16 +604,23 @@ impl Functions<'_> {
                 }
             }
 
-            // Combat, not played: no target, no melee ring.
+            // Combat, not played: no target.
             522 => {
                 m.pop_object()?;
                 m.push(Value::Object(OBJECT_INVALID));
             }
             205 => {
-                for _ in 0..5 {
-                    m.pop()?;
-                }
-                m.push(Value::Array(OBJECTS, Vec::new()));
+                // GetCreaturesInMeleeRing: who holds places on the owner's ring (melee_ring.rs).
+                let owner = m.pop_object()?;
+                let start = m.pop_float()?;
+                let end = m.pop_float()?;
+                let hostile_only = m.pop_int()? != 0;
+                let ring = m.pop_int()?;
+                let found = crate::melee_ring::creatures_in_ring(self.world, owner, start, end, hostile_only, ring)
+                    .into_iter()
+                    .map(Value::Object)
+                    .collect();
+                m.push(Value::Array(OBJECTS, found));
             }
 
             // Cooldowns, against the world's clock.

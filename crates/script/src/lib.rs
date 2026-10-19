@@ -27,6 +27,7 @@ mod game;
 mod interface;
 mod items;
 mod machine;
+mod melee_ring;
 mod objects;
 mod party;
 mod perception;
@@ -69,6 +70,9 @@ pub use game::{Data, ObjectTemplate};
 pub use interface::Interface;
 pub use items::{ItemData, ItemTemplate, TemplateItem, TemplateItems, give_template_items, switch_weapon_set};
 pub use machine::{Error, Host, Instruction, Machine, Op, Pair, SavedState, Script};
+pub use melee_ring::{
+    PLACE_REACH, Rings, creatures_in_ring, in_melee_reach, melee_ring_spot, sweep as sweep_melee_rings,
+};
 pub use objects::{PLACEABLE_ACTION, PLACEABLE_STATE, PLACEABLE_STATE_BEFORE};
 pub use party::{
     ON_SELECT, controlled, deselect, in_pool, leader, members as party_members, members_in_order, on_death, party_ai,

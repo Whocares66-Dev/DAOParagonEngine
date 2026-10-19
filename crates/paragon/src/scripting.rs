@@ -1232,13 +1232,9 @@ fn carry_out(
                 .first()
                 .copied()
                 .unwrap_or(paragon_script::OBJECT_INVALID);
-            let reach = with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
-                paragon_script::reach(f, object.0, target)
-            });
             performer.attack = Some(AttackState {
                 command: command.id,
                 target,
-                reach,
                 started: now,
                 goal: None,
                 swing: None,
@@ -1611,8 +1607,8 @@ fn new_game(
 // ATTACK_IMPACT per hand (`paragon_script::attack_impact`), and the command ends with
 // COMMAND_SUCCESSFUL, after which the AI queues the next. Stand-ins, each marked below: every
 // attacker is melee (a ranged weapon's bitm_base Range needs items, which Paragon does not equip
-// yet); reach is the distance between centres alone (the engine's place on the target's melee
-// ring, within 1.25 m of which the attacker must also stand, is not kept); the turn to face is at
+// yet); the approach walks to the attacker's place on the target's melee ring (melee_ring.rs;
+// the places' layout is inferred); the turn to face is at
 // once (the engine turns to within a degree); the swing is anim_combat's Attack v1 or Miss v1 (the
 // engine's pick by the results, 0x0069F530, is not read); and the impact comes at a fixed
 // fraction of the swing (the engine's is the clip's animation event 1, which Paragon's clips do
@@ -1630,6 +1626,62 @@ const SWING_SECONDS: f32 = 1.5;
 const IMPACT_AT: f32 = 0.5;
 /// How far the target may move from where the approach was walking before a new path is found.
 const REPATH: f32 = 0.5;
+/// A melee approach is found again when its place has moved: by any amount while the place is within
+/// this far of the walker, else by more than `PLACE_FAR_MOVE` (the exe's `0x007A50F0`, floats
+/// `0x00C0F6BC` and `0x00C0F6C0`; DAOLib dev/TURN_BASED.md, "An approach"). The 0.05 m of "any amount" is
+/// ours, against the floating point's noise.
+const PLACE_NEAR: f32 = 4.0;
+const PLACE_FAR_MOVE: f32 = 1.5;
+const PLACE_NOISE: f32 = 0.05;
+/// `COMMAND_FAILED_NO_SPACE_IN_MELEE_RING`.
+const NO_SPACE: i32 = -5;
+/// Standing on the place: within this far of it in x and y a melee approach has arrived whatever the
+/// centres' distance says (the place's stand radius is the reach itself, so height or a rounding
+/// leaves the attacker a hair out of it; the exe's walk ends earlier, on first being in reach).
+const ON_PLACE: f32 = 0.3;
+
+/// Whether the path to `goal` is to be found again for a goal now at `now`.
+fn goal_moved(goal: Option<Vec2>, here: Vec2, now: Vec2, melee: bool) -> bool {
+    let Some(goal) = goal else {
+        return true;
+    };
+    let moved = goal.distance(now);
+    if !melee {
+        moved > REPATH
+    } else if here.distance(now) < PLACE_NEAR {
+        moved > PLACE_NOISE
+    } else {
+        moved > PLACE_FAR_MOVE
+    }
+}
+
+/// Whether a point may be a place on a melee ring: the ground it is on and the cells about it walkable
+/// (the exe's fit test, 0x007CB0E0: ground under a 60 degree slope, no cell about it unwalkable or
+/// stamped; the slope is not tested). Any point where the level has no walk grid.
+fn ring_fits(grid: Option<&crate::walk::Grid>, p: [f32; 2]) -> bool {
+    let Some(g) = grid else {
+        return true;
+    };
+    let (row, column) = g.0.cell_of(Vec2::from_array(p));
+    (-1..=1).all(|dr| (-1..=1).all(|dc| g.0.walkable(row + dr, column + dc)))
+}
+
+/// The attacker's place on the target's melee ring, asked and claimed (`MeleeRingSpot`): none where
+/// the ring has no room.
+fn melee_place(
+    world: &mut ScriptWorld,
+    install: &daolib_sys::Index,
+    cache: &mut ScriptCache,
+    talks: Option<&crate::dialogue::Talks>,
+    grid: Option<&crate::walk::Grid>,
+    attacker: u32,
+    target: u32,
+) -> Option<Vec2> {
+    with_functions(world, install, cache, talks, |f| {
+        paragon_script::melee_ring_spot(f, attacker, target, true, &|p| ring_fits(grid, p))
+    })
+    .map(Vec2::from_array)
+}
 /// How long an approach may take before it fails as `COMMAND_FAILED_TIMEOUT` (-10; the engine's
 /// limit is not read).
 const APPROACH_SECONDS: f32 = 30.0;
@@ -1642,10 +1694,8 @@ struct AttackState {
     /// The command's id, to see it has not been cleared under the attack.
     command: u64,
     target: u32,
-    /// The distance between centres it strikes from (`paragon_script::reach`).
-    reach: f32,
     started: f32,
-    /// Where the approach is walking to (the target's place when the path was found).
+    /// Where the approach is walking to (its place on the target's melee ring when the path was found).
     goal: Option<Vec2>,
     swing: Option<SwingState>,
 }
@@ -1682,6 +1732,7 @@ impl Attacking<'_> {
     /// the creature stopped and standing.
     fn end(&mut self, object: u32, status: i32, body: &mut Body<'_>) {
         let command = body.performer.attack.take().map(|a| a.command);
+        self.world.0.melee.release(object, None);
         let current = self.world.0.get(object).and_then(|o| o.current.as_ref()).map(|c| c.id);
         if command.is_some() && command == current {
             self.world.0.complete(object, status);
@@ -1702,6 +1753,7 @@ impl Attacking<'_> {
         let current = self.world.0.get(object).and_then(|o| o.current.as_ref()).map(|c| c.id);
         if current != Some(state.command) {
             body.performer.attack = None;
+            self.world.0.melee.release(object, None);
             body.stand();
             self.say(format!("{now:.2} s: object {object}'s attack is cleared"));
             return;
@@ -1731,18 +1783,36 @@ impl Attacking<'_> {
             return;
         };
         let here = body.at.translation;
-        // The approach: toward the target over the grid until within reach, found again when the
-        // target has moved from where it was or the path is walked. Stand-in: every attacker is
-        // melee (ranged weapons need items), and the melee ring's place is not kept.
-        if here.distance(there) > state.reach {
+        // The approach (sub-action 4, 0x007AA560): the target is asked for the attacker's place on its
+        // melee ring on every update, claiming it (-5 where the ring has no room); in reach is
+        // InMeleeReach, the centres within both spaces and 1.2 m and the attacker within 1.25 m of the
+        // place; else it walks to the place, found again as `goal_moved` says. Stand-in: every attacker
+        // is melee (ranged weapons need items).
+        let Some(place) = melee_place(
+            self.world,
+            self.install,
+            self.cache,
+            self.talks,
+            self.grid,
+            object,
+            target,
+        ) else {
+            self.end(object, NO_SPACE, body);
+            return;
+        };
+        let arrived = here.truncate().distance(place) <= ON_PLACE
+            || with_functions(self.world, self.install, self.cache, self.talks, |f| {
+                paragon_script::in_melee_reach(f, object, target, place.to_array())
+            });
+        if !arrived {
             if now - state.started > APPROACH_SECONDS {
                 self.end(object, TIMEOUT, body);
                 return;
             }
             let walked = body.walker.next >= body.walker.path.len();
-            let moved = state.goal.is_none_or(|g| g.distance(there.truncate()) > REPATH);
+            let moved = goal_moved(state.goal, here.truncate(), place, true);
             if walked || moved {
-                let path = self.grid.and_then(|g| g.0.find_path(here.truncate(), there.truncate()));
+                let path = self.grid.and_then(|g| g.0.find_path(here.truncate(), place));
                 match path {
                     Some(path) if path.len() >= 2 => {
                         if state.goal.is_none()
@@ -1750,7 +1820,7 @@ impl Attacking<'_> {
                         {
                             body.transitions.play(body.player, walk, BLEND).repeat().set_speed(rate);
                         }
-                        state.goal = Some(there.truncate());
+                        state.goal = Some(place);
                         body.walker.path = path;
                         body.walker.next = 1;
                     }
@@ -1881,6 +1951,9 @@ pub struct Casting {
     row: paragon_script::AbilityRow,
     /// The distance between centres it is used from; none for the caster itself.
     reach: Option<f32>,
+    /// Used from its place on the target's melee ring (`Range` 0 at another object: the UseAbility
+    /// step queues sub-action 4, 0x00743F50; DAOLib dev/TURN_BASED.md), not from `reach` alone.
+    melee: bool,
     /// Loops of the conjure's loop clip and that clip's row (`AbilityRow::conjure_loops`).
     loops: i32,
     loop_anim: Option<i32>,
@@ -2042,6 +2115,7 @@ impl Abilities<'_> {
                 return None;
             }
         };
+        let melee = target != object && row.range == 0 && self.world.0.get(target).is_some();
         Some(Casting {
             command: command.id,
             ability,
@@ -2049,6 +2123,7 @@ impl Abilities<'_> {
             point,
             row,
             reach,
+            melee,
             loops,
             loop_anim,
             flight,
@@ -2064,6 +2139,7 @@ impl Abilities<'_> {
         if current == Some(state.command) {
             self.world.0.complete(object, status);
         }
+        self.world.0.melee.release(object, None);
         self.end_conjure_effect(object, state);
         body.stand();
         let now = self.now;
@@ -2106,6 +2182,7 @@ impl Abilities<'_> {
         let current = self.world.0.get(object).and_then(|o| o.current.as_ref()).map(|c| c.id);
         if current != Some(state.command) {
             body.stand();
+            self.world.0.melee.release(object, None);
             self.end_conjure_effect(object, &state);
             self.say(format!(
                 "{now:.2} s: object {object}'s ability {} is cleared",
@@ -2164,17 +2241,40 @@ impl Abilities<'_> {
             return (None, None);
         };
         let here = body.at.translation;
-        if let Some(reach) = state.reach
-            && here.truncate().distance(there.truncate()) > reach
-        {
+        // A melee use walks to its place on the target's melee ring, as an attack does (-5 where the
+        // ring has no room); any other to within its reach.
+        let (arrived, goal) = if state.melee {
+            let place = melee_place(
+                self.world,
+                self.install,
+                self.cache,
+                self.talks,
+                self.grid,
+                object,
+                target,
+            );
+            let Some(place) = place else {
+                self.end(object, &state, NO_SPACE, body);
+                return (None, None);
+            };
+            let arrived = here.truncate().distance(place) <= ON_PLACE
+                || self.with(|f| paragon_script::in_melee_reach(f, object, target, place.to_array()));
+            (arrived, place)
+        } else {
+            let arrived = state
+                .reach
+                .is_none_or(|r| here.truncate().distance(there.truncate()) <= r);
+            (arrived, there.truncate())
+        };
+        if !arrived {
             if now - state.started > APPROACH_SECONDS {
                 self.end(object, &state, TIMEOUT, body);
                 return (None, None);
             }
             let walked = body.walker.next >= body.walker.path.len();
-            let moved = state.goal.is_none_or(|g| g.distance(there.truncate()) > REPATH);
+            let moved = goal_moved(state.goal, here.truncate(), goal, state.melee);
             if walked || moved {
-                match self.grid.and_then(|g| g.0.find_path(here.truncate(), there.truncate())) {
+                match self.grid.and_then(|g| g.0.find_path(here.truncate(), goal)) {
                     Some(path) if path.len() >= 2 => {
                         if state.goal.is_none()
                             && let Some((walk, rate)) = body.performer.as_ref().and_then(|p| p.walk)
@@ -2183,7 +2283,7 @@ impl Abilities<'_> {
                         {
                             transitions.play(player, walk, BLEND).repeat().set_speed(rate);
                         }
-                        state.goal = Some(there.truncate());
+                        state.goal = Some(goal);
                         body.walker.path = path;
                         body.walker.next = 1;
                     }
@@ -2401,6 +2501,8 @@ fn use_abilities(
         trace: &mut trace_lines,
         log: std::env::var_os("PARAGON_SCRIPT_TRACE").is_some(),
     };
+    // The melee rings: places whose holders have stopped attacking their owner are let go.
+    paragon_script::sweep_melee_rings(&mut abilities.world.0);
     // The projectiles: each flies on, strikes on arriving, and says what it did the frame after.
     for (entity, mut p, mut at, drawn_as_model) in &mut projectiles {
         if let Some(health) = p.struck {
