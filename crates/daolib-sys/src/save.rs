@@ -12,7 +12,7 @@ use std::path::Path;
 
 /// A script variable of an object (`ScriptVarTable`): one struct per variable, the struct's
 /// template saying its type (SVI1 int, SVF1 float, SVS1 string, SVO1 object, SVR1 resource).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum VarValue {
     Int(i32),
     Float(f32),
@@ -21,7 +21,7 @@ pub enum VarValue {
     Resource(String),
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Var {
     pub name: String,
     pub value: VarValue,
@@ -71,7 +71,7 @@ fn flag(node: &Gff4Node, label: u32) -> bool {
 }
 
 /// A dataarray (`DTA1`): the typed lists an effect keeps its arguments in.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct DataArrays {
     pub ints: Vec<i32>,
     pub floats: Vec<f32>,
@@ -113,7 +113,7 @@ fn data_arrays(node: Option<Gff4Node>) -> DataArrays {
 }
 
 /// An effect on an object (`GME1`).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SavedEffect {
     pub id: i32,
     pub kind: i32,
@@ -151,7 +151,7 @@ fn effects(node: &Gff4Node) -> Vec<SavedEffect> {
 
 /// An item (`ITL1`) in a creature's equipment, a backpack or a container. In equipment its
 /// position is (slot, weapon set, 0).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SavedItem {
     pub id: u32,
     pub template: String,
@@ -219,7 +219,7 @@ fn items(node: &Gff4Node, label: u32) -> Vec<SavedItem> {
 }
 
 /// One of a creature's properties (`ATTR`, `DPLT`, `SMPL`): by properties.gda's row.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Stat {
     pub property: i32,
     pub base: f32,
@@ -241,7 +241,7 @@ fn stats(node: &Gff4Node, label: u32) -> Vec<Stat> {
 }
 
 /// A quickbar slot (`CQS1`).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Quickslot {
     pub ability: i32,
     pub item_tag: String,
@@ -250,7 +250,7 @@ pub struct Quickslot {
 }
 
 /// A creature: the hero (`CRP1`), a party pool member (`CRL1`) or one an area keeps (`CRE1`).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SavedCreature {
     pub id: u32,
     pub template: String,
@@ -311,7 +311,7 @@ pub struct SavedCreature {
 }
 
 /// A creature's appearance (`APP1`, `APL1`, `APC1`): its row of apr_base, gender, gore.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SavedAppearance {
     pub kind: Option<i32>,
     pub gender: Option<i32>,
@@ -434,7 +434,7 @@ fn creature(c: &Gff4Node) -> SavedCreature {
 }
 
 /// A placeable (`PLC1`).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SavedPlaceable {
     pub id: u32,
     pub template: String,
@@ -464,7 +464,7 @@ pub struct SavedPlaceable {
 }
 
 /// A trigger (`TRGR` and its kinds).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SavedTrigger {
     pub id: u32,
     pub kind: String,
@@ -480,7 +480,7 @@ pub struct SavedTrigger {
 }
 
 /// A waypoint (`WPT1`).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SavedWaypoint {
     pub id: u32,
     pub tag: String,
@@ -490,7 +490,7 @@ pub struct SavedWaypoint {
 }
 
 /// An area the save keeps (`ARE1`): the objects in it as they were left.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SavedArea {
     pub tag: String,
     pub id: u32,
@@ -579,14 +579,14 @@ fn area(a: &Gff4Node) -> SavedArea {
 }
 
 /// The plot manager's flags of one plot: its GUID and the four words of 32 flags.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SavedPlot {
     pub guid: String,
     pub words: [u32; 4],
 }
 
 /// The party (`PRTY`).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SavedParty {
     pub id: u32,
     /// The members of the pool other than the hero.
@@ -609,7 +609,7 @@ pub struct SavedParty {
 }
 
 /// A journal entry (`QEST`).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SavedQuest {
     pub resref: String,
     pub parent: String,
@@ -620,7 +620,7 @@ pub struct SavedQuest {
 }
 
 /// The module and its state (`MODU`).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SavedCampaign {
     pub id: u32,
     pub resource: String,
@@ -658,7 +658,7 @@ fn quests(j: &Gff4Node, label: u32) -> Vec<SavedQuest> {
 }
 
 /// A save's metadata (`.das.met`): what the load screen shows.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Meta {
     pub area: String,
     pub character: String,
@@ -691,8 +691,13 @@ impl Meta {
 
 /// A save, opened: its campaign, the hero, the party and the plots read whole; the areas kept in
 /// the file and read as asked (a save of a long game holds a hundred and more, 17 MB).
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Save {
-    file: Gff4,
+    #[serde(skip)]
+    file: Option<Gff4>,
+    /// Areas the save holds whole, as Paragon's own saves keep them (an original's are read from the file).
+    #[serde(default)]
+    pub areas: Vec<SavedArea>,
     pub campaign: SavedCampaign,
     pub hero: SavedCreature,
     pub party: SavedParty,
@@ -712,6 +717,31 @@ pub struct Save {
 }
 
 impl Save {
+    /// A save made of its parts, with no file behind it (Paragon's own saves: Paragon's `capture.rs`).
+    pub fn from_parts(
+        campaign: SavedCampaign,
+        hero: SavedCreature,
+        party: SavedParty,
+        areas: Vec<SavedArea>,
+        area_tags: Vec<String>,
+        seconds_played: i32,
+        last_object_id: u32,
+    ) -> Self {
+        Self {
+            file: None,
+            areas,
+            campaign,
+            hero,
+            party,
+            seconds_played,
+            build: 0,
+            area_tags,
+            world_timer: (0, 0),
+            next_effect_id: 0,
+            last_object_id,
+        }
+    }
+
     /// A save's `.das` file.
     pub fn open(path: &Path) -> Result<Self> {
         let bytes = std::fs::read(path).map_err(|e| crate::Error(format!("{}: {e}", path.display())))?;
@@ -864,7 +894,8 @@ impl Save {
                 .iter()
                 .find(|g| int(g, l::SAVEGAME_WORLD_DBIDGROUP) == 0)
                 .map_or(0, |g| g.int(l::SAVEGAME_WORLD_DBLAST_ID).unwrap_or(0) as u32),
-            file,
+            file: Some(file),
+            areas: Vec::new(),
             campaign,
             hero,
             party,
@@ -874,7 +905,10 @@ impl Save {
 
     /// The area the save keeps under a tag, read whole; none if it keeps none.
     pub fn area(&self, tag: &str) -> Option<SavedArea> {
-        let root = self.file.root()?;
+        if let Some(a) = self.areas.iter().find(|a| a.tag.eq_ignore_ascii_case(tag)) {
+            return Some(a.clone());
+        }
+        let root = self.file.as_ref()?.root()?;
         root.list(l::SAVEGAME_AREA_LIST)
             .iter()
             .find(|a| a.string(l::TAG).is_some_and(|t| t.eq_ignore_ascii_case(tag)))

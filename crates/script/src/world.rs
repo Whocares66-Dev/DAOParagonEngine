@@ -476,6 +476,14 @@ impl World {
         self.next = self.next.max(id);
     }
 
+    /// Every plot's stored words by its key (its GUID, lowercase, or the name it was asked by): what a save's plot
+    /// manager keeps.
+    pub fn plots_stored(&self) -> Vec<(String, [u32; 4])> {
+        let mut all: Vec<_> = self.plots.iter().map(|(k, w)| (k.clone(), *w)).collect();
+        all.sort();
+        all
+    }
+
     /// A plot's stored words as a save keeps them, by its GUID.
     pub fn restore_plot(&mut self, guid: &str, words: [u32; 4]) {
         self.set_plot_words(&guid.to_ascii_lowercase(), words);

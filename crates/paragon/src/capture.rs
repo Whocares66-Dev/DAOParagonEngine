@@ -1,0 +1,543 @@
+//! Paragon's own saved game (issue #20): the script world written out as the same model a loaded save
+//! is read into (`daolib_sys::save::Save`), as JSON in a folder of Paragon's own (never the game's
+//! profile), and read back by the loader that reads the original's saves. One model, so a save of
+//! either kind opens the same way, and an area left can come back from it.
+//!
+//! The game's own format is not written (DAOLib's core has the GFF4 Editor, which changes a file
+//! it has; building a save from nothing is the writer asked of lib-agent in dev/PARAGON_SAVES.md).
+//! What is not kept yet: the journal and plot actions (copied from the save loaded, if there was one), the
+//! commands and tactics, the items' properties, an effect's engine data beyond what the script world
+//! holds, and the sounds, stores and AOEs of an area.
+
+#![cfg_attr(not(feature = "remote"), allow(dead_code))]
+
+use crate::savegame;
+use bevy::prelude::*;
+use daolib_sys::save::{
+    DataArrays, Quickslot, Save, SavedAppearance, SavedArea, SavedCampaign, SavedCreature, SavedEffect, SavedItem,
+    SavedParty, SavedPlaceable, SavedPlot, SavedTrigger, SavedWaypoint, Stat, Var, VarValue,
+};
+use paragon_script::{EffectData, Locals, Object, ObjectType, World};
+use std::path::{Path, PathBuf};
+
+/// The folder Paragon keeps its saves in: PARAGON_SAVES, else `%LOCALAPPDATA%\Paragon\saves`.
+pub fn saves_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("PARAGON_SAVES") {
+        return dir.into();
+    }
+    std::env::var_os("LOCALAPPDATA")
+        .map_or_else(std::env::temp_dir, PathBuf::from)
+        .join("Paragon")
+        .join("saves")
+}
+
+/// A save's file by its name (`paragon:<name>` on a load names one here): the name's letters, digits, `-` and
+/// `_`, as `<name>.json`.
+pub fn save_file(name: &str) -> PathBuf {
+    let clean: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    saves_dir().join(format!("{clean}.json"))
+}
+
+fn vars_of(l: &Locals) -> Vec<Var> {
+    let mut out = Vec::new();
+    for (name, v) in &l.ints {
+        out.push(Var {
+            name: name.clone(),
+            value: VarValue::Int(*v),
+        });
+    }
+    for (name, v) in &l.floats {
+        out.push(Var {
+            name: name.clone(),
+            value: VarValue::Float(*v),
+        });
+    }
+    for (name, v) in &l.strings {
+        out.push(Var {
+            name: name.clone(),
+            value: VarValue::Text(v.clone()),
+        });
+    }
+    for (name, v) in &l.objects {
+        out.push(Var {
+            name: name.clone(),
+            value: VarValue::Object(*v),
+        });
+    }
+    for (name, v) in &l.resources {
+        out.push(Var {
+            name: name.clone(),
+            value: VarValue::Resource(v.clone()),
+        });
+    }
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out
+}
+
+fn effects_of(effects: &[EffectData], now: f64) -> Vec<SavedEffect> {
+    effects
+        .iter()
+        .map(|e| SavedEffect {
+            id: e.id,
+            kind: e.kind,
+            duration_type: e.duration_type,
+            duration: e.duration,
+            time_index: e
+                .ends
+                .map_or(0.0, |end| (f64::from(e.duration) - (end - now)).max(0.0) as f32),
+            animation: e.animation,
+            priority: 0,
+            creator: e.creator,
+            ability: e.ability,
+            flags: e.flags,
+            engine: DataArrays {
+                ints: e.engine.ints.clone(),
+                floats: e.engine.floats.clone(),
+                bools: Vec::new(),
+                objects: e.engine.objects.clone(),
+                strings: Vec::new(),
+                vectors: e.engine.vectors.clone(),
+            },
+            data: DataArrays {
+                ints: e.ints.clone(),
+                floats: e.floats.clone(),
+                bools: Vec::new(),
+                objects: e.objects.clone(),
+                strings: e.strings.clone(),
+                vectors: e.vectors.clone(),
+            },
+        })
+        .collect()
+}
+
+fn quaternion(facing: f32) -> [f32; 4] {
+    Quat::from_rotation_z(facing.to_radians()).to_array()
+}
+
+/// An item as the save keeps it, at `position` (a slot and a weapon set in equipment).
+fn item_of(world: &World, id: u32, position: [f32; 3]) -> Option<SavedItem> {
+    let o = world.get(id)?;
+    let i = o.item.as_ref()?;
+    Some(SavedItem {
+        id,
+        template: o.resref.clone(),
+        tag: o.tag.clone(),
+        position,
+        cost: i.value,
+        base_cost: i.value,
+        stack: i.stack,
+        ability: i.ability,
+        properties: Vec::new(),
+        powers: Vec::new(),
+        property_effects: Vec::new(),
+        subitems: Vec::new(),
+        crafting_recipe: 0,
+        droppable: i.droppable,
+        damaged: i.damaged,
+        irremovable: i.irremovable,
+        indestructible: i.indestructible,
+        stealable: i.stealable,
+        infinite: false,
+        plot: i.plot,
+        material: i.material,
+        vars: vars_of(&o.locals),
+        effects: Vec::new(),
+    })
+}
+
+fn items_of(world: &World, ids: &[u32]) -> Vec<SavedItem> {
+    ids.iter().filter_map(|id| item_of(world, *id, [0.0; 3])).collect()
+}
+
+fn stats_of(o: &Object) -> Vec<Stat> {
+    let mut properties: Vec<i32> = o.properties.keys().map(|(p, _)| *p).collect();
+    properties.sort_unstable();
+    properties.dedup();
+    properties
+        .into_iter()
+        .map(|p| Stat {
+            property: p,
+            base: o.properties.get(&(p, 2)).copied().unwrap_or(0.0),
+            modifier: o.properties.get(&(p, 4)).copied().unwrap_or(0.0),
+            current: o.properties.get(&(p, 3)).copied(),
+        })
+        .collect()
+}
+
+fn creature_of(world: &World, id: u32, hero: bool) -> Option<SavedCreature> {
+    let o = world.get(id)?;
+    let state = |k: &str| o.state.get(k).copied();
+    let set = state("weapon_set").unwrap_or(0);
+    let mut equipment: Vec<SavedItem> = o
+        .equipped
+        .iter()
+        .filter_map(|(slot, item)| item_of(world, *item, [*slot as f32, set as f32, 0.0]))
+        .collect();
+    equipment.extend(
+        o.weapon_sets
+            .iter()
+            .filter_map(|((s, slot), item)| item_of(world, *item, [*slot as f32, *s as f32, 0.0])),
+    );
+    let pooled = paragon_script::party_pool(world).contains(&id) || id == world.hero();
+    let mut abilities: Vec<i32> = o.abilities.iter().copied().collect();
+    abilities.sort_unstable();
+    Some(SavedCreature {
+        id,
+        template: o.resref.clone(),
+        tag: o.tag.clone(),
+        position: o.position,
+        orientation: quaternion(o.facing),
+        active: o.active,
+        party_member: paragon_script::party_members(world).contains(&id),
+        event_script: o.script.clone(),
+        name_strref: None,
+        name: o.strings.get("name").cloned(),
+        immortal: state("immortal").unwrap_or(0) != 0,
+        plot: state("plot").unwrap_or(0) != 0,
+        group: state("group").unwrap_or(0),
+        team: state("team").unwrap_or(-1),
+        race: state("race").unwrap_or(0),
+        rank: state("rank").unwrap_or(0),
+        importance: 0,
+        no_perm_death: false,
+        time_since_death: 0,
+        stealth: state("stealth").unwrap_or(0),
+        can_level_up: 0,
+        controllable: true,
+        interactive: state("interactive").unwrap_or(1) != 0,
+        trackable: state("can_be_tracked").unwrap_or(1) != 0,
+        non_party: world.party_state.non_party.contains(&id),
+        follower_substate: state("follower_substate").unwrap_or(0),
+        follower_locked: state("follower_locked").unwrap_or(0) != 0,
+        follower_follow: state("follow_party_leader").unwrap_or(1) != 0,
+        roam_radius: o.roam_radius,
+        roam_center: o.roam.as_ref().map_or([0.0; 3], |r| r.position),
+        pool_name: String::new(),
+        has_stats: !o.properties.is_empty(),
+        spells: Vec::new(),
+        talents: abilities,
+        skills: Vec::new(),
+        modal_abilities: Vec::new(),
+        stats: stats_of(o),
+        heroic_stats: Vec::new(),
+        quickslots: Vec::<Quickslot>::new(),
+        auto_level_up: false,
+        appearance: SavedAppearance {
+            kind: (o.appearance > 0).then_some(o.appearance),
+            gender: state("gender"),
+            original: None,
+            gore: o.gore,
+            decapitated: false,
+            heraldry: Vec::new(),
+            morph_name: String::new(),
+        },
+        equipment_set: set,
+        equipment,
+        // A pool member's backpack is the party's: kept once, with the party.
+        backpack: if pooled {
+            Vec::new()
+        } else {
+            items_of(world, &o.inventory)
+        },
+        plot_items: Vec::new(),
+        money: 0,
+        effects: effects_of(&o.effects, world.now),
+        vars: vars_of(&o.locals),
+        morph: if hero {
+            crate::character::embedded_morph_bytes()
+        } else {
+            Vec::new()
+        },
+        sound_set: String::new(),
+        class_ranks: Vec::new(),
+    })
+}
+
+fn placeable_of(world: &World, id: u32, o: &Object) -> SavedPlaceable {
+    let state = |k: &str| o.state.get(k).copied();
+    SavedPlaceable {
+        id,
+        template: o.resref.clone(),
+        tag: o.tag.clone(),
+        position: o.position,
+        orientation: quaternion(o.facing),
+        state: state(paragon_script::PLACEABLE_STATE).unwrap_or(0),
+        useable: state("interactive").unwrap_or(1) != 0,
+        active: o.active,
+        immortal: state("immortal").unwrap_or(0) != 0,
+        plot: state("plot").unwrap_or(0) != 0,
+        health: state("health").unwrap_or(0) as f32,
+        max_health: state("health").unwrap_or(0) as f32,
+        event_script: o.script.clone(),
+        items: items_of(world, &o.inventory),
+        max_items: 0,
+        treasure_group: 0,
+        rank: 0,
+        team: state("team").unwrap_or(-1),
+        pick_lock: 0,
+        trap_detected: false,
+        name_strref: None,
+        body_bag: false,
+        effects: effects_of(&o.effects, world.now),
+        vars: vars_of(&o.locals),
+    }
+}
+
+/// The area object's saved struct: what the script world holds in it.
+fn area_of(world: &World, area: u32, outlines: &dyn Fn(u32) -> Vec<f32>) -> Option<SavedArea> {
+    let a = world.get(area)?;
+    let pool = paragon_script::party_pool(world);
+    let hero = world.hero();
+    let mut out = SavedArea {
+        tag: a.tag.clone(),
+        id: area,
+        vars: vars_of(&a.locals),
+        effects: effects_of(&a.effects, world.now),
+        ..SavedArea::default()
+    };
+    let mut ids = world.ids();
+    ids.sort_unstable();
+    for id in ids {
+        let Some(o) = world
+            .get(id)
+            .filter(|o| o.area == area && id != hero && !pool.contains(&id))
+        else {
+            continue;
+        };
+        match o.kind {
+            ObjectType::Creature => out.creatures.extend(creature_of(world, id, false)),
+            ObjectType::Placeable => out.placeables.push(placeable_of(world, id, o)),
+            ObjectType::Trigger => out.triggers.push(SavedTrigger {
+                id,
+                kind: "TRGR".into(),
+                template: o.resref.clone(),
+                tag: o.tag.clone(),
+                position: o.position,
+                orientation: quaternion(o.facing),
+                active: o.active,
+                event_script: o.script.clone(),
+                geometry: outlines(id),
+                vars: vars_of(&o.locals),
+            }),
+            ObjectType::Waypoint => out.waypoints.push(SavedWaypoint {
+                id,
+                tag: o.tag.clone(),
+                position: o.position,
+                orientation: quaternion(o.facing),
+                active: o.active,
+            }),
+            _ => {}
+        }
+    }
+    Some(out)
+}
+
+/// The game as it is, written as a save. `base` is the save it was loaded from, whose areas not entered
+/// stay in the new save as they were, and whose journal and the like are copied.
+pub fn capture(world: &World, base: Option<&Save>, trigger_outline: &dyn Fn(u32) -> Vec<f32>) -> Result<Save, String> {
+    let hero = world.hero();
+    let h = world.get(hero).ok_or("no hero")?;
+    let here = world.get(h.area).map(|a| a.tag.clone()).unwrap_or_default();
+    // The areas the script world has objects of: each as a saved struct; the base's others kept.
+    let mut areas: Vec<SavedArea> = Vec::new();
+    let mut area_objects: Vec<u32> = world
+        .ids()
+        .into_iter()
+        .filter(|id| world.get(*id).is_some_and(|o| o.kind == ObjectType::Area))
+        .collect();
+    area_objects.sort_unstable();
+    for id in area_objects {
+        areas.extend(area_of(world, id, trigger_outline));
+    }
+    if let Some(b) = base {
+        for tag in &b.area_tags {
+            if !areas.iter().any(|a| a.tag.eq_ignore_ascii_case(tag))
+                && let Some(a) = b.area(tag)
+            {
+                areas.push(a);
+            }
+        }
+        for a in &b.areas {
+            if !areas.iter().any(|x| x.tag.eq_ignore_ascii_case(&a.tag)) {
+                areas.push(a.clone());
+            }
+        }
+    }
+    let module = world.get(world.module());
+    let mut groups = Vec::new();
+    for a in 0..=8 {
+        let hostile: Vec<i32> = (0..=8).filter(|b| world.hostile(a, *b)).collect();
+        groups.push((a, hostile));
+    }
+    let campaign = SavedCampaign {
+        id: world.module(),
+        resource: base.map(|b| b.campaign.resource.clone()).unwrap_or_default(),
+        vars: module.map(|m| vars_of(&m.locals)).unwrap_or_default(),
+        entry_area: here,
+        entry_area_list: base.map(|b| b.campaign.entry_area_list.clone()).unwrap_or_default(),
+        entry_position: h.position,
+        entry_orientation: {
+            let t = Quat::from_rotation_z(h.facing.to_radians()) * Vec3::Y;
+            [t.x, t.y, t.z]
+        },
+        groups,
+        journal_active: base.map(|b| b.campaign.journal_active.clone()).unwrap_or_default(),
+        journal_completed: base.map(|b| b.campaign.journal_completed.clone()).unwrap_or_default(),
+        plot_actions: base.map(|b| b.campaign.plot_actions.clone()).unwrap_or_default(),
+        plot_actions_enabled: base.is_some_and(|b| b.campaign.plot_actions_enabled),
+        world_map: base.map(|b| b.campaign.world_map.clone()).unwrap_or_default(),
+    };
+    let party_id = world.party();
+    let pack: Vec<u32> = world.backpack(hero).to_vec();
+    let (plot_items, backpack): (Vec<u32>, Vec<u32>) = pack
+        .into_iter()
+        .partition(|id| world.get(*id).and_then(|o| o.item.as_ref()).is_some_and(|i| i.plot));
+    let party = SavedParty {
+        id: party_id,
+        pool: paragon_script::party_pool(world)
+            .into_iter()
+            .filter(|m| *m != hero)
+            .filter_map(|m| creature_of(world, m, false))
+            .collect(),
+        backpack: items_of(world, &backpack),
+        plot_items: items_of(world, &plot_items),
+        money: world
+            .get(party_id)
+            .and_then(|p| p.state.get("money"))
+            .copied()
+            .unwrap_or(0),
+        max_items: world.max_slots(hero),
+        recipes: base.map(|b| b.party.recipes.clone()).unwrap_or_default(),
+        selected: paragon_script::selection(world).first().copied().unwrap_or(hero),
+        leader: paragon_script::leader(world),
+        approval: base.map(|b| b.party.approval.clone()).unwrap_or_default(),
+        hold_positions: world.party_state.hold,
+        run_in_drive_mode: world.party_state.run,
+        quickbar_locked: false,
+        auto_level_default: false,
+        plots: world
+            .plots_stored()
+            .into_iter()
+            .filter(|(_, words)| *words != [0; 4])
+            .map(|(guid, words)| SavedPlot { guid, words })
+            .collect(),
+        seen_lines: {
+            let mut l: Vec<u32> = world.lines_spoken.iter().copied().collect();
+            l.sort_unstable();
+            l
+        },
+    };
+    let mut hero_saved = creature_of(world, hero, true).ok_or("no hero")?;
+    hero_saved.party_member = true;
+    let area_tags = areas.iter().map(|a| a.tag.clone()).collect();
+    let mut next = world.ids().into_iter().max().unwrap_or(0);
+    next = next.max(base.map_or(0, |b| b.last_object_id));
+    Ok(Save::from_parts(
+        campaign,
+        hero_saved,
+        party,
+        areas,
+        area_tags,
+        (base.map_or(0, |b| b.seconds_played) as f64 + world.now) as i32,
+        next,
+    ))
+}
+
+/// Writes a save as JSON.
+pub fn write(save: &Save, path: &Path) -> Result<(), String> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    let json = serde_json::to_vec(save).map_err(|e| e.to_string())?;
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, json).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Reads a save written by [`write`].
+pub fn read(path: &Path) -> Result<Save, String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// The running game saved under `name` (a file of Paragon's saves folder); its path.
+pub fn save_game(world: &mut bevy::ecs::world::World, name: &str) -> Result<PathBuf, String> {
+    let script = world.resource::<crate::scripting::ScriptWorld>();
+    let base = world.get_resource::<savegame::LoadedGame>().map(|l| l.save.clone());
+    let triggers = world.get_resource::<crate::interact::Triggers>();
+    let outline = |id: u32| -> Vec<f32> {
+        triggers
+            .and_then(|t| t.0.iter().find(|(i, _)| *i == id))
+            .map(|(_, points)| points.iter().flat_map(|p| [p.x, p.y]).collect())
+            .unwrap_or_default()
+    };
+    let save = capture(&script.0, base.as_deref(), &outline)?;
+    let path = save_file(name);
+    write(&save, &path)?;
+    Ok(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A save of the original loaded into the script world and captured again keeps its hero, its party,
+    /// its backpack and purse, its plots and what the area held (PARAGON_TEST_SAVE names the save).
+    #[test]
+    fn a_loaded_save_is_captured_again() {
+        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+        let Some(name) = std::env::var("PARAGON_TEST_SAVE")
+            .ok()
+            .filter(|_| game.join("bin_ship").exists())
+        else {
+            return;
+        };
+        let Ok(save) = savegame::open(&name) else {
+            return;
+        };
+        let install =
+            daolib_sys::Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        let mut world = savegame::world_from_save(&game, &install, &save);
+        // The area as the host makes it: the hero in it, and the objects of the saved area as saved.
+        let area = world.add(
+            ObjectType::Area,
+            &save.campaign.entry_area,
+            &save.campaign.entry_area,
+            2,
+            [0.0; 3],
+        );
+        savegame::adopt_party(&mut world, area);
+        let again = capture(&world, Some(&save), &|_| Vec::new()).expect("capture");
+        assert_eq!(again.hero.id, save.hero.id);
+        assert_eq!(again.hero.equipment.len(), save.hero.equipment.len());
+        assert_eq!(again.hero.stats.len(), save.hero.stats.len());
+        let ids = |s: &Save| s.party.pool.iter().map(|m| m.id).collect::<Vec<_>>();
+        let (mut a, mut b) = (ids(&again), ids(&save));
+        a.sort_unstable();
+        b.sort_unstable();
+        assert_eq!(a, b);
+        assert_eq!(
+            again.party.backpack.len() + again.party.plot_items.len(),
+            save.party.backpack.len() + save.party.plot_items.len()
+        );
+        assert_eq!(again.party.money, save.party.money);
+        let lit = |s: &Save| s.party.plots.iter().filter(|p| p.words != [0; 4]).count();
+        assert_eq!(lit(&again), lit(&save));
+        assert_eq!(again.campaign.entry_area, save.campaign.entry_area);
+        // And through JSON.
+        let path = std::env::temp_dir().join("paragon-capture-test.json");
+        write(&again, &path).expect("write");
+        let read = read(&path).expect("read");
+        assert_eq!(read.hero, again.hero);
+        let _ = std::fs::remove_file(path);
+    }
+}

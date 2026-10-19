@@ -13,6 +13,7 @@ mod anim;
 mod area;
 mod audio;
 mod camera;
+mod capture;
 mod character;
 mod convert;
 mod cutscene;

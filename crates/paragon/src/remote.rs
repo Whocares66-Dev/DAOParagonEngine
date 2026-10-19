@@ -58,6 +58,7 @@ impl Plugin for ParagonRemotePlugin {
             .with_method_main("paragon/follower", follower)
             // Issue #20: a saved game of the original loaded: character, kind and number as the game lists them.
             .with_method_main("paragon/load", load)
+            .with_method_main("paragon/save", save)
             .with_method_main("paragon/give", give);
         // The game's interface movies (the `gui` feature): a pointer, buttons and the wheel, for a test.
         #[cfg(feature = "gui")]
@@ -146,6 +147,19 @@ fn load(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     };
     let area = crate::savegame::load_game(world, &name).map_err(bad)?;
     Ok(json!({ "loaded": name, "area": area }))
+}
+
+/// The running game saved as Paragon's own (issue #20): `name` of a file in Paragon's saves folder (PARAGON_SAVES,
+/// else `%LOCALAPPDATA%\Paragon\saves`), never the game's profile. Loaded again with `paragon/load` of `paragon:<name>`.
+fn save(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let name = param(&params, "name")
+        .and_then(Value::as_str)
+        .ok_or_else(|| bad("save wants a name"))?
+        .to_owned();
+    let path = crate::capture::save_game(world, &name).map_err(bad)?;
+    Ok(
+        json!({ "saved": name, "path": path.display().to_string(), "bytes": std::fs::metadata(&path).map_or(0, |m| m.len()) }),
+    )
 }
 
 /// Quits, as closing the window does.

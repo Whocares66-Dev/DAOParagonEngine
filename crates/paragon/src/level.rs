@@ -2923,6 +2923,20 @@ pub fn draw_made(
                     equipment: Vec::new(),
                 })
             });
+            // A member of the party pool is drawn in what it wears now (a loaded game's), not its template's items.
+            let look = look.or_else(|| {
+                let o = world.0.get(id)?;
+                (paragon_script::in_pool(&world.0, id) && !o.equipped.is_empty())
+                    .then(|| {
+                        let equipment = o
+                            .equipped
+                            .iter()
+                            .filter_map(|(slot, item)| world.0.get(*item).map(|i| (*slot, i.resref.clone())))
+                            .collect();
+                        crate::character::template_look(&install.0, &o.resref, equipment)
+                    })
+                    .flatten()
+            });
             let (entity, built) = d.draw_creature(&placed, look.as_ref());
             d.animate_creature(entity, &placed, &built);
             // sf-objects: its conversation, as CreateObject read it from its template.

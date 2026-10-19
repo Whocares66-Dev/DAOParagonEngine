@@ -51,6 +51,14 @@ pub struct LoadedGame {
 
 /// The save named by PARAGON_LOAD (`<character>/<slot>`, as `Hero/Slot_4`), opened.
 pub fn open(name: &str) -> Result<Arc<Save>, String> {
+    // One of Paragon's own (capture.rs): `paragon:<name>` in its saves folder, or the path of a `.json`.
+    let own = name
+        .strip_prefix("paragon:")
+        .map(crate::capture::save_file)
+        .or_else(|| name.ends_with(".json").then(|| name.into()));
+    if let Some(path) = own {
+        return crate::capture::read(&path).map(Arc::new);
+    }
     let path = daolib_sys::save::find_save(name).ok_or_else(|| format!("no save {name} in the profile"))?;
     let started = std::time::Instant::now();
     let save = Save::open(&path).map_err(|e| e.to_string())?;
@@ -284,10 +292,11 @@ pub fn world_from_save(game: &std::path::Path, install: &daolib_sys::Index, save
     if let Some(m) = world.get_mut(module) {
         set_vars(&mut m.locals, &save.campaign.vars);
     }
-    // The plots.
+    // The plots, and the conversation lines seen once.
     for plot in &save.party.plots {
         world.restore_plot(&plot.guid, plot.words);
     }
+    world.lines_spoken.extend(save.party.seen_lines.iter().copied());
     // Which groups are hostile to which.
     let groups = &save.campaign.groups;
     for (a, hostile_a) in groups {

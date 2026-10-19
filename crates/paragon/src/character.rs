@@ -109,6 +109,54 @@ pub fn hero_look(world: &paragon_script::World) -> Option<Look> {
     })
 }
 
+/// A creature template's looks as core reads them (character::TemplateOf: its `Appearance Data`, the head's
+/// rows by the part list's struct ids), with `equipment` in place of its own: a party member drawn in what the
+/// script world has it wearing (a saved game's, issue #20), not what its template starts it in.
+pub fn template_look(install: &Index, utc: &str, equipment: Vec<(i32, String)>) -> Option<Look> {
+    let file = daolib_sys::Gff3::parse(&install.read(&format!("{utc}.utc")).ok()?).ok()?;
+    let whole = |field: &str| file.int(&format!("Appearance Data/{field}")).unwrap_or(0) as i32;
+    let mut head_rows = [0xFFu8; 6];
+    for i in 0..file.count("Appearance Data/PartList") {
+        let path = format!("Appearance Data/PartList[{i}]");
+        let part = file.struct_id(&path)? as usize;
+        if part < head_rows.len() {
+            head_rows[part] = file.int(&format!("{path}/PartVariation")).unwrap_or(0) as u8;
+        }
+    }
+    Some(Look {
+        appearance: whole("Appearance_Type"),
+        gender: whole("Gender"),
+        head_morph: file.text("Appearance Data/HeadMorph").unwrap_or_default(),
+        hair_color: whole("HairColor"),
+        skin_tint: whole("SkinTint"),
+        eyes_color: whole("EyesColor"),
+        body_tint: whole("BodyTint"),
+        body_tint_mask: whole("BodyTintMask"),
+        tattoo_tint: whole("TattooTint"),
+        tattoo: whole("Tattoo"),
+        head_rows,
+        equipment: {
+            // What it wears now where the install can read the item (an add-in's items are enciphered), else
+            // what its template starts it in, slot by slot.
+            let mut worn: std::collections::BTreeMap<i32, String> = (0..file.count("Equip_ItemList"))
+                .filter_map(|i| {
+                    let path = format!("Equip_ItemList[{i}]");
+                    Some((
+                        file.struct_id(&path)? as i32,
+                        file.text(&format!("{path}/TemplateResRef"))?,
+                    ))
+                })
+                .collect();
+            for (slot, item) in equipment {
+                if install.read(&format!("{item}.uti")).is_ok() {
+                    worn.insert(slot, item);
+                }
+            }
+            worn.into_iter().collect()
+        },
+    })
+}
+
 /// The first head preset of a race (1 dwarf, 2 elf, 3 human) and gender (1 male, 2 female); empty
 /// for another.
 fn hero_preset(race: Option<i32>, gender: Option<i32>) -> String {
@@ -230,6 +278,15 @@ pub fn embed_morph(bytes: Vec<u8>) {
     if let Ok(mut m) = EMBEDDED_MORPH.lock() {
         *m = (!bytes.is_empty()).then(|| (EMBEDDED_MORPH_NAME.to_owned(), bytes));
     }
+}
+
+/// The saved hero's embedded morph file, to be saved again; empty where there is none.
+pub fn embedded_morph_bytes() -> Vec<u8> {
+    EMBEDDED_MORPH
+        .lock()
+        .ok()
+        .and_then(|m| m.as_ref().map(|(_, b)| b.clone()))
+        .unwrap_or_default()
 }
 
 fn embedded_morph() -> Option<String> {
