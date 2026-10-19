@@ -2807,10 +2807,11 @@ pub fn draw_figures(
         ResMut<Assets<AnimationGraph>>,
     ),
     mut figures: Query<(Entity, &mut crate::cutscene::Figure)>,
+    mut paperdolls: Query<(Entity, &mut Paperdoll)>,
     mut idles: Local<HashMap<(String, String), Option<(Handle<AnimationClip>, f32)>>>,
 ) {
     let Ok(root) = roots.single() else { return };
-    if figures.iter().all(|(_, f)| f.drawn) {
+    if figures.iter().all(|(_, f)| f.drawn) && paperdolls.iter().all(|(_, p)| p.drawn) {
         return;
     }
     let (lamps, fills_from) = level_lights
@@ -2866,6 +2867,55 @@ pub fn draw_figures(
         d.animate_creature(entity, &placed, &built);
         info!("cutscene figure {}: {} meshes", figure.template, built.drawn);
     }
+    // The character creation stage's paperdoll: the hero's looks as the scripts have them, standing in its pause. It has no
+    // look-at (the paperdoll's own update never runs one, lib-agent-2's reading of 0x007B4BB0).
+    for (entity, mut paper) in &mut paperdolls {
+        if paper.drawn {
+            continue;
+        }
+        paper.drawn = true;
+        let placed = crate::area::Placed {
+            template: if paper.look.is_some() {
+                "paperdoll"
+            } else {
+                "default_player"
+            }
+            .into(),
+            tag: "paperdoll".into(),
+            at: paper.at,
+            turn: paper.turn,
+            active: true,
+            vars: Vec::new(),
+            floats: Vec::new(),
+            texts: Vec::new(),
+            team: None,
+            state: 0,
+        };
+        let (entity, built) = d.draw_creature_into(entity, &placed, paper.look.as_ref());
+        d.animate_creature(entity, &placed, &built);
+        // The walker leaves it be (walk.rs): the stage turns it.
+        d.commands
+            .entity(entity)
+            .remove::<crate::lookat::LookAt>()
+            .insert(crate::cutscene::Acting);
+        info!("paperdoll: {} meshes", built.drawn);
+    }
+}
+
+/// The figure of character creation's paperdoll (GUIPaperdoll's `PaperCreature`, tag "paperdoll"): drawn by `draw_figures`
+/// from the looks it is given, a creature of its own and not the hero's model.
+#[derive(Component, Clone)]
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
+pub struct Paperdoll {
+    /// The hero's looks; none before a race is chosen, when the figure is the default player's template (as the game shows
+    /// a human man in the first page).
+    pub look: Option<daolib_sys::Look>,
+    /// Its appearance and gender (the template's, for no look).
+    pub appearance: i32,
+    pub gender: i32,
+    pub at: Vec3,
+    pub turn: Quat,
+    pub drawn: bool,
 }
 
 /// Whether a mesh node is the neck piece's: apr_base's Neck_Model (HED_DCPa, the decapitation

@@ -108,6 +108,7 @@ impl Plugin for GuiPlugin {
             .add_systems(Update, (refresh_tree, drive.before(crate::hud::pick)).chain())
             .init_resource::<TalkAsked>()
             .init_resource::<CharGenState>()
+            .init_resource::<crate::gui_stage::Stage>()
             .add_systems(Update, (actions, portrait_talk, screens, book_blur));
         // Where the front end starts: the start menu if it is played, else creation if that is, else the game.
         let front = if self.0.iter().any(|m| m == "startmenu2") {
@@ -118,6 +119,9 @@ impl Plugin for GuiPlugin {
         app.world().resource::<SharedTree>().0.lock().unwrap().front_end = front;
         if self.0.iter().any(|m| m == "portraits") {
             app.add_plugins(crate::gui_portrait::PortraitPlugin);
+        }
+        if self.0.iter().any(|m| m == "chargen") {
+            app.add_plugins(crate::gui_stage::StagePlugin);
         }
         if self.0.iter().any(|m| m == "quickbar") {
             app.insert_resource(crate::hud::RealHud);
@@ -1348,6 +1352,21 @@ fn portrait_talk(
     }
 }
 
+/// One of the creation screen's events, run as the engine raises it on each choice (the hero it changes is what the
+/// paperdoll is made from).
+fn chargen_event(
+    world: &mut ScriptWorld,
+    install: &daolib_sys::Index,
+    cache: &mut crate::scripting::ScriptCache,
+    talks: &Talks,
+    kind: i32,
+    ints: Vec<i32>,
+) {
+    if let Err(e) = crate::scripting::chargen_event(world, install, cache, Some(talks), kind, ints, Vec::new()) {
+        warn!("character creation: {e}");
+    }
+}
+
 /// The front end's and character creation's messages. True where it was one.
 fn chargen_message(
     message: &str,
@@ -1372,18 +1391,56 @@ fn chargen_message(
                 info!("front end: character creation");
             }
         }
-        "GUICharGen.CharGenSelectGender" => state.gender = chosen,
+        "GUICharGen.CharGenSelectGender" => {
+            state.gender = chosen;
+            drop(tree);
+            chargen_event(
+                world,
+                install,
+                cache,
+                talks,
+                crate::scripting::CHARGEN_GENDER,
+                vec![chosen],
+            );
+        }
         "GUICharGen.CharGenSelectRace" => {
             state.race = chosen;
             tree.chargen_race = chosen;
+            drop(tree);
+            chargen_event(
+                world,
+                install,
+                cache,
+                talks,
+                crate::scripting::CHARGEN_RACE,
+                vec![chosen, 1],
+            );
         }
         "GUICharGen.CharGenSelectClass" => {
             state.class = chosen;
             tree.chargen_class = chosen;
+            drop(tree);
+            chargen_event(
+                world,
+                install,
+                cache,
+                talks,
+                crate::scripting::CHARGEN_CLASS,
+                vec![chosen, 1],
+            );
         }
         "GUICharGen.CharGenSelectBackground" => {
             state.background = chosen;
             tree.chargen_background = chosen;
+            drop(tree);
+            chargen_event(
+                world,
+                install,
+                cache,
+                talks,
+                crate::scripting::CHARGEN_BACKGROUND,
+                vec![chosen, 1],
+            );
         }
         "GUI.SetSoundSet" => state.sound_set = args.trim().to_owned(),
         "GUICharGen.CharGenAssignAttribute" => {
@@ -1421,7 +1478,8 @@ fn chargen_message(
             };
             tree.front_end = 2;
             drop(tree);
-            match crate::scripting::make_character(world, install, cache, Some(talks), &c) {
+            // The choices were run as they were made.
+            match crate::scripting::finish_character(world, install, cache, Some(talks), &c) {
                 Ok(_) => info!(
                     "front end: the hero made (race {}, class {}, background {})",
                     c.race, c.class, c.background
@@ -1451,9 +1509,14 @@ fn actions(
     talks: Res<Talks>,
     tree: Res<SharedTree>,
     mut chargen: ResMut<CharGenState>,
+    mut stage: ResMut<crate::gui_stage::Stage>,
+    time: Res<Time>,
 ) {
     let taken: Vec<String> = std::mem::take(&mut *messages.0.lock().unwrap());
     for message in taken {
+        if stage.message(&message, time.delta_secs()) {
+            continue;
+        }
         if chargen_message(
             &message,
             &mut chargen,

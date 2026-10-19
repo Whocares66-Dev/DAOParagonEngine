@@ -162,6 +162,7 @@ impl ExternalInterfaceProvider for External {
             observers.next_legacy += 1;
             let id = 0x4000_0000 + observers.next_legacy;
             observers.add(id, path.clone());
+            self.0.traces.borrow_mut().push(format!("observe {id} {path}"));
             return Value::Number(id as f64);
         }
         match self.0.host.borrow_mut().as_mut() {

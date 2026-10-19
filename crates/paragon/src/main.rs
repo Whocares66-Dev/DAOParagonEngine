@@ -27,6 +27,8 @@ mod gui;
 #[cfg(feature = "gui")]
 mod gui_portrait;
 #[cfg(feature = "gui")]
+mod gui_stage;
+#[cfg(feature = "gui")]
 mod gui_tree;
 mod hud;
 mod interact;
@@ -59,7 +61,13 @@ use std::sync::Arc;
 const GOG_INSTALL: &str = r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins";
 
 fn main() -> AppExit {
-    let level = std::env::args().nth(1).unwrap_or_else(|| "den000d".into());
+    // With the start menu or character creation among the interface's movies and no level named, the stage they are played
+    // over: char_stage, the area the game's creation screen is behind (gui_stage.rs).
+    let front_end =
+        std::env::var("PARAGON_GUI").is_ok_and(|g| g.split(',').any(|m| matches!(m.trim(), "startmenu2" | "chargen")));
+    let level = std::env::args()
+        .nth(1)
+        .unwrap_or_else(|| if front_end { "char_stage" } else { "den000d" }.into());
     let game = std::env::var("PARAGON_GAME")
         .map(PathBuf::from)
         .unwrap_or_else(|_| GOG_INSTALL.into());

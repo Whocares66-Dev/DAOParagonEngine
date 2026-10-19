@@ -74,6 +74,16 @@ pub struct ContainerView {
     pub can_add: bool,
 }
 
+/// What the movies read of the paperdoll (`Paperdoll.CameraMode`, `Paperdoll.PaperCreature.*`).
+#[derive(Clone, Debug, Default)]
+pub struct PaperdollView {
+    pub camera_mode: i32,
+    /// The picture of the figure's head, once there is one.
+    pub portrait: Option<String>,
+    /// The backdrop's tint (`PortraitProperties.PortraitTint`).
+    pub tint: i32,
+}
+
 #[derive(Default)]
 pub struct Tree {
     /// The loot panel's container, while one is open (the world's `OpenInventory`).
@@ -88,6 +98,8 @@ pub struct Tree {
     pub subtitles: i32,
     /// The front end: 0 the start menu, 1 character creation, 2 the game (the menu's New Game began creation, its end the game).
     pub front_end: u8,
+    /// The paperdoll of character creation (`Paperdoll.*`).
+    pub paperdoll: PaperdollView,
     /// What character creation has chosen so far (`CharGenCreature.*`).
     pub chargen_race: i32,
     pub chargen_class: i32,
@@ -246,6 +258,12 @@ impl Tree {
                     _ => None,
                 }
             }
+            "Paperdoll" => match rest {
+                ["CameraMode"] => Some(self.paperdoll.camera_mode.to_string()),
+                ["PaperCreature", "Portrait"] => self.paperdoll.portrait.clone(),
+                ["PaperCreature", "PortraitProperties", "PortraitTint"] => Some(self.paperdoll.tint.to_string()),
+                _ => None,
+            },
             "GUICharGen" => match rest {
                 ["ImportEnabled"] => Some("0".into()),
                 ["CharCreatorRunning"] => Some(u8::from(self.front_end == 1).to_string()),

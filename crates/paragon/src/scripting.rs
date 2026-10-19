@@ -213,6 +213,71 @@ pub fn make_character(
     talks: Option<&crate::dialogue::Talks>,
     c: &Chargen,
 ) -> Result<Vec<String>, String> {
+    let mut log = Vec::new();
+    for kind in [
+        CHARGEN_START,
+        CHARGEN_GENDER,
+        CHARGEN_RACE,
+        CHARGEN_CLASS,
+        CHARGEN_BACKGROUND,
+    ] {
+        let (ints, strings) = chargen_choice(c, kind);
+        log.extend(chargen_event(world, install, cache, talks, kind, ints, strings)?);
+    }
+    log.extend(finish_character(world, install, cache, talks, c)?);
+    Ok(log)
+}
+
+/// The creation screen's events, by the script event's number (EVENT_TYPE_CHARGEN_*).
+pub const CHARGEN_START: i32 = 44;
+pub const CHARGEN_RACE: i32 = 46;
+pub const CHARGEN_CLASS: i32 = 47;
+pub const CHARGEN_GENDER: i32 = 54;
+pub const CHARGEN_BACKGROUND: i32 = 55;
+
+/// What a choice's event carries (its ints and strings) for a character's choices.
+pub fn chargen_choice(c: &Chargen, kind: i32) -> (Vec<i32>, Vec<String>) {
+    let ints = match kind {
+        CHARGEN_START => vec![0],
+        CHARGEN_GENDER => vec![c.gender],
+        CHARGEN_RACE => vec![c.race, 1],
+        CHARGEN_CLASS => vec![c.class, 1],
+        CHARGEN_BACKGROUND => vec![c.background, 1],
+        _ => vec![],
+    };
+    (ints, vec![])
+}
+
+/// One of the creation screen's events run at once on the module: the engine raises each as the screen's message arrives,
+/// and sys_chargen applies it to the hero, from which the paperdoll is made again (DAOLib dev/CHARGEN.md).
+pub fn chargen_event(
+    world: &mut ScriptWorld,
+    install: &daolib_sys::Index,
+    cache: &mut ScriptCache,
+    talks: Option<&crate::dialogue::Talks>,
+    kind: i32,
+    ints: Vec<i32>,
+    strings: Vec<String>,
+) -> Result<Vec<String>, String> {
+    let module = world.0.module();
+    let mut e = paragon_script::EventData::new(kind);
+    e.creator = module;
+    e.target = module;
+    e.objects = vec![world.0.hero()];
+    e.ints = ints;
+    e.strings = strings;
+    event_now(world, install, cache, talks, module, e).map_err(|e| format!("event {kind}: {e}"))
+}
+
+/// The rest of a character's making, after its choices of gender, race, class and background (which the screen has run as
+/// they were made, or `make_character` does first): the voice, the attributes, the abilities, the name and the end.
+pub fn finish_character(
+    world: &mut ScriptWorld,
+    install: &daolib_sys::Index,
+    cache: &mut ScriptCache,
+    talks: Option<&crate::dialogue::Talks>,
+    c: &Chargen,
+) -> Result<Vec<String>, String> {
     let module = world.0.module();
     let hero = world.0.hero();
     let event = |kind: i32, ints: Vec<i32>, strings: Vec<String>| {
@@ -224,13 +289,7 @@ pub fn make_character(
         e.strings = strings;
         e
     };
-    let mut steps = vec![
-        event(44, vec![0], vec![]),
-        event(54, vec![c.gender], vec![]),
-        event(46, vec![c.race, 1], vec![]),
-        event(47, vec![c.class, 1], vec![]),
-        event(55, vec![c.background, 1], vec![]),
-    ];
+    let mut steps = Vec::new();
     if !c.sound_set.is_empty() {
         steps.push(event(48, vec![], vec![c.sound_set.clone()]));
     }

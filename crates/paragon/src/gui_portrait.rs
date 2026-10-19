@@ -22,7 +22,7 @@
 //! which of the X and Z adjusts is which (unsettled against the game).
 
 use crate::gui_tree::Tree;
-use crate::level::Install;
+use crate::level::{Install, Paperdoll};
 use crate::material::{DaoCharacter, DaoCharacterParams};
 use crate::scripting::ScriptObject;
 use bevy::camera::RenderTarget;
@@ -41,6 +41,10 @@ const SIZE: u32 = 146;
 /// The frames a portrait camera is left to draw before it is read: Bevy compiles the pipelines for a new view in the
 /// background and draws nothing meanwhile (a render target of another format is a new view), which takes seconds.
 const FRAMES: u32 = 200;
+
+/// The id the paperdoll of character creation (tag "paperdoll", a creature of its own with no object in the script world)
+/// has as a portrait's subject.
+pub const PAPERDOLL: u32 = u32::MAX - 1;
 
 /// The pictures made, by the name the token gives (lower case, no extension): what `img://` finds first.
 #[derive(Resource, Clone, Default)]
@@ -110,6 +114,13 @@ struct Pose {
     light: Vec3,
     /// The Expression column: the time, in seconds, the portrait expression clip is held at.
     expression: f32,
+    /// The PortraitTint column: the backdrop's tint (`PortraitProperties.PortraitTint`).
+    tint: i32,
+}
+
+/// The backdrop tint of a creature's row (the Default row's, 1, for the paperdoll: CharGenStartAppearanceScene copies it).
+pub fn tint_of(install: &daolib_sys::Index, tag: &str) -> i32 {
+    row_of(install, tag, 0).0.tint
 }
 
 impl Pose {
@@ -121,6 +132,7 @@ impl Pose {
         x: 0.007,
         light: Vec3::new(-5.0, 80.0, 5.0),
         expression: 0.0,
+        tint: 1,
     };
 }
 
@@ -179,6 +191,7 @@ fn row_of(install: &daolib_sys::Index, tag: &str, appearance: i32) -> (Pose, Opt
                 pick("LightZAdjust", d.light.z),
             ),
             expression: pick("Expression", d.expression),
+            tint: pick("PortraitTint", d.tint as f32) as i32,
         },
         overridden,
     )
@@ -195,13 +208,18 @@ fn ask(
     dialogue: Res<crate::dialogue::Dialogue>,
     mut busy: Local<bool>,
     objects: Query<(Entity, &ScriptObject)>,
+    paper: Query<(Entity, &Paperdoll)>,
     children: Query<&Children>,
     meshes: Query<(), With<Mesh3d>>,
     mut figures: Local<HashMap<u32, (Entity, usize)>>,
 ) {
     // A model rebuilt (the figure made again, its meshes made again: an appearance or equipment change) is photographed
     // again, as the engine does at the end of a model rebuild.
-    for (entity, object) in &objects {
+    let subjects = objects
+        .iter()
+        .map(|(e, o)| (e, o.0))
+        .chain(paper.iter().map(|(e, _)| (e, PAPERDOLL)));
+    for (entity, object) in subjects {
         let count = children
             .iter_descendants(entity)
             .filter(|d| meshes.get(*d).is_ok())
@@ -209,9 +227,9 @@ fn ask(
         if count == 0 {
             continue;
         }
-        match figures.insert(object.0, (entity, count)) {
+        match figures.insert(object, (entity, count)) {
             Some(before) if before != (entity, count) => {
-                studio.asked.remove(&object.0);
+                studio.asked.remove(&object);
             }
             _ => {}
         }
@@ -223,16 +241,23 @@ fn ask(
         studio.asked.clear();
     }
     *busy = now;
-    let members: Vec<(u32, String)> = {
+    let mut members: Vec<(u32, String)> = {
         let tree: std::sync::MutexGuard<Tree> = tree.0.lock().unwrap();
         tree.members.iter().map(|m| (m.id, m.tag.clone())).collect()
     };
+    // Character creation's paperdoll, while it is up (a figure of its own, the portrait circle of its pages).
+    if paper.iter().next().is_some() && tree.0.lock().unwrap().front_end == 1 {
+        members.push((PAPERDOLL, "paperdoll".into()));
+    }
     for (id, tag) in members {
         if studio.asked.contains(&id) {
             continue;
         }
         studio.asked.insert(id);
-        let appearance = world.0.get(id).map_or(0, |o| o.appearance);
+        let appearance = paper
+            .iter()
+            .find(|_| id == PAPERDOLL)
+            .map_or_else(|| world.0.get(id).map_or(0, |o| o.appearance), |(_, p)| p.appearance);
         // A static portrait needs no render.
         if let (_, Some(name)) = row_of(&install.0, &tag, appearance) {
             names.0.insert(id, name.to_ascii_lowercase());
@@ -274,9 +299,31 @@ fn make(
     registered: Res<Registered>,
     mut names: ResMut<PortraitNames>,
     objects: Query<(Entity, &ScriptObject)>,
+    paper: Query<(Entity, &Paperdoll)>,
     figures: Figures,
     mut rigs: Query<&mut Transform, With<Rig>>,
 ) {
+    // The entity that is a subject's figure, and what it is called by, its appearance and its gender.
+    let figure_of = |member: u32| -> Option<Entity> {
+        if member == PAPERDOLL {
+            paper.iter().next().map(|(e, _)| e)
+        } else {
+            objects.iter().find(|(_, o)| o.0 == member).map(|(e, _)| e)
+        }
+    };
+    let who = |member: u32| -> (String, i32, bool) {
+        if member == PAPERDOLL {
+            let p = paper.iter().next().map(|(_, p)| (p.appearance, p.gender));
+            ("paperdoll".into(), p.map_or(0, |p| p.0), p.is_some_and(|p| p.1 == 2))
+        } else {
+            let o = world.0.get(member);
+            (
+                o.map_or_else(String::new, |o| o.tag.clone()),
+                o.map_or(0, |o| o.appearance),
+                o.and_then(|o| o.state.get("gender").copied()) == Some(2),
+            )
+        }
+    };
     let Figures {
         children,
         named,
@@ -312,10 +359,7 @@ fn make(
             .chunks(stride.max(1))
             .flat_map(|row| row[..(SIZE as usize * 4).min(row.len())].iter().copied())
             .collect();
-        let tag = world
-            .0
-            .get(member)
-            .map_or_else(String::new, |o| o.tag.to_ascii_lowercase());
+        let tag = who(member).0.to_ascii_lowercase();
         let name = format!("portrait_{tag}{}", studio.counter);
         studio.counter += 1;
         registered.0.lock().unwrap().insert(
@@ -346,7 +390,7 @@ fn make(
     if let Some(current) = studio.current.as_mut() {
         // A figure rebuilt meanwhile (the entity made again, its meshes made again) is copied again, the frames counted from
         // there.
-        if let Some(root) = objects.iter().find(|(_, o)| o.0 == current.member).map(|(e, _)| e)
+        if let Some(root) = figure_of(current.member)
             && root != current.source
             && settled(root)
         {
@@ -472,14 +516,13 @@ fn make(
         return;
     };
     // Its figure: the entity of the object, its head node.
-    let Some((root, _)) = objects.iter().find(|(_, o)| o.0 == member) else {
+    let Some(root) = figure_of(member) else {
         // Not in the scene (yet): ask again later.
         studio.queue.remove(0);
         studio.asked.remove(&member);
         return;
     };
-    let tag = world.0.get(member).map_or_else(String::new, |o| o.tag.clone());
-    let appearance = world.0.get(member).map_or(0, |o| o.appearance);
+    let (tag, appearance, female) = who(member);
     let (pose, _) = row_of(&install.0, &tag, appearance);
     let Some(a) = aim(root, &pose, &children, &named, &transforms).filter(|_| settled(root)) else {
         // No head found, or its meshes have no materials: the figure is not built yet.
@@ -496,7 +539,6 @@ fn make(
     // The copy that is photographed, and the clip it is posed by (anim_base 677 male, 678 female, the portrait expression;
     // for the appearance as it stands, the clip behind it by the name pattern if the table's row has no file).
     let clone = copy_of(&mut commands, root, &locals);
-    let female = world.0.get(member).and_then(|o| o.state.get("gender").copied()) == Some(2);
     let clip = install
         .0
         .anim_clip(appearance, if female { 2 } else { 1 }, if female { 678 } else { 677 })
