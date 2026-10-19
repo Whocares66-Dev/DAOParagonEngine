@@ -24,13 +24,13 @@
 use crate::gui_tree::Tree;
 use crate::level::Install;
 use crate::material::{DaoCharacter, DaoCharacterParams};
-use crate::render_path::{PathMaterials, Vanilla};
 use crate::scripting::ScriptObject;
 use bevy::camera::RenderTarget;
 use bevy::camera::visibility::RenderLayers;
 use bevy::prelude::*;
 use bevy::render::gpu_readback::{ReadbackComplete, ReadbackOnce};
 use bevy::render::render_resource::{TextureFormat, TextureUsages};
+use daolib_sys::Clip;
 use paragon_gui::gfx::Image as Picture;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -67,14 +67,21 @@ struct Studio {
 struct Current {
     member: u32,
     camera: Entity,
-    /// The figure and its visibility before (a conversation hides the hero while its camera frames the speaker), shown
-    /// while it is drawn.
-    figure: Entity,
+    /// The creature's own figure (in the scene), and the copy of it that is photographed: posed as the engine's clone is
+    /// (the portrait expression clip at the row's Expression time), on the portrait layer alone, in materials of its own
+    /// lit by the portrait's rig, so nothing that moves or lights the creature in the scene reaches the picture, and the
+    /// picture does not change the creature.
+    source: Entity,
+    clone: Entity,
     pose: Pose,
     light: Entity,
-    /// The figure's character materials as they were, put back when the picture is made.
-    saved: Vec<(Handle<DaoCharacter>, DaoCharacterParams)>,
-    shown: Visibility,
+    /// The copy's bones by name (lower case), once it is built.
+    bones: HashMap<String, Entity>,
+    /// The copy's own character materials, which the rig lights.
+    materials: Vec<Handle<DaoCharacter>>,
+    dressed: bool,
+    /// The pose clip, and the creature's rest translations for its translation keys.
+    clip: Option<Clip>,
     image: Handle<Image>,
     frames: u32,
     read: bool,
@@ -101,6 +108,8 @@ struct Pose {
     /// LightXAdjust, LightYAdjust, LightZAdjust: where the light is from the head, in the camera's right, back and up
     /// (inferred: the columns are not read in the exe; the default row is a light from the camera's side, mostly behind it).
     light: Vec3,
+    /// The Expression column: the time, in seconds, the portrait expression clip is held at.
+    expression: f32,
 }
 
 impl Pose {
@@ -111,6 +120,7 @@ impl Pose {
         z: 0.038,
         x: 0.007,
         light: Vec3::new(-5.0, 80.0, 5.0),
+        expression: 0.0,
     };
 }
 
@@ -168,6 +178,7 @@ fn row_of(install: &daolib_sys::Index, tag: &str, appearance: i32) -> (Pose, Opt
                 pick("LightYAdjust", d.light.y),
                 pick("LightZAdjust", d.light.z),
             ),
+            expression: pick("Expression", d.expression),
         },
         overridden,
     )
@@ -242,10 +253,14 @@ struct Figures<'w, 's> {
     named: Query<'w, 's, (&'static Name, &'static GlobalTransform)>,
     transforms: Query<'w, 's, &'static GlobalTransform>,
     meshes: Query<'w, 's, (), With<Mesh3d>>,
-    path_materials: Query<'w, 's, &'static PathMaterials>,
     layered: Query<'w, 's, &'static RenderLayers>,
     visible: Query<'w, 's, &'static bevy::camera::visibility::VisibleEntities>,
     characters: ResMut<'w, Assets<DaoCharacter>>,
+    locals: Query<'w, 's, &'static mut Transform, Without<Rig>>,
+    rests: Query<'w, 's, &'static crate::level::ClipRest>,
+    materials: Query<'w, 's, &'static MeshMaterial3d<DaoCharacter>>,
+    skins: Query<'w, 's, &'static bevy::mesh::skinning::SkinnedMesh>,
+    standards: Query<'w, 's, (), With<MeshMaterial3d<StandardMaterial>>>,
 }
 
 /// The studio: one portrait at a time, a camera for a few frames, then the readback.
@@ -260,7 +275,6 @@ fn make(
     mut names: ResMut<PortraitNames>,
     objects: Query<(Entity, &ScriptObject)>,
     figures: Figures,
-    mut visibilities: Query<&mut Visibility>,
     mut rigs: Query<&mut Transform, With<Rig>>,
 ) {
     let Figures {
@@ -268,11 +282,27 @@ fn make(
         named,
         transforms,
         meshes,
-        path_materials,
         layered,
         visible,
         mut characters,
+        mut locals,
+        rests,
+        materials,
+        skins,
+        standards,
     } = figures;
+    // A figure is ready to copy when it has meshes and every one has its material (a figure just built has none yet, and
+    // the render path gives them after).
+    let settled = |root: Entity| {
+        let all: Vec<Entity> = children
+            .iter_descendants(root)
+            .filter(|d| meshes.get(*d).is_ok())
+            .collect();
+        !all.is_empty()
+            && all
+                .iter()
+                .all(|d| materials.get(*d).is_ok() || standards.get(*d).is_ok())
+    };
     // A finished picture: registered under a new name, which is the token.
     let finished: Vec<(u32, Vec<u8>)> = std::mem::take(&mut *studio.done.lock().unwrap());
     for (member, padded) in finished {
@@ -307,68 +337,119 @@ fn make(
         names.0.insert(member, name);
         if let Some(c) = studio.current.take() {
             commands.entity(c.camera).despawn();
-            if let Ok(mut v) = visibilities.get_mut(c.figure) {
-                *v = c.shown;
-            }
             commands.entity(c.light).despawn();
-            for (handle, params) in c.saved {
-                if let Some(mut material) = characters.get_mut(&handle) {
-                    material.params = params;
-                }
-            }
+            commands.entity(c.clone).despawn();
         }
     }
     // The one under way: the frames it needs to draw (the pipelines may still be compiling), then the readback.
     let studio = &mut *studio;
     if let Some(current) = studio.current.as_mut() {
-        // A figure rebuilt meanwhile (the entity made again, its meshes made again) is followed: dressed again, the
-        // camera put where its head is, the frames counted from there.
+        // A figure rebuilt meanwhile (the entity made again, its meshes made again) is copied again, the frames counted from
+        // there.
         if let Some(root) = objects.iter().find(|(_, o)| o.0 == current.member).map(|(e, _)| e)
-            && root != current.figure
+            && root != current.source
+            && settled(root)
         {
-            current.figure = root;
-            current.saved.clear();
+            commands.entity(current.clone).despawn();
+            current.clone = copy_of(&mut commands, root, &locals);
+            current.source = root;
+            current.bones.clear();
+            current.materials.clear();
+            current.dressed = false;
             current.frames = 0;
-            current.shown = visibilities.get(root).map_or(Visibility::Inherited, |v| *v);
         }
-        if let Ok(mut v) = visibilities.get_mut(current.figure) {
-            *v = Visibility::Inherited;
-        }
-        if let Some(a) = aim(current.figure, &current.pose, &children, &named, &transforms) {
+        if let Some(a) = aim(current.clone, &current.pose, &children, &named, &transforms) {
             if let Ok(mut t) = rigs.get_mut(current.camera) {
                 *t = Transform::from_translation(a.target + a.direction * a.distance).looking_at(a.target, a.up);
             }
             if let Ok(mut t) = rigs.get_mut(current.light) {
                 *t = Transform::from_translation(a.target + a.direction * 2.0 + a.up).looking_at(a.target, a.up);
             }
+            if current.bones.is_empty() {
+                current.bones = children
+                    .iter_descendants(current.clone)
+                    .filter_map(|d| named.get(d).ok().map(|(n, _)| (n.as_str().to_ascii_lowercase(), d)))
+                    .collect();
+            }
+            if !current.dressed {
+                current.dressed = true;
+                // On the portrait layer alone, and each character material its own.
+                commands.entity(current.clone).insert(RenderLayers::layer(LAYER));
+                // The copy's skins name the joints of the creature, not of the copy (the cloner does not map them): by the
+                // two trees' common shape, each joint's counterpart.
+                let of: HashMap<Entity, Entity> = children
+                    .iter_descendants(current.source)
+                    .zip(children.iter_descendants(current.clone))
+                    .collect();
+                for d in children.iter_descendants(current.clone) {
+                    if let Ok(skin) = skins.get(d) {
+                        let mut skin = skin.clone();
+                        for joint in &mut skin.joints {
+                            if let Some(&own) = of.get(joint) {
+                                *joint = own;
+                            }
+                        }
+                        commands.entity(d).insert(skin);
+                    }
+                }
+                for d in children.iter_descendants(current.clone) {
+                    if meshes.get(d).is_err() {
+                        continue;
+                    }
+                    let mut entity = commands.entity(d);
+                    entity.insert(RenderLayers::layer(LAYER));
+                    if let Ok(MeshMaterial3d(handle)) = materials.get(d)
+                        && let Some(material) = characters.get(handle).cloned()
+                    {
+                        let own = characters.add(material);
+                        entity.insert(MeshMaterial3d(own.clone()));
+                        current.materials.push(own);
+                    }
+                }
+            }
+            for handle in &current.materials {
+                if let Some(mut material) = characters.get_mut(handle) {
+                    light(&mut material.params, &a);
+                }
+            }
+            if let Some(clip) = &current.clip {
+                let rest = rests.get(current.source).ok();
+                pose(clip, current.pose.expression, rest, &current.bones, &mut locals);
+            }
         }
-        if let Some(a) = aim(current.figure, &current.pose, &children, &named, &transforms) {
-            dress(
-                &mut commands,
-                current.figure,
-                &children,
-                &meshes,
-                &path_materials,
-                &layered,
-                &mut characters,
-                &a,
-                &mut current.saved,
-            );
+        // Counted once the copy is dressed: its pipelines compile from then.
+        if current.dressed {
+            current.frames += 1;
         }
-        current.frames += 1;
         if current.frames == 100 {
             let total = children
-                .iter_descendants(current.figure)
+                .iter_descendants(current.clone)
                 .filter(|d| meshes.get(*d).is_ok())
                 .count();
             let on_layer = children
-                .iter_descendants(current.figure)
+                .iter_descendants(current.clone)
                 .filter(|d| layered.get(*d).is_ok())
                 .count();
             debug!(
                 "portrait: the figure has {total} meshes, {on_layer} on the layer, {} character materials lit",
-                current.saved.len()
+                current.materials.len()
             );
+            {
+                let inside: HashSet<Entity> = children.iter_descendants(current.clone).collect();
+                let (mut own, mut foreign) = (0, 0);
+                for d in children.iter_descendants(current.clone) {
+                    if let Ok(skin) = skins.get(d) {
+                        for j in &skin.joints {
+                            if inside.contains(j) {
+                                own += 1;
+                            } else {
+                                foreign += 1;
+                            }
+                        }
+                    }
+                }
+                debug!("portrait: the copy's skins have {own} joints in the copy and {foreign} outside it");
+            }
             debug!(
                 "portrait: the camera sees {} meshes",
                 visible
@@ -400,8 +481,8 @@ fn make(
     let tag = world.0.get(member).map_or_else(String::new, |o| o.tag.clone());
     let appearance = world.0.get(member).map_or(0, |o| o.appearance);
     let (pose, _) = row_of(&install.0, &tag, appearance);
-    let Some(a) = aim(root, &pose, &children, &named, &transforms) else {
-        // No head found: the figure is not built yet.
+    let Some(a) = aim(root, &pose, &children, &named, &transforms).filter(|_| settled(root)) else {
+        // No head found, or its meshes have no materials: the figure is not built yet.
         return;
     };
     let Aim {
@@ -412,19 +493,19 @@ fn make(
         ..
     } = a;
     studio.queue.remove(0);
-    // The figure is on the camera's layer too, and its character materials are lit by the portrait's light.
-    let mut saved = Vec::new();
-    dress(
-        &mut commands,
-        root,
-        &children,
-        &meshes,
-        &path_materials,
-        &layered,
-        &mut characters,
-        &a,
-        &mut saved,
-    );
+    // The copy that is photographed, and the clip it is posed by (anim_base 677 male, 678 female, the portrait expression;
+    // for the appearance as it stands, the clip behind it by the name pattern if the table's row has no file).
+    let clone = copy_of(&mut commands, root, &locals);
+    let female = world.0.get(member).and_then(|o| o.state.get("gender").copied()) == Some(2);
+    let clip = install
+        .0
+        .anim_clip(appearance, if female { 2 } else { 1 }, if female { 678 } else { 677 })
+        .or_else(|| Some(format!("default.{}_exp.ani", if female { "hf" } else { "hm" })))
+        .and_then(|file| install.0.read(&file).ok())
+        .and_then(|b| Clip::parse(&b).ok());
+    if clip.is_none() {
+        warn!("portrait: no expression clip for {tag}: the copy keeps the pose it was copied in");
+    }
     // A light from the camera's side, above, on the camera's layer alone.
     let light = commands
         .spawn((
@@ -461,18 +542,17 @@ fn make(
             Rig,
         ))
         .id();
-    let shown = visibilities.get(root).map_or(Visibility::Inherited, |v| *v);
-    if let Ok(mut v) = visibilities.get_mut(root) {
-        *v = Visibility::Inherited;
-    }
     studio.current = Some(Current {
         member,
         camera,
-        figure: root,
+        source: root,
+        clone,
         pose,
         light,
-        saved,
-        shown,
+        bones: HashMap::new(),
+        materials: Vec::new(),
+        dressed: false,
+        clip,
         image: handle,
         frames: 0,
         read: false,
@@ -484,36 +564,74 @@ fn env_f32(name: &str, default: f32) -> f32 {
     std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
 }
 
-/// Puts a figure's meshes on the portrait camera's layer and lights its character materials (the game's own, as it draws
-/// the figure) by the portrait's light: the area's lighting is baked in them. What has been done already is left.
-#[allow(clippy::too_many_arguments)]
-fn dress(
-    commands: &mut Commands,
-    root: Entity,
-    children: &Query<&Children>,
-    meshes: &Query<(), With<Mesh3d>>,
-    path_materials: &Query<&PathMaterials>,
-    layered: &Query<&RenderLayers>,
-    characters: &mut Assets<DaoCharacter>,
-    aim: &Aim,
-    saved: &mut Vec<(Handle<DaoCharacter>, DaoCharacterParams)>,
+/// A copy of a figure for the picture: its meshes, bones and materials, none of what moves it (no animation player, no
+/// look-at, no script object), put 1000 m aside, shown, on the portrait layer.
+fn copy_of(commands: &mut Commands, root: Entity, locals: &Query<&mut Transform, Without<Rig>>) -> Entity {
+    let clone = commands
+        .entity(root)
+        .clone_and_spawn_with_opt_in(|b| {
+            b.linked_cloning(true).allow::<(
+                Transform,
+                Visibility,
+                Name,
+                Mesh3d,
+                bevy::mesh::skinning::SkinnedMesh,
+                MeshMaterial3d<DaoCharacter>,
+                MeshMaterial3d<StandardMaterial>,
+                ChildOf,
+                Children,
+            )>();
+        })
+        .id();
+    let at = locals.get(root).map_or(Transform::IDENTITY, |t| *t);
+    commands.entity(clone).insert((
+        Transform {
+            translation: at.translation + Vec3::new(1000.0, 0.0, 0.0),
+            ..at
+        },
+        Visibility::Inherited,
+        RenderLayers::layer(LAYER),
+    ));
+    clone
+}
+
+/// The bones of the copy as a clip has them at a time (the portrait expression clip held at the row's Expression):
+/// rotations sampled, translations from the creature's rest.
+fn pose(
+    clip: &Clip,
+    time: f32,
+    rest: Option<&crate::level::ClipRest>,
+    bones: &HashMap<String, Entity>,
+    locals: &mut Query<&mut Transform, Without<Rig>>,
 ) {
-    for d in children.iter_descendants(root).chain(std::iter::once(root)) {
-        if meshes.get(d).is_err() {
+    let time = time.clamp(0.0, clip.length);
+    for channel in &clip.channels {
+        let Some(&bone) = bones.get(&channel.node) else {
+            continue;
+        };
+        if channel.keys.is_empty() {
             continue;
         }
-        if layered.get(d).is_err() {
-            commands.entity(d).insert(RenderLayers::layer(0).with(LAYER));
-        }
-        if let Ok(PathMaterials {
-            vanilla: Vanilla::Character(handle),
-            ..
-        }) = path_materials.get(d)
-            && !saved.iter().any(|(h, _)| h == handle)
-            && let Some(mut material) = characters.get_mut(handle)
-        {
-            saved.push((handle.clone(), material.params.clone()));
-            light(&mut material.params, aim);
+        let at = channel
+            .keys
+            .iter()
+            .position(|(t, _)| *t >= time)
+            .unwrap_or(channel.keys.len() - 1);
+        let (before, after) = (channel.keys[at.saturating_sub(1)], channel.keys[at]);
+        let span = after.0 - before.0;
+        let f = if span > 1e-6 {
+            ((time - before.0) / span).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let Ok(mut local) = locals.get_mut(bone) else { continue };
+        if channel.is_rotation {
+            let q = |k: [f32; 4]| Quat::from_xyzw(k[0], k[1], k[2], k[3]).normalize();
+            local.rotation = q(before.1).slerp(q(after.1), f);
+        } else if channel.what == "translation" {
+            let v = |k: [f32; 4]| Vec3::new(k[0], k[1], k[2]);
+            let base = rest.and_then(|r| r.0.get(&channel.node)).copied().unwrap_or(Vec3::ZERO);
+            local.translation = base + v(before.1).lerp(v(after.1), f);
         }
     }
 }

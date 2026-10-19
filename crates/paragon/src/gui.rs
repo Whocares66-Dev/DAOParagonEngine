@@ -916,9 +916,11 @@ fn portrait_talk(
     mut starts: MessageWriter<crate::dialogue::StartConversation>,
 ) {
     let Some(member) = asked.0.take() else { return };
-    // Another member than the one controlled, with no order of its own going on, and no conversation playing.
+    // Another member than the one controlled, the controlled creature having no order (the engine's rule), and no
+    // conversation playing.
     if dialogue.is_playing()
         || member == paragon_script::controlled(&world.0)
+        || !world.0.idle(paragon_script::controlled(&world.0))
         || !paragon_script::party_members(&world.0).contains(&member)
     {
         return;
