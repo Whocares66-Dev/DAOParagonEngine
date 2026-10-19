@@ -1671,6 +1671,11 @@ extern "C"
         return 1;
     }
 
+    uint32_t dl_area_name(const dl_area *area)
+    {
+        return area->area.name;
+    }
+
     uint32_t dl_area_count(const dl_area *area, uint32_t kind)
     {
         switch (kind)
@@ -1854,20 +1859,6 @@ extern "C"
             const auto n = std::min(text->size(), capacity - 1);
             std::memcpy(out, text->data(), n);
             out[n] = '\0';
-            return 1;
-        });
-    }
-
-    int dl_gff3_strref(const dl_gff3 *gff, const char *path, uint32_t *out)
-    {
-        return Guard([&]() -> int {
-            const auto at = gff->Find(path);
-            if (!at)
-                return 0;
-            const auto loc = at->first.Loc(at->second);
-            if (!loc)
-                return 0;
-            *out = loc->strref;
             return 1;
         });
     }

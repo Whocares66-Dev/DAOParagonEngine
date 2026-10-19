@@ -353,7 +353,6 @@ pub mod ffi {
         pub fn dl_gff3_parse(data: *const u8, len: usize) -> *mut Gff3;
         pub fn dl_gff3_free(gff: *mut Gff3);
         pub fn dl_gff3_text(gff: *const Gff3, path: *const c_char, out: *mut c_char, capacity: usize) -> i32;
-        pub fn dl_gff3_strref(gff: *const Gff3, path: *const c_char, out: *mut u32) -> i32;
         pub fn dl_gff3_int(gff: *const Gff3, path: *const c_char, out: *mut i64) -> i32;
         pub fn dl_gff3_count(gff: *const Gff3, path: *const c_char) -> u32;
         pub fn dl_conversation_parse(data: *const u8, len: usize) -> *mut Conversation;
@@ -583,6 +582,7 @@ pub mod ffi {
         pub fn dl_area_trigger_point(area: *const Area, at: u32, point: u32, out: *mut f32) -> i32;
         pub fn dl_area_script(area: *const Area) -> *const c_char;
         pub fn dl_area_id(area: *const Area, out: *mut i32) -> i32;
+        pub fn dl_area_name(area: *const Area) -> u32;
         pub fn dl_area_count(area: *const Area, kind: u32) -> u32;
         pub fn dl_area_object_at(area: *const Area, kind: u32, at: u32, out: *mut dl_area_object) -> i32;
         pub fn dl_area_object_template(area: *const Area, kind: u32, at: u32) -> *const c_char;
@@ -2913,6 +2913,8 @@ pub struct Area {
     /// The script its events go to (ScriptResRefID).
     pub script: String,
     pub area_id: Option<i32>,
+    /// Its display name's string reference (the Name field; none where it has none).
+    pub name: Option<u32>,
     pub creatures: Vec<AreaObject>,
     pub placeables: Vec<AreaObject>,
     pub waypoints: Vec<AreaObject>,
@@ -3000,6 +3002,7 @@ impl Area {
             layout: text(unsafe { ffi::dl_area_layout(raw) }),
             script: text(unsafe { ffi::dl_area_script(raw) }),
             area_id: (unsafe { ffi::dl_area_id(raw, &mut id) } != 0).then_some(id),
+            name: Some(unsafe { ffi::dl_area_name(raw) }).filter(|n| *n != u32::MAX),
             creatures: objects(0),
             placeables: objects(1),
             waypoints: objects(2),
@@ -3050,13 +3053,6 @@ impl Gff3 {
         let mut buffer = [0 as c_char; 256];
         let ok = unsafe { ffi::dl_gff3_text(self.0, p.as_ptr(), buffer.as_mut_ptr(), buffer.len()) };
         (ok != 0).then(|| text(buffer.as_ptr()))
-    }
-
-    /// A localised string field's string reference (none where it has none: 0xFFFFFFFF).
-    pub fn strref(&self, path: &str) -> Option<u32> {
-        let p = c_text(path).ok()?;
-        let mut out = 0u32;
-        (unsafe { ffi::dl_gff3_strref(self.0, p.as_ptr(), &mut out) } != 0 && out != u32::MAX).then_some(out)
     }
 
     pub fn int(&self, path: &str) -> Option<i64> {

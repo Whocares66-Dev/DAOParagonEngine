@@ -25,7 +25,6 @@ use bevy::render::renderer::{RenderAdapter, RenderDevice, RenderInstance, Render
 use bevy::render::texture::GpuImage;
 use bevy::render::{ExtractSchedule, Render, RenderApp, RenderSystems};
 use bevy::window::PrimaryWindow;
-use daolib_sys::Gff3;
 use paragon_gui::atlas::Atlases;
 use paragon_gui::gfx;
 use paragon_gui::player::{Control, Device, ExternalValue, Gui, Host, InitValue, Reply};
@@ -289,8 +288,8 @@ fn refresh_tree(
             .0
             .read(&format!("{}.are", area.tag.to_ascii_lowercase()))
             .ok()
-            .and_then(|b| Gff3::parse(&b).ok())
-            .and_then(|g| g.strref("Name"))
+            .and_then(|b| daolib_sys::Area::parse(&b).ok())
+            .and_then(|a| a.name)
             .filter(|id| *id > 0)
             .and_then(|id| talks.string(id))
             .unwrap_or_default();
