@@ -368,8 +368,27 @@ fn walk(
                 walker.turning = None;
             }
             let degrees = angle.abs().to_degrees();
-            let most = (dt * 180.0 / (0.4 - 0.28 * degrees / 180.0)).to_radians();
-            walker.facing += angle.clamp(-most, most);
+            if !moving && walker.turning.is_some() {
+                // A standing turn, as the game's creatures turn when told a facing (measured in
+                // play with Eluvian's GetFacing after SetFacing, 2026-10-18: 45 degrees in about
+                // 0.22 s, 90 in 0.3 to 0.4, 120 in 0.45, 180 in 0.7, an S-curve): its angular
+                // speed rises by 3500 degrees a second a second to 360 and falls to stop on the
+                // facing. Not the 0.15 s of the mover's fast turn (animmove's reading).
+                let rise = 3500.0f32.to_radians();
+                let wanted = 360.0f32.to_radians().min((2.0 * rise * angle.abs()).sqrt());
+                let change = rise * dt;
+                walker.turn_speed += (wanted - walker.turn_speed).clamp(-change, change);
+                let step = (walker.turn_speed * dt).min(angle.abs());
+                walker.facing += angle.signum() * step;
+                if angle.abs() - step < 1e-3 {
+                    walker.facing = target;
+                    walker.turn_speed = 0.0;
+                }
+            } else {
+                walker.turn_speed = 0.0;
+                let most = (dt * 180.0 / (0.4 - 0.28 * degrees / 180.0)).to_radians();
+                walker.facing += angle.clamp(-most, most);
+            }
         }
         at.rotation = Quat::from_rotation_z(walker.facing);
 

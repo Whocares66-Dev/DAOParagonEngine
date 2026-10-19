@@ -232,6 +232,9 @@ pub struct World {
     /// The area transition a script asked for (`DoAreaTransition`): the area's tag and the
     /// waypoint's, for the host to carry out.
     pub area_transition: Option<(String, String)>,
+    /// The animations the scripts asked a creature to play over what it does (`PlayAdditiveAnimation`):
+    /// the creature and the anim_base row, for the host to play and clear.
+    pub additive_animations: Vec<(u32, i32)>,
     /// The plot actions control (objects.rs).
     pub plot_actions: crate::objects::PlotActions,
     /// Who the player controls and who follows outside the party (party.rs).
@@ -298,6 +301,7 @@ impl Default for World {
             max_inventory: 70,
             destroyed: Vec::new(),
             area_transition: None,
+            additive_animations: Vec::new(),
             plot_actions: Default::default(),
             party_state: Default::default(),
             effect_events: Default::default(),

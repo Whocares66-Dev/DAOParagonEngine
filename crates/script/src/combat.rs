@@ -1001,9 +1001,17 @@ impl Functions<'_> {
                     });
                 }
             }
-            // Combat and animation not played yet: their arguments taken, nothing done.
-            // SetBodybagDecayDelay, PlayAdditiveAnimation.
-            698 | 196 => {
+            // PlayAdditiveAnimation(object, animation, bForceRestart): the animation row asked of the
+            // creature for the host to play over what it does (the hit reaction's 103, an override
+            // layer: lib-agent-2, anim2-hits).
+            196 => {
+                let _restart = m.pop_int()?;
+                let row = m.pop_int()?;
+                let o = m.pop_object()?;
+                self.world.additive_animations.push((o, row));
+            }
+            // Combat not played yet: its arguments taken, nothing done. SetBodybagDecayDelay.
+            698 => {
                 for _ in 0..arity(command).expect("listed") {
                     m.pop()?;
                 }

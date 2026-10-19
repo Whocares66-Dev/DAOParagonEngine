@@ -29,6 +29,7 @@ mod hud;
 mod interact;
 mod irradiance;
 mod level;
+mod lookat;
 mod material;
 mod plots;
 #[cfg(feature = "remote")]
@@ -133,6 +134,7 @@ fn main() -> AppExit {
         frame::FramePlugin,
         walk::WalkPlugin,
         scripting::ScriptPlugin,
+        lookat::LookAtPlugin,
         dialogue::DialoguePlugin,
         transition::TransitionPlugin,
         interact::InteractPlugin,

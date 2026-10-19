@@ -139,6 +139,8 @@ pub struct Walker {
     /// Where in its cycle the cycle takes up after it (the start clip's MvmtSetOffset), seconds.
     pub start_offset: f32,
     pub hold_until: f32,
+    /// Its angular speed in a standing turn, radians a second.
+    pub turn_speed: f32,
 }
 
 /// The objects each area's file placed, by the area's tag and each entry's kind (0 the area, 1 a
@@ -2000,6 +2002,8 @@ struct Creature {
     rest: bevy::platform::collections::HashMap<String, Vec3>,
     /// The blend tree of the weapons it carries (`weapon_style`).
     style: Option<&'static str>,
+    /// The bones its look-at turns (lookat.rs), by name in lower case.
+    look_bones: HashMap<String, Entity>,
 }
 
 /// A creature spawned under `parent`: a template (`<file>.utc`) assembled from its parts
@@ -2333,13 +2337,27 @@ impl Drawing<'_, '_, '_, '_> {
         // v1; the rows the engine picks by the results (0x0069F530) are not read yet.
         // S5: the conjures and casts of its abilities (scripting.rs, "S5: abilities").
         // sf-creatures: and its death (scripting.rs, `die`).
+        let mut swing_events = HashMap::default();
+        let mut cast_events = HashMap::default();
         for id in crate::scripting::SWINGS
             .into_iter()
             .chain(crate::scripting::CASTS)
             .chain(crate::scripting::DEATHS)
             .chain(crate::scripting::TWITCHES)
+            .chain(crate::scripting::OVERLAYS)
         {
-            if let Some(made) = style_of(id).or_else(|| clip_of(id)).and_then(&mut make) {
+            let file = style_of(id).or_else(|| clip_of(id));
+            if crate::scripting::SWINGS.contains(&id) {
+                if let Some(file) = &file {
+                    swing_events.insert(id, crate::scripting::swing_events(install, file));
+                }
+            }
+            if crate::scripting::CASTS.contains(&id) {
+                if let Some(file) = &file {
+                    cast_events.insert(id, crate::scripting::cast_events(install, file));
+                }
+            }
+            if let Some(made) = file.and_then(&mut make) {
                 chosen.push(made);
                 ids.push(id);
             }
@@ -2425,6 +2443,9 @@ impl Drawing<'_, '_, '_, '_> {
         let run_clip_speed = speed_of("Anim_RunSpeed").filter(|v| *v > 0.0).unwrap_or(run_speed);
         let mut performer = crate::scripting::Performer::new(nodes[0], clips_by_id);
         performer.events = draw_events;
+        performer.swing_events = swing_events;
+        performer.cast_events = cast_events;
+        performer.dual_wield = built.style == Some("dw.anb");
         performer.stop_events = run_events;
         performer.run_length = run_length;
         for (row, at) in stop_ids {
@@ -2480,6 +2501,16 @@ impl Drawing<'_, '_, '_, '_> {
                 ..Walker::default()
             },
         ));
+        // Its head and eyes turned toward what it looks at (lookat.rs), where its trees have the clips.
+        if let Some(look) = crate::lookat::make(
+            install,
+            appearance,
+            built.gender,
+            &built.look_bones,
+            placed.at.x.to_bits() ^ placed.at.y.to_bits().rotate_left(13),
+        ) {
+            self.commands.entity(entity).insert(look);
+        }
         // Its batches are the scripts' (creature_core, rules_core, sys_ambient_h's
         // Ambient_DoSomething), given as commands; the clips above are its pattern's.
         !actions.is_empty()
@@ -2931,6 +2962,10 @@ fn spawn_creature(
         drawn,
         rest: assembly.translations.into_iter().collect(),
         style,
+        look_bones: crate::lookat::BONES
+            .iter()
+            .filter_map(|n| assembly.bones.get(*n).map(|e| ((*n).to_owned(), *e)))
+            .collect(),
     }
 }
 
@@ -3493,18 +3528,31 @@ pub fn spawn_character(
     // Its swings, casts and death from its trees, as any creature's, for the commands it is given
     // and its death (scripting.rs), the weapon style's tree's first (animate_creature's).
     let mut own_clips: HashMap<i32, (AnimationNodeIndex, f32)> = HashMap::default();
+    let mut swing_events = HashMap::default();
+    let mut cast_events = HashMap::default();
     if let Some(appearance) = built.appearance {
         for id in crate::scripting::SWINGS
             .into_iter()
             .chain(crate::scripting::CASTS)
             .chain(crate::scripting::DEATHS)
             .chain(crate::scripting::TWITCHES)
+            .chain(crate::scripting::OVERLAYS)
         {
-            let clip = built
+            let file = built
                 .style
                 .and_then(|style| install.0.anim_clip_in_tree(style, id))
-                .or_else(|| install.0.anim_clip(appearance, built.gender, id))
-                .and_then(|f| install.0.read(&f).and_then(|b| daolib_sys::Clip::parse(&b)).ok());
+                .or_else(|| install.0.anim_clip(appearance, built.gender, id));
+            if crate::scripting::SWINGS.contains(&id) {
+                if let Some(file) = &file {
+                    swing_events.insert(id, crate::scripting::swing_events(&install.0, file));
+                }
+            }
+            if crate::scripting::CASTS.contains(&id) {
+                if let Some(file) = &file {
+                    cast_events.insert(id, crate::scripting::cast_events(&install.0, file));
+                }
+            }
+            let clip = file.and_then(|f| install.0.read(&f).and_then(|b| daolib_sys::Clip::parse(&b)).ok());
             if let Some(clip) = clip {
                 let (bevy_clip, _) = crate::anim::bevy_clip(&clip, &built.rest);
                 own_clips.insert(id, (graph.add_clip(clips.add(bevy_clip), 1.0, graph.root), clip.length));
@@ -3606,6 +3654,9 @@ pub fn spawn_character(
         let mut performer = crate::scripting::Performer::new(pause, own_clips.into_iter().collect());
         performer.events = draw_events;
         performer.offsets = offsets;
+        performer.swing_events = swing_events;
+        performer.cast_events = cast_events;
+        performer.dual_wield = built.style == Some("dw.anb");
         performer.stop_events = built
             .appearance
             .and_then(|a| install.0.anim_clip(a, built.gender, 70))
@@ -3649,6 +3700,12 @@ pub fn spawn_character(
         commands
             .entity(walker)
             .insert((performer, bevy::animation::transition::AnimationTransitions::new()));
+        if let Some(look) = built
+            .appearance
+            .and_then(|a| crate::lookat::make(&install.0, a, built.gender, &built.look_bones, 0x4A31_77C5))
+        {
+            commands.entity(walker).insert(look);
+        }
     }
     info!(
         "appearance {appearance}: walks at {} m/s, its cycle covering {} m/s",

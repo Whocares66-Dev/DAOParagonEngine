@@ -362,6 +362,16 @@ pub struct Performer {
     /// The clip of its draw or sheathing under way: when it began, its row, and how many of the row's
     /// events have fired (`move_weapons`).
     drawing: Option<(f32, i32, usize)>,
+    /// Its swings' events by row (`swing_events`), whether it fights with two weapons (a DW style:
+    /// each hand's swing has its own rows), and the last swing it picked (its key and index).
+    pub swing_events: HashMap<i32, (Option<f32>, Option<f32>)>,
+    /// Its cast clips' events by row (`cast_events`: 7, 9, 10).
+    pub cast_events: HashMap<i32, [Option<f32>; 3]>,
+    pub dual_wield: bool,
+    last_swing: Option<(bool, u8, usize)>,
+    /// The override layer playing over what it does (a hit's flinch, anim_base 103): its node, when it
+    /// began and its length (`additive_animations`).
+    flinch: Option<(AnimationNodeIndex, f32, f32)>,
     /// A Sheathing command waiting out its delay (the draw's 0 to 99 ms, the sheathing's 1 to 3 s).
     deferred: Option<CommandData>,
     /// The run cycle's events that choose the stop clip's foot (25 MvmtSetTransition: its time and
@@ -527,6 +537,53 @@ fn move_weapons(
     }
 }
 
+/// The overlay animations the scripts ask for with PlayAdditiveAnimation: anim_base 103, the hit's
+/// flinch of body and face (humanoid_overlay.anb's `bdmg`, mh_o.rct_odmg_v1, 1.3 s).
+pub const OVERLAYS: [i32; 1] = [103];
+
+/// How hard an override layer weighs against the clips it covers (it replaces the bones it keys; the
+/// graph blends by weights, so it is weighed over them), and how long it takes to rise and to fall.
+const OVERRIDE_WEIGHT: f32 = 4.0;
+const OVERRIDE_RISE: f32 = 0.12;
+const OVERRIDE_FALL: f32 = 0.35;
+
+/// The animations the scripts asked a creature to play over what it does (`PlayAdditiveAnimation`,
+/// lib-agent-2 anim2-hits: the hit reaction, row 103, an override clip that keys only the body and
+/// face bones it moves): played once on a node of its own (the transitions leave it be), weighed in
+/// and out over the base clips.
+fn additive_animations(
+    time: Res<Time>,
+    mut world: ResMut<ScriptWorld>,
+    mut creatures: Query<(&ScriptObject, &mut Performer, &mut AnimationPlayer)>,
+) {
+    let now = time.elapsed_secs();
+    let asked = std::mem::take(&mut world.0.additive_animations);
+    for (object, mut performer, mut player) in &mut creatures {
+        for (_, row) in asked.iter().filter(|(o, _)| *o == object.0) {
+            if let Some(&(node, length)) = performer.clips.get(row) {
+                if let Some((old, ..)) = performer.flinch.take() {
+                    player.stop(old);
+                }
+                player.play(node).set_weight(0.0);
+                performer.flinch = Some((node, now, length));
+            }
+        }
+        let Some((node, began, length)) = performer.flinch else {
+            continue;
+        };
+        let t = now - began;
+        if t >= length {
+            player.stop(node);
+            performer.flinch = None;
+        } else if let Some(active) = player.animation_mut(node) {
+            let rise = (t / OVERRIDE_RISE).min(1.0);
+            let fall = ((length - t) / OVERRIDE_FALL).min(1.0);
+            active.set_weight(OVERRIDE_WEIGHT * rise.min(fall));
+        }
+    }
+    // What was asked of a creature without clips for it is let go.
+}
+
 /// The pause's twitches, anim_base rows 640 to 644 (pausetwitch_v1 to v5): one-shot clips the engine
 /// picks among at random, not the trees.
 pub const TWITCHES: [i32; 5] = [640, 641, 642, 643, 644];
@@ -665,6 +722,11 @@ impl Performer {
             twitching: None,
             rng: 0x9E37_79B9,
             events: HashMap::default(),
+            swing_events: HashMap::default(),
+            cast_events: HashMap::default(),
+            dual_wield: false,
+            last_swing: None,
+            flinch: None,
             drawing: None,
             deferred: None,
             stop_events: Vec::new(),
@@ -680,6 +742,34 @@ impl Performer {
         self.rng ^= self.rng >> 17;
         self.rng ^= self.rng << 5;
         self.rng
+    }
+
+    /// The row of a swing's clip (the engine's picker, 0x00A3AFE0, lib-agent-2 anim2-hits): of the
+    /// rows of its result that fit the hands that landed (`mask`: 1 the main hand's, 2 the off hand's,
+    /// 3 both), at random, never the one it last swung for the same key (with more than two, nor the one
+    /// before it). Those it has no clip for are left out; none left, Attack v1.
+    fn pick_swing(&mut self, missed: bool, mask: u8) -> i32 {
+        let pool: Vec<i32> = if missed { &MISS_ROWS[..] } else { &HIT_ROWS[..] }
+            .iter()
+            .filter(|(row, wield)| wield & mask != 0 && self.clips.contains_key(row))
+            .map(|(row, _)| *row)
+            .collect();
+        let n = pool.len();
+        if n <= 1 {
+            return pool.first().copied().unwrap_or(ATTACK_SWING);
+        }
+        let index = match self.last_swing {
+            Some((m, k, last)) if m == missed && k == mask => {
+                if n == 2 {
+                    (last + 1) % 2
+                } else {
+                    (last + 1 + self.random() as usize % (n - 2)) % n
+                }
+            }
+            _ => self.random() as usize % n,
+        };
+        self.last_swing = Some((missed, mask, index));
+        pool[index]
     }
 
     /// The stop clip a run ends in, on the foot the run cycle's last event named (animmove: the
@@ -784,7 +874,7 @@ impl Plugin for ScriptPlugin {
             )
             .add_systems(
                 Update,
-                (test_move, new_game, show_active, stance, idle_twitch, move_weapons),
+                (test_move, new_game, show_active, stance, idle_twitch, move_weapons, additive_animations),
             );
     }
 }
@@ -2021,9 +2111,27 @@ fn new_game(
 
 /// anim_combat's Attack v1 and Miss v1: the swings an attack plays, for a hit and a miss.
 const ATTACK_SWING: i32 = 107;
-const MISS_SWING: i32 = 105;
 /// The swings a creature is given clips for (level.rs).
-pub const SWINGS: [i32; 2] = [ATTACK_SWING, MISS_SWING];
+pub const SWINGS: [i32; 10] = [107, 106, 138, 139, 140, 102, 105, 182, 191, 192];
+
+/// The swings' rows and the weapon hands they are for (nosynccombatanims, table 104: WeaponWield 1
+/// the main hand's, 2 the off hand's, as a dual wielder's "|Left" clips): the hits, then the misses.
+const HIT_ROWS: [(i32, u8); 6] = [(107, 1), (106, 1), (138, 1), (139, 2), (140, 2), (102, 2)];
+const MISS_ROWS: [(i32, u8); 4] = [(105, 1), (182, 1), (191, 2), (192, 2)];
+
+/// A swing clip's events: when the blow lands (1 AttackImpact) and when its target reacts (2
+/// AttackImpactReaction), seconds into the clip; none for a clip without them (the two-handed
+/// ones have no impact event).
+pub fn swing_events(install: &daolib_sys::Index, file: &str) -> (Option<f32>, Option<f32>) {
+    let stem = file.strip_suffix(".ani").unwrap_or(file);
+    let events = install
+        .read(&format!("{stem}.evt"))
+        .ok()
+        .and_then(|b| daolib_sys::clip_events(&b).ok())
+        .unwrap_or_default();
+    let first = |id: u32| events.iter().find(|e| e.id == id).map(|e| e.time as f32);
+    (first(1), first(2))
+}
 /// A swing's length when neither the scripts (SetAttackDuration) nor a clip gives one.
 const SWING_SECONDS: f32 = 1.5;
 /// Stand-in: the impact at this fraction of the swing (the engine's is the clip's event 1).
@@ -2313,7 +2421,14 @@ impl Attacking<'_> {
         // The swing's clip (stand-in: Attack v1, or Miss v1 when every hand misses) and length:
         // the scripts' SetAttackDuration for a humanoid (taken as armed: weapons are not equipped
         // yet), else the clip's own less a fifth, else a default.
-        let row = if swing.missed() { MISS_SWING } else { ATTACK_SWING };
+        // Which hands landed, for a dual wielder (0x006A40D0): bit 0 the main hand, bit 1 the off hand's.
+        let landed = |h: usize| matches!(swing.hands[h].result, 1 | 2 | 3 | 9);
+        let mask = if body.performer.dual_wield {
+            u8::from(landed(0)) | (u8::from(landed(1)) << 1)
+        } else {
+            3
+        };
+        let row = body.performer.pick_swing(swing.missed(), mask.max(1));
         let clips = &body.performer.clips;
         let clip = clips.get(&row).or_else(|| clips.get(&ATTACK_SWING)).copied();
         let humanoid = self
@@ -2328,11 +2443,25 @@ impl Attacking<'_> {
             (Some(d), None) => d,
             (None, None) => SWING_SECONDS,
         };
+        // Its speed (0x006A41A0): the clip's length less a fifth of the time asked, over the time
+        // asked, where the scripts set one; else 1 and the clip's own length less a fifth.
+        let speed = match (swing.duration.filter(|d| *d > 0.0), clip) {
+            (Some(d), Some((_, length))) if humanoid => ((length - 0.2 * d) / d).max(0.1),
+            _ => 1.0,
+        };
         let pause = body.performer.pause;
         match clip {
-            Some((node, _)) => _ = body.transitions.play(body.player, node, BLEND),
+            Some((node, _)) => _ = body.transitions.play(body.player, node, BLEND).set_speed(speed),
             None => _ = body.transitions.play(body.player, pause, BLEND).repeat(),
         }
+        // The blow lands at the clip's AttackImpact event, over the speed; a clip without one (the
+        // two-handed swings) at a fraction of the swing.
+        let impact = body
+            .performer
+            .swing_events
+            .get(&row)
+            .and_then(|e| e.0)
+            .map_or(seconds * IMPACT_AT, |t| t / speed);
         let results: Vec<i32> = swing.hands.iter().map(|h| h.result).collect();
         self.say(format!(
             "{now:.2} s: object {object} swings at {target}: {results:?} for {seconds:.2} s"
@@ -2340,7 +2469,7 @@ impl Attacking<'_> {
         if let Some(state) = body.performer.attack.as_mut() {
             state.swing = Some(SwingState {
                 swing,
-                impact_at: now + seconds * IMPACT_AT,
+                impact_at: now + impact,
                 impacted: false,
                 until: now + seconds,
             });
@@ -2389,7 +2518,20 @@ impl Body<'_> {
 
 /// anim_base's conjure starts (Direct, Area), their loops (the starts' TransitionTo) and the casts
 /// (Direct, Area): the clips a creature is given for its abilities (level.rs).
-pub const CASTS: [i32; 6] = [244, 264, 246, 245, 265, 247];
+pub const CASTS: [i32; 8] = [244, 264, 246, 245, 265, 247, 290, 291];
+
+/// A cast clip's events (anim2-cast): when the projectile is made (9 Projectile Load), launched (10
+/// Projectile Fire) and an area cast lands (7 Ability Cast Impact), seconds into the clip.
+pub fn cast_events(install: &daolib_sys::Index, file: &str) -> [Option<f32>; 3] {
+    let stem = file.strip_suffix(".ani").unwrap_or(file);
+    let events = install
+        .read(&format!("{stem}.evt"))
+        .ok()
+        .and_then(|b| daolib_sys::clip_events(&b).ok())
+        .unwrap_or_default();
+    let first = |id: u32| events.iter().find(|e| e.id == id).map(|e| e.time as f32);
+    [first(7), first(9), first(10)]
+}
 /// A clip's length when the creature has none loaded for it (the hero's are not loaded): the
 /// cast 246's 1,707 ms seen in play (dev/TURN_BASED.md); a conjure clip's taken as a second (not
 /// read).
@@ -2441,6 +2583,9 @@ enum CastPhase {
         impact_at: f32,
         impacted: bool,
         until: f32,
+        /// When the cast clip is done and the clip that follows it (cast-end, anim2-cast) takes
+        /// over, its node and when it is over.
+        then: Option<(f32, AnimationNodeIndex, f32, bool)>,
     },
 }
 
@@ -2499,6 +2644,14 @@ impl Caster<'_> {
     /// The clip of an animation row and its length, where the creature has one loaded.
     fn clip(&self, row: i32) -> Option<(AnimationNodeIndex, f32)> {
         self.performer.as_ref()?.clips.get(&row).copied()
+    }
+
+    /// The events of a cast clip's row (`cast_events`).
+    fn cast_events(&self, row: i32) -> [Option<f32>; 3] {
+        self.performer
+            .as_ref()
+            .and_then(|p| p.cast_events.get(&row).copied())
+            .unwrap_or_default()
     }
 
     fn play(&mut self, node: AnimationNodeIndex, repeat: bool) {
@@ -2603,13 +2756,33 @@ impl Abilities<'_> {
 
     /// The use ends with a status: the command completed if still the one under way.
     fn end(&mut self, object: u32, state: &Casting, status: i32, body: &mut Caster<'_>) {
+        self.end_keeping(object, state, status, body, None);
+    }
+
+    /// The use ended; with `until` a clip still playing (the cast's end) hands back to the pause at that
+    /// time (a `Performer`'s `stopping`), else the pause plays now.
+    fn end_keeping(
+        &mut self,
+        object: u32,
+        state: &Casting,
+        status: i32,
+        body: &mut Caster<'_>,
+        until: Option<f32>,
+    ) {
         let current = self.world.0.get(object).and_then(|o| o.current.as_ref()).map(|c| c.id);
         if current == Some(state.command) {
             self.world.0.complete(object, status);
         }
         self.world.0.melee.release(object, None);
         self.end_conjure_effect(object, state);
-        body.stand();
+        match (until, body.performer.as_deref_mut()) {
+            (Some(until), Some(performer)) => {
+                body.walker.path.clear();
+                body.walker.next = 0;
+                performer.stopping = Some(until);
+            }
+            _ => body.stand(),
+        }
         let now = self.now;
         self.say(format!(
             "{now:.2} s: object {object} ends ability {}: {status}",
@@ -2676,18 +2849,40 @@ impl Abilities<'_> {
                 impact_at,
                 impacted,
                 until,
+                then,
             } => {
                 let mut launched = None;
+                let mut then = then;
                 if !impacted && now >= impact_at {
                     launched = self.impact(object, &state, body);
                     state.phase = CastPhase::Cast {
                         impact_at,
                         impacted: true,
                         until,
+                        then,
+                    };
+                }
+                // The cast clip done, the clip that follows it plays (the animation set's Done handler
+                // plays a finished clip's TransitionTo, 0x00696C50).
+                if let Some((at, node, length, false)) = then
+                    && now >= at
+                {
+                    body.play(node, false);
+                    then = Some((at, node, length, true));
+                    state.phase = CastPhase::Cast {
+                        impact_at,
+                        impacted: impacted || launched.is_some() || impact_at <= now,
+                        until,
+                        then,
                     };
                 }
                 if now >= until {
-                    self.end(object, &state, SUCCESSFUL, body);
+                    // The command is done a fifth of the cast and its end early; the end plays on and
+                    // hands back to the pause when it is over (Done, 0x00696C50).
+                    match then {
+                        Some((at, _, length, true)) => self.end_keeping(object, &state, SUCCESSFUL, body, Some(at + length)),
+                        _ => self.end(object, &state, SUCCESSFUL, body),
+                    }
                     return (None, launched);
                 }
                 (Some(state), launched)
@@ -2868,10 +3063,33 @@ impl Abilities<'_> {
         self.say(format!(
             "{now:.2} s: object {object} casts ability {ability} for {seconds:.2} s"
         ));
+        // The cast clip and what follows it (cast-end 290 and 291 after the direct and the area cast:
+        // the clip's TransitionTo), the command lasting four fifths of the two; the impact at the
+        // clip's event: the projectile's launch (10), else its making (9), else the area's (7).
+        let end_row = match state.row.cast_anim {
+            246 => 290,
+            247 => 291,
+            _ => 0,
+        };
+        let end = (end_row > 0).then(|| body.clip(end_row)).flatten();
+        let events = body.cast_events(state.row.cast_anim);
+        let at = if state.flight.is_some() {
+            events[2].or(events[1])
+        } else {
+            events[1].or(events[0])
+        };
+        let (command, then) = match (clip, end) {
+            (Some(Some((_, length))), Some((node, end_length))) => (
+                0.8 * (length + end_length),
+                Some((now + length, node, end_length, false)),
+            ),
+            _ => (seconds, None),
+        };
         state.phase = CastPhase::Cast {
-            impact_at: now + seconds * IMPACT_AT,
+            impact_at: now + at.unwrap_or(seconds * IMPACT_AT),
             impacted: false,
-            until: now + seconds,
+            until: now + command,
+            then,
         };
         // With no cast clip, the impact and the end come in this same frame.
         self.carry_out(object, state, body)
