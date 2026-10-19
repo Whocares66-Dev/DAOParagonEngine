@@ -13,12 +13,13 @@
 //! definition plays one of its entries (a wave of a bank by its index). The volumes multiply: the
 //! event's, the definition's, the layer's own envelope, and the envelope over distance.
 //!
-//! How an instance repeats is read from the projects, not documented: the instance's word 1 (0 or
-//! 1, `FevInstance::mode`) is 0 for a sound looped (`_lp` waves, the fire, the air) and 1 for a
-//! spawner, which starts the definition's waves again at random between the definition's spawn
-//! times (ms: a door's 5000 to 50000, a bird's 1 to 5) when its first word (`loop_mode`) is 1 or
-//! the spawn times are in seconds' range (above 1000); an instance with word 1 at 1 and its first
-//! at 0 plays once (the death and cutscene music). Simple events (stingers) play once.
+//! How an instance repeats (lib-agent, read in fmod_event.dll and BioWare's FMOD notes; DAOLib
+//! dev/PARAGON_AUDIO.md, "The answers"): the instance's loop mode (`FevInstance::mode`) is 0 for a
+//! loop cut off at its stop, 2 for a loop that plays to its end at its stop, and 1 for a one-shot,
+//! the only mode that spawns: it starts the definition's waves again at random between the
+//! definition's spawn times (ms) whenever the most is above 0, and its `loop_mode` chains the next
+//! spawn without a gap (the main music's seamless loop). Observed, not read: a one-shot spawning
+//! between 1 and 1 ms plays once (jowan_mage, mage_end, beraht). Simple events (stingers) play once.
 
 use bevy::audio::{AudioSource, Decodable, Source};
 use daolib_sys::{Codec, Fev, FevEntry, FevEnvelope, FevEvent, FevInstance, Fsb};
@@ -216,36 +217,29 @@ pub fn parts(event: &EventRef, values: &[(&str, f32)]) -> Vec<Part> {
                 play_mode: def.play_mode,
                 gain: e.volume * def.volume.max(0.0) * layer_volume,
                 pitch: e.pitch + def.pitch,
-                repeat: repeat_of(e, inst, def.spawn_min, def.spawn_max, &def.entries),
+                repeat: repeat_of(e, inst, def.spawn_min, def.spawn_max),
             });
         }
     }
     out
 }
 
-fn repeat_of(e: &FevEvent, inst: &FevInstance, spawn_min: u32, spawn_max: u32, entries: &[FevEntry]) -> Repeat {
+fn repeat_of(e: &FevEvent, inst: &FevInstance, spawn_min: u32, spawn_max: u32) -> Repeat {
     if e.simple {
         return Repeat::Once;
     }
-    if inst.mode == 0 {
+    // 0 and 2 loop (2 plays to its end at its stop, which isn't told apart here).
+    if inst.mode != 1 {
         return Repeat::Loop;
-    }
-    if spawn_max >= 1000 {
-        return Repeat::Spawn {
-            min_ms: spawn_min,
-            max_ms: spawn_max,
-        };
     }
     if inst.loop_mode == 1 {
         return Repeat::Loop;
     }
-    // Waves named for their loop.
-    if !entries.is_empty()
-        && entries
-            .iter()
-            .all(|en| en.file.to_ascii_lowercase().ends_with("_lp.wav"))
-    {
-        return Repeat::Loop;
+    if spawn_max > 1 {
+        return Repeat::Spawn {
+            min_ms: spawn_min,
+            max_ms: spawn_max,
+        };
     }
     Repeat::Once
 }
@@ -424,14 +418,10 @@ mod tests {
         let fade = parts(&main, &[("music_state", 1.0)]);
         assert_eq!(fade.len(), 1);
         assert_eq!(fade[0].entries.len(), 6);
-        // The tower's piece is a spawner: its 123 s wave again 200 to 270 s after it began.
-        assert_eq!(
-            tower[0].repeat,
-            Repeat::Spawn {
-                min_ms: 200_000,
-                max_ms: 270_000
-            }
-        );
+        // The tower's piece is a one-shot whose loop mode chains each spawn to the last without a gap
+        // (lib-agent, DAOLib dev/PARAGON_AUDIO.md "The answers": main's seamless loop), its spawn
+        // times (200 to 270 s) not waited out.
+        assert_eq!(tower[0].repeat, Repeat::Loop);
         let death = bank.event("music/Mage Origin/Death").expect("death");
         assert_eq!(parts(&death, &[("music_state", 3.0)])[0].repeat, Repeat::Once);
     }
