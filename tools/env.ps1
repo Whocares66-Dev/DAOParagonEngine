@@ -18,7 +18,12 @@ function Import-VcVars {
 Import-VcVars
 $cargoBin = Join-Path $env:USERPROFILE '.cargo\bin'
 if (-not ($env:Path -split ';' -contains $cargoBin)) { $env:Path = "$cargoBin;$env:Path" }
-if (-not $env:VCPKG_ROOT) { $env:VCPKG_ROOT = 'C:\vcpkg' }
+# vcvarsall points VCPKG_ROOT at Visual Studio's own vcpkg, but the native tree is configured with a
+# standalone one, and a configure with the other reinstalls and loses the packages (#43): the
+# standalone C:\vcpkg wins where it exists. PARAGON_VCPKG_ROOT names another.
+if ($env:PARAGON_VCPKG_ROOT) { $env:VCPKG_ROOT = $env:PARAGON_VCPKG_ROOT }
+elseif (Test-Path 'C:\vcpkg\vcpkg.exe') { $env:VCPKG_ROOT = 'C:\vcpkg' }
+elseif (-not $env:VCPKG_ROOT) { $env:VCPKG_ROOT = 'C:\vcpkg' }
 
 # Builds run at low priority (the user, 2026-10-18: "Cores are being overwhelmed by rustc"): this
 # process's class is set to BelowNormal, which cargo, rustc, CMake and cl inherit, so the desktop,
