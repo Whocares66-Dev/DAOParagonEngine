@@ -473,7 +473,7 @@ fn walk(
         };
         let (row, column) = grid.0.cell_of(next);
         let z = match &ground {
-            Some(g) => g.walk_height([next.x, next.y, at.translation.z]),
+            Some(g) => g.walk_height([here.x, here.y, at.translation.z], [next.x, next.y]),
             None => grid.0.height(row, column),
         };
         at.translation = next.extend(z);

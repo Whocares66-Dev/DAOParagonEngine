@@ -3,12 +3,12 @@
 //! triangle tree), and what the engine asks of it.
 //!
 //! - **GroundHeight** (0x00685430, lib-agent-2's reading, DAOLib dev/PATHFINDING.md and the listing
-//!   read for this): a ray down from z + 3.0 m over 100 m, the input z kept on a miss. The ray's mask
-//!   is read in the listing, not named in the notes: where the area's chunk manager answers
-//!   0x0067B4D0 true it is 0x24 (placeables and static geometry), and a hit that is not Nonwalkable
-//!   (0x01000000) is the ground; a hit that is, or a miss, takes every hit of the same ray (slot
-//!   0x20) and the one not Nonwalkable whose z is nearest the input z. Where it answers false the
-//!   mask is 0x02000000 (Walkable) and the nearest hit is the ground. 0x0067B4D0 tests the level
+//!   read for this; its block in PATHFINDING.md): ray 1 from z + 3.0 m straight down, unbounded; its
+//!   hit is the ground unless it is Nonwalkable (0x01000000). Else ray 2 from z + 100 m down, every
+//!   hit, the one not Nonwalkable whose z is nearest the input z, which brings a creature put below
+//!   the ground back onto it; the input z kept where neither meets anything. The mask: where the
+//!   area's chunk manager answers 0x0067B4D0 true it is 0x24 (placeables and static geometry), where
+//!   it answers false 0x02000000 (Walkable). 0x0067B4D0 tests the level
 //!   layout's ChunkManager +0x7C, the `.arl`'s EnvAreaChunkIsChunk (3122), stored by the layout's
 //!   load 0x005D1290 (lib-agent-2): a chunked (terrain) area such as the Wilds, whose ground is
 //!   static geometry not marked Walkable (0x80002020), takes 0x24; an interior, whose floors are
@@ -18,10 +18,11 @@
 //!   mask 0x2011134, stepOffset 0.5, skin 0.1, and z = the capsule's centre minus its offset, exactly,
 //!   each frame; the grid's height is never z. [`Ground::walk_height`] is the stand-in: a ray down
 //!   from the creature's z + 0.5 (the step) over the 9.81 m fall, mask 0x2011134, its first hit the
-//!   floor. It is a ray at the creature's centre, not a capsule sweep: the capsule's radius
-//!   (max(0.6 r, 0.1)) and the slope limit (cos 60 degrees) are not applied, so a creature at an
-//!   edge or on a slope steeper than 60 degrees differs. Where nothing is met the z is kept (the
-//!   airborne case keeps z too).
+//!   floor, the step cut into pieces of 0.25 m and each ray starting high enough for the climb a
+//!   capsule makes over a piece (0.5 m of step and the slope limit's tan 60 of rise a metre). It is a
+//!   ray at the creature's centre, not a capsule sweep: the capsule's radius (max(0.6 r, 0.1)) is not
+//!   applied, so a creature at an edge differs. Where nothing is met the z is kept (the airborne
+//!   case keeps z too).
 //! - **The eye-to-eye ray** (0x0067C530, DAOLib dev/COLLISION.md): mask 0x24, z + 1.8 at both ends.
 //! - **A creature's room** (0x00695D70 over ChunkManager slot 2, 0x005D1E00, DAOLib dev/COLLISION.md
 //!   section 3): a ray from (x, y, z + 2.0) straight down, unbounded, mask 0x20 (static geometry), the
@@ -50,13 +51,22 @@ use std::sync::{Arc, Mutex, RwLock};
 pub const SIGHT_MASK: u32 = 0x24;
 const WALKABLE: u32 = 0x0200_0000;
 const NONWALKABLE: u32 = 0x0100_0000;
-/// GroundHeight's ray starts this far above the input z and goes this far down.
+/// GroundHeight's first ray starts this far above the input z, its second this far; both go down
+/// without end (FLT_MAX in the engine; far below any level here).
 const LIFT: f32 = 3.0;
-const REACH: f32 = 100.0;
+const RAY2_LIFT: f32 = 100.0;
+const REACH: f32 = 100_000.0;
 /// The mask of the creature's capsule controller's moves.
 const WALK_MASK: u32 = 0x0201_1134;
 const STEP_OFFSET: f32 = 0.5;
 const FALL: f32 = 9.81;
+/// The controller's slope limit, 60 degrees (0x008E6020, read as a cosine; lib-agent-2): a capsule
+/// moved a horizontal distance d climbs a slope it may stand on by up to d * tan 60.
+const SLOPE_TAN: f32 = 1.732_050_8;
+/// The longest horizontal piece a step is cut into, so the climb a piece allows stays near the
+/// capsule's own (a long step, at a slow frame or a fast run, would otherwise reach a floor
+/// overhead, or lose the one it climbs).
+const SUBSTEP: f32 = 0.25;
 
 pub struct GroundScene {
     collision: RwLock<Collision>,
@@ -146,31 +156,50 @@ impl Ground {
     }
 
     /// GroundHeight's hit (its height and normal), none where nothing is met (the engine's hit flag clear).
+    /// DAOLib dev/PATHFINDING.md's GroundHeight block, 0x00685430: ray 1 from z + 3 m straight down,
+    /// unbounded, mask 0x24 in a chunked area (its hit not Nonwalkable) or 0x02000000; on a miss, ray 2
+    /// from z + 100 m down, every hit, the one nearest the input z that is not Nonwalkable. Ray 2 is what
+    /// brings a creature put below the ground back onto it (lib-agent-2, #72).
     pub fn probe(&self, at: [f32; 3]) -> Option<daolib_sys::Hit> {
         let c = self.0.collision.read().ok()?;
-        let top = at[2] + LIFT;
-        let (from, to) = ([at[0], at[1], top], [at[0], at[1], top - REACH]);
-        if !self.0.chunked {
-            return c.cast(from, to, WALKABLE);
-        }
-        if let Some(hit) = c.cast(from, to, SIGHT_MASK)
+        let mask = if self.0.chunked { SIGHT_MASK } else { WALKABLE };
+        let down = |top: f32| ([at[0], at[1], top], [at[0], at[1], top - REACH]);
+        let (from, to) = down(at[2] + LIFT);
+        if let Some(hit) = c.cast(from, to, mask)
             && hit.bits0 & NONWALKABLE == 0
         {
             return Some(hit);
         }
-        c.cast_all(from, to, SIGHT_MASK, 32)
+        let (from, to) = down(at[2] + RAY2_LIFT);
+        c.cast_all(from, to, mask, 64)
             .into_iter()
             .filter(|h| h.bits0 & NONWALKABLE == 0)
             .min_by(|a, b| (a.point[2] - at[2]).abs().total_cmp(&(b.point[2] - at[2]).abs()))
     }
 
     /// The floor under a walking creature at `at` (see the module): the first hit of a ray from 0.5 m
-    /// above its z down 9.81 m + 0.5 m, mask 0x2011134; the z kept on a miss.
-    pub fn walk_height(&self, at: [f32; 3]) -> f32 {
-        let Ok(c) = self.0.collision.read() else { return at[2] };
-        let from = [at[0], at[1], at[2] + STEP_OFFSET];
-        let to = [at[0], at[1], at[2] + STEP_OFFSET - FALL - STEP_OFFSET];
-        c.cast(from, to, WALK_MASK).map_or(at[2], |h| h.point[2])
+    /// above its z down 9.81 m + 0.5 m, mask 0x2011134; the z kept on a miss. The step from `from`
+    /// (x, y, z) to `to` (x, y) is taken in pieces of at most [`SUBSTEP`], each ray starting the
+    /// step offset plus the piece's length times tan 60 above the z so far: what a capsule sliding
+    /// up a slope it may stand on, or stepping up 0.5 m, rises by. A ray from 0.5 m alone lost a
+    /// floor that rose faster than that within one step, and the creature walked on under the
+    /// ground for good (#72, Ostagar's tower ramp).
+    pub fn walk_height(&self, from: [f32; 3], to: [f32; 2]) -> f32 {
+        let Ok(c) = self.0.collision.read() else { return from[2] };
+        let (dx, dy) = (to[0] - from[0], to[1] - from[1]);
+        let length = dx.hypot(dy);
+        let pieces = (length / SUBSTEP).ceil().max(1.0);
+        let piece = length / pieces;
+        let mut z = from[2];
+        for i in 1..=pieces as u32 {
+            let t = i as f32 / pieces;
+            let (x, y) = (from[0] + dx * t, from[1] + dy * t);
+            let top = z + STEP_OFFSET + piece * SLOPE_TAN;
+            if let Some(hit) = c.cast([x, y, top], [x, y, z - FALL], WALK_MASK) {
+                z = hit.point[2];
+            }
+        }
+        z
     }
 
     /// Whether the ray between two points meets nothing under the eye-to-eye mask.
@@ -343,5 +372,35 @@ mod tests {
         // An empty scene puts no creature in a room.
         let (w, a, b) = two();
         assert!(!scene(&[(1101, &[1102])]).views(&w, a, b));
+    }
+
+    /// Ostagar's tower ramp at night (ost000a, #72): walked up from its foot in long steps, as a slow
+    /// frame or a follower running to catch up takes them, the walker stays on the ramp's surface
+    /// (15.8 m at its top).
+    #[test]
+    fn a_walker_climbs_ostagars_ramp_in_long_steps() {
+        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+        if !game.join("bin_ship").exists() {
+            return;
+        }
+        let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        let ground = Ground::read(&install, "ost000a").expect("scene");
+        let (start, end) = ([648.0f32, 278.0], [667.0f32, 238.2]);
+        let mut at = [start[0], start[1], ground.height([start[0], start[1], 9.1])];
+        let steps = 25;
+        for i in 1..=steps {
+            let t = i as f32 / steps as f32;
+            let next = [start[0] + (end[0] - start[0]) * t, start[1] + (end[1] - start[1]) * t];
+            let z = ground.walk_height(at, next);
+            at = [next[0], next[1], z];
+        }
+        assert!((at[2] - 15.8).abs() < 0.5, "ended at z {}", at[2]);
+        // Put below the ramp, as the followers of paragon-agent-2's run were (z 0.8 under a surface at
+        // 15.75 m), GroundHeight's second ray brings it back onto the ramp.
+        let up = ground.height([668.8, 238.3, 0.8]);
+        assert!((up - 15.75).abs() < 0.2, "GroundHeight from below gave {up}");
+        // Below every layer at (646, 275) (2.3 to 9.3 m), the nearest to the input z wins: 2.3.
+        let low = ground.height([646.0, 275.0, 0.5]);
+        assert!((low - 2.3).abs() < 0.2, "GroundHeight from below gave {low}");
     }
 }

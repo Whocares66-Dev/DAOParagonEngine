@@ -755,7 +755,14 @@ fn release(commands: &mut Commands, playing: Playing, world: &mut ScriptWorld) {
         };
         let mut e = commands.entity(entity);
         e.try_remove::<Acting>().try_insert(Released);
-        if let Some(back) = back {
+        if let Some(mut back) = back {
+            // Put on the ground as a run-time SetPosition puts a creature (its snap 0x006B1790, for a
+            // move over 0.05 m outside loading: GroundHeight with both rays; lib-agent-2, #72). That
+            // the release goes through SetPosition is inferred. A cutscene's end place with a z under
+            // the ground left the creature walking below the level for good.
+            if let Some(ground) = crate::ground::current() {
+                back.translation.z = ground.height(back.translation.to_array());
+            }
             e.try_insert(back);
             if let Some(object) = acted.object {
                 // Kept by the world as a script's place is, so the drawn one follows.

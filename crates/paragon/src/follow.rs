@@ -34,7 +34,11 @@ pub fn free_toward(grid: &crate::walkgrid::WalkGrid, spot: [f32; 3], toward: [f3
     } else {
         grid.nearest_free(from, to - from, crate::walkgrid::GOAL_REACH, mover)?
     };
-    Some([at.x, at.y, grid.ground(at)])
+    // The spot's z as the engine puts a creature there (SetPosition's snap, 0x006B1790): GroundHeight,
+    // seeded by the grid's height as GetSafeLocation seeds its candidates; never the grid's alone
+    // (lib-agent-2, #72).
+    let seed = [at.x, at.y, grid.ground(at)];
+    Some(crate::ground::current().map_or(seed, |g| [at.x, at.y, g.height(seed)]))
 }
 
 pub struct FollowPlugin;
