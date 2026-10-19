@@ -184,7 +184,6 @@ fn main() -> AppExit {
                     "minimap",
                     "navbar",
                     "conversation",
-                    "bookback",
                     "inventory",
                     "bookfront",
                     "tooltips",

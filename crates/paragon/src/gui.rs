@@ -198,7 +198,7 @@ struct MovieNode(String);
 /// loot panel, while a container is.
 fn screen_open(name: &str, tree: &Tree) -> bool {
     match name {
-        "inventory" | "bookback" | "bookfront" => tree.container.is_some(),
+        "inventory" | "bookfront" => tree.container.is_some(),
         // The conversation's scene is up in the conversation and cutscene modes alone (GM_CONVERSATION 4, GM_CUTSCENE 5),
         // and the HUD's scenes are not shown then.
         "conversation" => matches!(tree.game_mode, 4 | 5),
@@ -236,6 +236,9 @@ struct Movie {
     double: [bool; 3],
     /// The conversation line's voice was over and the movie told.
     line_done: bool,
+    /// The book under the inventory's pages: when it was asked for, and whether it has begun.
+    book: Option<f32>,
+    book_begun: bool,
 }
 
 /// Movies that are always up over the game: the wheel and the keys are the game's while only these are shown, the front
@@ -296,6 +299,8 @@ fn spawn_nodes(
             last_press: [None; 3],
             double: [false; 3],
             line_done: false,
+            book: None,
+            book_begun: false,
         });
     }
 }
@@ -383,8 +388,38 @@ fn refresh_tree(
             can_add: o.is_none_or(|o| o.state.get("cannot_add_items").copied().unwrap_or(0) == 0),
         }
     });
+    // PARAGON_GUI_FAKE_LOOT: a chest of two items and a backpack of two, for looking at the loot panel without a world.
+    if std::env::var_os("PARAGON_GUI_FAKE_LOOT").is_some() && tree.container.is_none() {
+        let item = |id: u32, name: &str, icon: &str| crate::gui_tree::ItemView {
+            id,
+            tag: name.to_owned(),
+            name: name.to_owned(),
+            icon: icon.to_owned(),
+            base_item: 29,
+            stack: 1,
+            ..Default::default()
+        };
+        tree.container = Some(crate::gui_tree::ContainerView {
+            id: 1,
+            tag: "chest".into(),
+            name: "Chest".into(),
+            items: vec![item(10, "Shaper's Amulet", "ico_amulet"), item(11, "Belt", "ico_belt")],
+            can_add: true,
+        });
+    }
     tree.backpack = (w.backpack(w.party()).len(), paragon_script::BACKPACK_MAX);
-    tree.backpack_items = if tree.container.is_some() {
+    tree.backpack_items = if std::env::var_os("PARAGON_GUI_FAKE_LOOT").is_some() {
+        (0..9)
+            .map(|i| crate::gui_tree::ItemView {
+                id: 100 + i,
+                name: format!("Item {i}"),
+                icon: "ico_amulet".into(),
+                base_item: 29,
+                stack: 1,
+                ..Default::default()
+            })
+            .collect()
+    } else if tree.container.is_some() {
         w.backpack(w.party())
             .iter()
             .filter_map(|&i| item_view(w, &install.0, &talks, &mut item_names, i))
@@ -909,7 +944,10 @@ fn drive(
                     }
                     let file = url.rsplit('/').next().unwrap_or("");
                     let bytes = install.read(&file.replace(".swf", ".gfx")).ok()?;
-                    gfx::to_swf(&bytes, &mut |_| None).ok().map(|(s, _)| s)
+                    // A movie loaded into a movie (the fonts', the book under the inventory's pages): its pictures resolved too.
+                    gfx::to_swf(&bytes, &mut |n| pictures.borrow_mut().image(n))
+                        .ok()
+                        .map(|(s, _)| s)
                 });
                 let hook = Hook {
                     install: index.clone(),
@@ -1001,6 +1039,31 @@ fn drive(
         tree.0.lock().unwrap().resolution = size;
         // (The tree is locked per lookup: the callbacks the batch runs ask the hook for more.)
         gui.pump_tokens(&mut |path| tree.0.lock().unwrap().get(path));
+        // The inventory's pages blend (multiply) with the book they are read in, which the game draws under them as another
+        // scene: here the book's movie is loaded into the inventory's own, under everything, so the blend finds it.
+        if movie.name == "inventory" {
+            if movie.book.is_none() {
+                movie.book = Some(movie.elapsed);
+                gui.invoke(
+                    "_root",
+                    "createEmptyMovieClip",
+                    &[ExternalValue::String("daoBook".into()), ExternalValue::Number(-16384.0)],
+                );
+                gui.invoke(
+                    "_root.daoBook",
+                    "loadMovie",
+                    &[ExternalValue::String("bookback.swf".into())],
+                );
+            } else if !movie.book_begun && movie.book.is_some_and(|at| movie.elapsed - at > 1.0) {
+                movie.book_begun = true;
+                // Its own root, so what it does to `_root` (a jump to its intro) is to itself.
+                gui.set_variable("_root.daoBook._lockroot", ExternalValue::Bool(true));
+                gui.invoke("_root.daoBook", "StartSceneFromGame", &[]);
+                // `GUIBookback.ShowBlack` is 0: the black backing is hidden (its observer is made by an init function that
+                // runs as the clip is made, which a movie loaded in has been before it is started).
+                gui.set_variable("_root.daoBook.Background_mc._visible", ExternalValue::Bool(false));
+            }
+        }
         // The conversation movie is told when a line's voice ends (`Conversation.OnNPCLineFinished`, the engine's call from
         // the dialogue mode): with subtitles at 0 it shows a voiced line's text, if replies are to come, 5 s after.
         if movie.name == "conversation" {
