@@ -1103,6 +1103,12 @@ fn prepare(
             if x.kind_type != ANIMATION {
                 continue;
             }
+            // An animation action naming none plays nothing (pre440cs_ogre's player_placeholder has
+            // one, its start 1e10 and its speed NaN).
+            if x.animation.is_empty() {
+                debug!("cutscene {}: actor {i}'s action {n} names no animation", playing.name);
+                continue;
+            }
             match install.0.tree_node_clip(&tree, &x.animation) {
                 Some(file) => {
                     if let Some(node) = node_of(file, &mut graph) {
