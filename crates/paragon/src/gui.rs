@@ -106,6 +106,9 @@ impl Plugin for GuiPlugin {
         if self.0.iter().any(|m| m == "quickbar") {
             app.insert_resource(crate::hud::RealHud);
         }
+        if self.0.iter().any(|m| m == "conversation") {
+            app.insert_resource(crate::dialogue::RealConversation);
+        }
         if let Some(render) = app.get_sub_app_mut(RenderApp) {
             render
                 .insert_resource(shared)
@@ -203,7 +206,8 @@ struct Movie {
 
 /// Movies that are always up over the game: the wheel and the keys are the game's while only these are shown, the front
 /// movie's (the engine's: "the front movie only") when a screen is up.
-const HUD: [&str; 8] = [
+const HUD: [&str; 9] = [
+    "conversation",
     "quickbar",
     "portraits",
     "minimap",
@@ -268,6 +272,9 @@ fn refresh_tree(
     mut layout: ResMut<QuickLayout>,
     mut area_names: Local<(String, String)>,
     portraits: Res<crate::gui_portrait::PortraitNames>,
+    dialogue: Res<crate::dialogue::Dialogue>,
+    held: Res<crate::dialogue::RepliesHeld>,
+    cutscenes: Res<crate::cutscene::Cutscenes>,
 ) {
     let w = &world.0;
     let mut tree = tree.0.lock().unwrap();
@@ -297,6 +304,9 @@ fn refresh_tree(
         *area_names = (area.tag.to_ascii_lowercase(), name);
     }
     tree.area = area_names.1.clone();
+    tree.game_mode = w.interface.game_mode;
+    tree.conversation = dialogue.shown(&talks, held.0);
+    tree.subtitle = cutscenes.subtitle().and_then(|id| talks.string(id)).unwrap_or_default();
     // PARAGON_GUI_TEXT=<text, with \r and \n written out>: the fixed tooltip's text, for looking at how a movie draws one.
     if let Ok(text) = std::env::var("PARAGON_GUI_TEXT") {
         tree.written
@@ -958,6 +968,8 @@ fn actions(
     selected: Res<crate::hud::Selected>,
     mut layout: ResMut<QuickLayout>,
     mut world: ResMut<ScriptWorld>,
+    mut input: ResMut<crate::dialogue::DialogueInput>,
+    dialogue: Res<crate::dialogue::Dialogue>,
 ) {
     let taken: Vec<String> = std::mem::take(&mut *messages.0.lock().unwrap());
     for message in taken {
@@ -971,6 +983,12 @@ fn actions(
                 .and_then(|c| c.number())
                 == Some(1.0);
             crate::hud::use_ability(&mut world, ability, &format!("ability {ability}"), on_self, selected.0);
+        } else if let Some(n) = message
+            .strip_prefix("Conversation.SelectResponse ")
+            .and_then(|n| n.trim().parse::<usize>().ok())
+        {
+            // A reply by its index, or the continue (0) of a line that has none: a skip as Space is.
+            input.0 = Some(if dialogue.reply_count() == 0 { 0 } else { n + 1 });
         } else if let Some(args) = message.strip_prefix("GUI.SelectedChar.SetQuickslot ") {
             // "<creature> <slot> <ability> [<item tag> <template>]": the slot now holds the ability (0 empties it).
             let n: Vec<i32> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();

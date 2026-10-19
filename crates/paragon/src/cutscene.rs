@@ -126,6 +126,17 @@ pub struct Cutscenes {
     pub skip: bool,
 }
 
+impl Cutscenes {
+    /// The string reference of the subtitle a script's cutscene shows now.
+    #[cfg(feature = "gui")]
+    pub fn subtitle(&self) -> Option<u32> {
+        self.playing
+            .as_ref()
+            .filter(|p| p.line.is_none())
+            .and_then(|p| p.subtitle)
+    }
+}
+
 /// A conversation's line a cut plays for: the conversation's file and the line's index.
 type LineKey = (String, u32);
 
@@ -1228,9 +1239,11 @@ fn show_subtitle(
     mut text: Query<&mut Text, With<Subtitle>>,
     mut bars: Query<(&mut Visibility, &mut Node), With<Letterbox>>,
     mut shown: Local<Option<u32>>,
+    real: Option<Res<crate::dialogue::RealConversation>>,
 ) {
     let script = cutscenes.playing.as_ref().filter(|p| p.line.is_none());
-    let barred = if script.is_some() || dialogue.is_playing() {
+    // The conversation movie draws the bars and the subtitle itself (it reads `Cutscene.SubtitleText`).
+    let barred = if real.is_none() && (script.is_some() || dialogue.is_playing()) {
         Visibility::Inherited
     } else {
         Visibility::Hidden
@@ -1249,7 +1262,7 @@ fn show_subtitle(
             node.height = height;
         }
     }
-    let wanted = script.and_then(|p| p.subtitle);
+    let wanted = script.and_then(|p| p.subtitle).filter(|_| real.is_none());
     if *shown == wanted {
         return;
     }

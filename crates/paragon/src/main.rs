@@ -178,7 +178,7 @@ fn main() -> AppExit {
         let movies = movie
             .split(',')
             .flat_map(|m| match m.trim() {
-                "hud" => ["quickbar", "portraits", "minimap", "navbar", "tooltips"]
+                "hud" => ["quickbar", "portraits", "minimap", "navbar", "conversation", "tooltips"]
                     .map(str::to_owned)
                     .to_vec(),
                 other => vec![other.to_owned()],

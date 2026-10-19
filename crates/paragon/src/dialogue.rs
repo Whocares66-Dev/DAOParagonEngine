@@ -153,6 +153,33 @@ impl Dialogue {
         Some((playing.file.clone(), playing.line, l, playing.owner))
     }
 
+    /// What the conversation movie shows (`gui_tree::ConversationView`): the NPC line's text, the replies offered with their
+    /// icons (an empty text for a lone continue), whether they are offered yet (not while the line's cut holds them back).
+    #[cfg(feature = "gui")]
+    pub fn shown(&self, talks: &Talks, held: bool) -> Option<crate::gui_tree::ConversationView> {
+        let playing = self.0.as_ref()?;
+        let npc = line(&playing.conversation, playing.line)?;
+        let offered = playing.offered && !held;
+        Some(crate::gui_tree::ConversationView {
+            line: talks.text(npc.text),
+            responses: playing
+                .replies
+                .iter()
+                .filter(|_| offered)
+                .filter_map(|r| line(&playing.conversation, *r))
+                .map(|l| (talks.text(l.text), l.icon))
+                .collect(),
+            ready: offered,
+            has_voice: playing.voice_until.is_some(),
+        })
+    }
+
+    /// How many replies the line offers (a skip is `0` to `DialogueInput`, a reply its number from 1).
+    #[cfg(feature = "gui")]
+    pub fn reply_count(&self) -> usize {
+        self.0.as_ref().map_or(0, |p| p.replies.len())
+    }
+
     /// Who speaks, the line, and the replies offered, as shown.
     pub fn view(&self, talks: &mut Talks) -> Option<(String, String, Vec<String>)> {
         let playing = self.0.as_ref()?;
@@ -231,6 +258,11 @@ pub struct StartConversation {
 
 #[derive(Component)]
 struct DialogueText;
+
+/// Present when the game's conversation movie is played: the placeholder's text is not drawn.
+#[derive(Resource)]
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
+pub struct RealConversation;
 
 /// How near the hero must be to a bark's speaker for its line to show (and its voice to play).
 const BARK_RANGE: f32 = 35.0;
@@ -964,8 +996,12 @@ fn show(
     talks: Res<Talks>,
     world: Res<ScriptWorld>,
     held: Res<RepliesHeld>,
+    real: Option<Res<RealConversation>>,
     mut text: Query<(&mut Text, &mut BackgroundColor), With<DialogueText>>,
 ) {
+    if real.is_some() {
+        return;
+    }
     let Ok((mut text, mut back)) = text.single_mut() else {
         return;
     };

@@ -34,8 +34,24 @@ pub struct Slot {
     pub unusable: bool,
 }
 
+/// The conversation shown, as the movie reads it (`Conversation.*`): the NPC line, the replies with their icons, whether the
+/// replies are offered yet.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ConversationView {
+    pub line: String,
+    /// Each reply's text (empty for a lone "continue") and icon (0 none).
+    pub responses: Vec<(String, i32)>,
+    pub ready: bool,
+    pub has_voice: bool,
+}
+
 #[derive(Default)]
 pub struct Tree {
+    /// `GameModeController.CurrentGameMode`: the game's `GM_*` (0 explore, 4 conversation, 5 cutscene).
+    pub game_mode: i32,
+    pub conversation: Option<ConversationView>,
+    /// `Cutscene.SubtitleText`: what a script's cutscene says now.
+    pub subtitle: String,
     pub members: Vec<Member>,
     /// The member whose screen it is (`GUI.SelectedChar`), an index into `members`.
     pub selected: usize,
@@ -83,10 +99,35 @@ impl Tree {
             "GUI" if rest.first() == Some(&"SelectedChar") => self.member(self.selected, &rest[1..]),
             "SelectedChar" => self.member(self.selected, rest),
             "GameModeController" => match rest {
-                // GM_EXPLORE.
-                ["CurrentGameMode"] => Some("0".into()),
+                ["CurrentGameMode"] => Some(self.game_mode.to_string()),
                 _ => None,
             },
+            "Cutscene" => match rest {
+                ["SubtitleText"] => Some(self.subtitle.clone()),
+                _ => None,
+            },
+            "Conversation" => {
+                let c = self.conversation.as_ref();
+                match rest {
+                    ["NPCLine"] => Some(c.map_or_else(String::new, |c| c.line.clone())),
+                    // The container's notice: its string form (changes with what it holds).
+                    ["Responses"] => Some(c.map_or_else(String::new, |c| {
+                        c.responses
+                            .iter()
+                            .map(|(t, i)| format!("{i}:{t}"))
+                            .collect::<Vec<_>>()
+                            .join(
+                                "
+",
+                            )
+                    })),
+                    ["Responses", n, "Text"] => c?.responses.get(n.parse::<usize>().ok()?).map(|r| r.0.clone()),
+                    ["Responses", n, "Icon"] => c?.responses.get(n.parse::<usize>().ok()?).map(|r| r.1.to_string()),
+                    ["ResponsesReady"] => Some(u8::from(c.is_some_and(|c| c.ready)).to_string()),
+                    ["HasVO"] => Some(u8::from(c.is_some_and(|c| c.has_voice)).to_string()),
+                    _ => None,
+                }
+            }
             "Scaleform" => match rest {
                 ["Platform"] => Some("PC".into()),
                 ["IsMac"] => Some("0".into()),
@@ -97,6 +138,8 @@ impl Tree {
             "ClientOptions" => match rest {
                 ["VideoOptions", "ResolutionWidth"] => Some(self.resolution.0.to_string()),
                 ["VideoOptions", "ResolutionHeight"] => Some(self.resolution.1.to_string()),
+                // Subtitles: on (the options' level above none).
+                ["GameOptions", "SubtitlesLevel"] => Some("1".into()),
                 _ => None,
             },
             // The keys the game starts with (its default mappings): the quickslots 1 to 9 and 0, and a few screens.
@@ -191,6 +234,7 @@ impl Tree {
         match path {
             "Party.Members" => self.members.len(),
             "Party.Summons" | "Party.PoolMembers" | "Party.Approval" => 0,
+            "Conversation.Responses" => self.conversation.as_ref().map_or(0, |c| c.responses.len()),
             "GUI.SelectedChar.EffectList" | "SelectedChar.EffectList" => 0,
             _ => 0,
         }
