@@ -885,14 +885,9 @@ impl Host for Hook {
             "ReplaceDesignerTags" => {
                 let text = self.tree.lock().unwrap().replace_designer_tags(args, &self.tags);
                 self.log(format!("ReplaceDesignerTags {args:?} -> {text:?}"));
-                // The tooltips' header rule is an `<img>` in the text (FloatingTooltip.as: HTML_HEADER_CLOSE), which Scaleform lays
-                // out as a picture and Ruffle lays out as a box that sets every later line over the one before: the picture
-                // is left out here, the two line feeds round it keep the header apart from the text.
-                let mut text = text;
-                while let Some(start) = text.find("<img ") {
-                    let Some(end) = text[start..].find("/>") else { break };
-                    text.replace_range(start..start + end + 2, "");
-                }
+                // The `<img>` the tooltips' header ends with (FloatingTooltip.as: HTML_HEADER_CLOSE) stays: Paragon's Ruffle (the
+                // fork Whocares66-Dev/ruffle, branch paragon-gfx-img: ea24ef78 and one commit) lays it out in the line as
+                // Scaleform does (#73).
                 Some(ExternalValue::String(text).into())
             }
             // "<decimals> <number>": the number with that many decimals; what is not a number is 0.
