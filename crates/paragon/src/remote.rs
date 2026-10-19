@@ -886,8 +886,9 @@ fn immortal(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     Ok(json!({ "object": object, "immortal": value }))
 }
 
-/// sf-valor, debug: a plot's flag set as a conversation's action sets it (the plot's script told
-/// first), the hero its owner: `{plot, flag, value}`, the plot by name or GUID.
+/// sf-valor, debug: a plot's flag read, or with `value` set as a conversation's action sets it (the
+/// plot's script told first), the hero its owner: `{plot, flag, value?}`, the plot by name or GUID.
+/// Answers the flag's value and whether it was set.
 fn plot(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let name = param(&params, "plot")
         .and_then(Value::as_str)
@@ -896,25 +897,33 @@ fn plot(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let flag = param(&params, "flag")
         .and_then(Value::as_i64)
         .ok_or_else(|| bad("plot wants a flag"))? as i32;
-    let value = param(&params, "value").and_then(Value::as_bool).unwrap_or(true);
+    // With no `value` the flag is read (a defined flag asks its plot's script, as GetPlotFlag does); with one it
+    // is set (paragon-agent-2, 2026-10-19: a call meant as a read used to set the flag).
+    let value = param(&params, "value").and_then(Value::as_bool);
     let install = world.resource::<crate::level::Install>().0.clone();
-    world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
+    let now = world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
         world.resource_scope(|world, talks: Mut<Talks>| {
             let mut script = world.resource_mut::<ScriptWorld>();
             let hero = script.0.hero();
-            crate::scripting::set_plot_flag(
-                &mut script,
-                &install,
-                &mut cache,
-                Some(&talks),
-                &name,
-                flag,
-                value,
-                hero,
-            );
+            match value {
+                Some(value) => {
+                    crate::scripting::set_plot_flag(
+                        &mut script,
+                        &install,
+                        &mut cache,
+                        Some(&talks),
+                        &name,
+                        flag,
+                        value,
+                        hero,
+                    );
+                    value
+                }
+                None => crate::scripting::plot_flag(&mut script, &install, &mut cache, Some(&talks), &name, flag, hero),
+            }
         })
     });
-    Ok(json!({ "plot": name, "flag": flag, "value": value }))
+    Ok(json!({ "plot": name, "flag": flag, "value": now, "set": value.is_some() }))
 }
 
 /// The loot panel's buttons (`paragon_script::acquire_all_items`, `acquire_item`, `container_acquire_item`):
