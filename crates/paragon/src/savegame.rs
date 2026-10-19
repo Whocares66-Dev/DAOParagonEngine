@@ -616,7 +616,7 @@ pub fn load_game(world: &mut bevy::ecs::world::World, name: &str) -> Result<Stri
     }
     let script = world_from_save(&game, &install, &save);
     world.insert_resource(crate::scripting::ScriptWorld(script));
-    world.insert_resource(crate::level::AreaObjects::default());
+    world.insert_resource(crate::level::ShownArea::default());
     world.insert_resource(ModuleLoaded {
         sent: false,
         from_save: true,
@@ -666,11 +666,11 @@ pub fn load_game(world: &mut bevy::ecs::world::World, name: &str) -> Result<Stri
 /// load event has run.
 pub const GM_LOADING: i32 = 9;
 
-/// A load that has run its events leaves mode 9 (the engine's loading state ends when the area's
-/// POSTLOADEXIT, 43, has been handled; an area entered by a transition does not enter the mode here yet).
+/// A load or a transition that has run its area events (AREALOAD_SPECIAL, PRELOADEXIT and POSTLOADEXIT, 40 to 43)
+/// leaves mode 9 (the engine's loading state ends when the area's POSTLOADEXIT has been handled).
 pub fn end_loading(mut world: ResMut<crate::scripting::ScriptWorld>) {
     let w = &mut world.0;
-    if w.interface.game_mode == GM_LOADING && !(41..=43).any(|kind| w.has_queued(kind)) {
+    if w.interface.game_mode == GM_LOADING && !(38..=43).any(|kind| w.has_queued(kind)) {
         w.set_game_mode(0, true);
         info!("load: the area's load events have run, game mode 9 left");
     }
@@ -724,19 +724,15 @@ pub fn leave_area(world: &mut bevy::ecs::world::World) -> Option<String> {
             })
             .collect();
         gone.sort_unstable();
-        for id in &gone {
-            w.destroy(*id);
-        }
-        w.destroy(area);
+        let count = gone.len();
+        gone.push(area);
+        w.unload(&gone);
         info!(
             "area {tag} left: {created} creatures and {placeables} placeables written to the save tree, {} objects let go",
-            gone.len()
+            count
         );
         tag
     };
-    if let Some(mut objects) = world.get_resource_mut::<crate::level::AreaObjects>() {
-        objects.0.remove(&tag.to_ascii_lowercase());
-    }
     world.insert_resource(tree);
     Some(tag)
 }

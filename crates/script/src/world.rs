@@ -744,6 +744,31 @@ impl World {
         self.queue.push((self.queued, to, queued));
     }
 
+    /// An area's objects let go (the party left it; the host wrote them to the save tree first): destroyed with what they
+    /// hold. The queue is left alone, as the engine's is (lib-agent-2): AIMaster's one global queue (app+0x1AC) is
+    /// neither purged nor saved by an area swap (0x00683C80 writes no events); an event is delivered by target id,
+    /// and ProcessEvent (0x0064A8C0) frees it silently when no object answers (0x0064A9B5, `dispatch`). So one not
+    /// yet due reaches the object rebuilt under the same id, and one that falls due while the object is absent is
+    /// dropped. A creator is never resolved, only passed through. The perception lists keep the dead ids until the
+    /// perceiver's next update drops them by lookup (perception.rs). What the host keeps by object id (the
+    /// not-yet-delivered CREATURE_SPAWN_DEAD, path blockers, the additive animations, the walkers' motion) is
+    /// dropped here, and the melee rings: released when the attacker's command ends (0x006A3610, 0x007CC060), here
+    /// at once (inferred for a destroyed creature's commands hard-cleared).
+    pub fn unload(&mut self, ids: &[u32]) {
+        let gone: std::collections::HashSet<u32> = ids.iter().copied().collect();
+        for id in ids {
+            self.destroy(*id);
+        }
+        self.spawn_dead_pending.retain(|o| !gone.contains(o));
+        self.path_blockers.retain(|k, v| !gone.contains(k) && !gone.contains(v));
+        self.additive_animations.retain(|(o, _)| !gone.contains(o));
+        self.deactivated_at_end.retain(|o, _| !gone.contains(o));
+        self.party_state.motion.retain(|o, _| !gone.contains(o));
+        for id in ids {
+            self.melee.forget(*id);
+        }
+    }
+
     /// Whether an event of this kind waits in the queue (a load ends its game mode when its last event has run).
     pub fn has_queued(&self, kind: i32) -> bool {
         self.queue.iter().any(|(_, _, q)| q.event.kind == kind)
@@ -839,8 +864,8 @@ impl World {
     /// of the new list, 0x006FABB0, and deletes the old list's, 0x006FBEE0, each object and area
     /// leaving the index as it goes: checked for areas and creatures), and what outlives a swap:
     /// the party pool's creatures and the items they hold (dev/PARTY.md, "A list swap"), and the
-    /// module. Paragon never unloads an area (transition.rs), so the index is this filter over
-    /// every object: `in_index`. Host departure: the exe builds every area of the list at the
+    /// module. Paragon unloads an area when the party leaves it (`unload`), so the index is this filter over
+    /// the objects left: `in_index`. Host departure: the exe builds every area of the list at the
     /// swap, Paragon an area only when it is entered, so an object of an area of the current list
     /// not entered yet is not found until it is. Where no list is known (`current_list` none: a
     /// level shown alone, the tests) every object is searched.

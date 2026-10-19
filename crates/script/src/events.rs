@@ -133,6 +133,11 @@ pub fn dispatch(world: &mut World, scripts: &mut dyn Scripts, data: Option<&dyn 
             break;
         };
         let kind = queued.event.kind;
+        // ProcessEvent (0x0064A8C0) resolves the target by id (0x005D5840) and, if no object answers, frees the event
+        // silently (0x0064A9B5): an event for a destroyed object, or for one of an area let go, is dropped here.
+        if world.get(target).is_none() {
+            continue;
+        }
         // A spawning creature's template abilities give their passives first, as the engine's
         // template load does before the spawn (properties.rs, `sync_passives`).
         if kind == SPAWN {
@@ -209,4 +214,72 @@ fn run_logged(
     let result = run_event(&mut functions, &script, runner, event);
     done.log.append(&mut functions.log);
     done.ran.push((name.to_owned(), runner, kind, result));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::machine::{Op, Script};
+    use crate::world::ObjectType;
+    use std::collections::HashMap;
+
+    struct Table(HashMap<String, Arc<Script>>);
+
+    impl Scripts for Table {
+        fn load(&mut self, name: &str) -> Option<Arc<Script>> {
+            self.0.get(name).cloned()
+        }
+    }
+
+    fn table() -> Table {
+        Table(
+            [("rec".to_owned(), Arc::new(Script::assemble("rec", vec![Op::Retn])))]
+                .into_iter()
+                .collect(),
+        )
+    }
+
+    fn delayed(target: u32, at: f64) -> Queued {
+        let mut event = EventData::new(100);
+        event.target = target;
+        Queued {
+            at,
+            event,
+            script: None,
+        }
+    }
+
+    /// The fate of events queued for a creature of an area the party leaves and comes back to, as the engine's queue
+    /// treats them (0x0064A8C0, 0x0064A9B5): neither purged nor saved by the swap. One that falls due while the
+    /// creature is absent is dropped at delivery, with nothing run on the missing object; one not yet due when the
+    /// creature is rebuilt under its saved id reaches the rebuilt creature. Nothing panics.
+    #[test]
+    fn an_event_for_an_unloaded_creature_reaches_the_rebuilt_one_unless_due_while_absent() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", 0, [0.0; 3]);
+        let c = world.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+        world.get_mut(c).unwrap().script = "rec".into();
+        // One falls due at 5 s, while the creature is away; one at 20 s, after it is back.
+        world.queue(delayed(c, 5.0));
+        world.queue(delayed(c, 20.0));
+        world.unload(&[c, area]);
+        assert_eq!(world.waiting(), 2, "the area swap does not touch the queue");
+        world.now = 10.0;
+        assert!(dispatch(&mut world, &mut table(), None).ran.is_empty());
+        assert_eq!(
+            world.waiting(),
+            1,
+            "the one due while absent is dropped, the later kept"
+        );
+        // Back: the same ids, built from the save tree.
+        let area = world.add_as(Some(area), ObjectType::Area, "a", "a", 0, [0.0; 3]);
+        let again = world.add_as(Some(c), ObjectType::Creature, "c", "c", area, [0.0; 3]);
+        assert_eq!(again, c);
+        world.get_mut(again).unwrap().script = "rec".into();
+        world.now = 25.0;
+        let done = dispatch(&mut world, &mut table(), None);
+        assert_eq!(done.ran.len(), 1, "the later event reaches the rebuilt creature");
+        assert_eq!((done.ran[0].1, done.ran[0].2), (c, 100));
+        assert_eq!(world.waiting(), 0);
+    }
 }

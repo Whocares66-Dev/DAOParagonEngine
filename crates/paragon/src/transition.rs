@@ -4,10 +4,9 @@
 //! creature at the waypoint, and its load events (ENTER, AREALOAD_PRELOADEXIT and POSTLOADEXIT;
 //! the module's own are sent only with the first area).
 //!
-//! The objects of the area left stay in the script world, no longer drawn, so that it is as it was
-//! when entered again: the game keeps the areas of the campaign's area list loaded (the .cif's
-//! area tree, its lists' shared archives) and lets a list go when the party moves to another. That
-//! letting go is not done yet: nothing is ever unloaded.
+//! The area left is written into the save tree and its objects let go (savegame::leave_area); the area entered is
+//! built from the tree's struct under the same ids, or from its templates the first time (savegame.rs). The game builds
+//! it in mode 9 (Loading), which ends with its last load event.
 
 use crate::level::{AreaToShow, Install, LevelBounds, LevelName, LevelRoot, StartAt};
 use crate::scripting::ScriptWorld;
@@ -20,7 +19,7 @@ impl Plugin for TransitionPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<StartAt>()
             .init_resource::<crate::level::ModuleLoaded>()
-            .init_resource::<crate::level::AreaObjects>()
+            .init_resource::<crate::level::ShownArea>()
             .init_resource::<crate::savegame::SaveTree>()
             .add_systems(Last, change_area)
             .add_systems(
@@ -81,6 +80,12 @@ fn change_area(world: &mut World) {
     // entered is built from the tree's struct for it, under the ids it had, when there is one (0x0068B1B0), else
     // from its templates.
     crate::savegame::leave_area(world);
+    // The engine builds the area in mode 9 (Loading), the mode in which a placed creature is not snapped to the ground
+    // (0x006B5F76); it ends with the area's last load event (savegame::end_loading).
+    world
+        .resource_mut::<ScriptWorld>()
+        .0
+        .set_game_mode(crate::savegame::GM_LOADING, true);
     if let Some(saved) = world.resource::<crate::savegame::SaveTree>().area(&area.tag) {
         crate::savegame::overlay_area(&mut area, &saved);
         info!("area {} built from the save tree", area.tag);

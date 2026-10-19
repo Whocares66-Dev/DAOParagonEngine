@@ -128,6 +128,12 @@ pub struct Rings {
 }
 
 impl Rings {
+    /// An object gone from the world: its own ring, and every place it held on others.
+    pub fn forget(&mut self, object: u32) {
+        self.by_target.remove(&object);
+        self.release(object, None);
+    }
+
     /// Lets go of every place the attacker holds, or only on `target`'s ring.
     pub fn release(&mut self, attacker: u32, target: Option<u32>) {
         for (t, ring) in &mut self.by_target {
