@@ -25,6 +25,7 @@ use bevy::render::renderer::{RenderAdapter, RenderDevice, RenderInstance, Render
 use bevy::render::texture::GpuImage;
 use bevy::render::{ExtractSchedule, Render, RenderApp, RenderSystems};
 use bevy::window::PrimaryWindow;
+use daolib_sys::Gff3;
 use paragon_gui::atlas::Atlases;
 use paragon_gui::gfx;
 use paragon_gui::player::{Control, Device, ExternalValue, Gui, Host, InitValue, Reply};
@@ -265,14 +266,37 @@ fn refresh_tree(
     talks: Res<Talks>,
     mut cache: Local<std::collections::HashMap<i32, Slot>>,
     mut layout: ResMut<QuickLayout>,
+    mut area_names: Local<(String, String)>,
     portraits: Res<crate::gui_portrait::PortraitNames>,
 ) {
     let w = &world.0;
     let mut tree = tree.0.lock().unwrap();
     tree.hero = w.hero();
-    if let Some(area) = w.get(w.get(w.hero()).map_or(0, |h| h.area)) {
-        tree.area = area.strings.get("name").cloned().unwrap_or_else(|| area.tag.clone());
+    // The area's display name: the .are's own Name field, a strref in the talk table (lib-agent-2); -1, 0 or a failed
+    // lookup is "", with no fallback to the tag.
+    // (A level shown alone has the hero in no area: the last one made is the area shown.)
+    let hero_area = w.get(w.get(w.hero()).map_or(0, |h| h.area));
+    let area = hero_area.or_else(|| {
+        w.ids()
+            .into_iter()
+            .rev()
+            .find_map(|id| w.get(id).filter(|o| o.kind == paragon_script::ObjectType::Area))
+    });
+    if let Some(area) = area
+        && area_names.0 != area.tag.to_ascii_lowercase()
+    {
+        let name = install
+            .0
+            .read(&format!("{}.are", area.tag.to_ascii_lowercase()))
+            .ok()
+            .and_then(|b| Gff3::parse(&b).ok())
+            .and_then(|g| g.strref("Name"))
+            .filter(|id| *id > 0)
+            .and_then(|id| talks.string(id))
+            .unwrap_or_default();
+        *area_names = (area.tag.to_ascii_lowercase(), name);
     }
+    tree.area = area_names.1.clone();
     let ids = paragon_script::members_in_order(w);
     tree.members = ids
         .iter()

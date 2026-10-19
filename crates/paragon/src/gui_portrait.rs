@@ -11,19 +11,20 @@
 //! (the table's Tag row, else the Default row) into a 146 by 146 image, which is read back once the frame has drawn and
 //! kept as a picture the movie's `img://` finds by that name. The camera: 10 degrees of view, three times the row's
 //! distance from the head, turned by the row's rotation and pitch from the way the creature faces, the Z and X adjusts
-//! moving camera and aim together in metres, near 0.15 and far 40. The figure is drawn in Bevy's stand-in materials
-//! (the game's are not drawn for a second view of another format) under a light of its own; the engine's portrait light
-//! rig is not reproduced. It is made again when a cutscene or a conversation ends (they turn the head), as the engine
+//! moving camera and aim together in metres, near 0.15 and far 40. The figure is drawn in the game's own character
+//! materials (the area's lighting in them replaced for the picture by a key light and an ambient of ours; the engine's
+//! portrait light rig, and the table's light columns, are not reproduced). PlaceCamera reads only the head node's place
+//! and turns the clone by the rotation (lib-agent-2), so the face is as the body faces. It is made again when a cutscene or a conversation ends (they turn the head), as the engine
 //! does when a model is rebuilt.
 //!
 //! Inferred, not read: the clear (transparent), the light, which way a positive rotation turns the camera and a pitch's
-//! sign. Not done: a creature with no head node (a row from the root), the table's light columns, DAOTurnBased's
-//! per-kind framing table, and the hero's own head, which the loader's morphs build a quarter turned from its body (the
-//! picture of the hero shows it in profile).
+//! sign. Not done: a creature with no head node (a row from the root), DAOTurnBased's per-kind framing table, and
+//! which of the X and Z adjusts is which (unsettled against the game).
 
 use crate::gui_tree::Tree;
 use crate::level::Install;
-use crate::render_path::PathMaterials;
+use crate::material::{DaoCharacter, DaoCharacterParams};
+use crate::render_path::{PathMaterials, Vanilla};
 use crate::scripting::ScriptObject;
 use bevy::camera::RenderTarget;
 use bevy::camera::visibility::RenderLayers;
@@ -71,7 +72,8 @@ struct Current {
     figure: Entity,
     pose: Pose,
     light: Entity,
-    swapped: Vec<(Entity, PathMaterials)>,
+    /// The figure's character materials as they were, put back when the picture is made.
+    saved: Vec<(Handle<DaoCharacter>, DaoCharacterParams)>,
     shown: Visibility,
     image: Handle<Image>,
     frames: u32,
@@ -167,7 +169,28 @@ fn ask(
     cutscenes: Res<crate::cutscene::Cutscenes>,
     dialogue: Res<crate::dialogue::Dialogue>,
     mut busy: Local<bool>,
+    objects: Query<(Entity, &ScriptObject)>,
+    children: Query<&Children>,
+    meshes: Query<(), With<Mesh3d>>,
+    mut figures: Local<HashMap<u32, (Entity, usize)>>,
 ) {
+    // A model rebuilt (the figure made again, its meshes made again: an appearance or equipment change) is photographed
+    // again, as the engine does at the end of a model rebuild.
+    for (entity, object) in &objects {
+        let count = children
+            .iter_descendants(entity)
+            .filter(|d| meshes.get(*d).is_ok())
+            .count();
+        if count == 0 {
+            continue;
+        }
+        match figures.insert(object.0, (entity, count)) {
+            Some(before) if before != (entity, count) => {
+                studio.asked.remove(&object.0);
+            }
+            _ => {}
+        }
+    }
     // A cutscene or a conversation poses the figure (its head turned to the speaker): when it ends the pictures are made
     // again, as the engine does when a model is rebuilt.
     let now = cutscenes.playing.is_some() || dialogue.is_playing();
@@ -208,6 +231,7 @@ struct Figures<'w, 's> {
     path_materials: Query<'w, 's, &'static PathMaterials>,
     layered: Query<'w, 's, &'static RenderLayers>,
     visible: Query<'w, 's, &'static bevy::camera::visibility::VisibleEntities>,
+    characters: ResMut<'w, Assets<DaoCharacter>>,
 }
 
 /// The studio: one portrait at a time, a camera for a few frames, then the readback.
@@ -233,6 +257,7 @@ fn make(
         path_materials,
         layered,
         visible,
+        mut characters,
     } = figures;
     // A finished picture: registered under a new name, which is the token.
     let finished: Vec<(u32, Vec<u8>)> = std::mem::take(&mut *studio.done.lock().unwrap());
@@ -272,10 +297,9 @@ fn make(
                 *v = c.shown;
             }
             commands.entity(c.light).despawn();
-            // The figure's materials back as the render path has them (re-added, so the path puts them on).
-            for (entity, materials) in c.swapped {
-                if let Ok(mut entity) = commands.get_entity(entity) {
-                    entity.remove::<PathMaterials>().insert(materials);
+            for (handle, params) in c.saved {
+                if let Some(mut material) = characters.get_mut(&handle) {
+                    material.params = params;
                 }
             }
         }
@@ -289,7 +313,7 @@ fn make(
             && root != current.figure
         {
             current.figure = root;
-            current.swapped.clear();
+            current.saved.clear();
             current.frames = 0;
             current.shown = visibilities.get(root).map_or(Visibility::Inherited, |v| *v);
         }
@@ -304,15 +328,19 @@ fn make(
                 *t = Transform::from_translation(a.target + a.direction * 2.0 + a.up).looking_at(a.target, a.up);
             }
         }
-        dress(
-            &mut commands,
-            current.figure,
-            &children,
-            &meshes,
-            &path_materials,
-            &layered,
-            &mut current.swapped,
-        );
+        if let Some(a) = aim(current.figure, &current.pose, &children, &named, &transforms) {
+            dress(
+                &mut commands,
+                current.figure,
+                &children,
+                &meshes,
+                &path_materials,
+                &layered,
+                &mut characters,
+                &a,
+                &mut current.saved,
+            );
+        }
         current.frames += 1;
         if current.frames == 100 {
             let total = children
@@ -324,8 +352,8 @@ fn make(
                 .filter(|d| layered.get(*d).is_ok())
                 .count();
             debug!(
-                "portrait: the figure has {total} meshes, {on_layer} on the layer, {} swapped",
-                current.swapped.len()
+                "portrait: the figure has {total} meshes, {on_layer} on the layer, {} character materials lit",
+                current.saved.len()
             );
             debug!(
                 "portrait: the camera sees {} meshes",
@@ -369,9 +397,14 @@ fn make(
         return;
     };
     studio.queue.remove(0);
-    // The figure is on the camera's layer too, and drawn in the stand-in (Bevy's) materials for the picture: the game's
-    // own materials are not drawn for a second view of another format.
-    let mut swapped = Vec::new();
+    // The figure is on the camera's layer too, and its character materials are lit by the portrait's light.
+    let mut saved = Vec::new();
+    let a = Aim {
+        target,
+        direction,
+        up,
+        distance,
+    };
     dress(
         &mut commands,
         root,
@@ -379,7 +412,9 @@ fn make(
         &meshes,
         &path_materials,
         &layered,
-        &mut swapped,
+        &mut characters,
+        &a,
+        &mut saved,
     );
     // A light from the camera's side, above, on the camera's layer alone.
     let light = commands
@@ -427,7 +462,7 @@ fn make(
         figure: root,
         pose,
         light,
-        swapped,
+        saved,
         shown,
         image: handle,
         frames: 0,
@@ -440,8 +475,9 @@ fn env_f32(name: &str, default: f32) -> f32 {
     std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
 }
 
-/// Puts a figure's meshes on the portrait camera's layer and, for the picture, in the stand-in materials; what has been
-/// done already is left.
+/// Puts a figure's meshes on the portrait camera's layer and lights its character materials (the game's own, as it draws
+/// the figure) by the portrait's light: the area's lighting is baked in them. What has been done already is left.
+#[allow(clippy::too_many_arguments)]
 fn dress(
     commands: &mut Commands,
     root: Entity,
@@ -449,28 +485,42 @@ fn dress(
     meshes: &Query<(), With<Mesh3d>>,
     path_materials: &Query<&PathMaterials>,
     layered: &Query<&RenderLayers>,
-    swapped: &mut Vec<(Entity, PathMaterials)>,
+    characters: &mut Assets<DaoCharacter>,
+    aim: &Aim,
+    saved: &mut Vec<(Handle<DaoCharacter>, DaoCharacterParams)>,
 ) {
     for d in children.iter_descendants(root).chain(std::iter::once(root)) {
-        if meshes.get(d).is_err() || layered.get(d).is_ok() {
+        if meshes.get(d).is_err() {
             continue;
         }
-        let mut entity = commands.entity(d);
-        entity.insert(RenderLayers::layer(0).with(LAYER));
-        if let Ok(materials) = path_materials.get(d) {
-            entity
-                .remove::<(
-                    MeshMaterial3d<crate::material::DaoStatic>,
-                    MeshMaterial3d<crate::material::DaoCharacter>,
-                    MeshMaterial3d<crate::material::DaoTerrain>,
-                    MeshMaterial3d<crate::material::DaoSky>,
-                    MeshMaterial3d<crate::material::DaoTree>,
-                    MeshMaterial3d<StandardMaterial>,
-                )>()
-                .insert(MeshMaterial3d(materials.enhanced.clone()));
-            swapped.push((d, materials.clone()));
+        if layered.get(d).is_err() {
+            commands.entity(d).insert(RenderLayers::layer(0).with(LAYER));
+        }
+        if let Ok(PathMaterials {
+            vanilla: Vanilla::Character(handle),
+            ..
+        }) = path_materials.get(d)
+            && !saved.iter().any(|(h, _)| h == handle)
+            && let Some(mut material) = characters.get_mut(handle)
+        {
+            saved.push((handle.clone(), material.params.clone()));
+            light(&mut material.params, aim);
         }
     }
+}
+
+/// The portrait's light on a character material: no room probe, no lamps, a soft ambient and a key light from the
+/// camera's side and above. (Inferred: the engine's rig is a scene of its own, `portrait_lightrig`, whose values are
+/// not read; the table's light columns are not used.)
+fn light(params: &mut DaoCharacterParams, aim: &Aim) {
+    params.ambient = Vec4::new(0.42, 0.40, 0.38, params.ambient.w);
+    let travels = (-aim.direction - aim.up * 0.45).normalize_or_zero();
+    params.sun_direction = travels.extend(1.0);
+    params.sun_color = Vec4::new(0.95, 0.90, 0.85, 1.0);
+    params.misc.z = 0.0;
+    params.irradiance = [Vec4::ZERO; 12];
+    params.light_color = [Vec4::ZERO; 4];
+    params.dynamic_light[1].w = 0.0;
 }
 
 /// Where the camera and its light go for a figure: the target (its head, offset), the direction from the target to the
@@ -511,14 +561,22 @@ fn aim(
     let forward = eyes
         .and_then(|e| flat(e - head.translation()))
         .or_else(|| flat(rotation * Vec3::Y))?;
-    // The figure faces as its body does (the creature's +y, here its eyes' look-at node's side), as the engine's clone does.
-    // (The hero's head, made by the morphs, is turned a quarter against its body: a fault of the head's, not allowed for.)
-    let face = forward;
+    // The figure faces as its body does: its pelvis node's own +Z (the nodes' axes are the loader's; the pelvis turns with
+    // the body in an animation, which the walker's own turn does not show), else the creature's +y. (PlaceCamera reads
+    // only the head node's place; the clone it turns is in the pose of its own.)
+    let pelvis = children.iter_descendants(root).find_map(|d| {
+        named
+            .get(d)
+            .ok()
+            .filter(|(n, _)| n.as_str().eq_ignore_ascii_case("pelvis"))
+            .map(|(_, t)| t.rotation())
+    });
+    let face = pelvis.and_then(|r| flat(r * Vec3::Z)).unwrap_or(forward);
     let right = face.cross(up).normalize_or_zero();
     // The engine's camera (PlaceCamera, as DAOTurnBased read it in the exe): 10 degrees of view, so three times the
     // table's distance from the head node; the clone is turned by the rotation (the camera goes round it the other way)
     // and the camera pitched; the Z and X adjusts move the camera and its aim together, in metres, up and right.
-    let direction = Quat::from_axis_angle(up, -env_f32("PARAGON_PORTRAIT_ROTATION", pose.rotation).to_radians())
+    let direction = Quat::from_axis_angle(up, env_f32("PARAGON_PORTRAIT_ROTATION", pose.rotation).to_radians())
         * Quat::from_axis_angle(right, env_f32("PARAGON_PORTRAIT_PITCH", pose.pitch).to_radians())
         * face;
     let camera_right = direction.cross(up).normalize_or_zero();

@@ -353,6 +353,7 @@ pub mod ffi {
         pub fn dl_gff3_parse(data: *const u8, len: usize) -> *mut Gff3;
         pub fn dl_gff3_free(gff: *mut Gff3);
         pub fn dl_gff3_text(gff: *const Gff3, path: *const c_char, out: *mut c_char, capacity: usize) -> i32;
+        pub fn dl_gff3_strref(gff: *const Gff3, path: *const c_char, out: *mut u32) -> i32;
         pub fn dl_gff3_int(gff: *const Gff3, path: *const c_char, out: *mut i64) -> i32;
         pub fn dl_gff3_count(gff: *const Gff3, path: *const c_char) -> u32;
         pub fn dl_conversation_parse(data: *const u8, len: usize) -> *mut Conversation;
@@ -3049,6 +3050,13 @@ impl Gff3 {
         let mut buffer = [0 as c_char; 256];
         let ok = unsafe { ffi::dl_gff3_text(self.0, p.as_ptr(), buffer.as_mut_ptr(), buffer.len()) };
         (ok != 0).then(|| text(buffer.as_ptr()))
+    }
+
+    /// A localised string field's string reference (none where it has none: 0xFFFFFFFF).
+    pub fn strref(&self, path: &str) -> Option<u32> {
+        let p = c_text(path).ok()?;
+        let mut out = 0u32;
+        (unsafe { ffi::dl_gff3_strref(self.0, p.as_ptr(), &mut out) } != 0 && out != u32::MAX).then_some(out)
     }
 
     pub fn int(&self, path: &str) -> Option<i64> {
