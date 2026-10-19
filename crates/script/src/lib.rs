@@ -15,6 +15,7 @@
 
 mod ability;
 mod attack;
+mod chains;
 mod combat;
 mod commands;
 mod creature;
@@ -48,6 +49,7 @@ pub use attack::{
     Swing, TARGET_DESTROYED, attack_impact, attack_pending, in_ranged_reach, in_striking_reach, per_space,
     ranged_range, reach,
 };
+pub use chains::{ChainEntry, ability_chains};
 pub use combat::hostile_to;
 pub use commands::{
     ATTACK, AnimationStep, CLEARED, COMMAND_COMPLETE, CommandData, DEATHBLOW, FLAG_PLAYER, FLAG_RUN, FLY, INTERACT,
@@ -70,7 +72,10 @@ pub use follow::{
 pub use functions::{Functions, arity_of};
 pub use game::{Data, ObjectTemplate};
 pub use interface::Interface;
-pub use items::{ItemData, ItemTemplate, TemplateItem, TemplateItems, give_template_items, switch_weapon_set};
+pub use items::{
+    ItemData, ItemTemplate, TemplateItem, TemplateItems, destroy_item, equip_item, give_template_items,
+    switch_weapon_set, unequip_item,
+};
 pub use loot::{
     BACKPACK_MAX, Loot, acquire_all_items, acquire_item, container_acquire_item, create_items_in, fill_body_bag,
 };

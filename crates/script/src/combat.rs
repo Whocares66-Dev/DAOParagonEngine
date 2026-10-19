@@ -264,7 +264,7 @@ impl Functions<'_> {
     /// not being found; and the exe's 0 for a creature with no interface ability holder
     /// (stats+0x1B4, inferred: those outside the party's ability GUI). With no tables at hand
     /// there is no row, so FALSE.
-    fn ability_available(&mut self, o: u32, ability: i32) -> bool {
+    pub(crate) fn ability_available(&mut self, o: u32, ability: i32) -> bool {
         let Some(d) = self.data else { return false };
         let column = |c: &str| d.m2da_int(1, c, ability, "");
         if column("AbilityType").is_none() {

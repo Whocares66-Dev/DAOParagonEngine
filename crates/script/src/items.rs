@@ -301,6 +301,23 @@ pub fn give_template_items(f: &mut Functions<'_>, creature: u32, utc: &str) {
     f.load_items_from_template(creature, utc, true);
 }
 
+/// The equip screen's `GUI.SelectedChar.EquipItem <item> <slot>` (255: the item's own slot): the item, from
+/// wherever it is held, equipped on the creature in its active weapon set (`CCCreature::Equip`). False where
+/// the slot does not take it.
+pub fn equip_item(f: &mut Functions<'_>, creature: u32, item: u32, slot: i32) -> bool {
+    f.equip(creature, item, slot, -1)
+}
+
+/// `GUI.SelectedChar.UnequipItem <item>` (`CCCreature::Unequip`): the item out of its slot into the backpack.
+pub fn unequip_item(f: &mut Functions<'_>, item: u32) -> bool {
+    f.unequip(item)
+}
+
+/// `GUI.SelectedChar.DropItem <item>`: the item out of whoever holds it and destroyed (the panel's destroy).
+pub fn destroy_item(f: &mut Functions<'_>, item: u32) {
+    f.remove_and_destroy(item);
+}
+
 impl Functions<'_> {
     pub(crate) fn item(&self, id: u32) -> Option<&ItemData> {
         self.world.get(id)?.item.as_ref()
