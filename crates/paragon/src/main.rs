@@ -184,7 +184,9 @@ fn main() -> AppExit {
                     "minimap",
                     "navbar",
                     "conversation",
+                    "bookback",
                     "inventory",
+                    "bookfront",
                     "tooltips",
                 ]
                 .map(str::to_owned)

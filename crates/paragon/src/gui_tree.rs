@@ -43,6 +43,8 @@ pub struct ConversationView {
     pub responses: Vec<(String, i32)>,
     pub ready: bool,
     pub has_voice: bool,
+    /// The line's voice has played out (`Conversation.OnNPCLineFinished` is the movie's to be told).
+    pub voice_over: bool,
 }
 
 /// An item as the inventory movie reads it (`<token>.ID`, `.Name`, `.Icon`, ...).
@@ -58,6 +60,7 @@ pub struct ItemView {
     pub cost: i32,
     pub unique: bool,
     pub damaged: bool,
+    pub plot: bool,
 }
 
 /// The container the loot panel shows (`Container.*`, `GUIInventory.ContainerView`).
@@ -67,6 +70,8 @@ pub struct ContainerView {
     pub tag: String,
     pub name: String,
     pub items: Vec<ItemView>,
+    /// Whether the panel takes items put into it (`CanAddItemsToContainer`: not a body's or a chest OpenInventory shut to it).
+    pub can_add: bool,
 }
 
 #[derive(Default)]
@@ -75,8 +80,12 @@ pub struct Tree {
     pub container: Option<ContainerView>,
     /// `Party.BackpackSize` and `Party.BackpackMaxSize`.
     pub backpack: (usize, usize),
+    /// The party's backpack as the inventory's right page lists it (`GUIInventory.PartyBackpackView`), while the panel is up.
+    pub backpack_items: Vec<ItemView>,
     /// `Party.Money.Total`, in copper.
     pub money: i32,
+    /// `ClientOptions.GameOptions.SubtitlesLevel`, DragonAge.ini's: 0 shows a voiced line's text only once its voice is over.
+    pub subtitles: i32,
     /// `GameModeController.CurrentGameMode`: the game's `GM_*` (0 explore, 4 conversation, 5 cutscene).
     pub game_mode: i32,
     pub conversation: Option<ConversationView>,
@@ -156,6 +165,12 @@ impl Tree {
             },
             "GUIInventory" => match rest {
                 ["ShowContainer"] => Some(u8::from(self.container.is_some()).to_string()),
+                ["ContainerHasPlotItems"] => {
+                    Some(u8::from(self.container.as_ref().is_some_and(|c| c.items.iter().any(|i| i.plot))).to_string())
+                }
+                ["CanAddItemsToContainer"] => {
+                    Some(u8::from(self.container.as_ref().is_some_and(|c| c.can_add)).to_string())
+                }
                 // The list's notice: its string form.
                 ["ContainerView"] => Some(
                     self.container
@@ -166,6 +181,22 @@ impl Tree {
                         .collect::<Vec<_>>()
                         .join(","),
                 ),
+                ["PartyBackpackView"] => Some(
+                    self.backpack_items
+                        .iter()
+                        .map(|i| format!("{}x{}", i.id, i.stack))
+                        .collect::<Vec<_>>()
+                        .join(","),
+                ),
+                ["PartyBackpackView", n, tail @ ..] => {
+                    let item = self.backpack_items.get(n.parse::<usize>().ok()?)?;
+                    match tail {
+                        ["GroupSize"] => Some("1".into()),
+                        ["AbilityInstance"] => Some("0".into()),
+                        ["Item", field @ ..] => item.field(field),
+                        _ => None,
+                    }
+                }
                 ["ContainerView", n, tail @ ..] => {
                     let item = self.container.as_ref()?.items.get(n.parse::<usize>().ok()?)?;
                     match tail {
@@ -175,6 +206,13 @@ impl Tree {
                         _ => None,
                     }
                 }
+                _ => None,
+            },
+            // The book the inventory is read in, drawn behind and over it while a screen of it is up.
+            "GUI" if rest == ["ShowBookBack"] => Some(u8::from(self.container.is_some()).to_string()),
+            "GUIBookback" => match rest {
+                ["ShowBlack"] => Some("0".into()),
+                ["ShowContents"] => Some(u8::from(self.container.is_some()).to_string()),
                 _ => None,
             },
             "Container" => {
@@ -224,7 +262,7 @@ impl Tree {
                 ["VideoOptions", "ResolutionWidth"] => Some(self.resolution.0.to_string()),
                 ["VideoOptions", "ResolutionHeight"] => Some(self.resolution.1.to_string()),
                 // Subtitles: on (the options' level above none).
-                ["GameOptions", "SubtitlesLevel"] => Some("1".into()),
+                ["GameOptions", "SubtitlesLevel"] => Some(self.subtitles.to_string()),
                 _ => None,
             },
             // The keys the game starts with (its default mappings): the quickslots 1 to 9 and 0, and a few screens.
@@ -319,6 +357,7 @@ impl Tree {
         match path {
             "Party.Members" => self.members.len(),
             "Party.Summons" | "Party.PoolMembers" | "Party.Approval" => 0,
+            "GUIInventory.PartyBackpackView" => self.backpack_items.len(),
             "Container.Inventory" | "GUIInventory.ContainerView" => {
                 self.container.as_ref().map_or(0, |c| c.items.len())
             }

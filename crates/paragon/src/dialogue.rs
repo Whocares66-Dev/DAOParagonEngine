@@ -156,7 +156,7 @@ impl Dialogue {
     /// What the conversation movie shows (`gui_tree::ConversationView`): the NPC line's text, the replies offered with their
     /// icons (an empty text for a lone continue), whether they are offered yet (not while the line's cut holds them back).
     #[cfg(feature = "gui")]
-    pub fn shown(&self, talks: &Talks, held: bool) -> Option<crate::gui_tree::ConversationView> {
+    pub fn shown(&self, talks: &Talks, held: bool, now: f32) -> Option<crate::gui_tree::ConversationView> {
         let playing = self.0.as_ref()?;
         let npc = line(&playing.conversation, playing.line)?;
         let offered = playing.offered && !held;
@@ -171,6 +171,7 @@ impl Dialogue {
                 .collect(),
             ready: offered,
             has_voice: playing.voice_until.is_some(),
+            voice_over: playing.voice_until.is_some_and(|t| now >= t),
         })
     }
 

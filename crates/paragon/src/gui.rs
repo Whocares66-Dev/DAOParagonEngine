@@ -198,7 +198,7 @@ struct MovieNode(String);
 /// loot panel, while a container is.
 fn screen_open(name: &str, tree: &Tree) -> bool {
     match name {
-        "inventory" => tree.container.is_some(),
+        "inventory" | "bookback" | "bookfront" => tree.container.is_some(),
         // The conversation's scene is up in the conversation and cutscene modes alone (GM_CONVERSATION 4, GM_CUTSCENE 5),
         // and the HUD's scenes are not shown then.
         "conversation" => matches!(tree.game_mode, 4 | 5),
@@ -234,12 +234,16 @@ struct Movie {
     /// The last press of each button: when (the movie's clock), where; and whether the press under way was a double click.
     last_press: [Option<(f32, (f64, f64))>; 3],
     double: [bool; 3],
+    /// The conversation line's voice was over and the movie told.
+    line_done: bool,
 }
 
 /// Movies that are always up over the game: the wheel and the keys are the game's while only these are shown, the front
 /// movie's (the engine's: "the front movie only") when a screen is up.
-const HUD: [&str; 9] = [
+const HUD: [&str; 11] = [
     "conversation",
+    "bookback",
+    "bookfront",
     "quickbar",
     "portraits",
     "minimap",
@@ -291,6 +295,7 @@ fn spawn_nodes(
             started: false,
             last_press: [None; 3],
             double: [false; 3],
+            line_done: false,
         });
     }
 }
@@ -310,6 +315,8 @@ fn refresh_tree(
     cutscenes: Res<crate::cutscene::Cutscenes>,
     mut item_names: Local<std::collections::HashMap<String, (Option<u32>, String)>>,
     mut last_container: Local<Option<u32>>,
+    mut subtitles: Local<Option<i32>>,
+    time: Res<Time>,
 ) {
     let w = &world.0;
     let mut tree = tree.0.lock().unwrap();
@@ -340,7 +347,8 @@ fn refresh_tree(
     }
     tree.area = area_names.1.clone();
     tree.game_mode = w.interface.game_mode;
-    tree.conversation = dialogue.shown(&talks, held.0);
+    tree.conversation = dialogue.shown(&talks, held.0, time.elapsed_secs());
+    tree.subtitles = *subtitles.get_or_insert_with(subtitles_level);
     if let Some(c) = &tree.conversation
         && c.responses.iter().any(|(_, icon)| *icon != 0)
     {
@@ -367,14 +375,23 @@ fn refresh_tree(
                             .read(&format!("{}.utp", o.resref))
                             .ok()
                             .and_then(|b| Gff3::parse(&b).ok())?;
-                        talks.string(g.strref("Name")?)
+                        talks.string(g.strref("LocName")?)
                     })
                 })
                 .unwrap_or_default(),
             items,
+            can_add: o.is_none_or(|o| o.state.get("cannot_add_items").copied().unwrap_or(0) == 0),
         }
     });
     tree.backpack = (w.backpack(w.party()).len(), paragon_script::BACKPACK_MAX);
+    tree.backpack_items = if tree.container.is_some() {
+        w.backpack(w.party())
+            .iter()
+            .filter_map(|&i| item_view(w, &install.0, &talks, &mut item_names, i))
+            .collect()
+    } else {
+        Vec::new()
+    };
     tree.money = w
         .get(w.party())
         .and_then(|p| p.state.get("money").copied())
@@ -382,7 +399,13 @@ fn refresh_tree(
     if let Some(c) = &tree.container
         && *last_container != Some(c.id)
     {
-        info!("gui: loot panel: {} {:?}, {} items", c.tag, c.name, c.items.len());
+        info!(
+            "gui: loot panel: {} {:?}, {} items, {} in the backpack",
+            c.tag,
+            c.name,
+            c.items.len(),
+            tree.backpack_items.len()
+        );
     }
     *last_container = tree.container.as_ref().map(|c| c.id);
     tree.subtitle = cutscenes.subtitle().and_then(|id| talks.string(id)).unwrap_or_default();
@@ -512,6 +535,29 @@ fn refresh_tree(
         .collect();
 }
 
+/// The subtitles option (DragonAge.ini's `SubtitlesLevel`, in the player's Documents\BioWare\Dragon Age\Settings, found by
+/// PARAGON_DOCUMENTS or under the profile folder, OneDrive's too); 0 where there is none, which is the game's own default.
+fn subtitles_level() -> i32 {
+    let mut roots: Vec<std::path::PathBuf> = std::env::var_os("PARAGON_DOCUMENTS")
+        .map(Into::into)
+        .into_iter()
+        .collect();
+    if let Some(home) = std::env::var_os("USERPROFILE").map(std::path::PathBuf::from) {
+        for base in [home.join("Documents"), home.join("OneDrive").join("Documents")] {
+            roots.push(base.join("BioWare").join("Dragon Age"));
+        }
+    }
+    roots
+        .iter()
+        .filter_map(|r| std::fs::read_to_string(r.join("Settings").join("DragonAge.ini")).ok())
+        .find_map(|text| {
+            text.lines()
+                .find_map(|l| l.trim().strip_prefix("SubtitlesLevel="))
+                .and_then(|v| v.trim().parse().ok())
+        })
+        .unwrap_or(0)
+}
+
 /// An item as the inventory movie reads it: its name and icon from its template (`.uti`: Name, Icon), else its base item's
 /// (bitm_base's NameStrRef and DefaultIcon).
 fn item_view(
@@ -531,8 +577,11 @@ fn item_view(
                 .ok()
                 .and_then(|b| Gff3::parse(&b).ok());
             (
-                file.as_ref().and_then(|g| g.strref("Name")),
-                file.as_ref().and_then(|g| g.text("Icon")).unwrap_or_default(),
+                file.as_ref().and_then(|g| g.strref("LocalizedName")),
+                file.as_ref()
+                    .and_then(|g| g.text("Icon"))
+                    .map(|i| i.trim_end_matches(".dds").to_owned())
+                    .unwrap_or_default(),
             )
         })
         .clone();
@@ -559,6 +608,7 @@ fn item_view(
         cost: data.value,
         unique: data.unique,
         damaged: data.damaged,
+        plot: data.plot,
     })
 }
 
@@ -951,6 +1001,21 @@ fn drive(
         tree.0.lock().unwrap().resolution = size;
         // (The tree is locked per lookup: the callbacks the batch runs ask the hook for more.)
         gui.pump_tokens(&mut |path| tree.0.lock().unwrap().get(path));
+        // The conversation movie is told when a line's voice ends (`Conversation.OnNPCLineFinished`, the engine's call from
+        // the dialogue mode): with subtitles at 0 it shows a voiced line's text, if replies are to come, 5 s after.
+        if movie.name == "conversation" {
+            let over = tree
+                .0
+                .lock()
+                .unwrap()
+                .conversation
+                .as_ref()
+                .is_some_and(|c| c.voice_over);
+            if over && !movie.line_done {
+                gui.invoke("Conversation", "OnNPCLineFinished", &[]);
+            }
+            movie.line_done = over;
+        }
         if let Some((x, y)) = cursor {
             gui.mouse_move(x, y);
             for &(id, down) in &button_events {
