@@ -24,8 +24,10 @@
 // and the mask as they are. Then diffuse x colour + (highlight x 3 + reflection) x its colour x
 // the rim, the tint colour's divide (mml_vTintColor), the fog, and the opacity as alpha.
 //
-// Until the face, eye and hair families are ported, their surfaces draw with this shader too
-// (variant 2): their colour baked as their own shaders make it (convert.rs), lit as a figure is.
+// Hair (variant 3) and the face (variant 4, Face0.psh: face_light below) have their own lighting; the eye
+// still draws with this shader (variant 2): its colour baked as its own shader makes it (convert.rs),
+// lit as a figure is. A figure's flat ambient colour (g_vLightParams[4]) is 0 in the game's draws
+// (elgara-agent's capture on the character-creation stage, 2026-10-19); only the probe lights it.
 //
 // Not yet: the effects'
 // light in [9]/[11] (g_bShaderControlBooleans[0]), gore (smpGore, nothing below its threshold),
@@ -58,6 +60,11 @@ struct DaoCharacter {
     // g_vLightParams[9] (place, reach) and [11] (colour; w 1 where there is one): an effect's light,
     // lit as the lamps are and summed with them (Ch1ArmTnt.psh's r3 and r4)
     dynamic_light: array<vec4<f32>, 2>,
+    // Face0.psh (variant 4): xyz the head bone's place in Bevy's space, w 1 where it is known
+    // (v_HeadBonePositionAndIndex); g_vScatterData; x g_fRimPower, y g_fBaseMultiplier
+    head: vec4<f32>,
+    scatter: vec4<f32>,
+    face: vec4<f32>,
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> material: DaoCharacter;
@@ -107,6 +114,94 @@ fn light(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, colour: vec3<f32>, exponent: 
         out.specular = vec3<f32>(0.0);
     }
     return out;
+}
+
+fn smooth3(x: f32) -> f32 {
+    return x * x * (3.0 - 2.0 * x);
+}
+
+// Face0.psh's lights (DAOElgaraShaders listings, face0.psh.asm lines 160-330 for the three point
+// lights and the sun alike), in the game's gamma space. For a light of direction `l` (to it),
+// colour and fall-off `att` (cos^2 of a quarter turn over its reach; 1 for the sun):
+// (Face1.vsh's TEXCOORD.z is read here from face1.vsh.asm lines 213-237, by this port's own reading, not
+// by elgara-agent's: |P - c231.xyz| less c235.z = 0.08, mad_sat by -c236.x = -16.667 and c236.y = 1.)
+// - a self-shadow about the head bone: k = clamp(5 sat(L.u + 0.5), 0.2, 1) with u from the head
+//   to the point, weighted by Face1.vsh's TEXCOORD.z (sat of 1 - (|P - head| - 0.08) / 0.06): the
+//   shadow is 1 + z (k - 1), so under the chin and on the neck, facing away from the light, 0.2;
+// - a wrapped diffuse: N.L + sat(0.5 S (smoothstep(sat((N.L + s) / (1 + s))) - smoothstep(sat
+//   (N.L)))) with g_vScatterData (S, s), only where N.L is above 0;
+// - the highlight: Beckmann(N.H) x the diffuse alpha (the specular strength, less the facial
+//   hair's) x shadow, plus a rim, (1 - V.H)^4 x g_fRimPower x its view factor; times N.L.
+// smpBeckmann (s15) is the install's beckmann.dds (0.25 PH^0.2 by N.H across and the roughness m
+// down; elgara-agent), bound in the noise slot and read as stored. STAND-IN: the head bone's axis (Face1.vsh's TEXCOORD.w, the rim's pseudo-normal) is the
+// vertical, not the bone's z column.
+fn face_light(
+    p: vec3<f32>, n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, colour: vec3<f32>, att: f32,
+    strength: f32, rim_view: f32, m: f32,
+) -> Lit {
+    var out: Lit;
+    out.diffuse = vec3<f32>(0.0);
+    out.specular = vec3<f32>(0.0);
+    let n_dot_l = dot(n, l);
+    if (n_dot_l <= 0.0) {
+        return out;
+    }
+    var shadow = 1.0;
+    if (material.head.w > 0.0) {
+        let from_head = p - material.head.xyz;
+        let z = saturate((length(from_head) - 0.08) * -16.666666 + 1.0);
+        let k = clamp(5.0 * saturate(dot(l, normalize(from_head)) + 0.5), 0.2, 1.0);
+        shadow = 1.0 + z * (k - 1.0);
+    }
+    let s = material.scatter.w;
+    let t = saturate((n_dot_l + s) / (1.0 + s));
+    let scatter = smooth3(t) - smooth3(saturate(n_dot_l));
+    let wrapped = n_dot_l + saturate(0.5 * scatter * material.scatter.xyz);
+    out.diffuse = att * shadow * wrapped * colour;
+    let h = normalize(v + l);
+    let nh = clamp(dot(n, h), 0.001, 1.0);
+    let beckmann = textureSampleLevel(noise_texture, noise_sampler, vec2<f32>(nh, m), 0.0).r;
+    let fresnel = pow(1.0 - saturate(dot(v, h)), 4.0) * material.face.x;
+    out.specular = att * n_dot_l * (beckmann * strength * shadow + rim_view * fresnel) * colour;
+    return out;
+}
+
+fn face_lit(p: vec3<f32>, n: vec3<f32>, v: vec3<f32>, to_eye: vec3<f32>, strength: f32, m: f32) -> Lit {
+    // The rim's view factor: sat(1.5 - distance to the eye) x max(sat(w), 0.01), w from the head
+    // axis (the vertical here): pow(sat(1 - V.radial), 1.5).
+    var radial_view = 0.0;
+    if (material.head.w > 0.0) {
+        let from_head = p - material.head.xyz;
+        let radial = normalize(from_head - dot(from_head, vec3<f32>(0.0, 1.0, 0.0)) * vec3<f32>(0.0, 1.0, 0.0));
+        radial_view = pow(saturate(1.0 - dot(v, radial)), 1.5);
+    }
+    let rim_view = max(radial_view, 0.01) * saturate(1.5 - length(to_eye));
+    var total: Lit;
+    total.diffuse = vec3<f32>(0.0);
+    total.specular = vec3<f32>(0.0);
+    let count = u32(material.misc.z);
+    for (var i = 0u; i < count; i++) {
+        let to_light = material.light_position_reach[i].xyz - p;
+        let d = max(length(to_light), 0.001);
+        let f = cos(saturate(d / material.light_position_reach[i].w) * PI * 0.5);
+        let lit = face_light(p, n, v, to_light / d, material.light_color[i].rgb, f * f, strength, rim_view, m);
+        total.diffuse += lit.diffuse;
+        total.specular += lit.specular;
+    }
+    if (material.dynamic_light[1].w > 0.0) {
+        let to_light = material.dynamic_light[0].xyz - p;
+        let d = max(length(to_light), 0.001);
+        let f = cos(saturate(d / material.dynamic_light[0].w) * PI * 0.5);
+        let lit = face_light(p, n, v, to_light / d, material.dynamic_light[1].rgb, f * f, strength, rim_view, m);
+        total.diffuse += lit.diffuse;
+        total.specular += lit.specular;
+    }
+    if (material.sun_direction.w > 0.0) {
+        let lit = face_light(p, n, v, -material.sun_direction.xyz, material.sun_color.rgb, 1.0, strength, rim_view, m);
+        total.diffuse += lit.diffuse;
+        total.specular += lit.specular;
+    }
+    return total;
 }
 
 // The rise of mml_vFalloffParams's rim: smoothstep of one less N.V from one less `width`.
@@ -182,7 +277,7 @@ fn hair(in: VertexOutput) -> vec4<f32> {
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
-    if (material.variant.x > 2.5) {
+    if (material.variant.x > 2.5 && material.variant.x < 3.5) {
         // A hair card's cover is its packed texture's blue (Hair0_Pass1's alpha), kept in four bits:
         // the strands are at 7 and 8 of 15 (0.47, 0.53), so the cut is below the lower.
         if (textureSample(decal_texture, decal_sampler, in.uv).b < 0.4) {
@@ -273,6 +368,14 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let reflection = textureSampleLevel(reflection_texture, reflection_sampler, r_game, lod).rgb * material.misc.y;
     let total_specular = specular * 3.0 + reflection;
     var colour = (ambient + diffuse) * colour_of + total_specular * highlight_of * falloff;
+    if (material.variant.x > 3.5) {
+        // Face0.psh: the diffuse's alpha is the highlight's strength.
+        // The roughness: sat((1 - sat(mask.r)) c35.y + mask.r c35.x), the emotion masks black, with
+        // g_vSpecularExponents[2] = (0.1, 0.15): the tint mask's red along 0.15 to 0.1.
+        let red = saturate(textureSample(tint_texture, tint_sampler, in.uv).r);
+        let f = face_lit(p, n, v, to_eye, decal.a * material.face.y, 0.15 - 0.05 * red);
+        colour = (ambient + f.diffuse) * colour_of + f.specular;
+    }
 
     colour = saturate(colour / (vec3<f32>(1.0) - material.tint.rgb)) * (1.0 - material.tint.a);
     if (material.fog.y > 0.0) {

@@ -35,7 +35,28 @@ impl Plugin for DaoMaterialPlugin {
             MaterialPlugin::<DaoDistortion>::default(),
             MaterialPlugin::<DaoTree>::default(),
         ))
-        .add_systems(PreStartup, make_defaults);
+        .add_systems(PreStartup, make_defaults)
+        .add_systems(PostUpdate, face_heads.after(TransformSystems::Propagate));
+    }
+}
+
+/// A face's surface, with the head bone its shader shadows about (Face0.psh's v_HeadBonePositionAndIndex).
+#[derive(Component)]
+pub struct FaceHead {
+    pub head: Entity,
+    pub material: Handle<DaoCharacter>,
+}
+
+/// Gives each face material its head bone's place, in Bevy's space, as the frame draws it.
+fn face_heads(faces: Query<&FaceHead>, places: Query<&GlobalTransform>, mut materials: ResMut<Assets<DaoCharacter>>) {
+    for face in &faces {
+        let Ok(place) = places.get(face.head) else { continue };
+        let head = place.translation().extend(1.0);
+        if materials.get(&face.material).is_some_and(|m| m.params.head != head)
+            && let Some(mut m) = materials.get_mut(&face.material)
+        {
+            m.params.head = head;
+        }
     }
 }
 
@@ -548,8 +569,9 @@ pub struct DaoCharacterParams {
     pub misc: Vec4,
     pub light_position_reach: [Vec4; 4],
     pub light_color: [Vec4; 4],
-    /// x: 0 Ch1ArmTnt, 1 Ch1NoTnt, 2 a colour baked in its own family's way (a face's: convert.rs),
-    /// lit as Ch1NoTnt; 3 HairAlpha's hair cards (Hair0.psh); y 1 where cut out below half the
+    /// x: 0 Ch1ArmTnt, 1 Ch1NoTnt, 2 a colour baked in its own family's way (an eye's: convert.rs),
+    /// lit as Ch1NoTnt; 3 HairAlpha's hair cards (Hair0.psh); 4 Face.mat's skin, its colour baked
+    /// and lit by Face0.psh; y 1 where cut out below half the
     /// texture's alpha.
     pub variant: Vec4,
     pub irradiance: [Vec4; 12],
@@ -562,6 +584,13 @@ pub struct DaoCharacterParams {
     pub hair: Vec4,
     /// The dynamic light, as [`DaoStaticParams::dynamic_light`].
     pub dynamic_light: [Vec4; 2],
+    /// Face0.psh (variant 4): xyz the head bone's place in Bevy's space, w 1 where it is known
+    /// (v_HeadBonePositionAndIndex), set each frame by `FaceHead`'s system.
+    pub head: Vec4,
+    /// g_vScatterData.
+    pub scatter: Vec4,
+    /// x g_fRimPower, y g_fBaseMultiplier.
+    pub face: Vec4,
 }
 
 impl Default for DaoCharacterParams {
@@ -587,6 +616,11 @@ impl Default for DaoCharacterParams {
             fog: Vec4::ZERO,
             hair: Vec4::new(1.0, 1.0, 1.0, 1.0),
             dynamic_light: [Vec4::ZERO; 2],
+            head: Vec4::ZERO,
+            // Face.mat's values as the unmodified game's draw gave them (elgara-agent's capture,
+            // 2026-10-19).
+            scatter: Vec4::new(1.0, 0.2, 0.2, 0.2),
+            face: Vec4::new(2.22, 1.0, 0.0, 0.0),
         }
     }
 }

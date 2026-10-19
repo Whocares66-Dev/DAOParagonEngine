@@ -736,10 +736,10 @@ impl Loader<'_> {
         object: &MaterialObject,
         lighting: &ObjectLighting,
     ) -> crate::material::DaoCharacterParams {
-        let mut params = crate::material::DaoCharacterParams {
-            ambient: lighting.ambient.extend(1.0),
-            ..default()
-        };
+        // g_vLightParams[4] is 0 in the unmodified game's figure draws (elgara-agent's capture on the
+        // character-creation stage, 2026-10-19): a figure's ambient comes only from its probe, not
+        // from the area's flat ambient colour.
+        let mut params = crate::material::DaoCharacterParams::default();
         let lights: Vec<ObjectLight> = lighting
             .lamps
             .iter()
@@ -850,7 +850,21 @@ impl Loader<'_> {
             .and_then(|t| self.image(t, false))
             .unwrap_or_else(|| self.defaults.flat_normal.clone());
         let mut params = self.character_params(&object, lighting);
-        params.variant.x = 2.0;
+        // Face.mat's skin is drawn by Face0.psh's lighting (variant 4); an eye or the rest as a figure.
+        params.variant.x = if object.definition == "face.mat" { 4.0 } else { 2.0 };
+        if let Some(scatter) = object.parameters.get("g_vscatterdata").and_then(|v| vector(v)) {
+            params.scatter = scatter;
+        }
+        if let Some(rim) = object.parameters.get("g_frimpower").and_then(|v| v.trim().parse().ok()) {
+            params.face.x = rim;
+        }
+        if let Some(base) = object
+            .parameters
+            .get("g_fbasemultiplier")
+            .and_then(|v| v.trim().parse().ok())
+        {
+            params.face.y = base;
+        }
         params.variant.y = if matches!(alpha_mode, AlphaMode::Mask(_)) {
             1.0
         } else {
@@ -858,6 +872,22 @@ impl Loader<'_> {
         };
         let mut decal = self.images.add(stored);
         let mut noise = self.defaults.black.clone();
+        let mut tint_mask = self.defaults.black.clone();
+        if object.definition == "face.mat" {
+            // Face0.psh's smpBeckmann in the noise slot, and the tint mask (its red sets the roughness).
+            if let Some(beckmann) = self.image(object.texture("mml_tbeckmann").unwrap_or("beckmann"), false) {
+                noise = beckmann;
+            }
+            if let Some(mask) = textures
+                .iter()
+                .find(|(n, _)| n.eq_ignore_ascii_case("mml_ttintmask"))
+                .map(|(_, t)| t.as_str())
+                .or_else(|| object.texture("mml_ttintmask"))
+                .and_then(|t| self.image(t, false))
+            {
+                tint_mask = mask;
+            }
+        }
         // A hair card is drawn by Hair0.psh's own port (variant 3): its packed texture as stored,
         // its tint noise, the tint and the hair parameters.
         let mut alpha_mode = alpha_mode;
@@ -886,7 +916,7 @@ impl Loader<'_> {
         let character = self.characters.add(crate::material::DaoCharacter {
             params,
             decal,
-            tint_mask: self.defaults.black.clone(),
+            tint_mask,
             normal_map,
             specular_mask: self.defaults.specular_mask.clone(),
             noise,
@@ -2222,8 +2252,20 @@ fn spawn_model_tree(
             tinted.params.tint_mask = tint;
             materials.vanilla = Vanilla::Character(loader.characters.add(tinted));
         }
+        let face_head = match &materials.vanilla {
+            Vanilla::Character(h) if loader.characters.get(h).is_some_and(|m| m.params.variant.x == 4.0) => {
+                assembly.bones.get("head").map(|&head| crate::material::FaceHead {
+                    head,
+                    material: h.clone(),
+                })
+            }
+            _ => None,
+        };
         let mut entity = commands.entity(entities[i]);
         entity.insert((Mesh3d(handle), materials));
+        if let Some(face_head) = face_head {
+            entity.insert(face_head);
+        }
         if mesh.bones_used.is_empty() {
             continue;
         }
