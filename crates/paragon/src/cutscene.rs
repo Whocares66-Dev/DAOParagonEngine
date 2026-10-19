@@ -498,16 +498,20 @@ impl Playing {
                     }
                     // A stage camera (0x007DF2F0): the .stg's camera of the action's tag, placed by
                     // the stage's transform, its field of view through the cut's divide by the
-                    // aspect, as a camera track's. Not yet: its LookingFrom and LookingAt targets.
+                    // aspect, as a camera track's; never aimed at its LookingAt, only lifted by it
+                    // (camera_lift). Not yet: LookingAtType 2's re-pitch (0x007DE220, not reduced).
                     JUMP_TO_CAMERA => {
                         let (s, q) = self.stage;
                         if let Some(camera) = self.stage_file.as_ref().and_then(|f| f.camera(&x.tag)) {
-                            acted.position = Some(s + q * Vec3::from_array(camera.position));
+                            let ground = crate::ground::current();
+                            let lift =
+                                camera_lift(camera, self.stage, self.stage_file.as_ref(), &self.cut, ground.as_ref());
+                            acted.position = Some(s + q * Vec3::from_array(camera.position) + Vec3::Z * lift);
                             acted.orientation = Some(q * quat(camera.orientation));
                             acted.fov = Some(camera.fov);
                             acted.roll = 0.0;
                             debug!(
-                                "cut {}: stage camera {} at {:?}, turned {:?}",
+                                "cut {}: stage camera {} at {:?} (lifted {lift} m), turned {:?}",
                                 self.name, camera.tag, acted.position, acted.orientation
                             );
                         } else {
@@ -620,6 +624,57 @@ fn setup_subtitle(mut commands: Commands) {
             ..default()
         },
     ));
+}
+
+/// How far a stage camera is raised for its LookingAt (0x007DEAF0; lib-agent-2, 2026-10-19): with
+/// LookingAtType 1 or 3 (0x007DE060), the mean over the primary and each secondary tag that names
+/// one of the cut's actors of the ground under that tag's stage place less the place's own height
+/// (0x007DC890: the place put by the stage, snapped to the walk mesh, 0 off it), and with type 1
+/// the actor's height less 1.75 besides. The engine works it out once, at the action's first
+/// run, from the stage alone, so it is the same each time it is worked out here. The actor's
+/// height is taken as the 1.75 default (where the engine reads another isn't known: 0x007CE5A0's
+/// +0x64), so type 1 lifts as type 3 does; the secondary is split at spaces, backslashes and
+/// colons (0x00AF0CA4's first characters, the rest unread). Types 0 and 2 lift nothing here.
+fn camera_lift(
+    camera: &daolib_sys::StageCamera,
+    (s, q): (Vec3, Quat),
+    file: Option<&daolib_sys::Stage>,
+    cut: &Cutscene,
+    ground: Option<&crate::ground::Ground>,
+) -> f32 {
+    const DEFAULT_HEIGHT: f32 = 1.75;
+    if !matches!(camera.looking_at_type, 1 | 3) {
+        return 0.0;
+    }
+    let tags = std::iter::once(camera.looking_at.as_str())
+        .chain(camera.looking_at_second.split([' ', '\\', ':']))
+        .filter(|t| !t.is_empty());
+    let (mut sum, mut count) = (0.0, 0u32);
+    for tag in tags {
+        let acting = cut
+            .actors
+            .iter()
+            .any(|a| a.name.eq_ignore_ascii_case(tag) || a.mapping_tag.eq_ignore_ascii_case(tag));
+        if !acting {
+            continue;
+        }
+        let delta = file
+            .and_then(|f| f.place(tag))
+            .zip(ground)
+            .map_or(0.0, |(place, ground)| {
+                let at = s + q * Vec3::from_array(place.position);
+                ground.height(at.to_array()) - at.z
+            });
+        let height = DEFAULT_HEIGHT;
+        sum += delta
+            + if camera.looking_at_type == 1 {
+                height - DEFAULT_HEIGHT
+            } else {
+                0.0
+            };
+        count += 1;
+    }
+    if count == 0 { sum } else { sum / count as f32 }
 }
 
 /// The stage of a line's cut: with StageAtCurrentLocation the speaker's place, heading from the
@@ -1383,6 +1438,61 @@ fn drive_camera(
 mod tests {
     use super::*;
     use daolib_sys::CurveVertex;
+
+    #[test]
+    fn a_stage_camera_is_lifted_by_the_ground_under_its_looking_at_places_for_types_1_and_3_only() {
+        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+        if !game.join("bin_ship").exists() {
+            return;
+        }
+        let install =
+            daolib_sys::Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        let ground = crate::ground::Ground::read(&install, "ost000a").expect("scene");
+        // Two places on Ostagar's ramp, at z 0 in a stage put at (648, 278): the ground isn't at 0.
+        let place = |tag: &str, x: f32| daolib_sys::StagePlace {
+            tag: tag.into(),
+            position: [x, 0.0, 0.0],
+            orientation: [0.0, 0.0, 0.0, 1.0],
+            default_camera: String::new(),
+        };
+        let file = daolib_sys::Stage {
+            places: vec![place("actor1", 0.0), place("actor2", 4.0)],
+            cameras: vec![],
+        };
+        let stage = (Vec3::new(648.0, 278.0, 0.0), Quat::IDENTITY);
+        let actor = |name: &str| CutsceneActor {
+            name: name.into(),
+            ..default()
+        };
+        let cut = Cutscene {
+            actors: vec![actor("actor1"), actor("actor2")],
+            ..default()
+        };
+        let camera = |kind: u8, second: &str| daolib_sys::StageCamera {
+            tag: "cam".into(),
+            position: [0.0; 3],
+            orientation: [0.0, 0.0, 0.0, 1.0],
+            fov: 35.0,
+            looking_from: String::new(),
+            looking_at: "actor1".into(),
+            looking_at_second: second.into(),
+            looking_at_type: kind,
+        };
+        let under = |x: f32| ground.height([648.0 + x, 278.0, 0.0]);
+        let lift = |kind, second| camera_lift(&camera(kind, second), stage, Some(&file), &cut, Some(&ground));
+        assert!(
+            under(0.0).abs() > 0.1 && (under(4.0) - under(0.0)).abs() > 0.01,
+            "uneven ground off the stage's z"
+        );
+        assert!((lift(3, "") - under(0.0)).abs() < 1e-4);
+        // The secondaries are averaged with the primary; a tag no actor has is left out.
+        let both = (under(0.0) + under(4.0)) / 2.0;
+        assert!((lift(3, "actor2 nobody") - both).abs() < 1e-4);
+        // Type 1 lifts as type 3 while every actor is the default 1.75 m.
+        assert!((lift(1, "actor2") - both).abs() < 1e-4);
+        assert_eq!(lift(0, "actor2"), 0.0);
+        assert_eq!(lift(2, "actor2"), 0.0);
+    }
 
     fn vertex(time: f32, value: f32, transition: u8) -> CurveVertex {
         CurveVertex {
