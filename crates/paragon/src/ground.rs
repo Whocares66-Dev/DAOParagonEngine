@@ -34,9 +34,11 @@
 //! - **A placeable's shapes** from its model's `.phy` placed by its place and facing; a door's are
 //!   off while its state does not block (0x0074D350), the others always on.
 //!
-//! The level's shapes are its `.opf`'s. Core reads only the records of the `.arl`'s binary copy
-//! (the add-ins' and 26 of core's levels have no `.opf`): such a level has no ground scene, and the
-//! walk grid's height stays (lib-agent: the binary NXU stream's shapes are asked for).
+//! The level's shapes are its `.opf`'s, or where it has none (the Wilds, ost100d, the add-ins'
+//! levels) the `.arl`'s EnvStatPhysData, the same collection in NXU's binary form, which core reads
+//! into the same shapes (DAOLib #197, checked equal on the 132 levels with both). Eight levels have
+//! neither (brc201d, combat2, den510c, lak519d, orz703d and three test levels): no ground scene, and
+//! the walk grid's height stays.
 
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
@@ -79,14 +81,22 @@ pub fn current() -> Option<Ground> {
 }
 
 impl Ground {
-    /// The scene of a level (`<level>.opf`); none where it has no readable shapes. Replaces
+    /// The scene of a level (its `.opf`, or its `.arl`'s static physics); none where it has no readable shapes. Replaces
     /// [`current`] either way.
     pub fn read(install: &Index, level: &str) -> Option<Self> {
         // PARAGON_NO_GROUND: no collision, the walk grid's heights as before (for comparing pictures).
         let disabled = std::env::var_os("PARAGON_NO_GROUND").is_some();
-        let ground = install
-            .read(&format!("{level}.opf"))
-            .map_err(|e| e.to_string())
+        // The .opf's XML where there is one, else the .arl's EnvStatPhysData, the same collection in
+        // NXU's binary form (core reads both into the same shapes, DAOLib #197).
+        let physics = install.read(&format!("{level}.opf")).map_err(|e| e.to_string()).or_else(|_| {
+            install
+                .read(&format!("{level}.arl"))
+                .map_err(|e| e.to_string())
+                .and_then(|arl| daolib_sys::Grid::parse(&arl).map_err(|e| e.to_string()))
+                .map(|grid| grid.collision)
+                .and_then(|c| if c.is_empty() { Err("no static physics in its .opf or .arl".to_string()) } else { Ok(c) })
+        });
+        let ground = physics
             .and_then(|bytes| {
                 if disabled {
                     return Err("PARAGON_NO_GROUND".to_string());

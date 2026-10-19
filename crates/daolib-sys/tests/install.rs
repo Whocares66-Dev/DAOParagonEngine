@@ -557,3 +557,35 @@ fn the_towers_floor_against_the_grid() {
     }
     println!("{} cells compared", worst.len());
 }
+
+/// A level with no `.opf` has its static physics in its `.arl`'s EnvStatPhysData, NXU's binary form, which core reads
+/// into the same shapes (DAOLib #197). The Wilds' creatures stand on it: most placed creatures are within 5 cm of what a
+/// ray down from z + 3 m meets under the walk controller's mask (0x2011134), as lib-agent-2 found 79 of 96 in Ostagar's
+/// camp. The Wilds' terrain is static geometry not marked Walkable (0x80002020), so GroundHeight's Walkable-only mask
+/// mostly misses here: the engine takes 0x24 on an area flag not yet read.
+#[test]
+fn the_wilds_creatures_stand_on_its_binary_physics() {
+    let Some(game) = game() else { return };
+    let cache = std::env::temp_dir().join("paragon-index");
+    let index = Index::build(&game, None, Some(&cache)).expect("index");
+    assert!(index.read("ost100d.opf").is_err(), "the Wilds' level was expected to have no .opf");
+    let grid = daolib_sys::Grid::parse(&index.read("ost100d.arl").expect("arl")).expect("grid");
+    assert!(!grid.collision.is_empty(), "no EnvStatPhysData");
+    let mut scene = daolib_sys::Collision::new();
+    let shapes = scene.add_level(&grid.collision).expect("shapes");
+    assert!(shapes > 100, "{shapes} shapes");
+    let area = daolib_sys::Area::parse(&index.read("pre200ar_korcari_wilds.are").expect("are")).expect("area");
+    let (mut near, mut total) = (0, 0);
+    for c in &area.creatures {
+        let [x, y, z] = c.at;
+        total += 1;
+        if let Some(hit) = scene.cast([x, y, z + 3.0], [x, y, z - 97.0], 0x0201_1134)
+            && (hit.point[2] - z).abs() <= 0.05
+        {
+            near += 1;
+        }
+    }
+    println!("{near} of {total} placed creatures within 5 cm of the ground");
+    assert!(total > 50, "{total} creatures");
+    assert!(near * 10 >= total * 7, "{near} of {total} within 5 cm");
+}

@@ -1650,6 +1650,12 @@ extern "C"
         return grid->grid.sounds.data();
     }
 
+    const uint8_t *dl_grid_collision(const dl_grid *grid, size_t *len)
+    {
+        *len = grid->grid.collision.size();
+        return grid->grid.collision.data();
+    }
+
     uint32_t dl_grid_level_count(const dl_grid *grid)
     {
         return static_cast<uint32_t>(grid->grid.abstraction.size());
@@ -3963,9 +3969,9 @@ extern "C"
                 Fail("not a static physics collection");
                 return -1;
             }
-            if (!physics->xml)
+            if (!physics->xml && !physics->binary)
             {
-                Fail("the static physics is a binary stream (the .arl's), of which core reads the records alone");
+                Fail("the static physics stream is neither XML nor NXU's binary form: core read its records alone");
                 return -1;
             }
             int64_t shapes = 0;

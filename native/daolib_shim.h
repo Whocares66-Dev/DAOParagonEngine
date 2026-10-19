@@ -294,6 +294,8 @@ extern "C"
     // AreaGridSoundData, a byte a cell (core's Grid::sounds, not a room: DAOLib #187), -1 at the
     // edges: the low nibble the footstep surface's row, the high the vegetation's.
     const int8_t *dl_grid_sounds(const dl_grid *grid);
+    // EnvStatPhysData as written (the level's static physics, for dl_collision_add_level); *len 0 if none.
+    const uint8_t *dl_grid_collision(const dl_grid *grid, size_t *len);
     // The coarse levels: how many, and of one its block size in cells and its blocks across and down.
     uint32_t dl_grid_level_count(const dl_grid *grid);
     void dl_grid_level(const dl_grid *grid, uint32_t level, int32_t *block_cells, int32_t *columns, int32_t *rows);

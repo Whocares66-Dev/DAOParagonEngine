@@ -323,6 +323,7 @@ pub mod ffi {
         pub fn dl_grid_cells(grid: *const Grid) -> *const u8;
         pub fn dl_grid_heights(grid: *const Grid) -> *const i16;
         pub fn dl_grid_sounds(grid: *const Grid) -> *const i8;
+        pub fn dl_grid_collision(grid: *const Grid, len: *mut usize) -> *const u8;
         pub fn dl_grid_level_count(grid: *const Grid) -> u32;
         pub fn dl_grid_level(grid: *const Grid, level: u32, block_cells: *mut i32, columns: *mut i32, rows: *mut i32);
         pub fn dl_grid_entrance_count(grid: *const Grid, level: u32, block: u32) -> u32;
@@ -1692,6 +1693,9 @@ pub struct Grid {
     /// AreaGridSoundData, a byte a cell (-1 at the edges): the low nibble the footstep surface's
     /// row, the high the vegetation's (DAOLib #187: not a room, as xoreos had it).
     pub sounds: Vec<i8>,
+    /// EnvStatPhysData as written: the level's static physics, the same collection as its `.opf`
+    /// (NXU's binary form; DAOLib #197), for [`Collision::add_level`]. Empty where it has none.
+    pub collision: Vec<u8>,
     /// The pathfinder's coarse levels: the first, and the second where the file has one.
     pub levels: Vec<GridLevel>,
 }
@@ -1763,6 +1767,15 @@ impl Grid {
             heights,
             height_unit: unsafe { ffi::dl_grid_height_unit() },
             sounds,
+            collision: {
+                let mut len = 0usize;
+                let p = unsafe { ffi::dl_grid_collision(raw, &mut len) };
+                if p.is_null() || len == 0 {
+                    Vec::new()
+                } else {
+                    unsafe { std::slice::from_raw_parts(p, len) }.to_vec()
+                }
+            },
             levels,
         };
         unsafe { ffi::dl_grid_free(raw) };
