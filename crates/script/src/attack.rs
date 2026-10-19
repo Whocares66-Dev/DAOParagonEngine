@@ -110,6 +110,24 @@ pub fn reach(f: &Functions<'_>, attacker: u32, target: u32) -> f32 {
     per_space(f, attacker) + per_space(f, target) + MELEE_REACH
 }
 
+/// How much farther than melee reach a blow or a use strikes (the double at `0x00ADE218`).
+pub const STRIKING_EXTRA: f32 = 1.0;
+
+/// `InStrikingReach` (`0x006A3DC0`, ID 14500; DAOLib `Addresses.h`), the swing's and the use's test:
+/// true unless the target is a creature; else the distance in x and y from the attacker to the
+/// target's slot 29 point (taken as its position: inferred) is at most both personal spaces + 1.2 +
+/// 1.0. That is 1 m more lenient than `InMeleeReach`'s centres, which the approach arrives by.
+pub fn in_striking_reach(f: &Functions<'_>, attacker: u32, target: u32) -> bool {
+    let (Some(a), Some(t)) = (f.world.get(attacker), f.world.get(target)) else {
+        return false;
+    };
+    if t.kind != crate::world::ObjectType::Creature {
+        return true;
+    }
+    let d = (a.position[0] - t.position[0]).hypot(a.position[1] - t.position[1]);
+    d <= reach(f, attacker, target) + STRIKING_EXTRA
+}
+
 /// The swing's resolution, as `CSSubActionHandler::Swing` (`0x007A87C0`) asks for it: −7 for a
 /// target gone or dead; else `COMMAND_PENDING` run at once on the attacker's script and the
 /// results it left read back. The swing goes on with at least one hand's result set and neither a
@@ -118,6 +136,11 @@ pub fn reach(f: &Functions<'_>, attacker: u32, target: u32) -> f32 {
 pub fn attack_pending(f: &mut Functions<'_>, attacker: u32, target: u32) -> Result<Swing, i32> {
     if !f.world.get(target).is_some_and(|o| !o.dead) {
         return Err(TARGET_DESTROYED);
+    }
+    // The attacker's InStrikingReach (the swing's first-run test, in order after the target's
+    // being found); the status it fails with is not read: -1 (inferred).
+    if !in_striking_reach(f, attacker, target) {
+        return Err(FAILED);
     }
     let Some(o) = f.world.get_mut(attacker) else {
         return Err(FAILED);
@@ -427,6 +450,18 @@ mod tests {
                 .iter()
                 .all(|e| e.creator == attacker && e.target == target && e.objects == [attacker, target])
         );
+    }
+
+    /// A user 2.0 m out (both spaces 0.35): within striking reach (2.9), out of InMeleeReach (1.9).
+    #[test]
+    fn striking_reach_is_a_metre_wider() {
+        let (mut world, _, attacker, target) = fight(1, 0);
+        // The fight's target stands 2.0 m out.
+        let f = Functions::new(&mut world);
+        assert!(in_striking_reach(&f, attacker, target));
+        assert!(!crate::melee_ring::in_melee_reach(&f, attacker, target, [2.0, 0.0]));
+        world.get_mut(target).unwrap().position = [3.0, 0.0, 0.0];
+        assert!(!in_striking_reach(&Functions::new(&mut world), attacker, target));
     }
 
     #[test]

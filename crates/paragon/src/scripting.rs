@@ -1335,6 +1335,7 @@ fn carry_out(
         if performer.attack.is_some() {
             let mut attack = Attacking {
                 now,
+                ms: time.delta_secs() * 1000.0,
                 grid: grid.as_deref(),
                 world: &mut world,
                 install: &install.0,
@@ -1547,10 +1548,12 @@ fn carry_out(
                 target,
                 started: now,
                 goal: None,
+                stall: Default::default(),
                 swing: None,
             });
             let mut attack = Attacking {
                 now,
+                ms: time.delta_secs() * 1000.0,
                 grid: grid.as_deref(),
                 world: &mut world,
                 install: &install.0,
@@ -1947,7 +1950,20 @@ const NO_SPACE: i32 = -5;
 /// Standing on the place: within this far of it in x and y a melee approach has arrived whatever the
 /// centres' distance says (the place's stand radius is the reach itself, so height or a rounding
 /// leaves the attacker a hair out of it; the exe's walk ends earlier, on first being in reach).
+/// Kept after the standing rule (checked live 2026-10-18, korcari wilds, wolves on the hero): without it
+/// 47 of 104 approaches ended -4. A wolf's stand radius adds its `MeleeRingOffset` (0.4), so its place is
+/// beyond both spaces and 1.2 m and `InMeleeReach` never holds there; the exe's reach for such a creature
+/// is not read.
 const ON_PLACE: f32 = 0.3;
+
+/// Whether the creature's combat state is set (the approach's standing limit doubles; the exe also
+/// wants its byte at +0xCFC, not read).
+fn fighting(world: &paragon_script::World, object: u32) -> bool {
+    world
+        .get(object)
+        .and_then(|o| o.state.get("combat_state"))
+        .is_some_and(|s| *s != 0)
+}
 
 /// Whether the path to `goal` is to be found again for a goal now at `now`.
 fn goal_moved(goal: Option<Vec2>, here: Vec2, now: Vec2, melee: bool) -> bool {
@@ -2006,6 +2022,8 @@ struct AttackState {
     started: f32,
     /// Where the approach is walking to (its place on the target's melee ring when the path was found).
     goal: Option<Vec2>,
+    /// How long the walker has stood (the approach's counter, `paragon_script::Stall`).
+    stall: paragon_script::Stall,
     swing: Option<SwingState>,
 }
 
@@ -2020,6 +2038,8 @@ struct SwingState {
 /// What an attack needs of the frame besides the attacker's own components.
 struct Attacking<'a> {
     now: f32,
+    /// The frame's milliseconds, the creature's own (`Time`).
+    ms: f32,
     grid: Option<&'a crate::walk::Grid>,
     world: &'a mut ScriptWorld,
     install: &'a daolib_sys::Index,
@@ -2133,11 +2153,22 @@ impl Attacking<'_> {
                                 .set_speed(rate);
                         }
                         state.goal = Some(place);
+                        state.stall.restart(here.truncate().to_array());
                         body.walker.path = path;
                         body.walker.next = 1;
                     }
-                    _ => self.end(object, NO_PATH, body),
+                    _ => {
+                        self.end(object, NO_PATH, body);
+                        return;
+                    }
                 }
+            }
+            // Standing too long fails the approach (0x007A9130): -4 as no path does.
+            if state
+                .stall
+                .stood(here.truncate().to_array(), self.ms, fighting(&self.world.0, object))
+            {
+                self.end(object, NO_PATH, body);
             }
             return;
         }
@@ -2272,6 +2303,8 @@ pub struct Casting {
     flight: Option<paragon_script::Flight>,
     started: f32,
     goal: Option<Vec2>,
+    /// How long the walker has stood in the approach (`paragon_script::Stall`).
+    stall: paragon_script::Stall,
     phase: CastPhase,
 }
 
@@ -2322,6 +2355,8 @@ fn current_of(world: &World, object: u32, property: i32) -> Option<f32> {
 /// What an ability's frame needs besides the caster's own components.
 struct Abilities<'a> {
     now: f32,
+    /// The frame's milliseconds, the creature's own (`Time`).
+    ms: f32,
     grid: Option<&'a crate::walk::Grid>,
     world: &'a mut ScriptWorld,
     install: &'a daolib_sys::Index,
@@ -2441,6 +2476,7 @@ impl Abilities<'_> {
             flight,
             started: now,
             goal: None,
+            stall: Default::default(),
             phase: CastPhase::Approach,
         })
     }
@@ -2596,6 +2632,7 @@ impl Abilities<'_> {
                             transitions.play(player, walk, MOVE_BLEND).repeat().set_speed(rate);
                         }
                         state.goal = Some(goal);
+                        state.stall.restart(here.truncate().to_array());
                         body.walker.path = path;
                         body.walker.next = 1;
                     }
@@ -2604,6 +2641,14 @@ impl Abilities<'_> {
                         return (None, None);
                     }
                 }
+            }
+            // Standing too long fails the approach (0x007A9130): -4 as no path does.
+            if state
+                .stall
+                .stood(here.truncate().to_array(), self.ms, fighting(&self.world.0, object))
+            {
+                self.end(object, &state, NO_PATH, body);
+                return (None, None);
             }
             return (Some(state), None);
         }
@@ -2805,6 +2850,7 @@ fn use_abilities(
     let now = time.elapsed_secs();
     let mut abilities = Abilities {
         now,
+        ms: time.delta_secs() * 1000.0,
         grid: grid.as_deref(),
         world: &mut world,
         install: &install.0,
@@ -2813,8 +2859,10 @@ fn use_abilities(
         trace: &mut trace_lines,
         log: std::env::var_os("PARAGON_SCRIPT_TRACE").is_some(),
     };
-    // The melee rings: places whose holders have stopped attacking their owner are let go.
+    // The melee rings: places whose holders have stopped attacking their owner are let go, and the
+    // creatures their owners perceive are recorded on the places they stand on.
     paragon_script::sweep_melee_rings(&mut abilities.world.0);
+    abilities.with(paragon_script::refresh_melee_bodies);
     // The projectiles: each flies on, strikes on arriving, and says what it did the frame after.
     for (entity, mut p, mut at, drawn_as_model) in &mut projectiles {
         if let Some(health) = p.struck {

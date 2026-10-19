@@ -265,23 +265,21 @@ pub fn ability_pending(
 }
 
 /// Sub-action 8, the use (`0x007A7440`): −1 with no caster or no row, or for a `Range` 0 ability
-/// at another creature out of melee reach (attack.rs's `reach`; the disabled flags, −8, are not
+/// at another creature out of striking reach (attack.rs's `in_striking_reach`, `0x006A3DC0`; the disabled flags, −8, are not
 /// kept yet); else `EVENT_TYPE_ABILITY_CAST_START` run at once with the script `ability_core`,
 /// creator and object 0 the caster, object 1 the item (none), object 2 the target, int 0 the
 /// ability, location 0 the target's place or the point. `ability_core` takes the cost here.
 pub fn cast_start(f: &mut Functions<'_>, caster: u32, ability: i32, target: u32, point: [f32; 3]) -> Result<(), i32> {
-    let Some(here) = f.world.get(caster).filter(|o| !o.dead).map(|o| o.position) else {
+    if !f.world.get(caster).is_some_and(|o| !o.dead) {
         return Err(FAILED);
-    };
+    }
     let row = f.data.and_then(|d| AbilityRow::read(d, ability)).ok_or(FAILED)?;
     if row.range == 0
         && target != caster
-        && let Some(there) = f.world.get(target).map(|o| o.position)
+        && f.world.get(target).is_some()
+        && !crate::attack::in_striking_reach(f, caster, target)
     {
-        let d = (0..2).map(|i| (here[i] - there[i]).powi(2)).sum::<f32>().sqrt();
-        if d > crate::attack::reach(f, caster, target) {
-            return Err(FAILED);
-        }
+        return Err(FAILED);
     }
     let mut e = EventData::new(ABILITY_CAST_START);
     e.creator = caster;

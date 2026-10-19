@@ -44,7 +44,7 @@ pub use ability::{
 };
 pub use attack::{
     ATTACK_IMPACT, AttackRecord, COMMAND_PENDING, DEFAULT_PER_SPACE, Hand, MELEE_REACH, RESULT_DEATHBLOW, RESULT_MISS,
-    Swing, TARGET_DESTROYED, attack_impact, attack_pending, per_space, reach,
+    Swing, TARGET_DESTROYED, attack_impact, attack_pending, in_striking_reach, per_space, reach,
 };
 pub use combat::hostile_to;
 pub use commands::{
@@ -71,7 +71,8 @@ pub use interface::Interface;
 pub use items::{ItemData, ItemTemplate, TemplateItem, TemplateItems, give_template_items, switch_weapon_set};
 pub use machine::{Error, Host, Instruction, Machine, Op, Pair, SavedState, Script};
 pub use melee_ring::{
-    PLACE_REACH, Rings, creatures_in_ring, in_melee_reach, melee_ring_spot, sweep as sweep_melee_rings,
+    PLACE_REACH, Rings, Stall, creatures_in_ring, in_melee_reach, melee_ring_spot,
+    refresh_bodies as refresh_melee_bodies, sweep as sweep_melee_rings,
 };
 pub use objects::{PLACEABLE_ACTION, PLACEABLE_STATE, PLACEABLE_STATE_BEFORE};
 pub use party::{
