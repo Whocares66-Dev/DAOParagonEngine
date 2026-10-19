@@ -1007,9 +1007,9 @@ impl Host for Hook {
                 None
             }
             // Cursors, contexts and the rest: nothing to do yet.
-            "StopGUISound" | "SetCursor" | "CreateContext" | "PushContext" | "PopContext"
-            | "ActivateContext" | "DeactivateContext" | "BlockGameMessage" | "EnableGameMessage" | "MoveToFront"
-            | "AdvanceFrame" | "SetTimeScale" | "Warning" => None,
+            "StopGUISound" | "SetCursor" | "CreateContext" | "PushContext" | "PopContext" | "ActivateContext"
+            | "DeactivateContext" | "BlockGameMessage" | "EnableGameMessage" | "MoveToFront" | "AdvanceFrame"
+            | "SetTimeScale" | "Warning" => None,
             _ => {
                 self.log(format!("fscommand {name} {args}"));
                 None

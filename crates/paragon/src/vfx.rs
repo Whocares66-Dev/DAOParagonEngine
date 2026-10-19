@@ -2536,7 +2536,12 @@ fn effect_sounds(
         );
     }
     // An effect gone stops its duration.
-    let gone: Vec<Entity> = sounds.seen.keys().copied().filter(|e| effects.get(*e).is_err()).collect();
+    let gone: Vec<Entity> = sounds
+        .seen
+        .keys()
+        .copied()
+        .filter(|e| effects.get(*e).is_err())
+        .collect();
     for e in gone {
         for v in sounds.seen.remove(&e).map(|(_, v)| v).unwrap_or_default() {
             mixer.fade_out(v, 0.1);

@@ -99,7 +99,10 @@ fn sound_set_line(
     let chance = if probability > 0.0 {
         f64::from(probability)
     } else {
-        install.table_number("ss_types.gda", entry, "Probability").ok().unwrap_or(1.0)
+        install
+            .table_number("ss_types.gda", entry, "Probability")
+            .ok()
+            .unwrap_or(1.0)
     };
     if f64::from(crate::soundbank::rand()) >= chance {
         return None;
@@ -226,7 +229,8 @@ fn script_requests(
                     continue;
                 }
                 let female = world.0.get(creature).and_then(|o| o.state.get("gender")).copied() == Some(2);
-                if let Some(clip) = sound_set_line(&install.0, &voices, &world.0, creature, entry, probability, female) {
+                if let Some(clip) = sound_set_line(&install.0, &voices, &world.0, creature, entry, probability, female)
+                {
                     info!("sound set: {creature} entry {entry}: {}", clip.name);
                     speak.write(Speak {
                         slot: crate::audio::VoiceSlot::Bark(entity),

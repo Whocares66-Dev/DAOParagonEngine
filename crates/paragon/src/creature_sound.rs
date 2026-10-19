@@ -83,7 +83,11 @@ pub struct Materials {
 
 /// The armour material values the sound tables have rows for (AUDIO.md 8.2); the rest is Flesh (16).
 fn clamp_armour(v: i32) -> i32 {
-    if matches!(v, 10..=13 | 16..=18 | 23..=25) { v } else { 16 }
+    if matches!(v, 10..=13 | 16..=18 | 23..=25) {
+        v
+    } else {
+        16
+    }
 }
 
 /// script.ldf's `INVENTORY_SLOT_CHEST`.
@@ -99,7 +103,11 @@ pub fn materials(install: &Index, world: &paragon_script::World, id: u32) -> Opt
     let unarmed = cell_int(install, apr, a, "Sound_Unarmed").unwrap_or(19);
     let mut armour = cell_int(install, apr, a, "Sound_Default_Armor").unwrap_or(16);
     if !flag("Disabled_Armor_Sounds")
-        && let Some(item) = o.equipped.get(&SLOT_CHEST).and_then(|i| world.get(*i)).and_then(|i| i.item.as_ref())
+        && let Some(item) = o
+            .equipped
+            .get(&SLOT_CHEST)
+            .and_then(|i| world.get(*i))
+            .and_then(|i| i.item.as_ref())
         && item.material > 0
         && let Some(m) = cell_int(install, "materialtypes.gda", item.material, "Sound_MatType")
         && m > 0
@@ -178,7 +186,10 @@ pub fn start_event(
     };
     let distance = if listener.placed { at.distance(listener.at) } else { 0.0 };
     if attenuated && distance > max.max(1.0) {
-        debug!("sound: {what} {path} out of earshot ({:.0} m, event reaches {max:.0} m)", at.distance(listener.at));
+        debug!(
+            "sound: {what} {path} out of earshot ({:.0} m, event reaches {max:.0} m)",
+            at.distance(listener.at)
+        );
         return Vec::new();
     }
     // The "(distance)" parameter is the emitter's distance from the listener, as FMOD sets it: the
@@ -337,19 +348,13 @@ fn clip_sounds(
         let left = ev.text.contains("|Left");
         let surface = i32::from(surface_byte(grid.as_deref(), ground) & 0xF);
         let state = voices.0.entry(ev.entity).or_default();
-        let mut play = |path: Option<String>, values: &[(&str, f32)], what: &str| {
-            match path {
-                Some(p) => play_event(&mut mixer, &listener, &p, at, !controlled, values, what),
-                None => debug!(
-                    "sound: {what} of {} has no event (surface {surface}, {:?})",
-                    so.0, m
-                ),
-            }
+        let mut play = |path: Option<String>, values: &[(&str, f32)], what: &str| match path {
+            Some(p) => play_event(&mut mixer, &listener, &p, at, !controlled, values, what),
+            None => debug!("sound: {what} of {} has no event (surface {surface}, {:?})", so.0, m),
         };
         let hand_material = |left: bool| if left { m.left } else { m.right };
-        let weapon_action = |left: bool, column: &str| {
-            cell_text(install, "sound_weapon_actions.gda", hand_material(left), column)
-        };
+        let weapon_action =
+            |left: bool, column: &str| cell_text(install, "sound_weapon_actions.gda", hand_material(left), column);
         match ev.id {
             14 => {
                 let foot = usize::from(left);
@@ -397,7 +402,11 @@ fn clip_sounds(
             4 => play(weapon_action(true, "Sheath"), &[], "draw"),
             5 => play(weapon_action(false, "Unsheath"), &[], "sheathe"),
             6 => play(weapon_action(true, "Unsheath"), &[], "sheathe"),
-            20 | 28 => play(Some(ev.text.trim().to_owned()).filter(|t| !t.is_empty()), &[], "clip sound"),
+            20 | 28 => play(
+                Some(ev.text.trim().to_owned()).filter(|t| !t.is_empty()),
+                &[],
+                "clip sound",
+            ),
             1 | 7 => {
                 // An attack's impact (1) or a cast's hit (7 with `|PlayHit`): the weapon's material
                 // against what the target is made of (AUDIO.md 8.6).
@@ -418,9 +427,8 @@ fn clip_sounds(
                             .and_then(|l| cell_text(install, "sound_weapon_hits.gda", hand_material(left), &l))
                     }
                     Some(t) if t.kind == paragon_script::ObjectType::Placeable => {
-                        material_label(install, hand_material(left)).and_then(|l| {
-                            cell_text(install, "placeable_types.gda", t.appearance, &l)
-                        })
+                        material_label(install, hand_material(left))
+                            .and_then(|l| cell_text(install, "placeable_types.gda", t.appearance, &l))
                     }
                     _ if ev.id == 7 => material_label(install, 0)
                         .and_then(|l| cell_text(install, "sound_weapon_hits.gda", hand_material(left), &l)),
@@ -453,7 +461,9 @@ mod tests {
     fn the_sound_tables_give_the_events_the_engine_builds() {
         let game = std::env::var("PARAGON_GAME")
             .map(std::path::PathBuf::from)
-            .unwrap_or_else(|_| std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins"));
+            .unwrap_or_else(|_| {
+                std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins")
+            });
         if !game.join("bin_ship").exists() {
             return;
         }
