@@ -46,6 +46,29 @@ pub fn stage_size(movie: &[u8]) -> Option<(u32, u32)> {
 }
 
 impl Image {
+    /// The picture scaled to `width` by `height` (bilinear).
+    pub fn scaled(&self, width: u32, height: u32) -> Image {
+        let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+        let (sw, sh) = (self.width.max(1) as f32, self.height.max(1) as f32);
+        let at = |x: u32, y: u32, c: usize| {
+            f32::from(self.rgba[((y.min(self.height - 1) * self.width + x.min(self.width - 1)) * 4) as usize + c])
+        };
+        for y in 0..height {
+            let fy = ((y as f32 + 0.5) * sh / height as f32 - 0.5).max(0.0);
+            let (y0, ty) = (fy as u32, fy.fract());
+            for x in 0..width {
+                let fx = ((x as f32 + 0.5) * sw / width as f32 - 0.5).max(0.0);
+                let (x0, tx) = (fx as u32, fx.fract());
+                for c in 0..4 {
+                    let top = at(x0, y0, c) * (1.0 - tx) + at(x0 + 1, y0, c) * tx;
+                    let bottom = at(x0, y0 + 1, c) * (1.0 - tx) + at(x0 + 1, y0 + 1, c) * tx;
+                    rgba.push((top * (1.0 - ty) + bottom * ty).round() as u8);
+                }
+            }
+        }
+        Image { width, height, rgba }
+    }
+
     /// The picture as a PNG (8-bit RGBA), for a player that loads pictures by their bytes (`img://`).
     pub fn png(&self) -> Vec<u8> {
         fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {

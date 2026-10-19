@@ -756,7 +756,7 @@ fn asked(
 fn talk_key(
     keys: Res<ButtonInput<KeyCode>>,
     dialogue: Res<Dialogue>,
-    cameras: Query<&GlobalTransform, With<Camera3d>>,
+    cameras: Query<&GlobalTransform, With<crate::render_path::PathCamera>>,
     creatures: Query<(&ScriptObject, &GlobalTransform, &Dialog, &Name)>,
     world: Res<ScriptWorld>,
     mut starts: MessageWriter<StartConversation>,
@@ -1086,7 +1086,7 @@ fn bark_on(
 /// Each bark over its speaker's head, shown while the hero is within 35 m of the speaker.
 fn bark_place(
     world: Res<ScriptWorld>,
-    cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+    cameras: Query<(&Camera, &GlobalTransform), With<crate::render_path::PathCamera>>,
     speakers: Query<(&ScriptObject, &GlobalTransform)>,
     mut barks: Query<(&Bark, &mut Node, &mut Visibility, &ComputedNode)>,
 ) {

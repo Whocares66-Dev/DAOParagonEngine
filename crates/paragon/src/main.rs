@@ -24,6 +24,8 @@ mod grade;
 #[cfg(feature = "gui")]
 mod gui;
 #[cfg(feature = "gui")]
+mod gui_portrait;
+#[cfg(feature = "gui")]
 mod gui_tree;
 mod hud;
 mod interact;

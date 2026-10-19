@@ -19,7 +19,7 @@ impl Plugin for SkyPlugin {
 /// The dome at the camera's place, in its parent's (the game's) axes: Bevy's (x, y, z) is the
 /// game's (x, -z, y).
 fn follow_eye(
-    cameras: Query<&Transform, (With<Camera3d>, Without<SkyDome>)>,
+    cameras: Query<&Transform, (With<crate::render_path::PathCamera>, Without<SkyDome>)>,
     mut domes: Query<&mut Transform, With<SkyDome>>,
 ) {
     let Some(eye) = cameras.iter().next().map(|c| c.translation) else {

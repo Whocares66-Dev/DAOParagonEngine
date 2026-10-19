@@ -88,7 +88,7 @@ fn use_key(
     install: Res<crate::level::Install>,
     mut world: ResMut<ScriptWorld>,
     usable: Query<&ScriptObject, With<Usable>>,
-    cameras: Query<&GlobalTransform, With<Camera3d>>,
+    cameras: Query<&GlobalTransform, With<crate::render_path::PathCamera>>,
 ) {
     if !keys.just_pressed(KeyCode::KeyE) {
         return;

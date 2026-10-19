@@ -254,7 +254,8 @@ fn camera(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     if param(&params, "position").is_some() {
         world.resource_mut::<crate::camera::GameCamera>().on = false;
     }
-    let mut cameras = world.query_filtered::<(&mut Transform, Option<&mut FreeCameraState>), With<Camera3d>>();
+    let mut cameras =
+        world.query_filtered::<(&mut Transform, Option<&mut FreeCameraState>), With<crate::render_path::PathCamera>>();
     let Some((mut at, state)) = cameras.iter_mut(world).next() else {
         return Err(bad("no camera"));
     };

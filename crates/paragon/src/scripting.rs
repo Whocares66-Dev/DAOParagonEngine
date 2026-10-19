@@ -1196,7 +1196,7 @@ pub struct AmbientClock(f32);
 fn ambient_continue(
     time: Res<Time>,
     mut world: ResMut<ScriptWorld>,
-    cameras: Query<&GlobalTransform, With<Camera3d>>,
+    cameras: Query<&GlobalTransform, With<crate::render_path::PathCamera>>,
     mut creatures: Query<(&ScriptObject, &mut AmbientClock)>,
     player: Query<(), With<crate::level::Player>>,
 ) {

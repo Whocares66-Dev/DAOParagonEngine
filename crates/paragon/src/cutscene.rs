@@ -1267,7 +1267,7 @@ fn show_subtitle(
 fn drive_camera(
     cutscenes: Res<Cutscenes>,
     windows: Query<&Window, With<PrimaryWindow>>,
-    mut cameras: Query<(&mut Transform, &mut Projection), With<Camera3d>>,
+    mut cameras: Query<(&mut Transform, &mut Projection), With<crate::render_path::PathCamera>>,
     mut before: Local<Option<(Transform, f32)>>,
 ) {
     let Some((eye, turn, fov)) = cutscenes.playing.as_ref().and_then(|p| p.camera) else {

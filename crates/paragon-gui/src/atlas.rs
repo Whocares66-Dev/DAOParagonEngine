@@ -19,6 +19,8 @@ pub struct Atlases {
     index: Arc<Index>,
     entries: HashMap<String, Entry>,
     decoded: HashMap<String, Option<Image>>,
+    /// Pictures the host makes while it runs (the portraits), by name: found before any file.
+    registered: Option<Arc<std::sync::Mutex<HashMap<String, Image>>>>,
 }
 
 fn attr<'t>(tag: &'t str, name: &str) -> Option<&'t str> {
@@ -76,7 +78,14 @@ impl Atlases {
             index,
             entries,
             decoded: HashMap::new(),
+            registered: None,
         }
+    }
+
+    /// Pictures the host registers by name (`img://portrait_player0.dds` is the one called `portrait_player0`).
+    pub fn with_registered(mut self, registered: Arc<std::sync::Mutex<HashMap<String, Image>>>) -> Self {
+        self.registered = Some(registered);
+        self
     }
 
     pub fn len(&self) -> usize {
@@ -89,8 +98,32 @@ impl Atlases {
 
     /// A picture a movie loads by name (`img://<name>`): an atlas's, else a texture of the install by its name (the
     /// icons are DDS files in `gui.erf`), else the game's own missing-texture picture (`default_missing.dds`).
+    ///
+    /// A `?Width=<w>&Height=<h>` after the name is the engine's loader scaling the picture to that size.
     pub fn picture(&mut self, name: &str) -> Option<Image> {
+        let size = |key: &str| {
+            name.split(['?', '&'])
+                .find_map(|part| part.strip_prefix(key))
+                .and_then(|n| n.trim_end_matches('/').parse::<f32>().ok())
+                .map(|n| n.round() as u32)
+        };
+        let wanted = size("Width=").zip(size("Height="));
+        let picture = self.unsized_picture(name)?;
+        Some(match wanted {
+            Some((w, h)) if w > 0 && h > 0 && (w, h) != (picture.width, picture.height) => picture.scaled(w, h),
+            _ => picture,
+        })
+    }
+
+    fn unsized_picture(&mut self, name: &str) -> Option<Image> {
         let name = name.split('?').next().unwrap_or(name).to_ascii_lowercase();
+        // A registered picture is found first, by the name up to its first dot (the engine's texture cache's rule).
+        if let Some(registered) = &self.registered {
+            let bare = name.split('.').next().unwrap_or(&name);
+            if let Some(picture) = registered.lock().unwrap().get(bare) {
+                return Some(picture.clone());
+            }
+        }
         let name = if name.contains('.') {
             name
         } else {

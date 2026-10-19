@@ -316,9 +316,12 @@ fn dialogue_view(
     world: Res<crate::scripting::ScriptWorld>,
     dialogue: Res<crate::dialogue::Dialogue>,
     cutscenes: Res<crate::cutscene::Cutscenes>,
-    objects: Query<(&crate::scripting::ScriptObject, &Transform), Without<Camera3d>>,
-    mut controlled: Query<(Entity, &Transform, &mut Visibility), (With<crate::follow::Controlled>, Without<Camera3d>)>,
-    mut cameras: Query<(&mut Transform, &mut Projection), With<Camera3d>>,
+    objects: Query<(&crate::scripting::ScriptObject, &Transform), Without<crate::render_path::PathCamera>>,
+    mut controlled: Query<
+        (Entity, &Transform, &mut Visibility),
+        (With<crate::follow::Controlled>, Without<crate::render_path::PathCamera>),
+    >,
+    mut cameras: Query<(&mut Transform, &mut Projection), With<crate::render_path::PathCamera>>,
     windows: Query<&Window>,
     mut hidden: Local<Option<Entity>>,
 ) {
@@ -387,9 +390,9 @@ pub(crate) fn place(
     mut game: ResMut<GameCamera>,
     walkers: Query<
         (Entity, &Transform, Option<&crate::scripting::ScriptObject>),
-        (With<crate::follow::Controlled>, Without<Camera3d>),
+        (With<crate::follow::Controlled>, Without<crate::render_path::PathCamera>),
     >,
-    mut cameras: Query<(&mut Transform, &mut Projection), With<Camera3d>>,
+    mut cameras: Query<(&mut Transform, &mut Projection), With<crate::render_path::PathCamera>>,
 ) {
     if !game.on {
         return;

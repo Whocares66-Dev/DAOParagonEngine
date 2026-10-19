@@ -184,7 +184,7 @@ pub fn pick(
     gui: Res<GuiTaken>,
     mouse: Res<ButtonInput<MouseButton>>,
     window: Query<&Window, With<PrimaryWindow>>,
-    cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+    cameras: Query<(&Camera, &GlobalTransform), With<crate::render_path::PathCamera>>,
     creatures: Query<(&ScriptObject, &GlobalTransform, &Visibility)>,
     world: Res<ScriptWorld>,
     mut selected: ResMut<Selected>,

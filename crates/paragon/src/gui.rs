@@ -80,7 +80,7 @@ impl GuiInput {
 
 /// The data tree, shared with the movies' hooks.
 #[derive(Resource, Clone, Default)]
-struct SharedTree(Arc<Mutex<Tree>>);
+pub(crate) struct SharedTree(pub(crate) Arc<Mutex<Tree>>);
 
 pub struct GuiPlugin(pub Vec<String>);
 
@@ -99,6 +99,9 @@ impl Plugin for GuiPlugin {
             .add_systems(Startup, spawn_nodes)
             .add_systems(Update, (refresh_tree, drive.before(crate::hud::pick)).chain())
             .add_systems(Update, actions);
+        if self.0.iter().any(|m| m == "portraits") {
+            app.add_plugins(crate::gui_portrait::PortraitPlugin);
+        }
         if self.0.iter().any(|m| m == "quickbar") {
             app.insert_resource(crate::hud::RealHud);
         }
@@ -262,6 +265,7 @@ fn refresh_tree(
     talks: Res<Talks>,
     mut cache: Local<std::collections::HashMap<i32, Slot>>,
     mut layout: ResMut<QuickLayout>,
+    portraits: Res<crate::gui_portrait::PortraitNames>,
 ) {
     let w = &world.0;
     let mut tree = tree.0.lock().unwrap();
@@ -288,6 +292,7 @@ fn refresh_tree(
                 id,
                 name: o.strings.get("name").cloned().unwrap_or_else(|| o.tag.clone()),
                 tag: o.tag.clone(),
+                portrait: portraits.0.get(&id).cloned(),
                 attributes,
                 class_has_mana: o.properties.contains_key(&(8, 3)),
             })
@@ -488,16 +493,23 @@ impl Host for Hook {
     }
 }
 
+/// What the movies share with the engine's side, in one parameter (a system takes sixteen).
+#[derive(bevy::ecs::system::SystemParam)]
+struct Shares<'w> {
+    tree: Res<'w, SharedTree>,
+    calls: Res<'w, GuiCalls>,
+    messages: Res<'w, Messages>,
+    registered: Res<'w, crate::gui_portrait::Registered>,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn drive(
     mut movies: NonSendMut<Movies>,
     time: Res<Time<Real>>,
     shared: Res<Shared>,
     install: Res<Install>,
+    shares: Shares,
     talks: Res<Talks>,
-    tree: Res<SharedTree>,
-    calls: Res<GuiCalls>,
-    messages: Res<Messages>,
     mut images: ResMut<Assets<Image>>,
     mut taken: ResMut<GuiTaken>,
     windows: Query<&Window, With<PrimaryWindow>>,
@@ -507,6 +519,12 @@ fn drive(
     mut keys: MessageReader<bevy::input::keyboard::KeyboardInput>,
     keyboard: Res<ButtonInput<KeyCode>>,
 ) {
+    let Shares {
+        tree,
+        calls,
+        messages,
+        registered,
+    } = shares;
     taken.0 = false;
     let Ok(window) = windows.single() else { return };
     let size = (window.physical_width(), window.physical_height());
@@ -588,7 +606,7 @@ fn drive(
             let file = format!("{}.gfx", movie.name.trim_end_matches(".gfx"));
             let mut movie_size = size;
             let result = (|| {
-                let mut at = Atlases::new(index.clone());
+                let mut at = Atlases::new(index.clone()).with_registered(registered.0.clone());
                 let bytes = index.read(&file).map_err(|e| e.to_string())?;
                 let (swf, report) = gfx::to_swf(&bytes, &mut |n| at.image(n))?;
                 info!(
@@ -604,6 +622,7 @@ fn drive(
                 let files = Box::new(move |url: &str| {
                     let rest = url.strip_prefix("img://").or_else(|| url.strip_prefix("imgps://"));
                     if let Some(name) = rest {
+                        debug!("gui: img://{name}");
                         return pictures
                             .borrow_mut()
                             .picture(name.trim_end_matches('/'))

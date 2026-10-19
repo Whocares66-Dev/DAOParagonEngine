@@ -228,7 +228,8 @@ fn change_area(world: &mut World) {
         let target = Vec3::new(at.x, at.z + 1.2, -at.y);
         let behind = Vec3::new(-facing.x, 0.0, facing.y).normalize_or(Vec3::Z) * 5.0;
         let eye = target + behind + Vec3::Y * 2.0;
-        let mut cameras = world.query_filtered::<(&mut Transform, Option<&mut FreeCameraState>), With<Camera3d>>();
+        let mut cameras = world
+            .query_filtered::<(&mut Transform, Option<&mut FreeCameraState>), With<crate::render_path::PathCamera>>();
         for (mut camera, state) in cameras.iter_mut(world) {
             *camera = Transform::from_translation(eye).looking_at(target, Vec3::Y);
             if let Some(mut state) = state {

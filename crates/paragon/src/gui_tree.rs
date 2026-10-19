@@ -12,6 +12,8 @@ pub struct Member {
     pub id: u32,
     pub name: String,
     pub tag: String,
+    /// The `Portrait` token: the name of its picture, once there is one.
+    pub portrait: Option<String>,
     /// Property (the attribute's number) to (current, total); the depletable ones have a current, the others read -1.
     pub attributes: HashMap<i32, (f32, f32)>,
     pub class_has_mana: bool,
@@ -153,9 +155,7 @@ impl Tree {
         match rest {
             [] | ["ID"] => Some(m.id.to_string()),
             ["Name"] => Some(m.name.clone()),
-            // The portrait the engine renders live (`img://portrait_<tag><n>`): not made yet, so the movie asks for a name
-            // there is no picture of and is given the game's missing-texture one.
-            ["Portrait"] => Some(format!("portrait_{}0", m.tag)),
+            ["Portrait"] => m.portrait.clone(),
             ["UserSelected"] => Some(u8::from(self.selection.contains(&m.id)).to_string()),
             ["Attributes", n, which] => {
                 // An attribute the creature does not have reads 0.
