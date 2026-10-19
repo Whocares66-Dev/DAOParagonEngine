@@ -25,6 +25,7 @@ use bevy::render::renderer::{RenderAdapter, RenderDevice, RenderInstance, Render
 use bevy::render::texture::GpuImage;
 use bevy::render::{ExtractSchedule, Render, RenderApp, RenderSystems};
 use bevy::window::PrimaryWindow;
+use daolib_sys::Gff3;
 use paragon_gui::atlas::Atlases;
 use paragon_gui::gfx;
 use paragon_gui::player::{Control, Device, ExternalValue, Gui, Host, InitValue, Reply};
@@ -99,7 +100,7 @@ impl Plugin for GuiPlugin {
             .add_systems(Startup, spawn_nodes)
             .add_systems(Update, (refresh_tree, drive.before(crate::hud::pick)).chain())
             .init_resource::<TalkAsked>()
-            .add_systems(Update, (actions, portrait_talk));
+            .add_systems(Update, (actions, portrait_talk, screens));
         if self.0.iter().any(|m| m == "portraits") {
             app.add_plugins(crate::gui_portrait::PortraitPlugin);
         }
@@ -189,6 +190,37 @@ fn blank_image(size: (u32, u32)) -> Image {
     image
 }
 
+/// The node a movie's picture is on.
+#[derive(Component)]
+struct MovieNode(String);
+
+/// Movies that are up only while the engine has their screen open (a scene shown, hidden again): the inventory's, for the
+/// loot panel, while a container is.
+fn screen_open(name: &str, tree: &Tree) -> bool {
+    match name {
+        "inventory" => tree.container.is_some(),
+        // The conversation's scene is up in the conversation and cutscene modes alone (GM_CONVERSATION 4, GM_CUTSCENE 5),
+        // and the HUD's scenes are not shown then.
+        "conversation" => matches!(tree.game_mode, 4 | 5),
+        "quickbar" | "portraits" | "minimap" | "navbar" => !matches!(tree.game_mode, 4 | 5),
+        _ => true,
+    }
+}
+
+fn screens(tree: Res<SharedTree>, mut nodes: Query<(&MovieNode, &mut Visibility)>) {
+    let tree = tree.0.lock().unwrap();
+    for (node, mut visibility) in &mut nodes {
+        let want = if screen_open(&node.0, &tree) {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        if *visibility != want {
+            *visibility = want;
+        }
+    }
+}
+
 /// One movie: its player (once the GPU is there), the picture its node shows.
 struct Movie {
     name: String,
@@ -238,6 +270,7 @@ fn spawn_nodes(
     for (i, name) in names.0.iter().enumerate() {
         let handle = images.add(blank_image(size));
         commands.spawn((
+            MovieNode(name.clone()),
             ImageNode::new(handle.clone()),
             Node {
                 position_type: PositionType::Absolute,
@@ -275,6 +308,8 @@ fn refresh_tree(
     dialogue: Res<crate::dialogue::Dialogue>,
     held: Res<crate::dialogue::RepliesHeld>,
     cutscenes: Res<crate::cutscene::Cutscenes>,
+    mut item_names: Local<std::collections::HashMap<String, (Option<u32>, String)>>,
+    mut last_container: Local<Option<u32>>,
 ) {
     let w = &world.0;
     let mut tree = tree.0.lock().unwrap();
@@ -306,6 +341,45 @@ fn refresh_tree(
     tree.area = area_names.1.clone();
     tree.game_mode = w.interface.game_mode;
     tree.conversation = dialogue.shown(&talks, held.0);
+    // The loot panel's container: what OpenInventory opened, while it is still there.
+    let open = w.interface.open_container.filter(|c| w.get(*c).is_some());
+    tree.container = open.map(|c| {
+        let o = w.get(c);
+        let items = w
+            .backpack(c)
+            .iter()
+            .filter_map(|&i| item_view(w, &install.0, &talks, &mut item_names, i))
+            .collect();
+        crate::gui_tree::ContainerView {
+            id: c,
+            tag: o.map_or_else(String::new, |o| o.tag.clone()),
+            // Its name: the scripts' (SetName), else its template's (.utp Name, a string reference).
+            name: o
+                .and_then(|o| {
+                    o.strings.get("name").cloned().or_else(|| {
+                        let g = install
+                            .0
+                            .read(&format!("{}.utp", o.resref))
+                            .ok()
+                            .and_then(|b| Gff3::parse(&b).ok())?;
+                        talks.string(g.strref("Name")?)
+                    })
+                })
+                .unwrap_or_default(),
+            items,
+        }
+    });
+    tree.backpack = (w.backpack(w.party()).len(), paragon_script::BACKPACK_MAX);
+    tree.money = w
+        .get(w.party())
+        .and_then(|p| p.state.get("money").copied())
+        .unwrap_or(0);
+    if let Some(c) = &tree.container
+        && *last_container != Some(c.id)
+    {
+        info!("gui: loot panel: {} {:?}, {} items", c.tag, c.name, c.items.len());
+    }
+    *last_container = tree.container.as_ref().map(|c| c.id);
     tree.subtitle = cutscenes.subtitle().and_then(|id| talks.string(id)).unwrap_or_default();
     // PARAGON_GUI_TEXT=<text, with \r and \n written out>: the fixed tooltip's text, for looking at how a movie draws one.
     if let Ok(text) = std::env::var("PARAGON_GUI_TEXT") {
@@ -431,6 +505,56 @@ fn refresh_tree(
             slot
         })
         .collect();
+}
+
+/// An item as the inventory movie reads it: its name and icon from its template (`.uti`: Name, Icon), else its base item's
+/// (bitm_base's NameStrRef and DefaultIcon).
+fn item_view(
+    w: &paragon_script::World,
+    install: &daolib_sys::Index,
+    talks: &Talks,
+    cache: &mut std::collections::HashMap<String, (Option<u32>, String)>,
+    id: u32,
+) -> Option<crate::gui_tree::ItemView> {
+    let o = w.get(id)?;
+    let data = o.item.as_ref()?;
+    let (name_ref, icon) = cache
+        .entry(o.resref.clone())
+        .or_insert_with(|| {
+            let file = install
+                .read(&format!("{}.uti", o.resref))
+                .ok()
+                .and_then(|b| Gff3::parse(&b).ok());
+            (
+                file.as_ref().and_then(|g| g.strref("Name")),
+                file.as_ref().and_then(|g| g.text("Icon")).unwrap_or_default(),
+            )
+        })
+        .clone();
+    let base = |column: &str| install.worksheet_cell(6, data.base_item, column).ok();
+    let name = name_ref
+        .or_else(|| base("NameStrRef").and_then(|c| c.number()).map(|n| n as u32))
+        .and_then(|r| talks.string(r))
+        .unwrap_or_else(|| o.tag.clone());
+    let icon = if icon.is_empty() {
+        base("DefaultIcon")
+            .and_then(|c| c.text().map(str::to_owned))
+            .unwrap_or_default()
+    } else {
+        icon
+    };
+    Some(crate::gui_tree::ItemView {
+        id,
+        tag: o.tag.clone(),
+        name,
+        description: String::new(),
+        icon,
+        base_item: data.base_item,
+        stack: data.stack,
+        cost: data.value,
+        unique: data.unique,
+        damaged: data.damaged,
+    })
 }
 
 /// Which ability is in which slot of the controlled creature's quickbar (0 for none), as the player arranged them.
@@ -690,6 +814,16 @@ fn drive(
     })
     .collect();
     for (i, movie) in movies.0.iter_mut().enumerate() {
+        // A screen the engine has closed is gone: its player is dropped, and made again when it is opened.
+        if !screen_open(&movie.name, &tree.0.lock().unwrap()) {
+            if movie.gui.is_some() || movie.started {
+                movie.gui = None;
+                movie.started = false;
+                movie.elapsed = 0.0;
+                shared.0.frames.lock().unwrap()[i] = None;
+            }
+            continue;
+        }
         if movie.gui.is_none() && !movie.started {
             let Some(device) = device.clone() else { return };
             let index = install.0.clone();
@@ -970,6 +1104,8 @@ fn actions(
     mut world: ResMut<ScriptWorld>,
     mut input: ResMut<crate::dialogue::DialogueInput>,
     dialogue: Res<crate::dialogue::Dialogue>,
+    mut cache: ResMut<crate::scripting::ScriptCache>,
+    talks: Res<Talks>,
 ) {
     let taken: Vec<String> = std::mem::take(&mut *messages.0.lock().unwrap());
     for message in taken {
@@ -989,6 +1125,36 @@ fn actions(
         {
             // A reply by its index, or the continue (0) of a line that has none: a skip as Space is.
             input.0 = Some(if dialogue.reply_count() == 0 { 0 } else { n + 1 });
+        } else if let Some(id) = message
+            .strip_prefix("GUI.SelectedChar.AcquireAllItems ")
+            .or_else(|| message.strip_prefix("SelectedChar.AcquireAllItems "))
+            .and_then(|n| n.trim().parse::<u32>().ok())
+        {
+            // The loot panel's Take All: everything the container holds into the controlled creature's backpack.
+            let to = paragon_script::controlled(&world.0);
+            crate::scripting::with_functions(&mut world, &install.0, &mut cache, Some(&talks), |f| {
+                paragon_script::acquire_all_items(f, to, id)
+            });
+        } else if let Some(id) = message
+            .strip_prefix("GUI.SelectedChar.AcquireItem ")
+            .or_else(|| message.strip_prefix("SelectedChar.AcquireItem "))
+            .and_then(|n| n.trim().parse::<u32>().ok())
+        {
+            let to = paragon_script::controlled(&world.0);
+            crate::scripting::with_functions(&mut world, &install.0, &mut cache, Some(&talks), |f| {
+                paragon_script::acquire_item(f, to, id)
+            });
+        } else if let Some(id) = message
+            .strip_prefix("Container.AcquireItem ")
+            .and_then(|n| n.trim().parse::<u32>().ok())
+        {
+            if let Some(container) = world.0.interface.open_container {
+                crate::scripting::with_functions(&mut world, &install.0, &mut cache, Some(&talks), |f| {
+                    paragon_script::container_acquire_item(f, container, id)
+                });
+            }
+        } else if message == "Container.InventoryClosedMessage" || message == "GUI.HideFullScreenGUI" {
+            world.0.interface.open_container = None;
         } else if let Some(args) = message.strip_prefix("GUI.SelectedChar.SetQuickslot ") {
             // "<creature> <slot> <ability> [<item tag> <template>]": the slot now holds the ability (0 empties it).
             let n: Vec<i32> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();

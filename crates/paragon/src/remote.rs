@@ -55,7 +55,8 @@ impl Plugin for ParagonRemotePlugin {
             .with_method_main("paragon/property", property)
             // #34: the party's selection, control, hold and follow, and the player's move order.
             .with_method_main("paragon/party", party)
-            .with_method_main("paragon/follower", follower);
+            .with_method_main("paragon/follower", follower)
+            .with_method_main("paragon/give", give);
         // The game's interface movies (the `gui` feature): a pointer, buttons and the wheel, for a test.
         #[cfg(feature = "gui")]
         let remote = remote.with_method_main("paragon/gui", gui);
@@ -554,6 +555,29 @@ fn follower(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let state = param(&params, "state").and_then(Value::as_i64).unwrap_or(1) as i32;
     paragon_script::set_follower_state(&mut world.resource_mut::<ScriptWorld>().0, id, state);
     Ok(json!({ "object": id, "state": state }))
+}
+
+/// Makes `count` items of the template `item` in the inventory of `tag`, for a loot panel to show.
+fn give(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let tag = param(&params, "tag")
+        .and_then(Value::as_str)
+        .ok_or_else(|| bad("give wants a tag"))?;
+    let item = param(&params, "item")
+        .and_then(Value::as_str)
+        .ok_or_else(|| bad("give wants an item template"))?
+        .to_owned();
+    let count = param(&params, "count").and_then(Value::as_i64).unwrap_or(1) as i32;
+    let object = object_of(world, tag)?;
+    let install = world.resource::<crate::level::Install>().0.clone();
+    world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
+        world.resource_scope(|world, talks: Mut<Talks>| {
+            let mut script = world.resource_mut::<ScriptWorld>();
+            let made = crate::scripting::with_functions(&mut script, &install, &mut cache, Some(&talks), |f| {
+                paragon_script::create_items_in(f, object, &item, count)
+            });
+            Ok(json!({ "object": object, "item": made }))
+        })
+    })
 }
 
 /// Sends an object an event of a type (its ints and objects as given), delivered this frame.

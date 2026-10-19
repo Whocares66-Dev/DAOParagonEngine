@@ -45,8 +45,38 @@ pub struct ConversationView {
     pub has_voice: bool,
 }
 
+/// An item as the inventory movie reads it (`<token>.ID`, `.Name`, `.Icon`, ...).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ItemView {
+    pub id: u32,
+    pub tag: String,
+    pub name: String,
+    pub description: String,
+    pub icon: String,
+    pub base_item: i32,
+    pub stack: i32,
+    pub cost: i32,
+    pub unique: bool,
+    pub damaged: bool,
+}
+
+/// The container the loot panel shows (`Container.*`, `GUIInventory.ContainerView`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ContainerView {
+    pub id: u32,
+    pub tag: String,
+    pub name: String,
+    pub items: Vec<ItemView>,
+}
+
 #[derive(Default)]
 pub struct Tree {
+    /// The loot panel's container, while one is open (the world's `OpenInventory`).
+    pub container: Option<ContainerView>,
+    /// `Party.BackpackSize` and `Party.BackpackMaxSize`.
+    pub backpack: (usize, usize),
+    /// `Party.Money.Total`, in copper.
+    pub money: i32,
     /// `GameModeController.CurrentGameMode`: the game's `GM_*` (0 explore, 4 conversation, 5 cutscene).
     pub game_mode: i32,
     pub conversation: Option<ConversationView>,
@@ -78,6 +108,28 @@ fn number(n: f32) -> String {
     }
 }
 
+impl ItemView {
+    /// A path below the item's token.
+    fn field(&self, rest: &[&str]) -> Option<String> {
+        let flag = |b: bool| Some(u8::from(b).to_string());
+        match rest {
+            ["ID"] => Some(self.id.to_string()),
+            ["Tag"] => Some(self.tag.clone()),
+            ["Name"] => Some(self.name.clone()),
+            ["Description"] => Some(self.description.clone()),
+            ["Icon"] => Some(self.icon.clone()),
+            ["BaseItemID"] => Some(self.base_item.to_string()),
+            ["StackSize"] => Some(self.stack.to_string()),
+            ["Cost"] => Some(self.cost.to_string()),
+            ["Unique"] => flag(self.unique),
+            ["Damaged"] => flag(self.damaged),
+            ["EquippableSlots"] | ["AbilityID"] | ["StoreFlag"] | ["RuneSlotMask"] | ["RecipeID"] => Some("0".into()),
+            ["NewlyAcquired"] | ["Irremovable"] | ["Indestructible"] | ["InfiniteStock"] => Some("0".into()),
+            _ => None,
+        }
+    }
+}
+
 impl Tree {
     /// A path's text, or none where the tree has nothing there.
     pub fn get(&self, path: &str) -> Option<String> {
@@ -102,6 +154,43 @@ impl Tree {
                 ["CurrentGameMode"] => Some(self.game_mode.to_string()),
                 _ => None,
             },
+            "GUIInventory" => match rest {
+                ["ShowContainer"] => Some(u8::from(self.container.is_some()).to_string()),
+                // The list's notice: its string form.
+                ["ContainerView"] => Some(
+                    self.container
+                        .as_ref()?
+                        .items
+                        .iter()
+                        .map(|i| format!("{}x{}", i.id, i.stack))
+                        .collect::<Vec<_>>()
+                        .join(","),
+                ),
+                ["ContainerView", n, tail @ ..] => {
+                    let item = self.container.as_ref()?.items.get(n.parse::<usize>().ok()?)?;
+                    match tail {
+                        ["GroupSize"] => Some("1".into()),
+                        ["AbilityInstance"] => Some("0".into()),
+                        ["Item", field @ ..] => item.field(field),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            },
+            "Container" => {
+                let c = self.container.as_ref()?;
+                match rest {
+                    ["ID"] => Some(c.id.to_string()),
+                    // A container with no name is headed by its tag in brackets: the text the movie's own header code makes
+                    // of an empty one (Container.as, ContainerHeader_mc_init). Served empty, the header showed "null" in
+                    // Ruffle (the cause is not found), so the text it would make is given.
+                    ["Name"] if c.name.is_empty() => Some(format!("({})", c.tag)),
+                    ["Name"] => Some(c.name.clone()),
+                    ["Tag"] => Some(c.tag.clone()),
+                    ["Inventory"] => Some(c.items.len().to_string()),
+                    _ => None,
+                }
+            }
             "Cutscene" => match rest {
                 ["SubtitleText"] => Some(self.subtitle.clone()),
                 _ => None,
@@ -234,6 +323,9 @@ impl Tree {
         match path {
             "Party.Members" => self.members.len(),
             "Party.Summons" | "Party.PoolMembers" | "Party.Approval" => 0,
+            "Container.Inventory" | "GUIInventory.ContainerView" => {
+                self.container.as_ref().map_or(0, |c| c.items.len())
+            }
             "Conversation.Responses" => self.conversation.as_ref().map_or(0, |c| c.responses.len()),
             "GUI.SelectedChar.EffectList" | "SelectedChar.EffectList" => 0,
             _ => 0,
@@ -251,6 +343,9 @@ impl Tree {
                 let m = self.members.get(n.parse::<usize>().ok()?)?;
                 Some(u8::from(self.selection.contains(&m.id)).to_string())
             }
+            ["Money", "Total"] => Some(self.money.to_string()),
+            ["BackpackSize"] => Some(self.backpack.0.to_string()),
+            ["BackpackMaxSize"] => Some(self.backpack.1.to_string()),
             ["SelectableMemberCount"] => Some(self.members.len().to_string()),
             ["SelectedCount"] => Some(self.selection.len().to_string()),
             ["QuickbarLocked"] => Some("0".into()),

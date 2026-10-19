@@ -635,6 +635,8 @@ extern "C"
     // A text or resource reference field; writes "" and returns 0 if there is none.
     int dl_gff3_text(const dl_gff3 *gff, const char *path, char *out, size_t capacity);
     // A localised string field's string reference (0xFFFFFFFF where it has none).
+    // A localised string field's string reference (0xFFFFFFFF where it has none).
+    int dl_gff3_strref(const dl_gff3 *gff, const char *path, uint32_t *out);
     // A whole-number field.
     int dl_gff3_int(const dl_gff3 *gff, const char *path, int64_t *out);
     // How many structs a list field holds.

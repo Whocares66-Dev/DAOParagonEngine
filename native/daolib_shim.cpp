@@ -2092,6 +2092,20 @@ extern "C"
         });
     }
 
+    int dl_gff3_strref(const dl_gff3 *gff, const char *path, uint32_t *out)
+    {
+        return Guard([&]() -> int {
+            const auto at = gff->Find(path);
+            if (!at)
+                return 0;
+            const auto loc = at->first.Loc(at->second);
+            if (!loc)
+                return 0;
+            *out = loc->strref;
+            return 1;
+        });
+    }
+
     int dl_gff3_int(const dl_gff3 *gff, const char *path, int64_t *out)
     {
         return Guard([&]() -> int {

@@ -113,6 +113,9 @@ pub struct Interface {
     pub sounds: Vec<SoundRequest>,
     /// The store OpenStore last opened, for the host's store GUI (the full-screen GUI `Store`).
     pub store: Option<u32>,
+    /// The container OpenInventory last opened, for the host's loot panel (the inventory movie's container view); the host
+    /// closes it (the panel's Close).
+    pub open_container: Option<u32>,
     /// SetPartyPickerStage's area (the party picker's stage, `.are` added) and table: the module's
     /// +0x350 and +0x36C, `char_stage` and `partypicker` at first.
     pub party_picker_area: String,
@@ -147,6 +150,7 @@ impl Default for Interface {
             paused: false,
             sounds: Vec::new(),
             store: None,
+            open_container: None,
             party_picker_area: "char_stage".into(),
             party_picker_table: "partypicker".into(),
         }
@@ -485,8 +489,12 @@ impl Functions<'_> {
             let container = m.pop_object()?;
             m.pop_object()?;
             let can_add = m.pop_int()? != 0;
+            let known = self.world.get(container).is_some();
             if let Some(o) = self.world.get_mut(container) {
                 o.state.insert(crate::loot::CANNOT_ADD, i32::from(!can_add));
+            }
+            if known {
+                self.world.interface.open_container = Some(container);
             }
             self.log.push("gui: inventory".to_owned());
             return Ok(());
