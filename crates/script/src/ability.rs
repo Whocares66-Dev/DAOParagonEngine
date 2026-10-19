@@ -197,16 +197,26 @@ impl Flight {
 /// (`0x00742E00`) is left to `ability_core`'s COMMAND_PENDING, which checks it again. Err is the
 /// command's status: −1 for any refusal (the engine queues nothing and the command ends).
 pub fn can_use(f: &Functions<'_>, caster: u32, ability: i32) -> Result<AbilityRow, i32> {
-    let o = f
-        .world
+    usable(f.world, f.data, caster, ability)
+}
+
+/// `can_use` over the world and the data tables alone: the one rule, asked by the command's checks and by the interface
+/// (the quickbar's disabled overlay) alike.
+pub fn usable(
+    world: &World,
+    data: Option<&dyn crate::game::Data>,
+    caster: u32,
+    ability: i32,
+) -> Result<AbilityRow, i32> {
+    let o = world
         .get(caster)
-        .filter(|_| !f.world.creature_dead(caster))
+        .filter(|_| !world.creature_dead(caster))
         .ok_or(FAILED)?;
-    let row = f.data.and_then(|d| AbilityRow::read(d, ability)).ok_or(FAILED)?;
+    let row = data.and_then(|d| AbilityRow::read(d, ability)).ok_or(FAILED)?;
     if !o.abilities.contains(&ability) {
         return Err(FAILED);
     }
-    let now = f.world.now;
+    let now = world.now;
     let cooling = o
         .creature
         .cooldowns
@@ -216,7 +226,7 @@ pub fn can_use(f: &Functions<'_>, caster: u32, ability: i32) -> Result<AbilityRo
         return Err(FAILED);
     }
     // Its mana or stamina as the engine answers it (properties.rs), with the rows read so far.
-    let rows = f.world.property_rows.clone().unwrap_or_default();
+    let rows = world.property_rows.clone().unwrap_or_default();
     let mana = crate::properties::get(&rows, o, crate::combat::MANA_STAMINA, crate::combat::CURRENT);
     if row.cost > mana {
         return Err(FAILED);

@@ -942,7 +942,7 @@ fn load_script(install: &daolib_sys::Index, name: &str) -> Result<paragon_script
 
 /// The data tables as `GetM2DA*` read them: core's merged tables by their m2da_base number (a
 /// group's file named, the table -1, is not read yet); and the talk tables.
-struct InstallData<'a> {
+pub(crate) struct InstallData<'a> {
     install: &'a daolib_sys::Index,
     talks: Option<&'a crate::dialogue::Talks>,
     /// Each table's row IDs in order, as asked for (`GetM2DARowIdFromRowIndex` walks a table
@@ -972,7 +972,7 @@ pub(crate) fn placeable_blocks(install: &daolib_sys::Index, appearance: i32, sta
 }
 
 impl<'a> InstallData<'a> {
-    fn new(install: &'a daolib_sys::Index, talks: Option<&'a crate::dialogue::Talks>) -> Self {
+    pub(crate) fn new(install: &'a daolib_sys::Index, talks: Option<&'a crate::dialogue::Talks>) -> Self {
         Self {
             install,
             talks,

@@ -385,6 +385,7 @@ fn refresh_tree(
         }
     }
     // How much of its cooldown each ability has left (0 ready, (0,1] cooling), against the row's Cooldown seconds.
+    let data = crate::scripting::InstallData::new(&install.0, Some(&talks));
     let now = w.now;
     let cooling = |ability: i32, total: f32| -> f32 {
         let left = w.get(controlled).map_or(0.0, |o| {
@@ -407,11 +408,10 @@ fn refresh_tree(
         .map(|id| {
             let mut slot = cache.get(id).cloned().unwrap_or_default();
             slot.cooling = cooling(slot.ability, slot.columns.get("Cooldown").copied().unwrap_or(0.0));
-            // CanUseAbility's checks (as `ability::can_use` makes them): the cooldown run out, the cost no more than the
-            // mana or stamina the creature has (the fatigue's share left out, as there).
-            let cost = slot.columns.get("Cost").copied().unwrap_or(0.0);
-            slot.unusable = slot.ability != 0
-                && (slot.cooling > 0.0 || (cost > 0.0 && paragon_script::property(w, controlled, 8, 3) < cost));
+            // The engine's "can use now": the one rule the command's checks run (`ability::can_use`, over the world and the
+            // data tables).
+            slot.unusable =
+                slot.ability != 0 && paragon_script::usable(w, Some(&data), controlled, slot.ability).is_err();
             slot
         })
         .collect();
@@ -851,12 +851,12 @@ fn drive(
     }
     if let Some(member) = portrait_clicked {
         let add = keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight);
-        if paragon_script::party_members(&world.0).contains(&member)
-            && paragon_script::select(&mut world.0, member, add)
-        {
+        if paragon_script::party_members(&world.0).contains(&member) {
+            let changed = paragon_script::select(&mut world.0, member, add);
             info!(
-                "portrait click: {} selected",
-                world.0.get(member).map_or("?", |o| o.tag.as_str())
+                "portrait click: {} {}",
+                world.0.get(member).map_or("?", |o| o.tag.as_str()),
+                if changed { "selected" } else { "kept" }
             );
         }
     }

@@ -41,7 +41,7 @@ mod world;
 pub use ability::{
     ABILITY_CAST_IMPACT, ABILITY_CAST_START, ABILITY_CORE, AbilityRow, DISABLED, Flight, MAX_RANGE,
     PROJECTILE_LAUNCHED, RESULT_SUCCESS, ability_pending, can_use, cast_impact, cast_start, conjure_seconds,
-    projectile_launched,
+    projectile_launched, usable,
 };
 pub use attack::{
     ATTACK_IMPACT, AttackRecord, COMMAND_PENDING, DEFAULT_PER_SPACE, Hand, MELEE_REACH, RESULT_DEATHBLOW, RESULT_MISS,
