@@ -101,6 +101,7 @@ impl Plugin for GuiPlugin {
             .insert_resource(MovieNames(self.0.clone()))
             .init_resource::<GuiCalls>()
             .init_resource::<Messages>()
+            .init_resource::<crate::gamesound::InterfaceSounds>()
             .init_resource::<GuiInput>()
             .init_resource::<QuickLayout>()
             .init_resource::<SharedTree>()
@@ -787,6 +788,8 @@ struct Hook {
     tree: Arc<Mutex<Tree>>,
     calls: Arc<Mutex<Vec<String>>>,
     messages: Arc<Mutex<Vec<String>>>,
+    /// The interface sounds the movie asked for (`PlayGUISound`).
+    sounds: crate::gamesound::InterfaceSounds,
     movie: String,
     /// `dialog_tags` (table 143): DialogTag, MarkupTag, in row order.
     tags: Vec<(String, String)>,
@@ -994,8 +997,17 @@ impl Host for Hook {
                 self.messages.lock().unwrap().push(args.to_owned());
                 None
             }
-            // Sounds, cursors, contexts and the rest: nothing to do yet.
-            "PlayGUISound" | "StopGUISound" | "SetCursor" | "CreateContext" | "PushContext" | "PopContext"
+            // "<row of sound_gui> <column>": the interface's sound (gamesound.rs plays it).
+            "PlayGUISound" => {
+                if let Some((row, column)) = args.trim().split_once(' ')
+                    && let Ok(row) = row.trim().parse::<i32>()
+                {
+                    self.sounds.push(row, column.trim());
+                }
+                None
+            }
+            // Cursors, contexts and the rest: nothing to do yet.
+            "StopGUISound" | "SetCursor" | "CreateContext" | "PushContext" | "PopContext"
             | "ActivateContext" | "DeactivateContext" | "BlockGameMessage" | "EnableGameMessage" | "MoveToFront"
             | "AdvanceFrame" | "SetTimeScale" | "Warning" => None,
             _ => {
@@ -1084,6 +1096,7 @@ struct Shares<'w> {
     tree: Res<'w, SharedTree>,
     calls: Res<'w, GuiCalls>,
     messages: Res<'w, Messages>,
+    sounds: Res<'w, crate::gamesound::InterfaceSounds>,
     registered: Res<'w, crate::gui_portrait::Registered>,
     world: ResMut<'w, ScriptWorld>,
 }
@@ -1110,6 +1123,7 @@ fn drive(
         tree,
         calls,
         messages,
+        sounds,
         registered,
         mut world,
     } = shares;
@@ -1285,6 +1299,7 @@ fn drive(
                     tree: tree.0.clone(),
                     calls: calls.0.clone(),
                     messages: messages.0.clone(),
+                    sounds: sounds.clone(),
                     movie: movie.name.clone(),
                     tags: index
                         .worksheet_rows(143)

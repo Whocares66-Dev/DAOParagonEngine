@@ -52,4 +52,18 @@ Music and area ambience play from the game's own projects and banks; the log nam
 
 Reading of the projects that is Paragon's, asked of lib-agent in DAOLib `dev/PARAGON_AUDIO.md`: an instance's two loop words, the template's spawn times, the envelopes' flags.
 
-Not done: footsteps and animation-event sounds, combat and spell sounds, the interface's, sound sets, categories' volumes and ducking, reverb, occlusion, cones, the scripts' sound objects (StartObject, by tag), the music region states by tag, the stealth and pause ducking.
+Not done: categories' volumes and ducking, reverb, occlusion, cones, the scripts' sound objects (StartObject, by tag), the music region states by tag, the stealth and pause ducking.
+
+## Creatures, effects and the interface (branch sound2, 2026-10-19)
+
+`creature_sound.rs` is the creature's animation-event sound player (`0x006B6290`; DAOLib dev/AUDIO.md "Q8", lib-agent-2's reading). A clip's sound events (its `.evt`: ids 1, 3 to 7, 9, 10, 14, 17 to 20, 28) are put into the Bevy clip when it is made (`add_events`, level.rs), so they fire as the clip plays at any rate or loop; each reaches one system as a `ClipSound` message and becomes an FMOD event path through the `sound_*` tables, played by `play_event` (the event's parts, `(distance)` and `walk/run` set, unattenuated for a 2-D event or the controlled creature).
+
+- **Footsteps (14):** `sound_movement_footsteps[surface][apr_base Sound_Footstep_Type]`, or the scuff's `ScuffingSound` for `|Scuff`; the surface is the low nibble of the walk grid's `AreaGridSoundData` byte under the creature (`WalkGrid::sound_byte`; -1 cells read as 0). One step per foot per 560 ms of wall-clock time. `walk/run` ramps over a second by speed (inferred; the engine's by its movement state). The vegetation (high nibble) rustles about every metre moved.
+- **Foley (17)** by the armour material and the event's string (260 ms apart); **bodyfall (18)** size and armour events; **swish (19), load (9), fire (10), draw (3, 4), sheathe (5, 6)** from `sound_weapon_actions[weapon material]`; **Playsound (20, 28)**: the string is the path.
+- **Hits (1, and 7 with `|PlayHit`):** the attacker's record (`creature.attack.hands`, result 0, 3 and 8 silent) against the target: a creature's armour label column of `sound_weapon_hits`, a placeable's `placeable_types` row. A two-handed swing has no event 1, so no hit sound, as in the exe.
+- **Materials** (`materials`): apr_base Sound_*; the weapon from the equipped item's bitm_base InvSoundType (main hand, off hand), the armour from the chest item's `materialtypes` Sound_MatType over the apr default, clamped to the rows the tables have (else Flesh 16).
+- **Spells (vfx.rs `effect_sounds`):** a `vfx_base` row's SoundImpact, SoundDuration and SoundCessation play as the effect enters that phase; the duration is a kept instance that follows the effect and stops at the next phase or its end.
+- **Interface:** the movies' `PlayGUISound <row> <column>` fscommand plays `sound_gui[row][column]`, else row 0's (empty), 2-D (`InterfaceSounds`, gamesound.rs; gui feature).
+- **Sound sets:** the scripts' PlaySoundSet (barks): the template's `SoundSet`, `ss_types` Probability, `sst_<set>` Count and `sse_<set>` StrID, the voice `<set>/VO/<strref>_m` as a bark, none beyond 35 m or with 5 barking. The engine's shuffle bag is a random pick; the hero's chosen set is not read.
+
+Inferred, not read: the walk/run switch, the weapon emitter at the creature's body (the engine's is the wield slot), `|PlayHit` taking the attack record's target, the 560 ms gap from wall-clock time. FMOD's 3-D by the event's mode (0x10 3-D, 0x04000000 the event's own curve; other laws from the nearest distance without a cut). Not done: the stealth -12 dB, the model-state gate of 0x007C4A80, the spider's per-step instance, decapitation, the footstep/foley sound stopping with its clip, the placeables' PlaceableSound (27), occlusion.

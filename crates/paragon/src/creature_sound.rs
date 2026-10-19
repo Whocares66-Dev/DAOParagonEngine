@@ -14,7 +14,7 @@
 //! (`|PlayHit`) takes the creature's attack target.
 
 use crate::level::Install;
-use crate::mixer::{Listener, Mixer, Spatial, VoiceSpec, to_game};
+use crate::mixer::{Listener, Mixer, Spatial, VoiceId, VoiceSpec, to_game};
 use crate::scripting::{ScriptObject, ScriptWorld};
 use crate::soundbank::parts;
 use bevy::platform::collections::HashMap;
@@ -144,38 +144,63 @@ pub fn play_event(
     values: &[(&str, f32)],
     what: &str,
 ) {
+    start_event(mixer, listener, path, at, attenuated, false, values, what);
+}
+
+/// [`play_event`] for an event that is kept: its looping parts loop (an effect's duration sound)
+/// until the caller stops the voices returned.
+#[allow(clippy::too_many_arguments)]
+pub fn start_event(
+    mixer: &mut Mixer,
+    listener: &Listener,
+    path: &str,
+    at: Vec3,
+    attenuated: bool,
+    keep: bool,
+    values: &[(&str, f32)],
+    what: &str,
+) -> Vec<VoiceId> {
     if mixer.off || path.is_empty() {
-        return;
+        return Vec::new();
     }
     let Some(event) = mixer.bank.event(path) else {
         debug!("sound: no event {path}");
-        return;
+        return Vec::new();
     };
-    let max = event.event().max_distance;
+    // FMOD_MODE: 0x10 is 3-D (else the event is heard as it is); 0x04000000 rolls it off along the
+    // event's own curve out to its farthest distance, any other kind (log, linear) by the usual law
+    // from the nearest, which fades but does not end (DAOLib dev/AUDIO.md, "VO is 3-D at its speaker").
+    let attenuated = attenuated && event.event().mode & 0x10 != 0;
+    let max = if event.event().mode & 0x0400_0000 != 0 {
+        event.event().max_distance
+    } else {
+        f32::MAX
+    };
     let distance = if listener.placed { at.distance(listener.at) } else { 0.0 };
     if attenuated && distance > max.max(1.0) {
         debug!("sound: {what} {path} out of earshot ({:.0} m, event reaches {max:.0} m)", at.distance(listener.at));
-        return;
+        return Vec::new();
     }
     // The "(distance)" parameter is the emitter's distance from the listener, as FMOD sets it: the
     // layers of a weapon's swish fade in over it.
     let mut values = values.to_vec();
     values.push(("(distance)", distance));
+    let mut started = Vec::new();
     for part in parts(&event, &values) {
         let Some(i) = part.pick(None) else { continue };
         let (wave, _, file) = &part.entries[i];
         let mut spec = VoiceSpec::new(format!("{what} {path} [{file}]"), wave.clone(), part.gain);
         spec.pitch = part.pitch;
-        spec.looping = false;
+        spec.looping = keep && part.repeat == crate::soundbank::Repeat::Loop;
         spec.spatial = attenuated.then(|| Spatial {
             at,
-            min: event.event().min_distance,
+            min: event.event().min_distance.max(1.0),
             max,
             envelope: part.distance_envelope().cloned(),
         });
-        
-        mixer.play(spec);
+        started.push(mixer.play(spec));
     }
+    started
 }
 
 /// Each creature's state for its sounds.
@@ -405,5 +430,56 @@ fn clip_sounds(
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_armour_material_the_tables_have_no_row_for_is_flesh() {
+        for v in [10, 13, 16, 18, 23, 25] {
+            assert_eq!(clamp_armour(v), v);
+        }
+        for v in [0, 9, 14, 15, 19, 22, 26, 99] {
+            assert_eq!(clamp_armour(v), 16);
+        }
+    }
+
+    /// The tables a footstep, a hit and an interface click read, over this machine's install: a human
+    /// on stone, a sword on chain mail, the menu's click.
+    #[test]
+    fn the_sound_tables_give_the_events_the_engine_builds() {
+        let game = std::env::var("PARAGON_GAME")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|_| std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins"));
+        if !game.join("bin_ship").exists() {
+            return;
+        }
+        let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        let text = |t: &str, row, column: &str| cell_text(&install, t, row, column);
+        // Surface 5 is Stone (AUDIO.md 8.3).
+        assert_eq!(
+            text("sound_movement_footsteps.gda", 5, "Humanoid_Large").as_deref(),
+            Some("glo_fly_fs/humanoid/large/stone")
+        );
+        assert_eq!(
+            text("sound_movement_scuffing.gda", 5, "ScuffingSound").as_deref(),
+            Some("glo_fly_fs/scuff/stone")
+        );
+        // Sword (1) against chain (armour material 12 is Armor-Chain).
+        let label = material_label(&install, 12).expect("a label");
+        assert!(label.eq_ignore_ascii_case("Armor-Chain"));
+        assert_eq!(
+            text("sound_weapon_hits.gda", 1, &label).as_deref(),
+            Some("glo_fly_wep/weapon_impacts/sword/impact_armor/chain_arm")
+        );
+        assert_eq!(
+            text("sound_weapon_actions.gda", 1, "Swish").as_deref(),
+            Some("glo_fly_wep/weapon_impacts/sword/movement/swish")
+        );
+        // The click of the button row.
+        assert!(text("sound_gui.gda", 1, "Click").is_some_and(|p| p.starts_with("glo_gui/gui/")));
     }
 }

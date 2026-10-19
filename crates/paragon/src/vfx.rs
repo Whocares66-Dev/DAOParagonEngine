@@ -52,8 +52,9 @@ impl Plugin for VfxPlugin {
             )
             .add_systems(
                 PostUpdate,
-                (simulate_emitters, light_meshes).after(TransformSystems::Propagate),
-            );
+                (simulate_emitters, light_meshes, effect_sounds).after(TransformSystems::Propagate),
+            )
+            .init_resource::<EffectSounds>();
     }
 }
 
@@ -2474,5 +2475,71 @@ mod tests {
         // One second fallen: 0.5 * 9.8 * 1^2.
         assert!((p.position.z + 4.9).abs() < 1e-3, "{}", p.position.z);
         assert_eq!(p.velocity, Vec3::ZERO);
+    }
+}
+
+/// The sounds of the effects playing (#30; DAOLib dev/AUDIO.md Q9, lib-agent-2's reading of
+/// `CCVisualEffect` 0x007EA220): each phase an effect enters plays its row's sound if it has one,
+/// the impact's and the cessation's as one-shots at the effect, the duration's as one instance
+/// that follows the effect and stops at the next phase or when the effect is gone. The volume and
+/// pitch columns are 0 in every row but one, so they are not read.
+#[derive(Resource, Default)]
+struct EffectSounds {
+    /// By effect: the phase last sounded and the duration's voice.
+    seen: HashMap<Entity, (usize, Vec<crate::mixer::VoiceId>)>,
+}
+
+fn effect_sounds(
+    mut sounds: ResMut<EffectSounds>,
+    mut mixer: ResMut<crate::mixer::Mixer>,
+    listener: Res<crate::mixer::Listener>,
+    effects: Query<(Entity, &VisualEffect)>,
+    globals: Query<&GlobalTransform>,
+) {
+    if mixer.off {
+        return;
+    }
+    for (entity, effect) in &effects {
+        let (seen, voice) = sounds.seen.entry(entity).or_insert((usize::MAX, Vec::new()));
+        let at = globals
+            .get(effect.root)
+            .map_or(Vec3::ZERO, |g| crate::mixer::to_game(g.translation()));
+        for &v in voice.iter() {
+            mixer.set_at(v, at);
+        }
+        if *seen == effect.phase {
+            continue;
+        }
+        *seen = effect.phase;
+        for v in voice.drain(..) {
+            mixer.fade_out(v, 0.1);
+        }
+        let row = &effect.asset.row;
+        let (path, what) = match effect.phase {
+            1 => (row.sound_impact.trim(), "spell impact"),
+            2 => (row.sound_duration.trim(), "spell duration"),
+            3 => (row.sound_cessation.trim(), "spell cessation"),
+            _ => continue,
+        };
+        if path.is_empty() {
+            continue;
+        }
+        *voice = crate::creature_sound::start_event(
+            &mut mixer,
+            &listener,
+            path,
+            at,
+            true,
+            effect.phase == DURATION,
+            &[],
+            what,
+        );
+    }
+    // An effect gone stops its duration.
+    let gone: Vec<Entity> = sounds.seen.keys().copied().filter(|e| effects.get(*e).is_err()).collect();
+    for e in gone {
+        for v in sounds.seen.remove(&e).map(|(_, v)| v).unwrap_or_default() {
+            mixer.fade_out(v, 0.1);
+        }
     }
 }

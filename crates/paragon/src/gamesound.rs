@@ -24,14 +24,95 @@ impl Plugin for GameSoundPlugin {
         app.insert_resource(mixer)
             .add_message::<crate::creature_sound::ClipSound>()
             .init_resource::<Started>()
+            .init_resource::<InterfaceSounds>()
             .add_plugins(MixerPlugin);
         if off {
             info!("sound: PARAGON_SOUND=off");
             return;
         }
         app.add_plugins((MusicPlugin, AmbiencePlugin, crate::creature_sound::CreatureSoundPlugin))
-            .add_systems(Update, (script_requests, voice_music));
+            .add_systems(Update, (script_requests, voice_music, interface_sounds));
     }
+}
+
+/// The interface sounds the movies asked for (`PlayGUISound`: a row of `sound_gui` and a column),
+/// taken by [`interface_sounds`] and played.
+#[derive(Resource, Default, Clone)]
+pub struct InterfaceSounds(Arc<std::sync::Mutex<Vec<(i32, String)>>>);
+
+impl InterfaceSounds {
+    #[cfg(feature = "gui")]
+    pub fn push(&self, row: i32, column: &str) {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push((row, column.to_owned()));
+    }
+}
+
+/// The interface's sounds (DAOLib dev/AUDIO.md, "The interface's sounds", lib-agent-2's reading of
+/// 0x00522C30): a negative row plays nothing; the cell of `sound_gui` at the row and the column
+/// (the movies send `Click`), else row 0's (empty), is an FMOD event path played as it is, 2-D.
+fn interface_sounds(
+    sounds: Res<InterfaceSounds>,
+    install: Res<crate::level::Install>,
+    listener: Res<crate::mixer::Listener>,
+    mut mixer: ResMut<Mixer>,
+) {
+    let taken = std::mem::take(&mut *sounds.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+    for (row, column) in taken {
+        if row < 0 {
+            continue;
+        }
+        let cell = |row: i32| match install.0.table_cell("sound_gui.gda", row, &column) {
+            Ok(daolib_sys::Cell::Text(t)) if !t.trim().is_empty() => Some(t.trim().to_owned()),
+            _ => None,
+        };
+        let Some(path) = cell(row).or_else(|| cell(0)) else {
+            debug!("interface sound {row} {column}: none");
+            continue;
+        };
+        crate::creature_sound::play_event(&mut mixer, &listener, &path, listener.at, false, &[], "interface");
+    }
+}
+
+/// A creature's sound set (its template's `SoundSet`, `ss_<name>`), a line of its entry chosen as the
+/// backend does (DAOLib dev/AUDIO.md Q10, lib-agent-2's reading of 0x006B5740): the chance is the
+/// override or `ss_types`' Probability; `sst_<set>` says how many lines the entry has and
+/// `sse_<set>` row entry * 100 + i the talk-table string of line i; the voice is `<set>/VO/<strref>_m`.
+/// The shuffle bag the engine draws from is a random pick here.
+fn sound_set_line(
+    install: &daolib_sys::Index,
+    voices: &crate::audio::Voices,
+    world: &paragon_script::World,
+    creature: u32,
+    entry: i32,
+    probability: f32,
+    female: bool,
+) -> Option<crate::audio::VoiceClip> {
+    let o = world.get(creature)?;
+    let utc = daolib_sys::Gff3::parse(&install.read(&format!("{}.utc", o.resref)).ok()?).ok()?;
+    let set = utc.text("SoundSet")?.trim().to_ascii_lowercase();
+    if set.is_empty() {
+        return None;
+    }
+    let chance = if probability > 0.0 {
+        f64::from(probability)
+    } else {
+        install.table_number("ss_types.gda", entry, "Probability").ok().unwrap_or(1.0)
+    };
+    if f64::from(crate::soundbank::rand()) >= chance {
+        return None;
+    }
+    let count = install.table_number(&format!("sst_{set}.gda"), entry, "Count").ok()? as i32;
+    if count <= 0 {
+        return None;
+    }
+    let pick = ((crate::soundbank::rand() * count as f32) as i32).min(count - 1);
+    let strref = install
+        .table_number(&format!("sse_{set}.gda"), entry * 100 + pick, "StrID")
+        .ok()? as u32;
+    voices.voice(&set, strref, female)
 }
 
 /// The events a script started, by their paths, for StopSound.
@@ -70,11 +151,18 @@ fn voice_music(mut speaks: MessageReader<Speak>, mixer: Res<Mixer>, mut music: M
 }
 
 /// What the scripts asked of the sound since the last frame.
+#[allow(clippy::too_many_arguments)]
 fn script_requests(
     mut world: ResMut<ScriptWorld>,
     mut mixer: ResMut<Mixer>,
     mut started: ResMut<Started>,
     mut music: MessageWriter<MusicCommand>,
+    install: Res<crate::level::Install>,
+    voices: Res<crate::audio::Voices>,
+    listener: Res<crate::mixer::Listener>,
+    mut speak: MessageWriter<Speak>,
+    creatures: Query<(Entity, &crate::scripting::ScriptObject, &GlobalTransform)>,
+    barking: Query<&crate::audio::Speaking>,
 ) {
     started.0.retain(|(_, v)| mixer.alive(*v));
     if world.0.interface.sounds.is_empty() {
@@ -116,10 +204,39 @@ fn script_requests(
             }
             // The sound objects the scripts start and stop, and the music region states they set
             // by tag, are not tied to the area's objects yet.
-            SoundRequest::MusicVolumeState { .. }
-            | SoundRequest::StartObject(_)
-            | SoundRequest::StopObject(_)
-            | SoundRequest::SoundSet { .. } => {}
+            SoundRequest::SoundSet {
+                creature,
+                entry,
+                probability,
+            } => {
+                debug!("sound set: object {creature} entry {entry} probability {probability}");
+                let Some((entity, _, at)) = creatures.iter().find(|(_, o, _)| o.0 == creature) else {
+                    continue;
+                };
+                // A bark is heard within the 35 m its text shows in (dialogue.rs), and no more than
+                // `sound_settings` row 1's 5 ambient voices play at once (AUDIO.md Q10).
+                if listener.placed && crate::mixer::to_game(at.translation()).distance(listener.at) > 35.0 {
+                    continue;
+                }
+                let live = barking
+                    .iter()
+                    .filter(|s| matches!(s.0, crate::audio::VoiceSlot::Bark(_)))
+                    .count();
+                if live >= 5 {
+                    continue;
+                }
+                let female = world.0.get(creature).and_then(|o| o.state.get("gender")).copied() == Some(2);
+                if let Some(clip) = sound_set_line(&install.0, &voices, &world.0, creature, entry, probability, female) {
+                    info!("sound set: {creature} entry {entry}: {}", clip.name);
+                    speak.write(Speak {
+                        slot: crate::audio::VoiceSlot::Bark(entity),
+                        clip,
+                    });
+                } else {
+                    debug!("sound set: object {creature} entry {entry}: no line");
+                }
+            }
+            SoundRequest::MusicVolumeState { .. } | SoundRequest::StartObject(_) | SoundRequest::StopObject(_) => {}
         }
     }
 }
