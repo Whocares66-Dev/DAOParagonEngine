@@ -299,7 +299,8 @@ fn refresh_tree(
         })
         .collect();
     let controlled = paragon_script::controlled(w);
-    tree.selected = ids.iter().position(|&i| i == controlled).unwrap_or(0);
+    // Nobody controlled: no member is the selected one.
+    tree.selected = ids.iter().position(|&i| i == controlled).unwrap_or(usize::MAX);
     tree.selection = paragon_script::selection(w);
     // The controlled creature's quickbar: the abilities it has, in the slots the player has put them in (`QuickLayout`;
     // a new ability goes in the first empty slot), the rows' columns read once.

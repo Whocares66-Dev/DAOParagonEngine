@@ -25,8 +25,9 @@ const APPROVAL: i32 = 100;
 #[derive(Clone, Debug)]
 pub struct PartyData {
     /// #34: the selection (party +0x184), in the order selected; the controlled creature is its
-    /// first (the observer 0x00637220), and `IsControlled` answers for any in it. Empty for the
-    /// hero alone.
+    /// first (the observer 0x00637220), and `IsControlled` answers for any in it. Empty means
+    /// nobody is controlled (the engine's -1), not the hero: the hero enters it by the new game's
+    /// join (`join_new_game`) or the load's restore (`restore_selected`).
     pub selection: Vec<u32>,
     /// #34: the party's leader (+0x1E8), `SetPartyLeader`'s, apart from control (a switch of control
     /// leaves it); none for the hero, the first to join the party.
@@ -144,9 +145,12 @@ fn with_states(world: &World, states: &[i32]) -> Vec<u32> {
 // selection is replaced where the engine replaces it: the controlled creature leaving the active
 // party (0x006377E0: the first active member made the selection), a selected one dying (Deselect
 // 0x00639DB0), made uncontrollable (0x00636C00).
-// Departures: an empty selection (the engine's controlled id -1) reads as the hero alone, the host
-// always wanting a creature to follow; a destroyed creature drops out when the selection is read;
-// ON_SELECT is queued for the frame, not run within the select (RunEventScript, 0x00639F58).
+// Departures: a destroyed creature drops out when the selection is read; ON_SELECT is queued for
+// the frame, not run within the select (RunEventScript, 0x00639F58). An empty selection is the
+// engine's: nobody controlled (-1), no hero in its place (lib-agent-2, 2026-10-19,
+// scratch/lib-agent-2-sel-start.md: the selection starts as [hero] at a new game's join, 0x0069DF10
+// -> SetFollowerState(hero, ACTIVE) 0x0069E015 -> 0x00637560 -> SetSelection 0x006376BB, and at a load
+// as the saved SavegameSelectedCharacter, 0x00638560 from 0x006C8276).
 
 /// script.ldf's `EVENT_TYPE_ON_SELECT`.
 pub const ON_SELECT: i32 = 89;
@@ -160,25 +164,46 @@ const AI_FIGHTING: i32 = 2;
 const AI_MEMBER: i32 = 3;
 
 /// The selection as it stands: the selected creatures that still exist, in the order selected;
-/// the hero alone where none is.
+/// empty where none is (nobody controlled).
 pub fn selection(world: &World) -> Vec<u32> {
-    let mut s: Vec<u32> = world
+    world
         .party_state
         .selection
         .iter()
         .copied()
         .filter(|&o| is_creature(world, o))
-        .collect();
-    if s.is_empty() {
-        s.push(world.hero());
-    }
-    s
+        .collect()
 }
 
-/// The creature the player controls (`GetMainControlled`): the selection's first, the hero where
-/// none is selected. It is the party follow's leader.
+/// The creature the player controls (`GetMainControlled`, the observer's CCPlayer+0x5C 0x00637329):
+/// the selection's first, OBJECT_INVALID (the engine's -1) where none is selected. It is the party
+/// follow's leader.
 pub fn controlled(world: &World) -> u32 {
-    selection(world)[0]
+    selection(world).first().copied().unwrap_or(OBJECT_INVALID)
+}
+
+/// A new game's join: chargen's end makes the hero ACTIVE (0x0069DF10 -> 0x0069E015 ->
+/// 0x00637560), and into the empty active party the first member to join becomes the leader and
+/// the selection (0x006376A3, SetSelection 0x006376BB). Paragon's hero is in the party from its
+/// creation (`in_party`'s `o == hero`, not an ACTIVE follower state: the Fade makes the exe's hero
+/// UNAVAILABLE, which Paragon does not do yet, inferred), so the join is what is left of it.
+pub fn join_new_game(world: &mut World) {
+    let hero = world.hero();
+    world.party_state.leader = hero;
+    set_selection(world, hero);
+}
+
+/// A load's restore of the selected character (0x00638560, from 0x006C8276 after the party is
+/// placed): SetSelection(saved) unless it is -1, with no controllable or alive test; a saved -1
+/// leaves what the roster's joins selected. The leader is `SavegamePartyLeader`'s
+/// (0x00637ED3-0x00637EDD, SetPartyLeader). The only user is `World::default`, Paragon's stand-in for
+/// a load of a game whose party is the hero (a level or an area started directly, no chargen);
+/// saves are #20.
+pub fn restore_selected(world: &mut World, saved: u32, leader: u32) {
+    world.party_state.leader = leader;
+    if saved != OBJECT_INVALID {
+        set_selection(world, saved);
+    }
 }
 
 /// The party's leader (`GetPartyLeader`, party+0x1E8): `SetPartyLeader`'s while it exists, else
@@ -250,12 +275,10 @@ fn selectable(world: &World, o: u32) -> bool {
 }
 
 /// #34: a creature dead (the death's Deselect, 0x00639DB0, DAOLib dev/COMBAT.md): out of the
-/// selection; the only one selected gives way to the next character.
-///
-/// The test is the selection as it stands (`selection`), not the stored list: a game's start leaves
-/// the stored list empty, read as the hero alone, so the hero dying while still the only one
-/// selected left control on a body and the party's followers idle (the Korcari Wilds, the hero
-/// fallen with Jory standing).
+/// selection where several are selected; the only one selected gives way to the next character
+/// (`select_next`), and with none such stays selected, the corpse controlled. The engine's gate, the
+/// creature's flag byte +0x504 (a party member's, inferred), is not tested: the selection holds
+/// only what the player could select.
 pub fn on_death(world: &mut World, o: u32) {
     if selection(world).contains(&o) {
         deselect(world, o);
@@ -264,11 +287,14 @@ pub fn on_death(world: &mut World, o: u32) {
 
 /// #34: a creature taken out of the active party (0x006377E0): if it was the controlled creature,
 /// the active party's first is made the selection (0x0063784E-0x00637882, no controllable test),
-/// or none; its AI level given again (0x006378F8).
+/// or none; else it is taken out of the selection (0x006377E0's else branch, lib-agent-2's
+/// pseudo-code); its AI level given again (0x006378F8).
 fn left_active_party(world: &mut World, o: u32, was_controlled: bool) {
     if was_controlled {
         let first = members_in_order(world).first().copied().unwrap_or(OBJECT_INVALID);
         set_selection(world, first);
+    } else {
+        world.party_state.selection.retain(|&p| p != o);
     }
     update_ai_level(world, o);
 }
@@ -316,12 +342,24 @@ pub fn deselect(world: &mut World, o: u32) {
     }
 }
 
+/// The party bar's slots (CCParty+0xC8, built by 0x00635B60): the active party in its order, the
+/// first four. The engine skips a member whose creature flag byte +0x604+0xC is set (not read, so
+/// not skipped here).
+const BAR_SLOTS: usize = 4;
+
 /// The next (`step` 1) or previous (-1) character made the selection (0x00636CD0), from the
-/// controlled creature in the party's order, past the uncontrollable and the dead.
+/// controlled creature along the bar, past the uncontrollable and the dead; nothing where the
+/// controlled creature is not on the bar (nobody controlled, or a fifth member), as the exe's
+/// index of -1 (0x00636D35) returns. Wrapping round to the controlled creature itself changes
+/// nothing: it stays selected, a corpse if it is one.
 pub fn select_next(world: &mut World, step: i32) {
-    let party = members_in_order(world);
+    let mut party = members_in_order(world);
+    party.truncate(BAR_SLOTS);
     let n = party.len() as i32;
-    let at = party.iter().position(|&o| o == controlled(world)).unwrap_or(0) as i32;
+    let Some(at) = party.iter().position(|&o| o == controlled(world)) else {
+        return;
+    };
+    let at = at as i32;
     if let Some(next) = (1..n)
         .map(|i| party[(at + step * i).rem_euclid(n) as usize])
         .find(|&o| selectable(world, o))
@@ -339,7 +377,9 @@ pub fn select_all(world: &mut World) {
         .collect();
     let mut s = selection(world);
     if living.iter().all(|o| s.contains(o)) {
-        set_selection(world, s[0]);
+        if let Some(&first) = s.first() {
+            set_selection(world, first);
+        }
         return;
     }
     let more: Vec<u32> = living
@@ -564,24 +604,26 @@ impl Functions<'_> {
             }
             814 => {
                 // SetControllable (0x006A5F40, spells_combat.md): the flag on a creature alone. Made
-                // uncontrollable, it leaves the selection (#34); if it was the controlled creature,
-                // the first member of the active party (in its order) controllable and alive is
-                // made the selection (0x00636C00), or none (here the hero, `controlled`'s fallback).
+                // uncontrollable, it is deselected (Deselect 0x00639DB0, as a death's: a sole
+                // selected one gives way to the next character, or stays); only if nobody is then
+                // controlled is the first member of the active party (in its order) controllable
+                // and alive made the selection (0x00636C00), or none (-1: lib-agent-2-sel-start.md).
                 let o = m.pop_object()?;
                 let controllable = m.pop_int()? != 0;
                 if !is_creature(self.world, o) {
                     return Ok(());
                 }
                 self.set_state(o, "controllable", controllable.into());
-                if !controllable && selection(self.world).contains(&o) {
-                    if o == controlled(self.world) {
+                if !controllable {
+                    if selection(self.world).contains(&o) {
+                        deselect(self.world, o);
+                    }
+                    if controlled(self.world) == OBJECT_INVALID {
                         let first = members_in_order(self.world)
                             .into_iter()
                             .find(|&p| selectable(self.world, p))
                             .unwrap_or(OBJECT_INVALID);
                         set_selection(self.world, first);
-                    } else {
-                        self.world.party_state.selection.retain(|&p| p != o);
                     }
                 }
             }
@@ -1106,17 +1148,99 @@ mod tests {
     }
 
     #[test]
-    fn the_hero_dying_unselected_by_hand_passes_control() {
-        // A new game: nothing selected by hand, the stored selection empty (read as the hero).
-        // The hero falling with a member standing gives the member control (the Korcari Wilds).
+    fn the_selection_starts_as_the_hero_and_is_never_the_hero_by_default() {
+        // A world started directly (the load's stand-in) selects the hero, led by it.
+        let mut w = World::default();
+        let hero = w.hero();
+        assert_eq!(w.party_state.selection, [hero]);
+        assert_eq!(controlled(&w), hero);
+        assert_eq!(leader(&w), hero);
+        // A new game's join, as chargen's end makes it, from an empty selection: [hero], leader hero.
+        w.party_state.selection.clear();
+        w.party_state.leader = OBJECT_INVALID;
+        assert_eq!(selection(&w), Vec::<u32>::new());
+        assert_eq!(controlled(&w), OBJECT_INVALID);
+        assert_eq!(call(&mut w, hero, 168, &[]), [O(OBJECT_INVALID)]);
+        join_new_game(&mut w);
+        assert_eq!(selection(&w), [hero]);
+        assert_eq!(controlled(&w), hero);
+        assert_eq!(w.party_state.leader, hero);
+        // A load's restore: the saved character, with none (-1) leaving the selection alone.
+        let a = w.add(ObjectType::Creature, "a", "", w.module(), [0.0; 3]);
+        restore_selected(&mut w, OBJECT_INVALID, hero);
+        assert_eq!(selection(&w), [hero]);
+        restore_selected(&mut w, a, hero);
+        assert_eq!(selection(&w), [a]);
+        assert_eq!(leader(&w), hero);
+    }
+
+    #[test]
+    fn the_hero_dying_selected_passes_control() {
+        // A new game: the hero selected by the join. The hero falling with a member standing
+        // gives the member control (the Korcari Wilds); the leader stays the hero.
+        let mut w = World::default();
+        let hero = w.hero();
+        w.party_state.selection.clear();
+        join_new_game(&mut w);
+        let jory = w.add(ObjectType::Creature, "pre100cr_jory", "", w.module(), [0.0; 3]);
+        call(&mut w, hero, 706, &[O(jory), I(ACTIVE)]);
+        assert_eq!(selection(&w), [hero]);
+        w.set_dead_for_test(hero, true);
+        on_death(&mut w, hero);
+        assert_eq!(selection(&w), [jory]);
+        assert_eq!(controlled(&w), jory);
+        assert_eq!(leader(&w), hero);
+    }
+
+    #[test]
+    fn with_everyone_dead_the_corpse_stays_selected() {
         let mut w = World::default();
         let hero = w.hero();
         let jory = w.add(ObjectType::Creature, "pre100cr_jory", "", w.module(), [0.0; 3]);
         call(&mut w, hero, 706, &[O(jory), I(ACTIVE)]);
-        assert!(w.party_state.selection.is_empty());
+        // A member that is uncontrollable is passed over, so no one qualifies.
+        call(&mut w, hero, 814, &[O(jory), I(0)]);
         w.set_dead_for_test(hero, true);
         on_death(&mut w, hero);
-        assert_eq!(controlled(&w), jory);
+        assert_eq!(selection(&w), [hero]);
+        assert_eq!(controlled(&w), hero);
+        // Both dead, the last selected one stays selected.
+        call(&mut w, hero, 814, &[O(jory), I(1)]);
+        w.set_dead_for_test(jory, true);
+        on_death(&mut w, hero);
+        assert_eq!(controlled(&w), hero);
+        // Several selected: the dead one is only taken out.
+        w.party_state.selection = vec![hero, jory];
+        on_death(&mut w, hero);
+        assert_eq!(selection(&w), [jory]);
+    }
+
+    #[test]
+    fn an_empty_selection_means_nobody_is_controlled() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let a = w.add(ObjectType::Creature, "a", "", w.module(), [0.0; 3]);
+        call(&mut w, hero, 706, &[O(a), I(ACTIVE)]);
+        // Both uncontrollable: the sole selected hero is kept by Deselect (it is the only one left).
+        call(&mut w, hero, 814, &[O(a), I(0)]);
+        call(&mut w, hero, 814, &[O(hero), I(0)]);
+        assert_eq!(controlled(&w), hero);
+        // A selection set empty (a load's saved none with no joiner): nobody, and no cycling.
+        w.party_state.selection.clear();
+        assert_eq!(controlled(&w), OBJECT_INVALID);
+        assert!(selection(&w).is_empty());
+        select_next(&mut w, 1);
+        select_all(&mut w);
+        assert_eq!(call(&mut w, hero, 714, &[O(hero)]), [I(0)]);
+        // SetControllable(FALSE) on the sole selected: Deselect passes control to the next living controllable.
+        let mut w = World::default();
+        let hero = w.hero();
+        w.party_state.selection = vec![hero];
+        let a = w.add(ObjectType::Creature, "a", "", w.module(), [0.0; 3]);
+        call(&mut w, hero, 706, &[O(a), I(ACTIVE)]);
+        call(&mut w, hero, 814, &[O(hero), I(0)]);
+        // a is controllable and alive: it is the controlled.
+        assert_eq!(controlled(&w), a);
     }
 
     #[test]

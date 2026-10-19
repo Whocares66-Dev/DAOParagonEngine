@@ -331,6 +331,11 @@ impl Default for World {
         if let Some(h) = world.objects.get_mut(&world.hero) {
             crate::combat::fresh_tactics(&mut h.creature);
         }
+        // Stand-in for a load (a level or an area started directly, no chargen): the load restores
+        // the saved selected character (0x00638560) and leader, here the hero's both. A new game's
+        // join (`party::join_new_game`) does it again at chargen's end, as the exe's does. Saves: #20.
+        let hero = world.hero;
+        crate::party::restore_selected(&mut world, hero, hero);
         world
     }
 }

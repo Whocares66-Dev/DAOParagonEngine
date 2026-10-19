@@ -249,6 +249,9 @@ pub fn make_character(
         let kind = step.kind;
         log.extend(event_now(world, install, cache, talks, module, step).map_err(|e| format!("event {kind}: {e}"))?);
     }
+    // Chargen's end joins the hero to the empty active party (0x0069DF10 -> SetFollowerState(hero,
+    // ACTIVE) 0x0069E015): leader and selection.
+    paragon_script::join_new_game(&mut world.0);
     Ok(log)
 }
 

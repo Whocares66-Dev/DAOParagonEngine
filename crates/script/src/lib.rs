@@ -78,8 +78,9 @@ pub use melee_ring::{
 };
 pub use objects::{PLACEABLE_ACTION, PLACEABLE_STATE, PLACEABLE_STATE_BEFORE};
 pub use party::{
-    ON_SELECT, controlled, deselect, in_pool, leader, members as party_members, members_in_order, on_death, party_ai,
-    pool as party_pool, select, select_all, select_next, selection, set_party_ai, set_selection,
+    ON_SELECT, controlled, deselect, in_pool, join_new_game, leader, members as party_members, members_in_order,
+    on_death, party_ai, pool as party_pool, restore_selected, select, select_all, select_next, selection, set_party_ai,
+    set_selection,
 };
 pub use perception::{APPEAR, DEFAULT_RANGE, DISAPPEAR, EYE_HEIGHT, HERO_RANGE, KEEP_RANGE, perceive};
 pub use perception::{blocks_sight, perceive_with};

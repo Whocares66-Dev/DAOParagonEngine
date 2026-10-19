@@ -60,6 +60,14 @@ fn mark_controlled(
     marked: Query<(Entity, &Transform), With<Controlled>>,
 ) {
     let controlled = paragon_script::controlled(&world.0);
+    // Nobody controlled (the engine's -1: a load's saved none, SetControllable(false) leaving none):
+    // nothing is the one the camera follows or the orders move.
+    if controlled == paragon_script::OBJECT_INVALID {
+        for (e, _) in &marked {
+            commands.entity(e).remove::<Controlled>();
+        }
+        return;
+    }
     // Its drawing in the area shown: the walked one (`Player`) where that is it, else the one marked,
     // else one shown; an area left keeps its creatures' entities, the hero's among them.
     let mut drawn: Vec<(Entity, bool)> = creatures

@@ -938,11 +938,15 @@ fn loot(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         Some(v) if !selected => Some(who(world, v)?),
         _ => None,
     };
+    let to_default = paragon_script::controlled(&world.resource::<ScriptWorld>().0);
+    if into.is_none() && to_default == paragon_script::OBJECT_INVALID {
+        return Err(bad("nobody is controlled, give `into`"));
+    }
     let install = world.resource::<crate::level::Install>().0.clone();
     world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
         world.resource_scope(|world, talks: Mut<Talks>| {
             let mut script = world.resource_mut::<ScriptWorld>();
-            let to = into.unwrap_or_else(|| paragon_script::controlled(&script.0));
+            let to = into.unwrap_or(to_default);
             let placeable = script
                 .0
                 .get(to)
