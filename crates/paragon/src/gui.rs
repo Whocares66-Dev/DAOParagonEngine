@@ -98,7 +98,8 @@ impl Plugin for GuiPlugin {
             .init_resource::<SharedTree>()
             .add_systems(Startup, spawn_nodes)
             .add_systems(Update, (refresh_tree, drive.before(crate::hud::pick)).chain())
-            .add_systems(Update, actions);
+            .init_resource::<TalkAsked>()
+            .add_systems(Update, (actions, portrait_talk));
         if self.0.iter().any(|m| m == "portraits") {
             app.add_plugins(crate::gui_portrait::PortraitPlugin);
         }
@@ -576,6 +577,7 @@ fn drive(
     mut wheel: MessageReader<MouseWheel>,
     mut keys: MessageReader<bevy::input::keyboard::KeyboardInput>,
     keyboard: Res<ButtonInput<KeyCode>>,
+    mut asked: ResMut<TalkAsked>,
 ) {
     let Shares {
         tree,
@@ -588,6 +590,7 @@ fn drive(
     // `GameModeExplore.GUITargetedPlayer` (Portrait.as:69-82), which the engine reads as the cursor's target; the click
     // selects it (Party::Select, Shift adds).
     let mut portrait_clicked: Option<u32> = None;
+    let mut talk_asked: Option<u32> = None;
     taken.0 = false;
     let Ok(window) = windows.single() else { return };
     let size = (window.physical_width(), window.physical_height());
@@ -799,6 +802,16 @@ fn drive(
                     // Whether the interface or the world takes the click: the topmost thing of the movie that takes the
                     // mouse is under it.
                     taken.0 |= gui.over();
+                    if id == 1 && taken.0 {
+                        talk_asked = tree
+                            .0
+                            .lock()
+                            .unwrap()
+                            .written
+                            .get("GameModeExplore.GUITargetedPlayer")
+                            .and_then(|v| v.trim().parse::<u32>().ok())
+                            .filter(|&c| c != 0 && c != u32::MAX);
+                    }
                     if id == 0 && taken.0 {
                         portrait_clicked = tree
                             .0
@@ -849,6 +862,9 @@ fn drive(
             shared.0.frames.lock().unwrap()[i] = Some((texture, movie.image.id()));
         }
     }
+    if talk_asked.is_some() {
+        asked.0 = talk_asked;
+    }
     if let Some(member) = portrait_clicked {
         let add = keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight);
         if paragon_script::party_members(&world.0).contains(&member) {
@@ -883,6 +899,38 @@ fn scripted(movies: &mut Movies) {
         gui.mouse_button(*x, *y, 0, true);
     } else if (elapsed - at - 0.1).abs() < 0.02 {
         gui.mouse_button(*x, *y, 0, false);
+    }
+}
+
+/// The party member a right click on a portrait is for: the portrait's rollover made it the cursor's target
+/// (`GameModeExplore.GUITargetedPlayer`), and the engine's primary action on another member of the party is to talk to it
+/// (0x0070CAD0's kind 3, lib-agent-2's reading of 0x00712830; DAOLib dev/GUI.md).
+#[derive(Resource, Default)]
+struct TalkAsked(Option<u32>);
+
+fn portrait_talk(
+    mut asked: ResMut<TalkAsked>,
+    world: Res<ScriptWorld>,
+    dialogue: Res<crate::dialogue::Dialogue>,
+    creatures: Query<(&crate::scripting::ScriptObject, &crate::dialogue::Dialog)>,
+    mut starts: MessageWriter<crate::dialogue::StartConversation>,
+) {
+    let Some(member) = asked.0.take() else { return };
+    // Another member than the one controlled, with no order of its own going on, and no conversation playing.
+    if dialogue.is_playing()
+        || member == paragon_script::controlled(&world.0)
+        || !paragon_script::party_members(&world.0).contains(&member)
+    {
+        return;
+    }
+    if let Some((_, dialog)) = creatures.iter().find(|(o, _)| o.0 == member) {
+        let tag = world.0.get(member).map_or_else(String::new, |o| o.tag.clone());
+        info!("portrait right click: talk to {tag}");
+        starts.write(crate::dialogue::StartConversation {
+            owner: member,
+            tag,
+            file: dialog.0.clone(),
+        });
     }
 }
 
