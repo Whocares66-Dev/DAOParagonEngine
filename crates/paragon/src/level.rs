@@ -3358,6 +3358,8 @@ pub fn spawn_area(
                 script: None,
             });
             crate::scripting::give_template_items(&mut world.0, &install.0, object, &placed.template);
+            // CREATURE_SPAWN_DEAD read after the instance (0x006BF710), before its SPAWN is delivered.
+            world.0.spawn_dead_pending.push(object);
         }
         d.commands.entity(entity).insert(crate::scripting::ScriptObject(object));
         if !placed.active {

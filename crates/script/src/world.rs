@@ -255,6 +255,10 @@ pub struct World {
     /// them in GM_DIALOG, 0x006BE500, lib-agent-2's reading): no commands, no effect ageing, no
     /// regeneration. The host fills it as a conversation starts and empties it as it ends.
     pub frozen: std::collections::HashSet<u32>,
+    /// Creatures whose CREATURE_SPAWN_DEAD the engine reads next (`Functions::spawn_dead`): one placed
+    /// (after its instance is read) and the creatures a conversation or staged scene lets go; the
+    /// host runs them before the next dispatch, so before a placed creature's SPAWN.
+    pub spawn_dead_pending: Vec<u32>,
     /// How many tag registrations there have been (`Object::registered`).
     registrations: u64,
     /// Each area's list by its resref and its tag, lowercase: the campaign's tree (the host's).
@@ -309,6 +313,7 @@ impl Default for World {
             property_rows: None,
             dying: Vec::new(),
             frozen: Default::default(),
+            spawn_dead_pending: Vec::new(),
             registrations: 0,
             area_lists: HashMap::new(),
             current_list: None,

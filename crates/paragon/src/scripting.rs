@@ -1267,6 +1267,12 @@ fn run_scripts(
     ground: Option<Res<crate::ground::Ground>>,
 ) {
     world.0.now = time.elapsed_secs_f64();
+    // CREATURE_SPAWN_DEAD for the creatures placed or let go since the last frame (Functions::spawn_dead).
+    for object in std::mem::take(&mut world.0.spawn_dead_pending) {
+        with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
+            f.spawn_dead(object)
+        });
+    }
     // Perception, each frame while exploring or fighting, over the places places_to_world mirrored
     // last frame: what each creature perceives, APPEAR and DISAPPEAR queued for this dispatch.
     // Line of sight is the eye-to-eye ray (0x0067C530) through the level's collision (ground.rs),

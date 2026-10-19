@@ -362,6 +362,8 @@ fn finish(world: &mut ScriptWorld, playing: &Playing) {
     let hero = world.0.hero();
     world.0.frozen.remove(&playing.owner);
     world.0.frozen.remove(&hero);
+    // The release reads CREATURE_SPAWN_DEAD again (0x007F2800, at 0x007F2B12).
+    world.0.spawn_dead_pending.extend([playing.owner, hero]);
     let back = if playing.before == 4 { 0 } else { playing.before };
     world.0.set_game_mode(back, true);
     end(world, playing.owner);

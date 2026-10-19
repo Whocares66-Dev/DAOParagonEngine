@@ -57,8 +57,8 @@ pub use commands::{
 pub use creature::state_key;
 pub use decode::{Fields, op_of};
 pub use effects::{
-    DEATH_DELAY, DURATION_INNATE, DURATION_TEMPORARY, EffectData, Projectile, TYPE_VISUAL_EFFECT, apply_visual_effect,
-    expire_effects, finish_death, play_death, remove_visual_effects,
+    DEATH_DELAY, DURATION_INNATE, DURATION_TEMPORARY, EffectData, Projectile, SPAWN_DEAD, TYPE_SIMULATE_DEATH,
+    TYPE_VISUAL_EFFECT, apply_visual_effect, expire_effects, finish_death, play_death, remove_visual_effects,
 };
 pub use events::{Dispatched, EventData, Queued, Scripts, dispatch, run_event};
 pub use follow::{

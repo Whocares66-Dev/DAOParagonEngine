@@ -767,6 +767,8 @@ fn release(commands: &mut Commands, playing: Playing, world: &mut ScriptWorld) {
             }
         }
     }
+    // The release reads CREATURE_SPAWN_DEAD again (0x007F2800, at 0x007F2B12).
+    world.0.spawn_dead_pending.extend(playing.froze.iter().copied());
     for object in &playing.froze {
         world.0.frozen.remove(object);
     }

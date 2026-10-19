@@ -278,7 +278,63 @@ fn put<T: Clone>(list: &mut Vec<T>, index: usize, zero: T, value: T) {
     list[index] = value;
 }
 
+/// The creature local the engine reads for a creature placed dead (its well-known variable 4, key
+/// {0,4}: lib-agent-2-spawndead.md).
+pub const SPAWN_DEAD: &str = "CREATURE_SPAWN_DEAD";
+/// script.ldf's `EFFECT_TYPE_SIMULATE_DEATH`.
+pub const TYPE_SIMULATE_DEATH: i32 = 1045;
+/// The parameter flag the spawn's SimulateDeath carries (0x00A5B890(4, 1)), kept here as bit 4 of
+/// the effect's flags (inferred: the parameter flags and the script's effect flags taken as one).
+const SPAWNED_DEAD_FLAG: i32 = 1 << 4;
+
 impl Functions<'_> {
+    /// A creature placed dead, as the engine reads CREATURE_SPAWN_DEAD (0x006BF710, after the
+    /// creature's instance is read, and again at a conversation's or staged scene's release,
+    /// 0x007F2B12; lib-agent-2's reading, 2026-10-19, lib-agent-2-spawndead.md):
+    /// - 1: its current health set to 0 (SetCurrent of property 7 with the handler's flag); the
+    ///   health-change handler (0x006BC4B0) sees it reach 0 and, the creature not immortal, applies
+    ///   a death effect of its own (slot 0x50, 0x007A1A40: type 7, duration type 6, the creature its
+    ///   own creator) through the effects' ordinary apply (0x007A1920 to the native handler
+    ///   0x007A12E0). So it dies the ordinary way, with no killer: APPLY_EFFECT, the death command,
+    ///   the die clip and the dead loop, DEATH (lib-agent-2-deadpose.md);
+    /// - 2: unless it has one already, a permanent EFFECT_TYPE_SIMULATE_DEATH, the spawn's flag on
+    ///   it, health untouched (a creature playing dead; utility_h's combat start removes it);
+    /// - -1: every SimulateDeath taken off;
+    /// - anything else: nothing.
+    ///
+    /// Not modelled: the reader's save and restore of the active bytes around it, and the obstacle
+    /// and physics controller dropped (Paragon keeps neither); nor the corpse decay the variable
+    /// refuses (0x006A3AD0), as Paragon decays no corpse yet. A save's load does not run it (#20).
+    pub fn spawn_dead(&mut self, o: u32) {
+        let Some(c) = self.world.get(o).filter(|c| c.kind == ObjectType::Creature) else {
+            return;
+        };
+        match c.locals.ints.get(SPAWN_DEAD).copied().unwrap_or(0) {
+            1 => {
+                self.set_property(o, crate::combat::HEALTH, crate::properties::CURRENT, 0.0);
+                if crate::creature::is_immortal(self.world, o) == 0 {
+                    let mut death = self.new_effect(TYPE_DEATH, o);
+                    death.duration_type = DURATION_DEATH;
+                    self.hold_effect(o, death);
+                }
+            }
+            2 => {
+                let has = c
+                    .effects
+                    .iter()
+                    .any(|e| e.kind == TYPE_SIMULATE_DEATH && !e.invalid && e.flags & SPAWNED_DEAD_FLAG != 0);
+                if !has {
+                    let mut e = self.new_effect(TYPE_SIMULATE_DEATH, o);
+                    e.duration_type = DURATION_PERMANENT;
+                    e.flags |= SPAWNED_DEAD_FLAG;
+                    self.hold_effect(o, e);
+                }
+            }
+            -1 => self.remove_effects_where(o, |e| e.kind == TYPE_SIMULATE_DEATH),
+            _ => {}
+        }
+    }
+
     /// A new effect of a type, its id the next of the game's (0 for type 0).
     pub(crate) fn new_effect(&mut self, kind: i32, creator: u32) -> EffectData {
         let id = if kind == 0 {
@@ -1937,6 +1993,41 @@ mod tests {
         apply(&mut world, killer, victim, TYPE_DEATH, 3, 0.0);
         assert_eq!(crate::creature::is_immortal(&world, victim), 0);
         assert_eq!(world.get(victim).unwrap().state[crate::creature::HEALTH_MINIMUM], 0);
+    }
+
+    /// CREATURE_SPAWN_DEAD as 0x006BF710 reads it (lib-agent-2-spawndead.md, -deadpose.md): 1 dead
+    /// by health and its own death effect, and a revive clears it; 2 one permanent SimulateDeath, not doubled on a
+    /// second read; -1 every SimulateDeath off.
+    #[test]
+    fn creatures_placed_dead_or_playing_dead() {
+        let mut world = World::default();
+        let corpse = creature(&mut world, "pre200cr_dead_1");
+        let faker = creature(&mut world, "faker");
+        let set = |w: &mut World, o: u32, v: i32| _ = w.get_mut(o).unwrap().locals.ints.insert(SPAWN_DEAD.into(), v);
+        set(&mut world, corpse, 1);
+        set(&mut world, faker, 2);
+        for o in [corpse, faker, faker] {
+            Functions::new(&mut world).spawn_dead(o);
+        }
+        // Dead the ordinary way: its own death effect, so it dies as a death in play does.
+        assert!(world.creature_dead(corpse) && !world.creature_dead(faker));
+        assert!(world.dying.iter().any(|d| d.0 == corpse));
+        let simulated = |w: &World| {
+            w.get(faker)
+                .unwrap()
+                .effects
+                .iter()
+                .filter(|e| e.kind == TYPE_SIMULATE_DEATH && e.flags & SPAWNED_DEAD_FLAG != 0)
+                .count()
+        };
+        assert_eq!(simulated(&world), 1);
+        set(&mut world, faker, -1);
+        Functions::new(&mut world).spawn_dead(faker);
+        assert_eq!(simulated(&world), 0);
+        // Brought back: no longer placed dead.
+        Functions::new(&mut world).set_property(corpse, crate::combat::HEALTH, crate::properties::CURRENT, 20.0);
+        assert!(!world.creature_dead(corpse));
+        assert_eq!(world.get(corpse).unwrap().locals.ints[SPAWN_DEAD], 0);
     }
 
     /// prj_base's row 3: 10 m/s, no acceleration.
