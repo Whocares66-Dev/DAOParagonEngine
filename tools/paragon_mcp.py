@@ -57,6 +57,13 @@ def launch(args):
             "why": f"{EXE} has no remote control (built without the feature, e.g. by tools/check.ps1): "
             'build it with .\\tools\\build.ps1 build -p paragon --features remote (or "gui,remote")',
         }
+    # Another session's game may answer on the port: refuse rather than start a second game there,
+    # whose quit would then reach the other one.
+    try:
+        status = rpc("paragon/status", timeout=1.5)
+        return {"launched": False, "why": f"a Paragon not started here already answers on {PORT}", "status": status}
+    except Exception:
+        pass
     env = dict(os.environ)
     env["PARAGON_REMOTE"] = str(PORT)
     for key, value in (args.get("env") or {}).items():
