@@ -458,7 +458,7 @@ impl Functions<'_> {
 
     /// Whose money a creature's is: the hero's (the party's purse) for a member of the party pool,
     /// else its own; none for anything not a creature.
-    fn purse(&self, o: u32) -> Option<u32> {
+    pub(crate) fn purse(&self, o: u32) -> Option<u32> {
         if !is_creature(self.world, o) {
             return None;
         }

@@ -49,6 +49,8 @@ impl Plugin for ParagonRemotePlugin {
             // sf-valor: debug switches for driving a fight past what a test needs to see.
             .with_method_main("paragon/immortal", immortal)
             .with_method_main("paragon/plot", plot)
+            // The loot panel's buttons: Take All and the single takes.
+            .with_method_main("paragon/loot", loot)
             // sf-objects: a creature property set, for testing.
             .with_method_main("paragon/property", property)
             // #34: the party's selection, control, hold and follow, and the player's move order.
@@ -908,6 +910,73 @@ fn plot(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         })
     });
     Ok(json!({ "plot": name, "flag": flag, "value": value }))
+}
+
+/// The loot panel's buttons (`paragon_script::acquire_all_items`, `acquire_item`, `container_acquire_item`):
+/// `{container, item?, into?}`, the container and the receiver `into` ("selected", the controlled creature, by
+/// default, or a tag or id) as a tag or an id. With no `item`: Take All from the container into the receiver.
+/// With one: that item (which the container, when given, must hold) taken into the receiver, or, where `into`
+/// is a placeable, put into it (`Container.AcquireItem`). Answers the items moved and whether any failed (the
+/// panel's `Inventory.FlashFullOverlay`).
+fn loot(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let who = |world: &World, v: &Value| -> Result<u32, BrpError> {
+        match v {
+            Value::Number(n) => n.as_u64().map(|n| n as u32).ok_or_else(|| bad("an id")),
+            Value::String(t) => object_of(world, t),
+            _ => Err(bad("a tag or an id")),
+        }
+    };
+    let container = param(&params, "container").map(|v| who(world, v)).transpose()?;
+    let item = param(&params, "item").map(|v| who(world, v)).transpose()?;
+    let selected = param(&params, "into").and_then(Value::as_str) == Some("selected");
+    let into = match param(&params, "into") {
+        Some(v) if !selected => Some(who(world, v)?),
+        _ => None,
+    };
+    let install = world.resource::<crate::level::Install>().0.clone();
+    world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
+        world.resource_scope(|world, talks: Mut<Talks>| {
+            let mut script = world.resource_mut::<ScriptWorld>();
+            let to = into.unwrap_or_else(|| paragon_script::controlled(&script.0));
+            let placeable = script
+                .0
+                .get(to)
+                .is_some_and(|o| o.kind == paragon_script::ObjectType::Placeable);
+            // The tags before the take: a merged item is gone after it.
+            let tags: std::collections::HashMap<u32, String> = container
+                .into_iter()
+                .filter_map(|c| script.0.get(c))
+                .flat_map(|c| c.inventory.iter().copied())
+                .chain(item)
+                .filter_map(|i| Some((i, script.0.get(i)?.tag.clone())))
+                .collect();
+            let taken =
+                crate::scripting::with_functions(&mut script, &install, &mut cache, Some(&talks), |f| {
+                    match (container, item) {
+                        (Some(c), None) => Ok(paragon_script::acquire_all_items(f, to, c)),
+                        (c, Some(i)) => {
+                            if let Some(c) = c
+                                && !f.world.get(c).is_some_and(|o| o.inventory.contains(&i))
+                            {
+                                return Err(bad("the container does not hold that item"));
+                            }
+                            Ok(if placeable {
+                                paragon_script::container_acquire_item(f, to, i)
+                            } else {
+                                paragon_script::acquire_item(f, to, i)
+                            })
+                        }
+                        (None, None) => Err(bad("loot wants a container or an item")),
+                    }
+                })?;
+            let moved: Vec<Value> = taken
+                .moved
+                .iter()
+                .map(|&i| json!({ "id": i, "tag": tags.get(&i) }))
+                .collect();
+            Ok(json!({ "receiver": to, "moved": moved, "failed": taken.failed }))
+        })
+    })
 }
 
 /// The interface's pointer: `action` move, press, release or wheel at (`x`, `y`) in the window's pixels, with `button` (0 left,

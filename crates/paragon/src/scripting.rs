@@ -1621,7 +1621,7 @@ fn carry_out(
             performer.moving = false;
             performer.goal = None;
             if let Some(target) = performer.using.take() {
-                use_placeable(&mut world.0, target, object.0);
+                use_placeable(&mut world, &install.0, &mut cache, talks.as_deref(), target, object.0);
             }
             if let Some((target, file)) = performer.talking.take() {
                 speak_to(&mut world.0, target, object.0, file);
@@ -1917,7 +1917,7 @@ fn carry_out(
                 p.state.insert("placeable_action", action);
             }
             if here.truncate().distance(there.truncate()) <= USE_REACH {
-                use_placeable(&mut world.0, target, object.0);
+                use_placeable(&mut world, &install.0, &mut cache, talks.as_deref(), target, object.0);
                 world.0.complete(object.0, SUCCESSFUL);
                 continue;
             }
@@ -1939,7 +1939,7 @@ fn carry_out(
                 // the user farther than USE_REACH: tower level 1's stairs, 2.8 m off), so used
                 // where it stands, not failed.
                 Some(_) => {
-                    use_placeable(&mut world.0, target, object.0);
+                    use_placeable(&mut world, &install.0, &mut cache, talks.as_deref(), target, object.0);
                     world.0.complete(object.0, SUCCESSFUL);
                 }
                 None => world.0.complete(object.0, -4),
@@ -3489,8 +3489,20 @@ const USE_REACH: f32 = 1.5;
 
 /// EVENT_TYPE_USE (14) to a placeable, its user the creator, int 0 1 where the user is on its
 /// front side (the scripts' bVariation: a door swings away from its user). Its front is taken as
-/// its model's +y turned by its facing.
-fn use_placeable(world: &mut paragon_script::World, target: u32, user: u32) {
+/// its model's +y turned by its facing. A body bag whose creature is still there is filled first, on any
+/// use (0x006B9620, before the action check of sub-action 21: `paragon_script::fill_body_bag`).
+fn use_placeable(
+    script: &mut ScriptWorld,
+    install: &daolib_sys::Index,
+    cache: &mut ScriptCache,
+    talks: Option<&crate::dialogue::Talks>,
+    target: u32,
+    user: u32,
+) {
+    with_functions(script, install, cache, talks, |f| {
+        paragon_script::fill_body_bag(f, target)
+    });
+    let world = &mut script.0;
     let front = match (world.get(target), world.get(user)) {
         (Some(p), Some(u)) => {
             let facing = p.facing.to_radians();

@@ -478,6 +478,19 @@ impl Functions<'_> {
             });
             return Ok(());
         }
+        if command == 410 {
+            // OpenInventory (0x0065FA40, DAOLib dev/PLACEABLES.md, "Containers and the loot panel"):
+            // sets the container's +0x618 to !bCanAddItems and shows the panel (the host's, not here);
+            // the flag is what the emptied-container check reads (loot.rs).
+            let container = m.pop_object()?;
+            m.pop_object()?;
+            let can_add = m.pop_int()? != 0;
+            if let Some(o) = self.world.get_mut(container) {
+                o.state.insert(crate::loot::CANNOT_ADD, i32::from(!can_add));
+            }
+            self.log.push("gui: inventory".to_owned());
+            return Ok(());
+        }
         if let Some(&(_, args, name)) = GUIS.iter().find(|g| g.0 == command) {
             // The first argument, where it is a name, says which (the movie, the cutscene, ...).
             let mut what = String::new();

@@ -1,0 +1,570 @@
+//! Looting (DAOLib dev/ITEMS.md "Looting" and dev/PLACEABLES.md, read in the exe by lib-agent-2): what the
+//! loot panel's buttons send (`SelectedChar.AcquireAllItems <container>`, `SelectedChar.AcquireItem
+//! <item>`, `Container.AcquireItem <item>`), the move each makes item by item, and what a body bag's
+//! use does first. The panel is the host's; these are the functions it calls.
+//!
+//! One item's move is the exe's `MoveItem` (0x00762C40 to 0x00762990): the destination's `CanAdd` (a
+//! backpack's, 0x007CA890) and the holder's `CanRemove`; then the item leaves its holder (INVENTORY_REMOVED
+//! to it) and goes to the destination (INVENTORY_ADDED to it), merged into a stack where one takes it.
+//! The takes run under the global flags 0x424, of which 0x400 delivers each event at once (the item is in
+//! its new place when its event runs, which the module's item-acquired chain needs: player_core's
+//! INVENTORY_ADDED handler sends EVENT_TYPE_CAMPAIGN_ITEM_ACQUIRED to the module by itself, nothing here
+//! does). A body bag's fill (0x006B9620) is the same move without them, the events queued.
+
+use crate::events::EventData;
+use crate::functions::Functions;
+use crate::items::{EVENT_INVENTORY_ADDED, EVENT_INVENTORY_REMOVED, EVENT_UNEQUIP};
+use crate::world::ObjectType;
+
+/// A backpack's most entries, stacks counting one each: the base constructor `ListItemLocation`
+/// (0x007CAAE0) sets the attribute at +0x28 to 0x60. Whether the party's backpack is given another value
+/// was not found; a placeable's is taken to be the same (inferred: it is the same class).
+pub const BACKPACK_MAX: usize = 96;
+
+/// bitm_base row 17, "Money - Copper": an item of StackSize 1,000,000, which an `Inventory` keeps in its
+/// money location, not its backpack (0x0073F600, 0x00740300).
+const COPPER: i32 = 17;
+/// The body bag's money: the template `gen_im_copper.uti`.
+const COPPER_ITEM: &str = "gen_im_copper";
+
+/// A placeable's state: it cannot be added to (the exe's +0x618, which `OpenInventory` sets to
+/// !bCanAddItems), what makes its emptying end its use (0x0074E710).
+pub(crate) const CANNOT_ADD: &str = "cannot_add_items";
+/// A placeable's state: destroyed when emptied (the exe's +0x614; who sets it was not found, so none does).
+const DESTROY_WHEN_EMPTY: &str = "destroy_when_empty";
+/// The model of a coin bag, whose emptying destroys it (string 0x00B1BD68). The world keeps no placeable's
+/// model (`strings["model"]` is for the host to fill), so no bag is one yet.
+const COIN_BAG_MODEL: &str = "plc_bagcoin03_0";
+
+/// What a take did: the items it moved (the item as it was, one that merged into a stack too), and whether
+/// any failed, for which the exe tells the GUI `Inventory.FlashFullOverlay`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Loot {
+    pub moved: Vec<u32>,
+    pub failed: bool,
+}
+
+/// `SelectedChar.AcquireAllItems <container>` (`CCCreature::HandleMessage` 0x006A1FD0 to
+/// `ForScript_MoveAllItems` 0x00763570): every item of the container, in its list order (no droppable,
+/// stolen or plot test), moved one by one into the receiver's backpack with the events delivered at once.
+/// An item that does not fit stays and the rest are still tried. Nothing for a container or receiver that
+/// holds no items.
+pub fn acquire_all_items(f: &mut Functions<'_>, receiver: u32, container: u32) -> Loot {
+    let mut loot = Loot::default();
+    if !f.possessor(container) || !f.possessor(receiver) {
+        return loot;
+    }
+    // The list is copied first (0x00762E90), the moves made after.
+    let items = f.world.get(container).map(|o| o.inventory.clone()).unwrap_or_default();
+    for item in items {
+        if f.move_into(item, receiver, true) {
+            loot.moved.push(item);
+        } else {
+            loot.failed = true;
+        }
+    }
+    f.flash_if_failed(&loot);
+    loot
+}
+
+/// `SelectedChar.AcquireItem <item>` (`CCCreature::HandleMessage` 0x006A70E0): one item, from whatever holds
+/// it, into the receiver's backpack. The flags 0x424 are set here too (read), so the events are delivered at
+/// once. The exe's rollback of what a failed move had moved (0x00762FB0) has nothing to undo for one item.
+pub fn acquire_item(f: &mut Functions<'_>, receiver: u32, item: u32) -> Loot {
+    take_one(f, receiver, item)
+}
+
+/// `Container.AcquireItem <item>` (`CCPlaceable::HandleMessage` 0x0074FCC0): one item, a pack item dropped on
+/// the panel, into the placeable's own inventory. The same move; that the flags are 0x424 as the creature's
+/// is inferred (the handler has the same shape).
+pub fn container_acquire_item(f: &mut Functions<'_>, container: u32, item: u32) -> Loot {
+    take_one(f, container, item)
+}
+
+fn take_one(f: &mut Functions<'_>, to: u32, item: u32) -> Loot {
+    let mut loot = Loot::default();
+    if !f.possessor(to) || f.item(item).is_none() {
+        return loot;
+    }
+    if f.move_into(item, to, true) {
+        loot.moved.push(item);
+    } else {
+        loot.failed = true;
+    }
+    f.flash_if_failed(&loot);
+    loot
+}
+
+/// The use of a body bag, before anything else on any use (`0x006B9620`, called from sub-action 21 at
+/// 0x007A7A0C): a bag whose creature is still there gets that creature's droppable items, its backpack first
+/// then what it wears, and its money, moved in. Neither plot nor stealable flags are tested. Each item moves
+/// as `MoveItem` moves it, under no flags, so the events are queued. The money becomes a `gen_im_copper`
+/// stack in the bag and is taken off the creature (inferred, 0x007CA020). The creature's equipped items
+/// flagged +0x5D0 (being destroyed) are destroyed there, which has no counterpart here. Nothing for anything
+/// else.
+pub fn fill_body_bag(f: &mut Functions<'_>, bag: u32) {
+    let Some(creature) = f
+        .world
+        .get(bag)
+        .and_then(|b| b.state.get("body_bag_of"))
+        .map(|&c| c as u32)
+    else {
+        return;
+    };
+    if f.world.get(creature).is_none_or(|c| c.kind != ObjectType::Creature) {
+        return;
+    }
+    let Some(c) = f.world.get(creature) else { return };
+    let droppable = |f: &Functions<'_>, i: &u32| f.item(*i).is_some_and(|i| i.droppable);
+    let carried: Vec<u32> = c.inventory.clone();
+    let worn: Vec<u32> = c.equipped.values().chain(c.weapon_sets.values()).copied().collect();
+    for item in carried.into_iter().chain(worn) {
+        if droppable(f, &item) {
+            f.move_into(item, bag, false);
+        }
+    }
+    let money = f
+        .world
+        .get(creature)
+        .and_then(|c| c.state.get("money"))
+        .copied()
+        .unwrap_or(0);
+    if money > 0 {
+        f.create_items(COPPER_ITEM, bag, money, "", true);
+        if let Some(c) = f.world.get_mut(creature) {
+            c.state.insert("money", 0);
+        }
+    }
+}
+
+impl Functions<'_> {
+    fn flash_if_failed(&mut self, loot: &Loot) {
+        if loot.failed {
+            // The GUI call (string 0xB0F4C8 to the "inventory" movie); the movie is the host's.
+            self.log.push("gui: inventory Inventory.FlashFullOverlay".to_owned());
+        }
+    }
+
+    /// Whether an item takes a place in the backpack: not a plot item (the `Inventory` keeps those apart,
+    /// +0x18) nor copper (the money location, +0x28).
+    fn in_backpack(&self, item: u32) -> bool {
+        self.item(item).is_some_and(|i| !i.plot && i.base_item != COPPER)
+    }
+
+    /// The entries of an object's backpack that count against the limit.
+    fn entries(&self, owner: u32) -> usize {
+        let Some(o) = self.world.get(owner) else { return 0 };
+        o.inventory.iter().filter(|&&i| self.in_backpack(i)).count()
+    }
+
+    /// The stack in `to`'s backpack an item merges onto (`FindLocationFor`, 0x00761340, through
+    /// `Backpack`'s 0x007CA5E0): the first that holds the same kind of item and has the room. What
+    /// `CanStack` (0x00755CB0) tests was not read; here: both stack, the same template, tag, base item
+    /// and material, and the two sizes within the base item's StackSize (inferred).
+    fn stack_for(&self, to: u32, item: u32) -> Option<u32> {
+        if !self.stacks(item) {
+            return None;
+        }
+        let (Some(a), Some(ao)) = (self.item(item), self.world.get(item)) else {
+            return None;
+        };
+        let most = self.max_stack(item);
+        self.world.get(to)?.inventory.iter().copied().find(|&e| {
+            e != item
+                && self.stacks(e)
+                && match (self.item(e), self.world.get(e)) {
+                    (Some(b), Some(bo)) => {
+                        b.base_item == a.base_item
+                            && b.material == a.material
+                            && bo.resref.eq_ignore_ascii_case(&ao.resref)
+                            && bo.tag.eq_ignore_ascii_case(&ao.tag)
+                            && b.stack + a.stack <= most
+                    }
+                    _ => false,
+                }
+        })
+    }
+
+    /// `Backpack::CanAdd` (0x007CA890), under the `Inventory`'s (0x0073F600): a plot item or copper is let
+    /// through; a stack that merges fits; else the entries must be under the limit. (Scripted adds, which
+    /// set the flag 0x10 and skip all this, do not come here.)
+    fn can_add(&self, to: u32, item: u32) -> bool {
+        !self.in_backpack(item) || self.stack_for(to, item).is_some() || self.entries(to) < BACKPACK_MAX
+    }
+
+    /// INVENTORY_ADDED or INVENTORY_REMOVED to an inventory's owner, as 0x00763100 and 0x00763240 raise
+    /// them: nothing for an item being destroyed; object 0 the item, int 0 1 where delivered at once (the
+    /// flag 0x400) and 0 where queued. REMOVED also has flag 0 = bit 5 of the global flags, which the
+    /// scripts do not read and nothing here keeps. Delivered through the owner's script as the engine's
+    /// `DeliverNow` (0x0064AD80) does.
+    fn raise_inventory(&mut self, kind: i32, owner: u32, item: u32, now: bool) {
+        if !now {
+            self.inventory_event(kind, owner, item);
+            return;
+        }
+        if self.world.get(owner).is_none() || self.world.get(item).is_none_or(|i| i.destroy_at.is_some()) {
+            return;
+        }
+        let mut e = EventData::new(kind);
+        e.creator = owner;
+        e.target = owner;
+        e.objects = vec![item];
+        e.ints = vec![1];
+        if let Err(error) = self.run_on_object(owner, e) {
+            self.log.push(format!("event {kind} of {owner}: {error}"));
+        }
+    }
+
+    /// One item moved into `to` (`MoveItem`, 0x00762C40): nothing if the item is already there; refused if
+    /// `to` cannot add it (the holder's `CanRemove` lets everything through that is read). Else it leaves
+    /// its holder (UNEQUIP where it was worn, INVENTORY_REMOVED to the holder, then the emptied-container
+    /// check, 0x0074FC60), and goes to `to`, merged onto a stack where one takes it, INVENTORY_ADDED to `to`
+    /// after (the order of the two is the note's, not traced to 0x00762990: inferred). Copper going to a
+    /// creature is added to its money, the party's purse (the exe's `Inventory` keeps copper in its money
+    /// location, which GetCreatureMoney reads: inferred for the add); the item's own event runs and it is
+    /// gone. An item merged into a stack is gone the same way, its size in the stack when the event runs.
+    /// `now`: the events delivered at once (the takes) or queued (the body bag's fill).
+    pub(crate) fn move_into(&mut self, item: u32, to: u32, now: bool) -> bool {
+        let Some(holder) = self.item(item).map(|i| i.owner) else {
+            return false;
+        };
+        if holder == to {
+            return true;
+        }
+        if !self.can_add(to, item) {
+            return false;
+        }
+        let merge = self.stack_for(to, item);
+        let (from, slot) = self.detach(item);
+        if let Some(slot) = slot {
+            self.equip_event(EVENT_UNEQUIP, from, item, slot);
+        }
+        self.raise_inventory(EVENT_INVENTORY_REMOVED, from, item, now);
+        self.emptied(from);
+        let stack = self.item(item).map_or(0, |i| i.stack);
+        let copper = self.item(item).is_some_and(|i| i.base_item == COPPER);
+        let purse = self
+            .world
+            .get(to)
+            .filter(|o| o.kind == ObjectType::Creature && copper)
+            .and_then(|_| self.purse(to));
+        let consumed = if let Some(purse) = purse {
+            if let Some(p) = self.world.get_mut(purse) {
+                let v = p.state.get("money").copied().unwrap_or(0).saturating_add(stack);
+                p.state.insert("money", v);
+            }
+            true
+        } else if let Some(onto) = merge {
+            if let Some(i) = self.item_mut(onto) {
+                i.stack += stack;
+            }
+            true
+        } else {
+            self.put_in(to, item);
+            false
+        };
+        self.raise_inventory(EVENT_INVENTORY_ADDED, to, item, now);
+        if consumed {
+            self.world.destroy(item);
+        }
+        true
+    }
+
+    /// The check after a removal from a placeable, which `Container.InventoryClosedMessage` runs too
+    /// (0x0074E710): with the container not to be added to (+0x618) and its inventory empty, it is made not
+    /// interactive; a body bag's creature is handled (0x006A93F0: made not interactive, and for a coin bag
+    /// its link to the bag cleared; that it then starts to decay is inferred and not played here); a coin
+    /// bag (by its model's name) and a placeable with +0x614 are destroyed. An ordinary body bag stays.
+    fn emptied(&mut self, container: u32) {
+        let Some(o) = self.world.get(container).filter(|o| o.kind == ObjectType::Placeable) else {
+            return;
+        };
+        if o.state.get(CANNOT_ADD).copied().unwrap_or(0) == 0 || !o.inventory.is_empty() {
+            return;
+        }
+        let coin_bag = o
+            .strings
+            .get("model")
+            .is_some_and(|m| m.eq_ignore_ascii_case(COIN_BAG_MODEL));
+        let destroy = coin_bag || o.state.get(DESTROY_WHEN_EMPTY).copied().unwrap_or(0) != 0;
+        let creature = o.state.get("body_bag_of").map(|&c| c as u32);
+        if let Some(o) = self.world.get_mut(container) {
+            o.state.insert("interactive", 0);
+        }
+        if let Some(creature) = creature.filter(|&c| self.world.get(c).is_some())
+            && let Some(c) = self.world.get_mut(creature)
+        {
+            c.state.insert("interactive", 0);
+            if coin_bag {
+                c.state.remove("body_bag");
+            }
+        }
+        if destroy {
+            self.world.destroy(container);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::events::Scripts;
+    use crate::game::Data;
+    use crate::items::ItemTemplate;
+    use crate::machine::{Op, Script};
+    use crate::value::Value;
+    use crate::world::World;
+
+    /// bitm_base: row 2 a sword (does not stack), 27 arrows (99), 17 copper (1,000,000), 50 a vial.
+    struct Tables;
+
+    impl Data for Tables {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            (table == 6 && column.eq_ignore_ascii_case("StackSize")).then_some(match row {
+                27 => 99,
+                17 => 1_000_000,
+                _ => 1,
+            })
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn item_template(&self, resref: &str) -> Option<ItemTemplate> {
+            let (base, stack, plot) = match resref {
+                "sword" => (2, 1, false),
+                "arrows" => (27, 99, false),
+                "gen_im_copper" => (17, 1_000_000, false),
+                "vial" => (50, 1, true),
+                _ => return None,
+            };
+            Some(ItemTemplate {
+                base_item: base,
+                stack,
+                plot,
+                tag: resref.into(),
+                ability: -1,
+                ..Default::default()
+            })
+        }
+    }
+
+    struct Table(HashMap<String, Arc<Script>>);
+
+    impl Scripts for Table {
+        fn load(&mut self, name: &str) -> Option<Arc<Script>> {
+            self.0.get(name).cloned()
+        }
+    }
+
+    /// "rec": prints the event's type, then how many of the tag "sword" its object holds.
+    fn recorder() -> Table {
+        let int = |i| Op::Const(Value::Int(i));
+        let ops = vec![
+            int(0),
+            Op::Action { command: 108, args: 0 },
+            Op::Action { command: 111, args: 1 },
+            Op::Action { command: 50, args: 1 },
+            Op::Action { command: 2, args: 2 },
+            int(0),
+            Op::Const(Value::String(Arc::from("sword"))),
+            Op::Const(Value::Object(0)),
+            Op::Action { command: 380, args: 2 },
+            Op::Action { command: 50, args: 1 },
+            Op::Action { command: 2, args: 2 },
+            Op::Retn,
+        ];
+        Table(
+            [("rec".to_owned(), Arc::new(Script::assemble("rec", ops)))]
+                .into_iter()
+                .collect(),
+        )
+    }
+
+    struct Scene {
+        world: World,
+        scripts: Table,
+        hero: u32,
+        chest: u32,
+    }
+
+    fn scene() -> Scene {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let hero = world.add(ObjectType::Creature, "hero", "hero", area, [0.0; 3]);
+        let chest = world.add(ObjectType::Placeable, "chest", "chest", area, [0.0; 3]);
+        for o in [hero, chest] {
+            world.get_mut(o).unwrap().script = "rec".into();
+        }
+        world.get_mut(chest).unwrap().state.insert(CANNOT_ADD, 1);
+        Scene {
+            world,
+            scripts: recorder(),
+            hero,
+            chest,
+        }
+    }
+
+    impl Scene {
+        fn with<T>(&mut self, call: impl FnOnce(&mut Functions<'_>) -> T) -> (T, Vec<String>) {
+            let mut f = Functions::new(&mut self.world);
+            f.data = Some(&Tables);
+            f.scripts = Some(&mut self.scripts);
+            let answer = call(&mut f);
+            (answer, std::mem::take(&mut f.log))
+        }
+
+        fn give(&mut self, to: u32, resref: &str, count: i32) -> u32 {
+            self.with(|f| f.create_items(resref, to, count, "", true)).0
+        }
+
+        fn stack(&self, item: u32) -> i32 {
+            self.world.get(item).unwrap().item.as_ref().unwrap().stack
+        }
+    }
+
+    #[test]
+    fn take_all_moves_in_order_and_each_event_finds_the_item_in_its_place() {
+        let mut s = scene();
+        let (hero, chest) = (s.hero, s.chest);
+        let (a, b) = (s.give(chest, "sword", 1), s.give(chest, "sword", 1));
+        let (loot, log) = s.with(|f| acquire_all_items(f, hero, chest));
+        assert_eq!(
+            loot,
+            Loot {
+                moved: vec![a, b],
+                failed: false
+            }
+        );
+        assert_eq!(s.world.get(hero).unwrap().inventory, [a, b]);
+        assert!(s.world.get(chest).unwrap().inventory.is_empty());
+        // Per item REMOVED (7) to the chest, then ADDED (6) to the hero, each at once: the sword already
+        // out of the chest, and already in the hero's pack, as the event runs.
+        let digits = |l: &String| l.chars().filter(char::is_ascii_digit).collect::<String>();
+        let seen: Vec<String> = log.iter().map(digits).collect();
+        assert_eq!(seen, ["7", "1", "6", "1", "7", "0", "6", "2"], "{log:?}");
+    }
+
+    #[test]
+    fn a_full_pack_skips_what_does_not_fit_and_merges_stacks() {
+        let mut s = scene();
+        let (hero, chest) = (s.hero, s.chest);
+        let stack = s.give(hero, "arrows", 10);
+        for _ in 0..BACKPACK_MAX - 1 {
+            s.give(hero, "sword", 1);
+        }
+        assert_eq!(s.world.get(hero).unwrap().inventory.len(), BACKPACK_MAX);
+        let sword = s.give(chest, "sword", 1);
+        let arrows = s.give(chest, "arrows", 5);
+        let vial = s.give(chest, "vial", 1);
+        let copper = s.give(chest, "gen_im_copper", 250);
+        let sword2 = s.give(chest, "sword", 1);
+        let (loot, log) = s.with(|f| acquire_all_items(f, hero, chest));
+        // The arrows merged, the plot vial and the copper are not backpack entries, both swords stay.
+        assert_eq!(
+            loot,
+            Loot {
+                moved: vec![arrows, vial, copper],
+                failed: true
+            }
+        );
+        assert_eq!(s.stack(stack), 15);
+        assert!(s.world.get(arrows).is_none());
+        assert_eq!(s.world.get(hero).unwrap().inventory.len(), BACKPACK_MAX + 1);
+        assert_eq!(s.world.get(chest).unwrap().inventory, [sword, sword2]);
+        assert!(log.iter().any(|l| l.contains("FlashFullOverlay")), "{log:?}");
+        // The copper went to the money the scripts read; it is no item.
+        assert_eq!(s.world.get(hero).unwrap().state["money"], 250);
+        assert!(s.world.get(copper).is_none());
+    }
+
+    #[test]
+    fn an_emptied_body_bag_stays_not_interactive_and_a_coin_bag_goes() {
+        let mut s = scene();
+        let (hero, bag) = (s.hero, s.chest);
+        let module = s.world.module();
+        let corpse = s.world.add(ObjectType::Creature, "dead", "dead", module, [0.0; 3]);
+        s.world.get_mut(bag).unwrap().state.insert("body_bag_of", corpse as i32);
+        s.give(bag, "sword", 1);
+        s.with(|f| acquire_all_items(f, hero, bag));
+        assert_eq!(s.world.get(bag).unwrap().state["interactive"], 0);
+        assert_eq!(s.world.get(corpse).unwrap().state["interactive"], 0);
+        let coins = s.world.add(ObjectType::Placeable, "coins", "coins", module, [0.0; 3]);
+        let c = s.world.get_mut(coins).unwrap();
+        c.state.insert(CANNOT_ADD, 1);
+        c.strings.insert("model", COIN_BAG_MODEL.to_owned());
+        s.give(coins, "arrows", 3);
+        s.with(|f| acquire_all_items(f, hero, coins));
+        assert!(s.world.get(coins).is_none());
+        // A container that may be added to is not emptied.
+        let open = s.world.add(ObjectType::Placeable, "open", "open", module, [0.0; 3]);
+        s.give(open, "sword", 1);
+        s.with(|f| acquire_all_items(f, hero, open));
+        assert!(s.world.get(open).is_some_and(|o| !o.state.contains_key("interactive")));
+    }
+
+    #[test]
+    fn a_single_take_works_both_ways() {
+        let mut s = scene();
+        let (hero, chest) = (s.hero, s.chest);
+        let (a, b) = (s.give(chest, "sword", 1), s.give(chest, "sword", 1));
+        let (loot, _) = s.with(|f| acquire_item(f, hero, b));
+        assert_eq!(
+            loot,
+            Loot {
+                moved: vec![b],
+                failed: false
+            }
+        );
+        assert_eq!(s.world.get(hero).unwrap().inventory, [b]);
+        assert_eq!(s.world.get(chest).unwrap().inventory, [a]);
+        let (loot, _) = s.with(|f| container_acquire_item(f, chest, b));
+        assert_eq!(
+            loot,
+            Loot {
+                moved: vec![b],
+                failed: false
+            }
+        );
+        assert_eq!(s.world.get(chest).unwrap().inventory, [a, b]);
+        assert!(s.world.get(hero).unwrap().inventory.is_empty());
+        // Nothing for an item that is not there.
+        assert_eq!(s.with(|f| acquire_item(f, hero, 9999)).0, Loot::default());
+    }
+
+    #[test]
+    fn a_body_bags_use_moves_the_droppable_items_and_the_money_in() {
+        let mut s = scene();
+        let (corpse, bag) = (s.hero, s.chest);
+        s.world.get_mut(bag).unwrap().state.insert("body_bag_of", corpse as i32);
+        let (kept, carried, worn) = (
+            s.give(corpse, "sword", 1),
+            s.give(corpse, "sword", 1),
+            s.give(corpse, "sword", 1),
+        );
+        s.world.get_mut(kept).unwrap().item.as_mut().unwrap().droppable = false;
+        s.world.get_mut(corpse).unwrap().state.insert("money", 130);
+        s.with(|f| f.detach(worn));
+        s.world.get_mut(corpse).unwrap().equipped.insert(4, worn);
+        s.world.get_mut(worn).unwrap().item.as_mut().unwrap().owner = corpse;
+        s.with(|f| fill_body_bag(f, bag));
+        let held = s.world.get(bag).unwrap().inventory.clone();
+        assert_eq!(held.len(), 3);
+        assert_eq!(held[..2], [carried, worn]);
+        let copper = held[2];
+        assert_eq!(
+            (s.world.get(copper).unwrap().resref.as_str(), s.stack(copper)),
+            ("gen_im_copper", 130)
+        );
+        assert_eq!(s.world.get(corpse).unwrap().inventory, [kept]);
+        assert!(s.world.get(corpse).unwrap().equipped.is_empty());
+        assert_eq!(s.world.get(corpse).unwrap().state["money"], 0);
+        // Not a body bag: nothing.
+        s.with(|f| fill_body_bag(f, corpse));
+    }
+}

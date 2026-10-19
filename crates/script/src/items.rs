@@ -44,10 +44,10 @@ const TABLE_APPEARANCE: i32 = 2;
 const TABLE_AREA_DATA: i32 = 225;
 
 /// script.ldf's `EVENT_TYPE_*` of items.
-const EVENT_INVENTORY_ADDED: i32 = 6;
-const EVENT_INVENTORY_REMOVED: i32 = 7;
+pub(crate) const EVENT_INVENTORY_ADDED: i32 = 6;
+pub(crate) const EVENT_INVENTORY_REMOVED: i32 = 7;
 const EVENT_EQUIP: i32 = 11;
-const EVENT_UNEQUIP: i32 = 12;
+pub(crate) const EVENT_UNEQUIP: i32 = 12;
 
 /// bitm_base's Type: a melee weapon, a shield, a staff, a bow or crossbow, ammunition.
 const TYPE_MELEE: i32 = 2;
@@ -299,28 +299,28 @@ pub fn give_template_items(f: &mut Functions<'_>, creature: u32, utc: &str) {
 }
 
 impl Functions<'_> {
-    fn item(&self, id: u32) -> Option<&ItemData> {
+    pub(crate) fn item(&self, id: u32) -> Option<&ItemData> {
         self.world.get(id)?.item.as_ref()
     }
 
-    fn item_mut(&mut self, id: u32) -> Option<&mut ItemData> {
+    pub(crate) fn item_mut(&mut self, id: u32) -> Option<&mut ItemData> {
         self.world.get_mut(id)?.item.as_mut()
     }
 
     /// A bitm_base int of an item's base item.
-    fn base_column(&self, item: u32, column: &str) -> Option<i32> {
+    pub(crate) fn base_column(&self, item: u32, column: &str) -> Option<i32> {
         let base = self.item(item)?.base_item;
         self.data?.m2da_int(BITM_BASE, column, base, "")
     }
 
     /// bitm_base's StackSize of an item's base item; 0 where it has none.
-    fn max_stack(&self, item: u32) -> i32 {
+    pub(crate) fn max_stack(&self, item: u32) -> i32 {
         self.base_column(item, "StackSize").unwrap_or(0)
     }
 
     /// Whether an item stacks (0x00753C60, DAOLib dev/script_commands/items.md): not being
     /// destroyed, and its StackSize above 1.
-    fn stacks(&self, item: u32) -> bool {
+    pub(crate) fn stacks(&self, item: u32) -> bool {
         self.world.get(item).is_some_and(|o| o.destroy_at.is_none()) && self.max_stack(item) > 1
     }
 
@@ -335,7 +335,7 @@ impl Functions<'_> {
 
     /// What can hold items (the exe's item possessor, 0x005D5C20: a creature, a placeable, the
     /// party or a store).
-    fn possessor(&self, o: u32) -> bool {
+    pub(crate) fn possessor(&self, o: u32) -> bool {
         self.world.get(o).is_some_and(|o| {
             matches!(
                 o.kind,
@@ -449,7 +449,7 @@ impl Functions<'_> {
     }
 
     /// Makes an item from its template, held by no one; none where there is no such template.
-    fn make_item(&mut self, resref: &str) -> Option<u32> {
+    pub(crate) fn make_item(&mut self, resref: &str) -> Option<u32> {
         let resref = resref.to_ascii_lowercase();
         let resref = resref.strip_suffix(".uti").unwrap_or(&resref);
         let t = self.data?.item_template(resref)?;
@@ -463,7 +463,7 @@ impl Functions<'_> {
     }
 
     /// Puts an item in an object's inventory (the backpack), the object its owner.
-    fn put_in(&mut self, owner: u32, item: u32) {
+    pub(crate) fn put_in(&mut self, owner: u32, item: u32) {
         let Some(o) = self.world.get_mut(owner) else {
             return;
         };
@@ -483,7 +483,7 @@ impl Functions<'_> {
     /// Takes an item off whoever holds it: out of its slot (what its stats added taken off) or
     /// its inventory. Answers the holder and the slot it was equipped in (of the active set),
     /// for the caller to raise UNEQUIP once the item is where it goes.
-    fn detach(&mut self, item: u32) -> (u32, Option<i32>) {
+    pub(crate) fn detach(&mut self, item: u32) -> (u32, Option<i32>) {
         let owner = self.item(item).map_or(OBJECT_INVALID, |i| i.owner);
         let mut slot = None;
         if let Some(o) = self.world.get_mut(owner) {
@@ -523,7 +523,7 @@ impl Functions<'_> {
     /// EQUIP or UNEQUIP, delivered at once to the creature: object 0 the item, int 0 the slot,
     /// int 1 the global flag bit (not read: 0). First, as the creature's item-equipped and
     /// -unequipped handlers do, its weapon condition and the passives on it (properties.rs).
-    fn equip_event(&mut self, kind: i32, creature: u32, item: u32, slot: i32) {
+    pub(crate) fn equip_event(&mut self, kind: i32, creature: u32, item: u32, slot: i32) {
         self.weapons_changed(creature);
         let mut e = EventData::new(kind);
         e.creator = creature;
@@ -537,7 +537,7 @@ impl Functions<'_> {
 
     /// INVENTORY_ADDED or INVENTORY_REMOVED to an inventory's owner, queued: object 0 the item,
     /// int 0 0 (1 when delivered at once, which nothing here does).
-    fn inventory_event(&mut self, kind: i32, owner: u32, item: u32) {
+    pub(crate) fn inventory_event(&mut self, kind: i32, owner: u32, item: u32) {
         if self.world.get(owner).is_none() {
             return;
         }
@@ -875,7 +875,7 @@ impl Functions<'_> {
     /// store): a stackable one split by its maximum stack, an unstackable one as that many items;
     /// each tagged if a tag is given, and droppable as asked; INVENTORY_ADDED queued for each.
     /// The first item, or none.
-    fn create_items(&mut self, resref: &str, target: u32, count: i32, tag: &str, droppable: bool) -> u32 {
+    pub(crate) fn create_items(&mut self, resref: &str, target: u32, count: i32, tag: &str, droppable: bool) -> u32 {
         let holds = self
             .world
             .get(target)

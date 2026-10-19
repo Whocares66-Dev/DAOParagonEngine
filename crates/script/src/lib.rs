@@ -26,6 +26,7 @@ mod functions;
 mod game;
 mod interface;
 mod items;
+mod loot;
 mod machine;
 mod melee_ring;
 mod objects;
@@ -69,6 +70,7 @@ pub use functions::{Functions, arity_of};
 pub use game::{Data, ObjectTemplate};
 pub use interface::Interface;
 pub use items::{ItemData, ItemTemplate, TemplateItem, TemplateItems, give_template_items, switch_weapon_set};
+pub use loot::{BACKPACK_MAX, Loot, acquire_all_items, acquire_item, container_acquire_item, fill_body_bag};
 pub use machine::{Error, Host, Instruction, Machine, Op, Pair, SavedState, Script};
 pub use melee_ring::{
     PLACE_REACH, Rings, Stall, creatures_in_ring, in_melee_reach, melee_ring_spot,
