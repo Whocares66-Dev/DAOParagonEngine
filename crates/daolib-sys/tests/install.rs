@@ -568,7 +568,10 @@ fn the_wilds_creatures_stand_on_its_binary_physics() {
     let Some(game) = game() else { return };
     let cache = std::env::temp_dir().join("paragon-index");
     let index = Index::build(&game, None, Some(&cache)).expect("index");
-    assert!(index.read("ost100d.opf").is_err(), "the Wilds' level was expected to have no .opf");
+    assert!(
+        index.read("ost100d.opf").is_err(),
+        "the Wilds' level was expected to have no .opf"
+    );
     let grid = daolib_sys::Grid::parse(&index.read("ost100d.arl").expect("arl")).expect("grid");
     assert!(!grid.collision.is_empty(), "no EnvStatPhysData");
     let mut scene = daolib_sys::Collision::new();

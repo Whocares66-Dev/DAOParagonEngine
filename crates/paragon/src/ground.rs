@@ -88,27 +88,35 @@ impl Ground {
         let disabled = std::env::var_os("PARAGON_NO_GROUND").is_some();
         // The .opf's XML where there is one, else the .arl's EnvStatPhysData, the same collection in
         // NXU's binary form (core reads both into the same shapes, DAOLib #197).
-        let physics = install.read(&format!("{level}.opf")).map_err(|e| e.to_string()).or_else(|_| {
-            install
-                .read(&format!("{level}.arl"))
-                .map_err(|e| e.to_string())
-                .and_then(|arl| daolib_sys::Grid::parse(&arl).map_err(|e| e.to_string()))
-                .map(|grid| grid.collision)
-                .and_then(|c| if c.is_empty() { Err("no static physics in its .opf or .arl".to_string()) } else { Ok(c) })
-        });
-        let ground = physics
-            .and_then(|bytes| {
-                if disabled {
-                    return Err("PARAGON_NO_GROUND".to_string());
-                }
-                let mut collision = Collision::new();
-                let shapes = collision.add_level(&bytes).map_err(|e| e.to_string())?;
-                info!(
-                    "{level}: collision of {shapes} shapes, {} triangles",
-                    collision.triangle_count()
-                );
-                Ok(collision)
+        let physics = install
+            .read(&format!("{level}.opf"))
+            .map_err(|e| e.to_string())
+            .or_else(|_| {
+                install
+                    .read(&format!("{level}.arl"))
+                    .map_err(|e| e.to_string())
+                    .and_then(|arl| daolib_sys::Grid::parse(&arl).map_err(|e| e.to_string()))
+                    .map(|grid| grid.collision)
+                    .and_then(|c| {
+                        if c.is_empty() {
+                            Err("no static physics in its .opf or .arl".to_string())
+                        } else {
+                            Ok(c)
+                        }
+                    })
             });
+        let ground = physics.and_then(|bytes| {
+            if disabled {
+                return Err("PARAGON_NO_GROUND".to_string());
+            }
+            let mut collision = Collision::new();
+            let shapes = collision.add_level(&bytes).map_err(|e| e.to_string())?;
+            info!(
+                "{level}: collision of {shapes} shapes, {} triangles",
+                collision.triangle_count()
+            );
+            Ok(collision)
+        });
         let ground = match ground {
             Ok(collision) => Some(Ground(Arc::new(GroundScene {
                 walkable_mode: collision.level_meets(WALKABLE),
