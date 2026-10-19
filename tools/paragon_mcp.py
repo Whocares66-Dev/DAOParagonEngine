@@ -37,9 +37,26 @@ def rpc(method, params=None, timeout=10.0):
     return reply.get("result")
 
 
+def has_remote(exe):
+    """Whether the exe was built with the remote control: its method names are in the binary. tools/check.ps1 ends
+    with a plain `cargo build`, which leaves an exe without it, and a launch then waits for an answer that never
+    comes."""
+    try:
+        with open(exe, "rb") as f:
+            return b"paragon/status" in f.read()
+    except OSError:
+        return False
+
+
 def launch(args):
     if state["process"] and state["process"].poll() is None:
         return {"launched": False, "why": "Paragon already runs", "pid": state["process"].pid}
+    if not has_remote(EXE):
+        return {
+            "launched": False,
+            "why": f"{EXE} has no remote control (built without the feature, e.g. by tools/check.ps1): "
+            'build it with .\\tools\\build.ps1 build -p paragon --features remote (or "gui,remote")',
+        }
     env = dict(os.environ)
     env["PARAGON_REMOTE"] = str(PORT)
     for key, value in (args.get("env") or {}).items():
@@ -58,18 +75,31 @@ def launch(args):
             return {"launched": True, "pid": state["process"].pid, "status": rpc("paragon/status", timeout=2.0)}
         except Exception:
             time.sleep(1.0)
-    return {"launched": False, "why": "no answer from the remote control in time"}
+    # This launch's own window, which nothing could drive, is not left running.
+    stop(state["process"])
+    return {"launched": False, "why": "no answer from the remote control in time; the window was closed"}
+
+
+def stop(p):
+    """This launcher's own Paragon ended: asked through the remote first, then terminated."""
+    try:
+        rpc("paragon/quit", timeout=2.0)
+        p.wait(10)
+        return
+    except Exception:
+        pass
+    p.terminate()
+    try:
+        p.wait(10)
+    except subprocess.TimeoutExpired:
+        p.kill()
 
 
 def quit_(_args):
     p = state["process"]
     if not p or p.poll() is not None:
         return {"quit": False, "why": "Paragon is not running"}
-    p.terminate()
-    try:
-        p.wait(10)
-    except subprocess.TimeoutExpired:
-        p.kill()
+    stop(p)
     return {"quit": True}
 
 
