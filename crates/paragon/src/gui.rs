@@ -1349,8 +1349,14 @@ fn chargen_message(
             state.race = chosen;
             tree.chargen_race = chosen;
         }
-        "GUICharGen.CharGenSelectClass" => state.class = chosen,
-        "GUICharGen.CharGenSelectBackground" => state.background = chosen,
+        "GUICharGen.CharGenSelectClass" => {
+            state.class = chosen;
+            tree.chargen_class = chosen;
+        }
+        "GUICharGen.CharGenSelectBackground" => {
+            state.background = chosen;
+            tree.chargen_background = chosen;
+        }
         "GUI.SetSoundSet" => state.sound_set = args.trim().to_owned(),
         "GUICharGen.CharGenAssignAttribute" => {
             if let (Some(a), Some(n)) = (
@@ -1372,7 +1378,8 @@ fn chargen_message(
                 }
             }
         }
-        "GUICharGen.CharGenEnd" => {
+        // The review page's Exit is the end of creation: the screen is hidden, which the engine takes as CHARGEN_END.
+        "GUICharGen.CharGenEnd" | "GUI.HideFullScreenGUI" if tree.front_end == 1 => {
             let name = tree.written.get("GUICharGen.TempCharName").cloned().unwrap_or_default();
             let c = crate::scripting::Chargen {
                 race: state.race,

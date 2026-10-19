@@ -90,6 +90,8 @@ pub struct Tree {
     pub front_end: u8,
     /// What character creation has chosen so far (`CharGenCreature.*`).
     pub chargen_race: i32,
+    pub chargen_class: i32,
+    pub chargen_background: i32,
     /// `GameModeController.CurrentGameMode`: the game's `GM_*` (0 explore, 4 conversation, 5 cutscene).
     pub game_mode: i32,
     pub conversation: Option<ConversationView>,
@@ -155,6 +157,19 @@ impl Tree {
             "GUI.MinimapOpen" => return Some("1".into()),
             "Area.Name" => return Some(self.area.clone()),
             _ => {}
+        }
+        // The creature being made, under either of its names (`CharGenCreature`, or the screen's `GUI.SelectedChar` while
+        // creation is up): its race, and its class (property 27) and background (property 37) as the creation movie asks them
+        // for the background defaults' row (CreatureUtils.BackgroundDefaultsIndex).
+        if self.front_end == 1
+            && let Some(tail) = path.strip_prefix("CharGenCreature.").or_else(|| path.strip_prefix("GUI.SelectedChar."))
+        {
+            match tail {
+                "Stats.Race" => return Some(self.chargen_race.to_string()),
+                "Attributes.27.Total" => return Some(self.chargen_class.to_string()),
+                "Attributes.37.Total" => return Some(self.chargen_background.to_string()),
+                _ => {}
+            }
         }
         let parts: Vec<&str> = path.split('.').collect();
         let (root, rest) = parts.split_first()?;
