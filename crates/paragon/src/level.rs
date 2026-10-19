@@ -2682,12 +2682,16 @@ fn spawn_creature(
                 }
                 if let Some(head) = parts.head {
                     // The morph's tints by the part they colour: by the part's name, as lib-agent read
-                    // the slots (0 skin for the head, 2 eyes, 3 hair). The neck (apr_base's
-                    // Neck_Model, a piece) is a Face.mat surface the skin's tint covers, band and
-                    // cap (lib-agent-2, from the exe: always drawn); untinted, its texture is
-                    // the cap's gore and a bloodied band.
-                    let necks = models.iter().filter(|m| m.to_ascii_lowercase().contains("_hed_"));
-                    for part in head.parts.iter().filter(|p| !p.is_empty()).chain(necks) {
+                    // the slots (0 skin for the head, 2 eyes, 3 hair). A morph's own parts leave
+                    // its neck slot empty, and the neck piece (apr_base's Neck_Model, a Face.mat
+                    // cylinder whose texture is a gore cap and a bloodied band, lib-agent-2) is not
+                    // drawn with it: the morphed head's neck reaches the collar, and the piece,
+                    // cut for the base head's, shows its band through it (issues #6 and #61, the
+                    // game's picture of the same hero beside Paragon's with and without it).
+                    if !head.parts.iter().any(|p| p.to_ascii_lowercase().contains("_hed_")) {
+                        models.retain(|m| !m.to_ascii_lowercase().contains("_hed_"));
+                    }
+                    for part in head.parts.iter().filter(|p| !p.is_empty()) {
                         let lower = part.to_ascii_lowercase();
                         let Some(slot) = tint_slot(&lower) else { continue };
                         if let Some(name) = head.tints.get(slot).filter(|t| !t.is_empty())

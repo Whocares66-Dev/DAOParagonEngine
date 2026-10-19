@@ -983,6 +983,7 @@ fn prepare(
             continue;
         };
         let mut made: HashMap<String, Option<Clip>> = HashMap::default();
+        let mut layers: Option<(AnimationNodeIndex, AnimationNodeIndex)> = None;
         let mut node_of = |file: String, graph: &mut AnimationGraph| {
             *made.entry(file.clone()).or_insert_with(|| {
                 let clip = install.0.read(&file).and_then(|b| daolib_sys::Clip::parse(&b));
@@ -990,8 +991,17 @@ fn prepare(
                     Ok(clip) => {
                         let handle = clip_assets.add(crate::anim::bevy_clip_travelling(&clip, &rest.0));
                         let overlay = clip.additive || file.to_ascii_lowercase().contains("_o.");
+                        // An overlay's keys are deltas (an eye's jitter is a few degrees about the rest, its
+                        // first key the identity): they go on an additive node over what the rest plays, not
+                        // as the pose they would be read as (the eyes rolled white). The rest is blended
+                        // under that node, as it was under the root.
+                        let (add, base) = *layers.get_or_insert_with(|| {
+                            let add = graph.add_additive_blend(1.0, graph.root);
+                            (add, graph.add_blend(1.0, add))
+                        });
+                        let parent = if overlay { add } else { base };
                         Some(Clip {
-                            node: graph.add_clip(handle, 1.0, graph.root),
+                            node: graph.add_clip(handle, 1.0, parent),
                             length: clip.length,
                             overlay,
                         })
