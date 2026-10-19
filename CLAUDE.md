@@ -75,6 +75,7 @@ Problem says what happens and where (the error, the machine, the switches). Anal
 
 - **Rust**, the toolchain pinned in `rust-toolchain.toml`, Bevy in `Cargo.toml`; each moved on deliberately. Workspace lints are correctness and cost, `tools/check.ps1` fails on any warning, rustfmt at 120 columns.
 - **The game's files and the exe are the authority**, with DAOLib's reading and the running game (Eluvian) to check against. Parity is judged side by side with vanilla.
+- **What the siblings know comes first** (the user, 2026-10-19: "consulting the existing projects like daolib, turn based, and eluvian. Those projects have solved many of the problems already"). Before a feature is built or a reading asked for, look at DAOLib's `dev/` (on `origin/master`) and core, which Paragon calls through the shim rather than reimplementing; at `C:\project\DAOTurnBased` (`dev/DESIGN.md`, `dev/UI.md`, `src/core`, `src/game`), which has met combat turns, perception, the party, portraits, the camera and its own movies in the real engine and seen them in play; at Eluvian's tools (`C:\project\DAOEluvianMCP`), whose code says where each live value sits in the running game; and at the address library's names. Say in the commit or the note what was taken from where. A subagent's brief names them.
 - **The game is Z up, Bevy Y up**: everything read is spawned under one root turned -90° about X, so transforms are the files' own.
 - **No game file goes into the repository.** Paragon reads the player's install.
 - **Licence**: GPL-3.0-or-later, as DAOLib's core is.
