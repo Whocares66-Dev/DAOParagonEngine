@@ -45,7 +45,8 @@ pub use ability::{
 };
 pub use attack::{
     ATTACK_IMPACT, AttackRecord, COMMAND_PENDING, DEFAULT_PER_SPACE, Hand, MELEE_REACH, RESULT_DEATHBLOW, RESULT_MISS,
-    Swing, TARGET_DESTROYED, attack_impact, attack_pending, in_striking_reach, per_space, reach,
+    Swing, TARGET_DESTROYED, attack_impact, attack_pending, in_ranged_reach, in_striking_reach, per_space,
+    ranged_range, reach,
 };
 pub use combat::hostile_to;
 pub use commands::{

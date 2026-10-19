@@ -37,6 +37,9 @@ pub const DEFAULT_PER_SPACE: f32 = 0.35;
 /// `0x006A3D00`; DAOLib dev/TURN_BASED.md, "How close a melee attack strikes from").
 pub const MELEE_REACH: f32 = 1.2;
 
+/// The most a ranged attack's range is (`0x0069F330`, DAOLib dev/TURN_BASED.md), metres.
+pub const RANGED_CAP: f32 = 60.0;
+
 /// m2da_base's number of apr_base (the scripts' `TABLE_APPEARANCE`).
 const TABLE_APPEARANCE: i32 = 2;
 
@@ -110,6 +113,32 @@ pub fn reach(f: &Functions<'_>, attacker: u32, target: u32) -> f32 {
     per_space(f, attacker) + per_space(f, target) + MELEE_REACH
 }
 
+/// The range a creature's attack shoots from, where its main hand holds a ranged weapon (a staff, a bow or a
+/// crossbow: the attack command's own test, `0x00742FD0`) and the approach is sub-action 15 (`0x007AA200`, DAOLib
+/// dev/TURN_BASED.md, "An approach: its two kinds"); none where it attacks in melee (sub-action 4, the ring).
+pub fn ranged_range(f: &Functions<'_>, attacker: u32) -> Option<f32> {
+    f.ranged_attack_range(attacker)
+}
+
+/// Whether a ranged attacker stands within its range of the target: the distance on the ground (x and y) at most
+/// the weapon's `range` and at least both personal spaces (the approach's arrival, `0x007AA200`: the spaces are a
+/// least distance, not added to the range). A target that is not a creature has no space of its own (inferred:
+/// `PersonalSpaces` is read in apr_base by appearance, which only a creature has). Line of sight, which the exe also
+/// asks (`0x0067C750`), is not asked here: the host's.
+pub fn in_ranged_reach(f: &Functions<'_>, attacker: u32, target: u32, range: f32) -> bool {
+    let (Some(a), Some(t)) = (f.world.get(attacker), f.world.get(target)) else {
+        return false;
+    };
+    let spaces = per_space(f, attacker)
+        + if t.kind == crate::world::ObjectType::Creature {
+            per_space(f, target)
+        } else {
+            0.0
+        };
+    let d = (a.position[0] - t.position[0]).hypot(a.position[1] - t.position[1]);
+    (spaces..=range).contains(&d)
+}
+
 /// How much farther than melee reach a blow or a use strikes (the double at `0x00ADE218`).
 pub const STRIKING_EXTRA: f32 = 1.0;
 
@@ -132,14 +161,15 @@ pub fn in_striking_reach(f: &Functions<'_>, attacker: u32, target: u32) -> bool 
 /// target gone or dead; else `COMMAND_PENDING` run at once on the attacker's script and the
 /// results it left read back. The swing goes on with at least one hand's result set and neither a
 /// deathblow; with none set it fails (−1). A deathblow answers −2 (cleared): the scripts have put
-/// `CommandDeathBlow` in front, which clears the attack.
-pub fn attack_pending(f: &mut Functions<'_>, attacker: u32, target: u32) -> Result<Swing, i32> {
+/// `CommandDeathBlow` in front, which clears the attack. A ranged attacker's shot is not the swing: its step
+/// (sub-action 2, `0x007A6490`) sends COMMAND_PENDING with no striking-reach test (`ranged`).
+pub fn attack_pending(f: &mut Functions<'_>, attacker: u32, target: u32, ranged: bool) -> Result<Swing, i32> {
     if f.world.get(target).is_none() || f.world.creature_dead(target) {
         return Err(TARGET_DESTROYED);
     }
     // The attacker's InStrikingReach (the swing's first-run test, in order after the target's
     // being found); the status it fails with is not read: -1 (inferred).
-    if !in_striking_reach(f, attacker, target) {
+    if !ranged && !in_striking_reach(f, attacker, target) {
         return Err(FAILED);
     }
     let Some(o) = f.world.get_mut(attacker) else {
@@ -371,7 +401,7 @@ mod tests {
     fn pending(world: &mut World, scripts: &mut Table, attacker: u32, target: u32) -> Result<Swing, i32> {
         let mut f = Functions::new(world);
         f.scripts = Some(scripts);
-        attack_pending(&mut f, attacker, target)
+        attack_pending(&mut f, attacker, target, false)
     }
 
     #[test]
@@ -450,6 +480,22 @@ mod tests {
                 .iter()
                 .all(|e| e.creator == attacker && e.target == target && e.objects == [attacker, target])
         );
+    }
+
+    /// A ranged attacker shoots from no nearer than both spaces and no farther than the weapon's range, on the ground.
+    #[test]
+    fn ranged_reach_is_a_band() {
+        let (mut world, _, attacker, target) = fight(1, 0);
+        let mut at = |x: f32, z: f32| {
+            world.get_mut(target).unwrap().position = [x, 0.0, z];
+            let f = Functions::new(&mut world);
+            in_ranged_reach(&f, attacker, target, 45.0)
+        };
+        // 2 m out, high above or not; 45 m; 46 m; on top of it (both spaces 0.7 m).
+        assert!(at(2.0, 0.0));
+        assert!(at(45.0, 9.0), "height does not count");
+        assert!(!at(46.0, 0.0));
+        assert!(!at(0.5, 0.0));
     }
 
     /// A user 2.0 m out (both spaces 0.35): within striking reach (2.9), out of InMeleeReach (1.9).

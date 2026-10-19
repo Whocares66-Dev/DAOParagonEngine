@@ -206,6 +206,11 @@ pub fn template_script(install: &Index, template: &str) -> Option<TemplateScript
         ("team", "TeamId"),
         ("rank", "Rank"),
         ("plot", "Plot"),
+        // A placeable's health and its maximum (+0x66C, +0x670; `Placeable_HandleSpawned` raises the maximum of one
+        // with 1.1 or less from placeable_types): the template's, so that IsDead (health at or below 0) is not true of
+        // every placeable at spawn (inferred: the .utp's field names are the loader's).
+        ("health", "Health"),
+        ("max_health", "MaxHealth"),
         ("immortal", "Immortal"),
         ("combatant", "Combatant"),
         ("gender", "Appearance Data/Gender"),

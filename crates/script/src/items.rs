@@ -13,6 +13,7 @@
 //! Not yet: an item's own properties (the `.uti`'s PropertiesList, AddItemProperty), item visual
 //! effects and heraldry; those take their arguments and do nothing.
 
+use crate::attack::RANGED_CAP;
 use crate::events::{EventData, Queued};
 use crate::functions::Functions;
 use crate::game::Data;
@@ -313,6 +314,15 @@ impl Functions<'_> {
     pub(crate) fn base_column(&self, item: u32, column: &str) -> Option<i32> {
         let base = self.item(item)?.base_item;
         self.data?.m2da_int(BITM_BASE, column, base, "")
+    }
+
+    /// The range of a creature's ranged attack: the main hand's weapon where it is a staff, a bow or a crossbow
+    /// (bitm_base `Type` 5 or 6, the attack command's own test, `0x00742FD0`; DAOLib dev/TURN_BASED.md), its
+    /// `Range` capped at 60 m (`0x0069F330`); none for a creature that attacks in melee.
+    pub(crate) fn ranged_attack_range(&self, creature: u32) -> Option<f32> {
+        let main = in_slot(self.world, creature, SLOT_MAIN, active_set(self.world, creature))?;
+        matches!(self.base_column(main, "Type"), Some(5 | 6))
+            .then(|| self.base_float(main, "Range").unwrap_or(0.0).min(RANGED_CAP))
     }
 
     /// bitm_base's StackSize of an item's base item; 0 where it has none.
@@ -1642,6 +1652,9 @@ mod tests {
             float(MATERIAL_RULES, "Damage", 2, 1.1);
             float(MATERIAL_RULES, "Defense", 2, 0.0);
             float(BITM_BASE, "CombatRating", 2, 2.0);
+            // A shortbow's Range, and a melee weapon's (a greatsword, which does not make it ranged).
+            float(BITM_BASE, "Range", 19, 45.0);
+            float(BITM_BASE, "Range", 5, 90.0);
             let item = |base, material, tag: &str| ItemTemplate {
                 base_item: base,
                 material,
@@ -2181,6 +2194,17 @@ mod tests {
         let bow = make(&mut w, "bow");
         equip(&mut w, bow, 0);
         assert_eq!(style(&mut w), [I(0)]);
+        // The attack command's test of a ranged attack (sub-action 15's range): a bow in the main hand, its Range;
+        // a melee weapon (whatever its Range column says), none.
+        let range = |w: &mut World| {
+            let mut f = Functions::new(w);
+            f.data = Some(&data);
+            f.ranged_attack_range(c)
+        };
+        assert_eq!(range(&mut w), Some(45.0));
+        equip(&mut w, great, 0);
+        assert_eq!(range(&mut w), None);
+        equip(&mut w, bow, 0);
         // Not a combat_humanoid (a dragon's tree): none, whatever it holds.
         equip(&mut w, great, 0);
         assert_eq!(style(&mut w), [I(3)]);

@@ -2389,12 +2389,18 @@ struct AttackState {
     swing: Option<SwingState>,
 }
 
+/// anim_base's `Aim` and `Fire`, the steps 37 of a ranged shot (`0x007A4DD0`, DAOLib src/dao/Animation.cpp).
+const AIM: i32 = 249;
+const FIRE: i32 = 243;
+
 /// The swing played: the scripts' results, when it lands and when it ends.
 struct SwingState {
     swing: paragon_script::Swing,
     impact_at: f32,
     impacted: bool,
     until: f32,
+    /// A shot's Fire clip, started when the aim is done: when, and its node.
+    then: Option<(f32, AnimationNodeIndex)>,
 }
 
 /// What an attack needs of the frame besides the attacker's own components.
@@ -2451,6 +2457,12 @@ impl Attacking<'_> {
         }
         // The swing: its impact (stand-in: at a fixed fraction of it), then its end.
         if let Some(s) = state.swing.as_mut() {
+            if let Some((at, node)) = s.then
+                && now >= at
+            {
+                s.then = None;
+                body.transitions.play(body.player, node, BLEND);
+            }
             if !s.impacted && now >= s.impact_at {
                 s.impacted = true;
                 paragon_script::attack_impact(&mut self.world.0, object, target, &s.swing);
@@ -2474,38 +2486,50 @@ impl Attacking<'_> {
             return;
         };
         let here = body.at.translation;
-        // The approach (sub-action 4, 0x007AA560): the target is asked for the attacker's place on its
-        // melee ring on every update, claiming it (-5 where the ring has no room); in reach is
-        // InMeleeReach, the centres within both spaces and 1.2 m and the attacker within 1.25 m of the
-        // place; else it walks to the place, found again as `goal_moved` says. Stand-in: every attacker
-        // is melee (ranged weapons need items).
-        let Some(place) = melee_place(
-            self.world,
-            self.install,
-            self.cache,
-            self.talks,
-            self.grid,
-            object,
-            target,
-        ) else {
-            self.end(object, NO_SPACE, body);
-            return;
-        };
-        let arrived = here.truncate().distance(place) <= ON_PLACE
-            || with_functions(self.world, self.install, self.cache, self.talks, |f| {
-                paragon_script::in_melee_reach(f, object, target, place.to_array())
+        // The approach is the weapon's: sub-action 15 (0x007AA200) for a ranged weapon, in range when the target is
+        // within its Range (the attack command's own test, `ranged_range`), else a walk toward the target; else
+        // sub-action 4 (0x007AA560), the target asked for the attacker's place on its melee ring on every update,
+        // claiming it (-5 where the ring has no room); in reach is InMeleeReach, the centres within both spaces and
+        // 1.2 m and the attacker within 1.25 m of the place; else it walks to the place, found again as
+        // `goal_moved` says. Line of sight, which the ranged one also asks, is taken as clear.
+        let ranged = with_functions(self.world, self.install, self.cache, self.talks, |f| {
+            paragon_script::ranged_range(f, object)
+        });
+        let (arrived, goal) = if let Some(range) = ranged {
+            let arrived = with_functions(self.world, self.install, self.cache, self.talks, |f| {
+                paragon_script::in_ranged_reach(f, object, target, range)
             });
+            (arrived, there.truncate())
+        } else {
+            let Some(place) = melee_place(
+                self.world,
+                self.install,
+                self.cache,
+                self.talks,
+                self.grid,
+                object,
+                target,
+            ) else {
+                self.end(object, NO_SPACE, body);
+                return;
+            };
+            let arrived = here.truncate().distance(place) <= ON_PLACE
+                || with_functions(self.world, self.install, self.cache, self.talks, |f| {
+                    paragon_script::in_melee_reach(f, object, target, place.to_array())
+                });
+            (arrived, place)
+        };
         if !arrived {
             if now - state.started > APPROACH_SECONDS {
                 self.end(object, TIMEOUT, body);
                 return;
             }
             let walked = body.walker.next >= body.walker.path.len();
-            let moved = goal_moved(state.goal, here.truncate(), place, true);
+            let moved = goal_moved(state.goal, here.truncate(), goal, ranged.is_none());
             if walked || moved {
                 let path = self
                     .grid
-                    .and_then(|g| find_route(&mut self.world.0, g, object, here.truncate(), place));
+                    .and_then(|g| find_route(&mut self.world.0, g, object, here.truncate(), goal));
                 match path {
                     Some(path) if path.len() >= 2 => {
                         if state.goal.is_none()
@@ -2516,7 +2540,7 @@ impl Attacking<'_> {
                                 .repeat()
                                 .set_speed(rate);
                         }
-                        state.goal = Some(place);
+                        state.goal = Some(goal);
                         state.stall.restart(here.truncate().to_array());
                         body.walker.path = path;
                         body.walker.next = 1;
@@ -2545,7 +2569,7 @@ impl Attacking<'_> {
             body.walker.facing = f32::atan2(-way.x, way.y);
         }
         let resolved = with_functions(self.world, self.install, self.cache, self.talks, |f| {
-            paragon_script::attack_pending(f, object, target)
+            paragon_script::attack_pending(f, object, target, ranged.is_some())
         });
         let swing = match resolved {
             Ok(swing) => swing,
@@ -2554,6 +2578,10 @@ impl Attacking<'_> {
                 return;
             }
         };
+        if ranged.is_some() {
+            self.shoot(object, target, swing, body);
+            return;
+        }
         // The swing's clip (stand-in: Attack v1, or Miss v1 when every hand misses) and length:
         // the scripts' SetAttackDuration for a humanoid (taken as armed: weapons are not equipped
         // yet), else the clip's own less a fifth, else a default.
@@ -2608,6 +2636,57 @@ impl Attacking<'_> {
                 impact_at: now + impact,
                 impacted: false,
                 until: now + seconds,
+                then: None,
+            });
+        }
+    }
+}
+
+impl Attacking<'_> {
+    /// A ranged attacker's shot once in range and the scripts have answered (the attack's sub-action 2 then the
+    /// steps `0x007A4DD0` queues, DAOLib src/dao/Animation.cpp): `Aim` (249) for the scripts' attack time where they
+    /// set one (SetAttackDuration, for a humanoid), else at its own length; the aim wait, SetAimLoopDuration's
+    /// seconds; then `Fire` (243) at its own length. A creature with no clip for a step spends no time on it.
+    /// Stand-in: the impact is made at Fire's ProjectileFire event (else half of it) rather than by an arrow in
+    /// flight (the weapon's ammunition is not read for its projectile).
+    fn shoot(&mut self, object: u32, target: u32, swing: paragon_script::Swing, body: &mut Body<'_>) {
+        let now = self.now;
+        let clips = &body.performer.clips;
+        let (aim, fire) = (clips.get(&AIM).copied(), clips.get(&FIRE).copied());
+        let aim_seconds = match (swing.duration.filter(|d| *d > 0.0), aim) {
+            (Some(d), _) => d,
+            (None, Some((_, length))) => length,
+            (None, None) => 0.0,
+        };
+        let aim_speed = match (swing.duration.filter(|d| *d > 0.0), aim) {
+            (Some(d), Some((_, length))) => (length / d).max(0.1),
+            _ => 1.0,
+        };
+        let wait = swing.aim_loop.unwrap_or(0.0).max(0.0);
+        let fire_at = now + aim_seconds + wait;
+        let fire_seconds = fire.map_or(0.0, |(_, length)| length);
+        let launched = body
+            .performer
+            .cast_events
+            .get(&FIRE)
+            .and_then(|e| e[2])
+            .unwrap_or(fire_seconds * IMPACT_AT);
+        let pause = body.performer.pause;
+        match aim {
+            Some((node, _)) => _ = body.transitions.play(body.player, node, BLEND).set_speed(aim_speed),
+            None => _ = body.transitions.play(body.player, pause, BLEND).repeat(),
+        }
+        let results: Vec<i32> = swing.hands.iter().map(|h| h.result).collect();
+        self.say(format!(
+            "{now:.2} s: object {object} shoots at {target}: {results:?}, aim {aim_seconds:.2} s, wait {wait:.2} s, fire {fire_seconds:.2} s"
+        ));
+        if let Some(state) = body.performer.attack.as_mut() {
+            state.swing = Some(SwingState {
+                swing,
+                impact_at: fire_at + launched,
+                impacted: false,
+                until: fire_at + fire_seconds,
+                then: fire.map(|(node, _)| (fire_at, node)),
             });
         }
     }
@@ -2653,8 +2732,9 @@ impl Body<'_> {
 // ---------------------------------------------------------------------------------------------
 
 /// anim_base's conjure starts (Direct, Area), their loops (the starts' TransitionTo) and the casts
-/// (Direct, Area): the clips a creature is given for its abilities (level.rs).
-pub const CASTS: [i32; 8] = [244, 264, 246, 245, 265, 247, 290, 291];
+/// (Direct, Area): the clips a creature is given for its abilities (level.rs); and a ranged attack's shot, `Aim`
+/// (249) and `Fire` (243).
+pub const CASTS: [i32; 10] = [244, 264, 246, 245, 265, 247, 290, 291, AIM, FIRE];
 
 /// A cast clip's events (anim2-cast): when the projectile is made (9 Projectile Load), launched (10
 /// Projectile Fire) and an area cast lands (7 Ability Cast Impact), seconds into the clip.
