@@ -349,8 +349,30 @@ impl World {
     /// Adds an object and returns its id. Ids start at 2: the compiler's `OBJECT_SELF` and
     /// `OBJECT_INVALID` constants are 0 and 1 (NWN's).
     pub fn add(&mut self, kind: ObjectType, tag: &str, resref: &str, area: u32, position: [f32; 3]) -> u32 {
-        let id = self.next;
-        self.next += 1;
+        self.add_as(None, kind, tag, resref, area, position)
+    }
+
+    /// Adds an object under the id a save kept for it (issue #20), else the next free one: the
+    /// counter moves past it, so what is made later never takes a saved id.
+    pub fn add_as(
+        &mut self,
+        wanted: Option<u32>,
+        kind: ObjectType,
+        tag: &str,
+        resref: &str,
+        area: u32,
+        position: [f32; 3],
+    ) -> u32 {
+        let id = match wanted.filter(|w| *w > 1 && !self.objects.contains_key(w)) {
+            Some(w) => {
+                self.next = self.next.max(w + 1);
+                w
+            }
+            None => {
+                self.next += 1;
+                self.next - 1
+            }
+        };
         self.registrations += 1;
         let list = if kind == ObjectType::Area {
             self.list_named(resref)
@@ -418,6 +440,55 @@ impl World {
             o.tag = tag.to_owned();
         }
         self.register(id);
+    }
+
+    /// An object given another id, as a load puts the hero and the party under the ids the save
+    /// kept; the world's references to it follow. Meant for a world just made, before anything
+    /// holds its old id.
+    pub fn rekey(&mut self, old: u32, new: u32) {
+        if old == new || new <= 1 || self.objects.contains_key(&new) {
+            return;
+        }
+        let Some(mut o) = self.objects.remove(&old) else {
+            return;
+        };
+        o.id = new;
+        self.objects.insert(new, o);
+        self.next = self.next.max(new + 1);
+        for slot in [&mut self.hero, &mut self.module, &mut self.party] {
+            if *slot == old {
+                *slot = new;
+            }
+        }
+        let p = &mut self.party_state;
+        for id in p.selection.iter_mut().chain(p.non_party.iter_mut()) {
+            if *id == old {
+                *id = new;
+            }
+        }
+        if p.leader == old {
+            p.leader = new;
+        }
+    }
+
+    /// Moves the id counter past `id` (the save's counter, where the game numbered its next object).
+    pub fn number_from(&mut self, id: u32) {
+        self.next = self.next.max(id);
+    }
+
+    /// A plot's stored words as a save keeps them, by its GUID.
+    pub fn restore_plot(&mut self, guid: &str, words: [u32; 4]) {
+        self.set_plot_words(&guid.to_ascii_lowercase(), words);
+    }
+
+    /// How many events are waiting, and the events queued since: a load drops those its own
+    /// restoring raised (the engine's restore sends none).
+    pub fn queue_len(&self) -> usize {
+        self.queue.len()
+    }
+
+    pub fn truncate_queue(&mut self, len: usize) {
+        self.queue.truncate(len);
     }
 
     pub fn module(&self) -> u32 {

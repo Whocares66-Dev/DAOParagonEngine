@@ -404,6 +404,19 @@ pub fn set_party_ai(world: &mut World, o: u32, on: bool) {
     }
 }
 
+/// A follower's state as a save's load puts it back (issue #20): the state as it was, with the
+/// follower-map entry and tactics made anew as joining the pool makes them, and none of
+/// SetFollowerState's work (the group, the activation, the selection): the save keeps those.
+pub fn restore_follower_state(world: &mut World, o: u32, state: i32) {
+    if !is_creature(world, o) || !(1..=7).contains(&state) {
+        return;
+    }
+    if let Some(c) = world.get_mut(o) {
+        c.state.insert("follower_state", state);
+    }
+    renew_follower_entry(world, o);
+}
+
 /// SetFollowerState from the host (the remote control's, for testing a party): the script function's own work.
 pub fn set_follower_state(world: &mut World, o: u32, state: i32) {
     Functions::new(world).set_follower_state(o, state);

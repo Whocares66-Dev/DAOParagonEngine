@@ -359,6 +359,19 @@ struct dl_gff4
     }
 };
 
+namespace
+{
+core::gff4::Struct StructOf(const dl_g4s &s)
+{
+    return core::gff4::Struct(*s.gff->parsed.file, static_cast<std::size_t>(s.index),
+                              static_cast<std::size_t>(s.at));
+}
+dl_g4s HandleOf(const dl_gff4 *gff, const core::gff4::Struct &s)
+{
+    return dl_g4s{gff, s.Index(), s.Offset()};
+}
+} // namespace
+
 struct dl_grid
 {
     core::navigation::Grid grid;
@@ -1656,6 +1669,180 @@ extern "C"
                 return 0;
             *out = reinterpret_cast<const uint8_t *>(bytes.data());
             *len = bytes.size();
+            return 1;
+        });
+    }
+
+    // -- Generic GFF4, struct by struct (a save is walked this way)
+
+
+    int dl_gff4_root(const dl_gff4 *gff, dl_g4s *out)
+    {
+        return Guard([&]() -> int {
+            const auto root = gff->parsed.file->Root();
+            if (!root)
+                return 0;
+            *out = HandleOf(gff, *root);
+            return 1;
+        });
+    }
+
+    int dl_g4s_child(const dl_g4s *s, uint32_t label, dl_g4s *out)
+    {
+        return Guard([&]() -> int {
+            const auto child = StructOf(*s).Child(label);
+            if (!child)
+                return 0;
+            *out = HandleOf(s->gff, *child);
+            return 1;
+        });
+    }
+
+    uint32_t dl_g4s_list(const dl_g4s *s, uint32_t label, dl_g4s *out, uint32_t most)
+    {
+        return Guard([&]() -> uint32_t {
+            const auto list = StructOf(*s).Structs(label);
+            for (uint32_t i = 0; out && i < most && i < list.size(); ++i)
+                out[i] = HandleOf(s->gff, list[i]);
+            return static_cast<uint32_t>(list.size());
+        });
+    }
+
+    int dl_g4s_label(const dl_g4s *s, char *out, size_t capacity)
+    {
+        return Guard([&]() -> int {
+            const auto &label = StructOf(*s).Label();
+            if (label.size() + 1 > capacity)
+                return 0;
+            std::memcpy(out, label.c_str(), label.size() + 1);
+            return 1;
+        });
+    }
+
+    int dl_g4s_int(const dl_g4s *s, uint32_t label, int64_t *out)
+    {
+        return Guard([&]() -> int {
+            const auto at = StructOf(*s);
+            if (auto v = at.Get<std::int32_t>(label))
+                *out = *v;
+            else if (auto u = at.Get<std::uint32_t>(label))
+                *out = *u;
+            else if (auto s16 = at.Get<std::int16_t>(label))
+                *out = *s16;
+            else if (auto u16 = at.Get<std::uint16_t>(label))
+                *out = *u16;
+            else if (auto u8 = at.Get<std::uint8_t>(label))
+                *out = *u8;
+            else if (auto s8 = at.Get<std::int8_t>(label))
+                *out = *s8;
+            else if (auto s64 = at.Get<std::int64_t>(label))
+                *out = *s64;
+            else if (auto u64 = at.Get<std::uint64_t>(label))
+                *out = static_cast<int64_t>(*u64);
+            else
+                return 0;
+            return 1;
+        });
+    }
+
+    uint32_t dl_g4s_floats(const dl_g4s *s, uint32_t label, float *out, uint32_t most)
+    {
+        return Guard([&]() -> uint32_t {
+            const auto floats = StructOf(*s).Floats(label);
+            std::memcpy(out, floats.data(), std::min<std::size_t>(floats.size(), most) * sizeof(float));
+            return static_cast<uint32_t>(floats.size());
+        });
+    }
+
+    int dl_g4s_string(const dl_g4s *s, uint32_t label, char *out, size_t capacity, size_t *needed)
+    {
+        return Guard([&]() -> int {
+            const auto text = StructOf(*s).String(label);
+            if (!text)
+                return 0;
+            const std::string utf8 = Utf8(*text);
+            *needed = utf8.size();
+            if (out && capacity > utf8.size())
+                std::memcpy(out, utf8.c_str(), utf8.size() + 1);
+            return 1;
+        });
+    }
+
+    int dl_g4s_strings(const dl_g4s *s, uint32_t label, char *out, size_t capacity, size_t *needed)
+    {
+        return Guard([&]() -> int {
+            std::string joined;
+            for (const auto &one : StructOf(*s).Strings(label))
+            {
+                joined += Utf8(one);
+                joined.push_back('\0');
+            }
+            *needed = joined.size();
+            if (out && capacity >= joined.size())
+                std::memcpy(out, joined.data(), joined.size());
+            return 1;
+        });
+    }
+
+    uint32_t dl_g4s_numbers(const dl_g4s *s, uint32_t label, uint32_t *out, uint32_t most)
+    {
+        return Guard([&]() -> uint32_t {
+            const auto list = StructOf(*s).Numbers(label);
+            for (uint32_t i = 0; out && i < most && i < list.size(); ++i)
+                out[i] = list[i];
+            return static_cast<uint32_t>(list.size());
+        });
+    }
+
+    int dl_g4s_bytes(const dl_g4s *s, uint32_t label, uint16_t element, const uint8_t **out, size_t *len)
+    {
+        return Guard([&]() -> int {
+            const auto bytes = StructOf(*s).ListBytes(label, static_cast<core::gff4::Type>(element));
+            if (bytes.empty())
+                return 0;
+            *out = reinterpret_cast<const uint8_t *>(bytes.data());
+            *len = bytes.size();
+            return 1;
+        });
+    }
+
+    int dl_g4s_tlk_text(const dl_g4s *s, uint32_t label, char *out, size_t capacity, size_t *needed)
+    {
+        return Guard([&]() -> int {
+            const auto t = StructOf(*s).Tlk(label);
+            const auto &file = *s->gff->parsed.file;
+            if (!t || t->text == 0xFFFFFFFFu)
+                return 0;
+            // The string of its own: a count of UTF-16 units and the units, at an offset in the data.
+            const std::size_t p = file.DataOffset() + t->text;
+            const auto count = file.U32(p);
+            const auto bytes = file.Bytes();
+            if (!count || *count == 0 || p + 4 + std::size_t{2} * *count > bytes.size())
+                return 0;
+            std::wstring text(*count, L'\0');
+            for (std::uint32_t i = 0; i < *count; ++i)
+            {
+                const auto lo = std::to_integer<unsigned>(bytes[p + 4 + std::size_t{2} * i]);
+                const auto hi = std::to_integer<unsigned>(bytes[p + 5 + std::size_t{2} * i]);
+                text[i] = static_cast<wchar_t>(lo | (hi << 8));
+            }
+            while (!text.empty() && text.back() == L'\0')
+                text.pop_back();
+            const std::string utf8 = Utf8(text);
+            *needed = utf8.size();
+            if (out && capacity > utf8.size())
+                std::memcpy(out, utf8.c_str(), utf8.size() + 1);
+            return 1;
+        });
+    }
+
+    int dl_g4s_tlk(const dl_g4s *s, uint32_t label, uint32_t *strref)
+    {
+        return Guard([&]() -> int {
+            const auto t = StructOf(*s).Tlk(label);
+            if (!t)
+                return 0;
+            *strref = t->strref;
             return 1;
         });
     }

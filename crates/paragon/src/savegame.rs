@@ -1,0 +1,567 @@
+//! The original game's saved games, loaded (issue #20): a save from the player's profile opens at
+//! its area, with the hero and the party as they were, the plots, the module's variables, and the
+//! area's objects as left, each under the id the save gave it.
+//!
+//! The reading is `daolib_sys::save` (a stopgap for core's: DAOLib dev/PARAGON_SAVES.md asks for
+//! the typed reader). What a load does is the engine's (DAOLib dev/LOAD_EVENTS.md, dev/SAVES.md):
+//! the area is built from its saved struct rather than its template, the objects restored from
+//! save data send no SPAWN, and the area's load events are the save's (AREALOADSAVE_SPECIAL 41,
+//! PRELOADEXIT 42, POSTLOADEXIT 43). A save is the same tree the engine keeps in memory between
+//! areas, so an area left and entered again could come back through it (not done yet).
+//!
+//! Not restored yet, each marked where it would go: the journal, the plot actions, the creatures'
+//! commands and tactics, the items' properties (their stats come from the template and material),
+//! the heroic (level and experience) lists, areas other than the one entered, the event queue.
+
+use crate::area::{Area, Placed};
+use bevy::prelude::*;
+use daolib_sys::save::{
+    Save, SavedCreature, SavedEffect, SavedItem, SavedPlaceable, SavedTrigger, SavedWaypoint, Var, VarValue,
+};
+use paragon_script::{EffectData, Functions, Holding, Locals, ObjectType, World};
+use std::sync::Arc;
+
+/// What a placed object carries of the save it was restored from.
+#[derive(Clone, Debug)]
+pub enum SavedObject {
+    Creature(Box<SavedCreature>),
+    Placeable(Box<SavedPlaceable>),
+    Trigger(Box<SavedTrigger>),
+    Waypoint(SavedWaypoint),
+}
+
+impl SavedObject {
+    /// The id the save gave the object.
+    pub fn id(&self) -> u32 {
+        match self {
+            SavedObject::Creature(c) => c.id,
+            SavedObject::Placeable(p) => p.id,
+            SavedObject::Trigger(t) => t.id,
+            SavedObject::Waypoint(w) => w.id,
+        }
+    }
+}
+
+/// The game loaded: its save, kept for what it holds of the areas not entered yet.
+#[derive(Resource, Clone)]
+pub struct LoadedGame {
+    pub name: String,
+    pub save: Arc<Save>,
+}
+
+/// The save named by PARAGON_LOAD (`<character>/<slot>`, as `Hero/Slot_4`), opened.
+pub fn open(name: &str) -> Result<Arc<Save>, String> {
+    let path = daolib_sys::save::find_save(name).ok_or_else(|| format!("no save {name} in the profile"))?;
+    let started = std::time::Instant::now();
+    let save = Save::open(&path).map_err(|e| e.to_string())?;
+    info!(
+        "save {name}: {} kept areas, in {} at {:?}, read in {:?}",
+        save.area_tags.len(),
+        save.campaign.entry_area,
+        save.campaign.entry_position,
+        started.elapsed()
+    );
+    Ok(Arc::new(save))
+}
+
+/// A facing in degrees about z from a saved quaternion (x, y, z, w).
+pub fn facing_of(q: [f32; 4]) -> f32 {
+    Quat::from_xyzw(q[0], q[1], q[2], q[3])
+        .normalize()
+        .to_euler(EulerRot::ZYX)
+        .0
+        .to_degrees()
+}
+
+fn turn_of(q: [f32; 4]) -> Quat {
+    Quat::from_xyzw(q[0], q[1], q[2], q[3]).normalize()
+}
+
+fn locals_of(vars: &[Var]) -> Locals {
+    let mut l = Locals::default();
+    for v in vars {
+        match &v.value {
+            VarValue::Int(i) => _ = l.ints.insert(v.name.clone(), *i),
+            VarValue::Float(f) => _ = l.floats.insert(v.name.clone(), *f),
+            VarValue::Text(t) => _ = l.strings.insert(v.name.clone(), t.clone()),
+            VarValue::Object(o) => _ = l.objects.insert(v.name.clone(), *o),
+            VarValue::Resource(r) => _ = l.resources.insert(v.name.clone(), r.clone()),
+        }
+    }
+    l
+}
+
+/// Variables set over an object's (the template's, the area's): the save's win.
+fn set_vars(over: &mut Locals, vars: &[Var]) {
+    let saved = locals_of(vars);
+    over.ints.extend(saved.ints);
+    over.floats.extend(saved.floats);
+    over.strings.extend(saved.strings);
+    over.objects.extend(saved.objects);
+    over.resources.extend(saved.resources);
+}
+
+fn effect_of(e: &SavedEffect, now: f64) -> EffectData {
+    let vectors = |v: &[[f32; 3]]| v.to_vec();
+    EffectData {
+        id: e.id,
+        kind: e.kind,
+        creator: e.creator,
+        ability: e.ability,
+        duration_type: e.duration_type,
+        duration: e.duration,
+        flags: e.flags,
+        animation: e.animation,
+        ints: e.data.ints.clone(),
+        floats: e.data.floats.clone(),
+        objects: e.data.objects.clone(),
+        strings: e.data.strings.clone(),
+        vectors: vectors(&e.data.vectors),
+        engine: paragon_script::EngineArguments {
+            ints: e.engine.ints.clone(),
+            floats: e.engine.floats.clone(),
+            objects: e.engine.objects.clone(),
+            vectors: vectors(&e.engine.vectors),
+        },
+        invalid: false,
+        ends: (e.duration_type == paragon_script::DURATION_TEMPORARY)
+            .then(|| now + f64::from((e.duration - e.time_index).max(0.0))),
+    }
+}
+
+fn item_of(i: &SavedItem) -> paragon_script::SavedItem {
+    paragon_script::SavedItem {
+        id: i.id,
+        resref: i.template.clone(),
+        tag: i.tag.clone(),
+        stack: i.stack,
+        droppable: i.droppable,
+        damaged: i.damaged,
+        irremovable: i.irremovable,
+        indestructible: i.indestructible,
+        stealable: i.stealable,
+        plot: i.plot,
+        material: i.material,
+        ability: i.ability,
+        value: i.cost,
+        locals: locals_of(&i.vars),
+    }
+}
+
+/// A creature's saved state put on its object in the script world: where it is, its states, its
+/// variables, abilities, properties, effects and what it wears and carries. No event is raised
+/// (the engine's restore of a saved object sends none: the events queued meanwhile are dropped).
+/// A pool member's backpack is the party's, restored with the party.
+pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
+    let queued = f.world.queue_len();
+    let now = f.world.now;
+    if let Some(o) = f.world.get_mut(id) {
+        o.active = c.active;
+        o.position = c.position;
+        o.facing = facing_of(c.orientation);
+        for (key, value) in [
+            ("group", c.group),
+            ("team", c.team),
+            ("rank", c.rank),
+            ("race", c.race),
+            ("plot", c.plot.into()),
+            ("interactive", c.interactive.into()),
+            ("can_be_tracked", c.trackable.into()),
+            ("stealth", c.stealth),
+            ("weapon_set", c.equipment_set),
+        ] {
+            o.state.insert(key, value);
+        }
+        if let Some(gender) = c.appearance.gender {
+            o.state.insert("gender", gender);
+        }
+        if let Some(kind) = c.appearance.kind {
+            o.appearance = kind;
+        }
+        if let Some(name) = &c.name {
+            o.strings.insert("name", name.clone());
+        }
+        set_vars(&mut o.locals, &c.vars);
+        o.abilities.extend(c.spells.iter().chain(&c.talents).chain(&c.skills));
+        o.abilities.extend(c.modal_abilities.iter());
+        o.gore = c.appearance.gore;
+        o.roam_radius = c.roam_radius;
+        if c.roam_radius > 0.0 {
+            o.roam = Some(paragon_script::Location {
+                area: 0,
+                position: c.roam_center,
+                facing: 0.0,
+            });
+        }
+        if !c.event_script.is_empty() {
+            o.script = c.event_script.clone();
+        }
+        o.effects = c.effects.iter().map(|e| effect_of(e, now)).collect();
+    }
+    paragon_script::set_immortal(f.world, id, c.immortal.into());
+    // The heroic lists (level, experience) number their own rows: not restored yet.
+    for s in c.stats.iter().filter(|_| c.has_stats) {
+        paragon_script::restore_property(f.world, id, s.property, s.base, s.modifier, s.current);
+    }
+    if c.effects
+        .iter()
+        .any(|e| e.duration_type == paragon_script::DURATION_DEATH)
+    {
+        paragon_script::restore_dead(f.world, id);
+    }
+    for item in &c.equipment {
+        let holding = Holding::Slot {
+            slot: item.position[0] as i32,
+            set: item.position[1] as i32,
+        };
+        paragon_script::restore_item(f, id, &item_of(item), holding);
+    }
+    if !paragon_script::party_pool(f.world).contains(&id) && id != f.world.hero() {
+        for item in c.backpack.iter().chain(&c.plot_items) {
+            paragon_script::restore_item(f, id, &item_of(item), Holding::Pack);
+        }
+    }
+    f.world.truncate_queue(queued);
+}
+
+/// A placeable's saved state: its state (open, closed, ...), whether it can be used, its health,
+/// what it holds, its variables and effects.
+pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
+    let queued = f.world.queue_len();
+    let now = f.world.now;
+    if let Some(o) = f.world.get_mut(id) {
+        o.active = p.active;
+        o.position = p.position;
+        o.facing = facing_of(p.orientation);
+        o.state.insert(paragon_script::PLACEABLE_STATE, p.state.max(0));
+        o.state.insert("plot", p.plot.into());
+        o.state.insert("team", p.team);
+        o.state.insert("interactive", p.useable.into());
+        set_vars(&mut o.locals, &p.vars);
+        if !p.event_script.is_empty() {
+            o.script = p.event_script.clone();
+        }
+        o.effects = p.effects.iter().map(|e| effect_of(e, now)).collect();
+    }
+    paragon_script::set_immortal(f.world, id, p.immortal.into());
+    for item in &p.items {
+        paragon_script::restore_item(f, id, &item_of(item), Holding::Pack);
+    }
+    f.world.truncate_queue(queued);
+}
+
+/// A saved creature or placeable restored onto an object just made for it.
+pub fn apply_saved(f: &mut Functions<'_>, id: u32, saved: &SavedObject) {
+    match saved {
+        SavedObject::Creature(c) => apply_creature(f, id, c),
+        SavedObject::Placeable(p) => apply_placeable(f, id, p),
+        SavedObject::Trigger(t) => {
+            if let Some(o) = f.world.get_mut(id) {
+                o.active = t.active;
+                set_vars(&mut o.locals, &t.vars);
+            }
+        }
+        SavedObject::Waypoint(w) => {
+            if let Some(o) = f.world.get_mut(id) {
+                o.active = w.active;
+            }
+        }
+    }
+}
+
+/// The script world of a loaded game: the new game's world (the module's script and variables, the
+/// area lists) with the hero and the party under the save's ids and as it left them, the plots,
+/// the module's variables and the groups' hostilities set from the save.
+pub fn world_from_save(game: &std::path::Path, install: &daolib_sys::Index, save: &Save) -> World {
+    let mut world = crate::scripting::world_of_campaign(game, install);
+    crate::character::embed_morph(save.hero.morph.clone());
+    let (hero, party) = (world.hero(), world.party());
+    world.rekey(hero, save.hero.id);
+    world.rekey(party, save.party.id);
+    world.number_from(save.last_object_id + 1);
+    // The module's variables.
+    let module = world.module();
+    if let Some(m) = world.get_mut(module) {
+        set_vars(&mut m.locals, &save.campaign.vars);
+    }
+    // The plots.
+    for plot in &save.party.plots {
+        world.restore_plot(&plot.guid, plot.words);
+    }
+    // Which groups are hostile to which.
+    let groups = &save.campaign.groups;
+    for (a, hostile_a) in groups {
+        for (b, hostile_b) in groups {
+            if a < b {
+                world.set_hostile(*a, *b, hostile_a.contains(b) || hostile_b.contains(a));
+            }
+        }
+    }
+    let hero = world.hero();
+    let party = world.party();
+    crate::scripting::with_install_data(&mut world, install, |f| {
+        let h = &save.hero;
+        apply_creature(f, hero, h);
+        if let Some(o) = f.world.get_mut(hero) {
+            o.script = if h.event_script.is_empty() {
+                o.script.clone()
+            } else {
+                h.event_script.clone()
+            };
+            o.active = true;
+            o.state.insert("humanoid", 1);
+        }
+        // The pool: each member where it was, in the party or out of it.
+        for m in &save.party.pool {
+            let id = f.world.add_as(
+                Some(m.id),
+                ObjectType::Creature,
+                &m.tag_or_template(),
+                &m.template,
+                paragon_script::OBJECT_INVALID,
+                m.position,
+            );
+            if let Some(template) = crate::area::template_script(install, &format!("{}.utc", m.template))
+                && let Some(o) = f.world.get_mut(id)
+            {
+                o.script = template.script;
+                o.locals = template.locals;
+                o.state.extend(template.state);
+                if !template.dialog.is_empty() {
+                    o.strings.insert("dialog", template.dialog);
+                    o.state.insert("has_conversation", 1);
+                }
+            }
+            // Joining the pool first, so that its items go where a pool member's go.
+            let state = if m.party_member {
+                if m.follower_locked { 7 } else { 1 }
+            } else {
+                2
+            };
+            paragon_script::restore_follower_state(f.world, id, state);
+            apply_creature(f, id, m);
+            if let Some(o) = f.world.get_mut(id) {
+                o.state.insert("humanoid", 1);
+            }
+            if m.non_party {
+                f.world.party_state.non_party.push(id);
+            }
+        }
+        // The one backpack, the plot items and the purse.
+        if let Some(p) = f.world.get_mut(party) {
+            p.state.insert("money", save.party.money);
+            if save.party.max_items > 0 {
+                p.state.insert("max_inventory", save.party.max_items);
+            }
+        }
+        for item in save.party.backpack.iter().chain(&save.party.plot_items) {
+            paragon_script::restore_item(f, party, &item_of(item), Holding::Pack);
+        }
+        f.world.party_state.hold = save.party.hold_positions;
+        f.world.party_state.run = save.party.run_in_drive_mode;
+        let selected = if f.world.get(save.party.selected).is_some() {
+            save.party.selected
+        } else {
+            hero
+        };
+        let leader = if f.world.get(save.party.leader).is_some() {
+            save.party.leader
+        } else {
+            hero
+        };
+        paragon_script::restore_selected(f.world, selected, leader);
+        // Before the window's log is up (a load at start): said on the console.
+        for line in f.log.drain(..) {
+            eprintln!("load: {line}");
+        }
+    });
+    world
+}
+
+trait TagOrTemplate {
+    fn tag_or_template(&self) -> String;
+}
+
+impl TagOrTemplate for SavedCreature {
+    fn tag_or_template(&self) -> String {
+        if self.tag.is_empty() {
+            self.template.clone()
+        } else {
+            self.tag.clone()
+        }
+    }
+}
+
+/// The area the save was made in, read from the install and made the area the save left: the
+/// creatures and placeables as saved (a creature the scripts made is there, one destroyed is
+/// not), the triggers and waypoints of the file with what the save kept of each.
+pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea) {
+    area.saved_id = Some(saved.id);
+    let tags_of = |placed: &[Placed], template: &str| -> Option<String> {
+        placed.iter().find(|p| p.template == template).map(|p| p.tag.clone())
+    };
+    let creatures: Vec<Placed> = saved
+        .creatures
+        .iter()
+        .map(|c| Placed {
+            tag: if c.tag.is_empty() {
+                tags_of(&area.creatures, &c.template).unwrap_or_else(|| c.template.clone())
+            } else {
+                c.tag.clone()
+            },
+            template: c.template.clone(),
+            at: Vec3::from_array(c.position),
+            turn: turn_of(c.orientation),
+            active: c.active,
+            vars: Vec::new(),
+            floats: Vec::new(),
+            texts: Vec::new(),
+            team: None,
+            state: 0,
+            saved: Some(SavedObject::Creature(Box::new(c.clone()))),
+        })
+        .collect();
+    let placeables: Vec<Placed> = saved
+        .placeables
+        .iter()
+        .map(|p| Placed {
+            tag: if p.tag.is_empty() {
+                tags_of(&area.placeables, &p.template).unwrap_or_else(|| p.template.clone())
+            } else {
+                p.tag.clone()
+            },
+            template: p.template.clone(),
+            at: Vec3::from_array(p.position),
+            turn: turn_of(p.orientation),
+            active: p.active,
+            vars: Vec::new(),
+            floats: Vec::new(),
+            texts: Vec::new(),
+            team: None,
+            state: p.state.max(0),
+            saved: Some(SavedObject::Placeable(Box::new(p.clone()))),
+        })
+        .collect();
+    area.creatures = creatures;
+    area.placeables = placeables;
+    // A trigger or waypoint of the file takes the save's of the same tag, nearest it.
+    let near = |a: Vec3, b: [f32; 3]| a.distance(Vec3::from_array(b));
+    for t in &mut area.triggers {
+        let mut best: Option<(f32, &SavedTrigger)> = None;
+        for s in saved.triggers.iter().filter(|s| {
+            s.tag.eq_ignore_ascii_case(&t.placed.tag) || s.template.eq_ignore_ascii_case(&t.placed.template)
+        }) {
+            let d = near(t.placed.at, s.position);
+            if best.is_none_or(|(b, _)| d < b) {
+                best = Some((d, s));
+            }
+        }
+        if let Some((d, s)) = best.filter(|(d, _)| *d < 1.0) {
+            let _ = d;
+            t.placed.active = s.active;
+            t.placed.saved = Some(SavedObject::Trigger(Box::new(s.clone())));
+        }
+    }
+    for w in &mut area.waypoints {
+        let mut best: Option<(f32, &SavedWaypoint)> = None;
+        for s in saved.waypoints.iter().filter(|s| s.tag.eq_ignore_ascii_case(&w.tag)) {
+            let d = near(w.at, s.position);
+            if best.is_none_or(|(b, _)| d < b) {
+                best = Some((d, s));
+            }
+        }
+        if let Some((_, s)) = best.filter(|(d, _)| *d < 1.0) {
+            w.active = s.active;
+            w.saved = Some(SavedObject::Waypoint(s.clone()));
+        }
+    }
+}
+
+/// The party and the hero in the area entered: the hero's and each member's area, so that the
+/// members are drawn where the save had them (draw_made draws what the script world has in the
+/// area shown).
+pub fn adopt_party(world: &mut World, area: u32) {
+    let hero = world.hero();
+    let members: Vec<u32> = paragon_script::party_pool(world).into_iter().chain([hero]).collect();
+    for m in members {
+        if let Some(o) = world.get_mut(m) {
+            o.area = area;
+        }
+    }
+}
+
+/// A saved game loaded into the running game (the remote control's `paragon/load`): what is shown is
+/// let go, the script world made again from the save, and its area built as the first was (its level,
+/// walk grid, objects and the hero), as an area transition builds one.
+#[cfg_attr(not(feature = "remote"), allow(dead_code))]
+pub fn load_game(world: &mut bevy::ecs::world::World, name: &str) -> Result<String, String> {
+    use crate::level::{
+        AreaToShow, GameDir, Install, LevelBounds, LevelName, LevelRoot, ModuleLoaded, Player, StartAt,
+    };
+    let save = open(name)?;
+    let install = world.resource::<Install>().0.clone();
+    let game = world.resource::<GameDir>().0.clone();
+    let mut area = Area::read(&install, &save.campaign.entry_area)?;
+    if let Some(saved) = save.area(&area.tag) {
+        overlay_area(&mut area, &saved);
+    }
+    // The conversation under way and its line's cut let go, with the world they belong to.
+    world.resource_scope(|world, mut dialogue: Mut<crate::dialogue::Dialogue>| {
+        dialogue.stop(&mut world.resource_mut::<crate::scripting::ScriptWorld>());
+    });
+    if let Err(e) = world.run_system_cached(crate::cutscene::let_go_line) {
+        warn!("load: the line's cut: {e}");
+    }
+    let roots: Vec<Entity> = world.query_filtered::<Entity, With<LevelRoot>>().iter(world).collect();
+    for root in roots {
+        world.despawn(root);
+    }
+    let heroes: Vec<Entity> = world.query_filtered::<Entity, With<Player>>().iter(world).collect();
+    for hero in heroes {
+        world.despawn(hero);
+    }
+    let script = world_from_save(&game, &install, &save);
+    world.insert_resource(crate::scripting::ScriptWorld(script));
+    world.insert_resource(crate::level::AreaObjects::default());
+    world.insert_resource(ModuleLoaded {
+        sent: false,
+        from_save: true,
+    });
+    let h = &save.hero;
+    let turn = Quat::from_rotation_z(facing_of(h.orientation).to_radians());
+    let grade = area.area_id.and_then(|id| crate::grade::of_area(&install, id).ok());
+    world.insert_resource(crate::grade::AreaGradeSetting(grade));
+    world.insert_resource(LevelName(area.layout.to_ascii_lowercase()));
+    world.insert_resource(LevelBounds::default());
+    world.insert_resource(StartAt(Some(Vec2::new(h.position[0], h.position[1])), Some(turn)));
+    let tag = area.tag.clone();
+    world.insert_resource(AreaToShow(Some(area)));
+    world.insert_resource(LoadedGame {
+        name: name.to_owned(),
+        save,
+    });
+    type Step = (&'static str, fn(&mut bevy::ecs::world::World) -> Result<(), String>);
+    let steps: [Step; 4] = [
+        ("level", |w| {
+            w.run_system_cached(crate::level::spawn_level)
+                .map_err(|e| e.to_string())
+        }),
+        ("walk grid", |w| {
+            w.run_system_cached(crate::walk::read_grid).map_err(|e| e.to_string())
+        }),
+        ("area", |w| {
+            w.run_system_cached(crate::level::spawn_area).map_err(|e| e.to_string())
+        }),
+        ("character", |w| {
+            if std::env::var_os("PARAGON_NO_CHARACTER").is_some() {
+                return Ok(());
+            }
+            w.run_system_cached(crate::level::spawn_character)
+                .map_err(|e| e.to_string())
+        }),
+    ];
+    for (what, step) in steps {
+        step(world).map_err(|e| format!("load: {what}: {e}"))?;
+    }
+    Ok(tag)
+}

@@ -751,6 +751,37 @@ extern "C"
     int dl_gff4_list_bytes(const dl_gff4 *gff, const uint32_t *path, uint32_t depth, uint32_t label, uint16_t element,
                            const uint8_t **out, size_t *len);
 
+    // The same file walked struct by struct: a struct is a small value that points into the
+    // file, which must stay alive. A stopgap for the save reader core does not have (the
+    // game's saves are one GFF4 tree, DAOLib dev/SAVES.md).
+    typedef struct dl_g4s
+    {
+        const dl_gff4 *gff;
+        uint64_t index; // the struct's template
+        uint64_t at;    // where it sits
+    } dl_g4s;
+
+    int dl_gff4_root(const dl_gff4 *gff, dl_g4s *out);
+    int dl_g4s_child(const dl_g4s *s, uint32_t label, dl_g4s *out);
+    // A list of structs: how many it has, and the first `most` of them written to `out`.
+    uint32_t dl_g4s_list(const dl_g4s *s, uint32_t label, dl_g4s *out, uint32_t most);
+    int dl_g4s_label(const dl_g4s *s, char *out, size_t capacity);
+    int dl_g4s_int(const dl_g4s *s, uint32_t label, int64_t *out);
+    uint32_t dl_g4s_floats(const dl_g4s *s, uint32_t label, float *out, uint32_t most);
+    // A string as UTF-8: its length in `needed`, and written (with a NUL) if `capacity` is more than it.
+    int dl_g4s_string(const dl_g4s *s, uint32_t label, char *out, size_t capacity, size_t *needed);
+    // A list of strings, each followed by a NUL, all in `out` if `capacity` fits them; `needed` their bytes.
+    int dl_g4s_strings(const dl_g4s *s, uint32_t label, char *out, size_t capacity, size_t *needed);
+    // A list of whole numbers (U32 or S32).
+    uint32_t dl_g4s_numbers(const dl_g4s *s, uint32_t label, uint32_t *out, uint32_t most);
+    // A list as the file keeps it (element as dl_gff4_list_bytes: 0 U8, 4 U32, 5 S32, 8 F32, 12 Vector4), in the
+    // file's bytes, alive as long as it is.
+    int dl_g4s_bytes(const dl_g4s *s, uint32_t label, uint16_t element, const uint8_t **out, size_t *len);
+    // A talk-table string's own text, where the file gives one (a character's name), as UTF-8.
+    int dl_g4s_tlk_text(const dl_g4s *s, uint32_t label, char *out, size_t capacity, size_t *needed);
+    // A talk-table string's reference.
+    int dl_g4s_tlk(const dl_g4s *s, uint32_t label, uint32_t *strref);
+
     // -- An area's colour grade, as its row of areadata.gda (Area Data) gives it, read by
     // lib-agent in play and in the exe (2026-10-17): the curve texture the frame's last pass
     // (da_hsvmatrix) reads per channel, and the HSV values written over the pass's own.

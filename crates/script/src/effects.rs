@@ -24,7 +24,7 @@ pub const EFFECT: u8 = 0x13;
 /// script.ldf's `EFFECT_DURATION_TYPE_INSTANT`, `_TEMPORARY` and `_DEATH`.
 const DURATION_INSTANT: i32 = 1;
 pub const DURATION_TEMPORARY: i32 = 2;
-pub(crate) const DURATION_DEATH: i32 = 6;
+pub const DURATION_DEATH: i32 = 6;
 
 /// script.ldf's `EVENT_TYPE_APPLY_EFFECT` and `EVENT_TYPE_REMOVE_EFFECT`.
 const EVENT_APPLY: i32 = 33;

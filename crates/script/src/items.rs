@@ -1517,6 +1517,145 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
     })
 }
 
+/// What a save keeps of an item (issue #20), over the template's.
+#[derive(Clone, Debug, Default)]
+pub struct SavedItem {
+    /// The id the save gave it, 0 for any.
+    pub id: u32,
+    pub resref: String,
+    pub tag: String,
+    pub stack: i32,
+    pub droppable: bool,
+    pub damaged: bool,
+    pub irremovable: bool,
+    pub indestructible: bool,
+    pub stealable: bool,
+    pub plot: bool,
+    pub material: i32,
+    pub ability: i32,
+    pub value: i32,
+    pub locals: Locals,
+}
+
+/// Where a restored item is.
+#[derive(Clone, Copy, Debug)]
+pub enum Holding {
+    /// In the owner's backpack (the party's for a member of the pool).
+    Pack,
+    /// Equipped in a slot of a weapon set.
+    Slot { slot: i32, set: i32 },
+}
+
+/// An item as a save's load puts it back: under its saved id, with its saved values over its
+/// template's, in its owner's slot or backpack, and no event raised (the engine's restore of a
+/// saved object sends none). An equipped item's stats are not added to its wearer's modifiers: the
+/// save's properties already hold them; they are only kept to be taken off again.
+pub fn restore_item(f: &mut Functions<'_>, owner: u32, saved: &SavedItem, holding: Holding) -> Option<u32> {
+    let mut resref = saved.resref.to_ascii_lowercase();
+    // The game makes some items from a base template and a material, naming them for both
+    // (gen_im_arm_cht_mas_wms: the massive chest piece in the material wms): no .uti of that name, the
+    // base's is the template, the saved material the rest.
+    let template = loop {
+        if let Some(t) = f.data.and_then(|d| d.item_template(&resref)) {
+            break Some(t);
+        }
+        match resref.rfind('_') {
+            Some(at) if at > 0 => resref.truncate(at),
+            _ => break None,
+        }
+    };
+    // An item whose template cannot be read (an add-in's, enciphered) is kept all the same, as the save has it: the
+    // object, its slot or place in the backpack, its stack and flags; only what the template adds is missing.
+    let t = template.unwrap_or_else(|| {
+        f.log.push(format!("restore: no template for item {}", saved.resref));
+        resref = saved.resref.to_ascii_lowercase();
+        ItemTemplate {
+            stack: saved.stack,
+            value: saved.value,
+            ..ItemTemplate::default()
+        }
+    });
+    let tag = if !saved.tag.is_empty() {
+        saved.tag.clone()
+    } else if t.tag.is_empty() {
+        resref.clone()
+    } else {
+        t.tag.clone()
+    };
+    let id = f.world.add_as(
+        (saved.id != 0).then_some(saved.id),
+        ObjectType::Item,
+        &tag,
+        &saved.resref.to_ascii_lowercase(),
+        OBJECT_INVALID,
+        [0.0; 3],
+    );
+    let mut data = ItemData::of(&t);
+    data.stack = saved.stack.max(1);
+    data.droppable = saved.droppable;
+    data.damaged = saved.damaged;
+    data.irremovable = saved.irremovable;
+    data.indestructible = saved.indestructible;
+    data.stealable = saved.stealable;
+    data.plot = saved.plot;
+    if saved.material != 0 {
+        data.material = saved.material;
+    }
+    if saved.ability > 0 {
+        data.ability = saved.ability;
+    }
+    data.value = saved.value;
+    let mut locals = t.locals;
+    for (k, v) in &saved.locals.ints {
+        locals.ints.insert(k.clone(), *v);
+    }
+    for (k, v) in &saved.locals.floats {
+        locals.floats.insert(k.clone(), *v);
+    }
+    for (k, v) in &saved.locals.strings {
+        locals.strings.insert(k.clone(), v.clone());
+    }
+    for (k, v) in &saved.locals.resources {
+        locals.resources.insert(k.clone(), v.clone());
+    }
+    for (k, v) in &saved.locals.objects {
+        locals.objects.insert(k.clone(), *v);
+    }
+    let (base, material) = (data.base_item, data.material);
+    let o = f.world.get_mut(id)?;
+    o.item = Some(data);
+    o.script = t.script;
+    o.locals = locals;
+    match holding {
+        Holding::Pack => f.put_in(owner, id),
+        Holding::Slot { slot, set } => {
+            let active = active_set(f.world, owner);
+            let Some(c) = f.world.get_mut(owner) else {
+                return Some(id);
+            };
+            if set == active || !WEAPON_SLOTS.contains(&slot) {
+                c.equipped.insert(slot, id);
+            } else {
+                c.weapon_sets.insert((set, slot), id);
+            }
+            let (area, position) = (c.area, c.position);
+            let applied = (set == active || !WEAPON_SLOTS.contains(&slot))
+                .then(|| f.data.map(|d| stats_of(d, base, material)))
+                .flatten()
+                .unwrap_or_default();
+            if let Some(o) = f.world.get_mut(id) {
+                o.area = area;
+                o.position = position;
+                if let Some(i) = &mut o.item {
+                    i.owner = owner;
+                    i.applied = applied;
+                }
+            }
+        }
+    }
+    Some(id)
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;

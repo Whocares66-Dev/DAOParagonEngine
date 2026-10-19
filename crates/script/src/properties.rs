@@ -99,6 +99,24 @@ fn engine_share(rows: &Rows, o: &Object, link: i32) -> f32 {
     }
 }
 
+/// A creature's property as a save keeps it (issue #20): its base, its modifier and, for a depletable,
+/// its current value, set as they were with nothing derived or clamped.
+pub fn restore_property(world: &mut World, o: u32, property: i32, base: f32, modifier: f32, current: Option<f32>) {
+    let Some(x) = world.get_mut(o) else { return };
+    x.properties.insert((property, BASE), base);
+    x.properties.insert((property, MODIFIER), modifier);
+    if let Some(c) = current {
+        x.properties.insert((property, CURRENT), c);
+    }
+}
+
+/// A creature saved dead (a death effect on it, and no stats kept, as a creature never active has none): its health
+/// current is 0 whatever the property's minimum, which is what its death effect's apply did (issue #20).
+pub fn restore_dead(world: &mut World, o: u32) {
+    let Some(x) = world.get_mut(o) else { return };
+    x.properties.insert((crate::combat::HEALTH, CURRENT), 0.0);
+}
+
 /// A property of a value type, as `GetCreatureProperty` answers it: TOTAL base + modifier (not
 /// a simple one's) + the engine's share, within Min and Max; BASE and MODIFIER as kept; CURRENT a
 /// depletable's, -1 for any other kind.

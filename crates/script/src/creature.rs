@@ -101,7 +101,7 @@ pub(crate) fn is_immortal(world: &crate::world::World, o: u32) -> i32 {
 /// (Health's slot 12, 0x0079C490), so any later set of its current health stays at 1 or more
 /// (properties.rs). Nothing for no object, an area, the module or the party. The death effect
 /// calls it with 0 on an immortal creature before it is prepared (effects.rs).
-pub(crate) fn set_immortal(world: &mut crate::world::World, o: u32, v: i32) {
+pub fn set_immortal(world: &mut crate::world::World, o: u32, v: i32) {
     let Some(x) = world.object_mut(o) else { return };
     x.state.insert("immortal", v);
     if x.kind == ObjectType::Creature {

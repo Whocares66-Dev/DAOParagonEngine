@@ -56,6 +56,8 @@ impl Plugin for ParagonRemotePlugin {
             // #34: the party's selection, control, hold and follow, and the player's move order.
             .with_method_main("paragon/party", party)
             .with_method_main("paragon/follower", follower)
+            // Issue #20: a saved game of the original loaded: character, kind and number as the game lists them.
+            .with_method_main("paragon/load", load)
             .with_method_main("paragon/give", give);
         // The game's interface movies (the `gui` feature): a pointer, buttons and the wheel, for a test.
         #[cfg(feature = "gui")]
@@ -122,6 +124,28 @@ fn status(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
         json!({ "seconds": elapsed, "paused": paused, "area": area, "conversation": talking, "gameMode": mode,
         "frozen": frozen, "cutscene": cutscene }),
     )
+}
+
+/// A saved game of the original loaded (issue #20): `save` as `<character>/<slot>` (`Hero/Slot_4`), or `character`,
+/// `kind` (manual, auto, quick) and `number` as Eluvian's game_saves lists them.
+fn load(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let name = match param(&params, "save").and_then(Value::as_str) {
+        Some(save) => save.to_owned(),
+        None => {
+            let character = param(&params, "character")
+                .and_then(Value::as_str)
+                .ok_or_else(|| bad("load wants a save, or a character, kind and number"))?;
+            let number = param(&params, "number").and_then(Value::as_i64).unwrap_or(1);
+            let slot = match param(&params, "kind").and_then(Value::as_str).unwrap_or("manual") {
+                "auto" => format!("AutoSave_{number}"),
+                "quick" => format!("QuickSave_{number}"),
+                _ => format!("Slot_{number}"),
+            };
+            format!("{character}/{slot}")
+        }
+    };
+    let area = crate::savegame::load_game(world, &name).map_err(bad)?;
+    Ok(json!({ "loaded": name, "area": area }))
 }
 
 /// Quits, as closing the window does.

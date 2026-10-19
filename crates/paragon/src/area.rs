@@ -30,6 +30,8 @@ pub struct Placed {
     pub team: Option<(i32, i32)>,
     /// A placeable's InitialState: its state controller's row (PLC_STATE_*); 0 for the others.
     pub state: i32,
+    /// What the save it was restored from kept of it (savegame.rs); none for an object of the file.
+    pub saved: Option<crate::savegame::SavedObject>,
 }
 
 impl Placed {
@@ -81,6 +83,8 @@ pub struct Area {
     pub music_preset: String,
     pub reverb_preset: String,
     pub sounds: Vec<daolib_sys::AreaSound>,
+    /// The id a save gave the area (savegame.rs).
+    pub saved_id: Option<u32>,
 }
 
 /// A trigger an area places: its object, its kind (3 reverb, 4 sounds, 5 script; -1 from a
@@ -121,6 +125,7 @@ impl From<&daolib_sys::AreaObject> for Placed {
             texts: o.texts.clone(),
             team: o.team,
             state: o.state,
+            saved: None,
         }
     }
 }
@@ -164,6 +169,7 @@ impl Area {
             music_preset: area.music_preset,
             reverb_preset: area.reverb_preset,
             sounds: area.sounds,
+            saved_id: None,
         })
     }
 }

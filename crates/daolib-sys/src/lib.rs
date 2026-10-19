@@ -9,6 +9,8 @@ use std::ffi::{CStr, CString, c_char};
 use std::path::Path;
 
 mod collision;
+pub mod save;
+mod save_labels;
 pub use collision::{Collision, Hit};
 mod sound;
 pub use sound::{
@@ -58,6 +60,15 @@ pub mod ffi {
         pub tree: i32,
         pub tint: [f32; 4],
         pub draw_distance: i32,
+    }
+
+    /// A struct of a GFF4 file walked struct by struct (`dl_g4s`).
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug)]
+    pub struct dl_g4s {
+        pub gff: *const Gff4,
+        pub index: u64,
+        pub at: u64,
     }
 
     pub type Index = Opaque;
@@ -709,6 +720,37 @@ pub mod ffi {
             out: *mut *const u8,
             len: *mut usize,
         ) -> i32;
+
+        pub fn dl_gff4_root(gff: *const Gff4, out: *mut dl_g4s) -> i32;
+        pub fn dl_g4s_child(s: *const dl_g4s, label: u32, out: *mut dl_g4s) -> i32;
+        pub fn dl_g4s_list(s: *const dl_g4s, label: u32, out: *mut dl_g4s, most: u32) -> u32;
+        pub fn dl_g4s_label(s: *const dl_g4s, out: *mut c_char, capacity: usize) -> i32;
+        pub fn dl_g4s_int(s: *const dl_g4s, label: u32, out: *mut i64) -> i32;
+        pub fn dl_g4s_floats(s: *const dl_g4s, label: u32, out: *mut f32, most: u32) -> u32;
+        pub fn dl_g4s_string(
+            s: *const dl_g4s,
+            label: u32,
+            out: *mut c_char,
+            capacity: usize,
+            needed: *mut usize,
+        ) -> i32;
+        pub fn dl_g4s_strings(
+            s: *const dl_g4s,
+            label: u32,
+            out: *mut c_char,
+            capacity: usize,
+            needed: *mut usize,
+        ) -> i32;
+        pub fn dl_g4s_numbers(s: *const dl_g4s, label: u32, out: *mut u32, most: u32) -> u32;
+        pub fn dl_g4s_bytes(s: *const dl_g4s, label: u32, element: u16, out: *mut *const u8, len: *mut usize) -> i32;
+        pub fn dl_g4s_tlk_text(
+            s: *const dl_g4s,
+            label: u32,
+            out: *mut c_char,
+            capacity: usize,
+            needed: *mut usize,
+        ) -> i32;
+        pub fn dl_g4s_tlk(s: *const dl_g4s, label: u32, strref: *mut u32) -> i32;
 
         pub fn dl_area_grade_of(index: *const Index, area: i32, out: *mut dl_area_grade) -> i32;
         pub fn dl_table_number(
@@ -1692,6 +1734,7 @@ pub enum Element {
     U32 = 4,
     S32 = 5,
     F32 = 8,
+    Vector4 = 12,
 }
 
 /// Any GFF4 file, read generically through core's reader: fields by numeric label (DAOLib's
@@ -1734,6 +1777,151 @@ impl Gff4 {
             )
         };
         (ok != 0).then(|| unsafe { std::slice::from_raw_parts(p, len) }.to_vec())
+    }
+}
+
+/// A struct of a [`Gff4`] file, read by field label: the file walked struct by struct (a save is read
+/// this way, until core has a reader of its own). It borrows the file.
+#[derive(Clone, Copy)]
+pub struct Gff4Node<'a> {
+    raw: ffi::dl_g4s,
+    file: std::marker::PhantomData<&'a Gff4>,
+}
+
+impl Gff4 {
+    /// The top struct.
+    pub fn root(&self) -> Option<Gff4Node<'_>> {
+        let mut raw = ffi::dl_g4s {
+            gff: std::ptr::null(),
+            index: 0,
+            at: 0,
+        };
+        (unsafe { ffi::dl_gff4_root(self.0, &mut raw) } != 0).then_some(Gff4Node {
+            raw,
+            file: std::marker::PhantomData,
+        })
+    }
+}
+
+impl<'a> Gff4Node<'a> {
+    fn wrap(raw: ffi::dl_g4s) -> Self {
+        Self {
+            raw,
+            file: std::marker::PhantomData,
+        }
+    }
+
+    /// The template's four-letter label.
+    pub fn label(&self) -> String {
+        let mut out = [0 as c_char; 16];
+        if unsafe { ffi::dl_g4s_label(&self.raw, out.as_mut_ptr(), out.len()) } == 0 {
+            return String::new();
+        }
+        unsafe { CStr::from_ptr(out.as_ptr()) }.to_string_lossy().into_owned()
+    }
+
+    pub fn child(&self, label: u32) -> Option<Self> {
+        let mut raw = self.raw;
+        (unsafe { ffi::dl_g4s_child(&self.raw, label, &mut raw) } != 0).then(|| Self::wrap(raw))
+    }
+
+    /// A list of structs.
+    pub fn list(&self, label: u32) -> Vec<Self> {
+        let n = unsafe { ffi::dl_g4s_list(&self.raw, label, std::ptr::null_mut(), 0) } as usize;
+        let mut out = vec![self.raw; n];
+        let got = unsafe { ffi::dl_g4s_list(&self.raw, label, out.as_mut_ptr(), n as u32) } as usize;
+        out.truncate(got.min(n));
+        out.into_iter().map(Self::wrap).collect()
+    }
+
+    pub fn int(&self, label: u32) -> Option<i64> {
+        let mut out = 0i64;
+        (unsafe { ffi::dl_g4s_int(&self.raw, label, &mut out) } != 0).then_some(out)
+    }
+
+    pub fn float(&self, label: u32) -> Option<f32> {
+        self.floats(label).first().copied()
+    }
+
+    pub fn floats(&self, label: u32) -> Vec<f32> {
+        let mut out = [0f32; 16];
+        let n = unsafe { ffi::dl_g4s_floats(&self.raw, label, out.as_mut_ptr(), 16) } as usize;
+        out[..n.min(16)].to_vec()
+    }
+
+    pub fn string(&self, label: u32) -> Option<String> {
+        let mut needed = 0usize;
+        if unsafe { ffi::dl_g4s_string(&self.raw, label, std::ptr::null_mut(), 0, &mut needed) } == 0 {
+            return None;
+        }
+        let mut out = vec![0u8; needed + 1];
+        unsafe { ffi::dl_g4s_string(&self.raw, label, out.as_mut_ptr().cast(), out.len(), &mut needed) };
+        out.truncate(needed);
+        Some(String::from_utf8_lossy(&out).into_owned())
+    }
+
+    pub fn strings(&self, label: u32) -> Vec<String> {
+        let mut needed = 0usize;
+        unsafe { ffi::dl_g4s_strings(&self.raw, label, std::ptr::null_mut(), 0, &mut needed) };
+        if needed == 0 {
+            return Vec::new();
+        }
+        let mut out = vec![0u8; needed];
+        unsafe { ffi::dl_g4s_strings(&self.raw, label, out.as_mut_ptr().cast(), out.len(), &mut needed) };
+        out.split(|b| *b == 0)
+            .take(out.iter().filter(|b| **b == 0).count())
+            .map(|s| String::from_utf8_lossy(s).into_owned())
+            .collect()
+    }
+
+    /// A list of whole numbers (U32 or S32), as 32-bit values.
+    pub fn numbers(&self, label: u32) -> Vec<u32> {
+        let n = unsafe { ffi::dl_g4s_numbers(&self.raw, label, std::ptr::null_mut(), 0) } as usize;
+        let mut out = vec![0u32; n];
+        unsafe { ffi::dl_g4s_numbers(&self.raw, label, out.as_mut_ptr(), n as u32) };
+        out
+    }
+
+    /// A list of elements as the file keeps them, little-endian (a Vector3 as 16 bytes).
+    pub fn list_bytes(&self, label: u32, element: Element) -> Vec<u8> {
+        let (mut p, mut len): (*const u8, usize) = (std::ptr::null(), 0);
+        if unsafe { ffi::dl_g4s_bytes(&self.raw, label, element as u16, &mut p, &mut len) } == 0 {
+            return Vec::new();
+        }
+        unsafe { std::slice::from_raw_parts(p, len) }.to_vec()
+    }
+
+    /// A list of bytes (U8).
+    pub fn bytes(&self, label: u32) -> Vec<u8> {
+        self.list_bytes(label, Element::U8)
+    }
+
+    /// A list of floats (F32).
+    pub fn float_list(&self, label: u32) -> Vec<f32> {
+        self.list_bytes(label, Element::F32)
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c| f32::from_le_bytes(*c))
+            .collect()
+    }
+
+    /// A talk-table string's own text, where the file gives one (a character's name).
+    pub fn tlk_text(&self, label: u32) -> Option<String> {
+        let mut needed = 0usize;
+        if unsafe { ffi::dl_g4s_tlk_text(&self.raw, label, std::ptr::null_mut(), 0, &mut needed) } == 0 {
+            return None;
+        }
+        let mut out = vec![0u8; needed + 1];
+        unsafe { ffi::dl_g4s_tlk_text(&self.raw, label, out.as_mut_ptr().cast(), out.len(), &mut needed) };
+        out.truncate(needed);
+        Some(String::from_utf8_lossy(&out).into_owned())
+    }
+
+    /// A talk-table string's reference.
+    pub fn strref(&self, label: u32) -> Option<u32> {
+        let mut out = 0u32;
+        (unsafe { ffi::dl_g4s_tlk(&self.raw, label, &mut out) } != 0).then_some(out)
     }
 }
 

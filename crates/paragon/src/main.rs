@@ -45,6 +45,7 @@ mod plots;
 #[cfg(feature = "remote")]
 mod remote;
 mod render_path;
+mod savegame;
 mod scripting;
 mod sky;
 mod soundbank;
@@ -71,8 +72,21 @@ fn main() -> AppExit {
     // over: char_stage, the area the game's creation screen is behind (gui_stage.rs).
     let front_end =
         std::env::var("PARAGON_GUI").is_ok_and(|g| g.split(',').any(|m| matches!(m.trim(), "startmenu2" | "chargen")));
-    let level = std::env::args()
-        .nth(1)
+    // PARAGON_LOAD=<character>/<slot>: a saved game of the original, loaded at its area (issue #20).
+    let loaded = match std::env::var("PARAGON_LOAD") {
+        Ok(name) => match savegame::open(&name) {
+            Ok(save) => Some(savegame::LoadedGame { name, save }),
+            Err(e) => {
+                eprintln!("PARAGON_LOAD: {e}");
+                return AppExit::error();
+            }
+        },
+        Err(_) => None,
+    };
+    let level = loaded
+        .as_ref()
+        .map(|l| l.save.campaign.entry_area.clone())
+        .or_else(|| std::env::args().nth(1))
         .unwrap_or_else(|| if front_end { "char_stage" } else { "den000d" }.into());
     let game = std::env::var("PARAGON_GAME")
         .map(PathBuf::from)
@@ -89,7 +103,10 @@ fn main() -> AppExit {
 
     // An area (`<name>.are`) is shown on its level, with what it places; any other name is a level.
     let (level, area) = match area::Area::read(&index, &level) {
-        Ok(area) => {
+        Ok(mut area) => {
+            if let Some(saved) = loaded.as_ref().and_then(|l| l.save.area(&area.tag)) {
+                savegame::overlay_area(&mut area, &saved);
+            }
             info!(
                 "area {}: level {}, {} creatures, {} placeables, {} waypoints",
                 area.tag,
@@ -127,7 +144,10 @@ fn main() -> AppExit {
                 .ok()
         });
 
-    let script_world = scripting::world_of_campaign(&game, &index);
+    let script_world = match &loaded {
+        Some(l) => savegame::world_from_save(&game, &index, &l.save),
+        None => scripting::world_of_campaign(&game, &index),
+    };
     let mut app = App::new();
     // PARAGON_FPS: the frame rate in the log, once a second.
     if std::env::var_os("PARAGON_FPS").is_some() {
@@ -186,6 +206,20 @@ fn main() -> AppExit {
     .insert_resource(dialogue::Talks::read(&game))
     .insert_resource(audio::Voices::from_env(&game))
     .add_systems(Startup, (level::spawn_level, level::spawn_area, spawn_camera).chain());
+    if let Some(l) = loaded {
+        // The hero starts where the save left it, facing as it did.
+        info!("loaded game {}", l.name);
+        let h = &l.save.hero;
+        app.insert_resource(level::StartAt(
+            Some(Vec2::new(h.position[0], h.position[1])),
+            Some(Quat::from_rotation_z(savegame::facing_of(h.orientation).to_radians())),
+        ));
+        app.insert_resource(level::ModuleLoaded {
+            sent: false,
+            from_save: true,
+        });
+        app.insert_resource(l);
+    }
     // PARAGON_GUI=<movie>: one of the game's Flash movies played over the frame (issue #19, Ruffle).
     #[cfg(feature = "gui")]
     if let Ok(movie) = std::env::var("PARAGON_GUI") {

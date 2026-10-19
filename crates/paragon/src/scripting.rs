@@ -1035,6 +1035,23 @@ pub(crate) struct InstallData<'a> {
 /// script.ldf's `GENDER_FEMALE`.
 const GENDER_FEMALE: i32 = 2;
 
+/// Functions over the world with the install's data tables and no scripts: what the host's own work
+/// (a save's restore) needs to ask the game's tables.
+pub fn with_install_data<T>(
+    world: &mut World,
+    install: &daolib_sys::Index,
+    call: impl FnOnce(&mut paragon_script::Functions<'_>) -> T,
+) -> T {
+    let data = InstallData::new(install, None);
+    let mut functions = paragon_script::Functions::new(world);
+    functions.data = Some(&data);
+    let answer = call(&mut functions);
+    for line in functions.log.drain(..) {
+        info!("script: {line}");
+    }
+    answer
+}
+
 /// A creature given its template's items as its spawn gives them (paragon_script's
 /// give_template_items): its weapons and armour equipped, its backpack's. No script runs.
 pub fn give_template_items(world: &mut World, install: &daolib_sys::Index, creature: u32, utc: &str) {

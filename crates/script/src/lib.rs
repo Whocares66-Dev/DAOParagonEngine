@@ -57,11 +57,12 @@ pub use commands::{
     MOVE_TO_OBJECT, MOVE_TO_POINTS, PLAY_ANIMATION, PlayingAnimation, SHEATHING, START_CONVERSATION, SUCCESSFUL,
     SWITCH_WEAPON_SETS, TURN, USE_ABILITY, USE_OBJECT, WAIT,
 };
-pub use creature::state_key;
+pub use creature::{set_immortal, state_key};
 pub use decode::{Fields, op_of};
 pub use effects::{
-    DEATH_DELAY, DURATION_INNATE, DURATION_TEMPORARY, EffectData, Projectile, SPAWN_DEAD, TYPE_SIMULATE_DEATH,
-    TYPE_VISUAL_EFFECT, apply_visual_effect, expire_effects, finish_death, play_death, remove_visual_effects,
+    DEATH_DELAY, DURATION_DEATH, DURATION_INNATE, DURATION_TEMPORARY, EffectData, EngineArguments, Projectile,
+    SPAWN_DEAD, TYPE_SIMULATE_DEATH, TYPE_VISUAL_EFFECT, apply_visual_effect, expire_effects, finish_death, play_death,
+    remove_visual_effects,
 };
 pub use events::{Dispatched, EventData, Queued, Scripts, dispatch, run_event};
 pub use follow::{
@@ -73,8 +74,8 @@ pub use functions::{Functions, arity_of};
 pub use game::{Data, ObjectTemplate};
 pub use interface::{Interface, SoundRequest};
 pub use items::{
-    ItemData, ItemTemplate, TemplateItem, TemplateItems, destroy_item, equip_item, give_template_items,
-    switch_weapon_set, unequip_item,
+    Holding, ItemData, ItemTemplate, SavedItem, TemplateItem, TemplateItems, destroy_item, equip_item,
+    give_template_items, restore_item, switch_weapon_set, unequip_item,
 };
 pub use loot::{
     BACKPACK_MAX, Loot, acquire_all_items, acquire_item, container_acquire_item, create_items_in, fill_body_bag,
@@ -87,12 +88,12 @@ pub use melee_ring::{
 pub use objects::{PLACEABLE_ACTION, PLACEABLE_STATE, PLACEABLE_STATE_BEFORE};
 pub use party::{
     ON_SELECT, controlled, deselect, in_pool, join_new_game, leader, members as party_members, members_in_order,
-    on_death, party_ai, pool as party_pool, restore_selected, select, select_all, select_next, selection,
-    set_follower_state, set_party_ai, set_selection,
+    on_death, party_ai, pool as party_pool, restore_follower_state, restore_selected, select, select_all, select_next,
+    selection, set_follower_state, set_party_ai, set_selection,
 };
 pub use perception::{APPEAR, DEFAULT_RANGE, DISAPPEAR, EYE_HEIGHT, HERO_RANGE, KEEP_RANGE, perceive};
 pub use perception::{blocks_sight, perceive_with};
 pub use plots::{FIRST_DEFINED, GET_PLOT, PlotData, PlotFlagData, SET_PLOT};
-pub use properties::{health_of, property, regenerate};
+pub use properties::{health_of, property, regenerate, restore_dead, restore_property};
 pub use value::{Engine, Kind, OBJECT_INVALID, Value};
 pub use world::{Locals, Object, ObjectType, World};

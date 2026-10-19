@@ -91,7 +91,8 @@ pub fn hero_look(world: &paragon_script::World) -> Option<Look> {
     (hero.appearance > 0).then(|| Look {
         appearance: hero.appearance,
         gender: hero.state.get("gender").copied().unwrap_or(1),
-        head_morph: hero_preset(hero.state.get("race").copied(), hero.state.get("gender").copied()),
+        head_morph: embedded_morph()
+            .unwrap_or_else(|| hero_preset(hero.state.get("race").copied(), hero.state.get("gender").copied())),
         hair_color: 0,
         skin_tint: 0,
         eyes_color: 0,
@@ -218,12 +219,40 @@ fn parts_of(install: &Index, resolved: &Resolved) -> CharacterParts {
     parts
 }
 
+/// The hero's head morph a loaded save carries (savegame.rs), under the name `hero_look` gives it.
+static EMBEDDED_MORPH: std::sync::Mutex<Option<(String, Vec<u8>)>> = std::sync::Mutex::new(None);
+
+/// The name the saved hero's morph goes by.
+pub const EMBEDDED_MORPH_NAME: &str = "savegame_hero.mor";
+
+/// Keeps a morph file the save held for the hero, drawn as the game's morph resource of that name.
+pub fn embed_morph(bytes: Vec<u8>) {
+    if let Ok(mut m) = EMBEDDED_MORPH.lock() {
+        *m = (!bytes.is_empty()).then(|| (EMBEDDED_MORPH_NAME.to_owned(), bytes));
+    }
+}
+
+fn embedded_morph() -> Option<String> {
+    EMBEDDED_MORPH.lock().ok()?.as_ref().map(|(n, _)| n.clone())
+}
+
+/// A morph's file: the saved hero's embedded one, else the install's.
+fn morph_bytes(install: &Index, name: &str) -> Result<Vec<u8>, daolib_sys::Error> {
+    if let Ok(m) = EMBEDDED_MORPH.lock()
+        && let Some((n, bytes)) = m.as_ref()
+        && n.eq_ignore_ascii_case(name)
+    {
+        return Ok(bytes.clone());
+    }
+    install.read(name)
+}
+
 /// The head's morph: its parts' models (those the helmet leaves) and vertices.
 fn head_morph(install: &Index, resolved: &Resolved, parts: &mut CharacterParts) {
     if !resolved.head_morph.is_empty() {
         // A head preset (.mop, the hero's) is composed into its morph (core's ComposeHead).
         let preset = resolved.head_morph.to_ascii_lowercase().ends_with(".mop");
-        let read = install.read(&resolved.head_morph).and_then(|b| {
+        let read = morph_bytes(install, &resolved.head_morph).and_then(|b| {
             if preset {
                 Morph::compose(install, &b)
             } else {
