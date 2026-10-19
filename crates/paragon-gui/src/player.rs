@@ -7,7 +7,9 @@ use ruffle_core::backend::navigator::{
     ErrorResponse, NavigationMethod, NavigatorBackend, NullExecutor, NullSpawner, OwnedFuture, Request, SuccessResponse,
 };
 use ruffle_core::backend::ui::FontDefinition;
-use ruffle_core::events::MouseButton;
+use ruffle_core::events::{
+    KeyDescriptor, KeyLocation, LogicalKey, MouseButton, NamedKey, PhysicalKey, TextControlCode,
+};
 use ruffle_core::external::{ExternalInterfaceProvider, FsCommandProvider, Value};
 use ruffle_core::font::FontFileData;
 use ruffle_core::indexmap::IndexMap;
@@ -45,6 +47,16 @@ pub trait Host {
     fn fscommand(&mut self, name: &str, args: &str) -> Option<Reply>;
     /// An `ExternalInterface.call`, answered with the value it returns.
     fn external(&mut self, name: &str, args: &[Value]) -> Value;
+}
+
+/// The keys that edit or move in a text field.
+#[derive(Clone, Copy, Debug)]
+pub enum Control {
+    Enter,
+    Backspace,
+    Delete,
+    Left,
+    Right,
 }
 
 /// What an fscommand answers: `_root.fsc_retval`, and `_root.fsc_retval2` (the tactics' ids).
@@ -420,6 +432,59 @@ impl Gui {
         self.player.lock().unwrap().handle_event(PlayerEvent::MouseWheel {
             delta: ruffle_core::events::MouseWheelDelta::Lines(notches),
         });
+    }
+
+    /// The engine's mouse event to the movie's `Mouse` listeners (`GFxMovieView::HandleEvent`'s down and up): `kind` is
+    /// `onMouseDown` or `onMouseUp`, `button` 0 left, 1 right, 2 middle, +4 for a double click. The movies' listeners
+    /// (`GUI.Element`'s) turn right and middle presses into `onPress(button)` on the topmost entity.
+    pub fn mouse_event(&mut self, kind: &str, button: u8) {
+        self.call_bridge(
+            bridge::MOUSE,
+            vec![Value::String(kind.into()), Value::Number(f64::from(button))],
+        );
+    }
+
+    /// Whether the mouse is over something of the movie that takes it (`Mouse.getTopMostEntity(false)` is one): the
+    /// click is the interface's and not the world's.
+    pub fn over(&mut self) -> bool {
+        matches!(self.call_bridge(bridge::OVER, Vec::new()), Value::Bool(true))
+    }
+
+    /// The path of the topmost entity under the mouse (`Mouse.getTopMostEntity`), any clip with `all`, else one that takes
+    /// the mouse; empty for none.
+    pub fn top_entity(&mut self, all: bool) -> String {
+        match self.call_bridge(bridge::TARGET, vec![Value::Bool(all)]) {
+            Value::String(s) => s,
+            _ => String::new(),
+        }
+    }
+
+    /// A key that edits or moves in a text field, and the key itself for a script that reads `Key.getCode()` (Enter ends
+    /// the popups' text entry).
+    pub fn control(&mut self, key: Control, down: bool) {
+        let (physical, named, text) = match key {
+            Control::Enter => (PhysicalKey::Enter, NamedKey::Enter, TextControlCode::Enter),
+            Control::Backspace => (PhysicalKey::Backspace, NamedKey::Backspace, TextControlCode::Backspace),
+            Control::Delete => (PhysicalKey::Delete, NamedKey::Delete, TextControlCode::Delete),
+            Control::Left => (PhysicalKey::ArrowLeft, NamedKey::ArrowLeft, TextControlCode::MoveLeft),
+            Control::Right => (
+                PhysicalKey::ArrowRight,
+                NamedKey::ArrowRight,
+                TextControlCode::MoveRight,
+            ),
+        };
+        let key = KeyDescriptor {
+            physical_key: physical,
+            logical_key: LogicalKey::Named(named),
+            key_location: KeyLocation::Standard,
+        };
+        let mut player = self.player.lock().unwrap();
+        if down {
+            player.handle_event(PlayerEvent::KeyDown { key });
+            player.handle_event(PlayerEvent::TextControl { code: text });
+        } else {
+            player.handle_event(PlayerEvent::KeyUp { key });
+        }
     }
 
     /// A typed character, for the movie's text fields.

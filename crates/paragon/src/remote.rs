@@ -25,39 +25,40 @@ impl Plugin for ParagonRemotePlugin {
         };
         let port = port.trim().parse().unwrap_or(bevy::remote::http::DEFAULT_PORT);
         info!("remote control on 127.0.0.1:{port}");
-        app.add_plugins((
-            RemotePlugin::default()
-                .with_method_main("paragon/status", status)
-                .with_method_main("paragon/quit", quit)
-                .with_method_main("paragon/travel", travel)
-                .with_method_main("paragon/spawn", spawn)
-                .with_method_main("paragon/select", select)
-                .with_method_main("paragon/record", record)
-                .with_method_main("paragon/screenshot", screenshot)
-                .with_method_main("paragon/camera", camera)
-                .with_method_main("paragon/creatures", creatures)
-                .with_method_main("paragon/command", command)
-                .with_method_main("paragon/event", event)
-                .with_method_main("paragon/talk", talk)
-                .with_method_main("paragon/dialogue", dialogue)
-                .with_method_main("paragon/choose", choose)
-                .with_method_main("paragon/pause", pause)
-                .with_method_main("paragon/cutscene", cutscene)
-                .with_method_main("paragon/trace", trace)
-                .with_method_main("paragon/chargen", chargen)
-                .with_method_main("paragon/object", object)
-                .with_method_main("paragon/use", use_placeable)
-                // sf-valor: debug switches for driving a fight past what a test needs to see.
-                .with_method_main("paragon/immortal", immortal)
-                .with_method_main("paragon/plot", plot)
-                // sf-objects: a creature property set, for testing.
-                .with_method_main("paragon/property", property)
-                // #34: the party's selection, control, hold and follow, and the player's move order.
-                .with_method_main("paragon/party", party),
-            RemoteHttpPlugin::default().with_port(port),
-        ))
-        .init_resource::<Recording>()
-        .add_systems(Last, record_frames);
+        let remote = RemotePlugin::default()
+            .with_method_main("paragon/status", status)
+            .with_method_main("paragon/quit", quit)
+            .with_method_main("paragon/travel", travel)
+            .with_method_main("paragon/spawn", spawn)
+            .with_method_main("paragon/select", select)
+            .with_method_main("paragon/record", record)
+            .with_method_main("paragon/screenshot", screenshot)
+            .with_method_main("paragon/camera", camera)
+            .with_method_main("paragon/creatures", creatures)
+            .with_method_main("paragon/command", command)
+            .with_method_main("paragon/event", event)
+            .with_method_main("paragon/talk", talk)
+            .with_method_main("paragon/dialogue", dialogue)
+            .with_method_main("paragon/choose", choose)
+            .with_method_main("paragon/pause", pause)
+            .with_method_main("paragon/cutscene", cutscene)
+            .with_method_main("paragon/trace", trace)
+            .with_method_main("paragon/chargen", chargen)
+            .with_method_main("paragon/object", object)
+            .with_method_main("paragon/use", use_placeable)
+            // sf-valor: debug switches for driving a fight past what a test needs to see.
+            .with_method_main("paragon/immortal", immortal)
+            .with_method_main("paragon/plot", plot)
+            // sf-objects: a creature property set, for testing.
+            .with_method_main("paragon/property", property)
+            // #34: the party's selection, control, hold and follow, and the player's move order.
+            .with_method_main("paragon/party", party);
+        // The game's interface movies (the `gui` feature): a pointer, buttons and the wheel, for a test.
+        #[cfg(feature = "gui")]
+        let remote = remote.with_method_main("paragon/gui", gui);
+        app.add_plugins((remote, RemoteHttpPlugin::default().with_port(port)))
+            .init_resource::<Recording>()
+            .add_systems(Last, record_frames);
     }
 }
 
@@ -907,4 +908,36 @@ fn plot(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         })
     });
     Ok(json!({ "plot": name, "flag": flag, "value": value }))
+}
+
+/// The interface's pointer: `action` move, press, release or wheel at (`x`, `y`) in the window's pixels, with `button` (0 left,
+/// 1 right, 2 middle) or the wheel's `amount` in notches.
+#[cfg(feature = "gui")]
+fn gui(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let number = |name: &str| param(&params, name).and_then(Value::as_f64);
+    let action = param(&params, "action")
+        .and_then(Value::as_str)
+        .ok_or_else(|| bad("gui wants an action"))?
+        .to_owned();
+    let (x, y) = (number("x").unwrap_or(0.0), number("y").unwrap_or(0.0));
+    if action == "probe" {
+        world.resource_mut::<crate::gui::GuiInput>().cursor = Some((x, y));
+        // The pointer is given to the movies on the next frame: the answer is of the one before. Ask again.
+        let found: Vec<Value> = crate::gui::probe(world)
+            .into_iter()
+            .map(|(movie, any, handler)| json!({ "movie": movie, "any": any, "handler": handler }))
+            .collect();
+        return Ok(json!({ "entities": found }));
+    }
+    world
+        .resource_mut::<crate::gui::GuiInput>()
+        .push(
+            &action,
+            x,
+            y,
+            number("button").unwrap_or(0.0) as u8,
+            number("amount").unwrap_or(1.0) as f32,
+        )
+        .map_err(bad)?;
+    Ok(json!({ "ok": true }))
 }

@@ -27,7 +27,7 @@ use bevy::render::{ExtractSchedule, Render, RenderApp, RenderSystems};
 use bevy::window::PrimaryWindow;
 use paragon_gui::atlas::Atlases;
 use paragon_gui::gfx;
-use paragon_gui::player::{Device, ExternalValue, Gui, Host, Reply};
+use paragon_gui::player::{Control, Device, ExternalValue, Gui, Host, InitValue, Reply};
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
 
@@ -51,6 +51,33 @@ pub struct GuiCalls(pub Arc<Mutex<Vec<String>>>);
 #[derive(Resource, Default, Clone)]
 struct Messages(Arc<Mutex<Vec<String>>>);
 
+/// What the remote control gives the movies in place of a person at the window (paragon/gui).
+#[derive(Resource, Default)]
+pub struct GuiInput {
+    pub cursor: Option<(f64, f64)>,
+    events: Vec<RemoteEvent>,
+}
+
+enum RemoteEvent {
+    Button(u8, bool),
+    Wheel(f32),
+}
+
+impl GuiInput {
+    /// A test's pointer move, press, release or wheel notch.
+    pub fn push(&mut self, action: &str, x: f64, y: f64, button: u8, amount: f32) -> Result<(), String> {
+        self.cursor = Some((x, y));
+        match action {
+            "move" => {}
+            "press" => self.events.push(RemoteEvent::Button(button, true)),
+            "release" => self.events.push(RemoteEvent::Button(button, false)),
+            "wheel" => self.events.push(RemoteEvent::Wheel(amount)),
+            other => return Err(format!("no gui action {other}")),
+        }
+        Ok(())
+    }
+}
+
 /// The data tree, shared with the movies' hooks.
 #[derive(Resource, Clone, Default)]
 struct SharedTree(Arc<Mutex<Tree>>);
@@ -66,6 +93,8 @@ impl Plugin for GuiPlugin {
             .insert_resource(MovieNames(self.0.clone()))
             .init_resource::<GuiCalls>()
             .init_resource::<Messages>()
+            .init_resource::<GuiInput>()
+            .init_resource::<QuickLayout>()
             .init_resource::<SharedTree>()
             .add_systems(Startup, spawn_nodes)
             .add_systems(Update, (refresh_tree, drive.before(crate::hud::pick)).chain())
@@ -163,7 +192,26 @@ struct Movie {
     own: (u32, u32),
     elapsed: f32,
     started: bool,
+    /// The last press of each button: when (the movie's clock), where; and whether the press under way was a double click.
+    last_press: [Option<(f32, (f64, f64))>; 3],
+    double: [bool; 3],
 }
+
+/// Movies that are always up over the game: the wheel and the keys are the game's while only these are shown, the front
+/// movie's (the engine's: "the front movie only") when a screen is up.
+const HUD: [&str; 8] = [
+    "quickbar",
+    "portraits",
+    "minimap",
+    "navbar",
+    "notifications",
+    "tooltips",
+    "floatylayer",
+    "armycontrol",
+];
+
+/// A key pressed (true) or released.
+struct PressedKey(bool);
 
 /// The players, on the main thread (Ruffle's is not Send).
 #[derive(Default)]
@@ -200,6 +248,8 @@ fn spawn_nodes(
             own: size,
             elapsed: 0.0,
             started: false,
+            last_press: [None; 3],
+            double: [false; 3],
         });
     }
 }
@@ -210,7 +260,8 @@ fn refresh_tree(
     world: Res<ScriptWorld>,
     install: Res<Install>,
     talks: Res<Talks>,
-    mut cache: Local<(Vec<i32>, Vec<Slot>)>,
+    mut cache: Local<std::collections::HashMap<i32, Slot>>,
+    mut layout: ResMut<QuickLayout>,
 ) {
     let w = &world.0;
     let mut tree = tree.0.lock().unwrap();
@@ -245,54 +296,73 @@ fn refresh_tree(
     let controlled = paragon_script::controlled(w);
     tree.selected = ids.iter().position(|&i| i == controlled).unwrap_or(0);
     tree.selection = paragon_script::selection(w);
-    // The controlled creature's quickbar: its abilities as hud.rs lists them, the rows' columns read once.
+    // The controlled creature's quickbar: the abilities it has, in the slots the player has put them in (`QuickLayout`;
+    // a new ability goes in the first empty slot), the rows' columns read once.
     let bar = crate::hud::quickbar(&install.0, &talks, &world);
-    let key: Vec<i32> = bar.iter().map(|(id, _, _)| *id).collect();
-    if cache.0 != key {
-        let number = |id: i32, column: &str| {
-            install
-                .0
-                .worksheet_cell(1, id, column)
-                .ok()
-                .and_then(|c| c.number())
-                .map(|n| n as f32)
-        };
-        cache.1 = bar
-            .iter()
-            .map(|(id, name, _)| {
-                let mut columns = std::collections::HashMap::new();
-                for column in [
-                    "UseType",
-                    "AbilityType",
-                    "NameStrRef",
-                    "DescStrRef",
-                    "TooltipStrRef",
-                    "Cost",
-                    "CostUpkeep",
-                    "Cooldown",
-                ] {
-                    if let Some(n) = number(*id, column) {
-                        columns.insert(column, n);
-                    }
-                }
-                let icon = install
+    for (id, name, _) in &bar {
+        if !cache.contains_key(id) {
+            let number = |column: &str| {
+                install
                     .0
-                    .worksheet_cell(1, *id, "Icon")
+                    .worksheet_cell(1, *id, column)
                     .ok()
-                    .and_then(|c| c.text().map(str::to_owned))
-                    .unwrap_or_default();
+                    .and_then(|c| c.number())
+                    .map(|n| n as f32)
+            };
+            let mut columns = std::collections::HashMap::new();
+            for column in [
+                "UseType",
+                "AbilityType",
+                "NameStrRef",
+                "DescStrRef",
+                "TooltipStrRef",
+                "Cost",
+                "CostUpkeep",
+                "Cooldown",
+            ] {
+                if let Some(n) = number(column) {
+                    columns.insert(column, n);
+                }
+            }
+            let icon = install
+                .0
+                .worksheet_cell(1, *id, "Icon")
+                .ok()
+                .and_then(|c| c.text().map(str::to_owned))
+                .unwrap_or_default();
+            cache.insert(
+                *id,
                 Slot {
                     ability: *id,
                     name: name.clone(),
                     icon,
                     columns,
-                }
-            })
-            .collect();
-        cache.0 = key;
+                },
+            );
+        }
+        if !layout.0.contains(id) {
+            match layout.0.iter().position(|a| *a == 0) {
+                Some(slot) => layout.0[slot] = *id,
+                None => layout.0.push(*id),
+            }
+        }
     }
-    tree.slots = cache.1.clone();
+    // An ability the creature no longer has leaves its slot.
+    for slot in &mut layout.0 {
+        if *slot != 0 && !bar.iter().any(|(id, _, _)| id == slot) {
+            *slot = 0;
+        }
+    }
+    tree.slots = layout
+        .0
+        .iter()
+        .map(|id| cache.get(id).cloned().unwrap_or_default())
+        .collect();
 }
+
+/// Which ability is in which slot of the controlled creature's quickbar (0 for none), as the player arranged them.
+#[derive(Resource, Default)]
+struct QuickLayout(Vec<i32>);
 
 /// The engine's side of a movie.
 struct Hook {
@@ -340,6 +410,16 @@ impl Host for Hook {
                     }
                     .into(),
                 )
+            }
+            // The markup the designers wrote (`<header>`, `<b>`...) turned into what a text field takes: left as it is,
+            // the text fields' own HTML takes it.
+            "ReplaceDesignerTags" => Some(ExternalValue::String(args.to_owned()).into()),
+            // "<decimals> <number>": the number with that many decimals; what is not a number is 0.
+            "FormatFloat" => {
+                let (decimals, number) = args.split_once(' ').unwrap_or(("0", args));
+                let number: f64 = number.trim().parse().unwrap_or(0.0);
+                let number = if number.is_finite() { number } else { 0.0 };
+                Some(ExternalValue::String(format!("{number:.*}", decimals.trim().parse().unwrap_or(0))).into())
             }
             "GetNumMembers" => Some(ExternalValue::Number(self.tree.lock().unwrap().count(args.trim()) as f64).into()),
             "SetValue" | "SetValueUnicode" => {
@@ -395,7 +475,11 @@ impl Host for Hook {
                     }
                 }
             }
-            "FilterKeyboardInput" => ExternalValue::Number(0.0),
+            // The characters the front movie's text field refuses (the popups' name entry).
+            "FilterKeyboardInput" => {
+                self.tree.lock().unwrap().illegal = path.to_owned();
+                ExternalValue::Undefined
+            }
             _ => {
                 self.log(format!("external {name} {args:?}"));
                 ExternalValue::Undefined
@@ -418,8 +502,10 @@ fn drive(
     mut taken: ResMut<GuiTaken>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mouse: Res<ButtonInput<MouseButton>>,
+    mut remote: ResMut<GuiInput>,
     mut wheel: MessageReader<MouseWheel>,
     mut keys: MessageReader<bevy::input::keyboard::KeyboardInput>,
+    keyboard: Res<ButtonInput<KeyCode>>,
 ) {
     taken.0 = false;
     let Ok(window) = windows.single() else { return };
@@ -428,10 +514,13 @@ fn drive(
         return;
     }
     let dt = time.delta_secs();
-    let cursor = window
-        .physical_cursor_position()
-        .map(|c| (f64::from(c.x), f64::from(c.y)));
-    let notches: f32 = wheel
+    // The pointer: the window's, or what the remote control set (a test with no window to point at).
+    let cursor = remote.cursor.or_else(|| {
+        window
+            .physical_cursor_position()
+            .map(|c| (f64::from(c.x), f64::from(c.y)))
+    });
+    let mut notches: f32 = wheel
         .read()
         .map(|e| {
             if e.unit == MouseScrollUnit::Line {
@@ -441,6 +530,25 @@ fn drive(
             }
         })
         .sum();
+    let mut button_events: Vec<(u8, bool)> = Vec::new();
+    for (button, id) in [
+        (MouseButton::Left, 0u8),
+        (MouseButton::Right, 1),
+        (MouseButton::Middle, 2),
+    ] {
+        if mouse.just_pressed(button) {
+            button_events.push((id, true));
+        }
+        if mouse.just_released(button) {
+            button_events.push((id, false));
+        }
+    }
+    for event in std::mem::take(&mut remote.events) {
+        match event {
+            RemoteEvent::Button(id, down) => button_events.push((id, down)),
+            RemoteEvent::Wheel(n) => notches += n,
+        }
+    }
     let typed: Vec<char> = keys
         .read()
         .filter(|k| k.state.is_pressed())
@@ -450,6 +558,29 @@ fn drive(
         })
         .collect();
     let device = shared.0.device.lock().unwrap().clone();
+    // The front screen: the last of the movies that is not one of the HUD's.
+    let front = movies.0.iter().rposition(|m| !HUD.contains(&m.name.as_str()));
+    // The characters the front movie's text field cannot take (`FilterKeyboardInput`).
+    let illegal = tree.0.lock().unwrap().illegal.clone();
+    let controls: Vec<(PressedKey, Control)> = [
+        (KeyCode::Enter, Control::Enter),
+        (KeyCode::Backspace, Control::Backspace),
+        (KeyCode::Delete, Control::Delete),
+        (KeyCode::ArrowLeft, Control::Left),
+        (KeyCode::ArrowRight, Control::Right),
+    ]
+    .into_iter()
+    .flat_map(|(k, c)| {
+        let mut out = Vec::new();
+        if keyboard.just_pressed(k) {
+            out.push((PressedKey(true), c));
+        }
+        if keyboard.just_released(k) {
+            out.push((PressedKey(false), c));
+        }
+        out
+    })
+    .collect();
     for (i, movie) in movies.0.iter_mut().enumerate() {
         if movie.gui.is_none() && !movie.started {
             let Some(device) = device.clone() else { return };
@@ -490,18 +621,22 @@ fn drive(
                     messages: messages.0.clone(),
                     movie: movie.name.clone(),
                 };
-                // As the engine makes a view: the movie's own size first (its scripts record `_root.OriginalStageWidth`
-                // then), the window's after, with the layouts told.
+                // As the engine makes a view (lib-agent-2): the view is the window's, NoScale, centred; the movie is told its
+                // authored size (`_root.OriginalStageWidth`, from its header); the layouts are made against the window.
                 let own = gfx::stage_size(&bytes).unwrap_or((1024, 768));
                 movie_size = own;
+                let init = [
+                    ("_root.OriginalStageWidth".to_owned(), InitValue::Int(own.0 as i32)),
+                    ("_root.OriginalStageHeight".to_owned(), InitValue::Int(own.1 as i32)),
+                ];
                 let mut gui = Gui::on_device(
                     device,
                     &swf,
                     &file.replace(".gfx", ".swf"),
-                    own,
+                    size,
                     files,
                     Some(Box::new(hook)),
-                    &[],
+                    &init,
                 )?;
                 // The game's two fonts, as its GFxFontMap names them.
                 if let (Ok(text), Ok(title)) = (index.read("nogard_text.ttf"), index.read("nogard.ttf")) {
@@ -513,7 +648,7 @@ fn drive(
             match result {
                 Ok(gui) => {
                     movie.gui = Some(gui);
-                    movie.size = movie_size;
+                    movie.size = size;
                     movie.own = movie_size;
                 }
                 Err(e) => {
@@ -529,34 +664,21 @@ fn drive(
         if !gui.is_ready() {
             continue;
         }
-        // The window changed: the movie is laid out again against the new stage, as the engine does.
+        // The window changed: the view is the new size and the movie is laid out again, as the engine does.
         if movie.size != size {
-            // The engine tells the movie its authored size, then the view is the window's.
-            gui.set_variable(
-                "_root.OriginalStageWidth",
-                ExternalValue::Number(f64::from(movie.own.0)),
-            );
-            gui.set_variable(
-                "_root.OriginalStageHeight",
-                ExternalValue::Number(f64::from(movie.own.1)),
-            );
             gui.resize(size);
             movie.size = size;
             if let Some(mut image) = images.get_mut(&movie.image) {
                 *image = blank_image(size);
             }
             gui.invoke("MovieUtils", "UpdateAllLayouts", &[]);
-            info!(
-                "gui {}: resized to {size:?}; stage {:?} x {:?}, original {:?} x {:?}",
-                movie.name,
-                gui.get_variable("Stage.width"),
-                gui.get_variable("Stage.height"),
-                gui.get_variable("_root.OriginalStageWidth"),
-                gui.get_variable("_root.OriginalStageHeight")
-            );
         }
         if !movie.started {
             movie.started = true;
+            // PARAGON_GUI_TRACE_MOUSE: each mouse event the movie is sent, and what it lands on, in the log.
+            if std::env::var_os("PARAGON_GUI_TRACE_MOUSE").is_some() {
+                gui.set_variable("_global.daoTrace", ExternalValue::Bool(true));
+            }
             // As the engine shows a screen: `_root.StartSceneFromGame()` (the movie asks for its platform, sets
             // `GUISystem.RunningInGame` and begins), then the layouts, against the stage's size.
             gui.invoke("_root", "StartSceneFromGame", &[]);
@@ -567,24 +689,49 @@ fn drive(
         gui.pump_tokens(&mut |path| tree.0.lock().unwrap().get(path));
         if let Some((x, y)) = cursor {
             gui.mouse_move(x, y);
-            for (button, id) in [
-                (MouseButton::Left, 0u8),
-                (MouseButton::Right, 1),
-                (MouseButton::Middle, 2),
-            ] {
-                if mouse.just_pressed(button) {
-                    taken.0 |= gui.mouse_button(x, y, id, true);
+            for &(id, down) in &button_events {
+                let slot = usize::from(id);
+                if down {
+                    // The engine's: a second press near the first within 0.4 s is a double click, button + 4.
+                    let double = movie.last_press[slot].is_some_and(|(at, (px, py))| {
+                        movie.elapsed - at < 0.4 && (x - px).abs() < 4.0 && (y - py).abs() < 4.0
+                    });
+                    movie.double[slot] = double;
+                    movie.last_press[slot] = (!double).then_some((movie.elapsed, (x, y)));
+                    // Whether the interface or the world takes the click: the topmost thing of the movie that takes the
+                    // mouse is under it.
+                    taken.0 |= gui.over();
+                    // Left goes to Ruffle's own hit areas (the movies' `onPress`), the listeners are told by the
+                    // engine's event for every button.
+                    if id == 0 {
+                        gui.mouse_button(x, y, 0, true);
+                    }
+                    gui.mouse_event("onMouseDown", if double { id + 4 } else { id });
                 }
-                if mouse.just_released(button) {
-                    gui.mouse_button(x, y, id, false);
+                if !down {
+                    if id == 0 {
+                        gui.mouse_button(x, y, 0, false);
+                    }
+                    // A double click's up is sent as button + 4 and then as the plain button.
+                    if movie.double[slot] {
+                        gui.mouse_event("onMouseUp", id + 4);
+                        movie.double[slot] = false;
+                    }
+                    gui.mouse_event("onMouseUp", id);
                 }
             }
-            if notches != 0.0 {
-                gui.mouse_wheel(f64::from(notches));
+            // The wheel and the keys go to the front screen only, the HUD's movies are not it.
+            if front == Some(i) && notches != 0.0 {
+                gui.mouse_wheel(f64::from(notches) * 3.0);
             }
         }
-        for c in &typed {
-            gui.text_input(*c);
+        if front == Some(i) {
+            for c in typed.iter().filter(|c| !illegal.contains(**c)) {
+                gui.text_input(*c);
+            }
+            for (key, control) in &controls {
+                gui.control(*control, key.0);
+            }
         }
         for line in gui.take_traces() {
             debug!("gui {} trace: {line}", movie.name);
@@ -626,6 +773,7 @@ fn actions(
     messages: Res<Messages>,
     install: Res<Install>,
     selected: Res<crate::hud::Selected>,
+    mut layout: ResMut<QuickLayout>,
     mut world: ResMut<ScriptWorld>,
 ) {
     let taken: Vec<String> = std::mem::take(&mut *messages.0.lock().unwrap());
@@ -640,8 +788,34 @@ fn actions(
                 .and_then(|c| c.number())
                 == Some(1.0);
             crate::hud::use_ability(&mut world, ability, &format!("ability {ability}"), on_self, selected.0);
+        } else if let Some(args) = message.strip_prefix("GUI.SelectedChar.SetQuickslot ") {
+            // "<creature> <slot> <ability> [<item tag> <template>]": the slot now holds the ability (0 empties it).
+            let n: Vec<i32> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();
+            if let [_, slot, ability, ..] = n.as_slice()
+                && *slot >= 0
+            {
+                let slot = *slot as usize;
+                if layout.0.len() <= slot {
+                    layout.0.resize(slot + 1, 0);
+                }
+                layout.0[slot] = *ability;
+            }
         } else {
             debug!("gui: unhandled message {message}");
         }
     }
+}
+
+/// What each movie's `Mouse.getTopMostEntity` answers at the pointer: (movie, any clip, a clip that takes the mouse), as
+/// target paths; for a test to see the pointer is where it thinks.
+pub fn probe(world: &mut World) -> Vec<(String, String, String)> {
+    let mut movies = world.non_send_mut::<Movies>();
+    movies
+        .0
+        .iter_mut()
+        .filter_map(|m| {
+            let gui = m.gui.as_mut()?;
+            Some((m.name.clone(), gui.top_entity(true), gui.top_entity(false)))
+        })
+        .collect()
 }

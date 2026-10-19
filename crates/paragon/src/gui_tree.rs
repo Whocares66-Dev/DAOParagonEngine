@@ -40,6 +40,8 @@ pub struct Tree {
     pub slots: Vec<Slot>,
     /// What the interface itself wrote (`SetValue`), by path.
     pub written: HashMap<String, String>,
+    /// The characters a text field takes none of, as `FilterKeyboardInput` set them.
+    pub illegal: String,
     /// Paths asked and not found, for the log.
     pub missing: HashSet<String>,
 }
@@ -92,12 +94,20 @@ impl Tree {
                     Some(match (slot, *name) {
                         (Some(n @ 1..=9), _) => n.to_string(),
                         (Some(10), _) => "0".to_owned(),
+                        // The navbar's and the portraits' toggles (keymap.gda).
                         (_, "ToggleCharacterRecord") => "C".to_owned(),
+                        (_, "TogglePartyPicker") => "P".to_owned(),
+                        (_, "ToggleSkills") => "K".to_owned(),
                         (_, "ToggleInventory") => "I".to_owned(),
                         (_, "ToggleJournal") => "J".to_owned(),
                         (_, "ToggleMap") => "M".to_owned(),
-                        (_, "ToggleTactics") => "T".to_owned(),
                         (_, "ToggleMainMenu") => "Esc".to_owned(),
+                        (_, "ToggleTactics") => "\\".to_owned(),
+                        (_, "SwapWeaponSets") => "/".to_owned(),
+                        (_, "ToggleFullPartySelect") => "=".to_owned(),
+                        (_, "ToggleHoldParty") => "H".to_owned(),
+                        (_, "PerformPrimaryAction") => "Right-click".to_owned(),
+                        (_, "PerformSecondaryAction") => "Shift + Right-click".to_owned(),
                         _ => String::new(),
                     })
                 }

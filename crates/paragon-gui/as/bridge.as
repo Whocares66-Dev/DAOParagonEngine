@@ -1,0 +1,217 @@
+// The script the player puts at the head of every movie's first frame (paragon-gui, bridge.rs). Compiled to bridge.bin
+// by tools/bridge_as.py (FFDec's ActionScript 2 compiler); change this file and rerun that tool, then commit both.
+//
+// It stands in for what the engine does to a Scaleform movie view that Ruffle gives an embedder no way to do:
+//   - SetVariable, GetVariable and Invoke (the engine's calls in), as ExternalInterface callbacks;
+//   - the answer to an fscommand, read by the game's script as _root.fsc_retval and fsc_retval2, as properties that ask
+//     the host;
+//   - Scaleform's Mouse extensions: Mouse.LEFT, RIGHT and MIDDLE, Mouse.getTopMostEntity, and the engine's own mouse
+//     events (a button number, +4 for a double click) sent to the listeners.
+
+flash.external.ExternalInterface.addCallback("daoSet", null, function(p, v)
+{
+   set(p, v);
+});
+flash.external.ExternalInterface.addCallback("daoGet", null, function(p)
+{
+   return eval(p);
+});
+flash.external.ExternalInterface.addCallback("daoInvoke", null, function(o, m, a, b, c, d, e, f)
+{
+   return eval(o)[m](a, b, c, d, e, f);
+});
+
+// An fscommand's answer: the host's if it has one, else what the script set there itself (it clears it before the call
+// and reads it right after).
+_root.addProperty("fsc_retval", function()
+{
+   var r = flash.external.ExternalInterface.call("daoRetval");
+   if(r == null)
+   {
+      return _root.__fsc_retval;
+   }
+   return r;
+}, function(v)
+{
+   _root.__fsc_retval = v;
+});
+_root.addProperty("fsc_retval2", function()
+{
+   var r = flash.external.ExternalInterface.call("daoRetval2");
+   if(r == null)
+   {
+      return _root.__fsc_retval2;
+   }
+   return r;
+}, function(v)
+{
+   _root.__fsc_retval2 = v;
+});
+
+// The movies' mouse listeners (GUI.Element's) are skipped unless these are defined, and read them as the engine's
+// button numbers.
+Mouse.LEFT = 0;
+Mouse.RIGHT = 1;
+Mouse.MIDDLE = 2;
+
+// Whether a clip takes the mouse: it has a handler of its own.
+_global.daoHandles = function(mc)
+{
+   return typeof mc.onPress == "function" || typeof mc.onRelease == "function" || typeof mc.onReleaseOutside == "function" || typeof mc.onRollOver == "function" || typeof mc.onRollOut == "function" || typeof mc.onDragOver == "function";
+};
+
+// The topmost clip at a point (in stage pixels) under `mc`: its children first, the highest depth first, then `mc`.
+// A clip that does not cover the point is not entered (a clip's bounds hold all it contains); a clip with
+// hitTestDisable (a drag's impostor) takes no part. With `all` false only a clip that takes the mouse counts.
+_global.daoTop = function(mc, all, x, y)
+{
+   if(!mc._visible || mc.hitTestDisable == true || !mc.hitTest(x, y, false))
+   {
+      return null;
+   }
+   var kids = new Array();
+   for(var k in mc)
+   {
+      var c = mc[k];
+      if(typeof c == "movieclip" && c._parent == mc)
+      {
+         kids.push({d: c.getDepth(), c: c});
+      }
+   }
+   kids.sort(function(a, b)
+   {
+      return b.d - a.d;
+   });
+   var seen = new Object();
+   for(var i = 0; i < kids.length; i++)
+   {
+      var c = kids[i].c;
+      if(seen[c._name] != true)
+      {
+         seen[c._name] = true;
+         var r = _global.daoTop(c, all, x, y);
+         if(r != null)
+         {
+            return r;
+         }
+      }
+   }
+   if(mc != _root && mc.hitTest(x, y, true) && (all || _global.daoHandles(mc)))
+   {
+      return mc;
+   }
+   return null;
+};
+
+// Scaleform's: the topmost entity at the mouse, or at a point. The forms are (), (testAll), (x, y) and (x, y, testAll);
+// testAll is true unless said (the clip holding the topmost shape), with false the nearest clip with a mouse handler
+// that holds it.
+Mouse.getTopMostEntity = function(a, b, c)
+{
+   var testAll = true;
+   var pt;
+   if(typeof a == "number")
+   {
+      pt = {x: a, y: b};
+      if(c != undefined)
+      {
+         testAll = c;
+      }
+   }
+   else
+   {
+      if(a != undefined)
+      {
+         testAll = a;
+      }
+      pt = {x: _root._xmouse, y: _root._ymouse};
+      _root.localToGlobal(pt);
+   }
+   return _global.daoTop(_root, testAll, pt.x, pt.y);
+};
+
+// The engine sends a listener a button (0 left, 1 right, 2 middle; +4 for a double click); Ruffle sends the left button
+// to listeners with none. So listeners are kept behind a wrapper that passes on what has a button and the engine's
+// events are sent from the host (daoMouse), for every button.
+_global.daoListeners = new Array();
+var nativeAddListener = Mouse.addListener;
+var nativeRemoveListener = Mouse.removeListener;
+Mouse.addListener = function(l)
+{
+   for(var i = 0; i < _global.daoListeners.length; i++)
+   {
+      if(_global.daoListeners[i].target == l)
+      {
+         return true;
+      }
+   }
+   var w = new Object();
+   w.target = l;
+   w.onMouseMove = function()
+   {
+      this.target.onMouseMove();
+   };
+   w.onMouseWheel = function(delta, target)
+   {
+      this.target.onMouseWheel(delta, target);
+   };
+   // Ruffle's own down and up carry no button: not the engine's events.
+   w.onMouseDown = function(button, target)
+   {
+      if(button != undefined)
+      {
+         this.target.onMouseDown(button, target);
+      }
+   };
+   w.onMouseUp = function(button, target)
+   {
+      if(button != undefined)
+      {
+         this.target.onMouseUp(button, target);
+      }
+   };
+   _global.daoListeners.push(w);
+   return nativeAddListener.call(Mouse, w);
+};
+Mouse.removeListener = function(l)
+{
+   for(var i = 0; i < _global.daoListeners.length; i++)
+   {
+      if(_global.daoListeners[i].target == l)
+      {
+         var w = _global.daoListeners[i];
+         _global.daoListeners.splice(i, 1);
+         return nativeRemoveListener.call(Mouse, w);
+      }
+   }
+   return false;
+};
+// kind: "onMouseDown" or "onMouseUp"; button as above.
+flash.external.ExternalInterface.addCallback("daoMouse", null, function(kind, button)
+{
+   if(_global.daoTrace == true)
+   {
+      trace("mouse " + kind + " " + button + " on " + Mouse.getTopMostEntity(false)._target);
+   }
+   var ls = _global.daoListeners.slice();
+   for(var i = 0; i < ls.length; i++)
+   {
+      ls[i][kind](button, undefined);
+   }
+});
+// Whether the mouse is over something that takes it, for the host to know the click is the interface's.
+flash.external.ExternalInterface.addCallback("daoOver", null, function()
+{
+   return Mouse.getTopMostEntity(false) != null;
+});
+// The path of the topmost entity at the mouse (all: any clip, else one that takes the mouse), for a test to see what the
+// engine's Mouse.getTopMostEntity would answer.
+flash.external.ExternalInterface.addCallback("daoTarget", null, function(all)
+{
+   var t = Mouse.getTopMostEntity(all == true);
+   if(t == null)
+   {
+      return "";
+   }
+   return t._target;
+});
