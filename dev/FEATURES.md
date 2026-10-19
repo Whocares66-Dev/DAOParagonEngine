@@ -24,11 +24,11 @@ The large pieces between Paragon and the game, as of 2026-10-18, in the order th
 | The party: followers following, control switching, selection, tactics | #34 | following, group moves, the party attack, control, tactics objects (b7b00f1) | PARTY.md | paragon-agent-2 (from Ostagar) |
 | Doors, triggers, transitions, travel | #18 | the origin's played; Ostagar being played on | | paragon-agent-2 |
 
-## Deferred by the user ("UI we can deal with later")
+## Deferred by the user ("UI we can deal with later"), the interface now begun
 
 | Feature | Issue | Where it stands |
 |---|---|---|
-| The interface (Scaleform movies): inventory and equipping, character sheet, level-up, quickbar, journal, codex, map, world map, main menu, options | #19 | a minimal HUD; keyboard replies |
+| The interface (Scaleform movies): inventory and equipping, character sheet, level-up, quickbar, journal, codex, map, world map, main menu, options | #19 | a minimal HUD; keyboard replies; begun 2026-10-18 (the user): a spike of Ruffle against a native Bevy UI over the game's .gfx movies |
 | Character creation's screens | #17 | made from PARAGON_NEW_GAME as the game makes it |
 | Saving and loading, the original game's saves imported | #20 | none |
 
