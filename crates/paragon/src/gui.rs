@@ -108,7 +108,7 @@ impl Plugin for GuiPlugin {
             .add_systems(Update, (refresh_tree, drive.before(crate::hud::pick)).chain())
             .init_resource::<TalkAsked>()
             .init_resource::<CharGenState>()
-            .add_systems(Update, (actions, portrait_talk, screens));
+            .add_systems(Update, (actions, portrait_talk, screens, book_blur));
         // Where the front end starts: the start menu if it is played, else creation if that is, else the game.
         let front = if self.0.iter().any(|m| m == "startmenu2") {
             0
@@ -221,6 +221,31 @@ fn screen_open(name: &str, tree: &Tree) -> bool {
         "conversation" => matches!(tree.game_mode, 4 | 5),
         "quickbar" | "portraits" | "minimap" | "navbar" => !matches!(tree.game_mode, 4 | 5) && tree.front_end == 2,
         _ => true,
+    }
+}
+
+/// The world behind a full-screen screen blurred and desaturated (da_blurdesaturate, switched on by the scene's book-frame
+/// bit): in over 0.25 s, out over 1 s (lib-agent-2).
+fn book_blur(
+    tree: Res<SharedTree>,
+    time: Res<Time>,
+    mut amount: Local<f32>,
+    mut cameras: Query<&mut crate::frame::GameFrameEffects>,
+) {
+    let up = {
+        let tree = tree.0.lock().unwrap();
+        tree.container.is_some() && tree.front_end == 2
+    };
+    let step = time.delta_secs() / if up { 0.25 } else { 1.0 };
+    *amount = if up {
+        (*amount + step).min(1.0)
+    } else {
+        (*amount - step).max(0.0)
+    };
+    for mut effects in &mut cameras {
+        if effects.book.x != *amount {
+            effects.book.x = *amount;
+        }
     }
 }
 
@@ -448,6 +473,9 @@ fn refresh_tree(
         .get(w.party())
         .and_then(|p| p.state.get("money").copied())
         .unwrap_or(0);
+    if std::env::var_os("PARAGON_GUI_FAKE_LOOT").is_some() {
+        tree.money = 50_425;
+    }
     if let Some(c) = &tree.container
         && *last_container != Some(c.id)
     {

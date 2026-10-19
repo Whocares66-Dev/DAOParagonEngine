@@ -162,7 +162,9 @@ impl Tree {
         // creation is up): its race, and its class (property 27) and background (property 37) as the creation movie asks them
         // for the background defaults' row (CreatureUtils.BackgroundDefaultsIndex).
         if self.front_end == 1
-            && let Some(tail) = path.strip_prefix("CharGenCreature.").or_else(|| path.strip_prefix("GUI.SelectedChar."))
+            && let Some(tail) = path
+                .strip_prefix("CharGenCreature.")
+                .or_else(|| path.strip_prefix("GUI.SelectedChar."))
         {
             match tail {
                 "Stats.Race" => return Some(self.chargen_race.to_string()),

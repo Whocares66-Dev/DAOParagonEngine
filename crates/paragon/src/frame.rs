@@ -82,6 +82,8 @@ pub struct GameFrameEffects {
     pub bloom: Vec4,
     pub blur: Vec4,
     pub fade: Vec4,
+    /// da_blurdesaturate, behind a full-screen screen (the book frame): x how far it has faded in, 0 to 1.
+    pub book: Vec4,
 }
 
 impl GameFrameEffects {
@@ -137,13 +139,16 @@ fn keep_time(time: Res<Time>, mut cameras: Query<&mut GameFrameEffects>) {
 }
 
 /// The passes, by the shader's entry point.
-const PASSES: [&str; 6] = [
+const PASSES: [&str; 9] = [
     "bloom_mask",
     "bloom_hblur",
     "bloom_vblur",
+    "book_hblur",
+    "book_vblur",
     "bloom_comp",
     "fade_radial",
     "fade_distort",
+    "book_comp",
 ];
 
 /// The half-size targets' format: the game's A8R8G8B8, holding gamma values as stored.
@@ -204,7 +209,7 @@ fn prepare_pipelines(
     for view in &views {
         let frame = view.main_texture_format();
         for (i, pass) in PASSES.into_iter().enumerate() {
-            let format = if i < 3 { HALF } else { frame };
+            let format = if i < 5 { HALF } else { frame };
             if pipelines.ids.contains_key(&(pass, format)) {
                 continue;
             }
@@ -330,6 +335,22 @@ fn frame_effects(
         let main = target.main_texture_view().clone();
         run(&mut ctx, m, &main, &main, light);
         run(&mut ctx, h, light, light, down);
+        run(&mut ctx, v, down, down, light);
+        let write = target.post_process_write();
+        run(&mut ctx, c, write.source, light, write.destination);
+    }
+    // da_blurdesaturate: the frame blurred along x into a half-size target and along y back, then the frame lerped toward its
+    // desaturated blur by how far the effect has faded in.
+    if effects.book.x > 0.0
+        && let (Some(h), Some(v), Some(c)) = (
+            pipeline("book_hblur", HALF),
+            pipeline("book_vblur", HALF),
+            pipeline("book_comp", frame),
+        )
+    {
+        let (light, down) = (&half.light_mask.default_view, &half.downsampled.default_view);
+        let main = target.main_texture_view().clone();
+        run(&mut ctx, h, &main, &main, down);
         run(&mut ctx, v, down, down, light);
         let write = target.post_process_write();
         run(&mut ctx, c, write.source, light, write.destination);
