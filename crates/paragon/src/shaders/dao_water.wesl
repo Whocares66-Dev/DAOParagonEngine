@@ -15,8 +15,7 @@
 //
 // Departures, marked: the vertex shader's work is done per pixel (it is smooth over a triangle);
 // its model-space position (the atan term, a factor of cos(1e-7 (1 - x^2 - y^2)), near 1) is
-// taken from the world's; the vertex colour is a uniform (the water's meshes carry none, which
-// Direct3D reads as (0, 0, 0, 1)); the cube is the level's nearest probe's, as Static1's.
+// taken from the world's; the cube is the level's nearest probe's, as Static1's.
 // Not yet: the second render target (oC1, the depth for depth of field).
 
 import bevy_pbr::render::forward_io::VertexOutput;
@@ -31,7 +30,7 @@ struct DaoWater {
                                   // y reflection multiplier, z highlight power, w alpha power
     fog_colour: vec4<f32>,        // mml_vFogParams[0]: rgb
     water_fog: vec4<f32>,         // mml_vWaterFogParams: x the density, y the least kept
-    vertex_colour: vec4<f32>,     // v1 of the vertex shader
+    vertex_colour: vec4<f32>,     // v1 where the mesh has no colour: Direct3D's (0, 0, 0, 1)
     variant: vec4<f32>,           // x 1 Water0 (a highlight), 0 Water0NoSpec
 };
 
@@ -89,7 +88,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let hg = pow(max(c12.x - c12.y * theta, 1e-6), 1.5);
     let scatter = (c15.xyz * (0.5 * theta * theta + 2.0) + c14.xyz / hg) / max(beta, vec3<f32>(1e-12));
     let body = (vec3<f32>(1.0) - extinction) * scatter * vec3<f32>(c13.w, c14.w, c15.w);
-    let v1 = vec4<f32>(body, 1.0) * material.vertex_colour;
+    // COLOR0: the mesh's own (rgb the water's tint, w a per-vertex shore and depth value).
+    var vertex_colour = material.vertex_colour;
+    @if(VERTEX_COLORS)
+    vertex_colour = in.color;
+    let v1 = vec4<f32>(body, 1.0) * vertex_colour;
 
     // The normal: the three copies weighted about (0, 0, 3), normalised, and flattened by sqrt(alpha).
     var sum = material.psh[0].x * unpack(uv0) + vec3<f32>(0.0, 0.0, 1.0);
@@ -123,5 +126,6 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     let kept = max(fog_kept, material.water_fog.y);
     colour = kept * (colour - material.fog_colour.rgb) + material.fog_colour.rgb;
-    return vec4<f32>(gamma_to_linear(colour), alpha);
+    // The game's 8-bit target clamped the alpha; a float target must (elgara-agent).
+    return vec4<f32>(gamma_to_linear(colour), saturate(alpha));
 }

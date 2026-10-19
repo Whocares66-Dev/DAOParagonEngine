@@ -63,6 +63,8 @@ pub struct AreaLook {
     pub sky: Option<crate::material::DaoSkyParams>,
     /// The sky constants the water reads (mml_vSkyParams), whether or not the level has a dome.
     pub water_sky: crate::material::DaoSkyParams,
+    /// mml_vWaterFogParams: x the density, y the least kept.
+    pub water_fog: Vec4,
     /// The frame effects before the grade (da_bloom, da_fade), for the vanilla path.
     pub frame: Option<crate::frame::GameFrameEffects>,
 }

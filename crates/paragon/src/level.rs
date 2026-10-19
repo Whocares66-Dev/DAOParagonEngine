@@ -328,14 +328,14 @@ impl Loader<'_> {
 
     /// One chunk of a mesh file as a Bevy mesh (positions, normals, tangents, both texture
     /// coordinates), with its box.
-    fn chunk(&mut self, mesh_file: &str, chunk: &str) -> Option<(Handle<Mesh>, Vec3, Vec3)> {
+    fn chunk(&mut self, mesh_file: &str, chunk: &str, colours: bool) -> Option<(Handle<Mesh>, Vec3, Vec3)> {
         let key = (mesh_file.to_ascii_lowercase(), chunk.to_ascii_lowercase());
         if let Some(found) = self.cache.chunks.get(&key) {
             return found.clone();
         }
         let built = self.mesh_file(mesh_file).and_then(|file| {
             let at = (0..file.chunk_count()).find(|&c| file.chunk_name(c).eq_ignore_ascii_case(chunk))?;
-            build_chunk(&file, at).map(|(mesh, low, high)| (self.meshes.add(mesh), low, high))
+            build_chunk(&file, at, colours).map(|(mesh, low, high)| (self.meshes.add(mesh), low, high))
         });
         if built.is_none() {
             self.cache.missing.push(format!("{mesh_file}: chunk {chunk}"));
@@ -416,6 +416,13 @@ impl Loader<'_> {
         };
         self.cache.objects.insert(key.to_owned(), object.clone());
         object
+    }
+
+    /// Whether a material object is Water.mat's.
+    fn is_water(&mut self, name: &str) -> bool {
+        let lower = name.to_ascii_lowercase();
+        let key = lower.strip_suffix(".mao").unwrap_or(&lower).to_owned();
+        self.object(&key).is_some_and(|o| o.definition == "water.mat")
     }
 
     /// A mesh node's materials, both paths'.
@@ -1008,8 +1015,7 @@ impl Loader<'_> {
             psh: [psh[0], psh[1]],
             vertex_colour: Vec4::new(0.0, 0.0, 0.0, 1.0),
             variant: Vec4::new(f32::from(object.pixel_shader == "water0.psh"), 0.0, 0.0, 0.0),
-            // mml_vWaterFogParams is not read anywhere yet (a question for lib-agent-2): until it
-            // is, the area's own fog stands in, as the other surfaces take it, and no floor.
+            // mml_vWaterFogParams, the area's (area_look): none where the level has no fog.
             water_fog: Vec4::new(0.0, 1.0, 0.0, 0.0),
             ..default()
         };
@@ -1017,9 +1023,9 @@ impl Loader<'_> {
             params.sun_direction = direction.normalize_or_zero().extend(1.0);
             params.sun_color = colour.extend(1.0);
         }
-        if let Some((colour, intensity, cap)) = self.look.fog {
-            params.fog_colour = colour.extend(intensity * intensity);
-            params.water_fog = Vec4::new(intensity * intensity, 1.0 - cap, 0.0, 0.0);
+        if let Some((colour, _, _)) = self.look.fog {
+            params.fog_colour = colour.extend(1.0);
+            params.water_fog = self.look.water_fog;
         }
         let normal_map = object
             .texture("mat_tnormalmap")
@@ -1145,7 +1151,7 @@ fn directions(file: &daolib_sys::Mesh, chunk: u32, usage: Usage) -> Option<Vec<V
     )
 }
 
-fn build_chunk(file: &daolib_sys::Mesh, chunk: u32) -> Option<(Mesh, Vec3, Vec3)> {
+fn build_chunk(file: &daolib_sys::Mesh, chunk: u32, colours: bool) -> Option<(Mesh, Vec3, Vec3)> {
     let positions: Vec<[f32; 3]> = file
         .floats(chunk, Usage::Position, 0)?
         .iter()
@@ -1199,6 +1205,12 @@ fn build_chunk(file: &daolib_sys::Mesh, chunk: u32) -> Option<(Mesh, Vec3, Vec3)
             .collect(),
     };
     mesh.insert_attribute(Mesh::ATTRIBUTE_TANGENT, tangents);
+
+    // COLOR0, for a water plane only (its shader reads it: rgb the tint, w the shore and depth
+    // value, beyond 0..1); Bevy's own materials would multiply the diffuse by it.
+    if colours && let Some(colour) = file.floats(chunk, Usage::Color, 0) {
+        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colour);
+    }
 
     // A skinned chunk's bones: its blend indices count in its mesh node's list of bones used
     // (core's MeshRef::bones_used), which is the order of the joints its SkinnedMesh is given.
@@ -1372,6 +1384,14 @@ fn area_look(layout: &LevelLayout) -> AreaLook {
         .effect("da_bloom")
         .and_then(|e| e.parameter("GlowIntensity"))
         .unwrap_or(0.0);
+    // mml_vWaterFogParams (lib-agent-2, 0x005D03A0): AtmoFogWaterIntensity squared and one less
+    // AtmoFogWaterCap, each the plain fog's where the file lacks it.
+    let first = |name: &str| layout.atmosphere(name).and_then(|v| v.first().copied());
+    let water_intensity = first("AtmoFogWaterIntensity")
+        .or_else(|| first("AtmoFogIntensity"))
+        .unwrap_or(0.0);
+    let water_cap = first("AtmoFogWaterCap").or_else(|| first("AtmoFogCap")).unwrap_or(1.0);
+    let water_fog = Vec4::new(water_intensity * water_intensity, 1.0 - water_cap, 0.0, 0.0);
     let atmosphere = |name: &str| layout.atmosphere(name).map(<[f32]>::to_vec);
     let water_sky = crate::material::sky_params(&atmosphere, Vec3::from_array(layout.sun_direction));
     let sky = (!layout.sky_dome.is_empty()).then(|| {
@@ -1384,6 +1404,7 @@ fn area_look(layout: &LevelLayout) -> AreaLook {
         glow,
         sky,
         water_sky,
+        water_fog,
         frame: crate::frame::GameFrameEffects::of_layout(layout),
     }
 }
@@ -1680,7 +1701,10 @@ pub fn spawn_level(
                     ChildOf(parent),
                 ));
                 if let Some(mesh) = &node.mesh
-                    && let Some((handle, low, high)) = loader.chunk(&mesh_file, &mesh.chunk)
+                    && let Some((handle, low, high)) = {
+                        let colours = loader.is_water(&mesh.material);
+                        loader.chunk(&mesh_file, &mesh.chunk, colours)
+                    }
                 {
                     drawn += 1;
                     let centre = matrix.transform_point3((low + high) * 0.5);
@@ -1976,7 +2000,7 @@ fn spawn_model_tree(
     let mut drawn = 0;
     for (i, node) in nodes.iter().enumerate() {
         let Some(mesh) = &node.mesh else { continue };
-        let Some((mut handle, _, _)) = loader.chunk(&mesh_file, &mesh.chunk) else {
+        let Some((mut handle, _, _)) = loader.chunk(&mesh_file, &mesh.chunk, false) else {
             continue;
         };
         // The morph's places for this mesh node, where they fit its chunk.
