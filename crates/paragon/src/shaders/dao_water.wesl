@@ -122,7 +122,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let highlight = select(0.0, max(dot(n, h), 0.0), n_dot_l >= 0.0);
         mirrored = (pow(highlight, material.psh[1].z) * material.sun_color.rgb + cube) * material.psh[1].y;
     }
-    var colour = saturate(alpha * (mirrored - diffuse) + diffuse);
+    // Mixed by the Fresnel term, not the alpha (mad_sat r0.xyz, r0.x: r0.x is the cmp's): the
+    // alpha's floor, the vertex alpha to a power, runs far past 1 in deep water.
+    var colour = saturate(fresnel * (mirrored - diffuse) + diffuse);
 
     let kept = max(fog_kept, material.water_fog.y);
     colour = kept * (colour - material.fog_colour.rgb) + material.fog_colour.rgb;
