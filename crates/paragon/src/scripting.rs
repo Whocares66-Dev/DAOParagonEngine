@@ -1411,7 +1411,7 @@ fn carry_out(
             }
             match grid
                 .as_ref()
-                .and_then(|g| g.0.find_path(at.translation.truncate(), to.truncate()))
+                .and_then(|g| find_route(&mut world.0, g, object.0, at.translation.truncate(), to.truncate()))
             {
                 Some(path) if path.len() >= 2 => {
                     walker.path = path;
@@ -1597,10 +1597,9 @@ fn carry_out(
             }
             let path = grid.as_ref().and_then(|g| {
                 if placeable {
-                    let goal = g.0.nearest_walkable(there.0.truncate(), 3.0)?;
-                    g.0.find_path(here.truncate(), goal)
+                    find_route(&mut world.0, g, object.0, here.truncate(), there.0.truncate())
                 } else {
-                    g.0.find_path(here.truncate(), there.0.truncate())
+                    find_route(&mut world.0, g, object.0, here.truncate(), there.0.truncate())
                         .map(|p| within(p, there.0.truncate(), TALK_REACH))
                 }
             });
@@ -1676,7 +1675,10 @@ fn carry_out(
             let mut from = here;
             let mut whole = true;
             for goal in goals {
-                match grid.as_ref().and_then(|g| g.0.find_path(from, goal)) {
+                match grid
+                    .as_ref()
+                    .and_then(|g| find_route(&mut world.0, g, object.0, from, goal))
+                {
                     Some(leg) => {
                         path.extend(leg.into_iter().skip(usize::from(!path.is_empty())));
                         from = goal;
@@ -1699,8 +1701,8 @@ fn carry_out(
         // A use of an object (CommandUseObject, a click on a placeable), as lib-agent-2 read the
         // engine (sub-actions 4 and 21): a walk to beside it, then EVENT_TYPE_USE queued to it, the
         // user its creator, int 0 whether the user is on its front side; no animation, and the
-        // command done once USE is queued. Stand-ins: the user walks to the walkable ground nearest
-        // the placeable, not its melee-ring spot by its walk-grid patch; neither line of sight nor
+        // command done once USE is queued. Stand-ins: the user walks to the placeable's own spot, its goal taken by RequestPath to the nearest free ground within 2 m
+        // back toward the user (0x0073E7F0), not its melee-ring spot by its walk-grid patch; neither line of sight nor
         // the state's actions are checked.
         if command.kind == USE_OBJECT {
             let Some(target) = command.objects.first().copied() else {
@@ -1723,11 +1725,10 @@ fn carry_out(
                 world.0.complete(object.0, SUCCESSFUL);
                 continue;
             }
-            // To the walkable ground nearest it (a placeable stands on cells of its own).
-            let path = grid.as_ref().and_then(|g| {
-                let goal = g.0.nearest_walkable(there.truncate(), 3.0)?;
-                g.0.find_path(here.truncate(), goal)
-            });
+            // To its spot; RequestPath takes a goal on its cells of its own to free ground (a placeable stands on them).
+            let path = grid
+                .as_ref()
+                .and_then(|g| find_route(&mut world.0, g, object.0, here.truncate(), there.truncate()));
             match path {
                 Some(path) if path.len() >= 2 => {
                     walker.path = path;
@@ -1763,15 +1764,14 @@ fn carry_out(
             let away = command.floats.get(4).copied().unwrap_or(0.0);
             let path = grid.as_ref().and_then(|g| {
                 if placeable {
-                    let goal = g.0.nearest_walkable(there, 3.0)?;
-                    g.0.find_path(here, goal)
+                    find_route(&mut world.0, g, object.0, here, there)
                 } else if away > 0.0 {
                     let d = (here - there).normalize_or(Vec2::X);
-                    g.0.find_path(here, here + d * away)
+                    find_route(&mut world.0, g, object.0, here, here + d * away)
                 } else if here.distance(there) <= range {
                     Some(vec![at.translation])
                 } else {
-                    g.0.find_path(here, there).map(|p| within(p, there, range))
+                    find_route(&mut world.0, g, object.0, here, there).map(|p| within(p, there, range))
                 }
             });
             match path {
@@ -1820,7 +1820,7 @@ fn carry_out(
             }
             let path = grid
                 .as_ref()
-                .and_then(|g| g.0.find_path(at.translation.truncate(), target.truncate()));
+                .and_then(|g| find_route(&mut world.0, g, object.0, at.translation.truncate(), target.truncate()));
             match path {
                 Some(path) if path.len() >= 2 => {
                     walker.path = path;
@@ -1980,15 +1980,41 @@ fn goal_moved(goal: Option<Vec2>, here: Vec2, now: Vec2, melee: bool) -> bool {
     }
 }
 
-/// Whether a point may be a place on a melee ring: the ground it is on and the cells about it walkable
-/// (the exe's fit test, 0x007CB0E0: ground under a 60 degree slope, no cell about it unwalkable or
-/// stamped; the slope is not tested). Any point where the level has no walk grid.
+/// Whether a point may be a place on a melee ring (the exe's fit test, 0x007CB0E0: ground under a 60 degree
+/// slope, and no cell about it unwalkable or under a creature's stamp: IsFree 0x00A46FC0 with stamps counted,
+/// `WalkGrid::is_free_with`; the slope is not tested). Any point where the level has no walk grid.
 fn ring_fits(grid: Option<&crate::walk::Grid>, p: [f32; 2]) -> bool {
     let Some(g) = grid else {
         return true;
     };
-    let (row, column) = g.0.cell_of(Vec2::from_array(p));
-    (-1..=1).all(|dr| (-1..=1).all(|dc| g.0.walkable(row + dr, column + dc)))
+    g.0.is_free_with(
+        Vec2::from_array(p),
+        crate::walkgrid::Mover::default().size * 0.5,
+        true,
+        false,
+    )
+}
+
+/// A path for a creature, RequestPath's ends included (`WalkGrid::find_route`, 0x0073EA80): a start that was not
+/// free and was moved by NearestFree puts the creature there, as SetPosition does (the script world's `placed`,
+/// applied to its drawn place in the next frame by `places_to_world`).
+fn find_route(
+    world: &mut paragon_script::World,
+    grid: &crate::walk::Grid,
+    object: u32,
+    from: Vec2,
+    to: Vec2,
+) -> Option<Vec<Vec3>> {
+    let route = grid.0.find_route(from, to, crate::walkgrid::Mover::default())?;
+    if let Some(start) = route.moved_start {
+        if let Some(o) = world.get_mut(object) {
+            o.position = [start.x, start.y, route.points[0].z];
+        }
+        if !world.placed.contains(&object) {
+            world.placed.push(object);
+        }
+    }
+    Some(route.points)
 }
 
 /// The attacker's place on the target's melee ring, asked and claimed (`MeleeRingSpot`): none where
@@ -2141,7 +2167,9 @@ impl Attacking<'_> {
             let walked = body.walker.next >= body.walker.path.len();
             let moved = goal_moved(state.goal, here.truncate(), place, true);
             if walked || moved {
-                let path = self.grid.and_then(|g| g.0.find_path(here.truncate(), place));
+                let path = self
+                    .grid
+                    .and_then(|g| find_route(&mut self.world.0, g, object, here.truncate(), place));
                 match path {
                     Some(path) if path.len() >= 2 => {
                         if state.goal.is_none()
@@ -2622,7 +2650,10 @@ impl Abilities<'_> {
             let walked = body.walker.next >= body.walker.path.len();
             let moved = goal_moved(state.goal, here.truncate(), goal, state.melee);
             if walked || moved {
-                match self.grid.and_then(|g| g.0.find_path(here.truncate(), goal)) {
+                match self
+                    .grid
+                    .and_then(|g| find_route(&mut self.world.0, g, object, here.truncate(), goal))
+                {
                     Some(path) if path.len() >= 2 => {
                         if state.goal.is_none()
                             && let Some((walk, rate)) = body.performer.as_ref().and_then(|p| p.walk)

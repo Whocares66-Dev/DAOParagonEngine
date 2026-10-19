@@ -21,34 +21,20 @@ use crate::level::{Player, Walker};
 use crate::scripting::{ScriptObject, ScriptWorld};
 use bevy::prelude::*;
 
-/// The step back toward the leader a slot's ground is looked for at, metres.
-const STEP: f32 = 0.25;
-
-/// A formation spot on free ground (`paragon_script::Ground`): the engine's cleanup takes the
-/// nearest free cell within 2 m back toward the leader (0x0073E7F0) and makes no reachability
-/// test, its mover then finding a way (the arrival adds a straight-walk test, 0xA626F0); this
-/// host's mover fails a move it finds no way for, so the spot is stepped back toward the leader,
-/// 0.25 m at a time, to the first walkable point with a straight walkable line to the leader, the
-/// leader's own place at the last. On the grid's height. A departure for the walk (the straight
-/// line and the reach past 2 m are the arrival's), kept until the walk grid answers what the
-/// engine's IsFree does.
+/// A formation spot on free ground (`paragon_script::Ground`): the engine's cleanup takes the spot if it is free (IsFree
+/// 0x00A46FC0, `WalkGrid::is_free`), else the nearest free ground within 2 m back toward the leader (NearestFree
+/// 0x0073E7F0, `WalkGrid::nearest_free`), and makes no reachability test: its mover then finds a way, as
+/// `WalkGrid::find_route` does for this host's (RequestPath's ends). None where nothing is free within 2 m. On
+/// the grid's height.
 pub fn free_toward(grid: &crate::walkgrid::WalkGrid, spot: [f32; 3], toward: [f32; 3]) -> Option<[f32; 3]> {
     let (from, to) = (Vec2::new(spot[0], spot[1]), Vec2::new(toward[0], toward[1]));
-    let walkable = |p: Vec2| {
-        let (row, column) = grid.cell_of(p);
-        grid.walkable(row, column)
+    let mover = crate::walkgrid::Mover::default();
+    let at = if grid.is_free(from, mover.size) {
+        from
+    } else {
+        grid.nearest_free(from, to - from, crate::walkgrid::GOAL_REACH, mover)?
     };
-    let straight = |p: Vec2| {
-        let n = (p.distance(to) / (grid.cell * 0.5)).ceil().max(1.0) as usize;
-        (0..=n).all(|i| walkable(p.lerp(to, i as f32 / n as f32)))
-    };
-    let length = from.distance(to);
-    let steps = (length / STEP).ceil() as usize;
-    let at = (0..=steps)
-        .map(|i| from.lerp(to, (i as f32 * STEP / length.max(1e-3)).min(1.0)))
-        .find(|&p| walkable(p) && straight(p))?;
-    let (row, column) = grid.cell_of(at);
-    Some([at.x, at.y, grid.height(row, column)])
+    Some([at.x, at.y, grid.ground(at)])
 }
 
 pub struct FollowPlugin;

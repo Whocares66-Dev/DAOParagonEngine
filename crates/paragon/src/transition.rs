@@ -134,9 +134,11 @@ fn change_area(world: &mut World) {
     // The party's other members come along (followers outside it too), each at its slot of the
     // engine's formation about the waypoint (lib-agent-2's reading of 0x006C73C0): slot k is the
     // member's place in the party less one, its offset (x right, y forward, metres) turned to the
-    // waypoint's facing, on the nearest walkable ground within 2 m; all facing the waypoint's way;
+    // waypoint's facing, at the nearest safe place within 20 m (GetSafeLocation 0x0073E370 as 0x006C73C0 calls it: the spot
+    // if it is free, else square rings about it by half a cell, a line from the spot to the place asked; the creature
+    // check and the physics rays are not ported); all facing the waypoint's way;
     // their commands dropped (draw_made draws them in the new area). Not yet: the side swap by the
-    // party's flag, the walk test to the leader and GetSafeLocation's search.
+    // party's flag and the walk test to the leader.
     const FORMATION: [(f32, f32); 11] = [
         (-1.0, -0.5),
         (1.0, -0.5),
@@ -187,7 +189,13 @@ fn change_area(world: &mut World) {
                 let (x, y) = FORMATION[slot.min(FORMATION.len() - 1)];
                 let mut spot = at + right * x + ahead * y;
                 if let Some(grid) = &grid
-                    && let Some(ground) = grid.nearest_walkable(spot.truncate(), 2.0)
+                    && let Some(ground) = grid.get_safe_location(
+                        spot.truncate(),
+                        0.0,
+                        crate::walkgrid::ARRIVAL_REACH,
+                        crate::walkgrid::Mover::default(),
+                        true,
+                    )
                 {
                     let (row, column) = grid.cell_of(ground);
                     spot = ground.extend(grid.height(row, column));
