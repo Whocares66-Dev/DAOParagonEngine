@@ -417,6 +417,25 @@ mod tests {
     }
 
     #[test]
+    fn nothing_is_perceived_while_loading_or_in_a_cutscene_and_all_of_it_after() {
+        // An area's load (mode 9) and a cutscene (5) perceive nothing (DAOLib dev/COMBAT.md: the
+        // update runs only for GameModeExplore and GameModeCombat), so what the party and a hostile
+        // already stand in sight of at the end of an opening cutscene (the Tower of Ishal's ogre,
+        // #82) is announced when the game goes back to exploring, as the first sighting.
+        let (mut w, _, me, foe) = setup(1, [5.0, 0.0, 0.0]);
+        for mode in [9, 5] {
+            w.interface.game_mode = mode;
+            perceive(&mut w, SEE);
+            assert!(events(&mut w).is_empty());
+            assert!(!perceives(&w, me, foe));
+        }
+        w.interface.game_mode = GM_EXPLORE;
+        perceive(&mut w, SEE);
+        assert_eq!(events(&mut w).len(), 2);
+        assert!(perceives(&w, me, foe) && perceives(&w, foe, me));
+    }
+
+    #[test]
     fn stealthed_hostile_not_added_friend_is() {
         let (mut w, _, me, foe) = setup(1, [5.0, 0.0, 0.0]);
         w.get_mut(foe).unwrap().state.insert("stealth", 1);

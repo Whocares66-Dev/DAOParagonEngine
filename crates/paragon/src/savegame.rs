@@ -693,7 +693,8 @@ pub fn leave_area(world: &mut bevy::ecs::world::World) -> Option<String> {
             .unwrap_or_default()
     };
     let mut tree = world.remove_resource::<SaveTree>().unwrap_or_default();
-    let tag = {
+    // The tree goes back whatever the outcome: a new game's first transition leaves no area (the hero is in none).
+    let tag = (|| {
         let mut script = world.resource_mut::<crate::scripting::ScriptWorld>();
         let w = &mut script.0;
         let area = w.get(w.hero()).map(|h| h.area)?;
@@ -731,10 +732,10 @@ pub fn leave_area(world: &mut bevy::ecs::world::World) -> Option<String> {
             "area {tag} left: {created} creatures and {placeables} placeables written to the save tree, {} objects let go",
             count
         );
-        tag
-    };
+        Some(tag)
+    })();
     world.insert_resource(tree);
-    Some(tag)
+    tag
 }
 
 /// What the save tree kept of the area object, put on the object made for it: its variables over the
@@ -742,4 +743,20 @@ pub fn leave_area(world: &mut bevy::ecs::world::World) -> Option<String> {
 pub fn apply_area_state(a: &mut paragon_script::Object, vars: &[Var], effects: &[SavedEffect], now: f64) {
     set_vars(&mut a.locals, vars);
     a.effects = effects.iter().map(|e| effect_of(e, now)).collect();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A new game's first transition leaves no area (the hero is in none): the save tree must still be there for the
+    /// area entered to read.
+    #[test]
+    fn leaving_no_area_keeps_the_save_tree() {
+        let mut world = bevy::ecs::world::World::new();
+        world.init_resource::<crate::scripting::ScriptWorld>();
+        world.init_resource::<SaveTree>();
+        assert_eq!(leave_area(&mut world), None);
+        assert!(world.get_resource::<SaveTree>().is_some());
+    }
 }
