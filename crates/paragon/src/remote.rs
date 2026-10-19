@@ -800,11 +800,15 @@ fn object_json(world: &World, id: u32) -> Value {
             .map(|(slot, i)| (slot.to_string(), json!({ "id": i, "template": script.get(*i).map(|i| &i.resref) })))
             .collect::<serde_json::Map<_, _>>(),
         "weaponSets": o.weapon_sets.iter().map(|((set, slot), i)| json!([set, slot, i])).collect::<Vec<_>>(),
-        "inventory": o
-            .inventory
+        // A member of the party pool's backpack is the party's (`World::pack_of`), its purse too.
+        "inventory": script
+            .backpack(o.id)
             .iter()
             .map(|i| json!({ "id": i, "template": script.get(*i).map(|i| &i.resref) }))
             .collect::<Vec<_>>(),
+        "money": script.get(script.pack_of(o.id)).and_then(|p| p.state.get("money")).copied().unwrap_or(0),
+        "maxInventory": script.max_slots(o.id),
+        "sharedInventory": script.pack_of(o.id) != o.id,
         "item": o.item.as_ref().map(|i| json!({ "owner": i.owner, "baseItem": i.base_item, "material": i.material, "stack": i.stack })),
         "areaTransition": script.area_transition,
     })
@@ -947,7 +951,7 @@ fn loot(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
             let tags: std::collections::HashMap<u32, String> = container
                 .into_iter()
                 .filter_map(|c| script.0.get(c))
-                .flat_map(|c| c.inventory.iter().copied())
+                .flat_map(|c| script.0.backpack(c.id).iter().copied())
                 .chain(item)
                 .filter_map(|i| Some((i, script.0.get(i)?.tag.clone())))
                 .collect();
@@ -957,7 +961,7 @@ fn loot(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
                         (Some(c), None) => Ok(paragon_script::acquire_all_items(f, to, c)),
                         (c, Some(i)) => {
                             if let Some(c) = c
-                                && !f.world.get(c).is_some_and(|o| o.inventory.contains(&i))
+                                && !f.world.backpack(c).contains(&i)
                             {
                                 return Err(bad("the container does not hold that item"));
                             }

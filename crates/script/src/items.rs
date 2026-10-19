@@ -6,10 +6,12 @@
 //! them off and runs UNEQUIP. A creature's template items come with `LoadItemsFromTemplate` and
 //! `give_template_items`.
 //!
-//! Not yet: an item's own properties (the `.uti`'s PropertiesList, AddItemProperty), the party's
-//! shared inventory (each creature keeps its own backpack; in the exe every member of the party
-//! pool shares the party's, DAOLib dev/script_commands/inventory.md), item visual effects and
-//! heraldry; those take their arguments and do nothing. The party's purse is shared (party.rs).
+//! The party has one inventory (DAOLib dev/script_commands/inventory.md): every member of the party pool's
+//! backpack, plot items and purse are the party object's (`World::pack_of`), held once; equipment stays on
+//! each creature. A creature outside the pool, a placeable and a store keep their own.
+//!
+//! Not yet: an item's own properties (the `.uti`'s PropertiesList, AddItemProperty), item visual
+//! effects and heraldry; those take their arguments and do nothing.
 
 use crate::events::{EventData, Queued};
 use crate::functions::Functions;
@@ -462,20 +464,26 @@ impl Functions<'_> {
         Some(id)
     }
 
-    /// Puts an item in an object's inventory (the backpack), the object its owner.
-    pub(crate) fn put_in(&mut self, owner: u32, item: u32) {
-        let Some(o) = self.world.get_mut(owner) else {
+    /// Puts an item in an object's inventory (the backpack): the party's for a pool member, which then
+    /// is the item's owner (the exe's item +0x4A8 names the inventory's owner); the item takes the
+    /// object's area and place.
+    pub(crate) fn put_in(&mut self, to: u32, item: u32) {
+        let holder = self.world.pack_of(to);
+        let Some(o) = self.world.get_mut(holder) else {
             return;
         };
         if !o.inventory.contains(&item) {
             o.inventory.push(item);
         }
-        let (area, position) = (o.area, o.position);
+        let (area, position) = self
+            .world
+            .get(to)
+            .map_or((OBJECT_INVALID, [0.0; 3]), |o| (o.area, o.position));
         if let Some(o) = self.world.get_mut(item) {
             o.area = area;
             o.position = position;
             if let Some(i) = &mut o.item {
-                i.owner = owner;
+                i.owner = holder;
             }
         }
     }
@@ -538,20 +546,22 @@ impl Functions<'_> {
     /// INVENTORY_ADDED or INVENTORY_REMOVED to an inventory's owner, queued: object 0 the item,
     /// int 0 0 (1 when delivered at once, which nothing here does).
     pub(crate) fn inventory_event(&mut self, kind: i32, owner: u32, item: u32) {
-        if self.world.get(owner).is_none() {
-            return;
+        for owner in self.world.inventory_recipients(owner) {
+            if self.world.get(owner).is_none() {
+                continue;
+            }
+            let mut e = EventData::new(kind);
+            e.creator = owner;
+            e.target = owner;
+            e.objects = vec![item];
+            e.ints = vec![0];
+            let at = self.world.now;
+            self.world.queue(Queued {
+                at,
+                event: e,
+                script: None,
+            });
         }
-        let mut e = EventData::new(kind);
-        e.creator = owner;
-        e.target = owner;
-        e.objects = vec![item];
-        e.ints = vec![0];
-        let at = self.world.now;
-        self.world.queue(Queued {
-            at,
-            event: e,
-            script: None,
-        });
     }
 
     /// Whether an item is two-handed: a bow or crossbow, or a melee weapon or staff only the main
@@ -835,11 +845,9 @@ impl Functions<'_> {
             self.remove_and_destroy(item);
         }
         if replace {
-            let backpack = self
-                .world
-                .get(creature)
-                .map(|o| o.inventory.clone())
-                .unwrap_or_default();
+            // For a member of the party the creature's backpack is the party's (inferred: the exe
+            // clears the Inventory at creature+0xBF0, which for a member is the shared one).
+            let backpack = self.world.backpack(creature).to_vec();
             for item in backpack {
                 self.remove_and_destroy(item);
             }
@@ -921,15 +929,15 @@ impl Functions<'_> {
     /// The items an object holds: equipped (each weapon set's) and in its backpack, by
     /// `GET_ITEMS_OPTION_*`.
     fn held(&self, o: u32, option: i32) -> Vec<u32> {
-        let Some(o) = self.world.get(o) else {
+        let Some(object) = self.world.get(o) else {
             return Vec::new();
         };
         let mut items = Vec::new();
         if option != OPTION_BACKPACK {
-            items.extend(o.equipped.values().chain(o.weapon_sets.values()));
+            items.extend(object.equipped.values().chain(object.weapon_sets.values()));
         }
         if option != OPTION_EQUIPPED {
-            items.extend(&o.inventory);
+            items.extend(self.world.backpack(o));
         }
         items
     }
@@ -996,6 +1004,11 @@ impl Functions<'_> {
     /// An item from one object's inventory into another's (out of its slot if equipped).
     fn move_item(&mut self, item: u32, to: u32) {
         if self.world.get(to).is_none() {
+            return;
+        }
+        // Already in the inventory it goes to (the party's, for two members): nothing moves (inferred,
+        // as `move_into`'s check is the same).
+        if self.item(item).is_some_and(|i| i.owner == self.world.pack_of(to)) {
             return;
         }
         let (from, slot) = self.detach(item);
@@ -1153,21 +1166,24 @@ impl Functions<'_> {
         }
         match command {
             404 => {
-                // GetMaxInventorySize (0x0066C2A0, inventory.md): the backpack's size, the party's
-                // (one kept here, for every creature), for OBJECT_INVALID (the player) or a
-                // creature; -1 for anything else.
+                // GetMaxInventorySize (0x0066C2A0, inventory.md): the backpack's size, the party's for a
+                // pool member, for OBJECT_INVALID (the player) or a creature; -1 for anything else.
                 let o = m.pop_object()?;
-                let creature = o == OBJECT_INVALID || self.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature);
-                m.push(Value::Int(if creature { self.world.max_inventory } else { -1 }));
+                let o = if o == OBJECT_INVALID { self.world.hero() } else { o };
+                let creature = self.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature);
+                m.push(Value::Int(if creature { self.world.max_slots(o) } else { -1 }));
             }
             405 => {
                 // SetMaxInventorySize (0x007CA4F0): 1 to 125; OBJECT_INVALID the player, anything
                 // not a creature nothing. Nothing is dropped when the size falls below the count.
                 let size = m.pop_int()?;
                 let o = m.pop_object()?;
-                let creature = o == OBJECT_INVALID || self.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature);
-                if creature {
-                    self.world.max_inventory = size.clamp(1, MAX_INVENTORY);
+                let o = if o == OBJECT_INVALID { self.world.hero() } else { o };
+                if self.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature) {
+                    let pack = self.world.pack_of(o);
+                    if let Some(p) = self.world.get_mut(pack) {
+                        p.state.insert(crate::world::MAX_SLOTS, size.clamp(1, MAX_INVENTORY));
+                    }
                 }
             }
             ITEMS_IN_INVENTORY => {
@@ -1297,16 +1313,15 @@ impl Functions<'_> {
             345 => {
                 // StorePartyInventory (0x00638D10, inventory.md): the party's backpack into a
                 // placeable, each item noted as the party's; plot items, money and what is worn
-                // stay. The party's backpack here is each pool member's own (inferred: the exe's
-                // is one, shared). The placeable is made interactive.
+                // stay. The party's backpack is the one inventory. The placeable is made interactive.
                 let chest = m.pop_object()?;
                 if !self.is_placeable(chest) {
                     return Ok(());
                 }
                 let party = self.world.party();
-                let items: Vec<u32> = crate::party::pool(self.world)
+                let items: Vec<u32> = self
+                    .held(party, OPTION_BACKPACK)
                     .into_iter()
-                    .flat_map(|p| self.held(p, OPTION_BACKPACK))
                     .filter(|&i| self.item(i).is_some_and(|i| !i.plot))
                     .collect();
                 for item in items {
@@ -1347,17 +1362,16 @@ impl Functions<'_> {
             }
             347 => {
                 // RestorePartyInventory (0x00639070, inventory.md): the placeable's items noted
-                // as the party's back into its backpack (the hero's here); what the player added,
+                // as the party's back into its backpack; what the player added,
                 // or a member's stored equipment, stays.
                 let chest = m.pop_object()?;
                 if !self.is_placeable(chest) {
                     return Ok(());
                 }
-                let party = self.world.party() as i32;
-                let hero = self.world.hero();
-                for item in self.stored_in(chest, party) {
+                let party = self.world.party();
+                for item in self.stored_in(chest, party as i32) {
                     self.detach(item);
-                    self.put_in(hero, item);
+                    self.put_in(party, item);
                 }
             }
             348 => {
@@ -1515,7 +1529,7 @@ mod tests {
             machine.stack(),
             [Value::Int(80), Value::Int(0), Value::Object(OBJECT_INVALID)]
         );
-        assert_eq!(world.max_inventory, 80);
+        assert_eq!(world.max_slots(hero), 80);
     }
 
     #[test]
@@ -1922,13 +1936,134 @@ mod tests {
         call(&mut w, &data, c, 349, &[O(other), O(chest), O(sword)]);
         assert!(w.get(chest).unwrap().inventory.contains(&sword));
         assert!(w.get(c).unwrap().inventory.is_empty());
-        // SetMaxInventorySize: 1 to 125; not for a placeable.
+        // SetMaxInventorySize: 1 to 125; a creature outside the pool sets its own backpack's, OBJECT_INVALID
+        // the party's (the hero's); not for a placeable.
+        let hero = w.hero();
         call(&mut w, &data, c, 405, &[I(500), O(c)]);
-        assert_eq!(w.max_inventory, 125);
+        assert_eq!((w.max_slots(c), w.max_slots(hero)), (125, 96));
         call(&mut w, &data, c, 405, &[I(-4), O(OBJECT_INVALID)]);
-        assert_eq!(w.max_inventory, 1);
+        assert_eq!((w.max_slots(c), w.max_slots(hero)), (125, 1));
         call(&mut w, &data, c, 405, &[I(60), O(chest)]);
-        assert_eq!(w.max_inventory, 1);
+        assert_eq!(w.max_slots(chest), 96);
+    }
+
+    /// A pool member's items listed (GetItemsInInventory, option 0 the backpack, 2 the equipment).
+    fn listed(w: &mut World, data: &Tables, of: u32, option: i32) -> Vec<Value> {
+        let v = call(w, data, of, ITEMS_IN_INVENTORY, &[O(of), I(option), I(0), s(""), I(0)]);
+        let [Value::Array(_, items)] = &v[..] else {
+            panic!("{v:?}")
+        };
+        items.clone()
+    }
+
+    #[test]
+    fn a_follower_joining_the_pool_moves_its_pack_and_money_into_the_partys() {
+        let data = Tables::new();
+        let mut w = World::default();
+        let (hero, f) = (w.hero(), creature(&mut w));
+        let make = |w: &mut World, who: u32, what: &str| {
+            let v = call(w, &data, hero, 212, &[s(what), O(who), I(1), s(""), I(0), I(1)]);
+            let [O(i)] = v[..] else { panic!() };
+            i
+        };
+        let (mine, spare) = (make(&mut w, hero, "robe"), make(&mut w, f, "shield"));
+        let plot = make(&mut w, f, "sword");
+        w.get_mut(plot).unwrap().item.as_mut().unwrap().plot = true;
+        call(&mut w, &data, hero, 409, &[I(7500), O(hero), I(0)]);
+        call(&mut w, &data, hero, 409, &[I(40), O(f), I(0)]);
+        // Outside the pool, its own pack and purse: the hero does not see them.
+        assert_eq!(
+            (w.get(f).unwrap().inventory.clone(), w.backpack(hero)),
+            (vec![spare, plot], &[mine][..])
+        );
+        assert_eq!(call(&mut w, &data, hero, 408, &[O(hero)]), [I(7500)]);
+        call(&mut w, &data, hero, 706, &[O(f), I(2)]);
+        // Joined: its pack in the party's, its money in the purse, its own Inventory empty.
+        let party = w.party();
+        assert!(w.get(f).unwrap().inventory.is_empty() && w.get(hero).unwrap().inventory.is_empty());
+        assert_eq!(w.get(party).unwrap().inventory, [mine, spare, plot]);
+        assert_eq!(w.get(spare).unwrap().item.as_ref().unwrap().owner, party);
+        assert_eq!(w.get(party).unwrap().state["money"], 7540);
+        assert!(!w.get(f).unwrap().state.contains_key("money"));
+        assert_eq!(call(&mut w, &data, hero, 408, &[O(f)]), [I(7540)]);
+        // Leaving the pool leaves everything with the party (0x006A29A0: a new empty Inventory).
+        call(&mut w, &data, hero, 706, &[O(f), I(0)]);
+        assert_eq!(w.backpack(hero), [mine, spare, plot]);
+        assert!(w.backpack(f).is_empty());
+        assert_eq!(call(&mut w, &data, hero, 408, &[O(f)]), [I(0)]);
+    }
+
+    #[test]
+    fn the_pool_join_merges_stacks_keeps_the_limit_and_events_go_to_the_party_and_the_controlled() {
+        // The join's move (0x006A8C10, lib-agent-2-pinv-events.md): stacks merged, the slot limit kept,
+        // what fits nowhere left in the creature's own list. The shared pack's events go to the party
+        // object, then to the controlled creature (0x006313A0).
+        let data = Tables::new();
+        let mut w = World::default();
+        let (hero, f, party) = (w.hero(), creature(&mut w), w.party());
+        let make = |w: &mut World, who: u32, what: &str, n: i32| {
+            let v = call(w, &data, hero, 212, &[s(what), O(who), I(n), s(""), I(0), I(1)]);
+            let [O(i)] = v[..] else { panic!() };
+            i
+        };
+        let quiver = make(&mut w, hero, "arrows", 5);
+        let (theirs, a, b) = (
+            make(&mut w, f, "arrows", 3),
+            make(&mut w, f, "sword", 1),
+            make(&mut w, f, "shield", 1),
+        );
+        // Room for one more entry: the arrows merge, the sword fits, the shield does not.
+        w.get_mut(party).unwrap().state.insert(crate::world::MAX_SLOTS, 2);
+        call(&mut w, &data, hero, 706, &[O(f), I(2)]);
+        assert_eq!(w.get(party).unwrap().inventory, [quiver, a]);
+        assert_eq!(w.get(quiver).unwrap().item.as_ref().unwrap().stack, 8);
+        assert!(w.get(theirs).is_none_or(|o| o.destroy_at.is_some()));
+        assert_eq!(w.get(f).unwrap().inventory, [b]);
+        // The shared pack's events: the party object, then the controlled creature (the hero).
+        assert_eq!(w.inventory_recipients(f), [party, hero]);
+        assert_eq!(w.inventory_recipients(hero), [party, hero]);
+        let chest = w.add(ObjectType::Placeable, "chest", "", w.module(), [0.0; 3]);
+        assert_eq!(w.inventory_recipients(chest), [chest]);
+    }
+
+    #[test]
+    fn two_members_see_one_backpack_and_keep_their_own_equipment() {
+        let data = Tables::new();
+        let mut w = World::default();
+        let (hero, f) = (w.hero(), creature(&mut w));
+        call(&mut w, &data, hero, 706, &[O(f), I(1)]);
+        let give = |w: &mut World, who: u32, what: &str| {
+            let v = call(w, &data, hero, 212, &[s(what), O(who), I(1), s(""), I(0), I(1)]);
+            let [O(i)] = v[..] else { panic!() };
+            i
+        };
+        // Given to either member: the one backpack.
+        let (robe, boots) = (give(&mut w, hero, "robe"), give(&mut w, f, "boots"));
+        assert_eq!(listed(&mut w, &data, hero, 0), [O(robe), O(boots)]);
+        assert_eq!(listed(&mut w, &data, f, 0), [O(robe), O(boots)]);
+        assert_eq!(call(&mut w, &data, hero, 380, &[O(f), s("robe")]), [I(1)]);
+        assert_eq!(call(&mut w, &data, hero, 675, &[O(f), s("robe")]), [O(robe)]);
+        assert_eq!(call(&mut w, &data, hero, 675, &[O(hero), s("boots")]), [O(boots)]);
+        let party = w.party();
+        assert_eq!(call(&mut w, &data, hero, 675, &[O(party), s("boots")]), [O(boots)]);
+        // The follower wears the boots: off the shared backpack, in its own equipment only.
+        assert_eq!(call(&mut w, &data, hero, 392, &[O(f), O(boots), I(6), I(-1)]), [I(1)]);
+        assert_eq!(listed(&mut w, &data, hero, 0), [O(robe)]);
+        assert_eq!(listed(&mut w, &data, f, 0), [O(robe)]);
+        assert_eq!(listed(&mut w, &data, f, 2), [O(boots)]);
+        assert!(listed(&mut w, &data, hero, 2).is_empty());
+        // CountItemsByTag adds the creature's own equipment to the party's backpack.
+        assert_eq!(call(&mut w, &data, hero, 380, &[O(f), s("boots")]), [I(1)]);
+        assert_eq!(call(&mut w, &data, hero, 380, &[O(hero), s("boots")]), [I(0)]);
+        // Unequipped, it goes back to the shared one; the size is shared too.
+        call(&mut w, &data, hero, 393, &[O(f), O(boots)]);
+        assert_eq!(listed(&mut w, &data, hero, 0), [O(robe), O(boots)]);
+        call(&mut w, &data, hero, 405, &[I(40), O(f)]);
+        assert_eq!(call(&mut w, &data, hero, 404, &[O(hero)]), [I(40)]);
+        assert_eq!(call(&mut w, &data, hero, 404, &[O(OBJECT_INVALID)]), [I(40)]);
+        // MoveItem to the other member: already in the one inventory, nothing moves.
+        call(&mut w, &data, hero, 349, &[O(hero), O(f), O(robe)]);
+        assert_eq!(listed(&mut w, &data, f, 0), [O(robe), O(boots)]);
     }
 
     #[test]
@@ -1954,9 +2089,12 @@ mod tests {
         let spare = make(&mut w, follower, "shield");
         call(&mut w, &data, hero, 392, &[O(follower), O(spare), I(1), I(1)]);
         call(&mut w, &data, hero, 345, &[O(chest)]);
-        let held = |w: &World, o: u32| w.get(o).unwrap().inventory.clone();
+        // One party backpack: the hero's, the follower's and the party's are the same list.
+        let held = |w: &World, o: u32| w.backpack(o).to_vec();
         assert_eq!(held(&w, chest), [carried]);
         assert_eq!(held(&w, hero), [plot]);
+        assert_eq!(held(&w, follower), [plot]);
+        assert_eq!(held(&w, w.party()), [plot]);
         assert_eq!(w.get(chest).unwrap().state["interactive"], 1);
         call(&mut w, &data, hero, 346, &[O(follower), O(chest)]);
         assert_eq!(held(&w, chest).len(), 3);

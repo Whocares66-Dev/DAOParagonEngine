@@ -16,9 +16,10 @@ use crate::functions::Functions;
 use crate::items::{EVENT_INVENTORY_ADDED, EVENT_INVENTORY_REMOVED, EVENT_UNEQUIP};
 use crate::world::ObjectType;
 
-/// A backpack's most entries, stacks counting one each: the base constructor `ListItemLocation`
-/// (0x007CAAE0) sets the attribute at +0x28 to 0x60. Whether the party's backpack is given another value
-/// was not found; a placeable's is taken to be the same (inferred: it is the same class).
+/// A backpack's most entries by default, stacks counting one each: the base constructor `ListItemLocation`
+/// (0x007CAAE0) sets the attribute at +0x28 to 0x60. That attribute is what `can_add` tests
+/// (`World::max_slots`: the party's for a pool member, which `SetMaxInventorySize` changes); a placeable's
+/// is taken to start the same (inferred: it is the same class).
 pub const BACKPACK_MAX: usize = 96;
 
 /// bitm_base row 17, "Money - Copper": an item of StackSize 1,000,000, which an `Inventory` keeps in its
@@ -55,7 +56,7 @@ pub fn acquire_all_items(f: &mut Functions<'_>, receiver: u32, container: u32) -
         return loot;
     }
     // The list is copied first (0x00762E90), the moves made after.
-    let items = f.world.get(container).map(|o| o.inventory.clone()).unwrap_or_default();
+    let items = f.world.backpack(container).to_vec();
     for item in items {
         if f.move_into(item, receiver, true) {
             loot.moved.push(item);
@@ -116,22 +117,24 @@ pub fn fill_body_bag(f: &mut Functions<'_>, bag: u32) {
     }
     let Some(c) = f.world.get(creature) else { return };
     let droppable = |f: &Functions<'_>, i: &u32| f.item(*i).is_some_and(|i| i.droppable);
-    let carried: Vec<u32> = c.inventory.clone();
+    // A pool member's backpack and purse are the party's (inferred: the exe reads +0xBF0 here).
+    let carried: Vec<u32> = f.world.backpack(creature).to_vec();
     let worn: Vec<u32> = c.equipped.values().chain(c.weapon_sets.values()).copied().collect();
     for item in carried.into_iter().chain(worn) {
         if droppable(f, &item) {
             f.move_into(item, bag, false);
         }
     }
+    let purse = f.world.pack_of(creature);
     let money = f
         .world
-        .get(creature)
+        .get(purse)
         .and_then(|c| c.state.get("money"))
         .copied()
         .unwrap_or(0);
     if money > 0 {
         f.create_items(COPPER_ITEM, bag, money, "", true);
-        if let Some(c) = f.world.get_mut(creature) {
+        if let Some(c) = f.world.get_mut(purse) {
             c.state.insert("money", 0);
         }
     }
@@ -147,21 +150,24 @@ impl Functions<'_> {
 
     /// Whether an item takes a place in the backpack: not a plot item (the `Inventory` keeps those apart,
     /// +0x18) nor copper (the money location, +0x28).
-    fn in_backpack(&self, item: u32) -> bool {
+    pub(crate) fn in_backpack(&self, item: u32) -> bool {
         self.item(item).is_some_and(|i| !i.plot && i.base_item != COPPER)
     }
 
     /// The entries of an object's backpack that count against the limit.
-    fn entries(&self, owner: u32) -> usize {
-        let Some(o) = self.world.get(owner) else { return 0 };
-        o.inventory.iter().filter(|&&i| self.in_backpack(i)).count()
+    pub(crate) fn entries(&self, owner: u32) -> usize {
+        self.world
+            .backpack(owner)
+            .iter()
+            .filter(|&&i| self.in_backpack(i))
+            .count()
     }
 
     /// The stack in `to`'s backpack an item merges onto (`FindLocationFor`, 0x00761340, through
     /// `Backpack`'s 0x007CA5E0): the first that holds the same kind of item and has the room. What
     /// `CanStack` (0x00755CB0) tests was not read; here: both stack, the same template, tag, base item
     /// and material, and the two sizes within the base item's StackSize (inferred).
-    fn stack_for(&self, to: u32, item: u32) -> Option<u32> {
+    pub(crate) fn stack_for(&self, to: u32, item: u32) -> Option<u32> {
         if !self.stacks(item) {
             return None;
         }
@@ -169,7 +175,7 @@ impl Functions<'_> {
             return None;
         };
         let most = self.max_stack(item);
-        self.world.get(to)?.inventory.iter().copied().find(|&e| {
+        self.world.backpack(to).iter().copied().find(|&e| {
             e != item
                 && self.stacks(e)
                 && match (self.item(e), self.world.get(e)) {
@@ -189,7 +195,9 @@ impl Functions<'_> {
     /// through; a stack that merges fits; else the entries must be under the limit. (Scripted adds, which
     /// set the flag 0x10 and skip all this, do not come here.)
     fn can_add(&self, to: u32, item: u32) -> bool {
-        !self.in_backpack(item) || self.stack_for(to, item).is_some() || self.entries(to) < BACKPACK_MAX
+        !self.in_backpack(item)
+            || self.stack_for(to, item).is_some()
+            || (self.entries(to) as i32) < self.world.max_slots(to)
     }
 
     /// INVENTORY_ADDED or INVENTORY_REMOVED to an inventory's owner, as 0x00763100 and 0x00763240 raise
@@ -202,16 +210,18 @@ impl Functions<'_> {
             self.inventory_event(kind, owner, item);
             return;
         }
-        if self.world.get(owner).is_none() || self.world.get(item).is_none_or(|i| i.destroy_at.is_some()) {
-            return;
-        }
-        let mut e = EventData::new(kind);
-        e.creator = owner;
-        e.target = owner;
-        e.objects = vec![item];
-        e.ints = vec![1];
-        if let Err(error) = self.run_on_object(owner, e) {
-            self.log.push(format!("event {kind} of {owner}: {error}"));
+        for owner in self.world.inventory_recipients(owner) {
+            if self.world.get(owner).is_none() || self.world.get(item).is_none_or(|i| i.destroy_at.is_some()) {
+                continue;
+            }
+            let mut e = EventData::new(kind);
+            e.creator = owner;
+            e.target = owner;
+            e.objects = vec![item];
+            e.ints = vec![1];
+            if let Err(error) = self.run_on_object(owner, e) {
+                self.log.push(format!("event {kind} of {owner}: {error}"));
+            }
         }
     }
 
@@ -228,7 +238,8 @@ impl Functions<'_> {
         let Some(holder) = self.item(item).map(|i| i.owner) else {
             return false;
         };
-        if holder == to {
+        // Already in the inventory it goes to: the party's, for any pool member.
+        if holder == to || holder == self.world.pack_of(to) {
             return true;
         }
         if !self.can_add(to, item) {
@@ -448,6 +459,51 @@ mod tests {
         let digits = |l: &String| l.chars().filter(char::is_ascii_digit).collect::<String>();
         let seen: Vec<String> = log.iter().map(digits).collect();
         assert_eq!(seen, ["7", "1", "6", "1", "7", "0", "6", "2"], "{log:?}");
+    }
+
+    #[test]
+    fn looting_into_a_member_fills_the_party_backpack_against_its_size() {
+        let mut s = scene();
+        let (hero, chest) = (s.world.hero(), s.chest);
+        let follower = s.world.add(ObjectType::Creature, "f", "f", s.world.module(), [0.0; 3]);
+        s.world.get_mut(hero).unwrap().script = "rec".into();
+        s.world.get_mut(follower).unwrap().state.insert("follower_state", 2);
+        // The hero carries 95 swords, the follower one more: the party's 96, whoever holds them.
+        for _ in 0..BACKPACK_MAX - 1 {
+            s.give(hero, "sword", 1);
+        }
+        s.give(follower, "sword", 1);
+        assert_eq!(s.world.backpack(hero).len(), BACKPACK_MAX);
+        assert_eq!(s.world.backpack(follower).len(), BACKPACK_MAX);
+        assert!(s.world.get(hero).unwrap().inventory.is_empty() && s.world.get(follower).unwrap().inventory.is_empty());
+        let sword = s.give(chest, "sword", 1);
+        let (loot, _) = s.with(|f| acquire_all_items(f, follower, chest));
+        assert_eq!(
+            loot,
+            Loot {
+                moved: vec![],
+                failed: true
+            }
+        );
+        assert_eq!(s.world.get(chest).unwrap().inventory, [sword]);
+        // The size is the party's (+0x28): raised, the same take fits, into the one backpack.
+        let size = BACKPACK_MAX as i32 + 1;
+        s.world
+            .get_mut(s.world.party())
+            .unwrap()
+            .state
+            .insert(crate::world::MAX_SLOTS, size);
+        let (loot, _) = s.with(|f| acquire_all_items(f, hero, chest));
+        assert_eq!(loot.moved, [sword]);
+        assert_eq!(s.world.backpack(follower).len(), BACKPACK_MAX + 1);
+        assert_eq!(
+            s.world.get(sword).unwrap().item.as_ref().unwrap().owner,
+            s.world.party()
+        );
+        // Copper goes to the one purse.
+        let copper = s.give(chest, "gen_im_copper", 30);
+        s.with(|f| acquire_item(f, follower, copper));
+        assert_eq!(s.world.get(s.world.party()).unwrap().state["money"], 30);
     }
 
     #[test]

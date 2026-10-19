@@ -1042,8 +1042,10 @@ fn body_bag(world: &World, creature: u32) -> u32 {
 /// exe's `0x006A90D0`, which counts money and two item lists by a test; that the test is the
 /// droppable flag and the lists the backpack and the equipment is inferred).
 fn has_loot(world: &World, o: &crate::world::Object) -> bool {
-    o.state.get("money").is_some_and(|&m| m > 0)
-        || o.inventory
+    let purse = world.get(world.pack_of(o.id));
+    purse.is_some_and(|p| p.state.get("money").is_some_and(|&m| m > 0))
+        || world
+            .backpack(o.id)
             .iter()
             .chain(o.equipped.values())
             .chain(o.weapon_sets.values())

@@ -425,21 +425,58 @@ impl Functions<'_> {
                 }
             }
         }
-        // A creature joining the pool has its money moved into the party's purse, as its inventory
-        // is replaced by the party's (0x0063A020 to 0x006A8C10: DAOLib dev/script_commands/
-        // items.md, "The party's inventory is one object"); its own items stay its own here (each
-        // creature keeps its own).
+        // A creature joining the pool has its own Inventory replaced by the party's (0x0063A020 to
+        // 0x006A8C10: DAOLib dev/script_commands/inventory.md, "The party's inventory is one object"):
+        // its items moved in (merged into stacks, the slot limit kept: `join_inventory`), its money added
+        // to the purse, and the old Inventory dropped. Leaving the pool (0x0063B8B0, or the creature's
+        // destructor) gives the creature a new empty Inventory of its own (0x006A29A0); the party's and its
+        // items stay as they are (lib-agent-2-pinv-events.md).
         if !was_in_pool && o != hero && in_pool(self.world, o) {
-            let own = self.state(o, "money", 0);
-            if let Some(c) = self.world.get_mut(o) {
-                c.state.remove("money");
-            }
-            let purse = self.state(hero, "money", 0).saturating_add(own);
-            self.set_state(hero, "money", purse);
+            self.join_inventory(o);
         }
         if was_member && !in_party(self.world, o) {
             left_active_party(self.world, o, was_controlled);
         }
+    }
+
+    /// A creature's own backpack and money into the party's (see `set_follower_state`), as the pool
+    /// join's move does (CCCreature 0x006A8C10, lib-agent-2-pinv-events.md): each item merged onto a
+    /// stack of the party's where one takes it, else added while the backpack has room (the limit kept:
+    /// only the global flag 2 is set, so no INVENTORY events and no CanAdd bypass); an item that fits
+    /// nowhere stays in the creature's own list, which the exe deletes with its old Inventory (what
+    /// becomes of those items is not read: kept here, out of reach while it's in the pool).
+    fn join_inventory(&mut self, o: u32) {
+        let party = self.world.party();
+        let (items, money) = match self.world.get_mut(o) {
+            Some(c) => (std::mem::take(&mut c.inventory), c.state.remove("money").unwrap_or(0)),
+            None => return,
+        };
+        let mut kept = Vec::new();
+        for item in items {
+            if let Some(onto) = self.stack_for(party, item) {
+                let stack = self.item(item).map_or(0, |i| i.stack);
+                if let Some(i) = self.item_mut(onto) {
+                    i.stack += stack;
+                }
+                self.world.destroy(item);
+                continue;
+            }
+            if self.in_backpack(item) && (self.entries(party) as i32) >= self.world.max_slots(party) {
+                kept.push(item);
+                continue;
+            }
+            if let Some(p) = self.world.get_mut(party) {
+                p.inventory.push(item);
+            }
+            if let Some(i) = self.item_mut(item) {
+                i.owner = party;
+            }
+        }
+        if let Some(c) = self.world.get_mut(o) {
+            c.inventory = kept;
+        }
+        let purse = self.state(party, "money", 0).saturating_add(money);
+        self.set_state(party, "money", purse);
     }
 
     fn state(&self, o: u32, key: &str, default: i32) -> i32 {
@@ -456,17 +493,10 @@ impl Functions<'_> {
         }
     }
 
-    /// Whose money a creature's is: the hero's (the party's purse) for a member of the party pool,
-    /// else its own; none for anything not a creature.
+    /// Whose money a creature's is: the party's purse (`Inventory`+0x28 of the party object) for a member
+    /// of the party pool, else its own; none for anything not a creature.
     pub(crate) fn purse(&self, o: u32) -> Option<u32> {
-        if !is_creature(self.world, o) {
-            return None;
-        }
-        Some(if pool(self.world).contains(&o) {
-            self.world.hero()
-        } else {
-            o
-        })
+        is_creature(self.world, o).then(|| self.world.pack_of(o))
     }
 
     /// A party function by its number (one `arity` lists).
@@ -474,7 +504,7 @@ impl Functions<'_> {
         match command {
             // Money, a creature's alone, in copper: a member of the party pool's is the party's purse,
             // shared (the exe replaces its inventory with the party's when it joins the pool, its
-            // money moved in: DAOLib dev/script_commands/inventory.md), kept here on the hero;
+            // money moved in: DAOLib dev/script_commands/inventory.md), kept on the party object;
             // SetFollowerState moves a joining creature's own money in. The notice (bNotify) is
             // the interface's.
             408 => {

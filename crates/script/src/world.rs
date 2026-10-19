@@ -11,6 +11,9 @@ use crate::events::{EventData, Queued};
 use crate::value::OBJECT_INVALID;
 
 /// script.ldf's `EVENT_TYPE_GAMEMODE_CHANGE`, raised to the module when the game mode changes.
+/// An inventory owner's state key: its backpack's most slots (`SetMaxInventorySize`, 0x007CA4F0).
+pub(crate) const MAX_SLOTS: &str = "max_inventory";
+
 pub const GAMEMODE_CHANGE: i32 = 60;
 
 /// An object's type, as `GetObjectType` answers it: script.ldf's `OBJECT_TYPE_*`, one bit each.
@@ -147,7 +150,9 @@ pub struct Object {
     /// The weapons of its weapon sets not active, by (set, slot).
     pub weapon_sets: std::collections::BTreeMap<(i32, i32), u32>,
     /// What it holds and has not equipped: a creature's backpack, a placeable's or a store's
-    /// contents, in the order they came.
+    /// contents, in the order they came. A member of the party pool has none of its own: its backpack is
+    /// the party object's (`World::pack_of`); read and write it through `World::backpack` and
+    /// `Functions::put_in`.
     pub inventory: Vec<u32>,
     /// A projectile's own values (effects.rs); none for any other object.
     pub projectile: Option<crate::effects::Projectile>,
@@ -224,9 +229,6 @@ pub struct World {
     pub interface: crate::interface::Interface,
     /// The creatures' melee rings and who holds their places (melee_ring.rs).
     pub melee: crate::melee_ring::Rings,
-    /// The party's inventory slots (`GetMaxInventorySize`): sys_chargen's INVENTORY_SIZE_BASE, 70,
-    /// until a script sets it.
-    pub max_inventory: i32,
     /// The objects destroyed since the host last took them, so it removes what shows them.
     pub destroyed: Vec<u32>,
     /// The area transition a script asked for (`DoAreaTransition`): the area's tag and the
@@ -298,7 +300,6 @@ impl Default for World {
             hostile: HashMap::new(),
             interface: Default::default(),
             melee: Default::default(),
-            max_inventory: 70,
             destroyed: Vec::new(),
             area_transition: None,
             additive_animations: Vec::new(),
@@ -426,6 +427,55 @@ impl World {
 
     pub fn party(&self) -> u32 {
         self.party
+    }
+
+    /// The object that holds a creature's backpack and purse: the party object for a member of the party
+    /// pool (`CCParty`+0x20C, the one `Inventory` the creature's +0xBF0 is replaced with on joining the pool,
+    /// 0x0063A020 to 0x006A8C10: DAOLib dev/script_commands/inventory.md), else the object itself (a
+    /// creature outside the pool, a placeable, a store). The party's `inventory` is its backpack and plot
+    /// items (a plot item's flag sends it to the `Inventory`'s +0x18 location; one list here, told apart by
+    /// the flag), its state "money" the purse (+0x28, copper), its state `MAX_SLOTS` the backpack's +0x28.
+    /// Equipment stays on each creature (+0xBE0).
+    pub fn pack_of(&self, o: u32) -> u32 {
+        if self.get(o).is_some_and(|c| c.kind == ObjectType::Creature) && crate::party::in_pool(self, o) {
+            self.party
+        } else {
+            o
+        }
+    }
+
+    /// What an object's backpack holds, in order: the shared one for a pool member.
+    pub fn backpack(&self, o: u32) -> &[u32] {
+        self.get(self.pack_of(o)).map_or(&[], |p| &p.inventory)
+    }
+
+    /// The backpack's most slots (`GetMaxInventorySize`; the `ListItemLocation` constructor 0x007CAAE0
+    /// gives 0x60 = 96, which a script's `SetMaxInventorySize` changes).
+    pub fn max_slots(&self, o: u32) -> i32 {
+        self.get(self.pack_of(o))
+            .and_then(|p| p.state.get(MAX_SLOTS).copied())
+            .unwrap_or(crate::loot::BACKPACK_MAX as i32)
+    }
+
+    /// Who an inventory's events (INVENTORY_ADDED, INVENTORY_REMOVED) go to. An object's own inventory:
+    /// the object. The party's shared one (CCParty+0x20C, every pool member's +0xBF0): the party object
+    /// first, then the main controlled creature, never the creature that took or gave (the backpack's
+    /// owner id at +4 is the party's; its possessor callbacks 0x006313A0 / 0x00631470 raise the event to
+    /// the party by 0x00763390, then to GetMainControlled 0x005D5CA0 by 0x00763100, unless the global
+    /// flag 2 is set, as a pool join's move sets it; lib-agent-2's reading, 2026-10-19,
+    /// lib-agent-2-pinv-events.md). So player_core's ADDED handler, the one that sends
+    /// CAMPAIGN_ITEM_ACQUIRED, runs on whoever is controlled.
+    pub fn inventory_recipients(&self, o: u32) -> Vec<u32> {
+        let holder = self.pack_of(o);
+        if holder != self.party {
+            return vec![holder];
+        }
+        let mut to = vec![self.party];
+        let controlled = crate::party::controlled(self);
+        if self.get(controlled).is_some() && controlled != self.party {
+            to.push(controlled);
+        }
+        to
     }
 
     /// An object listens to another's events of a type (RegisterEventListener): appended, with no
