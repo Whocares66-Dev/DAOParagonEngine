@@ -201,7 +201,10 @@ fn set_up_cameras(
                 // The game's frame effects, then its own grade, the area's matrix and curve, last.
                 match look.frame {
                     Some(frame) => camera.insert(frame),
-                    None => camera.insert(crate::frame::GameFrameEffects::default()),
+                    None => camera.insert(crate::frame::GameFrameEffects {
+                        book_rows: crate::frame::GameFrameEffects::book_matrix(),
+                        ..default()
+                    }),
                 };
                 match grade.0 {
                     Some(grade) => camera.insert(grade),

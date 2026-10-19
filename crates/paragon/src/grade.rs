@@ -59,7 +59,7 @@ impl FullscreenMaterial for GameGrade {
 /// The matrix HSLMatrix.vsh makes of an area's values: brightness times contrast times the
 /// saturation matrix over Rec. 709's luma (its c4: 0.2125, 0.7154, 0.0721), turned about the grey
 /// axis by the hue; each row's offset half of one less the contrast.
-fn matrix(grade: &AreaGrade) -> [Vec4; 3] {
+pub(crate) fn matrix(grade: &AreaGrade) -> [Vec4; 3] {
     let luma = Vec3::new(0.2125, 0.7154, 0.0721);
     let s = grade.saturation;
     let k = grade.brightness * grade.contrast;

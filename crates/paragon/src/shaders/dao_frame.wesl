@@ -17,6 +17,7 @@ struct GameFrameEffects {
     blur: vec4<f32>,  // HBlurWidth, VBlurWidth
     fade: vec4<f32>,  // BlurStrength, the application's time in seconds, 1 where da_fade runs
     book: vec4<f32>,  // how far da_blurdesaturate has faded in (x)
+    book_rows: array<vec4<f32>, 3>, // HSLMatrixFade's colour matrix, offset in w
 };
 
 @group(0) @binding(0) var source: texture_2d<f32>;   // the frame (BBC) or a half-size target
@@ -114,10 +115,14 @@ fn fade_distort(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     return out(0.5 * rippled + 0.5 * frame_at(in.uv, linear_sampler));
 }
 
-// da_blurdesaturate (lib-agent-2's reading of the book frame's effect: HorizontalBlur.vsh and VerticalBlur.vsh with
-// TwoPassBlur.psh, seven taps weighted 0.05, 0.10, 0.20, 0.30, 0.20, 0.10, 0.05, a step of three full-resolution pixels;
-// the first pass reads the frame into a half-size target, the second blurs that; then HSLMatrixFade lerps the frame toward
-// the blur at saturation 0.5). The fade's in and out times (0.25 s and 1 s) are the host's.
+// da_blurdesaturate, from the game's own listings (DAOElgaraShaders, build/scratch/materials/listings: horizontalblur.vsh.asm,
+// verticalblur.vsh.asm, twopassblur.psh.asm, hslmatrixfade.psh.asm and hslmatrix.vsh.asm, the vanilla compiles). The vertex
+// shaders put seven taps at the pixel -3 to +3 texels, a texel being fBlurWidth over the window's width (or height); the
+// pixel shader weighs them 0.05, 0.10, 0.20, 0.30, 0.20, 0.10, 0.05 (alpha 1). The first pass reads the frame into a
+// half-size target, the second blurs that along y; both texels are three full-resolution pixels (lib-agent-2: the effect's
+// fBlurWidth 3 over the window's size; not read in the listings, which take them as parameters). HSLMatrixFade then gives
+// `original + t * (M * blurred - original)` with M HSLMatrix.vsh's matrix (saturation 0.5, brightness 1, contrast 1,
+// hue 1 degree) and t the fade (0.25 s in, 1 s out: the host's).
 @fragment
 fn book_hblur(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let width = f32(textureDimensions(source).x);
@@ -144,7 +149,10 @@ fn book_vblur(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
 fn book_comp(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let frame = frame_at(in.uv, point_sampler);
     let blurred = textureSample(extra, linear_sampler, in.uv).rgb;
-    let grey = vec3<f32>(dot(blurred, LUMA));
-    let blurred_desaturated = mix(grey, blurred, 0.5);
-    return out(mix(frame, blurred_desaturated, effects.book.x));
+    let m = vec3<f32>(
+        dot(vec4<f32>(blurred, 1.0), effects.book_rows[0]),
+        dot(vec4<f32>(blurred, 1.0), effects.book_rows[1]),
+        dot(vec4<f32>(blurred, 1.0), effects.book_rows[2]),
+    );
+    return out(frame + effects.book.x * (m - frame));
 }

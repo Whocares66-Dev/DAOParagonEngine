@@ -84,12 +84,29 @@ pub struct GameFrameEffects {
     pub fade: Vec4,
     /// da_blurdesaturate, behind a full-screen screen (the book frame): x how far it has faded in, 0 to 1.
     pub book: Vec4,
+    /// HSLMatrixFade's colour matrix (HSLMatrix.vsh's rows, offset in w) at saturation 0.5, brightness 1, contrast 1, hue 1.
+    pub book_rows: [Vec4; 3],
 }
 
 impl GameFrameEffects {
     /// The effects a level's layout runs, none where it runs neither.
+    /// The book frame's matrix: saturation 0.5, brightness and contrast 1, hue 1 degree (lib-agent-2's reading of the
+    /// effect's values, set by GUIBookback).
+    pub fn book_matrix() -> [Vec4; 3] {
+        crate::grade::matrix(&daolib_sys::AreaGrade {
+            curve: String::new(),
+            brightness: 1.0,
+            contrast: 1.0,
+            hue: 1.0,
+            saturation: 0.5,
+        })
+    }
+
     pub fn of_layout(layout: &daolib_sys::LevelLayout) -> Option<Self> {
-        let mut out = Self::default();
+        let mut out = Self {
+            book_rows: Self::book_matrix(),
+            ..Self::default()
+        };
         if let Some(bloom) = layout.effect("da_bloom") {
             let value = |name: &str| bloom.parameter(name).unwrap_or(0.0);
             out.bloom = Vec4::new(value("Brightness"), value("Contrast"), value("GlowIntensity"), 1.0);
