@@ -8,10 +8,11 @@
 //!   0x0067B4D0 true it is 0x24 (placeables and static geometry), and a hit that is not Nonwalkable
 //!   (0x01000000) is the ground; a hit that is, or a miss, takes every hit of the same ray (slot
 //!   0x20) and the one not Nonwalkable whose z is nearest the input z. Where it answers false the
-//!   mask is 0x02000000 (Walkable) and the nearest hit is the ground. What 0x0067B4D0 tests
-//!   (`[chunk manager + 0x7C] == 1`) is not read; INFERRED here: a level whose static shapes have
-//!   walkable ones (the modular interiors' `ColW` floors) is the false case, a terrain level
-//!   (oth000d's meshes at 0x80002020) the true.
+//!   mask is 0x02000000 (Walkable) and the nearest hit is the ground. 0x0067B4D0 tests the level
+//!   layout's ChunkManager +0x7C, the `.arl`'s EnvAreaChunkIsChunk (3122), stored by the layout's
+//!   load 0x005D1290 (lib-agent-2): a chunked (terrain) area such as the Wilds, whose ground is
+//!   static geometry not marked Walkable (0x80002020), takes 0x24; an interior, whose floors are
+//!   Walkable, 0x02000000.
 //! - **A walking creature's z** (0x006B6880 and 0x006B2220, lib-agent-2's reading, %TEMP%
 //!   lib-agent-2-ground-walk.md): a PhysX capsule controller moved by (the step's xy, -9.81) with
 //!   mask 0x2011134, stepOffset 0.5, skin 0.1, and z = the capsule's centre minus its offset, exactly,
@@ -59,8 +60,8 @@ const FALL: f32 = 9.81;
 
 pub struct GroundScene {
     collision: RwLock<Collision>,
-    /// The level has walkable shapes: GroundHeight's ray is mask 0x02000000 (inferred, above).
-    walkable_mode: bool,
+    /// A chunked (terrain) area: GroundHeight's ray is mask 0x24, else 0x02000000 (above).
+    chunked: bool,
     /// Each room's number and the numbers of the rooms it sees (its `.rml`'s EnvRoomVisibilityList); empty where
     /// the layout could not be read, and then the room test passes everyone.
     sees: HashMap<i32, Vec<i32>>,
@@ -117,11 +118,15 @@ impl Ground {
             );
             Ok(collision)
         });
+        let layout = install
+            .read(&format!("{level}.arl"))
+            .and_then(|bytes| daolib_sys::LevelLayout::parse(&bytes))
+            .ok();
         let ground = match ground {
             Ok(collision) => Some(Ground(Arc::new(GroundScene {
-                walkable_mode: collision.level_meets(WALKABLE),
+                chunked: layout.as_ref().is_some_and(|l| l.chunked),
                 collision: RwLock::new(collision),
-                sees: room_visibility(install, level),
+                sees: layout.as_ref().map(|l| room_visibility(install, l)).unwrap_or_default(),
                 rooms: Mutex::default(),
             }))),
             Err(e) => {
@@ -140,7 +145,7 @@ impl Ground {
         let Ok(c) = self.0.collision.read() else { return at[2] };
         let top = at[2] + LIFT;
         let (from, to) = ([at[0], at[1], top], [at[0], at[1], top - REACH]);
-        if self.0.walkable_mode {
+        if !self.0.chunked {
             return c.cast(from, to, WALKABLE).map_or(at[2], |h| h.point[2]);
         }
         if let Some(hit) = c.cast(from, to, SIGHT_MASK)
@@ -212,21 +217,15 @@ impl Ground {
 
 /// Each room's number and the rooms it sees: the layout's room list (`<level>.arl`) gives each room's number and
 /// its definition, whose EnvRoomVisibilityList names rooms by those numbers (core's level.h, `Room`).
-fn room_visibility(install: &Index, level: &str) -> HashMap<i32, Vec<i32>> {
+fn room_visibility(install: &Index, layout: &daolib_sys::LevelLayout) -> HashMap<i32, Vec<i32>> {
     let mut sees = HashMap::default();
-    let Ok(layout) = install
-        .read(&format!("{level}.arl"))
-        .and_then(|bytes| daolib_sys::LevelLayout::parse(&bytes))
-    else {
-        return sees;
-    };
-    for (id, file) in layout.rooms {
+    for (id, file) in &layout.rooms {
         if let Ok(room) = install
             .read(&format!("{}.rml", file.to_ascii_lowercase()))
             .and_then(|bytes| daolib_sys::Room::parse(&bytes))
         {
             sees.insert(
-                id,
+                *id,
                 room.sees().into_iter().filter_map(|n| i32::try_from(n).ok()).collect(),
             );
         }
@@ -315,7 +314,7 @@ mod tests {
     fn scene(sees: &[(i32, &[i32])]) -> Ground {
         Ground(Arc::new(GroundScene {
             collision: RwLock::new(Collision::new()),
-            walkable_mode: false,
+            chunked: true,
             sees: sees.iter().map(|(r, s)| (*r, s.to_vec())).collect(),
             rooms: Mutex::default(),
         }))

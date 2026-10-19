@@ -300,6 +300,7 @@ pub mod ffi {
 
         pub fn dl_level_parse(data: *const u8, len: usize) -> *mut Level;
         pub fn dl_level_room_count(level: *const Level) -> u32;
+        pub fn dl_level_chunked(level: *const Level) -> i32;
         pub fn dl_level_room_id(level: *const Level, at: u32) -> i32;
         pub fn dl_level_room_file(level: *const Level, at: u32) -> *const c_char;
         pub fn dl_level_free(level: *mut Level);
@@ -1478,6 +1479,9 @@ pub struct LevelLayout {
     /// The level's rooms: each its number (the one a room's `sees`, a placeable's RoomIDs and a collision actor's
     /// room use) and its definition's name with no extension.
     pub rooms: Vec<(i32, String)>,
+    /// A chunked (terrain) area: EnvAreaChunkIsChunk (3122), the engine's ChunkManager +0x7C, which
+    /// chooses GroundHeight's mask (lib-agent-2).
+    pub chunked: bool,
 }
 
 impl LevelLayout {
@@ -1527,6 +1531,7 @@ impl LevelLayout {
             .collect();
         let layout = Self {
             rooms,
+            chunked: unsafe { ffi::dl_level_chunked(raw) } != 0,
             sky_dome: text(unsafe { ffi::dl_level_sky_dome(raw) }),
             sun_direction,
             sun_colour,

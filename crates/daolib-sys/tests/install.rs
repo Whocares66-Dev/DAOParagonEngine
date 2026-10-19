@@ -590,5 +590,24 @@ fn the_wilds_creatures_stand_on_its_binary_physics() {
     }
     println!("{near} of {total} placed creatures within 5 cm of the ground");
     assert!(total > 50, "{total} creatures");
+    // GroundHeight's mask follows the layout's EnvAreaChunkIsChunk (3122): the Wilds is chunked, so its ray is 0x24
+    // and meets that ground too; the tower, an interior, is not.
+    let layout = |l: &str| daolib_sys::LevelLayout::parse(&index.read(&format!("{l}.arl")).expect("arl")).expect(l);
+    assert!(layout("ost100d").chunked);
+    assert!(!layout("lak303d").chunked);
+    let under_0x24 = area
+        .creatures
+        .iter()
+        .filter(|c| {
+            let [x, y, z] = c.at;
+            scene
+                .cast([x, y, z + 3.0], [x, y, z - 97.0], 0x24)
+                .is_some_and(|h| (h.point[2] - z).abs() <= 0.05)
+        })
+        .count();
+    assert!(
+        under_0x24 * 10 >= total * 7,
+        "{under_0x24} of {total} within 5 cm under 0x24"
+    );
     assert!(near * 10 >= total * 7, "{near} of {total} within 5 cm");
 }

@@ -262,6 +262,7 @@ extern "C"
     // collision actor's room name) and its definition's name with no extension (lak303d_3672).
     uint32_t dl_level_room_count(const dl_level *level);
     int32_t dl_level_room_id(const dl_level *level, uint32_t at);
+    int dl_level_chunked(const dl_level *level); // 1 for a chunked (terrain) area: EnvAreaChunkIsChunk (3122)
     const char *dl_level_room_file(const dl_level *level, uint32_t at);
     const char *dl_level_sky_dome(const dl_level *level); // a model: sb_day; "" for none
     // The sun: the way its light travels and its colour (rgba), all 0 where the level has none.

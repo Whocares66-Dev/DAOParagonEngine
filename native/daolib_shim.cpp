@@ -1357,6 +1357,11 @@ extern "C"
         return static_cast<uint32_t>(level->layout.rooms.size());
     }
 
+    int dl_level_chunked(const dl_level *level)
+    {
+        return level->layout.chunks ? 1 : 0;
+    }
+
     int32_t dl_level_room_id(const dl_level *level, uint32_t at)
     {
         return at < level->layout.rooms.size() ? level->layout.rooms[at].id : -1;
