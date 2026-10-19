@@ -151,13 +151,18 @@ fn row_of(install: &daolib_sys::Index, tag: &str, appearance: i32) -> (Pose, Opt
             .unwrap_or(fallback)
     };
     let d = Pose::DEFAULT;
+    // The hero and the paperdoll are framed by the creature's own record (Render 0x007F46E0, lib-agent-2), not the table's
+    // row: it starts as the Default row's values, with X given the other way (the record's H, times -1); the lights stay the
+    // row's. A save keeps its own (SavegamePlayerPortrait*), which is not read yet (#20).
+    let own = tag.eq_ignore_ascii_case("player") || tag.eq_ignore_ascii_case("paperdoll");
+    let sign = if own { -1.0 } else { 1.0 };
     (
         Pose {
             pitch: pick("CameraPitch", d.pitch),
             rotation: pick("CameraRotation", d.rotation),
             distance: pick("CameraDistance", d.distance),
             z: pick("CameraZAdjust", d.z),
-            x: pick("CameraXAdjust", d.x),
+            x: sign * pick("CameraXAdjust", d.x),
             light: Vec3::new(
                 pick("LightXAdjust", d.light.x),
                 pick("LightYAdjust", d.light.y),
@@ -582,17 +587,18 @@ fn aim(
     // The engine's camera (PlaceCamera, as DAOTurnBased read it in the exe): 10 degrees of view, so three times the
     // table's distance from the head node; the clone is turned by the rotation (the camera goes round it the other way)
     // and the camera pitched; the Z and X adjusts move the camera and its aim together, in metres, up and right.
-    let direction = Quat::from_axis_angle(up, env_f32("PARAGON_PORTRAIT_ROTATION", pose.rotation).to_radians())
-        * Quat::from_axis_angle(right, env_f32("PARAGON_PORTRAIT_PITCH", pose.pitch).to_radians())
-        * face;
+    let turn = Quat::from_axis_angle(up, env_f32("PARAGON_PORTRAIT_ROTATION", pose.rotation).to_radians());
+    let direction =
+        turn * Quat::from_axis_angle(right, env_f32("PARAGON_PORTRAIT_PITCH", pose.pitch).to_radians()) * face;
     let camera_right = direction.cross(up).normalize_or_zero();
     let camera_up = camera_right.cross(direction).normalize_or_zero();
     Some(Aim {
-        target: head.translation() + camera_up * pose.z - camera_right * pose.x,
+        target: head.translation() + camera_up * env_f32("PARAGON_PORTRAIT_Z", pose.z) - camera_right * pose.x,
         direction,
         up,
         distance: env_f32("PARAGON_PORTRAIT_DISTANCE", pose.distance * 3.0),
-        to_light: (direction * pose.light.y + camera_right * pose.light.x + camera_up * pose.light.z)
-            .normalize_or_zero(),
+        // The lights' columns are in the portrait scene's frame, whose +Y is the way the clone faces and the camera sits
+        // (lib-agent-2, 0x007F3130); the camera goes round the figure here, so the light goes with it.
+        to_light: (turn * (face * pose.light.y + right * pose.light.x + up * pose.light.z)).normalize_or_zero(),
     })
 }
