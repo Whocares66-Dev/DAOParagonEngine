@@ -2041,7 +2041,12 @@ pub enum WeaponKind {
 impl WeaponKind {
     pub fn of(model: &str) -> Self {
         let lower = model.to_ascii_lowercase();
-        let kind = lower.strip_prefix("w_").unwrap_or(&lower).split('_').next().unwrap_or("");
+        let kind = lower
+            .strip_prefix("w_")
+            .unwrap_or(&lower)
+            .split('_')
+            .next()
+            .unwrap_or("");
         match kind {
             "shd" => Self::Shield,
             "sta" | "stf" | "stk" | "mgs" | "mst" => Self::Staff,
@@ -2281,7 +2286,12 @@ impl Drawing<'_, '_, '_, '_> {
         // Its combat stance: its combat trees' pause and run (anim_base rows 1 and 70), where they
         // differ from exploring's.
         let combat_of = |id: i32| install.anim_clip_combat(appearance, built.gender, id);
-        let combat_pause = combat_of(1)
+        // The combat animations are the weapon style's tree's first (its ready pause, swings and
+        // casts: anim_combat's rows are in ow.anb, ws.anb, staff.anb and the rest; the creature's own
+        // combat tree, apr_base's CombatModelTree, is the unarmed one).
+        let style_of = |id: i32| built.style.and_then(|style| install.anim_clip_in_tree(style, id));
+        let combat_pause = style_of(1)
+            .or_else(|| combat_of(1))
             .filter(|f| Some(f) != clip_of(1).as_ref())
             .and_then(&mut make);
         let combat_run = combat_of(70).and_then(&mut make);
@@ -2302,7 +2312,7 @@ impl Drawing<'_, '_, '_, '_> {
             .chain(crate::scripting::DEATHS)
             .chain(crate::scripting::TWITCHES)
         {
-            if let Some(made) = clip_of(id).and_then(&mut make) {
+            if let Some(made) = style_of(id).or_else(|| clip_of(id)).and_then(&mut make) {
                 chosen.push(made);
                 ids.push(id);
             }
@@ -2342,6 +2352,17 @@ impl Drawing<'_, '_, '_, '_> {
             chosen.push(c);
             chosen.len() - 1
         });
+        let run_length = run.as_ref().map_or(0.0, |r| r.1);
+        let run_events = clip_of(70)
+            .map(|file| crate::scripting::stop_events(install, &file))
+            .unwrap_or_default();
+        let mut stop_ids = Vec::new();
+        for row in crate::scripting::STOPS {
+            if let Some(made) = clip_of(row).and_then(&mut make) {
+                chosen.push(made);
+                stop_ids.push((row, chosen.len() - 1));
+            }
+        }
         let run_at = run.map(|r| {
             chosen.push(r);
             chosen.len() - 1
@@ -2377,6 +2398,11 @@ impl Drawing<'_, '_, '_, '_> {
         let run_clip_speed = speed_of("Anim_RunSpeed").filter(|v| *v > 0.0).unwrap_or(run_speed);
         let mut performer = crate::scripting::Performer::new(nodes[0], clips_by_id);
         performer.events = draw_events;
+        performer.stop_events = run_events;
+        performer.run_length = run_length;
+        for (row, at) in stop_ids {
+            performer.clips.insert(row, (nodes[at], lengths[at]));
+        }
         performer.walk = walk_at.map(|i| (nodes[i], walk_speed / clip_speed.max(0.01)));
         performer.run = run_at.map(|i| (nodes[i], run_speed / run_clip_speed.max(0.01)));
         performer.exploring = Some(crate::scripting::Stance {
@@ -3433,7 +3459,7 @@ pub fn spawn_character(
         animated = true;
     }
     // Its swings, casts and death from its trees, as any creature's, for the commands it is given
-    // and its death (scripting.rs).
+    // and its death (scripting.rs), the weapon style's tree's first (animate_creature's).
     let mut own_clips: HashMap<i32, (AnimationNodeIndex, f32)> = HashMap::default();
     if let Some(appearance) = built.appearance {
         for id in crate::scripting::SWINGS
@@ -3442,9 +3468,10 @@ pub fn spawn_character(
             .chain(crate::scripting::DEATHS)
             .chain(crate::scripting::TWITCHES)
         {
-            let clip = install
-                .0
-                .anim_clip(appearance, built.gender, id)
+            let clip = built
+                .style
+                .and_then(|style| install.0.anim_clip_in_tree(style, id))
+                .or_else(|| install.0.anim_clip(appearance, built.gender, id))
                 .and_then(|f| install.0.read(&f).and_then(|b| daolib_sys::Clip::parse(&b)).ok());
             if let Some(clip) = clip {
                 let (bevy_clip, _) = crate::anim::bevy_clip(&clip, &built.rest);
@@ -3458,22 +3485,43 @@ pub fn spawn_character(
         let Some(file) = built.style.and_then(|style| install.0.anim_clip_in_tree(style, row)) else {
             continue;
         };
-        if let Some(clip) = install.0.read(&file).and_then(|b| daolib_sys::Clip::parse(&b)).ok() {
+        if let Ok(clip) = install.0.read(&file).and_then(|b| daolib_sys::Clip::parse(&b)) {
             let (bevy_clip, _) = crate::anim::bevy_clip(&clip, &built.rest);
-            own_clips.insert(row, (graph.add_clip(clips.add(bevy_clip), 1.0, graph.root), clip.length));
+            own_clips.insert(
+                row,
+                (graph.add_clip(clips.add(bevy_clip), 1.0, graph.root), clip.length),
+            );
             draw_events.insert(row, crate::scripting::weapon_events(&install.0, &file));
+        }
+    }
+    // The stop clips of its run (anim_base 74 and 75) and the events that pick the foot.
+    for row in crate::scripting::STOPS {
+        let clip = install
+            .0
+            .anim_clip(built.appearance.unwrap_or(1), built.gender, row)
+            .and_then(|f| install.0.read(&f).and_then(|b| daolib_sys::Clip::parse(&b)).ok());
+        if let Some(clip) = clip {
+            let (bevy_clip, _) = crate::anim::bevy_clip(&clip, &built.rest);
+            own_clips.insert(
+                row,
+                (graph.add_clip(clips.add(bevy_clip), 1.0, graph.root), clip.length),
+            );
         }
     }
     // Its combat stance from its combat trees: their pause and run (anim_base rows 1 and 70).
     let mut combat_node = |id: i32| -> Option<AnimationNodeIndex> {
         let appearance = built.appearance?;
-        let file = install.0.anim_clip_combat(appearance, built.gender, id)?;
+        let file = built
+            .style
+            .and_then(|style| install.0.anim_clip_in_tree(style, id))
+            .or_else(|| install.0.anim_clip_combat(appearance, built.gender, id))?;
         let clip = install.0.read(&file).and_then(|b| daolib_sys::Clip::parse(&b)).ok()?;
         let (bevy_clip, _) = crate::anim::bevy_clip(&clip, &built.rest);
         Some(graph.add_clip(clips.add(bevy_clip), 1.0, graph.root))
     };
     let combat_pause = combat_node(1);
     let combat_run = combat_node(70);
+    let mut run_length = 0.0;
     // #34: its run cycle, its trees' runf (anim_base row 70), for the moves that run.
     if let Some(clip) = built
         .appearance
@@ -3481,6 +3529,7 @@ pub fn spawn_character(
         .and_then(|f| install.0.read(&f).and_then(|b| daolib_sys::Clip::parse(&b)).ok())
     {
         let (bevy_clip, _) = crate::anim::bevy_clip(&clip, &built.rest);
+        run_length = clip.length;
         state.run = Some(graph.add_clip(clips.add(bevy_clip), 1.0, graph.root));
     }
     if animated {
@@ -3519,6 +3568,12 @@ pub fn spawn_character(
     if let Some(pause) = state.pause {
         let mut performer = crate::scripting::Performer::new(pause, own_clips.into_iter().collect());
         performer.events = draw_events;
+        performer.stop_events = built
+            .appearance
+            .and_then(|a| install.0.anim_clip(a, built.gender, 70))
+            .map(|file| crate::scripting::stop_events(&install.0, &file))
+            .unwrap_or_default();
+        performer.run_length = run_length;
         // Each cycle at its rate: the speed it moves at over the speed it was authored at
         // (animmove: `rate = x / Anim_*Speed`; the game's human row walks at 1.0, runs at 6.0 / 3.62).
         let walk_rate = state.walk_speed / state.clip_speed.max(0.01);

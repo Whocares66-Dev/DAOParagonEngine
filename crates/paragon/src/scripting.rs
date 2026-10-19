@@ -364,6 +364,31 @@ pub struct Performer {
     drawing: Option<(f32, i32, usize)>,
     /// A Sheathing command waiting out its delay (the draw's 0 to 99 ms, the sheathing's 1 to 3 s).
     deferred: Option<CommandData>,
+    /// The run cycle's events that choose the stop clip's foot (25 MvmtSetTransition: its time and
+    /// whether the transition named is the left foot's, `runpausefl`), and the cycle's length.
+    pub stop_events: Vec<(f32, bool)>,
+    pub run_length: f32,
+    /// When the stop clip under way hands back to the pause.
+    stopping: Option<f32>,
+}
+
+/// The stops of a run: movement.anb's `runpausefl` (anim_base row 74) and `runpausefr` (75), which play
+/// in place as the creature comes to rest, on the foot that is down.
+pub const STOPS: [i32; 2] = [74, 75];
+
+/// A run cycle's events that pick its stop clip (25 MvmtSetTransition, its text the transition's name:
+/// `runpausefl` the left foot's, `runpausefr` the right's), each its time and whether it is the left.
+pub fn stop_events(install: &daolib_sys::Index, run_file: &str) -> Vec<(f32, bool)> {
+    let stem = run_file.strip_suffix(".ani").unwrap_or(run_file);
+    install
+        .read(&format!("{stem}.evt"))
+        .ok()
+        .and_then(|b| daolib_sys::clip_events(&b).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|e| e.id == 25 && e.text.starts_with("runpausef"))
+        .map(|e| (e.time as f32, e.text.ends_with("fl")))
+        .collect()
 }
 
 /// The draw and the sheathing of anim_combat: 100 enter, 101 exit, and 177, 178 their quick ones, which
@@ -494,7 +519,12 @@ pub const TWITCHES: [i32; 5] = [640, 641, 642, 643, 644];
 fn idle_twitch(
     time: Res<Time>,
     world: Res<ScriptWorld>,
-    mut creatures: Query<(&ScriptObject, &mut Performer, &mut AnimationPlayer, &mut AnimationTransitions)>,
+    mut creatures: Query<(
+        &ScriptObject,
+        &mut Performer,
+        &mut AnimationPlayer,
+        &mut AnimationTransitions,
+    )>,
 ) {
     let now = time.elapsed_secs();
     let party = paragon_script::members_in_order(&world.0);
@@ -513,7 +543,16 @@ fn idle_twitch(
             && performer.start_at.is_none();
         if !standing {
             performer.twitching = None;
+            performer.stopping = None;
             performer.twitch_next = 0.0;
+            continue;
+        }
+        if let Some(back) = performer.stopping {
+            if now >= back {
+                performer.stopping = None;
+                let pause = performer.pause;
+                transitions.play(&mut player, pause, BLEND).repeat();
+            }
             continue;
         }
         if let Some(back) = performer.twitching {
@@ -591,6 +630,9 @@ impl Performer {
             events: HashMap::default(),
             drawing: None,
             deferred: None,
+            stop_events: Vec::new(),
+            run_length: 0.0,
+            stopping: None,
         }
     }
 
@@ -600,6 +642,25 @@ impl Performer {
         self.rng ^= self.rng >> 17;
         self.rng ^= self.rng << 5;
         self.rng
+    }
+
+    /// The stop clip a run ends in, on the foot the run cycle's last event named (animmove: the
+    /// cycle's MvmtSetTransition events pick `runpausefl` or `runpausefr` as the foot that is down;
+    /// rows 74 and 75 of movement.anb), its node and seconds; none outside the non-combat trees.
+    fn stop_clip(&self, player: &AnimationPlayer) -> Option<(AnimationNodeIndex, f32)> {
+        if self.in_combat || self.stop_events.is_empty() || self.run_length <= 0.0 {
+            return None;
+        }
+        let (run, _) = self.run?;
+        let phase = player.animation(run)?.seek_time() % self.run_length;
+        let left = self
+            .stop_events
+            .iter()
+            .rev()
+            .find(|e| e.0 <= phase)
+            .or(self.stop_events.last())?
+            .1;
+        self.clips.get(&if left { 74 } else { 75 }).copied()
     }
 
     /// #34: the cycle a move plays, its run's where it runs and has one.
@@ -637,7 +698,10 @@ impl Plugin for ScriptPlugin {
                 )
                     .chain(),
             )
-            .add_systems(Update, (test_move, new_game, show_active, stance, idle_twitch, move_weapons));
+            .add_systems(
+                Update,
+                (test_move, new_game, show_active, stance, idle_twitch, move_weapons),
+            );
     }
 }
 
@@ -1320,7 +1384,10 @@ fn carry_out(
             performer.moving = true;
             performer.goal = Some(at.translation);
             if let Some((cycle, rate)) = performer.cycle(walker.running) {
-                transitions.play(&mut player, cycle, MOVE_BLEND).repeat().set_speed(rate);
+                transitions
+                    .play(&mut player, cycle, MOVE_BLEND)
+                    .repeat()
+                    .set_speed(rate);
             }
         }
         // #34: a move to a location retargeted in place (the party follow's each 0.5 s, a click's
@@ -1383,8 +1450,20 @@ fn carry_out(
             if trace {
                 info!("{now:.2} s: object {} arrives", object.0);
             }
-            let pause = performer.pause;
-            transitions.play(&mut player, pause, MOVE_BLEND).repeat();
+            // A run ends in its stop clip, in place; a walk crossfades to the pause (the movement tree
+            // has no walk stop).
+            let stop = if walker.running {
+                performer.stop_clip(&player)
+            } else {
+                None
+            };
+            if let Some((node, seconds)) = stop {
+                transitions.play(&mut player, node, MOVE_BLEND);
+                performer.stopping = Some(now + (seconds - BLEND.as_secs_f32()).max(0.1));
+            } else {
+                let pause = performer.pause;
+                transitions.play(&mut player, pause, MOVE_BLEND).repeat();
+            }
         }
         if let Some(until) = performer.until {
             if now < until {
@@ -2048,7 +2127,10 @@ impl Attacking<'_> {
                         if state.goal.is_none()
                             && let Some((walk, rate)) = body.performer.walk
                         {
-                            body.transitions.play(body.player, walk, MOVE_BLEND).repeat().set_speed(rate);
+                            body.transitions
+                                .play(body.player, walk, MOVE_BLEND)
+                                .repeat()
+                                .set_speed(rate);
                         }
                         state.goal = Some(place);
                         body.walker.path = path;

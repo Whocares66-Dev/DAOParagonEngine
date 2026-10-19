@@ -324,6 +324,12 @@ fn walk(
         // The speed: toward the walking (or running) speed while there is a way to go, toward 0 at
         // its end.
         let wanted = if moving { pace } else { 0.0 };
+        // At the end of its way it stops where it is, its run's stop clip playing in place (animmove:
+        // the controller sets state 3 and speed 0 as the remaining distance falls to the stop clip's
+        // travel, which is nil), not running on the spot while its speed falls.
+        if !moving {
+            walker.speed = 0.0;
+        }
         let previous = Vec2::from_angle(walker.facing + std::f32::consts::FRAC_PI_2);
         if moving && way.length_squared() > 1e-6 && previous.dot(way) < 0.0 && walker.speed > 0.0 {
             walker.speed = wanted;
