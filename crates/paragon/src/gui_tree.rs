@@ -144,9 +144,8 @@ impl Tree {
             let Some(close) = text[open..].find('>').map(|i| i + open) else {
                 break;
             };
-            match self.designer_token(&text[open..=close]) {
-                Some(value) => text.replace_range(open..=close, &value),
-                None => {}
+            if let Some(value) = self.designer_token(&text[open..=close]) {
+                text.replace_range(open..=close, &value);
             }
             at = open + text[open..].chars().next().map_or(1, char::len_utf8);
         }
