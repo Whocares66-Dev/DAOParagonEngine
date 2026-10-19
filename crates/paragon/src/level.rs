@@ -257,6 +257,7 @@ struct Cache {
     statics: HashMap<StaticKey, Handle<DaoStatic>>,
     terrains: HashMap<String, Handle<crate::material::DaoTerrain>>,
     skies: HashMap<String, Handle<crate::material::DaoSky>>,
+    waters: HashMap<String, Handle<crate::material::DaoWater>>,
     images: HashMap<(String, bool), Option<Handle<Image>>>,
     /// The enhanced path's: a material per material object, and the textures made for it.
     enhanced: HashMap<String, Handle<StandardMaterial>>,
@@ -276,6 +277,7 @@ struct Loader<'a> {
     statics: &'a mut Assets<DaoStatic>,
     terrains: &'a mut Assets<crate::material::DaoTerrain>,
     skies: &'a mut Assets<crate::material::DaoSky>,
+    waters: &'a mut Assets<crate::material::DaoWater>,
     characters: &'a mut Assets<crate::material::DaoCharacter>,
     images: &'a mut Assets<Image>,
     defaults: &'a DefaultTextures,
@@ -432,6 +434,9 @@ impl Loader<'_> {
                 Vanilla::Terrain(self.terrain_material(&key, object, part, lighting))
             }
             Some(object) if object.pixel_shader == "sky.psh" => Vanilla::Sky(self.sky_material(&key, object)),
+            Some(object) if matches!(object.pixel_shader.as_str(), "water0.psh" | "water0nospec.psh") => {
+                Vanilla::Water(self.water_material(&key, object, lighting))
+            }
             // The clouds (Clouds.mat) are not ported: not drawn.
             Some(object) if object.definition == "clouds.mat" => Vanilla::Standard(self.nothing_material()),
             _ => Vanilla::Standard(self.standard_material(&key, object.as_deref())),
@@ -969,6 +974,67 @@ impl Loader<'_> {
         handle
     }
 
+    /// A water plane (Water0.psh and Water0NoSpec.psh, `shaders/dao_water.wesl`): the object's
+    /// water parameters, the area's sun, fog and sky, the nearest probe's cube.
+    fn water_material(
+        &mut self,
+        key: &str,
+        object: &MaterialObject,
+        lighting: &ObjectLighting,
+    ) -> Handle<crate::material::DaoWater> {
+        let cache_key = format!("{key}/{:?}", lighting.probe);
+        if let Some(found) = self.cache.waters.get(&cache_key) {
+            return found.clone();
+        }
+        let array = |name: &str, count: usize| -> Vec<Vec4> {
+            let numbers: Vec<f32> = object
+                .parameters
+                .get(name)
+                .map(|v| v.split_whitespace().filter_map(|s| s.parse().ok()).collect())
+                .unwrap_or_default();
+            (0..count)
+                .map(|i| {
+                    let at = |j: usize| numbers.get(i * 4 + j).copied().unwrap_or(0.0);
+                    Vec4::new(at(0), at(1), at(2), at(3))
+                })
+                .collect()
+        };
+        let vsh = array("mat_vvshwaterparams", 3);
+        let psh = array("mat_vpshwaterparams", 2);
+        let sky = self.look.water_sky.params;
+        let mut params = crate::material::DaoWaterParams {
+            sky: [sky[0], sky[1], sky[2], sky[3]],
+            vsh: [vsh[0], vsh[1], vsh[2]],
+            psh: [psh[0], psh[1]],
+            vertex_colour: Vec4::new(0.0, 0.0, 0.0, 1.0),
+            variant: Vec4::new(f32::from(object.pixel_shader == "water0.psh"), 0.0, 0.0, 0.0),
+            // mml_vWaterFogParams is not read anywhere yet (a question for lib-agent-2): until it
+            // is, the area's own fog stands in, as the other surfaces take it, and no floor.
+            water_fog: Vec4::new(0.0, 1.0, 0.0, 0.0),
+            ..default()
+        };
+        if let Some((direction, colour)) = self.look.sun {
+            params.sun_direction = direction.normalize_or_zero().extend(1.0);
+            params.sun_color = colour.extend(1.0);
+        }
+        if let Some((colour, intensity, cap)) = self.look.fog {
+            params.fog_colour = colour.extend(intensity * intensity);
+            params.water_fog = Vec4::new(intensity * intensity, 1.0 - cap, 0.0, 0.0);
+        }
+        let normal_map = object
+            .texture("mat_tnormalmap")
+            .and_then(|name| self.image(name, false))
+            .unwrap_or_else(|| self.defaults.flat_normal.clone());
+        let reflection = self.probe_cube(lighting);
+        let handle = self.waters.add(crate::material::DaoWater {
+            params,
+            normal_map,
+            reflection,
+        });
+        self.cache.waters.insert(cache_key, handle.clone());
+        handle
+    }
+
     /// A material that draws nothing, for a family left out (the clouds).
     fn nothing_material(&mut self) -> Handle<StandardMaterial> {
         if let Some(found) = self.cache.standard.get("|nothing") {
@@ -1306,6 +1372,8 @@ fn area_look(layout: &LevelLayout) -> AreaLook {
         .effect("da_bloom")
         .and_then(|e| e.parameter("GlowIntensity"))
         .unwrap_or(0.0);
+    let atmosphere = |name: &str| layout.atmosphere(name).map(<[f32]>::to_vec);
+    let water_sky = crate::material::sky_params(&atmosphere, Vec3::from_array(layout.sun_direction));
     let sky = (!layout.sky_dome.is_empty()).then(|| {
         let value = |name: &str| layout.atmosphere(name).map(<[f32]>::to_vec);
         crate::material::sky_params(&value, Vec3::from_array(layout.sun_direction))
@@ -1315,6 +1383,7 @@ fn area_look(layout: &LevelLayout) -> AreaLook {
         fog,
         glow,
         sky,
+        water_sky,
         frame: crate::frame::GameFrameEffects::of_layout(layout),
     }
 }
@@ -1376,9 +1445,10 @@ pub fn spawn_level(
     mut meshes: ResMut<Assets<Mesh>>,
     mut standard: ResMut<Assets<StandardMaterial>>,
     mut statics: ResMut<Assets<DaoStatic>>,
-    (mut terrains, mut skies, mut bindposes, mut tree_materials, game): (
+    (mut terrains, mut skies, mut waters, mut bindposes, mut tree_materials, game): (
         ResMut<Assets<crate::material::DaoTerrain>>,
         ResMut<Assets<crate::material::DaoSky>>,
+        ResMut<Assets<crate::material::DaoWater>>,
         ResMut<Assets<SkinnedMeshInverseBindposes>>,
         ResMut<Assets<crate::material::DaoTree>>,
         Res<GameDir>,
@@ -1397,6 +1467,7 @@ pub fn spawn_level(
         statics: &mut statics,
         terrains: &mut terrains,
         skies: &mut skies,
+        waters: &mut waters,
         characters: &mut characters,
         images: &mut images,
         defaults: &defaults,
@@ -2614,6 +2685,7 @@ pub fn draw_made(
         statics: &mut assets.statics,
         terrains: &mut assets.terrains,
         skies: &mut assets.skies,
+        waters: &mut assets.waters,
         characters: &mut assets.characters,
         images: &mut assets.images,
         defaults: &defaults,
@@ -2728,6 +2800,7 @@ pub fn draw_figures(
         statics: &mut assets.statics,
         terrains: &mut assets.terrains,
         skies: &mut assets.skies,
+        waters: &mut assets.waters,
         characters: &mut assets.characters,
         images: &mut assets.images,
         defaults: &defaults,
@@ -3010,6 +3083,7 @@ pub struct DrawAssets<'w> {
     statics: ResMut<'w, Assets<DaoStatic>>,
     terrains: ResMut<'w, Assets<crate::material::DaoTerrain>>,
     skies: ResMut<'w, Assets<crate::material::DaoSky>>,
+    waters: ResMut<'w, Assets<crate::material::DaoWater>>,
     characters: ResMut<'w, Assets<crate::material::DaoCharacter>>,
     images: ResMut<'w, Assets<Image>>,
 }
@@ -3175,6 +3249,7 @@ pub fn spawn_area(
         statics: &mut assets.statics,
         terrains: &mut assets.terrains,
         skies: &mut assets.skies,
+        waters: &mut assets.waters,
         characters: &mut assets.characters,
         images: &mut assets.images,
         defaults: &defaults,
@@ -3477,6 +3552,7 @@ pub fn spawn_character(
         statics: &mut assets.statics,
         terrains: &mut assets.terrains,
         skies: &mut assets.skies,
+        waters: &mut assets.waters,
         characters: &mut assets.characters,
         images: &mut assets.images,
         defaults: &defaults,

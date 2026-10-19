@@ -1,0 +1,127 @@
+// The game's water, Water.mat's Water0.psh ("Default" semantic) and Water0NoSpec.psh ("NoSpec"),
+// with Water0.vsh, ported from the listings elgara-agent's tools/shader_hlsl.py made of the
+// game's own (DAOElgaraShaders, build/scratch/materials/listings/water0.vsh.asm, water0.psh.asm
+// and water0nospec.psh.asm, decompiled 2026-10-19). Its registers, where it reads them, are
+// named beside each line.
+//
+// What the pair does: three scrolling copies of one normal map (the vertex shader's TEXCOORD3 and
+// TEXCOORD4, the world's xy by a scale plus a drift by the clock) are weighted and summed to a
+// normal, flattened toward up by the square root of the vertex alpha; the colour is the water's
+// body (the sky's in-scattering along the sun's angle, as Sky.psh has it, by the vertex colour)
+// lit by N.L, mixed toward the probe's cube read along the reflected eye (times c5.y, plus the
+// sun's Blinn highlight in Water0) by a Fresnel term; the alpha is that term raised toward the
+// vertex alpha to a power (c5.w); fogged to the fog's colour by exp(-d^2 k), at least a floor.
+// In the game's gamma space, the colour turned linear at the end.
+//
+// Departures, marked: the vertex shader's work is done per pixel (it is smooth over a triangle);
+// its model-space position (the atan term, a factor of cos(1e-7 (1 - x^2 - y^2)), near 1) is
+// taken from the world's; the vertex colour is a uniform (the water's meshes carry none, which
+// Direct3D reads as (0, 0, 0, 1)); the cube is the level's nearest probe's, as Static1's.
+// Not yet: the second render target (oC1, the depth for depth of field).
+
+import bevy_pbr::render::forward_io::VertexOutput;
+import bevy_pbr::render::mesh_view_bindings::{view, globals};
+
+struct DaoWater {
+    sky: array<vec4<f32>, 4>,     // c12..c15 of the vertex shader: mml_vSkyParams[0..3]
+    sun_direction: vec4<f32>,     // g_vLightParams[2]: the way the sun's light travels, the game's axes
+    sun_color: vec4<f32>,         // g_vLightParams[3]
+    vsh: array<vec4<f32>, 3>,     // mat_vVSHWaterParams: drift (xy) and scale (z) of each copy
+    psh: array<vec4<f32>, 2>,     // mat_vPSHWaterParams: the copies' weights; then x Fresnel power,
+                                  // y reflection multiplier, z highlight power, w alpha power
+    fog_colour: vec4<f32>,        // mml_vFogParams[0]: rgb
+    water_fog: vec4<f32>,         // mml_vWaterFogParams: x the density, y the least kept
+    vertex_colour: vec4<f32>,     // v1 of the vertex shader
+    variant: vec4<f32>,           // x 1 Water0 (a highlight), 0 Water0NoSpec
+};
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> material: DaoWater;
+@group(constants::MATERIAL_BIND_GROUP) @binding(1) var normal_texture: texture_2d<f32>; // s2, smpNormalMap
+@group(constants::MATERIAL_BIND_GROUP) @binding(2) var normal_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(3) var reflection_texture: texture_cube<f32>; // s10, smpCubemap0
+@group(constants::MATERIAL_BIND_GROUP) @binding(4) var reflection_sampler: sampler;
+
+fn gamma_to_linear(c: vec3<f32>) -> vec3<f32> {
+    let low = c / 12.92;
+    let high = pow((c + 0.055) / 1.055, vec3<f32>(2.4));
+    return select(high, low, c <= vec3<f32>(0.04045));
+}
+
+// One copy of the normal map as the shader unpacks it: x in alpha, y in green, z made up, less (0, 0, 1).
+fn unpack(uv: vec2<f32>) -> vec3<f32> {
+    let t = textureSample(normal_texture, normal_sampler, uv);
+    let x = t.a * 2.0 - 1.0;
+    let y = t.g * 2.0 - 1.0;
+    return vec3<f32>(x, y, sqrt(max(1.0 - x * x - y * y, 0.0)) - 1.0);
+}
+
+@fragment
+fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
+    // The game's axes: Bevy's (x, y, z) is the game's (x, -z, y).
+    let wp = in.world_position.xyz;
+    let world = vec3<f32>(wp.x, -wp.z, wp.y);
+    let eye = vec3<f32>(view.world_position.x, -view.world_position.z, view.world_position.y);
+    let to_eye = eye - world;                                  // v0.xyz (o2.xyz)
+    let d2 = dot(to_eye, to_eye);
+    let fog_kept = min(exp(-d2 * material.water_fog.x), 1.0);  // v4.w (o6.w)
+
+    // TEXCOORD3 and TEXCOORD4: the world's xy by each copy's scale, drifting with the clock.
+    let t = globals.time;
+    let uv0 = world.xy * material.vsh[0].z + t * material.vsh[0].xy;
+    let uv1 = world.xy * material.vsh[1].z + t * material.vsh[1].xy;
+    let uv2 = world.xy * material.vsh[2].z + t * material.vsh[2].xy;
+
+    // The vertex shader's body colour (o3): the sky's in-scattering toward the sun along the path.
+    let sun = -material.sun_direction.xyz;
+    let c12 = material.sky[0];
+    let c13 = material.sky[1];
+    let c14 = material.sky[2];
+    let c15 = material.sky[3];
+    let dir = normalize(world);                                // r3: the world position's direction, as written
+    let cos_sun = dot(sun, dir);
+    let gamma = acos(clamp(cos_sun, -1.0, 1.0));
+    let theta = saturate(cos_sun);
+    let atan_arg = (1.0 - (world.x * world.x + world.y * world.y)) * 1.0e-7;
+    let cos_phi = 1.0 / sqrt(1.0 + atan_arg * atan_arg);
+    let path = 170000.0 * (0.39 + 0.09 * cos_phi + 1.0 / (1.0 + 25.0 * gamma * gamma));
+    let beta = c13.xyz;
+    let extinction = exp(-(path * path) * beta * beta);
+    let hg = pow(max(c12.x - c12.y * theta, 1e-6), 1.5);
+    let scatter = (c15.xyz * (0.5 * theta * theta + 2.0) + c14.xyz / hg) / max(beta, vec3<f32>(1e-12));
+    let body = (vec3<f32>(1.0) - extinction) * scatter * vec3<f32>(c13.w, c14.w, c15.w);
+    let v1 = vec4<f32>(body, 1.0) * material.vertex_colour;
+
+    // The normal: the three copies weighted about (0, 0, 3), normalised, and flattened by sqrt(alpha).
+    var sum = material.psh[0].x * unpack(uv0) + vec3<f32>(0.0, 0.0, 1.0);
+    sum += material.psh[0].y * unpack(uv1);
+    sum += material.psh[0].z * unpack(uv2);
+    let flat_mix = normalize(sum + vec3<f32>(0.0, 0.0, 2.0)) - vec3<f32>(0.0, 0.0, 1.0);
+    let alpha_in = max(v1.w, 0.0);
+    let n = normalize(sqrt(alpha_in) * flat_mix + vec3<f32>(0.0, 0.0, 1.0));
+    let floor_alpha = pow(alpha_in, material.psh[1].w);         // r1.y
+
+    // The Fresnel term, from the eye's angle to the normal; none from below.
+    let v = normalize(to_eye);
+    let n_dot_v = dot(v, n);
+    let fresnel_raw = pow(1.0 - saturate(n_dot_v), material.psh[1].x);
+    let fresnel = select(0.0, fresnel_raw * 0.980000019 + 0.0199999996, n_dot_v >= 0.0);
+    let alpha = fresnel * (1.0 - floor_alpha) + floor_alpha;
+
+    // The probe's cube along the eye reflected about the normal (the game's axes both).
+    let reflected = normalize(2.0 * n_dot_v * n - v);
+    let cube = textureSample(reflection_texture, reflection_sampler, reflected).rgb;
+
+    let n_dot_l = dot(n, sun);
+    let diffuse = n_dot_l * v1.rgb;
+    var mirrored = cube * material.psh[1].y;
+    if (material.variant.x > 0.5) {
+        let h = normalize(v + sun);
+        let highlight = select(0.0, max(dot(n, h), 0.0), n_dot_l >= 0.0);
+        mirrored = (pow(highlight, material.psh[1].z) * material.sun_color.rgb + cube) * material.psh[1].y;
+    }
+    var colour = saturate(alpha * (mirrored - diffuse) + diffuse);
+
+    let kept = max(fog_kept, material.water_fog.y);
+    colour = kept * (colour - material.fog_colour.rgb) + material.fog_colour.rgb;
+    return vec4<f32>(gamma_to_linear(colour), alpha);
+}

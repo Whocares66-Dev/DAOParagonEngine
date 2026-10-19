@@ -61,6 +61,8 @@ pub struct AreaLook {
     pub glow: f32,
     /// The sky's constants, where the level has a sky dome.
     pub sky: Option<crate::material::DaoSkyParams>,
+    /// The sky constants the water reads (mml_vSkyParams), whether or not the level has a dome.
+    pub water_sky: crate::material::DaoSkyParams,
     /// The frame effects before the grade (da_bloom, da_fade), for the vanilla path.
     pub frame: Option<crate::frame::GameFrameEffects>,
 }
@@ -72,6 +74,7 @@ pub enum Vanilla {
     Character(Handle<crate::material::DaoCharacter>),
     Terrain(Handle<crate::material::DaoTerrain>),
     Sky(Handle<crate::material::DaoSky>),
+    Water(Handle<crate::material::DaoWater>),
     Tree(Handle<crate::material::DaoTree>),
     Standard(Handle<StandardMaterial>),
 }
@@ -137,6 +140,7 @@ fn swap_materials(
             MeshMaterial3d<crate::material::DaoCharacter>,
             MeshMaterial3d<crate::material::DaoTerrain>,
             MeshMaterial3d<crate::material::DaoSky>,
+            MeshMaterial3d<crate::material::DaoWater>,
             MeshMaterial3d<crate::material::DaoTree>,
             MeshMaterial3d<StandardMaterial>,
         )>();
@@ -145,6 +149,7 @@ fn swap_materials(
             (RenderPath::Vanilla, Vanilla::Character(m)) => entity.insert(MeshMaterial3d(m.clone())),
             (RenderPath::Vanilla, Vanilla::Terrain(m)) => entity.insert(MeshMaterial3d(m.clone())),
             (RenderPath::Vanilla, Vanilla::Sky(m)) => entity.insert(MeshMaterial3d(m.clone())),
+            (RenderPath::Vanilla, Vanilla::Water(m)) => entity.insert(MeshMaterial3d(m.clone())),
             (RenderPath::Vanilla, Vanilla::Tree(m)) => entity.insert(MeshMaterial3d(m.clone())),
             (RenderPath::Vanilla, Vanilla::Standard(m)) => entity.insert(MeshMaterial3d(m.clone())),
             (RenderPath::Enhanced, _) => entity.insert(MeshMaterial3d(materials.enhanced.clone())),

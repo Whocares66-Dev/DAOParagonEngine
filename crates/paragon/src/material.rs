@@ -17,6 +17,7 @@ impl Plugin for DaoMaterialPlugin {
         embedded_asset!(app, "shaders/dao_character.wesl");
         embedded_asset!(app, "shaders/dao_terrain.wesl");
         embedded_asset!(app, "shaders/dao_sky.wesl");
+        embedded_asset!(app, "shaders/dao_water.wesl");
         embedded_asset!(app, "shaders/dao_vfx.wesl");
         embedded_asset!(app, "shaders/dao_distortion.wesl");
         embedded_asset!(app, "shaders/dao_tree.wesl");
@@ -25,6 +26,7 @@ impl Plugin for DaoMaterialPlugin {
             MaterialPlugin::<DaoCharacter>::default(),
             MaterialPlugin::<DaoTerrain>::default(),
             MaterialPlugin::<DaoSky>::default(),
+            MaterialPlugin::<DaoWater>::default(),
             MaterialPlugin::<DaoVfx>::default(),
             MaterialPlugin::<DaoDistortion>::default(),
             MaterialPlugin::<DaoTree>::default(),
@@ -386,6 +388,54 @@ impl Material for DaoSky {
             depth.depth_write_enabled = Some(false);
         }
         Ok(())
+    }
+}
+
+/// The uniform block of [`DaoWater`], laid out as `shaders/dao_water.wesl`'s `DaoWater`.
+#[derive(ShaderType, Clone, Copy, Debug, Default, PartialEq)]
+pub struct DaoWaterParams {
+    /// mml_vSkyParams[0..3].
+    pub sky: [Vec4; 4],
+    /// g_vLightParams[2]: the way the sun's light travels, in the game's axes.
+    pub sun_direction: Vec4,
+    /// g_vLightParams[3].
+    pub sun_color: Vec4,
+    /// mat_vVSHWaterParams.
+    pub vsh: [Vec4; 3],
+    /// mat_vPSHWaterParams.
+    pub psh: [Vec4; 2],
+    /// mml_vFogParams[0].
+    pub fog_colour: Vec4,
+    /// mml_vWaterFogParams: x the density, y the least kept (a stand-in, see level.rs).
+    pub water_fog: Vec4,
+    /// The vertex colour the water's meshes lack: Direct3D's (0, 0, 0, 1).
+    pub vertex_colour: Vec4,
+    /// x 1 for Water0 (a sun highlight), 0 for Water0NoSpec.
+    pub variant: Vec4,
+}
+
+/// Water.mat's "Default" and "NoSpec" semantics: Water0.vsh with Water0.psh or Water0NoSpec.psh
+/// (`shaders/dao_water.wesl`), blended over what is behind.
+#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+pub struct DaoWater {
+    #[uniform(0)]
+    pub params: DaoWaterParams,
+    #[texture(1)]
+    #[sampler(2)]
+    pub normal_map: Handle<Image>,
+    /// The nearest probe's reflection cube (smpCubemap0).
+    #[texture(3, dimension = "cube")]
+    #[sampler(4)]
+    pub reflection: Handle<Image>,
+}
+
+impl Material for DaoWater {
+    fn fragment_shader() -> ShaderRef {
+        "embedded://paragon/shaders/dao_water.wesl".into()
+    }
+
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
     }
 }
 
