@@ -3455,7 +3455,10 @@ extern "C"
             out->id = row->id;
             put(out->label, sizeof out->label, row->label);
             put(out->type, sizeof out->type, row->type);
-            put(out->model, sizeof out->model, row->model);
+            // The model the engine takes for no owner size (core's ModelFor: ModelName was never read,
+            // DAOLib #193); a creature's own is chosen by size from the sizes below.
+            if (const auto chosen = row->ModelFor(0.0F))
+                put(out->model, sizeof out->model, chosen->model.model);
             put(out->tree, sizeof out->tree, row->tree);
             out->crust = row->crust ? 1 : 0;
             out->fixed_orientation = row->fixedOrientation ? 1 : 0;
@@ -3537,7 +3540,7 @@ extern "C"
         std::memcpy(out->translation, it.node.translation.data(), sizeof out->translation);
         std::memcpy(out->rotation, it.node.rotation.data(), sizeof out->rotation);
         out->scale = it.node.scale.value_or(1.0f);
-        out->crust_hook = it.crustHook ? static_cast<int32_t>(*it.crustHook) : -1;
+        out->crust_hook = it.node.crustHook ? static_cast<int32_t>(*it.node.crustHook) : -1;
         out->has_emitter = it.emitter ? 1 : 0;
         out->has_light = it.light ? 1 : 0;
         out->export_count = static_cast<uint32_t>(it.node.exports.size());
