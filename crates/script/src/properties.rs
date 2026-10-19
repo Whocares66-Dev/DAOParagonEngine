@@ -147,7 +147,6 @@ fn clamp_current(rows: &Rows, o: &mut Object, property: i32) {
 /// `SetCreatureProperty`: TOTAL and BASE set the base, CURRENT a depletable's current (within 0
 /// and its total), MODIFIER the modifier; a depletable's current then within its new total.
 pub(crate) fn set(rows: &Rows, o: &mut Object, property: i32, kind: i32, value: f32) {
-    let was = (property == crate::combat::HEALTH && kind == CURRENT).then(|| get(rows, o, property, CURRENT));
     match kind {
         TOTAL | BASE => _ = o.properties.insert((property, BASE), value),
         MODIFIER => _ = o.properties.insert((property, MODIFIER), value),
@@ -157,16 +156,6 @@ pub(crate) fn set(rows: &Rows, o: &mut Object, property: i32, kind: i32, value: 
         _ => return,
     }
     clamp_current(rows, o, property);
-    // The health-change handler's revive (0x006BC4B0, old <= 0 and new > 0; 0x006BC603-0x006BC631):
-    // a creature that started dead (CREATURE_SPAWN_DEAD 1) is so no longer (lib-agent-2-spawndead.md).
-    if let Some(was) = was
-        && o.kind == ObjectType::Creature
-        && was as i32 <= 0
-        && get(rows, o, property, CURRENT) as i32 > 0
-        && o.locals.ints.get(crate::effects::SPAWN_DEAD) == Some(&1)
-    {
-        o.locals.ints.insert(crate::effects::SPAWN_DEAD.to_owned(), 0);
-    }
 }
 
 /// What the object's slot +0x120 answers, the int under both GetHealth (`ScriptCommand` 233,

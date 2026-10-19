@@ -285,7 +285,9 @@ impl Functions<'_> {
                 let a = m.pop_object()?;
                 let b = m.pop_object()?;
                 let d = match (self.world.get(a), self.world.get(b)) {
-                    (Some(a), Some(b)) if a.area == b.area => {
+                    // No area test: two objects in different areas give the plain difference of their
+                    // coordinates (DAOLib dev/script_commands/math.md, GetDistanceBetween 0x00655A50).
+                    (Some(a), Some(b)) => {
                         let (p, q) = (a.position, b.position);
                         ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)).sqrt()
                     }

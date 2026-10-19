@@ -184,16 +184,52 @@ impl Functions<'_> {
     /// Sets an object's property as `SetCreatureProperty` does.
     pub(crate) fn set_property(&mut self, o: u32, p: i32, kind: i32, value: f32) {
         let rows = self.property_rows();
-        if let Some(o) = self.world.get_mut(o) {
-            crate::properties::set(&rows, o, p, kind, value);
+        let was_dead = self.world.creature_dead(o);
+        if let Some(x) = self.world.get_mut(o) {
+            crate::properties::set(&rows, x, p, kind, value);
         }
+        self.revived(o, was_dead);
     }
 
     /// Adds to an object's property as `UpdateCreatureProperty` does.
     pub(crate) fn update_property(&mut self, o: u32, p: i32, kind: i32, delta: f32) {
         let rows = self.property_rows();
-        if let Some(o) = self.world.get_mut(o) {
-            crate::properties::update(&rows, o, p, kind, delta);
+        let was_dead = self.world.creature_dead(o);
+        if let Some(x) = self.world.get_mut(o) {
+            crate::properties::update(&rows, x, p, kind, delta);
+        }
+        self.revived(o, was_dead);
+    }
+
+    /// A creature whose health went from 0 or less to above 0 has its death effects taken off: the
+    /// health-change handler's revive branch (0x006BC4B0, old <= 0 and new > 0) calls the effects
+    /// holder's slot 0x54 (SEffectsHolder::vfunction22), which removes every effect of duration
+    /// type DEATH (matcher 0x00695400, 6), each with its REMOVE_EFFECT (read in Ghidra, 2026-10-19).
+    /// Without it a resurrected creature stayed `IsDying` and its COMMAND_COMPLETE was discarded.
+    /// The same branch (0x006BC603-0x006BC631) makes a creature that started dead
+    /// (CREATURE_SPAWN_DEAD 1) so no longer (lib-agent-2-spawndead.md, DAOLib dev/COMBAT.md).
+    fn revived(&mut self, o: u32, was_dead: bool) {
+        if !was_dead || self.world.creature_dead(o) {
+            return;
+        }
+        if let Some(x) = self.world.get_mut(o)
+            && x.locals.ints.get(crate::effects::SPAWN_DEAD) == Some(&1)
+        {
+            x.locals.ints.insert(crate::effects::SPAWN_DEAD.to_owned(), 0);
+        }
+        let ids: Vec<i32> = self
+            .world
+            .get(o)
+            .map(|x| {
+                x.effects
+                    .iter()
+                    .filter(|e| e.duration_type == crate::effects::DURATION_DEATH && !e.invalid)
+                    .map(|e| e.id)
+                    .collect()
+            })
+            .unwrap_or_default();
+        for id in ids {
+            self.remove_effect(o, id);
         }
     }
 
@@ -1341,6 +1377,15 @@ pub(crate) mod tests {
         assert_eq!(call(&mut w, c, 326, &[O(p), I(0)]), [I(0)]);
         w.get_mut(c).unwrap().effects[0].invalid = true;
         assert_eq!(call(&mut w, c, 326, &[O(c), I(1)]), [I(0)]);
+        // Revived (health from 0 to above 0, as the scripts' resurrection sets it): the death effect
+        // goes (0x006BC4B0's revive branch, the holder's slot 0x54), so it is no longer dying.
+        w.get_mut(c).unwrap().effects[0].invalid = false;
+        w.set_dead_for_test(c, true);
+        assert_eq!(call(&mut w, c, 326, &[O(c), I(1)]), [I(1)]);
+        call(&mut w, c, 236, &[O(c), I(25)]);
+        assert!(!w.creature_dead(c));
+        assert_eq!(call(&mut w, c, 326, &[O(c), I(1)]), [I(0)]);
+        assert!(w.get(c).unwrap().effects.is_empty());
     }
 
     #[test]
