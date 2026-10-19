@@ -1761,6 +1761,10 @@ pub fn spawn_level(
             PathLight,
             ChildOf(world),
         ));
+        // PARAGON_NO_SUN_SHADOWS: the vanilla path with none, for comparing.
+        if std::env::var_os("PARAGON_NO_SUN_SHADOWS").is_none() {
+            commands.spawn((crate::shadow::vanilla_sun(direction), ChildOf(world)));
+        }
     }
     for lamp in &loader.lamps {
         commands.spawn((

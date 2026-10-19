@@ -17,13 +17,13 @@
 // far), dithered across where the game fades: the geometry out, the billboard in.
 //
 // Not yet: the wind (g_amWindMatrices, the vertex's two matrices and weights, and the leaves'
-// rocking, g_vLeafAngles), the sun's shadow maps (smpShadowPartition1 and 2, taken as 1, which
-// leaves the shadow's terms of the darkening at their lit values), the branches' fade near the eye
+// rocking, g_vLeafAngles), the branches' fade near the eye
 // (oC0.w), the depth for depth of field (oC1), the billboards' alpha test raised as they fade (o1.z)
 // and their own normals per image (g_amBBNormals), the geometry's coarser levels.
 
 import bevy_pbr::render::mesh_functions::{get_world_from_local, get_local_from_world, mesh_normal_local_to_world, mesh_tangent_local_to_world};
-import bevy_pbr::render::mesh_view_bindings::view;
+import bevy_pbr::render::mesh_view_bindings::{view, lights};
+import bevy_pbr::render::shadows::fetch_directional_shadow;
 
 struct DaoTree {
     color_multiplier: vec4<f32>, // g_vColorMultiplier
@@ -140,12 +140,31 @@ fn gamma_to_linear(c: vec3<f32>) -> vec3<f32> {
     return select(high, low, c <= vec3<f32>(0.04045));
 }
 
-// The darkening toward the ground, its shadow terms lit: 1 + 0.6 (w - 1) raised by a smoothstep
-// over 2 to 10 m (c20/c21, c15/c18, c7/c8), at least a quarter.
-fn darkening(height: f32) -> f32 {
+// The darkening toward the ground: 1 + 0.6 (w sh - 1), where sh is the sun's shadow factor, raised
+// by a smoothstep over 2 to 10 m (spt_branch.psh c20/c21, spt_fronds.psh c15/c18), saturated.
+fn darkening(height: f32, sh: f32) -> f32 {
     let w = material.color_multiplier.w;
     let s = saturate((height - 2.0) * 0.125);
-    return saturate(s * s * (3.0 - 2.0 * s) + (w - 1.0) * 0.6 + 1.0);
+    return saturate(s * s * (3.0 - 2.0 * s) + (w * sh - 1.0) * 0.6 + 1.0);
+}
+
+// The sun's shadow, 1 where it reaches and 0 in a figure's shade (shadow.rs): the two maps
+// smpShadowPartition1 and 2 of the listing, here Bevy's two cascades of the shadow-only sun (the
+// engine's fit and filter are not read yet; shadow.rs says what stands in), the far one faded out
+// over the last quarter of its reach as g_vShadowData[7].w and [8] do. 1 where there is no sun.
+const SHADOW_REACH: f32 = 30.0;
+
+fn sun_shadow(p: vec3<f32>, normal: vec3<f32>, frag: vec2<f32>) -> f32 {
+    if (lights.n_directional_lights == 0u) {
+        return 1.0;
+    }
+    let world = vec4<f32>(p, 1.0);
+    let view_z = dot(
+        vec4<f32>(view.view_from_world[0].z, view.view_from_world[1].z, view.view_from_world[2].z, view.view_from_world[3].z),
+        world,
+    );
+    let lit = fetch_directional_shadow(0u, world, normal, view_z, frag);
+    return mix(1.0, lit, saturate((SHADOW_REACH + view_z) / (0.25 * SHADOW_REACH)));
 }
 
 @fragment
@@ -193,14 +212,20 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> @location(0
         let n = normalize(nm.x * t + nm.y * b + nm.z * geometric);
         lit = material.color_multiplier.rgb + max(dot(n, l), 0.05) * sun;
         let w = material.color_multiplier.w;
-        let d = darkening(in.height);
+        // The shadow lerped toward lit by minus the geometric normal's N.L (lrp r1.x, -r0.z, 1, r0.x),
+        // and what it takes from the darkening again, half of its lack (c21.w).
+        let shadow = sun_shadow(in.world_position, geometric, in.clip_position.xy);
+        let sh = -dot(geometric, l) + (1.0 + dot(geometric, l)) * shadow;
+        let d = darkening(in.height, sh);
         let up_trunk = (in.height - 0.5) * 0.157142863 + 0.45;
-        kept = max(saturate(w * (d * up_trunk - d) + d), 0.25);
+        kept = max(saturate(w * (d * up_trunk - d) + d) - 0.5 * (1.0 - sh), 0.25);
     } else {
         // spt_fronds.vsh lights per vertex (o2: max(N.L, 0) by g_vLightDiffuse) and
         // spt_leafcards.psh per pixel, both on the geometric normal; the darkening alone.
         lit = material.color_multiplier.rgb + max(dot(geometric, l), 0.0) * sun;
-        kept = max(darkening(in.height), 0.25);
+        // The fronds' shadow is the maps' alone, and takes half its lack from the darkening again.
+        let sh = sun_shadow(in.world_position, geometric, in.clip_position.xy);
+        kept = max(darkening(in.height, sh) - 0.5 * (1.0 - sh), 0.25);
     }
     var colour = saturate(decal.rgb * lit * kept);
     if (material.fog.y > 0.0) {

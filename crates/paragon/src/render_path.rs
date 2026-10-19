@@ -9,6 +9,7 @@ use crate::material::DaoStatic;
 use bevy::anti_alias::smaa::Smaa;
 use bevy::camera::Hdr;
 use bevy::core_pipeline::prepass::{DeferredPrepass, DepthPrepass};
+use bevy::light::ShadowFilteringMethod;
 use bevy::pbr::{DistanceFog, FogFalloff, ScreenSpaceAmbientOcclusion};
 use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
@@ -207,7 +208,7 @@ fn set_up_cameras(
                         Smaa,
                         DistanceFog,
                     )>()
-                    .insert((Tonemapping::None, Msaa::Sample4));
+                    .insert((Tonemapping::None, Msaa::Sample4, ShadowFilteringMethod::Hardware2x2));
                 // The game's frame effects, then its own grade, the area's matrix and curve, last.
                 match look.frame {
                     Some(frame) => camera.insert(frame),
@@ -243,6 +244,7 @@ fn set_up_cameras(
                         ..Bloom::NATURAL
                     },
                     Msaa::Off,
+                    ShadowFilteringMethod::default(),
                     DepthPrepass,
                     DeferredPrepass,
                     ScreenSpaceAmbientOcclusion::default(),
@@ -279,6 +281,8 @@ fn show_lights(
     path: Res<RenderPath>,
     all: Query<Entity, With<PathLight>>,
     added: Query<Entity, Added<PathLight>>,
+    vanilla_suns: Query<Entity, With<crate::shadow::VanillaSun>>,
+    added_suns: Query<Entity, Added<crate::shadow::VanillaSun>>,
 ) {
     let shown = match *path {
         RenderPath::Vanilla => Visibility::Hidden,
@@ -291,5 +295,18 @@ fn show_lights(
     };
     for light in targets {
         commands.entity(light).insert(shown);
+    }
+    // The vanilla path's sun, which only casts the shadows its shaders read, is there on that path alone.
+    let shadow_sun = match *path {
+        RenderPath::Vanilla => Visibility::Inherited,
+        RenderPath::Enhanced => Visibility::Hidden,
+    };
+    let suns: Vec<Entity> = if path.is_changed() {
+        vanilla_suns.iter().collect()
+    } else {
+        added_suns.iter().collect()
+    };
+    for sun in suns {
+        commands.entity(sun).insert(shadow_sun);
     }
 }

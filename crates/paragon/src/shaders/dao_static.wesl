@@ -21,11 +21,12 @@
 // as the lamps are, its diffuse added to the ambient and its highlight to theirs, outside the
 // lightmap's and the shadow's weighting (Static1.psh's r3 and r4).
 //
-// Not yet: the sun's shadow maps (smpShadowPartition1 and 2, the shadow taken as 1), the probe's
-// cube (smpCubemap0, its reflection taken as black), the depth for depth of field (oC1).
+// The sun's shadow maps (smpShadowPartition1 and 2) are Bevy's cascades of a shadow-only sun, drawn
+// from the figures alone as the game's are (shadow.rs). Not yet: the depth for depth of field (oC1).
 
 import bevy_pbr::render::forward_io::VertexOutput;
-import bevy_pbr::render::mesh_view_bindings::view;
+import bevy_pbr::render::mesh_view_bindings::{view, lights};
+import bevy_pbr::render::shadows::fetch_directional_shadow;
 
 const PI: f32 = 3.14159274;
 
@@ -103,6 +104,25 @@ fn gamma_to_linear(c: vec3<f32>) -> vec3<f32> {
     return select(high, low, c <= vec3<f32>(0.04045));
 }
 
+// The sun's shadow, 1 where it reaches and 0 in a figure's shade (shadow.rs): the two maps
+// smpShadowPartition1 and 2 of the listing, here Bevy's two cascades of the shadow-only sun (the
+// engine's fit and filter are not read yet; shadow.rs says what stands in), the far one faded out
+// over the last quarter of its reach as g_vShadowData[7].w and [8] do. 1 where there is no sun.
+const SHADOW_REACH: f32 = 30.0;
+
+fn sun_shadow(p: vec3<f32>, normal: vec3<f32>, frag: vec2<f32>) -> f32 {
+    if (lights.n_directional_lights == 0u) {
+        return 1.0;
+    }
+    let world = vec4<f32>(p, 1.0);
+    let view_z = dot(
+        vec4<f32>(view.view_from_world[0].z, view.view_from_world[1].z, view.view_from_world[2].z, view.view_from_world[3].z),
+        world,
+    );
+    let lit = fetch_directional_shadow(0u, world, normal, view_z, frag);
+    return mix(1.0, lit, saturate((SHADOW_REACH + view_z) / (0.25 * SHADOW_REACH)));
+}
+
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let variant = u32(material.variant.x);
@@ -164,7 +184,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // The dynamic shadow, from the sun's maps, is 1 until they're drawn; the game never shadows a
     // surface facing away from the sun (r2.x = max(shadow, 1 - saturate(N.-sun * 10))).
-    let shadow = 1.0;
+    let shadow = max(sun_shadow(p, geometric, in.position.xy), 1.0 - saturate(dot(n, -material.sun_direction.xyz) * 10.0));
     let lightmap_uv = in.uv_b * material.lightmap_offset_scale.zw + material.lightmap_offset_scale.xy;
     // A prop has no lightmap: its lamps and sun count whole, as under a lightmap of alpha 1 and no
     // colour (Prop1.psh adds them to the ambient straight, and its highlight is not lowered).

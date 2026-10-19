@@ -48,6 +48,7 @@ mod remote;
 mod render_path;
 mod savegame;
 mod scripting;
+mod shadow;
 mod sky;
 mod soundbank;
 mod tilt;
@@ -184,6 +185,7 @@ fn main() -> AppExit {
     ))
     .add_plugins((
         hud::HudPlugin,
+        shadow::SunShadowPlugin,
         tilt::TiltPlugin,
         sky::SkyPlugin,
         doors::DoorsPlugin,

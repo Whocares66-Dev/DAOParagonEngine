@@ -21,13 +21,13 @@
 // tangent frame (its tangent and binormal inputs) is made here from the slopes of the place and
 // the texture coordinates.
 //
-// Not yet: the sun's shadow maps (smpShadowPartition1 and 2, the shadow taken as 1; with it 1 the
-// game's own darkening of a lit slope's back, sat(N.L * 10), comes to nothing), the depth for depth
-// of field (oC1). The specular the listing reckons (per-layer colours, mml_vSpecularColor, the
+// The sun's shadow maps (smpShadowPartition1 and 2) are Bevy's cascades of a shadow-only sun, drawn
+// from the figures alone as the game's are (shadow.rs). Not yet: the depth for depth of field (oC1). The specular the listing reckons (per-layer colours, mml_vSpecularColor, the
 // probe's cube) is multiplied by Terrain1.vsh's TEXCOORD6.w, a literal 0: the ground has none.
 
 import bevy_pbr::render::forward_io::VertexOutput;
-import bevy_pbr::render::mesh_view_bindings::view;
+import bevy_pbr::render::mesh_view_bindings::{view, lights};
+import bevy_pbr::render::shadows::fetch_directional_shadow;
 
 struct DaoTerrain {
     lightmap_offset_scale: vec4<f32>, // c27, mml_vLightmapOffsetAndScale
@@ -116,6 +116,25 @@ fn gamma_to_linear(c: vec3<f32>) -> vec3<f32> {
     return select(high, low, c <= vec3<f32>(0.04045));
 }
 
+// The sun's shadow, 1 where it reaches and 0 in a figure's shade (shadow.rs): the two maps
+// smpShadowPartition1 and 2 of the listing, here Bevy's two cascades of the shadow-only sun (the
+// engine's fit and filter are not read yet; shadow.rs says what stands in), the far one faded out
+// over the last quarter of its reach as g_vShadowData[7].w and [8] do. 1 where there is no sun.
+const SHADOW_REACH: f32 = 30.0;
+
+fn sun_shadow(p: vec3<f32>, normal: vec3<f32>, frag: vec2<f32>) -> f32 {
+    if (lights.n_directional_lights == 0u) {
+        return 1.0;
+    }
+    let world = vec4<f32>(p, 1.0);
+    let view_z = dot(
+        vec4<f32>(view.view_from_world[0].z, view.view_from_world[1].z, view.view_from_world[2].z, view.view_from_world[3].z),
+        world,
+    );
+    let lit = fetch_directional_shadow(0u, world, normal, view_z, frag);
+    return mix(1.0, lit, saturate((SHADOW_REACH + view_z) / (0.25 * SHADOW_REACH)));
+}
+
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let uv = in.uv;                                     // v2: the tile's one set of coordinates
@@ -160,7 +179,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     }
     let lightmap_uv = uv * material.lightmap_offset_scale.zw + material.lightmap_offset_scale.xy;
     let lightmap = textureSample(lightmap_texture, lightmap_sampler, lightmap_uv); // r3
-    var colour = (lit * lightmap.a * lightmap.a + lightmap.rgb) * albedo.rgb;
+    // Terrain1.psh's Sh: the maps' shadow, none on what faces away from the sun; it lowers the sun's light
+    // and the bake by 15 percent of itself (0.15 + 0.35 sat(g_vCameraPosition.w), whose w is 0).
+    let shadow = max(sun_shadow(p, geometric, in.position.xy), 1.0 - saturate(dot(n, -material.sun_direction.xyz) * 10.0));
+    var colour = (lit * lightmap.a * (shadow * lightmap.a) + lightmap.rgb * mix(1.0, shadow, 0.15)) * albedo.rgb;
 
     if (material.fog.y > 0.0) {
         let to_eye = view.world_position - p;
