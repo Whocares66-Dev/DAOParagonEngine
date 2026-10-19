@@ -341,6 +341,11 @@ fn refresh_tree(
     tree.area = area_names.1.clone();
     tree.game_mode = w.interface.game_mode;
     tree.conversation = dialogue.shown(&talks, held.0);
+    if let Some(c) = &tree.conversation
+        && c.responses.iter().any(|(_, icon)| *icon != 0)
+    {
+        debug!("gui: reply icons {:?}", c.responses);
+    }
     // The loot panel's container: what OpenInventory opened, while it is still there.
     let open = w.interface.open_container.filter(|c| w.get(*c).is_some());
     tree.container = open.map(|c| {

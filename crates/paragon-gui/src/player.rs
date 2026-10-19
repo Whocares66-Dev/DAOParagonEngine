@@ -133,16 +133,25 @@ impl FsCommandProvider for Fs {
     }
 }
 
+/// An empty or blank string, marked with a leading character 1 (the bridge takes it off): Ruffle hands a movie of SWF 8 or
+/// below the string "null" for it, which is Flash Player's, not the engine's.
+fn marked(value: Value) -> Value {
+    match value {
+        Value::String(s) if s.trim().is_empty() => Value::String(format!("{}{s}", char::from(1))),
+        other => other,
+    }
+}
+
 struct External(Rc<Shared>);
 
 impl ExternalInterfaceProvider for External {
     fn call_method(&self, _context: &mut ruffle_core::context::UpdateContext<'_>, name: &str, args: &[Value]) -> Value {
         // The bridge's own question: the last fscommand's answer.
         if name == bridge::RETVAL {
-            return self.0.retval.borrow_mut().take().unwrap_or(Value::Null);
+            return marked(self.0.retval.borrow_mut().take().unwrap_or(Value::Null));
         }
         if name == bridge::RETVAL2 {
-            return self.0.retval2.borrow_mut().take().unwrap_or(Value::Null);
+            return marked(self.0.retval2.borrow_mut().take().unwrap_or(Value::Null));
         }
         // The old way to observe: the engine answers an id (its own count down from 0xFFFFFFFF, a movie's up from 0, and
         // the port's from 0x40000000) and delivers through the same batch.
@@ -156,7 +165,7 @@ impl ExternalInterfaceProvider for External {
             return Value::Number(id as f64);
         }
         match self.0.host.borrow_mut().as_mut() {
-            Some(host) => host.external(name, args),
+            Some(host) => marked(host.external(name, args)),
             None => Value::Undefined,
         }
     }

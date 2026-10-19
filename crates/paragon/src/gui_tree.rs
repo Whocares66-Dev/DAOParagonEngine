@@ -181,10 +181,6 @@ impl Tree {
                 let c = self.container.as_ref()?;
                 match rest {
                     ["ID"] => Some(c.id.to_string()),
-                    // A container with no name is headed by its tag in brackets: the text the movie's own header code makes
-                    // of an empty one (Container.as, ContainerHeader_mc_init). Served empty, the header showed "null" in
-                    // Ruffle (the cause is not found), so the text it would make is given.
-                    ["Name"] if c.name.is_empty() => Some(format!("({})", c.tag)),
                     ["Name"] => Some(c.name.clone()),
                     ["Tag"] => Some(c.tag.clone()),
                     ["Inventory"] => Some(c.items.len().to_string()),

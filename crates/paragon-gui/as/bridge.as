@@ -8,6 +8,21 @@
 //   - Scaleform's Mouse extensions: Mouse.LEFT, RIGHT and MIDDLE, Mouse.getTopMostEntity, and the engine's own mouse
 //     events (a button number, +4 for a double click) sent to the listeners.
 
+// What the host answers an empty (or blank) string with arrives from Ruffle as the string "null" in a movie of SWF 8 or
+// below (it does as Flash Player does), where the engine's own answer is the empty string: the host marks such an answer
+// with a leading character 1, which is taken off here, in every movie's calls.
+ASSetPropFlags(flash.external.ExternalInterface, ["call"], 0, 4);
+var nativeCall = flash.external.ExternalInterface.call;
+flash.external.ExternalInterface.call = function()
+{
+   var r = nativeCall.apply(flash.external.ExternalInterface, arguments);
+   if(typeof r == "string" && r.charCodeAt(0) == 1)
+   {
+      return r.substr(1);
+   }
+   return r;
+};
+
 flash.external.ExternalInterface.addCallback("daoSet", null, function(p, v)
 {
    set(p, v);
