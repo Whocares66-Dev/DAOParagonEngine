@@ -276,6 +276,23 @@ fn draw_route(route: Res<Route>, mut gizmos: Gizmos) {
 /// the frame's milliseconds times 0.001 times 8, up or down).
 const ACCELERATION: f32 = 8.0;
 
+/// The rate every leaf of the movement tree plays at for a speed (animmove, 0xA6AA70): below the walk
+/// speed over what the walk cycle covers, between the walk and run speeds a line from walk speed over
+/// walk cover to run speed over run cover, above the run speed over what the run covers. Each pair
+/// is a speed and the speed its cycle was authored at.
+fn move_rate(speed: f32, walk: (f32, f32), run: (f32, f32)) -> f32 {
+    let ((game_walk, anim_walk), (game_run, anim_run)) = (walk, run);
+    let (kw, kr) = (game_walk / anim_walk.max(0.01), game_run / anim_run.max(0.01));
+    let span = game_run - game_walk;
+    if span.abs() <= 1e-6 || speed > game_run - 1e-6 {
+        speed / anim_run.max(0.01)
+    } else if speed < game_walk - 1e-6 {
+        speed / anim_walk.max(0.01)
+    } else {
+        kw + (kr - kw) * (speed - game_walk) / span
+    }
+}
+
 /// The angle between two facings, radians, -pi to pi.
 fn turn_between(from: f32, to: f32) -> f32 {
     (to - from + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI
@@ -316,7 +333,7 @@ fn walk(
 
         // #34: its run (speed and cycle) where its move runs and it has one, else its walk.
         let run = walker.running && walker.run.is_some();
-        let (cycle, other, pace, clip_speed) = if run {
+        let (cycle, other, pace, _clip_speed) = if run {
             (walker.run, walker.walk, walker.run_speed, walker.run_clip_speed)
         } else {
             (walker.walk, walker.run, walker.walk_speed, walker.clip_speed)
@@ -356,29 +373,46 @@ fn walk(
         }
         at.rotation = Quat::from_rotation_z(walker.facing);
 
-        // The walk cycle, at the creature's speed over its own; the pause while it stands. The
-        // engine blends between them, which is not read: here one stops as the other starts.
-        if let Some(mut player) = player {
+        // The walk and run cycles (animmove, the engine's movement tree): both play at one rate
+        // from the speed, and weigh in by it: the run as speed over Game_RunSpeed once the speed is
+        // past the walk speed, the walk as the rest, so a creature accelerating passes through the
+        // two. The pause stops while they play; a start clip holds them back for its length.
+        if let Some(mut player) = player.filter(|_| time.elapsed_secs() >= walker.hold_until) {
             let walking = walker.speed > 0.01 && cycle.is_some();
-            if let Some(walk) = cycle {
-                if walking {
-                    let rate = walker.speed / clip_speed.max(0.01);
-                    if !player.is_playing_animation(walk) {
-                        player.play(walk).repeat();
+            let rate = move_rate(
+                walker.speed,
+                (walker.walk_speed, walker.clip_speed),
+                (walker.run_speed, walker.run_clip_speed),
+            );
+            let blended = run && walker.walk.is_some() && walker.walk != walker.run;
+            let run_weight = if run && walker.speed > walker.walk_speed {
+                (walker.speed / walker.run_speed.max(0.01)).min(1.0)
+            } else if run {
+                0.0
+            } else {
+                1.0
+            };
+            for (node, weight) in [
+                (walker.walk, if blended { 1.0 - run_weight } else { 1.0 }),
+                (walker.run, run_weight),
+            ] {
+                let Some(node) = node else { continue };
+                let wanted = walking && (Some(node) == cycle || blended);
+                if wanted {
+                    if !player.is_playing_animation(node) {
+                        player.play(node).repeat();
                     }
-                    if let Some(active) = player.animation_mut(walk) {
+                    if let Some(active) = player.animation_mut(node) {
                         active.set_speed(rate);
+                        if blended {
+                            active.set_weight(weight);
+                        }
                     }
-                } else if player.is_playing_animation(walk) {
-                    player.stop(walk);
+                } else if player.is_playing_animation(node) {
+                    player.stop(node);
                 }
             }
-            // The other cycle stops (a walk turned to a run, or back).
-            if let Some(other) = other.filter(|o| Some(*o) != cycle)
-                && player.is_playing_animation(other)
-            {
-                player.stop(other);
-            }
+            let _ = other;
             // The pause stops while walking. A creature that carries out commands (the hero) has
             // its pause back from them, not from here: its cast, its swing, its stance are not to be
             // stood over by the pause.

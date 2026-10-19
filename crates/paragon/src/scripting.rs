@@ -367,14 +367,34 @@ pub struct Performer {
     /// The run cycle's events that choose the stop clip's foot (25 MvmtSetTransition: its time and
     /// whether the transition named is the left foot's, `runpausefl`), and the cycle's length.
     pub stop_events: Vec<(f32, bool)>,
+    /// Where a turned start's clip leaves the run cycle (its MvmtSetOffset event, in seconds), by row.
+    pub offsets: HashMap<i32, f32>,
     pub run_length: f32,
     /// When the stop clip under way hands back to the pause.
     stopping: Option<f32>,
 }
 
-/// The stops of a run: movement.anb's `runpausefl` (anim_base row 74) and `runpausefr` (75), which play
-/// in place as the creature comes to rest, on the foot that is down.
-pub const STOPS: [i32; 2] = [74, 75];
+/// The movement tree's transition clips (movement.anb's Transition node; lib-agent-2, animmove and
+/// anim2-move): the stops of a run, `runpausefl` (anim_base 74) and `runpausefr` (75), which play in
+/// place as the creature comes to rest, on the foot that is down; the starts of a run, `pauserunf` (84,
+/// 0.2 s) and the turned ones, 91 and 87 (right 90, 180) and 92 and 88 (left); and the standing turns,
+/// `turnr90` (59) and `turnl90` (61).
+pub const TRANSITIONS: [i32; 9] = [74, 75, 84, 87, 88, 91, 92, 59, 61];
+
+/// Where a start clip leaves the cycle it hands to: its MvmtSetOffset event (26), the string a number
+/// of frames at 30 a second, in seconds; 0 for none.
+pub fn start_offset(install: &daolib_sys::Index, file: &str) -> f32 {
+    let stem = file.strip_suffix(".ani").unwrap_or(file);
+    install
+        .read(&format!("{stem}.evt"))
+        .ok()
+        .and_then(|b| daolib_sys::clip_events(&b).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .find(|e| e.id == 26)
+        .and_then(|e| e.text.trim().parse::<f32>().ok())
+        .map_or(0.0, |frames| frames / 30.0)
+}
 
 /// A run cycle's events that pick its stop clip (25 MvmtSetTransition, its text the transition's name:
 /// `runpausefl` the left foot's, `runpausefr` the right's), each its time and whether it is the left.
@@ -524,11 +544,28 @@ fn idle_twitch(
         &mut Performer,
         &mut AnimationPlayer,
         &mut AnimationTransitions,
+        &mut crate::level::Walker,
     )>,
 ) {
     let now = time.elapsed_secs();
     let party = paragon_script::members_in_order(&world.0);
-    for (object, mut performer, mut player, mut transitions) in &mut creatures {
+    for (object, mut performer, mut player, mut transitions, mut walker) in &mut creatures {
+        // A run's start clip over: the cycle takes up (a move cancelled meanwhile has its pause
+        // from the command's end).
+        if let Some((_, end)) = walker.start {
+            if now >= end {
+                walker.start = None;
+                if performer.moving {
+                    if let Some((cycle, rate)) = performer.cycle(walker.running) {
+                        transitions
+                            .play(&mut player, cycle, MOVE_BLEND)
+                            .repeat()
+                            .set_speed(rate)
+                            .seek_to(walker.start_offset);
+                    }
+                }
+            }
+        }
         let Some(o) = world.0.get(object.0) else { continue };
         let standing = !world.0.creature_dead(object.0)
             && o.current.is_none()
@@ -631,6 +668,7 @@ impl Performer {
             drawing: None,
             deferred: None,
             stop_events: Vec::new(),
+            offsets: HashMap::default(),
             run_length: 0.0,
             stopping: None,
         }
@@ -661,6 +699,52 @@ impl Performer {
             .or(self.stop_events.last())?
             .1;
         self.clips.get(&if left { 74 } else { 75 }).copied()
+    }
+
+    /// A move's start (animmove, mode 4, and anim2-move): a run begun standing, out of combat, plays a
+    /// start clip and the cycle follows when it ends (`idle_twitch`'s hand-over): `pauserunf` (anim_base
+    /// 84) for a way within 45 degrees of the facing, the 90 degree starts (91 right, 92 left) up to
+    /// 157.5, the 180 degree ones (87, 88) beyond; the cycle then takes up at the offset the start's
+    /// MvmtSetOffset gives. A walk has no start clip (85 has no node): the cycle plays at once.
+    fn begin_move(
+        &self,
+        walker: &mut crate::level::Walker,
+        player: &mut AnimationPlayer,
+        transitions: &mut AnimationTransitions,
+        now: f32,
+        way: Option<Vec2>,
+    ) {
+        let Some((cycle, rate)) = self.cycle(walker.running) else {
+            return;
+        };
+        if walker.running && walker.speed < 0.01 && !self.in_combat {
+            let angle = way
+                .filter(|w| w.length_squared() > 1e-6)
+                .map_or(0.0, |w| {
+                    let to = f32::atan2(-w.x, w.y);
+                    (to - walker.facing + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
+                        - std::f32::consts::PI
+                });
+            let degrees = angle.abs().to_degrees();
+            let left = angle > 0.0;
+            let row = if degrees < 45.0 {
+                84
+            } else if degrees < 157.5 {
+                if left { 92 } else { 91 }
+            } else if left {
+                88
+            } else {
+                87
+            };
+            if let Some(&(node, seconds)) = self.clips.get(&row) {
+                transitions.play(player, node, MOVE_BLEND);
+                walker.start = Some((node, now + seconds));
+                walker.start_offset = self.offsets.get(&row).copied().unwrap_or(0.0);
+                walker.hold_until = now + seconds + 0.06;
+                return;
+            }
+        }
+        transitions.play(player, cycle, MOVE_BLEND).repeat().set_speed(rate);
     }
 
     /// #34: the cycle a move plays, its run's where it runs and has one.
@@ -1384,12 +1468,7 @@ fn carry_out(
             performer.start_at = None;
             performer.moving = true;
             performer.goal = Some(at.translation);
-            if let Some((cycle, rate)) = performer.cycle(walker.running) {
-                transitions
-                    .play(&mut player, cycle, MOVE_BLEND)
-                    .repeat()
-                    .set_speed(rate);
-            }
+            { let way = walker.path.get(walker.next).map(|t| t.truncate() - at.translation.truncate()); performer.begin_move(&mut walker, &mut player, &mut transitions, now, way); }
         }
         // #34: a move to a location retargeted in place (the party follow's each 0.5 s, a click's
         // on a move under way): the same command, its way found again from where it is, run or
@@ -1621,8 +1700,23 @@ fn carry_out(
         // A turn to a facing (the game's degrees, as GetFacing gives them): turned toward at the
         // mover's rate (sub-action 42, TurnToward: commands.md), done once faced.
         if command.kind == TURN {
-            walker.turning = Some(command.floats.first().copied().unwrap_or(0.0).to_radians());
+            let to = command.floats.first().copied().unwrap_or(0.0).to_radians();
+            walker.turning = Some(to);
             performer.moving = true;
+            // A creature standing out of combat that turns more than 30 degrees steps the turn clip
+            // (anim_base 61 turnl90 to the left, 59 turnr90 to the right) at a rate that makes it
+            // take angle / 120 s, at most 1.3, the model itself turning by the mover's fast turn
+            // (animmove, anim2-move); the pause fades it out when the facing is reached.
+            walker.running = false;
+            let angle = (to - walker.facing + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
+                - std::f32::consts::PI;
+            let degrees = angle.abs().to_degrees();
+            if degrees > 30.0 && !performer.in_combat {
+                if let Some(&(node, seconds)) = performer.clips.get(&if angle > 0.0 { 61 } else { 59 }) {
+                    let rate = (120.0 * seconds / degrees).min(1.3);
+                    transitions.play(&mut player, node, MOVE_BLEND).set_speed(rate);
+                }
+            }
             continue;
         }
         // Sheathing (sub-action 48, commands.md): see `sheathing`.
@@ -1828,9 +1922,7 @@ fn carry_out(
                     performer.moving = true;
                     // #34: kept for a retarget in place.
                     performer.goal = (command.kind == MOVE_TO_LOCATION).then_some(target);
-                    if let Some((walk, rate)) = performer.cycle(walker.running) {
-                        transitions.play(&mut player, walk, MOVE_BLEND).repeat().set_speed(rate);
-                    }
+                    { let way = walker.path.get(walker.next).map(|t| t.truncate() - at.translation.truncate()); performer.begin_move(&mut walker, &mut player, &mut transitions, now, way); }
                 }
                 // Already there.
                 Some(_) => world.0.complete(object.0, SUCCESSFUL),

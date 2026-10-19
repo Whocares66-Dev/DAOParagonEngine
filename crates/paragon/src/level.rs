@@ -133,6 +133,12 @@ pub struct Walker {
     pub facing: f32,
     /// A facing it turns to while it stands (a turn command's), until it faces it.
     pub turning: Option<f32>,
+    /// Its start clip under way (the run's, `Performer::begin_move`): its node and when it ends; the
+    /// cycles are held back (`walk`) a little longer, until `hold_until`.
+    pub start: Option<(AnimationNodeIndex, f32)>,
+    /// Where in its cycle the cycle takes up after it (the start clip's MvmtSetOffset), seconds.
+    pub start_offset: f32,
+    pub hold_until: f32,
 }
 
 /// The objects each area's file placed, by the area's tag and each entry's kind (0 the area, 1 a
@@ -2025,60 +2031,81 @@ pub struct Wielded {
     pub right: bool,
 }
 
-/// What a weapon model is, from its name (`w_<kind>_...`), for the blend tree its wielder fights
-/// with (anim_combat's rows 100, 101, 177 and 178 are in the tree of the style: OW, WS, TW, DW,
-/// Bow, Cbow, Staff; lib-agent-2, sheathe.md).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WeaponKind {
-    Shield,
-    Staff,
-    Bow,
-    Crossbow,
-    TwoHanded,
-    OneHanded,
-}
-
-impl WeaponKind {
-    pub fn of(model: &str) -> Self {
-        let lower = model.to_ascii_lowercase();
-        let kind = lower
-            .strip_prefix("w_")
-            .unwrap_or(&lower)
-            .split('_')
-            .next()
-            .unwrap_or("");
-        match kind {
-            "shd" => Self::Shield,
-            "sta" | "stf" | "stk" | "mgs" | "mst" => Self::Staff,
-            "bow" | "lbw" | "sbw" | "lgb" | "shb" => Self::Bow,
-            "cbw" | "xbw" | "cro" => Self::Crossbow,
-            "gsw" | "2hs" | "mau" | "bax" | "grs" | "btl" | "mal" | "bat" => Self::TwoHanded,
-            _ => Self::OneHanded,
-        }
+/// The blend tree a creature fights in, as the engine's chooser picks it (CCCreature 0x006B8D40 and
+/// 0x007C3500; lib-agent-2, wstyle.md): only a creature whose apr_base CombatModelTree is
+/// `combat_humanoid` has one, chosen by the base items of its main and off hand (bitm_base's Type
+/// and EquippableSlots): a main hand of Type 2 (a melee weapon) is TW if its EquippableSlots is 1
+/// (two-handed), else OW with an empty off hand, WS with a shield (Type 3), DW with a melee weapon,
+/// none with anything else; no weapon in the main hand, none. A staff, bow or crossbow has no set in
+/// the engine (its animations come from elsewhere, not read yet); where the item's WieldModel names
+/// one (bitm_base: Staff.anb, Bow.anb, Cbow.anb) it is taken here, which is the trees' only source
+/// found.
+pub fn weapon_style(install: &Index, appearance: Option<i32>, equipment: &[(i32, String)]) -> Option<&'static str> {
+    const MAIN: i32 = 0;
+    const OFFHAND: i32 = 1;
+    let humanoid = appearance
+        .and_then(|a| install.table_cell("apr_base.gda", a, "CombatModelTree").ok())
+        .is_some_and(|c| c.text().is_some_and(|t| t.to_ascii_lowercase().contains("combat_humanoid")));
+    if !humanoid {
+        return None;
+    }
+    let base_of = |slot: i32| -> Option<i32> {
+        let (_, item) = equipment.iter().find(|(s, _)| *s == slot)?;
+        let file = install
+            .read(&format!("{}.uti", item.to_ascii_lowercase()))
+            .and_then(|b| daolib_sys::Gff3::parse(&b))
+            .ok()?;
+        file.int("BaseItem").map(|v| v as i32)
+    };
+    let number = |row: i32, column: &str| install.table_number("bitm_base.gda", row, column).ok().map(|v| v as i32);
+    let main = base_of(MAIN)?;
+    if number(main, "Type") != Some(2) {
+        let wield = install.table_cell("bitm_base.gda", main, "WieldModel").ok()?;
+        return match wield.text()?.to_ascii_lowercase().as_str() {
+            "staff.anb" => Some("staff.anb"),
+            "bow.anb" => Some("bow.anb"),
+            "cbow.anb" => Some("cbow.anb"),
+            _ => None,
+        };
+    }
+    if number(main, "EquippableSlots") == Some(1) {
+        return Some("tw.anb");
+    }
+    match base_of(OFFHAND) {
+        None => Some("ow.anb"),
+        Some(off) => match number(off, "Type") {
+            Some(3) => Some("ws.anb"),
+            Some(2) => Some("dw.anb"),
+            _ => None,
+        },
     }
 }
 
-/// The blend tree of the weapons a creature is drawn with, where it has any: a staff's, a bow's or a
-/// crossbow's own, two hands' TW, a shield's WS, two weapons' DW, else OW.
-pub fn weapon_style(kinds: &[WeaponKind]) -> Option<&'static str> {
-    let has = |k: WeaponKind| kinds.contains(&k);
-    if kinds.is_empty() {
-        None
-    } else if has(WeaponKind::Staff) {
-        Some("staff.anb")
-    } else if has(WeaponKind::Bow) {
-        Some("bow.anb")
-    } else if has(WeaponKind::Crossbow) {
-        Some("cbow.anb")
-    } else if has(WeaponKind::TwoHanded) {
-        Some("tw.anb")
-    } else if has(WeaponKind::Shield) {
-        Some("ws.anb")
-    } else if kinds.iter().filter(|k| **k == WeaponKind::OneHanded).count() >= 2 {
-        Some("dw.anb")
-    } else {
-        Some("ow.anb")
-    }
+/// A creature template's equipment in its active weapon set (its Equip_ItemList: each entry's slot
+/// its struct ID, its set its SetNumber, -1 for all): the slot and the item's `.uti`.
+fn template_equipment(install: &Index, utc: &str) -> Vec<(i32, String)> {
+    let Some(file) = install
+        .read(&format!("{utc}.utc"))
+        .and_then(|b| daolib_sys::Gff3::parse(&b))
+        .ok()
+    else {
+        return Vec::new();
+    };
+    (0..file.count("Equip_ItemList"))
+        .filter_map(|i| {
+            let at = format!("Equip_ItemList[{i}]");
+            let set = file.int(&format!("{at}/SetNumber")).map_or(-1, |v| v as i32);
+            if set > 0 {
+                return None;
+            }
+            let item = file
+                .text(&format!("{at}/TemplateResRef"))
+                .filter(|r| !r.is_empty())
+                .or_else(|| file.text(&format!("{at}/InventoryRes")))
+                .filter(|r| !r.is_empty())?;
+            Some((file.struct_id(&at).map_or(255, |id| id as i32), item))
+        })
+        .collect()
 }
 
 /// A creature's weapons, for drawing and sheathing them.
@@ -2357,7 +2384,7 @@ impl Drawing<'_, '_, '_, '_> {
             .map(|file| crate::scripting::stop_events(install, &file))
             .unwrap_or_default();
         let mut stop_ids = Vec::new();
-        for row in crate::scripting::STOPS {
+        for row in crate::scripting::TRANSITIONS {
             if let Some(made) = clip_of(row).and_then(&mut make) {
                 chosen.push(made);
                 stop_ids.push((row, chosen.len() - 1));
@@ -2402,6 +2429,9 @@ impl Drawing<'_, '_, '_, '_> {
         performer.run_length = run_length;
         for (row, at) in stop_ids {
             performer.clips.insert(row, (nodes[at], lengths[at]));
+            if let Some(file) = clip_of(row) {
+                performer.offsets.insert(row, crate::scripting::start_offset(install, &file));
+            }
         }
         performer.walk = walk_at.map(|i| (nodes[i], walk_speed / clip_speed.max(0.01)));
         performer.run = run_at.map(|i| (nodes[i], run_speed / run_clip_speed.max(0.01)));
@@ -2838,7 +2868,6 @@ fn spawn_creature(
     // Each weapon held by a holder under its sheathed node, and moved to its drawn node in combat
     // (scripting.rs's `stance`).
     let mut wielded = Vec::new();
-    let mut kinds = Vec::new();
     for weapon in &weapons {
         let Some(&sheathed) = assembly.bones.get(&weapon.sheathed) else {
             warn!("{}: the body has no {}", weapon.model, weapon.sheathed);
@@ -2883,11 +2912,14 @@ fn spawn_creature(
             drawn: drawn_at,
             right: weapon.drawn.eq_ignore_ascii_case("prop01"),
         });
-        kinds.push(WeaponKind::of(&weapon.model));
     }
-    let style = weapon_style(&kinds);
-    if !kinds.is_empty() {
-        info!("{file}: weapons {kinds:?}, fights in {style:?}");
+    let equipment = match look {
+        Some(look) => look.equipment.clone(),
+        None => template_equipment(install, file),
+    };
+    let style = weapon_style(install, appearance, &equipment);
+    if !wielded.is_empty() {
+        info!("{file}: fights in {style:?}");
     }
     if !wielded.is_empty() {
         commands.entity(parent).insert(Weapons(wielded));
@@ -3494,8 +3526,10 @@ pub fn spawn_character(
             draw_events.insert(row, crate::scripting::weapon_events(&install.0, &file));
         }
     }
-    // The stop clips of its run (anim_base 74 and 75) and the events that pick the foot.
-    for row in crate::scripting::STOPS {
+    // The movement tree's transition clips (the run's stops and starts, the standing turns) and the
+    // offsets the starts leave the cycle at.
+    let mut offsets = HashMap::default();
+    for row in crate::scripting::TRANSITIONS {
         let clip = install
             .0
             .anim_clip(built.appearance.unwrap_or(1), built.gender, row)
@@ -3506,6 +3540,9 @@ pub fn spawn_character(
                 row,
                 (graph.add_clip(clips.add(bevy_clip), 1.0, graph.root), clip.length),
             );
+            if let Some(file) = install.0.anim_clip(built.appearance.unwrap_or(1), built.gender, row) {
+                offsets.insert(row, crate::scripting::start_offset(&install.0, &file));
+            }
         }
     }
     // Its combat stance from its combat trees: their pause and run (anim_base rows 1 and 70).
@@ -3568,6 +3605,7 @@ pub fn spawn_character(
     if let Some(pause) = state.pause {
         let mut performer = crate::scripting::Performer::new(pause, own_clips.into_iter().collect());
         performer.events = draw_events;
+        performer.offsets = offsets;
         performer.stop_events = built
             .appearance
             .and_then(|a| install.0.anim_clip(a, built.gender, 70))
