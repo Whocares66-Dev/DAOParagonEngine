@@ -351,6 +351,196 @@ pub struct Performer {
     pub exploring: Option<Stance>,
     pub fighting: Option<Stance>,
     in_combat: bool,
+    /// Its idle twitch: when the next is due (0 before the first is set), when the one playing
+    /// hands back to the pause, and the generator that picks it (`idle_twitch`).
+    twitch_next: f32,
+    twitching: Option<f32>,
+    rng: u32,
+    /// Its draw and sheathing clips' events that move its weapons (3 EquipR, 4 EquipL, 5 UnequipR,
+    /// 6 UnequipL), by animation row, each its time in seconds and id (`weapon_events`).
+    pub events: HashMap<i32, Vec<(f32, i32)>>,
+    /// The clip of its draw or sheathing under way: when it began, its row, and how many of the row's
+    /// events have fired (`move_weapons`).
+    drawing: Option<(f32, i32, usize)>,
+    /// A Sheathing command waiting out its delay (the draw's 0 to 99 ms, the sheathing's 1 to 3 s).
+    deferred: Option<CommandData>,
+}
+
+/// The draw and the sheathing of anim_combat: 100 enter, 101 exit, and 177, 178 their quick ones, which
+/// the commands use while the combat state is set (lib-agent-2, sheathe.md, sub-action 48).
+pub const DRAWS: [i32; 4] = [100, 101, 177, 178];
+
+/// A clip's events that move the weapons: 3 EquipR, 4 EquipL, 5 UnequipR, 6 UnequipL, each its time
+/// in seconds and id, by time.
+pub fn weapon_events(install: &daolib_sys::Index, file: &str) -> Vec<(f32, i32)> {
+    let stem = file.strip_suffix(".ani").unwrap_or(file);
+    let mut events: Vec<(f32, i32)> = install
+        .read(&format!("{stem}.evt"))
+        .ok()
+        .and_then(|b| daolib_sys::clip_events(&b).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|e| (3..=6).contains(&e.id))
+        .map(|e| (e.time as f32, e.id as i32))
+        .collect();
+    events.sort_by(|a, b| a.0.total_cmp(&b.0));
+    events
+}
+
+/// A Sheathing command (sub-action 48: int 0 of 0 sheathes, 1 draws, any other toggles; int 1 the
+/// delay in ms before it begins), as the engine runs it: done at once if the weapons are already as
+/// asked; else the draw or sheathing clip of its weapon style plays, the row 100 or 101 and, while
+/// the combat state is set, 177 or 178, its weapons moving at the clip's events (`move_weapons`) and
+/// the command done when it ends (`carry_out`'s `until`). A creature with no such clip changes at once
+/// (the engine's unarmed rows 110 and 111 are not played yet).
+#[allow(clippy::too_many_arguments)]
+fn sheathing(
+    world: &mut paragon_script::World,
+    performer: &mut Performer,
+    player: &mut AnimationPlayer,
+    transitions: &mut AnimationTransitions,
+    object: u32,
+    command: &CommandData,
+    now: f32,
+    waited: bool,
+) {
+    let wait = command.ints.get(1).copied().unwrap_or(0).max(0) as f32 / 1000.0;
+    if !waited && wait > 0.0 {
+        performer.deferred = Some(command.clone());
+        performer.until = Some(now + wait);
+        return;
+    }
+    let (was, fighting) = world.get(object).map_or((false, false), |o| {
+        (
+            o.state.get("weapons_unsheathed").copied().unwrap_or(0) != 0,
+            o.state.get("combat_state").copied().unwrap_or(0) != 0,
+        )
+    });
+    let drawn = match command.ints.first().copied().unwrap_or(0) {
+        0 => false,
+        1 => true,
+        _ => !was,
+    };
+    if drawn == was {
+        world.complete(object, SUCCESSFUL);
+        return;
+    }
+    if let Some(o) = world.get_mut(object) {
+        o.state.insert("weapons_unsheathed", i32::from(drawn));
+    }
+    let row = match (drawn, fighting) {
+        (true, true) => 177,
+        (true, false) => 100,
+        (false, true) => 178,
+        (false, false) => 101,
+    };
+    match performer.clips.get(&row).copied() {
+        Some((node, seconds)) => {
+            transitions.play(player, node, BLEND);
+            performer.drawing = Some((now, row, 0));
+            // The weapons follow the clip's events, not `stance`'s.
+            performer.drawn = drawn;
+            performer.until = Some(now + seconds);
+        }
+        None => world.complete(object, SUCCESSFUL),
+    }
+}
+
+/// The weapons of a draw or sheathing clip under way moved at its events: each hand's to its drawn
+/// node at its Equip, to its sheathed node at its Unequip (HandleEquipAnimationEvent).
+fn move_weapons(
+    time: Res<Time>,
+    mut commands: Commands,
+    mut creatures: Query<(&mut Performer, Option<&crate::level::Weapons>)>,
+) {
+    let now = time.elapsed_secs();
+    for (mut performer, weapons) in &mut creatures {
+        let Some((began, row, mut fired)) = performer.drawing else {
+            continue;
+        };
+        let length = performer.clips.get(&row).map_or(0.0, |c| c.1);
+        let seen = now - began;
+        let events = performer.events.get(&row).cloned().unwrap_or_default();
+        while let Some(&(at, id)) = events.get(fired) {
+            if at > seen {
+                break;
+            }
+            fired += 1;
+            for w in weapons.iter().flat_map(|w| &w.0) {
+                if w.right != matches!(id, 3 | 5) {
+                    continue;
+                }
+                let (node, place) = if id <= 4 {
+                    w.drawn.unwrap_or(w.sheathed)
+                } else {
+                    w.sheathed
+                };
+                commands.entity(w.holder).insert((ChildOf(node), place));
+            }
+        }
+        performer.drawing = (seen < length).then_some((began, row, fired));
+    }
+}
+
+/// The pause's twitches, anim_base rows 640 to 644 (pausetwitch_v1 to v5): one-shot clips the engine
+/// picks among at random, not the trees.
+pub const TWITCHES: [i32; 5] = [640, 641, 642, 643, 644];
+
+/// The engine's idle twitch (lib-agent-2, animidle 1.2: CCCreature's idle update, 0x006AB6E0): a
+/// creature out of combat with its weapons sheathed, standing in its pause with no command, plays
+/// one of the twitches, row 640 + rand() % 5, when a countdown ends (a party member's 12 s and up to
+/// 6 s more, others' 10 s and up to half again), and the pause comes back over the last 0.4 s of the
+/// clip. Not yet: a hostile's 6 s.
+fn idle_twitch(
+    time: Res<Time>,
+    world: Res<ScriptWorld>,
+    mut creatures: Query<(&ScriptObject, &mut Performer, &mut AnimationPlayer, &mut AnimationTransitions)>,
+) {
+    let now = time.elapsed_secs();
+    let party = paragon_script::members_in_order(&world.0);
+    for (object, mut performer, mut player, mut transitions) in &mut creatures {
+        let Some(o) = world.0.get(object.0) else { continue };
+        let standing = !o.dead
+            && o.current.is_none()
+            && o.commands.is_empty()
+            && !world.0.frozen.contains(&object.0)
+            && !performer.moving
+            && performer.until.is_none()
+            && performer.attack.is_none()
+            && performer.animation.is_none()
+            && !performer.in_combat
+            && !performer.drawn
+            && performer.start_at.is_none();
+        if !standing {
+            performer.twitching = None;
+            performer.twitch_next = 0.0;
+            continue;
+        }
+        if let Some(back) = performer.twitching {
+            if now >= back {
+                performer.twitching = None;
+                let pause = performer.pause;
+                transitions.play(&mut player, pause, BLEND).repeat();
+            }
+            continue;
+        }
+        if performer.twitch_next == 0.0 {
+            let base = if party.contains(&object.0) { 12.0 } else { 10.0 };
+            let more = if party.contains(&object.0) { 6.0 } else { base * 0.5 };
+            let r = (performer.random() % 1000) as f32 / 1000.0;
+            performer.twitch_next = now + base + more * r;
+            continue;
+        }
+        if now < performer.twitch_next {
+            continue;
+        }
+        performer.twitch_next = 0.0;
+        let row = TWITCHES[(performer.random() % 5) as usize];
+        if let Some(&(node, seconds)) = performer.clips.get(&row) {
+            transitions.play(&mut player, node, BLEND);
+            performer.twitching = Some(now + (seconds - BLEND.as_secs_f32()).max(0.1));
+        }
+    }
 }
 
 /// A stance's idle, its move cycle at its rate, and the move's ground speed and its cycle's; and
@@ -395,7 +585,21 @@ impl Performer {
             exploring: None,
             fighting: None,
             in_combat: false,
+            twitch_next: 0.0,
+            twitching: None,
+            rng: 0x9E37_79B9,
+            events: HashMap::default(),
+            drawing: None,
+            deferred: None,
         }
+    }
+
+    /// The next of a small generator (xorshift), for the picks the engine makes with rand().
+    fn random(&mut self) -> u32 {
+        self.rng ^= self.rng << 13;
+        self.rng ^= self.rng >> 17;
+        self.rng ^= self.rng << 5;
+        self.rng
     }
 
     /// #34: the cycle a move plays, its run's where it runs and has one.
@@ -404,8 +608,15 @@ impl Performer {
     }
 }
 
-/// The blend from one animation into the next (not read from the engine).
-const BLEND: Duration = Duration::from_millis(250);
+/// The blend from one animation into the next: a play call's rate in weight a second, so a fade
+/// lasts 1 / rate, and the commands' default rate is 2.5, 0.4 s (lib-agent-2, animfade: sub-action 37
+/// at 0x007A4558; the .tbi's per-pair Bezier curves, 0.43 to 0.6 s over seven pairs, are not
+/// played yet).
+const BLEND: Duration = Duration::from_millis(400);
+
+/// The movement tree's blend (rate 4.0, 0.25 s: animmove, MovementAnimController's [+0x50]), for its
+/// cycles and the pause it goes back to.
+const MOVE_BLEND: Duration = Duration::from_millis(250);
 
 pub struct ScriptPlugin;
 
@@ -426,7 +637,7 @@ impl Plugin for ScriptPlugin {
                 )
                     .chain(),
             )
-            .add_systems(Update, (test_move, new_game, show_active, stance));
+            .add_systems(Update, (test_move, new_game, show_active, stance, idle_twitch, move_weapons));
     }
 }
 
@@ -926,8 +1137,9 @@ fn stance(
     )>,
 ) {
     for (object, mut performer, mut walker, mut player, mut transitions, weapons) in &mut creatures {
-        // Its weapons where its drawn state says (Sheathing, sub-action 48: commands.md), at once:
-        // the draw's and the sheathing's clips (anim_base 178 and 101) are not played yet.
+        // Its weapons where its drawn state says (Sheathing, sub-action 48: commands.md), at once, as
+        // a change the scripts make without the command moves them (the draw and the sheathing
+        // clips are `sheathing`'s: it keeps `performer.drawn` as the state it sets).
         let drawn = world
             .0
             .get(object.0)
@@ -973,11 +1185,18 @@ fn stance(
                 o.state.insert("weapons_unsheathed", i32::from(fighting));
             }
         } else if humanoid && (free || !fighting) {
+            // The command's delay: a draw's 0 to 99 ms, a sheathing's 1000 to 2999 ms (0x006ABA40,
+            // 0x006ABBF0).
+            let delay = if fighting {
+                performer.random() % 100
+            } else {
+                1000 + performer.random() % 2000
+            };
             world.0.add_command(
                 object.0,
                 CommandData {
                     kind: SHEATHING,
-                    ints: vec![i32::from(fighting), 0],
+                    ints: vec![i32::from(fighting), delay as i32],
                     ..CommandData::default()
                 },
             );
@@ -1101,7 +1320,7 @@ fn carry_out(
             performer.moving = true;
             performer.goal = Some(at.translation);
             if let Some((cycle, rate)) = performer.cycle(walker.running) {
-                transitions.play(&mut player, cycle, BLEND).repeat().set_speed(rate);
+                transitions.play(&mut player, cycle, MOVE_BLEND).repeat().set_speed(rate);
             }
         }
         // #34: a move to a location retargeted in place (the party follow's each 0.5 s, a click's
@@ -1165,7 +1384,7 @@ fn carry_out(
                 info!("{now:.2} s: object {} arrives", object.0);
             }
             let pause = performer.pause;
-            transitions.play(&mut player, pause, BLEND).repeat();
+            transitions.play(&mut player, pause, MOVE_BLEND).repeat();
         }
         if let Some(until) = performer.until {
             if now < until {
@@ -1192,6 +1411,18 @@ fn carry_out(
                 if !ended {
                     continue;
                 }
+            } else if let Some(command) = performer.deferred.take() {
+                sheathing(
+                    &mut world.0,
+                    &mut performer,
+                    &mut player,
+                    &mut transitions,
+                    object.0,
+                    &command,
+                    now,
+                    true,
+                );
+                continue;
             } else {
                 world.0.complete(object.0, SUCCESSFUL);
                 trace_lines.push(format!("{now:.2} s: object {} completes its command", object.0));
@@ -1298,7 +1529,7 @@ fn carry_out(
                     performer.moving = true;
                     performer.talking = Some((target, file));
                     if let Some((walk, rate)) = performer.walk {
-                        transitions.play(&mut player, walk, BLEND).repeat().set_speed(rate);
+                        transitions.play(&mut player, walk, MOVE_BLEND).repeat().set_speed(rate);
                     }
                 }
                 Some(_) => speak_to(&mut world.0, target, object.0, file),
@@ -1313,19 +1544,18 @@ fn carry_out(
             performer.moving = true;
             continue;
         }
-        // Sheathing (sub-action 48, commands.md): int 0 of 0 sheathes, 1 draws, any other value
-        // toggles; the weapons follow the drawn state (`stance`).
+        // Sheathing (sub-action 48, commands.md): see `sheathing`.
         if command.kind == SHEATHING {
-            if let Some(o) = world.0.get_mut(object.0) {
-                let now = o.state.get("weapons_unsheathed").copied().unwrap_or(0) != 0;
-                let drawn = match command.ints.first().copied().unwrap_or(0) {
-                    0 => false,
-                    1 => true,
-                    _ => !now,
-                };
-                o.state.insert("weapons_unsheathed", i32::from(drawn));
-            }
-            world.0.complete(object.0, SUCCESSFUL);
+            sheathing(
+                &mut world.0,
+                &mut performer,
+                &mut player,
+                &mut transitions,
+                object.0,
+                &command,
+                now,
+                false,
+            );
             continue;
         }
         // A weapon switch (sub-action 22, ForScript_SwitchWeaponSet): the set made active, the drawn
@@ -1380,7 +1610,7 @@ fn carry_out(
             walker.next = 1;
             performer.moving = true;
             if let Some((walk, rate)) = performer.walk {
-                transitions.play(&mut player, walk, BLEND).repeat().set_speed(rate);
+                transitions.play(&mut player, walk, MOVE_BLEND).repeat().set_speed(rate);
             }
             continue;
         }
@@ -1423,7 +1653,7 @@ fn carry_out(
                     performer.moving = true;
                     performer.using = Some(target);
                     if let Some((walk, rate)) = performer.walk {
-                        transitions.play(&mut player, walk, BLEND).repeat().set_speed(rate);
+                        transitions.play(&mut player, walk, MOVE_BLEND).repeat().set_speed(rate);
                     }
                 }
                 // sf-ui: already on the walkable ground nearest it (its own walk-grid patch keeps
@@ -1468,7 +1698,7 @@ fn carry_out(
                     walker.next = 1;
                     performer.moving = true;
                     if let Some((walk, rate)) = performer.cycle(walker.running) {
-                        transitions.play(&mut player, walk, BLEND).repeat().set_speed(rate);
+                        transitions.play(&mut player, walk, MOVE_BLEND).repeat().set_speed(rate);
                     }
                 }
                 Some(_) => world.0.complete(object.0, SUCCESSFUL),
@@ -1517,7 +1747,7 @@ fn carry_out(
                     // #34: kept for a retarget in place.
                     performer.goal = (command.kind == MOVE_TO_LOCATION).then_some(target);
                     if let Some((walk, rate)) = performer.cycle(walker.running) {
-                        transitions.play(&mut player, walk, BLEND).repeat().set_speed(rate);
+                        transitions.play(&mut player, walk, MOVE_BLEND).repeat().set_speed(rate);
                     }
                 }
                 // Already there.
@@ -1818,7 +2048,7 @@ impl Attacking<'_> {
                         if state.goal.is_none()
                             && let Some((walk, rate)) = body.performer.walk
                         {
-                            body.transitions.play(body.player, walk, BLEND).repeat().set_speed(rate);
+                            body.transitions.play(body.player, walk, MOVE_BLEND).repeat().set_speed(rate);
                         }
                         state.goal = Some(place);
                         body.walker.path = path;
@@ -2281,7 +2511,7 @@ impl Abilities<'_> {
                             && let (Some(player), Some(transitions)) =
                                 (body.player.as_deref_mut(), body.transitions.as_deref_mut())
                         {
-                            transitions.play(player, walk, BLEND).repeat().set_speed(rate);
+                            transitions.play(player, walk, MOVE_BLEND).repeat().set_speed(rate);
                         }
                         state.goal = Some(goal);
                         body.walker.path = path;

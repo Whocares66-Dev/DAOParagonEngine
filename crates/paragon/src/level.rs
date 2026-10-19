@@ -1992,6 +1992,8 @@ struct Creature {
     drawn: usize,
     /// Its skeleton's rest translations as posed (the face's the head's), for its clips.
     rest: bevy::platform::collections::HashMap<String, Vec3>,
+    /// The blend tree of the weapons it carries (`weapon_style`).
+    style: Option<&'static str>,
 }
 
 /// A creature spawned under `parent`: a template (`<file>.utc`) assembled from its parts
@@ -2018,6 +2020,60 @@ pub struct Wielded {
     pub holder: Entity,
     pub sheathed: (Entity, Transform),
     pub drawn: Option<(Entity, Transform)>,
+    /// Whether it is held in the right hand (its drawn node Prop01), which the clips' events
+    /// EquipR and UnequipR move; any other node is the left's (EquipL, UnequipL).
+    pub right: bool,
+}
+
+/// What a weapon model is, from its name (`w_<kind>_...`), for the blend tree its wielder fights
+/// with (anim_combat's rows 100, 101, 177 and 178 are in the tree of the style: OW, WS, TW, DW,
+/// Bow, Cbow, Staff; lib-agent-2, sheathe.md).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WeaponKind {
+    Shield,
+    Staff,
+    Bow,
+    Crossbow,
+    TwoHanded,
+    OneHanded,
+}
+
+impl WeaponKind {
+    pub fn of(model: &str) -> Self {
+        let lower = model.to_ascii_lowercase();
+        let kind = lower.strip_prefix("w_").unwrap_or(&lower).split('_').next().unwrap_or("");
+        match kind {
+            "shd" => Self::Shield,
+            "sta" | "stf" | "stk" | "mgs" | "mst" => Self::Staff,
+            "bow" | "lbw" | "sbw" | "lgb" | "shb" => Self::Bow,
+            "cbw" | "xbw" | "cro" => Self::Crossbow,
+            "gsw" | "2hs" | "mau" | "bax" | "grs" | "btl" | "mal" | "bat" => Self::TwoHanded,
+            _ => Self::OneHanded,
+        }
+    }
+}
+
+/// The blend tree of the weapons a creature is drawn with, where it has any: a staff's, a bow's or a
+/// crossbow's own, two hands' TW, a shield's WS, two weapons' DW, else OW.
+pub fn weapon_style(kinds: &[WeaponKind]) -> Option<&'static str> {
+    let has = |k: WeaponKind| kinds.contains(&k);
+    if kinds.is_empty() {
+        None
+    } else if has(WeaponKind::Staff) {
+        Some("staff.anb")
+    } else if has(WeaponKind::Bow) {
+        Some("bow.anb")
+    } else if has(WeaponKind::Crossbow) {
+        Some("cbow.anb")
+    } else if has(WeaponKind::TwoHanded) {
+        Some("tw.anb")
+    } else if has(WeaponKind::Shield) {
+        Some("ws.anb")
+    } else if kinds.iter().filter(|k| **k == WeaponKind::OneHanded).count() >= 2 {
+        Some("dw.anb")
+    } else {
+        Some("ow.anb")
+    }
 }
 
 /// A creature's weapons, for drawing and sheathing them.
@@ -2244,10 +2300,24 @@ impl Drawing<'_, '_, '_, '_> {
             .into_iter()
             .chain(crate::scripting::CASTS)
             .chain(crate::scripting::DEATHS)
+            .chain(crate::scripting::TWITCHES)
         {
             if let Some(made) = clip_of(id).and_then(&mut make) {
                 chosen.push(made);
                 ids.push(id);
+            }
+        }
+        // Its draw and its sheathing (anim_combat 100, 101, and 177, 178 while fighting) in the tree of
+        // its weapon style, with the events that move its weapons (scripting.rs's `move_weapons`).
+        let mut draw_events = HashMap::default();
+        for row in crate::scripting::DRAWS {
+            let Some(file) = built.style.and_then(|style| install.anim_clip_in_tree(style, row)) else {
+                continue;
+            };
+            if let Some(made) = make(file.clone()) {
+                chosen.push(made);
+                ids.push(row);
+                draw_events.insert(row, crate::scripting::weapon_events(install, &file));
             }
         }
         let mut actions = Vec::new();
@@ -2306,6 +2376,7 @@ impl Drawing<'_, '_, '_, '_> {
         let run_speed = speed_of("Game_RunSpeed").filter(|v| *v > 0.0).unwrap_or(walk_speed);
         let run_clip_speed = speed_of("Anim_RunSpeed").filter(|v| *v > 0.0).unwrap_or(run_speed);
         let mut performer = crate::scripting::Performer::new(nodes[0], clips_by_id);
+        performer.events = draw_events;
         performer.walk = walk_at.map(|i| (nodes[i], walk_speed / clip_speed.max(0.01)));
         performer.run = run_at.map(|i| (nodes[i], run_speed / run_clip_speed.max(0.01)));
         performer.exploring = Some(crate::scripting::Stance {
@@ -2741,6 +2812,7 @@ fn spawn_creature(
     // Each weapon held by a holder under its sheathed node, and moved to its drawn node in combat
     // (scripting.rs's `stance`).
     let mut wielded = Vec::new();
+    let mut kinds = Vec::new();
     for weapon in &weapons {
         let Some(&sheathed) = assembly.bones.get(&weapon.sheathed) else {
             warn!("{}: the body has no {}", weapon.model, weapon.sheathed);
@@ -2783,7 +2855,13 @@ fn spawn_creature(
             holder,
             sheathed: (sheathed, at_sheathed),
             drawn: drawn_at,
+            right: weapon.drawn.eq_ignore_ascii_case("prop01"),
         });
+        kinds.push(WeaponKind::of(&weapon.model));
+    }
+    let style = weapon_style(&kinds);
+    if !kinds.is_empty() {
+        info!("{file}: weapons {kinds:?}, fights in {style:?}");
     }
     if !wielded.is_empty() {
         commands.entity(parent).insert(Weapons(wielded));
@@ -2794,6 +2872,7 @@ fn spawn_creature(
         gender,
         drawn,
         rest: assembly.translations.into_iter().collect(),
+        style,
     }
 }
 
@@ -3361,6 +3440,7 @@ pub fn spawn_character(
             .into_iter()
             .chain(crate::scripting::CASTS)
             .chain(crate::scripting::DEATHS)
+            .chain(crate::scripting::TWITCHES)
         {
             let clip = install
                 .0
@@ -3370,6 +3450,18 @@ pub fn spawn_character(
                 let (bevy_clip, _) = crate::anim::bevy_clip(&clip, &built.rest);
                 own_clips.insert(id, (graph.add_clip(clips.add(bevy_clip), 1.0, graph.root), clip.length));
             }
+        }
+    }
+    // Its draw and its sheathing from the tree of its weapon style, with their events.
+    let mut draw_events = HashMap::default();
+    for row in crate::scripting::DRAWS {
+        let Some(file) = built.style.and_then(|style| install.0.anim_clip_in_tree(style, row)) else {
+            continue;
+        };
+        if let Some(clip) = install.0.read(&file).and_then(|b| daolib_sys::Clip::parse(&b)).ok() {
+            let (bevy_clip, _) = crate::anim::bevy_clip(&clip, &built.rest);
+            own_clips.insert(row, (graph.add_clip(clips.add(bevy_clip), 1.0, graph.root), clip.length));
+            draw_events.insert(row, crate::scripting::weapon_events(&install.0, &file));
         }
     }
     // Its combat stance from its combat trees: their pause and run (anim_base rows 1 and 70).
@@ -3426,10 +3518,16 @@ pub fn spawn_character(
     // exploring's and combat's (scripting.rs's `stance` swaps them).
     if let Some(pause) = state.pause {
         let mut performer = crate::scripting::Performer::new(pause, own_clips.into_iter().collect());
-        performer.run = state.run.map(|r| (r, 1.0));
+        performer.events = draw_events;
+        // Each cycle at its rate: the speed it moves at over the speed it was authored at
+        // (animmove: `rate = x / Anim_*Speed`; the game's human row walks at 1.0, runs at 6.0 / 3.62).
+        let walk_rate = state.walk_speed / state.clip_speed.max(0.01);
+        let run_rate = state.run_speed / state.run_clip_speed.max(0.01);
+        performer.walk = state.walk.map(|w| (w, walk_rate));
+        performer.run = state.run.map(|r| (r, run_rate));
         performer.exploring = Some(crate::scripting::Stance {
             pause,
-            walk: state.walk.map(|w| (w, 1.0)),
+            walk: performer.walk,
             speed: state.walk_speed,
             clip_speed: state.clip_speed,
             run: performer.run,
@@ -3462,6 +3560,12 @@ pub fn spawn_character(
     info!(
         "appearance {appearance}: walks at {} m/s, its cycle covering {} m/s",
         state.walk_speed, state.clip_speed
+    );
+    info!(
+        "appearance {appearance} clips: pause {:?}, walk {:?}, run {:?}",
+        install.0.anim_clip(appearance, built.gender, 1),
+        install.0.anim_clip(appearance, built.gender, 56),
+        install.0.anim_clip(appearance, built.gender, 70)
     );
     commands.entity(walker).insert(state);
     info!(

@@ -304,7 +304,7 @@ fn creatures(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
 
 /// Gives a creature a command, as a script's AddCommand: `move` or `jump` to `to` (game x, y),
 /// `turn` to `facing`, `play` an `animation` (`loops`), `wait` `seconds`, `attack` the creature
-/// tagged `target` (S5: one swing, as CommandAttack), use `ability` (an abi_base ID) at the
+/// tagged `target` (S5: one swing, as CommandAttack), `sheathe` or draw the weapons, `wait`, use `ability` (an abi_base ID) at the
 /// creature tagged `target`, or at the ground `to` (S5: CommandUseAbility); `targetId` names the
 /// target by its id where several share a tag; `clear` first if asked.
 fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
@@ -371,6 +371,12 @@ fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
             ],
             ..CommandData::default()
         },
+        // Sheathing (sub-action 48): `draw` 1 draws, 0 sheathes, 2 toggles; `delay` the milliseconds before.
+        "sheathe" => CommandData {
+            kind: paragon_script::SHEATHING,
+            ints: vec![num("draw").unwrap_or(1.0) as i32, num("delay").unwrap_or(0.0) as i32],
+            ..CommandData::default()
+        },
         "wait" => CommandData {
             kind: paragon_script::WAIT,
             floats: vec![num("seconds").unwrap_or(1.0) as f32],
@@ -401,7 +407,7 @@ fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         }
         other => {
             return Err(bad(format!(
-                "no command kind {other:?}: move, jump, turn, play, wait, attack, ability"
+                "no command kind {other:?}: move, jump, turn, play, wait, sheathe, attack, ability"
             )));
         }
     };
