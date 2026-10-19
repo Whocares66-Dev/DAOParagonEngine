@@ -86,6 +86,10 @@ pub struct Tree {
     pub money: i32,
     /// `ClientOptions.GameOptions.SubtitlesLevel`, DragonAge.ini's: 0 shows a voiced line's text only once its voice is over.
     pub subtitles: i32,
+    /// The front end: 0 the start menu, 1 character creation, 2 the game (the menu's New Game began creation, its end the game).
+    pub front_end: u8,
+    /// What character creation has chosen so far (`CharGenCreature.*`).
+    pub chargen_race: i32,
     /// `GameModeController.CurrentGameMode`: the game's `GM_*` (0 explore, 4 conversation, 5 cutscene).
     pub game_mode: i32,
     pub conversation: Option<ConversationView>,
@@ -225,6 +229,16 @@ impl Tree {
                     _ => None,
                 }
             }
+            "GUICharGen" => match rest {
+                ["ImportEnabled"] => Some("0".into()),
+                ["CharCreatorRunning"] => Some(u8::from(self.front_end == 1).to_string()),
+                _ => None,
+            },
+            "CharGenCreature" => match rest {
+                ["ID"] => Some("1".into()),
+                ["Stats", "Race"] => Some(self.chargen_race.to_string()),
+                _ => None,
+            },
             "Cutscene" => match rest {
                 ["SubtitleText"] => Some(self.subtitle.clone()),
                 _ => None,

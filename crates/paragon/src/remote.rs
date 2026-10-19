@@ -1061,6 +1061,11 @@ fn gui(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
             .collect();
         return Ok(json!({ "entities": found }));
     }
+    if action == "type" {
+        let text = param(&params, "text").and_then(Value::as_str).unwrap_or("").to_owned();
+        world.resource_mut::<crate::gui::GuiInput>().type_text(&text);
+        return Ok(json!({ "ok": true }));
+    }
     world
         .resource_mut::<crate::gui::GuiInput>()
         .push(

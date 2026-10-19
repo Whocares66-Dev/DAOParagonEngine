@@ -62,10 +62,16 @@ pub struct GuiInput {
 enum RemoteEvent {
     Button(u8, bool),
     Wheel(f32),
+    Text(String),
 }
 
 impl GuiInput {
     /// A test's pointer move, press, release or wheel notch.
+    /// A test's typing: the text, as keys.
+    pub fn type_text(&mut self, text: &str) {
+        self.events.push(RemoteEvent::Text(text.to_owned()));
+    }
+
     pub fn push(&mut self, action: &str, x: f64, y: f64, button: u8, amount: f32) -> Result<(), String> {
         self.cursor = Some((x, y));
         match action {
@@ -73,6 +79,7 @@ impl GuiInput {
             "press" => self.events.push(RemoteEvent::Button(button, true)),
             "release" => self.events.push(RemoteEvent::Button(button, false)),
             "wheel" => self.events.push(RemoteEvent::Wheel(amount)),
+            "type" => {}
             other => return Err(format!("no gui action {other}")),
         }
         Ok(())
@@ -100,7 +107,15 @@ impl Plugin for GuiPlugin {
             .add_systems(Startup, spawn_nodes)
             .add_systems(Update, (refresh_tree, drive.before(crate::hud::pick)).chain())
             .init_resource::<TalkAsked>()
+            .init_resource::<CharGenState>()
             .add_systems(Update, (actions, portrait_talk, screens));
+        // Where the front end starts: the start menu if it is played, else creation if that is, else the game.
+        let front = if self.0.iter().any(|m| m == "startmenu2") {
+            0
+        } else {
+            u8::from(!self.0.iter().any(|m| m == "chargen")) + 1
+        };
+        app.world().resource::<SharedTree>().0.lock().unwrap().front_end = front;
         if self.0.iter().any(|m| m == "portraits") {
             app.add_plugins(crate::gui_portrait::PortraitPlugin);
         }
@@ -198,11 +213,13 @@ struct MovieNode(String);
 /// loot panel, while a container is.
 fn screen_open(name: &str, tree: &Tree) -> bool {
     match name {
-        "inventory" | "bookfront" => tree.container.is_some(),
+        "inventory" | "bookfront" => tree.container.is_some() && tree.front_end == 2,
+        "startmenu2" => tree.front_end == 0,
+        "chargen" => tree.front_end == 1,
         // The conversation's scene is up in the conversation and cutscene modes alone (GM_CONVERSATION 4, GM_CUTSCENE 5),
         // and the HUD's scenes are not shown then.
         "conversation" => matches!(tree.game_mode, 4 | 5),
-        "quickbar" | "portraits" | "minimap" | "navbar" => !matches!(tree.game_mode, 4 | 5),
+        "quickbar" | "portraits" | "minimap" | "navbar" => !matches!(tree.game_mode, 4 | 5) && tree.front_end == 2,
         _ => true,
     }
 }
@@ -679,6 +696,57 @@ impl Host for Hook {
                 let fallback = args.split_once(' ').map_or("", |(_, f)| f);
                 Some(ExternalValue::String(self.talks.string(id).unwrap_or_else(|| fallback.to_owned())).into())
             }
+            // "<table>": how many rows the table has (the table is its m2da number).
+            "GetNum2DARows" | "GetNumM2DARows" => {
+                let table: i32 = args.trim().parse().ok()?;
+                Some(ExternalValue::Number(self.install.worksheet_rows(table).ok()?.len() as f64).into())
+            }
+            // "<table> <row> <column name>", and the by-index forms "<table> <row index> <column index or name>".
+            "Get2DAValueByColumnName"
+            | "Get2DAValueByIndex"
+            | "Get2DAValueByRowIndexColumnHash"
+            | "Get2DAValueByRowIndexColumnName"
+            | "GetM2DAValueByIndex" => {
+                let mut p = args.split_whitespace();
+                let table: i32 = p.next()?.parse().ok()?;
+                let row: i64 = p.next()?.parse().ok()?;
+                let column = p.next()?;
+                let by_index = name != "Get2DAValueByColumnName";
+                let row = if by_index {
+                    *self
+                        .install
+                        .worksheet_rows(table)
+                        .ok()?
+                        .get(usize::try_from(row).ok()?)? as i64
+                } else {
+                    row
+                };
+                let cell = match (name, column.parse::<i64>()) {
+                    ("Get2DAValueByIndex" | "GetM2DAValueByIndex", Ok(i)) => {
+                        let hash = *self
+                            .install
+                            .worksheet_columns(table)
+                            .ok()?
+                            .get(usize::try_from(i).ok()?)?;
+                        self.install.worksheet_cell_hashed(table, row as i32, hash).ok()?
+                    }
+                    (_, Ok(hash)) => self
+                        .install
+                        .worksheet_cell_hashed(table, row as i32, hash as u32)
+                        .ok()?,
+                    _ => self.install.worksheet_cell(table, row as i32, column).ok()?,
+                };
+                Some(
+                    match (cell.number(), cell.text()) {
+                        (Some(v), _) if name.starts_with("GetM") => ExternalValue::Number(v),
+                        (Some(v), _) if v.fract() == 0.0 => ExternalValue::String(format!("{}", v as i64)),
+                        (Some(v), _) => ExternalValue::String(v.to_string()),
+                        (_, Some(t)) => ExternalValue::String(t.to_owned()),
+                        _ => return None,
+                    }
+                    .into(),
+                )
+            }
             // "<table> <row> <column hash>": a cell of the table (a worksheet), its text; the numbers as the game writes them.
             "Get2DAValue" | "GetM2DAValue" => {
                 let n: Vec<i64> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();
@@ -734,6 +802,12 @@ impl Host for Hook {
                         .written
                         .insert(path.to_owned(), value.to_owned());
                 }
+                None
+            }
+            // The menu's New Game (the engine: GUIScene's LoadModule, then the module's creation): `LoadModule <module>`.
+            "LoadModule" => {
+                self.log(format!("LoadModule {args}"));
+                self.messages.lock().unwrap().push(format!("LoadModule {args}"));
                 None
             }
             "SendMessage" => {
@@ -853,6 +927,7 @@ fn drive(
         })
         .sum();
     let mut button_events: Vec<(u8, bool)> = Vec::new();
+    let mut remote_typed: Vec<char> = Vec::new();
     for (button, id) in [
         (MouseButton::Left, 0u8),
         (MouseButton::Right, 1),
@@ -869,15 +944,20 @@ fn drive(
         match event {
             RemoteEvent::Button(id, down) => button_events.push((id, down)),
             RemoteEvent::Wheel(n) => notches += n,
+            RemoteEvent::Text(t) => remote_typed.extend(t.chars()),
         }
     }
-    let typed: Vec<char> = keys
-        .read()
-        .filter(|k| k.state.is_pressed())
-        .filter_map(|k| match &k.logical_key {
-            bevy::input::keyboard::Key::Character(c) => c.chars().next(),
-            _ => None,
-        })
+    let typed: Vec<char> = remote_typed
+        .into_iter()
+        .chain(
+            keys.read()
+                .filter(|k| k.state.is_pressed())
+                .filter_map(|k| match &k.logical_key {
+                    bevy::input::keyboard::Key::Character(c) => c.chars().next(),
+                    _ => None,
+                })
+                .collect::<Vec<char>>(),
+        )
         .collect();
     let device = shared.0.device.lock().unwrap().clone();
     // The front screen: the last of the movies that is not one of the HUD's.
@@ -1193,6 +1273,19 @@ fn scripted(movies: &mut Movies) {
     }
 }
 
+/// What character creation has been given so far, by the movie's messages, until its end makes the hero (the engine's
+/// GUICharGen sends each to the module as the CHARGEN_* events; make_character is what those events come to).
+#[derive(Resource, Default)]
+struct CharGenState {
+    gender: i32,
+    race: i32,
+    class: i32,
+    background: i32,
+    sound_set: String,
+    attributes: Vec<(i32, i32)>,
+    abilities: Vec<i32>,
+}
+
 /// The party member a right click on a portrait is for: the portrait's rollover made it the cursor's target
 /// (`GameModeExplore.GUITargetedPlayer`), and the engine's primary action on another member of the party is to talk to it
 /// (0x0070CAD0's kind 3, lib-agent-2's reading of 0x00712830; DAOLib dev/GUI.md).
@@ -1227,6 +1320,88 @@ fn portrait_talk(
     }
 }
 
+/// The front end's and character creation's messages. True where it was one.
+fn chargen_message(
+    message: &str,
+    state: &mut CharGenState,
+    tree: &SharedTree,
+    world: &mut ScriptWorld,
+    install: &daolib_sys::Index,
+    cache: &mut crate::scripting::ScriptCache,
+    talks: &Talks,
+) -> bool {
+    let (name, args) = message.split_once(' ').unwrap_or((message, ""));
+    let tokens: Vec<&str> = args.split_whitespace().collect();
+    // CharGenSelectX <creature> <old> <new> <update the appearance>.
+    let chosen = tokens.get(2).and_then(|t| t.parse::<i32>().ok()).unwrap_or(0);
+    let mut tree = tree.0.lock().unwrap();
+    match name {
+        "LoadModule" => {
+            if tree.front_end == 0 {
+                tree.front_end = 1;
+                *state = CharGenState::default();
+                state.gender = 1;
+                info!("front end: character creation");
+            }
+        }
+        "GUICharGen.CharGenSelectGender" => state.gender = chosen,
+        "GUICharGen.CharGenSelectRace" => {
+            state.race = chosen;
+            tree.chargen_race = chosen;
+        }
+        "GUICharGen.CharGenSelectClass" => state.class = chosen,
+        "GUICharGen.CharGenSelectBackground" => state.background = chosen,
+        "GUI.SetSoundSet" => state.sound_set = args.trim().to_owned(),
+        "GUICharGen.CharGenAssignAttribute" => {
+            if let (Some(a), Some(n)) = (
+                tokens.get(1).and_then(|t| t.parse::<i32>().ok()),
+                tokens.get(2).and_then(|t| t.parse::<i32>().ok()),
+            ) {
+                match state.attributes.iter_mut().find(|(p, _)| *p == a) {
+                    Some(entry) => entry.1 += n,
+                    None => state.attributes.push((a, n)),
+                }
+            }
+        }
+        "GUICharGen.CharGenAssignAbility" => {
+            if let Some(a) = tokens.get(1).and_then(|t| t.parse::<i32>().ok()) {
+                if a < 0 {
+                    state.abilities.retain(|x| *x != -a);
+                } else if !state.abilities.contains(&a) {
+                    state.abilities.push(a);
+                }
+            }
+        }
+        "GUICharGen.CharGenEnd" => {
+            let name = tree.written.get("GUICharGen.TempCharName").cloned().unwrap_or_default();
+            let c = crate::scripting::Chargen {
+                race: state.race,
+                gender: state.gender,
+                class: state.class,
+                background: state.background,
+                sound_set: state.sound_set.clone(),
+                attributes: state.attributes.clone(),
+                abilities: state.abilities.clone(),
+                name,
+            };
+            tree.front_end = 2;
+            drop(tree);
+            match crate::scripting::make_character(world, install, cache, Some(talks), &c) {
+                Ok(_) => info!(
+                    "front end: the hero made (race {}, class {}, background {})",
+                    c.race, c.class, c.background
+                ),
+                Err(e) => warn!("front end: {e}"),
+            }
+        }
+        "GameModeController.ExitToStartMenu" | "GameModeController.ExitToStartMenuMessage" => {
+            tree.front_end = 0;
+        }
+        _ => return false,
+    }
+    true
+}
+
 /// What the movies asked the engine to do. A click on a quickbar slot is `GameModeController.PerformAbility <ability>
 /// <creature> <item>`: the hero uses it, as a click on the placeholder's quickbar did.
 fn actions(
@@ -1239,9 +1414,22 @@ fn actions(
     dialogue: Res<crate::dialogue::Dialogue>,
     mut cache: ResMut<crate::scripting::ScriptCache>,
     talks: Res<Talks>,
+    tree: Res<SharedTree>,
+    mut chargen: ResMut<CharGenState>,
 ) {
     let taken: Vec<String> = std::mem::take(&mut *messages.0.lock().unwrap());
     for message in taken {
+        if chargen_message(
+            &message,
+            &mut chargen,
+            &tree,
+            &mut world,
+            &install.0,
+            &mut cache,
+            &talks,
+        ) {
+            continue;
+        }
         if let Some(args) = message.strip_prefix("GameModeController.PerformAbility ")
             && let Some(ability) = args.split_whitespace().next().and_then(|a| a.parse::<i32>().ok())
         {
