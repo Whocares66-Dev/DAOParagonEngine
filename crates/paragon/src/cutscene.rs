@@ -837,6 +837,17 @@ fn finish(
     }
 }
 
+/// A conversation line's cut let go at once, for an area transition (transition.rs): the conversation
+/// stopped there would have it let go by `follow_dialogue` a frame later, after the party's arrival,
+/// whose places its release would then undo (#63).
+pub fn let_go_line(mut commands: Commands, mut cutscenes: ResMut<Cutscenes>, mut world: ResMut<ScriptWorld>) {
+    if cutscenes.playing.as_ref().is_some_and(|p| p.line.is_some())
+        && let Some(old) = cutscenes.playing.take()
+    {
+        release(&mut commands, old, &mut world);
+    }
+}
+
 /// A conversation line's cut: started as its line is shown, let go as the conversation goes on to
 /// another line or ends; the replies held until its timer.
 #[allow(clippy::too_many_arguments)]

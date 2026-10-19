@@ -17,6 +17,10 @@ use std::collections::BinaryHeap;
 /// A cell's kind off the grid, as the engine answers it (0x00A49070).
 const OFF_GRID: u8 = 9;
 
+/// How far a path's end on a cell that is not walkable is taken to walkable ground, in metres
+/// (`WalkGrid::find_path`).
+pub const SNAP: f32 = 2.0;
+
 #[derive(Clone, Debug)]
 pub struct WalkGrid {
     pub columns: i32,
@@ -165,12 +169,21 @@ impl WalkGrid {
     }
 
     /// A path from one point of the level to another over walkable cells, each a point on the
-    /// ground; None if either end is not walkable or nothing joins them.
+    /// ground; None if nothing joins them. An end on a cell that is not walkable (a creature the
+    /// area placed off the grid's walkable ground, as the Wilds' wolves at (927, 978); one pushed
+    /// onto a blocked cell) is taken to the nearest walkable cell within [`SNAP`], as the engine
+    /// moves a creature to safe ground (GetSafeLocation's search, inferred: the pathfinder's own
+    /// handling of a blocked end is not read); farther than that, None.
     pub fn find_path(&self, from: Vec2, to: Vec2) -> Option<Vec<Vec3>> {
-        let (start, goal) = (self.cell_of(from), self.cell_of(to));
-        if !self.walkable(start.0, start.1) || !self.walkable(goal.0, goal.1) {
-            return None;
-        }
+        let end = |p: Vec2| {
+            let cell = self.cell_of(p);
+            if self.walkable(cell.0, cell.1) {
+                Some(cell)
+            } else {
+                self.nearest_walkable(p, SNAP).map(|q| self.cell_of(q))
+            }
+        };
+        let (start, goal) = (end(from)?, end(to)?);
         let count = (self.columns * self.rows) as usize;
         let mut cost = vec![f32::INFINITY; count];
         let mut came: Vec<u32> = vec![u32::MAX; count];
@@ -241,10 +254,14 @@ impl WalkGrid {
             k = far;
         }
         let mut points: Vec<Vec3> = kept.iter().map(|&(r, c)| self.centre(r, c)).collect();
-        // The ends where they were asked for, not their cells' middles.
+        // The ends where they were asked for, not their cells' middles: the start always (the mover
+        // sets off from where it stands), the goal where it is walkable (else the walkable cell's
+        // middle it was taken to).
         let last = points.len() - 1;
         (points[0].x, points[0].y) = (from.x, from.y);
-        (points[last].x, points[last].y) = (to.x, to.y);
+        if self.cell_of(to) == goal {
+            (points[last].x, points[last].y) = (to.x, to.y);
+        }
         Some(points)
     }
 }
@@ -266,5 +283,57 @@ impl Ord for Open {
 impl PartialOrd for Open {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A 10 by 10 grid of 0.5 m cells, all walkable but a wall of blocked cells across column 5
+    /// from row 2 up, and the one blocked cell a creature stands on at (2, 2).
+    fn grid() -> WalkGrid {
+        let mut bytes = vec![0u8; 100];
+        for row in 2..10 {
+            bytes[row * 10 + 5] = 7;
+        }
+        bytes[2 * 10 + 2] = 7;
+        WalkGrid {
+            columns: 10,
+            rows: 10,
+            cell: 0.5,
+            base: Vec2::ZERO,
+            bytes,
+            heights: vec![0; 100],
+            height_unit: 0.0,
+            levels: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_blocked_end_is_taken_to_walkable_ground_nearby() {
+        let g = grid();
+        let blocked = g.centre(2, 2).truncate();
+        let open = g.centre(8, 1).truncate();
+        // From the blocked cell and to it: a path, off and onto the ground next to it.
+        // The path sets off from the blocked spot itself, then keeps to walkable cells.
+        let off = g.find_path(blocked, open).expect("a path from the blocked cell");
+        assert_eq!(off[0].truncate(), blocked);
+        let on_ground = |p: &Vec3| {
+            let (r, c) = g.cell_of(p.truncate());
+            g.walkable(r, c)
+        };
+        assert!(off[1..].iter().all(on_ground));
+        // To it: ending on the walkable ground next to it, not on it.
+        let onto = g.find_path(open, blocked).expect("a path to the blocked cell");
+        let last = onto.last().unwrap();
+        assert!(on_ground(last) && last.truncate().distance(blocked) <= SNAP);
+        // Around the wall, through row 0 or 1.
+        assert!(
+            g.find_path(g.centre(8, 1).truncate(), g.centre(8, 8).truncate())
+                .is_some()
+        );
+        // Farther than SNAP from any walkable cell (off the grid by 5 m): none.
+        assert!(g.find_path(Vec2::new(-5.0, -5.0), open).is_none());
     }
 }

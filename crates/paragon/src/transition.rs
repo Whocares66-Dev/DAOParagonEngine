@@ -70,6 +70,12 @@ fn change_area(world: &mut World) {
     world.resource_scope(|world, mut dialogue: Mut<crate::dialogue::Dialogue>| {
         dialogue.stop(&mut world.resource_mut::<ScriptWorld>());
     });
+    // The stopped conversation's line cut let go now, its actors put back and unfrozen before the
+    // party is placed in the area entered: let go a frame later, its release would put the party
+    // back at its places in the area left (#63: Ostagar's gate to the Wilds, the gate guard's line).
+    if let Err(e) = world.run_system_cached(crate::cutscene::let_go_line) {
+        warn!("area transition: the line's cut: {e}");
+    }
     // The area left: its level and everything placed under it, and any drawing of the hero left
     // outside it (one spawned for the area as its root went is left without a parent).
     let roots: Vec<Entity> = world.query_filtered::<Entity, With<LevelRoot>>().iter(world).collect();
