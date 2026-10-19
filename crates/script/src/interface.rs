@@ -120,6 +120,9 @@ pub struct Interface {
     /// +0x350 and +0x36C, `char_stage` and `partypicker` at first.
     pub party_picker_area: String,
     pub party_picker_table: String,
+    /// SetLoadHint's row and table (default 206, `loadhints`): the loading screen's hint, which the host resolves through
+    /// the table's `StrRef` (0x00660EE0; DAOLib dev/script_commands/spells_combat.md). Kept until the next load shows it.
+    pub load_hint: Option<(i32, i32)>,
 }
 
 impl Default for Interface {
@@ -153,6 +156,7 @@ impl Default for Interface {
             open_container: None,
             party_picker_area: "char_stage".into(),
             party_picker_table: "partypicker".into(),
+            load_hint: None,
         }
     }
 }
@@ -166,7 +170,7 @@ const NOTHING_YET: &[(u16, u8)] = &[
     (174, 1), // SendToRunDatabase: the game's telemetry
     (513, 0), // DoAutoSave: no saves yet
     (832, 0), // SaveGamePostCampaign
-    (322, 2), // SetLoadHint: no loading screen
+    (322, 2), // SetLoadHint: kept in `load_hint` (the arguments are popped there, before this list)
     (321, 2), // SetDeathHint: no death screen
     (696, 3), // WorldMapStartTravelling: no travel or random encounters yet
     (697, 0), // WorldMapCompleteRandomEncounter
@@ -424,6 +428,12 @@ impl Functions<'_> {
             if let Some(c) = self.world.get_mut(o).filter(|c| c.kind == ObjectType::Creature) {
                 c.abilities.retain(|&a| !type_of(a).is_some_and(|t| types.contains(&t)));
             }
+            return Ok(());
+        }
+        if command == 322 {
+            let hint = m.pop_int()?;
+            let table = m.pop_int()?;
+            self.world.interface.load_hint = Some((hint, table));
             return Ok(());
         }
         if let Some(&(_, args)) = NOTHING_YET.iter().find(|n| n.0 == command) {

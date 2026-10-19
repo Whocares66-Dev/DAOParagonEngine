@@ -951,6 +951,16 @@ impl World {
         }
     }
 
+    /// The area list an area is in (`al_*.rim`, the campaign's), by its resref or tag.
+    pub fn list_of(&self, area: &str) -> Option<String> {
+        self.list_named(area)
+    }
+
+    /// The list of the area the party is in.
+    pub fn current_list(&self) -> Option<&str> {
+        self.current_list.as_deref()
+    }
+
     fn list_named(&self, area: &str) -> Option<String> {
         self.area_lists.get(&area.to_ascii_lowercase()).cloned()
     }

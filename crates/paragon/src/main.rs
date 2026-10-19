@@ -39,6 +39,7 @@ mod hud;
 mod interact;
 mod irradiance;
 mod level;
+mod loadscreen;
 mod lookat;
 mod material;
 mod mixer;
@@ -186,6 +187,7 @@ fn main() -> AppExit {
     ))
     .add_plugins((
         hud::HudPlugin,
+        loadscreen::LoadScreenPlugin,
         shadow::SunShadowPlugin,
         tilt::TiltPlugin,
         sky::SkyPlugin,
@@ -243,6 +245,8 @@ fn main() -> AppExit {
                     "levelup",
                     "bookfront",
                     "tooltips",
+                    "load_town",
+                    "load_light",
                 ]
                 .map(str::to_owned)
                 .to_vec(),

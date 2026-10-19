@@ -204,13 +204,20 @@ fn select(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     Ok(json!({ "selected": id }))
 }
 
-/// An area transition to `area` at the waypoint tagged `waypoint`, as DoAreaTransition asks one.
+/// An area transition to `area` at the waypoint tagged `waypoint`, as DoAreaTransition asks one (with `hint`, as SetLoadHint before it).
 fn travel(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let area = param(&params, "area")
         .and_then(Value::as_str)
         .ok_or_else(|| bad("travel wants an area"))?;
     let waypoint = param(&params, "waypoint").and_then(Value::as_str).unwrap_or("");
-    world.resource_mut::<ScriptWorld>().0.area_transition = Some((area.to_owned(), waypoint.to_owned()));
+    // `hint`: a row of the load hints' 2DA (`table`, 206 by default), as the scripts' SetLoadHint gives one before a transition.
+    let hint = param(&params, "hint").and_then(Value::as_i64);
+    let table = param(&params, "table").and_then(Value::as_i64).unwrap_or(206);
+    let mut script = world.resource_mut::<ScriptWorld>();
+    if let Some(hint) = hint {
+        script.0.interface.load_hint = Some((hint as i32, table as i32));
+    }
+    script.0.area_transition = Some((area.to_owned(), waypoint.to_owned()));
     Ok(json!({ "area": area, "waypoint": waypoint }))
 }
 

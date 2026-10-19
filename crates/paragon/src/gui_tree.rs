@@ -192,6 +192,14 @@ pub struct Tree {
     pub chargen_background: i32,
     /// `GameModeController.CurrentGameMode`: the game's `GM_*` (0 explore, 4 conversation, 5 cutscene).
     pub game_mode: i32,
+    /// The loading screen (loadscreen.rs): its scene is up, `GUILoading.LoadingText`, the area is ready (the movie plays its
+    /// Outro) and the movie's outro has ended.
+    pub loading_up: bool,
+    pub loading_text: String,
+    /// The scene is LightLoading (`load_light`), not Loading (`load_town`).
+    pub loading_light: bool,
+    pub loading_outro: bool,
+    pub loading_closed: bool,
     pub conversation: Option<ConversationView>,
     /// `Cutscene.SubtitleText`: what a script's cutscene says now.
     pub subtitle: String,
@@ -314,6 +322,13 @@ impl Tree {
                 ["ShowBookBack"] => Some(u8::from(self.book_up()).to_string()),
                 _ => None,
             },
+            // An empty hint is the engine's value, which the movie ignores; its own `SetText("")` leaves Ruffle's field showing
+            // "null", so a blank is given instead (the movie then writes it over, and fades it in, as it does a hint).
+            "GUILoading" if rest == ["LoadingText"] => Some(if self.loading_text.is_empty() {
+                " ".into()
+            } else {
+                self.loading_text.clone()
+            }),
             "GameMode" if rest == ["CloseSceneCompletely"] => Some("1".into()),
             "GUICharacterRecord" if rest == ["GameCompletionPercentage"] => Some("0".into()),
             "SelectedChar" => self.member(self.selected, rest),

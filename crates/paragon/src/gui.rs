@@ -130,6 +130,12 @@ impl Plugin for GuiPlugin {
             u8::from(!self.0.iter().any(|m| m == "chargen")) + 1
         };
         app.world().resource::<SharedTree>().0.lock().unwrap().front_end = front;
+        if self.0.iter().any(|m| m == "load_town" || m == "load_light") {
+            app.init_resource::<crate::loadscreen::LoadScreen>()
+                .world_mut()
+                .resource_mut::<crate::loadscreen::LoadScreen>()
+                .movie = true;
+        }
         if self.0.iter().any(|m| m == "portraits") {
             app.add_plugins(crate::gui_portrait::PortraitPlugin);
         }
@@ -242,6 +248,9 @@ fn screen_open(name: &str, tree: &Tree) -> bool {
         // The conversation's scene is up in the conversation and cutscene modes alone (GM_CONVERSATION 4, GM_CUTSCENE 5),
         // and the HUD's scenes are not shown then.
         "conversation" => matches!(tree.game_mode, 4 | 5),
+        // The loading screen's scene, over the rest while the area is built (loadscreen.rs).
+        "load_town" => tree.loading_up && !tree.loading_light,
+        "load_light" => tree.loading_up && tree.loading_light,
         "quickbar" | "portraits" | "minimap" | "navbar" => !matches!(tree.game_mode, 4 | 5) && tree.front_end == 2,
         _ => true,
     }
@@ -303,11 +312,15 @@ struct Movie {
     book_begun: bool,
     /// The paperdoll's frame art has been hidden (see `PAPERDOLL_ART`).
     art_hidden: bool,
+    /// The loading screen's Outro has been played.
+    outro_played: bool,
 }
 
 /// Movies that are always up over the game: the wheel and the keys are the game's while only these are shown, the front
 /// movie's (the engine's: "the front movie only") when a screen is up.
-const HUD: [&str; 11] = [
+const HUD: [&str; 13] = [
+    "load_town",
+    "load_light",
     "conversation",
     "bookback",
     "bookfront",
@@ -375,6 +388,7 @@ fn spawn_nodes(
             book: None,
             book_begun: false,
             art_hidden: false,
+            outro_played: false,
         });
     }
 }
@@ -396,6 +410,7 @@ fn refresh_tree(
     mut last_container: Local<Option<u32>>,
     mut subtitles: Local<Option<i32>>,
     time: Res<Time>,
+    mut load_screen: ResMut<crate::loadscreen::LoadScreen>,
 ) {
     let w = &world.0;
     let mut tree = tree.0.lock().unwrap();
@@ -426,6 +441,16 @@ fn refresh_tree(
     }
     tree.area = area_names.1.clone();
     tree.game_mode = w.interface.game_mode;
+    tree.loading_up = load_screen.up;
+    tree.loading_text.clone_from(&load_screen.text);
+    tree.loading_outro = load_screen.outro;
+    tree.loading_light = load_screen.kind == crate::loadscreen::Kind::Light;
+    if tree.loading_closed {
+        load_screen.closed = true;
+    }
+    if !load_screen.up {
+        tree.loading_closed = false;
+    }
     tree.conversation = dialogue.shown(&talks, held.0, time.elapsed_secs());
     tree.subtitles = *subtitles.get_or_insert_with(subtitles_level);
     if let Some(c) = &tree.conversation
@@ -1254,6 +1279,7 @@ fn drive(
                 movie.book = None;
                 movie.book_begun = false;
                 movie.art_hidden = false;
+                movie.outro_played = false;
                 shared.0.frames.lock().unwrap()[i] = None;
             }
             continue;
@@ -1379,6 +1405,19 @@ fn drive(
             // `GUISystem.RunningInGame` and begins), then the layouts, against the stage's size.
             gui.invoke("_root", "StartSceneFromGame", &[]);
             gui.invoke("MovieUtils", "UpdateAllLayouts", &[]);
+        }
+        // The loading screen's end: the engine plays the movie's Outro (`_root.PlayScene("Outro")`, 0x005119F0) and closes the
+        // scene when the movie names it in `_root.WaitingToBeStopped` (0x0051AE72).
+        if matches!(movie.name.as_str(), "load_town" | "load_light") {
+            let outro = tree.0.lock().unwrap().loading_outro;
+            if outro && !movie.outro_played {
+                movie.outro_played = true;
+                gui.invoke("_root", "PlayScene", &[ExternalValue::String("Outro".into())]);
+            } else if movie.outro_played
+                && matches!(gui.get_variable("_root.WaitingToBeStopped"), ExternalValue::String(s) if !s.is_empty())
+            {
+                tree.0.lock().unwrap().loading_closed = true;
+            }
         }
         if !movie.art_hidden
             && movie.elapsed > 0.5

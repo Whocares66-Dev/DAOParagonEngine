@@ -79,6 +79,22 @@ fn change_area(world: &mut World) {
     // The area left is written into the save tree and its objects let go (the engine's 0x00683C80); the area
     // entered is built from the tree's struct for it, under the ids it had, when there is one (0x0068B1B0), else
     // from its templates.
+    // The screen the engine shows: LightLoading when the area is in the list in memory (state 5), Loading when another list
+    // is swapped in (state 4; 0x006C7080).
+    let same_list = {
+        let w = &world.resource::<ScriptWorld>().0;
+        w.current_list().is_some() && w.current_list() == w.list_of(&tag).as_deref()
+    };
+    info!(
+        "area transition: list {:?} to {:?}",
+        world.resource::<ScriptWorld>().0.current_list(),
+        world.resource::<ScriptWorld>().0.list_of(&tag)
+    );
+    world.resource_mut::<crate::loadscreen::LoadScreen>().next = if same_list {
+        crate::loadscreen::Kind::Light
+    } else {
+        crate::loadscreen::Kind::Town
+    };
     crate::savegame::leave_area(world);
     // The engine builds the area in mode 9 (Loading), the mode in which a placed creature is not snapped to the ground
     // (0x006B5F76); it ends with the area's last load event (savegame::end_loading).
