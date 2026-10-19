@@ -2049,7 +2049,10 @@ pub fn weapon_style(install: &Index, appearance: Option<i32>, equipment: &[(i32,
     const OFFHAND: i32 = 1;
     let humanoid = appearance
         .and_then(|a| install.table_cell("apr_base.gda", a, "CombatModelTree").ok())
-        .is_some_and(|c| c.text().is_some_and(|t| t.to_ascii_lowercase().contains("combat_humanoid")));
+        .is_some_and(|c| {
+            c.text()
+                .is_some_and(|t| t.to_ascii_lowercase().contains("combat_humanoid"))
+        });
     if !humanoid {
         return None;
     }
@@ -2061,7 +2064,12 @@ pub fn weapon_style(install: &Index, appearance: Option<i32>, equipment: &[(i32,
             .ok()?;
         file.int("BaseItem").map(|v| v as i32)
     };
-    let number = |row: i32, column: &str| install.table_number("bitm_base.gda", row, column).ok().map(|v| v as i32);
+    let number = |row: i32, column: &str| {
+        install
+            .table_number("bitm_base.gda", row, column)
+            .ok()
+            .map(|v| v as i32)
+    };
     let main = base_of(MAIN)?;
     if number(main, "Type") != Some(2) {
         let wield = install.table_cell("bitm_base.gda", main, "WieldModel").ok()?;
@@ -2347,15 +2355,15 @@ impl Drawing<'_, '_, '_, '_> {
             .chain(crate::scripting::OVERLAYS)
         {
             let file = style_of(id).or_else(|| clip_of(id));
-            if crate::scripting::SWINGS.contains(&id) {
-                if let Some(file) = &file {
-                    swing_events.insert(id, crate::scripting::swing_events(install, file));
-                }
+            if crate::scripting::SWINGS.contains(&id)
+                && let Some(file) = &file
+            {
+                swing_events.insert(id, crate::scripting::swing_events(install, file));
             }
-            if crate::scripting::CASTS.contains(&id) {
-                if let Some(file) = &file {
-                    cast_events.insert(id, crate::scripting::cast_events(install, file));
-                }
+            if crate::scripting::CASTS.contains(&id)
+                && let Some(file) = &file
+            {
+                cast_events.insert(id, crate::scripting::cast_events(install, file));
             }
             if let Some(made) = file.and_then(&mut make) {
                 chosen.push(made);
@@ -2451,7 +2459,9 @@ impl Drawing<'_, '_, '_, '_> {
         for (row, at) in stop_ids {
             performer.clips.insert(row, (nodes[at], lengths[at]));
             if let Some(file) = clip_of(row) {
-                performer.offsets.insert(row, crate::scripting::start_offset(install, &file));
+                performer
+                    .offsets
+                    .insert(row, crate::scripting::start_offset(install, &file));
             }
         }
         performer.walk = walk_at.map(|i| (nodes[i], walk_speed / clip_speed.max(0.01)));
@@ -3542,15 +3552,15 @@ pub fn spawn_character(
                 .style
                 .and_then(|style| install.0.anim_clip_in_tree(style, id))
                 .or_else(|| install.0.anim_clip(appearance, built.gender, id));
-            if crate::scripting::SWINGS.contains(&id) {
-                if let Some(file) = &file {
-                    swing_events.insert(id, crate::scripting::swing_events(&install.0, file));
-                }
+            if crate::scripting::SWINGS.contains(&id)
+                && let Some(file) = &file
+            {
+                swing_events.insert(id, crate::scripting::swing_events(&install.0, file));
             }
-            if crate::scripting::CASTS.contains(&id) {
-                if let Some(file) = &file {
-                    cast_events.insert(id, crate::scripting::cast_events(&install.0, file));
-                }
+            if crate::scripting::CASTS.contains(&id)
+                && let Some(file) = &file
+            {
+                cast_events.insert(id, crate::scripting::cast_events(&install.0, file));
             }
             let clip = file.and_then(|f| install.0.read(&f).and_then(|b| daolib_sys::Clip::parse(&b)).ok());
             if let Some(clip) = clip {

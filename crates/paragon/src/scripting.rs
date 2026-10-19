@@ -609,18 +609,18 @@ fn idle_twitch(
     for (object, mut performer, mut player, mut transitions, mut walker) in &mut creatures {
         // A run's start clip over: the cycle takes up (a move cancelled meanwhile has its pause
         // from the command's end).
-        if let Some((_, end)) = walker.start {
-            if now >= end {
-                walker.start = None;
-                if performer.moving {
-                    if let Some((cycle, rate)) = performer.cycle(walker.running) {
-                        transitions
-                            .play(&mut player, cycle, MOVE_BLEND)
-                            .repeat()
-                            .set_speed(rate)
-                            .seek_to(walker.start_offset);
-                    }
-                }
+        if let Some((_, end)) = walker.start
+            && now >= end
+        {
+            walker.start = None;
+            if performer.moving
+                && let Some((cycle, rate)) = performer.cycle(walker.running)
+            {
+                transitions
+                    .play(&mut player, cycle, MOVE_BLEND)
+                    .repeat()
+                    .set_speed(rate)
+                    .seek_to(walker.start_offset);
             }
         }
         let Some(o) = world.0.get(object.0) else { continue };
@@ -808,13 +808,10 @@ impl Performer {
             return;
         };
         if walker.running && walker.speed < 0.01 && !self.in_combat {
-            let angle = way
-                .filter(|w| w.length_squared() > 1e-6)
-                .map_or(0.0, |w| {
-                    let to = f32::atan2(-w.x, w.y);
-                    (to - walker.facing + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
-                        - std::f32::consts::PI
-                });
+            let angle = way.filter(|w| w.length_squared() > 1e-6).map_or(0.0, |w| {
+                let to = f32::atan2(-w.x, w.y);
+                (to - walker.facing + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI
+            });
             let degrees = angle.abs().to_degrees();
             let left = angle > 0.0;
             let row = if degrees < 45.0 {
@@ -874,7 +871,15 @@ impl Plugin for ScriptPlugin {
             )
             .add_systems(
                 Update,
-                (test_move, new_game, show_active, stance, idle_twitch, move_weapons, additive_animations),
+                (
+                    test_move,
+                    new_game,
+                    show_active,
+                    stance,
+                    idle_twitch,
+                    move_weapons,
+                    additive_animations,
+                ),
             );
     }
 }
@@ -1558,7 +1563,13 @@ fn carry_out(
             performer.start_at = None;
             performer.moving = true;
             performer.goal = Some(at.translation);
-            { let way = walker.path.get(walker.next).map(|t| t.truncate() - at.translation.truncate()); performer.begin_move(&mut walker, &mut player, &mut transitions, now, way); }
+            {
+                let way = walker
+                    .path
+                    .get(walker.next)
+                    .map(|t| t.truncate() - at.translation.truncate());
+                performer.begin_move(&mut walker, &mut player, &mut transitions, now, way);
+            }
         }
         // #34: a move to a location retargeted in place (the party follow's each 0.5 s, a click's
         // on a move under way): the same command, its way found again from where it is, run or
@@ -1798,14 +1809,15 @@ fn carry_out(
             // take angle / 120 s, at most 1.3, the model itself turning by the mover's fast turn
             // (animmove, anim2-move); the pause fades it out when the facing is reached.
             walker.running = false;
-            let angle = (to - walker.facing + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
-                - std::f32::consts::PI;
+            let angle =
+                (to - walker.facing + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
             let degrees = angle.abs().to_degrees();
-            if degrees > 30.0 && !performer.in_combat {
-                if let Some(&(node, seconds)) = performer.clips.get(&if angle > 0.0 { 61 } else { 59 }) {
-                    let rate = (120.0 * seconds / degrees).min(1.3);
-                    transitions.play(&mut player, node, MOVE_BLEND).set_speed(rate);
-                }
+            if degrees > 30.0
+                && !performer.in_combat
+                && let Some(&(node, seconds)) = performer.clips.get(&if angle > 0.0 { 61 } else { 59 })
+            {
+                let rate = (120.0 * seconds / degrees).min(1.3);
+                transitions.play(&mut player, node, MOVE_BLEND).set_speed(rate);
             }
             continue;
         }
@@ -2012,7 +2024,13 @@ fn carry_out(
                     performer.moving = true;
                     // #34: kept for a retarget in place.
                     performer.goal = (command.kind == MOVE_TO_LOCATION).then_some(target);
-                    { let way = walker.path.get(walker.next).map(|t| t.truncate() - at.translation.truncate()); performer.begin_move(&mut walker, &mut player, &mut transitions, now, way); }
+                    {
+                        let way = walker
+                            .path
+                            .get(walker.next)
+                            .map(|t| t.truncate() - at.translation.truncate());
+                        performer.begin_move(&mut walker, &mut player, &mut transitions, now, way);
+                    }
                 }
                 // Already there.
                 Some(_) => world.0.complete(object.0, SUCCESSFUL),
@@ -2761,14 +2779,7 @@ impl Abilities<'_> {
 
     /// The use ended; with `until` a clip still playing (the cast's end) hands back to the pause at that
     /// time (a `Performer`'s `stopping`), else the pause plays now.
-    fn end_keeping(
-        &mut self,
-        object: u32,
-        state: &Casting,
-        status: i32,
-        body: &mut Caster<'_>,
-        until: Option<f32>,
-    ) {
+    fn end_keeping(&mut self, object: u32, state: &Casting, status: i32, body: &mut Caster<'_>, until: Option<f32>) {
         let current = self.world.0.get(object).and_then(|o| o.current.as_ref()).map(|c| c.id);
         if current == Some(state.command) {
             self.world.0.complete(object, status);
@@ -2880,7 +2891,9 @@ impl Abilities<'_> {
                     // The command is done a fifth of the cast and its end early; the end plays on and
                     // hands back to the pause when it is over (Done, 0x00696C50).
                     match then {
-                        Some((at, _, length, true)) => self.end_keeping(object, &state, SUCCESSFUL, body, Some(at + length)),
+                        Some((at, _, length, true)) => {
+                            self.end_keeping(object, &state, SUCCESSFUL, body, Some(at + length))
+                        }
                         _ => self.end(object, &state, SUCCESSFUL, body),
                     }
                     return (None, launched);
