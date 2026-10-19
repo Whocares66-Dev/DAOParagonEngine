@@ -543,7 +543,13 @@ impl Functions<'_> {
                                 t.tag.as_str()
                             }
                         });
-                        let id = self.world.add(k, tag, &name, l.area, l.position);
+                        // The factory (0x006861F0) takes only the location's x and y: its z is the
+                        // ground's (GroundHeight, 0x00685430).
+                        let mut position = l.position;
+                        if let Some(z) = self.data.and_then(|d| d.ground_height(position)) {
+                            position[2] = z;
+                        }
+                        let id = self.world.add(k, tag, &name, l.area, position);
                         let o = self.world.get_mut(id).expect("just added");
                         o.facing = l.facing;
                         o.active = active;
@@ -650,8 +656,13 @@ impl Functions<'_> {
                 // There is no walkmesh to find a safe position on: the position as given, which
                 // script.ldf says of objects other than creatures too.
                 let o = m.pop_object()?;
-                let p = m.pop_vector()?;
-                m.pop_int()?;
+                let mut p = m.pop_vector()?;
+                // bSafePosition: the engine searches GetSafeLocation (0x00655634), whose found point
+                // is put on the ground (0x0073E75B). The search itself is the host's grid's.
+                let safe = m.pop_int()? != 0;
+                if safe && let Some(z) = self.data.and_then(|d| d.ground_height(p)) {
+                    p[2] = z;
+                }
                 if let Some(o) = self.world.get_mut(o) {
                     o.position = p;
                 }
@@ -775,8 +786,12 @@ impl Functions<'_> {
                 m.push(Value::Int(safe.into()));
             }
             659 => {
-                // No walkmesh to search: the location is taken as safe.
-                let l = self.pop_location(m)?;
+                // No walkmesh to search: the location is taken as safe, on the ground (the found
+                // point is put on it, 0x0073E75B).
+                let mut l = self.pop_location(m)?;
+                if let Some(z) = self.data.and_then(|d| d.ground_height(l.position)) {
+                    l.position[2] = z;
+                }
                 let v = self.keep_location(l);
                 m.push(v);
             }

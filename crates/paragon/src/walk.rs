@@ -25,7 +25,16 @@ impl Plugin for WalkPlugin {
                 )
                     .chain(),
             )
-            .add_systems(Update, (toggle_overlay, click_route, draw_route, walk));
+            .add_systems(
+                Update,
+                (
+                    toggle_overlay,
+                    click_route,
+                    draw_route,
+                    walk,
+                    crate::ground::placeable_shapes,
+                ),
+            );
     }
 }
 
@@ -56,6 +65,11 @@ pub fn read_grid(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
+    // The level's collision, for the ground under a creature (issue #72).
+    match crate::ground::Ground::read(&install.0, &level.0) {
+        Some(ground) => commands.insert_resource(ground),
+        None => commands.remove_resource::<crate::ground::Ground>(),
+    }
     let grid = match install
         .0
         .read(&format!("{}.arl", level.0))
@@ -306,10 +320,13 @@ fn turn_between(from: f32, to: f32) -> f32 {
 ///   (0x00A63B20); a model looks along its +y at a facing of 0 (seen 2026-10-17);
 /// - its walk cycle plays at its speed over the speed the cycle covers at its own rate
 ///   (Game_WalkSpeed over Anim_WalkSpeed, 1 for the humanoids), and stops with it;
-/// - it stands on the grid's height.
+/// - its z is the floor under it as its capsule controller finds it (0x006B6880, 0x006B2220:
+///   `Ground::walk_height`, a ray down from z + 0.5 m with mask 0x2011134), the grid's height only
+///   where the level has no collision.
 fn walk(
     time: Res<Time>,
     grid: Option<Res<Grid>>,
+    ground: Option<Res<crate::ground::Ground>>,
     mut walkers: Query<
         (
             &mut Transform,
@@ -455,7 +472,11 @@ fn walk(
             here + way.normalize_or_zero() * step
         };
         let (row, column) = grid.0.cell_of(next);
-        at.translation = next.extend(grid.0.height(row, column));
+        let z = match &ground {
+            Some(g) => g.walk_height([next.x, next.y, at.translation.z]),
+            None => grid.0.height(row, column),
+        };
+        at.translation = next.extend(z);
     }
 }
 

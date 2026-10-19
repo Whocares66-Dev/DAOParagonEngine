@@ -962,6 +962,15 @@ pub fn give_template_items(world: &mut World, install: &daolib_sys::Index, creat
     paragon_script::give_template_items(&mut functions, creature, utc);
 }
 
+/// Whether a placeable's state blocks sight (its state controller's BlockVis): none where it has no
+/// controller. A door's collision follows it (0x0074D350, ground.rs).
+pub(crate) fn placeable_blocks(install: &daolib_sys::Index, appearance: i32, state: i32) -> Option<bool> {
+    use paragon_script::Data;
+    InstallData::new(install, None)
+        .placeable_state(appearance, state)
+        .map(|r| r[6] != 0)
+}
+
 impl<'a> InstallData<'a> {
     fn new(install: &'a daolib_sys::Index, talks: Option<&'a crate::dialogue::Talks>) -> Self {
         Self {
@@ -1006,6 +1015,10 @@ impl paragon_script::Data for InstallData<'_> {
 
     fn plot(&self, plot: &str) -> Option<Arc<paragon_script::PlotData>> {
         crate::plots::plot(self.install, plot)
+    }
+
+    fn ground_height(&self, at: [f32; 3]) -> Option<f32> {
+        crate::ground::current().map(|g| g.height(at))
     }
 
     fn m2da_int(&self, table: i32, column: &str, row: i32, _file: &str) -> Option<i32> {

@@ -27,6 +27,13 @@ pub trait Data {
     }
     fn m2da_float(&self, table: i32, column: &str, row: i32, file: &str) -> Option<f32>;
     fn m2da_string(&self, table: i32, column: &str, row: i32, file: &str) -> Option<String>;
+    /// The ground under a point of the area shown (the engine's GroundHeight, 0x00685430: a ray down
+    /// from z + 3.0 m, the input z where nothing is met); none where the host has no collision.
+    /// Objects made by CreateObject, and the point GetSafeLocation or a safe SetPosition finds, are
+    /// put on it.
+    fn ground_height(&self, _at: [f32; 3]) -> Option<f32> {
+        None
+    }
     /// A string of the talk table by its id (`GetStringByStringId`); none where there is no
     /// talk table or no such string.
     fn string(&self, _id: i32) -> Option<String> {

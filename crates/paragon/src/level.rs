@@ -3400,6 +3400,7 @@ pub fn spawn_character(
     area: Res<AreaLight>,
     look: Res<AreaLook>,
     grid: Option<Res<crate::walk::Grid>>,
+    ground: Option<Res<crate::ground::Ground>>,
     roots: Query<Entity, With<LevelRoot>>,
     mut assets: DrawAssets,
     level_lights: Option<Res<LevelLights>>,
@@ -3432,7 +3433,10 @@ pub fn spawn_character(
     });
     let Some(start) = start else { return };
     let (row, column) = grid.cell_of(start);
-    let at = start.extend(grid.height(row, column));
+    let mut at = start.extend(grid.height(row, column));
+    if let Some(ground) = &ground {
+        at.z = ground.height(at.to_array());
+    }
     // PARAGON_CHARACTER's model or template, else the hero as character creation made it, else a
     // stand-in.
     let chosen = std::env::var("PARAGON_CHARACTER").ok();

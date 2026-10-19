@@ -153,6 +153,7 @@ fn change_area(world: &mut World) {
         (3.0, -2.0),
     ];
     let grid = world.get_resource::<crate::walk::Grid>().map(|g| g.0.clone());
+    let ground = world.get_resource::<crate::ground::Ground>().cloned();
     {
         let mut script = world.resource_mut::<ScriptWorld>();
         let hero = script.0.hero();
@@ -189,7 +190,7 @@ fn change_area(world: &mut World) {
                 let (x, y) = FORMATION[slot.min(FORMATION.len() - 1)];
                 let mut spot = at + right * x + ahead * y;
                 if let Some(grid) = &grid
-                    && let Some(ground) = grid.get_safe_location(
+                    && let Some(found) = grid.get_safe_location(
                         spot.truncate(),
                         0.0,
                         crate::walkgrid::ARRIVAL_REACH,
@@ -197,8 +198,13 @@ fn change_area(world: &mut World) {
                         true,
                     )
                 {
-                    let (row, column) = grid.cell_of(ground);
-                    spot = ground.extend(grid.height(row, column));
+                    // The found point is put on the ground (0x0073E75B): the collision's, else the grid's.
+                    let (row, column) = grid.cell_of(found);
+                    let z = grid.height(row, column);
+                    spot = found.extend(z);
+                    if let Some(ground) = &ground {
+                        spot.z = ground.height([found.x, found.y, z]);
+                    }
                 }
                 if let Some(o) = script.0.get_mut(member) {
                     o.area = area;
