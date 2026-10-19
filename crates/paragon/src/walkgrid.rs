@@ -26,7 +26,7 @@
 use bevy::prelude::*;
 use daolib_sys::{Grid, GridLevel};
 use std::cmp::Ordering;
-use std::collections::BinaryHeap;
+use std::collections::{BinaryHeap, HashMap};
 
 /// A cell's kind off the grid, as the engine answers it (0x00A49070).
 const OFF_GRID: u8 = 9;
@@ -81,6 +81,14 @@ pub struct Route {
     /// Where the creature is to be put (SetPosition 0x00695540) before it walks: only a NearestFree
     /// hit for a start that was not free moves it; a fan search's hit changes the path's start alone.
     pub moved_start: Option<Vec2>,
+    /// The engine's answer 6 (`PATH_ACTION_REQUIRED`): the fine search's path goes through a cell of kind 7, a
+    /// shut door's, which RequestPath refuses (0x00A4D1F0, which answers 6 and notes the barred cell when
+    /// the cell of the path's first element is kind 7). The cell's middle; `points` is then empty, as the
+    /// engine's path is cleared. The creature's PathBlocker (0x006A7E10) names the placeable over it
+    /// ([`WalkGrid::stamper`]), the object the scripts are then told to use. Inferred: that the cell
+    /// of the path's first element is the first kind 7 cell the search crosses (the vector's order is not
+    /// read) and that the cell the walk starts on is not counted.
+    pub barred: Option<Vec2>,
 }
 
 /// The host's random source for the fan search (0x0073DF70 uses the CRT's rand, seed 0x00C36C10):
@@ -110,6 +118,9 @@ pub struct WalkGrid {
     height_unit: f32,
     /// The pathfinder's coarse levels, for matching the engine's searches.
     pub levels: Vec<GridLevel>,
+    /// The placeable whose patch last wrote each cell it stamped (a state's kind 7 or 8): what
+    /// CCCreature::PathBlocker finds by a footprint holding the point (CCPlaceable::Covers).
+    stampers: HashMap<(i32, i32), u32>,
 }
 
 impl WalkGrid {
@@ -125,6 +136,7 @@ impl WalkGrid {
             heights: grid.heights,
             height_unit: grid.height_unit,
             levels: grid.levels,
+            stampers: HashMap::new(),
         })
     }
 
@@ -374,6 +386,75 @@ impl WalkGrid {
         out
     }
 
+    /// Where a user walks to to use a placeable: its melee-ring spot (CCPlaceable slot 38, 0x0074F240 to 0x0074DFB0,
+    /// DAOLib dev/PLACEABLES.md (a)). The rectangle is the state's patch (columns by rows of its cells from its
+    /// base) given a 0.5 m margin and turned by the facing as the stamp is; the spot is where the line from the
+    /// user to its centre crosses the rectangle, pushed out away from the centre by `push` (the user's PersonalSpace
+    /// plus the placeable's InteractRadius plus a door's extra); a user already within the rectangle stays; then the
+    /// spots in front of and behind it along its facing; each must be free. Read: all of that. Inferred: that the
+    /// rectangle's extent is the patch's cells' (base + padding to base + padding + n cells), that its centre is
+    /// the middle of it, and that the last fallback, "a safe location nearby" ([`WalkGrid::get_safe_location`]),
+    /// is sought about the first spot to 5 m. Not ported: a door's line of sight to the spot, and the door's
+    /// extra of 0.75 of the long side up to 2.5 (the note's second form, whose condition is not read).
+    pub fn use_spot(
+        &self,
+        patch: &daolib_sys::WalkPatch,
+        at: Vec2,
+        facing: Vec2,
+        user: Vec2,
+        push: f32,
+        m: Mover,
+    ) -> Option<Vec2> {
+        const MARGIN: f32 = 0.5;
+        let length = facing.length();
+        let (cos, sin) = if length > 0.0 {
+            (facing.y / length, -facing.x / length)
+        } else {
+            (1.0, 0.0)
+        };
+        let to_world = |l: Vec2| Vec2::new(cos * l.x - sin * l.y + at.x, sin * l.x + cos * l.y + at.y);
+        let d = user - at;
+        let local_user = Vec2::new(cos * d.x + sin * d.y, -sin * d.x + cos * d.y);
+        let lo = Vec2::new(
+            patch.base[0] + patch.padding - MARGIN,
+            patch.base[1] + patch.padding - MARGIN,
+        );
+        let hi = Vec2::new(
+            patch.base[0] + patch.padding + patch.columns as f32 * patch.cell + MARGIN,
+            patch.base[1] + patch.padding + patch.rows as f32 * patch.cell + MARGIN,
+        );
+        let centre = (lo + hi) * 0.5;
+        let inside = local_user.cmpge(lo).all() && local_user.cmple(hi).all();
+        let mut spots = Vec::new();
+        if inside {
+            spots.push(user);
+        } else {
+            // The slab walk of the segment from the user to the centre: where it enters the rectangle.
+            let dir = centre - local_user;
+            let mut enter = 0.0f32;
+            for axis in 0..2 {
+                if dir[axis].abs() > 1e-6 {
+                    let (t0, t1) = (
+                        (lo[axis] - local_user[axis]) / dir[axis],
+                        (hi[axis] - local_user[axis]) / dir[axis],
+                    );
+                    enter = enter.max(t0.min(t1));
+                }
+            }
+            let edge = local_user + dir * enter.clamp(0.0, 1.0);
+            let out = (local_user - centre).normalize_or_zero();
+            spots.push(to_world(edge + out * push));
+        }
+        let half = (hi.y - lo.y) * 0.5;
+        spots.push(to_world(centre + Vec2::new(0.0, half + push)));
+        spots.push(to_world(centre - Vec2::new(0.0, half + push)));
+        spots
+            .iter()
+            .copied()
+            .find(|p| self.is_free(*p, m.size))
+            .or_else(|| self.get_safe_location(spots[0], 0.0, 5.0, m, true))
+    }
+
     /// The engine's GetSafeLocation (0x0073E370): `at` itself if it is safe (only with a `min_radius`
     /// of 0), then square rings about it from `min_radius` (a step, half a cell, if 0) to
     /// `max_radius`, a step more each, each point tested in [`WalkGrid::ring`]'s order; the first safe
@@ -446,19 +527,30 @@ impl WalkGrid {
 
     /// A placeable's patch stamped in as it enters a state: the patch's kind where the level's is
     /// under 8 (a closed door 7, blocked 8).
-    pub fn stamp(&mut self, patch: &daolib_sys::WalkPatch, at: Vec2, facing: Vec2) {
+    pub fn stamp(&mut self, owner: u32, patch: &daolib_sys::WalkPatch, at: Vec2, facing: Vec2) {
         for (row, column, kind) in self.footprint(patch, at, facing) {
             if self.kind(row, column) < 8 {
                 self.set_kind(row, column, kind);
+                if kind >= 7 {
+                    self.stampers.insert((row, column), owner);
+                }
             }
         }
     }
 
+    /// The placeable whose patch stamped a cell (its door's, a chest's), none for a cell of the level's own.
+    pub fn stamper(&self, row: i32, column: i32) -> Option<u32> {
+        self.stampers.get(&(row, column)).copied()
+    }
+
     /// A placeable's patch taken out as it leaves a state: a 7 or an 8 under any of its cells is 1.
-    pub fn unstamp(&mut self, patch: &daolib_sys::WalkPatch, at: Vec2, facing: Vec2) {
+    pub fn unstamp(&mut self, owner: u32, patch: &daolib_sys::WalkPatch, at: Vec2, facing: Vec2) {
         for (row, column, _) in self.footprint(patch, at, facing) {
             if matches!(self.kind(row, column), 7 | 8) {
                 self.set_kind(row, column, 1);
+            }
+            if self.stampers.get(&(row, column)) == Some(&owner) {
+                self.stampers.remove(&(row, column));
             }
         }
     }
@@ -586,7 +678,10 @@ impl WalkGrid {
     /// joins them. RequestPath's order (0x0073EA80), for a mover of the default size: see
     /// [`WalkGrid::find_route`].
     pub fn find_path(&self, from: Vec2, to: Vec2) -> Option<Vec<Vec3>> {
-        self.find_route(from, to, Mover::default()).map(|r| r.points)
+        // A path barred by a door (answer 6) is no path here: the click's walk goes nowhere.
+        self.find_route(from, to, Mover::default())
+            .filter(|r| r.barred.is_none())
+            .map(|r| r.points)
     }
 
     /// RequestPath's order (CCObject::RequestPath 0x0073EA80) for a mover over this grid:
@@ -602,8 +697,8 @@ impl WalkGrid {
     /// 4. a straight walk ([`WalkGrid::direct`]) is tried, a two-point path if it passes; else the
     ///    fine search; and if that finds nothing and the ends are within 0.5 m of a height, the physics
     ///    straight line (0x00685920) with the mover's radius, here [`WalkGrid::sight`]: a path if
-    ///    clear (answer 1), else none (answer 5). The engine's other answers (6, the door's blocker, 7 and
-    ///    the rest) are not made here.
+    ///    clear (answer 1), else none (answer 5). A fine path over a kind 7 cell is answer 6 ([`Route::barred`]);
+    ///    the engine's other answers (7 and the rest) are not made here.
     ///
     /// A path of one point is the start already at the goal.
     pub fn find_route(&self, from: Vec2, to: Vec2, m: Mover) -> Option<Route> {
@@ -631,12 +726,14 @@ impl WalkGrid {
             return Some(Route {
                 points: vec![on_ground(start)],
                 moved_start,
+                barred: None,
             });
         }
         if self.direct(start, goal, m) {
             return Some(Route {
                 points: vec![on_ground(start), on_ground(goal)],
                 moved_start,
+                barred: None,
             });
         }
         let Some(cells) = self.search(a, b, m) else {
@@ -646,6 +743,7 @@ impl WalkGrid {
             return straight.then(|| Route {
                 points: vec![on_ground(start), on_ground(goal)],
                 moved_start,
+                barred: None,
             });
         };
         if cells.len() == 1 {
@@ -653,6 +751,17 @@ impl WalkGrid {
             return Some(Route {
                 points: vec![on_ground(start), on_ground(goal)],
                 moved_start,
+                barred: None,
+            });
+        }
+        // Answer 6: the search's path crosses a shut door's cell (kind 7, stepped onto at +8 by the fine search:
+        // see [`Route::barred`]); no path is made.
+        if let Some(&(r, c)) = cells.iter().skip(1).find(|&&(r, c)| self.kind(r, c) == 7) {
+            let at = self.centre(r, c);
+            return Some(Route {
+                points: Vec::new(),
+                moved_start,
+                barred: Some(Vec2::new(at.x, at.y)),
             });
         }
         // The cells pulled taut: from each kept cell, the farthest along that a straight walk reaches.
@@ -674,7 +783,11 @@ impl WalkGrid {
         let last = points.len() - 1;
         (points[0].x, points[0].y) = (start.x, start.y);
         (points[last].x, points[last].y) = (goal.x, goal.y);
-        Some(Route { points, moved_start })
+        Some(Route {
+            points,
+            moved_start,
+            barred: None,
+        })
     }
 }
 
@@ -713,6 +826,7 @@ mod tests {
             heights: vec![0; count],
             height_unit: 0.0,
             levels: Vec::new(),
+            stampers: HashMap::new(),
         }
     }
 
@@ -824,8 +938,11 @@ mod tests {
 
     #[test]
     fn the_path_goes_round_the_wall_and_over_a_stamp_at_a_cost() {
-        let g = grid();
-        // Around the wall, through row 0 or 1.
+        let mut g = grid();
+        // Around the wall, through row 0 or 1 (a wall of 7 would be crossed at +8, a shut door: answer 6).
+        for r in 2..10 {
+            g.set_kind(r, 5, 8);
+        }
         let path = g
             .find_path(g.centre(8, 1).truncate(), g.centre(8, 8).truncate())
             .expect("round the wall");
@@ -841,6 +958,11 @@ mod tests {
         door.set_kind(5, 5, 7);
         let cells = door.search((5, 1), (5, 8), Mover::default()).expect("through the door");
         assert!(cells.contains(&(5, 5)));
+        // RequestPath answers 6 for it: the barred cell, no path (and a click's walk goes nowhere).
+        let route = door.find_route(a, b, Mover::default()).expect("an answer");
+        assert!(route.points.is_empty());
+        assert_eq!(route.barred.map(|p| door.cell_of(p)), Some((5, 5)));
+        assert!(door.find_path(a, b).is_none());
         // A kind 9 start cannot be stepped from, and none is stepped onto.
         assert!(door.search((5, 1), (5, 5), Mover::default()).is_some());
         let mut pit = make(vec![0u8; 100], 10);

@@ -1743,7 +1743,7 @@ fn carry_out(
                     performer.goal = None;
                     walker.path.clear();
                     walker.next = 0;
-                    world.0.complete(object.0, -4);
+                    world.0.complete_no_path(object.0);
                     let pause = performer.pause;
                     transitions.play(&mut player, pause, BLEND).repeat();
                     continue;
@@ -1931,7 +1931,7 @@ fn carry_out(
                     }
                 }
                 Some(_) => speak_to(&mut world.0, target, object.0, file),
-                None => world.0.complete(object.0, -4),
+                None => world.0.complete_no_path(object.0),
             }
             continue;
         }
@@ -2032,11 +2032,13 @@ fn carry_out(
             continue;
         }
         // A use of an object (CommandUseObject, a click on a placeable), as lib-agent-2 read the
-        // engine (sub-actions 4 and 21): a walk to beside it, then EVENT_TYPE_USE queued to it, the
-        // user its creator, int 0 whether the user is on its front side; no animation, and the
-        // command done once USE is queued. Stand-ins: the user walks to the placeable's own spot, its goal taken by RequestPath to the nearest free ground within 2 m
-        // back toward the user (0x0073E7F0), not its melee-ring spot by its walk-grid patch; neither line of sight nor
-        // the state's actions are checked.
+        // engine (sub-actions 4 and 21): a walk to its melee-ring spot (doors::use_spot: the placeable's patch
+        // for its state turned by its facing, a 0.5 m margin, the user's PersonalSpace and its InteractRadius
+        // out), then EVENT_TYPE_USE queued to it, the user its creator, int 0 whether the user is on its front
+        // side; no animation, and the command done once USE is queued. Arrival is any of: within 1.0 of the
+        // placeable's centre, no farther from it than the spot is, or on the spot (0x0074D0A0). A path barred by a
+        // door (answer 6) ends the command with -9 and the blocker (find_route), the scripts' to answer. Not
+        // checked: line of sight, the state's actions.
         if command.kind == USE_OBJECT {
             let Some(target) = command.objects.first().copied() else {
                 world.0.complete(object.0, FAILED);
@@ -2053,15 +2055,29 @@ fn carry_out(
             if let Some(p) = world.0.get_mut(target) {
                 p.state.insert("placeable_action", action);
             }
-            if here.truncate().distance(there.truncate()) <= USE_REACH {
+            let Some(spot) = grid.as_ref().map_or(Some(there.truncate()), |g| {
+                let personal_space = with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
+                    paragon_script::per_space(f, object.0)
+                });
+                let target = world.0.get(target)?;
+                crate::doors::use_spot(&install.0, &g.0, target, here.truncate(), personal_space)
+            }) else {
+                // COMMAND_FAILED_NO_SPACE_IN_MELEE_RING.
+                world.0.complete(object.0, -5);
+                continue;
+            };
+            let from_centre = here.truncate().distance(there.truncate());
+            if from_centre <= 1.0
+                || from_centre <= spot.distance(there.truncate())
+                || here.truncate().distance(spot) < 0.05
+            {
                 use_placeable(&mut world, &install.0, &mut cache, talks.as_deref(), target, object.0);
                 world.0.complete(object.0, SUCCESSFUL);
                 continue;
             }
-            // To its spot; RequestPath takes a goal on its cells of its own to free ground (a placeable stands on them).
             let path = grid
                 .as_ref()
-                .and_then(|g| find_route(&mut world.0, g, object.0, here.truncate(), there.truncate()));
+                .and_then(|g| find_route(&mut world.0, g, object.0, here.truncate(), spot));
             match path {
                 Some(path) if path.len() >= 2 => {
                     walker.path = path;
@@ -2072,14 +2088,12 @@ fn carry_out(
                         transitions.play(&mut player, walk, MOVE_BLEND).repeat().set_speed(rate);
                     }
                 }
-                // sf-ui: already on the walkable ground nearest it (its own walk-grid patch keeps
-                // the user farther than USE_REACH: tower level 1's stairs, 2.8 m off), so used
-                // where it stands, not failed.
+                // Already on the spot.
                 Some(_) => {
                     use_placeable(&mut world, &install.0, &mut cache, talks.as_deref(), target, object.0);
                     world.0.complete(object.0, SUCCESSFUL);
                 }
-                None => world.0.complete(object.0, -4),
+                None => world.0.complete_no_path(object.0),
             }
             continue;
         }
@@ -2117,7 +2131,7 @@ fn carry_out(
                     }
                 }
                 Some(_) => world.0.complete(object.0, SUCCESSFUL),
-                None => world.0.complete(object.0, -4),
+                None => world.0.complete_no_path(object.0),
             }
             continue;
         }
@@ -2187,7 +2201,7 @@ fn carry_out(
                 // Already there.
                 Some(_) => world.0.complete(object.0, SUCCESSFUL),
                 // COMMAND_FAILED_INVALID_PATH (-4).
-                None => world.0.complete(object.0, -4),
+                None => world.0.complete_no_path(object.0),
             }
             continue;
         }
@@ -2375,7 +2389,18 @@ fn find_route(
     from: Vec2,
     to: Vec2,
 ) -> Option<Vec<Vec3>> {
+    // The creature's note of a barred path is made afresh by each search (0x00A476B0).
+    world.path_blockers.remove(&object);
     let route = grid.0.find_route(from, to, crate::walkgrid::Mover::default())?;
+    if let Some(barred) = route.barred {
+        // Answer 6: no path; the creature's PathBlocker names the placeable over the barred cell, the object
+        // COMMAND_COMPLETE (-9) then carries (a stand-in cell of the stamps, see WalkGrid::stamper).
+        let (row, column) = grid.0.cell_of(barred);
+        let blocker = grid.0.stamper(row, column).unwrap_or(paragon_script::OBJECT_INVALID);
+        world.path_blockers.insert(object, blocker);
+        debug!("object {object}: path from {from:?} to {to:?} barred at {barred:?}, blocker {blocker}");
+        return None;
+    }
     if let Some(start) = route.moved_start {
         if let Some(o) = world.get_mut(object) {
             o.position = [start.x, start.y, route.points[0].z];
@@ -2407,8 +2432,6 @@ fn melee_place(
 /// limit is not read).
 const APPROACH_SECONDS: f32 = 30.0;
 const TIMEOUT: i32 = -10;
-/// `COMMAND_FAILED_INVALID_PATH`.
-const NO_PATH: i32 = -4;
 
 /// A creature's attack command under way.
 struct AttackState {
@@ -2580,7 +2603,7 @@ impl Attacking<'_> {
                         body.walker.next = 1;
                     }
                     _ => {
-                        self.end(object, NO_PATH, body);
+                        self.end(object, self.world.0.no_path_status(object), body);
                         return;
                     }
                 }
@@ -2590,7 +2613,7 @@ impl Attacking<'_> {
                 .stall
                 .stood(here.truncate().to_array(), self.ms, fighting(&self.world.0, object))
             {
-                self.end(object, NO_PATH, body);
+                self.end(object, -4, body);
             }
             return;
         }
@@ -3200,7 +3223,7 @@ impl Abilities<'_> {
                         body.walker.next = 1;
                     }
                     _ => {
-                        self.end(object, &state, NO_PATH, body);
+                        self.end(object, &state, self.world.0.no_path_status(object), body);
                         return (None, None);
                     }
                 }
@@ -3210,7 +3233,7 @@ impl Abilities<'_> {
                 .stall
                 .stood(here.truncate().to_array(), self.ms, fighting(&self.world.0, object))
             {
-                self.end(object, &state, NO_PATH, body);
+                self.end(object, &state, -4, body);
                 return (None, None);
             }
             return (Some(state), None);
@@ -3715,9 +3738,6 @@ fn speak_to(world: &mut paragon_script::World, target: u32, speaker: u32, file: 
     });
     world.complete(speaker, SUCCESSFUL);
 }
-
-/// How near a placeable its user walks before using it (a stand-in, the engine's use point unread).
-const USE_REACH: f32 = 1.5;
 
 /// EVENT_TYPE_USE (14) to a placeable, its user the creator, int 0 1 where the user is on its
 /// front side (the scripts' bVariation: a door swings away from its user). Its front is taken as

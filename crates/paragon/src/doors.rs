@@ -189,7 +189,13 @@ fn placeable_patches(
         }
         let state = o.state.get(paragon_script::PLACEABLE_STATE).copied().unwrap_or(0);
         let before = stamped.get(&object.0).copied();
-        if before.is_some_and(|(s, _, _)| s == state) {
+        let at = Vec2::new(o.position[0], o.position[1]);
+        // Its facing as a direction: GetFacing's degrees, 0 along +y turned as the models are.
+        let turn = o.facing.to_radians();
+        let facing = Vec2::new(-turn.sin(), turn.cos());
+        // Stamped again when its place or facing changes too (the area's placeables are added to the script world
+        // before their facings are set, issue #80: a door stamped square to the grid blocked the wrong cells).
+        if before == Some((state, at, facing)) {
             continue;
         }
         let Some(patches) = files
@@ -199,17 +205,13 @@ fn placeable_patches(
         else {
             continue;
         };
-        let at = Vec2::new(o.position[0], o.position[1]);
-        // Its facing as a direction: GetFacing's degrees, 0 along +y turned as the models are.
-        let turn = o.facing.to_radians();
-        let facing = Vec2::new(-turn.sin(), turn.cos());
         if let Some((old, old_at, old_facing)) = before
             && let Some(patch) = usize::try_from(old).ok().and_then(|i| patches.get(i))
         {
-            grid.0.unstamp(patch, old_at, old_facing);
+            grid.0.unstamp(object.0, patch, old_at, old_facing);
         }
         if let Some(patch) = usize::try_from(state).ok().and_then(|i| patches.get(i)) {
-            grid.0.stamp(patch, at, facing);
+            grid.0.stamp(object.0, patch, at, facing);
         }
         stamped.insert(object.0, (state, at, facing));
         changed += 1;
@@ -218,6 +220,128 @@ fn placeable_patches(
         debug!(
             "{changed} placeables' walk-grid patches stamped: {} walkable cells, were {walkable_before}",
             grid.0.walkable_count()
+        );
+    }
+}
+
+/// Where `user` walks to to use a placeable (`WalkGrid::use_spot`): its patch for its state, its facing turned as the
+/// stamp is, the push from the user's PersonalSpace, the template's InteractRadius and a door's extra (0.25: DAOLib
+/// dev/PLACEABLES.md (a), 0x0074DFB0). A placeable with no patch for its state has a circle of 4 times the user's
+/// PersonalSpace for the rectangle (read in the same note; the spot on the line from the user is inferred to be that
+/// radius and the push out). None where no spot is free (`COMMAND_FAILED_NO_SPACE_IN_MELEE_RING`, -5).
+pub fn use_spot(
+    install: &daolib_sys::Index,
+    grid: &crate::walkgrid::WalkGrid,
+    target: &paragon_script::Object,
+    user: Vec2,
+    personal_space: f32,
+) -> Option<Vec2> {
+    let template = install
+        .read(&format!("{}.utp", target.resref))
+        .ok()
+        .and_then(|b| daolib_sys::Gff3::parse(&b).ok());
+    let interact = template
+        .as_ref()
+        .and_then(|t| t.float("InteractRadius"))
+        .map_or(0.0, |r| r as f32);
+    // placeable_types.BaseType 1 is a door.
+    let door = install
+        .table_number("placeable_types.gda", target.appearance, "BaseType")
+        .is_ok_and(|b| b as i32 == 1);
+    let push = personal_space + interact + if door { 0.25 } else { 0.0 };
+    let at = Vec2::new(target.position[0], target.position[1]);
+    let turn = target.facing.to_radians();
+    let facing = Vec2::new(-turn.sin(), turn.cos());
+    let state = target.state.get(paragon_script::PLACEABLE_STATE).copied().unwrap_or(0);
+    let mover = crate::walkgrid::Mover::default();
+    let patch = patches_of(install, target.appearance)
+        .and_then(|p| usize::try_from(state).ok().and_then(|i| p.get(i).cloned()));
+    match patch {
+        Some(patch) => grid.use_spot(&patch, at, facing, user, push, mover),
+        None => {
+            let away = (user - at).normalize_or_zero();
+            let spot = at + away * (4.0 * personal_space + push);
+            [
+                spot,
+                at + facing * (4.0 * personal_space + push),
+                at - facing * (4.0 * personal_space + push),
+            ]
+            .into_iter()
+            .find(|p| grid.is_free(*p, mover.size))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::walkgrid::{Mover, WalkGrid};
+
+    /// Issue #80: Ishal's first floor with every placeable stamped as at the area's load. The doors on the way (ambush_door_02 at
+    /// (29, -7), the one at (34, -19.7)) are shut (kind 7), the way from the chest room to the stairs goes through them: RequestPath answers 6 (a barred
+    /// route naming the door) and the use of the stairs walks to its melee-ring spot, which is free ground.
+    #[test]
+    fn the_shut_door_bars_the_way_to_the_stairs_and_the_stairs_have_a_spot() {
+        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+        if !game.join("bin_ship").exists() {
+            return;
+        }
+        let install =
+            daolib_sys::Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        let area = crate::area::Area::read(&install, "pre410ar_tower_level_1").expect("area");
+        let mut grid = WalkGrid::read(&install.read("ost001d.arl").expect("arl")).expect("grid");
+        let mut stairs = None;
+        let mut doors = Vec::new();
+        for (id, p) in area.placeables.iter().enumerate() {
+            let Some(file) = install
+                .read(&format!("{}.utp", p.template))
+                .ok()
+                .and_then(|b| daolib_sys::Gff3::parse(&b).ok())
+            else {
+                continue;
+            };
+            let Some(appearance) = file.int("Appearance").map(|a| a as i32) else {
+                continue;
+            };
+            let Some(patches) = patches_of(&install, appearance) else {
+                continue;
+            };
+            let (_, _, z) = p.turn.to_euler(EulerRot::XYZ);
+            let facing = Vec2::new(-z.sin(), z.cos());
+            if let Some(patch) = patches.get(p.state as usize) {
+                grid.stamp(id as u32, patch, Vec2::new(p.at.x, p.at.y), facing);
+            }
+            if p.tag == "pre410ip_to_tower2" {
+                stairs = Some((p.clone(), appearance, z));
+            }
+            if p.tag.contains("door") && p.state == 0 {
+                doors.push(id as u32);
+            }
+        }
+        let (stairs, appearance, z) = stairs.expect("stairs");
+        let mut world = paragon_script::World::default();
+        let id = world.add(
+            paragon_script::ObjectType::Placeable,
+            &stairs.tag,
+            &stairs.template,
+            0,
+            stairs.at.to_array(),
+        );
+        let object = world.get_mut(id).expect("object");
+        object.appearance = appearance;
+        object.facing = z.to_degrees();
+        let object = &*object;
+        let from = Vec2::new(16.0, -8.0);
+        let spot = use_spot(&install, &grid, object, from, 0.35).expect("a spot");
+        assert!(grid.is_free(spot, Mover::default().size));
+        let route = grid.find_route(from, spot, Mover::default()).expect("an answer");
+        let barred = route.barred.expect("answer 6");
+        let (r, c) = grid.cell_of(barred);
+        // The first shut door on the way (ambush_door_02, then the first floor's own at (34, -19.7)).
+        assert!(
+            grid.stamper(r, c).is_some_and(|d| doors.contains(&d)),
+            "{:?}",
+            grid.stamper(r, c)
         );
     }
 }

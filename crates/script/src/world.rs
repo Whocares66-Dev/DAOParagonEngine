@@ -229,6 +229,10 @@ pub struct World {
     pub interface: crate::interface::Interface,
     /// The creatures' melee rings and who holds their places (melee_ring.rs).
     pub melee: crate::melee_ring::Rings,
+    /// Each creature's path blocker (CCCreature::PathBlocker, 0x006A7E10): the placeable over the cell its last
+    /// path search barred (answer 6), set by the host when RequestPath answers 6; COMMAND_COMPLETE with status -9
+    /// (`PATH_ACTION_REQUIRED`) carries it as object 2 (0x00743DD0, DAOLib dev/COMBAT.md).
+    pub path_blockers: HashMap<u32, u32>,
     /// The objects destroyed since the host last took them, so it removes what shows them.
     pub destroyed: Vec<u32>,
     /// The area transition a script asked for (`DoAreaTransition`): the area's tag and the
@@ -304,6 +308,7 @@ impl Default for World {
             hostile: HashMap::new(),
             interface: Default::default(),
             melee: Default::default(),
+            path_blockers: HashMap::new(),
             destroyed: Vec::new(),
             area_transition: None,
             additive_animations: Vec::new(),

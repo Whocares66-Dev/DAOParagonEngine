@@ -44,6 +44,8 @@ pub const UNEQUIP_ITEM: i32 = 30;
 
 /// script.ldf's `EVENT_TYPE_COMMAND_COMPLETE`.
 pub const COMMAND_COMPLETE: i32 = 36;
+/// script.ldf's `COMMAND_FAILED_PATH_ACTION_REQUIRED`: the move's path search answered 6, a door in the way.
+pub const PATH_ACTION_REQUIRED: i32 = -9;
 /// script.ldf's `COMMAND_SUCCESSFUL`, `COMMAND_FAILED_COMMAND_CLEARED`.
 pub const SUCCESSFUL: i32 = 1;
 pub const CLEARED: i32 = -2;
@@ -350,6 +352,22 @@ impl World {
         self.command_ended(object, &done, status, true);
     }
 
+    /// The status a move that found no path ends with: `PATH_ACTION_REQUIRED` where the search answered 6 and noted
+    /// a blocker (`path_blockers`), else `COMMAND_FAILED_INVALID_PATH` (-4).
+    pub fn no_path_status(&self, object: u32) -> i32 {
+        if self.path_blockers.contains_key(&object) {
+            PATH_ACTION_REQUIRED
+        } else {
+            -4
+        }
+    }
+
+    /// Ends the command under way for want of a path: [`World::no_path_status`].
+    pub fn complete_no_path(&mut self, object: u32) {
+        let status = self.no_path_status(object);
+        self.complete(object, status);
+    }
+
     /// Clears an object's queue and the command under way, which completes as cleared, as the
     /// scripts' ClearAllCommands does (for the host's own orders, a player's click or the remote
     /// control).
@@ -422,6 +440,9 @@ impl World {
         };
         event.ints = vec![done.kind, status, third];
         event.objects = vec![OBJECT_INVALID; 3];
+        if status == PATH_ACTION_REQUIRED {
+            event.objects[2] = self.path_blockers.get(&object).copied().unwrap_or(OBJECT_INVALID);
+        }
         let at = self.now;
         self.queue(Queued {
             at,
