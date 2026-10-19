@@ -258,6 +258,11 @@ extern "C"
 
     dl_level *dl_level_parse(const uint8_t *data, size_t len);
     void dl_level_free(dl_level *level);
+    // The level's rooms (its layout's list): each its number (what rooms' visibility lists, placeables' RoomIDs and a
+    // collision actor's room name) and its definition's name with no extension (lak303d_3672).
+    uint32_t dl_level_room_count(const dl_level *level);
+    int32_t dl_level_room_id(const dl_level *level, uint32_t at);
+    const char *dl_level_room_file(const dl_level *level, uint32_t at);
     const char *dl_level_sky_dome(const dl_level *level); // a model: sb_day; "" for none
     // The sun: the way its light travels and its colour (rgba), all 0 where the level has none.
     void dl_level_sun(const dl_level *level, float direction[3], float colour[4]);
@@ -897,6 +902,7 @@ extern "C"
         float distance; // metres from the ray's start
         uint32_t bits0; // of the shape met
         int32_t prop;   // the placeable met (dl_collision_add_prop's result), -1 for the level
+        int32_t room;   // the room id of the level's actor met (its record's EnvRoomID), -1 for none and placeables
     } dl_collision_hit;
 
     dl_collision *dl_collision_new(void);
@@ -916,6 +922,9 @@ extern "C"
     // The nearest hit of the segment from -> to; 1 with `hit` written, else 0.
     int dl_collision_cast(const dl_collision *collision, const float from[3], const float to[3], uint32_t mask,
                           dl_collision_hit *hit);
+    // The room of a point as the engine finds a creature's (0x005D1E00): a ray down from 2 m above `at` under the
+    // static geometry's mask, the first hit whose actor has a room id; -1 when there is none.
+    int32_t dl_collision_room_at(const dl_collision *collision, const float at[3]);
     // Every hit along the segment, nearest first, up to capacity; returns how many.
     uint32_t dl_collision_cast_all(const dl_collision *collision, const float from[3], const float to[3],
                                    uint32_t mask, dl_collision_hit *hits, uint32_t capacity);

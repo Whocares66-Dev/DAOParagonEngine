@@ -299,6 +299,9 @@ pub mod ffi {
         pub fn dl_pass_parameter_internal(pass: *const Pass, at: u32) -> i32;
 
         pub fn dl_level_parse(data: *const u8, len: usize) -> *mut Level;
+        pub fn dl_level_room_count(level: *const Level) -> u32;
+        pub fn dl_level_room_id(level: *const Level, at: u32) -> i32;
+        pub fn dl_level_room_file(level: *const Level, at: u32) -> *const c_char;
         pub fn dl_level_free(level: *mut Level);
         pub fn dl_level_sky_dome(level: *const Level) -> *const c_char;
         pub fn dl_level_sun(level: *const Level, direction: *mut f32, colour: *mut f32);
@@ -700,6 +703,7 @@ pub mod ffi {
         pub distance: f32,
         pub bits0: u32,
         pub prop: i32,
+        pub room: i32,
     }
 
     #[repr(C)]
@@ -863,6 +867,7 @@ pub mod ffi {
             mask: u32,
             hit: *mut dl_collision_hit,
         ) -> i32;
+        pub fn dl_collision_room_at(collision: *const Collision, at: *const f32) -> i32;
         pub fn dl_collision_cast_all(
             collision: *const Collision,
             from: *const f32,
@@ -1469,6 +1474,9 @@ pub struct LevelLayout {
     pub trees: Vec<String>,
     /// Their tint, rgba (EnvTreeColorLevelTint).
     pub tree_tint: [f32; 4],
+    /// The level's rooms: each its number (the one a room's `sees`, a placeable's RoomIDs and a collision actor's
+    /// room use) and its definition's name with no extension.
+    pub rooms: Vec<(i32, String)>,
 }
 
 impl LevelLayout {
@@ -1508,7 +1516,16 @@ impl LevelLayout {
             .collect();
         let mut tree_tint = [1f32; 4];
         unsafe { ffi::dl_level_tree_tint(raw, tree_tint.as_mut_ptr()) };
+        let rooms = (0..unsafe { ffi::dl_level_room_count(raw) })
+            .map(|i| {
+                (
+                    unsafe { ffi::dl_level_room_id(raw, i) },
+                    text(unsafe { ffi::dl_level_room_file(raw, i) }),
+                )
+            })
+            .collect();
         let layout = Self {
+            rooms,
             sky_dome: text(unsafe { ffi::dl_level_sky_dome(raw) }),
             sun_direction,
             sun_colour,

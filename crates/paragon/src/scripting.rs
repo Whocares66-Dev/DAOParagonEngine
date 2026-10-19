@@ -1270,13 +1270,18 @@ fn run_scripts(
     // Perception, each frame while exploring or fighting, over the places places_to_world mirrored
     // last frame: what each creature perceives, APPEAR and DISAPPEAR queued for this dispatch.
     // Line of sight is the eye-to-eye ray (0x0067C530) through the level's collision (ground.rs),
-    // asked only of a hostile newcomer; clear where the level has no collision. A fight can start
+    // asked only of a hostile newcomer, after the room test (the perceiver's room sees the newcomer's, ground.rs
+    // `views`, asked of every newcomer); both clear where the level has no collision. A fight can start
     // later than with a sight always clear, behind a wall or a closed door: the AI's Nearest* uses
     // the perceived set, which is as the engine's. Not in dialogue mode (4): perception stops for
     // all while a conversation plays.
     if world.0.interface.game_mode != 4 {
         match &ground {
-            Some(ground) => paragon_script::perceive(&mut world.0, &|w, a, b| ground.sees(w, a, b)),
+            Some(ground) => {
+                paragon_script::perceive_with(&mut world.0, &|w, a, b| ground.views(w, a, b), &|w, a, b| {
+                    ground.sees(w, a, b)
+                })
+            }
             None => paragon_script::perceive(&mut world.0, &|_, _, _| true),
         }
     }

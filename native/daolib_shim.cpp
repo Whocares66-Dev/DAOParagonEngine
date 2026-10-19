@@ -324,6 +324,7 @@ struct dl_level
     Parsed parsed;
     core::level::LevelLayout layout;
     std::string skyDome;
+    std::vector<std::string> roomFiles;
     struct Effect
     {
         std::string name;
@@ -421,15 +422,23 @@ void CapsuleTriangles(std::vector<Tri> &out, float radius, float half)
         }
 }
 
-// A set of triangles in trees, one for each distinct bits0.
+// A set of triangles in trees, one for each distinct (bits0, room): the room is the id of the .opf's actor record
+// that the shape's actor points at (-1 for a placeable's shapes and an actor without a record).
 struct MaskedTrees
 {
-    std::map<std::uint32_t, std::vector<Tri>> pending;
-    std::vector<std::pair<std::uint32_t, std::shared_ptr<const core::TriangleTree>>> trees;
-
-    void Add(std::uint32_t bits0, const std::vector<Tri> &local, const Pose &pose)
+    using Key = std::pair<std::uint32_t, std::int32_t>;
+    std::map<Key, std::vector<Tri>> pending;
+    struct Entry
     {
-        auto &to = pending[bits0];
+        std::uint32_t bits0;
+        std::int32_t room;
+        std::shared_ptr<const core::TriangleTree> tree;
+    };
+    std::vector<Entry> trees;
+
+    void Add(std::uint32_t bits0, std::int32_t room, const std::vector<Tri> &local, const Pose &pose)
+    {
+        auto &to = pending[{bits0, room}];
         for (const auto &t : local)
             to.push_back({core::collision::Apply(pose, t.a), core::collision::Apply(pose, t.b),
                           core::collision::Apply(pose, t.c)});
@@ -437,9 +446,9 @@ struct MaskedTrees
 
     void Build()
     {
-        for (auto &[bits0, tris] : pending)
+        for (auto &[key, tris] : pending)
             if (!tris.empty())
-                trees.emplace_back(bits0, std::make_shared<const core::TriangleTree>(tris));
+                trees.push_back({key.first, key.second, std::make_shared<const core::TriangleTree>(tris)});
         pending.clear();
     }
 };
@@ -466,7 +475,7 @@ bool NearestHit(const dl_collision &c, const core::Point &from, const core::Poin
     bool found = false;
     float best = most;
     auto tryTrees = [&](const MaskedTrees &set, int32_t prop) {
-        for (const auto &[bits0, tree] : set.trees)
+        for (const auto &[bits0, room, tree] : set.trees)
         {
             if (!core::collision::Meets(bits0, mask))
                 continue;
@@ -475,6 +484,7 @@ bool NearestHit(const dl_collision &c, const core::Point &from, const core::Poin
                 best = h->distance;
                 hit.distance = h->distance;
                 hit.bits0 = bits0;
+                hit.room = room;
                 hit.prop = prop;
                 hit.point[0] = from[0] + dir[0] * h->distance;
                 hit.point[1] = from[1] + dir[1] * h->distance;
@@ -1342,6 +1352,21 @@ extern "C"
 
     // -- Level layouts
 
+    uint32_t dl_level_room_count(const dl_level *level)
+    {
+        return static_cast<uint32_t>(level->layout.rooms.size());
+    }
+
+    int32_t dl_level_room_id(const dl_level *level, uint32_t at)
+    {
+        return at < level->layout.rooms.size() ? level->layout.rooms[at].id : -1;
+    }
+
+    const char *dl_level_room_file(const dl_level *level, uint32_t at)
+    {
+        return at < level->roomFiles.size() ? level->roomFiles[at].c_str() : "";
+    }
+
     dl_level *dl_level_parse(const uint8_t *data, size_t len)
     {
         return Guard([&]() -> dl_level * {
@@ -1356,6 +1381,8 @@ extern "C"
             }
             out->layout = std::move(*layout);
             out->skyDome = Utf8(out->layout.skyDome);
+            for (const auto &room : out->layout.rooms)
+                out->roomFiles.push_back(Utf8(room.file));
             for (const auto &tree : out->layout.trees)
                 out->trees.push_back(Utf8(tree));
             for (const auto &effect : out->layout.effects)
@@ -3954,7 +3981,7 @@ extern "C"
                     if (local.empty())
                         continue;
                     c->triangles += local.size();
-                    c->level.Add(shape.groupsMask[0], local, pose);
+                    c->level.Add(shape.groupsMask[0], actor.room, local, pose);
                     ++shapes;
                 }
             c->level.Build();
@@ -3978,7 +4005,7 @@ extern "C"
                 if (local.empty())
                     continue;
                 const auto pose = core::collision::Compose(placed, PoseOf(shape.rotation, shape.position));
-                prop.trees.Add(shape.mask, local, pose);
+                prop.trees.Add(shape.mask, -1, local, pose);
                 c->triangles += local.size();
             }
             prop.trees.Build();
@@ -4003,7 +4030,7 @@ extern "C"
     int dl_collision_level_meets(const dl_collision *c, uint32_t mask)
     {
         for (const auto &tree : c->level.trees)
-            if (core::collision::Meets(tree.first, mask))
+            if (core::collision::Meets(tree.bits0, mask))
                 return 1;
         return 0;
     }
@@ -4019,6 +4046,23 @@ extern "C"
         // The direction is a unit, so the hit's distance is in metres.
         const core::Point unit{d[0] / length, d[1] / length, d[2] / length};
         return NearestHit(*c, a, unit, mask, 1e-4F, length, *hit) ? 1 : 0;
+    }
+
+    int32_t dl_collision_room_at(const dl_collision *c, const float at[3])
+    {
+        // 0x005D1E00: a ray from (x, y, z + 2) down (0, 0, -1), unbounded, under the static geometry's 0x20; the first
+        // hit with a room id other than -1. The order the engine reports hits in is not read: nearest first is inferred.
+        const core::Point from{at[0], at[1], at[2] + 2.0F};
+        const core::Point down{0, 0, -1};
+        float least = 1e-4F;
+        dl_collision_hit hit{};
+        for (int i = 0; i < 64 && NearestHit(*c, from, down, core::collision::kRoomMask, least, 1e5F, hit); ++i)
+        {
+            if (hit.room != -1)
+                return hit.room;
+            least = hit.distance + 1e-3F;
+        }
+        return -1;
     }
 
     uint32_t dl_collision_cast_all(const dl_collision *c, const float from[3], const float to[3], uint32_t mask,

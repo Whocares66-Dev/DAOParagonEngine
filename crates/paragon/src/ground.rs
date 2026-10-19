@@ -22,6 +22,15 @@
 //!   edge or on a slope steeper than 60 degrees differs. Where nothing is met the z is kept (the
 //!   airborne case keeps z too).
 //! - **The eye-to-eye ray** (0x0067C530, DAOLib dev/COLLISION.md): mask 0x24, z + 1.8 at both ends.
+//! - **A creature's room** (0x00695D70 over ChunkManager slot 2, 0x005D1E00, DAOLib dev/COLLISION.md
+//!   section 3): a ray from (x, y, z + 2.0) straight down, unbounded, mask 0x20 (static geometry), the
+//!   first hit whose actor has a room id; the id is the actor record's EnvRoomID, the same numbering
+//!   as the layout's room list and each `.rml`'s EnvRoomVisibilityList. [`Ground::room_of`] casts it
+//!   once for a creature and keeps it while the creature stands still. INFERRED: the order hits are
+//!   taken in (nearest first here; the engine's report order is not read), the offset slot 0x1B0(0)
+//!   added to z (taken as 0), and the hit's flags bit 2 that the engine also skips (not read).
+//! - **The area query's room test** (0x00685B50, lib-agent-2's reading): [`Ground::views`], a
+//!   newcomer in the perceiver's room or in one its room sees; a perceiver in no room sees no one.
 //! - **A placeable's shapes** from its model's `.phy` placed by its place and facing; a door's are
 //!   off while its state does not block (0x0074D350), the others always on.
 //!
@@ -32,7 +41,7 @@
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use daolib_sys::{Collision, Index};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 
 /// The mask of the eye-to-eye ray: placeables and static geometry.
 pub const SIGHT_MASK: u32 = 0x24;
@@ -50,6 +59,11 @@ pub struct GroundScene {
     collision: RwLock<Collision>,
     /// The level has walkable shapes: GroundHeight's ray is mask 0x02000000 (inferred, above).
     walkable_mode: bool,
+    /// Each room's number and the numbers of the rooms it sees (its `.rml`'s EnvRoomVisibilityList); empty where
+    /// the layout could not be read, and then the room test passes everyone.
+    sees: HashMap<i32, Vec<i32>>,
+    /// A creature's room as last cast, with the position it was cast at.
+    rooms: Mutex<HashMap<u32, ([f32; 3], Option<i32>)>>,
 }
 
 /// The level's collision scene.
@@ -89,6 +103,8 @@ impl Ground {
             Ok(collision) => Some(Ground(Arc::new(GroundScene {
                 walkable_mode: collision.level_meets(WALKABLE),
                 collision: RwLock::new(collision),
+                sees: room_visibility(install, level),
+                rooms: Mutex::default(),
             }))),
             Err(e) => {
                 warn!("{level}: no collision: {e}");
@@ -138,6 +154,33 @@ impl Ground {
             .is_ok_and(|c| c.cast(from, to, SIGHT_MASK).is_none())
     }
 
+    /// The room a creature stands in (see the module), cast once while it stays where it is; none for no room.
+    pub fn room_of(&self, world: &paragon_script::World, id: u32) -> Option<i32> {
+        let at = world.get(id)?.position;
+        let mut kept = self.0.rooms.lock().ok()?;
+        if let Some((was, room)) = kept.get(&id)
+            && *was == at
+        {
+            return *room;
+        }
+        let room = self.0.collision.read().ok()?.room_at(at);
+        kept.insert(id, (at, room));
+        room
+    }
+
+    /// The room test of the area query (0x00685B50): the second creature stands in the first's room or one it
+    /// sees; the first in no room sees no one. True where the level has no room list.
+    pub fn views(&self, world: &paragon_script::World, a: u32, b: u32) -> bool {
+        if self.0.sees.is_empty() {
+            return true;
+        }
+        let Some(from) = self.room_of(world, a) else {
+            return false;
+        };
+        let Some(to) = self.room_of(world, b) else { return false };
+        from == to || self.0.sees.get(&from).is_some_and(|s| s.contains(&to))
+    }
+
     /// Whether one creature sees another (0x0067C530): the ray between their eyes, each
     /// [`paragon_script::EYE_HEIGHT`] above its place, is clear.
     pub fn sees(&self, world: &paragon_script::World, a: u32, b: u32) -> bool {
@@ -147,6 +190,30 @@ impl Ground {
         let eye = |p: [f32; 3]| [p[0], p[1], p[2] + paragon_script::EYE_HEIGHT];
         self.clear(eye(a.position), eye(b.position))
     }
+}
+
+/// Each room's number and the rooms it sees: the layout's room list (`<level>.arl`) gives each room's number and
+/// its definition, whose EnvRoomVisibilityList names rooms by those numbers (core's level.h, `Room`).
+fn room_visibility(install: &Index, level: &str) -> HashMap<i32, Vec<i32>> {
+    let mut sees = HashMap::default();
+    let Ok(layout) = install
+        .read(&format!("{level}.arl"))
+        .and_then(|bytes| daolib_sys::LevelLayout::parse(&bytes))
+    else {
+        return sees;
+    };
+    for (id, file) in layout.rooms {
+        if let Ok(room) = install
+            .read(&format!("{}.rml", file.to_ascii_lowercase()))
+            .and_then(|bytes| daolib_sys::Room::parse(&bytes))
+        {
+            sees.insert(
+                id,
+                room.sees().into_iter().filter_map(|n| i32::try_from(n).ok()).collect(),
+            );
+        }
+    }
+    sees
 }
 
 /// Each placeable's shapes in the scene, a door's switched by its state. All again where the scene
@@ -219,5 +286,41 @@ pub(crate) fn placeable_shapes(
             }
             None => _ = added.insert(id, (u32::MAX, true)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use paragon_script::{ObjectType, World};
+
+    fn scene(sees: &[(i32, &[i32])]) -> Ground {
+        Ground(Arc::new(GroundScene {
+            collision: RwLock::new(Collision::new()),
+            walkable_mode: false,
+            sees: sees.iter().map(|(r, s)| (*r, s.to_vec())).collect(),
+            rooms: Mutex::default(),
+        }))
+    }
+
+    fn two() -> (World, u32, u32) {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+        let a = w.add(ObjectType::Creature, "a", "a", area, [0.0; 3]);
+        let b = w.add(ObjectType::Creature, "b", "b", area, [5.0, 0.0, 0.0]);
+        (w, a, b)
+    }
+
+    #[test]
+    fn no_room_list_passes_everyone() {
+        let (w, a, b) = two();
+        assert!(scene(&[]).views(&w, a, b));
+    }
+
+    #[test]
+    fn a_perceiver_in_no_room_sees_no_one() {
+        // An empty scene puts no creature in a room.
+        let (w, a, b) = two();
+        assert!(!scene(&[(1101, &[1102])]).views(&w, a, b));
     }
 }

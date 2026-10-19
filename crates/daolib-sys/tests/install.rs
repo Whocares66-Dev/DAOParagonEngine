@@ -469,6 +469,50 @@ fn the_towers_collision() {
     assert!(found > 10);
 }
 
+/// A creature's room is the room id of the static floor under it (DAOLib dev/COLLISION.md section 3), the numbering
+/// of the layout's room list, whose rooms' definitions see rooms by those numbers.
+#[test]
+fn the_towers_rooms_by_the_ray_down() {
+    let Some(game) = game() else { return };
+    let cache = std::env::temp_dir().join("paragon-index");
+    let index = Index::build(&game, None, Some(&cache)).expect("index");
+    let mut scene = daolib_sys::Collision::new();
+    scene
+        .add_level(&index.read("lak303d.opf").expect("opf"))
+        .expect("shapes");
+    let layout = daolib_sys::LevelLayout::parse(&index.read("lak303d.arl").expect("arl")).expect("layout");
+    assert!(layout.rooms.len() > 5, "{} rooms", layout.rooms.len());
+    let ids: Vec<i32> = layout.rooms.iter().map(|r| r.0).collect();
+    let mut found = std::collections::BTreeSet::new();
+    for x in -40..40 {
+        for y in -40..40 {
+            let at = [x as f32 * 2.0, y as f32 * 2.0, 0.0];
+            if let Some(room) = scene.room_at(at) {
+                assert!(ids.contains(&room), "room {room} is not in the layout's list {ids:?}");
+                // The same ray, every hit: the first with a room is the answer.
+                let hits = scene.cast_all([at[0], at[1], at[2] + 2.0], [at[0], at[1], -1000.0], 0x20, 64);
+                assert_eq!(hits.iter().find_map(|h| h.room), Some(room));
+                found.insert(room);
+            }
+        }
+    }
+    println!("rooms met: {found:?}");
+    assert!(found.len() >= 2, "{found:?}");
+    // Each room's definition loads, and what it sees is rooms of the list.
+    let mut seeing = 0;
+    for (id, file) in &layout.rooms {
+        let room = daolib_sys::Room::parse(&index.read(&format!("{}.rml", file.to_ascii_lowercase())).expect("rml"))
+            .expect("room");
+        let sees = room.sees();
+        assert!(
+            sees.iter().all(|s| ids.contains(&(*s as i32))),
+            "room {id} sees {sees:?}"
+        );
+        seeing += usize::from(!sees.is_empty());
+    }
+    assert!(seeing > 0);
+}
+
 /// Where the tower's walk grid and its walkable floor disagree most, for choosing a place to look
 /// (run with --ignored).
 #[test]

@@ -12,6 +12,8 @@ pub struct Hit {
     pub bits0: u32,
     /// The placeable met (`Collision::add_prop`'s id); none for the level.
     pub prop: Option<u32>,
+    /// The room id of the level's actor met (its record's EnvRoomID); none for no record and for placeables.
+    pub room: Option<i32>,
 }
 
 impl From<ffi::dl_collision_hit> for Hit {
@@ -21,6 +23,7 @@ impl From<ffi::dl_collision_hit> for Hit {
             distance: h.distance,
             bits0: h.bits0,
             prop: u32::try_from(h.prop).ok(),
+            room: (h.room != -1).then_some(h.room),
         }
     }
 }
@@ -76,6 +79,13 @@ impl Collision {
     /// Whether any of the level's own shapes (not the placeables') meets a ray of `mask`.
     pub fn level_meets(&self, mask: u32) -> bool {
         unsafe { ffi::dl_collision_level_meets(self.0, mask) != 0 }
+    }
+
+    /// The room of a point as the engine finds a creature's (0x005D1E00): a ray down from 2 m above `at` under the
+    /// static geometry's mask (0x20), the first hit whose actor has a room id. None where there is none.
+    pub fn room_at(&self, at: [f32; 3]) -> Option<i32> {
+        let room = unsafe { ffi::dl_collision_room_at(self.0, at.as_ptr()) };
+        (room != -1).then_some(room)
     }
 
     /// The nearest shape the segment `from` to `to` meets under `mask`.
