@@ -376,6 +376,7 @@ pub fn capture(
 ) -> Result<Save, String> {
     let hero = world.hero();
     let h = world.get(hero).ok_or("no hero")?;
+    let lead = world.get(paragon_script::controlled(world)).unwrap_or(h);
     let here = world.get(h.area).map(|a| a.tag.clone()).unwrap_or_default();
     // The areas the script world has objects of: each as a saved struct; the base's others kept.
     let mut areas: Vec<SavedArea> = Vec::new();
@@ -413,9 +414,12 @@ pub fn capture(
         vars: module.map(|m| vars_of(&m.locals)).unwrap_or_default(),
         entry_area: here,
         entry_area_list: base.map(|b| b.campaign.entry_area_list.clone()).unwrap_or_default(),
-        entry_position: h.position,
+        // The controlled character's place, not the hero's: an original save (Brecilian Forest, the
+        // hero leading and Morrigan selected, SavegameSelectedCharacter 26306) keeps hers here, 0.8 m
+        // from the hero's own record. Inferred from the saves, not read in the exe's writer.
+        entry_position: lead.position,
         entry_orientation: {
-            let t = Quat::from_rotation_z(h.facing.to_radians()) * Vec3::Y;
+            let t = Quat::from_rotation_z(lead.facing.to_radians()) * Vec3::Y;
             [t.x, t.y, t.z]
         },
         groups,
@@ -566,6 +570,10 @@ mod tests {
             [0.0; 3],
         );
         savegame::adopt_party(&mut world, area);
+        // The selection and the leader, as the host restores them (savegame.rs).
+        let known = |id: u32| if world.get(id).is_some() { id } else { world.hero() };
+        let (selected, leader) = (known(save.party.selected), known(save.party.leader));
+        paragon_script::restore_selected(&mut world, selected, leader);
         let again = capture(&world, Some(&save), &savegame::SaveTree::of(save.clone()), &|_| {
             Vec::new()
         })
@@ -586,6 +594,20 @@ mod tests {
         let lit = |s: &Save| s.party.plots.iter().filter(|p| p.words != [0; 4]).count();
         assert_eq!(lit(&again), lit(&save));
         assert_eq!(again.campaign.entry_area, save.campaign.entry_area);
+        // The hero stands where the save left them, in the campaign's entry and the hero's own record.
+        let apart = |a: [f32; 3], b: [f32; 3]| Vec3::from_array(a).distance(Vec3::from_array(b));
+        assert!(
+            apart(again.campaign.entry_position, save.campaign.entry_position) < 0.01,
+            "entry {:?} captured as {:?}",
+            save.campaign.entry_position,
+            again.campaign.entry_position
+        );
+        assert!(
+            apart(again.hero.position, save.hero.position) < 0.01,
+            "hero {:?} captured as {:?}",
+            save.hero.position,
+            again.hero.position
+        );
         // And through JSON.
         let path = std::env::temp_dir().join("paragon-capture-test.json");
         write(&again, &path).expect("write");
