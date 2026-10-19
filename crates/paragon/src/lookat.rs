@@ -248,7 +248,7 @@ fn look_at(
     let leader = controlled.iter().next().map(|o| o.0);
     for (object, at, mut look) in &mut creatures {
         let Some(me) = world.0.get(object.0) else { continue };
-        let dead = me.dead;
+        let dead = world.0.creature_dead(object.0);
         let eye = Vec3::from_array(me.position) + Vec3::Z * 1.6;
         let facing = at.rotation.to_euler(EulerRot::ZXY).0;
         // The decision (0x006CAD80): every 1.5 to 4 s, 70 % to look at the hero when not looking, and
