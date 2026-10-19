@@ -64,8 +64,16 @@ def launch(args):
     if args.get("path"):
         env["PARAGON_PATH"] = args["path"]
     log = open(os.path.join(ROOT, "scratch", "paragon_remote.log"), "w", encoding="utf-8")
+    # Above normal, so the window never inherits the builds' BelowNormal (tools/env.ps1) and lags
+    # behind rustc (the user, 2026-10-19).
+    flags = getattr(subprocess, "ABOVE_NORMAL_PRIORITY_CLASS", 0)
     state["process"] = subprocess.Popen(
-        [EXE, args.get("area", "bhm100ar_tower_level_1")], cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT
+        [EXE, args.get("area", "bhm100ar_tower_level_1")],
+        cwd=ROOT,
+        env=env,
+        stdout=log,
+        stderr=subprocess.STDOUT,
+        creationflags=flags,
     )
     deadline = time.time() + float(args.get("waitSeconds", 120))
     while time.time() < deadline:
