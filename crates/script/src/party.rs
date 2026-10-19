@@ -251,8 +251,13 @@ fn selectable(world: &World, o: u32) -> bool {
 
 /// #34: a creature dead (the death's Deselect, 0x00639DB0, DAOLib dev/COMBAT.md): out of the
 /// selection; the only one selected gives way to the next character.
+///
+/// The test is the selection as it stands (`selection`), not the stored list: a game's start leaves
+/// the stored list empty, read as the hero alone, so the hero dying while still the only one
+/// selected left control on a body and the party's followers idle (the Korcari Wilds, the hero
+/// fallen with Jory standing).
 pub fn on_death(world: &mut World, o: u32) {
-    if world.party_state.selection.contains(&o) {
+    if selection(world).contains(&o) {
         deselect(world, o);
     }
 }
@@ -1068,6 +1073,20 @@ mod tests {
         assert_eq!(call(&mut w, hero, 624, &[]), [O(a)]);
         assert_eq!(controlled(&w), b);
         assert_eq!(members_in_order(&w), [a, hero, b]);
+    }
+
+    #[test]
+    fn the_hero_dying_unselected_by_hand_passes_control() {
+        // A new game: nothing selected by hand, the stored selection empty (read as the hero).
+        // The hero falling with a member standing gives the member control (the Korcari Wilds).
+        let mut w = World::default();
+        let hero = w.hero();
+        let jory = w.add(ObjectType::Creature, "pre100cr_jory", "", w.module(), [0.0; 3]);
+        call(&mut w, hero, 706, &[O(jory), I(ACTIVE)]);
+        assert!(w.party_state.selection.is_empty());
+        w.set_dead_for_test(hero, true);
+        on_death(&mut w, hero);
+        assert_eq!(controlled(&w), jory);
     }
 
     #[test]
