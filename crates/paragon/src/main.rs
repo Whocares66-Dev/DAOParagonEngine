@@ -40,6 +40,7 @@ mod remote;
 mod render_path;
 mod scripting;
 mod sky;
+mod tilt;
 mod transition;
 mod trees;
 mod vfx;
@@ -148,6 +149,7 @@ fn main() -> AppExit {
     ))
     .add_plugins((
         hud::HudPlugin,
+        tilt::TiltPlugin,
         sky::SkyPlugin,
         doors::DoorsPlugin,
         camera::GameCameraPlugin,

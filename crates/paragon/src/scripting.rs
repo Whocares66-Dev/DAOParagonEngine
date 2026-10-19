@@ -1332,7 +1332,7 @@ const DEAD: i32 = 3;
 
 /// A creature whose death is being played: whether its Dead loop has begun.
 #[derive(Component)]
-struct Dying(bool);
+pub(crate) struct Dying(bool);
 
 #[allow(clippy::type_complexity)]
 fn die(

@@ -489,6 +489,27 @@ bool NearestHit(const dl_collision &c, const core::Point &from, const core::Poin
                 hit.point[0] = from[0] + dir[0] * h->distance;
                 hit.point[1] = from[1] + dir[1] * h->distance;
                 hit.point[2] = from[2] + dir[2] * h->distance;
+                // The triangle's normal, turned to face up (the ground's side, as GroundHeight's normal is).
+                const core::Triangle &t = tree->At(h->triangle);
+                const float e1[3] = {t.b[0] - t.a[0], t.b[1] - t.a[1], t.b[2] - t.a[2]};
+                const float e2[3] = {t.c[0] - t.a[0], t.c[1] - t.a[1], t.c[2] - t.a[2]};
+                float n[3] = {e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2],
+                              e1[0] * e2[1] - e1[1] * e2[0]};
+                const float length = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+                if (length > 0)
+                {
+                    const float scale = n[2] < 0 ? -1.0F / length : 1.0F / length;
+                    for (float &x : n)
+                        x *= scale;
+                }
+                else
+                {
+                    n[0] = n[1] = 0;
+                    n[2] = 1;
+                }
+                hit.normal[0] = n[0];
+                hit.normal[1] = n[1];
+                hit.normal[2] = n[2];
                 found = true;
             }
         }

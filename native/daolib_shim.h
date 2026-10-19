@@ -906,6 +906,7 @@ extern "C"
         uint32_t bits0; // of the shape met
         int32_t prop;   // the placeable met (dl_collision_add_prop's result), -1 for the level
         int32_t room;   // the room id of the level's actor met (its record's EnvRoomID), -1 for none and placeables
+        float normal[3]; // the unit normal of the triangle met, on its upper side
     } dl_collision_hit;
 
     dl_collision *dl_collision_new(void);

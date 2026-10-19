@@ -142,22 +142,26 @@ impl Ground {
 
     /// The ground under a point: GroundHeight, the input z where nothing is met.
     pub fn height(&self, at: [f32; 3]) -> f32 {
-        let Ok(c) = self.0.collision.read() else { return at[2] };
+        self.probe(at).map_or(at[2], |h| h.point[2])
+    }
+
+    /// GroundHeight's hit (its height and normal), none where nothing is met (the engine's hit flag clear).
+    pub fn probe(&self, at: [f32; 3]) -> Option<daolib_sys::Hit> {
+        let c = self.0.collision.read().ok()?;
         let top = at[2] + LIFT;
         let (from, to) = ([at[0], at[1], top], [at[0], at[1], top - REACH]);
         if !self.0.chunked {
-            return c.cast(from, to, WALKABLE).map_or(at[2], |h| h.point[2]);
+            return c.cast(from, to, WALKABLE);
         }
         if let Some(hit) = c.cast(from, to, SIGHT_MASK)
             && hit.bits0 & NONWALKABLE == 0
         {
-            return hit.point[2];
+            return Some(hit);
         }
         c.cast_all(from, to, SIGHT_MASK, 32)
             .into_iter()
             .filter(|h| h.bits0 & NONWALKABLE == 0)
             .min_by(|a, b| (a.point[2] - at[2]).abs().total_cmp(&(b.point[2] - at[2]).abs()))
-            .map_or(at[2], |h| h.point[2])
     }
 
     /// The floor under a walking creature at `at` (see the module): the first hit of a ray from 0.5 m

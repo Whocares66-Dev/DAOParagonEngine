@@ -14,6 +14,8 @@ pub struct Hit {
     pub prop: Option<u32>,
     /// The room id of the level's actor met (its record's EnvRoomID); none for no record and for placeables.
     pub room: Option<i32>,
+    /// The unit normal of the triangle met, on its upper side (z >= 0).
+    pub normal: [f32; 3],
 }
 
 impl From<ffi::dl_collision_hit> for Hit {
@@ -24,6 +26,7 @@ impl From<ffi::dl_collision_hit> for Hit {
             bits0: h.bits0,
             prop: u32::try_from(h.prop).ok(),
             room: (h.room != -1).then_some(h.room),
+            normal: h.normal,
         }
     }
 }

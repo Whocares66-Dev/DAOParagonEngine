@@ -706,6 +706,7 @@ pub mod ffi {
         pub bits0: u32,
         pub prop: i32,
         pub room: i32,
+        pub normal: [f32; 3],
     }
 
     #[repr(C)]

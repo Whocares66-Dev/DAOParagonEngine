@@ -2902,6 +2902,17 @@ fn spawn_creature(
             Err(e) => warn!("{file}: {e}"),
         }
     }
+    // The models hang from a body node, which the tilt turns (tilt.rs): the creature's own
+    // transform stays its place and facing.
+    let body_node = commands
+        .spawn((
+            Name::new("body"),
+            Transform::IDENTITY,
+            Visibility::default(),
+            crate::tilt::Body::default(),
+            ChildOf(parent),
+        ))
+        .id();
     let mut drawn = 0;
     for (i, model) in models.iter().enumerate() {
         assembly.head_part = i >= body;
@@ -2909,7 +2920,7 @@ fn spawn_creature(
             loader,
             commands,
             bindposes,
-            parent,
+            body_node,
             model,
             lighting,
             animated_by,
