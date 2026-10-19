@@ -1047,6 +1047,11 @@ fn gui(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         .ok_or_else(|| bad("gui wants an action"))?
         .to_owned();
     let (x, y) = (number("x").unwrap_or(0.0), number("y").unwrap_or(0.0));
+    if action == "var" {
+        let movie = param(&params, "movie").and_then(Value::as_str).unwrap_or("").to_owned();
+        let path = param(&params, "path").and_then(Value::as_str).unwrap_or("").to_owned();
+        return Ok(json!({ "value": crate::gui::variable(world, &movie, &path) }));
+    }
     if action == "probe" {
         world.resource_mut::<crate::gui::GuiInput>().cursor = Some((x, y));
         // The pointer is given to the movies on the next frame: the answer is of the one before. Ask again.

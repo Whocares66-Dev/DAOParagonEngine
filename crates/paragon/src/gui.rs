@@ -1180,6 +1180,20 @@ fn actions(
 
 /// What each movie's `Mouse.getTopMostEntity` answers at the pointer: (movie, any clip, a clip that takes the mouse), as
 /// target paths; for a test to see the pointer is where it thinks.
+/// A variable of a movie, read by its path in the movie (`_root.ButtonContainer_mc._visible`), for a test.
+pub fn variable(world: &mut World, movie: &str, path: &str) -> String {
+    let mut movies = world.non_send_mut::<Movies>();
+    movies
+        .0
+        .iter_mut()
+        .find(|m| m.name == movie)
+        .and_then(|m| m.gui.as_mut())
+        .map_or_else(
+            || "(no such movie)".to_owned(),
+            |gui| format!("{:?}", gui.get_variable(path)),
+        )
+}
+
 pub fn probe(world: &mut World) -> Vec<(String, String, String)> {
     let mut movies = world.non_send_mut::<Movies>();
     movies
