@@ -518,19 +518,29 @@ fn dress(
     }
 }
 
-/// The portrait's light on a character material: no room probe, no lamps, a soft ambient and a key light from the
-/// camera's side: the row's light columns give where it is from the head. (Inferred: the engine's rig is a scene of its
-/// own, `portrait_lightrig`, whose values are not read.)
+/// The portrait's lights on a character material, as the engine has them (lib-agent-2, the rig el_lr_new_day2.mmh and the
+/// row's LightX/Y/Z as the rig's place in the portrait scene): three static point lights in the material's three slots, no
+/// ambient (the probe el_lp_outside_day has none), no sun, no lamps of the room.
 fn light(params: &mut DaoCharacterParams, aim: &Aim) {
-    params.ambient = Vec4::new(0.42, 0.40, 0.38, params.ambient.w);
-    let travels = -aim.to_light;
-    params.sun_direction = travels.extend(1.0);
-    params.sun_color = Vec4::new(0.95, 0.90, 0.85, 1.0);
-    params.misc.z = 0.0;
+    params.ambient = Vec4::new(0.0, 0.0, 0.0, params.ambient.w);
+    params.sun_color = Vec4::ZERO;
     params.irradiance = [Vec4::ZERO; 12];
+    params.light_position_reach = [Vec4::ZERO; 4];
     params.light_color = [Vec4::ZERO; 4];
+    for (i, (at, radius, colour)) in aim.lights.iter().enumerate() {
+        params.light_position_reach[i] = at.extend(*radius);
+        params.light_color[i] = colour.extend(1.0);
+    }
+    params.misc.z = aim.lights.len() as f32;
     params.dynamic_light[1].w = 0.0;
 }
+
+/// The rig's figure lights (domain 1) in its own frame, from its place: colour, radius and place (el_lr_new_day2.mmh).
+const RIG: [(Vec3, f32, Vec3); 3] = [
+    (Vec3::new(1.25, 1.10, 1.00), 200.0, Vec3::new(-0.3, -2.5, 3.5)),
+    (Vec3::new(0.52, 0.54, 0.84), 197.0, Vec3::new(1.8, 2.4, 1.45)),
+    (Vec3::new(0.60, 0.40, 0.30), 195.0, Vec3::new(-2.2, 2.0, 0.0)),
+];
 
 /// Where the camera and its light go for a figure: the target (its head, offset), the direction from the target to the
 /// camera, up, and the distance.
@@ -539,8 +549,8 @@ struct Aim {
     direction: Vec3,
     up: Vec3,
     distance: f32,
-    /// The way to the light from the head.
-    to_light: Vec3,
+    /// The portrait's lights: place (Bevy's space), radius, colour.
+    lights: [(Vec3, f32, Vec3); 3],
 }
 
 fn aim(
@@ -587,6 +597,7 @@ fn aim(
     // The engine's camera (PlaceCamera, as DAOTurnBased read it in the exe): 10 degrees of view, so three times the
     // table's distance from the head node; the clone is turned by the rotation (the camera goes round it the other way)
     // and the camera pitched; the Z and X adjusts move the camera and its aim together, in metres, up and right.
+    let origin = transforms.get(root).map_or(Vec3::ZERO, GlobalTransform::translation);
     let turn = Quat::from_axis_angle(up, env_f32("PARAGON_PORTRAIT_ROTATION", pose.rotation).to_radians());
     let direction =
         turn * Quat::from_axis_angle(right, env_f32("PARAGON_PORTRAIT_PITCH", pose.pitch).to_radians()) * face;
@@ -597,8 +608,15 @@ fn aim(
         direction,
         up,
         distance: env_f32("PARAGON_PORTRAIT_DISTANCE", pose.distance * 3.0),
-        // The lights' columns are in the portrait scene's frame, whose +Y is the way the clone faces and the camera sits
-        // (lib-agent-2, 0x007F3130); the camera goes round the figure here, so the light goes with it.
-        to_light: (turn * (face * pose.light.y + right * pose.light.x + up * pose.light.z)).normalize_or_zero(),
+        // The scene's frame has +Y the way the clone faces and the camera sits, X to the clone's right, Z up, its origin
+        // where the clone stands; the camera goes round the figure here instead of the figure round, so the lights go with it.
+        lights: RIG.map(|(colour, radius, at)| {
+            let scene = pose.light + at;
+            (
+                origin + turn * (face * scene.y + right * scene.x + up * scene.z),
+                radius,
+                colour,
+            )
+        }),
     })
 }
