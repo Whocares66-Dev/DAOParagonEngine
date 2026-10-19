@@ -936,6 +936,163 @@ extern "C"
     uint32_t dl_collision_cast_all(const dl_collision *collision, const float from[3], const float to[3],
                                    uint32_t mask, dl_collision_hit *hits, uint32_t capacity);
 
+    // -- Sound (#30). An area's music preset (`music\Mage Origin`: a project and an event group of
+    // music.fev), its reverb preset, its sound objects (a SoundList entry: an event's path, placed)
+    // and a trigger's: a reverb or sounds region's preset and sounds, a music region's states.
+    typedef struct dl_area_sound
+    {
+        float at[3];
+        float turn[4];
+        int32_t active;
+        float volume; // decibels
+        float pitch;
+        int32_t fade_in; // ms
+        int32_t fade_out;
+        float max_distance_mult;
+        float cone_inside;
+        float cone_outside;
+        float cone_volume;
+        int32_t priority;
+        int32_t occludable;
+    } dl_sound_object;
+
+    typedef struct dl_area_music_trigger
+    {
+        int32_t enter_state;
+        int32_t enter_delay_ms;
+        int32_t exit_state;
+        int32_t exit_delay_ms;
+    } dl_area_music_trigger;
+
+    const char *dl_area_music_preset(const dl_area *area);
+    const char *dl_area_reverb_preset(const dl_area *area);
+    uint32_t dl_area_sound_count(const dl_area *area);
+    int dl_area_sound(const dl_area *area, uint32_t at, dl_sound_object *out);
+    const char *dl_area_sound_event(const dl_area *area, uint32_t at);
+    const char *dl_area_sound_tag(const dl_area *area, uint32_t at);
+    uint32_t dl_area_trigger_sound_count(const dl_area *area, uint32_t trigger);
+    int dl_area_trigger_sound(const dl_area *area, uint32_t trigger, uint32_t at, dl_sound_object *out);
+    const char *dl_area_trigger_sound_event(const dl_area *area, uint32_t trigger, uint32_t at);
+    const char *dl_area_trigger_reverb(const dl_area *area, uint32_t trigger);
+    int dl_area_trigger_music(const dl_area *area, uint32_t trigger, dl_area_music_trigger *out);
+
+    // -- An FMOD event project (.fev; core's fev::ProjectOf): events by index in file order, each
+    // with its path, fixed properties, parameters, layers of sound-definition instances and the
+    // definitions' entries (a wave: its bank and sample index).
+    typedef struct dl_fev dl_fev;
+
+    typedef struct dl_fev_event_info
+    {
+        float volume; // linear
+        float pitch;  // octaves
+        float pitch_randomization;
+        float volume_randomization;
+        uint32_t max_playbacks;
+        uint32_t mode; // FMOD_MODE bits
+        float min_distance;
+        float max_distance;
+        float cone_inside;
+        float cone_outside;
+        float cone_outside_volume;
+        uint32_t fade_in_ms;
+        uint32_t fade_out_ms;
+        float pan_level;
+        uint32_t simple;
+        uint32_t layers;
+        uint32_t parameters;
+    } dl_fev_event_info;
+
+    typedef struct dl_fev_instance_info
+    {
+        uint32_t sound_definition;
+        float start; // fractions of the layer's parameter range
+        float length;
+        uint32_t loop_mode;
+        int32_t loop_count; // -1 without a limit
+        uint32_t unknown1;  // 0, 1 or 2: the loop mode, by its values (oneshot, loop and cancel, loop and play to end)
+    } dl_fev_instance_info;
+
+    typedef struct dl_fev_definition_info
+    {
+        uint32_t entries;
+        uint32_t play_mode; // 0 sequential, 1 random, 2 random no repeat, 3 sequential no repeat, 4 shuffle, 5 programmer
+        float volume;
+        float pitch;
+        float volume_randomization;
+        float pitch_randomization;
+        uint32_t spawn_min; // ms
+        uint32_t spawn_max;
+        uint32_t max_spawned;
+        uint32_t unknown1[3];
+        uint32_t unknown2[3];
+    } dl_fev_definition_info;
+
+    typedef struct dl_fev_entry_info
+    {
+        uint32_t type; // 0 wave, 1 oscillator, 2 silence
+        uint32_t weight;
+        uint32_t sample_index;
+        uint32_t length_ms;
+    } dl_fev_entry_info;
+
+    dl_fev *dl_fev_parse(const uint8_t *data, size_t len);
+    void dl_fev_free(dl_fev *fev);
+    const char *dl_fev_name(const dl_fev *fev);
+    uint32_t dl_fev_bank_count(const dl_fev *fev);
+    const char *dl_fev_bank_name(const dl_fev *fev, uint32_t at);
+    uint32_t dl_fev_event_count(const dl_fev *fev);
+    const char *dl_fev_event_path(const dl_fev *fev, uint32_t at);
+    const char *dl_fev_event_category(const dl_fev *fev, uint32_t at);
+    int dl_fev_event(const dl_fev *fev, uint32_t at, dl_fev_event_info *out);
+    const char *dl_fev_parameter(const dl_fev *fev, uint32_t at, uint32_t parameter, float *min, float *max);
+    int dl_fev_layer(const dl_fev *fev, uint32_t at, uint32_t layer, int32_t *parameter, uint32_t *instances);
+    int dl_fev_instance(const dl_fev *fev, uint32_t at, uint32_t layer, uint32_t instance, dl_fev_instance_info *out);
+    // A layer's envelopes: curves over a parameter (-1 for none) that drive a DSP effect, or the event's
+    // volume when `dsp` is empty. A point is x in the parameter's units, y, and the curve's shape.
+    uint32_t dl_fev_envelope_count(const dl_fev *fev, uint32_t at, uint32_t layer);
+    const char *dl_fev_envelope(const dl_fev *fev, uint32_t at, uint32_t layer, uint32_t envelope, int32_t *parameter,
+                                uint32_t *points, uint32_t *flags);
+    int dl_fev_envelope_point(const dl_fev *fev, uint32_t at, uint32_t layer, uint32_t envelope, uint32_t point,
+                              float *x, float *y, uint32_t *curve);
+    uint32_t dl_fev_definition_count(const dl_fev *fev);
+    int dl_fev_definition(const dl_fev *fev, uint32_t at, dl_fev_definition_info *out);
+    const char *dl_fev_definition_name(const dl_fev *fev, uint32_t at);
+    int dl_fev_entry(const dl_fev *fev, uint32_t definition, uint32_t entry, dl_fev_entry_info *out);
+    const char *dl_fev_entry_bank(const dl_fev *fev, uint32_t definition, uint32_t entry);
+    const char *dl_fev_entry_file(const dl_fev *fev, uint32_t definition, uint32_t entry);
+
+    // -- An FMOD sample bank (.fsb, FSB4; core's fsb::Bank): opened by its file with the headers
+    // alone read (the music's is 310 MB), a sample's bytes read when asked. Codec: 0 PCM8, 1 PCM16,
+    // 2 IMA ADPCM, 3 MPEG (bytes as stored), 4 other.
+    typedef struct dl_fsb dl_fsb;
+
+    typedef struct dl_fsb_sample_info
+    {
+        uint32_t frames;
+        uint32_t size;
+        int32_t rate;
+        uint32_t channels;
+        uint32_t mode;
+        uint32_t codec;
+        uint32_t loop_start;
+        uint32_t loop_end;
+        float min_distance;
+        float max_distance;
+        uint32_t sync_points;
+    } dl_fsb_sample_info;
+
+    dl_fsb *dl_fsb_open(const char *path);
+    void dl_fsb_free(dl_fsb *bank);
+    uint32_t dl_fsb_count(const dl_fsb *bank);
+    int32_t dl_fsb_find(const dl_fsb *bank, const char *name); // -1 for none
+    const char *dl_fsb_name(const dl_fsb *bank, uint32_t at);
+    int dl_fsb_sample(const dl_fsb *bank, uint32_t at, dl_fsb_sample_info *out);
+    uint32_t dl_fsb_sync_point(const dl_fsb *bank, uint32_t at, uint32_t point); // in frames
+    // The bytes as stored: the count written, the size alone when `out` is null, -1 on failure.
+    int64_t dl_fsb_read(const dl_fsb *bank, uint32_t at, uint8_t *out, size_t capacity);
+    // IMA ADPCM decoded, channels interleaved: the frames written, -1 on failure.
+    int64_t dl_fsb_decode_ima(const dl_fsb *bank, uint32_t at, int16_t *out, size_t capacity_samples);
+
 #ifdef __cplusplus
 }
 #endif

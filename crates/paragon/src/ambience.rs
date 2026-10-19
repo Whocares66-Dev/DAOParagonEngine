@@ -1,0 +1,272 @@
+//! An area's ambient sound (#30): its sound objects, the `SoundList` of the `.are` and of its sounds
+//! regions (trigger Type 4), as the engine plays them (DAOLib dev/AUDIO.md, "Ambience", Q5 and Q7,
+//! lib-agent-2's reading).
+//!
+//! A sound object is an FMOD event placed in the world. The engine starts the event of every active
+//! object as the area is entered and leaves the distance to FMOD (its rolloff, its virtual
+//! voices); with 64 real channels a machine cannot do that and neither need Paragon: an object is
+//! played while the listener is within the event's farthest distance (times the object's
+//! `MaxDistanceMult`) and stopped beyond it, which sounds the same and keeps the voices to the
+//! few near. The object's own fields change the event as the engine changes it when
+//! `MaxDistanceMult` is above 0: volume times 10^(Volume/20) (Volume 0 or less), pitch added,
+//! fade-in and fade-out replaced, both distances times the multiplier. A sounds region's sounds
+//! are heard from the listener's own place while it is inside the region and from the nearest
+//! point of its outline otherwise (the pannable object's tick, 0x007C2EE0).
+//!
+//! Not done: occlusion (the engine's own rays through the geometry), cones, the area's and the
+//! regions' reverb presets, priorities (the engine never gives them to FMOD).
+
+use crate::mixer::{Listener, Mixer, Spatial, VoiceId, VoiceSpec};
+use crate::soundbank::{EventRef, Part, Repeat, parts, rand};
+use bevy::prelude::*;
+use daolib_sys::AreaSound;
+
+/// The most objects sounding at once.
+const MAX_PLAYING: usize = 28;
+
+struct Run {
+    part: Part,
+    voice: Option<VoiceId>,
+    next_at: Option<f32>,
+    last_entry: Option<usize>,
+    done: bool,
+}
+
+struct Object {
+    sound: AreaSound,
+    event: Option<EventRef>,
+    /// A sounds region's outline.
+    region: Option<Vec<Vec2>>,
+    runs: Vec<Run>,
+}
+
+impl Object {
+    fn playing(&self) -> bool {
+        !self.runs.is_empty()
+    }
+
+    /// Where the object is heard from, the game's space (Z up).
+    fn heard_from(&self, listener: &Listener) -> Vec3 {
+        let Some(outline) = &self.region else {
+            return Vec3::from_array(self.sound.at);
+        };
+        let here = listener.at.truncate();
+        if inside(here, outline) {
+            return listener.at;
+        }
+        let mut best = (f32::MAX, here);
+        for i in 0..outline.len() {
+            let (a, b) = (outline[i], outline[(i + 1) % outline.len()]);
+            let ab = b - a;
+            let t = if ab.length_squared() > 0.0 {
+                ((here - a).dot(ab) / ab.length_squared()).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let p = a + ab * t;
+            let d = p.distance_squared(here);
+            if d < best.0 {
+                best = (d, p);
+            }
+        }
+        best.1.extend(listener.at.z)
+    }
+
+    /// The farthest the event is heard, metres.
+    fn range(&self) -> f32 {
+        let Some(e) = &self.event else { return 0.0 };
+        let mult = if self.sound.max_distance_mult > 0.0 {
+            self.sound.max_distance_mult
+        } else {
+            1.0
+        };
+        e.event().max_distance * mult
+    }
+}
+
+fn inside(p: Vec2, outline: &[Vec2]) -> bool {
+    let mut odd = false;
+    let n = outline.len();
+    for i in 0..n {
+        let (a, b) = (outline[i], outline[(i + n - 1) % n]);
+        if (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x {
+            odd = !odd;
+        }
+    }
+    odd
+}
+
+/// An area's sound objects and what they play.
+#[derive(Resource, Default)]
+pub struct Ambience {
+    objects: Vec<Object>,
+    clock: f32,
+}
+
+impl Ambience {
+    pub fn playing(&self) -> usize {
+        self.objects.iter().filter(|o| o.playing()).count()
+    }
+}
+
+pub struct AmbiencePlugin;
+
+impl Plugin for AmbiencePlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<Ambience>()
+            .add_systems(Update, (area_sounds, play_sounds).chain());
+    }
+}
+
+/// The area shown sets its sound objects (and ends those of the one left).
+fn area_sounds(shown: Res<crate::level::AreaToShow>, mut ambience: ResMut<Ambience>, mut mixer: ResMut<Mixer>) {
+    if !shown.is_changed() {
+        return;
+    }
+    let Some(area) = &shown.0 else { return };
+    for o in ambience.objects.drain(..) {
+        for r in o.runs {
+            if let Some(v) = r.voice {
+                mixer.fade_out(v, 0.5);
+            }
+        }
+    }
+    let mut objects = Vec::new();
+    let mut add = |sound: &AreaSound, region: Option<Vec<Vec2>>| {
+        let event = (!sound.event.is_empty())
+            .then(|| mixer.bank.event(&sound.event))
+            .flatten();
+        if event.is_none() && !sound.event.is_empty() {
+            warn!("ambience: no event {}", sound.event);
+        }
+        objects.push(Object {
+            sound: sound.clone(),
+            event,
+            region,
+            runs: Vec::new(),
+        });
+    };
+    for s in &area.sounds {
+        add(s, None);
+    }
+    for t in area.triggers.iter().filter(|t| t.kind == 4) {
+        for s in &t.sounds {
+            add(s, Some(t.outline.clone()));
+        }
+    }
+    info!(
+        "ambience: area {} (reverb {:?}) has {} sound objects ({} in its sounds regions, in {} reverb regions), {} with an event",
+        area.tag,
+        area.reverb_preset,
+        objects.len(),
+        objects.iter().filter(|o| o.region.is_some()).count(),
+        area.triggers.iter().filter(|t| !t.reverb.is_empty()).count(),
+        objects.iter().filter(|o| o.event.is_some()).count()
+    );
+    ambience.objects = objects;
+}
+
+fn play_sounds(time: Res<Time>, listener: Res<Listener>, mut ambience: ResMut<Ambience>, mut mixer: ResMut<Mixer>) {
+    if !listener.placed {
+        return;
+    }
+    ambience.clock += time.delta_secs();
+    let now = ambience.clock;
+    let mut playing = ambience.playing();
+    for o in &mut ambience.objects {
+        let Some(event) = o.event.clone() else { continue };
+        let at = o.heard_from(&listener);
+        let d = at.distance(listener.at);
+        let near = o.sound.active && d < o.range();
+        if !near {
+            if o.playing() {
+                let out = if o.sound.fade_out_ms > 0 {
+                    o.sound.fade_out_ms as f32 / 1000.0
+                } else {
+                    event.event().fade_out_ms as f32 / 1000.0
+                };
+                for r in o.runs.drain(..) {
+                    if let Some(v) = r.voice {
+                        mixer.fade_out(v, out.max(0.1));
+                    }
+                }
+                playing -= 1;
+            }
+            continue;
+        }
+        if !o.playing() {
+            if playing >= MAX_PLAYING {
+                continue;
+            }
+            let ps = parts(&event, &[]);
+            if ps.is_empty() {
+                continue;
+            }
+            playing += 1;
+            o.runs = ps
+                .into_iter()
+                .map(|part| Run {
+                    part,
+                    voice: None,
+                    next_at: None,
+                    last_entry: None,
+                    done: false,
+                })
+                .collect();
+        }
+        let mult = o.sound.max_distance_mult;
+        let range = o.range();
+        let (min, max) = if mult > 0.0 {
+            (event.event().min_distance * mult, range)
+        } else {
+            (event.event().min_distance, range)
+        };
+        for r in &mut o.runs {
+            if let Some(v) = r.voice {
+                if mixer.alive(v) {
+                    mixer.set_at(v, at);
+                    continue;
+                }
+                r.voice = None;
+                if let Repeat::Spawn { min_ms, max_ms } = r.part.repeat {
+                    let wait = min_ms as f32 + rand() * (max_ms.saturating_sub(min_ms)) as f32;
+                    r.next_at = Some(now + wait / 1000.0);
+                } else if r.part.repeat == Repeat::Once {
+                    r.done = true;
+                }
+            }
+            if r.done || r.next_at.is_some_and(|t| now < t) {
+                continue;
+            }
+            let Some(i) = r.part.pick(r.last_entry) else {
+                r.done = true;
+                continue;
+            };
+            r.last_entry = Some(i);
+            let (wave, _, file) = &r.part.entries[i];
+            let mut gain = r.part.gain;
+            let mut pitch = r.part.pitch;
+            let mut fade_in = event.event().fade_in_ms as f32 / 1000.0;
+            if mult > 0.0 {
+                if o.sound.volume <= 0.0 {
+                    let f = 10f32.powf(o.sound.volume / 20.0);
+                    gain *= if f < 0.001 { 0.0 } else { f };
+                }
+                pitch += o.sound.pitch;
+                fade_in = o.sound.fade_in_ms as f32 / 1000.0;
+            }
+            let mut spec = VoiceSpec::new(format!("ambient {} [{file}]", event.path()), wave.clone(), gain);
+            spec.pitch = pitch;
+            spec.looping = r.part.repeat == Repeat::Loop;
+            spec.fade_in = fade_in;
+            spec.spatial = Some(Spatial {
+                at,
+                min,
+                max,
+                envelope: r.part.distance_envelope().cloned(),
+            });
+            r.voice = Some(mixer.play(spec));
+            r.next_at = None;
+        }
+    }
+}

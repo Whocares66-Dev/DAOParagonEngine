@@ -1,0 +1,587 @@
+//! The voices of the game's sound (#30), apart from conversation voice (audio.rs): a voice is a
+//! wave of a bank, loaded in the background, played with a gain Paragon sets every frame (fades,
+//! distance to the listener, pan), looped or once, from a point in the wave.
+//!
+//! Library: Bevy's own audio (bevy_audio over rodio and cpal), as for the voices. What FMOD gave
+//! the game beyond a sink per sound (a voice's volume, fades, 3-D, the music's markers) is done
+//! here, in the voice's source: [`ClipDecoder`] reads two atomics Paragon writes each frame (the
+//! left and right gains), smoothing them over 15 ms, so a fade or a pan never clicks and rodio's
+//! spatial sink (which attenuates by inverse square, not by FMOD's rolloff or a project's envelope
+//! over distance) is not used. A mixer crate (kira) would add buses and effects; what the game
+//! needs of them (categories' volumes, ducking, reverb) is not here yet, and the voice's gain is
+//! the one place they will go.
+//!
+//! The state of every voice is in [`Mixer`], not in components, so a voice's owner (the music, an
+//! ambient sound) asks it by the id `play` gave: whether it still sounds, where it is. A voice's
+//! time is Paragon's clock (the frames' `dt`), not the sink's, so a machine without an audio
+//! device runs the music and the ambience as one with.
+//!
+//! The listener is where the game puts FMOD's (DAOLib dev/AUDIO.md, "The listener"): between the
+//! controlled creature and the camera, 0.17 of the way to the camera (sound_settings row 17).
+
+use crate::soundbank::{PcmData, SoundBank, Wave};
+use bevy::audio::{AddAudioSource, ChannelCount, Decodable, SampleRate, Source};
+use bevy::prelude::*;
+use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, futures_lite::future};
+use daolib_sys::FevEnvelope;
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
+
+/// The gains a voice's source reads each few hundred samples.
+#[derive(Debug, Default)]
+pub struct Controls {
+    gain: [AtomicU32; 2],
+}
+
+impl Controls {
+    fn set(&self, left: f32, right: f32) {
+        self.gain[0].store(left.to_bits(), Ordering::Relaxed);
+        self.gain[1].store(right.to_bits(), Ordering::Relaxed);
+    }
+
+    fn get(&self) -> [f32; 2] {
+        [
+            f32::from_bits(self.gain[0].load(Ordering::Relaxed)),
+            f32::from_bits(self.gain[1].load(Ordering::Relaxed)),
+        ]
+    }
+}
+
+/// A wave to play: the asset a voice's entity carries.
+#[derive(Asset, TypePath, Clone)]
+pub struct Clip {
+    pcm: Arc<PcmData>,
+    controls: Arc<Controls>,
+    /// Where in the wave it starts, in frames, and the silence before it (to start on a marker).
+    start: usize,
+    lead: usize,
+    looping: bool,
+}
+
+/// [`Clip`] played: stereo out of any channels, each side times its gain.
+pub struct ClipDecoder {
+    clip: Clip,
+    frame: usize,
+    lead: usize,
+    phase: u8,
+    pair: [f32; 2],
+    current: [f32; 2],
+    target: [f32; 2],
+    since: u32,
+    ramp: f32,
+}
+
+impl ClipDecoder {
+    fn new(clip: &Clip) -> Self {
+        let ramp = 1.0 / (clip.pcm.rate.max(1) as f32 * 0.015);
+        let target = clip.controls.get();
+        Self {
+            clip: clip.clone(),
+            frame: clip.start,
+            lead: clip.lead,
+            phase: 0,
+            pair: [0.0; 2],
+            current: target,
+            target,
+            since: 0,
+            ramp,
+        }
+    }
+
+    fn next_pair(&mut self) -> Option<[f32; 2]> {
+        if self.lead > 0 {
+            self.lead -= 1;
+            return Some([0.0; 2]);
+        }
+        let frames = self.clip.pcm.frames();
+        if frames == 0 {
+            return None;
+        }
+        if self.frame >= frames {
+            if !self.clip.looping {
+                return None;
+            }
+            self.frame = 0;
+        }
+        let ch = usize::from(self.clip.pcm.channels.max(1));
+        let at = self.frame * ch;
+        let s = &self.clip.pcm.samples;
+        let scale = 1.0 / f32::from(i16::MAX);
+        let left = f32::from(s[at]) * scale;
+        let right = if ch > 1 { f32::from(s[at + 1]) * scale } else { left };
+        self.frame += 1;
+        Some([left, right])
+    }
+}
+
+impl Iterator for ClipDecoder {
+    type Item = f32;
+
+    fn next(&mut self) -> Option<f32> {
+        if self.phase == 0 {
+            self.pair = self.next_pair()?;
+            if self.since == 0 {
+                self.target = self.clip.controls.get();
+            }
+            self.since = (self.since + 1) % 256;
+            for i in 0..2 {
+                self.current[i] += (self.target[i] - self.current[i]) * self.ramp.min(1.0);
+            }
+        }
+        let side = usize::from(self.phase);
+        self.phase = 1 - self.phase;
+        Some(self.pair[side] * self.current[side])
+    }
+}
+
+impl Source for ClipDecoder {
+    fn current_span_len(&self) -> Option<usize> {
+        None
+    }
+
+    fn channels(&self) -> ChannelCount {
+        ChannelCount::new(2).unwrap_or(ChannelCount::MIN)
+    }
+
+    fn sample_rate(&self) -> SampleRate {
+        SampleRate::new(self.clip.pcm.rate.max(1)).unwrap_or(SampleRate::MIN)
+    }
+
+    fn total_duration(&self) -> Option<Duration> {
+        None
+    }
+}
+
+impl Decodable for Clip {
+    type Decoder = ClipDecoder;
+
+    fn decoder(&self) -> ClipDecoder {
+        ClipDecoder::new(self)
+    }
+}
+
+/// Where a voice is heard from (the game's space, Z up), with the distances FMOD rolls it off by.
+#[derive(Clone, Debug)]
+pub struct Spatial {
+    pub at: Vec3,
+    pub min: f32,
+    pub max: f32,
+    /// The event's own curve of volume over distance (x the distance over `max`); FMOD's
+    /// rolloff (1 within `min`, `min` over the distance beyond) where it has none.
+    pub envelope: Option<FevEnvelope>,
+}
+
+/// What to play.
+#[derive(Clone, Debug)]
+pub struct VoiceSpec {
+    /// The event or file it is for, for the log.
+    pub label: String,
+    pub wave: Wave,
+    pub gain: f32,
+    /// Octaves.
+    pub pitch: f32,
+    pub looping: bool,
+    pub fade_in: f32,
+    /// Where in the wave it starts, in seconds, and the silence before it.
+    pub start: f32,
+    pub lead: f32,
+    pub spatial: Option<Spatial>,
+    /// Starts on a marker of another voice's timeline (the music's switch from `main` to `combat`):
+    /// where that voice will be 0.4 s on, snapped forward to a sync point of this wave within 15 s,
+    /// with the silence until the other voice gets there.
+    pub sync: Option<VoiceId>,
+}
+
+impl VoiceSpec {
+    pub fn new(label: impl Into<String>, wave: Wave, gain: f32) -> Self {
+        Self {
+            label: label.into(),
+            wave,
+            gain,
+            pitch: 0.0,
+            looping: false,
+            fade_in: 0.0,
+            start: 0.0,
+            lead: 0.0,
+            spatial: None,
+            sync: None,
+        }
+    }
+}
+
+/// The old voice's lead before a voice on a marker starts, and how far on a marker is looked for (the
+/// exe's constants, 0x005C4E79: 400 ms and 15 s).
+const SYNC_LEAD: f32 = 0.4;
+const SYNC_WINDOW: f32 = 15.0;
+
+/// A voice's id, from [`Mixer::play`].
+pub type VoiceId = u64;
+
+struct Live {
+    entity: Entity,
+    start: f32,
+    lead: f32,
+    controls: Arc<Controls>,
+    seconds: f32,
+    age: f32,
+    fade: f32,
+    target: f32,
+    rate: f32,
+    stopping: bool,
+}
+
+enum State {
+    Loading(Task<Result<Arc<PcmData>, String>>),
+    Live(Live),
+}
+
+struct Entry {
+    spec: VoiceSpec,
+    state: State,
+    /// A fade asked for while it loaded.
+    stop_after: Option<f32>,
+}
+
+/// Every voice, and the sound files they come from.
+#[derive(Resource)]
+pub struct Mixer {
+    pub bank: Arc<SoundBank>,
+    next: VoiceId,
+    voices: BTreeMap<VoiceId, Entry>,
+    /// PARAGON_SOUND=off: nothing is played.
+    pub off: bool,
+}
+
+impl Mixer {
+    pub fn new(bank: Arc<SoundBank>) -> Self {
+        let off = std::env::var("PARAGON_SOUND").is_ok_and(|v| v == "off");
+        Self {
+            bank,
+            next: 1,
+            voices: BTreeMap::new(),
+            off,
+        }
+    }
+
+    /// Starts a voice: its wave loads in the background and it sounds once loaded.
+    pub fn play(&mut self, spec: VoiceSpec) -> VoiceId {
+        let id = self.next;
+        self.next += 1;
+        if self.off {
+            return id;
+        }
+        let bank = self.bank.clone();
+        let wave = spec.wave.clone();
+        let task = AsyncComputeTaskPool::get().spawn(async move { bank.load(&wave) });
+        self.voices.insert(
+            id,
+            Entry {
+                spec,
+                state: State::Loading(task),
+                stop_after: None,
+            },
+        );
+        id
+    }
+
+    /// Whether the voice has not ended (loading or sounding).
+    pub fn alive(&self, id: VoiceId) -> bool {
+        self.voices.contains_key(&id)
+    }
+
+    /// Fades the voice out over `secs` and ends it.
+    pub fn fade_out(&mut self, id: VoiceId, secs: f32) {
+        let Some(e) = self.voices.get_mut(&id) else { return };
+        match &mut e.state {
+            State::Live(l) => {
+                l.target = 0.0;
+                l.rate = if secs > 0.0 { 1.0 / secs } else { f32::INFINITY };
+                l.stopping = true;
+            }
+            State::Loading(_) => e.stop_after = Some(secs),
+        }
+    }
+
+    /// Ends the voice at once.
+    pub fn stop(&mut self, id: VoiceId) {
+        self.fade_out(id, 0.0);
+    }
+
+    /// Moves a voice that is heard from a place.
+    pub fn set_at(&mut self, id: VoiceId, at: Vec3) {
+        if let Some(Entry {
+            spec: VoiceSpec { spatial: Some(s), .. },
+            ..
+        }) = self.voices.get_mut(&id)
+        {
+            s.at = at;
+        }
+    }
+}
+
+/// The listener in the game's space: where FMOD's is, and which way is right.
+#[derive(Resource, Clone, Copy, Debug)]
+pub struct Listener {
+    pub at: Vec3,
+    pub right: Vec3,
+    /// Whether something has placed it yet.
+    pub placed: bool,
+}
+
+impl Default for Listener {
+    fn default() -> Self {
+        Self {
+            at: Vec3::ZERO,
+            right: Vec3::X,
+            placed: false,
+        }
+    }
+}
+
+/// A point of Bevy's space in the game's (the level's root is turned -90 degrees about X).
+pub fn to_game(p: Vec3) -> Vec3 {
+    Vec3::new(p.x, -p.z, p.y)
+}
+
+/// The left and right gains of a voice heard from `at`, and its distance.
+pub fn spatial_gains(listener: &Listener, s: &Spatial) -> (f32, f32, f32) {
+    let to = s.at - listener.at;
+    let d = to.length();
+    let level = if let Some(env) = &s.envelope {
+        if d >= s.max { 0.0 } else { env.at(d / s.max.max(1e-3)) }
+    } else if d >= s.max {
+        0.0
+    } else if d <= s.min.max(1e-3) {
+        1.0
+    } else {
+        s.min.max(1e-3) / d
+    };
+    // Pan by the side the voice is on, less as it comes near (a voice at the listener is centred).
+    let flat = Vec3::new(to.x, to.y, 0.0);
+    let side = if flat.length() > 1e-3 {
+        (flat.normalize().dot(listener.right) * (flat.length() / 2.0).min(1.0)).clamp(-1.0, 1.0)
+    } else {
+        0.0
+    };
+    let angle = (side * 0.7 + 1.0) * std::f32::consts::FRAC_PI_4;
+    let (l, r) = (
+        angle.cos() * std::f32::consts::SQRT_2,
+        angle.sin() * std::f32::consts::SQRT_2,
+    );
+    (level * l, level * r, d)
+}
+
+pub struct MixerPlugin;
+
+impl Plugin for MixerPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_audio_source::<Clip>()
+            .init_resource::<Listener>()
+            .add_systems(PostUpdate, (place_listener, drive).chain());
+    }
+}
+
+/// FMOD's listener: 0.17 of the way from the controlled creature to the camera.
+fn place_listener(
+    mut listener: ResMut<Listener>,
+    cameras: Query<&GlobalTransform, With<Camera3d>>,
+    player: Query<&GlobalTransform, With<crate::follow::Controlled>>,
+) {
+    let Some(cam) = cameras.iter().next() else { return };
+    let cam_at = to_game(cam.translation());
+    let right = to_game(cam.right().as_vec3());
+    listener.right = Vec3::new(right.x, right.y, 0.0).try_normalize().unwrap_or(Vec3::X);
+    listener.at = match player.single() {
+        Ok(p) => {
+            let p = to_game(p.translation());
+            p + (cam_at - p) * 0.17
+        }
+        Err(_) => cam_at,
+    };
+    listener.placed = true;
+}
+
+/// Polls the loads, starts what has loaded, and sets every voice's gain for the frame.
+fn drive(
+    time: Res<Time>,
+    listener: Res<Listener>,
+    mut mixer: ResMut<Mixer>,
+    mut commands: Commands,
+    mut clips: ResMut<Assets<Clip>>,
+) {
+    let dt = time.delta_secs();
+    let mut ended = Vec::new();
+    // Where the live voices are, for a voice that starts on a marker of one.
+    let positions: std::collections::HashMap<VoiceId, (f32, f32)> = mixer
+        .voices
+        .iter()
+        .filter_map(|(&id, e)| match &e.state {
+            State::Live(l) => Some((id, (l.age + l.start - l.lead, l.seconds))),
+            State::Loading(_) => None,
+        })
+        .collect();
+    let ids: Vec<VoiceId> = mixer.voices.keys().copied().collect();
+    for id in ids {
+        let Some(entry) = mixer.voices.get_mut(&id) else {
+            continue;
+        };
+        if let State::Loading(task) = &mut entry.state {
+            let Some(done) = block_on(future::poll_once(task)) else {
+                continue;
+            };
+            match done {
+                Err(e) => {
+                    warn!("sound {}: {e}", entry.spec.label);
+                    ended.push(id);
+                    continue;
+                }
+                Ok(pcm) => {
+                    let spec = &entry.spec;
+                    let controls = Arc::new(Controls::default());
+                    controls.set(0.0, 0.0);
+                    let rate = pcm.rate.max(1) as f32;
+                    let (mut start, mut lead) = (spec.start, spec.lead);
+                    if let Some(&(pos, len)) = spec.sync.and_then(|o| positions.get(&o)) {
+                        let p = if len > 0.0 { pos % len } else { pos };
+                        let target = p + SYNC_LEAD;
+                        let marker = pcm
+                            .markers
+                            .iter()
+                            .copied()
+                            .find(|&m| m > target && m - target < SYNC_WINDOW)
+                            .unwrap_or(target);
+                        start = marker % pcm.seconds().max(0.001);
+                        lead = (marker - p).max(0.0);
+                    }
+                    let clip = Clip {
+                        pcm: pcm.clone(),
+                        controls: controls.clone(),
+                        start: (start * rate) as usize,
+                        lead: (lead * rate) as usize,
+                        looping: spec.looping,
+                    };
+                    let speed = 2f32.powf(spec.pitch);
+                    let entity = commands
+                        .spawn((
+                            Name::new(format!("sound {}", spec.label)),
+                            AudioPlayer::<Clip>(clips.add(clip)),
+                            PlaybackSettings::ONCE.with_speed(speed),
+                        ))
+                        .id();
+                    info!(
+                        "sound: {} ({}#{}, {:.1} s{})",
+                        spec.label,
+                        spec.wave.bank,
+                        spec.wave.index,
+                        pcm.seconds(),
+                        if spec.looping { ", looped" } else { "" }
+                    );
+                    let stopping = entry.stop_after.is_some();
+                    entry.state = State::Live(Live {
+                        entity,
+                        start,
+                        lead,
+                        controls,
+                        seconds: pcm.seconds() / speed,
+                        age: 0.0,
+                        fade: if spec.fade_in > 0.0 { 0.0 } else { 1.0 },
+                        target: if stopping { 0.0 } else { 1.0 },
+                        rate: match entry.stop_after {
+                            Some(s) if s > 0.0 => 1.0 / s,
+                            Some(_) => f32::INFINITY,
+                            None if spec.fade_in > 0.0 => 1.0 / spec.fade_in,
+                            None => f32::INFINITY,
+                        },
+                        stopping,
+                    });
+                }
+            }
+        }
+        let State::Live(live) = &mut entry.state else { continue };
+        live.age += dt;
+        live.fade = if live.fade < live.target {
+            (live.fade + live.rate * dt).min(live.target)
+        } else {
+            (live.fade - live.rate * dt).max(live.target)
+        };
+        let spec = &entry.spec;
+        let (mut left, mut right) = (spec.gain * live.fade, spec.gain * live.fade);
+        if let Some(s) = &spec.spatial {
+            let (l, r, _) = spatial_gains(&listener, s);
+            left *= l;
+            right *= r;
+        }
+        live.controls.set(left, right);
+        let length = live.seconds - (live.start / 2f32.powf(spec.pitch)).min(live.seconds) + live.lead;
+        let done = !spec.looping && live.age >= length;
+        if done || (live.stopping && live.fade <= 0.0) {
+            commands.entity(live.entity).try_despawn();
+            ended.push(id);
+        }
+    }
+    for id in ended {
+        mixer.voices.remove(&id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn clip(samples: Vec<i16>, channels: u16, start: usize, lead: usize, looping: bool) -> Clip {
+        let controls = Arc::new(Controls::default());
+        controls.set(1.0, 0.5);
+        Clip {
+            pcm: Arc::new(PcmData {
+                samples,
+                rate: 100,
+                channels,
+                markers: vec![],
+            }),
+            controls,
+            start,
+            lead,
+            looping,
+        }
+    }
+
+    #[test]
+    fn a_mono_clip_plays_to_both_sides_by_their_gains_and_ends() {
+        let c = clip(vec![i16::MAX, i16::MAX], 1, 0, 0, false);
+        let out: Vec<f32> = c.decoder().collect();
+        assert_eq!(out.len(), 4);
+        assert!((out[0] - 1.0).abs() < 1e-3 && (out[1] - 0.5).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_clip_starts_where_asked_after_its_lead_and_a_loop_wraps() {
+        let c = clip(vec![0, 0, i16::MAX, i16::MAX], 2, 1, 2, true);
+        let out: Vec<f32> = c.decoder().take(10).collect();
+        // Two frames of silence, then frame 1, then frame 0 again.
+        assert!(out[..4].iter().all(|s| *s == 0.0));
+        assert!(out[4] > 0.9 && out[5] > 0.4);
+        assert_eq!(out[6], 0.0);
+    }
+
+    #[test]
+    fn a_voice_is_louder_near_and_silent_beyond_its_distance_and_panned_to_its_side() {
+        let l = Listener {
+            at: Vec3::ZERO,
+            right: Vec3::X,
+            placed: true,
+        };
+        let at = |x: f32| Spatial {
+            at: Vec3::new(x, 0.0, 0.0),
+            min: 1.0,
+            max: 20.0,
+            envelope: None,
+        };
+        let (nl, nr, _) = spatial_gains(&l, &at(2.0));
+        let (fl, fr, _) = spatial_gains(&l, &at(10.0));
+        assert!(nr > fr && nr > nl);
+        assert!(fl < nl);
+        assert_eq!(spatial_gains(&l, &at(25.0)).0, 0.0);
+    }
+}

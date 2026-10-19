@@ -38,3 +38,18 @@ FMOD's listener is between the player and the camera, 0.17 of the way to the cam
 4. Music (the area's MusicPreset theme, exploring and combat, the scripts' PlayMusic and SetMusicIntensity) and area ambience (the `.are` SoundList), on a mixer with categories and ducking.
 5. Footsteps by surface, animation events, weapons and spells' sounds, the interface's, sound sets.
 6. Reverb triggers, occlusion, the options' volumes.
+
+## Where it stands (branch sound, 2026-10-19)
+
+Music and area ambience play from the game's own projects and banks; the log names each sound started (`sound: <kind> <event> [<wave file>] (<bank>#<index>, <seconds>)`). Core reads the files (DAOLib `Fev.h`, `Fsb.h`, through the shim: `dl_fev_*`, `dl_fsb_*`, the area's `MusicPreset`, `SoundList` and the audio regions); the stopgap `fsb.rs` is gone and the conversations' voice reads through core's bank too.
+
+- `soundbank.rs`: the install's projects and banks by bare name (campaign folder, core, then the English voice folders: Awakening's `core_ep1` is not mounted for the base campaign and its `music.fev` must not be taken); an event turned into `Part`s for the parameters' values (a layer's instance plays where the value falls in its range of the parameter; volumes multiply: event, definition, layer envelope 0x204, and the envelope over distance 0xC); MPEG decoded by rodio's decoder, IMA ADPCM by core.
+- `mixer.rs`: the voices. Library: Bevy's own audio (bevy_audio over rodio and cpal) with a source of Paragon's own that reads two atomic gains the engine writes each frame (fades, FMOD-style distance rolloff or the project's envelope over distance, pan), smoothed over 15 ms; rodio's spatial sink (inverse square, no range) and a mixer crate were not needed for music, ambience and effects, and the gain is the one place buses, ducking and reverb will go. A voice's clock is the frame's, so a machine without an audio device runs the same.
+- `music.rs`: the theme machine of DAOLib dev/AUDIO.md (area theme, track by game mode, `music_state` from music regions and `SetMusicIntensity`, stingers, start on a marker 0.4 s on within 15 s, `#music:` orders of a voice line through `gamesound.rs`).
+- `ambience.rs`: the `.are` SoundList and the sounds regions' sounds, played while the listener is within the event's farthest distance times `MaxDistanceMult`, with the object's Volume, Pitch and fades as the engine applies them.
+- `gamesound.rs`: the plugin, the scripts' PlaySound, StopSound and SetMusicIntensity, and `#music:`.
+- PARAGON_SOUND=off plays none of this.
+
+Reading of the projects that is Paragon's, asked of lib-agent in DAOLib `dev/PARAGON_AUDIO.md`: an instance's two loop words, the template's spawn times, the envelopes' flags.
+
+Not done: footsteps and animation-event sounds, combat and spell sounds, the interface's, sound sets, categories' volumes and ducking, reverb, occlusion, cones, the scripts' sound objects (StartObject, by tag), the music region states by tag, the stealth and pause ducking.

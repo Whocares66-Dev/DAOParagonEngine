@@ -7,6 +7,7 @@
 //! watched (PARAGON_CAMERA="x,y,z,tx,ty,tz" places the camera, in Bevy's space;
 //! PARAGON_SIZE="w,h" sizes the window, to match a picture of the game's).
 
+mod ambience;
 mod ambient;
 mod anim;
 mod area;
@@ -19,7 +20,7 @@ mod dialogue;
 mod doors;
 mod follow;
 mod frame;
-mod fsb;
+mod gamesound;
 mod grade;
 mod ground;
 #[cfg(feature = "gui")]
@@ -38,12 +39,15 @@ mod irradiance;
 mod level;
 mod lookat;
 mod material;
+mod mixer;
+mod music;
 mod plots;
 #[cfg(feature = "remote")]
 mod remote;
 mod render_path;
 mod scripting;
 mod sky;
+mod soundbank;
 mod tilt;
 mod transition;
 mod trees;
@@ -164,6 +168,7 @@ fn main() -> AppExit {
         doors::DoorsPlugin,
         camera::GameCameraPlugin,
         audio::SoundPlugin,
+        gamesound::GameSoundPlugin(game.clone()),
         vfx::VfxPlugin,
     ))
     .insert_resource(grade::AreaGradeSetting(area_grade))

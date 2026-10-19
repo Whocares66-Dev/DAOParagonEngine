@@ -76,6 +76,11 @@ pub struct Area {
     /// Its row of areadata.gda: the int AREA_ID in its own VarTable, which the engine reads when
     /// the area loads (0x00688340) and grades the frame by (0x0067AFD0; lib-agent-2).
     pub area_id: Option<i32>,
+    /// Its sound (#30): MusicPreset (`music\Mage Origin`), ReverbPreset and the sound objects of its
+    /// SoundList.
+    pub music_preset: String,
+    pub reverb_preset: String,
+    pub sounds: Vec<daolib_sys::AreaSound>,
 }
 
 /// A trigger an area places: its object, its kind (3 reverb, 4 sounds, 5 script; -1 from a
@@ -87,6 +92,11 @@ pub struct Trigger {
     pub kind: i32,
     pub script: String,
     pub outline: Vec<Vec2>,
+    /// A reverb or sounds region's preset (kinds 3 and 4), a sounds region's sounds (kind 4) and a
+    /// music region's states (kind 5; the kinds core's Area.h calls 3, 4 and 5).
+    pub reverb: String,
+    pub sounds: Vec<daolib_sys::AreaSound>,
+    pub music: daolib_sys::MusicRegion,
 }
 
 impl From<&daolib_sys::AreaObject> for Placed {
@@ -140,6 +150,9 @@ impl Area {
                     placed: Placed::from(&t.object),
                     kind: t.kind,
                     script: t.script.clone(),
+                    reverb: t.reverb.clone(),
+                    sounds: t.sounds.clone(),
+                    music: t.music,
                     outline: t
                         .outline
                         .iter()
@@ -148,6 +161,9 @@ impl Area {
                 })
                 .collect(),
             area_id: area.area_id,
+            music_preset: area.music_preset,
+            reverb_preset: area.reverb_preset,
+            sounds: area.sounds,
         })
     }
 }

@@ -71,7 +71,7 @@ pub use follow::{
 };
 pub use functions::{Functions, arity_of};
 pub use game::{Data, ObjectTemplate};
-pub use interface::Interface;
+pub use interface::{Interface, SoundRequest};
 pub use items::{
     ItemData, ItemTemplate, TemplateItem, TemplateItems, destroy_item, equip_item, give_template_items,
     switch_weapon_set, unequip_item,

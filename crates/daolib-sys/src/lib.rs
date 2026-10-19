@@ -10,6 +10,11 @@ use std::path::Path;
 
 mod collision;
 pub use collision::{Collision, Hit};
+mod sound;
+pub use sound::{
+    AreaSound, Codec, Fev, FevDefinition, FevEntry, FevEnvelope, FevEvent, FevInstance, FevLayer, FevParameter, Fsb,
+    FsbSample, MusicRegion,
+};
 mod effect;
 pub use effect::{
     AgeKey, ClipEvent, Effect, EffectExport, EffectItem, EffectLight, EffectRow, Emitter, SpawnVolume, clip_events,
@@ -3006,6 +3011,10 @@ pub struct Area {
     pub stores: Vec<AreaObject>,
     pub stages: Vec<AreaObject>,
     pub triggers: Vec<AreaTrigger>,
+    /// Its MusicPreset (`music\Mage Origin`) and ReverbPreset, and its sound objects (SoundList).
+    pub music_preset: String,
+    pub reverb_preset: String,
+    pub sounds: Vec<AreaSound>,
 }
 
 /// A trigger an area places: the object, its kind (3 reverb, 4 sounds, 5 script; -1 for one placed
@@ -3017,6 +3026,10 @@ pub struct AreaTrigger {
     pub kind: i32,
     pub script: String,
     pub outline: Vec<[f32; 3]>,
+    /// A reverb or sounds region's preset, a sounds region's sounds, a music region's states.
+    pub reverb: String,
+    pub sounds: Vec<AreaSound>,
+    pub music: MusicRegion,
 }
 
 impl Area {
@@ -3082,6 +3095,7 @@ impl Area {
                 .collect()
         };
         let mut id = 0i32;
+        let audio = sound::area_audio(raw);
         let area = Self {
             tag: text(unsafe { ffi::dl_area_tag(raw) }),
             layout: text(unsafe { ffi::dl_area_layout(raw) }),
@@ -3107,14 +3121,21 @@ impl Area {
                             out
                         })
                         .collect();
+                    let (reverb, sounds, music) = sound::trigger_audio(raw, i);
                     AreaTrigger {
                         object,
                         kind,
                         script: text(script),
                         outline,
+                        reverb,
+                        sounds,
+                        music,
                     }
                 })
                 .collect(),
+            music_preset: audio.music_preset,
+            reverb_preset: audio.reverb_preset,
+            sounds: audio.sounds,
         };
         unsafe { ffi::dl_area_free(raw) };
         Ok(area)

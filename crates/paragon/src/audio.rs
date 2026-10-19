@@ -5,8 +5,8 @@
 //! The game plays everything through FMOD Ex events (`.fev` projects over `.fsb` sample banks). A
 //! line's voice is the event `<bank>/VO/<strref>_m` of its conversation's voice bank, or `_f` when
 //! the hero is female and that event exists (0x007F2B70); the face is `<strref>_m.fxe`. Here the
-//! event is skipped: the sample of the same name (`<strref>_m.wav`) is taken from `<bank>.fsb` by
-//! the stopgap reader (fsb.rs), until core reads the projects.
+//! event is skipped: the sample of the same name (`<strref>_m.wav`) is taken from `<bank>.fsb`
+//! through core's bank reader (the `#music:` order of the line's event is gamesound.rs's).
 //!
 //! Sounds are Bevy's (bevy_audio over rodio): the voice's MPEG frames as stored, decoded by rodio's
 //! MP3 decoder (symphonia, MPL-2.0), and samples made in code as [`Pcm`]. A line's time comes from
@@ -17,9 +17,9 @@
 //! every line as one without voice) or `tone` (a tone of 1.5 s for every line, for trying the
 //! plumbing without the game's banks).
 
-use crate::fsb;
 use bevy::audio::{AddAudioSource, ChannelCount, Decodable, SampleRate, Source};
 use bevy::prelude::*;
+use daolib_sys::{Codec, Fsb};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -146,11 +146,11 @@ impl VoiceSource for Tone {
     }
 }
 
-/// The install's VO banks (the stopgap, fsb.rs): `<bank>.fsb` in the campaign's folder, then the
+/// The install's VO banks (core's reader): `<bank>.fsb` in the campaign's folder, then the
 /// core's, for English, as the talk tables are read (dialogue.rs). Banks are opened once.
 pub struct InstallVoices {
     folders: Vec<PathBuf>,
-    banks: Mutex<HashMap<String, Option<Arc<fsb::Bank>>>>,
+    banks: Mutex<HashMap<String, Option<Arc<Fsb>>>>,
 }
 
 impl InstallVoices {
@@ -169,7 +169,7 @@ impl InstallVoices {
         }
     }
 
-    fn bank(&self, folder: &Path, name: &str) -> Option<Arc<fsb::Bank>> {
+    fn bank(&self, folder: &Path, name: &str) -> Option<Arc<Fsb>> {
         let key = format!("{}|{}", folder.display(), name.to_ascii_lowercase());
         let mut banks = self.banks.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         banks
@@ -179,7 +179,7 @@ impl InstallVoices {
                 if !path.exists() {
                     return None;
                 }
-                fsb::Bank::open(&path)
+                Fsb::open(&path)
                     .map_err(|e| warn!("{}: {e}", path.display()))
                     .ok()
                     .map(Arc::new)
@@ -201,12 +201,13 @@ impl VoiceSource for InstallVoices {
         for name in &names {
             for folder in &self.folders {
                 let Some(b) = self.bank(folder, bank) else { continue };
-                let Some(sample) = b.find(name) else { continue };
-                if !sample.is_mpeg() {
-                    warn!("{bank}/{name}: not MPEG audio (mode {:#x}), left unplayed", sample.mode);
+                let Some(index) = b.find(name) else { continue };
+                let sample = &b.samples[index];
+                if sample.codec != Codec::Mpeg {
+                    warn!("{bank}/{name}: not MPEG audio ({:?}), left unplayed", sample.codec);
                     return None;
                 }
-                return match b.bytes(sample) {
+                return match b.read(index) {
                     Ok(bytes) => Some(VoiceClip {
                         name: format!("{bank}/{name}"),
                         seconds: sample.seconds(),

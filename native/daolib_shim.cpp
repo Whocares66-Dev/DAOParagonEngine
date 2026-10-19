@@ -17,6 +17,8 @@
 #include "dao/core/Dds.h"
 #include "dao/core/Effect.h"
 #include "dao/core/Erf.h"
+#include "dao/core/Fev.h"
+#include "dao/core/Fsb.h"
 #include "dao/core/GdaFile.h"
 #include "dao/core/GdaHash.h"
 #include "dao/core/Gff3.h"
@@ -4137,6 +4139,438 @@ extern "C"
             ++n;
         }
         return n;
+    }
+
+} // extern "C"
+
+// -- Sound (#30): an area's music and sound objects, FMOD event projects and sample banks
+
+struct dl_fev
+{
+    core::fev::Project project;
+    std::vector<core::fev::EventPath> events;
+};
+
+struct dl_fsb
+{
+    core::fsb::Bank bank;
+};
+
+namespace
+{
+
+void FillSound(const core::area::Sound &s, dl_sound_object *out)
+{
+    out->at[0] = s.placed.at[0];
+    out->at[1] = s.placed.at[1];
+    out->at[2] = s.placed.at[2];
+    for (std::size_t i = 0; i < 4; ++i)
+        out->turn[i] = s.placed.turn[i];
+    out->active = s.placed.active;
+    out->volume = s.volume;
+    out->pitch = s.pitch;
+    out->fade_in = s.fadeIn;
+    out->fade_out = s.fadeOut;
+    out->max_distance_mult = s.maxDistanceMult;
+    out->cone_inside = s.coneInside;
+    out->cone_outside = s.coneOutside;
+    out->cone_volume = s.coneVolume;
+    out->priority = s.priority;
+    out->occludable = s.occludable ? 1 : 0;
+}
+
+} // namespace
+
+extern "C"
+{
+
+    const char *dl_area_music_preset(const dl_area *area)
+    {
+        return area->area.musicPreset.c_str();
+    }
+
+    const char *dl_area_reverb_preset(const dl_area *area)
+    {
+        return area->area.reverbPreset.c_str();
+    }
+
+    uint32_t dl_area_sound_count(const dl_area *area)
+    {
+        return static_cast<uint32_t>(area->area.sounds.size());
+    }
+
+    int dl_area_sound(const dl_area *area, uint32_t at, dl_sound_object *out)
+    {
+        if (at >= area->area.sounds.size())
+            return 0;
+        FillSound(area->area.sounds[at], out);
+        return 1;
+    }
+
+    const char *dl_area_sound_event(const dl_area *area, uint32_t at)
+    {
+        return at < area->area.sounds.size() ? area->area.sounds[at].sound.c_str() : "";
+    }
+
+    const char *dl_area_sound_tag(const dl_area *area, uint32_t at)
+    {
+        return at < area->area.sounds.size() ? area->area.sounds[at].placed.tag.c_str() : "";
+    }
+
+    uint32_t dl_area_trigger_sound_count(const dl_area *area, uint32_t trigger)
+    {
+        return trigger < area->area.triggers.size() ? static_cast<uint32_t>(area->area.triggers[trigger].sounds.size())
+                                                    : 0;
+    }
+
+    int dl_area_trigger_sound(const dl_area *area, uint32_t trigger, uint32_t at, dl_sound_object *out)
+    {
+        if (trigger >= area->area.triggers.size() || at >= area->area.triggers[trigger].sounds.size())
+            return 0;
+        FillSound(area->area.triggers[trigger].sounds[at], out);
+        return 1;
+    }
+
+    const char *dl_area_trigger_sound_event(const dl_area *area, uint32_t trigger, uint32_t at)
+    {
+        return trigger < area->area.triggers.size() && at < area->area.triggers[trigger].sounds.size()
+                   ? area->area.triggers[trigger].sounds[at].sound.c_str()
+                   : "";
+    }
+
+    const char *dl_area_trigger_reverb(const dl_area *area, uint32_t trigger)
+    {
+        return trigger < area->area.triggers.size() ? area->area.triggers[trigger].reverbPreset.c_str() : "";
+    }
+
+    int dl_area_trigger_music(const dl_area *area, uint32_t trigger, dl_area_music_trigger *out)
+    {
+        if (trigger >= area->area.triggers.size())
+            return 0;
+        const auto &t = area->area.triggers[trigger];
+        out->enter_state = t.enterState;
+        out->enter_delay_ms = t.enterStateDelay;
+        out->exit_state = t.exitState;
+        out->exit_delay_ms = t.exitStateDelay;
+        return 1;
+    }
+
+    // -- FMOD event projects
+
+    dl_fev *dl_fev_parse(const uint8_t *data, size_t len)
+    {
+        return Guard([&]() -> dl_fev * {
+            const auto bytes = Copied(data, len);
+            auto project = core::fev::ProjectOf(bytes);
+            if (!project)
+            {
+                Fail("not an FEV1 project");
+                return nullptr;
+            }
+            auto out = std::make_unique<dl_fev>();
+            out->project = std::move(*project);
+            out->events = out->project.Events();
+            return out.release();
+        });
+    }
+
+    void dl_fev_free(dl_fev *fev)
+    {
+        delete fev;
+    }
+
+    const char *dl_fev_name(const dl_fev *fev)
+    {
+        return fev->project.name.c_str();
+    }
+
+    uint32_t dl_fev_bank_count(const dl_fev *fev)
+    {
+        return static_cast<uint32_t>(fev->project.banks.size());
+    }
+
+    const char *dl_fev_bank_name(const dl_fev *fev, uint32_t at)
+    {
+        return at < fev->project.banks.size() ? fev->project.banks[at].name.c_str() : "";
+    }
+
+    uint32_t dl_fev_event_count(const dl_fev *fev)
+    {
+        return static_cast<uint32_t>(fev->events.size());
+    }
+
+    const char *dl_fev_event_path(const dl_fev *fev, uint32_t at)
+    {
+        return at < fev->events.size() ? fev->events[at].path.c_str() : "";
+    }
+
+    const char *dl_fev_event_category(const dl_fev *fev, uint32_t at)
+    {
+        return at < fev->events.size() ? fev->events[at].event->category.c_str() : "";
+    }
+
+    int dl_fev_event(const dl_fev *fev, uint32_t at, dl_fev_event_info *out)
+    {
+        if (at >= fev->events.size())
+            return 0;
+        const auto &e = *fev->events[at].event;
+        out->volume = e.volume;
+        out->pitch = e.pitch;
+        out->pitch_randomization = e.pitchRandomization;
+        out->volume_randomization = e.volumeRandomization;
+        out->max_playbacks = e.maxPlaybacks;
+        out->mode = e.mode;
+        out->min_distance = e.minDistance;
+        out->max_distance = e.maxDistance;
+        out->cone_inside = e.coneInside;
+        out->cone_outside = e.coneOutside;
+        out->cone_outside_volume = e.coneOutsideVolume;
+        out->fade_in_ms = e.fadeInMs;
+        out->fade_out_ms = e.fadeOutMs;
+        out->pan_level = e.panLevel;
+        out->simple = e.simple ? 1 : 0;
+        out->layers = static_cast<uint32_t>(e.layers.size());
+        out->parameters = static_cast<uint32_t>(e.parameters.size());
+        return 1;
+    }
+
+    const char *dl_fev_parameter(const dl_fev *fev, uint32_t at, uint32_t parameter, float *min, float *max)
+    {
+        if (at >= fev->events.size() || parameter >= fev->events[at].event->parameters.size())
+            return "";
+        const auto &p = fev->events[at].event->parameters[parameter];
+        *min = p.min;
+        *max = p.max;
+        return p.name.c_str();
+    }
+
+    int dl_fev_layer(const dl_fev *fev, uint32_t at, uint32_t layer, int32_t *parameter, uint32_t *instances)
+    {
+        if (at >= fev->events.size() || layer >= fev->events[at].event->layers.size())
+            return 0;
+        const auto &l = fev->events[at].event->layers[layer];
+        *parameter = l.parameter;
+        *instances = static_cast<uint32_t>(l.instances.size());
+        return 1;
+    }
+
+    int dl_fev_instance(const dl_fev *fev, uint32_t at, uint32_t layer, uint32_t instance, dl_fev_instance_info *out)
+    {
+        if (at >= fev->events.size() || layer >= fev->events[at].event->layers.size() ||
+            instance >= fev->events[at].event->layers[layer].instances.size())
+            return 0;
+        const auto &i = fev->events[at].event->layers[layer].instances[instance];
+        out->sound_definition = i.soundDefinition;
+        out->start = i.start;
+        out->length = i.length;
+        out->loop_mode = i.loopMode;
+        out->loop_count = i.loopCount;
+        out->unknown1 = i.unknown1;
+        return 1;
+    }
+
+    uint32_t dl_fev_envelope_count(const dl_fev *fev, uint32_t at, uint32_t layer)
+    {
+        if (at >= fev->events.size() || layer >= fev->events[at].event->layers.size())
+            return 0;
+        return static_cast<uint32_t>(fev->events[at].event->layers[layer].envelopes.size());
+    }
+
+    const char *dl_fev_envelope(const dl_fev *fev, uint32_t at, uint32_t layer, uint32_t envelope, int32_t *parameter,
+                                uint32_t *points, uint32_t *flags)
+    {
+        if (at >= fev->events.size() || layer >= fev->events[at].event->layers.size() ||
+            envelope >= fev->events[at].event->layers[layer].envelopes.size())
+            return "";
+        const auto &e = fev->events[at].event->layers[layer].envelopes[envelope];
+        *parameter = e.parameter;
+        *points = static_cast<uint32_t>(e.points.size());
+        *flags = e.flags;
+        return e.dsp.c_str();
+    }
+
+    int dl_fev_envelope_point(const dl_fev *fev, uint32_t at, uint32_t layer, uint32_t envelope, uint32_t point,
+                              float *x, float *y, uint32_t *curve)
+    {
+        if (at >= fev->events.size() || layer >= fev->events[at].event->layers.size() ||
+            envelope >= fev->events[at].event->layers[layer].envelopes.size() ||
+            point >= fev->events[at].event->layers[layer].envelopes[envelope].points.size())
+            return 0;
+        const auto &p = fev->events[at].event->layers[layer].envelopes[envelope].points[point];
+        *x = p.x;
+        *y = p.y;
+        *curve = p.curve;
+        return 1;
+    }
+
+    uint32_t dl_fev_definition_count(const dl_fev *fev)
+    {
+        return static_cast<uint32_t>(fev->project.soundDefinitions.size());
+    }
+
+    int dl_fev_definition(const dl_fev *fev, uint32_t at, dl_fev_definition_info *out)
+    {
+        if (at >= fev->project.soundDefinitions.size())
+            return 0;
+        const auto &d = fev->project.soundDefinitions[at];
+        out->entries = static_cast<uint32_t>(d.entries.size());
+        out->play_mode = 0;
+        out->volume = 0;
+        out->pitch = 0;
+        out->volume_randomization = 0;
+        out->pitch_randomization = 0;
+        out->spawn_min = out->spawn_max = out->max_spawned = 0;
+        for (std::size_t k = 0; k < 3; ++k)
+            out->unknown1[k] = out->unknown2[k] = 0;
+        if (d.templateIndex < fev->project.templates.size())
+        {
+            const auto &t = fev->project.templates[d.templateIndex];
+            out->play_mode = t.playMode;
+            out->volume = t.volume;
+            out->pitch = t.pitch;
+            out->volume_randomization = t.volumeRandomization;
+            out->pitch_randomization = t.pitchRandomization;
+            out->spawn_min = t.spawnMin;
+            out->spawn_max = t.spawnMax;
+            out->max_spawned = t.maxSpawned;
+            for (std::size_t k = 0; k < 3; ++k)
+            {
+                out->unknown1[k] = t.unknown1[k];
+                out->unknown2[k] = t.unknown2[k];
+            }
+        }
+        return 1;
+    }
+
+    const char *dl_fev_definition_name(const dl_fev *fev, uint32_t at)
+    {
+        return at < fev->project.soundDefinitions.size() ? fev->project.soundDefinitions[at].name.c_str() : "";
+    }
+
+    int dl_fev_entry(const dl_fev *fev, uint32_t definition, uint32_t entry, dl_fev_entry_info *out)
+    {
+        if (definition >= fev->project.soundDefinitions.size() ||
+            entry >= fev->project.soundDefinitions[definition].entries.size())
+            return 0;
+        const auto &e = fev->project.soundDefinitions[definition].entries[entry];
+        out->type = e.type;
+        out->weight = e.weight;
+        out->sample_index = e.sampleIndex;
+        out->length_ms = e.lengthMs;
+        return 1;
+    }
+
+    const char *dl_fev_entry_bank(const dl_fev *fev, uint32_t definition, uint32_t entry)
+    {
+        if (definition >= fev->project.soundDefinitions.size() ||
+            entry >= fev->project.soundDefinitions[definition].entries.size())
+            return "";
+        return fev->project.soundDefinitions[definition].entries[entry].bank.c_str();
+    }
+
+    const char *dl_fev_entry_file(const dl_fev *fev, uint32_t definition, uint32_t entry)
+    {
+        if (definition >= fev->project.soundDefinitions.size() ||
+            entry >= fev->project.soundDefinitions[definition].entries.size())
+            return "";
+        return fev->project.soundDefinitions[definition].entries[entry].file.c_str();
+    }
+
+    // -- FMOD sample banks
+
+    dl_fsb *dl_fsb_open(const char *path)
+    {
+        return Guard([&]() -> dl_fsb * {
+            auto bank = core::fsb::Bank::Open(PathOf(path));
+            if (!bank)
+            {
+                Fail(std::string("not an FSB4 bank: ") + path);
+                return nullptr;
+            }
+            return new dl_fsb{std::move(*bank)};
+        });
+    }
+
+    void dl_fsb_free(dl_fsb *bank)
+    {
+        delete bank;
+    }
+
+    uint32_t dl_fsb_count(const dl_fsb *bank)
+    {
+        return static_cast<uint32_t>(bank->bank.Samples().size());
+    }
+
+    int32_t dl_fsb_find(const dl_fsb *bank, const char *name)
+    {
+        const auto *s = bank->bank.Find(name);
+        return s ? static_cast<int32_t>(s - bank->bank.Samples().data()) : -1;
+    }
+
+    const char *dl_fsb_name(const dl_fsb *bank, uint32_t at)
+    {
+        return at < bank->bank.Samples().size() ? bank->bank.Samples()[at].name.c_str() : "";
+    }
+
+    int dl_fsb_sample(const dl_fsb *bank, uint32_t at, dl_fsb_sample_info *out)
+    {
+        if (at >= bank->bank.Samples().size())
+            return 0;
+        const auto &s = bank->bank.Samples()[at];
+        out->frames = s.frames;
+        out->size = s.size;
+        out->rate = s.rate;
+        out->channels = s.channels;
+        out->mode = s.mode;
+        out->codec = static_cast<uint32_t>(s.codec);
+        out->loop_start = s.loopStart;
+        out->loop_end = s.loopEnd;
+        out->min_distance = s.minDistance;
+        out->max_distance = s.maxDistance;
+        out->sync_points = static_cast<uint32_t>(s.syncPoints.size());
+        return 1;
+    }
+
+    uint32_t dl_fsb_sync_point(const dl_fsb *bank, uint32_t at, uint32_t point)
+    {
+        if (at >= bank->bank.Samples().size() || point >= bank->bank.Samples()[at].syncPoints.size())
+            return 0;
+        return bank->bank.Samples()[at].syncPoints[point];
+    }
+
+    // A sample's bytes as stored: the size written (the size alone when `out` is null), or -1.
+    int64_t dl_fsb_read(const dl_fsb *bank, uint32_t at, uint8_t *out, size_t capacity)
+    {
+        if (at >= bank->bank.Samples().size())
+            return -1;
+        const auto &s = bank->bank.Samples()[at];
+        if (!out)
+            return s.size;
+        return Guard([&]() -> int64_t {
+            const auto bytes = bank->bank.Read(s);
+            if (!bytes || bytes->size() > capacity)
+                return -1;
+            std::memcpy(out, bytes->data(), bytes->size());
+            return static_cast<int64_t>(bytes->size());
+        });
+    }
+
+    // A sample of IMA ADPCM decoded to 16-bit PCM, channels interleaved: the frames written, or -1.
+    int64_t dl_fsb_decode_ima(const dl_fsb *bank, uint32_t at, int16_t *out, size_t capacity_samples)
+    {
+        if (at >= bank->bank.Samples().size())
+            return -1;
+        const auto &s = bank->bank.Samples()[at];
+        return Guard([&]() -> int64_t {
+            const auto bytes = bank->bank.Read(s);
+            if (!bytes)
+                return -1;
+            const auto pcm = core::fsb::DecodeIma(*bytes, s.frames, s.channels);
+            if (!pcm || pcm->size() > capacity_samples)
+                return -1;
+            std::memcpy(out, pcm->data(), pcm->size() * sizeof(std::int16_t));
+            return static_cast<int64_t>(pcm->size() / (s.channels ? s.channels : 1));
+        });
     }
 
 } // extern "C"
