@@ -21,6 +21,7 @@ pub const SET: &str = "daoSet";
 pub const GET: &str = "daoGet";
 pub const INVOKE: &str = "daoInvoke";
 pub const RETVAL: &str = "daoRetval";
+pub const RETVAL2: &str = "daoRetval2";
 
 /// Actions, assembled.
 struct Asm(Vec<u8>);
@@ -110,6 +111,31 @@ pub enum Init {
     Str(String),
 }
 
+/// `_root.addProperty(name, getter, setter)`: the getter is `var r = ExternalInterface.call(question); if (r == null)
+/// return _root.<name>_; return r;`, the setter keeps what the script itself sets for the getter to give when the host
+/// has no answer (the game's script clears it before an fscommand and reads it right after).
+fn answer_property(main: &mut Asm, name: &str, question: &str) {
+    let kept = format!("__{name}");
+    let mut fallback = Asm(Vec::new());
+    fallback.var("_root").push(&[Item::Str(&kept)]).op(0x4E).op(0x3E);
+    let mut getter = Asm(Vec::new());
+    getter.push(&[Item::Str("r"), Item::Str(question), Item::Int(1)]);
+    getter.external_interface().push(&[Item::Str("call")]).op(0x52).op(0x3C); // DefineLocal
+    getter.var("r").push(&[Item::Null]).op(0x49).op(0x12); // Equals2, Not
+    getter.0.extend_from_slice(&[0x9D, 2, 0]); // If, over the fallback
+    getter.0.extend_from_slice(&(fallback.0.len() as i16).to_le_bytes());
+    getter.0.extend_from_slice(&fallback.0);
+    getter.var("r").op(0x3E);
+    let mut keep = Asm(Vec::new());
+    keep.var("_root").push(&[Item::Str(&kept)]).var("v").op(0x4F); // SetMember
+    // The arguments last to first.
+    main.function(&["v"], &keep);
+    main.function(&[], &getter);
+    main.push(&[Item::Str(name), Item::Int(3)]);
+    main.var("_root").push(&[Item::Str("addProperty")]);
+    main.op(0x52).op(0x17);
+}
+
 fn script(init: &[(String, Init)]) -> Vec<u8> {
     let mut set = Asm(Vec::new());
     set.var("p").var("v").op(0x1D); // SetVariable
@@ -127,21 +153,6 @@ fn script(init: &[(String, Init)]) -> Vec<u8> {
         .var("m")
         .op(0x52)
         .op(0x3E);
-    // The getter: `var r = ExternalInterface.call("daoRetval"); if (r == null) return _root.__fsc; return r;`
-    let mut fallback = Asm(Vec::new());
-    fallback.var("_root").push(&[Item::Str("__fsc")]).op(0x4E).op(0x3E);
-    let mut retval = Asm(Vec::new());
-    retval.push(&[Item::Str("r"), Item::Str(RETVAL), Item::Int(1)]);
-    retval.external_interface().push(&[Item::Str("call")]).op(0x52).op(0x3C); // DefineLocal
-    retval.var("r").push(&[Item::Null]).op(0x49).op(0x12); // Equals2, Not
-    retval.0.extend_from_slice(&[0x9D, 2, 0]); // If, over the fallback
-    retval.0.extend_from_slice(&(fallback.0.len() as i16).to_le_bytes());
-    retval.0.extend_from_slice(&fallback.0);
-    retval.var("r").op(0x3E);
-    // The setter keeps what the script itself sets (its default), for the getter to give when the host has no answer.
-    let mut keep = Asm(Vec::new());
-    keep.var("_root").push(&[Item::Str("__fsc")]).var("v").op(0x4F); // SetMember
-
     let mut main = Asm(Vec::new());
     for (path, value) in init {
         main.push(&[Item::Str(path)]);
@@ -157,12 +168,8 @@ fn script(init: &[(String, Init)]) -> Vec<u8> {
     let mut params = vec!["o", "m"];
     params.extend(ARGS);
     main.add_callback(INVOKE, &params, &invoke);
-    // _root.addProperty("fsc_retval", getter, setter): the arguments last to first.
-    main.function(&["v"], &keep);
-    main.function(&[], &retval);
-    main.push(&[Item::Str("fsc_retval"), Item::Int(3)]);
-    main.var("_root").push(&[Item::Str("addProperty")]);
-    main.op(0x52).op(0x17);
+    answer_property(&mut main, "fsc_retval", RETVAL);
+    answer_property(&mut main, "fsc_retval2", RETVAL2);
     main.op(0);
     main.0
 }

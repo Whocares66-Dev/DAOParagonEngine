@@ -1,0 +1,252 @@
+//! The data tree the game's interface reads (issue #19): `Party.Members.0.Attributes.7.Current`,
+//! `GUI.SelectedChar.Stats.QuickSlots.3`, ... The engine's is `SmartData::TokenManager`, a tree of named objects whose
+//! attributes answer as text and as a number; a path is walked by splitting on `.`, a list's member by its number, and a
+//! path that is not there answers null. This is a snapshot of what the script world holds, made once a frame, and the
+//! lookup over it (lib-agent-2's `dev` notes, 2026-10-18: `gui2-paths`).
+
+use std::collections::{HashMap, HashSet};
+
+/// A creature of the party, as the interface sees it.
+#[derive(Clone, Debug, Default)]
+pub struct Member {
+    pub id: u32,
+    pub name: String,
+    pub tag: String,
+    /// Property (the attribute's number) to (current, total); the depletable ones have a current, the others read -1.
+    pub attributes: HashMap<i32, (f32, f32)>,
+    pub class_has_mana: bool,
+}
+
+/// One quickbar slot: an ability, with what its tooltip and icon read.
+#[derive(Clone, Debug, Default)]
+pub struct Slot {
+    pub ability: i32,
+    pub name: String,
+    /// Its icon, a texture's name (abi_base's Icon).
+    pub icon: String,
+    /// The row's columns the interface reads, by their names in abi_base.
+    pub columns: HashMap<&'static str, f32>,
+}
+
+#[derive(Default)]
+pub struct Tree {
+    pub members: Vec<Member>,
+    /// The member whose screen it is (`GUI.SelectedChar`), an index into `members`.
+    pub selected: usize,
+    pub selection: Vec<u32>,
+    pub hero: u32,
+    /// The area's name, for the minimap.
+    pub area: String,
+    pub slots: Vec<Slot>,
+    /// What the interface itself wrote (`SetValue`), by path.
+    pub written: HashMap<String, String>,
+    /// Paths asked and not found, for the log.
+    pub missing: HashSet<String>,
+}
+
+fn number(n: f32) -> String {
+    if n.fract() == 0.0 {
+        format!("{}", n as i64)
+    } else {
+        format!("{n}")
+    }
+}
+
+impl Tree {
+    /// A path's text, or none where the tree has nothing there.
+    pub fn get(&self, path: &str) -> Option<String> {
+        if let Some(v) = self.written.get(path) {
+            return Some(v.clone());
+        }
+        // The interface's own settings, as a new profile has them.
+        match path {
+            "Party.QuickbarExpandValue" | "GUI.SelectedBookPage" => return Some("0".into()),
+            "GUI.MinimapOpen" => return Some("1".into()),
+            "Area.Name" => return Some(self.area.clone()),
+            _ => {}
+        }
+        let parts: Vec<&str> = path.split('.').collect();
+        let (root, rest) = parts.split_first()?;
+        match *root {
+            "Party" => self.party(rest),
+            // The screen's creature, under either name.
+            "GUI" if rest.first() == Some(&"SelectedChar") => self.member(self.selected, &rest[1..]),
+            "SelectedChar" => self.member(self.selected, rest),
+            "GameModeController" => match rest {
+                // GM_EXPLORE.
+                ["CurrentGameMode"] => Some("0".into()),
+                _ => None,
+            },
+            "Scaleform" => match rest {
+                ["Platform"] => Some("PC".into()),
+                ["IsMac"] => Some("0".into()),
+                _ => None,
+            },
+            "DebugOptions" => Some("0".into()),
+            // The keys the game starts with (its default mappings): the quickslots 1 to 9 and 0, and a few screens.
+            "InputMappings" => match rest {
+                ["Mappings", name, "PrimaryMappedKey"] => {
+                    let slot = name
+                        .strip_prefix("ActivateQuickslot")
+                        .and_then(|n| n.parse::<u32>().ok());
+                    Some(match (slot, *name) {
+                        (Some(n @ 1..=9), _) => n.to_string(),
+                        (Some(10), _) => "0".to_owned(),
+                        (_, "ToggleCharacterRecord") => "C".to_owned(),
+                        (_, "ToggleInventory") => "I".to_owned(),
+                        (_, "ToggleJournal") => "J".to_owned(),
+                        (_, "ToggleMap") => "M".to_owned(),
+                        (_, "ToggleTactics") => "T".to_owned(),
+                        (_, "ToggleMainMenu") => "Esc".to_owned(),
+                        _ => String::new(),
+                    })
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// How many members a list has (`GetNumMembers`).
+    pub fn count(&self, path: &str) -> usize {
+        match path {
+            "Party.Members" => self.members.len(),
+            "Party.Summons" | "Party.PoolMembers" | "Party.Approval" => 0,
+            "GUI.SelectedChar.EffectList" | "SelectedChar.EffectList" => 0,
+            _ => 0,
+        }
+    }
+
+    fn party(&self, rest: &[&str]) -> Option<String> {
+        match rest {
+            ["Members", n, tail @ ..] => {
+                let i: usize = n.parse().ok()?;
+                self.member(i, tail)
+            }
+            ["Hero", "ID"] => Some(self.hero.to_string()),
+            ["MemberSelected", n] => {
+                let m = self.members.get(n.parse::<usize>().ok()?)?;
+                Some(u8::from(self.selection.contains(&m.id)).to_string())
+            }
+            ["SelectableMemberCount"] => Some(self.members.len().to_string()),
+            ["SelectedCount"] => Some(self.selection.len().to_string()),
+            ["QuickbarLocked"] => Some("0".into()),
+            ["HoldPositions"] => Some("0".into()),
+            ["PartyPickerGUIStatus"] => Some("0".into()),
+            _ => None,
+        }
+    }
+
+    /// A member's path below `Party.Members.<i>`: nothing for no such member (so the interface hides it).
+    fn member(&self, i: usize, rest: &[&str]) -> Option<String> {
+        let m = self.members.get(i)?;
+        match rest {
+            [] | ["ID"] => Some(m.id.to_string()),
+            ["Name"] => Some(m.name.clone()),
+            // The portrait the engine renders live (`img://portrait_<tag><n>`): not made yet, so the movie asks for a name
+            // there is no picture of and is given the game's missing-texture one.
+            ["Portrait"] => Some(format!("portrait_{}0", m.tag)),
+            ["UserSelected"] => Some(u8::from(self.selection.contains(&m.id)).to_string()),
+            ["Attributes", n, which] => {
+                // An attribute the creature does not have reads 0.
+                let (current, total) = m.attributes.get(&n.parse::<i32>().ok()?).copied().unwrap_or((0.0, 0.0));
+                match *which {
+                    "Current" => Some(number(current)),
+                    "Total" | "Base" => Some(number(total)),
+                    _ => None,
+                }
+            }
+            ["Stats", "ClassHasMana"] => Some(u8::from(m.class_has_mana).to_string()),
+            ["Stats", "QuickbarLocked"] => Some("0".into()),
+            ["Stats", "QuickSlots", n] => {
+                let s = self.slots.get(n.parse::<usize>().ok()?).filter(|_| i == self.selected);
+                Some(s.map_or(0, |s| s.ability).to_string())
+            }
+            ["Stats", "QuickSlots", n, tail @ ..] if i == self.selected => {
+                let s = self.slots.get(n.parse::<usize>().ok()?)?;
+                self.slot(s, tail)
+            }
+            _ => None,
+        }
+    }
+
+    /// What a quickbar slot's ability answers, below `...QuickSlots.<n>`.
+    fn slot(&self, s: &Slot, rest: &[&str]) -> Option<String> {
+        let column = |name: &str| s.columns.get(name).copied().map(number);
+        match rest {
+            ["AbilityTemplate", "ID"] => Some(s.ability.to_string()),
+            ["AbilityTemplate", "Name"] => Some(s.name.clone()),
+            ["AbilityTemplate", "AbilityType"] => column("AbilityType"),
+            ["AbilityTemplate", "UseType"] => column("UseType"),
+            ["AbilityTemplate", "NameStrRef"] => column("NameStrRef"),
+            ["AbilityTemplate", "DescStrRef"] => column("DescStrRef"),
+            ["AbilityTemplate", "TooltipStrRef"] => column("TooltipStrRef"),
+            ["AbilityTemplate", "Cost"] => column("Cost"),
+            ["AbilityTemplate", "CostUpkeep"] => column("CostUpkeep"),
+            ["AbilityTemplate", "Cooldown"] => column("Cooldown"),
+            ["IsError"] | ["IsWarning"] | ["PendingActivation"] | ["Error"] | ["Status"] | ["CooldownPercentage"] => {
+                Some("0".into())
+            }
+            ["ItemIcon"] => Some(s.icon.clone()),
+            ["SourceItem"] => Some("-1".into()),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tree() -> Tree {
+        let mut m = Member {
+            id: 4,
+            name: "Hero".into(),
+            tag: "player".into(),
+            ..Member::default()
+        };
+        m.attributes.insert(7, (25.0, 90.0));
+        Tree {
+            members: vec![m],
+            hero: 4,
+            selection: vec![4],
+            slots: vec![Slot {
+                ability: 11106,
+                icon: "ab_fire".into(),
+                ..Slot::default()
+            }],
+            ..Tree::default()
+        }
+    }
+
+    #[test]
+    fn the_party_is_read_by_path() {
+        let t = tree();
+        assert_eq!(t.get("Party.Members.0.Attributes.7.Current").as_deref(), Some("25"));
+        assert_eq!(t.get("Party.Members.0.Attributes.7.Total").as_deref(), Some("90"));
+        assert_eq!(t.get("Party.Members.0").as_deref(), Some("4"));
+        // A member that is not there answers nothing, so the interface hides it.
+        assert_eq!(t.get("Party.Members.1"), None);
+        assert_eq!(t.count("Party.Members"), 1);
+    }
+
+    #[test]
+    fn the_selected_creature_has_two_names_and_the_quickbar() {
+        let t = tree();
+        assert_eq!(t.get("GUI.SelectedChar.ID"), t.get("SelectedChar.ID"));
+        assert_eq!(t.get("GUI.SelectedChar.Stats.QuickSlots.0").as_deref(), Some("11106"));
+        assert_eq!(t.get("GUI.SelectedChar.Stats.QuickSlots.1").as_deref(), Some("0"));
+        assert_eq!(
+            t.get("GUI.SelectedChar.Stats.QuickSlots.0.ItemIcon").as_deref(),
+            Some("ab_fire")
+        );
+    }
+
+    #[test]
+    fn what_the_interface_wrote_is_read_back() {
+        let mut t = tree();
+        assert_eq!(t.get("Party.QuickbarExpandValue").as_deref(), Some("0"));
+        t.written.insert("Party.QuickbarExpandValue".into(), "120".into());
+        assert_eq!(t.get("Party.QuickbarExpandValue").as_deref(), Some("120"));
+    }
+}

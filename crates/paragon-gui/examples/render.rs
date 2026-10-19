@@ -11,12 +11,12 @@ use std::path::PathBuf;
 struct Tlk(daolib_sys::Talk);
 
 impl Host for Tlk {
-    fn fscommand(&mut self, name: &str, args: &str) -> Option<ExternalValue> {
+    fn fscommand(&mut self, name: &str, args: &str) -> Option<paragon_gui::player::Reply> {
         if name != "GetTlkString" {
             return None;
         }
         let id: u32 = args.split_whitespace().next()?.parse().ok()?;
-        self.0.string(id).map(ExternalValue::String)
+        self.0.string(id).map(|s| ExternalValue::String(s).into())
     }
 
     fn external(&mut self, _name: &str, _args: &[ExternalValue]) -> ExternalValue {
@@ -40,16 +40,16 @@ fn main() {
         .map(PathBuf::from)
         .unwrap_or_else(|_| r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins".into());
     let cache = std::env::temp_dir().join("paragon-index");
-    let index = daolib_sys::Index::build(&game, None, Some(&cache)).expect("install");
-    let mut atlases = Atlases::new(&index);
+    let index = std::sync::Arc::new(daolib_sys::Index::build(&game, None, Some(&cache)).expect("install"));
+    let mut atlases = Atlases::new(index.clone());
 
     let (swf, report) = gfx::to_swf(&index.read(&name).expect("movie"), &mut |n| atlases.image(n)).expect("convert");
     println!("{report:?}");
     // Other movies a movie asks for (fonts): converted when asked.
-    let files_index = daolib_sys::Index::build(&game, None, Some(&cache)).expect("install");
-    let files = Box::new(move |file: &str| {
-        let gfx_name = file.replace(".swf", ".gfx");
-        let bytes = files_index.read(&gfx_name).ok()?;
+    let files_index = index.clone();
+    let files = Box::new(move |url: &str| {
+        let file = url.rsplit('/').next().unwrap_or("");
+        let bytes = files_index.read(&file.replace(".swf", ".gfx")).ok()?;
         gfx::to_swf(&bytes, &mut |_| None).ok().map(|(s, _)| s)
     });
 

@@ -25,6 +25,15 @@ pub struct Selected(pub Option<u32>);
 #[derive(Resource, Default)]
 pub struct ClickTaken(pub bool);
 
+/// Whether the game's own interface (gui.rs, the `gui` feature) took this frame's click, so it is not the world's too.
+#[derive(Resource, Default)]
+pub struct GuiTaken(pub bool);
+
+/// Present when the game's own HUD movies are played: the placeholder below is not drawn.
+#[derive(Resource)]
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
+pub struct RealHud;
+
 #[derive(Component)]
 struct HudText;
 
@@ -47,6 +56,7 @@ impl Plugin for HudPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Selected>()
             .init_resource::<ClickTaken>()
+            .init_resource::<GuiTaken>()
             .add_systems(Startup, setup)
             .add_systems(
                 Update,
@@ -79,7 +89,10 @@ fn bar(parent: &mut ChildSpawnerCommands, kind: Bar, colour: Color) {
         });
 }
 
-fn setup(mut commands: Commands) {
+fn setup(mut commands: Commands, real: Option<Res<RealHud>>) {
+    if real.is_some() {
+        return;
+    }
     let font = |size: f32| TextFont {
         font_size: bevy::text::FontSize::Px(size),
         ..default()
@@ -137,7 +150,7 @@ fn value(o: &paragon_script::Object, property: i32, kind: i32) -> Option<f32> {
 
 /// The hero's active talents and spells, in its order: each ability's id, its name, and whether it
 /// targets its user.
-fn quickbar(
+pub fn quickbar(
     install: &daolib_sys::Index,
     talks: &crate::dialogue::Talks,
     world: &ScriptWorld,
@@ -167,7 +180,8 @@ fn quickbar(
 
 /// A left click on a creature selects it (the nearest to the ray within 0.8 m of its middle).
 #[allow(clippy::too_many_arguments)]
-fn pick(
+pub fn pick(
+    gui: Res<GuiTaken>,
     mouse: Res<ButtonInput<MouseButton>>,
     window: Query<&Window, With<PrimaryWindow>>,
     cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
@@ -176,8 +190,8 @@ fn pick(
     mut selected: ResMut<Selected>,
     mut taken: ResMut<ClickTaken>,
 ) {
-    taken.0 = false;
-    if !mouse.just_pressed(MouseButton::Left) {
+    taken.0 = gui.0;
+    if gui.0 || !mouse.just_pressed(MouseButton::Left) {
         return;
     }
     let (Ok(window), Some((camera, eye))) = (window.single(), cameras.iter().find(|(c, _)| c.is_active)) else {
@@ -246,8 +260,14 @@ fn quickbar_keys(
     let Some((ability, name, on_self)) = bar.get(slot).cloned() else {
         return;
     };
+    use_ability(&mut world, ability, &name, on_self, selected.0);
+}
+
+/// The hero uses an ability, on itself or on the creature selected, as a click on the quickbar does in the game: what the
+/// hero was doing cleared, then USE_ABILITY.
+pub fn use_ability(world: &mut ScriptWorld, ability: i32, name: &str, on_self: bool, selected: Option<u32>) {
     let hero = world.0.hero();
-    let target = if on_self { Some(hero) } else { selected.0 };
+    let target = if on_self { Some(hero) } else { selected };
     let Some(target) = target.filter(|t| world.0.get(*t).is_some() && !world.0.creature_dead(*t)) else {
         info!("{name}: nothing selected");
         return;

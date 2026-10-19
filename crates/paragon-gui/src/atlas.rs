@@ -4,6 +4,7 @@
 use crate::gfx::Image;
 use daolib_sys::Index;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 /// Where a picture is: which atlas, and its rectangle in it as fractions (left, top, width, height).
 #[derive(Clone, Debug)]
@@ -14,8 +15,8 @@ struct Entry {
 }
 
 /// Every picture of the install's atlases, cut out on demand.
-pub struct Atlases<'a> {
-    index: &'a Index,
+pub struct Atlases {
+    index: Arc<Index>,
     entries: HashMap<String, Entry>,
     decoded: HashMap<String, Option<Image>>,
 }
@@ -36,8 +37,8 @@ fn numbers<const N: usize, T: std::str::FromStr + Copy + Default>(text: &str) ->
     Some(out)
 }
 
-impl<'a> Atlases<'a> {
-    pub fn new(index: &'a Index) -> Self {
+impl Atlases {
+    pub fn new(index: Arc<Index>) -> Self {
         let mut names: Vec<String> = index
             .names()
             .filter(|n| n.starts_with("atl_") && n.ends_with("_dat.xml"))
@@ -84,6 +85,20 @@ impl<'a> Atlases<'a> {
 
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
+    }
+
+    /// A picture a movie loads by name (`img://<name>`): an atlas's, else a texture of the install by its name (the
+    /// icons are DDS files in `gui.erf`), else the game's own missing-texture picture (`default_missing.dds`).
+    pub fn picture(&mut self, name: &str) -> Option<Image> {
+        let name = name.split('?').next().unwrap_or(name).to_ascii_lowercase();
+        let name = if name.contains('.') {
+            name
+        } else {
+            format!("{name}.dds")
+        };
+        self.image(&name)
+            .or_else(|| self.index.read(&name).ok().and_then(|b| decode_dds(&b)))
+            .or_else(|| self.index.read("default_missing.dds").ok().and_then(|b| decode_dds(&b)))
     }
 
     /// A picture by the file name a movie gives it.

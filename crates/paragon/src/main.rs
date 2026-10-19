@@ -23,6 +23,8 @@ mod fsb;
 mod grade;
 #[cfg(feature = "gui")]
 mod gui;
+#[cfg(feature = "gui")]
+mod gui_tree;
 mod hud;
 mod interact;
 mod irradiance;
@@ -165,7 +167,17 @@ fn main() -> AppExit {
     // PARAGON_GUI=<movie>: one of the game's Flash movies played over the frame (issue #19, Ruffle).
     #[cfg(feature = "gui")]
     if let Ok(movie) = std::env::var("PARAGON_GUI") {
-        app.add_plugins(gui::GuiPlugin(movie));
+        // "hud" is the game's HUD: the quickbar, the portraits and the minimap.
+        let movies = movie
+            .split(',')
+            .flat_map(|m| match m.trim() {
+                "hud" => ["quickbar", "portraits", "minimap", "navbar"]
+                    .map(str::to_owned)
+                    .to_vec(),
+                other => vec![other.to_owned()],
+            })
+            .collect();
+        app.add_plugins(gui::GuiPlugin(movies));
     }
     app.add_systems(
         Update,

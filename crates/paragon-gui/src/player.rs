@@ -42,19 +42,38 @@ pub struct Device {
 pub trait Host {
     /// An `fscommand`. The answer is what the game puts in `_root.fsc_retval` (a number, a string or an array) for the
     /// script to read right after; none leaves what the script set there itself.
-    fn fscommand(&mut self, name: &str, args: &str) -> Option<Value>;
+    fn fscommand(&mut self, name: &str, args: &str) -> Option<Reply>;
     /// An `ExternalInterface.call`, answered with the value it returns.
     fn external(&mut self, name: &str, args: &[Value]) -> Value;
 }
 
-/// The movie's other files by name (`gfxfontlib.swf`), as SWF.
+/// What an fscommand answers: `_root.fsc_retval`, and `_root.fsc_retval2` (the tactics' ids).
+pub struct Reply(pub Value, pub Option<Value>);
+
+impl From<Value> for Reply {
+    fn from(value: Value) -> Self {
+        Self(value, None)
+    }
+}
+
+/// The movie's other files by their URL as the movie gives it: `gfxfontlib.swf` as SWF, or `img://name.dds` as a PNG.
 pub type Files = Box<dyn Fn(&str) -> Option<Vec<u8>>>;
+
+/// What the token observers keep (`TokenManager.AddTokenObserverBatchData`): id, the token's path, the value last sent.
+#[derive(Default)]
+struct Observers {
+    list: std::collections::BTreeMap<i64, (String, Option<String>)>,
+    /// The ids of observers added by `ExternalInterface.call("AddTokenObserver")`, which the engine counts up from here.
+    next_legacy: i64,
+}
 
 #[derive(Default)]
 struct Shared {
     host: RefCell<Option<Box<dyn Host>>>,
     /// The answer to the last fscommand, read back by the script through `_root.fsc_retval` (see `bridge`).
     retval: RefCell<Option<Value>>,
+    retval2: RefCell<Option<Value>>,
+    observers: RefCell<Observers>,
     traces: RefCell<Vec<String>>,
     commands: RefCell<Vec<String>>,
 }
@@ -80,7 +99,12 @@ impl FsCommandProvider for Fs {
             Some(host) => host.fscommand(command, args),
             None => None,
         };
-        *self.0.retval.borrow_mut() = answer;
+        let (first, second) = match answer {
+            Some(Reply(a, b)) => (Some(a), b),
+            None => (None, None),
+        };
+        *self.0.retval.borrow_mut() = first;
+        *self.0.retval2.borrow_mut() = second;
         true
     }
 }
@@ -92,6 +116,20 @@ impl ExternalInterfaceProvider for External {
         // The bridge's own question: the last fscommand's answer.
         if name == bridge::RETVAL {
             return self.0.retval.borrow_mut().take().unwrap_or(Value::Null);
+        }
+        if name == bridge::RETVAL2 {
+            return self.0.retval2.borrow_mut().take().unwrap_or(Value::Null);
+        }
+        // The old way to observe: the engine answers an id (its own count down from 0xFFFFFFFF, a movie's up from 0, and
+        // the port's from 0x40000000) and delivers through the same batch.
+        if name == "AddTokenObserver"
+            && let Some(Value::String(path)) = args.get(2)
+        {
+            let mut observers = self.0.observers.borrow_mut();
+            observers.next_legacy += 1;
+            let id = 0x4000_0000 + observers.next_legacy;
+            observers.list.insert(id, (path.clone(), None));
+            return Value::Number(id as f64);
         }
         match self.0.host.borrow_mut().as_mut() {
             Some(host) => host.external(name, args),
@@ -163,7 +201,7 @@ impl NavigatorBackend for Navigator {
     fn fetch(&self, request: Request) -> OwnedFuture<Box<dyn SuccessResponse>, ErrorResponse> {
         let url = request.url().to_owned();
         let name = url.rsplit('/').next().unwrap_or("").to_owned();
-        let data = (self.files)(&name);
+        let data = (self.files)(&url);
         if std::env::var_os("PARAGON_GUI_DEBUG").is_some() {
             eprintln!("gui fetch {url}: {}", data.as_ref().map_or(-1, |d| d.len() as i64));
         }
@@ -356,23 +394,40 @@ impl Gui {
             .handle_event(PlayerEvent::MouseMove { x, y });
     }
 
-    pub fn mouse_button(&mut self, x: f64, y: f64, down: bool) {
+    /// A button (0 left, 1 right, 2 middle, as the engine numbers them) pressed or released.
+    pub fn mouse_button(&mut self, x: f64, y: f64, button: u8, down: bool) -> bool {
         let mut player = self.player.lock().unwrap();
+        let button = match button {
+            0 => MouseButton::Left,
+            1 => MouseButton::Right,
+            _ => MouseButton::Middle,
+        };
         let event = if down {
             PlayerEvent::MouseDown {
                 x,
                 y,
-                button: MouseButton::Left,
+                button,
                 index: None,
             }
         } else {
-            PlayerEvent::MouseUp {
-                x,
-                y,
-                button: MouseButton::Left,
-            }
+            PlayerEvent::MouseUp { x, y, button }
         };
-        player.handle_event(event);
+        player.handle_event(event)
+    }
+
+    /// The wheel, in notches (the engine gives the front movie 3.0 a notch).
+    pub fn mouse_wheel(&mut self, notches: f64) {
+        self.player.lock().unwrap().handle_event(PlayerEvent::MouseWheel {
+            delta: ruffle_core::events::MouseWheelDelta::Lines(notches),
+        });
+    }
+
+    /// A typed character, for the movie's text fields.
+    pub fn text_input(&mut self, c: char) {
+        self.player
+            .lock()
+            .unwrap()
+            .handle_event(PlayerEvent::TextInput { codepoint: c });
     }
 
     /// What the movie traced (`trace()`, and the player's warnings), taken.
@@ -383,6 +438,80 @@ impl Gui {
     /// The fscommands the movie sent, taken.
     pub fn take_commands(&self) -> Vec<String> {
         std::mem::take(&mut self.shared.commands.borrow_mut())
+    }
+
+    /// The token observers' round, as the engine does it each frame: `RemoveTokenObserverBatchData` first, then
+    /// `AddTokenObserverBatchData` ([id, token, delay] triples, emptied), then every observer whose value has changed
+    /// is delivered in `BatchTokenReplacementCallbackIDs` and `BatchTokenReplacementValues`, and
+    /// `TokenManager.PerformBatchTokenReplacements()` is invoked. `value` is the data tree: a path's text, none for a
+    /// path that is not there (the movie then gets an empty string). Returns how many values were delivered.
+    pub fn pump_tokens(&mut self, value: &mut dyn FnMut(&str) -> Option<String>) -> usize {
+        let numbers = |v: Value| match v {
+            Value::List(items) => items,
+            _ => Vec::new(),
+        };
+        let removed = numbers(self.get_variable("TokenManager.RemoveTokenObserverBatchData"));
+        let added = numbers(self.get_variable("TokenManager.AddTokenObserverBatchData"));
+        if !removed.is_empty() {
+            self.set_variable("TokenManager.RemoveTokenObserverBatchData", Value::List(Vec::new()));
+        }
+        if !added.is_empty() {
+            self.set_variable("TokenManager.AddTokenObserverBatchData", Value::List(Vec::new()));
+        }
+        let mut delivered = 0;
+        for _round in 0..11 {
+            let (mut ids, mut values) = (Vec::new(), Vec::new());
+            {
+                let mut observers = self.shared.observers.borrow_mut();
+                if _round == 0 {
+                    for id in removed.iter().filter_map(|v| {
+                        if let Value::Number(n) = v {
+                            Some(*n as i64)
+                        } else {
+                            None
+                        }
+                    }) {
+                        observers.list.remove(&id);
+                    }
+                    for triple in added.chunks(3) {
+                        if let [Value::Number(id), Value::String(path), _] = triple {
+                            self.shared.traces.borrow_mut().push(format!("observe {id} {path}"));
+                            observers.list.insert(*id as i64, (path.clone(), None));
+                        }
+                    }
+                }
+                for (id, (path, last)) in &mut observers.list {
+                    // Told once as it is (a path that is not there as an empty string: the portraits of members that
+                    // are not there hide on it), and again when it changes.
+                    let now = value(path).unwrap_or_default();
+                    if last.as_ref() != Some(&now) {
+                        *last = Some(now.clone());
+                        ids.push(Value::Number(*id as f64));
+                        values.push(Value::String(now));
+                    }
+                }
+            }
+            if ids.is_empty() {
+                break;
+            }
+            delivered += ids.len();
+            self.set_variable("TokenManager.BatchTokenReplacementCallbackIDs", Value::List(ids));
+            self.set_variable("TokenManager.BatchTokenReplacementValues", Value::List(values));
+            self.invoke("TokenManager", "PerformBatchTokenReplacements", &[]);
+            // A movie's callbacks may add observers: they are read the next round (the engine's up to 11 a frame).
+            let more = numbers(self.get_variable("TokenManager.AddTokenObserverBatchData"));
+            if more.is_empty() {
+                break;
+            }
+            self.set_variable("TokenManager.AddTokenObserverBatchData", Value::List(Vec::new()));
+            let mut observers = self.shared.observers.borrow_mut();
+            for triple in more.chunks(3) {
+                if let [Value::Number(id), Value::String(path), _] = triple {
+                    observers.list.insert(*id as i64, (path.clone(), None));
+                }
+            }
+        }
+        delivered
     }
 
     /// The engine setting a variable in the movie (`GFxMovieView::SetVariable`), by its path (`_root.a.b`).

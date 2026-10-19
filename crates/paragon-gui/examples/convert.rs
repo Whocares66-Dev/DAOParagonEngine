@@ -9,8 +9,8 @@ fn main() {
         .map(PathBuf::from)
         .unwrap_or_else(|_| r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins".into());
     let cache = std::env::temp_dir().join("paragon-index");
-    let index = daolib_sys::Index::build(&game, None, Some(&cache)).expect("install");
-    let mut atlases = Atlases::new(&index);
+    let index = std::sync::Arc::new(daolib_sys::Index::build(&game, None, Some(&cache)).expect("install"));
+    let mut atlases = Atlases::new(index.clone());
     println!("{} pictures in atlases", atlases.len());
     let bytes = index.read(&name).expect("movie");
     let (swf, report) = gfx::to_swf(&bytes, &mut |n| atlases.image(n)).expect("convert");

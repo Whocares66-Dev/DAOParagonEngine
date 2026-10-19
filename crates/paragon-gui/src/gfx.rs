@@ -16,6 +16,66 @@ pub struct Image {
     pub rgba: Vec<u8>,
 }
 
+/// A movie's stage size in pixels, from its header's frame rectangle (twips), of a `GFX`, `CFX` or SWF.
+pub fn stage_size(movie: &[u8]) -> Option<(u32, u32)> {
+    let body = match movie.get(..3)? {
+        b"CFX" | b"CWS" => {
+            let mut out = Vec::new();
+            // Only the first bytes are needed, but a zlib stream is read to its end or the buffer's.
+            flate2::read::ZlibDecoder::new(movie.get(8..)?)
+                .take(32)
+                .read_to_end(&mut out)
+                .ok()?;
+            out
+        }
+        _ => movie.get(8..40.min(movie.len()))?.to_vec(),
+    };
+    let nbits = (*body.first()? >> 3) as usize;
+    let mut bits = Vec::new();
+    for byte in body.iter().take((5 + 4 * nbits).div_ceil(8)) {
+        for i in (0..8).rev() {
+            bits.push((byte >> i) & 1);
+        }
+    }
+    let field = |n: usize| {
+        bits.get(5 + n * nbits..5 + (n + 1) * nbits)
+            .map(|b| b.iter().fold(0i64, |a, x| a * 2 + i64::from(*x)))
+    };
+    let (xmin, xmax, ymin, ymax) = (field(0)?, field(1)?, field(2)?, field(3)?);
+    Some((((xmax - xmin) / 20) as u32, ((ymax - ymin) / 20) as u32))
+}
+
+impl Image {
+    /// The picture as a PNG (8-bit RGBA), for a player that loads pictures by their bytes (`img://`).
+    pub fn png(&self) -> Vec<u8> {
+        fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
+            out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+            let mut crc = flate2::Crc::new();
+            crc.update(kind);
+            crc.update(data);
+            out.extend_from_slice(kind);
+            out.extend_from_slice(data);
+            out.extend_from_slice(&crc.sum().to_be_bytes());
+        }
+        let mut raw = Vec::with_capacity(self.rgba.len() + self.height as usize);
+        for row in self.rgba.chunks((self.width * 4) as usize) {
+            raw.push(0);
+            raw.extend_from_slice(row);
+        }
+        let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+        z.write_all(&raw).expect("memory");
+        let mut head = Vec::new();
+        head.extend_from_slice(&self.width.to_be_bytes());
+        head.extend_from_slice(&self.height.to_be_bytes());
+        head.extend_from_slice(&[8, 6, 0, 0, 0]);
+        let mut out = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+        chunk(&mut out, b"IHDR", &head);
+        chunk(&mut out, b"IDAT", &z.finish().expect("memory"));
+        chunk(&mut out, b"IEND", &[]);
+        out
+    }
+}
+
 /// What a movie's header says and what was made of it.
 #[derive(Clone, Debug, Default)]
 pub struct Report {
