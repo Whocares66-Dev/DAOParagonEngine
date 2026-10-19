@@ -34,6 +34,13 @@ pub trait Data {
     fn ground_height(&self, _at: [f32; 3]) -> Option<f32> {
         None
     }
+    /// GetSafeLocation (0x0073E370) for a creature placed at run time (a safe SetPosition): the first
+    /// safe point within `max_radius` of `at`, reachable from it, on the ground. `None` where the host
+    /// has no walk grid to search (the point is then taken as given, on the ground); `Some(None)`
+    /// where it searched and found nothing (the engine then leaves the creature where it is).
+    fn safe_location(&self, _at: [f32; 3], _max_radius: f32) -> Option<Option<[f32; 3]>> {
+        None
+    }
     /// A string of the talk table by its id (`GetStringByStringId`); none where there is no
     /// talk table or no such string.
     fn string(&self, _id: i32) -> Option<String> {

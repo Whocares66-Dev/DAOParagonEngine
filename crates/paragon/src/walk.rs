@@ -10,6 +10,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
+use std::sync::{Arc, RwLock};
 
 pub struct WalkPlugin;
 
@@ -33,6 +34,7 @@ impl Plugin for WalkPlugin {
                     draw_route,
                     walk,
                     crate::ground::placeable_shapes,
+                    keep_current,
                 ),
             );
     }
@@ -41,6 +43,39 @@ impl Plugin for WalkPlugin {
 /// The level's walk grid, where its layout has one.
 #[derive(Resource)]
 pub struct Grid(pub WalkGrid);
+
+/// The walk grid of the area shown, for the script host (a `Data` is made in many places): the
+/// [`Grid`] resource as it was when it last changed.
+static CURRENT: RwLock<Option<Arc<WalkGrid>>> = RwLock::new(None);
+
+/// The walk grid of the area shown, where it has one.
+pub fn current() -> Option<Arc<WalkGrid>> {
+    CURRENT.read().ok().and_then(|g| g.clone())
+}
+
+/// [`current`] kept as the [`Grid`] resource is: copied when it changes (a level read, a door's or a
+/// placeable's stamp), cleared when there is none.
+fn keep_current(grid: Option<Res<Grid>>) {
+    let Ok(mut current) = CURRENT.write() else { return };
+    match grid {
+        Some(grid) if grid.is_changed() || current.is_none() => *current = Some(Arc::new(grid.0.clone())),
+        Some(_) => {}
+        None => *current = None,
+    }
+}
+
+/// GetSafeLocation (0x0073E370) as a creature placed at run time asks it (a safe SetPosition, a jump;
+/// lib-agent-2-jumpz.md, DAOLib dev/PATHFINDING.md): the point itself if it is safe, else the first
+/// safe point of the rings about it within `max_radius`, reachable from it; none where nothing is.
+/// Its z is the ground's: the centre's GroundHeight (0x00685430) of the given z, a ring point's that
+/// of the grid's cell height it is seeded with (0x0073DE20); without collision, those seeds.
+pub fn safe_spot(grid: &WalkGrid, at: [f32; 3], max_radius: f32) -> Option<[f32; 3]> {
+    let centre = Vec2::new(at[0], at[1]);
+    let found = grid.get_safe_location(centre, 0.0, max_radius, crate::walkgrid::Mover::default(), true)?;
+    let seed = if found == centre { at[2] } else { grid.ground(found) };
+    let z = crate::ground::current().map_or(seed, |g| g.height([found.x, found.y, seed]));
+    Some([found.x, found.y, z])
+}
 
 /// The overlay of walkable cells.
 #[derive(Component)]

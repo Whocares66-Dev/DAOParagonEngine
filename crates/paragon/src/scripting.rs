@@ -1086,6 +1086,10 @@ impl paragon_script::Data for InstallData<'_> {
         crate::ground::current().map(|g| g.height(at))
     }
 
+    fn safe_location(&self, at: [f32; 3], max_radius: f32) -> Option<Option<[f32; 3]>> {
+        crate::walk::current().map(|grid| crate::walk::safe_spot(&grid, at, max_radius))
+    }
+
     fn m2da_int(&self, table: i32, column: &str, row: i32, _file: &str) -> Option<i32> {
         self.install
             .worksheet_cell(table, row, column)
@@ -2100,7 +2104,22 @@ fn carry_out(
                 world.0.complete(object.0, FAILED);
                 continue;
             };
+            // A jump (0x007A4100 to a location, 20 m; JumpToObject's, 5 m; lib-agent-2-jumpz.md): to
+            // GetSafeLocation's point about the target, reachable, on the ground; with none the command
+            // fails and the creature stays. Without a grid, the target as given. Not ported: a party
+            // member sent onto the controlled creature's own spot takes its formation spot (0x006AA440).
             if matches!(command.kind, JUMP_TO_LOCATION | JUMP_TO_OBJECT) {
+                let reach = if command.kind == JUMP_TO_LOCATION { 20.0 } else { 5.0 };
+                let target = match grid.as_ref() {
+                    Some(g) => match crate::walk::safe_spot(&g.0, target.to_array(), reach) {
+                        Some(spot) => Vec3::from_array(spot),
+                        None => {
+                            world.0.complete(object.0, FAILED);
+                            continue;
+                        }
+                    },
+                    None => target,
+                };
                 at.translation = target;
                 walker.path.clear();
                 walker.next = 0;

@@ -29,6 +29,13 @@ const PLAYER: u8 = 0x15;
 /// a creature's personal space, apr_base's PERSPACE, is not read; half a metre.
 const PERSONAL_SPACE: f32 = 0.5;
 
+/// How far a safe SetPosition searches for a safe spot (0xAE7308).
+const SAFE_POSITION_REACH: f32 = 5.0;
+/// The move a creature's body is put back on the ground after (0xAF70B0).
+const SNAP_MOVE: f32 = 0.05;
+/// script.ldf's `GM_LOADING`: the game mode in which a move keeps its z (0x006B5F76).
+const GM_LOADING: i32 = 9;
+
 /// script.ldf's `SHAPE_*`.
 const SHAPE_SPHERE: i32 = 1;
 const SHAPE_CONE: i32 = 2;
@@ -652,16 +659,36 @@ impl Functions<'_> {
                 m.push(Value::Int(v));
             }
             // Place and facing.
+            // SetPosition (0x006554B0; lib-agent-2-jumpz.md). Anything not a creature is put where it
+            // is asked, its z as given. A creature asked for a safe position takes GetSafeLocation's
+            // within 5 m (reachable, on the ground), and stays where it is if there is none. Any other
+            // move of a creature ends with its body on the ground (the snap 0x006B1790: z =
+            // GroundHeight), but in game mode 9 (loading) or for a move of 0.05 m or less. Not ported:
+            // a party member sent onto the controlled creature's own spot takes its formation spot
+            // (0x006AA440).
             22 => {
-                // There is no walkmesh to find a safe position on: the position as given, which
-                // script.ldf says of objects other than creatures too.
                 let o = m.pop_object()?;
                 let mut p = m.pop_vector()?;
-                // bSafePosition: the engine searches GetSafeLocation (0x00655634), whose found point
-                // is put on the ground (0x0073E75B). The search itself is the host's grid's.
                 let safe = m.pop_int()? != 0;
-                if safe && let Some(z) = self.data.and_then(|d| d.ground_height(p)) {
-                    p[2] = z;
+                let Some((kind, was)) = self.world.get(o).map(|x| (x.kind, x.position)) else {
+                    return Ok(());
+                };
+                if kind == ObjectType::Creature {
+                    let found = safe
+                        .then(|| self.data.and_then(|d| d.safe_location(p, SAFE_POSITION_REACH)))
+                        .flatten();
+                    match found {
+                        Some(Some(spot)) => p = spot,
+                        Some(None) => return Ok(()),
+                        None => {
+                            let moved = (0..3).map(|i| (p[i] - was[i]).powi(2)).sum::<f32>().sqrt() > SNAP_MOVE;
+                            if (safe || (moved && self.world.interface.game_mode != GM_LOADING))
+                                && let Some(z) = self.data.and_then(|d| d.ground_height(p))
+                            {
+                                p[2] = z;
+                            }
+                        }
+                    }
                 }
                 if let Some(o) = self.world.get_mut(o) {
                     o.position = p;
@@ -1188,6 +1215,75 @@ mod tests {
 
     fn area_with(world: &mut World) -> u32 {
         world.add(ObjectType::Area, "area", "area", world.module(), [0.0; 3])
+    }
+
+    /// Ground at 7 m everywhere; a safe search that finds (1, 1) within its reach, or nothing.
+    struct Terrain {
+        finds: bool,
+    }
+
+    impl crate::game::Data for Terrain {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn ground_height(&self, _: [f32; 3]) -> Option<f32> {
+            Some(7.0)
+        }
+        fn safe_location(&self, _: [f32; 3], reach: f32) -> Option<Option<[f32; 3]>> {
+            assert_eq!(reach, SAFE_POSITION_REACH);
+            Some(self.finds.then_some([1.0, 1.0, 7.0]))
+        }
+    }
+
+    /// SetPosition(o, [x, y, z], safe) with `data` as the host.
+    fn set_position(world: &mut World, data: &Terrain, o: u32, to: [f32; 3], safe: bool) {
+        let ops = vec![
+            int(safe.into()),
+            float(to[0]),
+            float(to[1]),
+            float(to[2]),
+            object(o),
+            Op::Action { command: 22, args: 3 },
+            Op::Retn,
+        ];
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut functions = Functions::new(world);
+        functions.data = Some(data);
+        Machine::default().run(&script, &mut functions).unwrap();
+    }
+
+    #[test]
+    fn set_position_puts_a_creature_on_the_ground() {
+        let mut w = World::default();
+        let area = area_with(&mut w);
+        let c = w.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+        let finds = Terrain { finds: true };
+        // A plain move: the script's z of 0 is the ground's.
+        set_position(&mut w, &finds, c, [5.0, 5.0, 0.0], false);
+        assert_eq!(w.get(c).unwrap().position, [5.0, 5.0, 7.0]);
+        // Within 0.05 m: kept as given.
+        set_position(&mut w, &finds, c, [5.0, 5.0, 7.04], false);
+        assert_eq!(w.get(c).unwrap().position, [5.0, 5.0, 7.04]);
+        // Loading: kept as given.
+        w.interface.game_mode = GM_LOADING;
+        set_position(&mut w, &finds, c, [6.0, 6.0, 0.0], false);
+        assert_eq!(w.get(c).unwrap().position, [6.0, 6.0, 0.0]);
+        w.interface.game_mode = 0;
+        // Safe: GetSafeLocation's point; none found, not moved.
+        set_position(&mut w, &finds, c, [9.0, 9.0, 0.0], true);
+        assert_eq!(w.get(c).unwrap().position, [1.0, 1.0, 7.0]);
+        set_position(&mut w, &Terrain { finds: false }, c, [9.0, 9.0, 0.0], true);
+        assert_eq!(w.get(c).unwrap().position, [1.0, 1.0, 7.0]);
+        // Not a creature: as given, safe or not.
+        set_position(&mut w, &finds, p, [3.0, 3.0, 0.0], true);
+        assert_eq!(w.get(p).unwrap().position, [3.0, 3.0, 0.0]);
     }
 
     #[test]
