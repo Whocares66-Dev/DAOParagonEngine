@@ -367,6 +367,7 @@ fn refresh_tree(
                     icon,
                     columns,
                     cooling: 0.0,
+                    unusable: false,
                 },
             );
         }
@@ -406,6 +407,11 @@ fn refresh_tree(
         .map(|id| {
             let mut slot = cache.get(id).cloned().unwrap_or_default();
             slot.cooling = cooling(slot.ability, slot.columns.get("Cooldown").copied().unwrap_or(0.0));
+            // CanUseAbility's checks (as `ability::can_use` makes them): the cooldown run out, the cost no more than the
+            // mana or stamina the creature has (the fatigue's share left out, as there).
+            let cost = slot.columns.get("Cost").copied().unwrap_or(0.0);
+            slot.unusable = slot.ability != 0
+                && (slot.cooling > 0.0 || (cost > 0.0 && paragon_script::property(w, controlled, 8, 3) < cost));
             slot
         })
         .collect();
@@ -551,6 +557,7 @@ struct Shares<'w> {
     calls: Res<'w, GuiCalls>,
     messages: Res<'w, Messages>,
     registered: Res<'w, crate::gui_portrait::Registered>,
+    world: ResMut<'w, ScriptWorld>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -575,7 +582,12 @@ fn drive(
         calls,
         messages,
         registered,
+        mut world,
     } = shares;
+    // The party member whose portrait a left click landed on: the portrait's rollover wrote its id to
+    // `GameModeExplore.GUITargetedPlayer` (Portrait.as:69-82), which the engine reads as the cursor's target; the click
+    // selects it (Party::Select, Shift adds).
+    let mut portrait_clicked: Option<u32> = None;
     taken.0 = false;
     let Ok(window) = windows.single() else { return };
     let size = (window.physical_width(), window.physical_height());
@@ -787,6 +799,16 @@ fn drive(
                     // Whether the interface or the world takes the click: the topmost thing of the movie that takes the
                     // mouse is under it.
                     taken.0 |= gui.over();
+                    if id == 0 && taken.0 {
+                        portrait_clicked = tree
+                            .0
+                            .lock()
+                            .unwrap()
+                            .written
+                            .get("GameModeExplore.GUITargetedPlayer")
+                            .and_then(|v| v.trim().parse::<u32>().ok())
+                            .filter(|&c| c != 0 && c != u32::MAX);
+                    }
                     // Left goes to Ruffle's own hit areas (the movies' `onPress`), the listeners are told by the
                     // engine's event for every button.
                     if id == 0 {
@@ -825,6 +847,17 @@ fn drive(
         gui.render();
         if let Some(texture) = gui.texture() {
             shared.0.frames.lock().unwrap()[i] = Some((texture, movie.image.id()));
+        }
+    }
+    if let Some(member) = portrait_clicked {
+        let add = keyboard.pressed(KeyCode::ShiftLeft) || keyboard.pressed(KeyCode::ShiftRight);
+        if paragon_script::party_members(&world.0).contains(&member)
+            && paragon_script::select(&mut world.0, member, add)
+        {
+            info!(
+                "portrait click: {} selected",
+                world.0.get(member).map_or("?", |o| o.tag.as_str())
+            );
         }
     }
     scripted(&mut movies);

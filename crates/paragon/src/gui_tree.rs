@@ -30,6 +30,8 @@ pub struct Slot {
     pub columns: HashMap<&'static str, f32>,
     /// What is left of its cooldown, 0 ready and (0,1] cooling (`CooldownPercentage`).
     pub cooling: f32,
+    /// The engine's "cannot use now" (the disabled overlay): its cooldown running or its cost past what the creature has.
+    pub unusable: bool,
 }
 
 #[derive(Default)]
@@ -259,7 +261,8 @@ impl Tree {
             ["AbilityTemplate", "Cost"] => column("Cost"),
             ["AbilityTemplate", "CostUpkeep"] => column("CostUpkeep"),
             ["AbilityTemplate", "Cooldown"] => column("Cooldown"),
-            ["IsError"] | ["IsWarning"] | ["PendingActivation"] | ["Error"] | ["Status"] => Some("0".into()),
+            ["IsWarning"] | ["PendingActivation"] | ["Error"] | ["Status"] => Some("0".into()),
+            ["IsError"] => Some(u8::from(s.unusable).to_string()),
             ["CooldownPercentage"] => Some(number(s.cooling)),
             ["ItemIcon"] => Some(s.icon.clone()),
             ["SourceItem"] => Some("-1".into()),
