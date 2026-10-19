@@ -1264,14 +1264,21 @@ fn run_scripts(
     mut cache: ResMut<ScriptCache>,
     mut trace: ResMut<ScriptTrace>,
     talks: Option<Res<crate::dialogue::Talks>>,
+    ground: Option<Res<crate::ground::Ground>>,
 ) {
     world.0.now = time.elapsed_secs_f64();
     // Perception, each frame while exploring or fighting, over the places places_to_world mirrored
     // last frame: what each creature perceives, APPEAR and DISAPPEAR queued for this dispatch.
-    // Line of sight is answered yes: the level's ray test isn't wired; the host can give it later.
-    // Not in dialogue mode (4): perception stops for all while a conversation plays.
+    // Line of sight is the eye-to-eye ray (0x0067C530) through the level's collision (ground.rs),
+    // asked only of a hostile newcomer; clear where the level has no collision. A fight can start
+    // later than with a sight always clear, behind a wall or a closed door: the AI's Nearest* uses
+    // the perceived set, which is as the engine's. Not in dialogue mode (4): perception stops for
+    // all while a conversation plays.
     if world.0.interface.game_mode != 4 {
-        paragon_script::perceive(&mut world.0, &|_, _, _| true);
+        match &ground {
+            Some(ground) => paragon_script::perceive(&mut world.0, &|w, a, b| ground.sees(w, a, b)),
+            None => paragon_script::perceive(&mut world.0, &|_, _, _| true),
+        }
     }
     let mut scripts = InstallScripts {
         install: &install.0,
