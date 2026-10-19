@@ -1880,7 +1880,12 @@ fn spawn_model_tree(
             translation: local.translation + assembly.offsets.get(&key).copied().unwrap_or_default(),
             ..local
         };
-        let mut entity = commands.spawn((Name::new(node.name.clone()), posed, Visibility::default(), ChildOf(up)));
+        let visibility = if is_stump(&node.name) {
+            Visibility::Hidden
+        } else {
+            Visibility::default()
+        };
+        let mut entity = commands.spawn((Name::new(node.name.clone()), posed, visibility, ChildOf(up)));
         if let Some(Some(hook)) = hooks.get(entities.len()) {
             entity.insert(crate::vfx::CrustHook(*hook));
         }
@@ -2766,6 +2771,18 @@ pub fn draw_figures(
     }
 }
 
+/// Whether a mesh node is the neck piece's: apr_base's Neck_Model (HED_DCPa, the decapitation
+/// stump, its texture a gore cap and a bloodied band) is loaded with every humanoid head, and the
+/// engine hides its NeckM1..NeckM9 nodes after each head build (0x006A6B90: flag 0x400 on each
+/// head part's <part>M1..M9 node, the neck's set while CAppearance+0x5D is 0; lib-agent-2,
+/// 2026-10-18). Not yet: decapitation (animation event 28, 0x006AAC20, which sets +0x5D and
+/// shows the stump in place of the face, eyes, hair, beard, lashes and helmet).
+fn is_stump(node: &str) -> bool {
+    node.strip_prefix("NeckM")
+        .or_else(|| node.strip_prefix("neckm"))
+        .is_some_and(|n| matches!(n.as_bytes(), [b'1'..=b'9']))
+}
+
 /// The tint slot a head part takes by its name, as lib-agent read the slots: 0 skin (the face and
 /// the neck), 2 the eyes, 3 the hair.
 fn tint_slot(part: &str) -> Option<usize> {
@@ -2850,16 +2867,11 @@ fn spawn_creature(
                 }
                 if let Some(head) = parts.head {
                     // The morph's tints by the part they colour: by the part's name, as lib-agent read
-                    // the slots (0 skin for the head, 2 eyes, 3 hair). A morph's own parts leave
-                    // its neck slot empty, and the neck piece (apr_base's Neck_Model, a Face.mat
-                    // cylinder whose texture is a gore cap and a bloodied band, lib-agent-2) is not
-                    // drawn with it: the morphed head's neck reaches the collar, and the piece,
-                    // cut for the base head's, shows its band through it (issues #6 and #61, the
-                    // game's picture of the same hero beside Paragon's with and without it).
-                    if !head.parts.iter().any(|p| p.to_ascii_lowercase().contains("_hed_")) {
-                        models.retain(|m| !m.to_ascii_lowercase().contains("_hed_"));
-                    }
-                    for part in head.parts.iter().filter(|p| !p.is_empty()) {
+                    // the slots (0 skin for the head, 2 eyes, 3 hair). The neck piece (apr_base's
+                    // Neck_Model) is loaded and tinted as the head's, but its meshes are spawned
+                    // hidden (`is_stump`).
+                    let necks = models.iter().filter(|m| m.to_ascii_lowercase().contains("_hed_"));
+                    for part in head.parts.iter().filter(|p| !p.is_empty()).chain(necks) {
                         let lower = part.to_ascii_lowercase();
                         let Some(slot) = tint_slot(&lower) else { continue };
                         if let Some(name) = head.tints.get(slot).filter(|t| !t.is_empty())
