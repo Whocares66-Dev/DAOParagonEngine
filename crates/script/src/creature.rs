@@ -109,24 +109,44 @@ pub(crate) fn set_immortal(world: &mut crate::world::World, o: u32, v: i32) {
     }
 }
 
-/// What a GetNearestObject* asks for besides the type: a tag, a group, a hostility to the
-/// object, or nothing more.
-enum Nearest {
-    Any,
-    Tag(String),
-    Group(i32),
-    Hostility(i32),
+/// What a GetNearestObject* asks for besides the type and the flags: a tag (435; empty for the
+/// rest), a group (436; -1, any, for the rest) and whether only hostile objects count (127, an
+/// on/off switch; off for the rest). The handler never sets the group and hostility slots for
+/// 433, 435 and 436 (lib-agent-2-nearest.md): -1 and off are the evident intent.
+struct Nearest {
+    tag: String,
+    group: i32,
+    hostile: bool,
+}
+
+impl Nearest {
+    fn any() -> Self {
+        Nearest {
+            tag: String::new(),
+            group: -1,
+            hostile: false,
+        }
+    }
 }
 
 impl Functions<'_> {
-    /// The objects nearest a place in an area, closest first: of a type (OBJECT_TYPE_* bits, -1
-    /// any), as many as asked, alive only if asked, the one asking left out unless asked.
-    /// Perception is not simulated: every object counts as perceived. Inactive objects count
-    /// when a tag is asked for, as the exe's filter (FUN_0067fec0, under
-    /// ScriptBackend::ForScript_UT_GetNearestObjectByTag) lets an object through when its
-    /// virtual at +0x6c (taken to be the active test: inferred) answers or the tag is not empty:
-    /// scripts find a creature they set inactive by its tag to bring it back
-    /// (bhm100tr_jowan_caught's Irving, Greagoir and Duncan).
+    /// The GetNearestObject* search (ScriptBackend::GetNearestObjects 0x006849C0 and its filter
+    /// 0x0067FEC0; lib-agent-2's reading, 2026-10-18, lib-agent-2-nearest.md): the objects of the
+    /// source's area, nearest first by squared 3-D distance from `at`, as many as asked (0 or
+    /// fewer is 1), each passing, in order:
+    /// - active, unless a tag is asked for (scripts find a creature they set inactive by its tag,
+    ///   bhm100tr_jowan_caught's Irving, Greagoir and Duncan);
+    /// - the type mask (OBJECT_TYPE_* bits);
+    /// - the tag, compared exactly (the compare's body, 0x004C0350, taken as exact);
+    /// - the group, unless -1;
+    /// - hostile to the source by IsObjectHostile's rule (0x0064B900, both creatures), when asked;
+    /// - living, when asked: the health slot (+0x120) above 0, so an item (-1) never is;
+    /// - perceived, when asked: in the source creature's perceived set (+0xC18), membership alone
+    ///   (sight and stealth decide what goes in the set, perception.rs). A source that is not a
+    ///   creature dereferences null in the exe; here it perceives nothing.
+    ///
+    /// The source itself only with `include_self`. Equal distances keep the exe's scan order, the
+    /// area's list sorted by x walked outward from the source; here the ids' order stands in.
     #[allow(clippy::too_many_arguments)]
     fn nearest(
         &self,
@@ -136,36 +156,30 @@ impl Functions<'_> {
         kind: i32,
         count: i32,
         living: bool,
+        perceived: bool,
         include_self: bool,
         what: &Nearest,
     ) -> Vec<Value> {
-        let from_group = self
+        let seen = self
             .world
             .get(from)
-            .and_then(|o| o.state.get("group"))
-            .copied()
-            .unwrap_or(0);
+            .filter(|o| o.kind == ObjectType::Creature)
+            .map(|o| o.creature.perceived.clone())
+            .unwrap_or_default();
         let mut found: Vec<(f32, u32)> = self
             .world
             .ids()
             .into_iter()
             .filter_map(|id| self.world.get(id))
-            // Inactive ones too when a tag is asked for (GetNearestObjectByTag): the exe's filter
-            // (0x0067FEC0) leaves out an inactive object only when no tag is given (lib-agent-2,
-            // DAOLib dev/PARTY.md); the other searches find active ones only.
-            .filter(|o| o.area == area && (o.is_active() || matches!(what, Nearest::Tag(t) if !t.is_empty())))
-            .filter(|o| include_self || o.id != from)
+            .filter(|o| o.area == area)
+            .filter(|o| o.is_active() || !what.tag.is_empty())
             .filter(|o| kind == -1 || o.kind.bit() & kind != 0)
-            .filter(|o| !living || !self.world.creature_dead(o.id))
-            .filter(|o| match what {
-                Nearest::Any => true,
-                Nearest::Tag(t) => o.tag.eq_ignore_ascii_case(t),
-                Nearest::Group(g) => o.state.get("group").copied().unwrap_or(0) == *g,
-                Nearest::Hostility(h) => {
-                    let group = o.state.get("group").copied().unwrap_or(0);
-                    i32::from(self.world.hostile(from_group, group)) == *h
-                }
-            })
+            .filter(|o| what.tag.is_empty() || o.tag == what.tag)
+            .filter(|o| what.group == -1 || o.state.get("group").copied().unwrap_or(0) == what.group)
+            .filter(|o| !what.hostile || crate::combat::hostile_to(self.world, o.id, from))
+            .filter(|o| !living || crate::properties::health_of(self.world, o.id) > 0)
+            .filter(|o| !perceived || seen.contains(&o.id))
+            .filter(|o| include_self || o.id != from)
             .map(|o| {
                 let d = (0..3).map(|i| (o.position[i] - at[i]).powi(2)).sum::<f32>();
                 (d, o.id)
@@ -174,7 +188,7 @@ impl Functions<'_> {
         found.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         found
             .into_iter()
-            .take(count.max(0) as usize)
+            .take(count.max(1) as usize)
             .map(|(_, id)| Value::Object(id))
             .collect()
     }
@@ -368,19 +382,20 @@ impl Functions<'_> {
             }
             433 | 435 | 436 | 127 => {
                 let from = m.pop_object()?;
-                let what = match command {
-                    435 => Nearest::Tag(m.pop_string()?.to_string()),
-                    436 => Nearest::Group(m.pop_int()?),
-                    127 => Nearest::Hostility(m.pop_int()?),
-                    _ => Nearest::Any,
-                };
+                let mut what = Nearest::any();
+                match command {
+                    435 => what.tag = m.pop_string()?.to_string(),
+                    436 => what.group = m.pop_int()?,
+                    127 => what.hostile = m.pop_int()? != 0,
+                    _ => {}
+                }
                 let kind = m.pop_int()?;
                 let count = m.pop_int()?;
                 let living = m.pop_int()? != 0;
-                m.pop_int()?; // nCheckPerceived
+                let perceived = m.pop_int()? != 0;
                 let include_self = m.pop_int()? != 0;
                 let (area, at) = self.world.get(from).map_or((0, [0.0; 3]), |o| (o.area, o.position));
-                let found = self.nearest(area, at, from, kind, count, living, include_self, &what);
+                let found = self.nearest(area, at, from, kind, count, living, perceived, include_self, &what);
                 m.push(Value::Array(0x43, found));
             }
             434 => {
@@ -394,8 +409,9 @@ impl Functions<'_> {
                     kind,
                     count,
                     false,
+                    false,
                     true,
-                    &Nearest::Any,
+                    &Nearest::any(),
                 );
                 m.push(Value::Array(0x43, found));
             }
@@ -627,5 +643,67 @@ mod tests {
         // SetGroupId writes any object's group.
         call(&mut w, c, 470, &[O(p), I(5)]);
         assert_eq!(call(&mut w, c, 469, &[O(p)]), [I(5)]);
+    }
+
+    /// The GetNearestObject* filters as the exe's 0x0067FEC0 applies them (lib-agent-2-nearest.md):
+    /// perceived is the source's perceived set alone; hostility is an on/off switch (off finds
+    /// everything, not the non-hostile); living is health above 0, so never an item; a count of 0
+    /// is 1; the group -1 is any; tags compare exactly.
+    #[test]
+    fn the_nearest_searches_filters() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+        let me = w.add(ObjectType::Creature, "me", "", area, [0.0; 3]);
+        let foe = w.add(ObjectType::Creature, "wolf", "", area, [5.0, 0.0, 0.0]);
+        let far_foe = w.add(ObjectType::Creature, "wolf", "", area, [9.0, 0.0, 0.0]);
+        let friend = w.add(ObjectType::Creature, "Wolf", "", area, [1.0, 0.0, 0.0]);
+        let item = w.add(ObjectType::Item, "wolf", "", area, [0.5, 0.0, 0.0]);
+        for (o, g) in [(me, 0), (foe, 4), (far_foe, 4), (friend, 0)] {
+            w.get_mut(o).unwrap().state.insert("group", g);
+        }
+        w.set_hostile(0, 4, true);
+        const ALL: i32 = -1;
+        const CREATURE: i32 = 32;
+        let ids = |v: Vec<Value>| match v.into_iter().next() {
+            Some(Value::Array(_, items)) => items,
+            other => panic!("{other:?}"),
+        };
+        // ByHostility(TRUE), perceived: only what `me` perceives; none yet.
+        let by_hostility = |w: &mut World, hostile: i32, count: i32, perceived: i32| {
+            ids(call(
+                w,
+                me,
+                127,
+                &[O(me), I(hostile), I(CREATURE), I(count), I(0), I(perceived), I(0)],
+            ))
+        };
+        assert!(by_hostility(&mut w, 1, 5, 1).is_empty());
+        w.get_mut(me).unwrap().creature.perceived = vec![far_foe];
+        assert_eq!(by_hostility(&mut w, 1, 5, 1), [O(far_foe)]);
+        // Not asking for perceived: both foes, nearest first.
+        assert_eq!(by_hostility(&mut w, 1, 5, 0), [O(foe), O(far_foe)]);
+        // Off: everything, the friend first (not "non-hostile only"); a count of 0 is 1.
+        assert_eq!(by_hostility(&mut w, 0, 5, 0), [O(friend), O(foe), O(far_foe)]);
+        assert_eq!(by_hostility(&mut w, 1, 0, 0), [O(foe)]);
+        // GetNearestObject, living: the item (health -1) is never living.
+        let nearest = |w: &mut World, living: i32| ids(call(w, me, 433, &[O(me), I(ALL), I(1), I(living), I(0), I(0)]));
+        assert_eq!(nearest(&mut w, 0), [O(item)]);
+        assert_eq!(nearest(&mut w, 1), [O(friend)]);
+        // ByTag compares exactly: "Wolf" is not "wolf".
+        let by_tag = ids(call(
+            &mut w,
+            me,
+            435,
+            &[O(me), Value::String("wolf".into()), I(CREATURE), I(5), I(0), I(0), I(0)],
+        ));
+        assert_eq!(by_tag, [O(foe), O(far_foe)]);
+        // ByGroup -1 is any group.
+        let by_group = ids(call(
+            &mut w,
+            me,
+            436,
+            &[O(me), I(-1), I(CREATURE), I(5), I(0), I(0), I(0)],
+        ));
+        assert_eq!(by_group.len(), 3);
     }
 }
