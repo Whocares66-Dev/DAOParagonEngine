@@ -569,6 +569,12 @@ fn additive_animations(
                 }
                 player.play(node).set_weight(0.0);
                 performer.flinch = Some((node, now, length));
+                info!(
+                    "{now:.2} s: object {} plays additive row {row} ({length:.2} s)",
+                    object.0
+                );
+            } else {
+                debug!("{now:.2} s: object {} has no clip for additive row {row}", object.0);
             }
         }
         let Some((node, began, length)) = performer.flinch else {
