@@ -311,7 +311,7 @@ pub fn refresh_bodies(f: &mut Functions<'_>) {
             .map_or_else(Vec::new, |o| o.creature.perceived.clone());
         let mut bodies = Vec::new();
         for who in perceived {
-            if who == owner || !f.world.get(who).is_some_and(|o| !o.dead) {
+            if who == owner || f.world.get(who).is_none() || f.world.creature_dead(who) {
                 continue;
             }
             let at = f.world.get(who).map_or([0.0; 3], |o| o.position);
@@ -411,7 +411,7 @@ pub fn sweep(world: &mut World) {
         .flat_map(|(t, r)| r.claimants.iter().map(move |(h, _)| (*t, *h)))
         .filter(|(t, h)| {
             !world.get(*h).is_some_and(|o| {
-                !o.dead
+                !world.creature_dead(*h)
                     && o.current
                         .as_ref()
                         .is_some_and(|c| (c.kind == ATTACK || c.kind == USE_ABILITY) && c.objects.first() == Some(t))
@@ -427,7 +427,7 @@ pub fn sweep(world: &mut World) {
         .by_target
         .keys()
         .copied()
-        .filter(|t| !world.get(*t).is_some_and(|o| !o.dead))
+        .filter(|t| world.get(*t).is_none() || world.creature_dead(*t))
         .collect();
     for t in gone {
         world.melee.by_target.remove(&t);
@@ -646,7 +646,7 @@ mod tests {
         sweep(&mut world);
         assert_eq!(world.melee.holders(target).len(), 2);
         assert_eq!(creatures_in_ring(&world, target, 0.0, 0.0, false, 0).len(), 2);
-        world.get_mut(a).unwrap().dead = true;
+        world.set_dead_for_test(a, true);
         world.get_mut(b).unwrap().current = None;
         sweep(&mut world);
         assert!(world.melee.holders(target).is_empty());

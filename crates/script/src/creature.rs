@@ -156,7 +156,7 @@ impl Functions<'_> {
             .filter(|o| o.area == area && (o.is_active() || matches!(what, Nearest::Tag(t) if !t.is_empty())))
             .filter(|o| include_self || o.id != from)
             .filter(|o| kind == -1 || o.kind.bit() & kind != 0)
-            .filter(|o| !living || !o.dead)
+            .filter(|o| !living || !self.world.creature_dead(o.id))
             .filter(|o| match what {
                 Nearest::Any => true,
                 Nearest::Tag(t) => o.tag.eq_ignore_ascii_case(t),

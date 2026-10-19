@@ -197,7 +197,11 @@ impl Flight {
 /// (`0x00742E00`) is left to `ability_core`'s COMMAND_PENDING, which checks it again. Err is the
 /// command's status: −1 for any refusal (the engine queues nothing and the command ends).
 pub fn can_use(f: &Functions<'_>, caster: u32, ability: i32) -> Result<AbilityRow, i32> {
-    let o = f.world.get(caster).filter(|o| !o.dead).ok_or(FAILED)?;
+    let o = f
+        .world
+        .get(caster)
+        .filter(|_| !f.world.creature_dead(caster))
+        .ok_or(FAILED)?;
     let row = f.data.and_then(|d| AbilityRow::read(d, ability)).ok_or(FAILED)?;
     if !o.abilities.contains(&ability) {
         return Err(FAILED);
@@ -270,7 +274,7 @@ pub fn ability_pending(
 /// creator and object 0 the caster, object 1 the item (none), object 2 the target, int 0 the
 /// ability, location 0 the target's place or the point. `ability_core` takes the cost here.
 pub fn cast_start(f: &mut Functions<'_>, caster: u32, ability: i32, target: u32, point: [f32; 3]) -> Result<(), i32> {
-    if !f.world.get(caster).is_some_and(|o| !o.dead) {
+    if f.world.get(caster).is_none() || f.world.creature_dead(caster) {
         return Err(FAILED);
     }
     let row = f.data.and_then(|d| AbilityRow::read(d, ability)).ok_or(FAILED)?;
@@ -595,7 +599,7 @@ mod tests {
         projectile_launched(&mut f, caster, ARCANE_BOLT, target, [0.0; 3]);
         assert_eq!(ints(&world, caster)[0], ARCANE_BOLT);
         // A dead caster casts nothing.
-        world.get_mut(caster).unwrap().dead = true;
+        world.set_dead_for_test(caster, true);
         let mut f = Functions::new(&mut world);
         f.scripts = Some(&mut scripts);
         f.data = Some(&Rows);

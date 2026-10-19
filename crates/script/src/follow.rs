@@ -263,7 +263,7 @@ pub fn should_move(f: &Functions<'_>, follower: u32, leader: u32, slot: usize) -
         return false;
     }
     // Another area, dead, or fighting (combat state set; an attack is "anything else" below).
-    if o.area == l.area && !o.dead && combat_state(world, follower) == 0 {
+    if o.area == l.area && !world.creature_dead(follower) && combat_state(world, follower) == 0 {
         match doing(world, follower) {
             None => return true,
             Some(c) if c.kind == MOVE_TO_LOCATION && !c.flag(FLAG_PLAYER) => return true,
@@ -273,7 +273,7 @@ pub fn should_move(f: &Functions<'_>, follower: u32, leader: u32, slot: usize) -
     }
     combat_state(world, leader) != 1
         && combat_state(world, follower) != 1
-        && !o.dead
+        && !world.creature_dead(follower)
         && !perceives(world, leader, follower)
 }
 
@@ -344,7 +344,7 @@ pub fn follow_update(f: &mut Functions<'_>, ground: Option<Ground>) {
     let leader = controlled(f.world);
     let Some(l) = f.world.get(leader) else { return };
     let (area, facing) = (l.area, l.facing);
-    if l.dead || !MODES.contains(&f.world.interface.game_mode) || f.world.party_state.hold {
+    if f.world.creature_dead(leader) || !MODES.contains(&f.world.interface.game_mode) || f.world.party_state.hold {
         return;
     }
     let mut followers = members_in_order(f.world);
@@ -508,7 +508,7 @@ pub fn group_move(world: &mut World, point: [f32; 3], run: bool, ground: Option<
 /// queue, as a click's move does).
 pub fn party_attack(world: &mut World, target: u32) {
     for member in crate::party::selection(world) {
-        if world.get(member).is_none_or(|o| o.dead) || member == target {
+        if world.get(member).is_none() || world.creature_dead(member) || member == target {
             continue;
         }
         world.clear_all_commands(member);

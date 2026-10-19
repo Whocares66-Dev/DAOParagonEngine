@@ -210,7 +210,7 @@ pub(crate) fn click_route(
     if let Ok((at, mut walker, object)) = walkers.single_mut() {
         if let Some(object) = object {
             let w = &mut world.0;
-            if w.get(object.0).is_some_and(|o| o.dead) {
+            if w.creature_dead(object.0) {
                 return;
             }
             for member in paragon_script::selection(w) {

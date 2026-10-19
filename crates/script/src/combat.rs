@@ -381,17 +381,10 @@ impl Functions<'_> {
                 // dev/script_commands/stats.md): a creature's health's current, truncated; a
                 // placeable's health (+0x66C, as SetPlaceableHealth keeps it); a waypoint's slot
                 // answers 1; every other object, and no object, -1.
+                // IsDead (game.rs) answers from the same slot.
                 let o = m.pop_object()?;
-                let v = match self.world.get(o).map(|o| o.kind) {
-                    Some(ObjectType::Creature) => self.property(o, HEALTH, CURRENT).map_or(0, |v| v as i32),
-                    Some(ObjectType::Placeable) => self
-                        .world
-                        .get(o)
-                        .map_or(0, |o| o.state.get("health").copied().unwrap_or(0)),
-                    Some(ObjectType::Waypoint) => 1,
-                    _ => -1,
-                };
-                m.push(Value::Int(v));
+                self.property_rows();
+                m.push(Value::Int(self.world.health_of(o)));
             }
             236 => {
                 // SetMaxHealth (0x0065A330, stats.md): the value sign-extended from its low 16
@@ -575,7 +568,7 @@ impl Functions<'_> {
                 let seen = match (self.world.get(a), self.world.get(b)) {
                     (Some(x), Some(y)) => {
                         let d = (0..3).map(|i| (x.position[i] - y.position[i]).powi(2)).sum::<f32>();
-                        a != b && !y.dead && x.area == y.area && d <= VISUAL_RADIUS * VISUAL_RADIUS
+                        a != b && !self.world.creature_dead(b) && x.area == y.area && d <= VISUAL_RADIUS * VISUAL_RADIUS
                     }
                     _ => false,
                 };
@@ -981,13 +974,13 @@ impl Functions<'_> {
                 spawn_body_bag(self.world, o, force);
             }
             729 => {
-                // SetDead: the object's dead flag, which IsDead (game.rs) reads; nothing else is
-                // done (no death event, no animation), as the doc comment has it.
-                let o = m.pop_object()?;
-                let dead = m.pop_int()? != 0;
-                if let Some(o) = self.world.get_mut(o) {
-                    o.dead = dead;
-                }
+                // SetDead: the exe registers no handler for 729 (the coverage example's handler
+                // column is empty; no shipped script calls it), so ExecuteCommand (0x0064DD60)
+                // answers -642 before popping anything and the calling script aborts, as for 649
+                // and 650 (interface.rs). IsDead is health at or below 0, there is no flag to set.
+                return Err(format!(
+                    "script function {command} has no implementation in the game (-642): the script aborts"
+                ));
             }
 
             715 => {
@@ -1064,7 +1057,7 @@ fn spawn_body_bag(world: &mut World, creature: u32, force: bool) {
         return;
     }
     let bag = body_bag(world, creature);
-    if !force && !(o.dead && (has_loot(world, o) || bag != OBJECT_INVALID)) {
+    if !force && !(world.creature_dead(creature) && (has_loot(world, o) || bag != OBJECT_INVALID)) {
         return;
     }
     let (area, position, facing) = (o.area, o.position, o.facing);
@@ -1326,7 +1319,7 @@ pub(crate) mod tests {
         assert_eq!(call(&mut w, c, 719, &[O(c)]), [F(1.0)]);
         assert_eq!(call(&mut w, c, 719, &[O(p)]), [F(0.0)]);
         // HasDeathEffect: a valid death effect held, not death by health alone.
-        w.get_mut(c).unwrap().dead = true;
+        w.set_dead_for_test(c, true);
         assert_eq!(call(&mut w, c, 326, &[O(c), I(0)]), [I(0)]);
         let death = crate::effects::EffectData {
             duration_type: 6,
@@ -1406,6 +1399,58 @@ pub(crate) mod tests {
         assert!(w.get(p).unwrap().properties.is_empty());
     }
 
+    /// IsDead (237) is GetHealth (233) at or below 0 for every kind of object (0x0065A3A0 and
+    /// 0x0065A1E0 call the same slot +0x120); an invalid object is not dead.
+    #[test]
+    fn is_dead_and_get_health_agree() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let area = w.get(c).unwrap().area;
+        let p = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+        let wp = w.add(ObjectType::Waypoint, "w", "w", area, [0.0; 3]);
+        let item = w.add(ObjectType::Item, "i", "i", area, [0.0; 3]);
+        let check = |w: &mut World, o: u32| {
+            let health = call(w, c, 233, &[O(o)]);
+            let Value::Int(h) = health[0] else { panic!() };
+            assert_eq!(call(w, c, 237, &[O(o)]), [I((h <= 0).into())], "object {o}, health {h}");
+            h
+        };
+        // A creature before anything sets its health (1): alive; 0.4 truncates to 0: dead.
+        assert_eq!(check(&mut w, c), 1);
+        w.get_mut(c).unwrap().properties.insert((HEALTH, CURRENT), 0.4);
+        w.get_mut(c).unwrap().properties.insert((HEALTH, BASE), 50.0);
+        assert_eq!(check(&mut w, c), 0);
+        assert_eq!(call(&mut w, c, 237, &[O(c)]), [I(1)]);
+        w.get_mut(c).unwrap().properties.insert((HEALTH, CURRENT), 12.0);
+        assert_eq!(check(&mut w, c), 12);
+        // A placeable: its health (none set, 0); a waypoint 1; an item -1; no object -1, not dead.
+        assert_eq!(check(&mut w, p), 0);
+        w.get_mut(p).unwrap().state.insert("health", 30);
+        assert_eq!(check(&mut w, p), 30);
+        assert_eq!(check(&mut w, wp), 1);
+        assert_eq!(check(&mut w, item), -1);
+        assert_eq!(call(&mut w, c, 237, &[O(OBJECT_INVALID)]), [I(0)]);
+        assert!(!w.creature_dead(c) && !w.creature_dead(item) && w.is_dead(item));
+    }
+
+    /// SetDead has no handler in the exe: the calling script aborts (-642), as for 649 and 650.
+    #[test]
+    fn set_dead_aborts_the_script() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let ops = vec![
+            Op::Const(I(1)),
+            Op::Const(O(c)),
+            Op::Action { command: 729, args: 2 },
+            Op::Retn,
+        ];
+        let script = Arc::new(Script::assemble("test", ops));
+        let error = Machine::default()
+            .run(&script, &mut Functions::new(&mut w))
+            .unwrap_err();
+        assert!(error.what.contains("-642"), "{error}");
+    }
+
     #[test]
     fn stamina_cleared_and_dead() {
         let mut w = World::default();
@@ -1437,11 +1482,10 @@ pub(crate) mod tests {
         assert_eq!(call(&mut w, c, 235, &[O(c)]), [I(1)]);
         assert_eq!(call(&mut w, c, 240, &[O(c)]), [I(5)]);
         assert_eq!(call(&mut w, c, 238, &[O(c)]), [I(0)]);
-        // SetDead and IsDead.
-        call(&mut w, c, 729, &[O(c), I(1)]);
-        assert_eq!(call(&mut w, c, 237, &[O(c)]), [I(1)]);
-        call(&mut w, c, 729, &[O(c), I(0)]);
+        // IsDead is health at or below 0.
         assert_eq!(call(&mut w, c, 237, &[O(c)]), [I(0)]);
+        w.get_mut(c).unwrap().properties.insert((HEALTH, CURRENT), 0.0);
+        assert_eq!(call(&mut w, c, 237, &[O(c)]), [I(1)]);
         // No attack under way: the weapons' values are 0.
         assert_eq!(call(&mut w, c, 693, &[O(c), I(1)]), [F(0.0)]);
         assert_eq!(call(&mut w, c, 699, &[O(c), I(1)]), [I(0)]);
@@ -1496,7 +1540,7 @@ pub(crate) mod tests {
         let foe = w.add(ObjectType::Creature, "foe", "foe", area, [5.0, 0.0, 0.0]);
         let thing = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
         w.get_mut(foe).unwrap().state.insert("group", 1);
-        w.get_mut(foe).unwrap().dead = true;
+        w.set_dead_for_test(foe, true);
         w.get_mut(hero).unwrap().creature.perceived.push(foe);
         assert_eq!(call(&mut w, c, 164, &[O(hero)]), [I(1)]);
         assert_eq!(call(&mut w, c, 164, &[O(c)]), [I(0)]);
@@ -1650,7 +1694,7 @@ pub(crate) mod tests {
         w.get_mut(c).unwrap().position = [3.0, 4.0, 5.0];
         // Alive, or dead with nothing to loot: no bag (unless forced).
         call(&mut w, c, 672, &[O(c), I(0)]);
-        w.get_mut(c).unwrap().dead = true;
+        w.set_dead_for_test(c, true);
         call(&mut w, c, 672, &[O(c), I(0)]);
         assert_eq!(call(&mut w, c, 827, &[O(c)]), [O(OBJECT_INVALID)]);
         // Dead with a droppable item: a bag at its place, empty: its items stay on the creature

@@ -214,7 +214,7 @@ pub fn perceive_with(
         .filter(|&id| {
             world
                 .get(id)
-                .is_some_and(|o| o.kind == ObjectType::Creature && o.active && !o.dead)
+                .is_some_and(|o| o.kind == ObjectType::Creature && o.active && !world.creature_dead(id))
         })
         .collect();
     candidates.sort_unstable();
@@ -243,7 +243,7 @@ fn update(
     let Some(me) = world.get(perceiver) else { return };
     // Nothing for a dead creature (read: slot 0x1D0), nor (inferred) for one inactive, nor for one
     // in no area.
-    if me.dead || !me.active || world.get(me.area).is_none() {
+    if world.creature_dead(perceiver) || !me.active || world.get(me.area).is_none() {
         return;
     }
     let (area, at) = (me.area, me.position);
@@ -261,7 +261,7 @@ fn update(
         None => true,
         Some(x) => {
             x.area != area
-                || x.dead
+                || world.creature_dead(o)
                 || !x.active
                 || ground_distance_squared(at, x.position) >= KEEP_RANGE * KEEP_RANGE
                 || (stealthed(world, o) && hostile_to(world, perceiver, o))
@@ -459,13 +459,13 @@ mod tests {
         w.get_mut(foe).unwrap().position = [10.0, 0.0, 0.0];
         perceive(&mut w, SEE);
         events(&mut w);
-        w.get_mut(foe).unwrap().dead = true;
+        w.set_dead_for_test(foe, true);
         perceive(&mut w, SEE);
         assert_eq!(events(&mut w), [(me, DISAPPEAR, foe, vec![1])]);
         assert!(perceives(&w, foe, me));
 
         // Another area.
-        w.get_mut(foe).unwrap().dead = false;
+        w.set_dead_for_test(foe, false);
         w.get_mut(foe).unwrap().creature.perceived.clear();
         perceive(&mut w, SEE);
         events(&mut w);

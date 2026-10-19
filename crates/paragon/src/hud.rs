@@ -248,7 +248,7 @@ fn quickbar_keys(
     };
     let hero = world.0.hero();
     let target = if on_self { Some(hero) } else { selected.0 };
-    let Some(target) = target.filter(|t| world.0.get(*t).is_some_and(|o| !o.dead)) else {
+    let Some(target) = target.filter(|t| world.0.get(*t).is_some() && !world.0.creature_dead(*t)) else {
         info!("{name}: nothing selected");
         return;
     };
@@ -317,7 +317,7 @@ fn update(
     }
     if let Ok(mut text) = texts.p2().single_mut() {
         let shown = match target {
-            Some((_, o)) if o.dead => format!("{} (dead)", o.tag),
+            Some((id, o)) if world.0.creature_dead(id) => format!("{} (dead)", o.tag),
             Some((_, o)) => o.tag.clone(),
             None => String::new(),
         };

@@ -530,7 +530,7 @@ fn idle_twitch(
     let party = paragon_script::members_in_order(&world.0);
     for (object, mut performer, mut player, mut transitions) in &mut creatures {
         let Some(o) = world.0.get(object.0) else { continue };
-        let standing = !o.dead
+        let standing = !world.0.creature_dead(object.0)
             && o.current.is_none()
             && o.commands.is_empty()
             && !world.0.frozen.contains(&object.0)
@@ -1116,7 +1116,7 @@ fn run_scripts(
 // its script) when Die ends, by `play_death`. The exe's death sub-action plays animation 3
 // blended (DAOLib dev/COMBAT.md); that it enters by Die is the table's TransitionTo, inferred.
 // With neither clip, the death is left to paragon-script's DEATH_DELAY. A creature raised again
-// (its dead flag cleared) stands.
+// (its health above 0 again: IsDead is derived from health) stands.
 
 /// anim_base's Die and Dead (the loop it ends in).
 pub const DEATHS: [i32; 2] = [DIE, DEAD];
@@ -1144,7 +1144,7 @@ fn die(
 ) {
     let now = time.elapsed_secs();
     for (entity, object, mut performer, mut player, mut transitions, mut walker, dying) in &mut creatures {
-        let dead = world.0.get(object.0).is_some_and(|o| o.dead);
+        let dead = world.0.creature_dead(object.0);
         let die = performer.clips.get(&DIE).copied();
         let dead_loop = performer.clips.get(&DEAD).copied();
         match (dying, dead) {
@@ -1220,7 +1220,7 @@ fn stance(
             }
         }
         let Some(o) = world.0.get(object.0) else { continue };
-        let fighting = o.state.get("combat_state").copied().unwrap_or(0) != 0 && !o.dead;
+        let fighting = o.state.get("combat_state").copied().unwrap_or(0) != 0 && !world.0.creature_dead(object.0);
         if fighting == performer.in_combat {
             continue;
         }
@@ -1328,7 +1328,7 @@ fn carry_out(
     for (object, mut performer, mut player, mut transitions, mut at, mut walker) in &mut creatures {
         // sf-creatures: the dead do nothing (their death is `die`'s); nor do a conversation's
         // participants (World.frozen), whose update the engine skips in dialogue mode.
-        if world.0.get(object.0).is_some_and(|o| o.dead) || world.0.frozen.contains(&object.0) {
+        if world.0.creature_dead(object.0) || world.0.frozen.contains(&object.0) {
             continue;
         }
         // S5: an attack under way goes on.
@@ -2105,7 +2105,7 @@ impl Attacking<'_> {
             .world
             .0
             .get(target)
-            .filter(|o| !o.dead)
+            .filter(|_| !self.world.0.creature_dead(target))
             .map(|o| Vec3::from_array(o.position))
         else {
             self.end(object, paragon_script::TARGET_DESTROYED, body);
@@ -2515,7 +2515,7 @@ impl Abilities<'_> {
         self.world
             .0
             .get(state.target)
-            .filter(|o| !o.dead)
+            .filter(|_| !self.world.0.creature_dead(state.target))
             .map(|o| Vec3::from_array(o.position))
     }
 

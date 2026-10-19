@@ -383,7 +383,7 @@ impl Functions<'_> {
 
     /// The engine's own work for a death effect (EFFECT_TYPE_DEATH, 7) its script left valid
     /// (the exe's 0x007A12E0, read by lib-agent-2): the target's health 0 (the exe's IsDead is
-    /// health at or below 0; Paragon's dead flag follows it), a deathblow it was in ended, and,
+    /// health at or below 0, which is all IsDead reads; there is no flag), a deathblow it was in ended, and,
     /// for a creature, its death handed to the host. What else the native side removes is not
     /// read: the scripts remove the effects they choose. A placeable's death and a ghost's the
     /// scripts send DEATH for themselves, so they are not handed on.
@@ -392,7 +392,10 @@ impl Functions<'_> {
         let Some(o) = self.world.get_mut(target) else { return };
         o.properties
             .insert((crate::combat::HEALTH, crate::combat::CURRENT), 0.0);
-        o.dead = true;
+        // A placeable's health is its state's (`properties::health_of`), so it reads dead too.
+        if o.kind == ObjectType::Placeable {
+            o.state.insert("health", 0);
+        }
         // The death effect's apply removes the creature's innate visual effects, its crust (the
         // exe's 0x007A12E0, lib-agent-2's reading; which of its three matchers it ANDs is
         // inferred): the host plays their cessation as they go from the list.
@@ -863,7 +866,7 @@ impl Functions<'_> {
                 else {
                     return Ok(());
                 };
-                let dying = o.dead || o.effects.iter().any(|e| e.duration_type == DURATION_DEATH);
+                let dying = self.world.is_dead(target) || o.effects.iter().any(|e| e.duration_type == DURATION_DEATH);
                 if duration_type == DURATION_INNATE && o.kind == ObjectType::Creature && dying {
                     return Ok(());
                 }
@@ -1890,7 +1893,7 @@ mod tests {
         let log = apply(&mut world, killer, victim, TYPE_DEATH, 3, 0.0);
         assert_eq!(log, ["33", "7", "42", "1", "0"]);
         let o = world.get(victim).unwrap();
-        assert!(o.dead && o.current.is_none() && o.commands.is_empty());
+        assert!(world.is_dead(victim) && o.current.is_none() && o.commands.is_empty());
         assert_eq!(o.state.get("immortal"), Some(&0));
         assert_eq!(
             crate::combat::property(o, crate::combat::HEALTH, crate::combat::CURRENT),
@@ -1919,7 +1922,7 @@ mod tests {
         let spared = creature(&mut world, "rejecter");
         apply(&mut world, killer, spared, TYPE_DEATH, 3, 0.0);
         let o = world.get(spared).unwrap();
-        assert!(!o.dead && o.effects.is_empty() && world.dying.is_empty());
+        assert!(!world.is_dead(spared) && o.effects.is_empty() && world.dying.is_empty());
     }
 
     /// SetIndividualImpactAOEEvent queues 1066 to OBJECT_SELF, to run the calling script within

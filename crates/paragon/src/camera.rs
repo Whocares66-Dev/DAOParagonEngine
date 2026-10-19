@@ -270,7 +270,7 @@ fn drive_leader(
         }
     }
     if let Some(object) = object {
-        if world.0.get(object.0).is_some_and(|o| o.dead) {
+        if world.0.creature_dead(object.0) {
             return;
         }
         if keys.any_just_pressed(keys_driving) {

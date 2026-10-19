@@ -240,7 +240,9 @@ pub fn set_selection(world: &mut World, o: u32) -> bool {
 /// (+0x7F9) and alive. Who is offered (the party's members) is the callers'.
 fn selectable(world: &World, o: u32) -> bool {
     world.get(o).is_some_and(|c| {
-        c.kind == ObjectType::Creature && !c.dead && c.state.get("controllable").copied().unwrap_or(1) != 0
+        c.kind == ObjectType::Creature
+            && !world.creature_dead(o)
+            && c.state.get("controllable").copied().unwrap_or(1) != 0
     })
 }
 
@@ -325,7 +327,7 @@ pub fn select_next(world: &mut World, step: i32) {
 pub fn select_all(world: &mut World) {
     let living: Vec<u32> = members_in_order(world)
         .into_iter()
-        .filter(|&o| world.get(o).is_some_and(|c| !c.dead))
+        .filter(|&o| world.get(o).is_some() && !world.creature_dead(o))
         .collect();
     let mut s = selection(world);
     if living.iter().all(|o| s.contains(o)) {
@@ -482,7 +484,7 @@ impl Functions<'_> {
                 let o = m.pop_object()?;
                 if is_creature(self.world, o) {
                     self.set_state(o, "controllable", 1);
-                    if self.world.get(o).is_some_and(|c| !c.dead) {
+                    if !self.world.creature_dead(o) {
                         set_selection(self.world, o);
                     }
                 }
@@ -904,7 +906,7 @@ mod tests {
         assert_eq!(call(&mut w, hero, 624, &[]), [O(stranger)]);
         call(&mut w, hero, 815, &[O(door)]);
         assert_eq!(call(&mut w, hero, 168, &[]), [O(a)]);
-        w.get_mut(b).unwrap().dead = true;
+        w.set_dead_for_test(b, true);
         call(&mut w, hero, 814, &[O(b), I(0)]);
         call(&mut w, hero, 815, &[O(b)]);
         assert_eq!(call(&mut w, hero, 168, &[]), [O(a)]);
@@ -1030,7 +1032,7 @@ mod tests {
         select(&mut w, hero, true);
         on_death(&mut w, hero);
         assert_eq!(selection(&w), [b]);
-        w.get_mut(b).unwrap().dead = true;
+        w.set_dead_for_test(b, true);
         on_death(&mut w, b);
         // The only one selected, dead: the next character alive (the hero) is selected.
         assert_eq!(controlled(&w), hero);

@@ -156,17 +156,53 @@ pub(crate) fn set(rows: &Rows, o: &mut Object, property: i32, kind: i32, value: 
         _ => return,
     }
     clamp_current(rows, o, property);
-    // The exe's IsDead is health at or below 0 (effects.rs, `apply_death_natively`), and Paragon's
-    // dead flag follows it: a dead creature given health above 0 (the scripts' resurrection,
-    // effect_resurrection_h's SetCurrentHealth, then EVENT_TYPE_RESURRECTION) is alive again.
-    // Without this the revived kept IsDead TRUE, module_core's CheckResurrection never held and
-    // the party stayed in combat (the Korcari Wilds, after Alistair and Jory fell).
-    if property == crate::combat::HEALTH
-        && kind == CURRENT
-        && o.dead
-        && o.properties.get(&(property, CURRENT)).is_some_and(|v| *v > 0.0)
-    {
-        o.dead = false;
+}
+
+/// What the object's slot +0x120 answers, the int under both GetHealth (`ScriptCommand` 233,
+/// 0x0065A1E0) and IsDead (237, 0x0065A3A0 into `CCObject::ForScript_IsDead` 0x00695300): read in
+/// the exe's disassembly. A creature's health current, truncated to an int (0.4 is 0); a
+/// placeable's health (+0x66C, as SetPlaceableHealth keeps it; 0 where none was set, inferred);
+/// a waypoint's slot answers 1; every other object, and no object, -1. A creature with no stored
+/// current has properties.gda's default (`get`), so it is not dead before anything sets it.
+pub fn health_of(world: &World, object: u32) -> i32 {
+    let Some(o) = world.get(object) else { return -1 };
+    match o.kind {
+        ObjectType::Creature => {
+            let rows = world.property_rows.clone().unwrap_or_default();
+            get(&rows, o, crate::combat::HEALTH, CURRENT) as i32
+        }
+        ObjectType::Placeable => o.state.get("health").copied().unwrap_or(0),
+        ObjectType::Waypoint => 1,
+        _ => -1,
+    }
+}
+
+impl World {
+    /// `GetHealth`'s answer for an object (`health_of`).
+    pub fn health_of(&self, object: u32) -> i32 {
+        health_of(self, object)
+    }
+
+    /// `IsDead` (0x0065A3A0 -> 0x00695300, read): the slot +0x120's health at or below 0, for an
+    /// object that exists, else FALSE. There is no dead flag; so a placeable with no health, an item
+    /// or a trigger answers dead too (-1), as the exe's does. Code that means a creature dead asks
+    /// `creature_dead`.
+    pub fn is_dead(&self, object: u32) -> bool {
+        self.get(object).is_some() && health_of(self, object) <= 0
+    }
+
+    /// For tests: the creature's health 0 (dead), or, with `false`, 5 (alive).
+    #[cfg(test)]
+    pub(crate) fn set_dead_for_test(&mut self, object: u32, dead: bool) {
+        if let Some(o) = self.get_mut(object) {
+            o.properties
+                .insert((crate::combat::HEALTH, CURRENT), if dead { 0.0 } else { 5.0 });
+        }
+    }
+
+    /// A creature that is dead (`is_dead`); false for any other object.
+    pub fn creature_dead(&self, object: u32) -> bool {
+        self.get(object).is_some_and(|o| o.kind == ObjectType::Creature) && health_of(self, object) <= 0
     }
 }
 
@@ -394,6 +430,7 @@ pub fn regenerate(f: &mut Functions<'_>, seconds: f32) {
         .collect();
     for id in world.ids() {
         let frozen = world.frozen.contains(&id);
+        let dead = world.creature_dead(id);
         let Some(o) = world.get_mut(id) else { continue };
         // A frozen object (a conversation's participant) neither regenerates nor ages its effects:
         // their end times move on with the clock.
@@ -405,7 +442,7 @@ pub fn regenerate(f: &mut Functions<'_>, seconds: f32) {
             }
             continue;
         }
-        if o.kind != ObjectType::Creature || o.dead {
+        if o.kind != ObjectType::Creature || dead {
             continue;
         }
         let in_combat = o.state.get("combat_state").copied().unwrap_or(0) != 0;
@@ -599,9 +636,9 @@ mod tests {
         regenerate(&mut w, 4.0);
         assert_eq!(get(&rows, w.get(c).unwrap(), 7, CURRENT), 16.0);
         // The dead do not.
-        w.get_mut(c).unwrap().dead = true;
+        w.set_dead_for_test(c, true);
         regenerate(&mut w, 10.0);
-        assert_eq!(get(&rows, w.get(c).unwrap(), 7, CURRENT), 16.0);
+        assert_eq!(get(&rows, w.get(c).unwrap(), 7, CURRENT), 0.0);
     }
 
     #[test]
@@ -830,26 +867,29 @@ mod tests {
         assert_eq!(modifier(&w, 11), 23.0);
     }
 
-    /// Resurrection as the scripts make it: health set above 0 on a dead creature brings it back
-    /// (IsDead is health at or below 0); setting a living one's health to 0 does not kill it, the
-    /// death effect does.
+    /// The derived model: IsDead is health at or below 0 (0x00695300), so health set above 0 on a
+    /// dead creature (the scripts' resurrection) brings it back with nothing to clear, health set
+    /// to 0 reads dead at once, and a base change leaves a dead creature's current at 0.
     #[test]
     fn health_above_zero_brings_the_dead_back() {
         let rows = rows();
         let mut w = World::default();
+        w.property_rows = Some(Arc::new(rows.clone()));
         let c = w.add(ObjectType::Creature, "c", "c", 0, [0.0; 3]);
         let o = w.get_mut(c).unwrap();
         o.properties.insert((7, BASE), 100.0);
         o.properties.insert((7, CURRENT), 0.0);
-        o.dead = true;
-        set(&rows, o, 7, CURRENT, 25.0);
-        assert!(!o.dead);
-        assert_eq!(get(&rows, o, 7, CURRENT), 25.0);
-        set(&rows, o, 7, CURRENT, 0.0);
-        assert!(!o.dead);
+        assert!(w.is_dead(c));
+        set(&rows, w.get_mut(c).unwrap(), 7, CURRENT, 25.0);
+        assert!(!w.is_dead(c));
+        assert_eq!(w.health_of(c), 25);
+        set(&rows, w.get_mut(c).unwrap(), 7, CURRENT, 0.0);
+        assert!(w.is_dead(c));
         // A base change on the dead does not revive them.
-        o.dead = true;
-        set(&rows, o, 7, BASE, 120.0);
-        assert!(o.dead);
+        set(&rows, w.get_mut(c).unwrap(), 7, BASE, 120.0);
+        assert!(w.is_dead(c));
+        // Under 1 truncates to 0: dead.
+        set(&rows, w.get_mut(c).unwrap(), 7, CURRENT, 0.4);
+        assert!(w.is_dead(c));
     }
 }

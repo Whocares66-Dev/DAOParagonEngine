@@ -82,6 +82,6 @@ pub use party::{
 pub use perception::{APPEAR, DEFAULT_RANGE, DISAPPEAR, EYE_HEIGHT, HERO_RANGE, KEEP_RANGE, perceive};
 pub use perception::{blocks_sight, perceive_with};
 pub use plots::{FIRST_DEFINED, GET_PLOT, PlotData, PlotFlagData, SET_PLOT};
-pub use properties::{property, regenerate};
+pub use properties::{health_of, property, regenerate};
 pub use value::{Engine, Kind, OBJECT_INVALID, Value};
 pub use world::{Locals, Object, ObjectType, World};

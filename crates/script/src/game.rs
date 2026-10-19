@@ -251,7 +251,10 @@ impl Functions<'_> {
             176 => m.push(Value::Int((self.world.now * 1000.0) as i32)),
             237 => {
                 let o = m.pop_object()?;
-                m.push(Value::Int(self.world.get(o).is_some_and(|o| o.dead).into()));
+                // IsDead (0x0065A3A0 -> 0x00695300): the slot +0x120's health, GetHealth's, at or
+                // below 0; an invalid object, 0. There is no dead flag.
+                self.property_rows();
+                m.push(Value::Int(self.world.is_dead(o).into()));
             }
             742 => {
                 // GetPlotResRef: the plot's resref; "" for a plot not known (wrappers_h then

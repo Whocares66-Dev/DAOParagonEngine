@@ -191,7 +191,7 @@ impl Functions<'_> {
                 o.area == l.area
                     && o.active
                     && o.kind.bit() & kind != 0
-                    && !(exclude_dead && o.dead)
+                    && !(exclude_dead && self.world.creature_dead(id))
                     && in_shape(o.position, shape, l, a, b)
             })
         });
@@ -280,7 +280,7 @@ impl Functions<'_> {
                     d2(at, o.position),
                     id,
                     o.position,
-                    !o.dead,
+                    !self.world.creature_dead(id),
                     crate::combat::hostile_to(self.world, creator, id),
                 )
             })
@@ -768,7 +768,7 @@ impl Functions<'_> {
                 let safe = self.world.get(l.area).is_some_and(|a| a.kind == ObjectType::Area)
                     && !self.world.ids().into_iter().filter_map(|o| self.world.get(o)).any(|o| {
                         o.kind == ObjectType::Creature
-                            && !o.dead
+                            && !self.world.creature_dead(o.id)
                             && o.area == l.area
                             && (o.position[0] - l.position[0]).hypot(o.position[1] - l.position[1]) < PERSONAL_SPACE
                     });
@@ -1279,7 +1279,7 @@ mod tests {
         let north = world.add(ObjectType::Creature, "n", "n", area, [0.0, 4.0, 0.0]);
         let far = world.add(ObjectType::Creature, "f", "f", area, [0.0, -20.0, 0.0]);
         let thing = world.add(ObjectType::Placeable, "p", "p", area, [1.0, 0.0, 0.0]);
-        world.get_mut(north).unwrap().dead = true;
+        world.set_dead_for_test(north, true);
         let shape = |shape, a, b, dead| {
             vec![
                 int(dead),
@@ -1762,7 +1762,7 @@ mod tests {
         let got = run(&mut world, c, ops.clone());
         assert_eq!(got, [Value::Int(0), Value::Int(1), Value::Int(0)]);
         // A dead one does not take the place.
-        world.get_mut(c).unwrap().dead = true;
+        world.set_dead_for_test(c, true);
         let got = run(&mut world, c, ops);
         assert_eq!(got, [Value::Int(1), Value::Int(1), Value::Int(0)]);
     }

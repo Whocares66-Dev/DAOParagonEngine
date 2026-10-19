@@ -134,7 +134,7 @@ pub fn in_striking_reach(f: &Functions<'_>, attacker: u32, target: u32) -> bool 
 /// deathblow; with none set it fails (−1). A deathblow answers −2 (cleared): the scripts have put
 /// `CommandDeathBlow` in front, which clears the attack.
 pub fn attack_pending(f: &mut Functions<'_>, attacker: u32, target: u32) -> Result<Swing, i32> {
-    if !f.world.get(target).is_some_and(|o| !o.dead) {
+    if f.world.get(target).is_none() || f.world.creature_dead(target) {
         return Err(TARGET_DESTROYED);
     }
     // The attacker's InStrikingReach (the swing's first-run test, in order after the target's
@@ -420,7 +420,7 @@ mod tests {
         let (mut world, mut scripts, attacker, target) = fight(RESULT_DEATHBLOW, 0);
         assert_eq!(pending(&mut world, &mut scripts, attacker, target), Err(CLEARED));
         let (mut world, mut scripts, attacker, target) = fight(1, 0);
-        world.get_mut(target).unwrap().dead = true;
+        world.set_dead_for_test(target, true);
         assert_eq!(
             pending(&mut world, &mut scripts, attacker, target),
             Err(TARGET_DESTROYED)

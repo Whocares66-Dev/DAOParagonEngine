@@ -113,7 +113,6 @@ pub struct Object {
     pub previous: Option<CommandData>,
     /// What `SetCommandResult` last set.
     pub command_result: i32,
-    pub dead: bool,
     /// Its row of apr_base (a creature's appearance), 0 for none.
     pub appearance: i32,
     /// Its state by name (group, team, combat state, rank, ...: creature.rs), the template's
@@ -365,7 +364,6 @@ impl World {
                 current: None,
                 previous: None,
                 command_result: 0,
-                dead: false,
                 appearance: 0,
                 state: HashMap::new(),
                 roam: None,
