@@ -1040,10 +1040,12 @@ impl Functions<'_> {
             // PlayAdditiveAnimation(object, animation, bForceRestart): the animation row asked of the
             // creature for the host to play over what it does (the hit reaction's 103, an override
             // layer: lib-agent-2, anim2-hits).
+            // The first argument is on top, as for every command (rules_core 0x678e pushes 0, 103,
+            // then the target).
             196 => {
-                let _restart = m.pop_int()?;
-                let row = m.pop_int()?;
                 let o = m.pop_object()?;
+                let row = m.pop_int()?;
+                let _restart = m.pop_int()?;
                 self.world.additive_animations.push((o, row));
             }
             // Combat not played yet: its arguments taken, nothing done. SetBodybagDecayDelay.
@@ -1329,6 +1331,10 @@ pub(crate) mod tests {
     fn appearance_gender_race_gore_and_death_effect() {
         let mut w = World::default();
         let c = creature(&mut w);
+        // PlayAdditiveAnimation(oTarget, 103, FALSE), as effect_damage_h calls it on a hit.
+        assert!(call(&mut w, c, 196, &[O(c), I(103), I(0)]).is_empty());
+        assert_eq!(w.additive_animations, [(c, 103)]);
+        w.additive_animations.clear();
         let area = w.get(c).unwrap().area;
         let p = w.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
         let wp = w.add(ObjectType::Waypoint, "w", "w", area, [0.0; 3]);
