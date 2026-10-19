@@ -5,7 +5,10 @@ Remote Protocol methods (`paragon/*`, crates/paragon/src/remote.rs) over HTTP on
     .mcp.json: "paragon": {"command": "python", "args": ["tools/paragon_mcp.py"]}
 
 The executable is target/debug/paragon.exe beside this folder unless PARAGON_EXE says otherwise;
-it is built with `tools/build.ps1 build -p paragon --features remote`.
+it is built with `tools/build.ps1 build -p paragon --features remote`. A launch may name another
+(`exe`, or a worktree's `worktree`) and another `port`, and gives the game a name (`instance`,
+"main" by default): several run at once, each tool takes `instance` (the one launched last when
+it is left out), and each is quit through its own remote (#85).
 """
 
 import base64
@@ -19,16 +22,25 @@ import urllib.request
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXE = os.environ.get("PARAGON_EXE", os.path.join(ROOT, "target", "debug", "paragon.exe"))
 PORT = int(os.environ.get("PARAGON_REMOTE_PORT", "15702"))
-SHOTS = os.path.join(ROOT, "scratch", "shots")
 
-state = {"process": None, "id": 0}
+# The games this server started, by name: {"process", "port", "exe", "root"}; "last" the name
+# a tool without `instance` goes to.
+state = {"games": {}, "last": None, "id": 0}
 
 
-def rpc(method, params=None, timeout=10.0):
+def game(args):
+    """The game a tool's `instance` names (the last launched where it names none)."""
+    name = (args or {}).get("instance") or state["last"]
+    if name not in state["games"]:
+        raise RuntimeError(f"no Paragon {name!r} started here; launched: {sorted(state['games'])}")
+    return state["games"][name]
+
+
+def rpc(method, params=None, timeout=10.0, port=PORT):
     state["id"] += 1
     body = json.dumps({"jsonrpc": "2.0", "id": state["id"], "method": method, "params": params}).encode()
     request = urllib.request.Request(
-        f"http://127.0.0.1:{PORT}", data=body, headers={"Content-Type": "application/json"}
+        f"http://127.0.0.1:{port}", data=body, headers={"Content-Type": "application/json"}
     )
     with urllib.request.urlopen(request, timeout=timeout) as answer:
         reply = json.loads(answer.read())
@@ -49,56 +61,73 @@ def has_remote(exe):
 
 
 def launch(args):
-    if state["process"] and state["process"].poll() is None:
-        return {"launched": False, "why": "Paragon already runs", "pid": state["process"].pid}
-    if not has_remote(EXE):
+    name = args.get("instance") or "main"
+    running = state["games"].get(name)
+    if running and running["process"].poll() is None:
+        return {"launched": False, "why": f"Paragon {name!r} already runs", "pid": running["process"].pid}
+    exe = args.get("exe") or (
+        os.path.join(args["worktree"], "target", "debug", "paragon.exe") if args.get("worktree") else EXE
+    )
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(exe))))
+    port = int(args.get("port") or PORT)
+    if any(g["port"] == port and g["process"].poll() is None for g in state["games"].values()):
+        return {"launched": False, "why": f"another Paragon started here uses port {port}"}
+    if not has_remote(exe):
         return {
             "launched": False,
-            "why": f"{EXE} has no remote control (built without the feature, e.g. by tools/check.ps1): "
+            "why": f"{exe} has no remote control (built without the feature, e.g. by tools/check.ps1): "
             'build it with .\\tools\\build.ps1 build -p paragon --features remote (or "gui,remote")',
         }
     # Another session's game may answer on the port: refuse rather than start a second game there,
     # whose quit would then reach the other one.
     try:
-        status = rpc("paragon/status", timeout=1.5)
-        return {"launched": False, "why": f"a Paragon not started here already answers on {PORT}", "status": status}
+        status = rpc("paragon/status", timeout=1.5, port=port)
+        return {"launched": False, "why": f"a Paragon not started here already answers on {port}", "status": status}
     except Exception:
         pass
     env = dict(os.environ)
-    env["PARAGON_REMOTE"] = str(PORT)
+    env["PARAGON_REMOTE"] = str(port)
     for key, value in (args.get("env") or {}).items():
         env[key] = str(value)
     if args.get("path"):
         env["PARAGON_PATH"] = args["path"]
-    log = open(os.path.join(ROOT, "scratch", "paragon_remote.log"), "w", encoding="utf-8")
+    log_name = "paragon_remote.log" if name == "main" else f"paragon_remote_{name}.log"
+    os.makedirs(os.path.join(root, "scratch"), exist_ok=True)
+    log_path = os.path.join(root, "scratch", log_name)
+    log = open(log_path, "w", encoding="utf-8")
     # Above normal, so the window never inherits the builds' BelowNormal (tools/env.ps1) and lags
     # behind rustc (the user, 2026-10-19).
     flags = getattr(subprocess, "ABOVE_NORMAL_PRIORITY_CLASS", 0)
-    state["process"] = subprocess.Popen(
-        [EXE, args.get("area", "bhm100ar_tower_level_1")],
-        cwd=ROOT,
+    process = subprocess.Popen(
+        [exe, args.get("area", "bhm100ar_tower_level_1")],
+        cwd=root,
         env=env,
         stdout=log,
         stderr=subprocess.STDOUT,
         creationflags=flags,
     )
+    g = {"process": process, "port": port, "exe": exe, "root": root}
+    state["games"][name] = g
+    state["last"] = name
     deadline = time.time() + float(args.get("waitSeconds", 120))
     while time.time() < deadline:
-        if state["process"].poll() is not None:
-            return {"launched": False, "why": "Paragon exited; see scratch/paragon_remote.log"}
+        if process.poll() is not None:
+            return {"launched": False, "why": f"Paragon exited; see {log_path}"}
         try:
-            return {"launched": True, "pid": state["process"].pid, "status": rpc("paragon/status", timeout=2.0)}
+            status = rpc("paragon/status", timeout=2.0, port=port)
+            return {"launched": True, "instance": name, "pid": process.pid, "port": port, "log": log_path, "status": status}
         except Exception:
             time.sleep(1.0)
     # This launch's own window, which nothing could drive, is not left running.
-    stop(state["process"])
+    stop(g)
     return {"launched": False, "why": "no answer from the remote control in time; the window was closed"}
 
 
-def stop(p):
-    """This launcher's own Paragon ended: asked through the remote first, then terminated."""
+def stop(g):
+    """A Paragon this server started ended: asked through its own remote first, then terminated."""
+    p = g["process"]
     try:
-        rpc("paragon/quit", timeout=2.0)
+        rpc("paragon/quit", timeout=2.0, port=g["port"])
         p.wait(10)
         return
     except Exception:
@@ -110,20 +139,38 @@ def stop(p):
         p.kill()
 
 
-def quit_(_args):
-    p = state["process"]
-    if not p or p.poll() is not None:
+def quit_(args):
+    g = game(args)
+    if g["process"].poll() is not None:
         return {"quit": False, "why": "Paragon is not running"}
-    stop(p)
+    stop(g)
     return {"quit": True}
 
 
+def quit_all():
+    for g in state["games"].values():
+        if g["process"].poll() is None:
+            stop(g)
+
+
+def instances(_args):
+    return {
+        "last": state["last"],
+        "instances": {
+            n: {"pid": g["process"].pid, "port": g["port"], "exe": g["exe"], "running": g["process"].poll() is None}
+            for n, g in state["games"].items()
+        },
+    }
+
+
 def screenshot(args):
-    os.makedirs(SHOTS, exist_ok=True)
-    path = args.get("path") or os.path.join(SHOTS, f"remote_{int(time.time() * 1000)}.png")
+    g = game(args)
+    shots = os.path.join(g["root"], "scratch", "shots")
+    os.makedirs(shots, exist_ok=True)
+    path = args.get("path") or os.path.join(shots, f"remote_{int(time.time() * 1000)}.png")
     if os.path.exists(path):
         os.remove(path)
-    rpc("paragon/screenshot", {"path": path})
+    rpc("paragon/screenshot", {"path": path}, port=g["port"])
     deadline = time.time() + 15
     while time.time() < deadline:
         if os.path.exists(path) and os.path.getsize(path) > 0:
@@ -134,7 +181,12 @@ def screenshot(args):
 
 
 def forward(method):
-    return lambda args: rpc(method, args or None)
+    def call(args):
+        g = game(args)
+        params = {k: v for k, v in (args or {}).items() if k != "instance"}
+        return rpc(method, params or None, port=g["port"])
+
+    return call
 
 
 TOOLS = {
@@ -142,10 +194,21 @@ TOOLS = {
         launch,
         "Start Paragon (built with --features remote) on an area, with its remote control on. "
         "area: an area or level (default bhm100ar_tower_level_1); path: vanilla|enhanced; env: more "
-        "PARAGON_* switches; waitSeconds.",
-        {"area": "string", "path": "string", "env": "object", "waitSeconds": "number"},
+        "PARAGON_* switches; waitSeconds; exe, or worktree (its target/debug/paragon.exe), for another "
+        "build; port (default 15702; refused if anything answers there); instance, its name (default "
+        "main), which the other tools take to choose among several.",
+        {
+            "area": "string",
+            "path": "string",
+            "env": "object",
+            "waitSeconds": "number",
+            "exe": "string",
+            "worktree": "string",
+            "port": "number",
+        },
     ),
-    "paragon_quit": (quit_, "Close the Paragon this server started.", {}),
+    "paragon_quit": (quit_, "Close a Paragon this server started (instance, or the last launched).", {}),
+    "paragon_instances": (instances, "The Paragons this server started: name, pid, port, exe, running.", {}),
     "paragon_status": (forward("paragon/status"), "Seconds run, paused, the area, whether a conversation plays.", {}),
     "paragon_screenshot": (
         screenshot,
@@ -241,6 +304,8 @@ TOOLS = {
 
 
 def schema(fields):
+    # Every tool takes the game it goes to.
+    fields = {"instance": "string", **fields}
     return {"type": "object", "properties": {k: {"type": v} for k, v in fields.items()}}
 
 
@@ -294,7 +359,7 @@ def main():
         if reply is not None:
             sys.stdout.write(json.dumps(reply) + "\n")
             sys.stdout.flush()
-    quit_({})
+    quit_all()
 
 
 if __name__ == "__main__":
