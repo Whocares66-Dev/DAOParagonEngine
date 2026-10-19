@@ -98,6 +98,9 @@ struct Pose {
     distance: f32,
     z: f32,
     x: f32,
+    /// LightXAdjust, LightYAdjust, LightZAdjust: where the light is from the head, in the camera's right, back and up
+    /// (inferred: the columns are not read in the exe; the default row is a light from the camera's side, mostly behind it).
+    light: Vec3,
 }
 
 impl Pose {
@@ -107,6 +110,7 @@ impl Pose {
         distance: 0.675,
         z: 0.038,
         x: 0.007,
+        light: Vec3::new(-5.0, 80.0, 5.0),
     };
 }
 
@@ -154,6 +158,11 @@ fn row_of(install: &daolib_sys::Index, tag: &str, appearance: i32) -> (Pose, Opt
             distance: pick("CameraDistance", d.distance),
             z: pick("CameraZAdjust", d.z),
             x: pick("CameraXAdjust", d.x),
+            light: Vec3::new(
+                pick("LightXAdjust", d.light.x),
+                pick("LightYAdjust", d.light.y),
+                pick("LightZAdjust", d.light.z),
+            ),
         },
         overridden,
     )
@@ -386,25 +395,20 @@ fn make(
     let tag = world.0.get(member).map_or_else(String::new, |o| o.tag.clone());
     let appearance = world.0.get(member).map_or(0, |o| o.appearance);
     let (pose, _) = row_of(&install.0, &tag, appearance);
-    let Some(Aim {
-        target,
-        direction,
-        up,
-        distance,
-    }) = aim(root, &pose, &children, &named, &transforms)
-    else {
+    let Some(a) = aim(root, &pose, &children, &named, &transforms) else {
         // No head found: the figure is not built yet.
         return;
     };
-    studio.queue.remove(0);
-    // The figure is on the camera's layer too, and its character materials are lit by the portrait's light.
-    let mut saved = Vec::new();
-    let a = Aim {
+    let Aim {
         target,
         direction,
         up,
         distance,
-    };
+        ..
+    } = a;
+    studio.queue.remove(0);
+    // The figure is on the camera's layer too, and its character materials are lit by the portrait's light.
+    let mut saved = Vec::new();
     dress(
         &mut commands,
         root,
@@ -510,11 +514,11 @@ fn dress(
 }
 
 /// The portrait's light on a character material: no room probe, no lamps, a soft ambient and a key light from the
-/// camera's side and above. (Inferred: the engine's rig is a scene of its own, `portrait_lightrig`, whose values are
-/// not read; the table's light columns are not used.)
+/// camera's side: the row's light columns give where it is from the head. (Inferred: the engine's rig is a scene of its
+/// own, `portrait_lightrig`, whose values are not read.)
 fn light(params: &mut DaoCharacterParams, aim: &Aim) {
     params.ambient = Vec4::new(0.42, 0.40, 0.38, params.ambient.w);
-    let travels = (-aim.direction - aim.up * 0.45).normalize_or_zero();
+    let travels = -aim.to_light;
     params.sun_direction = travels.extend(1.0);
     params.sun_color = Vec4::new(0.95, 0.90, 0.85, 1.0);
     params.misc.z = 0.0;
@@ -530,6 +534,8 @@ struct Aim {
     direction: Vec3,
     up: Vec3,
     distance: f32,
+    /// The way to the light from the head.
+    to_light: Vec3,
 }
 
 fn aim(
@@ -586,5 +592,7 @@ fn aim(
         direction,
         up,
         distance: env_f32("PARAGON_PORTRAIT_DISTANCE", pose.distance * 3.0),
+        to_light: (direction * pose.light.y + camera_right * pose.light.x + camera_up * pose.light.z)
+            .normalize_or_zero(),
     })
 }

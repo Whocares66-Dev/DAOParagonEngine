@@ -366,6 +366,7 @@ fn refresh_tree(
                     name: name.clone(),
                     icon,
                     columns,
+                    cooling: 0.0,
                 },
             );
         }
@@ -382,10 +383,31 @@ fn refresh_tree(
             *slot = 0;
         }
     }
+    // How much of its cooldown each ability has left (0 ready, (0,1] cooling), against the row's Cooldown seconds.
+    let now = w.now;
+    let cooling = |ability: i32, total: f32| -> f32 {
+        let left = w.get(controlled).map_or(0.0, |o| {
+            o.creature
+                .cooldowns
+                .iter()
+                .filter(|((a, _), _)| *a == ability)
+                .map(|(_, end)| (end - now).max(0.0))
+                .fold(0.0, f64::max)
+        });
+        if left <= 0.0 {
+            0.0
+        } else {
+            (left as f32 / total.max(left as f32).max(0.001)).clamp(0.001, 1.0)
+        }
+    };
     tree.slots = layout
         .0
         .iter()
-        .map(|id| cache.get(id).cloned().unwrap_or_default())
+        .map(|id| {
+            let mut slot = cache.get(id).cloned().unwrap_or_default();
+            slot.cooling = cooling(slot.ability, slot.columns.get("Cooldown").copied().unwrap_or(0.0));
+            slot
+        })
         .collect();
 }
 
@@ -401,6 +423,8 @@ struct Hook {
     calls: Arc<Mutex<Vec<String>>>,
     messages: Arc<Mutex<Vec<String>>>,
     movie: String,
+    /// `dialog_tags` (table 143): DialogTag, MarkupTag, in row order.
+    tags: Vec<(String, String)>,
 }
 
 impl Hook {
@@ -442,7 +466,10 @@ impl Host for Hook {
             }
             // The markup the designers wrote (`<header>`, `<b>`...) turned into what a text field takes: left as it is,
             // the text fields' own HTML takes it.
-            "ReplaceDesignerTags" => Some(ExternalValue::String(args.to_owned()).into()),
+            "ReplaceDesignerTags" => {
+                let text = self.tree.lock().unwrap().replace_designer_tags(args, &self.tags);
+                Some(ExternalValue::String(text).into())
+            }
             // "<decimals> <number>": the number with that many decimals; what is not a number is 0.
             "FormatFloat" => {
                 let (decimals, number) = args.split_once(' ').unwrap_or(("0", args));
@@ -663,6 +690,21 @@ fn drive(
                     calls: calls.0.clone(),
                     messages: messages.0.clone(),
                     movie: movie.name.clone(),
+                    tags: index
+                        .worksheet_rows(143)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|row| {
+                            let cell = |c: &str| {
+                                index
+                                    .worksheet_cell(143, row, c)
+                                    .ok()
+                                    .and_then(|c| c.text().map(str::to_owned))
+                                    .unwrap_or_default()
+                            };
+                            (cell("DialogTag"), cell("MarkupTag"))
+                        })
+                        .collect(),
                 };
                 // As the engine makes a view (lib-agent-2): the view is the window's, NoScale, centred; the movie is told its
                 // authored size (`_root.OriginalStageWidth`, from its header); the layouts are made against the window.

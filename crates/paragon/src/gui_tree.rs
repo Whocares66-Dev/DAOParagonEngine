@@ -28,6 +28,8 @@ pub struct Slot {
     pub icon: String,
     /// The row's columns the interface reads, by their names in abi_base.
     pub columns: HashMap<&'static str, f32>,
+    /// What is left of its cooldown, 0 ready and (0,1] cooling (`CooldownPercentage`).
+    pub cooling: f32,
 }
 
 #[derive(Default)]
@@ -127,6 +129,62 @@ impl Tree {
         }
     }
 
+    /// ReplaceDesignerTags (0x0051F110, lib-agent-2's reading): first a plain replace-all of each row of `dialog_tags` (table
+    /// 143: DialogTag to MarkupTag) in row order, then each `<Name/>` the engine knows (the hero's names, the keys as bound)
+    /// by its text; any other tag is left. A replacement is rescanned from the next character.
+    pub fn replace_designer_tags(&self, text: &str, rows: &[(String, String)]) -> String {
+        let mut text = text.to_owned();
+        for (from, to) in rows {
+            if !from.is_empty() {
+                text = text.replace(from.as_str(), to);
+            }
+        }
+        let mut at = 0;
+        while let Some(open) = text[at..].find('<').map(|i| i + at) {
+            let Some(close) = text[open..].find('>').map(|i| i + open) else {
+                break;
+            };
+            match self.designer_token(&text[open..=close]) {
+                Some(value) => text.replace_range(open..=close, &value),
+                None => {}
+            }
+            at = open + text[open..].chars().next().map_or(1, char::len_utf8);
+        }
+        text
+    }
+
+    /// What one `<Name/>` stands for, if the engine knows it.
+    fn designer_token(&self, tag: &str) -> Option<String> {
+        let name = tag.strip_prefix('<')?.strip_suffix("/>")?;
+        let full = self
+            .members
+            .iter()
+            .find(|m| m.id == self.hero)
+            .map_or_else(String::new, |m| m.name.clone());
+        let key = |action: &str| self.get(&format!("InputMappings.Mappings.{action}.PrimaryMappedKey"));
+        let action = match name {
+            "FirstName" => return Some(full.split_whitespace().next().unwrap_or("").to_owned()),
+            "LastName" => return Some(full.split_whitespace().skip(1).collect::<Vec<_>>().join(" ")),
+            "FullName" => return Some(full),
+            "DogName" => return Some(String::new()),
+            "InventoryKey" => "ToggleInventory",
+            "JournalKey" => "ToggleJournal",
+            "PauseKey" => "TogglePause",
+            "TacticsKey" => "ToggleTactics",
+            "AreaMapKey" => "ToggleMap",
+            "MainMenuKey" => "ToggleMainMenu",
+            "CharacterRecordKey" => "ToggleCharacterRecord",
+            "SkillsKey" => "ToggleSkills",
+            "PartySelectKey" => "ToggleFullPartySelect",
+            "HoldPositionsKey" => "ToggleHoldParty",
+            "SwapWeaponsKey" => "SwapWeaponSets",
+            "LeftClickDefault" | "LeftClickingDefault" => return Some("left-clicking".into()),
+            "RightClickDefault" | "RightClickingDefault" => return Some("right-clicking".into()),
+            _ => return None,
+        };
+        key(action)
+    }
+
     /// How many members a list has (`GetNumMembers`).
     pub fn count(&self, path: &str) -> usize {
         match path {
@@ -202,9 +260,8 @@ impl Tree {
             ["AbilityTemplate", "Cost"] => column("Cost"),
             ["AbilityTemplate", "CostUpkeep"] => column("CostUpkeep"),
             ["AbilityTemplate", "Cooldown"] => column("Cooldown"),
-            ["IsError"] | ["IsWarning"] | ["PendingActivation"] | ["Error"] | ["Status"] | ["CooldownPercentage"] => {
-                Some("0".into())
-            }
+            ["IsError"] | ["IsWarning"] | ["PendingActivation"] | ["Error"] | ["Status"] => Some("0".into()),
+            ["CooldownPercentage"] => Some(number(s.cooling)),
             ["ItemIcon"] => Some(s.icon.clone()),
             ["SourceItem"] => Some("-1".into()),
             _ => None,
@@ -246,6 +303,23 @@ mod tests {
         // A member that is not there answers nothing, so the interface hides it.
         assert_eq!(t.get("Party.Members.1"), None);
         assert_eq!(t.count("Party.Members"), 1);
+    }
+
+    #[test]
+    fn designer_tags_as_the_engine_does() {
+        let t = tree();
+        let rows = vec![
+            ("<emp>".to_owned(), "<b>".to_owned()),
+            ("</emp>".to_owned(), "</b>".to_owned()),
+        ];
+        assert_eq!(
+            t.replace_designer_tags("a <emp>b</emp> <font size='14'>c</font>", &rows),
+            "a <b>b</b> <font size='14'>c</font>"
+        );
+        assert_eq!(
+            t.replace_designer_tags("<InventoryKey/> and <Nope/> <", &rows),
+            "I and <Nope/> <"
+        );
     }
 
     #[test]

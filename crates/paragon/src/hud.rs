@@ -148,14 +148,14 @@ fn value(o: &paragon_script::Object, property: i32, kind: i32) -> Option<f32> {
     o.properties.get(&(property, kind)).copied()
 }
 
-/// The hero's active talents and spells, in its order: each ability's id, its name, and whether it
-/// targets its user.
+/// The controlled creature's active talents and spells, in its order: each ability's id, its name, and whether it
+/// targets its user. Nobody controlled: none.
 pub fn quickbar(
     install: &daolib_sys::Index,
     talks: &crate::dialogue::Talks,
     world: &ScriptWorld,
 ) -> Vec<(i32, String, bool)> {
-    let Some(hero) = world.0.get(world.0.hero()) else {
+    let Some(hero) = world.0.get(paragon_script::controlled(&world.0)) else {
         return Vec::new();
     };
     let mut abilities: Vec<i32> = hero.abilities.iter().copied().collect();
@@ -203,7 +203,7 @@ pub fn pick(
     else {
         return;
     };
-    let hero = world.0.hero();
+    let hero = paragon_script::controlled(&world.0);
     let hit = creatures
         .iter()
         .filter(|(o, _, v)| o.0 != hero && **v != Visibility::Hidden)
@@ -263,10 +263,15 @@ fn quickbar_keys(
     use_ability(&mut world, ability, &name, on_self, selected.0);
 }
 
-/// The hero uses an ability, on itself or on the creature selected, as a click on the quickbar does in the game: what the
-/// hero was doing cleared, then USE_ABILITY.
+/// The controlled creature uses an ability, on itself or on the creature selected, as a click on the quickbar does in the
+/// game: what it was doing cleared, then USE_ABILITY.
 pub fn use_ability(world: &mut ScriptWorld, ability: i32, name: &str, on_self: bool, selected: Option<u32>) {
-    let hero = world.0.hero();
+    // The user is the controlled creature (the selection's first), as the quickbar's click acts for it.
+    let hero = paragon_script::controlled(&world.0);
+    if world.0.get(hero).is_none() {
+        info!("{name}: nobody is controlled");
+        return;
+    }
     let target = if on_self { Some(hero) } else { selected };
     let Some(target) = target.filter(|t| world.0.get(*t).is_some() && !world.0.creature_dead(*t)) else {
         info!("{name}: nothing selected");
