@@ -150,6 +150,9 @@ fn with_states(world: &World, states: &[i32]) -> Vec<u32> {
 
 /// script.ldf's `EVENT_TYPE_ON_SELECT`.
 pub const ON_SELECT: i32 = 89;
+/// The party's group id (party+0x1E4, what a creature added to the active party takes): GROUP_PC,
+/// 0, from CCParty's constructor (0x0063A3C0), never changed.
+const PARTY_GROUP: i32 = 0;
 /// `CSERVERAIMASTER_AI_LEVEL_*` given on a switch: very high for the controlled, high in a fight,
 /// normal for a party member.
 const AI_CONTROLLED: i32 = 4;
@@ -357,6 +360,28 @@ pub fn set_party_ai(world: &mut World, o: u32, on: bool) {
 }
 
 impl Functions<'_> {
+    /// A creature added to the active party takes the party's group (read: ForScript_ADDTOPARTY
+    /// 0x0063B9A0, for states 1 and 7, calls 0x00637560, which calls the creature's SetGroupId
+    /// (vtable +0x170, CCCreature 0x006B8450) with party+0x1E4, the party's group id: 0, GROUP_PC,
+    /// set by CCParty's constructor 0x0063A3C0 and never written again; lib-agent-2's reading,
+    /// 2026-10-18, lib-agent-2-party-group.md). A creature already in the active party is skipped
+    /// (the join's own test of the lists at +0x234 and +0x260), so a script's later SetGroupId on
+    /// a member stands; leaving the party (0x006377E0) leaves the group as it is. A plot
+    /// follower such as Alistair (template GroupId 3; WR_SetFollowerState gives GROUP_FRIENDLY
+    /// to every state but ACTIVE, and joins no SetGroupId) so becomes the hero's group, hostile
+    /// to what the party is hostile to: left in GROUP_FRIENDLY, wolves (group 4, hostile to
+    /// GROUP_PC only) were no enemies of his and his AI only waited (#68).
+    fn join_party_group(&mut self, o: u32) {
+        let old = crate::perception::group(self.world, o);
+        if old == PARTY_GROUP {
+            return;
+        }
+        if let Some(c) = self.world.get_mut(o) {
+            c.state.insert("group", PARTY_GROUP);
+        }
+        crate::perception::group_changed(self.world, o, old);
+    }
+
     /// SetFollowerState (706, 0x0065E6E0 to the switch 0x0063B9A0, DAOLib dev/PARTY.md): INVALID
     /// (0) takes it out of the active party and the pool, its follower-map entry erased (not the
     /// hero, nor the active party's sole member: 0x006377E0 and 0x0063B8B0 refuse); ACTIVE (1)
@@ -386,10 +411,13 @@ impl Functions<'_> {
             if !was_in_pool {
                 renew_follower_entry(self.world, o);
             }
-            if matches!(state, ACTIVE | LOCKED_ACTIVE)
-                && let Some(c) = self.world.get_mut(o)
-            {
-                c.active = true;
+            if matches!(state, ACTIVE | LOCKED_ACTIVE) {
+                if let Some(c) = self.world.get_mut(o) {
+                    c.active = true;
+                }
+                if !was_member {
+                    self.join_party_group(o);
+                }
             }
         }
         // A creature joining the pool has its money moved into the party's purse, as its inventory
@@ -966,6 +994,33 @@ mod tests {
         assert_eq!(call(&mut w, hero, 399, &[O(lily)]), [I(SUSPENDED)]);
         call(&mut w, hero, 706, &[O(jowan), I(0)]);
         assert_eq!(pool(&w), [hero, lily]);
+    }
+
+    #[test]
+    fn a_follower_joining_the_active_party_takes_the_party_group() {
+        // #68: Alistair's template is GROUP_NEUTRAL, WR_SetFollowerState's other states give
+        // GROUP_FRIENDLY, and joining the active party (0x00637560) gives the party's group, so
+        // what is hostile to the hero (the Wilds' wolves, group 4) is hostile to him and his AI
+        // finds enemies to fight.
+        let mut w = World::default();
+        let hero = w.hero();
+        let alistair = w.add(ObjectType::Creature, "gen00fl_alistair", "", w.module(), [0.0; 3]);
+        w.set_hostile(0, 4, true);
+        call(&mut w, hero, 706, &[O(alistair), I(AVAILABLE)]);
+        call(&mut w, hero, 470, &[O(alistair), I(2)]);
+        assert!(!w.hostile(crate::perception::group(&w, alistair), 4));
+        call(&mut w, hero, 706, &[O(alistair), I(ACTIVE)]);
+        assert_eq!(crate::perception::group(&w, alistair), 0);
+        assert!(w.hostile(crate::perception::group(&w, alistair), 4));
+        // Already a member: a script's SetGroupId stands through ACTIVE again (the join skips a
+        // creature already in the party's lists).
+        call(&mut w, hero, 470, &[O(alistair), I(5)]);
+        call(&mut w, hero, 706, &[O(alistair), I(ACTIVE)]);
+        assert_eq!(crate::perception::group(&w, alistair), 5);
+        // Out of the party again, the scripts' own group (FRIENDLY) is theirs to set.
+        call(&mut w, hero, 470, &[O(alistair), I(2)]);
+        call(&mut w, hero, 706, &[O(alistair), I(UNAVAILABLE)]);
+        assert_eq!(crate::perception::group(&w, alistair), 2);
     }
 
     #[test]
