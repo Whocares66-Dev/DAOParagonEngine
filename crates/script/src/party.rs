@@ -404,6 +404,11 @@ pub fn set_party_ai(world: &mut World, o: u32, on: bool) {
     }
 }
 
+/// SetFollowerState from the host (the remote control's, for testing a party): the script function's own work.
+pub fn set_follower_state(world: &mut World, o: u32, state: i32) {
+    Functions::new(world).set_follower_state(o, state);
+}
+
 impl Functions<'_> {
     /// A creature added to the active party takes the party's group (read: ForScript_ADDTOPARTY
     /// 0x0063B9A0, for states 1 and 7, calls 0x00637560, which calls the creature's SetGroupId

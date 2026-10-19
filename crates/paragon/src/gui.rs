@@ -297,6 +297,11 @@ fn refresh_tree(
         *area_names = (area.tag.to_ascii_lowercase(), name);
     }
     tree.area = area_names.1.clone();
+    // PARAGON_GUI_TEXT=<text, with \r and \n written out>: the fixed tooltip's text, for looking at how a movie draws one.
+    if let Ok(text) = std::env::var("PARAGON_GUI_TEXT") {
+        tree.written
+            .insert("GUI.TooltipText".into(), text.replace("\\r", "\r").replace("\\n", "\n"));
+    }
     let ids = paragon_script::members_in_order(w);
     tree.members = ids
         .iter()
@@ -475,6 +480,15 @@ impl Host for Hook {
             // the text fields' own HTML takes it.
             "ReplaceDesignerTags" => {
                 let text = self.tree.lock().unwrap().replace_designer_tags(args, &self.tags);
+                self.log(format!("ReplaceDesignerTags {args:?} -> {text:?}"));
+                // The tooltips' header rule is an `<img>` in the text (FloatingTooltip.as: HTML_HEADER_CLOSE), which Scaleform lays
+                // out as a picture and Ruffle lays out as a box that sets every later line over the one before: the picture
+                // is left out here, the two line feeds round it keep the header apart from the text.
+                let mut text = text;
+                while let Some(start) = text.find("<img ") {
+                    let Some(end) = text[start..].find("/>") else { break };
+                    text.replace_range(start..start + end + 2, "");
+                }
                 Some(ExternalValue::String(text).into())
             }
             // "<decimals> <number>": the number with that many decimals; what is not a number is 0.

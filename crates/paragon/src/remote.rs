@@ -54,7 +54,8 @@ impl Plugin for ParagonRemotePlugin {
             // sf-objects: a creature property set, for testing.
             .with_method_main("paragon/property", property)
             // #34: the party's selection, control, hold and follow, and the player's move order.
-            .with_method_main("paragon/party", party);
+            .with_method_main("paragon/party", party)
+            .with_method_main("paragon/follower", follower);
         // The game's interface movies (the `gui` feature): a pointer, buttons and the wheel, for a test.
         #[cfg(feature = "gui")]
         let remote = remote.with_method_main("paragon/gui", gui);
@@ -538,6 +539,21 @@ fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         "moving": script.party_state.motion.get(&controlled).map(|m| m.destination),
         "members": members,
     }))
+}
+
+/// SetFollowerState on a creature (`tag` or `id`, `state` 1 active, 2 available, 0 out): a party for testing.
+fn follower(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let id = match (
+        param(&params, "id").and_then(Value::as_u64),
+        param(&params, "tag").and_then(Value::as_str),
+    ) {
+        (Some(id), _) => id as u32,
+        (None, Some(tag)) => object_of(world, tag)?,
+        (None, None) => return Err(bad("follower wants a tag or an id")),
+    };
+    let state = param(&params, "state").and_then(Value::as_i64).unwrap_or(1) as i32;
+    paragon_script::set_follower_state(&mut world.resource_mut::<ScriptWorld>().0, id, state);
+    Ok(json!({ "object": id, "state": state }))
 }
 
 /// Sends an object an event of a type (its ints and objects as given), delivered this frame.

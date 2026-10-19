@@ -163,6 +163,7 @@ pub fn to_swf(gfx: &[u8], image: &mut dyn FnMut(&str) -> Option<Image>) -> Resul
                 let id = u16_at(data, 0).ok_or("short 1001")?;
                 let mut p = 8;
                 let export = *data.get(p).ok_or("short 1001")? as usize;
+                let export_name = data.get(p + 1..p + 1 + export).ok_or("short 1001")?.to_vec();
                 p += 1 + export;
                 let name_len = *data.get(p).ok_or("short 1001")? as usize;
                 let name = String::from_utf8_lossy(data.get(p + 1..p + 1 + name_len).ok_or("short 1001")?).into_owned();
@@ -170,6 +171,15 @@ pub fn to_swf(gfx: &[u8], image: &mut dyn FnMut(&str) -> Option<Image>) -> Resul
                     Some(img) => {
                         report.resolved += 1;
                         push_lossless2(&mut out, id, &img);
+                        // The name the movies call it by (a text field's `<img src='tooltip_linebreak'/>`): exported.
+                        if !export_name.is_empty() {
+                            let mut tag = Vec::with_capacity(export_name.len() + 5);
+                            tag.extend_from_slice(&1u16.to_le_bytes());
+                            tag.extend_from_slice(&id.to_le_bytes());
+                            tag.extend_from_slice(&export_name);
+                            tag.push(0);
+                            push_tag(&mut out, 56, &tag);
+                        }
                     }
                     None => report.missing.push(name),
                 }
