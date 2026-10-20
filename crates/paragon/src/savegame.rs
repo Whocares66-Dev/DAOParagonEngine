@@ -346,8 +346,13 @@ pub fn apply_saved(f: &mut Functions<'_>, id: u32, saved: &SavedObject) {
 /// The script world of a loaded game: the new game's world (the module's script and variables, the
 /// area lists) with the hero and the party under the save's ids and as it left them, the plots,
 /// the module's variables and the groups' hostilities set from the save.
-pub fn world_from_save(game: &std::path::Path, install: &daolib_sys::Index, save: &Save) -> World {
+///
+/// `now` is the host's clock (the scripts' `World::now`, the app's elapsed seconds), set before anything
+/// is restored: what the save keeps as time left (effects, the queue's events) comes due from it, not
+/// from 0, which a load into a running game would put in the past.
+pub fn world_from_save(game: &std::path::Path, install: &daolib_sys::Index, save: &Save, now: f64) -> World {
     let mut world = crate::scripting::world_of_campaign(game, install);
+    world.now = now;
     crate::character::embed_morph(save.hero.morph.clone());
     let (hero, party) = (world.hero(), world.party());
     world.rekey(hero, save.hero.id);
@@ -463,12 +468,51 @@ pub fn world_from_save(game: &std::path::Path, install: &daolib_sys::Index, save
             hero
         };
         paragon_script::restore_selected(f.world, selected, leader);
+        restore_events(f.world, save);
         // Before the window's log is up (a load at start): said on the console.
         for line in f.log.drain(..) {
             eprintln!("load: {line}");
         }
     });
     world
+}
+
+/// The world timer's day in milliseconds, for an event due on another day than the save's (inferred:
+/// the engine's day is not read; nearly every saved event is due on the save's own day).
+const DAY_MS: i64 = 86_400_000;
+
+/// The AI master's queue as the save keeps it (SavegameEventQueue, read back at 0x0064AAD0): each script
+/// event queued again for its target, due as far from now as it was from the save's world timer. An
+/// event whose target isn't in the world (in an area not entered) stays queued, and is dropped when it
+/// comes due with its target still absent, as the engine's ProcessEvent drops it (0x0064A9B5;
+/// DAOLib dev/LOAD_EVENTS.md). A bare `EBAS` entry (an engine event with no script data) isn't
+/// restored: its meaning by id is not read.
+pub fn restore_events(world: &mut World, save: &Save) {
+    let (day, time) = save.world_timer;
+    let (mut queued, mut skipped) = (0, 0);
+    for e in &save.events {
+        let Some(s) = &e.script else {
+            skipped += 1;
+            continue;
+        };
+        let due_ms = (i64::from(e.day) - i64::from(day)) * DAY_MS + i64::from(e.time) - i64::from(time);
+        let mut event = paragon_script::EventData::new(s.kind);
+        event.creator = s.creator;
+        event.target = e.target;
+        event.ints = s.data.ints.clone();
+        event.floats = s.data.floats.clone();
+        event.objects = s.data.objects.clone();
+        event.strings = s.data.strings.clone();
+        world.queue(paragon_script::Queued {
+            at: world.now + due_ms.max(0) as f64 / 1000.0,
+            event,
+            script: (!s.script.is_empty()).then(|| s.script.clone()),
+        });
+        queued += 1;
+    }
+    if queued + skipped > 0 {
+        info!("load: {queued} events queued again from the save, {skipped} engine events not restored");
+    }
 }
 
 trait TagOrTemplate {
@@ -614,7 +658,8 @@ pub fn load_game(world: &mut bevy::ecs::world::World, name: &str) -> Result<Stri
     for hero in heroes {
         world.despawn(hero);
     }
-    let script = world_from_save(&game, &install, &save);
+    let now = world.resource::<Time>().elapsed_secs_f64();
+    let script = world_from_save(&game, &install, &save, now);
     world.insert_resource(crate::scripting::ScriptWorld(script));
     world.insert_resource(crate::level::ShownArea::default());
     world.insert_resource(ModuleLoaded {
@@ -748,6 +793,55 @@ pub fn apply_area_state(a: &mut paragon_script::Object, vars: &[Var], effects: &
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The saved queue comes due from the loading world's clock, as far on as it was from the save's
+    /// world timer; a script event keeps its data and script, a bare engine event is left out.
+    #[test]
+    fn a_saved_event_comes_due_as_far_from_the_load_as_from_the_save() {
+        let mut save = Save::from_parts(
+            Default::default(),
+            Default::default(),
+            Default::default(),
+            Vec::new(),
+            Vec::new(),
+            0,
+            0,
+        );
+        save.world_timer = (450_162, 2_000_000);
+        let script = |kind| {
+            Some(daolib_sys::save::SavedScriptEvent {
+                kind,
+                creator: 7,
+                target: 9,
+                script: "gen00pt_test".into(),
+                data: daolib_sys::save::DataArrays {
+                    floats: vec![1.013],
+                    ..Default::default()
+                },
+            })
+        };
+        let event = |time, script| daolib_sys::save::SavedEvent {
+            kind: "ESCR".into(),
+            day: 450_162,
+            time,
+            caller: 7,
+            target: 9,
+            id: 10,
+            script,
+        };
+        save.events = vec![event(2_002_500, script(81)), event(2_001_000, None)];
+        let mut world = World::default();
+        world.now = 50.0;
+        restore_events(&mut world, &save);
+        assert_eq!(world.queue_len(), 1);
+        world.now = 52.4;
+        assert!(world.next_due().is_none());
+        world.now = 52.6;
+        let due = world.next_due().expect("due 2.5 s after the load");
+        assert_eq!((due.event.kind, due.event.creator, due.event.target), (81, 7, 9));
+        assert_eq!(due.event.floats, vec![1.013]);
+        assert_eq!(due.script.as_deref(), Some("gen00pt_test"));
+    }
 
     /// A new game's first transition leaves no area (the hero is in none): the save tree must still be there for the
     /// area entered to read.

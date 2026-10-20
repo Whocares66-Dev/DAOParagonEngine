@@ -13,6 +13,14 @@ fn main() {
         save.build,
         save.seconds_played
     );
+    println!(
+        "world timer {:?}, {} events queued",
+        save.world_timer,
+        save.events.len()
+    );
+    for e in save.events.iter().take(12) {
+        println!("  {e:?}");
+    }
     let c = &save.campaign;
     println!(
         "campaign {}: area {} at {:?}, {} module variables, {} groups, {} quests, {} completed",

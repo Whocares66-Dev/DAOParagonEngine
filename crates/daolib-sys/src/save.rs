@@ -112,6 +112,51 @@ fn data_arrays(node: Option<Gff4Node>) -> DataArrays {
     }
 }
 
+/// An event waiting in the AI master's queue (SavegameAIMaster's SavegameEventQueue: `EBAS`, or `ESCR`
+/// for a script's), due at a day and milliseconds of the world timer. The game save writes the whole
+/// queue (0x0064A9D0) and reads it back (0x0064AAD0; DAOLib dev/LOAD_EVENTS.md); the area's save
+/// keeps none.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SavedEvent {
+    /// Its template: "EBAS" or "ESCR".
+    pub kind: String,
+    pub day: i32,
+    pub time: i32,
+    pub caller: u32,
+    pub target: u32,
+    pub id: i32,
+    /// A script's event (`SCE1`): its type, creator, target, script and data.
+    pub script: Option<SavedScriptEvent>,
+}
+
+/// A script event in the queue (`SCE1`).
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SavedScriptEvent {
+    pub kind: i32,
+    pub creator: u32,
+    pub target: u32,
+    pub script: String,
+    pub data: DataArrays,
+}
+
+fn event_of(e: &Gff4Node) -> SavedEvent {
+    SavedEvent {
+        kind: e.label(),
+        day: int(e, l::SAVEGAME_EVENT_DAY),
+        time: int(e, l::SAVEGAME_EVENT_TIME),
+        caller: int(e, l::SAVEGAME_EVENT_CALLER_ID) as u32,
+        target: int(e, l::SAVEGAME_EVENT_TARGET_ID) as u32,
+        id: int(e, l::SAVEGAME_EVENT_ID),
+        script: e.child(l::SAVEGAME_EVENT_SCRIPT).map(|s| SavedScriptEvent {
+            kind: int(&s, l::SAVEGAME_SCRIPT_EVENT_TYPE),
+            creator: int(&s, l::SAVEGAME_SCRIPT_EVENT_CREATOR) as u32,
+            target: int(&s, l::SAVEGAME_SCRIPT_EVENT_TARGET) as u32,
+            script: s.string(l::SAVEGAME_SCRIPT_EVENT_SCRIPT_NAME).unwrap_or_default(),
+            data: data_arrays(s.child(l::SAVEGAME_SCRIPT_EVENT_DATA)),
+        }),
+    }
+}
+
 /// An effect on an object (`GME1`).
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SavedEffect {
@@ -714,6 +759,9 @@ pub struct Save {
     /// The last id of the world database's group 0 (SavegameWorldDBLastID): where the game numbered the
     /// objects it made, so the next is one more.
     pub last_object_id: u32,
+    /// The AI master's queue: the events still to come, by the world timer.
+    #[serde(default)]
+    pub events: Vec<SavedEvent>,
 }
 
 impl Save {
@@ -737,6 +785,7 @@ impl Save {
             build: 0,
             area_tags,
             world_timer: (0, 0),
+            events: Vec::new(),
             next_effect_id: 0,
             last_object_id,
         }
@@ -894,6 +943,11 @@ impl Save {
                 .iter()
                 .find(|g| int(g, l::SAVEGAME_WORLD_DBIDGROUP) == 0)
                 .map_or(0, |g| g.int(l::SAVEGAME_WORLD_DBLAST_ID).unwrap_or(0) as u32),
+            events: root
+                .child(l::SAVEGAME_GAME_STATE)
+                .and_then(|g| g.child(l::SAVEGAME_AIMASTER))
+                .map(|ai| ai.list(l::SAVEGAME_EVENT_QUEUE).iter().map(event_of).collect())
+                .unwrap_or_default(),
             file: Some(file),
             areas: Vec::new(),
             campaign,

@@ -149,7 +149,7 @@ fn main() -> AppExit {
         });
 
     let script_world = match &loaded {
-        Some(l) => savegame::world_from_save(&game, &index, &l.save),
+        Some(l) => savegame::world_from_save(&game, &index, &l.save, 0.0),
         None => scripting::world_of_campaign(&game, &index),
     };
     let mut app = App::new();
