@@ -2147,8 +2147,10 @@ pub fn spawn_level(
                     drawn += 1;
                     let lighting_phase = daolib_sys::profile::phase("mesh node lighting");
                     // ChooseForLevel's sphere: the chunk's bounds sphere, its centre put by the
-                    // node's matrix and its radius not scaled (lib-agent-2's lvlpick note). The
-                    // .msh's own MeshBoundsSphere (8019) is asked of core; the box's sphere stands in.
+                    // node's matrix and its radius not scaled (lib-agent-2's lvlpick note). The .msh's
+                    // MeshBoundsSphere (8019) is the sphere through its box's corners about the box's
+                    // centre (core's model::Bounds, DAOLib #208), the box of the chunk's places: the
+                    // box of the positions here gives the same sphere.
                     let centre = matrix.transform_point3((low + high) * 0.5);
                     let radius = (high - low).length() * 0.5;
                     let lighting = ObjectLighting {
