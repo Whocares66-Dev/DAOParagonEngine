@@ -14,7 +14,7 @@
 // Sky.vsh puts it, and Bevy's infinite reverse-Z keeps it behind all) instead of at the far plane
 // by its vertex shader; the dome's own place (TEXCOORD1) is reckoned here from the world's. The
 // disc is drawn only on the side facing the sun (the projection has none of its own; its texture's
-// border colour, 0, is kept by testing the coordinates). Not yet: the clouds (Clouds.mat).
+// border colour, 0, is kept by testing the coordinates). The clouds are dao_clouds.wesl.
 
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::view;
@@ -26,7 +26,7 @@ struct DaoSky {
     disc_toward: vec4<f32>,      // the way to the sun (L)
     sun_direction: vec4<f32>,    // c7, g_vLightParams[2]: the way the sun's light travels, the game's axes
     fog_colour: vec4<f32>,       // c8, mml_vFogParams[0]
-    fog: vec4<f32>,              // c9: x one less the cap, z the zenith (AtmoFogZenith as stored), w the dome's scale
+    fog: vec4<f32>,              // c9: x one less the cap, z the zenith (AtmoFogZenith in radians, as the engine hands it), w the dome's scale
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> material: DaoSky;

@@ -66,6 +66,8 @@ pub struct AreaLook {
     pub glow: f32,
     /// The sky's constants, where the level has a sky dome.
     pub sky: Option<crate::material::DaoSkyParams>,
+    /// The clouds' constants, where the level has a sky dome.
+    pub clouds: Option<crate::material::DaoCloudsParams>,
     /// The sky constants the water reads (mml_vSkyParams), whether or not the level has a dome.
     pub water_sky: crate::material::DaoSkyParams,
     /// mml_vWaterFogParams: x the density, y the least kept.
@@ -81,6 +83,7 @@ pub enum Vanilla {
     Character(Handle<crate::material::DaoCharacter>),
     Terrain(Handle<crate::material::DaoTerrain>),
     Sky(Handle<crate::material::DaoSky>),
+    Clouds(Handle<crate::material::DaoClouds>),
     Water(Handle<crate::material::DaoWater>),
     FlowingWater(Handle<crate::material::DaoFlowingWater>),
     Lava(Handle<crate::material::DaoLava>),
@@ -149,6 +152,7 @@ fn swap_materials(
             MeshMaterial3d<crate::material::DaoCharacter>,
             MeshMaterial3d<crate::material::DaoTerrain>,
             MeshMaterial3d<crate::material::DaoSky>,
+            MeshMaterial3d<crate::material::DaoClouds>,
             MeshMaterial3d<crate::material::DaoWater>,
             MeshMaterial3d<crate::material::DaoFlowingWater>,
             MeshMaterial3d<crate::material::DaoLava>,
@@ -160,6 +164,7 @@ fn swap_materials(
             (RenderPath::Vanilla, Vanilla::Character(m)) => entity.insert(MeshMaterial3d(m.clone())),
             (RenderPath::Vanilla, Vanilla::Terrain(m)) => entity.insert(MeshMaterial3d(m.clone())),
             (RenderPath::Vanilla, Vanilla::Sky(m)) => entity.insert(MeshMaterial3d(m.clone())),
+            (RenderPath::Vanilla, Vanilla::Clouds(m)) => entity.insert(MeshMaterial3d(m.clone())),
             (RenderPath::Vanilla, Vanilla::Water(m)) => entity.insert(MeshMaterial3d(m.clone())),
             (RenderPath::Vanilla, Vanilla::FlowingWater(m)) => entity.insert(MeshMaterial3d(m.clone())),
             (RenderPath::Vanilla, Vanilla::Lava(m)) => entity.insert(MeshMaterial3d(m.clone())),

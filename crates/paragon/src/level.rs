@@ -264,6 +264,7 @@ struct Cache {
     statics: HashMap<StaticKey, Handle<DaoStatic>>,
     terrains: HashMap<String, Handle<crate::material::DaoTerrain>>,
     skies: HashMap<String, Handle<crate::material::DaoSky>>,
+    clouds: HashMap<String, Handle<crate::material::DaoClouds>>,
     waters: HashMap<String, Handle<crate::material::DaoWater>>,
     flows: HashMap<String, Handle<crate::material::DaoFlowingWater>>,
     lavas: HashMap<String, Handle<crate::material::DaoLava>>,
@@ -313,6 +314,7 @@ struct Loader<'a> {
     statics: &'a mut Assets<DaoStatic>,
     terrains: &'a mut Assets<crate::material::DaoTerrain>,
     skies: &'a mut Assets<crate::material::DaoSky>,
+    clouds: &'a mut Assets<crate::material::DaoClouds>,
     waters: &'a mut Assets<crate::material::DaoWater>,
     flows: &'a mut Assets<crate::material::DaoFlowingWater>,
     lavas: &'a mut Assets<crate::material::DaoLava>,
@@ -476,11 +478,12 @@ impl Loader<'_> {
         if let Some(found) = self.cache.objects.get(key) {
             return found.clone();
         }
-        let object = match self
-            .install
-            .read(&format!("{key}.mao"))
-            .and_then(|bytes| Mao::parse(&bytes))
-        {
+        let bytes = self.install.read(&format!("{key}.mao"));
+        let parsed = bytes
+            .as_ref()
+            .map_err(ToString::to_string)
+            .and_then(|bytes| Mao::parse(bytes).map_err(|e| e.to_string()));
+        let object = match parsed {
             Ok(mao) => {
                 let definition = mao.material().to_ascii_lowercase();
                 *self.cache.definitions.entry(definition.clone()).or_default() += 1;
@@ -490,6 +493,9 @@ impl Loader<'_> {
                 let semantic = match (mao.material().to_ascii_lowercase().as_str(), mao.semantic().as_str()) {
                     ("lava.mat", "Diffuse") => "Opaque".to_owned(),
                     ("lava.mat", "Volume") => "OpaqueVolume".to_owned(),
+                    // Clouds.mat has no "Default" semantic, and the sky dome's CloudMaterial names none: the
+                    // game drew Clouds.psh with it (elgara-agent's capture of the Fade), the first.
+                    ("clouds.mat", "Default" | "") => "Clouds".to_owned(),
                     _ => mao.semantic(),
                 };
                 let pass = self
@@ -518,11 +524,17 @@ impl Loader<'_> {
                     definition,
                     pixel_shader,
                     state,
-                    textures: mao
-                        .textures()
-                        .into_iter()
-                        .map(|t| (t.slot.to_ascii_lowercase(), t.resource))
-                        .collect(),
+                    textures: {
+                        let textures: HashMap<String, String> = mao
+                            .textures()
+                            .into_iter()
+                            .map(|t| (t.slot.to_ascii_lowercase(), t.resource))
+                            .collect();
+                        match &bytes {
+                            Ok(bytes) if textures.is_empty() => lower_case_textures(bytes),
+                            _ => textures,
+                        }
+                    },
                     parameters,
                 }))
             }
@@ -568,7 +580,9 @@ impl Loader<'_> {
                 Vanilla::FlowingWater(self.flowing_water_material(&key, object, lighting))
             }
             Some(object) if object.pixel_shader == "lava0.psh" => Vanilla::Lava(self.lava_material(&key, object)),
-            // The clouds (Clouds.mat) are not ported: not drawn.
+            Some(object) if object.pixel_shader == "clouds.psh" => Vanilla::Clouds(self.clouds_material(&key, object)),
+            // FadeClouds (Clouds.mat's other semantic, which tilts the layer in its vertex shader)
+            // is not ported: not drawn.
             Some(object) if object.definition == "clouds.mat" => Vanilla::Standard(self.nothing_material()),
             _ => Vanilla::Standard(self.standard_material(&key, object.as_deref())),
         };
@@ -1196,6 +1210,38 @@ impl Loader<'_> {
         handle
     }
 
+    /// A sky dome's clouds (Clouds.psh, `shaders/dao_clouds.wesl`): the area's clouds and sky, the
+    /// object's three textures and opacity.
+    fn clouds_material(&mut self, key: &str, object: &MaterialObject) -> Handle<crate::material::DaoClouds> {
+        if let Some(found) = self.cache.clouds.get(key) {
+            return found.clone();
+        }
+        let texture = |slot: &str, this: &mut Self| {
+            object
+                .texture(slot)
+                .and_then(|name| this.image(name, false))
+                .unwrap_or_else(|| this.defaults.black.clone())
+        };
+        let texture_a = texture("skytexturea", self);
+        let texture_b = texture("skytextureb", self);
+        let perlin = texture("perlinnoise", self);
+        let opacity = object
+            .parameters
+            .get("mml_fopacitymultiplier")
+            .and_then(|v| v.split_whitespace().next()?.parse().ok())
+            .unwrap_or(1.0);
+        let mut params = self.look.clouds.unwrap_or_default();
+        params.opacity.x = opacity;
+        let handle = self.clouds.add(crate::material::DaoClouds {
+            params,
+            texture_a,
+            texture_b,
+            perlin,
+        });
+        self.cache.clouds.insert(key.to_owned(), handle.clone());
+        handle
+    }
+
     /// A water plane (Water0.psh and Water0NoSpec.psh, `shaders/dao_water.wesl`): the object's
     /// water parameters, the area's sun, fog and sky, the nearest probe's cube.
     fn water_material(
@@ -1411,6 +1457,27 @@ impl Loader<'_> {
         self.cache.standard.insert(key.to_owned(), handle.clone());
         handle
     }
+}
+
+/// The textures of a material object whose tags are written `<texture ...>`: core's reader takes
+/// only `<Texture ...>`, so Clouds.mao's and CloudMaterial.mao's come out with none (DAOLib
+/// dev/PARAGON_MAO_CASE.md asks for the fix; the game's reader is not case-sensitive). By slot, in
+/// lower case, to the resource's name.
+fn lower_case_textures(bytes: &[u8]) -> HashMap<String, String> {
+    let text = String::from_utf8_lossy(bytes);
+    let attribute = |tag: &str, name: &str| -> Option<String> {
+        let at = tag.to_ascii_lowercase().find(&format!(" {name}="))? + name.len() + 2;
+        let quote = tag[at..].chars().next().filter(|c| matches!(c, '\'' | '"'))?;
+        let rest = &tag[at + 1..];
+        Some(rest[..rest.find(quote)?].to_owned())
+    };
+    text.split('<')
+        .filter(|tag| tag.get(..7).is_some_and(|head| head.eq_ignore_ascii_case("texture")))
+        .filter_map(|tag| {
+            let tag = tag.split('>').next()?;
+            Some((attribute(tag, "name")?.to_ascii_lowercase(), attribute(tag, "resname")?))
+        })
+        .collect()
 }
 
 /// Unsigned normalised D3DDECLTYPEs, which the core gives in [0, 1]: D3DCOLOR, UBYTE4N, USHORT2N, USHORT4N.
@@ -1742,12 +1809,14 @@ fn area_look(layout: &LevelLayout) -> AreaLook {
         let value = |name: &str| layout.atmosphere(name).map(<[f32]>::to_vec);
         crate::material::sky_params(&value, Vec3::from_array(layout.sun_direction))
     });
+    let clouds = sky.map(|sky| crate::material::clouds_params(&atmosphere, sky));
     AreaLook {
         sun,
         sun_char,
         fog,
         glow,
         sky,
+        clouds,
         water_sky,
         water_fog,
         frame: crate::frame::GameFrameEffects::of_layout(layout),
@@ -1820,9 +1889,10 @@ pub fn spawn_level(
         Res<GameDir>,
     ),
     mut characters: ResMut<Assets<crate::material::DaoCharacter>>,
-    (mut flows, mut lavas): (
+    (mut flows, mut lavas, mut clouds): (
         ResMut<Assets<crate::material::DaoFlowingWater>>,
         ResMut<Assets<crate::material::DaoLava>>,
+        ResMut<Assets<crate::material::DaoClouds>>,
     ),
     mut images: ResMut<Assets<Image>>,
     mut bounds: ResMut<LevelBounds>,
@@ -1839,6 +1909,7 @@ pub fn spawn_level(
         statics: &mut statics,
         terrains: &mut terrains,
         skies: &mut skies,
+        clouds: &mut clouds,
         waters: &mut waters,
         flows: &mut flows,
         lavas: &mut lavas,
@@ -3126,6 +3197,7 @@ pub fn draw_made(
         statics: &mut assets.statics,
         terrains: &mut assets.terrains,
         skies: &mut assets.skies,
+        clouds: &mut assets.clouds,
         waters: &mut assets.waters,
         flows: &mut assets.flows,
         lavas: &mut assets.lavas,
@@ -3260,6 +3332,7 @@ pub fn draw_figures(
         statics: &mut assets.statics,
         terrains: &mut assets.terrains,
         skies: &mut assets.skies,
+        clouds: &mut assets.clouds,
         waters: &mut assets.waters,
         flows: &mut assets.flows,
         lavas: &mut assets.lavas,
@@ -3600,6 +3673,7 @@ pub struct DrawAssets<'w> {
     statics: ResMut<'w, Assets<DaoStatic>>,
     terrains: ResMut<'w, Assets<crate::material::DaoTerrain>>,
     skies: ResMut<'w, Assets<crate::material::DaoSky>>,
+    clouds: ResMut<'w, Assets<crate::material::DaoClouds>>,
     waters: ResMut<'w, Assets<crate::material::DaoWater>>,
     flows: ResMut<'w, Assets<crate::material::DaoFlowingWater>>,
     lavas: ResMut<'w, Assets<crate::material::DaoLava>>,
@@ -3771,6 +3845,7 @@ pub fn spawn_area(
         statics: &mut assets.statics,
         terrains: &mut assets.terrains,
         skies: &mut assets.skies,
+        clouds: &mut assets.clouds,
         waters: &mut assets.waters,
         flows: &mut assets.flows,
         lavas: &mut assets.lavas,
@@ -4083,6 +4158,7 @@ pub fn spawn_character(
         statics: &mut assets.statics,
         terrains: &mut assets.terrains,
         skies: &mut assets.skies,
+        clouds: &mut assets.clouds,
         waters: &mut assets.waters,
         flows: &mut assets.flows,
         lavas: &mut assets.lavas,

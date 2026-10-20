@@ -309,7 +309,7 @@ extern "C"
     uint32_t dl_level_effect_parameter_count(const dl_level *level, uint32_t effect);
     // A parameter's name ("Brightness"), its value written to *value.
     const char *dl_level_effect_parameter(const dl_level *level, uint32_t effect, uint32_t at, float *value);
-    // The atmosphere's values, each a field's name (AtmoFogIntensity) and its floats.
+    // The atmosphere's values and then the clouds' (CloudDensity, ...), each a field's name (AtmoFogIntensity) and its floats.
     uint32_t dl_level_atmosphere_count(const dl_level *level);
     const char *dl_level_atmosphere_name(const dl_level *level, uint32_t at);
     uint32_t dl_level_atmosphere_floats(const dl_level *level, uint32_t at, const float **out);

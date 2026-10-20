@@ -17,6 +17,7 @@ impl Plugin for DaoMaterialPlugin {
         embedded_asset!(app, "shaders/dao_character.wesl");
         embedded_asset!(app, "shaders/dao_terrain.wesl");
         embedded_asset!(app, "shaders/dao_sky.wesl");
+        embedded_asset!(app, "shaders/dao_clouds.wesl");
         embedded_asset!(app, "shaders/dao_water.wesl");
         embedded_asset!(app, "shaders/dao_flowing_water.wesl");
         embedded_asset!(app, "shaders/dao_lava.wesl");
@@ -28,6 +29,7 @@ impl Plugin for DaoMaterialPlugin {
             MaterialPlugin::<DaoCharacter>::default(),
             MaterialPlugin::<DaoTerrain>::default(),
             MaterialPlugin::<DaoSky>::default(),
+            MaterialPlugin::<DaoClouds>::default(),
             MaterialPlugin::<DaoWater>::default(),
             MaterialPlugin::<DaoFlowingWater>::default(),
             MaterialPlugin::<DaoLava>::default(),
@@ -319,7 +321,7 @@ pub struct DaoSkyParams {
     pub disc_toward: Vec4,
     pub sun_direction: Vec4,
     pub fog_colour: Vec4,
-    /// x one less the fog's cap, z its zenith (the .arl's AtmoFogZenith), w the dome's scale.
+    /// x one less the fog's cap, z its zenith (the .arl's AtmoFogZenith, in radians), w the dome's scale.
     pub fog: Vec4,
 }
 
@@ -334,7 +336,9 @@ pub const SKY_SCALE: f32 = 2000.0;
 /// `sun` is the way the sun's light travels, in the game's axes. The zenith is given as the .arl
 /// has it (39.8 in the Fade): taken as radians it fogged the Fade's dome far too little against
 /// the game's (seen side by side through Eluvian, 2026-10-18), whose sky there is the fog's dull
-/// olive nearly to the top.
+/// olive nearly to the top. Corrected 2026-10-20: the engine hands the shader radians (0.6946 in
+/// elgara-agent's captures of the Fade's sky and clouds draws; dev/SKY.md; the shader's own
+/// threshold, 0.0015708, is in radians), and the olive was the missing clouds.
 pub fn sky_params(value: &dyn Fn(&str) -> Option<Vec<f32>>, sun: Vec3) -> DaoSkyParams {
     let one = |name: &str, default: f32| value(name).and_then(|v| v.first().copied()).unwrap_or(default);
     let three = |name: &str, default: Vec3| {
@@ -344,7 +348,9 @@ pub fn sky_params(value: &dyn Fn(&str) -> Option<Vec<f32>>, sun: Vec3) -> DaoSky
     };
     let sun_colour = three("AtmoSunColor", Vec3::ONE) * one("AtmoSunIntensity", 1.0);
     let turbidity = one("AtmoTurbidity", 1.0);
-    let g = one("AtmoHG", 0.0);
+    // The file lacks AtmoHG in the Fade: elgara-agent's captures of its sky and clouds draws read
+    // c0 = (1.25, -1, ...), a g of -0.5, which is the default taken where it is missing.
+    let g = one("AtmoHG", -0.5);
     let rayleigh = Vec3::new(6.95e-6, 1.18e-5, 2.44e-5) * one("AtmoRayleighMultiplier", 1.0);
     let inverse_wavelength = Vec3::new(1_538_461.5, 1_754_386.0, 2_105_263.2);
     let c = (6.544 * turbidity - 6.51) * 1e-17;
@@ -382,7 +388,12 @@ pub fn sky_params(value: &dyn Fn(&str) -> Option<Vec<f32>>, sun: Vec3) -> DaoSky
         disc_toward: toward.extend(0.0),
         sun_direction: sun.extend(1.0),
         fog_colour: fog_colour.extend(1.0),
-        fog: Vec4::new(1.0 - one("AtmoFogCap", 1.0), 0.0, one("AtmoFogZenith", 0.0), SKY_SCALE),
+        fog: Vec4::new(
+            1.0 - one("AtmoFogCap", 1.0),
+            0.0,
+            one("AtmoFogZenith", 0.0).to_radians(),
+            SKY_SCALE,
+        ),
     }
 }
 
@@ -402,6 +413,86 @@ impl Material for DaoSky {
     }
 
     /// Sky.sta: no culling (the dome is seen from inside), depth tested and not written.
+    fn specialize(
+        _pipeline: &bevy::pbr::MaterialPipeline,
+        descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
+        _layout: &bevy::mesh::MeshVertexBufferLayoutRef,
+        _key: bevy::pbr::MaterialPipelineKey<Self>,
+    ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
+        descriptor.primitive.cull_mode = None;
+        if let Some(depth) = descriptor.depth_stencil.as_mut() {
+            depth.depth_write_enabled = Some(false);
+        }
+        Ok(())
+    }
+}
+
+/// The uniform block of [`DaoClouds`], laid out as `shaders/dao_clouds.wesl`'s `DaoClouds`.
+#[derive(ShaderType, Clone, Copy, Debug, Default, PartialEq)]
+pub struct DaoCloudsParams {
+    /// The area's sky as the sky dome has it (the scattering, the sun's way, the fog).
+    pub sky: DaoSkyParams,
+    /// mml_vCloudParams[0..2]: (density, sharpness, depth, range 1) and (colour, range 2).
+    pub cloud: [Vec4; 2],
+    /// x mml_fOpacityMultiplier.
+    pub opacity: Vec4,
+}
+
+/// The clouds' constants from a level's clouds (its .arl's CloudData, as dao/core/Sky.h names the
+/// values), as the engine hands them to the shader (DAOLib dev/SKY.md: cloud[0] = (density,
+/// sharpness, depth, range multiplier 1), cloud[1] = (colour, range multiplier 2); checked
+/// against a capture of the Fade's draw, 2026-10-19). A field the file lacks is 0.
+pub fn clouds_params(value: &dyn Fn(&str) -> Option<Vec<f32>>, sky: DaoSkyParams) -> DaoCloudsParams {
+    let one = |name: &str| value(name).and_then(|v| v.first().copied()).unwrap_or(0.0);
+    let colour = value("CloudColor")
+        .filter(|v| v.len() >= 3)
+        .map_or(Vec3::ZERO, |v| Vec3::new(v[0], v[1], v[2]));
+    DaoCloudsParams {
+        sky,
+        cloud: [
+            Vec4::new(
+                one("CloudDensity"),
+                one("CloudSharpness"),
+                one("CloudDepth"),
+                one("CloudRangeMultiplier1"),
+            ),
+            colour.extend(one("CloudRangeMultiplier2")),
+        ],
+        opacity: Vec4::new(1.0, 0.0, 0.0, 0.0),
+    }
+}
+
+/// Clouds.mat's "Clouds" semantic, Clouds.vsh and Clouds.psh: the clouds of a level's sky dome,
+/// blended over the sky.
+#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+pub struct DaoClouds {
+    #[uniform(0)]
+    pub params: DaoCloudsParams,
+    /// smpSkyTextureA, s0.
+    #[texture(1)]
+    #[sampler(2)]
+    pub texture_a: Handle<Image>,
+    /// smpSkyTextureB, s1.
+    #[texture(3)]
+    #[sampler(4)]
+    pub texture_b: Handle<Image>,
+    /// smpPerlinNoise, s2.
+    #[texture(5)]
+    #[sampler(6)]
+    pub perlin: Handle<Image>,
+}
+
+impl Material for DaoClouds {
+    fn fragment_shader() -> ShaderRef {
+        "embedded://paragon/shaders/dao_clouds.wesl".into()
+    }
+
+    /// Clouds.sta: SRCALPHA, INVSRCALPHA.
+    fn alpha_mode(&self) -> AlphaMode {
+        AlphaMode::Blend
+    }
+
+    /// Clouds.sta: no culling, depth tested and not written.
     fn specialize(
         _pipeline: &bevy::pbr::MaterialPipeline,
         descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,

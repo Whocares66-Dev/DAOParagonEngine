@@ -1644,14 +1644,25 @@ extern "C"
         return name.c_str();
     }
 
+    // The atmosphere's values, then the clouds' (CloudDensity, ...): one list, the names differ.
+    static const core::level::NamedFloats *AtmosphereValue(const dl_level *level, uint32_t at)
+    {
+        const auto &sky = level->layout.atmosphere;
+        const auto &clouds = level->layout.clouds;
+        if (at < sky.size())
+            return &sky[at];
+        return at - sky.size() < clouds.size() ? &clouds[at - sky.size()] : nullptr;
+    }
+
     uint32_t dl_level_atmosphere_count(const dl_level *level)
     {
-        return static_cast<uint32_t>(level->layout.atmosphere.size());
+        return static_cast<uint32_t>(level->layout.atmosphere.size() + level->layout.clouds.size());
     }
 
     const char *dl_level_atmosphere_name(const dl_level *level, uint32_t at)
     {
-        return at < level->layout.atmosphere.size() ? level->layout.atmosphere[at].name.c_str() : "";
+        const core::level::NamedFloats *value = AtmosphereValue(level, at);
+        return value ? value->name.c_str() : "";
     }
 
     uint32_t dl_level_tree_count(const dl_level *level)
@@ -1672,10 +1683,11 @@ extern "C"
     uint32_t dl_level_atmosphere_floats(const dl_level *level, uint32_t at, const float **out)
     {
         *out = nullptr;
-        if (at >= level->layout.atmosphere.size())
+        const core::level::NamedFloats *value = AtmosphereValue(level, at);
+        if (!value)
             return 0;
-        *out = level->layout.atmosphere[at].floats.data();
-        return static_cast<uint32_t>(level->layout.atmosphere[at].floats.size());
+        *out = value->floats.data();
+        return static_cast<uint32_t>(value->floats.size());
     }
 
     // -- Generic GFF4
