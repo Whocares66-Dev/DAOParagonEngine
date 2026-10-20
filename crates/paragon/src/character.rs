@@ -214,7 +214,7 @@ fn parts_of(install: &Index, resolved: &Resolved) -> CharacterParts {
     };
     // The helmet takes its item's tint as a body part does (DAOLib #214; issue #102: a templar sentinel's helmet
     // drew white without it).
-    let helmet = (!resolved.helmet.is_empty()).then(|| (&resolved.helmet, &resolved.helmet_item));
+    let helmet = (!resolved.helmet.is_empty()).then_some((&resolved.helmet, &resolved.helmet_item));
     for (name, item) in resolved.body.iter().zip(&resolved.body_items).chain(helmet) {
         if let Some((material, tint_override)) = item
             && let (Some(found), Some(tint)) = (model_file(install, name), tint_of(*material, *tint_override))

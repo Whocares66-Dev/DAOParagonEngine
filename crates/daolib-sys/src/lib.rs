@@ -643,7 +643,11 @@ pub mod ffi {
         pub fn dl_character_head_model(character: *const Character, part: u32) -> *const c_char;
         pub fn dl_character_tint(character: *const Character, which: u32) -> *const c_char;
         pub fn dl_character_helmet(character: *const Character) -> *const c_char;
-        pub fn dl_character_helmet_item(character: *const Character, material: *mut i32, tint_override: *mut i32) -> i32;
+        pub fn dl_character_helmet_item(
+            character: *const Character,
+            material: *mut i32,
+            tint_override: *mut i32,
+        ) -> i32;
         pub fn dl_character_head_flags(character: *const Character) -> u32;
         pub fn dl_character_weapon_count(character: *const Character) -> u32;
         pub fn dl_character_weapon_model(character: *const Character, at: u32) -> *const c_char;
