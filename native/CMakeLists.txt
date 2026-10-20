@@ -31,8 +31,8 @@ target_compile_definitions(daolib_shim PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 # Everything Rust links, in one folder: the shim, the core, and the core's
 # own dependency from vcpkg.
 find_package(directxtex CONFIG REQUIRED)
-# FFmpeg's Bink (video.cpp), from vcpkg built with avcodec and avformat alone: LGPL, linked statically.
-foreach(lib avformat avcodec swresample avutil)
+# FFmpeg's Bink (video.cpp), from the overlay port vcpkg-ports/ffmpeg built with Bink alone: LGPL, linked statically.
+foreach(lib avformat avcodec avutil)
     find_library(FFMPEG_${lib} ${lib} REQUIRED)
     install(FILES ${FFMPEG_${lib}} DESTINATION lib)
 endforeach()

@@ -51,7 +51,6 @@ fn main() {
         "DirectXTex",
         "avformat",
         "avcodec",
-        "swresample",
         "avutil",
     ] {
         println!("cargo:rustc-link-lib=static={lib}");

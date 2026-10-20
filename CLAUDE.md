@@ -17,7 +17,8 @@ Each repository has one keeper session; read any of them, write in none but a ne
 ## Layout
 
 ```
-native/             daolib_shim: Paragon's C ABI over DAOLib's core (daolib_shim.h), built with the core by CMake
+native/             daolib_shim: Paragon's C ABI over DAOLib's core (daolib_shim.h), built with the core by CMake; it also links FFmpeg (video.cpp, Bink
+                    only: the overlay port vcpkg-ports/ffmpeg, credited in THIRD-PARTY-NOTICES.md)
 crates/daolib-sys/  the shim's Rust bindings and owning wrappers; build.rs runs CMake; tests/ over the real install;
                     examples/ rooms and model: a level's rooms and a model's chunks printed, for looking at data
 crates/paragon/     the app: for now a level viewer (level.rs); two render paths (render_path.rs, F2 flips them): vanilla, the game's

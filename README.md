@@ -16,3 +16,5 @@ The game is read from GOG's install unless `PARAGON_GAME` names another. No file
 ## Licence
 
 GPL-3.0-or-later (`LICENSE`), as DAOLib's core, which Paragon links, is.
+
+Paragon links [FFmpeg](https://ffmpeg.org) (LGPL-2.1-or-later, built with the Bink demuxer and decoders alone) to play the game's Bink movies, and DirectXTex and Ruffle; `THIRD-PARTY-NOTICES.md` gives each one's licence, version and source, and `licenses/` the LGPL text.
