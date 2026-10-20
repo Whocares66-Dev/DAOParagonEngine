@@ -192,6 +192,8 @@ pub struct VoiceSpec {
     /// where that voice will be 0.4 s on, snapped forward to a sync point of this wave within 15 s,
     /// with the silence until the other voice gets there.
     pub sync: Option<VoiceId>,
+    /// A music voice: the music volume's, not the effects'.
+    pub music: bool,
 }
 
 impl VoiceSpec {
@@ -207,6 +209,7 @@ impl VoiceSpec {
             lead: 0.0,
             spatial: None,
             sync: None,
+            music: false,
         }
     }
 }
@@ -379,7 +382,44 @@ impl Plugin for MixerPlugin {
     fn build(&self, app: &mut App) {
         app.add_audio_source::<Clip>()
             .init_resource::<Listener>()
+            .insert_resource(Volumes::from_options(&crate::options::Options::load()))
             .add_systems(PostUpdate, (place_listener, drive).chain());
+    }
+}
+
+/// The options' volumes (`AudioOptions`): each category's gain, 0 where its sounds are disabled. A stand-in curve: the option's
+/// 0 to 10 over 10, the engine's mapping to FMOD's categories not being read.
+#[derive(Resource, Clone, Copy, Debug, PartialEq)]
+pub struct Volumes {
+    pub effects: f32,
+    pub music: f32,
+    pub dialog: f32,
+}
+
+impl Default for Volumes {
+    fn default() -> Self {
+        Self {
+            effects: 1.0,
+            music: 1.0,
+            dialog: 1.0,
+        }
+    }
+}
+
+impl Volumes {
+    pub fn from_options(o: &crate::options::Options) -> Self {
+        let gain = |disabled: &str, volume: &str| {
+            if o.number(disabled) != 0.0 || o.number("AudioOptions.SoundDisabled") != 0.0 {
+                0.0
+            } else {
+                (o.number(volume) / 10.0).clamp(0.0, 1.0)
+            }
+        };
+        Self {
+            effects: gain("AudioOptions.SFXDisabled", "AudioOptions.SoundFXVolume"),
+            music: gain("AudioOptions.MusicDisabled", "AudioOptions.MusicVolume"),
+            dialog: gain("AudioOptions.DialogDisabled", "AudioOptions.DialogVolume"),
+        }
     }
 }
 
@@ -408,6 +448,7 @@ fn place_listener(
 fn drive(
     time: Res<Time>,
     listener: Res<Listener>,
+    volumes: Res<Volumes>,
     mut mixer: ResMut<Mixer>,
     mut commands: Commands,
     mut clips: ResMut<Assets<Clip>>,
@@ -509,7 +550,8 @@ fn drive(
             (live.fade - live.rate * dt).max(live.target)
         };
         let spec = &entry.spec;
-        let (mut left, mut right) = (spec.gain * live.fade, spec.gain * live.fade);
+        let category = if spec.music { volumes.music } else { volumes.effects };
+        let (mut left, mut right) = (spec.gain * live.fade * category, spec.gain * live.fade * category);
         if let Some(s) = &spec.spatial {
             let (l, r, _) = spatial_gains(&listener, s);
             left *= l;

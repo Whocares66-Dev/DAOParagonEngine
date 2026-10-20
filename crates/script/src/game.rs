@@ -237,8 +237,8 @@ impl Functions<'_> {
                 };
                 m.push(Value::Int(mode));
             }
-            // GetGameDifficulty: GAME_DIFFICULTY_NORMAL (1) until the options are kept.
-            15 => m.push(Value::Int(1)),
+            // GetGameDifficulty: the difficulty option (GAME_DIFFICULTY_NORMAL, 1, until the host gives the player's).
+            15 => m.push(Value::Int(self.world.interface.game_difficulty)),
             719 => {
                 // GetCreatureGoreLevel (0x0065D5D0, bio_appearance.md): a creature's gore (its
                 // appearance's +0x180); 0.0 for anything else. The exe's 0.0 with the gore option

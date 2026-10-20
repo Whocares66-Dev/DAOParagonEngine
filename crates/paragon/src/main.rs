@@ -32,6 +32,8 @@ mod gui_journal;
 #[cfg(feature = "gui")]
 mod gui_map;
 #[cfg(feature = "gui")]
+mod gui_options;
+#[cfg(feature = "gui")]
 mod gui_paperdoll;
 #[cfg(feature = "gui")]
 mod gui_portrait;
@@ -50,6 +52,7 @@ mod lookat;
 mod material;
 mod mixer;
 mod music;
+mod options;
 mod plots;
 mod pool;
 #[cfg(feature = "remote")]
@@ -358,6 +361,7 @@ fn main() -> AppExit {
                     "journal",
                     "map",
                     "worldmap",
+                    "optionsmenu",
                     "popuplayer",
                 ]
                 .map(str::to_owned)

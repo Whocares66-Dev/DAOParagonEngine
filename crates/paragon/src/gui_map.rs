@@ -7,6 +7,11 @@
 //! the level's layout gives (`Area.MinimapLeft`, `Right`, `Top`, `Bottom`; core's `LevelLayout::minimap*`) and the part of the
 //! picture it fills (`Area.MinimapWidth`, `Height`: the layout's texture coordinates, 3137).
 //!
+//! The movie sets `blendMode = "alpha"` on the picture inside a clip that is no layer, which Ruffle dropped (the picture never
+//! showed); our Ruffle fork draws it normally there. The movie then erases the picture's unexplored part with `mapmask`, a
+//! picture the engine makes of what the party has seen (no file has it): atlas.rs answers it with nothing, so the whole picture
+//! shows, dark rim included, until Paragon keeps an explored record.
+//!
 //! **The world map.** The maps are the game's `.map` files (DAOLib dev/gff4_fields.csv, 24000 to 24020): each pin its place on
 //! the picture, name, tooltip, area, type and state; its picture the row of worldmaps (table 171) names. A pin's state is what
 //! the save kept (`SavegameWorldmap`), the file's where there is none. Travel is a click on an active pin, which sends
@@ -128,34 +133,53 @@ pub fn map_files(install: &daolib_sys::Index) -> &'static [MapFile] {
 
 /// A level's map: its layout's rectangle and texture coordinates, its picture's size.
 fn area_map(install: &daolib_sys::Index, layout: &str) -> Option<AreaMap> {
-    let bytes = install.read(&format!("{layout}.arl")).ok()?;
-    let file = Gff4::parse(&bytes).ok()?;
-    let root = file.root()?;
     let texture = format!("{layout}_mmap_ph");
     let size = install.read(&format!("{texture}.dds")).ok().and_then(|d| {
         let h = u32::from_le_bytes(d.get(12..16)?.try_into().ok()?);
         let w = u32::from_le_bytes(d.get(16..20)?.try_into().ok()?);
         Some((w as f32, h as f32))
     })?;
-    // The rectangle the map shows is taken as the rooms' bounds (the layout's own minimap corners, 3138 and 3139, are the
-    // level's whole chunk grid). NOT RIGHT: the engine's own for this level is narrower (see below), and how it is made is
-    // not read, so the picture is out of place by some metres; the picture is drawn at 3 pixels to the metre from its top left corner, which is how the engine's
-    // values read in a running game (Area.MinimapLeft and the rest, West Brecilian Forest: -8.25, 255.82, 249.11, 32.09, with
-    // the picture's part 0.774 by 0.636 of 1024 pixels).
-    let (mut left, mut bottom, mut right, mut top) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
-    for room in root.list(3016) {
-        let (lo, hi) = (room.floats(3140), room.floats(3141));
-        if let (Some(a), Some(b), Some(c), Some(d)) = (lo.first(), lo.get(1), hi.first(), hi.get(1)) {
-            left = left.min(*a);
-            bottom = bottom.min(*b);
-            right = right.max(*c);
-            top = top.max(*d);
+    // The rectangle is not computed: the area's load copies it from the level's own `<layout>_mmi.gff` (DAOLib dev/GUI.md,
+    // lib-agent-2, 2026-10-19: CCArea, 0x0068B3C0 to 0x0068BB48): the lower left (3138) and upper right (3139) corners and the
+    // fraction of the texture the picture covers (3137). West Brecilian Forest: (-8.2475, 32.0926) to (255.8165, 249.1079), 0.7736 by 0.6358.
+    // With no such file, the layout's bounds and the whole picture.
+    let (left, bottom, right, top, width, height) = match install
+        .read(&format!("{layout}_mmi.gff"))
+        .ok()
+        .and_then(|b| Gff4::parse(&b).ok())
+        .and_then(|f| {
+            let root = f.root()?;
+            let (c, lo, hi) = (root.floats(3137), root.floats(3138), root.floats(3139));
+            Some((
+                *lo.first()?,
+                *lo.get(1)?,
+                *hi.first()?,
+                *hi.get(1)?,
+                *c.first()?,
+                *c.get(1)?,
+            ))
+        }) {
+        Some(m) => m,
+        None => {
+            let bytes = install.read(&format!("{layout}.arl")).ok()?;
+            let file = Gff4::parse(&bytes).ok()?;
+            let root = file.root()?;
+            let (mut left, mut bottom, mut right, mut top) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+            for room in root.list(3016) {
+                let (lo, hi) = (room.floats(3140), room.floats(3141));
+                if let (Some(a), Some(b), Some(c), Some(d)) = (lo.first(), lo.get(1), hi.first(), hi.get(1)) {
+                    left = left.min(*a);
+                    bottom = bottom.min(*b);
+                    right = right.max(*c);
+                    top = top.max(*d);
+                }
+            }
+            if left > right {
+                return None;
+            }
+            (left, bottom, right, top, 1.0, 1.0)
         }
-    }
-    if left > right {
-        return None;
-    }
-    let (width, height) = ((right - left) * 3.0 / size.0, (top - bottom) * 3.0 / size.1);
+    };
     let coords: Vec<f32> = Vec::new();
     debug!("map: {layout}: [{left}, {bottom}] to [{right}, {top}], coords {coords:?}, picture {size:?}");
     Some(AreaMap {
@@ -192,7 +216,8 @@ pub fn map_view(
         return;
     }
     if cache.as_ref().is_none_or(|(l, m)| *l != layout || m.is_none()) {
-        *cache = Some((layout.clone(), area_map(&install.0, &layout)));
+        let map = area_map(&install.0, &layout);
+        *cache = Some((layout.clone(), map));
     }
     let map = cache.as_ref().and_then(|(_, m)| m.clone()).unwrap_or_default();
     let w = &world.0;

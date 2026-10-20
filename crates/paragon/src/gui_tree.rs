@@ -47,6 +47,8 @@ pub enum Screen {
     Journal,
     Map,
     WorldMap,
+    /// The options (scene 0x11), pushed over the Escape menu.
+    Options,
 }
 
 impl Screen {
@@ -61,6 +63,8 @@ impl Screen {
             "Journal" => Self::Journal,
             "Map" => Self::Map,
             "WorldMap" => Self::WorldMap,
+            // (The class is the name `FinishScene` is called on; a hide by the key is given it.)
+            "Options" | "OptionsMenu" => Self::Options,
             _ => return None,
         })
     }
@@ -77,6 +81,7 @@ impl Screen {
             Self::Journal => "journal",
             Self::Map => "map",
             Self::WorldMap => "worldmap",
+            Self::Options => "optionsmenu",
         }
     }
 
@@ -92,6 +97,7 @@ impl Screen {
             Self::Journal => "Journal",
             Self::Map => "Map",
             Self::WorldMap => "WorldMap",
+            Self::Options => "OptionsMenu",
         }
     }
 
@@ -416,6 +422,8 @@ pub struct Tree {
     pub money: i32,
     /// `ClientOptions.GameOptions.SubtitlesLevel`, DragonAge.ini's: 0 shows a voiced line's text only once its voice is over.
     pub subtitles: i32,
+    /// The game's options and Paragon's changes (options.rs).
+    pub options: crate::options::Options,
     /// The front end: 0 the start menu, 1 character creation, 2 the game (the menu's New Game began creation, its end the game).
     pub front_end: u8,
     /// The paperdoll of character creation (`Paperdoll.*`).
@@ -453,6 +461,18 @@ pub struct Tree {
     pub illegal: String,
     /// Paths asked and not found, for the log.
     pub missing: HashSet<String>,
+}
+
+/// An action's name in words (`ToggleFullPartySelect`: "Toggle Full Party Select").
+fn words(name: &str) -> String {
+    let mut out = String::new();
+    for (i, c) in name.chars().enumerate() {
+        if i > 0 && c.is_ascii_uppercase() {
+            out.push(' ');
+        }
+        out.push(c);
+    }
+    out
 }
 
 fn number(n: f32) -> String {
@@ -824,13 +844,8 @@ impl Tree {
             },
             // The configured resolution (DragonAge.ini's [VideoOptions]): the window's here.
             "ClientOptions" => match rest {
-                ["VideoOptions", "ResolutionWidth"] => Some(self.resolution.0.to_string()),
-                ["VideoOptions", "ResolutionHeight"] => Some(self.resolution.1.to_string()),
-                // Subtitles: on (the options' level above none).
-                ["GameOptions", "SubtitlesLevel"] => Some(self.subtitles.to_string()),
                 ["OnlineOptions", "EnableOnlineFeatures"] => Some("0".into()),
-                ["GameOptions", "PlotAssist"] => Some("1".into()),
-                _ => None,
+                _ => self.options.get(rest),
             },
             // The keys the game starts with (its default mappings): the quickslots 1 to 9 and 0, and a few screens.
             "InputMappings" => match rest {
@@ -855,9 +870,16 @@ impl Tree {
                         (_, "ToggleHoldParty") => "H".to_owned(),
                         (_, "PerformPrimaryAction") => "Right-click".to_owned(),
                         (_, "PerformSecondaryAction") => "Shift + Right-click".to_owned(),
-                        _ => String::new(),
+                        _ => " ".to_owned(),
                     })
                 }
+                // The key list of the options' Controls tab: each action's label (the action's name in words: the engine's is its
+                // description string, not read), no second key, and no key being remapped (remapping is not here).
+                ["Mappings", name, "Description"] => Some(words(name)),
+                // (A blank answer reaches a movie of this age as "null": a space.)
+                ["Mappings", _, "SecondaryMappedKey"] => Some(" ".into()),
+                ["Mappings", _, "RemappingPrimary" | "RemappingSecondary"] => Some("0".into()),
+                ["RemappingError"] => Some(String::new()),
                 _ => None,
             },
             _ => None,
@@ -1023,6 +1045,9 @@ impl Tree {
                     .map_or(0, |e| e.descriptions.len()),
                 _ => 0,
             };
+        }
+        if let Some(list) = path.strip_prefix("ClientOptions.") {
+            return self.options.count(list).unwrap_or(0);
         }
         match path {
             "Party.Members" => self.members.len(),
@@ -1222,6 +1247,18 @@ mod tests {
         // A member that is not there answers nothing, so the interface hides it.
         assert_eq!(t.get("Party.Members.1"), None);
         assert_eq!(t.count("Party.Members"), 1);
+    }
+
+    #[test]
+    fn the_options_are_read_by_the_movies_paths() {
+        let mut t = tree();
+        t.options.set("GameOptions.DifficultyLevel", "2");
+        assert_eq!(t.get("ClientOptions.GameOptions.DifficultyLevel").as_deref(), Some("2"));
+        // The resolution list is counted and read by index; the index says which is the current.
+        let n = t.count("ClientOptions.ScreenResList");
+        assert!(n > 2);
+        assert!(t.get(&format!("ClientOptions.ScreenResList.{}", n - 1)).is_some());
+        assert!(t.get("ClientOptions.ScreenResIndex").is_some());
     }
 
     #[test]

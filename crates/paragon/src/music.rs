@@ -339,11 +339,10 @@ fn follow_state(mut music: ResMut<Music>, mut mixer: ResMut<Mixer>, time: Res<Ti
                             if let Some(old) = music.stinger.take() {
                                 mixer.stop(old);
                             }
-                            music.stinger = Some(mixer.play(VoiceSpec::new(
-                                format!("{sp} [{}]", p.entries[i].2),
-                                p.entries[i].0.clone(),
-                                p.gain,
-                            )));
+                            let mut spec =
+                                VoiceSpec::new(format!("{sp} [{}]", p.entries[i].2), p.entries[i].0.clone(), p.gain);
+                            spec.music = true;
+                            music.stinger = Some(mixer.play(spec));
                         }
                     }
                 }
@@ -420,6 +419,7 @@ fn follow_state(mut music: ResMut<Music>, mut mixer: ResMut<Mixer>, time: Res<Ti
     p.last_entry = Some(i);
     let (wave, _, file) = &part.entries[i];
     let mut spec = VoiceSpec::new(format!("music {} [{file}]", p.event.path()), wave.clone(), part.gain);
+    spec.music = true;
     spec.looping = part.repeat == Repeat::Loop;
     spec.fade_in = p.event.event().fade_in_ms as f32 / 1000.0;
     spec.pitch = part.pitch;

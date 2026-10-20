@@ -295,8 +295,10 @@ fn speak(
     playing: Query<(Entity, &Speaking)>,
     mut encoded: ResMut<Assets<AudioSource>>,
     mut pcm: ResMut<Assets<Pcm>>,
+    volumes: Option<Res<crate::mixer::Volumes>>,
 ) {
     let _phase = daolib_sys::profile::phase("sys audio::speak");
+    let dialog = volumes.map_or(1.0, |v| v.dialog);
     // The voices of each slot, those spawned this frame too (not yet in the query).
     let mut voices: Vec<(VoiceSlot, Entity)> = playing.iter().map(|(e, s)| (s.0, e)).collect();
     let stop = |slot: VoiceSlot, voices: &mut Vec<(VoiceSlot, Entity)>, commands: &mut Commands| {
@@ -313,7 +315,10 @@ fn speak(
     for s in speaks.read() {
         stop(s.slot, &mut voices, &mut commands);
         debug!("voice {} ({:.2} s)", s.clip.name, s.clip.seconds);
-        let mut entity = commands.spawn((Speaking(s.slot), PlaybackSettings::DESPAWN));
+        let mut entity = commands.spawn((
+            Speaking(s.slot),
+            PlaybackSettings::DESPAWN.with_volume(bevy::audio::Volume::Linear(dialog)),
+        ));
         match &s.clip.sound {
             Sound::Encoded(bytes) => {
                 entity.insert(AudioPlayer::<AudioSource>(

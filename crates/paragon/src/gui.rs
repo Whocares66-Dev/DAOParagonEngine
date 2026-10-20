@@ -119,6 +119,7 @@ impl Plugin for GuiPlugin {
                     crate::gui_journal::journal_view,
                     crate::gui_map::map_view,
                     crate::gui_map::script_open,
+                    crate::gui_options::apply,
                 )
                     .chain(),
             )
@@ -257,7 +258,9 @@ fn screen_open(name: &str, tree: &Tree) -> bool {
         "inventory" => tree.front_end == 2 && (tree.container.is_some() || tree.screen == Screen::Inventory),
         "characterrecord" => tree.front_end == 2 && tree.screen == Screen::CharacterRecord,
         "levelup" => tree.front_end == 2 && tree.screen == Screen::LevelUp,
-        "mainmenu" | "saveload" | "journal" | "map" | "worldmap" => tree.front_end == 2 && tree.up(screen_of(name)),
+        "mainmenu" | "saveload" | "journal" | "map" | "worldmap" | "optionsmenu" => {
+            tree.front_end == 2 && tree.up(screen_of(name))
+        }
         "bookfront" => tree.book_up(),
         "startmenu2" => tree.front_end == 0,
         "chargen" => tree.front_end == 1,
@@ -428,7 +431,6 @@ fn refresh_tree(
     cutscenes: Res<crate::cutscene::Cutscenes>,
     mut item_names: Local<std::collections::HashMap<String, (Option<u32>, String, Option<u32>)>>,
     mut last_container: Local<Option<u32>>,
-    mut subtitles: Local<Option<i32>>,
     time: Res<Time>,
     mut load_screen: ResMut<crate::loadscreen::LoadScreen>,
 ) {
@@ -472,7 +474,6 @@ fn refresh_tree(
         tree.loading_closed = false;
     }
     tree.conversation = dialogue.shown(&talks, held.0, time.elapsed_secs());
-    tree.subtitles = *subtitles.get_or_insert_with(subtitles_level);
     if let Some(c) = &tree.conversation
         && c.responses.iter().any(|(_, icon)| *icon != 0)
     {
@@ -738,29 +739,6 @@ fn refresh_tree(
         .collect();
 }
 
-/// The subtitles option (DragonAge.ini's `SubtitlesLevel`, in the player's Documents\BioWare\Dragon Age\Settings, found by
-/// PARAGON_DOCUMENTS or under the profile folder, OneDrive's too); 0 where there is none, which is the game's own default.
-fn subtitles_level() -> i32 {
-    let mut roots: Vec<std::path::PathBuf> = std::env::var_os("PARAGON_DOCUMENTS")
-        .map(Into::into)
-        .into_iter()
-        .collect();
-    if let Some(home) = std::env::var_os("USERPROFILE").map(std::path::PathBuf::from) {
-        for base in [home.join("Documents"), home.join("OneDrive").join("Documents")] {
-            roots.push(base.join("BioWare").join("Dragon Age"));
-        }
-    }
-    roots
-        .iter()
-        .filter_map(|r| std::fs::read_to_string(r.join("Settings").join("DragonAge.ini")).ok())
-        .find_map(|text| {
-            text.lines()
-                .find_map(|l| l.trim().strip_prefix("SubtitlesLevel="))
-                .and_then(|v| v.trim().parse().ok())
-        })
-        .unwrap_or(0)
-}
-
 /// An item as the inventory movie reads it: its name and icon from its template (`.uti`: Name, Icon), else its base item's
 /// (bitm_base's NameStrRef and DefaultIcon).
 fn item_view(
@@ -854,7 +832,14 @@ impl Host for Hook {
             "GetTlkString" => {
                 let id: u32 = args.split_whitespace().next()?.parse().ok()?;
                 let fallback = args.split_once(' ').map_or("", |(_, f)| f);
-                Some(ExternalValue::String(self.talks.string(id).unwrap_or_else(|| fallback.to_owned())).into())
+                let text = self.talks.string(id).unwrap_or_else(|| fallback.to_owned());
+                // The options movie's labels of what Paragon does not act on say so.
+                let text = if self.movie == "optionsmenu" {
+                    crate::options::annotate(id, text)
+                } else {
+                    text
+                };
+                Some(ExternalValue::String(text).into())
             }
             // "<table>": how many rows the table has (the table is its m2da number).
             "GetNum2DARows" | "GetNumM2DARows" => {
@@ -1172,6 +1157,7 @@ fn screen_of(movie: &str) -> Screen {
         Screen::Journal,
         Screen::Map,
         Screen::WorldMap,
+        Screen::Options,
     ]
     .into_iter()
     .find(|s| s.movie() == movie)
@@ -2290,6 +2276,9 @@ fn actions(
     let was_finished = tree.0.lock().unwrap().finished;
     for message in taken {
         if stage.message(&message, time.delta_secs()) {
+            continue;
+        }
+        if crate::gui_options::message(&message, &tree) {
             continue;
         }
         if crate::gui_map::message(&message, &tree, &mut world, &install.0) {
