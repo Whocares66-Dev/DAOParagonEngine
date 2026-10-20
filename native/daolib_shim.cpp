@@ -1163,6 +1163,12 @@ extern "C"
         return static_cast<uint32_t>(room->room.sees.size());
     }
 
+    uint32_t dl_room_connects(const dl_room *room, const uint32_t **out)
+    {
+        *out = room->room.connects.data();
+        return static_cast<uint32_t>(room->room.connects.size());
+    }
+
     uint32_t dl_room_model_count(const dl_room *room)
     {
         return static_cast<uint32_t>(room->room.models.size());
@@ -2582,6 +2588,15 @@ extern "C"
         if (at >= area->area.placeables.size())
             return 0;
         *out = area->area.placeables[at].initialState;
+        return 1;
+    }
+
+    int dl_area_placeable_rooms(const dl_area *area, uint32_t at, int32_t out[2])
+    {
+        if (at >= area->area.placeables.size())
+            return 0;
+        out[0] = area->area.placeables[at].roomId1;
+        out[1] = area->area.placeables[at].roomId2;
         return 1;
     }
 

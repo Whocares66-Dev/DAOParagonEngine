@@ -143,7 +143,7 @@ fn swap_materials(
     mut commands: Commands,
     path: Res<RenderPath>,
     all: Query<(Entity, &PathMaterials)>,
-    added: Query<(Entity, &PathMaterials), Added<PathMaterials>>,
+    added: Query<(Entity, &PathMaterials), Changed<PathMaterials>>,
 ) {
     let mut put = |entity: Entity, materials: &PathMaterials| {
         let mut entity = commands.entity(entity);

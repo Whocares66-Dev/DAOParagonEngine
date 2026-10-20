@@ -200,6 +200,8 @@ extern "C"
     void dl_room_free(dl_room *room);
     void dl_room_transform(const dl_room *room, float at[3], float turn[4]);
     uint32_t dl_room_sees(const dl_room *room, const uint32_t **out);
+    // EnvRoomConnectivityList (3099): the rooms it opens onto; empty in most levels (outdoors always).
+    uint32_t dl_room_connects(const dl_room *room, const uint32_t **out);
     uint32_t dl_room_model_count(const dl_room *room);
     int dl_room_model(const dl_room *room, uint32_t model, dl_placed *out);
     const char *dl_room_model_file(const dl_room *room, uint32_t model); // no extension
@@ -452,6 +454,7 @@ extern "C"
     const char *dl_area_object_var_text(const dl_area *area, uint32_t kind, uint32_t at, uint32_t var);
     int dl_area_placeable_state(const dl_area *area, uint32_t at, int32_t *out); // its InitialState
     int dl_area_placeable_useable(const dl_area *area, uint32_t at, int32_t *out); // its Useable (the instance's)
+    int dl_area_placeable_rooms(const dl_area *area, uint32_t at, int32_t out[2]); // its RoomIDs, -1 for none
     // A creature's or placeable's (kind 0 or 1) own TeamId and Rank, which the area sets over its template's.
     int dl_area_object_team(const dl_area *area, uint32_t kind, uint32_t at, int32_t *team, int32_t *rank);
     // A trigger's kind (3 reverb, 4 sounds, 5 script; -1 for one placed from a template), its

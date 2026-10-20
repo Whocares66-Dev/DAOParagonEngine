@@ -33,6 +33,8 @@ pub struct Placed {
     /// A placeable's Useable, the engine's interactive flag (SetObjectInteractive) from the area's instance
     /// (default true; the Fade's weapon racks, fire and portal are 0).
     pub useable: bool,
+    /// A placeable's RoomIDs, the rooms it stands between (a door's two sides), -1 for none (rooms.rs).
+    pub rooms: (i32, i32),
     /// What the save it was restored from kept of it (savegame.rs); none for an object of the file.
     pub saved: Option<crate::savegame::SavedObject>,
 }
@@ -122,6 +124,7 @@ impl From<&daolib_sys::AreaObject> for Placed {
             team: o.team,
             state: o.state,
             useable: o.useable,
+            rooms: o.rooms,
             saved: None,
         }
     }

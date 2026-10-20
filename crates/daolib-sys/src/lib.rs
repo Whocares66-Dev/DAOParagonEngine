@@ -319,6 +319,7 @@ pub mod ffi {
         pub fn dl_room_free(room: *mut Room);
         pub fn dl_room_transform(room: *const Room, at: *mut f32, turn: *mut f32);
         pub fn dl_room_sees(room: *const Room, out: *mut *const u32) -> u32;
+        pub fn dl_room_connects(room: *const Room, out: *mut *const u32) -> u32;
         pub fn dl_room_model_count(room: *const Room) -> u32;
         pub fn dl_room_model(room: *const Room, model: u32, out: *mut dl_placed) -> i32;
         pub fn dl_room_model_file(room: *const Room, model: u32) -> *const c_char;
@@ -690,6 +691,7 @@ pub mod ffi {
         pub fn dl_area_object_var_text(area: *const Area, kind: u32, at: u32, var: u32) -> *const c_char;
         pub fn dl_area_placeable_state(area: *const Area, at: u32, out: *mut i32) -> i32;
         pub fn dl_area_placeable_useable(area: *const Area, at: u32, out: *mut i32) -> i32;
+        pub fn dl_area_placeable_rooms(area: *const Area, at: u32, out: *mut i32) -> i32;
         pub fn dl_area_object_team(area: *const Area, kind: u32, at: u32, team: *mut i32, rank: *mut i32) -> i32;
         pub fn dl_gff3_float(gff: *const Gff3, path: *const c_char, out: *mut f64) -> i32;
         pub fn dl_gff3_struct_id(gff: *const Gff3, path: *const c_char, out: *mut u32) -> i32;
@@ -1393,6 +1395,17 @@ impl Room {
     pub fn sees(&self) -> Vec<u32> {
         let mut p: *const u32 = std::ptr::null();
         let n = unsafe { ffi::dl_room_sees(self.0, &mut p) };
+        if n == 0 {
+            Vec::new()
+        } else {
+            unsafe { std::slice::from_raw_parts(p, n as usize) }.to_vec()
+        }
+    }
+
+    /// The numbers of the rooms it opens onto (EnvRoomConnectivityList, 3099); empty in most levels.
+    pub fn connects(&self) -> Vec<u32> {
+        let mut p: *const u32 = std::ptr::null();
+        let n = unsafe { ffi::dl_room_connects(self.0, &mut p) };
         if n == 0 {
             Vec::new()
         } else {
@@ -3497,6 +3510,8 @@ pub struct AreaObject {
     /// A placeable's Useable as the area sets it (true for the other kinds): the engine's
     /// SetObjectInteractive at load.
     pub useable: bool,
+    /// A placeable's RoomIDs (the rooms it stands between), -1 for none; (-1, -1) for the other kinds.
+    pub rooms: (i32, i32),
     /// A creature's or placeable's own TeamId and Rank, which the area sets over its template's;
     /// None for the other kinds.
     pub team: Option<(i32, i32)>,
@@ -3586,6 +3601,10 @@ impl Area {
                             unsafe { ffi::dl_area_placeable_state(raw, i, &mut state) };
                             unsafe { ffi::dl_area_placeable_useable(raw, i, &mut useable) };
                         }
+                        let mut rooms = [-1i32; 2];
+                        if kind == 1 {
+                            unsafe { ffi::dl_area_placeable_rooms(raw, i, rooms.as_mut_ptr()) };
+                        }
                         let (mut team, mut rank) = (-1i32, 0i32);
                         let team = (unsafe { ffi::dl_area_object_team(raw, kind, i, &mut team, &mut rank) } != 0)
                             .then_some((team, rank));
@@ -3600,6 +3619,7 @@ impl Area {
                             texts,
                             state,
                             useable: useable != 0,
+                            rooms: (rooms[0], rooms[1]),
                             team,
                         }
                     })

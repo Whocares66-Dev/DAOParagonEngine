@@ -60,6 +60,7 @@ mod pool;
 #[cfg(feature = "remote")]
 mod remote;
 mod render_path;
+mod rooms;
 mod savegame;
 mod scripting;
 mod shadow;
@@ -323,6 +324,7 @@ fn main() -> AppExit {
         tilt::TiltPlugin,
         sky::SkyPlugin,
         doors::DoorsPlugin,
+        rooms::RoomsPlugin,
         camera::GameCameraPlugin,
         audio::SoundPlugin,
         gamesound::GameSoundPlugin(game.clone()),

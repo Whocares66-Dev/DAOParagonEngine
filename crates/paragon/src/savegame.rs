@@ -551,6 +551,8 @@ impl TagOrTemplate for SavedCreature {
 /// not), the triggers and waypoints of the file with what the save kept of each.
 pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea) {
     area.saved_id = Some(saved.id);
+    // The rooms it had seen (SavegameAreaRoomsViewed), for rooms.rs when the level is read.
+    crate::rooms::set_pending(&area.layout, &saved.rooms_viewed);
     area.saved_state = Some((saved.vars.clone(), saved.effects.clone()));
     let tags_of = |placed: &[Placed], template: &str| -> Option<String> {
         placed.iter().find(|p| p.template == template).map(|p| p.tag.clone())
@@ -574,6 +576,7 @@ pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea) {
             team: None,
             state: 0,
             useable: true,
+            rooms: (-1, -1),
             saved: Some(SavedObject::Creature(Box::new(c.clone()))),
         })
         .collect();
@@ -596,6 +599,16 @@ pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea) {
             team: None,
             state: p.state.max(0),
             useable: p.useable,
+            // The area file's placeable of the template nearest it (a save keeps no RoomIDs).
+            rooms: area
+                .placeables
+                .iter()
+                .filter(|f| f.template == p.template)
+                .min_by(|a, b| {
+                    a.at.distance(Vec3::from_array(p.position))
+                        .total_cmp(&b.at.distance(Vec3::from_array(p.position)))
+                })
+                .map_or((-1, -1), |f| f.rooms),
             saved: Some(SavedObject::Placeable(Box::new(p.clone()))),
         })
         .collect();
@@ -767,9 +780,9 @@ pub fn leave_area(world: &mut bevy::ecs::world::World) -> Option<String> {
             .filter(|a| a.kind == ObjectType::Area)
             .map(|a| a.tag.clone())?;
         let mut saved = crate::capture::area_of(w, area, &outline)?;
-        if let Some(before) = tree.area(&tag) {
-            saved.rooms_viewed = before.rooms_viewed;
-        }
+        // The rooms seen: the area shown keeps them (rooms.rs), else the tree's.
+        let before = tree.area(&tag).map(|b| b.rooms_viewed).unwrap_or_default();
+        saved.rooms_viewed = crate::rooms::viewed_now(before);
         let (created, placeables) = (saved.creatures.len(), saved.placeables.len());
         tree.write(saved);
         // Let go: everything the area holds that is not the party's.

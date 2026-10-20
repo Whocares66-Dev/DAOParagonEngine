@@ -391,6 +391,10 @@ pub fn capture(
             if let Some(before) = tree.area(&a.tag) {
                 a.rooms_viewed = before.rooms_viewed;
             }
+            // The area shown keeps the rooms seen so far.
+            if a.tag == here {
+                a.rooms_viewed = crate::rooms::viewed_now(std::mem::take(&mut a.rooms_viewed));
+            }
             areas.push(a);
         }
     }

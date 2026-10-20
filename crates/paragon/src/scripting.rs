@@ -1642,13 +1642,18 @@ fn stance(
 
 /// What the scripts made active (SetObjectActive) is drawn, the inactive hidden; what they
 /// destroyed (DestroyObject) hidden too (sf-creatures: the entity is kept, only not drawn).
-fn show_active(world: Res<ScriptWorld>, mut objects: Query<(&ScriptObject, &mut Visibility)>) {
-    if !world.is_changed() {
+pub(crate) fn show_active(
+    world: Res<ScriptWorld>,
+    rooms: Res<crate::rooms::RoomVisibility>,
+    mut objects: Query<(&ScriptObject, &mut Visibility)>,
+) {
+    if !world.is_changed() && !rooms.is_changed() {
         return;
     }
     for (object, mut visibility) in &mut objects {
         let active = world.0.get(object.0).map(|o| o.active);
-        let wanted = if active.unwrap_or(false) {
+        // An object in a room the party has never seen is not drawn (rooms.rs); its scripts and AI run on.
+        let wanted = if active.unwrap_or(false) && !rooms.hidden.contains(&object.0) {
             Visibility::Inherited
         } else {
             Visibility::Hidden

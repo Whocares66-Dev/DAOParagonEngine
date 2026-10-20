@@ -1923,6 +1923,9 @@ pub fn spawn_level(
                 && let Some((colour, _, _)) = loader.look.fog
             {
                 clear.0 = Color::srgb(colour.x, colour.y, colour.z);
+            } else if layout.sky_dome.is_empty() {
+                // The game clears to black: what a never-seen room shows (rooms.rs) and what lies past a cave's walls.
+                clear.0 = Color::BLACK;
             }
             level_layout = Some(layout);
         }
@@ -1975,6 +1978,18 @@ pub fn spawn_level(
         );
     }
     let lightmaps = std::env::var_os("PARAGON_NO_LIGHTMAPS").is_none();
+    // Each room's number in the layout's room list, by its definition's name (rooms.rs).
+    let room_ids: HashMap<String, i32> = install
+        .0
+        .read(&format!("{}.arl", level.0))
+        .and_then(|b| LevelLayout::parse(&b))
+        .map(|l| {
+            l.rooms
+                .into_iter()
+                .map(|(id, file)| (file.to_ascii_lowercase(), id))
+                .collect()
+        })
+        .unwrap_or_default();
     let rooms_phase = daolib_sys::profile::phase("rooms read");
     let rooms: Vec<(String, Room)> = room_names(&install.0, &level.0)
         .into_iter()
@@ -2044,6 +2059,15 @@ pub fn spawn_level(
         };
         let (at, turn) = room.transform();
         let room_matrix = Mat4::from_rotation_translation(quat(turn), Vec3::from_array(at));
+        let room_id = room_ids
+            .get(
+                room_name
+                    .strip_suffix(".rml")
+                    .unwrap_or(room_name)
+                    .to_ascii_lowercase()
+                    .as_str(),
+            )
+            .copied();
         let room_entity = commands
             .spawn((
                 Name::new(room_name.clone()),
@@ -2056,6 +2080,9 @@ pub fn spawn_level(
                 ChildOf(world),
             ))
             .id();
+        if let Some(id) = room_id {
+            commands.entity(room_entity).insert(crate::rooms::RoomNode(id));
+        }
 
         let models = {
             let _phase = daolib_sys::profile::phase("room.models() (shim)");
@@ -2164,6 +2191,9 @@ pub fn spawn_level(
                         ported += 1;
                     }
                     entity.insert((Mesh3d(handle), materials));
+                    if let Some(id) = room_id {
+                        entity.insert(crate::rooms::RoomMember(id));
+                    }
                     // Bevy's lightmap, for the stand-ins and the enhanced path; the ported shader
                     // reads its own.
                     let _phase = daolib_sys::profile::phase("mesh node lightmap");
@@ -3167,6 +3197,7 @@ pub fn draw_made(
                         team: None,
                         state: 0,
                         useable: true,
+                        rooms: (-1, -1),
                         saved: None,
                     },
                     creature,
@@ -3374,6 +3405,7 @@ pub fn draw_figures(
             team: None,
             state: 0,
             useable: true,
+            rooms: (-1, -1),
             saved: None,
         };
         let (entity, built) = d.draw_creature_into(entity, &placed, None);
@@ -3404,6 +3436,7 @@ pub fn draw_figures(
             team: None,
             state: 0,
             useable: true,
+            rooms: (-1, -1),
             saved: None,
         };
         let (entity, built) = d.draw_creature_into(entity, &placed, paper.look.as_ref());
@@ -3931,6 +3964,9 @@ pub fn spawn_area(
             // interactive flag (+0x42C), which a script reads with GetObjectInteractive. The portal's spawn script
             // picks its effect on it (cir000ip_raw_fade_jump: 4045 active, 4046 inactive).
             o.state.insert("interactive", placed.useable.into());
+            // The rooms it stands between (RoomIDs): a door's registration for the room visibility (rooms.rs).
+            o.state.insert(crate::rooms::ROOM_1, placed.rooms.0);
+            o.state.insert(crate::rooms::ROOM_2, placed.rooms.1);
         }
         // Its SPAWN (3), once, on the area's first visit (lib-agent-2: placed objects are added
         // from the area's waiting list before the party is placed; one restored gets none). Its template's

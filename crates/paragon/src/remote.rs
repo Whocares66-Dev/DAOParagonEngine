@@ -355,9 +355,15 @@ fn creatures(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let mut placed = world.query::<(&ScriptObject, Option<&Dialog>)>();
     let listed: Vec<(u32, Option<String>)> = placed.iter(world).map(|(o, d)| (o.0, d.map(|d| d.0.clone()))).collect();
     let script = &world.resource::<ScriptWorld>().0;
+    let ground = world.get_resource::<crate::ground::Ground>().cloned();
+    let rooms = world.resource::<crate::rooms::RoomVisibility>();
     let mut out = Vec::new();
     for (id, dialog) in listed {
         let Some(o) = script.get(id) else { continue };
+        // Its room and that room's seen state (0 never, 1 in view, 2 seen before) and darkness, as Eluvian's creatures
+        // tool gives them (rooms.rs); `shown` is false for one the room visibility culls.
+        let room = ground.as_ref().and_then(|g| g.room_of(script, id));
+        let seen = room.and_then(|r| rooms.state_of(r));
         if let (Some(c), Some(r)) = (near, radius)
             && (0..2).map(|i| (o.position[i] - c[i]).powi(2)).sum::<f32>() > r * r
         {
@@ -373,6 +379,10 @@ fn creatures(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
             "command": o.current.as_ref().map(|c| json!({ "kind": c.kind, "ints": c.ints, "floats": c.floats })),
             "queued": o.commands.len(),
             "ambient": o.locals.ints.get("AMBIENT_SYSTEM_STATE"),
+            "room": room,
+            "seen": seen,
+            "dark": room.map(|r| rooms.dark_of(r)),
+            "shown": !rooms.hidden.contains(&id),
             "conversation": dialog,
         }));
     }
@@ -881,7 +891,7 @@ fn chargen(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
 /// An object in full: its tag, template, place, script, state, locals, properties, abilities and
 /// effects, and the area transition asked for if any. By `tag`, `id`, or the hero with neither.
 /// With `script`, its event script is set first (for trying a creature with another script), and
-/// with `appearance` its appearance.
+/// with `appearance` its appearance, with `at` its place.
 fn object(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let id = match (
         param(&params, "tag").and_then(Value::as_str),
@@ -913,6 +923,14 @@ fn object(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
                     o.state.insert(key, v as i32);
                 }
             }
+        }
+    }
+    // With `at` ([x, y, z], the game's), it is put there at once (for trying places, as the room visibility's).
+    if let Some(at) = float3(param(&params, "at")) {
+        let script = &mut world.resource_mut::<ScriptWorld>().0;
+        if let Some(o) = script.get_mut(id) {
+            o.position = at;
+            script.placed.push(id);
         }
     }
     // With `appearance`, its apr_base row is set first, as SetAppearanceType does (a shape taken).

@@ -75,6 +75,8 @@ pub struct GroundScene {
     /// Each room's number and the numbers of the rooms it sees (its `.rml`'s EnvRoomVisibilityList); empty where
     /// the layout could not be read, and then the room test passes everyone.
     sees: HashMap<i32, Vec<i32>>,
+    /// Each room's EnvRoomConnectivityList, for the rooms that have one (rooms.rs).
+    connects: HashMap<i32, Vec<i32>>,
     /// A creature's room as last cast, with the position it was cast at.
     rooms: Mutex<HashMap<u32, ([f32; 3], Option<i32>)>>,
     /// Each placeable shape's prop, with the script object it belongs to and whether it blocks sight
@@ -136,11 +138,13 @@ impl Ground {
             .read(&format!("{level}.arl"))
             .and_then(|bytes| daolib_sys::LevelLayout::parse(&bytes))
             .ok();
+        let sees_connects = layout.as_ref().map(|l| room_visibility(install, l)).unwrap_or_default();
         let ground = match ground {
             Ok(collision) => Some(Ground(Arc::new(GroundScene {
                 chunked: layout.as_ref().is_some_and(|l| l.chunked),
                 collision: RwLock::new(collision),
-                sees: layout.as_ref().map(|l| room_visibility(install, l)).unwrap_or_default(),
+                sees: sees_connects.0,
+                connects: sees_connects.1,
                 rooms: Mutex::default(),
                 owners: Mutex::default(),
             }))),
@@ -229,6 +233,16 @@ impl Ground {
         room
     }
 
+    /// Each room's `sees` and `connects` (rooms.rs).
+    pub fn room_lists(&self) -> (&HashMap<i32, Vec<i32>>, &HashMap<i32, Vec<i32>>) {
+        (&self.0.sees, &self.0.connects)
+    }
+
+    /// A chunked (terrain) area: every cell is in view (rooms.rs).
+    pub fn chunked(&self) -> bool {
+        self.0.chunked
+    }
+
     /// The room test of the area query (0x00685B50): the second creature stands in the first's room or one it
     /// sees; the first in no room sees no one. True where the level has no room list.
     pub fn views(&self, world: &paragon_script::World, a: u32, b: u32) -> bool {
@@ -302,10 +316,14 @@ impl Ground {
     }
 }
 
-/// Each room's number and the rooms it sees: the layout's room list (`<level>.arl`) gives each room's number and
-/// its definition, whose EnvRoomVisibilityList names rooms by those numbers (core's level.h, `Room`).
-fn room_visibility(install: &Index, layout: &daolib_sys::LevelLayout) -> HashMap<i32, Vec<i32>> {
+/// Each room's number and the rooms it sees and opens onto: the layout's room list (`<level>.arl`) gives each room's
+/// number and its definition, whose EnvRoomVisibilityList and EnvRoomConnectivityList name rooms by those numbers
+/// (core's level.h, `Room`).
+type RoomLists = (HashMap<i32, Vec<i32>>, HashMap<i32, Vec<i32>>);
+
+fn room_visibility(install: &Index, layout: &daolib_sys::LevelLayout) -> RoomLists {
     let mut sees = HashMap::default();
+    let mut connects = HashMap::default();
     for (id, file) in &layout.rooms {
         if let Ok(room) = install
             .read(&format!("{}.rml", file.to_ascii_lowercase()))
@@ -315,9 +333,16 @@ fn room_visibility(install: &Index, layout: &daolib_sys::LevelLayout) -> HashMap
                 *id,
                 room.sees().into_iter().filter_map(|n| i32::try_from(n).ok()).collect(),
             );
+            connects.insert(
+                *id,
+                room.connects()
+                    .into_iter()
+                    .filter_map(|n| i32::try_from(n).ok())
+                    .collect(),
+            );
         }
     }
-    sees
+    (sees, connects)
 }
 
 /// Each placeable's shapes in the scene, a door's switched by its state. All again where the scene
@@ -405,6 +430,7 @@ mod tests {
             collision: RwLock::new(Collision::new()),
             chunked: true,
             sees: sees.iter().map(|(r, s)| (*r, s.to_vec())).collect(),
+            connects: HashMap::default(),
             rooms: Mutex::default(),
             owners: Mutex::default(),
         }))
