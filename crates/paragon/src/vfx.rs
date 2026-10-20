@@ -363,10 +363,11 @@ impl EffectLibrary {
         } else {
             format!("{model}.mmh")
         };
-        let effect = install
+        let mut effect = install
             .read(&file)
             .and_then(|b| Effect::parse(&b))
             .map_err(|e| format!("{file}: {e}"))?;
+        halve_age_map_scales(&mut effect);
         let tree = format!("{}.anb", row.tree.trim().to_ascii_lowercase());
         let phases = PHASES.map(|animation| {
             if row.tree.trim().is_empty() {
@@ -2275,13 +2276,21 @@ fn fill(
     true
 }
 
-/// What an age-map key times the emitter's multiplier and the particle's size comes to in the corner
-/// offsets. The fill's corners are P -/+ A -/+ B (0x00550BBB) with unit axes (0x0057BDF0 normalises them), which
-/// would make the key a half extent, but elgara-agent's capture of the unmodified game (fire5-4m.txt, 4 m about
-/// cir000ip_med_fire) has every quad's full edge equal to key x multiplier x size: FireTall 2.0 x 1.5 x size is
-/// 3.46 x 1.73 m, the Glow 3.0 x 1.25 and 2.2 x 1.25 is 3.75 x 2.75 m, FireBase's sx 0.8 to 1.1 is 0.8 to 1.26 m.
-/// Where the half is taken in the exe isn't found; the capture rules.
-const KEY_TO_EXTENT: f32 = 0.5;
+/// The emitter blueprint's post-load (0x00561E30, ID 8425) walks its age map (0x00560620, ID 8402) and halves every
+/// key's ScaleX and ScaleY (the double 0.5 at 0xAE70F8; lib-agent-2's reading, 2026-10-20), so a key is a half
+/// extent by the time the fills read it: the corners P -/+ A -/+ B (0x00550BBB) on unit axes make a sprite's full
+/// edge key x multiplier x size x S squared as the file gives the key, a ribbon's full width key y x multiplier x
+/// size. elgara-agent's captures of the unmodified game agree (the Fade fire's FireTall 3.46 x 1.73 m and Glow 3.75
+/// x 2.75 m, the tower candle's glow 0.19 x 0.15 m and ribbons 0.035 to 0.025 m). The same walk halves a second key
+/// vector (+0x250) when the blueprint's +0x210 is set, not read further.
+fn halve_age_map_scales(effect: &mut Effect) {
+    for emitter in effect.items.iter_mut().filter_map(|i| i.emitter.as_mut()) {
+        for key in &mut emitter.age_map {
+            key.scale_x *= 0.5;
+            key.scale_y *= 0.5;
+        }
+    }
+}
 
 /// A vertex of the engine's 32-byte particle vertex: place, TEXCOORD0 (u, v, frame, alternate),
 /// colour.
@@ -2308,8 +2317,8 @@ fn sprite_quads(sim: &EmitterSim, emitter: &Emitter, eye: &Eye, scale: f32, opac
             let colour = colour.clamp(Vec4::ZERO, Vec4::ONE);
             // The object's scale twice, as read (0x00550B0A).
             let (sa, sb) = (
-                sa * live.scale_x * p.size * scale * scale * KEY_TO_EXTENT,
-                sb * live.scale_y * p.size * scale * scale * KEY_TO_EXTENT,
+                sa * live.scale_x * p.size * scale * scale,
+                sb * live.scale_y * p.size * scale * scale,
             );
             let (axis_a, axis_b) = axes_of(emitter, p, eye);
             let (a, b) = (axis_a * sa, axis_b * sb);
@@ -2356,7 +2365,7 @@ fn ribbon_quads(sim: &EmitterSim, emitter: &Emitter, eye: &Eye, emitter_at: Vec3
         let (colour, _, sy) = age_map(&emitter.age_map, life_share(p));
         (
             (colour * live.colour).clamp(Vec4::ZERO, Vec4::ONE),
-            sy * live.scale_y * p.size * KEY_TO_EXTENT,
+            sy * live.scale_y * p.size,
         )
     };
     let axis_b = |p: &Particle| axes_of(emitter, p, eye).1;
