@@ -6,10 +6,13 @@ version.workspace = true
 rust-version.workspace = true
 
 [features]
+# The game's own interface is the default; `--no-default-features` builds without Ruffle.
+default = ["gui"]
 # The remote control server (issue #16): built in only with this, listening only with
 # PARAGON_REMOTE set.
 remote = ["bevy/bevy_remote"]
-# The game's own Flash interface on Ruffle (issue #19): heavy, so a feature. PARAGON_GUI=<movie> plays one.
+# The game's own Flash interface on Ruffle (issue #19): its HUD's movies are played unless PARAGON_GUI names
+# others, or is "off" for Paragon's stand-ins. Ruffle is compiled once per target directory, then cached.
 gui = ["dep:paragon-gui", "paragon-gui/ruffle"]
 
 [dependencies]

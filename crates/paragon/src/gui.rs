@@ -59,12 +59,14 @@ pub struct GuiInput {
     events: Vec<RemoteEvent>,
 }
 
+#[cfg_attr(not(feature = "remote"), allow(dead_code))] // the remote control's (remote.rs)
 enum RemoteEvent {
     Button(u8, bool),
     Wheel(f32),
     Text(String),
 }
 
+#[cfg_attr(not(feature = "remote"), allow(dead_code))] // the remote control's (remote.rs)
 impl GuiInput {
     /// A test's pointer move, press, release or wheel notch.
     /// A test's typing: the text, as keys.
@@ -2253,6 +2255,7 @@ fn screen_pause(tree: Res<SharedTree>, mut time: ResMut<Time<Virtual>>, mut ours
 }
 
 /// A message as a movie sends it, for a test (the remote control's `gui` action `send`).
+#[cfg_attr(not(feature = "remote"), allow(dead_code))] // the remote control's (remote.rs)
 pub fn send(world: &mut World, text: &str) {
     world.resource::<Messages>().0.lock().unwrap().push(text.to_owned());
 }
@@ -2391,6 +2394,7 @@ fn actions(
 /// What each movie's `Mouse.getTopMostEntity` answers at the pointer: (movie, any clip, a clip that takes the mouse), as
 /// target paths; for a test to see the pointer is where it thinks.
 /// A variable of a movie, read by its path in the movie (`_root.ButtonContainer_mc._visible`), for a test.
+#[cfg_attr(not(feature = "remote"), allow(dead_code))] // the remote control's (remote.rs)
 pub fn variable(world: &mut World, movie: &str, path: &str) -> String {
     let mut movies = world.non_send_mut::<Movies>();
     movies
@@ -2405,6 +2409,7 @@ pub fn variable(world: &mut World, movie: &str, path: &str) -> String {
 }
 
 /// A variable of a movie set by its path, for a test (the remote control's `gui` action `set`): a number, a bool or a string.
+#[cfg_attr(not(feature = "remote"), allow(dead_code))] // the remote control's (remote.rs)
 pub fn set_variable(world: &mut World, movie: &str, path: &str, value: ExternalValue) -> bool {
     let mut movies = world.non_send_mut::<Movies>();
     movies
@@ -2416,6 +2421,7 @@ pub fn set_variable(world: &mut World, movie: &str, path: &str, value: ExternalV
         .is_some()
 }
 
+#[cfg_attr(not(feature = "remote"), allow(dead_code))] // the remote control's (remote.rs)
 pub fn probe(world: &mut World) -> Vec<(String, String, String)> {
     let mut movies = world.non_send_mut::<Movies>();
     movies

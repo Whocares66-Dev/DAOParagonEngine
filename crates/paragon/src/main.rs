@@ -347,9 +347,12 @@ fn main() -> AppExit {
         app.insert_resource(savegame::SaveTree::of(l.save.clone()));
         app.insert_resource(l);
     }
-    // PARAGON_GUI=<movie>: one of the game's Flash movies played over the frame (issue #19, Ruffle).
+    // The game's Flash movies over the frame (issue #19, Ruffle): its HUD's set ("hud") unless PARAGON_GUI names
+    // others; PARAGON_GUI=off leaves them out for Paragon's stand-ins.
     #[cfg(feature = "gui")]
-    if let Ok(movie) = std::env::var("PARAGON_GUI") {
+    if let movie = std::env::var("PARAGON_GUI").unwrap_or_else(|_| "hud".to_owned())
+        && movie.trim() != "off"
+    {
         // "hud" is the game's HUD: the quickbar, the portraits and the minimap.
         let movies = movie
             .split(',')
