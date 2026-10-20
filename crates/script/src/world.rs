@@ -31,6 +31,9 @@ pub enum ObjectType {
     Party,
     /// A projectile a script fired (FireProjectile, FireHomingProjectile: effects.rs).
     Projectile,
+    /// A world map (`OBJECT_TYPE_MAP`) and one of its pins, which the scripts call locations (`OBJECT_TYPE_MAPPATCH`): worldmap.rs.
+    Map,
+    MapPatch,
 }
 
 impl ObjectType {
@@ -48,6 +51,8 @@ impl ObjectType {
             ObjectType::Sound => 16384,
             ObjectType::Party => 32768,
             ObjectType::Projectile => 256,
+            ObjectType::MapPatch => 65536,
+            ObjectType::Map => 262144,
         }
     }
 
@@ -734,6 +739,12 @@ impl World {
             event,
             script: None,
         });
+    }
+
+    /// The events waiting, taken, for a test.
+    #[cfg(test)]
+    pub(crate) fn take_due_events_for_test(&mut self) -> Vec<crate::events::EventData> {
+        self.queue.drain(..).map(|(_, _, q)| q.event).collect()
     }
 
     /// Queues an event for its time, delivered to its target.

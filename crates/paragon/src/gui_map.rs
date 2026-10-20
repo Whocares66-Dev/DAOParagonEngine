@@ -14,11 +14,10 @@
 //!
 //! **The world map.** The maps are the game's `.map` files (DAOLib dev/gff4_fields.csv, 24000 to 24020): each pin its place on
 //! the picture, name, tooltip, area, type and state; its picture the row of worldmaps (table 171) names. A pin's state is what
-//! the save kept (`SavegameWorldmap`), the file's where there is none. Travel is a click on an active pin, which sends
-//! `GameModeController.AreaTransition`; here it asks for the area transition a script's DoAreaTransition does, to the pin's
-//! waypoint (the file's override, else the target waypoint table of the map). The random encounters, the travel path and the
-//! script commands that change a pin (`SetWorldMapLocationStatus`, which names the map's location objects, which Paragon does
-//! not make) are not here.
+//! the script world keeps (script crate worldmap.rs: the map and pin objects, made from these files when the world is made, which
+//! the scripts' `SetWorldMapLocationStatus` and a save's `SavegameWorldmap` change). Travel is a click on an active pin, which asks
+//! the script world for `EVENT_TYPE_BEGIN_TRAVEL`; the module's travel script (`sp_module_travel`) does the rest, as in the game
+//! (random encounters included), and the screen sends the movie's pre-transition message at once, there being no route to animate.
 
 use crate::dialogue::Talks;
 use crate::gui::SharedTree;
@@ -27,7 +26,6 @@ use crate::level::{Install, LevelName};
 use crate::scripting::ScriptWorld;
 use bevy::prelude::*;
 use daolib_sys::Gff4;
-use std::collections::HashMap;
 
 /// The picture of an area's map and where it lies.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -67,68 +65,6 @@ pub struct WorldMapView {
     pub pins: Vec<PinView>,
     /// The area the party is in, which the player's marker is at.
     pub player_area: String,
-}
-
-/// One `.map` file.
-#[derive(Clone, Debug, Default)]
-pub struct MapFile {
-    pub tag: String,
-    pub kind: i32,
-    pub pins: Vec<PinFile>,
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct PinFile {
-    pub tag: String,
-    pub name: u32,
-    pub tooltip: u32,
-    pub area: String,
-    pub kind: i32,
-    pub state: i32,
-    pub x: i32,
-    pub y: i32,
-    pub waypoint: String,
-}
-
-/// The game's world maps, read once.
-pub fn map_files(install: &daolib_sys::Index) -> &'static [MapFile] {
-    static MAPS: std::sync::OnceLock<Vec<MapFile>> = std::sync::OnceLock::new();
-    MAPS.get_or_init(|| {
-        let mut names: Vec<String> = install
-            .names()
-            .filter(|n| n.to_ascii_lowercase().ends_with(".map"))
-            .collect();
-        names.sort();
-        names.dedup();
-        names
-            .iter()
-            .filter_map(|n| {
-                let bytes = install.read(n).ok()?;
-                let file = Gff4::parse(&bytes).ok()?;
-                let root = file.root()?;
-                let tag = root.string(24000)?;
-                Some(MapFile {
-                    kind: root.int(24001).unwrap_or(0) as i32,
-                    pins: root
-                        .list(24002)
-                        .iter()
-                        .map(|p| PinFile {
-                            tag: p.string(24007).unwrap_or_default(),
-                            name: p.strref(24006).unwrap_or(u32::MAX),
-                            tooltip: p.strref(24020).unwrap_or(u32::MAX),
-                            area: p.string(24008).unwrap_or_default(),
-                            kind: p.int(24010).unwrap_or(0) as i32,
-                            state: p.int(24003).unwrap_or(1) as i32,
-                            x: p.int(24004).unwrap_or(0) as i32,
-                            y: p.int(24005).unwrap_or(0) as i32,
-                            waypoint: p.string(24013).unwrap_or_default(),
-                        })
-                        .collect(),
-                    tag,
-                })
-            })
-            .collect()
-    })
 }
 
 /// A level's map: its layout's rectangle and texture coordinates, its picture's size.
@@ -282,119 +218,88 @@ pub fn map_view(
         .and_then(|a| w.get(a))
         .map(|a| a.tag.to_ascii_lowercase())
         .unwrap_or_default();
-    let maps = map_files(&install.0);
-    let current = maps
-        .iter()
-        .find(|m| m.pins.iter().any(|p| p.area.eq_ignore_ascii_case(&area_tag)))
-        .or_else(|| maps.iter().find(|m| m.kind == 1))
-        .or_else(|| maps.first());
-    let states: &HashMap<String, i32> = &w.interface.world_map_pin_states;
-    if let Some(m) = current {
+    // The primary map the scripts set (`SetWorldMapPrimary`), its pins as the script world keeps them.
+    let wm = &w.interface.world_map;
+    if let Some(m) = wm.maps.get(&wm.primary) {
         let rows = install.0.worksheet_rows(171).unwrap_or_default();
         let row_of = |kind: i32| rows.iter().copied().find(|r| *r == kind);
         let resource = row_of(m.kind)
             .and_then(|r| install.0.worksheet_cell(171, r, "Map").ok()?.text().map(str::to_owned))
             .map(|n| format!("{n}_en-us.dds"))
             .unwrap_or_default();
-        let wm = WorldMapView {
+        let view = WorldMapView {
             map_tag: m.tag.clone(),
             kind: m.kind,
             resource,
             player_area: area_tag,
-            pins: m
-                .pins
-                .iter()
-                .map(|p| PinView {
+            pins: wm
+                .primary_pins()
+                .map(|(_, p)| PinView {
                     name: talks.string(p.name).unwrap_or_default(),
-                    tooltip: talks.string(p.tooltip).unwrap_or_default(),
-                    tag: p.tag.clone(),
-                    area: p.area.clone(),
-                    kind: p.kind,
-                    state: states.get(&p.tag).copied().unwrap_or(p.state),
-                    x: p.x,
-                    y: p.y,
+                    tooltip: talks.string(p.def.tooltip).unwrap_or_default(),
+                    tag: p.def.tag.clone(),
+                    area: p.def.area.clone(),
+                    kind: p.def.icon,
+                    state: p.status,
+                    x: p.def.x,
+                    y: p.def.y,
                 })
                 .collect(),
         };
-        if t.worldmap != wm {
-            t.worldmap = wm;
+        if t.worldmap != view {
+            t.worldmap = view;
         }
     }
 }
 
-/// The world map's messages: a click on a pin travels (`GameModeController.AreaTransition <area> <pin>`); the screen's close and
-/// swap are told. True where it was one.
-pub fn message(message: &str, tree: &SharedTree, world: &mut ScriptWorld, install: &daolib_sys::Index) -> bool {
+/// The world map's messages: a click on a pin travels (`GameModeController.AreaTransition <area> <pin>`: the script world is asked
+/// for the travel's first event); the screen's close is told. True where it was one.
+pub fn message(message: &str, tree: &SharedTree, world: &mut ScriptWorld) -> bool {
     let (name, args) = message.split_once(' ').unwrap_or((message, ""));
     match name {
         "GameModeController.AreaTransition" => {
             let index = args.split_whitespace().nth(1).and_then(|i| i.parse::<usize>().ok());
-            let (pin, kind, from) = {
+            let tag = {
                 let t = tree.0.lock().unwrap();
-                (
-                    index.and_then(|i| t.worldmap.pins.get(i).cloned()),
-                    t.worldmap.kind,
-                    t.worldmap.player_area.clone(),
-                )
+                index.and_then(|i| t.worldmap.pins.get(i).map(|p| p.tag.clone()))
             };
-            let Some(pin) = pin else {
-                warn!("world map: no pin {args}");
-                return true;
-            };
-            if pin.state != 2 {
-                return true;
+            match tag {
+                Some(tag) if world.0.world_map_click(&tag) => info!("world map: travel to {tag}"),
+                Some(_) => {}
+                None => warn!("world map: no pin {args}"),
             }
-            let waypoint = map_files(install)
-                .iter()
-                .find(|m| m.kind == kind)
-                .and_then(|m| m.pins.iter().find(|p| p.tag == pin.tag))
-                .map(|p| p.waypoint.clone())
-                .filter(|w| !w.is_empty())
-                .or_else(|| target_waypoint(install, kind, &from, &pin.area))
-                .unwrap_or_default();
-            info!(
-                "world map: travel to {} ({}), waypoint {waypoint:?}",
-                pin.name, pin.area
-            );
-            world.0.area_transition = Some((pin.area.clone(), waypoint));
-            world.0.interface.world_map_open = false;
-            let mut t = tree.0.lock().unwrap();
-            t.pushed.clear();
-            t.screen = Screen::None;
-            t.closing = false;
-            t.finished = false;
         }
-        // The screen was closed: a script's open request is answered.
-        "WorldMap.WorldMapClosed" => world.0.interface.world_map_open = false,
+        // The screen was closed (WorldMapClosedMessage, int 0 for a cancel).
+        "WorldMap.WorldMapClosed" => world.0.world_map_closed(0),
         "WorldMap.WorldMapSwapMaps" | "WorldMap.WorldMapPreTransition" | "Area.OnMinimapScaleChanged" => {}
         _ => return false,
     }
     true
 }
 
-/// The waypoint the target table of a map gives for travel from an area to another (`worldmaps`' TargetWPTableID: a row per source
-/// area, a column per destination).
-fn target_waypoint(install: &daolib_sys::Index, kind: i32, from: &str, to: &str) -> Option<String> {
-    let table = install.worksheet_cell(171, kind, "TargetWPTableID").ok()?.number()? as i32;
-    let rows = install.worksheet_rows(table).ok()?;
-    let row = rows.into_iter().find(|r| {
-        install
-            .worksheet_cell(table, *r, "SourceLocation")
-            .ok()
-            .and_then(|c| c.text().map(|t| t.eq_ignore_ascii_case(from)))
-            .unwrap_or(false)
-    })?;
-    install
-        .worksheet_cell(table, row, to)
-        .ok()?
-        .text()
-        .map(str::to_owned)
-        .filter(|w| !w.is_empty())
+/// The movie's pre-transition message, sent as soon as a travel is under way (the route is not animated): the script world raises
+/// the travel's next event, and the screen closes as it does when the travel ends.
+pub fn travel(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>) {
+    if world.0.interface.world_map.travel.state == 0 || world.0.interface.world_map.travel.started {
+        return;
+    }
+    if !world.0.interface.world_map.open {
+        return;
+    }
+    if !world.0.world_map_pre_transition() {
+        return;
+    }
+    world.0.world_map_closed(1);
+    let mut t = tree.0.lock().unwrap();
+    t.pushed.clear();
+    t.screen = Screen::None;
+    t.closing = false;
+    t.finished = false;
 }
 
 /// A script's open of the world map (`OpenPrimaryWorldMap`, command 757) shows the screen, as `CloseWorldMap` (387) hides it.
 pub fn script_open(tree: Res<SharedTree>, world: Res<ScriptWorld>, mut last: Local<bool>) {
-    let want = world.0.interface.world_map_open;
+    let want = world.0.interface.world_map.open;
     if want == *last {
         return;
     }

@@ -391,13 +391,11 @@ pub fn world_from_save(game: &std::path::Path, install: &daolib_sys::Index, save
         completed: save.campaign.journal_completed.iter().map(entry).collect(),
         ..Default::default()
     };
-    world.interface.world_map_gui = save.campaign.world_map_gui;
-    world.interface.world_map_pin_states = save
-        .campaign
-        .world_map_pins
-        .iter()
-        .map(|(_, pin, state)| (pin.clone(), *state))
-        .collect();
+    world.restore_world_map(
+        &save.campaign.world_map,
+        save.campaign.world_map_gui,
+        &save.campaign.world_map_pins,
+    );
     world.plot_actions.enabled = save.campaign.plot_actions_enabled;
     for [id, state, count, _updated] in &save.campaign.plot_actions {
         world.plot_actions.states.insert(*id, *state);

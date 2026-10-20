@@ -38,6 +38,7 @@ mod properties;
 mod strings;
 mod value;
 mod world;
+mod worldmap;
 
 pub use ability::{
     ABILITY_CAST_IMPACT, ABILITY_CAST_START, ABILITY_CORE, AbilityRow, DISABLED, Flight, MAX_RANGE,
@@ -98,3 +99,4 @@ pub use plots::{FIRST_DEFINED, GET_PLOT, PlotData, PlotFlagData, SET_PLOT};
 pub use properties::{health_of, property, regenerate, restore_dead, restore_property};
 pub use value::{Engine, Kind, OBJECT_INVALID, Value};
 pub use world::{Journal, JournalEntry, Locals, Object, ObjectType, World};
+pub use worldmap::{LOCATION_ACTIVE, LOCATION_NOT_ACTIVE, MapDef, PinDef, WorldMap};

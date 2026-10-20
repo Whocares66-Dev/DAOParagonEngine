@@ -125,6 +125,7 @@ impl Plugin for GuiPlugin {
                     crate::gui_journal::journal_view,
                     crate::gui_map::map_view,
                     crate::gui_map::script_open,
+                    crate::gui_map::travel,
                     crate::gui_options::apply,
                 )
                     .chain(),
@@ -2288,7 +2289,7 @@ fn actions(
         if crate::gui_options::message(&message, &tree) {
             continue;
         }
-        if crate::gui_map::message(&message, &tree, &mut world, &install.0) {
+        if crate::gui_map::message(&message, &tree, &mut world) {
             continue;
         }
         if crate::gui_journal::message(&message, &mut world, &tree) {

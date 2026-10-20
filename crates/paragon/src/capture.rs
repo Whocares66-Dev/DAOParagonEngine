@@ -451,24 +451,21 @@ pub fn capture(
                 .collect()
         },
         plot_actions_enabled: world.plot_actions.enabled,
-        world_map: base.map(|b| b.campaign.world_map.clone()).unwrap_or_default(),
-        world_map_gui: world.interface.world_map_gui,
-        // The pins by their tags; the map they are on is the base save's where it names them, else unnamed.
+        world_map: {
+            let wm = &world.interface.world_map;
+            wm.maps.get(&wm.primary).map(|m| m.tag.clone()).unwrap_or_default()
+        },
+        world_map_gui: world.interface.world_map.gui_status,
+        // Every pin by its map's tag and its own, with its status.
         world_map_pins: {
-            let known: std::collections::HashMap<&str, &str> = base
-                .map(|b| {
-                    b.campaign
-                        .world_map_pins
-                        .iter()
-                        .map(|(m, p, _)| (p.as_str(), m.as_str()))
-                        .collect()
+            let wm = &world.interface.world_map;
+            let mut pins: Vec<(String, String, i32)> = wm
+                .pins
+                .values()
+                .map(|p| {
+                    let map = wm.maps.get(&p.map).map(|m| m.tag.clone()).unwrap_or_default();
+                    (map, p.def.tag.clone(), p.status)
                 })
-                .unwrap_or_default();
-            let mut pins: Vec<(String, String, i32)> = world
-                .interface
-                .world_map_pin_states
-                .iter()
-                .map(|(p, s)| (known.get(p.as_str()).copied().unwrap_or("").to_owned(), p.clone(), *s))
                 .collect();
             pins.sort();
             pins

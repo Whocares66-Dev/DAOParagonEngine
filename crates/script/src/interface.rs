@@ -87,17 +87,8 @@ pub struct Interface {
     pub map_pins: HashMap<u32, bool>,
     /// The abilities in each creature's quickslots (`SetQuickslot`), by creature and slot.
     pub quickslots: HashMap<(u32, i32), i32>,
-    /// The world map: its GUI status (`WM_GUI_STATUS_*`), the primary and secondary maps, where
-    /// the party stands on it, each location's `WM_LOCATION_*`, and whether it is open.
-    pub world_map_gui: i32,
-    pub world_map_primary: u32,
-    pub world_map_secondary: u32,
-    pub world_map_player: (u32, u32),
-    pub world_map_locations: HashMap<u32, i32>,
-    pub world_map_open: bool,
-    /// Each world map pin's state by its tag (the game keeps it in the map's location objects, which Paragon does not
-    /// make: a save's states, and what the screen's travel leaves).
-    pub world_map_pin_states: HashMap<String, i32>,
+    /// The world map: its maps and pins, GUI status and travel (worldmap.rs).
+    pub world_map: crate::worldmap::WorldMap,
     /// Achievements unlocked, by id and by name, and the counts scripts added to.
     pub achievements: HashSet<i32>,
     pub achievement_names: HashSet<String>,
@@ -147,13 +138,7 @@ impl Default for Interface {
             auto_level_up: HashMap::new(),
             map_pins: HashMap::new(),
             quickslots: HashMap::new(),
-            world_map_gui: 0,
-            world_map_primary: OBJECT_INVALID,
-            world_map_secondary: OBJECT_INVALID,
-            world_map_player: (OBJECT_INVALID, OBJECT_INVALID),
-            world_map_locations: HashMap::new(),
-            world_map_open: false,
-            world_map_pin_states: HashMap::new(),
+            world_map: crate::worldmap::WorldMap::default(),
             achievements: HashSet::new(),
             achievement_names: HashSet::new(),
             achievement_counts: HashMap::new(),
@@ -183,8 +168,6 @@ const NOTHING_YET: &[(u16, u8)] = &[
     (832, 0), // SaveGamePostCampaign
     (322, 2), // SetLoadHint: kept in `load_hint` (the arguments are popped there, before this list)
     (321, 2), // SetDeathHint: no death screen
-    (696, 3), // WorldMapStartTravelling: no travel or random encounters yet
-    (697, 0), // WorldMapCompleteRandomEncounter
     (182, 2), // SetSoundSet
     // PlayMusic and StopMusic: one handler (0x0065CFD0) that pops the name and does nothing
     // (sounds.md); music is the area's and its music-volume triggers'.
@@ -598,6 +581,9 @@ impl Functions<'_> {
             }
             return Ok(());
         }
+        if self.world_map_command(command, m)? {
+            return Ok(());
+        }
         let ui = &mut self.world.interface;
         match command {
             179 => {
@@ -693,22 +679,6 @@ impl Functions<'_> {
                 };
                 m.push(Value::Int(v));
             }
-            753 => {
-                let location = m.pop_object()?;
-                let status = m.pop_int()?;
-                m.pop_int()?; // bSuppressActiveFlash
-                ui.world_map_locations.insert(location, status);
-            }
-            755 => ui.world_map_primary = m.pop_object()?,
-            756 => ui.world_map_secondary = m.pop_object()?,
-            754 => {
-                let map = m.pop_object()?;
-                let location = m.pop_object()?;
-                ui.world_map_player = (map, location);
-            }
-            752 => ui.world_map_gui = m.pop_int()?,
-            757 => ui.world_map_open = true,
-            387 => ui.world_map_open = false,
             616 => {
                 let id = m.pop_int()?;
                 ui.achievements.insert(id);
@@ -797,12 +767,6 @@ impl Functions<'_> {
                 let found = usize::try_from(nth).ok().and_then(|n| self.world.by_tag(&tag, n));
                 m.push(Value::Object(found.unwrap_or(OBJECT_INVALID)));
             }
-            600 => {
-                // SetWorldMapLocationLocName: the location's name, as SetLocName keeps one.
-                let location = m.pop_object()?;
-                let id = m.pop_int()?;
-                ui.names.insert(location, id);
-            }
             618 => {
                 let id = m.pop_int()?;
                 m.push(Value::Int(ui.achievement_counts.get(&id).copied().unwrap_or(0)));
@@ -844,7 +808,7 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         return Some(args);
     }
     Some(match command {
-        840 | 312 | 757 | 387 | 627 | 705 | 830 | 331 | 851 | 189 | 601 | 602 | 836 | 694 => 0,
+        840 | 312 | 757 | 387 | 697 | 627 | 705 | 830 | 331 | 851 | 189 | 601 | 602 | 836 | 694 => 0,
         // OpenStore, StopSound, PlaySoundObject, StopSoundObject, SetMusicIntensity
         447 | 478 | 480 | 481 | 486 => 1,
         // PlaySound, SetMusicVolumeStateByTag, SetPartyPickerStage
@@ -853,7 +817,7 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         179 | 704 | 530 | 842 | 750 | 633 | 384 | 311 | 653 | 755 | 756 | 752 | 616 | 603 | 638 | 629 | 844 | 188
         | 828 | 310 | 650 | 618 | 831 => 1,
         809 | 747 | 760 | 385 | 652 | 754 | 617 | 307 | 487 | 357 | 213 | 330 | 649 | 600 | 640 | 857 => 2,
-        770 | 753 | 651 | 654 => 3,
+        770 | 753 | 651 | 654 | 696 => 3,
         748 => 4,
         744 | 323 => 5,
         _ => return None,
@@ -1029,35 +993,14 @@ mod tests {
     }
 
     #[test]
-    fn the_world_map_and_story_are_kept() {
+    fn the_story_plot_is_kept() {
         let mut world = World::default();
-        let map = world.add(ObjectType::Waypoint, "wm", "wm", world.module(), [0.0; 3]);
-        let lothering = world.add(ObjectType::Waypoint, "wml", "wml", world.module(), [0.0; 3]);
         run(
             &mut world,
-            vec![
-                Op::Const(Value::Object(map)),
-                Op::Action { command: 755, args: 1 },
-                int(0),
-                int(2),
-                Op::Const(Value::Object(lothering)),
-                Op::Action { command: 753, args: 3 },
-                Op::Const(Value::Object(lothering)),
-                Op::Const(Value::Object(map)),
-                Op::Action { command: 754, args: 2 },
-                Op::Action { command: 757, args: 0 },
-                s("plt_main"),
-                Op::Action { command: 750, args: 1 },
-                Op::Retn,
-            ],
+            vec![s("plt_main"), Op::Action { command: 750, args: 1 }, Op::Retn],
         );
-        let ui = &world.interface;
-        assert_eq!(ui.world_map_primary, map);
-        assert_eq!(ui.world_map_locations[&lothering], 2);
-        assert_eq!(ui.world_map_player, (map, lothering));
-        assert!(ui.world_map_open);
         // No plots at hand: a plot not known clears the story plot.
-        assert_eq!(ui.story_plot, "");
+        assert_eq!(world.interface.story_plot, "");
     }
 
     #[test]

@@ -76,6 +76,9 @@ pub fn world_of_campaign(game: &std::path::Path, install: &daolib_sys::Index) ->
                     .into_iter()
                     .filter(|(name, _)| !name.is_empty())
             }));
+            // The world's maps and their pins, objects of the module from the start (SetWorldMapPrimary is among the first things
+            // sp_module_start does); they are made in the same order each time, so their ids are the same in a saved game.
+            world.add_world_maps(crate::worldmap_files::map_defs(install));
             info!(
                 "campaign: module script {}, starts in {}, {lists} areas in lists",
                 campaign.script, campaign.entry_area
