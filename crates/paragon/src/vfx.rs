@@ -2275,6 +2275,14 @@ fn fill(
     true
 }
 
+/// What an age-map key times the emitter's multiplier and the particle's size comes to in the corner
+/// offsets. The fill's corners are P -/+ A -/+ B (0x00550BBB) with unit axes (0x0057BDF0 normalises them), which
+/// would make the key a half extent, but elgara-agent's capture of the unmodified game (fire5-4m.txt, 4 m about
+/// cir000ip_med_fire) has every quad's full edge equal to key x multiplier x size: FireTall 2.0 x 1.5 x size is
+/// 3.46 x 1.73 m, the Glow 3.0 x 1.25 and 2.2 x 1.25 is 3.75 x 2.75 m, FireBase's sx 0.8 to 1.1 is 0.8 to 1.26 m.
+/// Where the half is taken in the exe isn't found; the capture rules.
+const KEY_TO_EXTENT: f32 = 0.5;
+
 /// A vertex of the engine's 32-byte particle vertex: place, TEXCOORD0 (u, v, frame, alternate),
 /// colour.
 #[derive(Clone, Copy)]
@@ -2300,8 +2308,8 @@ fn sprite_quads(sim: &EmitterSim, emitter: &Emitter, eye: &Eye, scale: f32, opac
             let colour = colour.clamp(Vec4::ZERO, Vec4::ONE);
             // The object's scale twice, as read (0x00550B0A).
             let (sa, sb) = (
-                sa * live.scale_x * p.size * scale * scale,
-                sb * live.scale_y * p.size * scale * scale,
+                sa * live.scale_x * p.size * scale * scale * KEY_TO_EXTENT,
+                sb * live.scale_y * p.size * scale * scale * KEY_TO_EXTENT,
             );
             let (axis_a, axis_b) = axes_of(emitter, p, eye);
             let (a, b) = (axis_a * sa, axis_b * sb);
@@ -2348,7 +2356,7 @@ fn ribbon_quads(sim: &EmitterSim, emitter: &Emitter, eye: &Eye, emitter_at: Vec3
         let (colour, _, sy) = age_map(&emitter.age_map, life_share(p));
         (
             (colour * live.colour).clamp(Vec4::ZERO, Vec4::ONE),
-            sy * live.scale_y * p.size,
+            sy * live.scale_y * p.size * KEY_TO_EXTENT,
         )
     };
     let axis_b = |p: &Particle| axes_of(emitter, p, eye).1;
