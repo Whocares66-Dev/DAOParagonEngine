@@ -77,8 +77,9 @@ pub struct CrustHook(pub u8);
 #[derive(Component, Clone, Debug)]
 pub struct ModelEffect(pub String);
 
-/// An effect model placed by a room (its `.rml`'s model list): an `fx*` model whose emitters are the flames of a
-/// candle or a statue's bowl. `scale` is the record's.
+/// A model placed by a room (its `.rml`'s model list), any whose hierarchy has emitters, as the engine's loop has no
+/// filter on the model's kind: the flames of a candle or a statue's bowl (`fxe_fire_cnd_p`, `fxe_fire_small_p`).
+/// `scale` is the record's.
 #[derive(Component, Clone, Debug)]
 pub struct RoomEffect {
     pub model: String,
