@@ -5192,6 +5192,7 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "cc",
+ "chrono",
  "daolib-sys",
  "paragon-convert",
  "paragon-gui",

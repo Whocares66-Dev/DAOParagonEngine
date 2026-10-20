@@ -378,11 +378,26 @@ pub fn world_from_save(game: &std::path::Path, install: &daolib_sys::Index, save
         completed: q.completed,
         title: q.title,
         text: q.text,
+        updated: false,
+    };
+    // A save's journal does not say what the player has read: what was active is offered as new (as the game showed a save of
+    // the original), what was finished is not.
+    let fresh = |q: &daolib_sys::save::SavedQuest| paragon_script::JournalEntry {
+        updated: true,
+        ..entry(q)
     };
     world.journal = paragon_script::Journal {
-        active: save.campaign.journal_active.iter().map(entry).collect(),
+        active: save.campaign.journal_active.iter().map(fresh).collect(),
         completed: save.campaign.journal_completed.iter().map(entry).collect(),
+        ..Default::default()
     };
+    world.interface.world_map_gui = save.campaign.world_map_gui;
+    world.interface.world_map_pin_states = save
+        .campaign
+        .world_map_pins
+        .iter()
+        .map(|(_, pin, state)| (pin.clone(), *state))
+        .collect();
     world.plot_actions.enabled = save.campaign.plot_actions_enabled;
     for [id, state, count, _updated] in &save.campaign.plot_actions {
         world.plot_actions.states.insert(*id, *state);

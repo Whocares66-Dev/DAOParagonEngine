@@ -242,3 +242,24 @@ _global.daoSceneClass = function(name)
 {
    SceneManager.sm_CurrentSceneClass = eval(name);
 };
+
+// A picture of a file on disk (a save's screenshot) is named `img://FILE:<path>?...`, which is no URL Ruffle can read (the colon
+// after the host). The same name, percent-escaped into a path: `img://file/<escaped>`, which the host reads as it does the engine's.
+var nativeLoadMovie = MovieClip.prototype.loadMovie;
+MovieClip.prototype.loadMovie = function(url, method)
+{
+   if(typeof url == "string" && url.substr(0, 11) == "img://FILE:")
+   {
+      url = "img://file/" + escape(url.substr(11));
+   }
+   return nativeLoadMovie.call(this, url, method);
+};
+var nativeLoadClip = MovieClipLoader.prototype.loadClip;
+MovieClipLoader.prototype.loadClip = function(url, target)
+{
+   if(typeof url == "string" && url.substr(0, 11) == "img://FILE:")
+   {
+      url = "img://file/" + escape(url.substr(11));
+   }
+   return nativeLoadClip.call(this, url, target);
+};

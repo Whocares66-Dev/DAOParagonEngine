@@ -28,9 +28,15 @@ mod ground;
 #[cfg(feature = "gui")]
 mod gui;
 #[cfg(feature = "gui")]
+mod gui_journal;
+#[cfg(feature = "gui")]
+mod gui_map;
+#[cfg(feature = "gui")]
 mod gui_paperdoll;
 #[cfg(feature = "gui")]
 mod gui_portrait;
+#[cfg(feature = "gui")]
+mod gui_saves;
 #[cfg(feature = "gui")]
 mod gui_stage;
 #[cfg(feature = "gui")]
@@ -345,6 +351,12 @@ fn main() -> AppExit {
                     "tooltips",
                     "load_town",
                     "load_light",
+                    "mainmenu",
+                    "saveload",
+                    "journal",
+                    "map",
+                    "worldmap",
+                    "popuplayer",
                 ]
                 .map(str::to_owned)
                 .to_vec(),

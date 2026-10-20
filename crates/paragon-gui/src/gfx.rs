@@ -167,7 +167,16 @@ pub fn to_swf(gfx: &[u8], image: &mut dyn FnMut(&str) -> Option<Image>) -> Resul
                 p += 1 + export;
                 let name_len = *data.get(p).ok_or("short 1001")? as usize;
                 let name = String::from_utf8_lossy(data.get(p + 1..p + 1 + name_len).ok_or("short 1001")?).into_owned();
-                match image(&name) {
+                // The size the tag gives the picture is the size the movie's shapes are laid out for; a picture cut from an
+                // atlas that is smaller (the atlas was made at a lower quality) is stretched to it, as the engine's texture is.
+                let tag_size = (
+                    u32::from(u16_at(data, 4).unwrap_or(0)),
+                    u32::from(u16_at(data, 6).unwrap_or(0)),
+                );
+                match image(&name).map(|img| match tag_size {
+                    (w, h) if w > 0 && h > 0 && (w, h) != (img.width, img.height) => img.scaled(w, h),
+                    _ => img,
+                }) {
                     Some(img) => {
                         report.resolved += 1;
                         push_lossless2(&mut out, id, &img);

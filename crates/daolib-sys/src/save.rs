@@ -686,6 +686,12 @@ pub struct SavedCampaign {
     pub plot_actions_enabled: bool,
     /// The world map's primary map, and where the party is on it.
     pub world_map: String,
+    /// The world map's GUI status (0 no use, 1 read only, 2 use) and each pin's state by map tag and pin tag (the map
+    /// pins: 1 not active, 2 active, 3 greyed out, 4 unlockable, 5 completed, 6 destroyed).
+    #[serde(default)]
+    pub world_map_gui: i32,
+    #[serde(default)]
+    pub world_map_pins: Vec<(String, String, i32)>,
 }
 
 fn quests(j: &Gff4Node, label: u32) -> Vec<SavedQuest> {
@@ -856,6 +862,30 @@ impl Save {
             world_map: campaign
                 .child(l::SAVEGAME_WORLDMAP)
                 .and_then(|w| w.string(l::SAVEGAME_WORLDMAP_PRIMARY_MAP))
+                .unwrap_or_default(),
+            world_map_gui: campaign
+                .child(l::SAVEGAME_WORLDMAP)
+                .map_or(0, |w| int(&w, l::SAVEGAME_WORLDMAP_GUISTATUS)),
+            world_map_pins: campaign
+                .child(l::SAVEGAME_WORLDMAP)
+                .map(|w| {
+                    w.list(l::SAVEGAME_WORLDMAP_MAP_LIST)
+                        .iter()
+                        .flat_map(|m| {
+                            let map = m.string(l::SAVEGAME_WORLDMAP_MAP_TAG).unwrap_or_default();
+                            m.list(l::SAVEGAME_WORLDMAP_MAP_PIN_LIST)
+                                .iter()
+                                .map(|p| {
+                                    (
+                                        map.clone(),
+                                        p.string(l::SAVEGAME_WORLDMAP_MAP_PIN_TAG).unwrap_or_default(),
+                                        int(p, l::SAVEGAME_WORLDMAP_MAP_PIN_STATE),
+                                    )
+                                })
+                                .collect::<Vec<_>>()
+                        })
+                        .collect()
+                })
                 .unwrap_or_default(),
         };
         let player = root.child(l::SAVEGAME_PLAYERCHAR);

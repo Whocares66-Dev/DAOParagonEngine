@@ -47,6 +47,8 @@ fn read(install: &daolib_sys::Index) -> HashMap<String, Arc<PlotData>> {
             name: plot.name,
             script: plot.script.clone(),
             entry_type: plot.entry_type,
+            parent: plot.parent.clone(),
+            priority: plot.priority,
             stored: plot.stored,
             flags: plot
                 .flags
@@ -56,6 +58,7 @@ fn read(install: &daolib_sys::Index) -> HashMap<String, Arc<PlotData>> {
                     name: f.name.clone(),
                     reward: f.reward,
                     journal: f.journal,
+                    ends_plot: f.ends_plot,
                 })
                 .collect(),
         });
@@ -66,4 +69,23 @@ fn read(install: &daolib_sys::Index) -> HashMap<String, Arc<PlotData>> {
     }
     info!("plots: {} read, {unread} not readable", names.len() - unread);
     plots
+}
+
+/// Every plot the install has once each (the GUID's entry), in the order of the codex: entry type, priority, resref.
+#[cfg(feature = "gui")]
+pub fn all(install: &daolib_sys::Index) -> &'static [Arc<PlotData>] {
+    static ALL: OnceLock<Vec<Arc<PlotData>>> = OnceLock::new();
+    ALL.get_or_init(|| sorted(PLOTS.get_or_init(|| read(install))))
+}
+
+#[cfg(feature = "gui")]
+fn sorted(plots: &HashMap<String, Arc<PlotData>>) -> Vec<Arc<PlotData>> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out: Vec<Arc<PlotData>> = plots
+        .values()
+        .filter(|p| seen.insert(p.guid.to_ascii_lowercase()))
+        .cloned()
+        .collect();
+    out.sort_by(|a, b| (a.entry_type, a.priority, &a.resref).cmp(&(b.entry_type, b.priority, &b.resref)));
+    out
 }

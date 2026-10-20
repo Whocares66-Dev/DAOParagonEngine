@@ -88,13 +88,19 @@ pub struct JournalEntry {
     pub completed: bool,
     pub title: Option<u32>,
     pub text: Option<u32>,
+    /// Changed since the player last looked (the journal screen marks it; a save does not keep it here).
+    pub updated: bool,
 }
 
-/// The journal: the quests active and completed.
+/// The journal: the quests active and completed, and the one marked active (the map points to its destination).
 #[derive(Clone, Debug, Default)]
 pub struct Journal {
     pub active: Vec<JournalEntry>,
     pub completed: Vec<JournalEntry>,
+    /// The resref of the quest `SetActiveQuest` marked.
+    pub marked: String,
+    /// Codex entries opened by the player since they were unlocked (`MarkCodexAsRead`): their plots' resrefs.
+    pub codex_read: std::collections::HashSet<String>,
 }
 
 /// One of the game's objects.
@@ -627,7 +633,7 @@ impl World {
     }
 
     /// A plot's stored words by its key (plots.rs), `file`'s where none are kept yet.
-    pub(crate) fn plot_words(&self, key: &str, file: [u32; 4]) -> [u32; 4] {
+    pub fn plot_words(&self, key: &str, file: [u32; 4]) -> [u32; 4] {
         self.plots.get(key).copied().unwrap_or(file)
     }
 

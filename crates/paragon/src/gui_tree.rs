@@ -41,6 +41,12 @@ pub enum Screen {
     Inventory,
     CharacterRecord,
     LevelUp,
+    /// The Escape menu (scene 0x14), and the screens it pushes over itself.
+    MainMenu,
+    SaveLoad,
+    Journal,
+    Map,
+    WorldMap,
 }
 
 impl Screen {
@@ -50,8 +56,51 @@ impl Screen {
             "Inventory" => Self::Inventory,
             "CharacterRecord" => Self::CharacterRecord,
             "LevelUp" => Self::LevelUp,
+            "MainMenu" => Self::MainMenu,
+            "SaveLoad" => Self::SaveLoad,
+            "Journal" => Self::Journal,
+            "Map" => Self::Map,
+            "WorldMap" => Self::WorldMap,
             _ => return None,
         })
+    }
+
+    /// The movie that is the screen's scene (GUI.md's table of scenes).
+    pub fn movie(self) -> &'static str {
+        match self {
+            Self::None => "",
+            Self::Inventory => "inventory",
+            Self::CharacterRecord => "characterrecord",
+            Self::LevelUp => "levelup",
+            Self::MainMenu => "mainmenu",
+            Self::SaveLoad => "saveload",
+            Self::Journal => "journal",
+            Self::Map => "map",
+            Self::WorldMap => "worldmap",
+        }
+    }
+
+    /// The scene class the movie registers (`GUISystem.InitMovie(<class>)`), whose `FinishScene` the engine calls on a hide.
+    pub fn class(self) -> &'static str {
+        match self {
+            Self::None => "",
+            Self::Inventory => "Inventory",
+            Self::CharacterRecord => "CharacterRecord",
+            Self::LevelUp => "LevelUp",
+            Self::MainMenu => "MainMenu",
+            Self::SaveLoad => "SaveLoad",
+            Self::Journal => "Journal",
+            Self::Map => "Map",
+            Self::WorldMap => "WorldMap",
+        }
+    }
+
+    /// Whether the scene is shown with the book (GUI.md: scene bit 8): the world behind it blurred, the book drawn under it.
+    pub fn book(self) -> bool {
+        matches!(
+            self,
+            Self::Inventory | Self::CharacterRecord | Self::LevelUp | Self::Journal | Self::Map | Self::WorldMap
+        )
     }
 }
 
@@ -157,10 +206,195 @@ pub struct PaperdollView {
     pub tint: i32,
 }
 
+/// A world map pin (`WorldMap.PrimaryMap.Locations.<n>.*`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PinView {
+    pub name: String,
+    pub tooltip: String,
+    pub tag: String,
+    pub area: String,
+    pub kind: i32,
+    /// 1 not active, 2 active, 3 greyed out, 4 unlockable, 5 completed, 6 destroyed.
+    pub state: i32,
+    pub x: i32,
+    pub y: i32,
+}
+
+/// A quest as the journal lists it (`Journal.PlotList.<n>.*`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct QuestView {
+    pub resref: String,
+    pub parent: String,
+    pub group: String,
+    pub name: String,
+    pub description: String,
+    pub completed: bool,
+    pub updated: bool,
+    pub area: String,
+}
+
+/// A quest group (`Journal.PlotGroups.<n>.*`), a plot of the group type.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GroupView {
+    pub resref: String,
+    pub name: String,
+    pub priority: i32,
+}
+
+/// A codex entry (`...CodexList.<n>.*`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CodexView {
+    pub resref: String,
+    pub name: String,
+    pub locked: bool,
+    pub updated: bool,
+    pub index: i32,
+    pub descriptions: Vec<String>,
+}
+
+/// A codex group (`Journal.CodexGroups.<n>.*`), a row of plottypes.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CodexGroupView {
+    pub group: i32,
+    pub name: String,
+    pub entries: Vec<CodexView>,
+}
+
+/// What the journal screen reads (`Journal.*`), made while it is up.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct JournalView {
+    pub plots: Vec<QuestView>,
+    pub completed: Vec<QuestView>,
+    pub groups: Vec<GroupView>,
+    pub codex: Vec<CodexGroupView>,
+    /// The quest `SetActiveQuest` marked.
+    pub active: String,
+}
+
+impl QuestView {
+    fn field(&self, rest: &[&str]) -> Option<String> {
+        let flag = |b: bool| Some(u8::from(b).to_string());
+        match rest {
+            ["ResRef"] => Some(self.resref.clone()),
+            ["ParentPlot"] => Some(self.parent.clone()),
+            ["PlotGroup"] => Some(self.group.clone()),
+            ["Name"] | ["Title"] => Some(self.name.clone()),
+            ["Description"] => Some(self.description.clone()),
+            ["Completed"] => flag(self.completed),
+            ["Updated"] => flag(self.updated),
+            ["AreaTag"] => Some(self.area.clone()),
+            ["OfferId"] => Some(String::new()),
+            _ => None,
+        }
+    }
+}
+
+/// One save of the list the save and load screens show (`SaveLoad.SaveFileList.<n>.*`).
+#[derive(Clone, Debug, Default)]
+pub struct SaveEntry {
+    pub name: String,
+    /// The slot and kind the movie hands back (gui_saves.rs: -1 for "New Save").
+    pub slot: i32,
+    pub kind: i32,
+    pub area: String,
+    pub time_played: String,
+    pub last_played: String,
+    pub story: String,
+    pub class_id: i32,
+    pub level: i32,
+    /// The picture's file (a DDS), or none.
+    pub screenshot: String,
+    /// What opens it (`savegame::open`'s name).
+    pub load: String,
+    pub hero: String,
+    pub own: bool,
+    pub at: u64,
+}
+
+/// One character of the hero list (`SaveLoad.HeroList.<n>.*`).
+#[derive(Clone, Debug, Default)]
+pub struct HeroEntry {
+    pub name: String,
+    pub race: String,
+    pub gender: String,
+    pub background: String,
+    pub class: String,
+    pub class_id: i32,
+    pub level: i32,
+    pub time_played: String,
+    pub last_played: String,
+    pub location: String,
+    pub screenshot: String,
+}
+
+/// What `SaveLoadProxy` holds for the screens.
+#[derive(Clone, Debug, Default)]
+pub struct SaveView {
+    /// `SaveLoad.Mode`: 1 save, 2 load, 0 none.
+    pub mode: i32,
+    pub hero: String,
+    pub heroes: Vec<HeroEntry>,
+    pub files: Vec<SaveEntry>,
+    /// `SaveLoad.OpenSlot`: the next free slot, 0 where there is none.
+    pub open_slot: i32,
+}
+
+impl SaveEntry {
+    fn field(&self, rest: &[&str]) -> Option<String> {
+        Some(match rest {
+            ["Name"] => self.name.clone(),
+            ["Slot"] => self.slot.to_string(),
+            ["SaveType"] => self.kind.to_string(),
+            ["Area"] => self.area.clone(),
+            ["TimePlayed"] => self.time_played.clone(),
+            ["LastPlayed"] => self.last_played.clone(),
+            ["Story"] => self.story.clone(),
+            ["ClassID"] => self.class_id.to_string(),
+            ["Level"] => self.level.to_string(),
+            ["Screenshot"] => self.screenshot.clone(),
+            _ => return None,
+        })
+    }
+}
+
+impl HeroEntry {
+    fn field(&self, rest: &[&str]) -> Option<String> {
+        Some(match rest {
+            ["Name"] => self.name.clone(),
+            ["Race"] => self.race.clone(),
+            ["Gender"] => self.gender.clone(),
+            ["Background"] => self.background.clone(),
+            ["Class"] => self.class.clone(),
+            ["ClassID"] => self.class_id.to_string(),
+            ["Level"] => self.level.to_string(),
+            ["TimePlayed"] => self.time_played.clone(),
+            ["LastPlayed"] => self.last_played.clone(),
+            ["LastLocation"] => self.location.clone(),
+            ["Screenshot"] => self.screenshot.clone(),
+            _ => return None,
+        })
+    }
+}
+
 #[derive(Default)]
 pub struct Tree {
+    /// The save and load screens' data.
+    pub saves: SaveView,
+    /// The area map's and the world map's data (gui_map.rs).
+    pub mapview: crate::gui_map::MapView,
+    pub worldmap: crate::gui_map::WorldMapView,
+    /// The journal screen's data.
+    pub journal: JournalView,
     /// The full-screen screen up (the book's), apart from the loot panel's container.
     pub screen: Screen,
+    /// Screens pushed over it (`PushGUIScreen`: the save and load screens over the Escape menu), the last on top.
+    pub pushed: Vec<Screen>,
+    /// A message box is up (`GUI.ShowDialogBox`): the popup movie has the pointer and the keys.
+    pub popup: bool,
+    /// Exit Game was chosen: the application quits.
+    pub quit: bool,
+    /// Calls the engine makes into movies, taken by the player of the movie named first: (movie, object, method).
+    pub invokes: Vec<(String, String, String)>,
     /// The creature the level-up screen works on (`CharGenCreature`, as the engine publishes it for `StartCharGen`'s creature).
     pub levelup: u32,
     /// A hide of the full-screen screen was asked: the screen gets its `FinishScene` before it is gone.
@@ -261,7 +495,22 @@ impl ItemView {
 impl Tree {
     /// Whether a book screen is up (the loot panel or a full-screen one): the book is drawn, the world blurred.
     pub fn book_up(&self) -> bool {
-        self.front_end == 2 && (self.container.is_some() || self.screen != Screen::None)
+        self.front_end == 2 && (self.container.is_some() || self.screen.book())
+    }
+
+    /// Whether a screen is up, as the base or pushed over it.
+    pub fn up(&self, screen: Screen) -> bool {
+        self.screen == screen || self.pushed.contains(&screen)
+    }
+
+    /// The screen on top: the last pushed, else the base.
+    pub fn top(&self) -> Screen {
+        self.pushed.last().copied().unwrap_or(self.screen)
+    }
+
+    /// Whether any full-screen screen is up (not the loot panel's container).
+    pub fn any_screen(&self) -> bool {
+        self.screen != Screen::None || !self.pushed.is_empty()
     }
 
     /// A path's text, or none where the tree has nothing there.
@@ -324,6 +573,128 @@ impl Tree {
             },
             // An empty hint is the engine's value, which the movie ignores; its own `SetText("")` leaves Ruffle's field showing
             // "null", so a blank is given instead (the movie then writes it over, and fades it in, as it does a hint).
+            "Journal" => self.journal_path(rest),
+            "Area" => {
+                let m = &self.mapview.map;
+                match rest {
+                    ["Minimap"] => Some(m.texture.clone()),
+                    ["MinimapLeft"] => Some(m.left.to_string()),
+                    ["MinimapRight"] => Some(m.right.to_string()),
+                    ["MinimapTop"] => Some(m.top.to_string()),
+                    ["MinimapBottom"] => Some(m.bottom.to_string()),
+                    ["MinimapWidth"] => Some(m.width.to_string()),
+                    ["MinimapHeight"] => Some(m.height.to_string()),
+                    ["North"] => Some(self.mapview.north.to_string()),
+                    ["ResRef"] => Some(String::new()),
+                    _ => None,
+                }
+            }
+            "GUIMain" if rest == ["MinimapDistance"] => Some("36".into()),
+            "Player" => match rest {
+                ["MapZoom"] => Some("1".into()),
+                ["LegendVisible"] => Some("0".into()),
+                _ => None,
+            },
+            "GameModeExplore" => match rest {
+                ["CameraPivotPositionX"] => Some(self.mapview.pivot.0.to_string()),
+                ["CameraPivotPositionY"] => Some(self.mapview.pivot.1.to_string()),
+                _ => None,
+            },
+            "MapNoteList" => Some(String::new()),
+            "Objects" => match rest {
+                [id, tail @ ..] => {
+                    let id: u32 = id.parse().ok()?;
+                    let m = self.members.iter().find(|m| m.id == id);
+                    match tail {
+                        ["IsInParty"] => Some(u8::from(m.is_some()).to_string()),
+                        ["Name"] => Some(m.map_or_else(String::new, |m| m.name.clone())),
+                        ["Rank"] => Some("0".into()),
+                        ["Stats", "RaceName"] => Some(String::new()),
+                        ["Attributes", _, _] => Some("0".into()),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            },
+            "WorldMap" => {
+                let w = &self.worldmap;
+                match rest {
+                    ["GUIStatus"] => Some("2".into()),
+                    ["GUITravelStatus"] => Some("0".into()),
+                    ["LastClickedPinIndex"] => Some("-1".into()),
+                    ["SecondaryMap"] => Some("0".into()),
+                    ["PrimaryMap", tail @ ..] => match tail {
+                        ["Type"] => Some(w.kind.to_string()),
+                        ["ResourceName"] => Some(w.resource.clone()),
+                        ["PlayerLocation", "AreaTag"] => Some(w.player_area.clone()),
+                        ["Locations"] => Some(
+                            w.pins
+                                .iter()
+                                .map(|p| format!("{}{}", p.tag, p.state))
+                                .collect::<Vec<_>>()
+                                .join(","),
+                        ),
+                        ["Locations", n, f] => {
+                            let p = w.pins.get(n.parse::<usize>().ok()?)?;
+                            match *f {
+                                "State" => Some(p.state.to_string()),
+                                "Type" => Some(p.kind.to_string()),
+                                "X" => Some(p.x.to_string()),
+                                "Y" => Some(p.y.to_string()),
+                                "Name" => Some(p.name.clone()),
+                                "Tooltip" => Some(p.tooltip.clone()),
+                                "Tag" => Some(p.tag.clone()),
+                                "AreaTag" => Some(p.area.clone()),
+                                "RecentlyActivated" => Some("0".into()),
+                                _ => None,
+                            }
+                        }
+                        _ => None,
+                    },
+                    _ => None,
+                }
+            }
+            "GUIJournal" => Some(
+                match rest {
+                    // What the player last selected (the movie writes it), and what is to be pointed at: nothing.
+                    ["LastSelectedQuest" | "LastSelectedQuestGroup" | "LastSelectedCompletedQuest"] => "",
+                    ["LastSelectedCompletedQuestGroup" | "LastSelectedCodex" | "NotificationContentID"] => "",
+                    ["LastSelectedCodexGroup" | "NotificationQuestIsCompleted" | "NotificationOpenPRCTab"] => "0",
+                    [n] if n.starts_with("Notification") => "",
+                    _ => return None,
+                }
+                .to_owned(),
+            ),
+            "ContentManager" => match rest {
+                ["DlcEnabled"] | ["DirtyOfferCount"] | ["DirtyProgressCount"] => Some("0".into()),
+                _ => None,
+            },
+            "SaveLoad" => match rest {
+                ["Mode"] => Some(self.saves.mode.to_string()),
+                ["OpenSlot"] => Some(self.saves.open_slot.to_string()),
+                ["CurrentHero"] => Some(self.saves.hero.clone()),
+                ["SavingEnabled"] => Some("1".into()),
+                // The lists' notices: their string forms (the screens rebuild when they change).
+                ["SaveFileList"] => Some(
+                    self.saves
+                        .files
+                        .iter()
+                        .map(|e| format!("{}:{}:{}", e.slot, e.kind, e.name))
+                        .collect::<Vec<_>>()
+                        .join(","),
+                ),
+                ["HeroList"] => Some(
+                    self.saves
+                        .heroes
+                        .iter()
+                        .map(|h| h.name.clone())
+                        .collect::<Vec<_>>()
+                        .join(","),
+                ),
+                ["SaveFileList", n, tail @ ..] => self.saves.files.get(n.parse::<usize>().ok()?)?.field(tail),
+                ["HeroList", n, tail @ ..] => self.saves.heroes.get(n.parse::<usize>().ok()?)?.field(tail),
+                _ => None,
+            },
             "GUILoading" if rest == ["LoadingText"] => Some(if self.loading_text.is_empty() {
                 " ".into()
             } else {
@@ -444,12 +815,21 @@ impl Tree {
                 _ => None,
             },
             "DebugOptions" => Some("0".into()),
+            // Online features are the game's own servers': Paragon is offline, so the login widget offers the log in it shows
+            // a profile that has not logged in.
+            "OnlineFeatures" => match rest {
+                ["LoggedIn"] => Some("0".into()),
+                ["AccountName"] => Some(String::new()),
+                _ => None,
+            },
             // The configured resolution (DragonAge.ini's [VideoOptions]): the window's here.
             "ClientOptions" => match rest {
                 ["VideoOptions", "ResolutionWidth"] => Some(self.resolution.0.to_string()),
                 ["VideoOptions", "ResolutionHeight"] => Some(self.resolution.1.to_string()),
                 // Subtitles: on (the options' level above none).
                 ["GameOptions", "SubtitlesLevel"] => Some(self.subtitles.to_string()),
+                ["OnlineOptions", "EnableOnlineFeatures"] => Some("0".into()),
+                ["GameOptions", "PlotAssist"] => Some("1".into()),
                 _ => None,
             },
             // The keys the game starts with (its default mappings): the quickslots 1 to 9 and 0, and a few screens.
@@ -539,8 +919,111 @@ impl Tree {
         key(action)
     }
 
+    /// A path below `Journal`: the quests, the groups, the codex.
+    fn journal_path(&self, rest: &[&str]) -> Option<String> {
+        let j = &self.journal;
+        let list = |name: &str| match name {
+            "PlotList" => Some(&j.plots),
+            "CompletedPlots" => Some(&j.completed),
+            _ => None,
+        };
+        match rest {
+            // A list's notice is its contents' digest: the screen rebuilds when it changes.
+            [name @ ("PlotList" | "CompletedPlots")] => Some(
+                list(name)?
+                    .iter()
+                    .map(|q| {
+                        format!(
+                            "{}{}{}{}",
+                            q.resref,
+                            u8::from(q.completed),
+                            q.description.len(),
+                            u8::from(q.updated)
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(","),
+            ),
+            [name @ ("PlotList" | "CompletedPlots"), n, tail @ ..] => {
+                list(name)?.get(n.parse::<usize>().ok()?)?.field(tail)
+            }
+            ["PlotGroups", n, tail @ ..] => {
+                let g = j.groups.get(n.parse::<usize>().ok()?)?;
+                match tail {
+                    ["ResRef"] => Some(g.resref.clone()),
+                    ["Name"] => Some(g.name.clone()),
+                    ["Priority"] => Some(g.priority.to_string()),
+                    ["ExpandedInCurrentQuests"] | ["ExpandedInCompletedQuests"] => Some("0".into()),
+                    _ => None,
+                }
+            }
+            ["ActivePlot", tail @ ..] => {
+                let q = j.plots.iter().find(|q| q.resref == j.active)?;
+                q.field(tail)
+            }
+            ["CodexUpdated"] => Some(u8::from(j.codex.iter().flat_map(|g| &g.entries).any(|e| e.updated)).to_string()),
+            ["CodexGroups"] => Some(j.codex.iter().map(|g| g.name.clone()).collect::<Vec<_>>().join(",")),
+            ["CodexGroups", n, tail @ ..] => {
+                let g = j.codex.get(n.parse::<usize>().ok()?)?;
+                match tail {
+                    ["CodexGroup"] => Some(g.group.to_string()),
+                    ["Name"] => Some(g.name.clone()),
+                    ["Updated"] => Some(u8::from(g.entries.iter().any(|e| e.updated)).to_string()),
+                    ["CodexList", m, rest @ ..] => {
+                        let e = g.entries.get(m.parse::<usize>().ok()?)?;
+                        match rest {
+                            ["ResRef"] => Some(e.resref.clone()),
+                            ["Name"] => Some(e.name.clone()),
+                            ["Locked"] => Some(u8::from(e.locked).to_string()),
+                            ["Updated"] => Some(u8::from(e.updated).to_string()),
+                            ["Index"] => Some(e.index.to_string()),
+                            ["Descriptions", k] => e.descriptions.get(k.parse::<usize>().ok()?).cloned(),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                }
+            }
+            // The conversation history, the plot givers and destinations (the area map's pins): none kept yet.
+            ["Conversations"] | ["PlotGivers"] | ["PlotDestinations"] => Some(String::new()),
+            _ => None,
+        }
+    }
+
     /// How many members a list has (`GetNumMembers`).
     pub fn count(&self, path: &str) -> usize {
+        if path == "WorldMap.PrimaryMap.Locations" {
+            return self.worldmap.pins.len();
+        }
+        if matches!(
+            path,
+            "Journal.PlotGivers" | "Journal.PlotDestinations" | "MapNoteList.MapNotes"
+        ) {
+            return 0;
+        }
+        if let Some(rest) = path.strip_prefix("Journal.") {
+            let parts: Vec<&str> = rest.split('.').collect();
+            let j = &self.journal;
+            return match parts.as_slice() {
+                ["PlotList"] => j.plots.len(),
+                ["CompletedPlots"] => j.completed.len(),
+                ["PlotGroups"] => j.groups.len(),
+                ["CodexGroups"] => j.codex.len(),
+                ["CodexGroups", n, "CodexList"] => n
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|n| j.codex.get(n))
+                    .map_or(0, |g| g.entries.len()),
+                ["CodexGroups", n, "CodexList", m, "Descriptions"] => n
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|n| j.codex.get(n))
+                    .zip(m.parse::<usize>().ok())
+                    .and_then(|(g, m)| g.entries.get(m))
+                    .map_or(0, |e| e.descriptions.len()),
+                _ => 0,
+            };
+        }
         match path {
             "Party.Members" => self.members.len(),
             "Party.Summons" | "Party.PoolMembers" | "Party.Approval" => 0,
@@ -551,6 +1034,8 @@ impl Tree {
             "CharGenCreature.Stats.TalentChains" => self.chains.get(&1).map_or(0, Vec::len),
             "CharGenCreature.Stats.SpellChains" => self.chains.get(&2).map_or(0, Vec::len),
             "CharGenCreature.Stats.SkillChains" => self.chains.get(&3).map_or(0, Vec::len),
+            "SaveLoad.SaveFileList" => self.saves.files.len(),
+            "SaveLoad.HeroList" => self.saves.heroes.len(),
             "Conversation.Responses" => self.conversation.as_ref().map_or(0, |c| c.responses.len()),
             "GUI.SelectedChar.EffectList" | "SelectedChar.EffectList" => 0,
             _ => 0,

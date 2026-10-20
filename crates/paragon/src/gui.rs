@@ -110,6 +110,20 @@ impl Plugin for GuiPlugin {
             .init_resource::<TalkAsked>()
             .init_resource::<CharGenState>()
             .init_resource::<crate::gui_stage::Stage>()
+            .init_resource::<crate::gui_saves::SaveJob>()
+            .init_resource::<crate::gui_saves::PendingShot>()
+            .add_systems(
+                Update,
+                (
+                    crate::gui_saves::menu_shot,
+                    crate::gui_journal::journal_view,
+                    crate::gui_map::map_view,
+                    crate::gui_map::script_open,
+                )
+                    .chain(),
+            )
+            // A save or a load needs the whole world; it runs where an area transition does (transition.rs), after the frame.
+            .add_systems(Last, crate::gui_saves::run_jobs)
             .add_systems(
                 Update,
                 (
@@ -120,6 +134,7 @@ impl Plugin for GuiPlugin {
                     screens,
                     book_blur,
                     screen_pause,
+                    quit_asked,
                 )
                     .chain(),
             );
@@ -242,6 +257,7 @@ fn screen_open(name: &str, tree: &Tree) -> bool {
         "inventory" => tree.front_end == 2 && (tree.container.is_some() || tree.screen == Screen::Inventory),
         "characterrecord" => tree.front_end == 2 && tree.screen == Screen::CharacterRecord,
         "levelup" => tree.front_end == 2 && tree.screen == Screen::LevelUp,
+        "mainmenu" | "saveload" | "journal" | "map" | "worldmap" => tree.front_end == 2 && tree.up(screen_of(name)),
         "bookfront" => tree.book_up(),
         "startmenu2" => tree.front_end == 0,
         "chargen" => tree.front_end == 1,
@@ -251,7 +267,10 @@ fn screen_open(name: &str, tree: &Tree) -> bool {
         // The loading screen's scene, over the rest while the area is built (loadscreen.rs).
         "load_town" => tree.loading_up && !tree.loading_light,
         "load_light" => tree.loading_up && tree.loading_light,
-        "quickbar" | "portraits" | "minimap" | "navbar" => !matches!(tree.game_mode, 4 | 5) && tree.front_end == 2,
+        // (The Escape menu has the world to itself: the game hides the HUD under it.)
+        "quickbar" | "portraits" | "minimap" | "navbar" => {
+            !matches!(tree.game_mode, 4 | 5) && tree.front_end == 2 && !tree.up(Screen::MainMenu)
+        }
         _ => true,
     }
 }
@@ -318,7 +337,7 @@ struct Movie {
 
 /// Movies that are always up over the game: the wheel and the keys are the game's while only these are shown, the front
 /// movie's (the engine's: "the front movie only") when a screen is up.
-const HUD: [&str; 13] = [
+const HUD: [&str; 14] = [
     "load_town",
     "load_light",
     "conversation",
@@ -332,6 +351,7 @@ const HUD: [&str; 13] = [
     "tooltips",
     "floatylayer",
     "armycontrol",
+    "popuplayer",
 ];
 
 /// The clip over each page movie's paperdoll window that holds the window's frame art (365 by 485 round the 270 by 459 window;
@@ -568,7 +588,7 @@ fn refresh_tree(
         tree.written
             .insert("GUI.TooltipText".into(), text.replace("\\r", "\r").replace("\\n", "\n"));
     }
-    let screen_up = tree.screen != Screen::None || tree.container.is_some();
+    let screen_up = tree.any_screen() || tree.container.is_some();
     let ids = paragon_script::members_in_order(w);
     tree.members = ids
         .iter()
@@ -1111,6 +1131,53 @@ impl Host for Hook {
     }
 }
 
+/// ActionScript's `escape` undone: `%XX` and `%uXXXX`.
+fn unescape(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let hex = |from: usize, n: usize| -> Option<u32> {
+            let s: String = chars.get(from..from + n)?.iter().collect();
+            u32::from_str_radix(&s, 16).ok()
+        };
+        if chars[i] == '%' {
+            if chars.get(i + 1) == Some(&'u')
+                && let Some(c) = hex(i + 2, 4).and_then(char::from_u32)
+            {
+                out.push(c);
+                i += 6;
+                continue;
+            }
+            if let Some(c) = hex(i + 1, 2).and_then(char::from_u32) {
+                out.push(c);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
+}
+
+/// The screen a movie is the scene of (none for a HUD movie).
+fn screen_of(movie: &str) -> Screen {
+    [
+        Screen::Inventory,
+        Screen::CharacterRecord,
+        Screen::LevelUp,
+        Screen::MainMenu,
+        Screen::SaveLoad,
+        Screen::Journal,
+        Screen::Map,
+        Screen::WorldMap,
+    ]
+    .into_iter()
+    .find(|s| s.movie() == movie)
+    .unwrap_or(Screen::None)
+}
+
 fn names_have(names: &[String], wanted: &str) -> bool {
     names.iter().any(|n| n == wanted)
 }
@@ -1208,6 +1275,7 @@ fn drive(
                 .filter(|k| k.state.is_pressed())
                 .filter_map(|k| match &k.logical_key {
                     bevy::input::keyboard::Key::Character(c) => c.chars().next(),
+                    bevy::input::keyboard::Key::Space => Some(' '),
                     _ => None,
                 })
                 .collect::<Vec<char>>(),
@@ -1215,8 +1283,13 @@ fn drive(
         .collect();
     let movie_names: Vec<String> = movies.0.iter().map(|m| m.name.clone()).collect();
     let device = shared.0.device.lock().unwrap().clone();
-    // The front screen: the last of the movies that is not one of the HUD's.
-    let front = movies.0.iter().rposition(|m| !HUD.contains(&m.name.as_str()));
+    // The front screen: the last of the movies that is not one of the HUD's; the message box's while one is up.
+    let popup = tree.0.lock().unwrap().popup;
+    let front = if popup {
+        movies.0.iter().position(|m| m.name == "popuplayer")
+    } else {
+        movies.0.iter().rposition(|m| !HUD.contains(&m.name.as_str()))
+    };
     // The characters the front movie's text field cannot take (`FilterKeyboardInput`).
     let illegal = tree.0.lock().unwrap().illegal.clone();
     let controls: Vec<(PressedKey, Control)> = [
@@ -1242,29 +1315,16 @@ fn drive(
         // A screen being closed is told so first (its `FinishScene`: a level-up sends its end there, an abort its refunds).
         {
             let mut t = tree.0.lock().unwrap();
-            let class = match (t.screen, movie.name.as_str()) {
-                (Screen::Inventory, "inventory") => Some("Inventory"),
-                (Screen::CharacterRecord, "characterrecord") => Some("CharacterRecord"),
-                (Screen::LevelUp, "levelup") => Some("LevelUp"),
-                _ => None,
-            };
-            if t.closing
-                && !t.finished
-                && let Some(class) = class
-            {
-                t.finished = true;
-                drop(t);
-                if let Some(gui) = movie.gui.as_mut() {
-                    gui.invoke(class, "FinishScene", &[]);
-                }
-            } else if t.closing && !t.finished && class.is_none() && t.screen != Screen::None {
-                // The screen's movie is not among those played: nothing to tell.
-                let wanted = match t.screen {
-                    Screen::Inventory => "inventory",
-                    Screen::CharacterRecord => "characterrecord",
-                    _ => "levelup",
-                };
-                if !names_have(&movie_names, wanted) {
+            let top = t.top();
+            if t.closing && !t.finished && top != Screen::None {
+                if movie.name == top.movie() {
+                    t.finished = true;
+                    drop(t);
+                    if let Some(gui) = movie.gui.as_mut() {
+                        gui.invoke(top.class(), "FinishScene", &[]);
+                    }
+                } else if !names_have(&movie_names, top.movie()) {
+                    // The screen's movie is not among those played: nothing to tell.
                     t.finished = true;
                 }
             }
@@ -1307,6 +1367,15 @@ fn drive(
                     let rest = url.strip_prefix("img://").or_else(|| url.strip_prefix("imgps://"));
                     if let Some(name) = rest {
                         debug!("gui: img://{name}");
+                        // A file's picture (`FILE:<path>`, the bridge having escaped it into a path).
+                        let named;
+                        let name = match name.strip_prefix("file/") {
+                            Some(escaped) => {
+                                named = format!("FILE:{}", unescape(escaped));
+                                named.as_str()
+                            }
+                            None => name,
+                        };
                         return pictures
                             .borrow_mut()
                             .picture(name.trim_end_matches('/'))
@@ -1403,6 +1472,8 @@ fn drive(
             }
             // As the engine shows a screen: `_root.StartSceneFromGame()` (the movie asks for its platform, sets
             // `GUISystem.RunningInGame` and begins), then the layouts, against the stage's size.
+            // The movie's own name (the engine's record name, which a message box's callbacks name the movie by).
+            gui.set_variable("_root.Filename", ExternalValue::String(movie.name.clone()));
             gui.invoke("_root", "StartSceneFromGame", &[]);
             gui.invoke("MovieUtils", "UpdateAllLayouts", &[]);
         }
@@ -1432,7 +1503,10 @@ fn drive(
         gui.pump_tokens(&mut |path| tree.0.lock().unwrap().observed(path));
         // The inventory's pages blend (multiply) with the book they are read in, which the game draws under them as another
         // scene: here the book's movie is loaded into the inventory's own, under everything, so the blend finds it.
-        if matches!(movie.name.as_str(), "inventory" | "characterrecord" | "levelup") {
+        if matches!(
+            movie.name.as_str(),
+            "inventory" | "characterrecord" | "levelup" | "journal" | "map" | "worldmap"
+        ) {
             if movie.book.is_none() {
                 movie.book = Some(movie.elapsed);
                 gui.invoke(
@@ -1455,11 +1529,7 @@ fn drive(
                 gui.set_variable("_root.daoBook.Background_mc._visible", ExternalValue::Bool(false));
                 // The book movie's own `GUISystem.InitMovie` made its class the scene class of the classes the two movies
                 // share: this movie's is put back, as its page turns (`SceneManager.PlayScene`) need it.
-                let class = match movie.name.as_str() {
-                    "inventory" => "Inventory",
-                    "characterrecord" => "CharacterRecord",
-                    _ => "LevelUp",
-                };
+                let class = screen_of(&movie.name).class();
                 gui.invoke("_global", "daoSceneClass", &[ExternalValue::String(class.into())]);
             }
         }
@@ -1478,7 +1548,49 @@ fn drive(
             }
             movie.line_done = over;
         }
-        if let Some((x, y)) = cursor {
+        // The area map's batch of creatures, as the engine pushes it (`SharedMap.Batch*`), then the movie's update.
+        if matches!(movie.name.as_str(), "minimap" | "map") && movie.elapsed > 0.5 {
+            let (ids, positions, flags) = {
+                let t = tree.0.lock().unwrap();
+                (
+                    t.mapview.ids.clone(),
+                    t.mapview.positions.clone(),
+                    t.mapview.flags.clone(),
+                )
+            };
+            let list = |v: Vec<f64>| ExternalValue::List(v.into_iter().map(ExternalValue::Number).collect());
+            gui.set_variable(
+                "SharedLibrary.SharedMap.BatchCreatureIDs",
+                list(ids.iter().map(|i| f64::from(*i)).collect()),
+            );
+            gui.set_variable(
+                "SharedLibrary.SharedMap.BatchCreaturePositionsOrientations",
+                list(positions.iter().map(|f| f64::from(*f)).collect()),
+            );
+            gui.set_variable(
+                "SharedLibrary.SharedMap.BatchCreatureFlags",
+                list(flags.iter().map(|i| f64::from(*i)).collect()),
+            );
+            if movie.name == "minimap" {
+                gui.invoke("MiniMap.Instance", "UpdateMinimap", &[]);
+            } else {
+                gui.invoke("Map", "UpdateAreaMap", &[]);
+            }
+        }
+        // The engine's calls into this movie (`InvokeCallbackMessage`, the message box's buttons, a screen's show).
+        let calls: Vec<(String, String, String)> = {
+            let mut t = tree.0.lock().unwrap();
+            let (mine, rest) = std::mem::take(&mut t.invokes)
+                .into_iter()
+                .partition(|(m, _, _)| *m == movie.name);
+            t.invokes = rest;
+            mine
+        };
+        for (_, object, method) in calls {
+            gui.invoke(&object, &method, &[]);
+        }
+        // A message box is modal: the other movies get no pointer.
+        if let Some((x, y)) = cursor.filter(|_| !popup || movie.name == "popuplayer") {
             gui.mouse_move(x, y);
             for &(id, down) in &button_events {
                 let slot = usize::from(id);
@@ -1799,22 +1911,79 @@ fn screen_message(
     match name {
         // `ToggleFullScreenGUI <scene>`: hides the scene if it is the one up, else shows it (any other full-screen
         // GUI is hidden first).
-        "ToggleFullScreenGUI" | "ToggleFullScreenGUIMessage" | "SetFullScreenGUIMessage" => {
+        "ToggleFullScreenGUI" | "ToggleFullScreenGUIMessage" | "SetFullScreenGUIMessage" | "SetFullScreenGUI" => {
             let mut tree = tree.0.lock().unwrap();
             // Not in a conversation or a cutscene (the key is not bound there, and the navbar is not shown).
-            if matches!(tree.game_mode, 4 | 5) {
+            if matches!(tree.game_mode, 4 | 5) || tree.front_end != 2 {
                 return true;
             }
             match Screen::named(args) {
-                Some(screen) if tree.screen == screen && name != "SetFullScreenGUIMessage" => {
-                    tree.screen = Screen::None
+                // The screen up is hidden (its `FinishScene` first, as a hide does).
+                Some(screen) if tree.screen == screen && !name.starts_with("SetFullScreenGUI") => {
+                    if tree.pushed.is_empty() {
+                        tree.closing = true;
+                    }
                 }
                 Some(screen) => {
                     tree.screen = screen;
+                    tree.pushed.clear();
+                    tree.closing = false;
+                    tree.finished = false;
                     world.0.interface.open_container = None;
                 }
                 None => debug!("gui: no screen {args} yet"),
             }
+        }
+        // A screen over the one up (the Escape menu's Save Game and Load Game), and a hide of one by its name.
+        "GameModeController.PushGUIScreen" | "PushGUIScreenMessage" => {
+            let mut tree = tree.0.lock().unwrap();
+            match Screen::named(args) {
+                Some(screen) if !tree.up(screen) => tree.pushed.push(screen),
+                Some(_) => {}
+                None => warn!("gui: no screen {args} to push"),
+            }
+        }
+        "GameModeController.HideGUIScreen" | "HideGuiScene" => {
+            let mut tree = tree.0.lock().unwrap();
+            if let Some(screen) = Screen::named(args) {
+                if tree.top() == screen {
+                    tree.closing = true;
+                } else {
+                    tree.pushed.retain(|s| *s != screen);
+                    if tree.screen == screen {
+                        tree.screen = Screen::None;
+                    }
+                }
+            }
+        }
+        // The message box (`Popups.ShowDialogBox` has set its text and buttons under GUIPopupLayer): the popup movie is told to
+        // show it, and takes the pointer and the keys until a button is pressed.
+        "ShowDialogBox" => {
+            let mut tree = tree.0.lock().unwrap();
+            tree.popup = true;
+            tree.invokes
+                .push(("popuplayer".into(), "PopupLayer".into(), "ShowDialogBoxFromGame".into()));
+        }
+        // `<movie> <function path>`: a button's callback (`_root.DialogBoxCallback0` of the movie that asked) or a movie's own call.
+        "InvokeCallback" | "GameModeController.InvokeCallbackMessage" | "InvokeCallbackMessage" => {
+            let mut tree = tree.0.lock().unwrap();
+            if let Some((movie, path)) = args.split_once(' ') {
+                let movie = movie
+                    .trim()
+                    .trim_end_matches(".swf")
+                    .trim_end_matches(".gfx")
+                    .to_ascii_lowercase();
+                let path = path.trim();
+                let (object, method) = path.rsplit_once('.').unwrap_or(("_root", path));
+                tree.invokes.push((movie, object.to_owned(), method.to_owned()));
+            }
+            if name == "InvokeCallback" {
+                tree.popup = false;
+            }
+        }
+        "GameModeController.ExitToStartMenuMessage" | "GameModeController.ShutDownToStartMenuMessage" => {
+            // There is no way back to the start menu from a running game yet: leaving the game quits.
+            tree.0.lock().unwrap().quit = true;
         }
         // Spending the points: the level-up screen, for a creature (`GoToLevelUp <creature> <0>`).
         "GoToLevelUp" => {
@@ -2047,21 +2216,42 @@ fn screen_keys(keys: Res<ButtonInput<KeyCode>>, tree: Res<SharedTree>, messages:
         return;
     }
     let mut out = messages.0.lock().unwrap();
-    for (key, scene) in [(KeyCode::KeyI, "Inventory"), (KeyCode::KeyC, "CharacterRecord")] {
-        if keys.just_pressed(key) {
+    for (key, scene) in [
+        (KeyCode::KeyI, "Inventory"),
+        (KeyCode::KeyC, "CharacterRecord"),
+        (KeyCode::KeyJ, "Journal"),
+        (KeyCode::KeyM, "Map"),
+    ] {
+        if keys.just_pressed(key) && !tree.popup && tree.screen != Screen::MainMenu && tree.pushed.is_empty() {
             out.push(format!("GUI.ToggleFullScreenGUI {scene}"));
         }
     }
-    if keys.just_pressed(KeyCode::Escape) && (tree.screen != Screen::None || tree.container.is_some()) {
-        out.push("GUI.HideFullScreenGUI".into());
+    if keys.just_pressed(KeyCode::Escape) && !tree.closing && !tree.popup {
+        if let Some(top) = tree.pushed.last() {
+            out.push(format!("GameModeController.HideGUIScreen {}", top.class()));
+        } else if tree.screen == Screen::MainMenu {
+            out.push("GameModeController.HideGUIScreen MainMenu".into());
+        } else if tree.screen != Screen::None || tree.container.is_some() {
+            out.push("GUI.HideFullScreenGUI".into());
+        } else {
+            // The explore context's own binding: the Escape menu.
+            out.push("GUI.ToggleFullScreenGUI MainMenu".into());
+        }
     }
 }
 
 /// The game is paused while a full-screen screen is up (GameModeGUI's enter pauses, its leave unpauses unless it was paused).
+/// Exit Game (the Escape menu's): the application quits.
+fn quit_asked(tree: Res<SharedTree>, mut exit: MessageWriter<AppExit>) {
+    if tree.0.lock().unwrap().quit {
+        exit.write(AppExit::Success);
+    }
+}
+
 fn screen_pause(tree: Res<SharedTree>, mut time: ResMut<Time<Virtual>>, mut ours: Local<bool>) {
     let up = {
         let tree = tree.0.lock().unwrap();
-        tree.front_end == 2 && (tree.screen != Screen::None || tree.container.is_some())
+        tree.front_end == 2 && (tree.any_screen() || tree.container.is_some())
     };
     if up && !*ours && !time.is_paused() {
         time.pause();
@@ -2093,11 +2283,23 @@ fn actions(
     mut chargen: ResMut<CharGenState>,
     mut stage: ResMut<crate::gui_stage::Stage>,
     time: Res<Time>,
+    mut job: ResMut<crate::gui_saves::SaveJob>,
+    loaded: Option<Res<crate::savegame::LoadedGame>>,
 ) {
     let taken: Vec<String> = std::mem::take(&mut *messages.0.lock().unwrap());
     let was_finished = tree.0.lock().unwrap().finished;
     for message in taken {
         if stage.message(&message, time.delta_secs()) {
+            continue;
+        }
+        if crate::gui_map::message(&message, &tree, &mut world, &install.0) {
+            continue;
+        }
+        if crate::gui_journal::message(&message, &mut world, &tree) {
+            continue;
+        }
+        let base = loaded.as_ref().map_or(0, |l| l.save.seconds_played);
+        if crate::gui_saves::message(&message, &tree, &world, &install.0, &talks, &mut job, base) {
             continue;
         }
         if screen_message(&message, &tree, &mut world, &install.0, &mut cache, &talks) {
@@ -2162,7 +2364,7 @@ fn actions(
             world.0.interface.open_container = None;
             // The screen is told it is closing (its `FinishScene`, where a level-up sends its end) before it is taken away.
             let mut tree = tree.0.lock().unwrap();
-            if tree.screen != Screen::None {
+            if tree.any_screen() {
                 tree.closing = true;
             }
         } else if let Some(args) = message.strip_prefix("GUI.SelectedChar.SetQuickslot ") {
@@ -2184,7 +2386,10 @@ fn actions(
     // The screen told it is closing has had its messages taken: it is gone.
     if was_finished {
         let mut tree = tree.0.lock().unwrap();
-        tree.screen = Screen::None;
+        // The top one goes; what is under it (the Escape menu under the save screen) shows again.
+        if tree.pushed.pop().is_none() {
+            tree.screen = Screen::None;
+        }
         tree.closing = false;
         tree.finished = false;
     }

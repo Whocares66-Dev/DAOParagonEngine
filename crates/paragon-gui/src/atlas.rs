@@ -116,6 +116,15 @@ impl Atlases {
     }
 
     fn unsized_picture(&mut self, name: &str) -> Option<Image> {
+        // `FILE:<path>`: a picture of a file on disk (a save's screenshot, `screen.dds`), the engine's loader reading it itself.
+        if let Some(path) = name
+            .get(..5)
+            .filter(|p| p.eq_ignore_ascii_case("file:"))
+            .map(|_| &name[5..])
+        {
+            let path = path.split('?').next().unwrap_or(path).replace('/', "\\");
+            return std::fs::read(&path).ok().and_then(|b| decode_dds(&b));
+        }
         let name = name.split('?').next().unwrap_or(name).to_ascii_lowercase();
         // A registered picture is found first, by the name up to its first dot (the engine's texture cache's rule).
         if let Some(registered) = &self.registered {
@@ -131,6 +140,15 @@ impl Atlases {
         };
         self.image(&name)
             .or_else(|| self.index.read(&name).ok().and_then(|b| decode_dds(&b)))
+            // The area map's mask (`mapmask`, which the movie erases the picture's border with) is in no archive the game has
+            // here: left out, nothing is erased (the engine's missing-texture picture would erase it all).
+            .or_else(|| {
+                (name == "mapmask.dds").then(|| Image {
+                    width: 1,
+                    height: 1,
+                    rgba: vec![0, 0, 0, 0],
+                })
+            })
             .or_else(|| self.index.read("default_missing.dds").ok().and_then(|b| decode_dds(&b)))
     }
 

@@ -93,6 +93,9 @@ pub struct Interface {
     pub world_map_player: (u32, u32),
     pub world_map_locations: HashMap<u32, i32>,
     pub world_map_open: bool,
+    /// Each world map pin's state by its tag (the game keeps it in the map's location objects, which Paragon does not
+    /// make: a save's states, and what the screen's travel leaves).
+    pub world_map_pin_states: HashMap<String, i32>,
     /// Achievements unlocked, by id and by name, and the counts scripts added to.
     pub achievements: HashSet<i32>,
     pub achievement_names: HashSet<String>,
@@ -144,6 +147,7 @@ impl Default for Interface {
             world_map_player: (OBJECT_INVALID, OBJECT_INVALID),
             world_map_locations: HashMap::new(),
             world_map_open: false,
+            world_map_pin_states: HashMap::new(),
             achievements: HashSet::new(),
             achievement_names: HashSet::new(),
             achievement_counts: HashMap::new(),

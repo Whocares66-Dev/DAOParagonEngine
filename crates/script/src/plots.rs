@@ -40,8 +40,11 @@ pub struct PlotData {
     pub name: u32,
     /// The script that answers its events ("plot_core").
     pub script: String,
-    /// Its PlotEntryType.
+    /// Its PlotEntryType (a row of plottypes: 1 a quest, 3 to 11 and 16 codex entries, 14 a group).
     pub entry_type: i32,
+    /// The parent plot's resref ("mnp_plot_group" for a quest under a group), "" for none, and its priority.
+    pub parent: String,
+    pub priority: i32,
     /// Flags 0 to 127 as the file sets them: flag n is bit n % 32 of word n / 32.
     pub stored: [u32; 4],
     pub flags: Vec<PlotFlagData>,
@@ -56,6 +59,8 @@ pub struct PlotFlagData {
     pub reward: i32,
     /// Its journal text in the talk table, u32::MAX for none.
     pub journal: u32,
+    /// Whether setting it ends the plot (its quest is done).
+    pub ends_plot: bool,
 }
 
 impl PlotData {
@@ -124,6 +129,69 @@ impl Functions<'_> {
         }
         store(&mut words, flag, value);
         self.world.set_plot_words(&key, words);
+        if value {
+            self.journal_flag(&key, flag);
+        }
+    }
+
+    /// The journal as a plot flag's setting changes it (the engine files a quest when a flag with journal text is set: a quest
+    /// plot's entry takes the flag's text, is marked updated, and a flag that ends the plot completes it). A part of a quest
+    /// (its parent a quest too) stays in the active list, completed, until its parent completes; a quest of no parent goes to
+    /// the completed list with its parts. Read from what the game's journal listed in a loaded save (Eluvian's journal
+    /// tool); the rule for which flag's text an entry shows is the last one set, as a save's own `QEST` keeps.
+    fn journal_flag(&mut self, plot: &str, flag: i32) {
+        let Some(data) = self.plot(plot) else { return };
+        if data.entry_type != 1 {
+            return;
+        }
+        let Some(f) = data.flag(flag).filter(|f| f.journal != u32::MAX) else {
+            return;
+        };
+        let (parent, group) = match self.plot(&data.parent).filter(|p| p.entry_type == 1) {
+            Some(_) => (data.parent.clone(), String::new()),
+            None => (String::new(), data.parent.clone()),
+        };
+        let journal = &mut self.world.journal;
+        let done = journal
+            .completed
+            .iter()
+            .any(|e| e.resref.eq_ignore_ascii_case(&data.resref));
+        if done {
+            return;
+        }
+        let at = match journal
+            .active
+            .iter()
+            .position(|e| e.resref.eq_ignore_ascii_case(&data.resref))
+        {
+            Some(at) => at,
+            None => {
+                journal.active.push(crate::world::JournalEntry {
+                    resref: data.resref.clone(),
+                    parent,
+                    group,
+                    title: Some(data.name).filter(|n| *n != u32::MAX),
+                    ..Default::default()
+                });
+                journal.active.len() - 1
+            }
+        };
+        journal.active[at].text = Some(f.journal);
+        journal.active[at].updated = true;
+        if f.ends_plot {
+            journal.active[at].completed = true;
+            if journal.active[at].parent.is_empty() {
+                let resref = journal.active[at].resref.clone();
+                let (finished, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut journal.active)
+                    .into_iter()
+                    .partition(|e| e.resref == resref || e.parent.eq_ignore_ascii_case(&resref));
+                journal.active = rest;
+                journal.completed.extend(finished.into_iter().map(|mut e| {
+                    e.completed = true;
+                    e
+                }));
+            }
+        }
     }
 
     /// Runs a plot's script on its event at once (0x0075BEA0): run as the hero (OBJECT_SELF),
@@ -225,12 +293,15 @@ mod tests {
                     name: 77,
                     script: "plot_test".into(),
                     entry_type: 2,
+                    parent: String::new(),
+                    priority: 0,
                     stored: [1 << 3, 0, 0, 0],
                     flags: vec![PlotFlagData {
                         id: 256,
                         name: "TEST_DEFINED".into(),
                         reward: 9,
                         journal: u32::MAX,
+                        ends_plot: false,
                     }],
                 })
             })
