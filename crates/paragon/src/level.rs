@@ -2889,6 +2889,7 @@ pub fn draw_made(
                         texts: Vec::new(),
                         team: None,
                         state: 0,
+                        useable: true,
                         saved: None,
                     },
                     creature,
@@ -3089,6 +3090,7 @@ pub fn draw_figures(
             texts: Vec::new(),
             team: None,
             state: 0,
+            useable: true,
             saved: None,
         };
         let (entity, built) = d.draw_creature_into(entity, &placed, None);
@@ -3118,6 +3120,7 @@ pub fn draw_figures(
             texts: Vec::new(),
             team: None,
             state: 0,
+            useable: true,
             saved: None,
         };
         let (entity, built) = d.draw_creature_into(entity, &placed, paper.look.as_ref());
@@ -3605,6 +3608,11 @@ pub fn spawn_area(
             // Its state from the area's InitialState, as the engine's load sets it
             // (SetPlaceableState(InitialState, 1): no transition, the state's idle and patch).
             o.state.insert(paragon_script::PLACEABLE_STATE, placed.state.max(0));
+            // Its Useable, the area instance's (the .utp's is the default it overrides; ghilana read both for the
+            // Fade, and Eluvian's GetObjectInteractive agrees: the portal, fire and weapon racks 0): the engine's
+            // interactive flag (+0x42C), which a script reads with GetObjectInteractive. The portal's spawn script
+            // picks its effect on it (cir000ip_raw_fade_jump: 4045 active, 4046 inactive).
+            o.state.insert("interactive", placed.useable.into());
         }
         // Its SPAWN (3), once, on the area's first visit (lib-agent-2: placed objects are added
         // from the area's waiting list before the party is placed; one restored gets none).

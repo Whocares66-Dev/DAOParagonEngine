@@ -2315,6 +2315,14 @@ extern "C"
         return 1;
     }
 
+    int dl_area_placeable_useable(const dl_area *area, uint32_t at, int32_t *out)
+    {
+        if (at >= area->area.placeables.size())
+            return 0;
+        *out = area->area.placeables[at].useable ? 1 : 0;
+        return 1;
+    }
+
     int dl_area_object_team(const dl_area *area, uint32_t kind, uint32_t at, int32_t *team, int32_t *rank)
     {
         if (kind == 0 && at < area->area.creatures.size())

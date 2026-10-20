@@ -649,6 +649,7 @@ pub mod ffi {
         pub fn dl_area_object_var_float(area: *const Area, kind: u32, at: u32, var: u32, out: *mut f32) -> i32;
         pub fn dl_area_object_var_text(area: *const Area, kind: u32, at: u32, var: u32) -> *const c_char;
         pub fn dl_area_placeable_state(area: *const Area, at: u32, out: *mut i32) -> i32;
+        pub fn dl_area_placeable_useable(area: *const Area, at: u32, out: *mut i32) -> i32;
         pub fn dl_area_object_team(area: *const Area, kind: u32, at: u32, team: *mut i32, rank: *mut i32) -> i32;
         pub fn dl_gff3_float(gff: *const Gff3, path: *const c_char, out: *mut f64) -> i32;
         pub fn dl_gff3_struct_id(gff: *const Gff3, path: *const c_char, out: *mut u32) -> i32;
@@ -3299,6 +3300,9 @@ pub struct AreaObject {
     pub texts: Vec<(String, u8, String)>,
     /// A placeable's InitialState; 0 for the other kinds.
     pub state: i32,
+    /// A placeable's Useable as the area sets it (true for the other kinds): the engine's
+    /// SetObjectInteractive at load.
+    pub useable: bool,
     /// A creature's or placeable's own TeamId and Rank, which the area sets over its template's;
     /// None for the other kinds.
     pub team: Option<(i32, i32)>,
@@ -3382,8 +3386,10 @@ impl Area {
                             })
                             .collect();
                         let mut state = 0i32;
+                        let mut useable = 1i32;
                         if kind == 1 {
                             unsafe { ffi::dl_area_placeable_state(raw, i, &mut state) };
+                            unsafe { ffi::dl_area_placeable_useable(raw, i, &mut useable) };
                         }
                         let (mut team, mut rank) = (-1i32, 0i32);
                         let team = (unsafe { ffi::dl_area_object_team(raw, kind, i, &mut team, &mut rank) } != 0)
@@ -3398,6 +3404,7 @@ impl Area {
                             floats,
                             texts,
                             state,
+                            useable: useable != 0,
                             team,
                         }
                     })

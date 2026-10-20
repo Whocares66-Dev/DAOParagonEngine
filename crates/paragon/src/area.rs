@@ -30,6 +30,9 @@ pub struct Placed {
     pub team: Option<(i32, i32)>,
     /// A placeable's InitialState: its state controller's row (PLC_STATE_*); 0 for the others.
     pub state: i32,
+    /// A placeable's Useable, the engine's interactive flag (SetObjectInteractive) from the area's instance
+    /// (default true; the Fade's weapon racks, fire and portal are 0).
+    pub useable: bool,
     /// What the save it was restored from kept of it (savegame.rs); none for an object of the file.
     pub saved: Option<crate::savegame::SavedObject>,
 }
@@ -127,6 +130,7 @@ impl From<&daolib_sys::AreaObject> for Placed {
             texts: o.texts.clone(),
             team: o.team,
             state: o.state,
+            useable: o.useable,
             saved: None,
         }
     }

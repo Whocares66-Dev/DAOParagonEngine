@@ -882,6 +882,14 @@ fn start_effects(
     let mut wanted: Vec<(u32, i32, i64)> = Vec::new();
     for (&object, _) in &drawn {
         let Some(o) = world.0.get(object) else { continue };
+        // An inactive object is not in the area (SetObjectActive(0) takes it out of the area's lists; the
+        // placeable and creature are kept, drawn hidden here), so its effects play nowhere: the Fade's inactive
+        // wisps (3006 on spawn), demons and exit (1117) glowed at the start, where the game shows none
+        // (issue #92; Eluvian lists the same objects inactive). Inferred: the exe's rule is not read, the
+        // game's picture and its Active flags are the evidence.
+        if !o.active {
+            continue;
+        }
         for e in &o.effects {
             if e.kind == paragon_script::TYPE_VISUAL_EFFECT
                 && let Some(&row) = e.ints.first()

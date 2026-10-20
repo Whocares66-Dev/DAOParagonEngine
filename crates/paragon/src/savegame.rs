@@ -556,6 +556,7 @@ pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea) {
             texts: Vec::new(),
             team: None,
             state: 0,
+            useable: true,
             saved: Some(SavedObject::Creature(Box::new(c.clone()))),
         })
         .collect();
@@ -577,6 +578,7 @@ pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea) {
             texts: Vec::new(),
             team: None,
             state: p.state.max(0),
+            useable: p.useable,
             saved: Some(SavedObject::Placeable(Box::new(p.clone()))),
         })
         .collect();
