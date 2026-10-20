@@ -36,7 +36,8 @@
 //!   +y with +z up, driven unsmoothed; re-aimed at its CutsceneCameraTarget where it has one (yaw
 //!   and pitch, its roll kept). Its CameraFOV (13) over the screen's aspect is the vertical field
 //!   (0x007CDC90).
-//! - A spoken line (23) would play its voice and face (FMOD and FaceFX, #30, not yet); its subtitle
+//! - A movie (APBM, 42) goes to the video player at its start (video.rs, #94), the cut's clock going on under it; a
+//!   script cutscene's spoken line (23) plays its voice (audio.rs's Cutscene slot; the face is #30, not yet); its subtitle
 //!   shows from its start until the next line or the end, for there is no duration without the
 //!   voice. The clock never waits for a voice.
 //! - A script's cutscene ends at its last frame, or skipped (Space or Escape) to its next skip
@@ -56,8 +57,7 @@
 //!
 //! Not yet: a stage camera's LookingFrom and LookingAt targets; frame-buffer effects (19:
 //! da_dof, da_colorfade), shakes (20), head tracking, links to another actor, visibility (32), drawn
-//! weapons (41), sounds, voices and faces, movies (42: bhmcs_intro's first 39 s are a .bik, its
-//! scene's camera shown under them here); effects' models (fxm_, fxa_: #28); the clips' events;
+//! weapons (41), sounds, faces; effects' models (fxm_, fxa_: #28); the clips' events;
 //! the cutscene screen itself (bars over the top and bottom stand in for it).
 
 use crate::scripting::{ScriptCache, ScriptObject, ScriptWorld};
@@ -89,6 +89,7 @@ const SPEAK_LINE: u8 = 23;
 const JUMP_TO_PLACE: u8 = 25;
 const JUMP_TO_CAMERA: u8 = 24;
 const SKIP_MARKER: u8 = 47;
+const PLAY_MOVIE: u8 = 42;
 /// EVENT_TYPE_CREATURE_ENTERS_DIALOGUE, sent to the module for each creature bound.
 const ENTERS_DIALOGUE: i32 = 86;
 
@@ -178,6 +179,11 @@ pub struct Playing {
     camera: Option<(Vec3, Quat, f32)>,
     /// The line whose subtitle shows (a string reference).
     subtitle: Option<u32>,
+    /// The movies (APBM) and spoken lines (ASLN) started, by actor and action, and those started since the
+    /// host took them: a movie's request, a line's voice bank and string reference.
+    started: std::collections::HashSet<(usize, usize)>,
+    movie_requests: Vec<crate::video::Request>,
+    voice_requests: Vec<(String, u32)>,
 }
 
 /// An actor as played: what draws it, and its place as of t.
@@ -364,6 +370,44 @@ impl Playing {
             henchman: None,
             camera: None,
             subtitle: None,
+            started: Default::default(),
+            movie_requests: Vec::new(),
+            voice_requests: Vec::new(),
+        }
+    }
+
+    /// The movies and spoken lines whose start the time shown has reached, once each. A script's cutscene only: a
+    /// line's cut has its voice from the conversation. What a skip passed over, to its stop, is not started.
+    fn start_actions(&mut self) {
+        if self.line.is_some() {
+            return;
+        }
+        let t = self.t;
+        for (a, actor) in self.cut.actors.iter().enumerate() {
+            for (n, x) in actor.actions.iter().enumerate() {
+                if !matches!(x.kind_type, PLAY_MOVIE | SPEAK_LINE) || x.start - NEAR > t || x.stop < t - NEAR {
+                    continue;
+                }
+                if !self.started.insert((a, n)) {
+                    continue;
+                }
+                if x.kind_type == PLAY_MOVIE {
+                    if !x.movie.is_empty() {
+                        // ".bik" appended to a name with no "." (0x007DCF20).
+                        let name = if x.movie.contains('.') {
+                            x.movie.clone()
+                        } else {
+                            format!("{}.bik", x.movie)
+                        };
+                        self.movie_requests.push(crate::video::Request {
+                            name,
+                            origin: crate::video::Origin::Cutscene,
+                        });
+                    }
+                } else if x.text != u32::MAX && !x.vo_bank.is_empty() {
+                    self.voice_requests.push((x.vo_bank.clone(), x.text));
+                }
+            }
         }
     }
 
@@ -436,6 +480,7 @@ impl Playing {
             self.ended = true;
         }
         self.pose_all();
+        self.start_actions();
     }
 
     /// Seeks to the next skip marker past the time shown; false where there is none.
@@ -1281,12 +1326,33 @@ fn advance(
     mut cache: ResMut<ScriptCache>,
     mut cutscenes: ResMut<Cutscenes>,
     mut actors: Query<(&mut Transform, Option<&mut AnimationPlayer>)>,
+    mut movies: ResMut<crate::video::Movies>,
+    voices: Res<crate::audio::Voices>,
+    mut speak: MessageWriter<crate::audio::Speak>,
 ) {
     let Some(playing) = cutscenes.playing.as_mut() else {
         return;
     };
     let was_ended = playing.ended;
     playing.step(time.delta_secs());
+    // Its movies (APBM) go to the player, its spoken lines (ASLN) to the voices.
+    for request in playing.movie_requests.drain(..) {
+        info!(
+            "cutscene {}: movie {} at {:.2} s",
+            playing.name, request.name, playing.t
+        );
+        movies.push(request);
+    }
+    let female = crate::dialogue::hero_female(&world);
+    for (bank, text) in playing.voice_requests.drain(..) {
+        if let Some(clip) = voices.voice(&bank, text, female) {
+            info!("cutscene {}: voice {} at {:.2} s", playing.name, clip.name, playing.t);
+            speak.write(crate::audio::Speak {
+                slot: crate::audio::VoiceSlot::Cutscene,
+                clip,
+            });
+        }
+    }
     for (i, acted) in playing.actors.iter().enumerate() {
         let Some(entity) = acted.entity.filter(|_| acted.prepared) else {
             continue;

@@ -257,6 +257,8 @@ pub fn bark_seconds(voice: Option<f32>) -> f32 {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum VoiceSlot {
     Conversation,
+    /// A script cutscene's spoken lines (ASLN).
+    Cutscene,
     Bark(Entity),
 }
 

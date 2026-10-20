@@ -64,6 +64,7 @@ mod tilt;
 mod transition;
 mod trees;
 mod vfx;
+mod video;
 mod walk;
 mod walkgrid;
 
@@ -284,6 +285,7 @@ fn main() -> AppExit {
     ))
     .add_plugins((
         hud::HudPlugin,
+        video::VideoPlugin,
         loadscreen::LoadScreenPlugin,
         shadow::SunShadowPlugin,
         tilt::TiltPlugin,

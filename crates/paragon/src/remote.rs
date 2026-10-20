@@ -42,6 +42,7 @@ impl Plugin for ParagonRemotePlugin {
             .with_method_main("paragon/choose", choose)
             .with_method_main("paragon/pause", pause)
             .with_method_main("paragon/cutscene", cutscene)
+            .with_method_main("paragon/movie", movie)
             .with_method_main("paragon/trace", trace)
             .with_method_main("paragon/chargen", chargen)
             .with_method_main("paragon/object", object)
@@ -755,6 +756,26 @@ fn cutscene(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         map.insert("camera".into(), json!(camera));
     }
     Ok(status)
+}
+
+/// The movie playing (issue #94): its name, the seconds into it, its length and the queue behind it. With `name`, that
+/// movie is played as the script command PlayMovie plays one; with `skip` true, it is skipped as Space skips it.
+fn movie(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    if let Some(name) = param(&params, "name").and_then(Value::as_str) {
+        let mut script = world.resource_mut::<ScriptWorld>();
+        script.0.interface.movies.push(name.to_owned());
+        script.0.set_game_mode(10, false);
+    }
+    let mut movies = world.resource_mut::<crate::video::Movies>();
+    if param(&params, "skip").and_then(Value::as_bool) == Some(true) {
+        movies.skip = true;
+    }
+    Ok(match movies.status() {
+        Some((name, seconds, length, queued)) => {
+            json!({ "name": name, "seconds": seconds, "length": length, "queued": queued })
+        }
+        None => json!({ "playing": false, "last": movies.last }),
+    })
 }
 
 fn cutscene_status(cutscenes: &crate::cutscene::Cutscenes) -> Value {

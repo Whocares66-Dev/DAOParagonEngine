@@ -776,6 +776,30 @@ extern "C"
         });
     }
 
+    size_t dl_index_file(const dl_index *index, const char *name, char *out, size_t capacity)
+    {
+        return Guard([&]() -> size_t {
+            const auto *copies = index->index->Find(name);
+            if (!copies)
+                return 0;
+            // The first copy the game takes that is a file of its own (a folder source: the movies are never in an archive).
+            for (const auto &copy : *copies)
+            {
+                const auto path = index->index->FileOf(copy);
+                if (!path)
+                    continue;
+                const auto text = path->u8string();
+                if (out && text.size() < capacity)
+                {
+                    std::memcpy(out, text.data(), text.size());
+                    out[text.size()] = 0;
+                }
+                return text.size();
+            }
+            return 0;
+        });
+    }
+
     dl_bytes *dl_index_read(const dl_index *index, const char *name)
     {
         return Guard([&]() -> dl_bytes * {

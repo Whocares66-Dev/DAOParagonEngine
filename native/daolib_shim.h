@@ -115,6 +115,9 @@ extern "C"
     dl_bytes *dl_index_read(const dl_index *index, const char *name);
     // Whether dl_index_read would find a copy to read (not its reading: a file that is cut short still fails there).
     int dl_index_has(const dl_index *index, const char *name);
+    // The whole path of the first copy the game takes that is a file of its own (a Bink movie), written when it fits
+    // (NUL ended); its length, 0 for none.
+    size_t dl_index_file(const dl_index *index, const char *name, char *out, size_t capacity);
 
     const uint8_t *dl_bytes_data(const dl_bytes *bytes);
     size_t dl_bytes_len(const dl_bytes *bytes);
@@ -1163,6 +1166,28 @@ extern "C"
     int64_t dl_fsb_read(const dl_fsb *bank, uint32_t at, uint8_t *out, size_t capacity);
     // IMA ADPCM decoded, channels interleaved: the frames written, -1 on failure.
     int64_t dl_fsb_decode_ima(const dl_fsb *bank, uint32_t at, int16_t *out, size_t capacity_samples);
+
+    // Bink movies (native/video.cpp: FFmpeg's Bink demuxer and decoders). A step decodes on to the
+    // next frame of video (1), block of audio (2), the end (0) or fails (-1); the time and the
+    // data of what it made are read after it, valid until the next step. Frames are RGBA, audio
+    // interleaved floats of the info's channels. Errors are dl_video_last_error's, per thread.
+    typedef struct dl_video dl_video;
+    typedef struct dl_video_info_t
+    {
+        uint32_t width, height;
+        double fps;                          // 0 if unknown
+        double duration;                     // seconds, 0 if unknown
+        uint32_t audio_rate, audio_channels; // 0 without sound
+    } dl_video_info_t;
+    const char *dl_video_last_error(void);
+    dl_video *dl_video_open_path(const char *utf8);
+    dl_video *dl_video_open_bytes(const uint8_t *data, size_t len); // copied
+    void dl_video_free(dl_video *video);
+    int dl_video_info(const dl_video *video, dl_video_info_t *out);
+    int dl_video_step(dl_video *video);
+    double dl_video_time(const dl_video *video);                                // seconds; -1 for a frame with none
+    int dl_video_rgba(const dl_video *video, uint8_t *out, size_t capacity);    // width * height * 4
+    size_t dl_video_audio(const dl_video *video, float *out, size_t capacity); // samples; the count alone for null
 
 #ifdef __cplusplus
 }

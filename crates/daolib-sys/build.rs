@@ -45,11 +45,21 @@ fn main() {
     run(Command::new("cmake").arg("--install").arg(&build));
 
     println!("cargo:rustc-link-search=native={}", install.join("lib").display());
-    for lib in ["daolib_shim", "daolib_core", "DirectXTex"] {
+    for lib in [
+        "daolib_shim",
+        "daolib_core",
+        "DirectXTex",
+        "avformat",
+        "avcodec",
+        "swresample",
+        "avutil",
+    ] {
         println!("cargo:rustc-link-lib=static={lib}");
     }
-    // The registry, known folders and COM, which the core and DirectXTex call.
-    for lib in ["ole32", "shell32", "advapi32"] {
+    // The registry, known folders and COM, which the core and DirectXTex call; FFmpeg's randomness and sockets.
+    for lib in [
+        "ole32", "shell32", "advapi32", "bcrypt", "user32", "ws2_32", "secur32", "mfuuid", "strmiids", "mfplat", "mf",
+    ] {
         println!("cargo:rustc-link-lib=dylib={lib}");
     }
 

@@ -262,6 +262,12 @@ TOOLS = {
         "skip true skips it as Space does, actors true lists each actor's place and the camera's actor.",
         {"name": "string", "skip": "boolean", "actors": "boolean"},
     ),
+    "paragon_movie": (
+        forward("paragon/movie"),
+        "The Bink movie playing (name, seconds, length, queued); name plays one as PlayMovie does, skip true skips it as "
+        "Space does.",
+        {"name": "string", "skip": "boolean"},
+    ),
     "paragon_dialogue": (forward("paragon/dialogue"), "The conversation playing: speaker, line, replies.", {}),
     "paragon_choose": (
         forward("paragon/choose"),

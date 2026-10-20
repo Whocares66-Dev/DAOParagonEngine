@@ -282,7 +282,7 @@ struct Bark {
 }
 
 /// Whether the hero is female (gender 2), who hears a line's female voice where there is one.
-fn hero_female(world: &ScriptWorld) -> bool {
+pub(crate) fn hero_female(world: &ScriptWorld) -> bool {
     world
         .0
         .get(world.0.hero())

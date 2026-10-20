@@ -23,7 +23,7 @@ message(STATUS "DAOLib: ${DAOLIB_DIR}")
 set(DAO_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 add_subdirectory("${DAOLIB_DIR}" "${CMAKE_BINARY_DIR}/daolib" EXCLUDE_FROM_ALL)
 
-add_library(daolib_shim STATIC daolib_shim.cpp)
+add_library(daolib_shim STATIC daolib_shim.cpp video.cpp)
 dao_apply_warnings(daolib_shim)
 target_link_libraries(daolib_shim PRIVATE DAOLib::core)
 target_compile_definitions(daolib_shim PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
@@ -31,6 +31,13 @@ target_compile_definitions(daolib_shim PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 # Everything Rust links, in one folder: the shim, the core, and the core's
 # own dependency from vcpkg.
 find_package(directxtex CONFIG REQUIRED)
+# FFmpeg's Bink (video.cpp), from vcpkg built with avcodec and avformat alone: LGPL, linked statically.
+foreach(lib avformat avcodec swresample avutil)
+    find_library(FFMPEG_${lib} ${lib} REQUIRED)
+    install(FILES ${FFMPEG_${lib}} DESTINATION lib)
+endforeach()
+find_path(FFMPEG_INCLUDE libavcodec/avcodec.h REQUIRED)
+target_include_directories(daolib_shim PRIVATE ${FFMPEG_INCLUDE})
 install(TARGETS daolib_shim ARCHIVE DESTINATION lib)
 install(FILES $<TARGET_FILE:daolib_core> DESTINATION lib)
 install(FILES $<TARGET_LINKER_FILE:Microsoft::DirectXTex> DESTINATION lib)

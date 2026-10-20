@@ -68,6 +68,8 @@ pub struct Interface {
     pub game_mode: i32,
     /// The mode the last switch left (the mode controller's +0x88), GM_INVALID (-1) before any.
     pub previous_game_mode: i32,
+    /// The movies a script queued (PlayMovie), in order, which the host plays and takes.
+    pub movies: Vec<String>,
     /// `SetTrainingMode`'s mode, 0 for off.
     pub training_mode: i32,
     /// The plot `SetStoryPlot` named the story's, empty for none.
@@ -133,6 +135,7 @@ impl Default for Interface {
         Self {
             game_mode: 0,
             previous_game_mode: -1,
+            movies: Vec::new(),
             training_mode: 0,
             story_plot: String::new(),
             max_level: 25,
@@ -511,6 +514,22 @@ impl Functions<'_> {
                 self.world.interface.open_container = Some(container);
             }
             self.log.push("gui: inventory".to_owned());
+            return Ok(());
+        }
+        if command == 173 {
+            // PlayMovie(sMovie) (0x0065ECB0, ForScript_PlayMovie 0x006DC680, DAOLib
+            // dev/script_commands/cutscene.md): the name as given is queued when it is not empty
+            // and the game asks for mode 10; the host plays the queue (paragon's video.rs) and puts
+            // the mode back as it empties.
+            let name = match m.pop()? {
+                Value::String(s) | Value::Resource(s) => s.to_string(),
+                _ => String::new(),
+            };
+            if !name.is_empty() {
+                self.world.interface.movies.push(name.clone());
+                self.world.set_game_mode(10, false);
+            }
+            self.log.push(format!("gui: movie {name}"));
             return Ok(());
         }
         if let Some(&(_, args, name)) = GUIS.iter().find(|g| g.0 == command) {

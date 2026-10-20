@@ -9,6 +9,8 @@ use std::ffi::{CStr, CString, c_char};
 use std::path::Path;
 
 mod collision;
+mod video;
+pub use video::{Decoded, Video, VideoInfo};
 pub mod profile;
 pub mod save;
 mod save_labels;
@@ -255,6 +257,7 @@ pub mod ffi {
         pub fn dl_index_resource_count(index: *const Index) -> usize;
         pub fn dl_index_resource_name(index: *const Index, at: usize) -> *const c_char;
         pub fn dl_index_read(index: *const Index, name: *const c_char) -> *mut Bytes;
+        pub fn dl_index_file(index: *const Index, name: *const c_char, out: *mut c_char, capacity: usize) -> usize;
         pub fn dl_index_has(index: *const Index, name: *const c_char) -> i32;
         pub fn dl_bytes_data(bytes: *const Bytes) -> *const u8;
         pub fn dl_bytes_len(bytes: *const Bytes) -> usize;
@@ -1040,6 +1043,20 @@ impl Index {
     pub fn has(&self, name: &str) -> bool {
         let Ok(name) = CString::new(name) else { return false };
         unsafe { ffi::dl_index_has(self.0, name.as_ptr()) != 0 }
+    }
+
+    /// The path of the first copy the game takes that is a file of its own (a Bink movie: the engine finds those among
+    /// its folder sources, never in an archive).
+    pub fn file(&self, name: &str) -> Option<std::path::PathBuf> {
+        let name = CString::new(name).ok()?;
+        let n = unsafe { ffi::dl_index_file(self.0, name.as_ptr(), std::ptr::null_mut(), 0) };
+        if n == 0 {
+            return None;
+        }
+        let mut out = vec![0u8; n + 1];
+        let n = unsafe { ffi::dl_index_file(self.0, name.as_ptr(), out.as_mut_ptr().cast(), out.len()) };
+        out.truncate(n);
+        String::from_utf8(out).ok().map(std::path::PathBuf::from)
     }
 
     /// The bytes of the copy the game takes (a level's own copies count).
