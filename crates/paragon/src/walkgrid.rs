@@ -12,13 +12,14 @@
 //! - the fine search (0x00A455C0 and 0x00A45AA0, [`WalkGrid::search`]): a step from a cell under 9
 //!   onto one under 8; kinds 5, 6 and 7 and the counters only add cost;
 //! - the coarse level (0x00A4D8E0) passes kinds 0 to 8 and answers "no mesh" (8) for a start or goal
-//!   of kind 9 and up. The fine search is the stricter of the two (it cannot step from a 9 or onto
-//!   an 8 or a 9), so a path it finds is one the coarse level finds and one it does not is the
-//!   coarse level's 8 as well: the coarse blocks (`levels`) are not walked here.
+//!   of kind 9 and up; it plans the route the fine searches follow ([`WalkGrid::search_route`]).
 //!
-//! [`WalkGrid::find_route`] is RequestPath's order (0x0073EA80) over those. The search is Paragon's
-//! own flat A* over the cells with the engine's step rules and costs; its tie-breaks and the
-//! hierarchical walk over `levels` are not matched. Not ported: creature stamps (`PlaceObstacle`
+//! [`WalkGrid::find_route`] is RequestPath's order (0x0073EA80) over those. The search is the engine's own
+//! shape (verified against the running game's walks, scratch survey in doors.rs): a coarse route over the
+//! first level's block regions and a fine A* between each two of its points ([`WalkGrid::search_route`]); the
+//! fine A* keeps the node nearest the goal where it fails, and two stretches in a row that fail end the search short
+//! of the goal, as found. What is not matched: the heap's tie order, the second coarse level, the engine's smoothing
+//! of a stretch's tail, the fine search's time slice. Not ported: creature stamps (`PlaceObstacle`
 //! 0x006A3BC0, so no cell is 5 or 6 in play and there is no own stamp to lift before the search,
 //! LiftObstacle 0x00A627D0; [`Mover::class`] and the kind 5 and 6 tests are the hooks), the crowding
 //! ring (bits 6 and 7, written by the same) and the physics rays (stand-ins are marked).
@@ -73,9 +74,14 @@ pub struct UseRing {
     pub personal_space: f32,
     pub interact: f32,
     pub door: bool,
-    /// The spot's 5th argument (ApproachMelee's second ask, after a path blocked by the placeable itself): no
-    /// IsFree test of the spots.
-    pub skip_free: bool,
+    /// The spot's 5th argument (0x0074F240's `param_5`), set by ApproachMelee's second ask, after a walk to the first
+    /// spot was barred (answer 6) by the placeable itself (0x007AA560 asks `(.., 1, 1)` instead of `(.., 1, 0)`): the
+    /// line spot and the near side's are not tried and the far side's is, with its free and sight tests as ever (read
+    /// 2026-10-20: with the argument set 0x0074F240 jumps past the line spot's and the near side's tests to the spot
+    /// behind, 0x0074F4D3). So a user cut off from the near side by the door's own patch is sent round to the side it
+    /// can reach. Where the placeable has no patch the line spot is the only spot and is skipped: the safe location
+    /// about the placeable follows.
+    pub retry: bool,
 }
 
 impl Mover {
@@ -93,13 +99,12 @@ pub struct Route {
     /// Where the creature is to be put (SetPosition 0x00695540) before it walks: only a NearestFree
     /// hit for a start that was not free moves it; a fan search's hit changes the path's start alone.
     pub moved_start: Option<Vec2>,
-    /// The engine's answer 6 (`PATH_ACTION_REQUIRED`): the fine search's path goes through a cell of kind 7, a
-    /// shut door's, which RequestPath refuses (0x00A4D1F0, which answers 6 and notes the barred cell when
-    /// the cell of the path's first element is kind 7). The cell's middle; `points` is then empty, as the
-    /// engine's path is cleared. The creature's PathBlocker (0x006A7E10) names the placeable over it
-    /// ([`WalkGrid::stamper`]), the object the scripts are then told to use. Inferred: that the cell
-    /// of the path's first element is the first kind 7 cell the search crosses (the vector's order is not
-    /// read) and that the cell the walk starts on is not counted.
+    /// The engine's answer 6 (`PATH_ACTION_REQUIRED`): a stretch of the search has a cell of kind 7, a shut
+    /// door's, on its path, which RequestPath refuses: the fine search's path builder (0x00A54EF0) looks along
+    /// the path from its end for such a cell and keeps only it, and 0x00A4D1F0 answers 6 and notes the cell for it
+    /// (a cell of kind 7 first on the path). The cell's middle, the one nearest the stretch's end; `points` is then
+    /// empty, as the engine's path is cleared. The creature's PathBlocker (0x006A7E10) names the placeable over it
+    /// ([`WalkGrid::stamper`]), the object the scripts are then told to use.
     pub barred: Option<Vec2>,
 }
 
@@ -425,7 +430,8 @@ impl WalkGrid {
     /// user. The two other spots are the centre moved along the facing, turned to the line's side, by InteractRadius +
     /// PersonalSpace + 0.5 + its alignment with the line (`|facing . line|`) and back the other way, no door extra.
     ///
-    /// 0x0074F240 then takes the first of the line spot, the near side and the far side that is free ([`WalkGrid::is_free`], the
+    /// 0x0074F240 then takes the first of the line spot, the near side and the far side (only the far side with
+    /// [`UseRing::retry`]) that is free ([`WalkGrid::is_free`], the
     /// engine's `MovementController::IsFree`) and, for a door, seen (`sees`, `Combat::LineOfSight` with the spot's
     /// ground height: [`crate::ground::Ground::placeable_clear`]); it asks GetSafeLocation about the spot found
     /// (to 1.5 m for a door, 3.0 else, with a ray from the spot, 0x0067CFA0), and if none of the three is accepted
@@ -500,7 +506,8 @@ impl WalkGrid {
         let accepted = spots
             .iter()
             .copied()
-            .find(|p| (ring.skip_free || self.is_free(*p, m.size)) && (!ring.door || sees(*p)));
+            .skip(if ring.retry { 2 } else { 0 })
+            .find(|p| self.is_free(*p, m.size) && (!ring.door || sees(*p)));
         let centre = to_world(centre);
         accepted
             .and_then(|p| self.get_safe_location(p, 0.0, if ring.door { 1.5 } else { 3.0 }, m, true))
@@ -677,7 +684,7 @@ impl WalkGrid {
     /// 9 or more: nothing can step from a 9 or onto one).
     #[cfg(test)]
     pub fn search(&self, start: (i32, i32), goal: (i32, i32), m: Mover) -> Option<Vec<(i32, i32)>> {
-        self.search_best(start, goal, m)
+        self.fine_search(start, goal, m)
             .filter(|(_, complete)| *complete)
             .map(|(cells, _)| cells)
     }
@@ -691,7 +698,7 @@ impl WalkGrid {
     /// when strictly smaller (0x00A55452-0x00A55465); on failure 0x00A54EF0 builds the path to it. INFERRED: slot +8 is
     /// the octile distance in cells used here, and the push order (which decides ties) is this neighbour order. The flag
     /// is whether the goal itself was reached. None for a start that is the best.
-    pub fn search_best(&self, start: (i32, i32), goal: (i32, i32), m: Mover) -> Option<(Vec<(i32, i32)>, bool)> {
+    fn fine_search(&self, start: (i32, i32), goal: (i32, i32), m: Mover) -> Option<(Vec<(i32, i32)>, bool)> {
         self.index(start.0, start.1)?;
         self.index(goal.0, goal.1)?;
         if start == goal {
@@ -718,7 +725,11 @@ impl WalkGrid {
                 break;
             }
             let here = cost[at(r, c)];
-            for (dr, dc) in [(-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (-1, 1), (1, -1), (1, 1)] {
+            // The neighbour-add's push order, which breaks ties for the kept node (lib-agent-2,
+            // %TEMP%\lib-agent-2-astarkeep.md): (x+1, y), (x-1, y), (x, y+1), (x, y-1), then the diagonals. A cell here is
+            // (row, column) with the row along y. INFERRED: which half of the engine's node word is x, and the diagonals'
+            // own order (kept as before).
+            for (dr, dc) in [(0, 1), (0, -1), (1, 0), (-1, 0), (-1, -1), (-1, 1), (1, -1), (1, 1)] {
                 let (nr, nc) = (r + dr, c + dc);
                 if !self.step_ok((r, c), (nr, nc), m) {
                     continue;
@@ -740,9 +751,6 @@ impl WalkGrid {
         }
         let complete = came[at(goal.0, goal.1)] != u32::MAX;
         let end = if complete { goal } else { best.1 };
-        if end == start {
-            return None;
-        }
         let mut cells = vec![end];
         let mut i = at(end.0, end.1);
         while came[i] != u32::MAX {
@@ -751,6 +759,251 @@ impl WalkGrid {
         }
         cells.reverse();
         Some((cells, complete))
+    }
+
+    /// A cell's block in the first coarse level (0x00A49C70), none off the grid or without levels.
+    fn block_of(&self, row: i32, column: i32) -> Option<(u32, &GridLevel)> {
+        let level = self.levels.first()?;
+        if row < 0 || column < 0 || row >= self.rows || column >= self.columns || level.block_cells <= 0 {
+            return None;
+        }
+        let block = column / level.block_cells + (row / level.block_cells) * level.columns;
+        Some((block as u32, level))
+    }
+
+    /// Which of its block's regions a cell is in (0x00A4BA20): a block of no entrances has none, a block of one has
+    /// that one with no look at the cell, and in a block of several the region is the first entrance a flood from the
+    /// cell reaches inside the block (0x00A4B190): over the cells the coarse level passes (kinds under 9, a height step
+    /// of 0.5 m or less), a queue taking the neighbours below, above, left and right in that order, each popped cell
+    /// compared with the block's entrances in their order; an entrance counts when it has two edges or more, or one
+    /// whose far end has two or more. A cell the flood cannot take (kind 9 or more) or one cut off from every
+    /// counted entrance has none.
+    pub(crate) fn region_of(&self, row: i32, column: i32) -> Option<usize> {
+        let (block, level) = self.block_of(row, column)?;
+        let entrances = level.blocks.get(block as usize)?;
+        match entrances.len() {
+            0 => return None,
+            1 => return Some(0),
+            _ => {}
+        }
+        if self.kind(row, column) >= 9 {
+            return None;
+        }
+        let size = level.block_cells;
+        let (top, left) = (
+            (block as i32 / level.columns) * size,
+            (block as i32 % level.columns) * size,
+        );
+        let counted = |k: usize| {
+            let edges = entrances[k].edges.len();
+            edges > 1
+                || (edges == 1 && {
+                    let (to_block, to_entrance) = entrances[k].edges[0];
+                    level
+                        .blocks
+                        .get(to_block as usize)
+                        .and_then(|b| b.get(to_entrance as usize))
+                        .is_some_and(|e| e.edges.len() > 1)
+                })
+        };
+        let mut seen = vec![false; (size * size) as usize];
+        let mut queue = std::collections::VecDeque::new();
+        let local = |r: i32, c: i32| ((r - top) * size + (c - left)) as usize;
+        seen[local(row, column)] = true;
+        queue.push_back((row, column));
+        while let Some((r, c)) = queue.pop_front() {
+            if let Some(k) =
+                (0..entrances.len()).find(|&k| (entrances[k].row, entrances[k].column) == (r, c) && counted(k))
+            {
+                return Some(k);
+            }
+            for (nr, nc) in [(r + 1, c), (r - 1, c), (r, c - 1), (r, c + 1)] {
+                let inside = nr >= top && nr < top + size && nc >= left && nc < left + size;
+                if inside
+                    && !seen[local(nr, nc)]
+                    && self.kind(r, c) < 9
+                    && self.kind(nr, nc) < 9
+                    && (self.height(nr, nc) - self.height(r, c)).abs() <= STEP_HEIGHT
+                {
+                    seen[local(nr, nc)] = true;
+                    queue.push_back((nr, nc));
+                }
+            }
+        }
+        None
+    }
+
+    /// The coarse route between two cells (0x00A4D8E0, the first level's search, 0x00A53440): an A* over the first
+    /// level's entrances, a node a block and its region, its edges the file's; a cell for each node, the start's and
+    /// goal's own cells for the first and the last (the engine overwrites the two regions' places with them for the
+    /// search). A step costs the octile distance between the two nodes' cells (a diagonal the square root of two, the
+    /// estimate the same) and, onto a node that is not the goal (MapAbstractionSearchEnvironment's cost, slot 2
+    /// 0x00A457E0): 1 more if its block has regions other than one, and twice the block's side more for a
+    /// placeable counter on its cell, and again for a cell of kind over 7, of kind 6 or crowded. Not ported: the second
+    /// level (0x00A4A8E0, a search over the 2 by 2 blocks that restricts this one to the entrances under its route and
+    /// halves the route to plan when it is long, 0x00A4D8E0): DAOLib's level reads give no entrance's parent (the byte
+    /// before its block's offset in the file's memory); and the cost's neighbour test, behind a flag of the
+    /// environment's that no mover has set in play so far.
+    pub(crate) fn coarse_route(&self, start: (i32, i32), goal: (i32, i32)) -> Coarse {
+        let (Some((sb, level)), Some((gb, _))) = (self.block_of(start.0, start.1), self.block_of(goal.0, goal.1))
+        else {
+            return Coarse::Nowhere;
+        };
+        let (Some(sr), Some(gr)) = (self.region_of(start.0, start.1), self.region_of(goal.0, goal.1)) else {
+            return Coarse::Nowhere;
+        };
+        if (sb, sr) == (gb, gr) {
+            return Coarse::Same;
+        }
+        let from = (sb, sr as u8);
+        let to = (gb, gr as u8);
+        let place = |n: (u32, u8)| -> (i32, i32) {
+            if n == from {
+                start
+            } else if n == to {
+                goal
+            } else {
+                let e = &level.blocks[n.0 as usize][n.1 as usize];
+                (e.row, e.column)
+            }
+        };
+        let side = 2.0 * level.block_cells as f32;
+        let octile = |a: (i32, i32), b: (i32, i32)| {
+            let (dr, dc) = ((a.0 - b.0).abs(), (a.1 - b.1).abs());
+            (dr.min(dc) as f32 * std::f32::consts::SQRT_2) + (dr.max(dc) - dr.min(dc)) as f32
+        };
+        let step = |a: (u32, u8), b: (u32, u8)| {
+            let (ca, cb) = (place(a), place(b));
+            let mut cost = octile(ca, cb);
+            if b != to && cost != 0.0 {
+                if level.blocks[b.0 as usize].len() != 1 {
+                    cost += 1.0;
+                }
+                if self.placeable_counter(cb.0, cb.1) != 0 {
+                    cost += side;
+                }
+                let kind = self.kind(cb.0, cb.1);
+                if kind > 7 || kind == 6 || self.crowd_counter(cb.0, cb.1) != 0 {
+                    cost += side;
+                }
+            }
+            cost
+        };
+        let mut best: HashMap<(u32, u8), (f32, Option<(u32, u8)>)> = HashMap::new();
+        let mut open = BinaryHeap::new();
+        let mut seq = 0u32;
+        best.insert(from, (0.0, None));
+        open.push(CoarseOpen {
+            f: octile(start, goal),
+            seq,
+            node: from,
+        });
+        while let Some(CoarseOpen { node, f, .. }) = open.pop() {
+            let g = best[&node].0;
+            if f > g + octile(place(node), goal) + 1e-3 {
+                continue;
+            }
+            if node == to {
+                let mut cells = vec![place(node)];
+                let mut at = node;
+                while let Some(prev) = best[&at].1 {
+                    cells.push(place(prev));
+                    at = prev;
+                }
+                cells.reverse();
+                return Coarse::Route(cells);
+            }
+            for &next in &level.blocks[node.0 as usize][node.1 as usize].edges {
+                let cost = g + step(node, next);
+                if best.get(&next).is_none_or(|b| cost < b.0) {
+                    best.insert(next, (cost, Some(node)));
+                    seq += 1;
+                    open.push(CoarseOpen {
+                        f: cost + octile(place(next), goal),
+                        seq,
+                        node: next,
+                    });
+                }
+            }
+        }
+        Coarse::Nowhere
+    }
+
+    /// RequestPath's search (0x00A4E1B0 and 0x00A4D1F0) between two cells: the coarse route, then a fine stretch
+    /// between each two of its points, as the engine plans them. A walker's search plans a stretch as it nears the
+    /// end of the last; this runs the whole to its end, as DAOLib's does to have the whole path.
+    ///
+    /// - Between cells of one region of a block (or on a grid with no coarse level) the walk is one fine search.
+    /// - A stretch runs from where the last ended to the next coarse node's cell, skipping a node on a cell of kind 8
+    ///   or more (0x00A4D1F0 steps the index on while the cell is over 7), and the last runs to the goal itself.
+    /// - A stretch that cannot reach its end ends at the node the fine search kept ([`WalkGrid::fine_search`]) and the
+    ///   next stretch starts from there; two stretches in a row falling short end the whole search there, as found
+    ///   (the answer 1, "gave up part way": the count at the path's +0x48, its flag at +1). A last stretch that
+    ///   falls short ends it too. A stretch that gets to its end resets the count.
+    /// - A stretch whose path holds a cell of kind 7 is the answer 6, the barred cell the one nearest its end (see the
+    ///   comment in the loop: 0x00A54EF0 keeps only that cell as the path and 0x00A4D1F0 answers 6 for it).
+    ///
+    /// Not matched: the engine commits only the first half, or a quarter, of a stretch's tail in the last block
+    /// reached (when the next stretch's start is not seen from it, 0x00A4C140, 0x00A4BAA0) and starts the next from
+    /// there, which smooths the path; a stretch here is committed whole. The fine search's time slice is not
+    /// modelled: a stretch runs to its end.
+    pub fn search_route(&self, start: (i32, i32), goal: (i32, i32), m: Mover) -> Option<Found> {
+        self.index(start.0, start.1)?;
+        self.index(goal.0, goal.1)?;
+        let nodes = match self.coarse_route(start, goal) {
+            Coarse::Nowhere if !self.levels.is_empty() => return None,
+            Coarse::Route(cells) => cells,
+            _ => vec![start, goal],
+        };
+        let last = nodes.len() - 1;
+        let mut cells = vec![start];
+        let (mut at, mut index, mut short) = (start, 0, 0);
+        let complete = loop {
+            index += 1;
+            let target = loop {
+                if index >= last {
+                    index = last;
+                    break goal;
+                }
+                if self.kind(nodes[index].0, nodes[index].1) > 7 {
+                    index += 1;
+                    continue;
+                }
+                break nodes[index];
+            };
+            let (path, reached) = self.fine_search(at, target, m)?;
+            let end = *path.last()?;
+            // The fine search ends by building its path (0x00A54EF0) from the goal or the kept node back to the start, and
+            // then looks along it from that end for a cell the environment calls the barred kind (MapSearchEnvironment's
+            // slot 3, 0x00A45570: kind 7): the first it finds replaces the whole path (the path is that one cell), which
+            // 0x00A4D1F0 then sees is kind 7 and answers 6 with. So a shut door's cell anywhere on a stretch's path,
+            // the start's included, bars the walk, the cell the one nearest the stretch's end.
+            if let Some(&barred) = path.iter().rev().find(|&&(r, c)| self.kind(r, c) == 7) {
+                return Some(Found {
+                    cells,
+                    complete: false,
+                    barred: Some(barred),
+                });
+            }
+            cells.extend_from_slice(&path[1..]);
+            at = end;
+            if !reached && index != last {
+                short += 1;
+                if short > 1 {
+                    break false;
+                }
+            } else {
+                short = 0;
+                if index == last {
+                    break reached;
+                }
+            }
+        };
+        Some(Found {
+            cells,
+            complete,
+            barred: None,
+        })
     }
 
     /// A path from one point of the level to another, each point on the ground; None where nothing
@@ -815,7 +1068,20 @@ impl WalkGrid {
                 barred: None,
             });
         }
-        let Some((cells, complete)) = self.search_best(a, b, m) else {
+        let found = self.search_route(a, b, m);
+        // Answer 6: a stretch of the search ended on a shut door's cell (kind 7); no path is made.
+        if let Some(Found {
+            barred: Some((r, c)), ..
+        }) = &found
+        {
+            let at = self.centre(*r, *c);
+            return Some(Route {
+                points: Vec::new(),
+                moved_start,
+                barred: Some(Vec2::new(at.x, at.y)),
+            });
+        }
+        let Some(Found { cells, complete, .. }) = found.filter(|f| f.complete || f.cells.len() > 1) else {
             // The last fallback: a straight line the physics walk test passes, the ends within 0.5 m
             // of a height (0x00B1B7B4).
             let straight = (self.ground(start) - self.ground(goal)).abs() < 0.5 && self.sight(start, goal);
@@ -833,17 +1099,7 @@ impl WalkGrid {
                 barred: None,
             });
         }
-        // Answer 6: the search's path crosses a shut door's cell (kind 7, stepped onto at +8 by the fine search:
-        // see [`Route::barred`]); no path is made.
-        if let Some(&(r, c)) = cells.iter().skip(1).find(|&&(r, c)| self.kind(r, c) == 7) {
-            let at = self.centre(r, c);
-            return Some(Route {
-                points: Vec::new(),
-                moved_start,
-                barred: Some(Vec2::new(at.x, at.y)),
-            });
-        }
-        // A goal the search could not reach: the path ends at the nearest cell it could (see [`WalkGrid::search_best`]),
+        // A goal the search could not reach: the path ends at the nearest cell it could (see [`WalkGrid::search_route`]),
         // and the goal's own point is not the path's end.
         let goal = if complete {
             goal
@@ -875,6 +1131,53 @@ impl WalkGrid {
             moved_start,
             barred: None,
         })
+    }
+}
+
+/// What the coarse level says of a walk (0x00A4D8E0): no region for an end (the answer 8) or no route (5), both ends in
+/// one region of one block (7, the fine search alone), or the route's cells.
+#[derive(Debug)]
+pub(crate) enum Coarse {
+    Nowhere,
+    Same,
+    Route(Vec<(i32, i32)>),
+}
+
+/// A search's outcome ([`WalkGrid::search_route`]).
+#[derive(Debug)]
+pub struct Found {
+    /// The cells walked, the start first; the last is the goal's where `complete`, else where the search gave up.
+    pub cells: Vec<(i32, i32)>,
+    /// Whether the goal was reached.
+    pub complete: bool,
+    /// The answer 6: the kind 7 cell (a shut door's) nearest the end of a stretch's path, no path then.
+    pub barred: Option<(i32, i32)>,
+}
+
+struct CoarseOpen {
+    f: f32,
+    seq: u32,
+    node: (u32, u8),
+}
+
+impl PartialEq for CoarseOpen {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+
+impl Eq for CoarseOpen {}
+
+impl Ord for CoarseOpen {
+    fn cmp(&self, other: &Self) -> Ordering {
+        // The lowest f first, the earliest pushed among equals (the engine's tie order is not read).
+        other.f.total_cmp(&self.f).then(other.seq.cmp(&self.seq))
+    }
+}
+
+impl PartialOrd for CoarseOpen {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
     }
 }
 
@@ -1063,6 +1366,106 @@ mod tests {
         pit.set_kind(5, 5, 9);
         assert!(pit.search((5, 5), (5, 8), Mover::default()).is_none());
         assert!(pit.search((5, 8), (5, 5), Mover::default()).is_none());
+    }
+
+    /// A row of five 5-cell blocks over a 25 by 25 grid, each with one region whose entrance is the middle of its edge
+    /// toward the next (the coarse level of the engine's file in the small): a coarse route runs through the blocks'
+    /// entrances in order. Entrance cells are (row 2, column 7), (2, 12) and (2, 17) for the middle three; the end blocks'
+    /// are the start's and the goal's own cells.
+    fn row_of_blocks() -> WalkGrid {
+        let mut g = make(vec![0u8; 625], 25);
+        let cells = [(2, 2), (2, 7), (2, 12), (2, 17), (2, 22)];
+        let blocks: Vec<Vec<daolib_sys::Entrance>> = (0..25u32)
+            .map(|b| {
+                let (row, column): (i32, i32) = if b < 5 {
+                    cells[b as usize]
+                } else {
+                    (2 + 5 * (b as i32 / 5), 2 + 5 * (b as i32 % 5))
+                };
+                let edges = if b < 5 {
+                    [b.checked_sub(1), (b < 4).then_some(b + 1)]
+                        .into_iter()
+                        .flatten()
+                        .map(|n| (n, 0u8))
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                vec![daolib_sys::Entrance { column, row, edges }]
+            })
+            .collect();
+        g.levels = vec![GridLevel {
+            block_cells: 5,
+            columns: 5,
+            rows: 5,
+            blocks,
+        }];
+        g
+    }
+
+    #[test]
+    fn the_coarse_route_is_the_blocks_in_a_row_and_a_stretch_runs_between_each_two() {
+        let g = row_of_blocks();
+        let Coarse::Route(nodes) = g.coarse_route((2, 1), (2, 23)) else {
+            panic!("a route");
+        };
+        // The start's and the goal's own cells for the ends, the entrances between.
+        assert_eq!(nodes, vec![(2, 1), (2, 7), (2, 12), (2, 17), (2, 23)]);
+        let found = g.search_route((2, 1), (2, 23), Mover::default()).expect("a search");
+        assert!(found.complete && found.barred.is_none());
+        assert_eq!(found.cells.last(), Some(&(2, 23)));
+    }
+
+    #[test]
+    fn two_stretches_in_a_row_that_fall_short_end_the_search_where_the_second_kept_node_is() {
+        let mut g = row_of_blocks();
+        // A wall of kind 8 across the whole column 6: the stretch to the first entrance (2, 7) cannot reach it, ends at
+        // its kept node, the cell nearest it on this side; the next stretch, from there to (2, 12), falls short too and
+        // the search ends as found short of the goal, as the engine's does (0x00A4D1F0's count at +0x48 over 1).
+        for r in 0..25 {
+            g.set_kind(r, 6, 8);
+        }
+        let found = g.search_route((2, 1), (2, 23), Mover::default()).expect("a search");
+        assert!(!found.complete && found.barred.is_none());
+        let end = *found.cells.last().unwrap();
+        assert_eq!(end.1, 5, "{end:?}");
+        // A goal in the first stretch's own block reached after one short stretch is a different search: with the wall
+        // only at the middle entrance's neighbour rows the stretches go on and reach the goal.
+        let mut open = row_of_blocks();
+        for r in 0..25 {
+            open.set_kind(r, 6, 8);
+        }
+        open.set_kind(20, 6, 1);
+        // The wall has a gap far below the route (row 20); the first stretch goes round, so none falls short.
+        let round = open.search_route((2, 1), (2, 23), Mover::default()).expect("a search");
+        assert!(round.complete, "{:?}", round.cells.last());
+    }
+
+    #[test]
+    fn a_stretch_whose_path_crosses_a_shut_doors_cell_is_the_answer_6_at_the_cell_nearest_its_end() {
+        let mut g = row_of_blocks();
+        // A door of two kind 7 cells in a wall of kind 8 across column 8, rows 2 and 3, in the second block: the path
+        // from the first block's entrance to the third's crosses (2, 8) and (3, 8) or one of them; the barred cell is the
+        // last on the walk, and the stretches' ends are open cells (the coarse nodes are not on the door).
+        for r in 0..25 {
+            g.set_kind(r, 8, 8);
+        }
+        g.set_kind(2, 8, 7);
+        g.set_kind(3, 8, 7);
+        let found = g.search_route((2, 1), (2, 23), Mover::default()).expect("a search");
+        assert_eq!(found.barred, Some((2, 8)));
+        let (a, b) = (g.centre(2, 1).truncate(), g.centre(2, 23).truncate());
+        let route = g.find_route(a, b, Mover::default()).expect("an answer");
+        assert!(route.points.is_empty());
+        assert_eq!(route.barred.map(|p| g.cell_of(p)), Some((2, 8)));
+        // No door, no 6.
+        let open = row_of_blocks();
+        assert!(
+            open.search_route((2, 1), (2, 23), Mover::default())
+                .expect("a search")
+                .barred
+                .is_none()
+        );
     }
 
     #[test]

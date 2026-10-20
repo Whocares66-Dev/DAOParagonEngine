@@ -2063,19 +2063,11 @@ fn carry_out(
             let personal_space = with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
                 paragon_script::per_space(f, object.0)
             });
-            let ask = |world: &ScriptWorld, skip_free: bool| {
+            let ask = |world: &ScriptWorld, retry: bool| {
                 grid.as_ref().map_or(Some(there.truncate()), |g| {
                     let target = world.0.get(target)?;
                     let ground = crate::ground::current();
-                    crate::doors::use_spot(
-                        &install.0,
-                        &g.0,
-                        target,
-                        ground.as_ref(),
-                        here,
-                        personal_space,
-                        skip_free,
-                    )
+                    crate::doors::use_spot(&install.0, &g.0, target, ground.as_ref(), here, personal_space, retry)
                 })
             };
             let Some(mut spot) = ask(&world, false) else {
@@ -2096,7 +2088,9 @@ fn carry_out(
                 .as_ref()
                 .and_then(|g| find_route(&mut world.0, g, object.0, here.truncate(), spot));
             // ApproachMelee (0x007AA560): a walk refused with -9 (a path barred) whose blocker is the target itself asks
-            // the spot again, with no IsFree test of it (the 5th argument), and walks on.
+            // the spot again with the 5th argument set (the line spot and the near side's are skipped, the far side's is
+            // taken: UseRing::retry), and walks on. A door whose own patch cuts the user off from the side the line from
+            // the user meets is opened from the side the user can reach.
             if path.is_none()
                 && world.0.path_blockers.get(&object.0) == Some(&target)
                 && let Some(again) = ask(&world, true)

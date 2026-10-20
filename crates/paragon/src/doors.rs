@@ -248,7 +248,7 @@ pub fn use_spot(
     ground: Option<&crate::ground::Ground>,
     user: Vec3,
     personal_space: f32,
-    skip_free: bool,
+    retry: bool,
 ) -> Option<Vec2> {
     let template = install
         .read(&format!("{}.utp", target.resref))
@@ -266,7 +266,7 @@ pub fn use_spot(
         personal_space,
         interact,
         door,
-        skip_free,
+        retry,
     };
     let at = Vec2::new(target.position[0], target.position[1]);
     let turn = target.facing.to_radians();
@@ -304,7 +304,7 @@ pub fn use_spot(
             } else {
                 at + (user_at - at).normalize_or_zero() * radius
             };
-            ((skip_free || grid.is_free(spot, mover.size)) && (!door || sees(spot)))
+            (!retry && grid.is_free(spot, mover.size) && (!door || sees(spot)))
                 .then(|| grid.get_safe_location(spot, 0.0, if door { 1.5 } else { 3.0 }, mover, true))
                 .flatten()
                 .or_else(|| grid.get_safe_location(at, 0.0, 1.5 + personal_space + interact, mover, false))
@@ -383,6 +383,206 @@ mod tests {
             "{:?}",
             grid.stamper(r, c)
         );
+    }
+
+    /// An area's walk grid with every placeable stamped as at the area's load (the survey below).
+    fn stamped_grid(area_name: &str) -> Option<WalkGrid> {
+        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+        if !game.join("bin_ship").exists() {
+            return None;
+        }
+        let install =
+            daolib_sys::Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        let area = crate::area::Area::read(&install, area_name).expect("area");
+        let mut grid = WalkGrid::read(&install.read(&format!("{}.arl", area.layout)).expect("arl")).expect("grid");
+        for (id, p) in area.placeables.iter().enumerate() {
+            let Some(appearance) = install
+                .read(&format!("{}.utp", p.template))
+                .ok()
+                .and_then(|b| daolib_sys::Gff3::parse(&b).ok())
+                .and_then(|f| f.int("Appearance"))
+                .map(|a| a as i32)
+            else {
+                continue;
+            };
+            let (_, _, z) = p.turn.to_euler(EulerRot::XYZ);
+            // The states the running game's saved placeables are in, where they are not the area file's:
+            // `PARAGON_SURVEY_STATES="tag=state,tag=state"`.
+            let state = std::env::var("PARAGON_SURVEY_STATES")
+                .ok()
+                .and_then(|l| {
+                    l.split(',')
+                        .filter_map(|kv| kv.split_once('='))
+                        .find(|(t, _)| *t == p.tag)
+                        .and_then(|(_, v)| v.parse::<i32>().ok())
+                })
+                .unwrap_or(p.state);
+            if let Some(patch) = patches_of(&install, appearance).and_then(|v| v.get(state as usize).cloned()) {
+                grid.stamp(id as u32, &patch, p.at.truncate(), Vec2::new(-z.sin(), z.cos()));
+            }
+        }
+        Some(grid)
+    }
+
+    /// Issue #98: Ishal's third floor, the hero arriving at (7.9, -7.9) in a part whose one way on is the shut door at
+    /// (-20.4, 35.3), a diagonal door the straight line from the hero meets along its length. The line puts the first spot
+    /// beyond the door's end, on the side the hero cannot reach without crossing the door, so the walk to it is barred by
+    /// the door itself (answer 6 naming it); ApproachMelee's second ask (`retry`, 0x0074F240's 5th argument) takes the
+    /// far side's spot, which the hero reaches.
+    #[test]
+    fn a_door_that_bars_the_walk_to_its_near_spot_is_used_from_its_far_side() {
+        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+        if !game.join("bin_ship").exists() {
+            return;
+        }
+        let install =
+            daolib_sys::Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        let area = crate::area::Area::read(&install, "pre430ar_tower_level_3").expect("area");
+        let grid = stamped_grid("pre430ar_tower_level_3").expect("grid");
+        let ground = crate::ground::Ground::read(&install, &area.layout);
+        let from = Vec2::new(7.9, -7.9);
+        let (index, p) = area
+            .placeables
+            .iter()
+            .enumerate()
+            .find(|(_, p)| (p.at.x + 20.4).abs() < 0.1 && (p.at.y - 35.3).abs() < 0.1)
+            .expect("the door");
+        let appearance = install
+            .read(&format!("{}.utp", p.template))
+            .ok()
+            .and_then(|b| daolib_sys::Gff3::parse(&b).ok())
+            .and_then(|f| f.int("Appearance"))
+            .map(|a| a as i32)
+            .expect("appearance");
+        let (_, _, z) = p.turn.to_euler(EulerRot::XYZ);
+        let mut world = paragon_script::World::default();
+        let id = world.add(
+            paragon_script::ObjectType::Placeable,
+            &p.tag,
+            &p.template,
+            0,
+            p.at.to_array(),
+        );
+        let object = world.get_mut(id).expect("object");
+        object.appearance = appearance;
+        object.facing = z.to_degrees();
+        let object = &*object;
+        let spot =
+            |retry| use_spot(&install, &grid, object, ground.as_ref(), from.extend(0.0), 0.35, retry).expect("a spot");
+        let (near, far) = (spot(false), spot(true));
+        let bar = grid
+            .find_route(from, near, Mover::default())
+            .and_then(|r| r.barred)
+            .expect("the near spot is barred");
+        let (r, c) = grid.cell_of(bar);
+        assert_eq!(grid.stamper(r, c), Some(index as u32), "the door itself bars it");
+        let route = grid
+            .find_route(from, far, Mover::default())
+            .expect("a route to the far side");
+        assert!(route.barred.is_none() && route.points.len() >= 2, "{far:?}");
+        assert!(near.distance(far) > 1.0, "{near:?} {far:?}");
+    }
+
+    /// Issue #96 survey of the engine's searches against ours, `PARAGON_SURVEY=<area>` with the rest of the switches in
+    /// the test (`cargo test -p paragon path_survey -- --ignored --nocapture`): `PARAGON_SURVEY_DUMP=<json>` writes
+    /// sample goals for Eluvian's `geometry` with `walk` to be asked (over the grid's free cells, `PARAGON_SURVEY_STRIDE`
+    /// cells apart, from `PARAGON_SURVEY_FROM="x,y"`); `PARAGON_SURVEY_IN=<json>` reads what the engine answered (rows of
+    /// `to`, `from`, `result`, `length`, `reached`) and prints each beside this search's route.
+    #[test]
+    #[ignore = "reads the install and prints"]
+    fn path_survey() {
+        let Ok(name) = std::env::var("PARAGON_SURVEY") else {
+            return;
+        };
+        let Some(grid) = stamped_grid(&name) else {
+            return;
+        };
+        if let Ok(out) = std::env::var("PARAGON_SURVEY_DUMP") {
+            let stride: i32 = std::env::var("PARAGON_SURVEY_STRIDE")
+                .ok()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(40);
+            let mut goals = Vec::new();
+            for r in (0..grid.rows).step_by(stride as usize) {
+                for c in (0..grid.columns).step_by(stride as usize) {
+                    if grid.kind(r, c) < 5 {
+                        let at = grid.centre(r, c);
+                        goals.push([at.x, at.y, at.z]);
+                    }
+                }
+            }
+            std::fs::write(out, serde_json::to_string(&goals).expect("json")).expect("write");
+            println!("{} goals", goals.len());
+            return;
+        }
+        let rows: Vec<serde_json::Value> = serde_json::from_str(
+            &std::fs::read_to_string(std::env::var("PARAGON_SURVEY_IN").expect("input")).expect("read"),
+        )
+        .expect("json");
+        let xy = |v: &serde_json::Value| {
+            Vec2::new(
+                v["x"].as_f64().unwrap_or(0.0) as f32,
+                v["y"].as_f64().unwrap_or(0.0) as f32,
+            )
+        };
+        // The same grid with no coarse level: the search as one fine A* over the whole grid, for the comparison.
+        let mut flat = grid.clone();
+        flat.levels.clear();
+        for (label, grid) in [("coarse to fine", &grid), ("one fine search", &flat)] {
+            let mut tally = std::collections::BTreeMap::<String, u32>::new();
+            for row in &rows {
+                if row["to"].is_null() || row["result"].is_null() {
+                    continue;
+                }
+                let (from, to) = (xy(&row["from"]), xy(&row["to"]));
+                let vanilla = row["result"].as_str().unwrap_or("?");
+                let route = grid.find_route(from, to, Mover::default());
+                let (class, end, length) = match &route {
+                    None => ("none".to_owned(), None, 0.0),
+                    Some(r) if r.barred.is_some() => ("barred".to_owned(), r.barred, 0.0),
+                    Some(r) => {
+                        let length: f32 = r.points.windows(2).map(|w| w[0].distance(w[1])).sum();
+                        let end = r.points.last().map(|p| Vec2::new(p.x, p.y));
+                        let near = end.is_some_and(|e| e.distance(to) < 2.5);
+                        (if near { "found" } else { "gave up" }.to_owned(), end, length)
+                    }
+                };
+                let v_class = match vanilla {
+                    "found" => "found",
+                    "something is in the way" => "barred",
+                    "gave up part way" => "gave up",
+                    "none" => "none",
+                    _ => "no ground",
+                };
+                let reached = row.get("reached").filter(|r| !r.is_null()).map(xy);
+                let agree = class == v_class
+                    && match v_class {
+                        "found" => {
+                            let v = row["length"].as_f64().unwrap_or(0.0) as f32;
+                            (length - v).abs() <= 0.1 * v.max(1.0)
+                        }
+                        "barred" | "gave up" => reached.zip(end).is_none_or(|(a, b)| a.distance(b) < 1.5),
+                        _ => true,
+                    }
+                    || (v_class == "no ground" && class == "none");
+                *tally
+                    .entry(format!("{v_class} -> {class}{}", if agree { " ok" } else { " DIFF" }))
+                    .or_default() += 1;
+                if !agree && label == "coarse to fine" {
+                    println!(
+                        "{} {:?} to ({:.2},{:.2}): vanilla {vanilla} len {:?} reached {:?}; ours {class} end {:?} len {length:.1}",
+                        row["tag"].as_str().unwrap_or(""),
+                        (from.x, from.y),
+                        to.x,
+                        to.y,
+                        row["length"].as_f64().map(|l| (l * 10.0).round() / 10.0),
+                        reached.map(|r| (r.x, r.y)),
+                        end.map(|e| (e.x, e.y)),
+                    );
+                }
+            }
+            println!("{label}: {tally:#?}");
+        }
     }
 
     /// Issue #96: Ostagar's camp at night, the Tower of Ishal's door (pre100ip_to_tower, a double Tevinter door whose
