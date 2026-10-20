@@ -54,15 +54,6 @@ impl Placed {
             }
         }
     }
-
-    /// An int of its own VarTable, else of its template's (`<template>.<extension>`).
-    pub fn var(&self, install: &Index, extension: &str, name: &str) -> Option<i64> {
-        self.vars
-            .iter()
-            .find(|(n, _)| n == name)
-            .map(|(_, v)| *v)
-            .or_else(|| template_var(install, &format!("{}.{extension}", self.template), name))
-    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -180,14 +171,6 @@ impl Area {
             saved_state: None,
         })
     }
-}
-
-/// An int of a template's VarTable (`<template>`, with its extension: "x.utc"), by its name.
-pub fn template_var(install: &Index, template: &str, name: &str) -> Option<i64> {
-    let file = install.read(template).and_then(|b| Gff3::parse(&b)).ok()?;
-    (0..file.count("VarTable"))
-        .find(|&i| file.text(&format!("VarTable[{i}]/Name")).as_deref() == Some(name))
-        .and_then(|i| file.int(&format!("VarTable[{i}]/Value")))
 }
 
 /// What the script world takes of a template: its EventScript, its VarTable, and the state the

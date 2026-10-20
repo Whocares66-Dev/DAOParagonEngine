@@ -3,38 +3,14 @@
 //! engine starts it at a random phase, rand() % 90 / 100 - 0.45 seconds (the client creature's
 //! PlayAnimation), so a crowd does not breathe in step.
 //!
-//! A creature whose template enables the ambient system (its VarTable's AMBIENT_SYSTEM_STATE,
-//! bit 1 enabled, bit 2 started on spawn) is given more by the scripts (sys_ambient_h.nss's
-//! Ambient_DoSomething, on the engine's EVENT_TYPE_AMBIENT_CONTINUE): a batch of animations drawn
-//! from its pattern (AMBIENT_ANIM_PATTERN, a row of ambient_anim_patterns.gda; row 1,
-//! "ambient_twitches", unless said), between three and five of them in a random order
-//! (frequency 3.5), each an action `id.loops` (1.02: the pause twice; 640 to 644 the one-shot
-//! pausetwitch_v1 to v5), and back to the pause after. The scripts do this themselves now
-//! (scripting.rs runs them); what is here is the pattern's clips, loaded with the creature, and
-//! the pause's phase. An animation's clip is its node in the creature's trees (core's
-//! anb::ClipOf, DAOLib #163, through the shim's `Index::anim_clip`), in an order of trees not yet
-//! read.
-
-/// A pattern's actions as (anim_base ID, how many times): `id.loops`, 1.02 the pause twice, a
-/// whole number once; a negative one (a placeable's) left out.
-pub fn actions(install: &daolib_sys::Index, pattern: i32) -> Vec<(i32, u32)> {
-    let cell = |column: &str| {
-        install
-            .table_cell("ambient_anim_patterns.gda", pattern, column)
-            .ok()
-            .and_then(|c| c.number())
-    };
-    let total = cell("ActionTotal").unwrap_or(0.0) as usize;
-    (0..total.min(13))
-        .filter_map(|i| cell(&format!("Action{i}")))
-        .filter(|a| *a > 0.0)
-        .map(|a| {
-            let id = a.trunc() as i32;
-            let loops = ((a - a.trunc()) * 100.0).round() as u32;
-            (id, loops.max(1))
-        })
-        .collect()
-}
+//! A creature that has the ambient system on is given more by the scripts (sys_ambient_h.nss's
+//! Ambient_DoSomething, on the engine's EVENT_TYPE_AMBIENT_CONTINUE, and Ambient_Start, which an
+//! area's or a plot's script calls at run time: bhm000ar_generic_area starts Lily's prayer, pattern
+//! 32, on first entering the tower's second floor, her template having none): a batch of animations
+//! drawn from its pattern (AMBIENT_ANIM_PATTERN, a row of ambient_anim_patterns.gda), each given as
+//! a PlayAnimation command. The scripts do this themselves (scripting.rs runs them), and the clip
+//! of each animation is fetched when its command asks (scripting.rs's `fetch_clips`), the pattern
+//! being a variable the scripts may set at any time; what is here is the pause's phase.
 
 /// A small generator of its own (xorshift), so each creature draws its own.
 #[derive(Clone, Copy)]

@@ -746,6 +746,13 @@ fn idle_twitch(
             }
             continue;
         }
+        // Only in its pause: the idle update returns early unless its current base animation is row 1
+        // (0x006956B0 == 1, animidle 1.2). A loop a PlayAnimation left going (COMMAND_LOOPING: Lily's
+        // prayer, 652) is not the pause, and stays.
+        if transitions.get_main_animation() != Some(performer.pause) {
+            performer.twitch_next = 0.0;
+            continue;
+        }
         if performer.twitch_next == 0.0 {
             let base = if party.contains(&object.0) { 12.0 } else { 10.0 };
             let more = if party.contains(&object.0) { 6.0 } else { base * 0.5 };
@@ -952,6 +959,7 @@ impl Plugin for ScriptPlugin {
                     ambient_continue,
                     run_scripts,
                     use_abilities,
+                    fetch_clips,
                     carry_out,
                     die,
                     places_to_world,
@@ -3801,13 +3809,72 @@ fn use_placeable(
     info!("use {}", world.get(target).map_or("?", |o| o.tag.as_str()));
 }
 
-/// The length given an animation the game has but the host loaded no clip for (it loads only the
-/// clips of the template's ambient pattern), nothing drawn: a departure (sf-ui). The exe's length
-/// for a clip the creature lacks is 0, which ends the command on its first step; here, with the
-/// clip merely not loaded, that would end it in the frame it began and the ambient system would
-/// give it again in the same frame, a command and a COMMAND_COMPLETE every frame (Lily's prayer,
-/// pattern 32, started by bhm000ar_generic_area, before the exe's reading).
+/// The length given an animation the game has but whose clip the creature's trees do not give
+/// (`fetch_clips` found none), nothing drawn: a departure (sf-ui). The exe's length for a clip the
+/// creature lacks is 0, which ends the command on its first step; here that would end it in the
+/// frame it began and the ambient system would give it again in the same frame, a command and a
+/// COMMAND_COMPLETE every frame.
 const MISSING_CLIP_SECONDS: f32 = 2.0;
+
+/// The animation tables' number among the m2da tables (anim_base): `TransitionTo` is a row's next.
+const TABLE_ANIMATIONS: i32 = 0;
+
+/// The clips of the PlayAnimation a creature is about to begin, made as it is asked, from its
+/// appearance's trees (core's anb::ClipOf): the animation and what its `TransitionTo`s lead on to
+/// (650 "Crouch Pray Enter", 652 its loop, 654 its exit), added to its graph and to its
+/// `Performer`. The exe looks a clip up by the animation's row when the command runs, so a pattern
+/// set by a script at run time (Lily's, 32, by bhm000ar_generic_area's Ambient_Start) is played as
+/// one in the template is; Paragon once loaded the template's pattern's clips with the creature and
+/// so played none of the other.
+#[allow(clippy::type_complexity)]
+fn fetch_clips(
+    install: Res<crate::level::Install>,
+    world: Res<ScriptWorld>,
+    mut graphs: ResMut<Assets<AnimationGraph>>,
+    mut clip_assets: ResMut<Assets<AnimationClip>>,
+    mut creatures: Query<(
+        &ScriptObject,
+        &mut Performer,
+        &AnimationGraphHandle,
+        &crate::level::ClipRest,
+        &crate::level::ClipTree,
+    )>,
+) {
+    use paragon_script::Data;
+    for (object, mut performer, graph, rest, tree) in &mut creatures {
+        if performer.animation.is_some() {
+            continue;
+        }
+        let Some(o) = world.0.get(object.0) else { continue };
+        let Some(command) = o
+            .current
+            .as_ref()
+            .or(o.commands.front())
+            .filter(|c| c.kind == PLAY_ANIMATION)
+        else {
+            continue;
+        };
+        let data = InstallData::new(&install.0, None);
+        let mut row = command.ints.first().copied().unwrap_or(0);
+        // The chain of rows, a loop's exit and a one-shot's next, as far as the exe's sub-action goes (two).
+        for _ in 0..3 {
+            if row == 0 || performer.clips.contains_key(&row) {
+                break;
+            }
+            if let Some(file) = install.0.anim_clip(tree.appearance, tree.gender, row)
+                && let Ok(clip) = crate::anim::read_clip(&install.0, &file)
+                && let Some(mut animations) = graphs.get_mut(&graph.0)
+            {
+                let (mut made, _) = crate::anim::bevy_clip(&clip, &rest.0);
+                crate::creature_sound::add_events(&install.0, &file, &mut made);
+                let root = animations.root;
+                let node = animations.add_clip(clip_assets.add(made), 1.0, root);
+                performer.clips.insert(row, (node, clip.length));
+            }
+            row = data.m2da_int(TABLE_ANIMATIONS, "TransitionTo", row, "").unwrap_or(0);
+        }
+    }
+}
 
 /// One step of a creature's PlayAnimation under way (paragon_script's PlayingAnimation, the exe's
 /// sub-action 37): the clip it asks for played, looping, and its next step timed; or the command

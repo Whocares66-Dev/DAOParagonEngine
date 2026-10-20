@@ -2678,6 +2678,14 @@ pub struct Weapons(pub Vec<Wielded>);
 #[derive(Component)]
 pub struct DrawnAs(pub i32);
 
+/// What a creature's animations are looked up by (core's anb::ClipOf over its appearance's trees), kept
+/// for the clips its commands ask for after it is drawn (scripting.rs's `fetch_clips`).
+#[derive(Component, Clone, Copy)]
+pub struct ClipTree {
+    pub appearance: i32,
+    pub gender: i32,
+}
+
 /// A creature's skeleton's rest translations as posed, by node in lower case: what a clip's
 /// translation keys are deltas from, for clips made after it is drawn (a cutscene's).
 #[derive(Component, Clone)]
@@ -2837,22 +2845,14 @@ impl Drawing<'_, '_, '_, '_> {
 
     /// A creature's clips and its Performer and Walker, for the commands the scripts give it;
     /// whether it plays an ambient pattern.
-    fn animate_creature(&mut self, entity: Entity, placed: &crate::area::Placed, built: &Creature) -> bool {
+    fn animate_creature(&mut self, entity: Entity, placed: &crate::area::Placed, built: &Creature) {
         let _phase = daolib_sys::profile::phase("animate_creature (self)");
         let install = self.loader.install;
         // Animated by its trees, a humanoid or not (the rat, the wolves, the wisps), where it has
         // a skeleton and an appearance.
         if built.models.is_empty() || built.appearance.is_none() {
-            return false;
+            return;
         }
-        let ambient_on = placed
-            .var(install, "utc", "AMBIENT_SYSTEM_STATE")
-            .is_some_and(|s| s & 3 != 0);
-        let pattern = placed
-            .var(install, "utc", "AMBIENT_ANIM_PATTERN")
-            .map(|p| p as i32)
-            .filter(|p| *p > 0)
-            .unwrap_or(1);
         // Each clip as Bevy's once, with its length, for the creatures it is made the same for (anim::rest_key).
         let mut make = |name: String| -> Option<(Handle<AnimationClip>, f32)> {
             let clip = crate::anim::read_clip(install, &name).ok()?;
@@ -2878,7 +2878,7 @@ impl Drawing<'_, '_, '_, '_> {
         let appearance = built.appearance.unwrap_or(1);
         let clip_of = |id: i32| install.anim_clip(appearance, built.gender, id);
         let Some(pause) = clip_of(1).and_then(&mut make) else {
-            return false;
+            return;
         };
         let mut chosen = vec![pause];
         let mut ids = vec![1];
@@ -2941,16 +2941,6 @@ impl Drawing<'_, '_, '_, '_> {
                 chosen.push(made);
                 ids.push(row);
                 draw_events.insert(row, crate::scripting::weapon_events(install, &file));
-            }
-        }
-        let mut actions = Vec::new();
-        if ambient_on {
-            for (id, times) in crate::ambient::actions(install, pattern) {
-                if let Some(made) = clip_of(id).and_then(&mut make) {
-                    chosen.push(made);
-                    ids.push(id);
-                    actions.push((id, times));
-                }
             }
         }
         let walk_at = walk.map(|w| {
@@ -3059,6 +3049,10 @@ impl Drawing<'_, '_, '_, '_> {
             transitions,
             AnimationGraphHandle(self.graphs.add(graph)),
             ClipRest(built.rest.clone()),
+            ClipTree {
+                appearance,
+                gender: built.gender,
+            },
             crate::scripting::AmbientClock::default(),
             performer,
             Walker {
@@ -3086,8 +3080,8 @@ impl Drawing<'_, '_, '_, '_> {
             self.commands.entity(entity).insert(face);
         }
         // Its batches are the scripts' (creature_core, rules_core, sys_ambient_h's
-        // Ambient_DoSomething), given as commands; the clips above are its pattern's.
-        !actions.is_empty()
+        // Ambient_DoSomething), given as commands; the clips of those are fetched as they are asked
+        // for (scripting.rs's `fetch_clips`).
     }
 }
 
@@ -3941,7 +3935,6 @@ pub fn spawn_area(
         placeables += 1;
     }
     let mut creatures = 0;
-    let mut ambient = 0;
     for placed in area.creatures.iter() {
         debug!("creature {} at {:?}", placed.template, placed.at);
         let (entity, built) = d.draw_creature(placed, None);
@@ -4029,9 +4022,7 @@ pub fn spawn_area(
         if !placed.active {
             d.commands.entity(entity).insert(Visibility::Hidden);
         }
-        if d.animate_creature(entity, placed, &built) {
-            ambient += 1;
-        }
+        d.animate_creature(entity, placed, &built);
     }
     // After the creatures' SPAWNs: the hero ENTERs the module and the area, then the area's load
     // (lib-agent-2, 0x006C8EF0): AREALOAD_PRELOADEXIT (38) under the load screen, then
@@ -4067,7 +4058,7 @@ pub fn spawn_area(
     // The load is over for the areas that follow (a transition sends 38 and 39).
     module_loaded.from_save = false;
     info!(
-        "area {}: {placeables} placeables and {creatures} creatures placed ({ambient} ambient), {drawn} meshes",
+        "area {}: {placeables} placeables and {creatures} creatures placed, {drawn} meshes",
         area.tag
     );
 }
