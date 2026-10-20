@@ -78,6 +78,11 @@ pub trait Data {
     fn creature_items(&self, _resref: &str) -> Option<crate::items::TemplateItems> {
         None
     }
+    /// A placeable template's items (`<resref>.utp`'s ItemList, items.rs); none where there is
+    /// no such template or it holds none.
+    fn placeable_items(&self, _resref: &str) -> Vec<crate::items::TemplateItem> {
+        Vec::new()
+    }
     /// A creature's or placeable's template (`<resref>.utc`, `<resref>.utp`, its extension given)
     /// as `CreateObject` reads it, as an area's spawn reads a placed one; none where there is no
     /// such template.

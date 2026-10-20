@@ -3900,8 +3900,11 @@ pub fn spawn_area(
             o.state.insert("interactive", placed.useable.into());
         }
         // Its SPAWN (3), once, on the area's first visit (lib-agent-2: placed objects are added
-        // from the area's waiting list before the party is placed; one restored gets none).
+        // from the area's waiting list before the party is placed; one restored gets none). Its template's
+        // items come first, as the template's load makes them before the object is added to the area
+        // (exe 0x007503a0 calling 0x00761ec0); a restored one's inventory is the save's.
         if placed.saved.is_none() {
+            crate::scripting::give_placeable_items(&mut world.0, &install.0, object, &placed.template);
             spawn_event(&mut world.0, object);
         }
         let template = {

@@ -1074,6 +1074,15 @@ pub fn give_template_items(world: &mut World, install: &daolib_sys::Index, creat
     paragon_script::give_template_items(&mut functions, creature, utc);
 }
 
+/// A placeable given its template's items as its load gives them (paragon_script's give_placeable_items).
+/// No script runs.
+pub fn give_placeable_items(world: &mut World, install: &daolib_sys::Index, placeable: u32, utp: &str) {
+    let data = InstallData::new(install, None);
+    let mut functions = paragon_script::Functions::new(world);
+    functions.data = Some(&data);
+    paragon_script::give_placeable_items(&mut functions, placeable, utp);
+}
+
 /// Whether a placeable's state blocks sight (its state controller's BlockVis): none where it has no
 /// controller. A door's collision follows it (0x0074D350, ground.rs).
 pub(crate) fn placeable_blocks(install: &daolib_sys::Index, appearance: i32, state: i32) -> Option<bool> {
@@ -1281,31 +1290,45 @@ impl paragon_script::Data for InstallData<'_> {
             .read(&format!("{resref}.utc"))
             .and_then(|b| daolib_sys::Gff3::parse(&b))
             .ok()?;
-        let list = |name: &str| -> Vec<paragon_script::TemplateItem> {
-            (0..file.count(name))
-                .filter_map(|i| {
-                    let at = format!("{name}[{i}]");
-                    let resref = file
-                        .text(&format!("{at}/TemplateResRef"))
-                        .filter(|r| !r.is_empty())
-                        .or_else(|| file.text(&format!("{at}/InventoryRes")))
-                        .filter(|r| !r.is_empty())?;
-                    let int = |field: &str| file.int(&format!("{at}/{field}"));
-                    Some(paragon_script::TemplateItem {
-                        resref: resref.to_ascii_lowercase(),
-                        slot: file.struct_id(&at).map_or(255, |id| id as i32),
-                        set: int("SetNumber").map_or(-1, |v| v as i32),
-                        droppable: int("Droppable").is_none_or(|v| v != 0),
-                        stealable: int("Stealable").is_some_and(|v| v != 0),
-                    })
-                })
-                .collect()
-        };
         Some(paragon_script::TemplateItems {
-            equipped: list("Equip_ItemList"),
-            backpack: list("ItemList"),
+            equipped: template_item_list(&file, "Equip_ItemList"),
+            backpack: template_item_list(&file, "ItemList"),
         })
     }
+
+    /// A placeable's `.utp` items: its ItemList, read as a creature's is (the exe's one list loader,
+    /// 0x00761ec0, serves both).
+    fn placeable_items(&self, resref: &str) -> Vec<paragon_script::TemplateItem> {
+        self.install
+            .read(&format!("{resref}.utp"))
+            .and_then(|b| daolib_sys::Gff3::parse(&b))
+            .map(|file| template_item_list(&file, "ItemList"))
+            .unwrap_or_default()
+    }
+}
+
+/// A template's list of items (`ItemList`, `Equip_ItemList`): each entry's `.uti` its TemplateResRef, else its
+/// InventoryRes; its slot its GFF3 struct ID, its set its SetNumber, its StackSize, Droppable and Stealable.
+fn template_item_list(file: &daolib_sys::Gff3, name: &str) -> Vec<paragon_script::TemplateItem> {
+    (0..file.count(name))
+        .filter_map(|i| {
+            let at = format!("{name}[{i}]");
+            let resref = file
+                .text(&format!("{at}/TemplateResRef"))
+                .filter(|r| !r.is_empty())
+                .or_else(|| file.text(&format!("{at}/InventoryRes")))
+                .filter(|r| !r.is_empty())?;
+            let int = |field: &str| file.int(&format!("{at}/{field}"));
+            Some(paragon_script::TemplateItem {
+                resref: resref.to_ascii_lowercase(),
+                stack: int("StackSize").map_or(1, |v| v as i32),
+                slot: file.struct_id(&at).map_or(255, |id| id as i32),
+                set: int("SetNumber").map_or(-1, |v| v as i32),
+                droppable: int("Droppable").is_none_or(|v| v != 0),
+                stealable: int("Stealable").is_some_and(|v| v != 0),
+            })
+        })
+        .collect()
 }
 
 /// script events_h's `EVENT_TYPE_AMBIENT_CONTINUE`, and sys_ambient_h's state bits.

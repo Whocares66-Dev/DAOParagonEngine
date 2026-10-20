@@ -75,7 +75,7 @@ pub use game::{Data, ObjectTemplate};
 pub use interface::{Interface, SoundRequest};
 pub use items::{
     Holding, ItemData, ItemProps, ItemTemplate, SavedItem, TemplateItem, TemplateItems, destroy_item, equip_item,
-    give_template_items, restore_item, switch_weapon_set, unequip_item,
+    give_placeable_items, give_template_items, restore_item, switch_weapon_set, unequip_item,
 };
 pub use loot::{
     BACKPACK_MAX, Loot, acquire_all_items, acquire_item, container_acquire_item, create_items_in, fill_body_bag,

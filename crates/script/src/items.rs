@@ -90,10 +90,12 @@ pub struct ItemTemplate {
 
 /// One of a creature template's items: its `.uti`, its slot (the entry's GFF3 struct ID, an
 /// `INVENTORY_SLOT_*`; 255 in the backpack's list), its weapon set (SetNumber, -1 where absent),
-/// and the entry's Droppable and Stealable, which go over the template's.
+/// the entry's StackSize and its Droppable and Stealable, which go over the template's.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TemplateItem {
     pub resref: String,
+    /// The entry's StackSize (1 where it has none).
+    pub stack: i32,
     pub slot: i32,
     pub set: i32,
     pub droppable: bool,
@@ -314,6 +316,15 @@ const ITEMS_IN_INVENTORY: u16 = 180;
 /// functions have no data or the template is not there.
 pub fn give_template_items(f: &mut Functions<'_>, creature: u32, utc: &str) {
     f.load_items_from_template(creature, utc, true);
+}
+
+/// Gives a placeable its template's items as its load does: the template's `ItemList` read by the same
+/// list loader as a creature's backpack (0x00761ec0, called from `CCPlaceable`'s load of a GFF struct,
+/// 0x007503a0, whose own StackSize, Droppable and Stealable the item takes), before its SPAWN. A load
+/// from a save does not call this: the save's inventory is the placeable's. `utp` is the template's
+/// resref, with or without ".utp".
+pub fn give_placeable_items(f: &mut Functions<'_>, placeable: u32, utp: &str) {
+    f.load_placeable_items(placeable, utp);
 }
 
 /// The equip screen's `GUI.SelectedChar.EquipItem <item> <slot>` (255: the item's own slot): the item, from
@@ -865,6 +876,33 @@ impl Functions<'_> {
             self.equip_event(EVENT_UNEQUIP, owner, item, slot);
         }
         self.world.destroy(item);
+    }
+
+    /// A placeable's template `ItemList` made into its inventory: each entry's item as made from its
+    /// `.uti`, with the entry's StackSize, Droppable and Stealable over it. Nothing is cleared first (the
+    /// list loader only appends), and no INVENTORY_ADDED is raised, as for a creature's backpack.
+    pub(crate) fn load_placeable_items(&mut self, placeable: u32, template: &str) {
+        let template = template.to_ascii_lowercase();
+        let template = template.strip_suffix(".utp").unwrap_or(&template);
+        if self
+            .world
+            .get(placeable)
+            .is_none_or(|o| o.kind != ObjectType::Placeable)
+        {
+            return;
+        }
+        for entry in self.data.map_or_else(Vec::new, |d| d.placeable_items(template)) {
+            let Some(item) = self.make_item(&entry.resref) else {
+                self.log.push(format!("{template}: no item {}", entry.resref));
+                continue;
+            };
+            if let Some(i) = self.item_mut(item) {
+                i.stack = entry.stack.max(1);
+                i.droppable = entry.droppable;
+                i.stealable = entry.stealable;
+            }
+            self.put_in(placeable, item);
+        }
     }
 
     /// `LoadItemsFromTemplate`: the creature's equipped items destroyed; with `replace`, its
@@ -1765,6 +1803,7 @@ mod tests {
         strings: HashMap<(i32, String, i32), String>,
         items: HashMap<String, ItemTemplate>,
         creatures: HashMap<String, TemplateItems>,
+        placeables: HashMap<String, Vec<TemplateItem>>,
     }
 
     impl Tables {
@@ -1853,6 +1892,7 @@ mod tests {
             t.items.insert("bow".into(), item(19, 0, "bow"));
             let entry = |resref: &str, slot| TemplateItem {
                 resref: resref.into(),
+                stack: 1,
                 slot,
                 set: -1,
                 droppable: false,
@@ -1864,6 +1904,18 @@ mod tests {
                     equipped: vec![entry("robe", 4), entry("boots", 6)],
                     backpack: vec![entry("sword", 255)],
                 },
+            );
+            t.placeables.insert(
+                "chest".into(),
+                vec![
+                    TemplateItem {
+                        stack: 3,
+                        droppable: true,
+                        ..entry("sword", 255)
+                    },
+                    entry("robe", 255),
+                    entry("nothing", 255),
+                ],
             );
             t
         }
@@ -1884,6 +1936,9 @@ mod tests {
         }
         fn creature_items(&self, resref: &str) -> Option<TemplateItems> {
             self.creatures.get(resref).cloned()
+        }
+        fn placeable_items(&self, resref: &str) -> Vec<TemplateItem> {
+            self.placeables.get(resref).cloned().unwrap_or_default()
         }
     }
 
@@ -2327,6 +2382,30 @@ mod tests {
         let held: Vec<u32> = o.equipped.values().chain(&o.inventory).copied().collect();
         w.destroy(c);
         assert!(held.iter().all(|i| w.get(*i).is_none()));
+    }
+
+    #[test]
+    fn a_placeable_takes_its_templates_items() {
+        let data = Tables::new();
+        let mut w = World::default();
+        let chest = w.add(ObjectType::Placeable, "chest", "chest", OBJECT_INVALID, [0.0; 3]);
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        give_placeable_items(&mut f, chest, "chest.utp");
+        let o = w.get(chest).unwrap();
+        // The entry whose item is not there is skipped; the others are kept in the list's order.
+        assert_eq!(o.inventory.len(), 2);
+        let first = w.get(o.inventory[0]).unwrap();
+        assert_eq!(first.resref, "sword");
+        let i = first.item.as_ref().unwrap();
+        assert_eq!((i.stack, i.droppable, i.owner), (3, true, chest));
+        assert_eq!(w.get(o.inventory[1]).unwrap().resref, "robe");
+        // A creature is not given a placeable's items.
+        let c = creature(&mut w);
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        give_placeable_items(&mut f, c, "chest");
+        assert!(w.get(c).unwrap().inventory.is_empty());
     }
 
     #[test]
