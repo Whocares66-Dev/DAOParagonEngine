@@ -34,6 +34,11 @@ pub trait Data {
     fn ground_height(&self, _at: [f32; 3]) -> Option<f32> {
         None
     }
+    /// Whether an add-in (its UID, any case) is installed, enabled in AddIns.xml and wholly readable, the
+    /// host's install answering (core's `Index::Whole`, DAOLib #211). False where the host has no install.
+    fn addin_whole(&self, _uid: &str) -> bool {
+        false
+    }
     /// GetSafeLocation (0x0073E370) for a creature placed at run time (a safe SetPosition): the first
     /// safe point within `max_radius` of `at`, reachable from it, on the ground. `None` where the host
     /// has no walk grid to search (the point is then taken as given, on the ground); `Some(None)`

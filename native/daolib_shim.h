@@ -107,6 +107,18 @@ extern "C"
 
     // Builds the index of an install. documents and cache may be null or "".
     dl_index *dl_index_build(const char *game, const char *documents, const char *cache);
+    // The same, with a folder of plain copies of the archives the index cannot read (core's
+    // install::Options::archiveCopies: <folder>/<add-in uid>/<the archive's path, full name>/<file>);
+    // archive_copies may be null or "" for none.
+    dl_index *dl_index_build_copies(const char *game, const char *documents, const char *cache,
+                                    const char *archive_copies);
+    // The player's Documents folder as the game finds it (SHGetKnownFolderPath FOLDERID_Documents, which
+    // follows a redirection such as OneDrive's), UTF-8; "" if there is none. Valid until the next call on
+    // this thread.
+    const char *dl_documents_folder(void);
+    // Whether an add-in is installed, enabled in AddIns.xml and has every copy readable (core's
+    // Index::Whole): 1 or 0. uid in any case.
+    int dl_index_whole(const dl_index *index, const char *uid);
     void dl_index_free(dl_index *index);
     // The resources, by name in lower case, sorted.
     size_t dl_index_resource_count(const dl_index *index);

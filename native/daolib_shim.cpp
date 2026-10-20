@@ -3,6 +3,15 @@
 // to UTF-8 once, at parse, so an accessor is a lookup.
 #include "daolib_shim.h"
 
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <shlobj.h>
+
 #include "dao/core/Anb.h"
 #include "dao/core/Area.h"
 #include "dao/core/Campaign.h"
@@ -747,9 +756,35 @@ extern "C"
 
     dl_index *dl_index_build(const char *game, const char *documents, const char *cache)
     {
+        return dl_index_build_copies(game, documents, cache, nullptr);
+    }
+
+    const char *dl_documents_folder(void)
+    {
+        thread_local std::string found;
+        found.clear();
+        PWSTR path = nullptr;
+        if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Documents, KF_FLAG_DEFAULT, nullptr, &path)) && path)
+        {
+            const auto utf8 = std::filesystem::path(path).u8string();
+            found.assign(reinterpret_cast<const char *>(utf8.data()), utf8.size());
+        }
+        CoTaskMemFree(path);
+        return found.c_str();
+    }
+
+    int dl_index_whole(const dl_index *index, const char *uid)
+    {
+        return index && index->index && uid && index->index->Whole(uid) ? 1 : 0;
+    }
+
+    dl_index *dl_index_build_copies(const char *game, const char *documents, const char *cache,
+                                    const char *archive_copies)
+    {
         return Guard([&]() -> dl_index * {
             core::install::Options options;
             options.cache = PathOf(cache);
+            options.archiveCopies = PathOf(archive_copies);
             auto built = core::install::Index::Build(PathOf(game), PathOf(documents), options);
             if (!built)
             {

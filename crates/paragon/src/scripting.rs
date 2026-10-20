@@ -1138,6 +1138,10 @@ impl paragon_script::Data for InstallData<'_> {
         crate::plots::plot(self.install, plot)
     }
 
+    fn addin_whole(&self, uid: &str) -> bool {
+        self.install.whole(uid)
+    }
+
     fn ground_height(&self, at: [f32; 3]) -> Option<f32> {
         crate::ground::current().map(|g| g.height(at))
     }

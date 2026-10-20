@@ -739,10 +739,14 @@ impl Functions<'_> {
             705 => m.push(Value::Int(self.world.now as i32)),
             // GetPlayTime: this playthrough's seconds; the session's until saves are kept.
             830 => m.push(Value::Int(self.world.now as i32)),
-            // GetPRCEnabled: no add-in (DLC) is loaded, as with IsPackageLoaded.
+            // GetPRCEnabled (0x0066D6D0, DAOLib dev/script_commands/item_prop.md): the add-in of that UID
+            // (exactly as given) installed, enabled and authorised. Here: installed, enabled in AddIns.xml and its
+            // content readable (core's Index::Whole), Paragon's stand-in for "authorised": an add-in whose archives
+            // can't be read can't be played. "" or an unknown UID: 0.
             828 => {
-                m.pop_string()?;
-                m.push(Value::Int(0));
+                let uid = m.pop_string()?;
+                let whole = !uid.is_empty() && self.data.is_some_and(|d| d.addin_whole(&uid));
+                m.push(Value::Int(whole.into()));
             }
             // LinkAreaMiniMaps: there are no minimaps to link; FALSE.
             357 => {
@@ -877,6 +881,49 @@ mod tests {
 
     fn s(text: &str) -> Op {
         Op::Const(Value::String(Arc::from(text)))
+    }
+
+    /// An install with one whole add-in, DAO_PRC_CP_1.
+    struct AddIns;
+
+    impl crate::game::Data for AddIns {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn addin_whole(&self, uid: &str) -> bool {
+            uid.eq_ignore_ascii_case("DAO_PRC_CP_1")
+        }
+    }
+
+    #[test]
+    fn get_prc_enabled_and_is_package_loaded_ask_the_install() {
+        let mut world = World::default();
+        let ops = vec![
+            s("DAO_PRC_CP_1"),
+            Op::Action { command: 828, args: 1 },
+            s("DAO_PRC_CP_2"),
+            Op::Action { command: 828, args: 1 },
+            s(""),
+            Op::Action { command: 828, args: 1 },
+            s("dao_prc_cp_1"),
+            Op::Action { command: 862, args: 1 },
+            Op::Retn,
+        ];
+        let script = Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
+        let mut functions = Functions::new(&mut world);
+        functions.data = Some(&AddIns);
+        machine.run(&script, &mut functions).unwrap();
+        assert_eq!(
+            machine.stack(),
+            [Value::Int(1), Value::Int(0), Value::Int(0), Value::Int(1)]
+        );
     }
 
     /// GetGameMode hides FlyCam behind the mode it followed; ShowStartMenu unpauses and asks for

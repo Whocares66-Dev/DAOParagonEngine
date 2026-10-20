@@ -211,13 +211,17 @@ pub fn arity_of(command: u16) -> Option<u8> {
 
 impl Host for Functions<'_> {
     fn call(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
-        // COMMAND_ISPACKAGELOADED, registered by the exe but not in script.ldf: whether a DLC
-        // package is loaded. None is (their archives are enciphered); its arguments as given.
+        // COMMAND_ISPACKAGELOADED, registered by the exe but not in script.ldf: pops the package's name
+        // (a string; ScriptCommand::ISPACKAGELOADED 0x006657B0 → ScriptBackend::ForScript_ISPACKAGELOADED,
+        // whose body is unread) and pushes whether it is loaded: here whether the add-in of that UID is whole
+        // (installed, enabled, every copy readable; inferred to be the same question as GetPRCEnabled's).
         if command == 862 {
-            for _ in 0..args {
+            let name = m.pop_string()?;
+            for _ in 1..args {
                 m.pop()?;
             }
-            m.push(Value::Int(0));
+            let whole = self.data.is_some_and(|d| d.addin_whole(&name));
+            m.push(Value::Int(whole.into()));
             return Ok(());
         }
         let wanted = arity_of(command).ok_or_else(|| format!("script function {command} is not here yet"))?;

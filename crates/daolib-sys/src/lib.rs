@@ -271,6 +271,14 @@ pub mod ffi {
         pub fn dl_last_error() -> *const c_char;
 
         pub fn dl_index_build(game: *const c_char, documents: *const c_char, cache: *const c_char) -> *mut Index;
+        pub fn dl_index_build_copies(
+            game: *const c_char,
+            documents: *const c_char,
+            cache: *const c_char,
+            copies: *const c_char,
+        ) -> *mut Index;
+        pub fn dl_index_whole(index: *const Index, uid: *const c_char) -> i32;
+        pub fn dl_documents_folder() -> *const c_char;
         pub fn dl_index_free(index: *mut Index);
         pub fn dl_index_resource_count(index: *const Index) -> usize;
         pub fn dl_index_resource_name(index: *const Index, at: usize) -> *const c_char;
@@ -1093,18 +1101,48 @@ handle!(Materials, ffi::Materials, ffi::dl_materials_free);
 handle!(Gff4, ffi::Gff4, ffi::dl_gff4_free);
 handle!(Gff3, ffi::Gff3, ffi::dl_gff3_free);
 
+/// The player's Documents folder as the game finds it (the known folder, following a redirection such as
+/// OneDrive's); none where Windows gives none.
+pub fn documents_folder() -> Option<std::path::PathBuf> {
+    let found = text(unsafe { ffi::dl_documents_folder() });
+    (!found.is_empty()).then(|| std::path::PathBuf::from(found))
+}
+
 impl Index {
     /// Reads an install: every source, every archive's directory, in the game's order.
     /// `cache` keeps the directories between runs (seconds saved each start).
     pub fn build(game: &Path, documents: Option<&Path>, cache: Option<&Path>) -> Result<Self> {
+        Self::build_with_copies(game, documents, cache, None)
+    }
+
+    /// [`Index::build`] with a local folder of plain copies of the archives core cannot read (the add-ins'),
+    /// laid out `<folder>/<add-in uid>/<the archive's path, full name>/<file>` (core's
+    /// `install::Options::archiveCopies`, DAOLib #211): each copy stays the archive's, at its place in the
+    /// order; only its bytes come from the plain file. The folder is the player's own; nothing in the
+    /// repository makes it.
+    pub fn build_with_copies(
+        game: &Path,
+        documents: Option<&Path>,
+        cache: Option<&Path>,
+        copies: Option<&Path>,
+    ) -> Result<Self> {
         let _phase = profile::phase("core Index::build");
-        let (g, d, c) = (c_path(Some(game)), c_path(documents), c_path(cache));
-        let raw = unsafe { ffi::dl_index_build(g.as_ptr(), d.as_ptr(), c.as_ptr()) };
+        let (g, d, c, k) = (c_path(Some(game)), c_path(documents), c_path(cache), c_path(copies));
+        let raw = unsafe { ffi::dl_index_build_copies(g.as_ptr(), d.as_ptr(), c.as_ptr(), k.as_ptr()) };
         if raw.is_null() {
             Err(last_error())
         } else {
             Ok(Self(raw))
         }
+    }
+
+    /// Whether an add-in is installed, enabled in AddIns.xml and wholly readable (core's `Index::Whole`):
+    /// what the scripts' GetPRCEnabled and IsPackageLoaded ask. `uid` in any case ("DAO_PRC_CP_1").
+    pub fn whole(&self, uid: &str) -> bool {
+        let Ok(uid) = std::ffi::CString::new(uid) else {
+            return false;
+        };
+        unsafe { ffi::dl_index_whole(self.0, uid.as_ptr()) != 0 }
     }
 
     /// Every resource's name, lower case, sorted.

@@ -184,7 +184,25 @@ fn main() -> AppExit {
     let cache = std::env::temp_dir().join("paragon-index");
     let began = std::time::Instant::now();
     let _ = PROCESS_START.set(began);
-    let index = match Index::build(&game, None, Some(&cache)) {
+    // The player's plain copies of the add-ins' archives core cannot read (DAOLib #211's archiveCopies):
+    // PARAGON_ADDINS, else `%LOCALAPPDATA%\Paragonddins` where it exists. Laid out <uid>/<the archive's path,
+    // full name>/<file>; made by the player outside Paragon, which only reads it.
+    let addins = std::env::var_os("PARAGON_ADDINS").map(PathBuf::from).or_else(|| {
+        std::env::var_os("LOCALAPPDATA")
+            .map(|d| PathBuf::from(d).join("Paragon").join("addins"))
+            .filter(|d| d.is_dir())
+    });
+    if let Some(addins) = &addins {
+        eprintln!("add-ins' archive copies from {}", addins.display());
+    }
+    // The player's Documents\BioWare\Dragon Age (PARAGON_DOCUMENTS names another), as the game reads it: its
+    // AddIns.xml (which add-ins are enabled) and its override folder. None where it isn't there.
+    let documents = std::env::var_os("PARAGON_DOCUMENTS").map(PathBuf::from).or_else(|| {
+        daolib_sys::documents_folder()
+            .map(|d| d.join("BioWare").join("Dragon Age"))
+            .filter(|d| d.is_dir())
+    });
+    let index = match Index::build_with_copies(&game, documents.as_deref(), Some(&cache), addins.as_deref()) {
         Ok(index) => Arc::new(index),
         Err(e) => {
             eprintln!("no install read at {}: {e}", game.display());
