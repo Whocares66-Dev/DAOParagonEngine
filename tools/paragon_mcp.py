@@ -274,6 +274,12 @@ TOOLS = {
         "Choose reply (from 1) in the conversation; without one, go on past a line that offers none.",
         {"reply": "number"},
     ),
+    "paragon_equip": (
+        forward("paragon/equip"),
+        "Equip an item a creature (tag) carries, by its tag or resource (item), in an inventory slot (default 0, the "
+        "main hand), as the inventory screen does.",
+        {"tag": "string", "item": "string", "slot": "number"},
+    ),
     "paragon_use": (
         forward("paragon/use"),
         "Use a placeable (tag, or id for one of several sharing a tag) as the hero: EVENT_TYPE_USE to its script.",

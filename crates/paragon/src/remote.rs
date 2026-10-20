@@ -60,7 +60,9 @@ impl Plugin for ParagonRemotePlugin {
             // Issue #20: a saved game of the original loaded: character, kind and number as the game lists them.
             .with_method_main("paragon/load", load)
             .with_method_main("paragon/save", save)
-            .with_method_main("paragon/give", give);
+            .with_method_main("paragon/give", give)
+            // An item equipped as the inventory screen equips it (equip_item), for a test or a driver.
+            .with_method_main("paragon/equip", equip);
         // The game's interface movies (the `gui` feature): a pointer, buttons and the wheel, for a test.
         #[cfg(feature = "gui")]
         let remote = remote.with_method_main("paragon/gui", gui);
@@ -645,6 +647,29 @@ fn give(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
                 paragon_script::create_items_in(f, object, &item, count)
             });
             Ok(json!({ "object": object, "item": made }))
+        })
+    })
+}
+
+/// Equips `item` (an object id held by the creature or its party) on the creature of `tag`, in `slot` (script.ldf's
+/// INVENTORY_SLOT_*, the main hand's 0 by default), as the inventory screen does (`equip_item`: EQUIP events and all).
+fn equip(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let tag = param(&params, "tag")
+        .and_then(Value::as_str)
+        .ok_or_else(|| bad("equip wants a tag"))?;
+    let item = param(&params, "item")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| bad("equip wants an item id"))? as u32;
+    let slot = param(&params, "slot").and_then(Value::as_i64).unwrap_or(0) as i32;
+    let object = object_of(world, tag)?;
+    let install = world.resource::<crate::level::Install>().0.clone();
+    world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
+        world.resource_scope(|world, talks: Mut<Talks>| {
+            let mut script = world.resource_mut::<ScriptWorld>();
+            let equipped = crate::scripting::with_functions(&mut script, &install, &mut cache, Some(&talks), |f| {
+                paragon_script::equip_item(f, object, item, slot)
+            });
+            Ok(json!({ "object": object, "item": item, "slot": slot, "equipped": equipped }))
         })
     })
 }
