@@ -731,6 +731,8 @@ impl Loader<'_> {
         let normal_map = texture("mml_tnormalmap", &defaults.flat_normal);
         let specular_mask = texture("mml_tspecularmask", &defaults.specular_mask);
         let emissive_mask = texture("mml_temissivemask", &defaults.black);
+        // static.mat's default for smpReliefMap is Default_Gray50: the 128s of the flat normal.
+        let relief_map = texture("mml_treliefmap", &defaults.flat_normal);
         let lightmap = if atlas.is_empty() {
             None
         } else {
@@ -742,7 +744,10 @@ impl Loader<'_> {
         // The level's meshes (Static1 and its variants) get no ambient colour: g_vLightParams[4] is 0 on every Static1 draw
         // of the unmodified game (elgara-agent's tower and Redcliffe captures; the layouts' ambient is the props' and
         // figures'). Their lightmap and the lamps are all their light.
-        let ambient = if matches!(variant, StaticVariant::Prop | StaticVariant::PropAlpha) {
+        let ambient = if matches!(
+            variant,
+            StaticVariant::Prop | StaticVariant::PropAlpha | StaticVariant::PropPunch
+        ) {
             lighting.ambient
         } else {
             Vec3::ZERO
@@ -780,6 +785,10 @@ impl Loader<'_> {
             params.misc.y = reflection;
         }
         params.variant.x = variant as u8 as f32;
+        // mml_fReliefAspect, static.mat's default 1.
+        params.variant.y = parameter("mml_freliefaspect")
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(1.0);
         if let Some((direction, colour)) = self.look.sun {
             params.sun_direction = bevy_space(direction).normalize_or_zero().extend(1.0);
             params.sun_color = colour.extend(1.0);
@@ -802,6 +811,7 @@ impl Loader<'_> {
             specular_mask,
             emissive_mask,
             reflection,
+            relief_map,
             alpha_mode: variant.alpha_mode(),
         });
         self.cache.statics.insert(cache_key, handle.clone());

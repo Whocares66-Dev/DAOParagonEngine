@@ -155,7 +155,7 @@ pub struct DaoStaticParams {
     pub misc: Vec4,
     pub light_position_reach: [Vec4; 4],
     pub light_color: [Vec4; 4],
-    /// x: the game's shader, as [`StaticVariant`].
+    /// x: the game's shader, as [`StaticVariant`]; y: mml_fReliefAspect (Static1_Relief).
     pub variant: Vec4,
     /// A prop's room probe: the red, green and blue irradiance matrices' rows (g_mLightParams).
     pub irradiance: [Vec4; 12],
@@ -183,6 +183,13 @@ pub enum StaticVariant {
     Prop = 4,
     /// PropAlpha1.psh: Prop1 blended by the diffuse texture's alpha.
     PropAlpha = 5,
+    /// Prop1_Punch.psh: Prop1 cut out where the diffuse texture's alpha times the opacity is under 0.3.
+    PropPunch = 6,
+    /// Static1_Relief.psh: Static1 with the uv walked through a height map (smpReliefMap) first.
+    Relief = 7,
+    /// Static3.psh: the far level meshes' vertex-lit shader (static.mat's LOD3): lightmap, the
+    /// lamps and sun worked out at the vertices, no normal map or highlight.
+    Static3 = 8,
 }
 
 impl StaticVariant {
@@ -195,15 +202,18 @@ impl StaticVariant {
             "black.psh" => Some(Self::Black),
             "prop1.psh" => Some(Self::Prop),
             "propalpha1.psh" => Some(Self::PropAlpha),
+            "prop1_punch.psh" => Some(Self::PropPunch),
+            "static1_relief.psh" => Some(Self::Relief),
+            "static3.psh" => Some(Self::Static3),
             _ => None,
         }
     }
 
     pub fn alpha_mode(self) -> AlphaMode {
         match self {
-            Self::Opaque | Self::Black | Self::Prop => AlphaMode::Opaque,
+            Self::Opaque | Self::Black | Self::Prop | Self::Relief | Self::Static3 => AlphaMode::Opaque,
             Self::Alpha | Self::PropAlpha => AlphaMode::Blend,
-            Self::Punch => AlphaMode::Mask(0.3),
+            Self::Punch | Self::PropPunch => AlphaMode::Mask(0.3),
         }
     }
 }
@@ -269,6 +279,10 @@ pub struct DaoStatic {
     #[texture(11, dimension = "cube")]
     #[sampler(12)]
     pub reflection: Handle<Image>,
+    /// smpReliefMap (Static1_Relief): the height map, 1 at the surface and less as it goes in.
+    #[texture(13)]
+    #[sampler(14)]
+    pub relief_map: Handle<Image>,
     pub alpha_mode: AlphaMode,
 }
 

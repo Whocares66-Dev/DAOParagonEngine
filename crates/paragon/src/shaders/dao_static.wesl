@@ -1,3 +1,11 @@
+// Also, from the same listings of the game's own: Static1_Relief.psh and .vsh (static.mat's
+// "LOD1Relief": the uv is walked through smpReliefMap before anything is read, six steps of a
+// ray down the height map, the walk fading out between 2 and 9 m from the eye), Prop1_Punch.psh
+// (Prop1 with Static1_Punch's texkill) and Static3.psh and .vsh ("LOD3", the far meshes:
+// lightmap plus the two lamps' and the sun's diffuse, which the game works out at the vertices and
+// this works out per pixel on the interpolated normal, times the diffuse texture; no normal map,
+// no highlight).
+//
 // The game's level shader, Static1.psh (static.mat's "Default" semantic), and its variants
 // Static1_Alpha.psh and Static1_Punch.psh (the same, but their alpha: the diffuse texture's times
 // mml_fOpacityMultiplier, blended, or tested at 0.3 by a texkill) and Black.psh, and the props'
@@ -45,7 +53,7 @@ struct DaoStatic {
     light_position_reach: array<vec4<f32>, 4>,
     light_color: array<vec4<f32>, 4>,
     // x: which of the game's shaders: 0 Static1, 1 Static1_Alpha, 2 Static1_Punch, 3 Black,
-    // 4 Prop1, 5 PropAlpha1
+    // 4 Prop1, 5 PropAlpha1, 6 Prop1_Punch, 7 Static1_Relief, 8 Static3; y: mml_fReliefAspect
     variant: vec4<f32>,
     // The probe's irradiance, rows of the red, then green, then blue matrix (g_mLightParams).
     irradiance: array<vec4<f32>, 12>,
@@ -68,6 +76,8 @@ struct DaoStatic {
 @group(constants::MATERIAL_BIND_GROUP) @binding(10) var emissive_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(11) var reflection_texture: texture_cube<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(12) var reflection_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(13) var relief_texture: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(14) var relief_sampler: sampler;
 
 // What a light adds: diffuse in xyz of the first, the highlight in the second. The game's
 // highlight counts only where the surface faces the light (its cmp on N.L).
@@ -116,35 +126,105 @@ fn sun_shadow(p: vec3<f32>, normal: vec3<f32>, frag: vec2<f32>) -> f32 {
     return mix(1.0, lit, saturate((SHADOW_REACH + view_z) / (0.25 * SHADOW_REACH)));
 }
 
+// The fog a surface takes (Static1.psh's and Static3.psh's last lines).
+fn fogged(colour: vec3<f32>, to_eye: vec3<f32>) -> vec3<f32> {
+    if (material.fog.y > 0.0) {
+        let d2 = dot(to_eye, to_eye);
+        let kept = max(min(exp(-d2 * material.fog_colour.w), 1.0), material.fog.x);
+        return material.fog_colour.rgb + kept * (colour - material.fog_colour.rgb);
+    }
+    return colour;
+}
+
+// Static1_Relief.psh's walk (lines 83-118 of its listing): where the surface is seen through the
+// height map. `eye` is Static1_Relief.vsh's TEXCOORD6, the vector to the eye in the tangent frame
+// and in w one less the cosine to the normal; `depth` is the distance along the view axis (TEXCOORD5.w).
+fn relief_uv(uv: vec2<f32>, eye: vec4<f32>, depth: f32) -> vec2<f32> {
+    // The depth of the relief fades out from 2 to 9 m: 0.05 near, smoothstep to nothing.
+    let fade = saturate((depth - 2.0) / 7.0);
+    let scale = (1.0 - fade * fade * (3.0 - 2.0 * fade)) * 0.05;
+    if (scale <= 0.0) {
+        return uv;
+    }
+    let e = eye.xyz / length(eye); // dp4 v6, v6: the w counts in the length, as the game's does
+    let slope = e.xy * (scale / e.z);
+    let shift = vec2<f32>(slope.x, slope.y * material.variant.y); // mml_fReliefAspect on y
+    var found = uv + shift * 0.5;
+    var march = vec3<f32>(-shift / 3.0, -1.0 / 3.0);
+    var level = 1.0;
+    for (var i = 0; i < 6; i++) {
+        let next = found + march.xy;
+        let next_level = level + march.z;
+        let height = textureSampleLevel(relief_texture, relief_sampler, next, 0.0).x;
+        if (height <= next_level) {
+            found = next;
+            level = next_level;
+        } else {
+            march = march * 0.5;
+        }
+    }
+    return found;
+}
+
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let variant = u32(material.variant.x);
-    let prop = variant == 4u || variant == 5u;
+    let prop = variant == 4u || variant == 5u || variant == 6u;
     if (variant == 3u) {
         return vec4<f32>(0.0, 0.0, 0.0, 1.0); // Black.psh
-    }
-    let decal = textureSample(decal_texture, decal_sampler, in.uv);
-    // Static1_Punch's texkill: gone where the texture's alpha times the opacity is under 0.3.
-    let alpha = decal.a * material.misc.x;
-    if (variant == 2u && alpha < 0.3) {
-        discard;
     }
     let p = in.world_position.xyz;
     let to_eye = view.world_position - p;           // v4.xyz, the vertex shader's c17 - position
     let v = normalize(to_eye);
     let geometric = normalize(in.world_normal);    // v1
+    let t = normalize(in.world_tangent.xyz);
+    let b = cross(geometric, t) * in.world_tangent.w;
+
+    // Static1_Relief: the uv every texture but the lightmap is read at.
+    var uv = in.uv;
+    if (variant == 7u) {
+        let view_z = dot(
+            vec4<f32>(view.view_from_world[0].z, view.view_from_world[1].z, view.view_from_world[2].z, view.view_from_world[3].z),
+            vec4<f32>(p, 1.0),
+        );
+        let eye = vec4<f32>(dot(t, to_eye), dot(b, to_eye), dot(geometric, to_eye), 1.0 - dot(geometric, v));
+        uv = relief_uv(in.uv, eye, abs(view_z));
+    }
+
+    let decal = textureSample(decal_texture, decal_sampler, uv);
+    // Static1_Punch's and Prop1_Punch's texkill: gone where the texture's alpha times the opacity
+    // is under 0.3.
+    let alpha = decal.a * material.misc.x;
+    if ((variant == 2u || variant == 6u) && alpha < 0.3) {
+        discard;
+    }
+
+    if (variant == 8u) {
+        // Static3.psh: lightmap, ambient, and the lamps' and sun's diffuse (Static3.vsh's COLOR0) by
+        // the lightmap's alpha, times the diffuse texture; the tint is a lerp towards its colour.
+        let lm = textureSample(lightmap_texture, lightmap_sampler, in.uv_b * material.lightmap_offset_scale.zw + material.lightmap_offset_scale.xy);
+        var vertex = vec3<f32>(0.0);
+        for (var i = 0u; i < min(u32(material.misc.z), 2u); i++) {
+            let to_light = material.light_position_reach[i].xyz - p;
+            let d = max(length(to_light), 0.001);
+            let fall = cos(saturate(d / material.light_position_reach[i].w) * PI * 0.5);
+            vertex += saturate(dot(geometric, to_light / d)) * fall * fall * material.light_color[i].rgb;
+        }
+        vertex += saturate(dot(geometric, -material.sun_direction.xyz)) * material.sun_color.rgb * select(0.0, 1.0, material.sun_direction.w > 0.0);
+        var lit = (lm.rgb + material.ambient.rgb + lm.a * vertex) * decal.rgb;
+        lit = mix(lit, material.tint.rgb, material.tint.a);
+        return vec4<f32>(fogged(lit, to_eye), material.misc.x);
+    }
 
     // The normal map keeps x in alpha and y in green (r1.xy = r1.wy * 2 - 1), z made up to length 1;
     // x runs along the tangent (v3) and y along the binormal (v2).
-    let t = normalize(in.world_tangent.xyz);
-    let b = cross(geometric, t) * in.world_tangent.w;
-    let nm = textureSample(normal_texture, normal_sampler, in.uv);
+    let nm = textureSample(normal_texture, normal_sampler, uv);
     let nx = nm.a * 2.0 - 1.0;
     let ny = nm.g * 2.0 - 1.0;
     let nz = sqrt(max(1.0 - nx * nx - ny * ny, 0.0));
     let n = normalize(nz * geometric + nx * t + ny * b);
 
-    let mask = textureSample(specular_texture, specular_sampler, in.uv);
+    let mask = textureSample(specular_texture, specular_sampler, uv);
     let exponent = mask.a * 255.0 + 1.0;           // r1.w
 
     // The point lights: cos^2 of a quarter turn over the reach, by N.L, and a Blinn highlight.
@@ -220,13 +300,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // The tint: a divide by one less its colour, then its alpha takes away.
     colour = saturate(colour / (vec3<f32>(1.0) - material.tint.rgb));
     colour = colour * (1.0 - material.tint.a);
-    if (material.fog.y > 0.0) {
-        let d2 = dot(to_eye, to_eye);
-        let kept = max(min(exp(-d2 * material.fog_colour.w), 1.0), material.fog.x);
-        colour = material.fog_colour.rgb + kept * (colour - material.fog_colour.rgb);
-    }
+    colour = fogged(colour, to_eye);
 
     // Static1 writes the opacity multiplier as its alpha; the variants the texture's alpha by it.
-    let out_alpha = select(alpha, material.misc.x, variant == 0u || variant == 4u);
+    let out_alpha = select(alpha, material.misc.x, variant == 0u || variant == 4u || variant == 7u);
     return vec4<f32>(colour, out_alpha);
 }
