@@ -143,21 +143,10 @@ struct dl_index
 {
     std::unique_ptr<core::install::Index> index;
     std::vector<std::string> names;
-    // Merged tables by their number in m2da_base, as asked for.
-    mutable std::map<std::int64_t, std::optional<core::m2da::Merged>> merged;
     // Animation trees by file name in lower case, as asked for.
     mutable std::mutex treesLock;
     mutable std::map<std::string, std::optional<core::anb::Tree>> trees;
-    // Table files (the copy the game takes, not merged) by name in lower case, parsed once: a creature's drawing asks
-    // for a dozen cells, and each parsed its table again (issue #93).
-    mutable std::mutex tablesLock;
-    mutable std::map<std::string, std::shared_ptr<const core::GdaFile>> tables;
 };
-
-namespace
-{
-std::shared_ptr<const core::GdaFile> TableFile(const dl_index *index, std::string_view name);
-} // namespace
 
 struct dl_conversation
 {
@@ -675,7 +664,9 @@ struct dl_gff3
     std::optional<core::gff3::File> file;
 
     // A struct's list by its label, made once: a path into a list element made the whole list again for each field
-    // asked of it (a creature template's VarTable, three fields an entry: issue #93). Threads ask: one lock.
+    // asked of it (a creature template's VarTable, three fields an entry: issue #93). Threads ask: one lock. Kept after core's
+    // labels became views (DAOLib #207): List still makes a Struct for every element, and without this the template's
+    // script reads went from 0.05 s to 0.55 s over the camp's 96 creatures.
     mutable std::mutex listsLock;
     mutable std::map<std::pair<std::uint32_t, std::string>, std::shared_ptr<const std::vector<core::gff3::Struct>>> lists;
     mutable std::optional<core::gff3::Struct> root;
@@ -2380,7 +2371,7 @@ extern "C"
                 Fail(std::string("no table ") + table);
                 return 0;
             }
-            const auto gda = TableFile(index, table);
+            const auto gda = index->index->Table(table);
             const auto key = gda ? gda->ColumnOf("ID") : std::nullopt;
             const auto wanted = gda ? gda->ColumnOf(column) : std::nullopt;
             if (!key || !wanted)
@@ -2778,26 +2769,6 @@ int WriteCell(const core::GdaFile::Cell &cell, double *number, char *text, size_
         return 0;
     }
 
-    // A table file as the game takes it, parsed once and kept on the index; null where there is none.
-    std::shared_ptr<const core::GdaFile> TableFile(const dl_index *index, std::string_view name)
-    {
-        std::string key(name);
-        for (auto &c : key)
-            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        {
-            const std::scoped_lock held(index->tablesLock);
-            if (const auto found = index->tables.find(key); found != index->tables.end())
-                return found->second;
-        }
-        std::shared_ptr<const core::GdaFile> made;
-        if (const auto *copies = index->index->Find(name); copies && !copies->empty())
-            if (const auto bytes = index->index->Read(copies->front()))
-                if (auto gda = core::GdaFile::Parse(*bytes))
-                    made = std::make_shared<const core::GdaFile>(std::move(*gda));
-        const std::scoped_lock held(index->tablesLock);
-        return index->tables.emplace(std::move(key), std::move(made)).first->second;
-    }
-
 // An animation tree by its file's name, kept on the index once read; null where there is none.
 const core::anb::Tree *TreeNamed(const dl_index *index, std::string name)
 {
@@ -2833,43 +2804,10 @@ std::string MergedText(const core::m2da::Merged *table, std::int64_t row, std::s
     return {};
 }
 
-// A merged table by its number in m2da_base (a worksheet's id): every table file the worksheet
-// takes, in the game's order, merged as the game merges them; kept on the index once made.
+// A merged table by its number in m2da_base (a worksheet's id): the index merges it once and keeps it.
 const core::m2da::Merged *MergedOf(const dl_index *index, std::int64_t table)
 {
-    // Bevy's systems ask from several threads: the cache is filled under one lock.
-    static std::mutex lock;
-    const std::scoped_lock held(lock);
-    if (const auto found = index->merged.find(table); found != index->merged.end())
-        return found->second ? &*found->second : nullptr;
-    auto &slot = index->merged[table];
-    const auto base = TableFile(index, "m2da_base.gda");
-    if (!base)
-        return nullptr;
-    const auto sheets = core::m2da::Worksheets(*base, true);
-    const auto sheet = std::ranges::find(sheets, table, &core::m2da::Worksheet::id);
-    if (sheet == sheets.end())
-        return nullptr;
-    std::vector<core::install::NamedCopy> files;
-    for (const auto &[name, copies] : index->index->Resources())
-    {
-        if (!name.ends_with(".gda") || copies.empty())
-            continue;
-        const std::wstring stem(name.begin(), name.end() - 4);
-        if (core::m2da::Takes(*sheet, stem))
-            files.push_back({name, copies.front()});
-    }
-    index->index->SortFiles(files);
-    std::vector<core::GdaFile> tables;
-    for (const auto &f : files)
-        if (const auto bytes = index->index->Read(f.copy))
-            if (auto gda = core::GdaFile::Parse(*bytes))
-                tables.push_back(std::move(*gda));
-    std::vector<const core::GdaFile *> parts;
-    for (const auto &t : tables)
-        parts.push_back(&t);
-    slot = core::m2da::Merge(parts);
-    return &*slot;
+    return index->index->Worksheet(table);
 }
 } // namespace
 
@@ -2879,7 +2817,7 @@ extern "C"
                       char *text, size_t capacity)
     {
         return Guard([&]() -> int {
-            const auto gda = TableFile(index, table);
+            const auto gda = index->index->Table(table);
             const auto key = gda ? gda->ColumnOf("ID") : std::nullopt;
             const auto wanted = gda ? gda->ColumnOf(column) : std::nullopt;
             if (!key || !wanted)
