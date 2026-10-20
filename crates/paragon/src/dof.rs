@@ -6,9 +6,9 @@
 //! curve). The scene's distance is the main pass's depth buffer here; the game writes it into a second target
 //! (oC1) that its shaders encode, and the effect decodes (dao_dof.wesl says how).
 //!
-//! Not read, so not ported (DAOLib's FRAME_EFFECTS.md has neither): the value of `scene_focalplane` (what the distance is
-//! clamped to; the camera's far plane stands in, `FOCAL_PLANE`), and how a conversation with no cut chooses a row of
-//! conversation_dof_values.gda (the lines read so far carry their own AFBE).
+//! `scene_focalplane`, what the distance is clamped to, is the scene camera's far plane, copied each frame (0x0045EEE0
+//! from 0x00455D50; lib-agent-2's reading, 2026-10-20): `FOCAL_PLANE`. A conversation's line with no cut has the
+//! dialogue's own da_dof (`Dof::of_dialogue`).
 
 use crate::frame::GameFrameEffects;
 use bevy::core_pipeline::FullscreenShader;
@@ -29,8 +29,8 @@ use bevy::render::view::{ViewDepthStencilTexture, ViewTarget};
 use bevy::shader::Shader;
 use std::collections::HashMap;
 
-/// What `scene_focalplane` is (the distance the scene's second target is saturated to): the engine's own value, set at
-/// the frame's start by 0x0045EEE0 (FRAME_EFFECTS.md), whose number was not read. The camera's far plane stands in.
+/// `scene_focalplane` (the distance the scene's second target is saturated to): the scene camera's far plane, which
+/// 0x00455D50 sets each frame and 0x0045EEE0 hands the effect (4000, Paragon's camera's far plane too).
 pub const FOCAL_PLANE: f32 = 4000.0;
 
 /// The parameters of da_dof, each clamped to its `range` in the effect's file.
@@ -79,6 +79,44 @@ impl Dof {
             }
         }
         out
+    }
+
+    /// The dialogue's own da_dof, on a conversation's line with no cut: GameModeDialog's constructor (0x0068FA70) copies
+    /// the one row of conversation_dof_values.gda (table 203) whose FocusDistance is negative (row 8) into its instance,
+    /// once; each frame it sets the speaker's distance under the key "focus", which da_dof.ffx.xml doesn't name, so the
+    /// FocusDistance stays the file's 5 (lib-agent-2's reading, 2026-10-20). The values are clamped to their ranges as
+    /// an action's are. None where the table has no such row.
+    pub fn of_dialogue(install: &daolib_sys::Index) -> Option<Self> {
+        const TABLE: &str = "conversation_dof_values.gda";
+        const COLUMNS: [&str; 7] = [
+            "FocalRadius",
+            "NearFade",
+            "FarFade",
+            "WeightBlur",
+            "ArtifactBlur",
+            "MaxBlur",
+            "RenderBlurRadius",
+        ];
+        let cell = |row: i32, column: &str| {
+            install
+                .table_cell(TABLE, row, column)
+                .ok()
+                .and_then(|c| c.number())
+                .map(|v| v as f32)
+        };
+        let row = (0..64).find(|&row| cell(row, "FocusDistance").is_some_and(|f| f < 0.0))?;
+        let parameters: Vec<daolib_sys::EffectParameter> = COLUMNS
+            .iter()
+            .filter_map(|&name| {
+                Some(daolib_sys::EffectParameter {
+                    name: name.to_owned(),
+                    value: cell(row, name)?,
+                    curve: None,
+                    vector: None,
+                })
+            })
+            .collect();
+        Some(Self::of_parameters(&parameters, |_| 0.0))
     }
 
     /// Into the frame effects' uniform: dof_a, dof_b and dof_c's flag (1 where it runs).
@@ -302,4 +340,30 @@ pub fn run(
     pass(ctx, small, b, b, a);
     let write = target.post_process_write();
     pass(ctx, compose, write.source, a, write.destination);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// conversation_dof_values.gda's one row with a negative FocusDistance (row 8), the dialogue's: FocalRadius 8,
+    /// WeightBlur 0.5, ArtifactBlur 1.3, NearFade 1, FarFade 20 (10 within its range), MaxBlur 1; FocusDistance the
+    /// file's 5.
+    #[test]
+    fn the_dialogues_own_depth_of_field() {
+        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+        if !game.join("bin_ship").exists() {
+            return;
+        }
+        let install =
+            daolib_sys::Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        let dof = Dof::of_dialogue(&install).expect("a row with a negative FocusDistance");
+        assert_eq!(dof.focus_distance, 5.0);
+        assert_eq!(dof.focal_radius, 8.0);
+        assert_eq!(dof.weight_blur, 0.5);
+        assert_eq!(dof.near_fade, 1.0);
+        assert_eq!(dof.far_fade, 10.0);
+        assert_eq!(dof.max_blur, 1.0);
+        assert!((dof.artifact_blur - 1.3).abs() < 1e-5);
+    }
 }

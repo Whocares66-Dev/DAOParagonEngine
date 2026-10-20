@@ -1593,9 +1593,21 @@ fn drive_camera(
     }
 }
 
-/// The depth of field a cut's da_dof action gives (AFBE), on the vanilla camera's frame effects; none outside one.
-fn drive_dof(cutscenes: Res<Cutscenes>, mut effects: Query<&mut crate::frame::GameFrameEffects>) {
-    let dof = cutscenes.playing.as_ref().and_then(|p| p.dof);
+/// The depth of field on the vanilla camera's frame effects: a cut's da_dof action's (AFBE) while a cut plays, a line cut
+/// included; the dialogue's own on a conversation's line with no cut (put back in the effect manager only for such a
+/// line, 0x0068E6EB); none otherwise. Each change is at once: nothing eases (lib-agent-2's reading).
+fn drive_dof(
+    cutscenes: Res<Cutscenes>,
+    dialogue: Res<crate::dialogue::Dialogue>,
+    install: Res<crate::level::Install>,
+    mut dialogue_dof: Local<Option<Option<crate::dof::Dof>>>,
+    mut effects: Query<&mut crate::frame::GameFrameEffects>,
+) {
+    let dof = match cutscenes.playing.as_ref() {
+        Some(playing) => playing.dof,
+        None if dialogue.is_playing() => *dialogue_dof.get_or_insert_with(|| crate::dof::Dof::of_dialogue(&install.0)),
+        None => None,
+    };
     for mut effects in &mut effects {
         match dof {
             Some(dof) => dof.apply(&mut effects),
