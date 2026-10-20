@@ -105,6 +105,10 @@ impl Plugin for GuiPlugin {
             .init_resource::<GuiInput>()
             .init_resource::<QuickLayout>()
             .init_resource::<SharedTree>()
+            // drive's Shares and the movies' names read the portraits' registry whatever movies are played; the
+            // portrait plugin, added only with the portraits movie, fills them (PARAGON_GUI=mainmenu alone panicked).
+            .init_resource::<crate::gui_portrait::Registered>()
+            .init_resource::<crate::gui_portrait::PortraitNames>()
             .add_systems(Startup, spawn_nodes)
             .add_systems(Update, (refresh_tree, drive.before(crate::hud::pick)).chain())
             .init_resource::<TalkAsked>()
