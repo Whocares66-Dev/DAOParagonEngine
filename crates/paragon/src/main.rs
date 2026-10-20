@@ -418,13 +418,17 @@ fn spawn_camera(mut commands: Commands, bounds: Res<LevelBounds>) {
         render_path::PathCamera,
         // The game's vertical field of view, 60 degrees (DAOPhotoCam's play test through DAOLib's
         // dao::camera::FieldOfView; matched against a picture of the game, 2026-10-17).
-        // PARAGON_FOV gives another, in degrees.
+        // PARAGON_FOV gives another, in degrees. Near 0.15 and far 4000, the game's in explore (its
+        // projection read in play, DAOLib dao/Camera.cpp CurrentProjection); Bevy's depth is reversed
+        // and infinite, so the far plane bounds only the frustum's culling.
         Projection::Perspective(PerspectiveProjection {
             fov: std::env::var("PARAGON_FOV")
                 .ok()
                 .and_then(|s| s.parse::<f32>().ok())
                 .unwrap_or(60.0)
                 .to_radians(),
+            near: 0.15,
+            far: 4000.0,
             ..default()
         }),
         Transform::from_translation(eye).looking_at(target, Vec3::Y),
