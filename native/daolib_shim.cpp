@@ -492,6 +492,12 @@ struct MaskedTrees
 };
 } // namespace
 
+struct dl_shapes
+{
+    std::vector<core::collision::Shape> shapes;
+    std::vector<std::string> nodes;
+};
+
 struct dl_collision
 {
     MaskedTrees level;
@@ -3776,6 +3782,11 @@ extern "C"
         return 1;
     }
 
+    int32_t dl_character_weapon_slot(const dl_character *character, uint32_t at)
+    {
+        return at < character->character.weapons.size() ? static_cast<int32_t>(character->character.weapons[at].slot) : -1;
+    }
+
     const char *dl_character_head_model(const dl_character *character, uint32_t part)
     {
         return part < 4 ? character->headModels[part].c_str() : "";
@@ -4422,6 +4433,14 @@ extern "C"
         out->uv_distribution_size = e.uvDistributionSize;
         out->lod = e.lod;
         out->use_variation_tint = e.useVariationTint ? 1 : 0;
+        for (const auto &a : e.attachments)
+            if (a.type == 1 || a.type == 4)
+            {
+                out->attach_type = static_cast<int32_t>(a.type);
+                out->attach_surface = a.spawnOnSurface ? 1 : 0;
+                out->attach_use_normal = a.useNormalForVelocity ? 1 : 0;
+                break;
+            }
         out->volume_type = -1;
         if (e.spawnVolume)
         {
@@ -4586,6 +4605,52 @@ extern "C"
             c->level.Build();
             return shapes;
         });
+    }
+
+    dl_shapes *dl_shapes_parse(const uint8_t *phy, size_t len)
+    {
+        return Guard([&]() -> dl_shapes * {
+            Parsed parsed;
+            if (!parsed.Parse(phy, len, "model physics"))
+                return nullptr;
+            auto out = std::make_unique<dl_shapes>();
+            out->shapes = core::collision::ShapesOf(*parsed.file);
+            for (const auto &s : out->shapes)
+                out->nodes.push_back(Utf8(s.node));
+            return out.release();
+        });
+    }
+
+    void dl_shapes_free(dl_shapes *shapes)
+    {
+        delete shapes;
+    }
+
+    uint32_t dl_shapes_count(const dl_shapes *shapes)
+    {
+        return static_cast<uint32_t>(shapes->shapes.size());
+    }
+
+    int dl_shapes_at(const dl_shapes *shapes, uint32_t at, dl_shape *out)
+    {
+        if (at >= shapes->shapes.size())
+            return 0;
+        const auto &s = shapes->shapes[at];
+        *out = dl_shape{};
+        out->kind = static_cast<int32_t>(s.kind);
+        std::memcpy(out->position, s.position.data(), sizeof(float) * 3);
+        std::memcpy(out->rotation, s.rotation.data(), sizeof(float) * 4);
+        std::memcpy(out->dimensions, s.dimensions.data(), sizeof(float) * 3);
+        out->radius = s.radius;
+        out->height = s.height;
+        out->allow_emitter_spawn = s.allowEmitterSpawn ? 1 : 0;
+        out->volume = s.volume;
+        return 1;
+    }
+
+    const char *dl_shapes_node(const dl_shapes *shapes, uint32_t at)
+    {
+        return at < shapes->nodes.size() ? shapes->nodes[at].c_str() : "";
     }
 
     int64_t dl_collision_add_prop(dl_collision *c, const uint8_t *phy, size_t len, const float at[3],

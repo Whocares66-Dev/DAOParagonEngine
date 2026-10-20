@@ -47,6 +47,8 @@ pub struct WeaponPart {
     pub sheathed_push: f32,
     pub drawn: String,
     pub drawn_push: f32,
+    /// The appearance slot: 3 the main hand, 4 the off hand.
+    pub slot: i32,
 }
 
 /// A model's file name for a resolved name: with the level of detail's "_0" where that file is
@@ -245,6 +247,7 @@ fn parts_of(install: &Index, resolved: &Resolved) -> CharacterParts {
                 sheathed_push: weapon.sheathed_offset,
                 drawn: weapon.drawn.to_ascii_lowercase(),
                 drawn_push: weapon.drawn_offset,
+                slot: weapon.slot,
             });
         }
     }

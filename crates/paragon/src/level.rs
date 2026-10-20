@@ -2586,6 +2586,8 @@ fn spawn_event(world: &mut paragon_script::World, object: u32) {
 #[derive(Clone, Copy, Debug)]
 pub struct Wielded {
     pub holder: Entity,
+    /// The appearance slot it is in: 3 the main hand, 4 the off hand.
+    pub slot: i32,
     pub sheathed: (Entity, Transform),
     pub drawn: Option<(Entity, Transform)>,
     /// Whether it is held in the right hand (its drawn node Prop01), which the clips' events
@@ -3566,6 +3568,16 @@ fn spawn_creature(
         .id();
     let mut drawn = 0;
     for (i, model) in models.iter().enumerate() {
+        // Its physics file, for the effects whose particles are born on the creature (vfx.rs).
+        commands.spawn((
+            crate::vfx::PhysicsPart {
+                model: model.clone(),
+                scope: body_node,
+                order: i as u32,
+                item: false,
+            },
+            ChildOf(body_node),
+        ));
         assembly.head_part = i >= body;
         drawn += spawn_model_tree(
             loader,
@@ -3605,6 +3617,15 @@ fn spawn_creature(
                 ChildOf(sheathed),
             ))
             .id();
+        commands.spawn((
+            crate::vfx::PhysicsPart {
+                model: weapon.model.clone(),
+                scope: holder,
+                order: 0,
+                item: true,
+            },
+            ChildOf(holder),
+        ));
         let mut own = Assembly::default();
         drawn += spawn_model_tree(
             loader,
@@ -3623,6 +3644,7 @@ fn spawn_creature(
             .map(|&bone| (bone, push(&weapon.drawn, weapon.drawn_push)));
         wielded.push(Wielded {
             holder,
+            slot: weapon.slot,
             sheathed: (sheathed, at_sheathed),
             drawn: drawn_at,
             right: weapon.drawn.eq_ignore_ascii_case("prop01"),

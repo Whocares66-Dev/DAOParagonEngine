@@ -70,6 +70,38 @@ impl Plugin for VfxPlugin {
 #[derive(Component, Clone, Copy, Debug)]
 pub struct CrustHook(pub u8);
 
+/// A model part's physics file (`<model>.phy`), where level.rs spawns the part: what an effect's emitters with an
+/// attachment ("emat") are born on is the shapes of the owner's parts (`bind_shapes`; lib-agent-2's emat notes,
+/// 0x0054DD80). `scope` is the entity whose descendants are the part's nodes; `order` the part's place in the
+/// merge (a later part's shapes replace an earlier part's under the same bone, 0x00571670); `item` a weapon or shield,
+/// an object of its own, not in its wielder's list.
+#[derive(Component, Clone, Debug)]
+pub struct PhysicsPart {
+    pub model: String,
+    pub scope: Entity,
+    pub order: u32,
+    pub item: bool,
+}
+
+/// A shape an effect's emitters are born on: its node, its place in the node's frame and its numbers.
+struct BoundShape {
+    node: Entity,
+    local: Affine3A,
+    shape: daolib_sys::PhysicsShape,
+}
+
+/// A bound shape in the level's space this frame: what PhysX's world getters give the sampler.
+#[derive(Clone, Copy, Debug)]
+struct WorldShape {
+    kind: daolib_sys::ShapeKind,
+    /// A capsule's segment ends, a sphere's or box's centre in `a`.
+    a: Vec3,
+    b: Vec3,
+    radius: f32,
+    half: Vec3,
+    volume: f32,
+}
+
 /// An effect's model played on an object by its name, not a row: a projectile's look (prj_base's
 /// ModelName, the engine's projectile object with that model). Held while its object lasts: it
 /// starts at its duration (the launch plays anim 501, 0x007E80E0), which loops, and it ends with
@@ -802,6 +834,10 @@ struct EmitterSim {
     ribbon: Option<Ribbon>,
     /// Its distance fade (+0x4F4), 1 at first: a second from shown to gone.
     fade: f32,
+    /// The shapes its particles are born on, in the level's space this frame, and each one's carry of the births
+    /// not yet whole (0x005420F0's per-record accumulator).
+    shapes: Vec<WorldShape>,
+    shares: Vec<f32>,
     /// The entity drawing its quads, under the level's root.
     mesh_entity: Entity,
     mesh: Handle<Mesh>,
@@ -833,6 +869,67 @@ pub struct VisualEffect {
     /// Its model's alpha (a projectile's removal fade), times every particle's.
     opacity: f32,
     lights: Vec<LightSim>,
+    /// The owner's shapes the emitters with an attachment are born on, bound once at the effect's start.
+    shapes: Vec<BoundShape>,
+}
+
+/// What an effect's start reads to find its owner's shapes and the weapons drawn on it.
+#[derive(bevy::ecs::system::SystemParam)]
+struct Physics<'w, 's> {
+    parts: Query<'w, 's, &'static PhysicsPart>,
+    names: Query<'w, 's, &'static Name>,
+    weapons: Query<'w, 's, &'static crate::level::Weapons>,
+}
+
+/// The shapes the owner's emitters are born on (0x0054DD80 BindEmittersToPhysics, once at the attach): the physics
+/// shapes of the owner's parts that allow it. A humanoid's parts are merged into one object, each part's rigid body
+/// replacing its bone's (0x00571670), so a later part's shapes under a bone take the place of an earlier part's; a
+/// weapon or shield is an object of its own (`item`), with its own list.
+fn bind_shapes(
+    install: &daolib_sys::Index,
+    owner: Entity,
+    item: bool,
+    children: &Query<&Children>,
+    physics: &Physics,
+) -> Vec<BoundShape> {
+    let mut parts: Vec<&PhysicsPart> = children
+        .iter_descendants(owner)
+        .filter_map(|e| physics.parts.get(e).ok())
+        .filter(|p| p.item == item)
+        .collect();
+    parts.sort_by_key(|p| p.order);
+    let mut by_node: HashMap<String, Vec<BoundShape>> = HashMap::new();
+    for part in parts {
+        let Ok(bytes) = install.read(&format!("{}.phy", part.model.to_ascii_lowercase())) else {
+            continue;
+        };
+        let shapes = daolib_sys::physics_shapes(&bytes);
+        if shapes.is_empty() {
+            continue;
+        }
+        let mut nodes: HashMap<String, Entity> = HashMap::new();
+        for e in children.iter_descendants(part.scope) {
+            if let Ok(name) = physics.names.get(e) {
+                nodes.entry(name.as_str().to_ascii_lowercase()).or_insert(e);
+            }
+        }
+        let mut own: HashMap<String, Vec<BoundShape>> = HashMap::new();
+        for shape in shapes {
+            let key = shape.node.to_ascii_lowercase();
+            let Some(&node) = nodes.get(&key) else { continue };
+            let list = own.entry(key).or_default();
+            if shape.allow_emitter_spawn && shape.kind != daolib_sys::ShapeKind::Other {
+                let q = shape.rotation;
+                let local = Affine3A::from_rotation_translation(
+                    Quat::from_xyzw(q[0], q[1], q[2], q[3]).normalize(),
+                    Vec3::from_array(shape.position),
+                );
+                list.push(BoundShape { node, local, shape });
+            }
+        }
+        by_node.extend(own);
+    }
+    by_node.into_values().flatten().collect()
 }
 
 #[derive(bevy::ecs::system::SystemParam)]
@@ -872,6 +969,7 @@ fn start_effects(
     objects: Query<(Entity, &ScriptObject)>,
     children: Query<&Children>,
     hooks: Query<&CrustHook>,
+    physics: Physics,
     roots: Query<Entity, With<LevelRoot>>,
     mut playing: Query<(Entity, &mut VisualEffect)>,
     models: Query<(Entity, &ModelEffect), Added<ModelEffect>>,
@@ -938,7 +1036,23 @@ fn start_effects(
         }
         commands.spawn((Name::new(format!("vfx {} on {owner}", model.0)), effect));
     }
-    let drawn: HashMap<u32, Entity> = objects.iter().map(|(e, o)| (o.0, e)).collect();
+    let mut drawn: HashMap<u32, Entity> = objects.iter().map(|(e, o)| (o.0, e)).collect();
+    // A weapon or shield its wielder has equipped is an owner of its own for the effects added to the item
+    // (AddItemVisualEffect): the drawn model, by the slot (inventory 0 and 1, the appearance's 3 and 4).
+    let mut items: std::collections::HashSet<u32> = std::collections::HashSet::new();
+    for (entity, object) in &objects {
+        let (Ok(wielded), Some(creature)) = (physics.weapons.get(entity), world.0.get(object.0)) else {
+            continue;
+        };
+        for (inventory, slot) in [(0, 3), (1, 4)] {
+            if let Some(&item) = creature.equipped.get(&inventory)
+                && let Some(w) = wielded.0.iter().find(|w| w.slot == slot)
+            {
+                drawn.insert(item, w.holder);
+                items.insert(item);
+            }
+        }
+    }
     // (holder, effect id, row).
     let mut wanted: Vec<(u32, i32, i64)> = Vec::new();
     for (&object, _) in &drawn {
@@ -999,11 +1113,14 @@ fn start_effects(
             .filter_map(|e| hooks.get(e).ok().map(|h| (h.0, e)))
             .collect();
         // A crust row is made only on an owner with crust hooks (0x00579EB0 returns no object for
-        // one with no crust map): on any other, nothing draws.
-        if asset.row.crust && owner_hooks.is_empty() {
+        // one with no crust map): on any other, nothing draws. An item without one (the kite shield) keeps its
+        // remote material (the rim), which the manager lays on the item's own object (0x0079ECA0), and no particles.
+        let is_item = items.contains(&object);
+        if asset.row.crust && owner_hooks.is_empty() && !is_item {
             continue;
         }
-        let effect = spawn_effect(
+        let crust = asset.row.crust;
+        let mut effect = spawn_effect(
             &mut commands,
             &mut assets.meshes,
             asset,
@@ -1013,6 +1130,23 @@ fn start_effects(
             id.map(|id| (object, id)),
             scale,
         );
+        if crust && owner_hooks.is_empty() {
+            for sim in effect.emitters.drain(..) {
+                commands.entity(sim.mesh_entity).despawn();
+            }
+        } else if effect
+            .asset
+            .effect
+            .items
+            .iter()
+            .any(|i| i.emitter.as_ref().is_some_and(|e| e.attachment.is_some()))
+        {
+            effect.shapes = bind_shapes(&install.0, owner, is_item, &children, &physics);
+            debug!(
+                "vfx {row} on {object}: {} shapes bound (item {is_item})",
+                effect.shapes.len()
+            );
+        }
         commands.spawn((Name::new(format!("vfx {row} on {object}")), effect));
     }
 }
@@ -1132,6 +1266,8 @@ fn spawn_effect(
                 previous: None,
                 ribbon: None,
                 fade: 1.0,
+                shapes: Vec::new(),
+                shares: Vec::new(),
                 mesh_entity,
                 mesh,
             })
@@ -1153,6 +1289,7 @@ fn spawn_effect(
         lights,
         emitters,
         step: 0.0,
+        shapes: Vec::new(),
     };
     effect.phase = next_phase(&effect, 0, false);
     effect
@@ -1731,9 +1868,40 @@ fn simulate_emitters(
         let effect = &mut *effect;
         let step = effect.step;
         let asset = effect.asset.clone();
+        // The bound shapes where the owner's nodes are now (the sampler reads PhysX's world getters).
+        let world_shapes: Vec<WorldShape> = effect
+            .shapes
+            .iter()
+            .filter_map(|b| {
+                let at = to_level * globals.get(b.node).ok()?.affine() * b.local;
+                let s = &b.shape;
+                Some(match s.kind {
+                    daolib_sys::ShapeKind::Capsule => WorldShape {
+                        kind: s.kind,
+                        a: at.transform_point3(Vec3::new(0.0, -s.height * 0.5, 0.0)),
+                        b: at.transform_point3(Vec3::new(0.0, s.height * 0.5, 0.0)),
+                        radius: s.radius * at.matrix3.y_axis.length(),
+                        half: Vec3::ZERO,
+                        volume: s.volume,
+                    },
+                    _ => WorldShape {
+                        kind: s.kind,
+                        a: Vec3::from(at.translation),
+                        b: Vec3::from(at.translation),
+                        radius: s.radius * at.matrix3.y_axis.length(),
+                        half: Vec3::from_array(s.dimensions),
+                        volume: s.volume,
+                    },
+                })
+            })
+            .collect();
         for sim in &mut effect.emitters {
             let item = &asset.effect.items[sim.item];
             let Some(emitter) = item.emitter.as_ref() else { continue };
+            if emitter.attachment.is_some() && emitter.spawn_volume.is_none() {
+                sim.shapes.clone_from(&world_shapes);
+                sim.shares.resize(sim.shapes.len(), 0.0);
+            }
             let Some(&node) = effect.nodes.get(sim.item) else {
                 continue;
             };
@@ -1970,7 +2138,27 @@ fn step_emitter(
             usize::from(random.unit() <= x)
         }
     };
-    for i in 0..count {
+    // Born on the owner's shapes (0x005420F0): the births, unchanged in number, split over the shapes by volume, each
+    // shape's share carried between steps. A spawn volume wins; without shapes the emitter emits where it is.
+    let attach = emitter
+        .attachment
+        .filter(|_| emitter.spawn_volume.is_none() && !sim.shapes.is_empty());
+    let sources: Vec<Option<usize>> = match attach {
+        Some(_) => {
+            let total: f32 = sim.shapes.iter().map(|s| s.volume).sum();
+            let mut sources = Vec::new();
+            for (i, shape) in sim.shapes.iter().enumerate() {
+                sim.shares[i] += count as f32 * if total > 0.0 { shape.volume / total } else { 0.0 };
+                let whole = sim.shares[i].floor();
+                sim.shares[i] -= whole;
+                sources.extend(std::iter::repeat_n(Some(i), whole as usize));
+            }
+            sources
+        }
+        None => vec![None; count],
+    };
+    let count = sources.len();
+    for (i, source) in sources.into_iter().enumerate() {
         if linked {
             // The UV counter moves on before the full test: a dropped spawn still counts.
             if let Some(r) = sim.ribbon.as_mut()
@@ -1991,10 +2179,16 @@ fn step_emitter(
         } else {
             random.unit()
         };
+        let placed = source.zip(attach).map(|(at, a)| {
+            let (p, n) = sample_shape(&sim.shapes[at], a.surface, random);
+            let along_z = now.transform_vector3(Vec3::Z).normalize_or(Vec3::Z);
+            (p, if a.use_normal { n } else { along_z })
+        });
         let p = birth(
             emitter,
             &live,
             from + (to - from) * along,
+            placed,
             now,
             x_axis,
             y_axis,
@@ -2009,6 +2203,65 @@ fn step_emitter(
 /// takes a mesh emitter over the link).
 fn is_ribbon(emitter: &Emitter) -> bool {
     emitter.link_particles_together && emitter.mesh_particle_model.is_empty()
+}
+
+/// A point on or in an owner's shape and its normal, as the attachment's sampler draws it (SampleSurface
+/// 0x0081D190, SampleInside 0x0081CE60; lib-agent-2's emat2 note). The direction is any unit vector (the engine's
+/// 162-vertex table stands for a uniform one). A box is sampled axis-aligned, as the engine does; inside, a shape
+/// gives no normal.
+fn sample_shape(shape: &WorldShape, surface: bool, random: &mut Lcg) -> (Vec3, Vec3) {
+    let w = {
+        let z = random.signed();
+        let phi = random.u() * std::f32::consts::TAU;
+        let r = (1.0 - z * z).max(0.0).sqrt();
+        Vec3::new(r * phi.cos(), r * phi.sin(), z)
+    };
+    match shape.kind {
+        daolib_sys::ShapeKind::Capsule => {
+            let (a, b, r) = (shape.a, shape.b, shape.radius);
+            if surface {
+                let u1 = random.u();
+                let u2 = random.u();
+                let x = a * u1 + b * (1.0 - u1) + w * (u2 * r);
+                let d = b - a;
+                if d.length_squared() <= 0.0 {
+                    return (x, (x - a).normalize_or(Vec3::X));
+                }
+                let t = ((x - a).dot(d) / d.length_squared()).clamp(0.0, 1.0);
+                let k = a + d * t;
+                let n = (x - k).normalize_or(Vec3::X);
+                (if (x - k).length() < r { k + n * r } else { x }, n)
+            } else {
+                let t = random.u();
+                let h = random.u() * r;
+                (a * (1.0 - t) + b * t + w * h, Vec3::ZERO)
+            }
+        }
+        daolib_sys::ShapeKind::Sphere => {
+            if surface {
+                (shape.a + w * shape.radius, w)
+            } else {
+                (shape.a + w * (random.u() * shape.radius), Vec3::ZERO)
+            }
+        }
+        daolib_sys::ShapeKind::Box => {
+            let (c, h) = (shape.a, shape.half);
+            if surface {
+                let face = random.raw() % 6;
+                let (s, t) = (random.signed(), random.signed());
+                let sign = if face.is_multiple_of(2) { -1.0 } else { 1.0 };
+                match face / 2 {
+                    0 => (c + Vec3::new(sign * h.x, h.y * s, h.z * t), Vec3::X * sign),
+                    1 => (c + Vec3::new(h.x * s, sign * h.y, h.z * t), Vec3::Y * sign),
+                    _ => (c + Vec3::new(h.x * s, h.y * t, sign * h.z), Vec3::Z * sign),
+                }
+            } else {
+                let (x, y, z) = (random.signed(), random.signed(), random.signed());
+                (c + h * Vec3::new(x, y, z), Vec3::ZERO)
+            }
+        }
+        daolib_sys::ShapeKind::Other => (shape.a, Vec3::ZERO),
+    }
 }
 
 /// A point of an emitter's spawn volume and its normal, in the emitter's space, as each shape's
@@ -2128,6 +2381,7 @@ fn birth(
     emitter: &Emitter,
     live: &Live,
     at: Vec3,
+    placed: Option<(Vec3, Vec3)>,
     now: Affine3A,
     x_axis: Vec3,
     y_axis: Vec3,
@@ -2135,12 +2389,14 @@ fn birth(
     random: &mut Lcg,
 ) -> Particle {
     let rotation = now.to_scale_rotation_translation().1;
-    let (position, direction) = match &emitter.spawn_volume {
-        Some(volume) => {
+    let (position, direction) = match (&emitter.spawn_volume, placed) {
+        (Some(volume), _) => {
             let (p, n) = sample_volume(volume, random);
             (now.transform_point3(p), rotation * n)
         }
-        None => (at, rotation * Vec3::Z),
+        // On an owner's shape: a point and the direction, both in the level's space.
+        (None, Some((p, d))) => (p, d),
+        (None, None) => (at, rotation * Vec3::Z),
     };
     let direction = Quat::from_axis_angle(y_axis, random.signed() * live.spawn_spread.y)
         * (Quat::from_axis_angle(x_axis, random.signed() * live.spawn_spread.x) * direction);
@@ -2416,6 +2672,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_capsules_surface_points_lie_on_it() {
+        let shape = WorldShape {
+            kind: daolib_sys::ShapeKind::Capsule,
+            a: Vec3::new(0.0, 0.0, 0.0),
+            b: Vec3::new(0.0, 0.0, 1.0),
+            radius: 0.25,
+            half: Vec3::ZERO,
+            volume: 1.0,
+        };
+        let mut random = Lcg::default();
+        for _ in 0..200 {
+            let (p, n) = sample_shape(&shape, true, &mut random);
+            let k = Vec3::new(0.0, 0.0, p.z.clamp(0.0, 1.0));
+            assert!(((p - k).length() - 0.25).abs() < 1e-4, "{p:?}");
+            assert!((n.length() - 1.0).abs() < 1e-4);
+        }
+    }
+
+    #[test]
     fn a_ribbons_death_takes_every_older_joint() {
         let emitter = Emitter {
             link_particles_together: true,
@@ -2443,6 +2718,8 @@ mod tests {
             previous: None,
             ribbon: None,
             fade: 1.0,
+            shapes: Vec::new(),
+            shares: Vec::new(),
             mesh_entity: Entity::PLACEHOLDER,
             mesh: Handle::default(),
         };
@@ -2566,6 +2843,8 @@ mod tests {
             previous: None,
             ribbon: None,
             fade: 1.0,
+            shapes: Vec::new(),
+            shares: Vec::new(),
             mesh_entity: Entity::PLACEHOLDER,
             mesh: Handle::default(),
         };
@@ -2596,6 +2875,8 @@ mod tests {
             previous: None,
             ribbon: None,
             fade: 1.0,
+            shapes: Vec::new(),
+            shares: Vec::new(),
             mesh_entity: Entity::PLACEHOLDER,
             mesh: Handle::default(),
         };
@@ -2625,6 +2906,8 @@ mod tests {
             previous: None,
             ribbon: None,
             fade: 1.0,
+            shapes: Vec::new(),
+            shares: Vec::new(),
             mesh_entity: Entity::PLACEHOLDER,
             mesh: Handle::default(),
         };

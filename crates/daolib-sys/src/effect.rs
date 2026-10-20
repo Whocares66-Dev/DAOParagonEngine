@@ -75,6 +75,17 @@ pub struct AgeKey {
     pub colour: [f32; 4],
 }
 
+/// What an emitter's particles are born on (core's effect::Attachment): 1 the owner's physics shapes, 4 a
+/// scene-level source (read as the owner's, an inference).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Attachment {
+    pub kind: u32,
+    /// On the shapes' surface, else inside them.
+    pub surface: bool,
+    /// Flying along the surface normal, else the emitter's +z.
+    pub use_normal: bool,
+}
+
 /// Where an emitter's particles are born, its shape's numbers (core's effect::SpawnVolume).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SpawnVolume {
@@ -148,6 +159,8 @@ pub struct Emitter {
     pub lod: u32,
     /// MMHUseVariationTint: the effect's tint is its colour multiplier.
     pub use_variation_tint: bool,
+    /// What its particles are born on (the first "emat" of type 1 or 4), if anything.
+    pub attachment: Option<Attachment>,
     /// Its material object: a .mao of that name (the library, a .mal, only lists its names).
     pub material: String,
     pub material_library: String,
@@ -375,6 +388,11 @@ fn emitter_of(raw: *const ffi::Effect, i: u32) -> Emitter {
         uv_distribution_size: e.uv_distribution_size,
         lod: e.lod,
         use_variation_tint: e.use_variation_tint != 0,
+        attachment: (e.attach_type != 0).then_some(Attachment {
+            kind: e.attach_type as u32,
+            surface: e.attach_surface != 0,
+            use_normal: e.attach_use_normal != 0,
+        }),
         material: words(0),
         material_library: words(1),
         mesh_particle_model: words(2),

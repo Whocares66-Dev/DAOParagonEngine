@@ -1,0 +1,64 @@
+//! A model's physics shapes (core's `collision::ShapesOf` over its .phy, native/daolib_shim.h): what an effect's
+//! emitters are born on.
+
+use crate::{ffi, text};
+
+/// A shape's kind (MMHShapeType).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShapeKind {
+    Sphere,
+    Box,
+    Capsule,
+    Other,
+}
+
+/// One shape of a model's .phy, in the frame of the node it hangs under.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PhysicsShape {
+    /// The node it hangs under: "Chest1", "GOB".
+    pub node: String,
+    pub kind: ShapeKind,
+    pub position: [f32; 3],
+    /// x, y, z, w.
+    pub rotation: [f32; 4],
+    /// A box's half extents.
+    pub dimensions: [f32; 3],
+    pub radius: f32,
+    /// A capsule's distance between its hemispheres' centres.
+    pub height: f32,
+    /// MMHShapeAllowEmitterSpawn.
+    pub allow_emitter_spawn: bool,
+    /// MMHShapeVolume: its weight among the shapes an emitter is born on.
+    pub volume: f32,
+}
+
+/// The shapes of a .phy's bytes, in the file's order; none for bytes that are no .phy.
+pub fn physics_shapes(phy: &[u8]) -> Vec<PhysicsShape> {
+    let raw = unsafe { ffi::dl_shapes_parse(phy.as_ptr(), phy.len()) };
+    if raw.is_null() {
+        return Vec::new();
+    }
+    let shapes = (0..unsafe { ffi::dl_shapes_count(raw) })
+        .filter_map(|i| {
+            let mut s = ffi::dl_shape::default();
+            (unsafe { ffi::dl_shapes_at(raw, i, &mut s) } != 0).then(|| PhysicsShape {
+                node: text(unsafe { ffi::dl_shapes_node(raw, i) }),
+                kind: match s.kind {
+                    1 => ShapeKind::Sphere,
+                    2 => ShapeKind::Box,
+                    3 => ShapeKind::Capsule,
+                    _ => ShapeKind::Other,
+                },
+                position: s.position,
+                rotation: s.rotation,
+                dimensions: s.dimensions,
+                radius: s.radius,
+                height: s.height,
+                allow_emitter_spawn: s.allow_emitter_spawn != 0,
+                volume: s.volume,
+            })
+        })
+        .collect();
+    unsafe { ffi::dl_shapes_free(raw) };
+    shapes
+}

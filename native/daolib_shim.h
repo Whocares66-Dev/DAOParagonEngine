@@ -70,6 +70,7 @@ extern "C"
     typedef struct dl_effect dl_effect;
     typedef struct dl_events dl_events;
     typedef struct dl_collision dl_collision;
+    typedef struct dl_shapes dl_shapes;
 
     // A plot check or action (core's PlotCheck): a plot's flag tested or set (the plot by its GUID,
     // 32 hex digits; flag -1 for none; test as the file has it), or a script run with a parameter.
@@ -479,6 +480,8 @@ extern "C"
     int dl_character_body_item(const dl_character *character, uint32_t at, int32_t *material, int32_t *tint_override);
     int dl_character_weapon_item(const dl_character *character, uint32_t at, int32_t *material,
                                  int32_t *tint_override);
+    // The appearance slot a weapon is in: 3 the main hand, 4 the off hand (core's character::Slot).
+    int32_t dl_character_weapon_slot(const dl_character *character, uint32_t at);
     const char *dl_character_neck(const dl_character *character);
     // A head part's model for a creature without a head morph (core's Head: its template's
     // PartList rows of apr_base's head worksheets): 0 face, 1 eyes, 2 hair, 3 beard; "" for none.
@@ -960,6 +963,11 @@ extern "C"
         uint32_t uv_distribution_size; // a ribbon's v repeats every so many joints; 0 the whole
         uint32_t lod;                  // MMHNodeEmitLod: its distance fade's class, 0 to 2
         int32_t use_variation_tint;    // MMHUseVariationTint: the effect's tint is its colour multiplier
+        // Its first attachment ("emat": what its particles are born on): 0 none, else the type (1 the owner's
+        // physics shapes, 4 a scene-level source); whether they are born on the surface, and fly along the normal.
+        int32_t attach_type;
+        int32_t attach_surface;
+        int32_t attach_use_normal;
     } dl_emitter;
 
     // An age map key: the share of a particle's life, its scale x and y, its colour r, g, b, a.
@@ -1032,6 +1040,27 @@ extern "C"
         int32_t room;   // the room id of the level's actor met (its record's EnvRoomID), -1 for none and placeables
         float normal[3]; // the unit normal of the triangle met, on its upper side
     } dl_collision_hit;
+
+    // -- A model's physics shapes (core's collision::ShapesOf over its .phy): what an effect's emitters are born on
+    // (MMHShapeAllowEmitterSpawn, weighted by MMHShapeVolume). Positions and rotations are in the shape's node's frame.
+    typedef struct dl_shape
+    {
+        int32_t kind; // 1 sphere, 2 box, 3 capsule, 4 convex, 5 mesh, 0 unknown
+        float position[3];
+        float rotation[4]; // x, y, z, w
+        float dimensions[3]; // a box's half extents
+        float radius, height;
+        int32_t allow_emitter_spawn;
+        float volume;
+    } dl_shape;
+
+    // Null for bytes that are no .phy.
+    dl_shapes *dl_shapes_parse(const uint8_t *phy, size_t len);
+    void dl_shapes_free(dl_shapes *shapes);
+    uint32_t dl_shapes_count(const dl_shapes *shapes);
+    int dl_shapes_at(const dl_shapes *shapes, uint32_t at, dl_shape *out);
+    // The name of the node the shape hangs under ("Chest1", "GOB").
+    const char *dl_shapes_node(const dl_shapes *shapes, uint32_t at);
 
     dl_collision *dl_collision_new(void);
     void dl_collision_free(dl_collision *collision);

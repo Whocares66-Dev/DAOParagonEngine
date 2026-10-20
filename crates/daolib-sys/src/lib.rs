@@ -24,8 +24,11 @@ mod face;
 pub use face::{Face, FaceActor, FaceBone, FaceSet};
 mod effect;
 pub use effect::{
-    AgeKey, ClipEvent, Effect, EffectExport, EffectItem, EffectLight, EffectRow, Emitter, SpawnVolume, clip_events,
+    AgeKey, Attachment, ClipEvent, Effect, EffectExport, EffectItem, EffectLight, EffectRow, Emitter, SpawnVolume,
+    clip_events,
 };
+mod physics;
+pub use physics::{PhysicsShape, ShapeKind, physics_shapes};
 
 /// The shim's functions, as `native/daolib_shim.h` declares them.
 pub mod ffi {
@@ -639,6 +642,7 @@ pub mod ffi {
             material: *mut i32,
             tint_override: *mut i32,
         ) -> i32;
+        pub fn dl_character_weapon_slot(character: *const Character, at: u32) -> i32;
         pub fn dl_character_neck(character: *const Character) -> *const c_char;
         pub fn dl_character_head_model(character: *const Character, part: u32) -> *const c_char;
         pub fn dl_character_tint(character: *const Character, which: u32) -> *const c_char;
@@ -822,6 +826,20 @@ pub mod ffi {
     pub type Effect = Opaque;
     pub type Events = Opaque;
     pub type Collision = Opaque;
+    pub type Shapes = Opaque;
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default)]
+    pub struct dl_shape {
+        pub kind: i32,
+        pub position: [f32; 3],
+        pub rotation: [f32; 4],
+        pub dimensions: [f32; 3],
+        pub radius: f32,
+        pub height: f32,
+        pub allow_emitter_spawn: i32,
+        pub volume: f32,
+    }
 
     #[repr(C)]
     #[derive(Clone, Copy, Debug)]
@@ -924,6 +942,9 @@ pub mod ffi {
         pub uv_distribution_size: u32,
         pub lod: u32,
         pub use_variation_tint: i32,
+        pub attach_type: i32,
+        pub attach_surface: i32,
+        pub attach_use_normal: i32,
     }
 
     #[repr(C)]
@@ -982,6 +1003,11 @@ pub mod ffi {
         pub fn dl_events_event(events: *const Events, at: u32, time: *mut f64, id: *mut u32, target: *mut u32) -> i32;
         pub fn dl_events_text(events: *const Events, at: u32) -> *const c_char;
 
+        pub fn dl_shapes_parse(phy: *const u8, len: usize) -> *mut Shapes;
+        pub fn dl_shapes_free(shapes: *mut Shapes);
+        pub fn dl_shapes_count(shapes: *const Shapes) -> u32;
+        pub fn dl_shapes_at(shapes: *const Shapes, at: u32, out: *mut dl_shape) -> i32;
+        pub fn dl_shapes_node(shapes: *const Shapes, at: u32) -> *const c_char;
         pub fn dl_collision_new() -> *mut Collision;
         pub fn dl_collision_free(collision: *mut Collision);
         pub fn dl_collision_add_level(collision: *mut Collision, opf: *const u8, len: usize) -> i64;
@@ -3240,6 +3266,8 @@ pub struct ResolvedWeapon {
     /// Its item's material (a row of materialtypes.gda) and tint override (tint_override.gda).
     pub material: i32,
     pub tint_override: i32,
+    /// The appearance slot: 3 the main hand, 4 the off hand.
+    pub slot: i32,
 }
 
 /// What a creature template says of how the creature looks (core's character::Template), for
@@ -3382,6 +3410,7 @@ impl Resolved {
                         drawn_offset: if place & 2 != 0 { offset } else { 0.0 },
                         material,
                         tint_override,
+                        slot: unsafe { ffi::dl_character_weapon_slot(raw, i) },
                     }
                 })
                 .collect(),
