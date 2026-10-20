@@ -280,7 +280,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "parking_lot",
  "percent-encoding",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
  "wl-clipboard-rs",
  "x11rb",
 ]
@@ -306,7 +306,7 @@ checksum = "175571dd1d178ced59193a6fc02dde1b972eb0bc56c892cde9beeceac5bf0f6b"
 [[package]]
 name = "asc"
 version = "0.7.1"
-source = "git+https://github.com/Whocares66-Dev/ruffle?rev=220eecbd576a8da6a49733a5d3538e4e6037e25a#220eecbd576a8da6a49733a5d3538e4e6037e25a"
+source = "git+https://github.com/Whocares66-Dev/ruffle?rev=cf13d8437e1acefbb5b2e35591ce0f8f5af7be3c#cf13d8437e1acefbb5b2e35591ce0f8f5af7be3c"
 dependencies = [
  "anyhow",
 ]
@@ -1457,7 +1457,7 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-time",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -2171,7 +2171,7 @@ dependencies = [
 [[package]]
 name = "build_playerglobal"
 version = "0.7.1"
-source = "git+https://github.com/Whocares66-Dev/ruffle?rev=220eecbd576a8da6a49733a5d3538e4e6037e25a#220eecbd576a8da6a49733a5d3538e4e6037e25a"
+source = "git+https://github.com/Whocares66-Dev/ruffle?rev=cf13d8437e1acefbb5b2e35591ce0f8f5af7be3c#cf13d8437e1acefbb5b2e35591ce0f8f5af7be3c"
 dependencies = [
  "asc",
  "clap",
@@ -2180,7 +2180,7 @@ dependencies = [
  "quote",
  "rascal",
  "regex",
- "swf 0.3.0 (git+https://github.com/Whocares66-Dev/ruffle?rev=220eecbd576a8da6a49733a5d3538e4e6037e25a)",
+ "swf 0.3.0 (git+https://github.com/Whocares66-Dev/ruffle?rev=cf13d8437e1acefbb5b2e35591ce0f8f5af7be3c)",
  "walkdir",
 ]
 
@@ -2954,7 +2954,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -3131,7 +3131,7 @@ dependencies = [
 [[package]]
 name = "flv-rs"
 version = "0.7.1"
-source = "git+https://github.com/Whocares66-Dev/ruffle?rev=220eecbd576a8da6a49733a5d3538e4e6037e25a#220eecbd576a8da6a49733a5d3538e4e6037e25a"
+source = "git+https://github.com/Whocares66-Dev/ruffle?rev=cf13d8437e1acefbb5b2e35591ce0f8f5af7be3c#cf13d8437e1acefbb5b2e35591ce0f8f5af7be3c"
 dependencies = [
  "bitflags 2.13.2",
  "thiserror 2.0.18",
@@ -4555,7 +4555,7 @@ dependencies = [
 [[package]]
 name = "naga-agal"
 version = "0.7.1"
-source = "git+https://github.com/Whocares66-Dev/ruffle?rev=220eecbd576a8da6a49733a5d3538e4e6037e25a#220eecbd576a8da6a49733a5d3538e4e6037e25a"
+source = "git+https://github.com/Whocares66-Dev/ruffle?rev=cf13d8437e1acefbb5b2e35591ce0f8f5af7be3c#cf13d8437e1acefbb5b2e35591ce0f8f5af7be3c"
 dependencies = [
  "bitflags 2.13.2",
  "naga",
@@ -4566,7 +4566,7 @@ dependencies = [
 [[package]]
 name = "naga-pixelbender"
 version = "0.7.1"
-source = "git+https://github.com/Whocares66-Dev/ruffle?rev=220eecbd576a8da6a49733a5d3538e4e6037e25a#220eecbd576a8da6a49733a5d3538e4e6037e25a"
+source = "git+https://github.com/Whocares66-Dev/ruffle?rev=cf13d8437e1acefbb5b2e35591ce0f8f5af7be3c#cf13d8437e1acefbb5b2e35591ce0f8f5af7be3c"
 dependencies = [
  "anyhow",
  "naga",
@@ -4667,7 +4667,7 @@ version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -5174,7 +5174,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7d8fae84b431384b68627d0f9b3b1245fcf9f46f6c0e3dc902e9dce64edd1967"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.45.0",
 ]
 
 [[package]]
@@ -5355,7 +5355,7 @@ dependencies = [
 [[package]]
 name = "pixel_bender"
 version = "0.7.1"
-source = "git+https://github.com/Whocares66-Dev/ruffle?rev=220eecbd576a8da6a49733a5d3538e4e6037e25a#220eecbd576a8da6a49733a5d3538e4e6037e25a"
+source = "git+https://github.com/Whocares66-Dev/ruffle?rev=cf13d8437e1acefbb5b2e35591ce0f8f5af7be3c#cf13d8437e1acefbb5b2e35591ce0f8f5af7be3c"
 dependencies = [
  "byteorder",
  "num-derive",
@@ -5734,7 +5734,7 @@ dependencies = [
 [[package]]
 name = "ruffle_common"
 version = "0.7.1"
-source = "git+https://github.com/Whocares66-Dev/ruffle?rev=220eecbd576a8da6a49733a5d3538e4e6037e25a#220eecbd576a8da6a49733a5d3538e4e6037e25a"
+source = "git+https://github.com/Whocares66-Dev/ruffle?rev=cf13d8437e1acefbb5b2e35591ce0f8f5af7be3c#cf13d8437e1acefbb5b2e35591ce0f8f5af7be3c"
 dependencies = [
  "fnv",
  "gc-arena",
@@ -5743,7 +5743,7 @@ dependencies = [
  "regress",
  "ruffle_macros",
  "ruffle_wstr",
- "swf 0.3.0 (git+https://github.com/Whocares66-Dev/ruffle?rev=220eecbd576a8da6a49733a5d3538e4e6037e25a)",
+ "swf 0.3.0 (git+https://github.com/Whocares66-Dev/ruffle?rev=cf13d8437e1acefbb5b2e35591ce0f8f5af7be3c)",
  "thiserror 2.0.18",
  "tracing",
  "url",
@@ -5752,7 +5752,7 @@ dependencies = [
 [[package]]
 name = "ruffle_core"
 version = "0.7.1"
-source = "git+https://github.com/Whocares66-Dev/ruffle?rev=220eecbd576a8da6a49733a5d3538e4e6037e25a#220eecbd576a8da6a49733a5d3538e4e6037e25a"
+source = "git+https://github.com/Whocares66-Dev/ruffle?rev=cf13d8437e1acefbb5b2e35591ce0f8f5af7be3c#cf13d8437e1acefbb5b2e35591ce0f8f5af7be3c"
 dependencies = [
  "async-channel",
  "bitflags 2.13.2",
@@ -5797,7 +5797,7 @@ dependencies = [
  "serde_json",
  "slotmap",
  "smallvec",
- "swf 0.3.0 (git+https://github.com/Whocares66-Dev/ruffle?rev=220eecbd576a8da6a49733a5d3538e4e6037e25a)",
+ "swf 0.3.0 (git+https://github.com/Whocares66-Dev/ruffle?rev=cf13d8437e1acefbb5b2e35591ce0f8f5af7be3c)",
  "thiserror 2.0.18",
  "tracing",
  "ttf-parser",
@@ -5810,7 +5810,7 @@ dependencies = [
 [[package]]
 name = "ruffle_macros"
 version = "0.7.1"
-source = "git+https://github.com/Whocares66-Dev/ruffle?rev=220eecbd576a8da6a49733a5d3538e4e6037e25a#220eecbd576a8da6a49733a5d3538e4e6037e25a"
+source = "git+https://github.com/Whocares66-Dev/ruffle?rev=cf13d8437e1acefbb5b2e35591ce0f8f5af7be3c#cf13d8437e1acefbb5b2e35591ce0f8f5af7be3c"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -5820,7 +5820,7 @@ dependencies = [
 [[package]]
 name = "ruffle_render"
 version = "0.7.1"
-source = "git+https://github.com/Whocares66-Dev/ruffle?rev=220eecbd576a8da6a49733a5d3538e4e6037e25a#220eecbd576a8da6a49733a5d3538e4e6037e25a"
+source = "git+https://github.com/Whocares66-Dev/ruffle?rev=cf13d8437e1acefbb5b2e35591ce0f8f5af7be3c#cf13d8437e1acefbb5b2e35591ce0f8f5af7be3c"
 dependencies = [
  "byteorder",
  "enum-map",
@@ -5840,7 +5840,7 @@ dependencies = [
  "png",
  "ruffle_wstr",
  "smallvec",
- "swf 0.3.0 (git+https://github.com/Whocares66-Dev/ruffle?rev=220eecbd576a8da6a49733a5d3538e4e6037e25a)",
+ "swf 0.3.0 (git+https://github.com/Whocares66-Dev/ruffle?rev=cf13d8437e1acefbb5b2e35591ce0f8f5af7be3c)",
  "thiserror 2.0.18",
  "tracing",
  "wgpu",
@@ -5849,7 +5849,7 @@ dependencies = [
 [[package]]
 name = "ruffle_render_wgpu"
 version = "0.7.1"
-source = "git+https://github.com/Whocares66-Dev/ruffle?rev=220eecbd576a8da6a49733a5d3538e4e6037e25a#220eecbd576a8da6a49733a5d3538e4e6037e25a"
+source = "git+https://github.com/Whocares66-Dev/ruffle?rev=cf13d8437e1acefbb5b2e35591ce0f8f5af7be3c#cf13d8437e1acefbb5b2e35591ce0f8f5af7be3c"
 dependencies = [
  "bytemuck",
  "enum-map",
@@ -5863,7 +5863,7 @@ dependencies = [
  "naga-pixelbender",
  "ruffle_render",
  "smallvec",
- "swf 0.3.0 (git+https://github.com/Whocares66-Dev/ruffle?rev=220eecbd576a8da6a49733a5d3538e4e6037e25a)",
+ "swf 0.3.0 (git+https://github.com/Whocares66-Dev/ruffle?rev=cf13d8437e1acefbb5b2e35591ce0f8f5af7be3c)",
  "tracing",
  "web-sys",
  "wgpu",
@@ -5873,18 +5873,18 @@ dependencies = [
 [[package]]
 name = "ruffle_video"
 version = "0.7.1"
-source = "git+https://github.com/Whocares66-Dev/ruffle?rev=220eecbd576a8da6a49733a5d3538e4e6037e25a#220eecbd576a8da6a49733a5d3538e4e6037e25a"
+source = "git+https://github.com/Whocares66-Dev/ruffle?rev=cf13d8437e1acefbb5b2e35591ce0f8f5af7be3c#cf13d8437e1acefbb5b2e35591ce0f8f5af7be3c"
 dependencies = [
  "ruffle_render",
  "slotmap",
- "swf 0.3.0 (git+https://github.com/Whocares66-Dev/ruffle?rev=220eecbd576a8da6a49733a5d3538e4e6037e25a)",
+ "swf 0.3.0 (git+https://github.com/Whocares66-Dev/ruffle?rev=cf13d8437e1acefbb5b2e35591ce0f8f5af7be3c)",
  "thiserror 2.0.18",
 ]
 
 [[package]]
 name = "ruffle_wstr"
 version = "0.7.1"
-source = "git+https://github.com/Whocares66-Dev/ruffle?rev=220eecbd576a8da6a49733a5d3538e4e6037e25a#220eecbd576a8da6a49733a5d3538e4e6037e25a"
+source = "git+https://github.com/Whocares66-Dev/ruffle?rev=cf13d8437e1acefbb5b2e35591ce0f8f5af7be3c#cf13d8437e1acefbb5b2e35591ce0f8f5af7be3c"
 
 [[package]]
 name = "rustc-hash"
@@ -5944,7 +5944,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -6305,7 +6305,7 @@ dependencies = [
 [[package]]
 name = "swf"
 version = "0.3.0"
-source = "git+https://github.com/Whocares66-Dev/ruffle?rev=220eecbd576a8da6a49733a5d3538e4e6037e25a#220eecbd576a8da6a49733a5d3538e4e6037e25a"
+source = "git+https://github.com/Whocares66-Dev/ruffle?rev=cf13d8437e1acefbb5b2e35591ce0f8f5af7be3c#cf13d8437e1acefbb5b2e35591ce0f8f5af7be3c"
 dependencies = [
  "bitflags 2.13.2",
  "bitstream-io",
@@ -7463,7 +7463,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]

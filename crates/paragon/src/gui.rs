@@ -919,7 +919,7 @@ impl Host for Hook {
                 let text = self.tree.lock().unwrap().replace_designer_tags(args, &self.tags);
                 self.log(format!("ReplaceDesignerTags {args:?} -> {text:?}"));
                 // The `<img>` the tooltips' header ends with (FloatingTooltip.as: HTML_HEADER_CLOSE) stays: Paragon's Ruffle (the
-                // fork Whocares66-Dev/ruffle, branch paragon-gfx-img: ea24ef78 and one commit) lays it out in the line as
+                // fork Whocares66-Dev/ruffle, branch paragon-gfx-img: ea24ef78 and our commits) lays it out in the line as
                 // Scaleform does (#73).
                 Some(ExternalValue::String(text).into())
             }
