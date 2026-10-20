@@ -979,6 +979,11 @@ extern "C"
     dl_effect *dl_effect_parse(const uint8_t *data, size_t len);
     void dl_effect_free(dl_effect *effect);
     float dl_effect_presimulate_time(const dl_effect *effect); // seconds
+    // The remote material the effect lays on what it is a crust of (MMHRemoteMaterial*, but not its decal's name,
+    // which is White.dds in the 23 models that have one): its tint, fresnel falloff, inverted fresnel and alpha;
+    // 0 where the model has none.
+    int dl_effect_remote_material(const dl_effect *effect, float tint[4], float *falloff, int32_t *invert,
+                                  float *alpha);
     uint32_t dl_effect_item_count(const dl_effect *effect);
     // Items come in the model's node order, each before its children.
     int dl_effect_item_at(const dl_effect *effect, uint32_t item, dl_effect_item *out);

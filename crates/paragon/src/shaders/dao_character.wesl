@@ -66,6 +66,9 @@ struct DaoCharacter {
     scatter: vec4<f32>,
     face: vec4<f32>,
     emotions: array<vec4<f32>, 2>,
+    // mml_vRMPSettings (the remote material, c22 and c23): (tint.rgb x the effect's tint.rgb, the effect's tint.w),
+    // then (alpha, fresnel falloff, inverted fresnel 0 or 1, 1). Alpha 0 is none.
+    rmp: array<vec4<f32>, 2>,
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> material: DaoCharacter;
@@ -376,6 +379,17 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let red = saturate(textureSample(tint_texture, tint_sampler, in.uv).r);
         let f = face_lit(p, n, v, to_eye, decal.a * material.face.y, 0.15 - 0.05 * red);
         colour = (ambient + f.diffuse) * colour_of + f.specular;
+    }
+
+    // The remote material (Ch1.psh's block under g_bShaderControlBooleans[4], lib-agent-2's ghost-remote note from
+    // ch1.asm lines 245-262): the lit colour lerped toward the decal times the tint by a fresnel weight, the rim
+    // for an inversion of 0. The decal is White.dds in every model that has one, so (1, 1, 1, 1).
+    if (material.rmp[1].x > 0.0) {
+        let falloff = material.rmp[1].y;
+        let invert = material.rmp[1].z;
+        let x = saturate(abs(dot(n, v) / falloff) - invert);
+        let w = abs((1.0 - invert) - x) * material.rmp[1].x * material.rmp[0].w;
+        colour = mix(colour, material.rmp[0].rgb, w);
     }
 
     colour = saturate(colour / (vec3<f32>(1.0) - material.tint.rgb)) * (1.0 - material.tint.a);

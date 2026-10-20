@@ -48,6 +48,26 @@ fn main() {
                 e.link_particles_together
             );
         }
+        if let Some(e) = &item.emitter {
+            let keys: Vec<_> = e
+                .age_map
+                .iter()
+                .map(|k| {
+                    format!(
+                        "[{:.2} a{:.2} sx{:.2} sy{:.2}]",
+                        k.life_elapsed, k.colour[3], k.scale_x, k.scale_y
+                    )
+                })
+                .collect();
+            print!(
+                " | scale x{} y{} range {} accel {:?} | ages {}",
+                e.age_map_scale_x_multiplier,
+                e.age_map_scale_y_multiplier,
+                e.scale_range,
+                e.acceleration,
+                keys.join(" ")
+            );
+        }
         if let Some(l) = &item.light {
             print!(" | light {:?} radius {}", l.colour, l.radius);
         }

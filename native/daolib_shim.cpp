@@ -4303,6 +4303,19 @@ extern "C"
         return effect->effect.presimulateTime;
     }
 
+    int dl_effect_remote_material(const dl_effect *effect, float tint[4], float *falloff, int32_t *invert,
+                                  float *alpha)
+    {
+        const auto &remote = effect->effect.remoteMaterial;
+        if (!remote)
+            return 0;
+        std::memcpy(tint, remote->tint.data(), sizeof(float) * 4);
+        *falloff = remote->fresnelFalloff;
+        *invert = remote->invertFresnel ? 1 : 0;
+        *alpha = remote->alpha;
+        return 1;
+    }
+
     uint32_t dl_effect_item_count(const dl_effect *effect)
     {
         return static_cast<uint32_t>(effect->effect.items.size());

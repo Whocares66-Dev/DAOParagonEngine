@@ -48,7 +48,14 @@ impl Plugin for VfxPlugin {
             .init_resource::<Lcg>()
             .add_systems(
                 Update,
-                (fog_to_materials, start_effects, land_projectiles, advance_effects).chain(),
+                (
+                    fog_to_materials,
+                    start_effects,
+                    land_projectiles,
+                    advance_effects,
+                    remote_materials,
+                )
+                    .chain(),
             )
             .add_systems(
                 PostUpdate,
@@ -69,6 +76,14 @@ pub struct CrustHook(pub u8);
 /// its object.
 #[derive(Component, Clone, Debug)]
 pub struct ModelEffect(pub String);
+
+/// An effect model placed by a room (its `.rml`'s model list): an `fx*` model whose emitters are the flames of a
+/// candle or a statue's bowl. `scale` is the record's.
+#[derive(Component, Clone, Debug)]
+pub struct RoomEffect {
+    pub model: String,
+    pub scale: f32,
+}
 
 /// A projectile arrived (scripting.rs), as `CProjectile`'s states 3 and 4 run it (0x007E6C60,
 /// 0x007E6B40, 0x007E6CB0; lib-agent-2's reading): it stays where it stopped for prj_base's
@@ -855,8 +870,38 @@ fn start_effects(
     roots: Query<Entity, With<LevelRoot>>,
     mut playing: Query<(Entity, &mut VisualEffect)>,
     models: Query<(Entity, &ModelEffect), Added<ModelEffect>>,
+    room_models: Query<(Entity, &RoomEffect), Added<RoomEffect>>,
 ) {
     let Ok(level_root) = roots.single() else { return };
+    // The room's effect models (the candles' and statue bowls' fires): played from their placement, for as long as
+    // the room lasts (lib-agent-2's dev note on the flames, 2026-10-20: 0x005CEA80 loops the .rml's records and
+    // 0x0053A510 adds each to the scene, which presimulates it).
+    for (owner, room) in &room_models {
+        let Some(asset) = library.model_effect(&install.0, &definitions.0, &mut assets, &look, &room.model) else {
+            continue;
+        };
+        if !asset.effect.items.iter().any(|i| i.emitter.is_some()) {
+            continue;
+        }
+        let mut effect = spawn_effect(
+            &mut commands,
+            &mut assets.meshes,
+            asset,
+            owner,
+            &[],
+            level_root,
+            None,
+            1.0,
+        );
+        // The placement's scale is on the owner's transform, so the nodes' places follow it; the sprites' sizes
+        // take it as the object's own (twice, as read).
+        effect.scale = room.scale;
+        effect.held = true;
+        if effect.asset.phases[DURATION].is_some() {
+            effect.phase = DURATION;
+        }
+        commands.spawn((Name::new(format!("vfx {} on {owner}", room.model)), effect));
+    }
     for (owner, model) in &models {
         let Some(asset) = library.model_effect(&install.0, &definitions.0, &mut assets, &look, &model.0) else {
             continue;
@@ -1045,6 +1090,9 @@ fn spawn_effect(
         .filter_map(|(i, item)| {
             let emitter = item.emitter.as_ref()?;
             let material = asset.materials.get(i)?.clone()?;
+            if skipped_emitter(&item.name) {
+                return None;
+            }
             let mesh = meshes.add(empty_mesh());
             let mut drawn = commands.spawn((
                 Name::new(format!("particles {}", item.name)),
@@ -1092,6 +1140,80 @@ fn spawn_effect(
     };
     effect.phase = next_phase(&effect, 0, false);
     effect
+}
+
+/// An owner whose character materials carry an effect's remote material (`remote_materials`).
+#[derive(Component)]
+struct RemoteOn;
+
+/// A crust effect's remote material on the figure it is a crust of (the Spirit of Valor's ghost, 3007): the engine
+/// lays it on every material of the target that takes it, in the creature's own pass (0x00546350, 0x004F8F50; lib-agent-2's
+/// ghost-remote note, 2026-10-20), and takes it off when the effect is gone (0x00546490). Here its two vectors are
+/// set on the figure's character materials while the effect plays, and put back to none after.
+fn remote_materials(
+    mut commands: Commands,
+    effects: Query<&VisualEffect>,
+    children: Query<&Children>,
+    handles: Query<&MeshMaterial3d<crate::material::DaoCharacter>>,
+    marked: Query<Entity, With<RemoteOn>>,
+    mut materials: ResMut<Assets<crate::material::DaoCharacter>>,
+) {
+    let mut wanted: HashMap<Entity, [Vec4; 2]> = HashMap::new();
+    for effect in &effects {
+        if effect.stopping {
+            continue;
+        }
+        let Some(r) = effect.asset.effect.remote_material else {
+            continue;
+        };
+        // The effect's own colour (RM.owner + 0x2D4) is taken as white, its default.
+        wanted.insert(
+            effect.owner,
+            [
+                Vec4::new(r.tint[0], r.tint[1], r.tint[2], 1.0),
+                Vec4::new(r.alpha, r.falloff, if r.invert { 1.0 } else { 0.0 }, 1.0),
+            ],
+        );
+    }
+    let none = [Vec4::ONE, Vec4::new(0.0, 1.0, 0.0, 1.0)];
+    let mut set = |owner: Entity, rmp: [Vec4; 2]| {
+        for e in std::iter::once(owner).chain(children.iter_descendants(owner)) {
+            let Ok(handle) = handles.get(e) else { continue };
+            if materials.get(&handle.0).is_some_and(|m| m.params.rmp != rmp)
+                && let Some(mut m) = materials.get_mut(&handle.0)
+            {
+                m.params.rmp = rmp;
+            }
+        }
+    };
+    for (&owner, &rmp) in &wanted {
+        set(owner, rmp);
+        commands.entity(owner).insert(RemoteOn);
+    }
+    for owner in &marked {
+        if !wanted.contains_key(&owner) {
+            set(owner, none);
+            commands.entity(owner).remove::<RemoteOn>();
+        }
+    }
+}
+
+/// PARAGON_VFX_SKIP="smoke,glow" leaves the emitters of those node names out, to see which of an effect's
+/// emitters a difference from the game comes from.
+fn skipped_emitter(name: &str) -> bool {
+    static SKIP: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    SKIP.get_or_init(|| {
+        std::env::var("PARAGON_VFX_SKIP")
+            .map(|v| {
+                v.split(',')
+                    .map(|s| s.trim().to_ascii_lowercase())
+                    .filter(|s| !s.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default()
+    })
+    .iter()
+    .any(|s| s.eq_ignore_ascii_case(name))
 }
 
 fn empty_mesh() -> Mesh {

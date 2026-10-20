@@ -2071,6 +2071,12 @@ pub fn spawn_level(
                     ChildOf(room_entity),
                 ))
                 .id();
+            // The engine's .rml loop has no filter on the model's kind (0x005CEA80): any placed model whose
+            // hierarchy has emitters plays them (vfx.rs skips the rest).
+            commands.entity(placed_entity).insert(crate::vfx::RoomEffect {
+                model: placed.file.clone(),
+                scale: placed.scale,
+            });
 
             let placed_matrix = room_matrix
                 * Mat4::from_scale_rotation_translation(

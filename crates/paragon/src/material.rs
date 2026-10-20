@@ -706,6 +706,9 @@ pub struct DaoCharacterParams {
     /// mml_fEmotionsMapWeight, the eight weights a face animation writes (face.rs); they weigh the emotion maps,
     /// which the face port does not sample yet (its emotion masks are black), so they change nothing drawn.
     pub emotions: [Vec4; 2],
+    /// mml_vRMPSettings, the remote material of an effect on the figure (vfx.rs): (tint x the effect's tint, the
+    /// effect's tint.w), then (alpha, fresnel falloff, inverted fresnel, 1). Alpha 0 is none.
+    pub rmp: [Vec4; 2],
 }
 
 impl Default for DaoCharacterParams {
@@ -737,6 +740,8 @@ impl Default for DaoCharacterParams {
             scatter: Vec4::new(1.0, 0.2, 0.2, 0.2),
             face: Vec4::new(2.22, 1.0, 0.0, 0.0),
             emotions: [Vec4::ZERO; 2],
+            // The provider's values with no remote material (0x004F8F50).
+            rmp: [Vec4::ONE, Vec4::new(0.0, 1.0, 0.0, 1.0)],
         }
     }
 }

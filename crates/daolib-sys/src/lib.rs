@@ -947,6 +947,13 @@ pub mod ffi {
         pub fn dl_effect_parse(data: *const u8, len: usize) -> *mut Effect;
         pub fn dl_effect_free(effect: *mut Effect);
         pub fn dl_effect_presimulate_time(effect: *const Effect) -> f32;
+        pub fn dl_effect_remote_material(
+            effect: *const Effect,
+            tint: *mut f32,
+            falloff: *mut f32,
+            invert: *mut i32,
+            alpha: *mut f32,
+        ) -> i32;
         pub fn dl_effect_item_count(effect: *const Effect) -> u32;
         pub fn dl_effect_item_at(effect: *const Effect, item: u32, out: *mut dl_effect_item) -> i32;
         pub fn dl_effect_item_name(effect: *const Effect, item: u32) -> *const c_char;

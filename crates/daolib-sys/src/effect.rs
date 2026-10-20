@@ -202,8 +202,20 @@ pub struct EffectItem {
 pub struct Effect {
     /// MMHEmitterPresimulateTime, seconds.
     pub presimulate_time: f32,
+    /// The remote material it lays on what it is a crust of, where the model has one.
+    pub remote_material: Option<RemoteMaterial>,
     /// In the model's node order, each before its children.
     pub items: Vec<EffectItem>,
+}
+
+/// An effect model's remote material (MMHRemoteMaterialTint, FresnelFalloff, InvertFresnel, Alpha; the decal is
+/// White.dds in every one of the game's models that has one).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RemoteMaterial {
+    pub tint: [f32; 4],
+    pub falloff: f32,
+    pub invert: bool,
+    pub alpha: f32,
 }
 
 impl Effect {
@@ -215,8 +227,20 @@ impl Effect {
         let items = (0..unsafe { ffi::dl_effect_item_count(raw) })
             .map(|i| item_of(raw, i))
             .collect();
+        let remote_material = {
+            let (mut tint, mut falloff, mut invert, mut alpha) = ([0.0f32; 4], 0.0f32, 0i32, 0.0f32);
+            (unsafe { ffi::dl_effect_remote_material(raw, tint.as_mut_ptr(), &mut falloff, &mut invert, &mut alpha) }
+                != 0)
+                .then_some(RemoteMaterial {
+                    tint,
+                    falloff,
+                    invert: invert != 0,
+                    alpha,
+                })
+        };
         let effect = Self {
             presimulate_time: unsafe { ffi::dl_effect_presimulate_time(raw) },
+            remote_material,
             items,
         };
         unsafe { ffi::dl_effect_free(raw) };
