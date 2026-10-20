@@ -235,7 +235,7 @@ fn deltas(clips: &Clips, part: &Part) -> Vec<(Entity, Quat)> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn look_at(
+pub(crate) fn look_at(
     time: Res<Time>,
     world: Res<ScriptWorld>,
     mut creatures: Query<(&ScriptObject, &Transform, &mut LookAt)>,

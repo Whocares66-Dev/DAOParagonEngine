@@ -20,6 +20,8 @@ pub use sound::{
     AreaSound, Codec, Fev, FevDefinition, FevEntry, FevEnvelope, FevEvent, FevInstance, FevLayer, FevParameter, Fsb,
     FsbSample, MusicRegion,
 };
+mod face;
+pub use face::{Face, FaceActor, FaceBone, FaceSet};
 mod effect;
 pub use effect::{
     AgeKey, ClipEvent, Effect, EffectExport, EffectItem, EffectLight, EffectRow, Emitter, SpawnVolume, clip_events,
@@ -109,6 +111,19 @@ pub mod ffi {
     pub type Gff4 = Opaque;
     pub type Grid = Opaque;
     pub type Clip = Opaque;
+    pub type FaceSet = Opaque;
+    pub type FaceActor = Opaque;
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default)]
+    pub struct dl_face_bone {
+        pub position: [f32; 3],
+        pub rotation: [f32; 4],
+        pub scale: [f32; 3],
+        pub rotation_delta: [f32; 4],
+        pub node_rotation: [f32; 4],
+        pub position_delta: [f32; 3],
+    }
     pub type Gff3 = Opaque;
     pub type Area = Opaque;
     pub type Character = Opaque;
@@ -708,6 +723,24 @@ pub mod ffi {
         pub fn dl_morph_node_float_count(morph: *const Morph, at: u32) -> u32;
         pub fn dl_morph_node_float_name(morph: *const Morph, at: u32, i: u32) -> *const c_char;
         pub fn dl_morph_node_float(morph: *const Morph, at: u32, i: u32) -> f32;
+
+        pub fn dl_face_set_parse(data: *const u8, len: usize) -> *mut FaceSet;
+        pub fn dl_face_set_free(set: *mut FaceSet);
+        pub fn dl_face_set_anim_count(set: *const FaceSet) -> u32;
+        pub fn dl_face_set_anim_name(set: *const FaceSet, anim: u32) -> *const c_char;
+        pub fn dl_face_set_anim_end(set: *const FaceSet, anim: u32) -> f32;
+        pub fn dl_face_actor_parse(data: *const u8, len: usize) -> *mut FaceActor;
+        pub fn dl_face_actor_free(actor: *mut FaceActor);
+        pub fn dl_face_actor_bone_count(actor: *const FaceActor) -> u32;
+        pub fn dl_face_actor_bone_name(actor: *const FaceActor, bone: u32) -> *const c_char;
+        pub fn dl_face_evaluate(
+            actor: *const FaceActor,
+            set: *const FaceSet,
+            anim: u32,
+            time: f32,
+            bones: *mut dl_face_bone,
+            emotions: *mut f32,
+        ) -> i32;
 
         pub fn dl_gff4_parse(data: *const u8, len: usize) -> *mut Gff4;
         pub fn dl_gff4_free(gff: *mut Gff4);

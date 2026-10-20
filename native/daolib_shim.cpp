@@ -17,6 +17,7 @@
 #include "dao/core/Dds.h"
 #include "dao/core/Effect.h"
 #include "dao/core/Erf.h"
+#include "dao/core/FaceFx.h"
 #include "dao/core/Fev.h"
 #include "dao/core/Fsb.h"
 #include "dao/core/GdaFile.h"
@@ -50,6 +51,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -589,6 +591,19 @@ struct dl_clip
 {
     core::clip::Clip clip;
     std::vector<std::string> nodes, whats;
+};
+
+struct dl_face_set
+{
+    core::facefx::AnimSet set;
+    std::vector<const core::facefx::Anim *> anims;
+    std::vector<std::string> names;
+};
+
+struct dl_face_actor
+{
+    core::facefx::Actor actor;
+    std::vector<std::string> names;
 };
 
 struct dl_effect
@@ -2172,6 +2187,108 @@ extern "C"
             times[i] = keys[i].time;
             std::memcpy(values + i * 4, keys[i].value.data(), sizeof(float) * 4);
         }
+        return 1;
+    }
+
+    // -- Faces (FaceFX)
+
+    dl_face_set *dl_face_set_parse(const uint8_t *data, size_t len)
+    {
+        return Guard([&]() -> dl_face_set * {
+            auto set = core::facefx::ReadAnimSet(std::as_bytes(std::span(data, len)));
+            if (!set)
+            {
+                Fail("not a FaceFX animation set");
+                return nullptr;
+            }
+            auto out = std::make_unique<dl_face_set>();
+            out->set = std::move(*set);
+            for (const auto &group : out->set.groups)
+                for (const auto &anim : group.anims)
+                {
+                    out->anims.push_back(&anim);
+                    out->names.push_back(anim.name);
+                }
+            return out.release();
+        });
+    }
+
+    void dl_face_set_free(dl_face_set *set)
+    {
+        delete set;
+    }
+
+    uint32_t dl_face_set_anim_count(const dl_face_set *set)
+    {
+        return static_cast<uint32_t>(set->anims.size());
+    }
+
+    const char *dl_face_set_anim_name(const dl_face_set *set, uint32_t anim)
+    {
+        return anim < set->names.size() ? set->names[anim].c_str() : "";
+    }
+
+    float dl_face_set_anim_end(const dl_face_set *set, uint32_t anim)
+    {
+        return anim < set->anims.size() ? set->anims[anim]->EndTime() : 0.0f;
+    }
+
+    dl_face_actor *dl_face_actor_parse(const uint8_t *data, size_t len)
+    {
+        return Guard([&]() -> dl_face_actor * {
+            auto actor = core::facefx::ReadActor(std::as_bytes(std::span(data, len)));
+            if (!actor)
+            {
+                Fail("not a FaceFX actor");
+                return nullptr;
+            }
+            auto out = std::make_unique<dl_face_actor>();
+            out->actor = std::move(*actor);
+            for (const auto &bone : out->actor.bones)
+                out->names.push_back(bone.reference.name);
+            return out.release();
+        });
+    }
+
+    void dl_face_actor_free(dl_face_actor *actor)
+    {
+        delete actor;
+    }
+
+    uint32_t dl_face_actor_bone_count(const dl_face_actor *actor)
+    {
+        return static_cast<uint32_t>(actor->actor.bones.size());
+    }
+
+    const char *dl_face_actor_bone_name(const dl_face_actor *actor, uint32_t bone)
+    {
+        return bone < actor->names.size() ? actor->names[bone].c_str() : "";
+    }
+
+    int dl_face_evaluate(const dl_face_actor *actor, const dl_face_set *set, uint32_t anim, float time,
+                         dl_face_bone *bones, float *emotions)
+    {
+        if (anim >= set->anims.size())
+            return 0;
+        const auto state = core::facefx::Evaluate(actor->actor, *set->anims[anim], time);
+        const auto quaternion = [](const std::array<float, 4> &wxyz, float *out)
+        {
+            out[0] = wxyz[1];
+            out[1] = wxyz[2];
+            out[2] = wxyz[3];
+            out[3] = wxyz[0];
+        };
+        for (std::size_t i = 0; i < state.bones.size() && i < actor->actor.bones.size(); ++i)
+        {
+            const auto &b = state.bones[i];
+            std::memcpy(bones[i].position, b.position.data(), sizeof(float) * 3);
+            quaternion(b.rotation, bones[i].rotation);
+            std::memcpy(bones[i].scale, b.scale.data(), sizeof(float) * 3);
+            quaternion(b.rotationDelta, bones[i].rotation_delta);
+            std::memcpy(bones[i].node_rotation, b.nodeRotation.data(), sizeof(float) * 4);
+            std::memcpy(bones[i].position_delta, b.positionDelta.data(), sizeof(float) * 3);
+        }
+        std::memcpy(emotions, state.emotionWeights.data(), sizeof(float) * 8);
         return 1;
     }
 

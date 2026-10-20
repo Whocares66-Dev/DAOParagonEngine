@@ -267,6 +267,8 @@ pub enum VoiceSlot {
 pub struct Speak {
     pub slot: VoiceSlot,
     pub clip: VoiceClip,
+    /// The script object that speaks it, whose face moves with it (face.rs), where it has one.
+    pub speaker: Option<u32>,
 }
 
 /// Stops the voice of a slot.

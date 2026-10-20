@@ -65,6 +65,7 @@ struct DaoCharacter {
     head: vec4<f32>,
     scatter: vec4<f32>,
     face: vec4<f32>,
+    emotions: array<vec4<f32>, 2>,
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> material: DaoCharacter;

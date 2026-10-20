@@ -50,8 +50,29 @@ pub struct FaceHead {
 }
 
 /// Gives each face material its head bone's place, in Bevy's space, as the frame draws it.
-fn face_heads(faces: Query<&FaceHead>, places: Query<&GlobalTransform>, mut materials: ResMut<Assets<DaoCharacter>>) {
-    for face in &faces {
+fn face_heads(
+    faces: Query<(Entity, &FaceHead)>,
+    places: Query<&GlobalTransform>,
+    parents: Query<&ChildOf>,
+    playing: Query<&crate::face::FacePlay>,
+    mut materials: ResMut<Assets<DaoCharacter>>,
+) {
+    for (entity, face) in &faces {
+        // The weights of the face animation playing on the creature this face belongs to.
+        let weights = std::iter::successors(Some(entity), |e| parents.get(*e).ok().map(ChildOf::parent))
+            .find_map(|e| playing.get(e).ok())
+            .map_or([0.0; 8], crate::face::FacePlay::emotions);
+        let emotions = [
+            Vec4::new(weights[0], weights[1], weights[2], weights[3]),
+            Vec4::new(weights[4], weights[5], weights[6], weights[7]),
+        ];
+        if materials
+            .get(&face.material)
+            .is_some_and(|m| m.params.emotions != emotions)
+            && let Some(mut m) = materials.get_mut(&face.material)
+        {
+            m.params.emotions = emotions;
+        }
         let Ok(place) = places.get(face.head) else { continue };
         let head = place.translation().extend(1.0);
         if materials.get(&face.material).is_some_and(|m| m.params.head != head)
@@ -682,6 +703,9 @@ pub struct DaoCharacterParams {
     pub scatter: Vec4,
     /// x g_fRimPower, y g_fBaseMultiplier.
     pub face: Vec4,
+    /// mml_fEmotionsMapWeight, the eight weights a face animation writes (face.rs); they weigh the emotion maps,
+    /// which the face port does not sample yet (its emotion masks are black), so they change nothing drawn.
+    pub emotions: [Vec4; 2],
 }
 
 impl Default for DaoCharacterParams {
@@ -712,6 +736,7 @@ impl Default for DaoCharacterParams {
             // 2026-10-19).
             scatter: Vec4::new(1.0, 0.2, 0.2, 0.2),
             face: Vec4::new(2.22, 1.0, 0.0, 0.0),
+            emotions: [Vec4::ZERO; 2],
         }
     }
 }

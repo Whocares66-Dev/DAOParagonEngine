@@ -238,6 +238,7 @@ fn script_requests(
                     speak.write(Speak {
                         slot: crate::audio::VoiceSlot::Bark(entity),
                         clip,
+                        speaker: Some(creature),
                     });
                 } else {
                     debug!("sound set: object {creature} entry {entry}: no line");

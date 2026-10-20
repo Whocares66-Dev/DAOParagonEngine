@@ -20,6 +20,7 @@ mod creature_sound;
 mod cutscene;
 mod dialogue;
 mod doors;
+mod face;
 mod follow;
 mod frame;
 mod gamesound;
@@ -289,6 +290,7 @@ fn main() -> AppExit {
     .add_plugins((
         hud::HudPlugin,
         video::VideoPlugin,
+        face::FacePlugin,
         loadscreen::LoadScreenPlugin,
         shadow::SunShadowPlugin,
         tilt::TiltPlugin,

@@ -86,6 +86,8 @@ const CAMERA_FOV: u8 = 13;
 const POSITION: u8 = 17;
 const ORIENTATION: u8 = 18;
 const SPEAK_LINE: u8 = 23;
+/// ActionAnimateFace (vtable 0xB232E0, update 0x007CE9A0): a FaceFX animation by name on the actor, for the action's span.
+const ANIMATE_FACE: u8 = 44;
 const JUMP_TO_PLACE: u8 = 25;
 const JUMP_TO_CAMERA: u8 = 24;
 const SKIP_MARKER: u8 = 47;
@@ -183,7 +185,7 @@ pub struct Playing {
     /// host took them: a movie's request, a line's voice bank and string reference.
     started: std::collections::HashSet<(usize, usize)>,
     movie_requests: Vec<crate::video::Request>,
-    voice_requests: Vec<(String, u32)>,
+    voice_requests: Vec<(String, u32, Option<u32>)>,
 }
 
 /// An actor as played: what draws it, and its place as of t.
@@ -405,7 +407,9 @@ impl Playing {
                         });
                     }
                 } else if x.text != u32::MAX && !x.vo_bank.is_empty() {
-                    self.voice_requests.push((x.vo_bank.clone(), x.text));
+                    // Its speaker, whose face moves with the line (face.rs): the actor's bound creature.
+                    self.voice_requests
+                        .push((x.vo_bank.clone(), x.text, self.actors[a].object));
                 }
             }
         }
@@ -1329,6 +1333,7 @@ fn advance(
     mut movies: ResMut<crate::video::Movies>,
     voices: Res<crate::audio::Voices>,
     mut speak: MessageWriter<crate::audio::Speak>,
+    faces: Query<&crate::face::FacePlay>,
 ) {
     let Some(playing) = cutscenes.playing.as_mut() else {
         return;
@@ -1344,12 +1349,13 @@ fn advance(
         movies.push(request);
     }
     let female = crate::dialogue::hero_female(&world);
-    for (bank, text) in playing.voice_requests.drain(..) {
+    for (bank, text, speaker) in playing.voice_requests.drain(..) {
         if let Some(clip) = voices.voice(&bank, text, female) {
             info!("cutscene {}: voice {} at {:.2} s", playing.name, clip.name, playing.t);
             speak.write(crate::audio::Speak {
                 slot: crate::audio::VoiceSlot::Cutscene,
                 clip,
+                speaker,
             });
         }
     }
@@ -1365,6 +1371,23 @@ fn advance(
         }
         if let Some(q) = acted.orientation {
             at.rotation = q;
+        }
+        // A face animation the cut plays by name (ActionAnimateFace), for its span; a voice's face (face.rs) is left.
+        let asked = playing.cut.actors[i]
+            .actions
+            .iter()
+            .find(|x| x.kind_type == ANIMATE_FACE && live(x, playing.t));
+        match (asked, faces.get(entity)) {
+            (Some(x), Err(_)) => {
+                let began = time.elapsed_secs() - (playing.t - x.start);
+                if let Some(face) = crate::face::named(&install.0, &x.animation, began) {
+                    commands.entity(entity).try_insert(face);
+                }
+            }
+            (None, Ok(face)) if face.is_cut() => {
+                commands.entity(entity).try_remove::<crate::face::FacePlay>();
+            }
+            _ => {}
         }
         let Some(mut player) = player else { continue };
         if acted.clips.is_empty() && acted.pose.is_none() {

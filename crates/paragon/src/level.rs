@@ -2321,6 +2321,9 @@ struct Assembly {
     /// vertices at rest (Morrigan's eyes, 7 mm off, sank behind her lids when only the pose had
     /// them).
     offsets: HashMap<String, Vec3>,
+    /// The head parts' own nodes by name in lower case (a jaw, the lips and lids the body does not have):
+    /// the bones the face's animation moves (face.rs).
+    face_bones: HashMap<String, Entity>,
 }
 
 /// A model's node tree spawned under `parent`, skinned where its mesh nodes use bones: each such
@@ -2416,6 +2419,9 @@ fn spawn_model_tree(
         // A node a clip can drive: its target by its name in lower case, as the clips name nodes.
         if skeleton && let Some(player) = animated_by {
             entity.insert((crate::anim::target_of(&node.name), bevy::animation::AnimatedBy(player)));
+        }
+        if assembly.head_part {
+            assembly.face_bones.insert(key.clone(), entity.id());
         }
         if skeleton {
             assembly.translations.insert(key.clone(), posed.translation);
@@ -2546,6 +2552,8 @@ struct Creature {
     style: Option<&'static str>,
     /// The bones its look-at turns (lookat.rs), by name in lower case.
     look_bones: HashMap<String, Entity>,
+    /// Its face's animation: the actor its head names and the bones that actor moves (face.rs).
+    face: Option<crate::face::FaceRig>,
 }
 
 /// A creature spawned under `parent`: a template (`<file>.utc`) assembled from its parts
@@ -3073,6 +3081,9 @@ impl Drawing<'_, '_, '_, '_> {
             placed.at.x.to_bits() ^ placed.at.y.to_bits().rotate_left(13),
         ) {
             self.commands.entity(entity).insert(look);
+        }
+        if let Some(face) = built.face.clone() {
+            self.commands.entity(entity).insert(face);
         }
         // Its batches are the scripts' (creature_core, rules_core, sys_ambient_h's
         // Ambient_DoSomething), given as commands; the clips above are its pattern's.
@@ -3626,6 +3637,11 @@ fn spawn_creature(
     if !wielded.is_empty() {
         commands.entity(parent).insert(Weapons(wielded));
     }
+    let face = {
+        let mut all = assembly.bones.clone();
+        all.extend(assembly.face_bones.iter().map(|(k, v)| (k.clone(), *v)));
+        crate::face::rig(loader.install, &models, &all)
+    };
     Creature {
         models,
         appearance,
@@ -3637,6 +3653,7 @@ fn spawn_creature(
             .iter()
             .filter_map(|n| assembly.bones.get(*n).map(|e| ((*n).to_owned(), *e)))
             .collect(),
+        face,
     }
 }
 
@@ -4420,6 +4437,9 @@ pub fn spawn_character(
             .and_then(|a| crate::lookat::make(&install.0, a, built.gender, &built.look_bones, 0x4A31_77C5))
         {
             commands.entity(walker).insert(look);
+        }
+        if let Some(face) = built.face.clone() {
+            commands.entity(walker).insert(face);
         }
     }
     info!(

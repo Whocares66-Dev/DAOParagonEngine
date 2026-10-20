@@ -722,6 +722,7 @@ fn start(
                 speak.write(Speak {
                     slot: VoiceSlot::Bark(bark.id()),
                     clip,
+                    speaker: Some(speaker),
                 });
             }
             continue;
@@ -986,6 +987,7 @@ fn voice_line(
             speak.write(Speak {
                 slot: VoiceSlot::Conversation,
                 clip,
+                speaker: line(&playing.conversation, playing.line).map(|l| speaker_of(&world, playing.owner, l)),
             });
         }
         None => {
@@ -1109,6 +1111,7 @@ fn bark_on(
                     speak.write(Speak {
                         slot: VoiceSlot::Bark(entity),
                         clip,
+                        speaker: Some(bark.speaker),
                     });
                 }
                 text.0 = talks.text(l.text);

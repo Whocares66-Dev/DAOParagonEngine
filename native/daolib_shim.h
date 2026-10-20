@@ -361,6 +361,41 @@ extern "C"
     // Writes a channel's keys: key_count times, and key_count values of four floats.
     int dl_clip_keys(const dl_clip *clip, uint32_t channel, float *times, float *values);
 
+    // -- A face (FaceFX, core's facefx::, DAOLib #206): a line's animation set (.fxe) and an actor (.fxa: the
+    // bones the face moves and the face graph). The engine plays a line's animation on the actor's bones.
+
+    typedef struct dl_face_set dl_face_set;
+    typedef struct dl_face_actor dl_face_actor;
+
+    // A bone's transform after the face graph: the hand-over the engine gives its node (the turn from the
+    // reference as x, y, z, w, and the move from it as the engine hands it to the node), and the transform itself.
+    typedef struct dl_face_bone
+    {
+        float position[3];
+        float rotation[4]; // x, y, z, w
+        float scale[3];
+        float rotation_delta[4]; // x, y, z, w: the turn from the reference
+        float node_rotation[4];  // x, y, z, w: that turn as the engine hands it to the node
+        float position_delta[3];
+    } dl_face_bone;
+
+    dl_face_set *dl_face_set_parse(const uint8_t *data, size_t len);
+    void dl_face_set_free(dl_face_set *set);
+    // The animations of all the set's groups, in order.
+    uint32_t dl_face_set_anim_count(const dl_face_set *set);
+    const char *dl_face_set_anim_name(const dl_face_set *set, uint32_t anim);
+    // The latest key's time over the animation's curves, seconds.
+    float dl_face_set_anim_end(const dl_face_set *set, uint32_t anim);
+
+    dl_face_actor *dl_face_actor_parse(const uint8_t *data, size_t len);
+    void dl_face_actor_free(dl_face_actor *actor);
+    uint32_t dl_face_actor_bone_count(const dl_face_actor *actor);
+    const char *dl_face_actor_bone_name(const dl_face_actor *actor, uint32_t bone); // as the file names it
+    // The face at a time of an animation: writes bone_count transforms to `bones` and the eight emotion weights
+    // (mml_fEmotionsMapWeight) to `emotions`. 0 for an animation the set does not have.
+    int dl_face_evaluate(const dl_face_actor *actor, const dl_face_set *set, uint32_t anim, float time,
+                         dl_face_bone *bones, float *emotions);
+
     // -- A template (.utc, .uti: GFF3, core's gff3::File), its fields by a path of labels:
     // "Appearance Data/HeadMorph", "Equip_ItemList[1]/TemplateResRef". A stopgap, as the generic
     // GFF4 access is, until core resolves a character's parts itself (asked of lib-agent).
