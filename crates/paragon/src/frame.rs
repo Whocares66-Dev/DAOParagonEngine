@@ -44,6 +44,7 @@ pub struct FramePlugin;
 impl Plugin for FramePlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "shaders/dao_frame.wesl");
+        embedded_asset!(app, "shaders/dao_dof.wesl");
         app.add_plugins((
             ExtractComponentPlugin::<GameFrameEffects>::default(),
             UniformComponentPlugin::<GameFrameEffects>::default(),
