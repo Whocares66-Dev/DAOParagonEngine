@@ -2409,6 +2409,21 @@ pub fn variable(world: &mut World, movie: &str, path: &str) -> String {
         )
 }
 
+/// A method of an object in a movie called, for a test (the remote control's `gui` action `invoke`).
+#[cfg_attr(not(feature = "remote"), allow(dead_code))] // the remote control's (remote.rs)
+pub fn invoke(world: &mut World, movie: &str, object: &str, method: &str, args: &[ExternalValue]) -> String {
+    let mut movies = world.non_send_mut::<Movies>();
+    movies
+        .0
+        .iter_mut()
+        .find(|m| m.name == movie)
+        .and_then(|m| m.gui.as_mut())
+        .map_or_else(
+            || "(no such movie)".to_owned(),
+            |gui| format!("{:?}", gui.invoke(object, method, args)),
+        )
+}
+
 /// A variable of a movie set by its path, for a test (the remote control's `gui` action `set`): a number, a bool or a string.
 #[cfg_attr(not(feature = "remote"), allow(dead_code))] // the remote control's (remote.rs)
 pub fn set_variable(world: &mut World, movie: &str, path: &str, value: ExternalValue) -> bool {

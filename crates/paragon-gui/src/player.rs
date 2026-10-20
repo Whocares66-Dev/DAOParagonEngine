@@ -146,6 +146,9 @@ struct External(Rc<Shared>);
 
 impl ExternalInterfaceProvider for External {
     fn call_method(&self, _context: &mut ruffle_core::context::UpdateContext<'_>, name: &str, args: &[Value]) -> Value {
+        if std::env::var_os("PARAGON_GUI_DEBUG").is_some() && !name.starts_with("dao") {
+            eprintln!("gui external {name} {args:?}");
+        }
         // The bridge's own question: the last fscommand's answer.
         if name == bridge::RETVAL {
             return marked(self.0.retval.borrow_mut().take().unwrap_or(Value::Null));

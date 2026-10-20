@@ -8,6 +8,12 @@
 //   - Scaleform's Mouse extensions: Mouse.LEFT, RIGHT and MIDDLE, Mouse.getTopMostEntity, and the engine's own mouse
 //     events (a button number, +4 for a double click) sent to the listeners.
 
+// The script runs once per movie. A movie whose scene is a frame label (the options screen's tabs) goes back to its first frame
+// on a tab revisited, and this script with it: the wrappers below would wrap themselves (ExternalInterface.call calling itself,
+// until the stack runs out and the calling function stops silently: a tab revisited came back half set up).
+if(_global.daoBridge != true)
+{
+_global.daoBridge = true;
 // What the host answers an empty (or blank) string with arrives from Ruffle as the string "null" in a movie of SWF 8 or
 // below (it does as Flash Player does), where the engine's own answer is the empty string: the host marks such an answer
 // with a leading character 1, which is taken off here, in every movie's calls.
@@ -263,3 +269,4 @@ MovieClipLoader.prototype.loadClip = function(url, target)
    }
    return nativeLoadClip.call(this, url, target);
 };
+}

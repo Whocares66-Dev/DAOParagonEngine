@@ -1216,6 +1216,24 @@ fn gui(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         };
         return Ok(json!({ "set": crate::gui::set_variable(world, &movie, &path, value) }));
     }
+    if action == "invoke" {
+        let text = |name: &str| param(&params, name).and_then(Value::as_str).unwrap_or("").to_owned();
+        let args: Vec<paragon_gui::player::ExternalValue> = param(&params, "args")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .map(|v| match v {
+                        Value::Bool(b) => paragon_gui::player::ExternalValue::Bool(*b),
+                        Value::Number(n) => paragon_gui::player::ExternalValue::Number(n.as_f64().unwrap_or(0.0)),
+                        Value::String(t) => paragon_gui::player::ExternalValue::String(t.clone()),
+                        _ => paragon_gui::player::ExternalValue::Null,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let value = crate::gui::invoke(world, &text("movie"), &text("object"), &text("method"), &args);
+        return Ok(json!({ "value": value }));
+    }
     if action == "send" {
         let text = param(&params, "text").and_then(Value::as_str).unwrap_or("").to_owned();
         crate::gui::send(world, &text);
