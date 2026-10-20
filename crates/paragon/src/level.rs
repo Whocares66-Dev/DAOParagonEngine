@@ -2076,6 +2076,7 @@ pub fn spawn_level(
             commands.entity(placed_entity).insert(crate::vfx::RoomEffect {
                 model: placed.file.clone(),
                 scale: placed.scale,
+                params: placed.user_params.clone(),
             });
 
             let placed_matrix = room_matrix

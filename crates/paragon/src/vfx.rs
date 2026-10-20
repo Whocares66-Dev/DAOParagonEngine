@@ -83,6 +83,9 @@ pub struct ModelEffect(pub String);
 pub struct RoomEffect {
     pub model: String,
     pub scale: f32,
+    /// The record's user params (EnvModelUserParamList): the emitters that name one take its value as their
+    /// colour (lib-agent-2's flames note, 0x005413E0: mml_vUserColorMultiplier).
+    pub params: Vec<(String, [f32; 4])>,
 }
 
 /// A projectile arrived (scripting.rs), as `CProjectile`'s states 3 and 4 run it (0x007E6C60,
@@ -896,6 +899,17 @@ fn start_effects(
         // The placement's scale is on the owner's transform, so the nodes' places follow it; the sprites' sizes
         // take it as the object's own (twice, as read).
         effect.scale = room.scale;
+        for sim in &mut effect.emitters {
+            let name = &effect.asset.effect.items[sim.item]
+                .emitter
+                .as_ref()
+                .map(|e| e.user_param_name.clone());
+            if let Some(name) = name.as_ref().filter(|n| !n.is_empty())
+                && let Some((_, value)) = room.params.iter().find(|(n, _)| n.eq_ignore_ascii_case(name))
+            {
+                sim.live.colour *= Vec4::from_array(*value);
+            }
+        }
         effect.held = true;
         if effect.asset.phases[DURATION].is_some() {
             effect.phase = DURATION;
