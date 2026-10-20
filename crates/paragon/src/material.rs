@@ -683,7 +683,7 @@ pub struct DaoCharacterParams {
     pub light_color: [Vec4; 4],
     /// x: 0 Ch1ArmTnt, 1 Ch1NoTnt, 2 a colour baked in its own family's way (an eye's: convert.rs),
     /// lit as Ch1NoTnt; 3 HairAlpha's hair cards (Hair0.psh); 4 Face.mat's skin, its colour baked
-    /// and lit by Face0.psh; y 1 where cut out below half the
+    /// and lit by Face0.psh; 5 Ch1 (LerpedTint), its four mask channels lerping to their tints; y 1 where cut out below half the
     /// texture's alpha.
     pub variant: Vec4,
     pub irradiance: [Vec4; 12],
@@ -815,12 +815,16 @@ impl Material for DaoCharacter {
 }
 
 /// Which of the game's character shaders draws a pixel shader (in lower case): 0 Ch1ArmTnt,
-/// 1 Ch1NoTnt, each also as its Ch1Alph twin, which differs only in taking the decal's alpha
+/// 1 Ch1NoTnt, 5 Ch1 (LerpedTint: helmets, weapons), each also as its Ch1Alph twin, which differs only in taking the decal's alpha
 /// times the opacity as its alpha (Ch1AlphArmTnt.psh against Ch1ArmTnt.psh), blended.
 pub fn character_variant(pixel_shader: &str) -> Option<u8> {
     match pixel_shader {
         "ch1armtnt.psh" | "ch1alpharmtnt.psh" => Some(0),
         "ch1notnt.psh" | "ch1alphnotnt.psh" => Some(1),
+        // Weapon1 (Weapon.mat) is Ch1 with a heraldry texture under the albedo (lerped to it by its alpha, the
+        // highlight by the same) and an emissive mask added to the lit colour (weapon1.psh.asm lines 188-196);
+        // neither is bound here, so it draws as Ch1 does with none: a staff's glow or a shield's arms are left out.
+        "ch1.psh" | "ch1alph.psh" | "weapon1.psh" => Some(5),
         _ => None,
     }
 }

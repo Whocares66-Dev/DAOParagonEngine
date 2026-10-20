@@ -1,7 +1,7 @@
-// The game's character shaders, Character.mat's ArmourSkinTint and NoTint semantics: Char1.vsh
-// with Ch1ArmTnt.psh or Ch1NoTnt.psh, ported from the listings elgara-agent's
+// The game's character shaders, Character.mat's ArmourSkinTint, NoTint and LerpedTint semantics: Char1.vsh
+// with Ch1ArmTnt.psh, Ch1NoTnt.psh or Ch1.psh, ported from the listings elgara-agent's
 // tools/shader_hlsl.py makes of the game's own (DAOElgaraShaders build/scratch/materials/listings,
-// char1.vsh.asm, ch1armtnt.psh.asm, ch1notnt.psh.asm; read 2026-10-17). Bevy's own vertex stage
+// char1.vsh.asm, ch1armtnt.psh.asm, ch1notnt.psh.asm, read 2026-10-17; ch1.psh.asm, read 2026-10-20). Bevy's own vertex stage
 // skins the mesh; what Char1.vsh hands the pixel shader is worked out here per pixel:
 //
 // - the ambient (COLOR1): the room probe's irradiance, n^T M n for each of three 4x4 matrices of
@@ -360,6 +360,18 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let s = tint.rgb * tm[1].rgb;                           // r5
         let tinted_highlight = tm[3].rgb * s.r + tm[5].rgb * s.g + tm[7].rgb * s.b;
         highlight_of = mix(mask.rgb, tinted_highlight, s.r + s.g + s.b);
+    } else if (material.variant.x > 4.5) {
+        // Ch1 (LerpedTint; ch1.psh.asm lines 219-232): the mask's alpha is a fourth tint like the others (C8, C9),
+        // its colour put in the texture's place by the four channels' sum rather than multiplying it as
+        // Ch1ArmTnt's skin does: the helmets' and weapons' metal (DAOLib dev/CHARACTERS.md, "Skin on a body part").
+        let tm = material.tint_mask;
+        let tint = textureSample(tint_texture, tint_sampler, in.uv);
+        let w = tint * tm[0];                                   // r6
+        let tinted = tm[2].rgb * w.r + tm[4].rgb * w.g + tm[6].rgb * w.b + tm[8].rgb * w.a;
+        colour_of = mix(decal.rgb, tinted, w.r + w.g + w.b + w.a);
+        let s = tint * tm[1];                                   // r5
+        let tinted_highlight = tm[3].rgb * s.r + tm[5].rgb * s.g + tm[7].rgb * s.b + tm[9].rgb * s.a;
+        highlight_of = mix(mask.rgb, tinted_highlight, s.r + s.g + s.b + s.a);
     }
 
     // The room probe's cube, by the reflection of the eye about the normal in the level's axes (z
@@ -372,7 +384,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let reflection = textureSampleLevel(reflection_texture, reflection_sampler, r_game, lod).rgb * material.misc.y;
     let total_specular = specular * 3.0 + reflection;
     var colour = (ambient + diffuse) * colour_of + total_specular * highlight_of * falloff;
-    if (material.variant.x > 3.5) {
+    if (material.variant.x > 3.5 && material.variant.x < 4.5) {
         // Face0.psh: the diffuse's alpha is the highlight's strength.
         // The roughness: sat((1 - sat(mask.r)) c35.y + mask.r c35.x), the emotion masks black, with
         // g_vSpecularExponents[2] = (0.1, 0.15): the tint mask's red along 0.15 to 0.1.

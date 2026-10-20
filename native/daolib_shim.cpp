@@ -3755,6 +3755,16 @@ extern "C"
         return 1;
     }
 
+    int dl_character_helmet_item(const dl_character *character, int32_t *material, int32_t *tint_override)
+    {
+        const auto &item = character->character.head.helmetItem;
+        if (!item)
+            return 0;
+        *material = item->material;
+        *tint_override = item->tintOverride;
+        return 1;
+    }
+
     int dl_character_weapon_item(const dl_character *character, uint32_t at, int32_t *material,
                                  int32_t *tint_override)
     {
