@@ -512,6 +512,13 @@ impl Playing {
                 if x.start - NEAR > t {
                     continue;
                 }
+                // A stage camera jump (category 10, run after the tracks) that has stopped is not run
+                // again: the camera actor's own tracks, run each frame, take the pose back (seen in
+                // the game: bhm400_irving line 191's cut jumps to a camera for its first second,
+                // then the camera follows its tracks' pose, the speaker in profile, to the line's end).
+                if x.kind_type == JUMP_TO_CAMERA && t > x.stop + NEAR {
+                    continue;
+                }
                 // An action that has stopped was last stepped at its stop.
                 let at = t.min(x.stop);
                 match x.kind_type {
@@ -1626,6 +1633,52 @@ mod tests {
             camera_tag(&camera(false, false, "cam1_2_1"), &file, &cut, None),
             "cam1_2_1"
         );
+    }
+
+    #[test]
+    fn a_stage_camera_jump_that_has_stopped_leaves_the_camera_to_its_tracks() {
+        // bhm400_irving line 191: a JumpToCamera for the first second, then the camera actor's own
+        // tracks (here the base, the origin) for the rest of the line, as the game shows it.
+        let camera = daolib_sys::StageCamera {
+            tag: "cam".into(),
+            position: [5.0, 0.0, 0.0],
+            orientation: [0.0, 0.0, 0.0, 1.0],
+            fov: 45.0,
+            looking_from: String::new(),
+            looking_at: String::new(),
+            looking_at_second: String::new(),
+            looking_at_type: 0,
+        };
+        let action = |kind: u8, start: f32, stop: f32, tag: &str| CutsceneAction {
+            kind_type: kind,
+            start,
+            stop,
+            tag: tag.into(),
+            ..default()
+        };
+        let actor = CutsceneActor {
+            id: 1,
+            actions: vec![
+                action(POSITION, 0.0, 9999.0, ""),
+                action(JUMP_TO_CAMERA, 0.0, 1.0, "cam"),
+            ],
+            ..default()
+        };
+        let cut = Cutscene {
+            actors: vec![actor],
+            ..default()
+        };
+        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
+        playing.stage_file = Some(daolib_sys::Stage {
+            places: vec![],
+            cameras: vec![camera],
+        });
+        playing.t = 0.5;
+        playing.pose_all();
+        assert_eq!(playing.actors[0].position, Some(Vec3::new(5.0, 0.0, 0.0)));
+        playing.t = 2.0;
+        playing.pose_all();
+        assert_eq!(playing.actors[0].position, Some(Vec3::ZERO));
     }
 
     #[test]

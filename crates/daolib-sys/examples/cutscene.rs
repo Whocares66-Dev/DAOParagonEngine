@@ -33,6 +33,7 @@ fn main() {
         "{:.2} s at {} fps, tree {:?}, stage {:?}, area {:?}, end script {:?}",
         cut.run_time, cut.fps, cut.blend_tree, cut.stage, cut.area, cut.end_script
     );
+    println!("henchman tag {:?}", cut.henchman_tag);
     let verbose = std::env::var_os("CUT_CURVES").is_some();
     for a in &cut.actors {
         println!(
@@ -61,6 +62,12 @@ fn main() {
                 if !v.is_empty() {
                     extra.push_str(&format!(" {k} {v:?}"));
                 }
+            }
+            if x.stage_camera_default {
+                extra.push_str(" [default camera]");
+            }
+            if x.stage_camera_henchman {
+                extra.push_str(" [henchman camera]");
             }
             if x.actor >= 0 {
                 extra.push_str(&format!(" actor {}", x.actor));
