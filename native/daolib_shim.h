@@ -190,6 +190,10 @@ extern "C"
     uint32_t dl_room_model_count(const dl_room *room);
     int dl_room_model(const dl_room *room, uint32_t model, dl_placed *out);
     const char *dl_room_model_file(const dl_room *room, uint32_t model); // no extension
+    // A placed model's user params (core's level::Placed::userParams, DAOLib #212): the values its
+    // emitters take by name, as "fire" = (1, 1, 1, 1), in the file's order. Null past the last.
+    uint32_t dl_room_model_param_count(const dl_room *room, uint32_t model);
+    const char *dl_room_model_param(const dl_room *room, uint32_t model, uint32_t param, float value[4]);
     const char *dl_room_part_name(const dl_room *room, uint32_t model, uint32_t part);
     const char *dl_room_part_atlas(const dl_room *room, uint32_t model, uint32_t part);
     // u and v offset, u and v scale into the atlas.

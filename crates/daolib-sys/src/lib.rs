@@ -311,6 +311,8 @@ pub mod ffi {
         pub fn dl_room_model_count(room: *const Room) -> u32;
         pub fn dl_room_model(room: *const Room, model: u32, out: *mut dl_placed) -> i32;
         pub fn dl_room_model_file(room: *const Room, model: u32) -> *const c_char;
+        pub fn dl_room_model_param_count(room: *const Room, model: u32) -> u32;
+        pub fn dl_room_model_param(room: *const Room, model: u32, param: u32, value: *mut f32) -> *const c_char;
         pub fn dl_room_part_name(room: *const Room, model: u32, part: u32) -> *const c_char;
         pub fn dl_room_part_atlas(room: *const Room, model: u32, part: u32) -> *const c_char;
         pub fn dl_room_part_offset_scale(room: *const Room, model: u32, part: u32, out: *mut f32) -> i32;
@@ -1272,6 +1274,9 @@ pub struct Placed {
     pub turn: [f32; 4],
     pub scale: f32,
     pub parts: Vec<LightmapPart>,
+    /// The values its emitters take by name (core's level::Placed::userParams, DAOLib #212), as
+    /// "fire" = (1, 1, 1, 1), in the file's order; a name not given is (0, 0, 0, 1).
+    pub user_params: Vec<(String, [f32; 4])>,
 }
 
 /// A SpeedTree tree or grass placed in a room (core's level::PlacedTree, DAOLib #182), in the
@@ -1335,12 +1340,20 @@ impl Room {
                         }
                     })
                     .collect();
+                let user_params = (0..unsafe { ffi::dl_room_model_param_count(self.0, m) })
+                    .map(|i| {
+                        let mut value = [0f32, 0., 0., 1.];
+                        let name = text(unsafe { ffi::dl_room_model_param(self.0, m, i, value.as_mut_ptr()) });
+                        (name, value)
+                    })
+                    .collect();
                 Placed {
                     file: text(unsafe { ffi::dl_room_model_file(self.0, m) }),
                     at: raw.at,
                     turn: raw.turn,
                     scale: raw.scale,
                     parts,
+                    user_params,
                 }
             })
             .collect()

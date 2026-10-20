@@ -304,6 +304,7 @@ struct dl_room
     };
     std::vector<std::string> files;
     std::vector<std::vector<PartText>> parts;
+    std::vector<std::vector<std::string>> paramNames; // each placed model's user params' names
 };
 
 struct dl_mao
@@ -1096,6 +1097,9 @@ extern "C"
                 auto &parts = out->parts.emplace_back();
                 for (const auto &part : placed.parts)
                     parts.push_back({Utf8(part.part), Utf8(part.atlas)});
+                auto &names = out->paramNames.emplace_back();
+                for (const auto &param : placed.userParams)
+                    names.push_back(Utf8(param.name));
             }
             return out.release();
         });
@@ -1133,6 +1137,20 @@ extern "C"
         out->scale = placed.scale;
         out->part_count = static_cast<uint32_t>(placed.parts.size());
         return 1;
+    }
+
+    uint32_t dl_room_model_param_count(const dl_room *room, uint32_t model)
+    {
+        return model < room->room.models.size() ? static_cast<uint32_t>(room->room.models[model].userParams.size())
+                                                : 0;
+    }
+
+    const char *dl_room_model_param(const dl_room *room, uint32_t model, uint32_t param, float value[4])
+    {
+        if (model >= room->room.models.size() || param >= room->room.models[model].userParams.size())
+            return nullptr;
+        std::memcpy(value, room->room.models[model].userParams[param].value.data(), 4 * sizeof(float));
+        return room->paramNames[model][param].c_str();
     }
 
     const char *dl_room_model_file(const dl_room *room, uint32_t model)

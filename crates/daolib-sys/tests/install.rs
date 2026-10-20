@@ -674,3 +674,31 @@ fn kept_tables_and_lists_answer_alike_from_threads() {
         }
     });
 }
+
+/// A placed model's user params (DAOLib #212): the tower's second floor's (lak304d) fire bowls give their emitters "fire" = (1, 1, 1, 1),
+/// without which the fire's colour is the default (0, 0, 0, 1) and draws black (DAOLib dev/EFFECTS.md, "An effect a
+/// level places").
+#[test]
+fn the_towers_fire_bowls_give_their_fire() {
+    let Some(game) = game() else { return };
+    let cache = std::env::temp_dir().join("paragon-index");
+    let index = Index::build(&game, None, Some(&cache)).expect("index");
+    let rooms: Vec<String> = index
+        .names()
+        .filter(|n| n.starts_with("lak304d") && n.ends_with(".rml"))
+        .collect();
+    let mut bowls = 0;
+    for name in &rooms {
+        let room = Room::parse(&index.read(name).expect("room")).expect("parse room");
+        for placed in room.models().iter().filter(|p| p.file == "fxe_fire_small_p") {
+            assert_eq!(
+                placed.user_params,
+                vec![("fire".to_string(), [1.0, 1.0, 1.0, 1.0])],
+                "{name}"
+            );
+            bowls += 1;
+        }
+    }
+    println!("{bowls} fire bowls in {} rooms", rooms.len());
+    assert!(bowls > 0);
+}
