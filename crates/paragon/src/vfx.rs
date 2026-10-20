@@ -2281,8 +2281,9 @@ fn fill(
 /// extent by the time the fills read it: the corners P -/+ A -/+ B (0x00550BBB) on unit axes make a sprite's full
 /// edge key x multiplier x size x S squared as the file gives the key, a ribbon's full width key y x multiplier x
 /// size. elgara-agent's captures of the unmodified game agree (the Fade fire's FireTall 3.46 x 1.73 m and Glow 3.75
-/// x 2.75 m, the tower candle's glow 0.19 x 0.15 m and ribbons 0.035 to 0.025 m). The same walk halves a second key
-/// vector (+0x250) when the blueprint's +0x210 is set, not read further.
+/// x 2.75 m, the tower candle's glow 0.19 x 0.15 m and ribbons 0.035 to 0.025 m). The post-load's second call
+/// (0x00561E9F) halves the splat's own age map (+0x250, core's Splat::ageMap) when its width (+0x210,
+/// MMHNodeEmitSplatParamsWidth) is above 0: to be halved too when splats (the blood pools) are drawn.
 fn halve_age_map_scales(effect: &mut Effect) {
     for emitter in effect.items.iter_mut().filter_map(|i| i.emitter.as_mut()) {
         for key in &mut emitter.age_map {
