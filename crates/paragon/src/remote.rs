@@ -301,10 +301,32 @@ fn camera(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     if param(&params, "position").is_some() {
         world.resource_mut::<crate::camera::GameCamera>().on = false;
     }
-    let mut cameras =
-        world.query_filtered::<(&mut Transform, Option<&mut FreeCameraState>), With<crate::render_path::PathCamera>>();
-    let Some((mut at, state)) = cameras.iter_mut(world).next() else {
+    let mut cameras = world.query_filtered::<
+        (&mut Transform, &mut Projection, Option<&mut FreeCameraState>),
+        With<crate::render_path::PathCamera>,
+    >();
+    let Some((mut at, mut projection, state)) = cameras.iter_mut(world).next() else {
         return Err(bad("no camera"));
+    };
+    // The vertical field of view, in degrees: as given, else where a position is given PARAGON_FOV or
+    // the game's 60, so a placed camera never keeps the explore or a cut's camera's (#84).
+    let fov = param(&params, "fov")
+        .and_then(Value::as_f64)
+        .map(|f| f as f32)
+        .or_else(|| {
+            param(&params, "position").is_some().then(|| {
+                std::env::var("PARAGON_FOV")
+                    .ok()
+                    .and_then(|s| s.parse::<f32>().ok())
+                    .unwrap_or(60.0)
+            })
+        });
+    if let (Some(fov), Projection::Perspective(p)) = (fov, projection.as_mut()) {
+        p.fov = fov.to_radians();
+    }
+    let fov_now = match projection.as_ref() {
+        Projection::Perspective(p) => Some(p.fov.to_degrees()),
+        _ => None,
     };
     if let (Some(p), Some(t)) = (float3(param(&params, "position")), float3(param(&params, "target"))) {
         *at = Transform::from_translation(bevy_space(p)).looking_at(bevy_space(t), Vec3::Y);
@@ -318,6 +340,7 @@ fn camera(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     Ok(json!({
         "position": game_space(at.translation),
         "forward": game_space(*forward),
+        "fov": fov_now,
     }))
 }
 
