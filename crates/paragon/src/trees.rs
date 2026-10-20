@@ -42,6 +42,10 @@ fn cache_dir() -> PathBuf {
     std::env::temp_dir().join("paragon-trees")
 }
 
+/// The alpha reference of a tree's fronds and leaves at full detail, 84 of 255 (the model's +0x4C, set in
+/// the SpeedTree model's constructor); it rises toward 1 as the tree goes to its billboard.
+const OPAQUE_ALPHA: f32 = 84.0 / 255.0;
+
 /// What the baker makes, by revision: a change to what it writes (the format, or the calls it makes
 /// before the DLL computes) makes new cache entries.
 const BAKE_REVISION: &[u8] = b"PTRE2";
@@ -549,15 +553,13 @@ pub fn spawn(
             meshes.push((TreePart::Branch, assets.meshes.add(mesh), 0.0));
         }
         if let Some(mesh) = indexed_mesh(&tree.fronds) {
-            // The alpha test value as the DLL gives it (0.2 for the Fade's grass).
-            meshes.push((
-                TreePart::Frond,
-                assets.meshes.add(mesh),
-                tree.fronds.alpha_test.max(0.01),
-            ));
+            // The alpha reference the engine sets at full detail: the model's opaque alpha, 84 of 255
+            // (GetLodValues, DAOLib dev/TREES.md), not the DLL's own alpha test value (0.2 for the
+            // Fade's grass): SPT_Fronds.sta's "alpha ref ... changing this dynamically in code".
+            meshes.push((TreePart::Frond, assets.meshes.add(mesh), OPAQUE_ALPHA));
         }
         if let Some(mesh) = leaf_mesh(tree) {
-            meshes.push((TreePart::Leaf, assets.meshes.add(mesh), 0.2));
+            meshes.push((TreePart::Leaf, assets.meshes.add(mesh), OPAQUE_ALPHA));
         }
         if let Some(billboard) = &tree.billboard {
             // The alpha test's floor as the billboards fade in (84 of 255, the vsh's c149.x).

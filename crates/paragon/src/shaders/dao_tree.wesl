@@ -168,7 +168,7 @@ fn sun_shadow(p: vec3<f32>, normal: vec3<f32>, frag: vec2<f32>) -> f32 {
 }
 
 @fragment
-fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     @if(VISIBILITY_RANGE_DITHER)
     {
         bevy_pbr::render::pbr_functions::visibility_range_dither(in.clip_position, in.visibility_range_dither);
@@ -186,10 +186,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) front: bool) -> @location(0
     }
     let sun = select(vec3<f32>(0.0), material.sun_color.rgb, material.sun_direction.w > 0.0);
     let l = -material.sun_direction.xyz;                                       // g_vLightDir
-    var geometric = normalize(in.world_normal);
-    if (!front) {
-        geometric = -geometric; // fronds and cards are seen from both sides
-    }
+    // The geometric normal as the vertex shader gives it, whichever side is seen: none of the listings reads
+    // the face (no vFace register), so a frond or card seen from behind is lit as from the front.
+    let geometric = normalize(in.world_normal);
     var lit: vec3<f32>;
     var kept: f32;
     if (part == 3u) {
