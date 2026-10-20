@@ -18,6 +18,9 @@ struct GameFrameEffects {
     fade: vec4<f32>,  // BlurStrength, the application's time in seconds, 1 where da_fade runs
     book: vec4<f32>,  // how far da_blurdesaturate has faded in (x)
     book_rows: array<vec4<f32>, 3>, // HSLMatrixFade's colour matrix, offset in w
+    dof_a: vec4<f32>, // da_dof's (dof.rs), read by dao_dof.wesl
+    dof_b: vec4<f32>,
+    dof_c: vec4<f32>, // x 1 where da_dof ran: the frame's alpha is then its blend's
     debug: vec4<f32>,
 };
 
@@ -42,7 +45,9 @@ fn out(c: vec3<f32>) -> vec4<f32> {
 // brightness and contrast, point-sampled into the half-size LightMask; the 8-bit target clamps.
 @fragment
 fn bloom_mask(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
-    let c = vec4<f32>(frame_at(in.uv, point_sampler), 1.0);
+    // The alpha is the frame's where da_dof ran (its blend leaves 1 - a + a^2: FRAME_EFFECTS.md), else 1.
+    let alpha = select(1.0, textureSample(source, point_sampler, in.uv).a, effects.dof_c.x > 0.0);
+    let c = vec4<f32>(frame_at(in.uv, point_sampler), alpha);
     return saturate(c * (dot(c.rgb, LUMA) + effects.bloom.x) * (1.0 + effects.bloom.y));
 }
 

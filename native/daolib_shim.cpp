@@ -188,6 +188,7 @@ struct dl_cutscene
     struct ActionText
     {
         std::string kind, animation, voBank, sound, tag, lookAt, effect, movie;
+        std::vector<std::string> parameters; // AFBE: each parameter's name
     };
     struct ActorText
     {
@@ -213,8 +214,12 @@ static dl_cutscene *CutsceneHandle(core::cutscene::Cutscene cutscene)
         dl_cutscene::ActorText text{Utf8(actor.name), Utf8(actor.model), Utf8(actor.creature), Utf8(actor.mappingTag),
                                     {}};
         for (const auto &a : actor.actions)
+        {
             text.actions.push_back({a.kind, Utf8(a.animation), Utf8(a.voBank), Utf8(a.sound), Utf8(a.tag),
-                                    Utf8(a.lookAt), Utf8(a.effect), Utf8(a.movie)});
+                                    Utf8(a.lookAt), Utf8(a.effect), Utf8(a.movie), {}});
+            for (const auto &p : a.parameters)
+                text.actions.back().parameters.push_back(Utf8(p.name));
+        }
         out->actors.push_back(std::move(text));
     }
     return out.release();
@@ -3245,6 +3250,24 @@ extern "C"
         out->stage_camera_default = a->stageCameraDefault ? 1 : 0;
         out->stage_camera_henchman = a->stageCameraHenchman ? 1 : 0;
         return 1;
+    }
+
+    uint32_t dl_cutscene_action_parameter_count(const dl_cutscene *cutscene, uint32_t actor, uint32_t action)
+    {
+        const auto *a = ActionOf(cutscene, actor, action);
+        return a == nullptr ? 0 : static_cast<uint32_t>(a->parameters.size());
+    }
+
+    const char *dl_cutscene_action_parameter(const dl_cutscene *cutscene, uint32_t actor, uint32_t action, uint32_t at,
+                                             float *value, int32_t *curve, int32_t *vector)
+    {
+        const auto *a = ActionOf(cutscene, actor, action);
+        if (a == nullptr || at >= a->parameters.size())
+            return nullptr;
+        *value = a->parameters[at].value;
+        *curve = a->parameters[at].curve;
+        *vector = a->parameters[at].vector;
+        return cutscene->actors[actor].actions[action].parameters[at].c_str();
     }
 
     uint32_t dl_cutscene_curve(const dl_cutscene *cutscene, uint32_t actor, uint32_t action, uint32_t curve,

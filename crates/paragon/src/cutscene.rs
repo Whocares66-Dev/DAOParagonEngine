@@ -92,6 +92,7 @@ const JUMP_TO_PLACE: u8 = 25;
 const JUMP_TO_CAMERA: u8 = 24;
 const SKIP_MARKER: u8 = 47;
 const PLAY_MOVIE: u8 = 42;
+const FRAME_BUFFER_EFFECT: u8 = 19;
 /// EVENT_TYPE_CREATURE_ENTERS_DIALOGUE, sent to the module for each creature bound.
 const ENTERS_DIALOGUE: i32 = 86;
 
@@ -118,9 +119,12 @@ impl Plugin for CutscenePlugin {
             )
             .add_systems(
                 PostUpdate,
-                drive_camera
-                    .after(crate::camera::place)
-                    .before(TransformSystems::Propagate),
+                (
+                    drive_camera
+                        .after(crate::camera::place)
+                        .before(TransformSystems::Propagate),
+                    drive_dof,
+                ),
             );
     }
 }
@@ -179,6 +183,8 @@ pub struct Playing {
     /// The camera as of t: where, turned how (the game's frame), and its field of view in degrees
     /// as the cut gives it.
     camera: Option<(Vec3, Quat, f32)>,
+    /// The depth of field of the AFBE da_dof action live at t (the latest started), its curves sampled.
+    dof: Option<crate::dof::Dof>,
     /// The line whose subtitle shows (a string reference).
     subtitle: Option<u32>,
     /// The movies (APBM) and spoken lines (ASLN) started, by actor and action, and those started since the
@@ -371,6 +377,7 @@ impl Playing {
             froze: Vec::new(),
             henchman: None,
             camera: None,
+            dof: None,
             subtitle: None,
             started: Default::default(),
             movie_requests: Vec::new(),
@@ -507,6 +514,8 @@ impl Playing {
         let mut camera_from = f32::NEG_INFINITY;
         let mut line = None;
         let mut line_from = f32::NEG_INFINITY;
+        let mut dof = None;
+        let mut dof_from = f32::NEG_INFINITY;
         for (actor, acted) in self.cut.actors.iter().zip(&mut self.actors) {
             for x in &actor.actions {
                 if x.start - NEAR > t {
@@ -597,6 +606,14 @@ impl Playing {
                         camera_from = x.start;
                         camera_id = u32::try_from(x.actor).ok();
                     }
+                    // A frame buffer effect (AFBE) runs from its start to its stop; da_dof's parameters are its
+                    // curves, named (core's EffectParameter), the latest action started the one that holds.
+                    FRAME_BUFFER_EFFECT if x.effect == "da_dof" && t <= x.stop && x.start >= dof_from => {
+                        dof_from = x.start;
+                        dof = Some(crate::dof::Dof::of_parameters(&x.parameters, |curve| {
+                            sample(x, curve, at)
+                        }));
+                    }
                     SPEAK_LINE if x.start >= line_from => {
                         line_from = x.start;
                         line = (x.text != u32::MAX).then_some(x.text);
@@ -606,6 +623,7 @@ impl Playing {
             }
         }
         self.subtitle = line;
+        self.dof = dof;
         self.camera = camera_id.and_then(|id| {
             let at = self.cut.actors.iter().position(|a| a.id == id)?;
             let acted = &self.actors[at];
@@ -1572,6 +1590,18 @@ fn drive_camera(
             p.fov = (fov / aspect).to_radians();
         }
         *camera = Transform::from_translation(bevy(eye)).looking_to(forward, up);
+    }
+}
+
+/// The depth of field a cut's da_dof action gives (AFBE), on the vanilla camera's frame effects; none outside one.
+fn drive_dof(cutscenes: Res<Cutscenes>, mut effects: Query<&mut crate::frame::GameFrameEffects>) {
+    let dof = cutscenes.playing.as_ref().and_then(|p| p.dof);
+    for mut effects in &mut effects {
+        match dof {
+            Some(dof) => dof.apply(&mut effects),
+            None if effects.dof_c.x != 0.0 => effects.dof_c.x = 0.0,
+            None => {}
+        }
     }
 }
 

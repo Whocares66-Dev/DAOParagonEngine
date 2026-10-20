@@ -19,6 +19,7 @@ use paragon_convert as convert;
 mod creature_sound;
 mod cutscene;
 mod dialogue;
+mod dof;
 mod doors;
 mod face;
 mod follow;
@@ -77,6 +78,7 @@ mod walkgrid;
 use bevy::camera::Exposure;
 use bevy::camera_controller::free_camera::{FreeCamera, FreeCameraPlugin};
 use bevy::prelude::*;
+use bevy::render::render_resource::TextureUsages;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use daolib_sys::{Index, Materials};
 use level::{Install, LevelBounds, LevelName, MaterialDefinitions};
@@ -441,7 +443,11 @@ fn spawn_camera(mut commands: Commands, bounds: Res<LevelBounds>) {
         }
     };
     commands.spawn((
-        Camera3d::default(),
+        // The depth buffer is read after the main pass by da_dof (dof.rs).
+        Camera3d {
+            depth_texture_usages: (TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING).into(),
+            ..default()
+        },
         // Exposure 1 (1 cd per m2 is 1.0): the game's lightmaps and colours mean what they say. The
         // rest of the camera is the render path's (render_path.rs).
         Exposure {

@@ -86,6 +86,12 @@ fn main() {
                 x.start_offset,
                 x.curves.len()
             );
+            for p in &x.parameters {
+                println!(
+                    "      parameter {:?} value {} curve {:?} element {:?}",
+                    p.name, p.value, p.curve, p.vector
+                );
+            }
             if verbose {
                 for c in &x.curves {
                     let v: Vec<String> = c

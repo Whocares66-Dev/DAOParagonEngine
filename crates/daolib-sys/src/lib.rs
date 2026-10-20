@@ -509,6 +509,16 @@ pub mod ffi {
         pub fn dl_cutscene_henchman_tag(cutscene: *const Cutscene) -> *const c_char;
         pub fn dl_cutscene_actor_at(cutscene: *const Cutscene, at: u32, out: *mut CutsceneActor) -> i32;
         pub fn dl_cutscene_action_at(cutscene: *const Cutscene, actor: u32, at: u32, out: *mut CutsceneAction) -> i32;
+        pub fn dl_cutscene_action_parameter_count(cutscene: *const Cutscene, actor: u32, action: u32) -> u32;
+        pub fn dl_cutscene_action_parameter(
+            cutscene: *const Cutscene,
+            actor: u32,
+            action: u32,
+            at: u32,
+            value: *mut f32,
+            curve: *mut i32,
+            vector: *mut i32,
+        ) -> *const c_char;
         pub fn dl_cutscene_curve(cutscene: *const Cutscene, actor: u32, action: u32, curve: u32, base: *mut f32)
         -> u32;
         pub fn dl_cutscene_curve_vertex(
@@ -2779,6 +2789,19 @@ pub struct CutsceneAction {
     pub stage_camera_default: bool,
     /// AJSC: the camera is the default camera of the henchman's first place (5571; first).
     pub stage_camera_henchman: bool,
+    /// AFBE: the effect's parameters, each with the curve that moves it.
+    pub parameters: Vec<EffectParameter>,
+}
+
+/// An AFBE action's effect parameter: its name, its own value, and the action's curve that moves it.
+#[derive(Clone, Debug, Default)]
+pub struct EffectParameter {
+    pub name: String,
+    pub value: f32,
+    /// The action's curve; None for none.
+    pub curve: Option<usize>,
+    /// The element of a vector parameter.
+    pub vector: Option<usize>,
 }
 
 /// A curve of an action: its base (its value with no vertices) and its vertices on the cutscene's
@@ -2934,6 +2957,20 @@ fn cutscene_action(raw: *const ffi::Cutscene, actor: u32, at: u32) -> Option<Cut
         movie: text(g.movie),
         stage_camera_default: g.stage_camera_default != 0,
         stage_camera_henchman: g.stage_camera_henchman != 0,
+        parameters: (0..unsafe { ffi::dl_cutscene_action_parameter_count(raw, actor, at) })
+            .filter_map(|p| {
+                let (mut value, mut curve, mut vector) = (0.0, -1, -1);
+                let name = unsafe {
+                    ffi::dl_cutscene_action_parameter(raw, actor, at, p, &mut value, &mut curve, &mut vector)
+                };
+                (!name.is_null()).then(|| EffectParameter {
+                    name: text(name),
+                    value,
+                    curve: usize::try_from(curve).ok(),
+                    vector: usize::try_from(vector).ok(),
+                })
+            })
+            .collect(),
     })
 }
 

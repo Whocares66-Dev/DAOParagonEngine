@@ -679,6 +679,11 @@ extern "C"
         uint8_t stage_camera_default, stage_camera_henchman;
     } dl_cutscene_action;
     int dl_cutscene_action_at(const dl_cutscene *cutscene, uint32_t actor, uint32_t at, dl_cutscene_action *out);
+    // An AFBE action's effect parameters (core's EffectParameter): name, its own value, and the action's curve
+    // that moves it (-1 for none) with the element of a vector parameter (-1 for none).
+    uint32_t dl_cutscene_action_parameter_count(const dl_cutscene *cutscene, uint32_t actor, uint32_t action);
+    const char *dl_cutscene_action_parameter(const dl_cutscene *cutscene, uint32_t actor, uint32_t action, uint32_t at,
+                                             float *value, int32_t *curve, int32_t *vector);
     // One of an action's curves: its base (the value with no vertices) and how many vertices; each
     // vertex's (time, value), and the transition after it to the next (type 0 a 2-D Bezier, 1
     // linear, 2 step; the Bezier's controls absolute (time, value) points).

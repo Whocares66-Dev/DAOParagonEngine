@@ -1,7 +1,7 @@
-//! The game's frame effects before its grade, for the vanilla path (#32): da_bloom and da_fade as
+//! The game's frame effects before its grade, for the vanilla path (#32): da_dof, da_bloom and da_fade as
 //! the engine runs them at the frame's end (lib-agent-2's reading, DAOLib dev/FRAME_EFFECTS.md),
-//! in their layers' order: da_bloom and da_fade (10, the tie in the .arl's order), then the grade
-//! (da_hsvmatrix, 20; grade.rs). Each reads the frame as the one before left it, as the game's
+//! in their layers' order: da_dof (5, dof.rs, only where a cutscene switches it on), da_bloom and da_fade (10, the tie
+//! in the .arl's order), then the grade (da_hsvmatrix, 20; grade.rs). Each reads the frame as the one before left it, as the game's
 //! copy to BackBufferCopy after every effect gives it.
 //!
 //! - da_bloom: the frame's light mask into a half-size target, blurred along x into a second and
@@ -11,7 +11,7 @@
 //!
 //! Each effect's values are its .arl's (the level's layout), clamped to their ranges in the
 //! effect's .ffx.xml as 0x0045DDE0 does: only da_fade's BlurStrength's (-20 to 20) is known.
-//! Not yet: the effects' minlod against the detail setting (every effect runs), da_dof.
+//! Not yet: the effects' minlod against the detail setting (every effect runs).
 
 use crate::grade::GameGrade;
 use bevy::asset::embedded_asset;
@@ -34,7 +34,7 @@ use bevy::render::render_resource::{
 };
 use bevy::render::renderer::{RenderContext, RenderDevice, ViewQuery};
 use bevy::render::texture::{CachedTexture, GpuImage, TextureCache};
-use bevy::render::view::ViewTarget;
+use bevy::render::view::{ViewDepthStencilTexture, ViewTarget};
 use bevy::render::{Render, RenderApp, RenderStartup, RenderSystems};
 use bevy::shader::Shader;
 use std::collections::HashMap;
@@ -50,17 +50,17 @@ impl Plugin for FramePlugin {
             ExtractResourcePlugin::<FadeMasks>::default(),
         ))
         .add_systems(Startup, load_masks)
-        .add_systems(Update, keep_time);
+        .add_systems(Update, (keep_time, keep_near));
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
             return;
         };
         render_app
-            .add_systems(RenderStartup, init_pipelines)
+            .add_systems(RenderStartup, (init_pipelines, crate::dof::init_pipelines))
             .add_systems(
                 Render,
                 (
-                    prepare_pipelines.in_set(RenderSystems::Prepare),
-                    prepare_targets.in_set(RenderSystems::PrepareResources),
+                    (prepare_pipelines, crate::dof::prepare_pipelines).in_set(RenderSystems::Prepare),
+                    (prepare_targets, crate::dof::prepare_targets).in_set(RenderSystems::PrepareResources),
                 ),
             )
             .add_systems(
@@ -86,6 +86,11 @@ pub struct GameFrameEffects {
     pub book: Vec4,
     /// HSLMatrixFade's colour matrix (HSLMatrix.vsh's rows, offset in w) at saturation 0.5, brightness 1, contrast 1, hue 1.
     pub book_rows: [Vec4; 3],
+    /// da_dof (dof.rs): FocusDistance, FocalRadius, NearFade and FarFade; WeightBlur, ArtifactBlur, MaxBlur and
+    /// RenderBlurRadius; and x 1 where it runs, y the camera's near plane, z the focal plane the distance is clamped to.
+    pub dof_a: Vec4,
+    pub dof_b: Vec4,
+    pub dof_c: Vec4,
     /// Debug (PARAGON_FRAME_STAGE): x 0 the effects as the game runs them, 1 without da_bloom, 2 the LightMask after
     /// the mask pass shown in place of the frame, 3 the LightMask after the second blur, 4 the bloom's added term.
     pub debug: Vec4,
@@ -168,6 +173,17 @@ fn keep_time(time: Res<Time>, mut cameras: Query<(&mut GameFrameEffects, Option<
         effects.debug.x = stage;
         if let (true, Some(mut grade)) = (no_grade, grade) {
             *grade = GameGrade::default();
+        }
+    }
+}
+
+/// The camera's near plane, which turns the depth buffer's depth into a distance (dof.rs).
+fn keep_near(mut cameras: Query<(&mut GameFrameEffects, &Projection)>) {
+    for (mut effects, projection) in &mut cameras {
+        if let Projection::Perspective(p) = projection
+            && effects.dof_c.y != p.near
+        {
+            effects.dof_c.y = p.near;
         }
     }
 }
@@ -312,15 +328,18 @@ fn frame_effects(
         &GameFrameEffects,
         &DynamicUniformIndex<GameFrameEffects>,
         &HalfTargets,
+        &crate::dof::DofTargets,
+        &ViewDepthStencilTexture,
     )>,
     pipelines: Res<FramePipelines>,
+    dof_pipelines: Res<crate::dof::DofPipelines>,
     cache: Res<PipelineCache>,
     uniforms: Res<ComponentUniforms<GameFrameEffects>>,
     images: Res<RenderAssets<GpuImage>>,
     masks: Option<Res<FadeMasks>>,
     mut ctx: RenderContext,
 ) {
-    let (target, effects, index, half) = view.into_inner();
+    let (target, effects, index, half, dof_targets, depth) = view.into_inner();
     let Some(binding) = uniforms.uniforms().binding() else {
         return;
     };
@@ -357,6 +376,21 @@ fn frame_effects(
         pass.set_bind_group(0, &group, &[index.index()]);
         pass.draw(0..3, 0..1);
     };
+
+    // da_dof, layer 5: ahead of the bloom and the fade, which read what it blended (its alpha with it).
+    let dof = effects.dof_c.x > 0.0;
+    if dof && let Some(depth) = crate::dof::depth_view(depth) {
+        crate::dof::run(
+            &mut ctx,
+            &dof_pipelines,
+            &cache,
+            target,
+            dof_targets,
+            &depth,
+            &binding,
+            index.index(),
+        );
+    }
 
     let stage = effects.debug.x as i32;
     if effects.bloom.w > 0.0
