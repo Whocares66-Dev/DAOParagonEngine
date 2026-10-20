@@ -232,17 +232,23 @@ fn placeable_patches(
     }
 }
 
-/// Where `user` walks to to use a placeable (`WalkGrid::use_spot`): its patch for its state, its facing turned as the
-/// stamp is, the push from the user's PersonalSpace, the template's InteractRadius and a door's extra (0.25: DAOLib
-/// dev/PLACEABLES.md (a), 0x0074DFB0). A placeable with no patch for its state has a circle of 4 times the user's
-/// PersonalSpace for the rectangle (read in the same note; the spot on the line from the user is inferred to be that
-/// radius and the push out). None where no spot is free (`COMMAND_FAILED_NO_SPACE_IN_MELEE_RING`, -5).
+/// Where `user` walks to to use a placeable: its melee-ring spot (`WalkGrid::use_spot`, 0x0074F240 over 0x0074DFB0,
+/// DAOLib dev/PLACEABLES.md (a)), from its patch for its state, its facing turned as the stamp is, the user's
+/// PersonalSpace, the template's InteractRadius and, for a door, its extra and its line of sight to each spot (the
+/// level's collision `ground`, `Ground::placeable_clear`; none where the area has no collision). A placeable with no patch
+/// for its state has a circle of 4 times the user's PersonalSpace for the rectangle (read at 0x0074F240: the user
+/// within that radius stays, else the spot is on the line from the centre to the user at that radius), the one spot
+/// then tried (free, and seen for a door), then GetSafeLocation about the centre to 1.5 m + PersonalSpace +
+/// InteractRadius (the patch's half diagonal, which sets this reach, is 0 with no patch). None where no spot is
+/// found (`COMMAND_FAILED_NO_SPACE_IN_MELEE_RING`, -5).
 pub fn use_spot(
     install: &daolib_sys::Index,
     grid: &crate::walkgrid::WalkGrid,
     target: &paragon_script::Object,
-    user: Vec2,
+    ground: Option<&crate::ground::Ground>,
+    user: Vec3,
     personal_space: f32,
+    skip_free: bool,
 ) -> Option<Vec2> {
     let template = install
         .read(&format!("{}.utp", target.resref))
@@ -256,26 +262,52 @@ pub fn use_spot(
     let door = install
         .table_number("placeable_types.gda", target.appearance, "BaseType")
         .is_ok_and(|b| b as i32 == 1);
-    let push = personal_space + interact + if door { 0.25 } else { 0.0 };
+    let ring = crate::walkgrid::UseRing {
+        personal_space,
+        interact,
+        door,
+        skip_free,
+    };
     let at = Vec2::new(target.position[0], target.position[1]);
     let turn = target.facing.to_radians();
     let facing = Vec2::new(-turn.sin(), turn.cos());
     let state = target.state.get(paragon_script::PLACEABLE_STATE).copied().unwrap_or(0);
     let mover = crate::walkgrid::Mover::default();
+    // Combat::LineOfSight (0x0067C750) from a spot to the placeable: the user's eye over the spot's ground height (the
+    // walk grid's cell height, 0x0073DE20) to the placeable's place. The user's eye is the head bone's height (1.75
+    // with none, 0x006A1A30); the placeable's aim point, its model's node 1 added to its place (0x0074D580), is its
+    // place alone here (inferred: the node is not read).
+    let sees = |p: Vec2| {
+        let Some(ground) = ground else { return true };
+        let (row, column) = grid.cell_of(p);
+        let from = [p.x, p.y, grid.height(row, column) + paragon_script::EYE_HEIGHT];
+        ground.placeable_clear(from, target.position, target.id)
+    };
     let patch = patches_of(install, target.appearance)
         .and_then(|p| usize::try_from(state).ok().and_then(|i| p.get(i).cloned()));
+    let user_at = user.truncate();
     match patch {
-        Some(patch) => grid.use_spot(&patch, at, facing, user, push, mover),
+        Some(patch) => grid.use_spot(
+            &patch,
+            at,
+            facing,
+            user_at,
+            user.z - target.position[2],
+            ring,
+            mover,
+            &sees,
+        ),
         None => {
-            let away = (user - at).normalize_or_zero();
-            let spot = at + away * (4.0 * personal_space + push);
-            [
-                spot,
-                at + facing * (4.0 * personal_space + push),
-                at - facing * (4.0 * personal_space + push),
-            ]
-            .into_iter()
-            .find(|p| grid.is_free(*p, mover.size))
+            let radius = 4.0 * personal_space;
+            let spot = if user_at.distance(at) <= radius {
+                user_at
+            } else {
+                at + (user_at - at).normalize_or_zero() * radius
+            };
+            ((skip_free || grid.is_free(spot, mover.size)) && (!door || sees(spot)))
+                .then(|| grid.get_safe_location(spot, 0.0, if door { 1.5 } else { 3.0 }, mover, true))
+                .flatten()
+                .or_else(|| grid.get_safe_location(at, 0.0, 1.5 + personal_space + interact, mover, false))
         }
     }
 }
@@ -340,7 +372,7 @@ mod tests {
         object.facing = z.to_degrees();
         let object = &*object;
         let from = Vec2::new(16.0, -8.0);
-        let spot = use_spot(&install, &grid, object, from, 0.35).expect("a spot");
+        let spot = use_spot(&install, &grid, object, None, from.extend(stairs.at.z), 0.35, false).expect("a spot");
         assert!(grid.is_free(spot, Mover::default().size));
         let route = grid.find_route(from, spot, Mover::default()).expect("an answer");
         let barred = route.barred.expect("answer 6");
@@ -351,5 +383,97 @@ mod tests {
             "{:?}",
             grid.stamper(r, c)
         );
+    }
+
+    /// Issue #96: Ostagar's camp at night, the Tower of Ishal's door (pre100ip_to_tower, a double Tevinter door whose
+    /// patches are kind 8 in both states: it never opens) used from the courtyard at (648, 278). Returns the grid, the
+    /// door's place and the spot the ring gives.
+    fn tower_door_spot() -> Option<(WalkGrid, Vec3, Vec2)> {
+        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+        if !game.join("bin_ship").exists() {
+            return None;
+        }
+        let install =
+            daolib_sys::Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        let area = crate::area::Area::read(&install, "pre100ar_kings_camp_night").expect("area");
+        let mut grid = WalkGrid::read(&install.read(&format!("{}.arl", area.layout)).expect("arl")).expect("grid");
+        let ground = crate::ground::Ground::read(&install, &area.layout);
+        let mut world = paragon_script::World::default();
+        let mut door = None;
+        for p in &area.placeables {
+            let Some(appearance) = install
+                .read(&format!("{}.utp", p.template))
+                .ok()
+                .and_then(|b| daolib_sys::Gff3::parse(&b).ok())
+                .and_then(|f| f.int("Appearance"))
+                .map(|a| a as i32)
+            else {
+                continue;
+            };
+            let (_, _, z) = p.turn.to_euler(EulerRot::XYZ);
+            let id = world.add(
+                paragon_script::ObjectType::Placeable,
+                &p.tag,
+                &p.template,
+                0,
+                p.at.to_array(),
+            );
+            let object = world.get_mut(id).expect("object");
+            object.appearance = appearance;
+            object.facing = z.to_degrees();
+            if let Some(patch) = patches_of(&install, appearance).and_then(|v| v.get(p.state as usize).cloned()) {
+                grid.stamp(id, &patch, p.at.truncate(), Vec2::new(-z.sin(), z.cos()));
+            }
+            // The shapes a sight ray can meet: the placeables that block sight (doors and base type 8).
+            if let Some(ground) = &ground
+                && crate::ground::blocks_sight(&install, appearance)
+                && let Some(phy) = install
+                    .table_cell("placeable_types.gda", appearance, "ModelName")
+                    .ok()
+                    .and_then(|c| c.text().map(str::to_owned))
+                    .and_then(|m| install.read(&format!("{}.phy", m.to_ascii_lowercase())).ok())
+            {
+                let half = z * 0.5;
+                let on = crate::scripting::placeable_blocks(&install, appearance, p.state).unwrap_or(true);
+                ground.add_placeable(id, &phy, p.at.to_array(), [0.0, 0.0, half.sin(), half.cos()], on, true);
+            }
+            if p.tag == "pre100ip_to_tower" {
+                door = Some(id);
+            }
+        }
+        let door = world.get(door.expect("the tower door")).expect("object");
+        let user = Vec3::new(648.0, 278.0, door.position[2]);
+        let spot = use_spot(&install, &grid, door, ground.as_ref(), user, 0.35, false).expect("a spot");
+        Some((grid, Vec3::from_array(door.position), spot))
+    }
+
+    /// The ring as 0x0074F240 makes it for that door: the line from the user enters the rectangle at its west end, where the
+    /// pushed spot (the door's extra of 2.5 m) is inside the wall, not free; so the near side's spot is taken, 1.3 m from
+    /// the rectangle's centre along the facing, free and seen.
+    #[test]
+    fn the_tower_door_ring_tries_the_line_spot_then_the_near_side() {
+        let Some((grid, door, spot)) = tower_door_spot() else {
+            return;
+        };
+        assert!(grid.is_free(spot, Mover::default().size), "{spot:?}");
+        // Along the door's facing (-30 degrees, so (0.5, 0.866)) from the door, not along the line from the user.
+        let along = (spot - door.truncate()).normalize();
+        assert!(along.dot(Vec2::new(0.5, 0.866)) > 0.9, "{spot:?}");
+    }
+
+    /// Issue #96: the spot above is walled off from the courtyard (the door's patch is kind 8, which the fine search
+    /// cannot step onto), and the engine's fine search ends a failed search at the nearest cell it reached
+    /// (0x00A555B0, 0x00A4D1F0), so the route is a walk to the courtyard's side of the door: two points or more, not
+    /// barred (no kind 7 cell), and ending within 2 m of the door.
+    #[test]
+    fn the_tower_door_is_walked_to_from_the_courtyard_as_near_as_the_ground_goes() {
+        let Some((grid, door, spot)) = tower_door_spot() else {
+            return;
+        };
+        let user = Vec2::new(648.0, 278.0);
+        let route = grid.find_route(user, spot, Mover::default()).expect("a route");
+        assert!(route.barred.is_none() && route.points.len() >= 2, "{spot:?} {route:?}");
+        let end = route.points.last().expect("an end").truncate();
+        assert!(end.distance(door.truncate()) < 2.0, "{end:?} {door:?}");
     }
 }

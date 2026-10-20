@@ -77,6 +77,9 @@ pub struct GroundScene {
     sees: HashMap<i32, Vec<i32>>,
     /// A creature's room as last cast, with the position it was cast at.
     rooms: Mutex<HashMap<u32, ([f32; 3], Option<i32>)>>,
+    /// Each placeable shape's prop, with the script object it belongs to and whether it blocks sight
+    /// (`CCPlaceable::BlocksSight`: placeable base type 1 or 8).
+    owners: Mutex<HashMap<u32, (u32, bool)>>,
 }
 
 /// The level's collision scene.
@@ -139,6 +142,7 @@ impl Ground {
                 collision: RwLock::new(collision),
                 sees: layout.as_ref().map(|l| room_visibility(install, l)).unwrap_or_default(),
                 rooms: Mutex::default(),
+                owners: Mutex::default(),
             }))),
             Err(e) => {
                 warn!("{level}: no collision: {e}");
@@ -238,6 +242,55 @@ impl Ground {
         from == to || self.0.sees.get(&from).is_some_and(|s| s.contains(&to))
     }
 
+    /// A placeable's shape in the scene, turned `turn` about its place, on or off; its owner (the script object `owner`)
+    /// and whether it blocks sight are kept for [`Ground::placeable_clear`]. The prop's number, none for no shapes.
+    pub fn add_placeable(
+        &self,
+        owner: u32,
+        phy: &[u8],
+        position: [f32; 3],
+        turn: [f32; 4],
+        on: bool,
+        blocks_sight: bool,
+    ) -> Option<u32> {
+        let mut c = self.0.collision.write().ok()?;
+        let prop = c.add_prop(phy, position, turn)?;
+        c.set_prop_enabled(prop, on);
+        if let Ok(mut owners) = self.0.owners.lock() {
+            owners.insert(prop, (owner, blocks_sight));
+        }
+        Some(prop)
+    }
+
+    /// `Combat::LineOfSight` (0x0067C750) to a placeable, from a point: the placeable branch's ray, `CCArea::LineOfSight`
+    /// (0x0067C3F0) over the physics scene with mask 4 (placeables alone), from `from` to `to`. Read: the first thing
+    /// the ray meets decides. A level shape (no prop) blocks; the target's own shape lets the sight through; so does
+    /// any placeable that does not block sight (`CCPlaceable::BlocksSight`, base type 1 or 8 only); another that does
+    /// blocks. Where the ray ends within 0.1 of `to` the sight is clear whatever it met (0x0067C610's end test). The
+    /// mask is 0x24 instead for a door whose local string 12 is set and not "none" (0x0074D250); not modelled (a door's
+    /// is "none" in the game's files as far as read here).
+    pub fn placeable_clear(&self, from: [f32; 3], to: [f32; 3], target: u32) -> bool {
+        const MASK: u32 = 4;
+        let Ok(c) = self.0.collision.read() else {
+            return true;
+        };
+        let Some(hit) = c.cast(from, to, MASK) else {
+            return true;
+        };
+        let reached = (0..3).map(|i| (hit.point[i] - to[i]).powi(2)).sum::<f32>().sqrt() < 0.1;
+        reached
+            || match hit.prop {
+                None => false,
+                Some(prop) => self
+                    .0
+                    .owners
+                    .lock()
+                    .ok()
+                    .and_then(|o| o.get(&prop).copied())
+                    .is_none_or(|(owner, blocks)| owner == target || !blocks),
+            }
+    }
+
     /// Whether one creature sees another (0x0067C530): the ray between their eyes, each
     /// [`paragon_script::EYE_HEIGHT`] above its place, is clear.
     pub fn sees(&self, world: &paragon_script::World, a: u32, b: u32) -> bool {
@@ -327,17 +380,19 @@ pub(crate) fn placeable_shapes(
         // Its facing about z, as GetFacing has it (0 along +y).
         let half = o.facing.to_radians() * 0.5;
         let turn = [0.0, 0.0, half.sin(), half.cos()];
-        let Ok(mut c) = ground.0.collision.write() else {
-            continue;
-        };
-        match c.add_prop(&phy, o.position, turn) {
-            Some(prop) => {
-                c.set_prop_enabled(prop, on);
-                added.insert(id, (prop, on));
-            }
+        let blocks_sight = blocks_sight(&install.0, o.appearance);
+        match ground.add_placeable(id, &phy, o.position, turn, on, blocks_sight) {
+            Some(prop) => _ = added.insert(id, (prop, on)),
             None => _ = added.insert(id, (u32::MAX, true)),
         }
     }
+}
+
+/// `CCPlaceable::BlocksSight` (a test of the byte at +0x638, `placeable_types.BaseType`): base type 1 (door) or 8.
+pub fn blocks_sight(install: &Index, appearance: i32) -> bool {
+    install
+        .table_number("placeable_types.gda", appearance, "BaseType")
+        .is_ok_and(|b| matches!(b as i32, 1 | 8))
 }
 
 #[cfg(test)]
@@ -351,6 +406,7 @@ mod tests {
             chunked: true,
             sees: sees.iter().map(|(r, s)| (*r, s.to_vec())).collect(),
             rooms: Mutex::default(),
+            owners: Mutex::default(),
         }))
     }
 

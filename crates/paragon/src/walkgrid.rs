@@ -66,6 +66,18 @@ impl Default for Mover {
     }
 }
 
+/// What the melee-ring spot of a placeable depends on besides its patch ([`WalkGrid::use_spot`]): the user's
+/// PersonalSpace, the placeable template's InteractRadius, and whether it is a door (`placeable_types.BaseType` 1).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct UseRing {
+    pub personal_space: f32,
+    pub interact: f32,
+    pub door: bool,
+    /// The spot's 5th argument (ApproachMelee's second ask, after a path blocked by the placeable itself): no
+    /// IsFree test of the spots.
+    pub skip_free: bool,
+}
+
 impl Mover {
     /// The kind of the stamp that is its own class's (0x00A469C0: `sete al; add al,5`).
     fn own_stamp(self) -> u8 {
@@ -399,24 +411,40 @@ impl WalkGrid {
         out
     }
 
-    /// Where a user walks to to use a placeable: its melee-ring spot (CCPlaceable slot 38, 0x0074F240 to 0x0074DFB0,
-    /// DAOLib dev/PLACEABLES.md (a)). The rectangle is the state's patch (columns by rows of its cells from its
-    /// base) given a 0.5 m margin and turned by the facing as the stamp is; the spot is where the line from the
-    /// user to its centre crosses the rectangle, pushed out away from the centre by `push` (the user's PersonalSpace
-    /// plus the placeable's InteractRadius plus a door's extra); a user already within the rectangle stays; then the
-    /// spots in front of and behind it along its facing; each must be free. Read: all of that. Inferred: that the
-    /// rectangle's extent is the patch's cells' (base + padding to base + padding + n cells), that its centre is
-    /// the middle of it, and that the last fallback, "a safe location nearby" ([`WalkGrid::get_safe_location`]),
-    /// is sought about the first spot to 5 m. Not ported: a door's line of sight to the spot, and the door's
-    /// extra of 0.75 of the long side up to 2.5 (the note's second form, whose condition is not read).
+    /// Where a user walks to to use a placeable: its melee-ring spot, CCPlaceable slot 38 (0x0074F240) over 0x0074DFB0
+    /// (DAOLib dev/PLACEABLES.md (a)), all read.
+    ///
+    /// The rectangle (0x0074DFB0) is the state's patch turned by the facing as the stamp is: from its first cell's
+    /// point less 0.5 m to its last cell's point plus 0.5 m on each axis (`columns - 1` and `rows - 1` cells on, via
+    /// 0x00A49B70). The line from the user to its centre enters it at an edge (0x0074BBC0). A user inside it stays where
+    /// it is (the engine answers -1 and 0x0074F240 returns at once, no free test). Else the spot is that edge point
+    /// pushed away from the centre, along the unit vector from the centre (the user's z less the placeable's counts
+    /// in it, `dz`), by the user's PersonalSpace, the template's InteractRadius and the door's extra: 0.75 of the
+    /// patch's long side up to 2.5 m, or 0.25 where the door's local string 12 is set and not "none" (0x0074D250;
+    /// that string is not modelled, so never 0.25 here). A user nearer the centre than the spot would be stays at the
+    /// user. The two other spots are the centre moved along the facing, turned to the line's side, by InteractRadius +
+    /// PersonalSpace + 0.5 + its alignment with the line (`|facing . line|`) and back the other way, no door extra.
+    ///
+    /// 0x0074F240 then takes the first of the line spot, the near side and the far side that is free ([`WalkGrid::is_free`], the
+    /// engine's `MovementController::IsFree`) and, for a door, seen (`sees`, `Combat::LineOfSight` with the spot's
+    /// ground height: [`crate::ground::Ground::placeable_clear`]); it asks GetSafeLocation about the spot found
+    /// (to 1.5 m for a door, 3.0 else, with a ray from the spot, 0x0067CFA0), and if none of the three is accepted
+    /// (or that finds nothing), GetSafeLocation about the centre, to the half diagonal of the patch (at least 1 m) plus
+    /// 0.5, PersonalSpace and InteractRadius, with no ray (0x0074F5A3). None where that finds nothing too
+    /// (`COMMAND_FAILED_NO_SPACE_IN_MELEE_RING`, -5). Inferred: IsLocationSafe is IsFree here, as in
+    /// [`WalkGrid::get_safe_location`], the distances are in the plane (the engine's are in space), and the
+    /// radius argument of ForScript_GetSafeLocation is its largest.
+    #[allow(clippy::too_many_arguments)]
     pub fn use_spot(
         &self,
         patch: &daolib_sys::WalkPatch,
         at: Vec2,
         facing: Vec2,
         user: Vec2,
-        push: f32,
+        dz: f32,
+        ring: UseRing,
         m: Mover,
+        sees: &dyn Fn(Vec2) -> bool,
     ) -> Option<Vec2> {
         const MARGIN: f32 = 0.5;
         let length = facing.length();
@@ -428,44 +456,59 @@ impl WalkGrid {
         let to_world = |l: Vec2| Vec2::new(cos * l.x - sin * l.y + at.x, sin * l.x + cos * l.y + at.y);
         let d = user - at;
         let local_user = Vec2::new(cos * d.x + sin * d.y, -sin * d.x + cos * d.y);
-        let lo = Vec2::new(
-            patch.base[0] + patch.padding - MARGIN,
-            patch.base[1] + patch.padding - MARGIN,
-        );
-        let hi = Vec2::new(
-            patch.base[0] + patch.padding + patch.columns as f32 * patch.cell + MARGIN,
-            patch.base[1] + patch.padding + patch.rows as f32 * patch.cell + MARGIN,
-        );
+        let first = Vec2::new(patch.base[0] + patch.padding, patch.base[1] + patch.padding);
+        let lo = first - Vec2::splat(MARGIN);
+        let hi = first
+            + Vec2::new(
+                patch.columns.saturating_sub(1) as f32 * patch.cell,
+                patch.rows.saturating_sub(1) as f32 * patch.cell,
+            )
+            + Vec2::splat(MARGIN);
         let centre = (lo + hi) * 0.5;
-        let inside = local_user.cmpge(lo).all() && local_user.cmple(hi).all();
-        let mut spots = Vec::new();
-        if inside {
-            spots.push(user);
-        } else {
-            // The slab walk of the segment from the user to the centre: where it enters the rectangle.
-            let dir = centre - local_user;
-            let mut enter = 0.0f32;
-            for axis in 0..2 {
-                if dir[axis].abs() > 1e-6 {
-                    let (t0, t1) = (
-                        (lo[axis] - local_user[axis]) / dir[axis],
-                        (hi[axis] - local_user[axis]) / dir[axis],
-                    );
-                    enter = enter.max(t0.min(t1));
-                }
-            }
-            let edge = local_user + dir * enter.clamp(0.0, 1.0);
-            let out = (local_user - centre).normalize_or_zero();
-            spots.push(to_world(edge + out * push));
+        if local_user.cmpge(lo).all() && local_user.cmple(hi).all() {
+            return Some(user);
         }
-        let half = (hi.y - lo.y) * 0.5;
-        spots.push(to_world(centre + Vec2::new(0.0, half + push)));
-        spots.push(to_world(centre - Vec2::new(0.0, half + push)));
-        spots
+        // The slab walk of the segment from the user to the centre: where it enters the rectangle.
+        let to_centre = centre - local_user;
+        let mut enter = 0.0f32;
+        for axis in 0..2 {
+            if to_centre[axis].abs() > 1e-6 {
+                let (t0, t1) = (
+                    (lo[axis] - local_user[axis]) / to_centre[axis],
+                    (hi[axis] - local_user[axis]) / to_centre[axis],
+                );
+                enter = enter.max(t0.min(t1));
+            }
+        }
+        let edge = local_user + to_centre * enter.clamp(0.0, 1.0);
+        let out = (edge - centre).extend(dz).normalize_or_zero();
+        let (long, short) = {
+            let (c, r) = (patch.columns as f32, patch.rows as f32);
+            (c.max(r) * patch.cell, c.min(r) * patch.cell)
+        };
+        let extra = if ring.door { (long * 0.75).min(2.5) } else { 0.0 };
+        let push = extra + ring.personal_space + ring.interact;
+        let line = edge + out.truncate() * push;
+        if line.distance_squared(centre) > local_user.distance_squared(centre) {
+            return Some(user);
+        }
+        // The facing is turned to the line's side (negated where its dot with the line is negative) before the two
+        // spots are made, so the first is on the side the line comes from.
+        let beyond = Vec2::new(0.0, ring.interact + ring.personal_space + out.y.abs() + MARGIN);
+        let beyond = if out.y < 0.0 { -beyond } else { beyond };
+        let spots = [to_world(line), to_world(centre + beyond), to_world(centre - beyond)];
+        let accepted = spots
             .iter()
             .copied()
-            .find(|p| self.is_free(*p, m.size))
-            .or_else(|| self.get_safe_location(spots[0], 0.0, 5.0, m, true))
+            .find(|p| (ring.skip_free || self.is_free(*p, m.size)) && (!ring.door || sees(*p)));
+        let centre = to_world(centre);
+        accepted
+            .and_then(|p| self.get_safe_location(p, 0.0, if ring.door { 1.5 } else { 3.0 }, m, true))
+            .or_else(|| {
+                let half_diagonal = (long * long * 0.25 + short * short * 0.25).sqrt();
+                let reach = half_diagonal.max(1.0) + MARGIN + ring.personal_space + ring.interact;
+                self.get_safe_location(centre, 0.0, reach, m, false)
+            })
     }
 
     /// The engine's GetSafeLocation (0x0073E370): `at` itself if it is safe (only with a `min_radius`
@@ -632,11 +675,27 @@ impl WalkGrid {
     /// The cells of the cheapest walk from one cell to another by the fine search's rules, the
     /// start's and the goal's included; none if there is none (the coarse level's 8 for an end of kind
     /// 9 or more: nothing can step from a 9 or onto one).
+    #[cfg(test)]
     pub fn search(&self, start: (i32, i32), goal: (i32, i32), m: Mover) -> Option<Vec<(i32, i32)>> {
+        self.search_best(start, goal, m)
+            .filter(|(_, complete)| *complete)
+            .map(|(cells, _)| cells)
+    }
+
+    /// [`WalkGrid::search`], and where the goal cannot be reached the cells to the nearest one that can: the fine search
+    /// (0x00A555B0) ends a failed search by building its path from the best node it kept (read: the path is built from
+    /// a node kept at the end, and 0x00A4D1F0 walks it, counting the failure, instead of answering 5). That node is the
+    /// pushed node of the smallest heuristic, the first found among equals (lib-agent-2): the search starts with the
+    /// start kept (0x00A555F1, its heuristic from the cost object's slot +8, 0x00A555FD); each node the neighbour-add
+    /// pushes (0x00A552E0, sibling 0x00A55480) has the same heuristic taken (0x00A5531C) and replaces the kept node only
+    /// when strictly smaller (0x00A55452-0x00A55465); on failure 0x00A54EF0 builds the path to it. INFERRED: slot +8 is
+    /// the octile distance in cells used here, and the push order (which decides ties) is this neighbour order. The flag
+    /// is whether the goal itself was reached. None for a start that is the best.
+    pub fn search_best(&self, start: (i32, i32), goal: (i32, i32), m: Mover) -> Option<(Vec<(i32, i32)>, bool)> {
         self.index(start.0, start.1)?;
         self.index(goal.0, goal.1)?;
         if start == goal {
-            return Some(vec![start]);
+            return Some((vec![start], true));
         }
         let count = (self.columns * self.rows) as usize;
         let mut cost = vec![f32::INFINITY; count];
@@ -653,6 +712,7 @@ impl WalkGrid {
             f: guess(start.0, start.1),
             cell: start,
         });
+        let mut best = (guess(start.0, start.1), start);
         while let Some(Open { cell: (r, c), .. }) = open.pop() {
             if (r, c) == goal {
                 break;
@@ -671,20 +731,26 @@ impl WalkGrid {
                         f: next + guess(nr, nc),
                         cell: (nr, nc),
                     });
+                    // The kept node, replaced on a push only by a strictly smaller heuristic (0x00A55452-0x00A55465).
+                    if guess(nr, nc) < best.0 {
+                        best = (guess(nr, nc), (nr, nc));
+                    }
                 }
             }
         }
-        if came[at(goal.0, goal.1)] == u32::MAX {
+        let complete = came[at(goal.0, goal.1)] != u32::MAX;
+        let end = if complete { goal } else { best.1 };
+        if end == start {
             return None;
         }
-        let mut cells = vec![goal];
-        let mut i = at(goal.0, goal.1);
+        let mut cells = vec![end];
+        let mut i = at(end.0, end.1);
         while came[i] != u32::MAX {
             i = came[i] as usize;
             cells.push(((i as i32) / self.columns, (i as i32) % self.columns));
         }
         cells.reverse();
-        Some(cells)
+        Some((cells, complete))
     }
 
     /// A path from one point of the level to another, each point on the ground; None where nothing
@@ -749,7 +815,7 @@ impl WalkGrid {
                 barred: None,
             });
         }
-        let Some(cells) = self.search(a, b, m) else {
+        let Some((cells, complete)) = self.search_best(a, b, m) else {
             // The last fallback: a straight line the physics walk test passes, the ends within 0.5 m
             // of a height (0x00B1B7B4).
             let straight = (self.ground(start) - self.ground(goal)).abs() < 0.5 && self.sight(start, goal);
@@ -777,6 +843,14 @@ impl WalkGrid {
                 barred: Some(Vec2::new(at.x, at.y)),
             });
         }
+        // A goal the search could not reach: the path ends at the nearest cell it could (see [`WalkGrid::search_best`]),
+        // and the goal's own point is not the path's end.
+        let goal = if complete {
+            goal
+        } else {
+            self.centre(cells[cells.len() - 1].0, cells[cells.len() - 1].1)
+                .truncate()
+        };
         // The cells pulled taut: from each kept cell, the farthest along that a straight walk reaches.
         let mut kept = vec![cells[0]];
         let mut k = 0;
@@ -903,7 +977,8 @@ mod tests {
         assert!(end.distance(blocked) <= GOAL_REACH);
         assert!(end.y > blocked.y, "back toward the start (larger y)");
         assert!(route.moved_start.is_none());
-        // Nothing free within 2 m: the goal is kept as it is (and, a kind 8 cell, nothing reaches it).
+        // Nothing free within 2 m: the goal is kept as it is (and, a kind 8 cell, nothing reaches it: the walk goes to
+        // the nearest cell that can be reached, the corner of the open patch toward it).
         let mut walled = make(vec![8u8; 400], 20);
         for r in 0..3 {
             for c in 0..3 {
@@ -912,7 +987,10 @@ mod tests {
         }
         let goal = walled.centre(15, 15).truncate();
         assert_eq!(walled.nearest_free(goal, Vec2::X, GOAL_REACH, m), None);
-        assert!(walled.find_route(walled.centre(1, 1).truncate(), goal, m).is_none());
+        let route = walled
+            .find_route(walled.centre(1, 1).truncate(), goal, m)
+            .expect("as near as it goes");
+        assert_eq!(walled.cell_of(route.points.last().unwrap().truncate()), (2, 2));
     }
 
     #[test]
@@ -962,13 +1040,15 @@ mod tests {
             .expect("round the wall");
         assert!(path.len() > 2);
         // A kind 7 cell is stepped onto only at a cost, a kind 8 not at all: a one-cell gap of 7 in a
-        // wall of 8 is crossed (a shut door), a wall of 8 is not.
+        // wall of 8 is crossed (a shut door), a wall of 8 is not (the walk ends at its foot).
         let mut door = make(vec![0u8; 100], 10);
         for r in 0..10 {
             door.set_kind(r, 5, 8);
         }
         let (a, b) = (door.centre(5, 1).truncate(), door.centre(5, 8).truncate());
-        assert!(door.find_path(a, b).is_none());
+        assert!(door.search((5, 1), (5, 8), Mover::default()).is_none());
+        let foot = door.find_path(a, b).expect("as near as it goes");
+        assert_eq!(door.cell_of(foot.last().unwrap().truncate()).1, 4);
         door.set_kind(5, 5, 7);
         let cells = door.search((5, 1), (5, 8), Mover::default()).expect("through the door");
         assert!(cells.contains(&(5, 5)));

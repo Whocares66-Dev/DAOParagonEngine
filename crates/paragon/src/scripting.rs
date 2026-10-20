@@ -2060,13 +2060,25 @@ fn carry_out(
             if let Some(p) = world.0.get_mut(target) {
                 p.state.insert("placeable_action", action);
             }
-            let Some(spot) = grid.as_ref().map_or(Some(there.truncate()), |g| {
-                let personal_space = with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
-                    paragon_script::per_space(f, object.0)
-                });
-                let target = world.0.get(target)?;
-                crate::doors::use_spot(&install.0, &g.0, target, here.truncate(), personal_space)
-            }) else {
+            let personal_space = with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
+                paragon_script::per_space(f, object.0)
+            });
+            let ask = |world: &ScriptWorld, skip_free: bool| {
+                grid.as_ref().map_or(Some(there.truncate()), |g| {
+                    let target = world.0.get(target)?;
+                    let ground = crate::ground::current();
+                    crate::doors::use_spot(
+                        &install.0,
+                        &g.0,
+                        target,
+                        ground.as_ref(),
+                        here,
+                        personal_space,
+                        skip_free,
+                    )
+                })
+            };
+            let Some(mut spot) = ask(&world, false) else {
                 // COMMAND_FAILED_NO_SPACE_IN_MELEE_RING.
                 world.0.complete(object.0, -5);
                 continue;
@@ -2080,9 +2092,20 @@ fn carry_out(
                 world.0.complete(object.0, SUCCESSFUL);
                 continue;
             }
-            let path = grid
+            let mut path = grid
                 .as_ref()
                 .and_then(|g| find_route(&mut world.0, g, object.0, here.truncate(), spot));
+            // ApproachMelee (0x007AA560): a walk refused with -9 (a path barred) whose blocker is the target itself asks
+            // the spot again, with no IsFree test of it (the 5th argument), and walks on.
+            if path.is_none()
+                && world.0.path_blockers.get(&object.0) == Some(&target)
+                && let Some(again) = ask(&world, true)
+            {
+                spot = again;
+                path = grid
+                    .as_ref()
+                    .and_then(|g| find_route(&mut world.0, g, object.0, here.truncate(), spot));
+            }
             match path {
                 Some(path) if path.len() >= 2 => {
                     walker.path = path;
