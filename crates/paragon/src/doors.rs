@@ -528,7 +528,15 @@ mod tests {
         // The same grid with no coarse level: the search as one fine A* over the whole grid, for the comparison.
         let mut flat = grid.clone();
         flat.levels.clear();
-        for (label, grid) in [("coarse to fine", &grid), ("one fine search", &flat)] {
+        // And with the first coarse level only, as the search was before the second level (#96).
+        let mut first = grid.clone();
+        first.levels.truncate(1);
+        println!("levels: {}", grid.levels.len());
+        for (label, grid) in [
+            ("coarse to fine", &grid),
+            ("first coarse level only", &first),
+            ("one fine search", &flat),
+        ] {
             let mut tally = std::collections::BTreeMap::<String, u32>::new();
             for row in &rows {
                 if row["to"].is_null() || row["result"].is_null() {
@@ -568,9 +576,9 @@ mod tests {
                 *tally
                     .entry(format!("{v_class} -> {class}{}", if agree { " ok" } else { " DIFF" }))
                     .or_default() += 1;
-                if !agree && label == "coarse to fine" {
+                if !agree && label != "one fine search" {
                     println!(
-                        "{} {:?} to ({:.2},{:.2}): vanilla {vanilla} len {:?} reached {:?}; ours {class} end {:?} len {length:.1}",
+                        "{label} {} {:?} to ({:.2},{:.2}): vanilla {vanilla} len {:?} reached {:?}; ours {class} end {:?} len {length:.1}",
                         row["tag"].as_str().unwrap_or(""),
                         (from.x, from.y),
                         to.x,

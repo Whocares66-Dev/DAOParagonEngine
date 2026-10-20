@@ -407,6 +407,7 @@ pub mod ffi {
             column: *mut i32,
             row: *mut i32,
         ) -> u32;
+        pub fn dl_grid_entrance_parent(grid: *const Grid, level: u32, block: u32, entrance: u32) -> i32;
         pub fn dl_grid_edge(
             grid: *const Grid,
             level: u32,
@@ -2108,6 +2109,9 @@ pub struct Entrance {
     pub column: i32,
     pub row: i32,
     pub edges: Vec<(u32, u8)>,
+    /// On the first level of a two-level grid, the index of the covering second-level entrance within its parent block
+    /// (the block (column / 2) + second level's columns * (row / 2)); -1 otherwise (DAOLib #215).
+    pub parent: i32,
 }
 
 /// A coarse level of the pathfinder's: blocks of `block_cells` cells a side, `columns` by `rows`
@@ -2189,7 +2193,13 @@ impl Grid {
                                         (to_block, to_entrance)
                                     })
                                     .collect();
-                                Entrance { column, row, edges }
+                                let parent = unsafe { ffi::dl_grid_entrance_parent(raw, l, b, e) };
+                                Entrance {
+                                    column,
+                                    row,
+                                    edges,
+                                    parent,
+                                }
                             })
                             .collect()
                     })

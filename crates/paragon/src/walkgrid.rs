@@ -18,7 +18,8 @@
 //! shape (verified against the running game's walks, scratch survey in doors.rs): a coarse route over the
 //! first level's block regions and a fine A* between each two of its points ([`WalkGrid::search_route`]); the
 //! fine A* keeps the node nearest the goal where it fails, and two stretches in a row that fail end the search short
-//! of the goal, as found. What is not matched: the heap's tie order, the second coarse level, the engine's smoothing
+//! of the goal, as found; the second coarse level restricts and halves the first's search (see [`WalkGrid::coarse_route`]).
+//! What is not matched: the heap's tie order, the engine's smoothing
 //! of a stretch's tail, the fine search's time slice. Not ported: creature stamps (`PlaceObstacle`
 //! 0x006A3BC0, so no cell is 5 or 6 in play and there is no own stamp to lift before the search,
 //! LiftObstacle 0x00A627D0; [`Mover::class`] and the kind 5 and 6 tests are the hooks), the crowding
@@ -27,7 +28,16 @@
 use bevy::prelude::*;
 use daolib_sys::{Grid, GridLevel};
 use std::cmp::Ordering;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::{BinaryHeap, HashMap, HashSet};
+
+/// The second coarse level's A* weighs its estimate: f = g + 1.2 h (0x00A53394, the double 0xAFEBC0).
+const SUPER_WEIGHT: f32 = 1.2;
+
+/// A second-level route of more than this many nodes confines the first level to its corridor (0x00A464D0).
+const SUPER_MASK_OVER: usize = 5;
+
+/// A second-level route of this many nodes or more is planned to its middle node only (0x00A4A080).
+const SUPER_MIDPOINT_AT: usize = 26;
 
 /// A cell's kind off the grid, as the engine answers it (0x00A49070).
 const OFF_GRID: u8 = 9;
@@ -833,17 +843,121 @@ impl WalkGrid {
         None
     }
 
+    /// An entrance's parent super node (DAOLib #215, FUN_00A49D10 and FUN_00A49F00): the second level's block over the
+    /// block, and the parent byte. None on a grid of one level.
+    fn super_node(&self, node: (u32, u8)) -> Option<(u32, u8)> {
+        let (first, second) = (self.levels.first()?, self.levels.get(1)?);
+        let parent = first.blocks.get(node.0 as usize)?.get(node.1 as usize)?.parent;
+        let (column, row) = (node.0 as i32 % first.columns, node.0 as i32 / first.columns);
+        // (col >> 1) + ((columns + 1) / 2) * (row >> 1) (0x00A49D34-0x00A49D63): the second level's columns.
+        let block = (column >> 1) + second.columns * (row >> 1);
+        (parent >= 0).then_some((block as u32, parent as u8))
+    }
+
+    /// The octile distance in cells the coarse levels share, a diagonal costing `diagonal`.
+    fn octile(a: (i32, i32), b: (i32, i32), diagonal: f32) -> f32 {
+        let (dr, dc) = ((a.0 - b.0).abs(), (a.1 - b.1).abs());
+        dr.min(dc) as f32 * diagonal + (dr.max(dc) - dr.min(dc)) as f32
+    }
+
+    /// What a coarse step onto a node (not the goal, at a distance) adds to its octile cost (MapAbstractionSearchEnvironment's
+    /// slot 2, 0x00A457E0; the second level's 0x00A45670 the same): twice the block side for a placeable counter on its
+    /// cell, and again for a cell of kind over 7, of kind 6, or crowded.
+    fn coarse_penalty(&self, at: (i32, i32), side: f32) -> f32 {
+        let mut cost = 0.0;
+        if self.placeable_counter(at.0, at.1) != 0 {
+            cost += side;
+        }
+        let kind = self.kind(at.0, at.1);
+        if kind > 7 || kind == 6 || self.crowd_counter(at.0, at.1) != 0 {
+            cost += side;
+        }
+        cost
+    }
+
+    /// The second level's route between two super nodes (0x00A4D8E0 over MapSuperAbstractionSearchEnvironment, vtable
+    /// 0xB592CC, with the first level's A* 0x00A53440): a step costs the octile distance in cells (the diagonal the
+    /// square root of two, the double 0xB55040, not the fine level's 1.5) between the nodes' places with
+    /// [`Self::coarse_penalty`] (the side twice the first level's block, 0x00A49F70), and the A* weighs the estimate,
+    /// the same distance to the goal: f = g + 1.2 h (0x00A53394, the double 0xAFEBC0). A second-level entrance's place
+    /// is its own cell; INFERRED: the start's and goal's nodes take the start's and goal's cells, as the first level's
+    /// do (0x00A4A8E0 joins the cells to the second level and was not read).
+    fn super_route(
+        &self,
+        from: (u32, u8),
+        to: (u32, u8),
+        start: (i32, i32),
+        goal: (i32, i32),
+    ) -> Option<Vec<(u32, u8)>> {
+        let second = self.levels.get(1)?;
+        let place = |n: (u32, u8)| {
+            if n == from {
+                start
+            } else if n == to {
+                goal
+            } else {
+                let e = &second.blocks[n.0 as usize][n.1 as usize];
+                (e.row, e.column)
+            }
+        };
+        let side = second.block_cells as f32;
+        coarse_astar(
+            from,
+            to,
+            |n| second.blocks[n.0 as usize][n.1 as usize].edges.clone(),
+            |a, b| {
+                let cost = Self::octile(place(a), place(b), std::f32::consts::SQRT_2);
+                if b != to && cost != 0.0 {
+                    cost + self.coarse_penalty(place(b), side)
+                } else {
+                    cost
+                }
+            },
+            |n| Self::octile(place(n), goal, std::f32::consts::SQRT_2),
+            SUPER_WEIGHT,
+        )
+    }
+
+    /// The first level's entrance under a super node (0x00A4A080): in the child blocks of its block, top left, bottom
+    /// left, top right, bottom right in that order (the left two only where the columns are odd and the block is in
+    /// the last column), the first entrance whose parent is the node's entrance.
+    fn entrance_under(&self, node: (u32, u8)) -> Option<(u32, u8)> {
+        let (first, second) = (self.levels.first()?, self.levels.get(1)?);
+        let (column, row) = (
+            2 * (node.0 as i32 % second.columns),
+            2 * (node.0 as i32 / second.columns),
+        );
+        let right = column + 1 < first.columns;
+        [(0, 0), (0, 1), (1, 0), (1, 1)]
+            .into_iter()
+            .filter(|&(dc, _)| dc == 0 || right)
+            .filter(|&(_, dr)| row + dr < first.rows)
+            .find_map(|(dc, dr)| {
+                let block = ((column + dc) + (row + dr) * first.columns) as u32;
+                let k = first
+                    .blocks
+                    .get(block as usize)?
+                    .iter()
+                    .position(|e| e.parent == node.1 as i32)?;
+                Some((block, k as u8))
+            })
+    }
+
     /// The coarse route between two cells (0x00A4D8E0, the first level's search, 0x00A53440): an A* over the first
     /// level's entrances, a node a block and its region, its edges the file's; a cell for each node, the start's and
     /// goal's own cells for the first and the last (the engine overwrites the two regions' places with them for the
     /// search). A step costs the octile distance between the two nodes' cells (a diagonal the square root of two, the
     /// estimate the same) and, onto a node that is not the goal (MapAbstractionSearchEnvironment's cost, slot 2
-    /// 0x00A457E0): 1 more if its block has regions other than one, and twice the block's side more for a
-    /// placeable counter on its cell, and again for a cell of kind over 7, of kind 6 or crowded. Not ported: the second
-    /// level (0x00A4A8E0, a search over the 2 by 2 blocks that restricts this one to the entrances under its route and
-    /// halves the route to plan when it is long, 0x00A4D8E0): DAOLib's level reads give no entrance's parent (the byte
-    /// before its block's offset in the file's memory); and the cost's neighbour test, behind a flag of the
-    /// environment's that no mover has set in play so far.
+    /// 0x00A457E0): 1 more if its block has regions other than one, and [`Self::coarse_penalty`].
+    ///
+    /// On a grid of two levels where the two ends' parents differ, the second level is searched first
+    /// ([`Self::super_route`], section 10 of DAOLib's dev/PATHFINDING.md): no route there is no route (5, INFERRED: the
+    /// setup's failure return was not read); a route of more than 5 nodes confines the first level to the entrances
+    /// whose parents it passes (the mask, 0x00A464D0; the first level's successor, 0x00A45F20, drops any other); and a
+    /// route of 26 nodes or more plans only to its middle node's entrance (route[n / 2], 0x00A4A080), the route
+    /// returned as [`Coarse::Midway`]. Not read: how the start and goal join the second level (0x00A4A8E0), and what
+    /// follows the midpoint plan (0x00A4DC9C); and the cost's neighbour test, behind a flag of the environment's that no
+    /// mover has set in play so far.
     pub(crate) fn coarse_route(&self, start: (i32, i32), goal: (i32, i32)) -> Coarse {
         let (Some((sb, level)), Some((gb, _))) = (self.block_of(start.0, start.1), self.block_of(goal.0, goal.1))
         else {
@@ -856,77 +970,78 @@ impl WalkGrid {
             return Coarse::Same;
         }
         let from = (sb, sr as u8);
-        let to = (gb, gr as u8);
+        let mut to = (gb, gr as u8);
+        // The second level, where there is one and the ends' parents differ.
+        let mut mask: Option<HashSet<(u32, u8)>> = None;
+        let mut midway = false;
+        if let (Some(a), Some(b)) = (self.super_node(from), self.super_node(to))
+            && a != b
+        {
+            let Some(route) = self.super_route(a, b, start, goal) else {
+                return Coarse::Nowhere;
+            };
+            if route.len() > SUPER_MASK_OVER {
+                mask = Some(route.iter().copied().collect());
+            }
+            if route.len() >= SUPER_MIDPOINT_AT {
+                let Some(middle) = self.entrance_under(route[route.len() / 2]) else {
+                    return Coarse::Nowhere;
+                };
+                to = middle;
+                midway = true;
+            }
+        }
         let place = |n: (u32, u8)| -> (i32, i32) {
             if n == from {
                 start
-            } else if n == to {
+            } else if n == to && !midway {
                 goal
             } else {
                 let e = &level.blocks[n.0 as usize][n.1 as usize];
                 (e.row, e.column)
             }
         };
+        let target = place(to);
         let side = 2.0 * level.block_cells as f32;
-        let octile = |a: (i32, i32), b: (i32, i32)| {
-            let (dr, dc) = ((a.0 - b.0).abs(), (a.1 - b.1).abs());
-            (dr.min(dc) as f32 * std::f32::consts::SQRT_2) + (dr.max(dc) - dr.min(dc)) as f32
-        };
-        let step = |a: (u32, u8), b: (u32, u8)| {
-            let (ca, cb) = (place(a), place(b));
-            let mut cost = octile(ca, cb);
-            if b != to && cost != 0.0 {
-                if level.blocks[b.0 as usize].len() != 1 {
-                    cost += 1.0;
+        let route = coarse_astar(
+            from,
+            to,
+            |n| {
+                level.blocks[n.0 as usize][n.1 as usize]
+                    .edges
+                    .iter()
+                    .copied()
+                    // 0x00A45F20: a neighbour only if mask[its parent block] has the bit of its parent entrance.
+                    .filter(|&next| {
+                        mask.as_ref()
+                            .is_none_or(|m| self.super_node(next).is_some_and(|p| m.contains(&p)))
+                    })
+                    .collect()
+            },
+            |a, b| {
+                let mut cost = Self::octile(place(a), place(b), std::f32::consts::SQRT_2);
+                if b != to && cost != 0.0 {
+                    if level.blocks[b.0 as usize].len() != 1 {
+                        cost += 1.0;
+                    }
+                    cost += self.coarse_penalty(place(b), side);
                 }
-                if self.placeable_counter(cb.0, cb.1) != 0 {
-                    cost += side;
-                }
-                let kind = self.kind(cb.0, cb.1);
-                if kind > 7 || kind == 6 || self.crowd_counter(cb.0, cb.1) != 0 {
-                    cost += side;
-                }
-            }
-            cost
-        };
-        let mut best: HashMap<(u32, u8), (f32, Option<(u32, u8)>)> = HashMap::new();
-        let mut open = BinaryHeap::new();
-        let mut seq = 0u32;
-        best.insert(from, (0.0, None));
-        open.push(CoarseOpen {
-            f: octile(start, goal),
-            seq,
-            node: from,
-        });
-        while let Some(CoarseOpen { node, f, .. }) = open.pop() {
-            let g = best[&node].0;
-            if f > g + octile(place(node), goal) + 1e-3 {
-                continue;
-            }
-            if node == to {
-                let mut cells = vec![place(node)];
-                let mut at = node;
-                while let Some(prev) = best[&at].1 {
-                    cells.push(place(prev));
-                    at = prev;
-                }
-                cells.reverse();
-                return Coarse::Route(cells);
-            }
-            for &next in &level.blocks[node.0 as usize][node.1 as usize].edges {
-                let cost = g + step(node, next);
-                if best.get(&next).is_none_or(|b| cost < b.0) {
-                    best.insert(next, (cost, Some(node)));
-                    seq += 1;
-                    open.push(CoarseOpen {
-                        f: cost + octile(place(next), goal),
-                        seq,
-                        node: next,
-                    });
+                cost
+            },
+            |n| Self::octile(place(n), target, std::f32::consts::SQRT_2),
+            1.0,
+        );
+        match route {
+            Some(nodes) => {
+                let cells = nodes.into_iter().map(place).collect();
+                if midway {
+                    Coarse::Midway(cells)
+                } else {
+                    Coarse::Route(cells)
                 }
             }
+            None => Coarse::Nowhere,
         }
-        Coarse::Nowhere
     }
 
     /// RequestPath's search (0x00A4E1B0 and 0x00A4D1F0) between two cells: the coarse route, then a fine stretch
@@ -947,13 +1062,40 @@ impl WalkGrid {
     /// reached (when the next stretch's start is not seen from it, 0x00A4C140, 0x00A4BAA0) and starts the next from
     /// there, which smooths the path; a stretch here is committed whole. The fine search's time slice is not
     /// modelled: a stretch runs to its end.
+    ///
+    /// A route over the second level of 26 nodes or more is planned to its middle only ([`Coarse::Midway`]); the
+    /// walker, arrived there, asks again, and so does this, from where the round ended, until a round plans to the goal
+    /// (INFERRED: what follows the midpoint plan, 0x00A4DC9C, was not read; the running game's walks to the far end of
+    /// the large areas are found whole, which a walker that asks again gives).
     pub fn search_route(&self, start: (i32, i32), goal: (i32, i32), m: Mover) -> Option<Found> {
+        let (mut found, mut midway) = self.search_round(start, goal, m)?;
+        // A round planned to a middle that reached it goes on from there. A round that goes nowhere ends the search; the
+        // count bounds a loop on a grid of a fault.
+        for _ in 0..64 {
+            if !midway || !found.complete || found.barred.is_some() {
+                break;
+            }
+            let at = *found.cells.last()?;
+            let (next, again) = self.search_round(at, goal, m)?;
+            midway = again;
+            found.cells.extend_from_slice(&next.cells[1..]);
+            found.complete = next.complete && next.cells.len() > 1;
+            found.barred = next.barred;
+        }
+        found.complete &= !midway;
+        Some(found)
+    }
+
+    /// One round of the search (see [`WalkGrid::search_route`]): its cells, and whether it was planned to the middle of a
+    /// long route only.
+    fn search_round(&self, start: (i32, i32), goal: (i32, i32), m: Mover) -> Option<(Found, bool)> {
         self.index(start.0, start.1)?;
         self.index(goal.0, goal.1)?;
-        let nodes = match self.coarse_route(start, goal) {
+        let (nodes, midway) = match self.coarse_route(start, goal) {
             Coarse::Nowhere if !self.levels.is_empty() => return None,
-            Coarse::Route(cells) => cells,
-            _ => vec![start, goal],
+            Coarse::Route(cells) => (cells, false),
+            Coarse::Midway(cells) => (cells, true),
+            _ => (vec![start, goal], false),
         };
         let last = nodes.len() - 1;
         let mut cells = vec![start];
@@ -963,7 +1105,8 @@ impl WalkGrid {
             let target = loop {
                 if index >= last {
                     index = last;
-                    break goal;
+                    // A long route's plan ends at its middle node's entrance (Coarse::Midway), not at the goal.
+                    break if midway { nodes[last] } else { goal };
                 }
                 if self.kind(nodes[index].0, nodes[index].1) > 7 {
                     index += 1;
@@ -979,11 +1122,15 @@ impl WalkGrid {
             // 0x00A4D1F0 then sees is kind 7 and answers 6 with. So a shut door's cell anywhere on a stretch's path,
             // the start's included, bars the walk, the cell the one nearest the stretch's end.
             if let Some(&barred) = path.iter().rev().find(|&&(r, c)| self.kind(r, c) == 7) {
-                return Some(Found {
-                    cells,
-                    complete: false,
-                    barred: Some(barred),
-                });
+                let barred = Some(barred);
+                return Some((
+                    Found {
+                        cells,
+                        complete: false,
+                        barred,
+                    },
+                    false,
+                ));
             }
             cells.extend_from_slice(&path[1..]);
             at = end;
@@ -999,11 +1146,14 @@ impl WalkGrid {
                 }
             }
         };
-        Some(Found {
-            cells,
-            complete,
-            barred: None,
-        })
+        Some((
+            Found {
+                cells,
+                complete,
+                barred: None,
+            },
+            midway,
+        ))
     }
 
     /// A path from one point of the level to another, each point on the ground; None where nothing
@@ -1141,6 +1291,60 @@ pub(crate) enum Coarse {
     Nowhere,
     Same,
     Route(Vec<(i32, i32)>),
+    /// A long second-level route planned to its middle only: the cells to the entrance under that node.
+    Midway(Vec<(i32, i32)>),
+}
+
+/// The first coarse level's A* (0x00A53440, shared by the second level's environment): from a node to the goal over
+/// `edges`, a step costing `step`, the estimate weighed by `weight` (1 on the first level, 1.2 on the second). The
+/// route's nodes, the start first; the popped goal ends it. Ties go to the earliest pushed (the engine's heap order,
+/// 0x00A536A0, is not read).
+fn coarse_astar(
+    from: (u32, u8),
+    to: (u32, u8),
+    edges: impl Fn((u32, u8)) -> Vec<(u32, u8)>,
+    step: impl Fn((u32, u8), (u32, u8)) -> f32,
+    guess: impl Fn((u32, u8)) -> f32,
+    weight: f32,
+) -> Option<Vec<(u32, u8)>> {
+    let mut best: HashMap<(u32, u8), (f32, Option<(u32, u8)>)> = HashMap::new();
+    let mut open = BinaryHeap::new();
+    let mut seq = 0u32;
+    best.insert(from, (0.0, None));
+    open.push(CoarseOpen {
+        f: weight * guess(from),
+        seq,
+        node: from,
+    });
+    while let Some(CoarseOpen { node, f, .. }) = open.pop() {
+        let g = best[&node].0;
+        if f > g + weight * guess(node) + 1e-3 {
+            continue;
+        }
+        if node == to {
+            let mut nodes = vec![node];
+            let mut at = node;
+            while let Some(prev) = best[&at].1 {
+                nodes.push(prev);
+                at = prev;
+            }
+            nodes.reverse();
+            return Some(nodes);
+        }
+        for next in edges(node) {
+            let cost = g + step(node, next);
+            if best.get(&next).is_none_or(|b| cost < b.0) {
+                best.insert(next, (cost, Some(node)));
+                seq += 1;
+                open.push(CoarseOpen {
+                    f: cost + weight * guess(next),
+                    seq,
+                    node: next,
+                });
+            }
+        }
+    }
+    None
 }
 
 /// A search's outcome ([`WalkGrid::search_route`]).
@@ -1391,7 +1595,12 @@ mod tests {
                 } else {
                     Vec::new()
                 };
-                vec![daolib_sys::Entrance { column, row, edges }]
+                vec![daolib_sys::Entrance {
+                    column,
+                    row,
+                    edges,
+                    parent: -1,
+                }]
             })
             .collect();
         g.levels = vec![GridLevel {
@@ -1554,5 +1763,151 @@ mod tests {
         let free = make(vec![0u8; 400], 20);
         let p = free.get_safe_location(at, 1.0, 5.0, m, false).unwrap();
         assert_eq!((p - at).abs().max_element(), 1.0);
+    }
+
+    /// A strip of `n` second-level blocks, each 2 by 2 first-level blocks of 4 cells (8 by 8 cells), a grid of 8n by 8
+    /// cells. Each second-level block has two entrances, 0 for the upper chain of the strip and 1 for the lower, and
+    /// edges to the same entrance of the blocks either side. The first level is two rows of 2n blocks, an entrance
+    /// each, chained along its row (the upper's entrances' parent 0, the lower's 1), with a link between the rows at
+    /// either end only. The upper chain's first-level entrances are on cells of kind 6, which cost a step onto them
+    /// (twice the block side more), so where the first level is free to choose it takes the lower chain.
+    fn strip(n: i32) -> WalkGrid {
+        let columns = 8 * n;
+        let mut g = make(Vec::new(), 0);
+        (g.columns, g.rows) = (columns, 8);
+        g.bytes = vec![0u8; (columns * 8) as usize];
+        g.heights = vec![0; (columns * 8) as usize];
+        let wide = 2 * n;
+        let block = |c: i32, r: i32| (c + wide * r) as u32;
+        let first: Vec<Vec<daolib_sys::Entrance>> = (0..2 * wide)
+            .map(|b| {
+                let (c, r) = (b % wide, b / wide);
+                let mut edges = Vec::new();
+                if c > 0 {
+                    edges.push((block(c - 1, r), 0u8));
+                }
+                if c + 1 < wide {
+                    edges.push((block(c + 1, r), 0u8));
+                }
+                if c == 0 || c == wide - 1 {
+                    edges.push((block(c, 1 - r), 0u8));
+                }
+                let (row, column) = (4 * r + 1, 4 * c + 2);
+                if r == 0 && c > 0 && c < wide - 1 {
+                    g.bytes[(row * columns + column) as usize] = 6;
+                }
+                vec![daolib_sys::Entrance {
+                    column,
+                    row,
+                    edges,
+                    parent: r,
+                }]
+            })
+            .collect();
+        let second: Vec<Vec<daolib_sys::Entrance>> = (0..n as u32)
+            .map(|k| {
+                (0..2u8)
+                    .map(|e| {
+                        let edges = [k.checked_sub(1), (k + 1 < n as u32).then_some(k + 1)]
+                            .into_iter()
+                            .flatten()
+                            .map(|b| (b, e))
+                            .collect();
+                        daolib_sys::Entrance {
+                            column: 8 * k as i32 + 4,
+                            row: 4 * e as i32 + 1,
+                            edges,
+                            parent: -1,
+                        }
+                    })
+                    .collect()
+            })
+            .collect();
+        g.levels = vec![
+            GridLevel {
+                block_cells: 4,
+                columns: wide,
+                rows: 2,
+                blocks: first,
+            },
+            GridLevel {
+                block_cells: 8,
+                columns: n,
+                rows: 1,
+                blocks: second,
+            },
+        ];
+        g
+    }
+
+    #[test]
+    fn an_entrances_parent_is_the_second_level_block_over_it_and_its_entrance_there() {
+        let g = strip(4);
+        assert_eq!(g.super_node((block_at(&g, 5, 0), 0)), Some((2, 0)));
+        assert_eq!(g.super_node((block_at(&g, 5, 1), 0)), Some((2, 1)));
+        // A grid of one level has no parents.
+        assert_eq!(make(vec![0u8; 100], 10).super_node((0, 0)), None);
+    }
+
+    fn block_at(g: &WalkGrid, column: i32, row: i32) -> u32 {
+        (column + g.levels[0].columns * row) as u32
+    }
+
+    #[test]
+    fn the_second_level_is_searched_first_and_a_long_route_confines_the_first_to_its_corridor() {
+        let (start, goal) = ((1, 1), (1, 8 * 8 - 3));
+        let g = strip(8);
+        // The super route: one node a second-level block, the upper entrances (the lower has no way across).
+        let (a, b) = (
+            g.super_node((0, 0)).unwrap(),
+            g.super_node((block_at(&g, 15, 0), 0)).unwrap(),
+        );
+        let route = g.super_route(a, b, start, goal).expect("a super route");
+        assert_eq!(route.len(), 8);
+        assert!(route.iter().all(|&(_, e)| e == 0));
+        // Eight nodes are over five: the first level keeps to the upper chain though the lower costs it less.
+        let Coarse::Route(cells) = g.coarse_route(start, goal) else {
+            panic!("a route");
+        };
+        assert_eq!(cells.len(), 16);
+        assert!(cells.iter().all(|c| c.0 < 4), "{cells:?}");
+        let mut one = g.clone();
+        one.levels.truncate(1);
+        let Coarse::Route(free) = one.coarse_route(start, goal) else {
+            panic!("a route");
+        };
+        assert!(free.iter().any(|c| c.0 >= 4), "{free:?}");
+    }
+
+    #[test]
+    fn a_super_route_of_five_nodes_or_fewer_confines_nothing() {
+        let (start, goal) = ((1, 1), (1, 4 * 8 - 3));
+        let g = strip(4);
+        let Coarse::Route(cells) = g.coarse_route(start, goal) else {
+            panic!("a route");
+        };
+        assert!(cells.iter().any(|c| c.0 >= 4), "{cells:?}");
+    }
+
+    #[test]
+    fn a_super_route_of_26_nodes_or_more_is_planned_to_its_middle_and_asked_again_there() {
+        let n = 30;
+        let (start, goal) = ((1, 1), (1, 8 * n - 3));
+        let g = strip(n);
+        // route[15] is second-level block 15: its first-level entrance is the top left child's (block 30 of the upper row).
+        let Coarse::Midway(cells) = g.coarse_route(start, goal) else {
+            panic!("a plan to the middle");
+        };
+        assert_eq!(cells.last(), Some(&(1, 4 * 30 + 2)));
+        assert_eq!(g.entrance_under((15, 0)), Some((block_at(&g, 30, 0), 0)));
+        assert_eq!(g.entrance_under((15, 1)), Some((block_at(&g, 30, 1), 0)));
+        // The search asks again from there and gets to the goal.
+        let found = g.search_route(start, goal, Mover::default()).expect("a search");
+        assert!(found.complete && found.barred.is_none());
+        assert_eq!(found.cells.last(), Some(&goal));
+        assert!(found.cells.contains(&(1, 4 * 30 + 2)));
+        // 25 nodes are planned whole.
+        let g = strip(25);
+        assert!(matches!(g.coarse_route((1, 1), (1, 8 * 25 - 3)), Coarse::Route(_)));
     }
 }

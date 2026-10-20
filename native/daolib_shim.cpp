@@ -2135,6 +2135,13 @@ extern "C"
         return 1;
     }
 
+    int32_t dl_grid_entrance_parent(const dl_grid *grid, uint32_t level, uint32_t block, uint32_t entrance)
+    {
+        if (entrance >= dl_grid_entrance_count(grid, level, block))
+            return -1;
+        return grid->grid.abstraction[level].blocks[block][entrance].parent;
+    }
+
     // -- Animation clips
 
     dl_clip *dl_clip_parse(const uint8_t *data, size_t len)

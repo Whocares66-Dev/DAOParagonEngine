@@ -350,6 +350,9 @@ extern "C"
     // Writes an edge's far end: its block and that block's entrance.
     int dl_grid_edge(const dl_grid *grid, uint32_t level, uint32_t block, uint32_t entrance, uint32_t edge,
                      uint32_t *to_block, uint8_t *to_entrance);
+    // An entrance's parent (DAOLib #215): on the first level of a two-level grid, the index of the covering
+    // second-level entrance within its parent block ((col / 2) + second columns * (row / 2)); -1 otherwise.
+    int32_t dl_grid_entrance_parent(const dl_grid *grid, uint32_t level, uint32_t block, uint32_t entrance);
 
     // -- An animation clip (.ani, core's clip::ClipOf): channels, each a node, what it drives and
     // keys. A key's value is a rotation's x, y, z, w, a vector's x, y, z and 0, a float and 0s.
