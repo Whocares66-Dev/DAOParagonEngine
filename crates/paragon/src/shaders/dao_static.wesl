@@ -191,7 +191,9 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         uv = relief_uv(in.uv, eye, abs(view_z));
     }
 
-    let decal = textureSample(decal_texture, decal_sampler, uv);
+    // The diffuse half a mip sharper than the rest: the game sets smpDecal's MIPMAPLODBIAS to -0.5 (the normal map's 0;
+    // elgara-agent's capture of the unmodified game's static draws, capture.frieze.jsonl, 2026-10-20; issue #105).
+    let decal = textureSampleBias(decal_texture, decal_sampler, uv, -0.5);
     // Static1_Punch's and Prop1_Punch's texkill: gone where the texture's alpha times the opacity
     // is under 0.3.
     let alpha = decal.a * material.misc.x;
