@@ -524,17 +524,11 @@ impl Loader<'_> {
                     definition,
                     pixel_shader,
                     state,
-                    textures: {
-                        let textures: HashMap<String, String> = mao
-                            .textures()
-                            .into_iter()
-                            .map(|t| (t.slot.to_ascii_lowercase(), t.resource))
-                            .collect();
-                        match &bytes {
-                            Ok(bytes) if textures.is_empty() => lower_case_textures(bytes),
-                            _ => textures,
-                        }
-                    },
+                    textures: mao
+                        .textures()
+                        .into_iter()
+                        .map(|t| (t.slot.to_ascii_lowercase(), t.resource))
+                        .collect(),
                     parameters,
                 }))
             }
@@ -1457,27 +1451,6 @@ impl Loader<'_> {
         self.cache.standard.insert(key.to_owned(), handle.clone());
         handle
     }
-}
-
-/// The textures of a material object whose tags are written `<texture ...>`: core's reader takes
-/// only `<Texture ...>`, so Clouds.mao's and CloudMaterial.mao's come out with none (DAOLib
-/// dev/PARAGON_MAO_CASE.md asks for the fix; the game's reader is not case-sensitive). By slot, in
-/// lower case, to the resource's name.
-fn lower_case_textures(bytes: &[u8]) -> HashMap<String, String> {
-    let text = String::from_utf8_lossy(bytes);
-    let attribute = |tag: &str, name: &str| -> Option<String> {
-        let at = tag.to_ascii_lowercase().find(&format!(" {name}="))? + name.len() + 2;
-        let quote = tag[at..].chars().next().filter(|c| matches!(c, '\'' | '"'))?;
-        let rest = &tag[at + 1..];
-        Some(rest[..rest.find(quote)?].to_owned())
-    };
-    text.split('<')
-        .filter(|tag| tag.get(..7).is_some_and(|head| head.eq_ignore_ascii_case("texture")))
-        .filter_map(|tag| {
-            let tag = tag.split('>').next()?;
-            Some((attribute(tag, "name")?.to_ascii_lowercase(), attribute(tag, "resname")?))
-        })
-        .collect()
 }
 
 /// Unsigned normalised D3DDECLTYPEs, which the core gives in [0, 1]: D3DCOLOR, UBYTE4N, USHORT2N, USHORT4N.
