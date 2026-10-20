@@ -1611,20 +1611,24 @@ fn bevy_space(p: Vec3) -> Vec3 {
     Vec3::new(p.x, p.z, -p.y)
 }
 
-/// The lamps the engine would give an object whose bounds are a sphere: those that reach it, the
-/// ones that give it the most light first, three at most (the captured Static1 draws bind three, b1 to b3; [9] and [11] are
-/// the effect light). A light's share is what the game's fall-off gives at the sphere's nearest
-/// point, so a room's broad, dim fills (`GreyBK_*`, 6 to 10 m) come before a candle's bright
-/// metre where the candle is farther. How the engine itself chooses is not read yet.
+/// The lamps the engine gives an object whose bounds are a sphere: those that reach it, best scored
+/// first, three at most (the captured Static1 draws bind three, b1 to b3; [9] to [12] are the two
+/// dynamic lights, an effect's, switched by b0).
 fn lamps_for(lamps: &[LevelLamp], centre: Vec3, radius: f32) -> Vec<usize> {
+    // ChooseForLevel's static lamps (0x00464310; each scored by 0x0053D280, DAOLib dev/EFFECTS.md
+    // ~:1046-1080, lib-agent-2's lvlpick note): reach = the lamp's radius + the chunk's
+    // MeshBoundsSphere radius (unscaled), none past it, else |intensity| x (reach - |lamp - centre|),
+    // a layout lamp's intensity being 1, so its colour plays no part; the best three kept, picked
+    // once at load. Not ported: the room test (0x0053D210); the visible-light table only filters
+    // CanBeOccluded lamps, which no vanilla layout lamp is.
     let mut reaching: Vec<(f32, usize)> = lamps
         .iter()
         .enumerate()
         .filter_map(|(i, lamp)| {
-            let near = (lamp.at.distance(centre) - radius).max(0.0);
-            let fall = (std::f32::consts::FRAC_PI_2 * (near / lamp.radius).min(1.0)).cos();
-            let share = lamp.colour.max_element() * fall * fall;
-            (share > 0.0).then_some((share, i))
+            let reach = lamp.radius + radius;
+            let d = lamp.at.distance(centre);
+            let share = reach - d;
+            (d <= reach && share > 0.0).then_some((share, i))
         })
         .collect();
     reaching.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -2071,8 +2075,11 @@ pub fn spawn_level(
                 {
                     drawn += 1;
                     let lighting_phase = daolib_sys::profile::phase("mesh node lighting");
+                    // ChooseForLevel's sphere: the chunk's bounds sphere, its centre put by the
+                    // node's matrix and its radius not scaled (lib-agent-2's lvlpick note). The
+                    // .msh's own MeshBoundsSphere (8019) is asked of core; the box's sphere stands in.
                     let centre = matrix.transform_point3((low + high) * 0.5);
-                    let radius = (high - low).length() * 0.5 * matrix.to_scale_rotation_translation().0.max_element();
+                    let radius = (high - low).length() * 0.5;
                     let lighting = ObjectLighting {
                         lamps: lamps_for(&loader.lamps, centre, radius),
                         ambient: room_ambient,
