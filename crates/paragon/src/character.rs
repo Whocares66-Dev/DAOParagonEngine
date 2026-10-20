@@ -195,6 +195,14 @@ fn parts_of(install: &Index, resolved: &Resolved) -> CharacterParts {
         // One model, its head morph's parts over it where it has one (the classroom's children);
         // not a head preset, the hero's, which is a humanoid's (the hero in a bear's shape).
         parts.skeleton = model(&resolved.model, &mut parts);
+        // Its body tint (BodyTint's row of body_tints, core's Character::tints[5]): the .tnt its model's materials
+        // are coloured with, as an item's is a body part's (the giant spiders of the storage caves are tinted
+        // yellow-green by T3_GSP_B01 where their texture alone is brown).
+        if let Some(model) = &parts.skeleton
+            && resolved.tints[5].to_ascii_lowercase().ends_with(".tnt")
+        {
+            parts.tints.push((model.clone(), resolved.tints[5].clone()));
+        }
         if !resolved.head_morph.to_ascii_lowercase().ends_with(".mop") {
             head_morph(install, resolved, &mut parts);
         }
