@@ -81,5 +81,5 @@ Problem says what happens and where (the error, the machine, the switches). Anal
 - **The game is Z up, Bevy Y up**: everything read is spawned under one root turned -90° about X, so transforms are the files' own.
 - **No game file goes into the repository.** Paragon reads the player's install.
 - **Licence**: GPL-3.0-or-later, as DAOLib's core is.
-- **A shader family is ported from the game's own**, decompiled by elgara-agent's `tools/shader_hlsl.py` (DAOElgaraShaders): in the game's gamma space, textures bound as stored, the colour turned linear at the end; the listing it came from named at the shader's head.
+- **A shader family is ported from the game's own**, decompiled by elgara-agent's `tools/shader_hlsl.py` (DAOElgaraShaders): in the game's gamma space, textures bound as stored, its colour written as gamma: the vanilla path's frame is 8-bit gamma (CompositingSpace::Srgb, gamma.rs), blended and clamped as the game's backbuffer is, and turned linear once at the end (#104); the listing it came from named at the shader's head.
 - The shim converts the core's types to plain C at its boundary; the core is a C++ API that changes freely, so the shim moves with it (lib-agent, 2026-10-17).
