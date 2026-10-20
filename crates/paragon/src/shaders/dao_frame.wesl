@@ -18,6 +18,7 @@ struct GameFrameEffects {
     fade: vec4<f32>,  // BlurStrength, the application's time in seconds, 1 where da_fade runs
     book: vec4<f32>,  // how far da_blurdesaturate has faded in (x)
     book_rows: array<vec4<f32>, 3>, // HSLMatrixFade's colour matrix, offset in w
+    debug: vec4<f32>,
 };
 
 @group(0) @binding(0) var source: texture_2d<f32>;   // the frame (BBC) or a half-size target
@@ -155,4 +156,11 @@ fn book_comp(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
         dot(vec4<f32>(blurred, 1.0), effects.book_rows[2]),
     );
     return out(frame + effects.book.x * (m - frame));
+}
+
+// Debug (PARAGON_FRAME_STAGE): the half-size target's stored values in place of the frame.
+@fragment
+fn debug_show(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
+    let m = textureSample(extra, linear_sampler, in.uv);
+    return vec4<f32>(srgb_to_linear(m.rgb), 1.0);
 }

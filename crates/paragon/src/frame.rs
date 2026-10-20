@@ -86,6 +86,9 @@ pub struct GameFrameEffects {
     pub book: Vec4,
     /// HSLMatrixFade's colour matrix (HSLMatrix.vsh's rows, offset in w) at saturation 0.5, brightness 1, contrast 1, hue 1.
     pub book_rows: [Vec4; 3],
+    /// Debug (PARAGON_FRAME_STAGE): x 0 the effects as the game runs them, 1 without da_bloom, 2 the LightMask after
+    /// the mask pass shown in place of the frame, 3 the LightMask after the second blur, 4 the bloom's added term.
+    pub debug: Vec4,
 }
 
 impl GameFrameEffects {
@@ -149,14 +152,25 @@ fn load_masks(mut commands: Commands, install: Res<crate::level::Install>, mut i
 
 /// The application's time for FadeDistortion (g_fApplicationTime: inferred, the application's
 /// clock in seconds), wrapped as Bevy wraps it.
-fn keep_time(time: Res<Time>, mut cameras: Query<&mut GameFrameEffects>) {
-    for mut effects in &mut cameras {
+fn keep_time(time: Res<Time>, mut cameras: Query<(&mut GameFrameEffects, Option<&mut GameGrade>)>) {
+    static STAGE: std::sync::OnceLock<(f32, bool)> = std::sync::OnceLock::new();
+    let (stage, no_grade) = *STAGE.get_or_init(|| {
+        (
+            std::env::var("PARAGON_FRAME_STAGE").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0),
+            std::env::var_os("PARAGON_NO_GRADE").is_some(),
+        )
+    });
+    for (mut effects, grade) in &mut cameras {
         effects.fade.y = time.elapsed_secs_wrapped();
+        effects.debug.x = stage;
+        if let (true, Some(mut grade)) = (no_grade, grade) {
+            *grade = GameGrade::default();
+        }
     }
 }
 
 /// The passes, by the shader's entry point.
-const PASSES: [&str; 9] = [
+const PASSES: [&str; 10] = [
     "bloom_mask",
     "bloom_hblur",
     "bloom_vblur",
@@ -166,6 +180,7 @@ const PASSES: [&str; 9] = [
     "fade_radial",
     "fade_distort",
     "book_comp",
+    "debug_show",
 ];
 
 /// The half-size targets' format: the game's A8R8G8B8, holding gamma values as stored.
@@ -340,7 +355,9 @@ fn frame_effects(
         pass.draw(0..3, 0..1);
     };
 
+    let stage = effects.debug.x as i32;
     if effects.bloom.w > 0.0
+        && stage != 1
         && let (Some(m), Some(h), Some(v), Some(c)) = (
             pipeline("bloom_mask", HALF),
             pipeline("bloom_hblur", HALF),
@@ -351,8 +368,22 @@ fn frame_effects(
         let (light, down) = (&half.light_mask.default_view, &half.downsampled.default_view);
         let main = target.main_texture_view().clone();
         run(&mut ctx, m, &main, &main, light);
+        if stage == 2
+            && let Some(show) = pipeline("debug_show", frame)
+        {
+            let write = target.post_process_write();
+            run(&mut ctx, show, write.source, light, write.destination);
+            return;
+        }
         run(&mut ctx, h, light, light, down);
         run(&mut ctx, v, down, down, light);
+        if stage == 3
+            && let Some(show) = pipeline("debug_show", frame)
+        {
+            let write = target.post_process_write();
+            run(&mut ctx, show, write.source, light, write.destination);
+            return;
+        }
         let write = target.post_process_write();
         run(&mut ctx, c, write.source, light, write.destination);
     }
