@@ -166,7 +166,10 @@ fn patches_of(install: &daolib_sys::Index, appearance: i32) -> Option<Arc<Vec<da
 }
 
 /// Each drawn placeable's patch for its state, stamped once and swapped as its state changes; all
-/// again when the walk grid is new (an area entered).
+/// again when the walk grid is new (an area entered). Only an active placeable has its patch on the grid:
+/// `CCPlaceable::SetActive` (0x0074F200) stamps the state's patch as it activates and takes it out as it
+/// deactivates (0x0074DBA0 with remove = !active; DAOLib dev/PARTY.md, "Active"). So Ostagar's tower gate,
+/// swapped by the beacon plot for its open model (SetObjectActive on both), no longer bars the way.
 #[allow(clippy::type_complexity)]
 fn placeable_patches(
     install: Res<crate::level::Install>,
@@ -195,7 +198,8 @@ fn placeable_patches(
         let facing = Vec2::new(-turn.sin(), turn.cos());
         // Stamped again when its place or facing changes too (the area's placeables are added to the script world
         // before their facings are set, issue #80: a door stamped square to the grid blocked the wrong cells).
-        if before == Some((state, at, facing)) {
+        let wanted = o.active.then_some((state, at, facing));
+        if before == wanted {
             continue;
         }
         let Some(patches) = files
@@ -210,10 +214,14 @@ fn placeable_patches(
         {
             grid.0.unstamp(object.0, patch, old_at, old_facing);
         }
-        if let Some(patch) = usize::try_from(state).ok().and_then(|i| patches.get(i)) {
-            grid.0.stamp(object.0, patch, at, facing);
+        if let Some((state, at, facing)) = wanted {
+            if let Some(patch) = usize::try_from(state).ok().and_then(|i| patches.get(i)) {
+                grid.0.stamp(object.0, patch, at, facing);
+            }
+            stamped.insert(object.0, (state, at, facing));
+        } else {
+            stamped.remove(&object.0);
         }
-        stamped.insert(object.0, (state, at, facing));
         changed += 1;
     }
     if changed > 0 {
