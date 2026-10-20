@@ -59,6 +59,7 @@ fn key(name: &str, bytes: &[u8]) -> String {
 /// The baked trees the level needs, by `.spt` name in lower case: read from the cache, the ones
 /// it lacks baked first by tools/spt_bake from the game's DLL.
 fn baked_trees(install: &Index, game: &Path, names: &[String]) -> HashMap<String, Baked> {
+    let _phase = daolib_sys::profile::phase("trees: cache keys and reads");
     let dir = cache_dir();
     let mut keys = Vec::new();
     let mut missing = Vec::new();
@@ -99,6 +100,7 @@ fn baked_trees(install: &Index, game: &Path, names: &[String]) -> HashMap<String
 /// Runs the baker over the trees not yet baked: their bytes written beside the cache as
 /// `<key>.spt` for it to read, then taken away.
 fn bake(dir: &Path, game: &Path, trees: &[(String, Vec<u8>)]) {
+    let _phase = daolib_sys::profile::phase("trees: baker process");
     let Some(baker) = baker() else {
         warn!("no tree baker was built (no Visual Studio x86 compiler): trees are not drawn");
         return;

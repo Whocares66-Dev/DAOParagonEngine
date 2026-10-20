@@ -14,6 +14,7 @@ rust-version = "1.99"
 bevy = { version = "=0.20.0", features = ["dds", "free_camera", "mp3", "pbr_specular_textures", "tonemapping_luts"] }
 daolib-sys = { path = "crates/daolib-sys" }
 paragon-script = { path = "crates/script" }
+paragon-convert = { path = "crates/convert" }
 paragon-gui = { path = "crates/paragon-gui" }
 
 # Correctness and cost; the checks of taste are left out. tools/check.ps1 fails on any warning.
@@ -33,3 +34,8 @@ opt-level = 3
 
 [profile.dev]
 opt-level = 1
+
+# The per-pixel loops of the textures' conversions and the faces' bakes run on every area load (issue #93): optimised too, a
+# small crate so that the rest stays quick to build.
+[profile.dev.package.paragon-convert]
+opt-level = 3

@@ -294,6 +294,7 @@ fn speak(
     mut encoded: ResMut<Assets<AudioSource>>,
     mut pcm: ResMut<Assets<Pcm>>,
 ) {
+    let _phase = daolib_sys::profile::phase("sys audio::speak");
     // The voices of each slot, those spawned this frame too (not yet in the query).
     let mut voices: Vec<(VoiceSlot, Entity)> = playing.iter().map(|(e, s)| (s.0, e)).collect();
     let stop = |slot: VoiceSlot, voices: &mut Vec<(VoiceSlot, Entity)>, commands: &mut Commands| {
@@ -327,6 +328,7 @@ fn speak(
 
 /// A bark's voice outlives no bark: stopped once its entity is gone.
 fn hush_orphans(mut commands: Commands, playing: Query<(Entity, &Speaking)>, alive: Query<()>) {
+    let _phase = daolib_sys::profile::phase("sys audio::hush_orphans");
     for (e, s) in &playing {
         if let VoiceSlot::Bark(owner) = s.0
             && alive.get(owner).is_err()

@@ -99,6 +99,10 @@ impl LevelLights {
 #[derive(Resource)]
 pub struct AreaToShow(pub Option<crate::area::Area>);
 
+/// The warm-up thread of the start (main.rs), which the first area waits for.
+#[derive(Resource)]
+pub struct WarmUp(pub std::sync::Mutex<Option<std::thread::JoinHandle<()>>>);
+
 /// The level's root: everything read is under it, turned from the game's Z up to Bevy's Y up.
 #[derive(Component)]
 pub struct LevelRoot;
@@ -274,8 +278,35 @@ struct Cache {
     missing: Vec<String>,
 }
 
+/// What a figure's face or hair is baked from: the files of its textures.
+enum Bake {
+    Hair(String),
+    Eye(String, String),
+    Face {
+        diffuse: String,
+        mask: String,
+        age: Option<String>,
+        stubble: Option<String>,
+    },
+}
+
+/// Pictures being made on the task pool: their handles, reserved in `Assets<Image>`, and the work, which gives a picture
+/// for each (issue #93).
+struct Pending {
+    handles: Vec<Handle<Image>>,
+    task: Work,
+}
+
+/// A picture's work, on the pool or (PARAGON_LOAD_SYNC, for comparing) done at once.
+enum Work {
+    Pool(crate::pool::Waiting<Result<Vec<Image>, String>>),
+    Done(Result<Vec<Image>, String>),
+}
+
 struct Loader<'a> {
     install: &'a Index,
+    /// The same install, for the pool's work.
+    shared: Arc<Index>,
     definitions: &'a Materials,
     meshes: &'a mut Assets<Mesh>,
     standard: &'a mut Assets<StandardMaterial>,
@@ -295,9 +326,71 @@ struct Loader<'a> {
     /// The level's sun and fog, from its layout.
     look: AreaLook,
     cache: Cache,
+    pending: Vec<Pending>,
+}
+
+/// What the pool's work has made is put into the assets when the loader that asked for it is dropped, so that a load
+/// that returns has all its pictures, as when they were read where they were asked for.
+impl Drop for Loader<'_> {
+    fn drop(&mut self) {
+        self.finish();
+    }
 }
 
 impl Loader<'_> {
+    /// `count` pictures made by `work` on the task pool, under handles reserved now and filled by [`Self::finish`].
+    fn later(
+        &mut self,
+        count: usize,
+        work: impl FnOnce(&Index) -> Result<Vec<Image>, String> + Send + 'static,
+    ) -> Vec<Handle<Image>> {
+        let handles: Vec<Handle<Image>> = (0..count).map(|_| self.images.reserve_handle()).collect();
+        let install = self.shared.clone();
+        let task = if std::env::var_os("PARAGON_LOAD_SYNC").is_some() {
+            Work::Done(work(&install))
+        } else {
+            Work::Pool(crate::pool::spawn(move || {
+                daolib_sys::profile::on_pool(|| work(&install))
+            }))
+        };
+        self.pending.push(Pending {
+            handles: handles.clone(),
+            task,
+        });
+        handles
+    }
+
+    /// Waits for the pool's work and puts its pictures in the assets; a failed one leaves a black pixel and a warning.
+    fn finish(&mut self) {
+        let _phase = daolib_sys::profile::phase("waiting for the pool's pictures");
+        for Pending { handles, task } in std::mem::take(&mut self.pending) {
+            let made = match task {
+                Work::Pool(task) => task.wait().unwrap_or_else(|| Err("its work failed".into())),
+                Work::Done(made) => made,
+            };
+            match made {
+                Ok(images) if images.len() == handles.len() => {
+                    for (handle, image) in handles.iter().zip(images) {
+                        let _ = self.images.insert(handle.id(), image);
+                    }
+                }
+                other => {
+                    warn!("a picture was not made: {}", other.err().unwrap_or_default());
+                    for handle in &handles {
+                        let black = Image::new_fill(
+                            bevy::render::render_resource::Extent3d::default(),
+                            bevy::render::render_resource::TextureDimension::D2,
+                            &[0, 0, 0, 255],
+                            bevy::render::render_resource::TextureFormat::Rgba8Unorm,
+                            RenderAssetUsages::RENDER_WORLD,
+                        );
+                        let _ = self.images.insert(handle.id(), black);
+                    }
+                }
+            }
+        }
+    }
+
     fn model(&mut self, name: &str) -> Option<Arc<Model>> {
         let key = name.to_ascii_lowercase();
         if let Some(found) = self.cache.models.get(&key) {
@@ -342,7 +435,10 @@ impl Loader<'_> {
         }
         let built = self.mesh_file(mesh_file).and_then(|file| {
             let at = (0..file.chunk_count()).find(|&c| file.chunk_name(c).eq_ignore_ascii_case(chunk))?;
-            build_chunk(&file, at, colours).map(|(mesh, low, high)| (self.meshes.add(mesh), low, high))
+            build_chunk(&file, at, colours).map(|(mesh, low, high)| {
+                let _phase = daolib_sys::profile::phase("meshes.add");
+                (self.meshes.add(mesh), low, high)
+            })
         });
         if built.is_none() {
             self.cache.missing.push(format!("{mesh_file}: chunk {chunk}"));
@@ -362,15 +458,21 @@ impl Loader<'_> {
         if let Some(found) = self.cache.images.get(&key) {
             return found.clone();
         }
-        let image = read_image(self.install, &key.0, srgb)
-            .map(|image| self.images.add(image))
-            .map_err(|e| self.cache.missing.push(format!("{}: {e}", key.0)))
-            .ok();
+        // Read and decoded on the pool; a texture the install has no copy of is missing now, as it was.
+        let image = if self.install.has(&key.0) {
+            let (file, srgb) = key.clone();
+            self.later(1, move |install| read_image(install, &file, srgb).map(|i| vec![i]))
+                .pop()
+        } else {
+            self.cache.missing.push(format!("{}: no resource {}", key.0, key.0));
+            None
+        };
         self.cache.images.insert(key, image.clone());
         image
     }
 
     fn object(&mut self, key: &str) -> Option<Arc<MaterialObject>> {
+        let _phase = daolib_sys::profile::phase("material object");
         if let Some(found) = self.cache.objects.get(key) {
             return found.clone();
         }
@@ -444,6 +546,7 @@ impl Loader<'_> {
 
     /// A mesh node's materials, both paths'.
     fn materials(&mut self, name: &str, part: Option<&LightmapPart>, lighting: &ObjectLighting) -> PathMaterials {
+        let _phase = daolib_sys::profile::phase("materials");
         let lower = name.to_ascii_lowercase();
         let key = lower.strip_suffix(".mao").unwrap_or(&lower).to_owned();
         let object = self.object(&key);
@@ -473,34 +576,70 @@ impl Loader<'_> {
         PathMaterials { vanilla, enhanced }
     }
 
-    /// A texture made over again in Bevy's conventions (convert.rs), once per texture.
-    fn converted<T: Clone>(
-        install: &Index,
-        missing: &mut Vec<String>,
-        cache: &mut HashMap<String, Option<T>>,
-        name: &str,
-        make: impl FnOnce(&[u8]) -> daolib_sys::Result<T>,
-    ) -> Option<T> {
+    /// A normal map made over in Bevy's conventions (convert.rs) on the pool, once per texture.
+    fn converted_normal(&mut self, name: &str) -> Option<Handle<Image>> {
+        let file = Self::dds(name);
+        if let Some(found) = self.cache.normal_maps.get(&file) {
+            return found.clone();
+        }
+        let made = self.convertible(&file).then(|| {
+            let from = file.clone();
+            self.later(1, move |install| {
+                let _phase = daolib_sys::profile::phase("converted normal map (pool)");
+                let bytes = install.read(&from).map_err(|e| e.to_string())?;
+                convert::normal_map(&bytes).map(|i| vec![i]).map_err(|e| e.to_string())
+            })
+            .remove(0)
+        });
+        self.cache.normal_maps.insert(file, made.clone());
+        made
+    }
+
+    /// A specular mask made over into a roughness map and a tint (convert.rs) on the pool, once per texture.
+    fn converted_specular(&mut self, name: &str) -> Option<(Handle<Image>, Handle<Image>)> {
+        let file = Self::dds(name);
+        if let Some(found) = self.cache.speculars.get(&file) {
+            return found.clone();
+        }
+        let made = self.convertible(&file).then(|| {
+            let from = file.clone();
+            let mut pair = self.later(2, move |install| {
+                let _phase = daolib_sys::profile::phase("converted specular mask (pool)");
+                let bytes = install.read(&from).map_err(|e| e.to_string())?;
+                convert::specular(&bytes)
+                    .map(|(roughness, tint)| vec![roughness, tint])
+                    .map_err(|e| e.to_string())
+            });
+            let tint = pair.remove(1);
+            (pair.remove(0), tint)
+        });
+        self.cache.speculars.insert(file, made.clone());
+        made
+    }
+
+    /// A texture's file name in lower case, with its extension.
+    fn dds(name: &str) -> String {
         let mut file = name.to_ascii_lowercase();
         if !file.ends_with(".dds") {
             file.push_str(".dds");
         }
-        if let Some(found) = cache.get(&file) {
-            return found.clone();
+        file
+    }
+
+    /// Whether the install has a copy of a file to convert; if not it is missing, as a read that failed was.
+    fn convertible(&mut self, file: &str) -> bool {
+        let has = self.install.has(file);
+        if !has {
+            self.cache.missing.push(format!("{file}: no resource {file}"));
         }
-        let made = install
-            .read(&file)
-            .and_then(|bytes| make(&bytes))
-            .map_err(|e| missing.push(format!("{file}: {e}")))
-            .ok();
-        cache.insert(file, made.clone());
-        made
+        has
     }
 
     /// The enhanced path's material: Bevy's StandardMaterial over the game's diffuse texture, its
     /// normal map and its specular mask made over in Bevy's conventions. The lightmap is the
     /// mesh's own (Bevy's Lightmap), so one material serves every placing of it.
     fn enhanced_material(&mut self, key: &str, object: Option<&MaterialObject>) -> Handle<StandardMaterial> {
+        let _phase = daolib_sys::profile::phase("enhanced_material");
         if let Some(found) = self.cache.enhanced.get(key) {
             return found.clone();
         }
@@ -525,25 +664,13 @@ impl Loader<'_> {
                 if let Some(diffuse) = object.texture("mml_tdiffuse").or_else(|| object.texture("lowlodmap")) {
                     material.base_color_texture = self.image(diffuse, true);
                 }
-                let images = &mut *self.images;
                 if let Some(normal) = object.texture("mml_tnormalmap") {
-                    material.normal_map_texture = Self::converted(
-                        self.install,
-                        &mut self.cache.missing,
-                        &mut self.cache.normal_maps,
-                        normal,
-                        |b| convert::normal_map(b).map(|image| images.add(image)),
-                    );
+                    material.normal_map_texture = self.converted_normal(normal);
                 }
-                match object.texture("mml_tspecularmask").and_then(|mask| {
-                    Self::converted(
-                        self.install,
-                        &mut self.cache.missing,
-                        &mut self.cache.speculars,
-                        mask,
-                        |b| convert::specular(b).map(|(roughness, tint)| (images.add(roughness), images.add(tint))),
-                    )
-                }) {
+                match object
+                    .texture("mml_tspecularmask")
+                    .and_then(|mask| self.converted_specular(mask))
+                {
                     Some((roughness, tint)) => {
                         material.metallic_roughness_texture = Some(roughness);
                         material.specular_tint_texture = Some(tint);
@@ -569,6 +696,7 @@ impl Loader<'_> {
         part: Option<&LightmapPart>,
         lighting: &ObjectLighting,
     ) -> Handle<DaoStatic> {
+        let _phase = daolib_sys::profile::phase("static_material");
         let (atlas, place) = match part {
             Some(part) => (part.atlas.to_ascii_lowercase(), part.offset_scale),
             None => (String::new(), [0.0, 0.0, 1.0, 1.0]),
@@ -672,6 +800,7 @@ impl Loader<'_> {
         object: &MaterialObject,
         lighting: &ObjectLighting,
     ) -> Handle<crate::material::DaoCharacter> {
+        let _phase = daolib_sys::profile::phase("character_material");
         let defaults = self.defaults;
         let mut texture = |slot: &str, fallback: &Handle<Image>| {
             object
@@ -799,49 +928,76 @@ impl Loader<'_> {
         textures: &[(String, String)],
         lighting: &ObjectLighting,
     ) -> Option<(Handle<StandardMaterial>, Handle<crate::material::DaoCharacter>)> {
+        let _phase = daolib_sys::profile::phase("tinted_material");
         let lower = name.to_ascii_lowercase();
         let key = lower.strip_suffix(".mao").unwrap_or(&lower).to_owned();
         let object = self.object(&key)?;
-        let read = |slot: &str| {
+        // The files its family bakes: a morph's own textures over the object's. A texture the install has none of
+        // takes the figure to its untinted material, as one that did not read did.
+        let file_of = |slot: &str| -> Option<String> {
             let own = textures
                 .iter()
                 .find(|(n, _)| n.eq_ignore_ascii_case(slot))
                 .map(|(_, t)| t.as_str());
-            own.or_else(|| object.texture(slot)).and_then(|t| {
-                let file = if t.to_ascii_lowercase().ends_with(".dds") {
+            own.or_else(|| object.texture(slot)).map(|t| {
+                if t.to_ascii_lowercase().ends_with(".dds") {
                     t.to_owned()
                 } else {
                     format!("{t}.dds")
-                };
-                self.install.read(&file).ok()
+                }
             })
         };
-        let (image, alpha_mode) = match object.definition.as_str() {
-            "hairalpha.mat" => (
-                convert::tinted_hair(&read("mml_tpackedtexture")?, &look.tint).ok()?,
-                AlphaMode::Mask(0.5),
-            ),
+        let wanted = |slot: &str| file_of(slot).filter(|f| self.install.has(f));
+        let (kind, alpha_mode) = match object.definition.as_str() {
+            "hairalpha.mat" => (Bake::Hair(wanted("mml_tpackedtexture")?), AlphaMode::Mask(0.5)),
             "eye.mat" if object.pixel_shader == "eye0.psh" => (
-                convert::tinted_eye(&read("mml_tdiffuse")?, &read("mml_ttintmask")?, &look.tint).ok()?,
+                Bake::Eye(wanted("mml_tdiffuse")?, wanted("mml_ttintmask")?),
                 AlphaMode::Opaque,
             ),
             "face.mat" => (
-                convert::tinted_face(
-                    &read("mml_tdiffuse")?,
-                    read("mml_tagediffusemap").as_deref(),
-                    &read("mml_ttintmask")?,
-                    read("mml_tbrowstubble").as_deref(),
-                    look,
-                )
-                .ok()?,
+                Bake::Face {
+                    diffuse: wanted("mml_tdiffuse")?,
+                    mask: wanted("mml_ttintmask")?,
+                    age: wanted("mml_tagediffusemap"),
+                    stubble: wanted("mml_tbrowstubble"),
+                },
                 AlphaMode::Opaque,
             ),
             _ => return None,
         };
-        // The vanilla path's: the character shader over the baked colour as stored (the shader works
-        // in the game's gamma space), the surface's own normal map, lit as a figure is.
-        let mut stored = image.clone();
-        stored.texture_descriptor.format = bevy::render::render_resource::TextureFormat::Rgba8Unorm;
+        // Baked on the pool: the colour in sRGB for the stand-in material, and as stored for the character shader (the
+        // shader works in the game's gamma space).
+        let owned = look.clone();
+        let tint = look.tint;
+        let mut baked = self.later(2, move |install| {
+            let _phase = daolib_sys::profile::phase("tinted bake (pool)");
+            let read = |file: &str| install.read(file).map_err(|e| e.to_string());
+            let image = match kind {
+                Bake::Hair(packed) => convert::tinted_hair(&read(&packed)?, &tint),
+                Bake::Eye(diffuse, mask) => convert::tinted_eye(&read(&diffuse)?, &read(&mask)?, &tint),
+                Bake::Face {
+                    diffuse,
+                    mask,
+                    age,
+                    stubble,
+                } => {
+                    let age = age.and_then(|f| read(&f).ok());
+                    let stubble = stubble.and_then(|f| read(&f).ok());
+                    convert::tinted_face(
+                        &read(&diffuse)?,
+                        age.as_deref(),
+                        &read(&mask)?,
+                        stubble.as_deref(),
+                        &owned,
+                    )
+                }
+            }
+            .map_err(|e| e.to_string())?;
+            let mut stored = image.clone();
+            stored.texture_descriptor.format = bevy::render::render_resource::TextureFormat::Rgba8Unorm;
+            Ok(vec![image, stored])
+        });
+        let (stored, image) = (baked.remove(1), baked.remove(0));
         let normal_map = textures
             .iter()
             .find(|(n, _)| n.eq_ignore_ascii_case("mml_tnormalmap"))
@@ -870,7 +1026,7 @@ impl Loader<'_> {
         } else {
             0.0
         };
-        let mut decal = self.images.add(stored);
+        let mut decal = stored;
         let mut noise = self.defaults.black.clone();
         let mut tint_mask = self.defaults.black.clone();
         if object.definition == "face.mat" {
@@ -924,7 +1080,7 @@ impl Loader<'_> {
             alpha_mode,
         });
         let standard = self.standard.add(StandardMaterial {
-            base_color_texture: Some(self.images.add(image)),
+            base_color_texture: Some(image),
             perceptual_roughness: 0.7,
             reflectance: 0.2,
             alpha_mode,
@@ -1253,6 +1409,7 @@ impl Loader<'_> {
 /// A texture of the game's (`<name>.dds`), decoded as sRGB for Bevy's own materials, or as stored
 /// for the game's shaders, which work in gamma space; tiling.
 pub fn read_image(install: &Index, file: &str, srgb: bool) -> Result<Image, String> {
+    let _phase = daolib_sys::profile::phase("read_image (Bevy dds decode)");
     let bytes = install.read(file).map_err(|e| e.to_string())?;
     // A plain 16 bits a pixel (A4R4G4B4: the creatures' tint masks, the hair cards'
     // packed texture) through core's decoder: Bevy's DDS reading of it gives the
@@ -1313,6 +1470,7 @@ fn directions(file: &daolib_sys::Mesh, chunk: u32, usage: Usage) -> Option<Vec<V
 }
 
 fn build_chunk(file: &daolib_sys::Mesh, chunk: u32, colours: bool) -> Option<(Mesh, Vec3, Vec3)> {
+    let _phase = daolib_sys::profile::phase("build_chunk");
     let positions: Vec<[f32; 3]> = file
         .floats(chunk, Usage::Position, 0)?
         .iter()
@@ -1659,8 +1817,10 @@ pub fn spawn_level(
     mut clear: ResMut<ClearColor>,
 ) {
     let started = Instant::now();
+    let _phase = daolib_sys::profile::phase("spawn_level (self)");
     let mut loader = Loader {
         install: &install.0,
+        shared: install.0.clone(),
         definitions: &definitions.0,
         meshes: &mut meshes,
         standard: &mut standard,
@@ -1677,6 +1837,7 @@ pub fn spawn_level(
         probes: Vec::new(),
         look: AreaLook::default(),
         cache: Cache::default(),
+        pending: Vec::new(),
     };
     // The level's layout: its sun, fog and glow; and its trees.
     let mut level_layout = None;
@@ -1747,6 +1908,7 @@ pub fn spawn_level(
         );
     }
     let lightmaps = std::env::var_os("PARAGON_NO_LIGHTMAPS").is_none();
+    let rooms_phase = daolib_sys::profile::phase("rooms read");
     let rooms: Vec<(String, Room)> = room_names(&install.0, &level.0)
         .into_iter()
         .filter_map(
@@ -1760,6 +1922,7 @@ pub fn spawn_level(
         )
         .collect();
 
+    drop(rooms_phase);
     // Every room's lamps and ambient light first: an object near a room's edge is lit by the next
     // room's lamps as well. A room whose layout has no ambient light takes the level's commonest.
     let mut fills = Vec::new();
@@ -1826,7 +1989,11 @@ pub fn spawn_level(
             ))
             .id();
 
-        for placed in room.models() {
+        let models = {
+            let _phase = daolib_sys::profile::phase("room.models() (shim)");
+            room.models()
+        };
+        for placed in models {
             placed_count += 1;
             // As core's level::InLevel places it, then into Bevy's space: (x, y, z) is (x, z, -y).
             let p = quat(turn) * Vec3::from_array(placed.at) + Vec3::from_array(at);
@@ -1854,8 +2021,10 @@ pub fn spawn_level(
                     quat(placed.turn),
                     Vec3::from_array(placed.at),
                 );
-            let mesh_file = model.mesh_file();
-            let nodes = model.nodes();
+            let (mesh_file, nodes) = {
+                let _phase = daolib_sys::profile::phase("model.nodes() (shim)");
+                (model.mesh_file(), model.nodes())
+            };
             let mut entities: Vec<Entity> = Vec::with_capacity(nodes.len());
             // Each node's place in the level, its parents' composed, for the lamps it is given.
             let mut matrices: Vec<Mat4> = Vec::with_capacity(nodes.len());
@@ -1892,6 +2061,7 @@ pub fn spawn_level(
                     }
                 {
                     drawn += 1;
+                    let lighting_phase = daolib_sys::profile::phase("mesh node lighting");
                     let centre = matrix.transform_point3((low + high) * 0.5);
                     let radius = (high - low).length() * 0.5 * matrix.to_scale_rotation_translation().0.max_element();
                     let lighting = ObjectLighting {
@@ -1908,6 +2078,7 @@ pub fn spawn_level(
                     let part = lightmaps
                         .then(|| placed.parts.iter().find(|p| p.part.eq_ignore_ascii_case(&mesh.part)))
                         .flatten();
+                    drop(lighting_phase);
                     let materials = loader.materials(&mesh.material, part, &lighting);
                     if matches!(materials.vanilla, Vanilla::Static(_)) {
                         ported += 1;
@@ -1915,6 +2086,7 @@ pub fn spawn_level(
                     entity.insert((Mesh3d(handle), materials));
                     // Bevy's lightmap, for the stand-ins and the enhanced path; the ported shader
                     // reads its own.
+                    let _phase = daolib_sys::profile::phase("mesh node lightmap");
                     if let Some(part) = part
                         && let Some(atlas) = loader.image(&part.atlas, true)
                     {
@@ -1933,6 +2105,7 @@ pub fn spawn_level(
 
     // The rooms' SpeedTree trees and grass (trees.rs), baked by the game's DLL where not yet.
     if let Some(layout) = &level_layout {
+        let _phase = daolib_sys::profile::phase("trees::spawn");
         let install: &Index = loader.install;
         let Loader {
             meshes,
@@ -1981,6 +2154,7 @@ pub fn spawn_level(
     let probe_points = loader.probes.iter().map(|p| Vec3::new(p.at.x, p.at.z, -p.at.y));
     let (box_low, box_high) = probe_points.fold((low, high), |(l, h), p| (l.min(p), h.max(p)));
     let volume = |fills: &[(Vec3, Vec3, f32)]| {
+        let _phase = daolib_sys::profile::phase("irradiance::volume");
         crate::irradiance::volume(
             loader.probes.iter().map(|p| (p.at, &p.irradiance)),
             fills,
@@ -1988,8 +2162,14 @@ pub fn spawn_level(
             box_high + Vec3::splat(2.0),
         )
     };
-    let with_fills = volume(&fills.iter().map(|f| (f.at, f.colour, f.radius)).collect::<Vec<_>>());
-    if let (Some((with_fills, place)), Some((without, _))) = (with_fills, volume(&[])) {
+    // The two volumes (with the fills, and without) are each a few hundred thousand voxels: one on a thread of its own.
+    let fill_list = fills.iter().map(|f| (f.at, f.colour, f.radius)).collect::<Vec<_>>();
+    let (with_fills, without) = std::thread::scope(|scope| {
+        let with_fills = scope.spawn(|| daolib_sys::profile::on_pool(|| volume(&fill_list)));
+        let without = volume(&[]);
+        (with_fills.join().unwrap_or(None), without)
+    });
+    if let (Some((with_fills, place)), Some((without, _))) = (with_fills, without) {
         info!(
             "irradiance volume from {} probes and {} fills over {:?}",
             loader.probes.len(),
@@ -2104,12 +2284,14 @@ fn spawn_model_tree(
     assembly: &mut Assembly,
     skeleton: bool,
 ) -> usize {
+    let _phase = daolib_sys::profile::phase("spawn_model_tree (self)");
     let Some(model) = loader.model(file) else {
         return 0;
     };
-    let mesh_file = model.mesh_file();
-    let nodes = model.nodes();
-    let bones = model.bones();
+    let (mesh_file, nodes, bones) = {
+        let _phase = daolib_sys::profile::phase("model nodes/bones (shim)");
+        (model.mesh_file(), model.nodes(), model.bones())
+    };
     // Its crust hooks' ids (MMHNodeCrustHookID), where it has any: what a crust effect's own hooks
     // follow (vfx.rs). The model reader doesn't give them; core's effect reader reads any model.
     let hooks: Vec<Option<u8>> = if nodes.iter().any(|n| n.kind == "crst") {
@@ -2193,6 +2375,7 @@ fn spawn_model_tree(
             && let Some(original) = loader.meshes.get(&handle)
             && original.count_vertices() == places.len()
         {
+            let _phase = daolib_sys::profile::phase("morph mesh copy");
             let mut morphed = original.clone();
             morphed.insert_attribute(
                 Mesh::ATTRIBUTE_POSITION,
@@ -2530,6 +2713,7 @@ impl Drawing<'_, '_, '_, '_> {
         let mut own = Assembly::default();
         // Its nodes animated by it (a door's leaf, a chest's lid: rigid nodes its state's clips move,
         // doors.rs), their rest translations kept for the clips' offsets.
+        let _phase = daolib_sys::profile::phase("draw_placeable (self)");
         let drawn = spawn_model_tree(
             self.loader,
             self.commands,
@@ -2584,6 +2768,7 @@ impl Drawing<'_, '_, '_, '_> {
     /// A creature's clips and its Performer and Walker, for the commands the scripts give it;
     /// whether it plays an ambient pattern.
     fn animate_creature(&mut self, entity: Entity, placed: &crate::area::Placed, built: &Creature) -> bool {
+        let _phase = daolib_sys::profile::phase("animate_creature (self)");
         let install = self.loader.install;
         // Animated by its trees, a humanoid or not (the rat, the wolves, the wisps), where it has
         // a skeleton and an appearance.
@@ -2598,15 +2783,19 @@ impl Drawing<'_, '_, '_, '_> {
             .map(|p| p as i32)
             .filter(|p| *p > 0)
             .unwrap_or(1);
-        // Each clip as Bevy's once a skeleton, with its length.
+        // Each clip as Bevy's once, with its length, for the creatures it is made the same for (anim::rest_key).
         let mut make = |name: String| -> Option<(Handle<AnimationClip>, f32)> {
+            let clip = crate::anim::read_clip(install, &name).ok()?;
             self.idles
-                .entry((name.clone(), placed.template.to_ascii_lowercase()))
+                .entry((name.to_ascii_lowercase(), crate::anim::rest_key(&clip, &built.rest)))
                 .or_insert_with(|| {
-                    let clip = install.read(&name).and_then(|b| daolib_sys::Clip::parse(&b)).ok()?;
                     Some((
                         self.clips.add({
-                            let mut c = crate::anim::bevy_clip(&clip, &built.rest).0;
+                            let mut c = {
+                                let _phase = daolib_sys::profile::phase("anim::bevy_clip");
+                                crate::anim::bevy_clip(&clip, &built.rest).0
+                            };
+                            let _phase = daolib_sys::profile::phase("creature_sound::add_events");
                             crate::creature_sound::add_events(install, &name, &mut c);
                             c
                         }),
@@ -2813,6 +3002,7 @@ impl Drawing<'_, '_, '_, '_> {
             },
         ));
         // Its head and eyes turned toward what it looks at (lookat.rs), where its trees have the clips.
+        let _look_phase = daolib_sys::profile::phase("lookat::make");
         if let Some(look) = crate::lookat::make(
             install,
             appearance,
@@ -2913,6 +3103,7 @@ pub fn draw_made(
         .map_or((Vec::new(), 0), |lights| lights.lamps_and_fills());
     let mut loader = Loader {
         install: &install.0,
+        shared: install.0.clone(),
         definitions: &definitions.0,
         meshes: &mut assets.meshes,
         standard: &mut assets.standard,
@@ -2929,6 +3120,7 @@ pub fn draw_made(
         probes: level_lights.as_ref().map(|l| l.probes.clone()).unwrap_or_default(),
         look: *look,
         cache: Cache::default(),
+        pending: Vec::new(),
     };
     let mut d = Drawing {
         loader: &mut loader,
@@ -3045,6 +3237,7 @@ pub fn draw_figures(
         .map_or((Vec::new(), 0), |lights| lights.lamps_and_fills());
     let mut loader = Loader {
         install: &install.0,
+        shared: install.0.clone(),
         definitions: &definitions.0,
         meshes: &mut assets.meshes,
         standard: &mut assets.standard,
@@ -3061,6 +3254,7 @@ pub fn draw_figures(
         probes: level_lights.as_ref().map(|l| l.probes.clone()).unwrap_or_default(),
         look: *look,
         cache: Cache::default(),
+        pending: Vec::new(),
     };
     let mut d = Drawing {
         loader: &mut loader,
@@ -3186,6 +3380,7 @@ fn spawn_creature(
     lighting: &ObjectLighting,
     animated_by: Option<Entity>,
 ) -> Creature {
+    let _phase = daolib_sys::profile::phase("spawn_creature (self)");
     let install = loader.install;
     // A creature's template (PARAGON_CHARACTER naming a .utc) is assembled from its parts; any
     // other name is one model.
@@ -3199,10 +3394,10 @@ fn spawn_creature(
     // Or, given its looks as the scripts left them, from those.
     let parts = match look {
         Some(look) => Some(crate::character::assemble_look(install, look)),
-        None => install
-            .read(&format!("{file}.utc"))
-            .is_ok()
-            .then(|| crate::character::assemble(install, file)),
+        None => install.read(&format!("{file}.utc")).is_ok().then(|| {
+            let _phase = daolib_sys::profile::phase("character::assemble");
+            crate::character::assemble(install, file)
+        }),
     };
     if let Some(parts) = parts {
         match parts {
@@ -3418,12 +3613,16 @@ pub fn spawn_area(
     mut clips: ResMut<Assets<AnimationClip>>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
     mut world: ResMut<crate::scripting::ScriptWorld>,
-    mut module_loaded: ResMut<ModuleLoaded>,
-    mut shown_area: ResMut<ShownArea>,
+    (mut module_loaded, mut shown_area, warm): (ResMut<ModuleLoaded>, ResMut<ShownArea>, Option<Res<WarmUp>>),
 ) {
     let (Some(area), Ok(root)) = (&shown.0, roots.single()) else {
         return;
     };
+    if let Some(handle) = warm.and_then(|w| w.0.lock().ok()?.take()) {
+        let _phase = daolib_sys::profile::phase("waiting for the warm-up");
+        let _ = handle.join();
+    }
+    let _phase = daolib_sys::profile::phase("spawn_area (self)");
     // An area entered again is built from the save tree's struct (transition.rs), as a first visit is from its file:
     // its objects are made anew, under the ids the tree kept.
     // The area as an object of the script world, and each creature after it.
@@ -3549,6 +3748,7 @@ pub fn spawn_area(
         .map_or((Vec::new(), 0), |lights| lights.lamps_and_fills());
     let mut loader = Loader {
         install: &install.0,
+        shared: install.0.clone(),
         definitions: &definitions.0,
         meshes: &mut assets.meshes,
         standard: &mut assets.standard,
@@ -3565,6 +3765,7 @@ pub fn spawn_area(
         probes: level_lights.as_ref().map(|l| l.probes.clone()).unwrap_or_default(),
         look: *look,
         cache: Cache::default(),
+        pending: Vec::new(),
     };
     // Each idle clip as Bevy's, by the clip and the creature whose rest it is made against.
     let mut idles: HashMap<(String, String), Option<(Handle<AnimationClip>, f32)>> = HashMap::default();
@@ -3619,7 +3820,10 @@ pub fn spawn_area(
         if placed.saved.is_none() {
             spawn_event(&mut world.0, object);
         }
-        let template = crate::area::template_script(&install.0, &format!("{}.utp", placed.template));
+        let template = {
+            let _phase = daolib_sys::profile::phase("template_script utp");
+            crate::area::template_script(&install.0, &format!("{}.utp", placed.template))
+        };
         // sf-creatures: its conversation (the template's Conversation), the entity's, as a
         // creature's is: BeginConversation with none named plays it.
         if let Some(t) = template.as_ref().filter(|t| !t.dialog.is_empty()) {
@@ -3672,7 +3876,10 @@ pub fn spawn_area(
         );
         // Its script and its template's variables, the instance's ints over them; then the
         // engine's EVENT_TYPE_SPAWN (3), which the creature's script (creature_core) handles.
-        let template = crate::area::template_script(&install.0, &format!("{}.utc", placed.template));
+        let template = {
+            let _phase = daolib_sys::profile::phase("template_script utc");
+            crate::area::template_script(&install.0, &format!("{}.utc", placed.template))
+        };
         if let Some(o) = world.0.get_mut(object) {
             o.active = placed.active;
             o.appearance = built.appearance.unwrap_or(0);
@@ -3728,7 +3935,10 @@ pub fn spawn_area(
                 event: spawn,
                 script: None,
             });
-            crate::scripting::give_template_items(&mut world.0, &install.0, object, &placed.template);
+            {
+                let _phase = daolib_sys::profile::phase("give_template_items");
+                crate::scripting::give_template_items(&mut world.0, &install.0, object, &placed.template);
+            }
             // CREATURE_SPAWN_DEAD read after the instance (0x006BF710), before its SPAWN is delivered.
             world.0.spawn_dead_pending.push(object);
         }
@@ -3804,6 +4014,7 @@ pub fn spawn_character(
     let (Some(grid), Ok(root)) = (grid, roots.single()) else {
         return;
     };
+    let _phase = daolib_sys::profile::phase("spawn_character (self)");
     let grid = &grid.0;
     let turn = start_at.as_ref().and_then(|s| s.1);
     let start = start_at.and_then(|s| s.0).or_else(|| {
@@ -3843,12 +4054,13 @@ pub fn spawn_character(
         }
     });
     let walk_file = std::env::var("PARAGON_WALK").unwrap_or_else(|_| "mov.walkf.ani".into());
-    let walk = install.0.read(&walk_file).and_then(|b| daolib_sys::Clip::parse(&b));
+    let walk = crate::anim::read_clip(&install.0, &walk_file);
     let (lamps, fills_from) = level_lights
         .as_ref()
         .map_or((Vec::new(), 0), |lights| lights.lamps_and_fills());
     let mut loader = Loader {
         install: &install.0,
+        shared: install.0.clone(),
         definitions: &definitions.0,
         meshes: &mut assets.meshes,
         standard: &mut assets.standard,
@@ -3865,6 +4077,7 @@ pub fn spawn_character(
         probes: level_lights.as_ref().map(|l| l.probes.clone()).unwrap_or_default(),
         look: *look,
         cache: Cache::default(),
+        pending: Vec::new(),
     };
     let walker = commands
         .spawn((
@@ -3924,7 +4137,7 @@ pub fn spawn_character(
     let pause_file = built.appearance.and_then(|a| install.0.anim_clip(a, built.gender, 1));
     let pause = pause_file
         .as_ref()
-        .and_then(|f| install.0.read(f).and_then(|b| daolib_sys::Clip::parse(&b)).ok());
+        .and_then(|f| crate::anim::read_clip(&install.0, f).ok());
     let mut graph = AnimationGraph::new();
     let mut animated = false;
     match walk {
@@ -3976,9 +4189,7 @@ pub fn spawn_character(
             {
                 cast_events.insert(id, crate::scripting::cast_events(&install.0, file));
             }
-            let clip = file
-                .as_ref()
-                .and_then(|f| install.0.read(f).and_then(|b| daolib_sys::Clip::parse(&b)).ok());
+            let clip = file.as_ref().and_then(|f| crate::anim::read_clip(&install.0, f).ok());
             if let Some(clip) = clip {
                 let (mut bevy_clip, _) = crate::anim::bevy_clip(&clip, &built.rest);
                 if let Some(f) = &file {
@@ -3994,7 +4205,7 @@ pub fn spawn_character(
         let Some(file) = built.style.and_then(|style| install.0.anim_clip_in_tree(style, row)) else {
             continue;
         };
-        if let Ok(clip) = install.0.read(&file).and_then(|b| daolib_sys::Clip::parse(&b)) {
+        if let Ok(clip) = crate::anim::read_clip(&install.0, &file) {
             let (mut bevy_clip, _) = crate::anim::bevy_clip(&clip, &built.rest);
             crate::creature_sound::add_events(&install.0, &file, &mut bevy_clip);
             own_clips.insert(
@@ -4011,7 +4222,7 @@ pub fn spawn_character(
         let transition = install.0.anim_clip(built.appearance.unwrap_or(1), built.gender, row);
         let clip = transition
             .as_ref()
-            .and_then(|f| install.0.read(f).and_then(|b| daolib_sys::Clip::parse(&b)).ok());
+            .and_then(|f| crate::anim::read_clip(&install.0, f).ok());
         if let Some(clip) = clip {
             let (mut bevy_clip, _) = crate::anim::bevy_clip(&clip, &built.rest);
             if let Some(f) = &transition {
@@ -4033,7 +4244,7 @@ pub fn spawn_character(
             .style
             .and_then(|style| install.0.anim_clip_in_tree(style, id))
             .or_else(|| install.0.anim_clip_combat(appearance, built.gender, id))?;
-        let clip = install.0.read(&file).and_then(|b| daolib_sys::Clip::parse(&b)).ok()?;
+        let clip = crate::anim::read_clip(&install.0, &file).ok()?;
         let (mut bevy_clip, _) = crate::anim::bevy_clip(&clip, &built.rest);
         crate::creature_sound::add_events(&install.0, &file, &mut bevy_clip);
         Some(graph.add_clip(clips.add(bevy_clip), 1.0, graph.root))
@@ -4045,7 +4256,7 @@ pub fn spawn_character(
     let run_file = built.appearance.and_then(|a| install.0.anim_clip(a, built.gender, 70));
     if let Some(clip) = run_file
         .as_ref()
-        .and_then(|f| install.0.read(f).and_then(|b| daolib_sys::Clip::parse(&b)).ok())
+        .and_then(|f| crate::anim::read_clip(&install.0, f).ok())
     {
         let (mut bevy_clip, _) = crate::anim::bevy_clip(&clip, &built.rest);
         if let Some(f) = &run_file {

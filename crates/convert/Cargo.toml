@@ -1,0 +1,14 @@
+[package]
+name = "paragon-convert"
+description = "The game's textures turned into Bevy's conventions, and the per-pixel bakes of the figures' faces and hair"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+bevy.workspace = true
+daolib-sys.workspace = true
+
+[lints]
+workspace = true

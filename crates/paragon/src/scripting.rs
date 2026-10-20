@@ -31,6 +31,7 @@ pub struct ScriptWorld(pub World);
 /// single player campaign's `modules/single player/singleplayer.cif`, core's campaign::CampaignOf,
 /// DAOLib #168): sp_module, which MODULE_LOAD and MODULE_START go to.
 pub fn world_of_campaign(game: &std::path::Path, install: &daolib_sys::Index) -> World {
+    let _phase = daolib_sys::profile::phase("world_of_campaign");
     let mut world = World::default();
     // The hero is the engine's player creature, default_player.utc's (its event script
     // player_core and its variables), which character creation then changes in place.
@@ -473,6 +474,7 @@ pub const TRANSITIONS: [i32; 9] = [74, 75, 84, 87, 88, 91, 92, 59, 61];
 /// Where a start clip leaves the cycle it hands to: its MvmtSetOffset event (26), the string a number
 /// of frames at 30 a second, in seconds; 0 for none.
 pub fn start_offset(install: &daolib_sys::Index, file: &str) -> f32 {
+    let _phase = daolib_sys::profile::phase("start_offset");
     let stem = file.strip_suffix(".ani").unwrap_or(file);
     install
         .read(&format!("{stem}.evt"))
@@ -488,6 +490,7 @@ pub fn start_offset(install: &daolib_sys::Index, file: &str) -> f32 {
 /// A run cycle's events that pick its stop clip (25 MvmtSetTransition, its text the transition's name:
 /// `runpausefl` the left foot's, `runpausefr` the right's), each its time and whether it is the left.
 pub fn stop_events(install: &daolib_sys::Index, run_file: &str) -> Vec<(f32, bool)> {
+    let _phase = daolib_sys::profile::phase("stop_events");
     let stem = run_file.strip_suffix(".ani").unwrap_or(run_file);
     install
         .read(&format!("{stem}.evt"))
@@ -507,6 +510,7 @@ pub const DRAWS: [i32; 4] = [100, 101, 177, 178];
 /// A clip's events that move the weapons: 3 EquipR, 4 EquipL, 5 UnequipR, 6 UnequipL, each its time
 /// in seconds and id, by time.
 pub fn weapon_events(install: &daolib_sys::Index, file: &str) -> Vec<(f32, i32)> {
+    let _phase = daolib_sys::profile::phase("weapon_events");
     let stem = file.strip_suffix(".ani").unwrap_or(file);
     let mut events: Vec<(f32, i32)> = install
         .read(&format!("{stem}.evt"))
@@ -2308,6 +2312,7 @@ const MISS_ROWS: [(i32, u8); 4] = [(105, 1), (182, 1), (191, 2), (192, 2)];
 /// AttackImpactReaction), seconds into the clip; none for a clip without them (the two-handed
 /// ones have no impact event).
 pub fn swing_events(install: &daolib_sys::Index, file: &str) -> (Option<f32>, Option<f32>) {
+    let _phase = daolib_sys::profile::phase("swing_events");
     let stem = file.strip_suffix(".ani").unwrap_or(file);
     let events = install
         .read(&format!("{stem}.evt"))
@@ -2797,6 +2802,7 @@ pub const CASTS: [i32; 10] = [244, 264, 246, 245, 265, 247, 290, 291, AIM, FIRE]
 /// A cast clip's events (anim2-cast): when the projectile is made (9 Projectile Load), launched (10
 /// Projectile Fire) and an area cast lands (7 Ability Cast Impact), seconds into the clip.
 pub fn cast_events(install: &daolib_sys::Index, file: &str) -> [Option<f32>; 3] {
+    let _phase = daolib_sys::profile::phase("cast_events");
     let stem = file.strip_suffix(".ani").unwrap_or(file);
     let events = install
         .read(&format!("{stem}.evt"))

@@ -23,12 +23,50 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use daolib_sys::Clip;
 
+/// A clip of the install read and parsed once a run, by its name without case: the creatures of an area share most
+/// of their clips (a walk, a pause, the swings), and the parse is a call into the core for every key (issue #93).
+/// The install does not change while Paragon runs, so the clip does not either.
+pub fn read_clip(install: &daolib_sys::Index, name: &str) -> daolib_sys::Result<std::sync::Arc<Clip>> {
+    use std::sync::{Arc, Mutex, OnceLock};
+    static CLIPS: OnceLock<Mutex<std::collections::HashMap<String, daolib_sys::Result<Arc<Clip>>>>> = OnceLock::new();
+    let key = name.to_ascii_lowercase();
+    let clips = CLIPS.get_or_init(Default::default);
+    if let Some(found) = clips.lock().ok().and_then(|c| c.get(&key).cloned()) {
+        return found;
+    }
+    let made = install.read(name).and_then(|b| Clip::parse(&b)).map(Arc::new);
+    if let Ok(mut c) = clips.lock() {
+        c.insert(key, made.clone());
+    }
+    made
+}
+
 /// The node the clips' root motion is on.
 const ROOT: &str = "root";
 
 /// A clip's node's target, the same for the clip's channel and the model's node of that name.
 pub fn target_of(node: &str) -> AnimationTargetId {
     AnimationTargetId::from_name(&Name::new(node.to_ascii_lowercase()))
+}
+
+/// What of a skeleton's rest makes a clip's Bevy form differ ([`bevy_clip`] reads the rest only at the nodes the clip
+/// translates): equal for two creatures that rest alike where the clip moves them, so that they share the clip made.
+pub fn rest_key(clip: &Clip, rest: &HashMap<String, Vec3>) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::hash::DefaultHasher::new();
+    let mut count = 0;
+    for channel in clip
+        .channels
+        .iter()
+        .filter(|c| !c.keys.is_empty() && !c.is_rotation && c.what == "translation")
+    {
+        channel.node.hash(&mut hasher);
+        rest.get(&channel.node)
+            .map(|v| v.to_array().map(f32::to_bits))
+            .hash(&mut hasher);
+        count += 1;
+    }
+    format!("{:016x}/{count}", hasher.finish())
 }
 
 /// A game clip as a Bevy one for a model whose nodes rest at `rest` (their translations, by name in
@@ -92,4 +130,59 @@ fn clip_of(clip: &Clip, rest: &HashMap<String, Vec3>, travelling: bool) -> (Anim
         }
     }
     (out, speed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use daolib_sys::ClipChannel;
+
+    fn channel(node: &str, what: &str, rotation: bool) -> ClipChannel {
+        ClipChannel {
+            node: node.into(),
+            what: what.into(),
+            is_rotation: rotation,
+            keys: vec![(0.0, [0.0, 0.0, 0.0, 1.0]), (1.0, [1.0, 0.0, 0.0, 1.0])],
+        }
+    }
+
+    /// The clip made for a rest is the clip made for another rest that agrees with it where the clip translates, and
+    /// only there: creatures share the clip as made, by the key.
+    #[test]
+    fn a_clips_key_follows_the_rest_where_it_translates() {
+        let clip = Clip {
+            length: 1.0,
+            additive: false,
+            channels: vec![
+                channel("root", "translation", false),
+                channel("bone_a", "rotation", true),
+                channel("bone_b", "translation", false),
+            ],
+        };
+        let rest = |a: Vec3, root: Vec3, b: Vec3| {
+            HashMap::from_iter([
+                ("bone_a".to_owned(), a),
+                ("root".to_owned(), root),
+                ("bone_b".to_owned(), b),
+            ])
+        };
+        let base = rest(Vec3::X, Vec3::Y, Vec3::Z);
+        // A node the clip only turns, or one it does not name, does not matter.
+        let mut other = rest(Vec3::splat(9.0), Vec3::Y, Vec3::Z);
+        other.insert("not_in_the_clip".into(), Vec3::ONE);
+        assert_eq!(rest_key(&clip, &base), rest_key(&clip, &other));
+        assert_eq!(
+            bevy_clip(&clip, &base).1.to_bits(),
+            bevy_clip(&clip, &other).1.to_bits()
+        );
+        // One it translates does.
+        assert_ne!(
+            rest_key(&clip, &base),
+            rest_key(&clip, &rest(Vec3::X, Vec3::Y, Vec3::splat(2.0)))
+        );
+        // And a node with no rest is not a node with the zero rest in the key (as the clip takes it for both: equal
+        // results, so either key is right, but the two keys are not mistaken for a third).
+        let missing = HashMap::from_iter([("root".to_owned(), Vec3::Y)]);
+        assert_ne!(rest_key(&clip, &base), rest_key(&clip, &missing));
+    }
 }

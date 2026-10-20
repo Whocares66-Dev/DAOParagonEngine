@@ -135,8 +135,18 @@ struct dl_index
     // Merged tables by their number in m2da_base, as asked for.
     mutable std::map<std::int64_t, std::optional<core::m2da::Merged>> merged;
     // Animation trees by file name in lower case, as asked for.
+    mutable std::mutex treesLock;
     mutable std::map<std::string, std::optional<core::anb::Tree>> trees;
+    // Table files (the copy the game takes, not merged) by name in lower case, parsed once: a creature's drawing asks
+    // for a dozen cells, and each parsed its table again (issue #93).
+    mutable std::mutex tablesLock;
+    mutable std::map<std::string, std::shared_ptr<const core::GdaFile>> tables;
 };
+
+namespace
+{
+std::shared_ptr<const core::GdaFile> TableFile(const dl_index *index, std::string_view name);
+} // namespace
 
 struct dl_conversation
 {
@@ -628,14 +638,38 @@ struct dl_gff3
     std::vector<std::byte> bytes;
     std::optional<core::gff3::File> file;
 
+    // A struct's list by its label, made once: a path into a list element made the whole list again for each field
+    // asked of it (a creature template's VarTable, three fields an entry: issue #93). Threads ask: one lock.
+    mutable std::mutex listsLock;
+    mutable std::map<std::pair<std::uint32_t, std::string>, std::shared_ptr<const std::vector<core::gff3::Struct>>> lists;
+    mutable std::optional<core::gff3::Struct> root;
+
+    std::shared_ptr<const std::vector<core::gff3::Struct>> ListOf(const core::gff3::Struct &in,
+                                                                  const std::string &label) const
+    {
+        auto key = std::make_pair(in.Index(), label);
+        {
+            const std::scoped_lock held(listsLock);
+            if (const auto found = lists.find(key); found != lists.end())
+                return found->second;
+        }
+        auto made = std::make_shared<const std::vector<core::gff3::Struct>>(in.List(label));
+        const std::scoped_lock held(listsLock);
+        return lists.emplace(std::move(key), std::move(made)).first->second;
+    }
+
     // The struct holding the path's last label, and that label: "A/B[2]/C" is A, then B's third
     // element, then C's field.
     std::optional<std::pair<core::gff3::Struct, std::string>> Find(std::string_view path) const
     {
-        auto at = file->Root();
-        if (!at)
+        {
+            const std::scoped_lock held(listsLock);
+            if (!root)
+                root = file->Root();
+        }
+        if (!root)
             return std::nullopt;
-        std::optional<core::gff3::Struct> here = *at;
+        std::optional<core::gff3::Struct> here = *root;
         while (true)
         {
             const auto slash = path.find('/');
@@ -646,10 +680,10 @@ struct dl_gff3
             if (bracket != std::string::npos)
             {
                 const auto index = std::stoul(part.substr(bracket + 1));
-                const auto list = here->List(part.substr(0, bracket));
-                if (index >= list.size())
+                const auto list = ListOf(*here, part.substr(0, bracket));
+                if (index >= list->size())
                     return std::nullopt;
-                here = list[index];
+                here = (*list)[index];
             }
             else
             {
@@ -722,6 +756,24 @@ extern "C"
     const char *dl_index_resource_name(const dl_index *index, size_t at)
     {
         return at < index->names.size() ? index->names[at].c_str() : "";
+    }
+
+    int dl_index_has(const dl_index *index, const char *name)
+    {
+        return Guard([&]() -> int {
+            const auto *copies = index->index->Find(name);
+            if (!copies)
+                return 0;
+            for (const auto &copy : *copies)
+            {
+                using core::install::Unused;
+                if (copy.unused != Unused::No && copy.unused != Unused::Level)
+                    continue;
+                if (index->index->Readable(copy))
+                    return 1;
+            }
+            return 0;
+        });
     }
 
     dl_bytes *dl_index_read(const dl_index *index, const char *name)
@@ -2098,8 +2150,7 @@ extern "C"
                 Fail(std::string("no table ") + table);
                 return 0;
             }
-            const auto bytes = index->index->Read(copies->front());
-            const auto gda = bytes ? core::GdaFile::Parse(*bytes) : std::nullopt;
+            const auto gda = TableFile(index, table);
             const auto key = gda ? gda->ColumnOf("ID") : std::nullopt;
             const auto wanted = gda ? gda->ColumnOf(column) : std::nullopt;
             if (!key || !wanted)
@@ -2488,13 +2539,24 @@ int WriteCell(const core::GdaFile::Cell &cell, double *number, char *text, size_
         return 0;
     }
 
-    std::optional<core::GdaFile> TableFile(const dl_index *index, std::string_view name)
+    // A table file as the game takes it, parsed once and kept on the index; null where there is none.
+    std::shared_ptr<const core::GdaFile> TableFile(const dl_index *index, std::string_view name)
     {
-        const auto *copies = index->index->Find(name);
-        if (!copies || copies->empty())
-            return std::nullopt;
-        const auto bytes = index->index->Read(copies->front());
-        return bytes ? core::GdaFile::Parse(*bytes) : std::nullopt;
+        std::string key(name);
+        for (auto &c : key)
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        {
+            const std::scoped_lock held(index->tablesLock);
+            if (const auto found = index->tables.find(key); found != index->tables.end())
+                return found->second;
+        }
+        std::shared_ptr<const core::GdaFile> made;
+        if (const auto *copies = index->index->Find(name); copies && !copies->empty())
+            if (const auto bytes = index->index->Read(copies->front()))
+                if (auto gda = core::GdaFile::Parse(*bytes))
+                    made = std::make_shared<const core::GdaFile>(std::move(*gda));
+        const std::scoped_lock held(index->tablesLock);
+        return index->tables.emplace(std::move(key), std::move(made)).first->second;
     }
 
 // An animation tree by its file's name, kept on the index once read; null where there is none.
@@ -2502,6 +2564,8 @@ const core::anb::Tree *TreeNamed(const dl_index *index, std::string name)
 {
     for (auto &c : name)
         c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    // Threads ask (a warm-up beside the main one, the pool's): the map is filled under one lock.
+    const std::scoped_lock held(index->treesLock);
     if (const auto found = index->trees.find(name); found != index->trees.end())
         return found->second ? &*found->second : nullptr;
     auto &slot = index->trees[name];

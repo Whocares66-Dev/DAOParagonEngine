@@ -100,6 +100,7 @@ pub fn read_grid(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
+    let _phase = daolib_sys::profile::phase("read_grid (self)");
     // The level's collision, for the ground under a creature (issue #72).
     match crate::ground::Ground::read(&install.0, &level.0) {
         Some(ground) => commands.insert_resource(ground),

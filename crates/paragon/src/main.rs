@@ -15,7 +15,7 @@ mod audio;
 mod camera;
 mod capture;
 mod character;
-mod convert;
+use paragon_convert as convert;
 mod creature_sound;
 mod cutscene;
 mod dialogue;
@@ -45,6 +45,7 @@ mod material;
 mod mixer;
 mod music;
 mod plots;
+mod pool;
 #[cfg(feature = "remote")]
 mod remote;
 mod render_path;
@@ -70,6 +71,78 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 const GOG_INSTALL: &str = r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins";
+
+/// When the process began its work, for the load report.
+static PROCESS_START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
+/// PARAGON_PROFILE: the load phases' table once the first frame has begun, and each frame over a quarter of a second
+/// in the first minute (the pipelines compiling, the assets reaching the GPU).
+fn load_report(mut frames: Local<u32>, time: Res<Time<Real>>, images: Res<Assets<Image>>) {
+    if !daolib_sys::profile::enabled() {
+        return;
+    }
+    let at = PROCESS_START.get().map_or(0.0, |s| s.elapsed().as_secs_f32());
+    if *frames == 0 {
+        info!(
+            "first frame begins {at:.2} s after the index began
+{}",
+            daolib_sys::profile::take_report()
+        );
+        // What the load made, as one number: every picture's size, format and bytes, in no order.
+        use std::hash::{Hash, Hasher};
+        let mut sum = 0u64;
+        for (_, image) in images.iter() {
+            let mut hasher = std::hash::DefaultHasher::new();
+            (
+                image.texture_descriptor.size,
+                image.texture_descriptor.format,
+                image.texture_descriptor.mip_level_count,
+            )
+                .hash(&mut hasher);
+            image.data.hash(&mut hasher);
+            sum = sum.wrapping_add(hasher.finish());
+        }
+        info!("{} pictures, hash {sum:016x}", images.iter().count());
+    } else if time.delta_secs() > 0.25 && at < 120.0 {
+        info!("frame {} took {:.2} s (at {at:.1} s)", *frames, time.delta_secs());
+        info!("{}", daolib_sys::profile::take_report());
+    }
+    *frames += 1;
+}
+
+/// PARAGON_PROFILE: a schedule between two of the main schedule's, to time what runs between marks.
+#[derive(bevy::ecs::schedule::ScheduleLabel, Debug, Clone, PartialEq, Eq, Hash)]
+struct Mark(&'static str);
+
+/// PARAGON_PROFILE: logs a main schedule that took over a quarter of a second, by the marks about it.
+fn stage_marks(app: &mut App) {
+    use bevy::app::{First, Last, PostUpdate, PreUpdate, Update};
+    use bevy::ecs::schedule::ScheduleLabel;
+    static LAST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+    fn mark(app: &mut App, after: impl ScheduleLabel + Clone, name: &'static str) {
+        app.add_schedule(Schedule::new(Mark(name)));
+        app.add_systems(Mark(name), move || {
+            let now = std::time::Instant::now();
+            let mut last = LAST.lock().unwrap();
+            if let Some(before) = last.replace(now)
+                && now.duration_since(before).as_secs_f32() > 0.25
+            {
+                info!(
+                    "{name} came {:.2} s after the mark before",
+                    now.duration_since(before).as_secs_f32()
+                );
+            }
+        });
+        app.world_mut()
+            .resource_mut::<bevy::app::MainScheduleOrder>()
+            .insert_after(after, Mark(name));
+    }
+    mark(app, First, "after First");
+    mark(app, PreUpdate, "after PreUpdate");
+    mark(app, Update, "after Update");
+    mark(app, PostUpdate, "after PostUpdate");
+    mark(app, Last, "after Last");
+}
 
 fn main() -> AppExit {
     // With the start menu or character creation among the interface's movies and no level named, the stage they are played
@@ -97,14 +170,30 @@ fn main() -> AppExit {
         .unwrap_or_else(|_| GOG_INSTALL.into());
     // The archives' directories are kept between runs (core's install::Options::cache).
     let cache = std::env::temp_dir().join("paragon-index");
+    let began = std::time::Instant::now();
+    let _ = PROCESS_START.set(began);
     let index = match Index::build(&game, None, Some(&cache)) {
-        Ok(index) => index,
+        Ok(index) => Arc::new(index),
         Err(e) => {
             eprintln!("no install read at {}: {e}", game.display());
             return AppExit::error();
         }
     };
 
+    // What the shim keeps once it is asked (the merged tables, the animation trees, the table files) is asked for
+    // beside the rest of the start, by drawing a creature of the core's that nothing is made of: the first creature of
+    // an area took the time otherwise (issue #93). The area waits for it (level::spawn_area).
+    let warm = {
+        let (index, game) = (index.clone(), game.clone());
+        std::thread::spawn(move || {
+            daolib_sys::profile::on_pool(|| {
+                let _phase = daolib_sys::profile::phase("warm-up");
+                let _ = character::assemble(&index, "gen00fl_alistair");
+                let _ = index.anim_clip(1, 1, 1);
+                let _ = game;
+            })
+        })
+    };
     // An area (`<name>.are`) is shown on its level, with what it places; any other name is a level.
     let (level, area) = match area::Area::read(&index, &level) {
         Ok(mut area) => {
@@ -124,7 +213,8 @@ fn main() -> AppExit {
         Err(_) => (level, None),
     };
 
-    let materials = match Materials::open(&game) {
+    let opened = Materials::open(&game);
+    let materials = match opened {
         Ok(materials) => materials,
         Err(e) => {
             eprintln!("no material definitions read at {}: {e}", game.display());
@@ -143,6 +233,7 @@ fn main() -> AppExit {
                 .and_then(|s| s.parse::<i32>().ok())
         })
         .and_then(|id| {
+            let _phase = daolib_sys::profile::phase("grade::of_area");
             grade::of_area(&index, id)
                 .map_err(|e| eprintln!("area {id}: no grade: {e}"))
                 .ok()
@@ -198,7 +289,8 @@ fn main() -> AppExit {
         vfx::VfxPlugin,
     ))
     .insert_resource(grade::AreaGradeSetting(area_grade))
-    .insert_resource(Install(Arc::new(index)))
+    .insert_resource(Install(index))
+    .insert_resource(level::WarmUp(std::sync::Mutex::new(Some(warm))))
     .insert_resource(level::GameDir(game.clone()))
     .insert_resource(MaterialDefinitions(Arc::new(materials)))
     .insert_resource(LevelName(level))
@@ -209,8 +301,14 @@ fn main() -> AppExit {
     .insert_resource(ClearColor(Color::srgb(0.35, 0.45, 0.6)))
     .insert_resource(level::AreaToShow(area))
     .insert_resource(scripting::ScriptWorld(script_world))
-    .insert_resource(dialogue::Talks::read(&game))
-    .insert_resource(audio::Voices::from_env(&game))
+    .insert_resource({
+        let _phase = daolib_sys::profile::phase("Talks::read");
+        dialogue::Talks::read(&game)
+    })
+    .insert_resource({
+        let _phase = daolib_sys::profile::phase("Voices::from_env");
+        audio::Voices::from_env(&game)
+    })
     .add_systems(Startup, (level::spawn_level, level::spawn_area, spawn_camera).chain());
     if let Some(l) = loaded {
         // The hero starts where the save left it, facing as it did.
@@ -254,6 +352,10 @@ fn main() -> AppExit {
             })
             .collect();
         app.add_plugins(gui::GuiPlugin(movies));
+    }
+    app.add_systems(Update, load_report);
+    if daolib_sys::profile::enabled() {
+        stage_marks(&mut app);
     }
     app.add_systems(
         Update,

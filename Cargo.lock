@@ -5193,10 +5193,19 @@ dependencies = [
  "bevy",
  "cc",
  "daolib-sys",
+ "paragon-convert",
  "paragon-gui",
  "paragon-script",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "paragon-convert"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "daolib-sys",
 ]
 
 [[package]]

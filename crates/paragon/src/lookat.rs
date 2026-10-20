@@ -23,7 +23,6 @@ use bevy::app::AnimationSystems;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::transform::TransformSystems;
-use daolib_sys::Clip;
 
 /// The bones the look turns, by name in lower case.
 pub const BONES: [&str; 5] = ["neck", "neck1", "head", "eye_left", "eye_right"];
@@ -113,7 +112,7 @@ pub fn make(
         let mut set: [Keyed; 3] = Default::default();
         for (i, row) in rows.into_iter().enumerate() {
             let file = install.anim_clip(appearance, gender, row)?;
-            let clip = install.read(&file).and_then(|b| Clip::parse(&b)).ok()?;
+            let clip = crate::anim::read_clip(install, &file).ok()?;
             length = clip.length;
             set[i] = clip
                 .channels

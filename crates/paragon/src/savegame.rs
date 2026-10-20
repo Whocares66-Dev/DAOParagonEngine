@@ -102,6 +102,7 @@ pub struct LoadedGame {
 
 /// The save named by PARAGON_LOAD (`<character>/<slot>`, as `Hero/Slot_4`), opened.
 pub fn open(name: &str) -> Result<Arc<Save>, String> {
+    let _phase = daolib_sys::profile::phase("savegame::open");
     // One of Paragon's own (capture.rs): `paragon:<name>` in its saves folder, or the path of a `.json`.
     let own = name
         .strip_prefix("paragon:")
@@ -351,6 +352,7 @@ pub fn apply_saved(f: &mut Functions<'_>, id: u32, saved: &SavedObject) {
 /// is restored: what the save keeps as time left (effects, the queue's events) comes due from it, not
 /// from 0, which a load into a running game would put in the past.
 pub fn world_from_save(game: &std::path::Path, install: &daolib_sys::Index, save: &Save, now: f64) -> World {
+    let _phase = daolib_sys::profile::phase("world_from_save");
     let mut world = crate::scripting::world_of_campaign(game, install);
     world.now = now;
     crate::character::embed_morph(save.hero.morph.clone());

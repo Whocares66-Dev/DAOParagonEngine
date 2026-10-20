@@ -139,6 +139,7 @@ impl From<&daolib_sys::AreaObject> for Placed {
 impl Area {
     /// The area named (`.are`, no extension), if the install has it.
     pub fn read(install: &Index, name: &str) -> Result<Self, String> {
+        let _phase = daolib_sys::profile::phase("Area::read");
         let area = install
             .read(&format!("{name}.are"))
             .and_then(|b| daolib_sys::Area::parse(&b))

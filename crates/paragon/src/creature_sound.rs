@@ -266,6 +266,7 @@ fn gait_and_vegetation(
     mut voices: ResMut<Voices>,
     creatures: Query<(Entity, &GlobalTransform, &ScriptObject)>,
 ) {
+    let _phase = daolib_sys::profile::phase("sys creature_sound::gait_and_vegetation");
     let dt = time.delta_secs();
     if dt <= 0.0 || !listener.placed {
         return;
@@ -322,6 +323,7 @@ fn clip_sounds(
     creatures: Query<(&GlobalTransform, &ScriptObject)>,
     names: Query<&Name>,
 ) {
+    let _phase = daolib_sys::profile::phase("sys creature_sound::clip_sounds");
     let now = real.elapsed_secs();
     let install = &install.0;
     for ev in events.read() {

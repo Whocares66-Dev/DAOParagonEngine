@@ -113,6 +113,8 @@ extern "C"
     // Reads the copy the game takes, any case. A level's own copy counts, as it does while that
     // level is loaded. Null if there is none, or it cannot be read (an enciphered archive).
     dl_bytes *dl_index_read(const dl_index *index, const char *name);
+    // Whether dl_index_read would find a copy to read (not its reading: a file that is cut short still fails there).
+    int dl_index_has(const dl_index *index, const char *name);
 
     const uint8_t *dl_bytes_data(const dl_bytes *bytes);
     size_t dl_bytes_len(const dl_bytes *bytes);

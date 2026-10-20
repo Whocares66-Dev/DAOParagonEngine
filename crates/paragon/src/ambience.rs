@@ -120,6 +120,7 @@ impl Plugin for AmbiencePlugin {
 
 /// The area shown sets its sound objects (and ends those of the one left).
 fn area_sounds(shown: Res<crate::level::AreaToShow>, mut ambience: ResMut<Ambience>, mut mixer: ResMut<Mixer>) {
+    let _phase = daolib_sys::profile::phase("sys ambience::area_sounds");
     if !shown.is_changed() {
         return;
     }
@@ -167,6 +168,7 @@ fn area_sounds(shown: Res<crate::level::AreaToShow>, mut ambience: ResMut<Ambien
 }
 
 fn play_sounds(time: Res<Time>, listener: Res<Listener>, mut ambience: ResMut<Ambience>, mut mixer: ResMut<Mixer>) {
+    let _phase = daolib_sys::profile::phase("sys ambience::play_sounds");
     if !listener.placed {
         return;
     }

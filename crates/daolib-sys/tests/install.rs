@@ -611,3 +611,66 @@ fn the_wilds_creatures_stand_on_its_binary_physics() {
     );
     assert!(near * 10 >= total * 7, "{near} of {total} within 5 cm");
 }
+
+#[test]
+fn has_says_what_read_finds() {
+    let Some(game) = game() else { return };
+    let cache = std::env::temp_dir().join("paragon-index");
+    let index = Index::build(&game, None, Some(&cache)).expect("index");
+    for name in ["apr_base.gda", "gen00fl_alistair.utc", "mh_m.p.ani", "den000d.arl"] {
+        assert!(index.has(name), "{name}");
+        assert!(index.read(name).is_ok(), "{name}");
+    }
+    // A texture the terrain names and the install does not have, and a name that is nothing.
+    for name in ["ter_dirtrock_d.dds", "no such file.dds"] {
+        assert!(!index.has(name), "{name}");
+        assert!(index.read(name).is_err(), "{name}");
+    }
+    // Any case, as read takes.
+    assert!(index.has("APR_Base.GDA"));
+}
+
+/// Table files and GFF lists are kept once on the index (issue #93): asked from several threads at once the answers are
+/// the ones asked in turn.
+#[test]
+fn kept_tables_and_lists_answer_alike_from_threads() {
+    let Some(game) = game() else { return };
+    let cache = std::env::temp_dir().join("paragon-index");
+    let index = Index::build(&game, None, Some(&cache)).expect("index");
+    let template = index.read("gen00fl_alistair.utc").expect("utc");
+    // One parsed file for every thread, so that its kept lists are asked at once.
+    let file = daolib_sys::Gff3::parse(&template).expect("gff3");
+    let asked = |index: &Index| {
+        let names: Vec<_> = (0..file.count("VarTable"))
+            .map(|i| {
+                (
+                    file.text(&format!("VarTable[{i}]/Name")),
+                    file.int(&format!("VarTable[{i}]/Value")),
+                )
+            })
+            .collect();
+        let cells: Vec<_> = (1..40)
+            .map(|row| {
+                (
+                    index
+                        .table_cell("apr_base.gda", row, "ModelType")
+                        .ok()
+                        .and_then(|c| c.text().map(str::to_owned)),
+                    index
+                        .table_number("apr_base.gda", row, "Game_WalkSpeed")
+                        .ok()
+                        .map(f64::to_bits),
+                )
+            })
+            .collect();
+        (names, cells)
+    };
+    let alone = asked(&index);
+    assert!(!alone.0.is_empty() && alone.1.iter().any(|c| c.0.is_some()));
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..8).map(|_| scope.spawn(|| asked(&index))).collect();
+        for worker in workers {
+            assert_eq!(worker.join().expect("thread"), alone);
+        }
+    });
+}

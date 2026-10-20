@@ -95,6 +95,7 @@ impl Ground {
     /// The scene of a level (its `.opf`, or its `.arl`'s static physics); none where it has no readable shapes. Replaces
     /// [`current`] either way.
     pub fn read(install: &Index, level: &str) -> Option<Self> {
+        let _phase = daolib_sys::profile::phase("Ground::read");
         // PARAGON_NO_GROUND: no collision, the walk grid's heights as before (for comparing pictures).
         let disabled = std::env::var_os("PARAGON_NO_GROUND").is_some();
         // The .opf's XML where there is one, else the .arl's EnvStatPhysData, the same collection in

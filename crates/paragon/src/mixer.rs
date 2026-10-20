@@ -389,6 +389,7 @@ fn place_listener(
     cameras: Query<&GlobalTransform, With<Camera3d>>,
     player: Query<&GlobalTransform, With<crate::follow::Controlled>>,
 ) {
+    let _phase = daolib_sys::profile::phase("sys mixer::place_listener");
     let Some(cam) = cameras.iter().next() else { return };
     let cam_at = to_game(cam.translation());
     let right = to_game(cam.right().as_vec3());
@@ -411,6 +412,7 @@ fn drive(
     mut commands: Commands,
     mut clips: ResMut<Assets<Clip>>,
 ) {
+    let _phase = daolib_sys::profile::phase("sys mixer::drive");
     let dt = time.delta_secs();
     let mut ended = Vec::new();
     // Where the live voices are, for a voice that starts on a marker of one.

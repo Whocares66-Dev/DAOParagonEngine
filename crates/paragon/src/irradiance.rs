@@ -88,8 +88,10 @@ pub fn volume<'a>(
         (game(axis), game(-axis))
     });
     let (w, h) = (count.x as usize, count.y as usize);
-    let mut texels = vec![0u32; w * 2 * h * 3 * count.z as usize];
-    for z in 0..count.z {
+    // One z of the grid, for each of the three axes: 2h rows of w texels (a positive side in the lower half, a negative
+    // one in the upper). The z are independent, so threads each take some.
+    let plane = |z: u32| -> Option<[Vec<u32>; 3]> {
+        let mut planes = [vec![0u32; w * 2 * h], vec![0u32; w * 2 * h], vec![0u32; w * 2 * h]];
         for y in 0..count.y {
             for x in 0..count.x {
                 let centre = min + (UVec3::new(x, y, z).as_vec3() + 0.5) / count.as_vec3() * size;
@@ -112,12 +114,32 @@ pub fn volume<'a>(
                 };
                 for (axis, (positive, negative)) in sides.iter().enumerate() {
                     for (half, n) in [(0, positive), (1, negative)] {
-                        let t = y as usize + half * h;
-                        let p = z as usize + axis * count.z as usize;
-                        texels[(p * 2 * h + t) * w + x as usize] = rgb9e5(light(*n));
+                        planes[axis][(y as usize + half * h) * w + x as usize] = rgb9e5(light(*n));
                     }
                 }
             }
+        }
+        Some(planes)
+    };
+    let zs: Vec<u32> = (0..count.z).collect();
+    let threads = std::thread::available_parallelism()
+        .map_or(4, |n| n.get())
+        .clamp(1, zs.len());
+    let planes: Vec<Option<[Vec<u32>; 3]>> = std::thread::scope(|scope| {
+        let workers: Vec<_> = zs
+            .chunks(zs.len().div_ceil(threads))
+            .map(|chunk| scope.spawn(|| chunk.iter().map(|&z| plane(z)).collect::<Vec<_>>()))
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|worker| worker.join().unwrap_or_default())
+            .collect()
+    });
+    let mut texels = vec![0u32; w * 2 * h * 3 * count.z as usize];
+    for (z, planes) in planes.into_iter().enumerate() {
+        for (axis, plane) in planes?.into_iter().enumerate() {
+            let p = z + axis * count.z as usize;
+            texels[p * 2 * h * w..][..2 * h * w].copy_from_slice(&plane);
         }
     }
     let mut image = Image::new(
@@ -140,4 +162,77 @@ pub fn volume<'a>(
         ..default()
     });
     Some((image, Transform::from_translation((min + max) / 2.0).with_scale(size)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The grid as it was first written, a voxel at a time on one thread, as texels.
+    fn plainly(probes: &[(Vec3, [f32; 48])], fills: &[(Vec3, Vec3, f32)], min: Vec3, max: Vec3) -> Vec<u32> {
+        let probes: Vec<(Vec3, &[f32; 48])> = probes.iter().map(|(at, m)| (Vec3::new(at.x, at.z, -at.y), m)).collect();
+        let size = (max - min).max(Vec3::splat(SPACING));
+        let count = (size / SPACING).ceil().as_uvec3().clamp(UVec3::ONE, UVec3::splat(MOST));
+        let sides = [Vec3::X, Vec3::Y, Vec3::Z].map(|axis| {
+            let game = |d: Vec3| Vec3::new(d.x, -d.z, d.y);
+            (game(axis), game(-axis))
+        });
+        let (w, h) = (count.x as usize, count.y as usize);
+        let mut texels = vec![0u32; w * 2 * h * 3 * count.z as usize];
+        for z in 0..count.z {
+            for y in 0..count.y {
+                for x in 0..count.x {
+                    let centre = min + (UVec3::new(x, y, z).as_vec3() + 0.5) / count.as_vec3() * size;
+                    let (_, probe) = probes
+                        .iter()
+                        .min_by(|a, b| a.0.distance_squared(centre).total_cmp(&b.0.distance_squared(centre)))
+                        .unwrap();
+                    let here = Vec3::new(centre.x, -centre.z, centre.y);
+                    let light = |n: Vec3| {
+                        let mut sum = evaluate(probe, n);
+                        for &(at, colour, reach) in fills {
+                            let to = at - here;
+                            let distance = to.length().max(0.001);
+                            let falloff = (std::f32::consts::FRAC_PI_2 * (distance / reach).min(1.0))
+                                .cos()
+                                .powi(2);
+                            sum += colour * falloff * n.dot(to / distance).max(0.0);
+                        }
+                        gamma_to_linear(sum)
+                    };
+                    for (axis, (positive, negative)) in sides.iter().enumerate() {
+                        for (half, n) in [(0, positive), (1, negative)] {
+                            let t = y as usize + half * h;
+                            let p = z as usize + axis * count.z as usize;
+                            texels[(p * 2 * h + t) * w + x as usize] = rgb9e5(light(*n));
+                        }
+                    }
+                }
+            }
+        }
+        texels
+    }
+
+    #[test]
+    fn threads_make_the_grid_a_single_thread_made() {
+        let mut seed = 7u32;
+        let mut next = || {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            (seed >> 8) as f32 / (1u32 << 24) as f32
+        };
+        let probes: Vec<(Vec3, [f32; 48])> = (0..4)
+            .map(|_| {
+                let at = Vec3::new(next() * 20.0, next() * 20.0, next() * 6.0);
+                (at, std::array::from_fn(|_| next() * 0.5))
+            })
+            .collect();
+        let fills = [(Vec3::new(5.0, 5.0, 3.0), Vec3::new(0.3, 0.2, 0.1), 12.0)];
+        let (min, max) = (Vec3::new(-2.0, -1.0, -20.0), Vec3::new(22.0, 7.0, 2.0));
+        let (image, _) = volume(probes.iter().map(|(at, m)| (*at, m)), &fills, min, max).unwrap();
+        let wanted: Vec<u8> = plainly(&probes, &fills, min, max)
+            .iter()
+            .flat_map(|t| t.to_le_bytes())
+            .collect();
+        assert_eq!(image.data.unwrap(), wanted);
+    }
 }

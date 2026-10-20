@@ -73,7 +73,7 @@ fn clip_of(
         format!("{tree}.anb")
     };
     let file = install.anim_clip_in_tree(&tree, animation)?;
-    let clip = install.read(&file).and_then(|b| daolib_sys::Clip::parse(&b)).ok()?;
+    let clip = crate::anim::read_clip(install, &file).ok()?;
     Some(crate::anim::bevy_clip(&clip, rest).0)
 }
 

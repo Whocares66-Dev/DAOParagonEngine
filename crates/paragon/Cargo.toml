@@ -18,6 +18,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 daolib-sys.workspace = true
 paragon-script.workspace = true
+paragon-convert.workspace = true
 paragon-gui = { workspace = true, optional = true }
 
 [build-dependencies]

@@ -279,6 +279,7 @@ impl SoundBank {
 
     /// An event project by its name, read once.
     pub fn project(&self, name: &str) -> Option<Arc<Fev>> {
+        let _phase = daolib_sys::profile::phase("soundbank project");
         let key = name.to_ascii_lowercase();
         let mut projects = self.projects.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         projects
@@ -296,6 +297,7 @@ impl SoundBank {
 
     /// A sample bank by its name, its headers read once.
     pub fn bank(&self, name: &str) -> Option<Arc<Fsb>> {
+        let _phase = daolib_sys::profile::phase("soundbank bank");
         let key = name.to_ascii_lowercase();
         let mut banks = self.banks.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         banks
@@ -322,6 +324,7 @@ impl SoundBank {
 
     /// A wave decoded. IMA ADPCM and PCM are kept (they are short); MPEG, the music's, is not.
     pub fn load(&self, wave: &Wave) -> Result<Arc<PcmData>, String> {
+        let _phase = daolib_sys::profile::phase("soundbank load (decode)");
         if let Some(p) = self
             .small
             .lock()
@@ -387,6 +390,7 @@ impl SoundBank {
 
 /// MPEG layer III frames decoded (rodio's decoder, symphonia under it) to 16-bit samples.
 pub fn decode_mpeg(bytes: Vec<u8>) -> Result<(Vec<i16>, u32, u16), String> {
+    let _phase = daolib_sys::profile::phase("decode_mpeg");
     let decoder = AudioSource { bytes: bytes.into() }.decoder();
     let (rate, channels) = (decoder.sample_rate().get(), decoder.channels().get());
     let samples = decoder

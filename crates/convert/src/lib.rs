@@ -24,21 +24,23 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use daolib_sys::{Gff4, Picture};
 
-/// Halves a picture, each pixel the average of four (or two, along a side of one pixel).
+/// Halves a picture, each pixel the average of four (or two, along a side of one pixel), rounded to nearest.
 fn halve(width: u32, height: u32, rgba: &[u8]) -> (u32, u32, Vec<u8>) {
     let (w, h) = ((width / 2).max(1), (height / 2).max(1));
     let mut out = vec![0u8; (w * h * 4) as usize];
-    for y in 0..h {
-        for x in 0..w {
-            for c in 0..4 {
-                let mut sum = 0u32;
-                let mut n = 0u32;
-                for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-                    let (sx, sy) = ((x * 2 + dx).min(width - 1), (y * 2 + dy).min(height - 1));
-                    sum += u32::from(rgba[((sy * width + sx) * 4 + c) as usize]);
-                    n += 1;
-                }
-                out[((y * w + x) * 4 + c) as usize] = ((sum + n / 2) / n) as u8;
+    let (width, height) = (width as usize, height as usize);
+    for (y, row) in out.chunks_exact_mut(w as usize * 4).enumerate() {
+        // The second row and column of a pair are the first again where the side is one pixel.
+        let upper = &rgba[(y * 2).min(height - 1) * width * 4..][..width * 4];
+        let lower = &rgba[(y * 2 + 1).min(height - 1) * width * 4..][..width * 4];
+        for (x, pixel) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let (left, right) = ((x * 2).min(width - 1) * 4, (x * 2 + 1).min(width - 1) * 4);
+            for (c, out) in pixel.iter_mut().enumerate() {
+                let sum = u32::from(upper[left + c])
+                    + u32::from(upper[right + c])
+                    + u32::from(lower[left + c])
+                    + u32::from(lower[right + c]);
+                *out = ((sum + 2) / 4) as u8;
             }
         }
     }
@@ -200,6 +202,7 @@ pub fn tinted_eye(diffuse: &[u8], mask: &[u8], tint: &[Vec4; 10]) -> daolib_sys:
 /// What Face's pixel shader colours a surface with besides its textures: the tint, and the morph's
 /// facial hair colour, facial hair weights (the second, the one taken with the emotion masks
 /// black) and age weight (mml_fAgeBlendWeight[2].w, likewise).
+#[derive(Clone, Debug)]
 pub struct FaceLook {
     pub tint: [Vec4; 10],
     pub facial_hair_colour: Vec3,
@@ -292,4 +295,47 @@ pub fn cube_image(cube: &daolib_sys::Cube) -> Image {
         ..ImageSamplerDescriptor::linear()
     });
     image
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The halving as it was first written, a pixel and a channel at a time.
+    fn halve_plainly(width: u32, height: u32, rgba: &[u8]) -> (u32, u32, Vec<u8>) {
+        let (w, h) = ((width / 2).max(1), (height / 2).max(1));
+        let mut out = vec![0u8; (w * h * 4) as usize];
+        for y in 0..h {
+            for x in 0..w {
+                for c in 0..4 {
+                    let mut sum = 0u32;
+                    let mut n = 0u32;
+                    for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                        let (sx, sy) = ((x * 2 + dx).min(width - 1), (y * 2 + dy).min(height - 1));
+                        sum += u32::from(rgba[((sy * width + sx) * 4 + c) as usize]);
+                        n += 1;
+                    }
+                    out[((y * w + x) * 4 + c) as usize] = ((sum + n / 2) / n) as u8;
+                }
+            }
+        }
+        (w, h, out)
+    }
+
+    #[test]
+    fn halving_matches_the_plain_loop() {
+        let mut seed = 12345u32;
+        let mut next = || {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            (seed >> 24) as u8
+        };
+        for (width, height) in [(8, 8), (7, 5), (1, 9), (9, 1), (1, 1), (2, 1), (16, 4), (3, 3)] {
+            let rgba: Vec<u8> = (0..width * height * 4).map(|_| next()).collect();
+            assert_eq!(
+                halve(width, height, &rgba),
+                halve_plainly(width, height, &rgba),
+                "{width}x{height}"
+            );
+        }
+    }
 }

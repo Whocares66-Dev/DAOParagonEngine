@@ -1171,7 +1171,7 @@ fn prepare(
         let mut layers: Option<(AnimationNodeIndex, AnimationNodeIndex)> = None;
         let mut node_of = |file: String, graph: &mut AnimationGraph| {
             *made.entry(file.clone()).or_insert_with(|| {
-                let clip = install.0.read(&file).and_then(|b| daolib_sys::Clip::parse(&b));
+                let clip = crate::anim::read_clip(&install.0, &file);
                 match clip {
                     Ok(clip) => {
                         let handle = clip_assets.add(crate::anim::bevy_clip_travelling(&clip, &rest.0));

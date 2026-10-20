@@ -59,6 +59,7 @@ fn interface_sounds(
     listener: Res<crate::mixer::Listener>,
     mut mixer: ResMut<Mixer>,
 ) {
+    let _phase = daolib_sys::profile::phase("sys gamesound::interface_sounds");
     let taken = std::mem::take(&mut *sounds.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
     for (row, column) in taken {
         if row < 0 {
@@ -126,6 +127,7 @@ struct Started(Vec<(String, VoiceId)>);
 /// starts (DAOLib dev/AUDIO.md, "Music" section 6): `#music:<track>[,<n>[,<ms>]]`, n above 0
 /// handing back to `main` when the track ends (unless the track is `main` or `combat`), ms the delay.
 fn voice_music(mut speaks: MessageReader<Speak>, mixer: Res<Mixer>, mut music: MessageWriter<MusicCommand>) {
+    let _phase = daolib_sys::profile::phase("sys gamesound::voice_music");
     for s in speaks.read() {
         let name = s.clip.name.trim_end_matches(".wav");
         let Some((bank, line)) = name.split_once('/') else {
@@ -167,6 +169,7 @@ fn script_requests(
     creatures: Query<(Entity, &crate::scripting::ScriptObject, &GlobalTransform)>,
     barking: Query<&crate::audio::Speaking>,
 ) {
+    let _phase = daolib_sys::profile::phase("sys gamesound::script_requests");
     started.0.retain(|(_, v)| mixer.alive(*v));
     if world.0.interface.sounds.is_empty() {
         return;

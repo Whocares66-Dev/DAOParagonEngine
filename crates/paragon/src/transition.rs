@@ -50,6 +50,22 @@ fn change_area(world: &mut World) {
     let Some((tag, waypoint)) = world.resource_mut::<ScriptWorld>().0.area_transition.take() else {
         return;
     };
+    // PARAGON_PROFILE: this transition's time and its phases, when the function ends.
+    struct Report(std::time::Instant);
+    impl Drop for Report {
+        fn drop(&mut self) {
+            if daolib_sys::profile::enabled() {
+                info!(
+                    "area transition took {:.2} s
+{}",
+                    self.0.elapsed().as_secs_f32(),
+                    daolib_sys::profile::take_report()
+                );
+            }
+        }
+    }
+    let _report = Report(std::time::Instant::now());
+    let _phase = daolib_sys::profile::phase("change_area (self)");
     let install = world.resource::<Install>().0.clone();
     let mut area = match crate::area::Area::read(&install, &tag) {
         Ok(area) => area,

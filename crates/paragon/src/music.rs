@@ -298,6 +298,7 @@ impl Music {
 
 /// Starts the track wanted and keeps the voice to the state: the piece laid at the state's value.
 fn follow_state(mut music: ResMut<Music>, mut mixer: ResMut<Mixer>, time: Res<Time>) {
+    let _phase = daolib_sys::profile::phase("sys music::follow_state");
     let now = time.elapsed_secs();
     if music.theme.is_none() {
         return;

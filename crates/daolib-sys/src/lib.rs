@@ -9,6 +9,7 @@ use std::ffi::{CStr, CString, c_char};
 use std::path::Path;
 
 mod collision;
+pub mod profile;
 pub mod save;
 mod save_labels;
 pub use collision::{Collision, Hit};
@@ -254,6 +255,7 @@ pub mod ffi {
         pub fn dl_index_resource_count(index: *const Index) -> usize;
         pub fn dl_index_resource_name(index: *const Index, at: usize) -> *const c_char;
         pub fn dl_index_read(index: *const Index, name: *const c_char) -> *mut Bytes;
+        pub fn dl_index_has(index: *const Index, name: *const c_char) -> i32;
         pub fn dl_bytes_data(bytes: *const Bytes) -> *const u8;
         pub fn dl_bytes_len(bytes: *const Bytes) -> usize;
         pub fn dl_bytes_free(bytes: *mut Bytes);
@@ -1018,6 +1020,7 @@ impl Index {
     /// Reads an install: every source, every archive's directory, in the game's order.
     /// `cache` keeps the directories between runs (seconds saved each start).
     pub fn build(game: &Path, documents: Option<&Path>, cache: Option<&Path>) -> Result<Self> {
+        let _phase = profile::phase("core Index::build");
         let (g, d, c) = (c_path(Some(game)), c_path(documents), c_path(cache));
         let raw = unsafe { ffi::dl_index_build(g.as_ptr(), d.as_ptr(), c.as_ptr()) };
         if raw.is_null() {
@@ -1033,8 +1036,15 @@ impl Index {
         (0..count).map(move |i| text(unsafe { ffi::dl_index_resource_name(self.0, i) }))
     }
 
+    /// Whether [`Index::read`] finds a copy of the resource to read (the read itself can still fail).
+    pub fn has(&self, name: &str) -> bool {
+        let Ok(name) = CString::new(name) else { return false };
+        unsafe { ffi::dl_index_has(self.0, name.as_ptr()) != 0 }
+    }
+
     /// The bytes of the copy the game takes (a level's own copies count).
     pub fn read(&self, name: &str) -> Result<Vec<u8>> {
+        let _phase = profile::phase("core Index::read");
         let name = CString::new(name).map_err(|_| Error("a name with a NUL".into()))?;
         let raw = unsafe { ffi::dl_index_read(self.0, name.as_ptr()) };
         if raw.is_null() {
@@ -1062,6 +1072,7 @@ pub enum Usage {
 
 impl Mesh {
     pub fn parse(bytes: &[u8]) -> Result<Self> {
+        let _phase = profile::phase("core Mesh::parse");
         let raw = unsafe { ffi::dl_mesh_parse(bytes.as_ptr(), bytes.len()) };
         if raw.is_null() {
             Err(last_error())
@@ -1132,6 +1143,7 @@ pub struct MeshRef {
 
 impl Model {
     pub fn parse(bytes: &[u8]) -> Result<Self> {
+        let _phase = profile::phase("core Model::parse");
         let raw = unsafe { ffi::dl_model_parse(bytes.as_ptr(), bytes.len()) };
         if raw.is_null() {
             Err(last_error())
@@ -1229,6 +1241,7 @@ pub struct PlacedTree {
 
 impl Room {
     pub fn parse(bytes: &[u8]) -> Result<Self> {
+        let _phase = profile::phase("core Room::parse");
         let raw = unsafe { ffi::dl_room_parse(bytes.as_ptr(), bytes.len()) };
         if raw.is_null() {
             Err(last_error())
@@ -1320,6 +1333,7 @@ pub struct MaoParameter {
 
 impl Mao {
     pub fn parse(text_bytes: &[u8]) -> Result<Self> {
+        let _phase = profile::phase("core Mao::parse");
         let raw = unsafe { ffi::dl_mao_parse(text_bytes.as_ptr().cast(), text_bytes.len()) };
         if raw.is_null() {
             Err(last_error())
@@ -1371,6 +1385,7 @@ impl Picture {
     /// Decodes a DDS file's largest picture. With `normals`, a normal map in the game's layout
     /// (x in alpha, y in green) comes out as x, y, z in red, green and blue.
     pub fn decode(dds: &[u8], normals: bool) -> Result<Self> {
+        let _phase = profile::phase("core Picture::decode");
         let raw = unsafe { ffi::dl_image_decode(dds.as_ptr(), dds.len(), 0, i32::from(normals)) };
         if raw.is_null() {
             return Err(last_error());
@@ -1446,6 +1461,7 @@ pub struct Stage {
 
 impl Stage {
     pub fn parse(bytes: &[u8]) -> Result<Self> {
+        let _phase = profile::phase("core Stage::parse");
         let raw = unsafe { ffi::dl_stage_parse(bytes.as_ptr(), bytes.len()) };
         if raw.is_null() {
             return Err(last_error());
@@ -1503,6 +1519,7 @@ pub struct Layout {
 
 impl Layout {
     pub fn parse(bytes: &[u8]) -> Result<Self> {
+        let _phase = profile::phase("core Layout::parse");
         let raw = unsafe { ffi::dl_layout_parse(bytes.as_ptr(), bytes.len()) };
         if raw.is_null() {
             return Err(last_error());
@@ -1570,6 +1587,7 @@ pub struct Pass {
 impl Materials {
     /// Opens an install's material definitions (packages/core/data/materials.erf).
     pub fn open(game: &Path) -> Result<Self> {
+        let _phase = profile::phase("core Materials::open");
         let g = c_path(Some(game));
         let raw = unsafe { ffi::dl_materials_open(g.as_ptr()) };
         if raw.is_null() {
@@ -1652,6 +1670,7 @@ pub struct LevelLayout {
 
 impl LevelLayout {
     pub fn parse(bytes: &[u8]) -> Result<Self> {
+        let _phase = profile::phase("core LevelLayout::parse");
         let raw = unsafe { ffi::dl_level_parse(bytes.as_ptr(), bytes.len()) };
         if raw.is_null() {
             return Err(last_error());
@@ -1746,6 +1765,7 @@ pub enum Element {
 /// format core has no reader of yet; a format's meaning belongs in core.
 impl Gff4 {
     pub fn parse(bytes: &[u8]) -> Result<Self> {
+        let _phase = profile::phase("core Gff4::parse");
         let raw = unsafe { ffi::dl_gff4_parse(bytes.as_ptr(), bytes.len()) };
         if raw.is_null() {
             Err(last_error())
@@ -1946,6 +1966,7 @@ impl Index {
     /// A number of a data table: the cell of the row whose ID is `id` in the column named `column`,
     /// from the table file the game takes ("apr_base.gda"); its base file only, not a merge.
     pub fn table_number(&self, table: &str, id: i32, column: &str) -> Result<f64> {
+        let _phase = profile::phase("core table_number");
         let (t, c) = (
             CString::new(table).map_err(|_| Error("a name with a NUL".into()))?,
             CString::new(column).map_err(|_| Error("a name with a NUL".into()))?,
@@ -2024,6 +2045,7 @@ pub struct Grid {
 impl Grid {
     /// Reads the walk grid of a level's layout (`<level>.arl`).
     pub fn parse(arl: &[u8]) -> Result<Self> {
+        let _phase = profile::phase("core Grid::parse");
         let raw = unsafe { ffi::dl_grid_parse(arl.as_ptr(), arl.len()) };
         if raw.is_null() {
             return Err(last_error());
@@ -2124,6 +2146,7 @@ pub struct Clip {
 
 impl Clip {
     pub fn parse(bytes: &[u8]) -> Result<Self> {
+        let _phase = profile::phase("core Clip::parse");
         let raw = unsafe { ffi::dl_clip_parse(bytes.as_ptr(), bytes.len()) };
         if raw.is_null() {
             return Err(last_error());
@@ -2185,6 +2208,7 @@ fn cell_of(kind: i32, number: f64, text_buffer: &[c_char]) -> Option<Cell> {
 impl Index {
     /// A cell of the table file the game takes ("apr_base.gda"), by its row's ID and the column's name.
     pub fn table_cell(&self, table: &str, row: i32, column: &str) -> Result<Cell> {
+        let _phase = profile::phase("core table_cell");
         let (t, c) = (c_text(table)?, c_text(column)?);
         let (mut number, mut buffer) = (0f64, [0 as c_char; 256]);
         let kind = unsafe {
@@ -2206,6 +2230,7 @@ impl Index {
     /// An animation's clip file in one named tree (a placeable's BlendTree), without the
     /// Replacement fallback.
     pub fn anim_clip_in_tree(&self, tree: &str, animation: i32) -> Option<String> {
+        let _phase = profile::phase("core anim_clip_in_tree");
         let tree = c_text(tree).ok()?;
         let mut buffer = [0 as c_char; 256];
         (unsafe { ffi::dl_anim_clip_in_tree(self.0, tree.as_ptr(), animation, buffer.as_mut_ptr(), buffer.len()) } != 0)
@@ -2224,6 +2249,7 @@ impl Index {
     }
 
     pub fn anim_clip_combat(&self, appearance: i32, gender: i32, animation: i32) -> Option<String> {
+        let _phase = profile::phase("core anim_clip_combat");
         let mut buffer = [0 as c_char; 256];
         (unsafe { ffi::dl_anim_clip_combat(self.0, appearance, gender, animation, buffer.as_mut_ptr(), buffer.len()) }
             != 0)
@@ -2231,6 +2257,7 @@ impl Index {
     }
 
     pub fn anim_clip(&self, appearance: i32, gender: i32, animation: i32) -> Option<String> {
+        let _phase = profile::phase("core anim_clip");
         let mut buffer = [0 as c_char; 256];
         (unsafe { ffi::dl_anim_clip(self.0, appearance, gender, animation, buffer.as_mut_ptr(), buffer.len()) } != 0)
             .then(|| text(buffer.as_ptr()))
@@ -2238,6 +2265,7 @@ impl Index {
 
     /// A cell of a merged table by its m2da_base ID, merged as the game merges it.
     pub fn worksheet_cell(&self, worksheet: i32, row: i32, column: &str) -> Result<Cell> {
+        let _phase = profile::phase("core worksheet_cell");
         let c = c_text(column)?;
         let (mut number, mut buffer) = (0f64, [0 as c_char; 256]);
         let kind = unsafe {
@@ -2375,6 +2403,7 @@ pub struct Conversation {
 
 impl Conversation {
     pub fn parse(bytes: &[u8]) -> Result<Self> {
+        let _phase = profile::phase("core Conversation::parse");
         let raw = unsafe { ffi::dl_conversation_parse(bytes.as_ptr(), bytes.len()) };
         if raw.is_null() {
             return Err(last_error());
@@ -2611,6 +2640,7 @@ pub struct CurveVertex {
 
 impl Cutscene {
     pub fn parse(bytes: &[u8]) -> Result<Self> {
+        let _phase = profile::phase("core Cutscene::parse");
         let raw = unsafe { ffi::dl_cutscene_parse(bytes.as_ptr(), bytes.len()) };
         if raw.is_null() {
             return Err(last_error());
@@ -2760,6 +2790,7 @@ impl std::fmt::Debug for Talk {
 
 impl Talk {
     pub fn parse(bytes: &[u8]) -> Result<Self> {
+        let _phase = profile::phase("core Talk::parse");
         let raw = unsafe { ffi::dl_talk_parse(bytes.as_ptr(), bytes.len()) };
         if raw.is_null() {
             Err(last_error())
@@ -2817,6 +2848,7 @@ pub struct CampaignArea {
 
 impl Campaign {
     pub fn parse(bytes: &[u8]) -> Result<Self> {
+        let _phase = profile::phase("core Campaign::parse");
         let raw = unsafe { ffi::dl_campaign_parse(bytes.as_ptr(), bytes.len()) };
         if raw.is_null() {
             return Err(last_error());
@@ -2891,6 +2923,7 @@ pub struct Ncs {
 
 impl Ncs {
     pub fn parse(bytes: &[u8]) -> Result<Self> {
+        let _phase = profile::phase("core Ncs::parse");
         let raw = unsafe { ffi::dl_ncs_parse(bytes.as_ptr(), bytes.len()) };
         if raw.is_null() {
             return Err(last_error());
@@ -3009,6 +3042,7 @@ pub struct Plot {
 
 impl Plot {
     pub fn parse(bytes: &[u8]) -> Result<Self> {
+        let _phase = profile::phase("core Plot::parse");
         let raw = unsafe { ffi::dl_plot_parse(bytes.as_ptr(), bytes.len()) };
         if raw.is_null() {
             return Err(last_error());
@@ -3090,6 +3124,7 @@ pub struct Cube {
 
 impl Cube {
     pub fn decode(bytes: &[u8]) -> Result<Self> {
+        let _phase = profile::phase("core Cube::decode");
         let raw = unsafe { ffi::dl_cube_decode(bytes.as_ptr(), bytes.len()) };
         if raw.is_null() {
             return Err(last_error());
@@ -3348,6 +3383,7 @@ pub struct AreaTrigger {
 
 impl Area {
     pub fn parse(bytes: &[u8]) -> Result<Self> {
+        let _phase = profile::phase("core Area::parse");
         let raw = unsafe { ffi::dl_area_parse(bytes.as_ptr(), bytes.len()) };
         if raw.is_null() {
             return Err(last_error());
@@ -3463,6 +3499,7 @@ impl Area {
 /// "Equip_ItemList[1]/TemplateResRef"). A stopgap until core resolves a character's parts.
 impl Gff3 {
     pub fn parse(bytes: &[u8]) -> Result<Self> {
+        let _phase = profile::phase("core Gff3::parse");
         let raw = unsafe { ffi::dl_gff3_parse(bytes.as_ptr(), bytes.len()) };
         if raw.is_null() {
             Err(last_error())
@@ -3535,6 +3572,7 @@ pub struct MorphParameters {
 
 impl Morph {
     pub fn parse(bytes: &[u8]) -> Result<Self> {
+        let _phase = profile::phase("core Morph::parse");
         Self::of(unsafe { ffi::dl_morph_parse(bytes.as_ptr(), bytes.len()) })
     }
 
