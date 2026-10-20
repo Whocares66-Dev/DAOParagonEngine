@@ -730,9 +730,18 @@ impl Loader<'_> {
         }
         .unwrap_or_else(|| self.defaults.black.clone());
 
+        let variant = object.static_variant().unwrap_or(StaticVariant::Opaque);
+        // The level's meshes (Static1 and its variants) get no ambient colour: g_vLightParams[4] is 0 on every Static1 draw
+        // of the unmodified game (elgara-agent's tower and Redcliffe captures; the layouts' ambient is the props' and
+        // figures'). Their lightmap and the lamps are all their light.
+        let ambient = if matches!(variant, StaticVariant::Prop | StaticVariant::PropAlpha) {
+            lighting.ambient
+        } else {
+            Vec3::ZERO
+        };
         let mut params = DaoStaticParams {
             lightmap_offset_scale: Vec4::from_array(place),
-            ambient: lighting.ambient.extend(1.0),
+            ambient: ambient.extend(1.0),
             ..default()
         };
         // The shader works in Bevy's space: the game's (x, y, z) is (x, z, -y).
@@ -762,7 +771,6 @@ impl Loader<'_> {
         if let Some(reflection) = parameter("mml_fspecularreflectionmult").and_then(|v| v.trim().parse().ok()) {
             params.misc.y = reflection;
         }
-        let variant = object.static_variant().unwrap_or(StaticVariant::Opaque);
         params.variant.x = variant as u8 as f32;
         if let Some((direction, colour)) = self.look.sun {
             params.sun_direction = bevy_space(direction).normalize_or_zero().extend(1.0);
@@ -1604,8 +1612,8 @@ fn bevy_space(p: Vec3) -> Vec3 {
 }
 
 /// The lamps the engine would give an object whose bounds are a sphere: those that reach it, the
-/// ones that give it the most light first, four at most (the level shader's g_vLightParams has
-/// room for four). A light's share is what the game's fall-off gives at the sphere's nearest
+/// ones that give it the most light first, three at most (the captured Static1 draws bind three, b1 to b3; [9] and [11] are
+/// the effect light). A light's share is what the game's fall-off gives at the sphere's nearest
 /// point, so a room's broad, dim fills (`GreyBK_*`, 6 to 10 m) come before a candle's bright
 /// metre where the candle is farther. How the engine itself chooses is not read yet.
 fn lamps_for(lamps: &[LevelLamp], centre: Vec3, radius: f32) -> Vec<usize> {
@@ -1620,7 +1628,7 @@ fn lamps_for(lamps: &[LevelLamp], centre: Vec3, radius: f32) -> Vec<usize> {
         })
         .collect();
     reaching.sort_by(|a, b| b.0.total_cmp(&a.0));
-    let mut chosen: Vec<usize> = reaching.into_iter().take(4).map(|(_, i)| i).collect();
+    let mut chosen: Vec<usize> = reaching.into_iter().take(3).map(|(_, i)| i).collect();
     chosen.sort_unstable();
     chosen
 }
@@ -1941,6 +1949,7 @@ pub fn spawn_level(
     }
     let commonest = counted.values().max_by_key(|(n, _)| *n).map_or(Vec3::ZERO, |(_, a)| *a);
     let override_ambient = std::env::var_os("PARAGON_AMBIENT").is_some();
+    info!("level ambient (the commonest of the room layouts'): {commonest:?}");
     if !override_ambient {
         area.ambient = commonest;
     }

@@ -156,7 +156,10 @@ fn keep_time(time: Res<Time>, mut cameras: Query<(&mut GameFrameEffects, Option<
     static STAGE: std::sync::OnceLock<(f32, bool)> = std::sync::OnceLock::new();
     let (stage, no_grade) = *STAGE.get_or_init(|| {
         (
-            std::env::var("PARAGON_FRAME_STAGE").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0),
+            std::env::var("PARAGON_FRAME_STAGE")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0.0),
             std::env::var_os("PARAGON_NO_GRADE").is_some(),
         )
     });
