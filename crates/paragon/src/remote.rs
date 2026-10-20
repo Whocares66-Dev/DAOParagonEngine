@@ -702,6 +702,11 @@ fn event(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
 }
 
 /// Opens a creature's conversation (its own, or `file`).
+/// Nothing opens when no starting line's condition holds at the plot's state (Duncan's `bhm300_duncan`
+/// holds none before the tower's escort, #110), and an ambient starting line is a bark, not a conversation.
+/// With `line` the earlier lines' actions are not run, so what they would switch (the Fade's Mouse, whose
+/// MOUSE_TURNS_HUMAN line makes `bhm600cr_mouse_human` the speaker, #109) is not: the speaker falls back to
+/// the owner, as the engine's inactive-speaker rule has it.
 fn talk(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let tag = param(&params, "tag")
         .and_then(Value::as_str)
