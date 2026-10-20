@@ -573,7 +573,12 @@ impl Gui {
                 for (id, path, last) in &mut observers.list {
                     // Told once as it is (a path that is not there as an empty string: the portraits of members that
                     // are not there hide on it), and again when it changes.
-                    let now = value(path).unwrap_or_default();
+                    let mut now = value(path).unwrap_or_default();
+                    // A blank key is the empty string in the movie (which Ruffle would make "null": the bridge's daoSet takes the
+                    // mark off the batch's values).
+                    if now.is_empty() && path.starts_with("InputMappings.") {
+                        now = char::from(1).to_string();
+                    }
                     if last.as_ref() != Some(&now) {
                         *last = Some(now.clone());
                         ids.push(Value::Number(*id as f64));

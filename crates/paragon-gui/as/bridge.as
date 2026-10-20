@@ -36,6 +36,17 @@ flash.external.ExternalInterface.call = function()
 
 flash.external.ExternalInterface.addCallback("daoSet", null, function(p, v)
 {
+   // A blank string in a list (a token batch's values) arrives marked with a character 1: the empty string, as the engine gives it.
+   if(v instanceof Array)
+   {
+      for(var i = 0; i < v.length; i++)
+      {
+         if(typeof v[i] == "string" && v[i].charCodeAt(0) == 1)
+         {
+            v[i] = v[i].substr(1);
+         }
+      }
+   }
    set(p, v);
 });
 flash.external.ExternalInterface.addCallback("daoGet", null, function(p)

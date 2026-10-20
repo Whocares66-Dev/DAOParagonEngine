@@ -35,10 +35,18 @@ pub fn message(message: &str, tree: &SharedTree) -> bool {
 }
 
 /// Reads the options at the start and hands what Paragon acts on to the game: the difficulty, the sound volumes.
-pub fn apply(tree: Res<SharedTree>, mut world: ResMut<crate::scripting::ScriptWorld>, mut volumes: ResMut<Volumes>) {
+pub fn apply(
+    tree: Res<SharedTree>,
+    install: Res<crate::level::Install>,
+    mut world: ResMut<crate::scripting::ScriptWorld>,
+    mut volumes: ResMut<Volumes>,
+) {
     let mut t = tree.0.lock().unwrap();
     if !t.options.loaded() {
         t.options = Options::load();
+    }
+    if t.keys.is_empty() {
+        t.keys = default_keys(&install.0);
     }
     let window = t.resolution;
     t.options.set_window(window);
@@ -51,4 +59,27 @@ pub fn apply(tree: Res<SharedTree>, mut world: ResMut<crate::scripting::ScriptWo
         *volumes = want;
     }
     t.subtitles = t.options.subtitles();
+}
+
+/// The keys the game starts with, by action: keymap.gda (table 292), whose rows are `<Action>_0` and `_1` and whose en-us column
+/// is the key as an ini name.
+fn default_keys(install: &daolib_sys::Index) -> std::collections::HashMap<String, [String; 2]> {
+    let mut keys: std::collections::HashMap<String, [String; 2]> = std::collections::HashMap::new();
+    for row in install.worksheet_rows(292).unwrap_or_default() {
+        let text = |column: &str| {
+            install
+                .worksheet_cell(292, row, column)
+                .ok()
+                .and_then(|c| c.text().map(str::to_owned))
+                .unwrap_or_default()
+        };
+        let label = text("Label");
+        if let Some((action, slot)) = label.rsplit_once('_')
+            && let Ok(slot) = slot.parse::<usize>()
+            && slot < 2
+        {
+            keys.entry(action.to_owned()).or_default()[slot] = crate::gui_tree::key_text(&text("en-us"));
+        }
+    }
+    keys
 }

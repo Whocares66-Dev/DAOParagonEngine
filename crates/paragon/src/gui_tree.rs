@@ -424,6 +424,8 @@ pub struct Tree {
     pub subtitles: i32,
     /// The game's options and Paragon's changes (options.rs).
     pub options: crate::options::Options,
+    /// The keys the game starts with, by action: the primary's and the secondary's text (keymap.gda, read from the install).
+    pub keys: std::collections::HashMap<String, [String; 2]>,
     /// The front end: 0 the start menu, 1 character creation, 2 the game (the menu's New Game began creation, its end the game).
     pub front_end: u8,
     /// The paperdoll of character creation (`Paperdoll.*`).
@@ -473,6 +475,55 @@ fn words(name: &str) -> String {
         out.push(c);
     }
     out
+}
+
+/// What the game shows for a key of keymap.gda (`Shift+Keyboard::Button_F1`): its talk-table text, the modifiers in front
+/// (Shift first, then Alt, then Ctrl on the outside; DAOLib dev/GUI.md, "gui3c"). Empty for none.
+pub fn key_text(ini: &str) -> String {
+    let (mut ctrl, mut alt, mut shift) = (false, false, false);
+    let mut rest = ini.trim();
+    loop {
+        if let Some(r) = rest.strip_prefix("Control+") {
+            ctrl = true;
+            rest = r;
+        } else if let Some(r) = rest.strip_prefix("Alt+") {
+            alt = true;
+            rest = r;
+        } else if let Some(r) = rest.strip_prefix("Shift+") {
+            shift = true;
+            rest = r;
+        } else {
+            break;
+        }
+    }
+    let key = if let Some(b) = rest.strip_prefix("Keyboard::Button_") {
+        match b {
+            "Equals" => "=".to_owned(),
+            "Slash" => "/".to_owned(),
+            "Backslash" => "\\".to_owned(),
+            "Escape" => "Esc".to_owned(),
+            "Sysrq" => "Print Screen".to_owned(),
+            "Grave" => "`".to_owned(),
+            "Divide" => "Numpad /".to_owned(),
+            "Next" => "Page Down".to_owned(),
+            "Prior" => "Page Up".to_owned(),
+            "Return" => "Enter".to_owned(),
+            other => other.to_owned(),
+        }
+    } else {
+        match rest {
+            "Mouse::MiddleClick" => "Middle-click".to_owned(),
+            "Mouse::WheelUp" => "Scroll forward".to_owned(),
+            "Mouse::WheelDown" => "Scroll backward".to_owned(),
+            _ => return String::new(),
+        }
+    };
+    format!(
+        "{}{}{}{key}",
+        if ctrl { "Ctrl + " } else { "" },
+        if alt { "Alt + " } else { "" },
+        if shift { "Shift + " } else { "" }
+    )
 }
 
 fn number(n: f32) -> String {
@@ -849,35 +900,19 @@ impl Tree {
             },
             // The keys the game starts with (its default mappings): the quickslots 1 to 9 and 0, and a few screens.
             "InputMappings" => match rest {
-                ["Mappings", name, "PrimaryMappedKey"] => {
-                    let slot = name
-                        .strip_prefix("ActivateQuickslot")
-                        .and_then(|n| n.parse::<u32>().ok());
-                    Some(match (slot, *name) {
-                        (Some(n @ 1..=9), _) => n.to_string(),
-                        (Some(10), _) => "0".to_owned(),
-                        // The navbar's and the portraits' toggles (keymap.gda).
-                        (_, "ToggleCharacterRecord") => "C".to_owned(),
-                        (_, "TogglePartyPicker") => "P".to_owned(),
-                        (_, "ToggleSkills") => "K".to_owned(),
-                        (_, "ToggleInventory") => "I".to_owned(),
-                        (_, "ToggleJournal") => "J".to_owned(),
-                        (_, "ToggleMap") => "M".to_owned(),
-                        (_, "ToggleMainMenu") => "Esc".to_owned(),
-                        (_, "ToggleTactics") => "\\".to_owned(),
-                        (_, "SwapWeaponSets") => "/".to_owned(),
-                        (_, "ToggleFullPartySelect") => "=".to_owned(),
-                        (_, "ToggleHoldParty") => "H".to_owned(),
-                        (_, "PerformPrimaryAction") => "Right-click".to_owned(),
-                        (_, "PerformSecondaryAction") => "Shift + Right-click".to_owned(),
-                        _ => " ".to_owned(),
+                ["Mappings", name, which @ ("PrimaryMappedKey" | "SecondaryMappedKey")] => {
+                    let slot = usize::from(*which == "SecondaryMappedKey");
+                    let from_table = self.keys.get(*name).map(|k| k[slot].clone());
+                    Some(match (*name, slot) {
+                        // Not in keymap.gda: set in code (0x006E2FD0), not remappable.
+                        ("PerformPrimaryAction", 0) => "Right-click".to_owned(),
+                        ("PerformSecondaryAction", 0) => "Shift + Right-click".to_owned(),
+                        _ => from_table.unwrap_or_default(),
                     })
                 }
                 // The key list of the options' Controls tab: each action's label (the action's name in words: the engine's is its
-                // description string, not read), no second key, and no key being remapped (remapping is not here).
+                // description string, not read), and no key being remapped (remapping is not here).
                 ["Mappings", name, "Description"] => Some(words(name)),
-                // (A blank answer reaches a movie of this age as "null": a space.)
-                ["Mappings", _, "SecondaryMappedKey"] => Some(" ".into()),
                 ["Mappings", _, "RemappingPrimary" | "RemappingSecondary"] => Some("0".into()),
                 ["RemappingError"] => Some(String::new()),
                 _ => None,
@@ -1263,7 +1298,13 @@ mod tests {
 
     #[test]
     fn designer_tags_as_the_engine_does() {
-        let t = tree();
+        let mut t = tree();
+        t.keys.insert(
+            "ToggleInventory".to_owned(),
+            [key_text("Keyboard::Button_I"), String::new()],
+        );
+        assert_eq!(key_text("Shift+Keyboard::Button_F1"), "Shift + F1");
+        assert_eq!(key_text("Control+Keyboard::Button_A"), "Ctrl + A");
         let rows = vec![
             ("<emp>".to_owned(), "<b>".to_owned()),
             ("</emp>".to_owned(), "</b>".to_owned()),
