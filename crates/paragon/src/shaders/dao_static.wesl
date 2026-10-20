@@ -11,7 +11,7 @@
 //
 // The game works in gamma space: its textures are sampled as stored and its sum goes to the
 // screen as it is. So every texture here is bound without sRGB decoding, the sum is the game's,
-// and the colour is turned linear at the end for Bevy's sRGB target to encode back.
+// and the colour is written as it is, into the vanilla camera's 8-bit gamma target (gamma.rs).
 //
 // Fog is the game's (mml_vFogParams, read with elgara-agent's notes): a surface keeps
 // max(exp(-(I d)^2), 1 - cap) of its own colour and takes the rest of the fog's, d its distance
@@ -95,13 +95,6 @@ fn irradiance(first: u32, n: vec4<f32>) -> f32 {
     let m = material.irradiance;
     let row = n.x * m[first] + n.y * m[first + 1u] + n.z * m[first + 2u] + m[first + 3u];
     return dot(row, n);
-}
-
-// The game's own sRGB: what its sum, written to a plain 8-bit target, meant on the screen.
-fn gamma_to_linear(c: vec3<f32>) -> vec3<f32> {
-    let low = c / 12.92;
-    let high = pow((c + 0.055) / 1.055, vec3<f32>(2.4));
-    return select(high, low, c <= vec3<f32>(0.04045));
 }
 
 // The sun's shadow, 1 where it reaches and 0 in a figure's shade (shadow.rs): the two maps
@@ -235,5 +228,5 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 
     // Static1 writes the opacity multiplier as its alpha; the variants the texture's alpha by it.
     let out_alpha = select(alpha, material.misc.x, variant == 0u || variant == 4u);
-    return vec4<f32>(gamma_to_linear(colour), out_alpha);
+    return vec4<f32>(colour, out_alpha);
 }

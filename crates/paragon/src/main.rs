@@ -24,6 +24,7 @@ mod face;
 mod follow;
 mod frame;
 mod gamesound;
+mod gamma;
 mod grade;
 mod ground;
 #[cfg(feature = "gui")]
@@ -263,14 +264,21 @@ fn main() -> AppExit {
         ));
     }
     app.add_plugins((
-        DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(Window {
-                title: format!("Paragon - {level}"),
-                resolution: window_size().into(),
+        DefaultPlugins
+            .set(bevy::log::LogPlugin {
+                // Bevy warns once that a 3D camera's request for the sRGB compositing space resolves to linear;
+                // gamma.rs sets it right after.
+                filter: format!("{},bevy_render::view::composition=error", bevy::log::DEFAULT_FILTER),
+                ..default()
+            })
+            .set(WindowPlugin {
+                primary_window: Some(Window {
+                    title: format!("Paragon - {level}"),
+                    resolution: window_size().into(),
+                    ..default()
+                }),
                 ..default()
             }),
-            ..default()
-        }),
         FreeCameraPlugin,
         material::DaoMaterialPlugin,
         render_path::RenderPathPlugin,
@@ -289,6 +297,7 @@ fn main() -> AppExit {
     ))
     .add_plugins((
         hud::HudPlugin,
+        gamma::GammaPlugin,
         video::VideoPlugin,
         face::FacePlugin,
         loadscreen::LoadScreenPlugin,

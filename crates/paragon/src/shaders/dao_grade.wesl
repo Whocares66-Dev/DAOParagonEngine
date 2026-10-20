@@ -3,10 +3,10 @@
 // and lib-agent's reading of its inputs. Each channel is a row of the colour matrix dotted with
 // (r, g, b, 1), then looked up in the area's curve (a 256 by 1 texture in the game, sampled at
 // v = 0.5; an array here, read as a linear sampler reads a texture). In the game's gamma space:
-// the frame comes in linear and goes out linear.
+// the vanilla camera's frame holds gamma values as stored (gamma.rs) and the pass reads and writes
+// them so; Bevy's last blit turns the frame linear for the sRGB output.
 
 import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
-import bevy_render::color_operations::{linear_to_srgb, srgb_to_linear};
 
 struct GameGrade {
     rows: array<vec4<f32>, 3>,
@@ -29,9 +29,9 @@ fn curve(x: f32) -> vec3<f32> {
 @fragment
 fn fragment(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let input = textureSample(screen_texture, screen_sampler, in.uv);
-    let c = vec4<f32>(linear_to_srgb(input.rgb), 1.0);
+    let c = vec4<f32>(input.rgb, 1.0);
     let r = curve(dot(grade.rows[0].xyz, c.rgb) + grade.rows[0].w).r;
     let g = curve(dot(grade.rows[1].xyz, c.rgb) + grade.rows[1].w).g;
     let b = curve(dot(grade.rows[2].xyz, c.rgb) + grade.rows[2].w).b;
-    return vec4<f32>(srgb_to_linear(vec3<f32>(r, g, b)), input.a);
+    return vec4<f32>(saturate(vec3<f32>(r, g, b)), input.a);
 }

@@ -9,8 +9,8 @@
 // speedtreert.dll (tools/spt_bake); the instance's transform places, turns about Z and scales it
 // (g_vTreePos, g_vRotationTrigValues, g_fTreeScale), here Bevy's mesh transform.
 //
-// Lighting is the game's, in its gamma space (textures sampled as stored, the colour turned linear
-// at the end): the sun by N.L over g_vColorMultiplier's colour, times a darkening toward the
+// Lighting is the game's, in its gamma space (textures sampled as stored, the colour written as it
+// is, gamma.rs): the sun by N.L over g_vColorMultiplier's colour, times a darkening toward the
 // ground by height that g_vColorMultiplier's w scales, times the texture; then the fog.
 //
 // The level of detail is Bevy's visibility range (trees.rs gives each part the engine's near and
@@ -133,13 +133,6 @@ fn vertex(in: Vertex) -> VertexOutput {
     return out;
 }
 
-// The game's own sRGB: what its sum, written to a plain 8-bit target, meant on the screen.
-fn gamma_to_linear(c: vec3<f32>) -> vec3<f32> {
-    let low = c / 12.92;
-    let high = pow((c + 0.055) / 1.055, vec3<f32>(2.4));
-    return select(high, low, c <= vec3<f32>(0.04045));
-}
-
 // The darkening toward the ground: 1 + 0.6 (w sh - 1), where sh is the sun's shadow factor, raised
 // by a smoothstep over 2 to 10 m (spt_branch.psh c20/c21, spt_fronds.psh c15/c18), saturated.
 fn darkening(height: f32, sh: f32) -> f32 {
@@ -235,5 +228,5 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     }
     // The branch writes g_fAlphaMultiplier (1) as its alpha; fronds and cards the texture's by it.
     let alpha = select(decal.a, 1.0, part == 0u);
-    return vec4<f32>(gamma_to_linear(colour), alpha);
+    return vec4<f32>(colour, alpha);
 }

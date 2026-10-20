@@ -12,7 +12,7 @@
 // 1 - sharpness^thickness, the horizon making it thicker. The colour is the sky's light scattered
 // along a path bent down by the thickness (the cloud's depth), extinguished as exp(-(beta d)^2),
 // times the cloud's colour, and fogged toward the fog's colour by the angle above the horizon.
-// All in the game's gamma space, the colour turned linear at the end, blended SRCALPHA,
+// All in the game's gamma space, the colour written as it is (gamma.rs), blended SRCALPHA,
 // INVSRCALPHA, depth tested and not written (Clouds.sta).
 //
 // Departures, marked: the dome is drawn very large about the eye (as the sky dome is, sky.rs), so
@@ -48,12 +48,6 @@ struct DaoClouds {
 @group(constants::MATERIAL_BIND_GROUP) @binding(4) var sampler_b: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(5) var perlin: texture_2d<f32>;    // s2, smpPerlinNoise
 @group(constants::MATERIAL_BIND_GROUP) @binding(6) var sampler_perlin: sampler;
-
-fn gamma_to_linear(c: vec3<f32>) -> vec3<f32> {
-    let low = c / 12.92;
-    let high = pow((c + 0.055) / 1.055, vec3<f32>(2.4));
-    return select(high, low, c <= vec3<f32>(0.04045));
-}
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
@@ -103,5 +97,5 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let f = max(u * u * (3.0 - 2.0 * u), material.sky.fog.x);
     let fog = material.sky.fog_colour.rgb;
     let colour = f * (lit * c8.xyz - fog) + fog;
-    return vec4<f32>(gamma_to_linear(saturate(colour)), saturate(alpha));
+    return vec4<f32>(saturate(colour), saturate(alpha));
 }

@@ -13,7 +13,7 @@
 // palette (x in alpha, y in green). The light is the sun alone (no lamp lights the ground) plus the
 // area's ambient, both by the lightmap's alpha squared, and the lightmap's colour; then the fog.
 //
-// The game works in gamma space: textures bound as stored, the colour turned linear at the end.
+// The game works in gamma space: textures bound as stored, the colour written as it is (gamma.rs).
 //
 // Departures, marked: the game samples its second and third layers without the slopes (texld, the
 // wrap's seams taking the smallest mipmap); here all three take their own. MaskV is read as its
@@ -110,12 +110,6 @@ fn layer(v: f32, uv: vec2<f32>, ddx_uv: vec2<f32>, ddy_uv: vec2<f32>) -> Layer {
     return out;
 }
 
-fn gamma_to_linear(c: vec3<f32>) -> vec3<f32> {
-    let low = c / 12.92;
-    let high = pow((c + 0.055) / 1.055, vec3<f32>(2.4));
-    return select(high, low, c <= vec3<f32>(0.04045));
-}
-
 // The sun's shadow, 1 where it reaches and 0 in a figure's shade (shadow.rs): the two maps
 // smpShadowPartition1 and 2 of the listing, here Bevy's two cascades of the shadow-only sun (the
 // engine's fit and filter are not read yet; shadow.rs says what stands in), the far one faded out
@@ -189,5 +183,5 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let kept = max(min(exp(-dot(to_eye, to_eye) * material.fog_colour.w), 1.0), material.fog.x);
         colour = material.fog_colour.rgb + kept * (colour - material.fog_colour.rgb);
     }
-    return vec4<f32>(gamma_to_linear(colour), 1.0);
+    return vec4<f32>(colour, 1.0);
 }

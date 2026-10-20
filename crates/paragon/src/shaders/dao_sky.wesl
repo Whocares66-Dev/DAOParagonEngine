@@ -8,7 +8,7 @@
 // Henyey-Greenstein lobe) over a path whose length grows toward the horizon and away from the sun,
 // extinguished as exp(-(beta d)^2); fogged toward the fog's colour near the horizon; the celestial
 // disc (the sun or the moon, the Fade's tear) projected along the way to the sun and added; all
-// saturated. In the game's gamma space, the colour turned linear at the end.
+// saturated. In the game's gamma space, the colour written as it is (gamma.rs).
 //
 // Departures, marked: the dome is drawn very large about the eye (its place is the camera's, as
 // Sky.vsh puts it, and Bevy's infinite reverse-Z keeps it behind all) instead of at the far plane
@@ -32,12 +32,6 @@ struct DaoSky {
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> material: DaoSky;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var disc_texture: texture_2d<f32>; // s0, smpCelestialBody
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var disc_sampler: sampler;
-
-fn gamma_to_linear(c: vec3<f32>) -> vec3<f32> {
-    let low = c / 12.92;
-    let high = pow((c + 0.055) / 1.055, vec3<f32>(2.4));
-    return select(high, low, c <= vec3<f32>(0.04045));
-}
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
@@ -86,5 +80,5 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             colour += disc.rgb * disc.a * material.params[4].x;  // c4.x, the moon's alpha
         }
     }
-    return vec4<f32>(gamma_to_linear(saturate(colour)), 1.0);
+    return vec4<f32>(saturate(colour), 1.0);
 }

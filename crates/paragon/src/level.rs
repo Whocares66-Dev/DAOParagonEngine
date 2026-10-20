@@ -1429,9 +1429,10 @@ impl Loader<'_> {
         if let Some(found) = self.cache.standard.get(key) {
             return found.clone();
         }
+        // The vanilla camera holds the game's gamma values (gamma.rs), which Bevy's lighting would
+        // write as linear ones: unlit, over the texture as stored, it shows the picture as it is.
         let mut material = StandardMaterial {
-            perceptual_roughness: 1.0,
-            reflectance: 0.0,
+            unlit: true,
             double_sided: true,
             cull_mode: None,
             ..default()
@@ -1442,7 +1443,7 @@ impl Loader<'_> {
                     material.alpha_mode = AlphaMode::Mask(0.5);
                 }
                 if let Some(diffuse) = object.texture("mml_tdiffuse").or_else(|| object.texture("lowlodmap")) {
-                    material.base_color_texture = self.image(diffuse, true);
+                    material.base_color_texture = self.image(diffuse, false);
                 }
             }
             None => material.base_color = Color::srgb(1.0, 0.0, 1.0),

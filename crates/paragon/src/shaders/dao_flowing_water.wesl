@@ -11,7 +11,7 @@
 // plus the sun's highlight; then two scrolling copies of smpDecal (foam) added by their alpha
 // product, the whole multiplied by the mean of the depth alpha and the foam's alpha times
 // smpWaterMask's alpha, and mixed toward the vertex colour by the weight c4.w; fogged as Water0.
-// In the game's gamma space, the colour turned linear at the end.
+// In the game's gamma space, the colour written as it is (gamma.rs).
 //
 // Departures, marked: the vertex shader's work is done per pixel (it is smooth over a triangle).
 // Not here: the pass of distortion FlowingWater has beside it (mml_fdistortion_*), and the second
@@ -42,12 +42,6 @@ struct DaoFlowingWater {
 @group(constants::MATERIAL_BIND_GROUP) @binding(6) var decal_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(7) var mask_texture: texture_2d<f32>; // s6, smpWaterMask
 @group(constants::MATERIAL_BIND_GROUP) @binding(8) var mask_sampler: sampler;
-
-fn gamma_to_linear(c: vec3<f32>) -> vec3<f32> {
-    let low = c / 12.92;
-    let high = pow((c + 0.055) / 1.055, vec3<f32>(2.4));
-    return select(high, low, c <= vec3<f32>(0.04045));
-}
 
 // One copy of the normal map as the shader unpacks it: x in alpha, y in green, z made up, less (0, 0, 1).
 fn unpack(uv: vec2<f32>) -> vec3<f32> {
@@ -132,5 +126,5 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let kept = max(fog_kept, material.water_fog.y);
     colour = kept * (colour - material.fog_colour.rgb) + material.fog_colour.rgb;
     // The game's 8-bit target clamped the colour and alpha; a float target must.
-    return vec4<f32>(gamma_to_linear(saturate(colour)), saturate(alpha));
+    return vec4<f32>(saturate(colour), saturate(alpha));
 }

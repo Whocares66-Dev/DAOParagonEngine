@@ -2,15 +2,15 @@
 // lib-agent-2's reading of their shaders (DAOLib dev/FRAME_EFFECTS.md, from vanilla's shaders.erf
 // and patch002.erf through `fxc /dumpbin`: IlluminationMaskMult, TwoPassBlurBloom7 with
 // HorizontalBlur7 and VerticalBlur7, BloomBlend, RadialBlur, FadeDistortion). In the game's gamma
-// space: the frame comes in linear from its sRGB texture and goes out linear; the half-size
-// targets (LightMask, Downsampled16, A8R8G8B8 in the game) hold gamma values as stored.
+// space: the vanilla camera's frame is the game's A8R8G8B8 back buffer, gamma values as stored
+// (gamma.rs), and so are the half-size targets (LightMask, Downsampled16); nothing here converts. The
+// last pass of the frame turns it linear once, for Bevy's sRGB output.
 //
 // The back buffer's alpha, which IlluminationMaskMult multiplies in, is taken as 1: in the game it
 // is 1 almost everywhere (the clear's, the terrain's, the opaque materials' opacity of 1; under a
 // blend 0.75 to 1), less only on cut-outs, SpeedTree leaves and hair (lib-agent-2, 2026-10-18).
 
 import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
-import bevy_render::color_operations::{linear_to_srgb, srgb_to_linear};
 
 struct GameFrameEffects {
     bloom: vec4<f32>, // Brightness, Contrast, GlowIntensity, 1 where da_bloom runs
@@ -31,11 +31,11 @@ const LUMA: vec3<f32> = vec3<f32>(0.2125, 0.7154, 0.0721);
 const TAU: f32 = 6.2831853;
 
 fn frame_at(uv: vec2<f32>, s: sampler) -> vec3<f32> {
-    return linear_to_srgb(textureSample(source, s, uv).rgb);
+    return textureSample(source, s, uv).rgb;
 }
 
 fn out(c: vec3<f32>) -> vec4<f32> {
-    return vec4<f32>(srgb_to_linear(saturate(c)), 1.0);
+    return vec4<f32>(saturate(c), 1.0);
 }
 
 // GenerateAppliedLightMask (IlluminationMaskMult): the frame scaled by its luma and the effect's
@@ -162,5 +162,5 @@ fn book_comp(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
 @fragment
 fn debug_show(in: FullscreenVertexOutput) -> @location(0) vec4<f32> {
     let m = textureSample(extra, linear_sampler, in.uv);
-    return vec4<f32>(srgb_to_linear(m.rgb), 1.0);
+    return vec4<f32>(m.rgb, 1.0);
 }

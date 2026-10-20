@@ -12,9 +12,9 @@
 // in the level's space under the level's root.
 //
 // The game works in gamma space: the texture is sampled as stored and the sum goes to the screen
-// as it is, so it is bound without sRGB decoding here and the colour turned linear at the end.
-// The blending itself is Bevy's target's, in linear light, where the game's blended the gamma
-// values of an eight-bit target: an additive glow comes out a little brighter at its edges.
+// as it is, so it is bound without sRGB decoding here and the colour written as it is.
+// The blending is the game's too: the vanilla camera's target is an eight-bit gamma one (gamma.rs),
+// added and lerped in gamma values and clamped after each blend, as the game's back buffer is.
 //
 // Not yet: the soft particles of the _DBA families (vfx0_dba.psh's alpha times the scene's depth
 // past the particle over mml_fDepthAlphaBias, which wants the depth prepass), the alternate decal
@@ -83,13 +83,6 @@ fn vertex(vertex: Vertex) -> VertexOutput {
     return out;
 }
 
-// The game's own sRGB: what its sum, written to a plain 8-bit target, meant on the screen.
-fn gamma_to_linear(c: vec3<f32>) -> vec3<f32> {
-    let low = c / 12.92;
-    let high = pow((c + 0.055) / 1.055, vec3<f32>(2.4));
-    return select(high, low, c <= vec3<f32>(0.04045));
-}
-
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // r1 = tex * v2: the volume twins' texld of v0.xyz, the particle's frame its depth.
@@ -115,5 +108,5 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if (material.misc.w > 0.5 && out.a <= 0.0) {
         discard;
     }
-    return vec4<f32>(gamma_to_linear(saturate(out.rgb)), saturate(out.a));
+    return vec4<f32>(saturate(out.rgb), saturate(out.a));
 }

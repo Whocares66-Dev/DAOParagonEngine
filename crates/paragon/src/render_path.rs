@@ -7,7 +7,7 @@
 use crate::grade::{AreaGradeSetting, GameGrade};
 use crate::material::DaoStatic;
 use bevy::anti_alias::smaa::Smaa;
-use bevy::camera::Hdr;
+use bevy::camera::{CompositingSpace, Hdr};
 use bevy::core_pipeline::prepass::{DeferredPrepass, DepthPrepass};
 use bevy::light::ShadowFilteringMethod;
 use bevy::pbr::{DistanceFog, FogFalloff, ScreenSpaceAmbientOcclusion};
@@ -213,7 +213,13 @@ fn set_up_cameras(
                         Smaa,
                         DistanceFog,
                     )>()
-                    .insert((Tonemapping::None, Msaa::Sample4, ShadowFilteringMethod::Hardware2x2));
+                    // The game's 8-bit gamma back buffer: Rgba8Unorm, blended as stored (gamma.rs).
+                    .insert((
+                        Tonemapping::None,
+                        CompositingSpace::Srgb,
+                        Msaa::Sample4,
+                        ShadowFilteringMethod::Hardware2x2,
+                    ));
                 // The game's frame effects, then its own grade, the area's matrix and curve, last.
                 match look.frame {
                     Some(frame) => camera.insert(frame),
@@ -239,7 +245,7 @@ fn set_up_cameras(
                     }),
                     None => camera.remove::<DistanceFog>(),
                 };
-                camera.remove::<(GameGrade, crate::frame::GameFrameEffects)>();
+                camera.remove::<(GameGrade, crate::frame::GameFrameEffects, CompositingSpace)>();
                 camera.insert((
                     Hdr,
                     Tonemapping::TonyMcMapface,

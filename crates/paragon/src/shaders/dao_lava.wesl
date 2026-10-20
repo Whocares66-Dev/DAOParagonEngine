@@ -9,7 +9,7 @@
 // mml_fLavaBrightness and multiplied together in the log domain (power contrast / 2, so the
 // product's geometric mean); the vertex colour is added and the scrolling noise (smpLavaNoise)
 // fills what room is left under white. Opaque, no fog (the vertex shader's is not read).
-// In the game's gamma space, the colour turned linear at the end.
+// In the game's gamma space, the colour written as it is (gamma.rs).
 //
 // Departures, marked: the vertex shader's work is done per pixel. Not here: the second render
 // target (oC1, the depth for depth of field), and Lava0Volume (a volume texture).
@@ -30,12 +30,6 @@ struct DaoLava {
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var decal_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(3) var noise_texture: texture_2d<f32>; // s3, smpLavaNoise
 @group(constants::MATERIAL_BIND_GROUP) @binding(4) var noise_sampler: sampler;
-
-fn gamma_to_linear(c: vec3<f32>) -> vec3<f32> {
-    let low = c / 12.92;
-    let high = pow((c + 0.055) / 1.055, vec3<f32>(2.4));
-    return select(high, low, c <= vec3<f32>(0.04045));
-}
 
 // exp2(p * log2(x)) as the listing writes it, x kept off zero.
 fn power(x: vec3<f32>, p: f32) -> vec3<f32> {
@@ -77,5 +71,5 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let noise = textureSample(noise_texture, noise_sampler, uv3);
     colour = noise.rgb * room + colour;
     // The game's 8-bit target clamped the colour; a float target must.
-    return vec4<f32>(gamma_to_linear(saturate(colour)), 1.0);
+    return vec4<f32>(saturate(colour), 1.0);
 }

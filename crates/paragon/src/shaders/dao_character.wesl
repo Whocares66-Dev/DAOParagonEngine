@@ -92,13 +92,6 @@ fn irradiance(first: u32, n: vec4<f32>) -> f32 {
     return dot(row, n);
 }
 
-// The game's sRGB: what its sum, written to a plain 8-bit target, meant on the screen.
-fn gamma_to_linear(c: vec3<f32>) -> vec3<f32> {
-    let low = c / 12.92;
-    let high = pow((c + 0.055) / 1.055, vec3<f32>(2.4));
-    return select(high, low, c <= vec3<f32>(0.04045));
-}
-
 struct Lit {
     diffuse: vec3<f32>,
     specular: vec3<f32>,
@@ -276,7 +269,7 @@ fn hair(in: VertexOutput) -> vec4<f32> {
         let kept = max(min(exp(-d2 * material.fog_colour.w), 1.0), material.fog.x);
         colour = material.fog_colour.rgb + kept * (colour - material.fog_colour.rgb);
     }
-    return vec4<f32>(gamma_to_linear(colour), 1.0);
+    return vec4<f32>(colour, 1.0);
 }
 
 @fragment
@@ -415,7 +408,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     if (material.variant.z > 0.5) {
         let alpha = decal.a * material.misc.x;
         if (alpha <= 0.0) { discard; }
-        return vec4<f32>(gamma_to_linear(colour), alpha);
+        return vec4<f32>(colour, alpha);
     }
-    return vec4<f32>(gamma_to_linear(colour), material.misc.x);
+    return vec4<f32>(colour, material.misc.x);
 }

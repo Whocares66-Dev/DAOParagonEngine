@@ -393,12 +393,15 @@ impl Plugin for DialoguePlugin {
 
 fn setup_text(mut commands: Commands) {
     // The interface on a camera of its own, drawn over the frame after it is finished: the
-    // vanilla path's colour grade (a full-screen pass) would otherwise draw over it.
+    // vanilla path's colour grade (a full-screen pass) would otherwise draw over it. The vanilla
+    // camera's frame is an 8-bit gamma texture of its own (gamma.rs), so this camera has a texture
+    // of its own too, which it clears to nothing each frame (not left as it was) and Bevy
+    // blends over the frame.
     commands.spawn((
         Camera2d,
         Camera {
             order: 1,
-            clear_color: ClearColorConfig::None,
+            clear_color: ClearColorConfig::Custom(Color::NONE),
             ..default()
         },
         IsDefaultUiCamera,

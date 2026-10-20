@@ -11,7 +11,7 @@
 // lit by N.L, mixed toward the probe's cube read along the reflected eye (times c5.y, plus the
 // sun's Blinn highlight in Water0) by a Fresnel term; the alpha is that term raised toward the
 // vertex alpha to a power (c5.w); fogged to the fog's colour by exp(-d^2 k), at least a floor.
-// In the game's gamma space, the colour turned linear at the end.
+// In the game's gamma space, the colour written as it is (gamma.rs).
 //
 // Departures, marked: the vertex shader's work is done per pixel (it is smooth over a triangle);
 // its model-space position (the atan term, a factor of cos(1e-7 (1 - x^2 - y^2)), near 1) is
@@ -39,12 +39,6 @@ struct DaoWater {
 @group(constants::MATERIAL_BIND_GROUP) @binding(2) var normal_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(3) var reflection_texture: texture_cube<f32>; // s10, smpCubemap0
 @group(constants::MATERIAL_BIND_GROUP) @binding(4) var reflection_sampler: sampler;
-
-fn gamma_to_linear(c: vec3<f32>) -> vec3<f32> {
-    let low = c / 12.92;
-    let high = pow((c + 0.055) / 1.055, vec3<f32>(2.4));
-    return select(high, low, c <= vec3<f32>(0.04045));
-}
 
 // One copy of the normal map as the shader unpacks it: x in alpha, y in green, z made up, less (0, 0, 1).
 fn unpack(uv: vec2<f32>) -> vec3<f32> {
@@ -129,5 +123,5 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let kept = max(fog_kept, material.water_fog.y);
     colour = kept * (colour - material.fog_colour.rgb) + material.fog_colour.rgb;
     // The game's 8-bit target clamped the alpha; a float target must (elgara-agent).
-    return vec4<f32>(gamma_to_linear(colour), saturate(alpha));
+    return vec4<f32>(colour, saturate(alpha));
 }
