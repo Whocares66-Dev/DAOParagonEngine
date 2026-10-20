@@ -148,7 +148,6 @@ fn bake(dir: &Path, game: &Path, trees: &[(String, Vec<u8>)]) {
 /// A branch or frond set as the baker writes it (tools/spt_bake/spt_bake.cpp says the format).
 #[derive(Default)]
 struct Indexed {
-    alpha_test: f32,
     positions: Vec<[f32; 3]>,
     normals: Vec<[f32; 3]>,
     binormals: Vec<[f32; 3]>,
@@ -255,7 +254,7 @@ impl Reader<'_> {
     }
 
     fn indexed(&mut self) -> Result<Indexed, String> {
-        let alpha_test = self.f32()?;
+        self.f32()?; // the DLL's alpha test value: the engine's reference is OPAQUE_ALPHA
         let n = self.count()?;
         let positions = self.floats::<3>(n)?;
         let normals = self.floats::<3>(n)?;
@@ -282,7 +281,6 @@ impl Reader<'_> {
             return Err("an index past the vertices".into());
         }
         Ok(Indexed {
-            alpha_test,
             positions,
             normals,
             binormals,
