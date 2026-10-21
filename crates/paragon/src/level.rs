@@ -838,6 +838,11 @@ impl Loader<'_> {
         let tint_mask = texture("mml_ttintmask", &defaults.black);
         let normal_map = texture("mml_tnormalmap", &defaults.flat_normal);
         let specular_mask = texture("mml_tspecularmask", &defaults.specular_mask);
+        let emissive = if crate::material::character_emissive(&object.pixel_shader) {
+            texture("mml_temissivemask", &defaults.black)
+        } else {
+            defaults.black.clone()
+        };
         let params = self.character_params(object, lighting);
         let reflection = self.probe_cube(lighting);
         self.characters.add(crate::material::DaoCharacter {
@@ -848,6 +853,7 @@ impl Loader<'_> {
             specular_mask,
             noise: self.defaults.black.clone(),
             reflection,
+            emissive,
             alpha_mode: if crate::material::character_blends(&object.pixel_shader) {
                 AlphaMode::Blend
             } else {
@@ -922,6 +928,7 @@ impl Loader<'_> {
             params.misc.y = reflection;
         }
         params.variant.x = f32::from(crate::material::character_variant(&object.pixel_shader).unwrap_or(0));
+        params.variant.w = f32::from(u8::from(crate::material::character_emissive(&object.pixel_shader)));
         params.variant.z = if crate::material::character_blends(&object.pixel_shader) {
             1.0
         } else {
@@ -1103,6 +1110,7 @@ impl Loader<'_> {
             specular_mask: self.defaults.specular_mask.clone(),
             noise,
             reflection: self.defaults.black_cube.clone(),
+            emissive: self.defaults.black.clone(),
             alpha_mode,
         });
         let standard = self.standard.add(StandardMaterial {

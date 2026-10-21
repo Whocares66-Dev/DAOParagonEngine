@@ -50,7 +50,7 @@ struct DaoCharacter {
     light_position_reach: array<vec4<f32>, 4>, // in Bevy's space
     light_color: array<vec4<f32>, 4>,
     // x: 0 Ch1ArmTnt, 1 Ch1NoTnt, 2 a colour baked in its family's way; y 1 where cut out below
-    // half the texture's alpha (a hair card)
+    // half the texture's alpha (a hair card); z 1 where blended (Ch1Alph); w 1 where the emissive mask is added
     variant: vec4<f32>,
     irradiance: array<vec4<f32>, 12>, // g_mLightParams: red's rows, green's, blue's
     tint_mask: array<vec4<f32>, 10>,  // mml_vTintMaskColours
@@ -84,6 +84,8 @@ struct DaoCharacter {
 @group(constants::MATERIAL_BIND_GROUP) @binding(10) var noise_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(11) var reflection_texture: texture_cube<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(12) var reflection_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(13) var emissive_texture: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(14) var emissive_sampler: sampler;
 
 // n^T M n for one of the probe's matrices, rows at `first`; n = (normal, 1) in the game's space.
 fn irradiance(first: u32, n: vec4<f32>) -> f32 {
@@ -384,6 +386,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let red = saturate(textureSample(tint_texture, tint_sampler, in.uv).r);
         let f = face_lit(p, n, v, to_eye, decal.a * material.face.y, 0.15 - 0.05 * red);
         colour = (ambient + f.diffuse) * colour_of + f.specular;
+    }
+
+    // The `em` variants and Weapon1 (variant.w 1): smpEmissiveMask's rgb added as light to the diffuse term, before the
+    // highlights (ch1emnotnt, weapon1.psh.asm: `mad r3, r3, r7, r5` = D * albedo + emissive).
+    if (material.variant.w > 0.5) {
+        colour += textureSample(emissive_texture, emissive_sampler, in.uv).rgb;
     }
 
     // The remote material (Ch1.psh's block under g_bShaderControlBooleans[4], lib-agent-2's ghost-remote note from

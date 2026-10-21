@@ -798,6 +798,11 @@ pub struct DaoCharacter {
     #[texture(11, dimension = "cube")]
     #[sampler(12)]
     pub reflection: Handle<Image>,
+    /// The emissive mask (smpEmissiveMask, s4) the `em` variants and Weapon1 add to the lit colour as light
+    /// (`variant.w` 1); black where a material has none.
+    #[texture(13)]
+    #[sampler(14)]
+    pub emissive: Handle<Image>,
     pub alpha_mode: AlphaMode,
 }
 
@@ -833,14 +838,20 @@ impl Material for DaoCharacter {
 /// times the opacity as its alpha (Ch1AlphArmTnt.psh against Ch1ArmTnt.psh), blended.
 pub fn character_variant(pixel_shader: &str) -> Option<u8> {
     match pixel_shader {
-        "ch1armtnt.psh" | "ch1alpharmtnt.psh" => Some(0),
-        "ch1notnt.psh" | "ch1alphnotnt.psh" => Some(1),
+        "ch1armtnt.psh" | "ch1alpharmtnt.psh" | "ch1emarmtnt.psh" => Some(0),
+        "ch1notnt.psh" | "ch1alphnotnt.psh" | "ch1emnotnt.psh" => Some(1),
         // Weapon1 (Weapon.mat) is Ch1 with a heraldry texture under the albedo (lerped to it by its alpha, the
         // highlight by the same) and an emissive mask added to the lit colour (weapon1.psh.asm lines 188-196);
-        // neither is bound here, so it draws as Ch1 does with none: a staff's glow or a shield's arms are left out.
+        // the emissive mask is bound here (`character_emissive`), the heraldry is not: a shield's arms are left out.
         "ch1.psh" | "ch1alph.psh" | "weapon1.psh" => Some(5),
         _ => None,
     }
+}
+
+/// Whether a character pixel shader reads the emissive mask (smpEmissiveMask, s4) and adds it to the lit colour as light:
+/// the `em` variants of Ch1 and Weapon1 (DAOElgaraShaders' survey of Character.mat: `D * albedo + emissive`, then the highlights).
+pub fn character_emissive(pixel_shader: &str) -> bool {
+    pixel_shader.starts_with("ch1em") || pixel_shader == "weapon1.psh"
 }
 
 /// Whether a character pixel shader blends by the decal's alpha (a Ch1Alph one).
