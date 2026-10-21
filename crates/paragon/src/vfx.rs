@@ -1898,7 +1898,12 @@ fn simulate_emitters(
         for sim in &mut effect.emitters {
             let item = &asset.effect.items[sim.item];
             let Some(emitter) = item.emitter.as_ref() else { continue };
-            if emitter.attachment.is_some() && emitter.spawn_volume.is_none() {
+            // Type 4 is the shapes of the skeleton parent of the node the owner is attached to (0x00548A70: the owner's
+            // first ObjectAttachDependency's node's parent's physics actor; lib-agent-2's emat4 note): a creature's crust
+            // has no such attach, so nothing binds and the emitters emit at their nodes, which is every type-4 model
+            // (fire_crust, ice_imp, stealth, sylvan_fire, ashwraith, all crusts); a weapon in a gloved hand's wrist capsule
+            // is not ported. Type 1 is the owner's own shapes.
+            if emitter.attachment.is_some_and(|a| a.kind != 4) && emitter.spawn_volume.is_none() {
                 sim.shapes.clone_from(&world_shapes);
                 sim.shares.resize(sim.shapes.len(), 0.0);
             }
