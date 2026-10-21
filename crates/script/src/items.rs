@@ -368,12 +368,29 @@ impl Functions<'_> {
             .then(|| self.base_float(main, "Range").unwrap_or(0.0).min(RANGED_CAP))
     }
 
-    /// The prj_base row of the projectile a creature's ranged attack shoots: bitm_base's `Projectile` of the main hand's
-    /// base item (a bow's arrow, a staff's bolt; DAOLib dev/ABILITIES.md, "Projectiles": a weapon's projectile is the
-    /// base item's, or the weapon's local override, which is not read here); none for a melee weapon or an empty hand.
+    /// The prj_base row of the projectile a creature's ranged attack shoots: the main hand's item's own
+    /// `PROJECTILE_OVERRIDE` local where it sets one, else bitm_base's `Projectile` of its base item, else that of the
+    /// base item its `Ammo` names (DAOLib dev/ABILITIES.md, "Projectiles": a weapon's projectile is the base item's, or
+    /// the weapon's local override). Every bow and staff of the core table has `Projectile` 0 and its ammunition's row
+    /// the projectile: a bow's Ammo 27 "Ammunition - Arrow" is row 1 Arrow, a staff's 101 is row 6 Mage Base Attack, as
+    /// the game's flying sounds say (Eluvian's `eluvian.sound.played`, 2026-10-21: `arrow/movement/arrow_proj` from a
+    /// bandit's longbow, `combat/fxa_staff_gen_p_n` from a staff); the order of the three is inferred. None for a melee
+    /// weapon or an empty hand.
     pub(crate) fn weapon_projectile(&self, creature: u32) -> Option<i32> {
         let main = in_slot(self.world, creature, SLOT_MAIN, active_set(self.world, creature))?;
-        self.base_column(main, "Projectile").filter(|p| *p > 0)
+        let local = self
+            .world
+            .get(main)
+            .and_then(|o| o.locals.ints.get("PROJECTILE_OVERRIDE").copied())
+            .filter(|p| *p > 0);
+        local
+            .or_else(|| self.base_column(main, "Projectile").filter(|p| *p > 0))
+            .or_else(|| {
+                let ammo = self.base_column(main, "Ammo").filter(|a| *a > 0)?;
+                self.data?
+                    .m2da_int(BITM_BASE, "Projectile", ammo, "")
+                    .filter(|p| *p > 0)
+            })
     }
 
     /// bitm_base's PiercingType of the base item in a creature's main hand (1 blade, 2 blunt: the deathblow's weapon key,
@@ -1842,7 +1859,8 @@ mod tests {
                 int(BITM_BASE, "Ammo", base, ammo);
             }
             // bitm_base: WeaponWield (a longsword 2, a greatsword 3), BaseDamage.
-            int(BITM_BASE, "Projectile", 19, 5);
+            // A bow's projectile is its ammunition's (the core table's bows have none of their own).
+            int(BITM_BASE, "Projectile", 27, 1);
             int(BITM_BASE, "WeaponWield", 2, 2);
             int(BITM_BASE, "WeaponWield", 5, 3);
             int(BITM_BASE, "BaseDamage", 2, 7);
@@ -2510,13 +2528,25 @@ mod tests {
             f.ranged_attack_range(c)
         };
         assert_eq!(range(&mut w), Some(45.0));
-        // Its projectile's prj_base row: the bow's, none for a melee weapon.
+        // Its projectile's prj_base row: the bow's arrows', none for a melee weapon.
         let projectile = |w: &mut World| {
             let mut f = Functions::new(w);
             f.data = Some(&data);
             f.weapon_projectile(c)
         };
-        assert_eq!(projectile(&mut w), Some(5));
+        assert_eq!(projectile(&mut w), Some(1));
+        // The weapon's own PROJECTILE_OVERRIDE before its base item's.
+        w.get_mut(bow)
+            .unwrap()
+            .locals
+            .ints
+            .insert("PROJECTILE_OVERRIDE".into(), 3);
+        assert_eq!(projectile(&mut w), Some(3));
+        w.get_mut(bow)
+            .unwrap()
+            .locals
+            .ints
+            .insert("PROJECTILE_OVERRIDE".into(), 0);
         equip(&mut w, great, 0);
         assert_eq!(projectile(&mut w), None);
         assert_eq!(range(&mut w), None);
