@@ -943,6 +943,7 @@ impl Functions<'_> {
             let item = f.make_item(&entry.resref);
             match item.and_then(|i| f.item_mut(i)) {
                 Some(i) => {
+                    i.stack = entry.stack.max(1);
                     i.droppable = entry.droppable;
                     i.stealable = entry.stealable;
                 }
@@ -1944,6 +1945,18 @@ mod tests {
         fn creature_items(&self, resref: &str) -> Option<TemplateItems> {
             self.creatures.get(resref).cloned()
         }
+        fn object_template(&self, resref: &str) -> Option<crate::game::ObjectTemplate> {
+            (resref == "mage.utc").then(|| crate::game::ObjectTemplate {
+                tag: "a_mage".into(),
+                script: String::new(),
+                locals: Default::default(),
+                state: Vec::new(),
+                abilities: Vec::new(),
+                perception_range: None,
+                appearance: 12,
+                dialog: String::new(),
+            })
+        }
         fn placeable_items(&self, resref: &str) -> Vec<TemplateItem> {
             self.placeables.get(resref).cloned().unwrap_or_default()
         }
@@ -2389,6 +2402,33 @@ mod tests {
         let held: Vec<u32> = o.equipped.values().chain(&o.inventory).copied().collect();
         w.destroy(c);
         assert!(held.iter().all(|i| w.get(*i).is_none()));
+    }
+
+    /// A creature made from its template (CreateObject, the remote's spawn) has its appearance, and the
+    /// same items a placed one is given: equipped in their slots, the backpack's carried, with the
+    /// entry's stack and flags.
+    #[test]
+    fn a_created_creature_has_its_templates_appearance_and_items() {
+        let mut data = Tables::new();
+        data.creatures.get_mut("mage").unwrap().backpack[0].stack = 4;
+        data.creatures.get_mut("mage").unwrap().backpack[0].droppable = true;
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "area", "area", w.module(), [0.0; 3]);
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        let l = crate::Location {
+            area,
+            position: [0.0; 3],
+            facing: 0.0,
+        };
+        let c = f.create_object(32, "mage.utc", l, "", true);
+        let o = w.get(c).unwrap();
+        assert_eq!(o.appearance, 12);
+        assert_eq!(o.equipped.keys().copied().collect::<Vec<_>>(), [4, 6]);
+        assert_eq!(w.get(o.equipped[&4]).unwrap().resref, "robe");
+        assert_eq!(o.inventory.len(), 1);
+        let i = w.get(o.inventory[0]).unwrap().item.as_ref().unwrap();
+        assert_eq!((i.stack, i.droppable), (4, true));
     }
 
     #[test]
