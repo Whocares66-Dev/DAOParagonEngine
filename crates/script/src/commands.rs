@@ -71,12 +71,19 @@ pub struct Subaction {
     pub length_ms: i32,
     pub delay_ms: i32,
     pub ints: Vec<i32>,
+    /// The data's flags array (saved as 0x4103; the shim's `bools`): flag 0 is the handlers' "set up done" (DAOLib
+    /// dev/SAVES.md :98).
+    pub flags: Vec<bool>,
 }
 
 /// The sub-action types the host resumes (`CSSubActionHandler`'s numbers: DAOLib dev/script_commands/commands.md):
 /// a wait (36) and an animation (37). Sub-action 50 is the ability's or attack's COMMAND_PENDING step.
 pub const SUBACTION_WAIT: u32 = 36;
 pub const SUBACTION_ANIMATION: u32 = 37;
+/// The swing (1), the conjure (7) and the move through points (52).
+pub const SUBACTION_SWING: u32 = 1;
+pub const SUBACTION_CONJURE: u32 = 7;
+pub const SUBACTION_MOVE_POINTS: u32 = 52;
 pub const SUBACTION_PENDING: u32 = 50;
 
 /// A command: its type and its arguments, each kind by index as the constructor took them (an

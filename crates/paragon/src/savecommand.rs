@@ -194,6 +194,7 @@ fn subaction_from_saved(s: &SavedSubaction) -> Subaction {
         length_ms: s.length_ms,
         delay_ms: s.delay_ms,
         ints: s.data.ints.clone(),
+        flags: s.data.bools.iter().map(|b| *b != 0).collect(),
     }
 }
 

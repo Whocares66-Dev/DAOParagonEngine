@@ -2788,7 +2788,7 @@ fn carry_out(
             .get_mut(object.0)
             .filter(|o| o.current.is_some())
             .and_then(|o| o.resumed.take());
-        let Some(command) = world.0.start_next(object.0).cloned() else {
+        let Some(mut command) = world.0.start_next(object.0).cloned() else {
             continue;
         };
         let mut resume_elapsed = 0.0;
@@ -2803,7 +2803,7 @@ fn carry_out(
                     ));
                     continue;
                 }
-                Resume::Wait(seconds) => {
+                Resume::Wait(seconds) | Resume::Hold(seconds) => {
                     performer.until = Some(now + seconds);
                     trace_lines.push(format!(
                         "{now:.2} s: object {} resumes its wait, {seconds:.2} s left",
@@ -2812,12 +2812,14 @@ fn carry_out(
                     continue;
                 }
                 Resume::Animation(elapsed) => resume_elapsed = elapsed,
-                Resume::Begin => info!(
-                    "load: object {} resumes command {} whose sub-actions {:?} Paragon does not model: begun again from its first step",
-                    object.0,
-                    command.kind,
-                    subs.iter().map(|s| s.kind).collect::<Vec<_>>()
-                ),
+                Resume::Waypoint(index) => {
+                    if let Some(first) = command.ints.get_mut(1) {
+                        *first = index;
+                    }
+                }
+                // Set up again, or run from its top: the handler's own first step (moves and turns re-path from where
+                // the creature stands, a one-tick step runs whole).
+                Resume::Begin => {}
             }
         }
         // #34: run or walked, as the move says; anything else walks.
@@ -5112,31 +5114,58 @@ enum Resume {
     Wait(f32),
     /// An animation with so many seconds already played.
     Animation(f32),
-    /// Sub-actions Paragon has no state for (a move's path, a swing's or a conjure's progress, the ability's pending
-    /// step): the command begins again, its first step the handler's next.
+    /// A swing or a conjure saved after its first step (flag 0 set): its set-up is skipped and only the time left counts
+    /// down. No clip is restarted and the impact event is lost, as the exe's (DAOLib dev/SAVES.md :98); the creature
+    /// stands in its pause for that time, the command then ending with success.
+    Hold(f32),
+    /// A move through points (52): the waypoint index it was at; the route is made again from where the creature stands.
+    Waypoint(i32),
+    /// The handler's first step as for a new command: the moves 4, 14 and 15 and the turn (the route made again from
+    /// the present place, the full timeout, ended at once if in reach; the turn from the present facing), a swing or a
+    /// conjure saved before its first step (flag 0 clear), a one-tick step still in the list (50, 8, 2, 48).
     Begin,
 }
 
 /// How a command with these saved sub-actions resumes. The waits' and animations' own time (sub-actions 36 and 37: the
 /// duration and the elapsed milliseconds) is kept; the others are the nearest behaviour, a fresh begin, which is said.
 fn resume_of(command: &CommandData, subs: &[paragon_script::Subaction]) -> Resume {
-    use paragon_script::{SUBACTION_ANIMATION, SUBACTION_WAIT};
+    use paragon_script::{
+        SUBACTION_ANIMATION, SUBACTION_CONJURE, SUBACTION_MOVE_POINTS, SUBACTION_SWING, SUBACTION_WAIT,
+    };
     if subs.is_empty() {
         return Resume::Complete;
     }
     let find = |kind: u32| subs.iter().find(|s| s.kind == kind);
     match command.kind {
         WAIT => find(SUBACTION_WAIT).map_or(Resume::Begin, |s| {
-            let total = if s.length_ms > 0 {
-                s.length_ms
+            // The duration is Length, seeded from data int 0 only where Length is 0 (0x007A20C0); the runner counts
+            // TimeIndex only for a timed sub-action, so an untimed one has all its duration left.
+            let (total, elapsed) = if s.length_ms > 0 {
+                (s.length_ms, s.elapsed_ms)
             } else {
-                s.ints.first().copied().unwrap_or(0)
+                (s.ints.first().copied().unwrap_or(0), 0)
             };
-            Resume::Wait((total - s.elapsed_ms).max(0) as f32 / 1000.0)
+            Resume::Wait((total - elapsed).max(0) as f32 / 1000.0)
         }),
-        PLAY_ANIMATION => find(SUBACTION_ANIMATION).map_or(Resume::Begin, |s| {
-            Resume::Animation(s.elapsed_ms.max(0) as f32 / 1000.0)
-        }),
+        // Flag 0 is the set-up's: set, the handler only counts Length - TimeIndex down (a timed one, else nothing left).
+        ATTACK | USE_ABILITY => subs
+            .iter()
+            .find(|s| {
+                matches!(s.kind, SUBACTION_SWING | SUBACTION_CONJURE) && s.flags.first().copied().unwrap_or(false)
+            })
+            .map_or(Resume::Begin, |s| {
+                let left = if s.length_ms > 0 { s.length_ms - s.elapsed_ms } else { 0 };
+                Resume::Hold(left.max(0) as f32 / 1000.0)
+            }),
+        MOVE_TO_POINTS => find(SUBACTION_MOVE_POINTS)
+            .and_then(|s| s.ints.get(5).copied())
+            .map_or(Resume::Begin, |i| Resume::Waypoint(i.max(0))),
+        // Flag 0 clear: the set-up has not run, the handler plays the clip from its top.
+        PLAY_ANIMATION => find(SUBACTION_ANIMATION)
+            .filter(|s| s.flags.first().copied().unwrap_or(false))
+            .map_or(Resume::Begin, |s| {
+                Resume::Animation(s.elapsed_ms.max(0) as f32 / 1000.0)
+            }),
         _ => Resume::Begin,
     }
 }
@@ -5195,7 +5224,10 @@ mod death_loot_tests {
 #[cfg(test)]
 mod resume_tests {
     use super::*;
-    use paragon_script::{SUBACTION_ANIMATION, SUBACTION_PENDING, SUBACTION_WAIT, Subaction};
+    use paragon_script::{
+        SUBACTION_ANIMATION, SUBACTION_CONJURE, SUBACTION_MOVE_POINTS, SUBACTION_PENDING, SUBACTION_SWING,
+        SUBACTION_WAIT, Subaction,
+    };
 
     fn sub(kind: u32, elapsed_ms: i32, length_ms: i32) -> Subaction {
         Subaction {
@@ -5204,6 +5236,10 @@ mod resume_tests {
             length_ms,
             ..Subaction::default()
         }
+    }
+
+    fn flagged(s: Subaction) -> Subaction {
+        Subaction { flags: vec![true], ..s }
     }
 
     fn of(kind: i32) -> CommandData {
@@ -5232,17 +5268,71 @@ mod resume_tests {
         };
         assert_eq!(
             resume_of(&of(WAIT), &[untimed]),
-            Resume::Wait(1.0),
-            "the duration from the data where none is kept"
+            Resume::Wait(1.5),
+            "the duration from the data where none is kept, none of it spent (the runner counts only a timed one)"
+        );
+        assert_eq!(
+            resume_of(&of(PLAY_ANIMATION), &[flagged(sub(SUBACTION_ANIMATION, 1250, 3000))]),
+            Resume::Animation(1.25)
         );
         assert_eq!(
             resume_of(&of(PLAY_ANIMATION), &[sub(SUBACTION_ANIMATION, 1250, 3000)]),
-            Resume::Animation(1.25)
+            Resume::Begin,
+            "flag 0 clear: set up from the top"
         );
         assert_eq!(
             resume_of(&of(PLAY_ANIMATION), &[sub(SUBACTION_WAIT, 0, 0)]),
             Resume::Begin
         );
         assert_eq!(resume_of(&of(ATTACK), &[sub(SUBACTION_PENDING, 0, 0)]), Resume::Begin);
+    }
+
+    /// A swing or a conjure saved after its first step only counts its time down, with no impact; before it, it runs
+    /// normally (DAOLib dev/SAVES.md :98).
+    #[test]
+    fn a_swing_or_conjure_waits_out_its_time_with_no_impact() {
+        assert_eq!(
+            resume_of(&of(ATTACK), &[flagged(sub(SUBACTION_SWING, 300, 1000))]),
+            Resume::Hold(0.7)
+        );
+        assert_eq!(
+            resume_of(&of(USE_ABILITY), &[flagged(sub(SUBACTION_CONJURE, 2500, 2000))]),
+            Resume::Hold(0.0)
+        );
+        assert_eq!(
+            resume_of(&of(ATTACK), &[sub(SUBACTION_SWING, 0, 0)]),
+            Resume::Begin,
+            "saved before its first step: PENDING and the clip, as new"
+        );
+        // A one-tick step in front of it is not a swing; the swing behind it decides.
+        assert_eq!(
+            resume_of(
+                &of(ATTACK),
+                &[sub(SUBACTION_PENDING, 0, 0), flagged(sub(SUBACTION_SWING, 100, 400))]
+            ),
+            Resume::Hold(0.3)
+        );
+        for one_tick in [50, 8, 2, 48] {
+            assert_eq!(resume_of(&of(USE_ABILITY), &[sub(one_tick, 0, 0)]), Resume::Begin);
+        }
+    }
+
+    /// The moves set up again (their flag 0 is blanked in the save), the turn keeps its flag and turns on from the
+    /// present facing; the move through points keeps its waypoint index.
+    #[test]
+    fn moves_and_turns_begin_again_and_points_keep_their_index() {
+        for (command, sub_kind) in [
+            (MOVE_TO_LOCATION, 14),
+            (MOVE_TO_OBJECT, 4),
+            (MOVE_TO_OBJECT, 15),
+            (TURN, 42),
+        ] {
+            assert_eq!(resume_of(&of(command), &[sub(sub_kind, 700, 0)]), Resume::Begin);
+        }
+        let points = Subaction {
+            ints: vec![0, 0, 0, 0, 0, 2],
+            ..sub(SUBACTION_MOVE_POINTS, 0, 0)
+        };
+        assert_eq!(resume_of(&of(MOVE_TO_POINTS), &[points]), Resume::Waypoint(2));
     }
 }
