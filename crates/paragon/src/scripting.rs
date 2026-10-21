@@ -2444,6 +2444,7 @@ fn carry_out(
         &mut crate::level::Walker,
     )>,
     mut trace_lines: ResMut<ScriptTrace>,
+    ground: Option<Res<crate::ground::Ground>>,
 ) {
     let now = time.elapsed_secs();
     let trace = std::env::var_os("PARAGON_SCRIPT_TRACE").is_some();
@@ -2463,6 +2464,7 @@ fn carry_out(
         // S5: an attack under way goes on.
         if performer.attack.is_some() {
             let mut attack = Attacking {
+                ground: ground.as_deref(),
                 now,
                 ms: time.delta_secs() * 1000.0,
                 grid: grid.as_deref(),
@@ -2679,9 +2681,11 @@ fn carry_out(
                 started: now,
                 goal: None,
                 stall: Default::default(),
+                cut: 0.0,
                 swing: None,
             });
             let mut attack = Attacking {
+                ground: ground.as_deref(),
                 now,
                 ms: time.delta_secs() * 1000.0,
                 grid: grid.as_deref(),
@@ -3278,6 +3282,8 @@ struct AttackState {
     goal: Option<Vec2>,
     /// How long the walker has stood (the approach's counter, `paragon_script::Stall`).
     stall: paragon_script::Stall,
+    /// How much a ranged approach's stop distance has been cut for want of a sight (metres).
+    cut: f32,
     swing: Option<SwingState>,
 }
 
@@ -3306,6 +3312,7 @@ struct SwingState {
 
 /// What an attack needs of the frame besides the attacker's own components.
 struct Attacking<'a> {
+    ground: Option<&'a crate::ground::Ground>,
     now: f32,
     /// The frame's milliseconds, the creature's own (`Time`).
     ms: f32,
@@ -3405,10 +3412,42 @@ impl Attacking<'_> {
         let ranged = with_functions(self.world, self.install, self.cache, self.talks, |f| {
             paragon_script::ranged_range(f, object)
         });
+        let mut gave_up = false;
         let (arrived, goal) = if let Some(range) = ranged {
-            let arrived = with_functions(self.world, self.install, self.cache, self.talks, |f| {
-                paragon_script::in_ranged_reach(f, object, target, range)
+            // Within the stop distance, and with a line of sight (0x0067C750): the shot's ray, eye to eye, over the
+            // level's collision. In the band without one the stop distance is cut by 1 m an update and the walk goes
+            // on; once a cut would bring it to both spaces the walk is given up as though arrived and no shot follows
+            // (`paragon_script::sight_cut`, 0x007A9130), the swing then waiting for a sight until the command's timeout.
+            // A creature target: the eye-to-eye ray (mask 0x24, creatures not blocking); a placeable: the placeable
+            // branch's ray (mask 4, `Ground::placeable_clear`), from the attacker's eye to its place.
+            let sight = self
+                .ground
+                .is_none_or(|g| match (self.world.0.get(object), self.world.0.get(target)) {
+                    (Some(a), Some(t)) if t.kind != paragon_script::ObjectType::Creature => g.placeable_clear(
+                        [a.position[0], a.position[1], a.position[2] + paragon_script::EYE_HEIGHT],
+                        t.position,
+                        target,
+                    ),
+                    _ => g.sees(&self.world.0, object, target),
+                });
+            let stop = range - state.cut;
+            let within = with_functions(self.world, self.install, self.cache, self.talks, |f| {
+                paragon_script::in_ranged_reach(f, object, target, stop)
             });
+            let mut arrived = within && sight;
+            if within && !sight {
+                let spaces = with_functions(self.world, self.install, self.cache, self.talks, |f| {
+                    paragon_script::ranged_spaces(f, object, target)
+                });
+                match paragon_script::sight_cut(stop, spaces) {
+                    Some(cut) => state.cut += cut,
+                    None => gave_up = true,
+                }
+            }
+            if within && sight {
+                state.cut = 0.0;
+            }
+            arrived = arrived && !gave_up;
             (arrived, there.truncate())
         } else {
             let Some(place) = melee_place(
@@ -3432,6 +3471,12 @@ impl Attacking<'_> {
         if !arrived {
             if now - state.started > APPROACH_SECONDS {
                 self.end(object, TIMEOUT, body);
+                return;
+            }
+            if gave_up {
+                // Standing, waiting for a sight that does not come: the command's own timeout ends it.
+                body.walker.path.clear();
+                body.walker.next = 0;
                 return;
             }
             let walked = body.walker.next >= body.walker.path.len();

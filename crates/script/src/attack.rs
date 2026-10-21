@@ -139,6 +139,28 @@ pub fn in_ranged_reach(f: &Functions<'_>, attacker: u32, target: u32, range: f32
     (spaces..=range).contains(&d)
 }
 
+/// Both personal spaces, the least distance of a ranged approach (a target that is not a creature has none).
+pub fn ranged_spaces(f: &Functions<'_>, attacker: u32, target: u32) -> f32 {
+    per_space(f, attacker)
+        + if f
+            .world
+            .get(target)
+            .is_some_and(|t| t.kind == crate::world::ObjectType::Creature)
+        {
+            per_space(f, target)
+        } else {
+            0.0
+        }
+}
+
+/// What a ranged approach does on an update that finds the walker within its stop distance `stop` but without a
+/// line of sight where one is needed (the move update `0x007A9130`, DAOLib dev/TURN_BASED.md "An approach"; Attack.cpp
+/// `RangedWalk`): the stop distance is cut by 1 m and the walk goes on (`Some(1.0)`), until a cut would bring it to
+/// both personal spaces `spaces`, when the walk is given up as though arrived and no shot follows (`None`).
+pub fn sight_cut(stop: f32, spaces: f32) -> Option<f32> {
+    (stop - 1.0 > spaces).then_some(1.0)
+}
+
 /// How much farther than melee reach a blow or a use strikes (the double at `0x00ADE218`).
 pub const STRIKING_EXTRA: f32 = 1.0;
 
@@ -666,5 +688,21 @@ mod tests {
         f.data = Some(&Appearances);
         // A human against a giant spider: 0.35 + 0.7 + 1.2.
         assert!((reach(&f, attacker, target) - 2.25).abs() < 1e-6);
+    }
+
+    /// Without a sight the stop distance is cut by a metre an update, down to both spaces, and then given up.
+    #[test]
+    fn a_ranged_walk_without_sight_cuts_its_stop_distance_then_gives_up() {
+        // 30 m of range, spaces 0.7: 29 cuts of 1 m (29, 28, ... 1.7), the next would reach 0.7.
+        let (mut stop, mut cuts) = (30.0, 0);
+        while let Some(cut) = sight_cut(stop, 0.7) {
+            stop -= cut;
+            cuts += 1;
+        }
+        assert_eq!(cuts, 29);
+        assert!(stop - 1.0 <= 0.7);
+        let (mut world, _, attacker, target) = fight(1, 0);
+        let f = Functions::new(&mut world);
+        assert!((ranged_spaces(&f, attacker, target) - 0.7).abs() < 1e-6);
     }
 }
