@@ -883,7 +883,7 @@ fn deathblow(
             .map_or((1, Vec2::ZERO), |c| (c.1.wield, c.8.translation.truncate()));
         // The rows that fit.
         let (appearance, humanoid) = world.0.get(target).map_or((0, true), |o| {
-            (o.appearance, o.state.get("humanoid").is_some_and(|h| *h != 0))
+            (o.appearance, o.state.get("parts_built").is_some_and(|h| *h != 0))
         });
         let valid = data.m2da_int(2, "ValidDeathBlows", appearance, "").unwrap_or(1);
         let int = |column: &str, row: i32| data.m2da_int(TABLE_SYNC_DEATH, column, row, "").unwrap_or(0);
@@ -1433,6 +1433,29 @@ fn load_script(install: &daolib_sys::Index, name: &str) -> Result<paragon_script
 
 /// The data tables as `GetM2DA*` read them: core's merged tables by their m2da_base number (a
 /// group's file named, the table -1, is not read yet); and the talk tables.
+/// The two things a creature's appearance says about its body, which are not one:
+/// - `humanoid`, what the scripts' IsHumanoid answers (`ForScript_IsHumanoid`, 0x006A25A0, DAOLib
+///   dev/script_commands/item_prop.md): apr_base's `CombatModelTree` contains "combat_humanoid". It gates the
+///   scripts' SetAttackDuration and SetAimLoopDuration (combat_h), the weapon style and the draw and sheathe
+///   (DAOLib dev/ANIMATION.md). A genlock or a hurlock is one (ModelType H).
+/// - `parts_built`, apr_base's `ModelType` starting with P: the body is assembled from parts (head, armour). Only
+///   the deathblow's row filter reads it (`Appearance` of syncdeathanimations; inferred: the exe's source for that
+///   column was not read).
+pub(crate) fn body_states(install: &daolib_sys::Index, appearance: i32) -> [(&'static str, i32); 2] {
+    let text = |column: &str| {
+        install
+            .table_cell("apr_base.gda", appearance, column)
+            .ok()
+            .and_then(|c| c.text().map(str::to_owned))
+    };
+    let humanoid = text("CombatModelTree").is_some_and(|t| t.to_ascii_lowercase().contains("combat_humanoid"));
+    let parts_built = text("ModelType").is_some_and(|t| t.to_ascii_lowercase().starts_with('p'));
+    [
+        ("humanoid", i32::from(humanoid)),
+        ("parts_built", i32::from(parts_built)),
+    ]
+}
+
 pub(crate) struct InstallData<'a> {
     install: &'a daolib_sys::Index,
     talks: Option<&'a crate::dialogue::Talks>,
@@ -1609,8 +1632,8 @@ impl paragon_script::Data for InstallData<'_> {
     /// A `.utc`'s or `.utp`'s script, VarTable, state, abilities and conversation as an area's
     /// spawn reads them (area.rs's `template_script`), with its Tag, its appearance (a creature's
     /// Appearance Data/Appearance_Type, a placeable's Appearance) and its perception range
-    /// (ranges.gda's PrimaryRange at its PerceptionClass); a creature's `humanoid` state as
-    /// level.rs gives a placed one (apr_base's ModelType starting with P).
+    /// (ranges.gda's PrimaryRange at its PerceptionClass); a creature's `humanoid` and `parts_built`
+    /// states as `body_states` gives a placed one's.
     fn object_template(&self, resref: &str) -> Option<paragon_script::ObjectTemplate> {
         let t = crate::area::template_script(self.install, resref)?;
         let file = self
@@ -1628,12 +1651,7 @@ impl paragon_script::Data for InstallData<'_> {
         .map_or(0, |v| v as i32);
         let mut state = t.state;
         if creature && appearance > 0 {
-            let humanoid = self
-                .install
-                .table_cell("apr_base.gda", appearance, "ModelType")
-                .ok()
-                .and_then(|c| c.text().map(|t| t.to_ascii_lowercase().starts_with('p')));
-            state.push(("humanoid", humanoid.unwrap_or(false).into()));
+            state.extend(body_states(self.install, appearance));
         }
         Some(paragon_script::ObjectTemplate {
             tag: file.text("Tag").unwrap_or_default(),
@@ -1998,8 +2016,8 @@ fn stance(
         // swing, `use_abilities`'s), a sheathe behind whatever it has. One under way (whose upper
         // body plays the overlay instead, no command) changes its drawn state at once. Not yet:
         // the commands' 0-99 ms and 1-3 s delays, the template's WeaponsDrawn.
-        // A humanoid (apr_base's ModelType P), or one drawn with weapon models, which only
-        // humanoids carry.
+        // A humanoid (IsHumanoid: the draw and sheathe are its alone, DAOLib dev/ANIMATION.md), or one drawn
+        // with weapon models, which only humanoids carry.
         let humanoid = o.state.get("humanoid").copied().unwrap_or(0) != 0 || weapons.is_some();
         let free = o.current.is_none() && o.commands.is_empty();
         if humanoid && performer.moving {
@@ -2935,6 +2953,10 @@ struct AttackState {
 /// anim_base's `Aim` and `Fire`, the steps 37 of a ranged shot (`0x007A4DD0`, DAOLib src/dao/Animation.cpp).
 const AIM: i32 = 249;
 const FIRE: i32 = 243;
+/// anim_base's `Withdraw`, Fire's `TransitionTo` (Fire 243 -> 248 -> 1, the pause, which loops): the Fire step runs on into it
+/// (`AnimationStepLength`, 0x006957A0: the clip plus what it runs on into, up to the first loop; DAOLib dev/ANIMATION.md and
+/// src/dao/Animation.cpp). Bow: Fire 0.433 s + Withdraw 0.333 s = the 766 ms seen in play.
+const WITHDRAW: i32 = 248;
 
 /// The swing played: the scripts' results, when it lands and when it ends.
 struct SwingState {
@@ -3227,13 +3249,21 @@ impl Attacking<'_> {
         };
         let wait = swing.aim_loop.unwrap_or(0.0).max(0.0);
         let fire_at = now + aim_seconds + wait;
-        let fire_seconds = fire.map_or(0.0, |(_, length)| length);
+        // The Fire step is the clip and its Withdraw (StepLength); the shot ends with it. The projectile leaves at Fire's own
+        // ProjectileFire event.
+        let fire_clip = fire.map_or(0.0, |(_, length)| length);
+        let withdraw = if fire.is_some() {
+            clips.get(&WITHDRAW).map_or(0.0, |(_, length)| *length)
+        } else {
+            0.0
+        };
+        let fire_seconds = fire_clip + withdraw;
         let launched = body
             .performer
             .cast_events
             .get(&FIRE)
             .and_then(|e| e[2])
-            .unwrap_or(fire_seconds * IMPACT_AT);
+            .unwrap_or(fire_clip * IMPACT_AT);
         let pause = body.performer.pause;
         match aim {
             Some((node, _)) => _ = body.transitions.play(body.player, node, BLEND).set_speed(aim_speed),
@@ -3299,7 +3329,7 @@ impl Body<'_> {
 /// anim_base's conjure starts (Direct, Area), their loops (the starts' TransitionTo) and the casts
 /// (Direct, Area): the clips a creature is given for its abilities (level.rs); and a ranged attack's shot, `Aim`
 /// (249) and `Fire` (243).
-pub const CASTS: [i32; 10] = [244, 264, 246, 245, 265, 247, 290, 291, AIM, FIRE];
+pub const CASTS: [i32; 11] = [244, 264, 246, 245, 265, 247, 290, 291, AIM, FIRE, WITHDRAW];
 
 /// A cast clip's events (anim2-cast): when the projectile is made (9 Projectile Load), launched (10
 /// Projectile Fire) and an area cast lands (7 Ability Cast Impact), seconds into the clip.

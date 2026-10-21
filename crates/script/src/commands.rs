@@ -317,7 +317,14 @@ impl World {
             // start (0x00745770, its byte +0x421 set after the sub-actions are added), so it answers
             // inactive while it walks (Object::is_active).
             let pending = next.kind == MOVE_TO_LOCATION && next.flag(FLAG_DEACTIVATE);
+            // An attack's start (0x00742FD0) writes its target at the creature's combat data +4 (GetAttackTarget)
+            // before anything is queued; only for a creature, and a target that names an object.
+            let target = (next.kind == ATTACK).then(|| next.objects.first().copied()).flatten();
+            let target = target.filter(|&t| self.get(t).is_some());
             let o = self.get_mut(object)?;
+            if let Some(t) = target.filter(|_| o.kind == crate::world::ObjectType::Creature) {
+                o.creature.attack_target = Some(t);
+            }
             o.deactivating |= pending;
             o.current = Some(next);
         }

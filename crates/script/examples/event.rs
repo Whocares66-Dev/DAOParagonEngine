@@ -82,8 +82,8 @@ fn main() {
         let o = world.get_mut(creature).unwrap();
         o.script = utc.text("EventScript").unwrap_or_default();
         o.appearance = utc.int("Appearance Data/Appearance_Type").unwrap_or(0) as i32;
-        let model_type = index.table_cell("apr_base.gda", o.appearance, "ModelType").ok();
-        let humanoid = model_type.and_then(|c| c.text().map(|t| t.to_ascii_lowercase().starts_with('p')));
+        let tree = index.table_cell("apr_base.gda", o.appearance, "CombatModelTree").ok();
+        let humanoid = tree.and_then(|c| c.text().map(|t| t.contains("combat_humanoid")));
         o.state.insert("humanoid", humanoid.unwrap_or(false).into());
         for (key, field) in [
             ("group", "GroupId"),

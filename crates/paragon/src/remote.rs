@@ -180,16 +180,40 @@ fn spawn(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         .ok_or_else(|| bad("spawn wants a template"))?
         .to_owned();
     let placeable = param(&params, "placeable").and_then(Value::as_bool).unwrap_or(false);
-    let script = &mut world.resource_mut::<ScriptWorld>().0;
-    let hero = script.get(script.hero()).map(|h| (h.area, h.position));
-    let (area, here) = hero.ok_or_else(|| bad("no hero"))?;
-    let at = float3(param(&params, "at")).unwrap_or(here);
-    let kind = if placeable {
-        paragon_script::ObjectType::Placeable
-    } else {
-        paragon_script::ObjectType::Creature
+    let facing = param(&params, "facing").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+    let group = param(&params, "group").and_then(Value::as_i64);
+    let (area, here) = {
+        let script = &world.resource::<ScriptWorld>().0;
+        script
+            .get(script.hero())
+            .map(|h| (h.area, h.position))
+            .ok_or_else(|| bad("no hero"))?
     };
-    let id = script.add(kind, &template, &template, area, at);
+    let at = float3(param(&params, "at")).unwrap_or(here);
+    let kind = if placeable { 512 } else { 32 };
+    let install = world.resource::<crate::level::Install>().0.clone();
+    let id = world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
+        world.resource_scope(|world, talks: Mut<Talks>| {
+            let mut script = world.resource_mut::<ScriptWorld>();
+            crate::scripting::with_functions(&mut script, &install, &mut cache, Some(&talks), |f| {
+                let l = paragon_script::Location {
+                    area,
+                    position: at,
+                    facing,
+                    ..Default::default()
+                };
+                f.create_object(kind, &template, l, "", true)
+            })
+        })
+    });
+    if let Some(h) = param(&params, "hostile").and_then(Value::as_array) {
+        let n = |i: usize| h.get(i).and_then(Value::as_i64).unwrap_or(0) as i32;
+        let on = h.get(2).and_then(Value::as_bool).unwrap_or(true);
+        world.resource_mut::<ScriptWorld>().0.set_hostile(n(0), n(1), on);
+    }
+    if let (Some(g), Some(o)) = (group, world.resource_mut::<ScriptWorld>().0.get_mut(id)) {
+        o.state.insert("group", g as i32);
+    }
     Ok(json!({ "object": id }))
 }
 
@@ -986,6 +1010,8 @@ fn object_json(world: &World, id: u32) -> Value {
         "perceived": o.creature.perceived,
         "modal": o.creature.modal,
         "effects": o.effects.len(),
+        // Each effect's type and source ability, for looking at what the AI's conditions see.
+        "effect_kinds": o.effects.iter().map(|e| json!([e.kind, e.ability])).collect::<Vec<_>>(),
         // Items (paragon-script's items.rs): equipped by slot, the backpack, each by id and
         // template; an item's own holder and stack.
         "equipped": o

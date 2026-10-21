@@ -88,6 +88,13 @@ pub(crate) fn update_threat(table: &mut Vec<(u32, f32)>, enemy: u32, change: f32
 /// What a creature keeps of a fight and of its party life besides its properties.
 #[derive(Clone, Debug, Default)]
 pub struct CreatureData {
+    /// Its attack target (the combat data's +4, what `GetAttackTarget` reads, 0x00655000): written when an attack command
+    /// begins (the start, 0x00742FD0: the command's target, once it names an object; DAOLib
+    /// dev/script_commands/commands.md) and put back to none on leaving combat (`CCCreature::SetCombatState`'s leave,
+    /// 0x006ABBF0: DAOLib dev/ANIMATION.md, inferred as the target). Nothing else clears it that has been read: it stays
+    /// through the attack's end, so an enemy between two swings still has its target (the AI's "being attacked by a
+    /// melee attack" condition reads it).
+    pub attack_target: Option<u32>,
     /// Its threat table: each enemy and its threat, the most hated first (the AI's
     /// `GetThreatEnemy(oCreature, 0)`: "0 is the most hated").
     pub threat: Vec<(u32, f32)>,
@@ -633,10 +640,12 @@ impl Functions<'_> {
                 }
             }
 
-            // Combat, not played: no target.
+            // GetAttackTarget (0x00655000): the combat data's +4; none for a non-creature or a creature that has
+            // none (OBJECT_INVALID).
             522 => {
-                m.pop_object()?;
-                m.push(Value::Object(OBJECT_INVALID));
+                let o = m.pop_object()?;
+                let target = self.creature_only_mut(o).and_then(|c| c.attack_target);
+                m.push(Value::Object(target.unwrap_or(OBJECT_INVALID)));
             }
             205 => {
                 // GetCreaturesInMeleeRing: who holds places on the owner's ring (melee_ring.rs).

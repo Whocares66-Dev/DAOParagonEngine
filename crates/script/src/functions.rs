@@ -829,6 +829,38 @@ mod tests {
         assert_eq!((next.kind, next.floats.as_slice()), (13, &[2.5][..]));
     }
 
+    /// GetAttackTarget (522, 0x00655000): the combat data's +4, written when an attack command begins and put back to none
+    /// on leaving combat (SetCombatState 525 to 0); it outlasts the attack's end.
+    #[test]
+    fn get_attack_target_follows_the_attack_command() {
+        use crate::combat::tests::call;
+        use Value::{Int as I, Object as O};
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let hurlock = world.add(ObjectType::Creature, "h", "", area, [0.0; 3]);
+        let archer = world.add(ObjectType::Creature, "a", "", area, [1.0, 0.0, 0.0]);
+        assert_eq!(call(&mut world, area, 522, &[O(hurlock)]), [O(OBJECT_INVALID)]);
+        let attack = |target| crate::commands::CommandData {
+            kind: crate::commands::ATTACK,
+            objects: vec![target],
+            ..Default::default()
+        };
+        // A target that is not there is not kept.
+        world.add_command(hurlock, attack(OBJECT_INVALID));
+        world.start_next(hurlock);
+        assert_eq!(call(&mut world, area, 522, &[O(hurlock)]), [O(OBJECT_INVALID)]);
+        world.complete(hurlock, 1);
+        world.add_command(hurlock, attack(archer));
+        world.start_next(hurlock);
+        assert_eq!(call(&mut world, area, 522, &[O(hurlock)]), [O(archer)]);
+        // The attack's end leaves it.
+        world.complete(hurlock, 1);
+        assert_eq!(call(&mut world, area, 522, &[O(hurlock)]), [O(archer)]);
+        // Leaving combat clears it.
+        call(&mut world, area, 525, &[O(hurlock), I(0)]);
+        assert_eq!(call(&mut world, area, 522, &[O(hurlock)]), [O(OBJECT_INVALID)]);
+    }
+
     /// sf-creatures (#18): a tag both areas use finds the one in the hero's area first, the
     /// other after it.
     /// GetObjectByTag (211) as lib-agent-2 read it: a case-sensitive tag, the newest registration

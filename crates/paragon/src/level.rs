@@ -4062,11 +4062,9 @@ pub fn spawn_area(
         if let Some(o) = world.0.get_mut(object) {
             o.active = placed.active;
             o.appearance = built.appearance.unwrap_or(0);
-            let parts = built
-                .appearance
-                .and_then(|a| install.0.table_cell("apr_base.gda", a, "ModelType").ok());
-            let humanoid = parts.and_then(|c| c.text().map(|t| t.to_ascii_lowercase().starts_with('p')));
-            o.state.insert("humanoid", humanoid.unwrap_or(false).into());
+            if let Some(a) = built.appearance {
+                o.state.extend(crate::scripting::body_states(&install.0, a));
+            }
             if let Some(t) = template {
                 if !t.dialog.is_empty() {
                     d.commands

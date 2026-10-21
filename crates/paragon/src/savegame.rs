@@ -440,6 +440,7 @@ pub fn world_from_save(game: &std::path::Path, install: &daolib_sys::Index, save
             };
             o.active = true;
             o.state.insert("humanoid", 1);
+            o.state.insert("parts_built", 1);
         }
         // The pool: each member where it was, in the party or out of it.
         for m in &save.party.pool {
@@ -472,6 +473,7 @@ pub fn world_from_save(game: &std::path::Path, install: &daolib_sys::Index, save
             apply_creature(f, id, m);
             if let Some(o) = f.world.get_mut(id) {
                 o.state.insert("humanoid", 1);
+                o.state.insert("parts_built", 1);
             }
             if m.non_party {
                 f.world.party_state.non_party.push(id);

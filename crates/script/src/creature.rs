@@ -27,7 +27,7 @@ const STATES: &[(u16, u16, &str, i32)] = &[
     // Immortal: read and set by is_immortal and set_immortal; a creature's health kept from
     // falling below 1 (properties.rs).
     (219, 220, "immortal", 0),
-    // A humanoid is built from parts (apr_base's ModelType starting with P): the host says.
+    // IsHumanoid (0x00666450): apr_base's CombatModelTree contains "combat_humanoid"; the host says.
     (363, 0, "humanoid", 0),
     // In stealth.
     (759, 758, "stealth", 0),
@@ -265,6 +265,10 @@ impl Functions<'_> {
             };
             if let Some(x) = self.world.get_mut(o).filter(|o| fits(o)) {
                 x.state.insert(key, v);
+                // Leaving combat puts the attack target back to none (0x006ABBF0, DAOLib dev/ANIMATION.md).
+                if command == 525 && v == 0 && x.kind == ObjectType::Creature {
+                    x.creature.attack_target = None;
+                }
                 // SetPlot on a creature (0x006AD1A0) also sets its Health's "don't regenerate"
                 // flag (+0x74), so a creature made plot by script stops regenerating health
                 // (properties.rs); a template's Plot does not (objects.md).
