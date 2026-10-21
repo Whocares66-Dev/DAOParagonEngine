@@ -899,8 +899,9 @@ fn deathblow(
             .iter()
             .find(|c| c.0.0 == attacker)
             .map_or((Vec2::ZERO, 1), |c| (c.8.translation.truncate(), c.1.wield));
-        // A creature the script world holds no weapon for (spawned from a template: items are not equipped there) is taken as
-        // wielding a blade in the style its model was built in; the engine would find no row for an empty hand.
+        // A creature with nothing equipped in the script world (a bare model; placed and created creatures carry their
+        // template's items, level.rs give_template_items and objects.rs create_object) is taken as wielding a blade in the
+        // style its model was built in, where the engine would find no row for an empty hand.
         let look = creatures.iter().find(|c| c.0.0 == target).map(|c| c.7.appearance);
         let standin = world
             .0
