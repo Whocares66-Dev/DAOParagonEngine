@@ -1,0 +1,329 @@
+//! A creature's stamp on the walk grid, as the engine writes it (CCCreature::PlaceObstacle 0x006A3BC0, the obstacle
+//! object's Place 0x00A629F0, Lift 0x00A627D0 and the stamper 0x00A469C0; lib-agent-2's reading, DAOLib's
+//! dev/PATHFINDING.md section 12). This module is the one place the grid's creature bytes are written: kind 6 (kind 5 for
+//! a ghost) over the cells of the creature's footprint and the crowding ring (bits 6 and 7) about it. When a stamp is
+//! placed, lifted and by whom is the host's (`crate::creature_stamps`): the engine's life events (a position change, a stop, a
+//! death, a revive, activation, the ghost flag) come to the same two calls here, [`WalkGrid::place_creature`] and
+//! [`WalkGrid::lift_creature`].
+
+use super::WalkGrid;
+use bevy::prelude::Vec2;
+use std::collections::HashMap;
+
+/// The stamp's radius over PersonalSpace (the double at 0x00B0F500).
+pub const RADIUS_FACTOR: f32 = 0.6;
+
+/// The least stamp radius, in metres (the double at 0x00AE7D70).
+const MIN_RADIUS: f32 = 0.1;
+
+/// The ring's width past the radius, in metres: a hard stamp's, and a soft one's (the constant 0x00AE7104).
+const HARD_BAND: f32 = 1.0;
+const SOFT_BAND: f32 = 0.5;
+
+/// The ring counter's top (the writer 0x00A491A0 saturates at 3).
+const RING_MAX: u8 = 3;
+
+/// What a creature's stamp is made from: where it stands, its apr_base PerSpace, whether it is a ghost (`creature+0xC90`)
+/// and whether it walks or runs (state `+0xB20` 1 or 2: a soft stamp, counters only).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CreatureStamp {
+    pub position: Vec2,
+    pub personal_space: f32,
+    pub ghost: bool,
+    pub soft: bool,
+}
+
+impl CreatureStamp {
+    /// The radius of the footprint: max(0.6 x PersonalSpace, 0.1) (0x006A2A40).
+    pub fn radius(&self) -> f32 {
+        (RADIUS_FACTOR * self.personal_space).max(MIN_RADIUS)
+    }
+}
+
+/// What one visited cell was given, to be taken back by Lift (the stamper's bit record, 0x00A469C0 with remove set).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Write {
+    /// A hard stamp's core cell: the kind. Lifted to kind 1 if the cell is still 5 or 6.
+    Kind,
+    /// A ring cell, or a soft stamp's core: a counter step. Lifted by one.
+    Ring,
+}
+
+/// A placed stamp and the cells it wrote.
+#[derive(Clone, Debug)]
+pub struct Footprint {
+    pub stamp: CreatureStamp,
+    cells: Vec<(u32, Write)>,
+}
+
+/// The creatures' placed stamps, by object.
+#[derive(Clone, Debug, Default)]
+pub struct Creatures {
+    placed: HashMap<u32, Footprint>,
+}
+
+impl WalkGrid {
+    fn set_ring(&mut self, i: usize, counter: u8) {
+        self.bytes[i] = (self.bytes[i] & 0x3F) | (counter << 6);
+    }
+
+    /// Stamps a footprint (0x00A469C0, remove clear): the cells of the box about the point to the radius plus the ring's
+    /// width. A cell whose middle is within r^2 + cell^2/2 of the point is the core; one past it and within r + band is the
+    /// ring, for a creature that is not a ghost. A cell of kind 7 and up, or already 6, is skipped and not recorded.
+    fn stamp_footprint(&mut self, stamp: CreatureStamp) -> Footprint {
+        let r = stamp.radius();
+        let band = if stamp.soft { SOFT_BAND } else { HARD_BAND };
+        let reach = r + band;
+        let core2 = r * r + self.cell * self.cell * 0.5;
+        let reach2 = reach * reach;
+        let mut cells = Vec::new();
+        let (low_row, low_column) = self.cell_of(stamp.position - Vec2::splat(reach));
+        let (high_row, high_column) = self.cell_of(stamp.position + Vec2::splat(reach));
+        for row in low_row.max(0)..=high_row.min(self.rows - 1) {
+            for column in low_column.max(0)..=high_column.min(self.columns - 1) {
+                let Some(i) = self.index(row, column) else { continue };
+                let d2 = self.centre_of(row, column).distance_squared(stamp.position);
+                let core = d2 <= core2;
+                if !core && (stamp.ghost || d2 > reach2) {
+                    continue;
+                }
+                let kind = self.bytes[i] & 0x0F;
+                if kind >= 7 || kind == 6 {
+                    continue;
+                }
+                if core && !stamp.soft {
+                    self.bytes[i] = (self.bytes[i] & 0xF0) | if stamp.ghost { 5 } else { 6 };
+                    cells.push((i as u32, Write::Kind));
+                } else {
+                    let counter = (self.bytes[i] >> 6).saturating_add(1).min(RING_MAX);
+                    self.set_ring(i, counter);
+                    cells.push((i as u32, Write::Ring));
+                }
+            }
+        }
+        Footprint { stamp, cells }
+    }
+
+    /// Takes a footprint back (0x00A627D0): core cells still 5 or 6 go to kind 1, whatever the level had there; the
+    /// ring's counters step down to 0.
+    fn unstamp_footprint(&mut self, footprint: &Footprint) {
+        for &(i, write) in &footprint.cells {
+            let i = i as usize;
+            match write {
+                Write::Kind => {
+                    if matches!(self.bytes[i] & 0x0F, 5 | 6) {
+                        self.bytes[i] = (self.bytes[i] & 0xF0) | 1;
+                    }
+                }
+                Write::Ring => {
+                    let counter = (self.bytes[i] >> 6).saturating_sub(1);
+                    self.set_ring(i, counter);
+                }
+            }
+        }
+    }
+
+    /// PlaceObstacle's Place (0x00A629F0): the creature's old stamp lifted first, then the new one written, so the stamp
+    /// follows the creature.
+    pub fn place_creature(&mut self, object: u32, stamp: CreatureStamp) {
+        self.lift_creature(object);
+        let footprint = self.stamp_footprint(stamp);
+        self.creatures.placed.insert(object, footprint);
+    }
+
+    /// Lift (0x00A627D0): the creature's stamp taken out, if it has one.
+    pub fn lift_creature(&mut self, object: u32) {
+        if let Some(footprint) = self.creatures.placed.remove(&object) {
+            self.unstamp_footprint(&footprint);
+        }
+    }
+
+    /// The stamp a creature has on the grid now, none if it is lifted.
+    pub fn creature_stamp(&self, object: u32) -> Option<&CreatureStamp> {
+        self.creatures.placed.get(&object).map(|f| &f.stamp)
+    }
+
+    /// The creatures with a stamp on the grid.
+    pub fn stamped_creatures(&self) -> impl Iterator<Item = u32> + '_ {
+        self.creatures.placed.keys().copied()
+    }
+
+    /// The grid with a creature's stamp lifted, for its own RequestPath (0x0073ED63 lifts the mover's before the search
+    /// and the end 0x0073EF7B puts it back): a copy, since the search reads the grid shared. None where it has no stamp
+    /// (the grid itself is then the search's).
+    pub fn lifted(&self, object: u32) -> Option<WalkGrid> {
+        self.creatures.placed.contains_key(&object).then(|| {
+            let mut grid = self.clone();
+            grid.lift_creature(object);
+            grid
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::walkgrid::Mover;
+
+    fn open(side: i32) -> WalkGrid {
+        WalkGrid::test_grid(vec![1u8; (side * side) as usize], side)
+    }
+
+    fn at(x: f32, y: f32, ps: f32) -> CreatureStamp {
+        CreatureStamp {
+            position: Vec2::new(x, y),
+            personal_space: ps,
+            ghost: false,
+            soft: false,
+        }
+    }
+
+    fn count(g: &WalkGrid, f: impl Fn(u8) -> bool) -> usize {
+        g.bytes.iter().filter(|b| f(**b)).count()
+    }
+
+    #[test]
+    fn the_radius_is_six_tenths_of_the_personal_space_and_at_least_a_tenth() {
+        assert!((at(0.0, 0.0, 0.35).radius() - 0.21).abs() < 1e-6);
+        assert!((at(0.0, 0.0, 1.0).radius() - 0.6).abs() < 1e-6);
+        assert_eq!(at(0.0, 0.0, 0.0).radius(), 0.1);
+    }
+
+    #[test]
+    fn a_standing_human_makes_a_core_of_kind_6_and_a_ring_about_it() {
+        let mut g = open(20);
+        // The middle of a cell: the core is that cell alone (the neighbours' middles are 0.5 m off, past 0.41).
+        g.place_creature(1, at(5.25, 5.25, 0.35));
+        let core = count(&g, |b| b & 0x0F == 6);
+        let ring = count(&g, |b| b >> 6 != 0);
+        assert_eq!(core, 1);
+        assert!(ring > 8 && ring < 40, "{ring}");
+        // The ring is all outside the core.
+        assert_eq!(count(&g, |b| b & 0x0F == 6 && b >> 6 != 0), 0);
+        assert_eq!(g.creature_stamp(1).map(|s| s.soft), Some(false));
+    }
+
+    #[test]
+    fn at_a_corner_the_core_is_four_cells() {
+        let mut g = open(20);
+        g.place_creature(1, at(5.0, 5.0, 0.35));
+        assert_eq!(count(&g, |b| b & 0x0F == 6), 4);
+    }
+
+    #[test]
+    fn lifting_returns_kind_1_and_clears_the_ring() {
+        let mut g = open(20);
+        let before = g.bytes.clone();
+        g.place_creature(1, at(5.0, 5.0, 0.45));
+        g.lift_creature(1);
+        assert_eq!(g.bytes, before);
+        assert!(g.creature_stamp(1).is_none());
+    }
+
+    #[test]
+    fn a_lift_writes_kind_1_whatever_the_cell_was() {
+        let mut g = open(20);
+        g.set_kind(10, 10, 3);
+        g.place_creature(1, at(5.25, 5.25, 0.35));
+        assert_eq!(g.kind(10, 10), 6);
+        g.lift_creature(1);
+        assert_eq!(g.kind(10, 10), 1);
+    }
+
+    #[test]
+    fn placing_again_moves_the_stamp() {
+        let mut g = open(20);
+        let before = g.bytes.clone();
+        g.place_creature(1, at(3.0, 3.0, 0.35));
+        g.place_creature(1, at(7.0, 7.0, 0.35));
+        assert_eq!(g.kind(6, 6), 1, "the old place is lifted");
+        assert_eq!(g.kind(14, 14), 6);
+        g.lift_creature(1);
+        assert_eq!(g.bytes, before);
+    }
+
+    #[test]
+    fn a_walking_creature_writes_counters_only_in_a_narrower_band() {
+        let mut g = open(20);
+        let mut walking = at(5.0, 5.0, 0.35);
+        walking.soft = true;
+        g.place_creature(1, walking);
+        assert_eq!(count(&g, |b| b & 0x0F == 6 || b & 0x0F == 5), 0, "no kind");
+        let soft_cells = count(&g, |b| b >> 6 != 0);
+        g.lift_creature(1);
+        g.place_creature(1, at(5.0, 5.0, 0.35));
+        assert!(count(&g, |b| b >> 6 != 0) > soft_cells, "the hard band is wider");
+        // A soft stamp blocks no straight walk.
+        let mut g = open(20);
+        g.place_creature(1, walking);
+        assert!(g.direct(Vec2::new(1.0, 5.0), Vec2::new(9.0, 5.0), Mover::default()));
+    }
+
+    #[test]
+    fn a_ghost_writes_kind_5_and_no_ring() {
+        let mut g = open(20);
+        let mut ghost = at(5.0, 5.0, 0.35);
+        ghost.ghost = true;
+        g.place_creature(1, ghost);
+        assert_eq!(count(&g, |b| b & 0x0F == 5), 4);
+        assert_eq!(count(&g, |b| b >> 6 != 0), 0);
+    }
+
+    #[test]
+    fn cells_of_kind_7_and_up_are_skipped_and_a_second_stamper_records_nothing_where_it_finds_6() {
+        let mut g = open(20);
+        g.set_kind(10, 10, 8);
+        g.set_kind(9, 10, 7);
+        g.place_creature(1, at(5.0, 5.0, 0.35));
+        assert_eq!(g.kind(10, 10), 8);
+        assert_eq!(g.kind(9, 10), 7);
+        // A second creature on the same cells finds them 6 and records nothing there: lifting the first clears them.
+        g.place_creature(2, at(5.0, 5.0, 0.35));
+        g.lift_creature(1);
+        assert_eq!(
+            g.kind(9, 9),
+            1,
+            "the engine's quirk: the second still stands there and its core is gone"
+        );
+    }
+
+    #[test]
+    fn the_ring_counter_saturates_at_3_and_lifts_in_steps() {
+        let mut g = open(20);
+        for id in 1..=5 {
+            g.place_creature(id, at(5.0, 5.0, 0.35));
+        }
+        assert!(g.bytes.iter().all(|b| b >> 6 <= 3));
+        for id in 1..=5 {
+            g.lift_creature(id);
+        }
+        assert_eq!(count(&g, |b| b >> 6 != 0), 0, "a floor at 0, never wrapped");
+    }
+
+    #[test]
+    fn the_readers_see_them() {
+        let mut g = open(20);
+        let human = Mover { size: 0.35, class: 0 };
+        let ghost = Mover { size: 0.35, class: 1 };
+        g.place_creature(1, at(5.0, 5.0, 0.35));
+        // A straight line through it is refused, a ghost's is not.
+        let (a, b) = (Vec2::new(1.0, 5.0), Vec2::new(9.0, 5.0));
+        assert!(!g.direct(a, b, human));
+        assert!(g.direct(a, b, ghost));
+        // The search goes round it.
+        let route = g.find_route(a, b, human).expect("a route");
+        assert!(route.points.len() > 2, "{:?}", route.points);
+        // The grid with its stamp lifted is free to walk through.
+        assert!(g.lifted(1).expect("lifted").direct(a, b, human));
+        assert!(g.lifted(2).is_none());
+    }
+
+    #[test]
+    fn bears_are_wide_and_humans_are_not() {
+        assert!(Mover { size: 1.0, class: 0 }.is_wide(0.5));
+        assert!(!Mover { size: 0.45, class: 0 }.is_wide(0.5));
+        assert!(!Mover { size: 0.35, class: 0 }.is_wide(0.5));
+        assert!(!Mover { size: 0.83, class: 0 }.is_wide(0.5));
+        assert!(Mover { size: 0.84, class: 0 }.is_wide(0.5));
+    }
+}

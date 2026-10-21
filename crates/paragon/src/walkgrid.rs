@@ -21,14 +21,17 @@
 //! of the goal, as found; the second coarse level restricts and halves the first's search (see [`WalkGrid::coarse_route`]).
 //! The committed points are smoothed as the engine does ([`crate::walksmooth`]). What is not matched: the searches'
 //! time budgets (a 3 ms stopwatch per A* call, machine-dependent: a free improvement, DAOLib's dev/PATHFINDING.md
-//! section 11). Not ported: creature stamps (`PlaceObstacle`
-//! 0x006A3BC0, so no cell is 5 or 6 in play and there is no own stamp to lift before the search,
-//! LiftObstacle 0x00A627D0; [`Mover::class`] and the kind 5 and 6 tests are the hooks), the crowding
-//! ring (bits 6 and 7, written by the same) and the physics rays (stand-ins are marked).
+//! section 11). Creature stamps (`PlaceObstacle` 0x006A3BC0: kind 6, kind 5 for a ghost, and the crowding ring in bits 6 and 7;
+//! DAOLib's dev/PATHFINDING.md section 12) are written by the `stamps` module alone, for the host's `creature_stamps`; the
+//! readers here ([`Mover::class`], the kind 5 and 6 tests, the ring) see them. Not ported: the physics rays (stand-ins are marked).
 
 use bevy::prelude::*;
 use daolib_sys::{Grid, GridLevel};
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+mod stamps;
+pub use stamps::CreatureStamp;
 
 /// The second coarse level's A* weighs its estimate: f = g + 1.2 h (0x00A53394, the double 0xAFEBC0).
 const SUPER_WEIGHT: f32 = 1.2;
@@ -64,11 +67,9 @@ pub const ARRIVAL_REACH: f32 = 20.0;
 /// 0x00B59314).
 const STEP_HEIGHT: f32 = 0.5;
 
-/// A mover as the pathfinder sees it: the controller's parameter at +4, its personal space (IsFree
-/// reads `size * 0.5` as the radius), and its class byte (`creature+0xC90 != 0`), which says whose
-/// creature stamps it minds: kind 5 for class 1, kind 6 for class 0. Paragon stamps no creatures
-/// yet, so no cell is 5 or 6 in play and the class decides nothing until it does; the tests stamp by
-/// hand.
+/// A mover as the pathfinder sees it: its personal space (apr_base's PerSpace, the exe's vslot 0x9C; IsFree
+/// reads `size * 0.5` as the radius), and its class byte (`creature+0xC90 != 0`, the ghost flag), which says whose
+/// creature stamps it minds: kind 5 for class 1 (ghosts see only ghosts), kind 6 for class 0 (everyone else).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Mover {
     pub size: f32,
@@ -76,8 +77,8 @@ pub struct Mover {
 }
 
 impl Default for Mover {
-    /// Stand-in size: about a human's personal space (inferred; the creature's own is not passed
-    /// through yet).
+    /// Stand-in size, for a walk with no creature to give its own (`crate::scripting::mover_of` does): a click's path in a
+    /// level shown without scripts, the formation's spots and a safe place a script asks (their callbacks carry no creature).
     fn default() -> Self {
         Self { size: 0.5, class: 0 }
     }
@@ -101,11 +102,13 @@ pub struct UseRing {
 }
 
 impl Mover {
-    /// The wide flag (path +0x8D): set by MovementController::Step (0x00A62640) when the grid's cell size (0x00A46980)
-    /// is under the mover's size, the parameter at +4 (the same size the straight walk's `wide` tests, world +0xC8);
-    /// the engine never clears it in a path's life. So a mover is wide when `size > cell`.
+    /// The wide flag (path +0x8D): set by MovementController::Step (0x00A62640, 0x00A626B2) when the parameter at +4,
+    /// which is the stamp's radius 0.6 x PersonalSpace (0x00A62730), is over the grid's cell size (0x00A46980), and never
+    /// cleared in a path's life; DAOLib's dev/PATHFINDING.md section 12. So a mover is wide when `0.6 * size > cell`,
+    /// PersonalSpace over 0.83 on a 0.5 m grid: bears and drakes, not humans, wolves or Mabari. (The straight walk's own
+    /// `wide` is the full PersonalSpace over the cell, World +0xC8: [`WalkGrid::direct`].)
     pub fn is_wide(self, cell: f32) -> bool {
-        self.size > cell
+        stamps::RADIUS_FACTOR * self.size > cell
     }
 
     /// The kind of the stamp that is its own class's (0x00A469C0: `sete al; add al,5`).
@@ -155,14 +158,17 @@ pub struct WalkGrid {
     pub base: Vec2,
     bytes: Vec<u8>,
     /// AreaGridSoundData, a byte a cell: the footstep surface (low nibble) and the vegetation (high).
-    sounds: Vec<i8>,
-    heights: Vec<i16>,
+    sounds: Arc<Vec<i8>>,
+    heights: Arc<Vec<i16>>,
     height_unit: f32,
     /// The pathfinder's coarse levels, for matching the engine's searches.
-    pub levels: Vec<GridLevel>,
+    pub levels: Arc<Vec<GridLevel>>,
     /// The placeable whose patch last wrote each cell it stamped (a state's kind 7 or 8): what
     /// CCCreature::PathBlocker finds by a footprint holding the point (CCPlaceable::Covers).
     stampers: HashMap<(i32, i32), u32>,
+    /// The creatures' stamps in the bytes (kinds 5 and 6, the crowding ring) and the record each is lifted by: see
+    /// the `stamps` module, the one place they are written.
+    creatures: stamps::Creatures,
 }
 
 impl WalkGrid {
@@ -175,11 +181,12 @@ impl WalkGrid {
             cell: grid.cell_size,
             base: Vec2::new(grid.base[0], grid.base[1]),
             bytes: grid.cells,
-            sounds: grid.sounds,
-            heights: grid.heights,
+            sounds: Arc::new(grid.sounds),
+            heights: Arc::new(grid.heights),
             height_unit: grid.height_unit,
-            levels: grid.levels,
+            levels: Arc::new(grid.levels),
             stampers: HashMap::new(),
+            creatures: stamps::Creatures::default(),
         })
     }
 
@@ -208,16 +215,23 @@ impl WalkGrid {
         self.index(row, column).map_or(0, |i| (self.bytes[i] >> 4) & 3)
     }
 
+    /// A cell's crowding counter as the remote's debugging shows it.
+    #[cfg(feature = "remote")]
+    pub fn ring_of(&self, row: i32, column: i32) -> u8 {
+        self.crowd_counter(row, column)
+    }
+
     /// A cell's crowding counter, bits 6 and 7 (0x00A49240, which answers whether it is set).
     fn crowd_counter(&self, row: i32, column: i32) -> u8 {
         self.index(row, column).map_or(0, |i| self.bytes[i] >> 6)
     }
 
-    /// Open ground in the plain sense (kind under 5): for what is not the engine's own test, the
+    /// Open ground in the plain sense (kind under 7: a creature's stamp, 5 and 6, is not a wall): for what is not the engine's own test, the
     /// overlay, the camera's stop and a first look for ground; a path, an end or a ring place asks
     /// [`WalkGrid::search`], [`WalkGrid::is_free`] and the rest instead.
     pub fn walkable(&self, row: i32, column: i32) -> bool {
-        self.kind(row, column) < 5
+        // A creature's stamp (5 and 6) is not ground the level lacks.
+        self.kind(row, column) < 7
     }
 
     /// A cell's height in metres.
@@ -661,14 +675,14 @@ impl WalkGrid {
         self.kind(from.0, from.1) < 9
             && self.kind(to.0, to.1) < 8
             && (self.height(to.0, to.1) - self.height(from.0, from.1)).abs() <= STEP_HEIGHT
-            && !(wide && m.size > self.cell && self.crowd_counter(to.0, to.1) != 0)
+            && !(wide && m.is_wide(self.cell) && self.crowd_counter(to.0, to.1) != 0)
             && !(dr != 0 && dc != 0 && (self.kind(from.0 + dr, from.1) == 7 || self.kind(from.0, from.1 + dc) == 7))
     }
 
     /// The fine search's cost of a step onto a cell (0x00A45AA0; DAOLib's dev/PATHFINDING.md section 11, "the penalties'
     /// switch"): an orthogonal step 1, a diagonal 1.5, and then, unless the environment's penalties-off byte (+8) is set
     /// or the cell is the goal itself, the penalty terms: for a mover whose creature stamps stop it (`class != 0`) +7 for
-    /// kind 5 and no crowding term; for the other class +7 for kind 6 and +3 for each step of the crowding ring; +8 for
+    /// kind 5 and no crowding term; for the other class +7 for kind 6 and +3 for a cell of the crowding ring; +8 for
     /// kind 7; +1 for each of the four diagonal neighbours of kind 8 and up and +1 once if any of those four is kind 7;
     /// +2 for a placeable counter. The byte is set by a leg after a failed one (`penalties` false), together with the
     /// wide filter off ([`WalkGrid::step_ok`]), until a leg succeeds.
@@ -682,8 +696,9 @@ impl WalkGrid {
         if kind == m.own_stamp() {
             cost += 7.0;
         }
-        if m.class == 0 {
-            cost += 3.0 * f32::from(self.crowd_counter(r, c));
+        // The ring is a flat +3 where its counter is set (3.0 times the reader's 0 or 1, 0x00A45B14), for a non-ghost.
+        if m.class == 0 && self.crowd_counter(r, c) != 0 {
+            cost += 3.0;
         }
         if kind == 7 {
             cost += 8.0;
@@ -1414,7 +1429,7 @@ impl WalkGrid {
     ///    creature is moved there, `Route::moved_start`); neither, it stays and the search runs
     ///    from the blocked cell;
     /// 3. the mover's own stamp and its walk-to target's are lifted (LiftObstacle 0x00A627D0) and put
-    ///    back after: no creature is stamped here, so nothing is lifted;
+    ///    back after: the host searches [`WalkGrid::lifted`] for a creature that has a stamp;
     /// 4. a straight walk ([`WalkGrid::direct`]) is tried, a two-point path if it passes; else the
     ///    fine search; and if that finds nothing and the ends are within 0.5 m of a height, the physics
     ///    straight line (0x00685920) with the mover's radius, here [`WalkGrid::sight`]: a path if
@@ -1770,11 +1785,12 @@ mod tests {
             cell: 0.5,
             base: Vec2::ZERO,
             bytes,
-            sounds: Vec::new(),
-            heights: vec![0; count],
+            sounds: Arc::new(Vec::new()),
+            heights: Arc::new(vec![0; count]),
             height_unit: 0.0,
-            levels: Vec::new(),
+            levels: Arc::new(Vec::new()),
             stampers: HashMap::new(),
+            creatures: stamps::Creatures::default(),
         }
     }
 
@@ -1956,12 +1972,12 @@ mod tests {
                 }]
             })
             .collect();
-        g.levels = vec![GridLevel {
+        g.levels = Arc::new(vec![GridLevel {
             block_cells: 5,
             columns: 5,
             rows: 5,
             blocks,
-        }];
+        }]);
         g
     }
 
@@ -2071,7 +2087,7 @@ mod tests {
         // A height step over 0.5 m between samples.
         let mut h = make(vec![0u8; 100], 10);
         h.height_unit = 1.0;
-        h.heights[5 * 10 + 4] = 1;
+        Arc::make_mut(&mut h.heights)[5 * 10 + 4] = 1;
         assert!(!h.direct(a, b, class0));
         // The class's stamp costs the search, and the other class's does not.
         let mut s = make(vec![0u8; 100], 10);
@@ -2164,7 +2180,7 @@ mod tests {
         let mut g = make(Vec::new(), 0);
         (g.columns, g.rows) = (columns, 8);
         g.bytes = vec![0u8; (columns * 8) as usize];
-        g.heights = vec![0; (columns * 8) as usize];
+        g.heights = Arc::new(vec![0; (columns * 8) as usize]);
         let wide = 2 * n;
         let block = |c: i32, r: i32| (c + wide * r) as u32;
         let first: Vec<Vec<daolib_sys::Entrance>> = (0..2 * wide)
@@ -2211,7 +2227,7 @@ mod tests {
                     .collect()
             })
             .collect();
-        g.levels = vec![
+        g.levels = Arc::new(vec![
             GridLevel {
                 block_cells: 4,
                 columns: wide,
@@ -2224,7 +2240,7 @@ mod tests {
                 rows: 1,
                 blocks: second,
             },
-        ];
+        ]);
         g
     }
 
@@ -2262,7 +2278,7 @@ mod tests {
         assert_eq!(cells.len(), 16);
         assert!(cells.iter().all(|c| c.0 < 4), "{cells:?}");
         let mut one = g.clone();
-        one.levels.truncate(1);
+        Arc::make_mut(&mut one.levels).truncate(1);
         let Coarse::Route(free) = one.coarse_route(start, goal) else {
             panic!("a route");
         };
@@ -2314,13 +2330,17 @@ mod tests {
         let mut g = make(vec![0u8; 625], 25);
         g.set_kind(12, 13, 8);
         let (narrow, wide) = (
-            Mover { size: g.cell, class: 0 },
+            // A stamp radius of 0.6 x PersonalSpace at the cell's size: PersonalSpace 0.5 / 0.6.
             Mover {
-                size: g.cell + 0.1,
+                size: g.cell / 0.6,
+                class: 0,
+            },
+            Mover {
+                size: g.cell / 0.6 + 0.1,
                 class: 0,
             },
         );
-        // Wide is size over the cell (MovementController::Step 0x00A62640): the cell's own size is not.
+        // Wide is 0.6 x PersonalSpace over the cell (MovementController::Step 0x00A62640): the cell's own size is not.
         assert!(!narrow.is_wide(g.cell) && wide.is_wide(g.cell));
         assert_eq!(g.coarse_penalty((12, 12), 20.0, narrow), 0.0);
         assert_eq!(g.coarse_penalty((12, 12), 20.0, wide), 20.0);

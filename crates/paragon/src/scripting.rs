@@ -1654,6 +1654,7 @@ impl Plugin for ScriptPlugin {
                     deathblow,
                     die,
                     places_to_world,
+                    crate::creature_stamps::sync,
                     crate::savegame::end_loading,
                 )
                     .chain(),
@@ -3407,15 +3408,19 @@ fn ring_fits(grid: Option<&crate::walk::Grid>, p: [f32; 2]) -> bool {
 }
 
 /// The pathfinder's mover for a creature: its size is the creature's personal space (apr_base's PerSpace by its
-/// appearance, `paragon_script::per_space`: the exe's vslot 0x9C, DAOLib's dev/PATHFINDING.md section 2), and with it
-/// whether it is wide (`Mover::is_wide`, path +0x8D: MovementController::Step 0x00A62640 sets it when the grid's cell
-/// is smaller than that size). The stamp class (`creature+0xC90`) stays 0: Paragon stamps no creatures.
-fn mover_of(install: &daolib_sys::Index, world: &paragon_script::World, object: u32) -> crate::walkgrid::Mover {
+/// appearance, `paragon_script::per_space`: the exe's vslot 0x9C, DAOLib's dev/PATHFINDING.md section 2), whether it is
+/// wide follows from it (`Mover::is_wide`, section 12), and its class is the ghost flag (`creature+0xC90`: which of the
+/// creature stamps it minds, `crate::creature_stamps`).
+pub(crate) fn mover_of(
+    install: &daolib_sys::Index,
+    world: &paragon_script::World,
+    object: u32,
+) -> crate::walkgrid::Mover {
     let data = InstallData::new(install, None);
-    let appearance = world.get(object).map_or(0, |o| o.appearance);
+    let o = world.get(object);
     crate::walkgrid::Mover {
-        size: paragon_script::per_space_of(Some(&data), appearance),
-        ..crate::walkgrid::Mover::default()
+        size: paragon_script::per_space_of(Some(&data), o.map_or(0, |o| o.appearance)),
+        class: u8::from(o.is_some_and(crate::creature_stamps::is_ghost)),
     }
 }
 
@@ -3432,7 +3437,13 @@ fn find_route(
 ) -> Option<Vec<Vec3>> {
     // The creature's note of a barred path is made afresh by each search (0x00A476B0).
     world.path_blockers.remove(&object);
-    let route = grid.0.find_route(from, to, mover_of(install, world, object))?;
+    // RequestPath lifts the mover's own stamp before it searches and puts it back after, whatever the answer (0x0073ED63,
+    // 0x0073EF7B): its search reads the grid without it, and the stamp stays as the creature's life leaves it.
+    let lifted = grid.0.lifted(object);
+    let route = lifted
+        .as_ref()
+        .unwrap_or(&grid.0)
+        .find_route(from, to, mover_of(install, world, object))?;
     if let Some(barred) = route.barred {
         // Answer 6: no path; the creature's PathBlocker names the placeable over the barred cell, the object
         // COMMAND_COMPLETE (-9) then carries (a stand-in cell of the stamps, see WalkGrid::stamper).

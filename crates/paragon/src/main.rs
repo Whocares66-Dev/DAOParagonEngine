@@ -17,6 +17,7 @@ mod capture;
 mod character;
 use paragon_convert as convert;
 mod creature_sound;
+mod creature_stamps;
 mod cutscene;
 mod dialogue;
 mod dof;

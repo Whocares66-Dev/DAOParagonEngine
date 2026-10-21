@@ -199,6 +199,7 @@ fn change_area(world: &mut World) {
         (3.0, -2.0),
     ];
     let grid = world.get_resource::<crate::walk::Grid>().map(|g| g.0.clone());
+    let install = world.get_resource::<crate::level::Install>().map(|i| i.0.clone());
     let ground = world.get_resource::<crate::ground::Ground>().cloned();
     {
         let mut script = world.resource_mut::<ScriptWorld>();
@@ -240,7 +241,12 @@ fn change_area(world: &mut World) {
                         spot.truncate(),
                         0.0,
                         crate::walkgrid::ARRIVAL_REACH,
-                        crate::walkgrid::Mover::default(),
+                        // The member's own size and ghost flag, as the walks the scripts give it have.
+                        install
+                            .as_ref()
+                            .map_or_else(crate::walkgrid::Mover::default, |install| {
+                                crate::scripting::mover_of(install, &script.0, member)
+                            }),
                         true,
                     )
                 {

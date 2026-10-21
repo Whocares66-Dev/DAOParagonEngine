@@ -421,6 +421,28 @@ mod tests {
                 grid.stamp(id as u32, &patch, p.at.truncate(), Vec2::new(-z.sin(), z.cos()));
             }
         }
+        // `PARAGON_SURVEY_CREATURES=1`: the area's creatures standing where it places them, stamped as the engine does (#130),
+        // for the vanilla samples that were taken with creatures about.
+        if std::env::var_os("PARAGON_SURVEY_CREATURES").is_some() {
+            let data = crate::scripting::InstallData::new(&install, None);
+            for (id, c) in area.creatures.iter().enumerate().filter(|(_, c)| c.active) {
+                let appearance = install
+                    .read(&format!("{}.utc", c.template))
+                    .ok()
+                    .and_then(|b| daolib_sys::Gff3::parse(&b).ok())
+                    .and_then(|f| f.int("Appearance_Type"))
+                    .map_or(0, |a| a as i32);
+                grid.place_creature(
+                    1_000_000 + id as u32,
+                    crate::walkgrid::CreatureStamp {
+                        position: c.at.truncate(),
+                        personal_space: paragon_script::per_space_of(Some(&data), appearance),
+                        ghost: false,
+                        soft: false,
+                    },
+                );
+            }
+        }
         Some(grid)
     }
 
@@ -529,10 +551,10 @@ mod tests {
         };
         // The same grid with no coarse level: the search as one fine A* over the whole grid, for the comparison.
         let mut flat = grid.clone();
-        flat.levels.clear();
+        std::sync::Arc::make_mut(&mut flat.levels).clear();
         // And with the first coarse level only, as the search was before the second level (#96).
         let mut first = grid.clone();
-        first.levels.truncate(1);
+        std::sync::Arc::make_mut(&mut first.levels).truncate(1);
         // The length a found path may differ from the engine's by, as a fraction (`PARAGON_SURVEY_TOL`, 0.1).
         let tolerance: f32 = std::env::var("PARAGON_SURVEY_TOL")
             .ok()

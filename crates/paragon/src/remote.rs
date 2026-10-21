@@ -44,6 +44,7 @@ impl Plugin for ParagonRemotePlugin {
             .with_method_main("paragon/cutscene", cutscene)
             .with_method_main("paragon/movie", movie)
             .with_method_main("paragon/trace", trace)
+            .with_method_main("paragon/stamps", stamps)
             .with_method_main("paragon/chargen", chargen)
             .with_method_main("paragon/object", object)
             .with_method_main("paragon/use", use_placeable)
@@ -1087,6 +1088,48 @@ fn property(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         o.properties.insert((property, kind), value);
     }
     Ok(json!({ "object": object }))
+}
+
+/// Issue #130, debug: the creatures' stamps on the walk grid: how many, what the sync system has cost, and with `at` ([x, y],
+/// the game's) the kinds and ring counters of the cells about it (rows from the north) and with `tag` that creature's stamp.
+fn stamps(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let Some(grid) = world.get_resource::<crate::walk::Grid>() else {
+        return Err(bad("no walk grid"));
+    };
+    let grid = &grid.0;
+    let mut out = json!({ "stamped": grid.stamped_creatures().count(), "cost": crate::creature_stamps::cost() });
+    if let Some(at) = param(&params, "at").and_then(Value::as_array) {
+        let at = Vec2::new(
+            at.first().and_then(Value::as_f64).unwrap_or(0.0) as f32,
+            at.get(1).and_then(Value::as_f64).unwrap_or(0.0) as f32,
+        );
+        let (row, column) = grid.cell_of(at);
+        let rows: Vec<String> = (-4..=4)
+            .rev()
+            .map(|dr| {
+                (-4..=4)
+                    .map(|dc| {
+                        format!(
+                            "{}{}",
+                            grid.kind(row + dr, column + dc),
+                            grid.ring_of(row + dr, column + dc)
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .collect();
+        out["cells"] = json!(rows);
+    }
+    if let Some(tag) = param(&params, "tag").and_then(Value::as_str) {
+        let object = object_of(world, tag)?;
+        let grid = &world.resource::<crate::walk::Grid>().0;
+        out["stamp"] = grid.creature_stamp(object).map_or(
+            Value::Null,
+            |s| json!({ "at": [s.position.x, s.position.y], "soft": s.soft, "ghost": s.ghost, "ps": s.personal_space }),
+        );
+    }
+    Ok(out)
 }
 
 /// The script trace since `after` (a line's number): events delivered and commands begun and ended.
