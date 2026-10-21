@@ -663,27 +663,11 @@ struct dl_gff3
     std::vector<std::byte> bytes;
     std::optional<core::gff3::File> file;
 
-    // A struct's list by its label, made once: a path into a list element made the whole list again for each field
-    // asked of it (a creature template's VarTable, three fields an entry: issue #93). Threads ask: one lock. Kept after core's
-    // labels became views (DAOLib #207): List still makes a Struct for every element, and without this the template's
-    // script reads went from 0.05 s to 0.55 s over the camp's 96 creatures.
+    // A path into a list's element reads that element alone (core's ListItem, DAOLib #207), so a creature template's
+    // VarTable, three fields an entry, no longer makes the whole list for each field (issue #93); the shim's own list
+    // cache is gone. Threads ask for the root: one lock.
     mutable std::mutex listsLock;
-    mutable std::map<std::pair<std::uint32_t, std::string>, std::shared_ptr<const std::vector<core::gff3::Struct>>> lists;
     mutable std::optional<core::gff3::Struct> root;
-
-    std::shared_ptr<const std::vector<core::gff3::Struct>> ListOf(const core::gff3::Struct &in,
-                                                                  const std::string &label) const
-    {
-        auto key = std::make_pair(in.Index(), label);
-        {
-            const std::scoped_lock held(listsLock);
-            if (const auto found = lists.find(key); found != lists.end())
-                return found->second;
-        }
-        auto made = std::make_shared<const std::vector<core::gff3::Struct>>(in.List(label));
-        const std::scoped_lock held(listsLock);
-        return lists.emplace(std::move(key), std::move(made)).first->second;
-    }
 
     // The struct holding the path's last label, and that label: "A/B[2]/C" is A, then B's third
     // element, then C's field.
@@ -707,10 +691,9 @@ struct dl_gff3
             if (bracket != std::string::npos)
             {
                 const auto index = std::stoul(part.substr(bracket + 1));
-                const auto list = ListOf(*here, part.substr(0, bracket));
-                if (index >= list->size())
+                here = here->ListItem(part.substr(0, bracket), index);
+                if (!here)
                     return std::nullopt;
-                here = (*list)[index];
             }
             else
             {
@@ -2704,7 +2687,7 @@ extern "C"
     {
         return Guard([&]() -> uint32_t {
             const auto at = gff->Find(path);
-            return at ? static_cast<uint32_t>(at->first.List(at->second).size()) : 0;
+            return at ? static_cast<uint32_t>(at->first.ListSize(at->second)) : 0;
         });
     }
 
