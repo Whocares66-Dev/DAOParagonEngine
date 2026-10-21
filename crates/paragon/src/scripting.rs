@@ -465,6 +465,11 @@ pub struct Performer {
     pub run_length: f32,
     /// When the stop clip under way hands back to the pause.
     stopping: Option<f32>,
+    /// A swing of its own missed at this target and reached its reaction event: the target's evade is asked
+    /// (`evade`).
+    evade_for: Option<u32>,
+    /// The evade under way: its node and when it ends.
+    evading: Option<(AnimationNodeIndex, f32)>,
 }
 
 /// The movement tree's transition clips (movement.anb's Transition node; lib-agent-2, animmove and
@@ -625,7 +630,14 @@ fn move_weapons(
 
 /// The overlay animations the scripts ask for with PlayAdditiveAnimation: anim_base 103, the hit's
 /// flinch of body and face (humanoid_overlay.anb's `bdmg`, mh_o.rct_odmg_v1, 1.3 s).
-pub const OVERLAYS: [i32; 1] = [103];
+pub const OVERLAYS: [i32; 3] = [103, EVADE_V1, EVADE_V2];
+
+/// anim_combat's Evade v1 and v2 (rows 181 and 176): the target's block or dodge on a miss. The clip is the weapon style's
+/// (`rct_ow_block`, `rct_sw_block`, `rct_tw_block_v2`, `rct_dw_block`, else `rct_ev_v1`; lib-agent-2, anim2hit 3).
+pub const EVADE_V1: i32 = 181;
+pub const EVADE_V2: i32 = 176;
+/// The angle within which a target must face its attacker to evade (0x006AAE20: 30 degrees).
+const EVADE_FACING: f32 = 30.0;
 
 /// How hard an override layer weighs against the clips it covers (it replaces the bones it keys; the
 /// graph blends by weights, so it is weighed over them), and how long it takes to rise and to fall.
@@ -674,6 +686,76 @@ fn additive_animations(
         }
     }
     // What was asked of a creature without clips for it is let go.
+}
+
+/// The target's evade on a miss (lib-agent-2, anim2hit 3, 0x006AAE20): the attacker's swing clip reached its event 2 with the
+/// blow a miss; a target that is standing, with no command or an attack on this attacker not yet swinging, and facing
+/// the attacker within 30 degrees, plays Evade v1 (181) or v2 (176) by the parity of rand(), if it has the clip for 181.
+/// The engine adds this as a play-animation command to the target (`0x0073D150`, flags 1, 0, 2: whether it queues in front
+/// or behind is not read); here it is a clip over what the target stands doing, handing back to its pause. The engine's
+/// reach gate (0x006A3DC0) is a melee swing's, and only melee swings carry event 2.
+fn evade(
+    time: Res<Time>,
+    world: Res<ScriptWorld>,
+    mut creatures: Query<(
+        &ScriptObject,
+        &mut Performer,
+        &mut AnimationPlayer,
+        &mut AnimationTransitions,
+        &crate::level::Walker,
+    )>,
+) {
+    let now = time.elapsed_secs();
+    let asked: Vec<(u32, u32)> = creatures
+        .iter_mut()
+        .filter_map(|(object, mut performer, ..)| performer.evade_for.take().map(|t| (object.0, t)))
+        .collect();
+    for (attacker, target) in asked {
+        let Some(from) = world.0.get(attacker).map(|o| Vec2::new(o.position[0], o.position[1])) else {
+            continue;
+        };
+        for (object, mut performer, mut player, mut transitions, walker) in &mut creatures {
+            if object.0 != target || world.0.creature_dead(target) || world.0.frozen.contains(&target) {
+                continue;
+            }
+            let Some(o) = world.0.get(target) else { continue };
+            let standing = walker.next >= walker.path.len() && walker.speed < 0.01;
+            let free = o.current.is_none() && o.commands.is_empty();
+            let waiting = performer
+                .attack
+                .as_ref()
+                .is_some_and(|a| a.target == attacker && a.swing.is_none());
+            if !standing || !(free || waiting) || performer.evading.is_some() || !performer.clips.contains_key(&EVADE_V1) {
+                continue;
+            }
+            let here = Vec2::new(o.position[0], o.position[1]);
+            let to = from - here;
+            let facing = Vec2::new(-walker.facing.sin(), walker.facing.cos());
+            if to.length_squared() < 1e-6 || facing.angle_to(to).abs().to_degrees() > EVADE_FACING {
+                continue;
+            }
+            let row = if performer.random() & 1 == 0 { EVADE_V2 } else { EVADE_V1 };
+            let Some(&(node, seconds)) = performer.clips.get(&row).or_else(|| performer.clips.get(&EVADE_V1)) else {
+                continue;
+            };
+            transitions.play(&mut player, node, BLEND);
+            performer.evading = Some((node, now + seconds));
+            info!("{now:.2} s: object {target} evades {attacker} (row {row}, {seconds:.2} s)");
+        }
+    }
+    // An evade ends in the pause, unless something else has taken the creature since.
+    for (object, mut performer, mut player, mut transitions, _) in &mut creatures {
+        if let Some((node, until)) = performer.evading
+            && now >= until
+        {
+            performer.evading = None;
+            if transitions.get_main_animation() == Some(node) {
+                let pause = performer.pause;
+                transitions.play(&mut player, pause, BLEND).repeat();
+            }
+            debug!("{now:.2} s: object {} ends its evade", object.0);
+        }
+    }
 }
 
 /// The pause's twitches, anim_base rows 640 to 644 (pausetwitch_v1 to v5): one-shot clips the engine
@@ -832,6 +914,8 @@ impl Performer {
             offsets: HashMap::default(),
             run_length: 0.0,
             stopping: None,
+            evade_for: None,
+            evading: None,
         }
     }
 
@@ -964,6 +1048,7 @@ impl Plugin for ScriptPlugin {
                     use_abilities,
                     fetch_clips,
                     carry_out,
+                    evade,
                     die,
                     places_to_world,
                     crate::savegame::end_loading,
@@ -2519,6 +2604,9 @@ const FIRE: i32 = 243;
 /// The swing played: the scripts' results, when it lands and when it ends.
 struct SwingState {
     swing: paragon_script::Swing,
+    /// The clip's AttackImpactReaction (event 2): when the target reacts to a miss, and whether it has.
+    react_at: Option<f32>,
+    reacted: bool,
     impact_at: f32,
     impacted: bool,
     until: f32,
@@ -2585,6 +2673,15 @@ impl Attacking<'_> {
             {
                 s.then = None;
                 body.transitions.play(body.player, node, BLEND);
+            }
+            if !s.reacted
+                && let Some(at) = s.react_at
+                && now >= at
+            {
+                s.reacted = true;
+                if s.swing.missed() {
+                    body.performer.evade_for = Some(target);
+                }
             }
             if !s.impacted && now >= s.impact_at {
                 s.impacted = true;
@@ -2749,6 +2846,12 @@ impl Attacking<'_> {
             .get(&row)
             .and_then(|e| e.0)
             .map_or(seconds * IMPACT_AT, |t| t / speed);
+        let react = body
+            .performer
+            .swing_events
+            .get(&row)
+            .and_then(|e| e.1)
+            .map(|t| t / speed);
         let results: Vec<i32> = swing.hands.iter().map(|h| h.result).collect();
         self.say(format!(
             "{now:.2} s: object {object} swings at {target}: {results:?} for {seconds:.2} s"
@@ -2756,6 +2859,8 @@ impl Attacking<'_> {
         if let Some(state) = body.performer.attack.as_mut() {
             state.swing = Some(SwingState {
                 swing,
+                react_at: react.map(|t| now + t),
+                reacted: false,
                 impact_at: now + impact,
                 impacted: false,
                 until: now + seconds,
@@ -2806,6 +2911,8 @@ impl Attacking<'_> {
         if let Some(state) = body.performer.attack.as_mut() {
             state.swing = Some(SwingState {
                 swing,
+                react_at: None,
+                reacted: false,
                 impact_at: fire_at + launched,
                 impacted: false,
                 until: fire_at + fire_seconds,
