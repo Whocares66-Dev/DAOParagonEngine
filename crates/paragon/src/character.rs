@@ -203,10 +203,6 @@ fn parts_of(install: &Index, resolved: &Resolved) -> CharacterParts {
         {
             parts.tints.push((model.clone(), resolved.tints[5].clone()));
         }
-        if !resolved.head_morph.to_ascii_lowercase().ends_with(".mop") {
-            head_morph(install, resolved, &mut parts);
-        }
-        return parts;
     }
     // The tint file an item's material or tint override names.
     let tint_of = |material: i32, tint_override: i32| -> Option<String> {
@@ -225,7 +221,13 @@ fn parts_of(install: &Index, resolved: &Resolved) -> CharacterParts {
     // The helmet takes its item's tint as a body part does (DAOLib #214; issue #102: a templar sentinel's helmet
     // drew white without it).
     let helmet = (!resolved.helmet.is_empty()).then_some((&resolved.helmet, &resolved.helmet_item));
-    for (name, item) in resolved.body.iter().zip(&resolved.body_items).chain(helmet) {
+    for (name, item) in resolved
+        .body
+        .iter()
+        .zip(&resolved.body_items)
+        .chain(helmet)
+        .filter(|_| resolved.parts)
+    {
         if let Some((material, tint_override)) = item
             && let (Some(found), Some(tint)) = (model_file(install, name), tint_of(*material, *tint_override))
         {
@@ -240,12 +242,19 @@ fn parts_of(install: &Index, resolved: &Resolved) -> CharacterParts {
             parts.tints.push((found, tint));
         }
     }
-    let mut body = resolved.body.iter();
-    parts.skeleton = body.next().and_then(|chest| model(chest, &mut parts));
-    for name in body.chain([&resolved.helmet, &resolved.neck]) {
-        if let Some(found) = model(name, &mut parts) {
-            parts.pieces.push(found);
+    if resolved.parts {
+        let mut body = resolved.body.iter();
+        parts.skeleton = body.next().and_then(|chest| model(chest, &mut parts));
+        for name in body.chain([&resolved.helmet]) {
+            if let Some(found) = model(name, &mut parts) {
+                parts.pieces.push(found);
+            }
         }
+    }
+    // The neck, under the head, for both kinds: a body of parts (P) and a whole body with a head of parts (H, the
+    // darkspawn: DAOLib #216, 0x006C0DE0); a creature of one model has none.
+    if let Some(found) = model(&resolved.neck, &mut parts) {
+        parts.pieces.push(found);
     }
     for weapon in &resolved.weapons {
         if let Some(found) = model(&weapon.model, &mut parts) {
@@ -259,7 +268,7 @@ fn parts_of(install: &Index, resolved: &Resolved) -> CharacterParts {
             });
         }
     }
-    if parts.skeleton.is_none() {
+    if parts.skeleton.is_none() && resolved.parts {
         parts.notes.push("no chest part".into());
     }
     // A creature without a head morph: its head's parts from its template (core's Head, from
@@ -277,7 +286,11 @@ fn parts_of(install: &Index, resolved: &Resolved) -> CharacterParts {
             }
         }
     }
-    head_morph(install, resolved, &mut parts);
+    // The head morph: always for a body of parts; for a creature of one model, as before, unless the morph named is a
+    // .mop (see the one-model branch above).
+    if resolved.parts || !resolved.head_morph.to_ascii_lowercase().ends_with(".mop") {
+        head_morph(install, resolved, &mut parts);
+    }
     parts
 }
 
