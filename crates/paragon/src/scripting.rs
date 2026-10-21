@@ -1664,8 +1664,48 @@ impl Plugin for ScriptPlugin {
                     idle_twitch,
                     move_weapons,
                     additive_animations,
+                    trace_clips.run_if(|| std::env::var_os("PARAGON_ANIM_TRACE").is_some()),
                 ),
             );
+    }
+}
+
+/// PARAGON_ANIM_TRACE: each creature's main clip as it changes, by its anim_base row, in the log ("anim <t> s: object <id>
+/// <tag> row <row>, <length> s"), the line Eluvian's animation.played (Eluvian #165) gives of the game, so the two timelines
+/// of a fight can be diffed. One observer, so no play call is touched: the clip found back by the Performer's row table.
+fn trace_clips(
+    time: Res<Time>,
+    world: Res<ScriptWorld>,
+    mut last: Local<HashMap<Entity, AnimationNodeIndex>>,
+    creatures: Query<(Entity, &ScriptObject, &Performer, &AnimationTransitions)>,
+) {
+    for (entity, object, performer, transitions) in &creatures {
+        let Some(main) = transitions.get_main_animation() else { continue };
+        if last.insert(entity, main) == Some(main) {
+            continue;
+        }
+        let row = if main == performer.pause {
+            Some((1, 0.0))
+        } else {
+            performer
+                .clips
+                .iter()
+                .find(|(_, (node, _))| *node == main)
+                .map(|(row, (_, length))| (*row, *length))
+        };
+        let tag = world.0.get(object.0).map_or("", |o| o.tag.as_str());
+        match row {
+            Some((row, length)) => info!(
+                "anim {:.2} s: object {} {tag} row {row}, {length:.2} s",
+                time.elapsed_secs(),
+                object.0
+            ),
+            None => info!(
+                "anim {:.2} s: object {} {tag} a clip of no row (walk, run or a cut's)",
+                time.elapsed_secs(),
+                object.0
+            ),
+        }
     }
 }
 
