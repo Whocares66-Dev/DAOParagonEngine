@@ -365,7 +365,11 @@ fn finish(world: &mut ScriptWorld, playing: &Playing) {
     world.0.frozen.remove(&hero);
     // The release reads CREATURE_SPAWN_DEAD again (0x007F2800, at 0x007F2B12).
     world.0.spawn_dead_pending.extend([playing.owner, hero]);
-    let back = if playing.before == 4 { 0 } else { playing.before };
+    // The controller falls back to its standing base mode, explore or combat, never to the stack mode it was asked
+    // from (a cutscene, a screen, a movie, DAOLib CUTSCENES.md "The request"/"Who takes it": the base slot isn't
+    // cleared when a request is taken). The mode it came from, when that was a cutscene that has gone, is not
+    // returned to (#141: mode 5 kept after the opening conversation).
+    let back = if playing.before == 1 { 1 } else { 0 };
     world.0.set_game_mode(back, true);
     end(world, playing.owner);
 }

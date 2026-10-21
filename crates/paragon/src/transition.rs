@@ -50,6 +50,19 @@ fn change_area(world: &mut World) {
     let Some((tag, waypoint)) = world.resource_mut::<ScriptWorld>().0.area_transition.take() else {
         return;
     };
+    // A transition to the area the party is already in is dropped: the loading mode's state 7 (0x006C7236) finds
+    // the target's id equal to the controlled creature's area and sets no load. Nothing is saved, unloaded or loaded,
+    // the waypoint isn't read and the arrival isn't reached (DAOLib dev/LOAD_EVENTS.md:202; issue #140). Scripts move
+    // within an area with UT_LocalJump and UT_TeamJump instead.
+    if world
+        .resource::<AreaToShow>()
+        .0
+        .as_ref()
+        .is_some_and(|a| a.tag.eq_ignore_ascii_case(&tag))
+    {
+        info!("area transition to {tag} at {waypoint}: the area is the current one, so nothing is done");
+        return;
+    }
     // PARAGON_PROFILE: this transition's time and its phases, when the function ends.
     struct Report(std::time::Instant);
     impl Drop for Report {

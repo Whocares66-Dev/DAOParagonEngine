@@ -1066,7 +1066,11 @@ fn finish(
     let script = playing.line.is_none().then(|| playing.cut.end_script.clone());
     release(commands, playing, world);
     let Some(script) = script else { return };
-    world.0.set_game_mode(0, true);
+    // The cutscene mode's own end drops to the base mode; a conversation that took the mode meanwhile keeps it
+    // (a mode request waits for the mode before it, DAOLib CUTSCENES.md "Who takes it").
+    if matches!(world.0.interface.game_mode, 5 | 0) {
+        world.0.set_game_mode(0, true);
+    }
     if script.is_empty() {
         return;
     }

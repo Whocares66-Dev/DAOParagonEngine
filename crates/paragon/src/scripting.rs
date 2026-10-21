@@ -3346,6 +3346,7 @@ fn new_game(
     talks: Option<Res<crate::dialogue::Talks>>,
     mut world: ResMut<ScriptWorld>,
     mut cache: ResMut<ScriptCache>,
+    mut cutscenes: ResMut<crate::cutscene::Cutscenes>,
 ) {
     if *done || time.elapsed_secs() < 1.0 {
         return;
@@ -3372,6 +3373,15 @@ fn new_game(
             c.race, c.class, c.background
         ),
         Err(e) => warn!("new game: {e}"),
+    }
+    // Creation is over, and the intro cutscene sp_module_start loaded plays before it (the game's own ends as the
+    // screen opens, gui_stage::end_intro): ended here, or it plays on through the origin's first conversation (#141).
+    if let Some(playing) = cutscenes.playing.as_mut()
+        && !playing.is_line_cut()
+        && !playing.ended
+    {
+        playing.ended = true;
+        info!("new game: the intro cutscene {} ended", playing.name);
     }
 }
 
