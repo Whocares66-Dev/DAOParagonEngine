@@ -5548,7 +5548,10 @@ dl_sv_creature Creature(Arena &a, const sv::Creature &c)
     Put(o.position, c.position.value_or(sv::Vec3{}));
     Put(o.orientation, c.orientation.value_or(sv::Quat{}));
     o.active = c.active.value_or(0);
-    o.party_member = c.partyMembers.value_or(0) != 0;
+    // SavegamePartyMembers (16203) is the creature's follower state, GetFollowerState's answer (DAOLib
+    // dev/SAVE_WRITER.md, 0x006B25D8): 1 ACTIVE and 7 LOCKEDACTIVE are in the party; 2 AVAILABLE (the camp's) and
+    // the other states are in the pool only.
+    o.party_member = c.partyMembers.value_or(0) == 1 || c.partyMembers.value_or(0) == 7;
     o.event_script = a.Str(c.eventScript.value_or(L""));
     o.has_name_strref = c.nameStrref && *c.nameStrref != sv::kNoStrref;
     o.name_strref = o.has_name_strref ? *c.nameStrref : 0;

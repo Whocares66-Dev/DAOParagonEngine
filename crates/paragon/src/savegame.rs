@@ -275,6 +275,10 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         set_vars(&mut o.locals, &c.vars);
         o.abilities.extend(c.spells.iter().chain(&c.talents).chain(&c.skills));
         o.abilities.extend(c.modal_abilities.iter());
+        // The save's load fills the list IsModalAbilityActive reads (SavegameCreatureModalAbilityList, through
+        // 0x0071DA90(id, 1, 1); DAOLib dev/ABILITIES.md): the upkeep effects restored with the creature do not run
+        // their apply script again, so without it a follower's mode is switched on a second time.
+        o.creature.modal.extend(c.modal_abilities.iter().copied());
         o.gore = c.appearance.gore;
         o.roam_radius = c.roam_radius;
         if c.roam_radius > 0.0 {

@@ -613,6 +613,26 @@ mod tests {
     }
 
     #[test]
+    fn a_camp_member_in_the_pool_takes_no_slot() {
+        // A save's camp companions are AVAILABLE (2), in the pool but not in the party: those before the active
+        // followers by id (the pool is by id) leave them their slots 0 and 1.
+        let mut w = World::default();
+        let hero = w.hero();
+        let area = w.add(ObjectType::Area, "area", "", w.module(), [0.0; 3]);
+        w.get_mut(hero).unwrap().area = area;
+        let camp = w.add(ObjectType::Creature, "camp", "", area, [50.0, 0.0, 0.0]);
+        w.get_mut(camp).unwrap().state.insert("follower_state", 2);
+        let a = w.add(ObjectType::Creature, "a", "", area, [0.0, -20.0, 0.0]);
+        let b = w.add(ObjectType::Creature, "b", "", area, [0.0, -20.0, 0.0]);
+        for f in [a, b] {
+            w.get_mut(f).unwrap().state.insert("follower_state", ACTIVE);
+        }
+        assert_eq!(slot_of(&w, a, hero), Some(0));
+        assert_eq!(slot_of(&w, b, hero), Some(1));
+        assert_eq!(slot_of(&w, camp, hero), None);
+    }
+
+    #[test]
     fn the_formation_turns_with_the_leader_and_swaps_sides() {
         let (mut w, _) = party(1, [0.0; 3]);
         let hero = w.hero();

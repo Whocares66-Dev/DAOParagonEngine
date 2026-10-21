@@ -729,7 +729,8 @@ pub struct SavedCreature {
     /// A quaternion x, y, z, w.
     pub orientation: [f32; 4],
     pub active: bool,
-    /// In the party (SavegamePartyMembers) at the save.
+    /// In the party at the save: SavegamePartyMembers is the follower state, and only ACTIVE (1) and LOCKEDACTIVE (7)
+    /// are in the party; a camp member (AVAILABLE, 2) is in the pool alone.
     pub party_member: bool,
     pub event_script: String,
     pub name_strref: Option<u32>,
