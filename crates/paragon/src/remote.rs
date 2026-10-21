@@ -200,7 +200,6 @@ fn spawn(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
                     area,
                     position: at,
                     facing,
-                    ..Default::default()
                 };
                 f.create_object(kind, &template, l, "", true)
             })
