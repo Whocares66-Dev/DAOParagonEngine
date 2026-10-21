@@ -1291,6 +1291,10 @@ fn effect_poses(
                     );
                 }
             }
+            // The effect is gone while a one-shot's step plays: the step plays out first (sub-action 51 plays the knockdown's
+            // fall, 148, for its whole 1,367 ms however short the script's RandomFloat made the effect; DAOLib 9d2d229,
+            // ANIMATION.md "The knockdown's own duration is the script's"), the creature held meanwhile.
+            (None, Some((kind, _, Some(end), None))) if kind != EFFECT_PARALYZE && now < end => {}
             // The effect is gone: the paralysis resumes; a clip's TransitionTo, once more past a loop, plays out.
             (None, Some((kind, row, _, None))) => {
                 if kind == EFFECT_PARALYZE {
