@@ -233,6 +233,8 @@ pub struct World {
     pub timer_offset_ms: f64,
     /// What `now` was when the play time read 0: a load puts the play time to the seconds played the save kept.
     pub play_zero: f64,
+    /// What `now` was at the last perception update, for the stealth countdowns' milliseconds (perception.rs).
+    pub perceive_clock: f64,
     /// The scripts' random numbers' state (`Random`, `RandomFloat`; xorshift), which the host may
     /// seed; carried from one script run to the next.
     pub random: u64,
@@ -348,6 +350,7 @@ impl Default for World {
             now: 0.0,
             timer_offset_ms: NEW_GAME_TIMER_MS,
             play_zero: 0.0,
+            perceive_clock: 0.0,
             random: 0x9E37_79B9_7F4A_7C15,
             queue: Vec::new(),
             queued: 0,

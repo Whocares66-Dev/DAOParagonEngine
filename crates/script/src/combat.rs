@@ -198,6 +198,10 @@ pub struct CreatureData {
     /// How far it perceives newcomers, in metres; 0 for perception.rs's default (the engine's
     /// source of the value is not read). The host sets it.
     pub perception_range: f32,
+    /// Its stealth countdown in milliseconds (+0xC38): armed to `STEALTH_CHECK_INTERVAL_MS` when it sees a stealthed
+    /// hostile, counted down by each perception update (perception.rs). The stealth flag itself is the creature's
+    /// state "stealth" and nothing else.
+    pub stealth_countdown_ms: f32,
     /// Its tactics by index, how many it may have, its preset and the presets added it.
     pub tactics: BTreeMap<i32, Tactic>,
     pub num_tactics: i32,

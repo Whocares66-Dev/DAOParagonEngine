@@ -50,6 +50,96 @@ fn stealthed(world: &World, id: u32) -> bool {
         .is_some_and(|o| o.state.get("stealth").copied().unwrap_or(0) != 0)
 }
 
+/// `STEALTH_CHECK_INTERVAL_MS`, globals.gda row 11 (`0x006A3690` arms the countdown with it).
+pub const STEALTH_CHECK_INTERVAL_MS: f32 = 6000.0;
+
+/// ranges.gda row 16, SurvivalMaxRng's PrimaryRange: the leader's range at Survival 4.
+const SURVIVAL_MAX_RANGE: f32 = 71.0;
+/// survival.gda by rank 1 to 4 (table 112, read through ghilana): Range (percent of the max), DetectLevel.
+const SURVIVAL_RANGE: [f32; 4] = [60.0, 72.0, 85.0, 100.0];
+const SURVIVAL_DETECT: [i32; 4] = [-2, 0, 2, 10_000];
+/// Abilities 100051 to 100054, the Survival ranks 1 to 4, and Sense Darkspawn (`ABILITY_SKILL_SENSE_DARKSPAWN`).
+const SURVIVAL_ABILITY: i32 = 100_050;
+const SENSE_DARKSPAWN: i32 = 4050;
+/// `RACE_DARKSPAWN`.
+const RACE_DARKSPAWN: i32 = 7;
+
+/// The party's tracking (party +0x414..0x430, recomputed by `0x00631F30`: DAOLib dev/COMBAT.md, "The party's
+/// tracking (Survival)"): derived from the active members' abilities and levels whenever perception runs, so it keeps
+/// no state of its own (the engine recomputes on a party or ability change, so a level-up there waits for the next
+/// such change: inferred, not copied).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Survival {
+    /// The best Survival rank, 0 to 4.
+    pub rank: i32,
+    /// The Level a Trackable creature tracked has at most (+0x428); -1 with no Survival.
+    pub detect: i32,
+    /// The leader's perception range in metres (+0x42C); 0 for none.
+    pub range: f32,
+    /// Sense Darkspawn (flag 0x20), and Survival 4's flag 0x10 (APPEAR every update).
+    pub darkspawn: bool,
+    pub appear_every_update: bool,
+}
+
+pub fn survival(world: &World) -> Survival {
+    let (mut rank, mut max_level, mut darkspawn) = (0, 0, false);
+    for m in crate::party::members(world) {
+        if world.creature_dead(m) {
+            continue;
+        }
+        let Some(o) = world.get(m) else { continue };
+        if let Some(r) = (1..=4).rev().find(|r| o.abilities.contains(&(SURVIVAL_ABILITY + r))) {
+            rank = rank.max(r);
+        }
+        max_level = max_level.max(crate::properties::property(world, m, 15, crate::properties::TOTAL) as i32);
+        darkspawn |= o.abilities.contains(&SENSE_DARKSPAWN);
+    }
+    let range = |row: usize| SURVIVAL_MAX_RANGE * SURVIVAL_RANGE[row] / 100.0;
+    match rank {
+        0 => Survival {
+            rank,
+            detect: -1,
+            range: if darkspawn { range(0) } else { 0.0 },
+            darkspawn,
+            appear_every_update: false,
+        },
+        _ => Survival {
+            rank,
+            detect: SURVIVAL_DETECT[rank as usize - 1] + max_level,
+            range: range(rank as usize - 1),
+            darkspawn,
+            appear_every_update: rank == 4,
+        },
+    }
+}
+
+/// Whether the party's tracking has `o` (the newcomers loop of `0x006B8540`): a Trackable creature (+0xB94, default 1)
+/// whose Level is at most the threshold, or a darkspawn with Sense Darkspawn. The Level is property 15's total
+/// (the element's identity inferred), truncated.
+fn tracked(world: &World, s: &Survival, o: u32) -> bool {
+    let Some(x) = world.get(o) else { return false };
+    let trackable = x.state.get("can_be_tracked").copied().unwrap_or(1) != 0;
+    let level = crate::properties::property(world, o, 15, crate::properties::TOTAL) as i32;
+    (trackable && level <= s.detect) || (s.darkspawn && x.state.get("race").copied().unwrap_or(0) == RACE_DARKSPAWN)
+}
+
+/// `0x006A3690`: arms the countdown, unless `force` is not given and it runs, when `other` is on the other side of the
+/// party from the perceiver.
+fn arm(world: &mut World, perceiver: u32, other: u32, force: bool) {
+    let c = &world
+        .get(perceiver)
+        .map(|o| o.creature.stealth_countdown_ms)
+        .unwrap_or(0.0);
+    if !force && *c > 0.0 {
+        return;
+    }
+    if crate::party::in_party(world, perceiver) != crate::party::in_party(world, other)
+        && let Some(o) = world.get_mut(perceiver)
+    {
+        o.creature.stealth_countdown_ms = STEALTH_CHECK_INTERVAL_MS;
+    }
+}
+
 /// Queues a perception event to `perceiver` about `other`, at once (the engine's
 /// `AddEventDeltaTime` with no delay). Object 0 is `other`, int 0 whether it is hostile.
 ///
@@ -203,9 +293,13 @@ pub fn perceive_with(
     view: &dyn Fn(&World, u32, u32) -> bool,
     sight: &dyn Fn(&World, u32, u32) -> bool,
 ) {
+    // The milliseconds since the last update (the countdowns count in explore and combat only; a gap is one frame at most).
+    let frame_ms = ((world.now - world.perceive_clock).clamp(0.0, 1.0) * 1000.0) as f32;
+    world.perceive_clock = world.now;
     if ![GM_EXPLORE, GM_COMBAT].contains(&world.interface.game_mode) {
         return;
     }
+    let tracking = survival(world);
     // The candidates: every creature active and alive (the engine's area query, by sphere, is
     // narrowed by area and distance in `update`).
     let mut candidates: Vec<u32> = world
@@ -219,7 +313,7 @@ pub fn perceive_with(
         .collect();
     candidates.sort_unstable();
     for &id in &candidates {
-        update(world, id, &candidates, view, sight);
+        update(world, id, &candidates, (frame_ms, &tracking), view, sight);
     }
 }
 
@@ -237,6 +331,7 @@ fn update(
     world: &mut World,
     perceiver: u32,
     candidates: &[u32],
+    (frame_ms, party): (f32, &Survival),
     view: &dyn Fn(&World, u32, u32) -> bool,
     sight: &dyn Fn(&World, u32, u32) -> bool,
 ) {
@@ -253,17 +348,34 @@ fn update(
         _ => DEFAULT_RANGE,
     };
     let perceived = me.creature.perceived.clone();
+    // The party's leader perceives out to the Survival range (+0x1E8 is the leader, not the controlled creature).
+    let leader = perceiver == crate::party::leader(world) && party.range > 0.0;
+    let query_range = if leader { party.range } else { range };
+    // The stealth countdown (+0xC38) counts down; +0xC3C is that it has run out.
+    let expired = {
+        let c = &mut world.get_mut(perceiver).unwrap().creature;
+        if c.stealth_countdown_ms > 0.0 {
+            c.stealth_countdown_ms -= frame_ms;
+        }
+        c.stealth_countdown_ms <= 0.0
+    };
+    let mut stealth_seen = false;
 
     // Who is lost (`0x006A8D60`): gone, in another area, dead, inactive, 60 m away or more; or a
     // hostile in stealth (read: a flag, inferred stealth; that it ends only a hostile's perception
     // is inferred, since a stealthed friend is perceived again at once).
+    // A creature the party tracks is kept out to the leader's range (inferred: otherwise each would be let go
+    // and taken again at every update).
     let lost = |o: u32| match world.get(o) {
         None => true,
         Some(x) => {
             x.area != area
                 || world.creature_dead(o)
                 || !x.active
-                || ground_distance_squared(at, x.position) >= KEEP_RANGE * KEEP_RANGE
+                || (ground_distance_squared(at, x.position) >= KEEP_RANGE * KEEP_RANGE
+                    && !(leader
+                        && ground_distance_squared(at, x.position) < party.range * party.range
+                        && tracked(world, party, o)))
                 || (stealthed(world, o) && hostile_to(world, perceiver, o))
         }
     };
@@ -289,6 +401,11 @@ fn update(
     // (2) The lost: out of the list, then DISAPPEAR, int 0 hostile (as last announced for one
     // destroyed).
     for o in gone {
+        // A creature lost for its stealth arms the countdown at once (the DISAPPEAR pass of 0x006B89B0).
+        if world.get(o).is_some() && stealthed(world, o) && hostile_to(world, perceiver, o) {
+            stealth_seen = true;
+            arm(world, perceiver, o, true);
+        }
         let announced = world.get_mut(perceiver).and_then(|p| {
             p.creature.perceived.retain(|&x| x != o);
             p.creature.announced.remove(&o)
@@ -301,22 +418,54 @@ fn update(
         send(world, DISAPPEAR, perceiver, o, vec![hostile.into()]);
     }
 
-    // (3) Newcomers: within the perception range (a sphere), not itself nor already perceived; a
-    // hostile one only in sight and not in stealth. The party's own range for the party's leader
-    // (+0x1E8, not the controlled creature: DAOLib dev/COMBAT.md, corrected), and the stealth
-    // detection, are not done.
+    // (3) Newcomers (0x006B8540): within the query range, which is the Survival range for the party's leader, with
+    // the perceiver's own range deciding "seen"; not itself nor already perceived. A hostile one is taken only in
+    // sight, and one in stealth never (it only arms the countdown and raises APPEAR with bStealthed = 1 once it has
+    // run out). The party's tracking takes a creature silently past range and sight.
     for &o in candidates {
         if o == perceiver || world.get(perceiver).is_some_and(|p| p.creature.perceived.contains(&o)) {
             continue;
         }
         let Some(x) = world.get(o) else { continue };
-        if x.area != area || distance_squared(at, x.position) > range * range || !view(world, perceiver, o) {
+        let d2 = distance_squared(at, x.position);
+        if x.area != area || d2 > query_range * query_range || !view(world, perceiver, o) {
             continue;
         }
-        if hostile_to(world, perceiver, o) && (stealthed(world, o) || !sight(world, perceiver, o)) {
+        let in_range = d2 <= range * range;
+        let detected = tracked(world, party, o);
+        if !in_range && !detected {
             continue;
         }
-        appear(world, perceiver, o);
+        let mut seen = in_range;
+        let hostile = hostile_to(world, perceiver, o);
+        if hostile && in_range && !sight(world, perceiver, o) {
+            if !detected {
+                continue;
+            }
+            seen = false;
+        }
+        if hostile && stealthed(world, o) {
+            stealth_seen = true;
+            if !seen {
+                continue;
+            }
+            let every = leader && party.appear_every_update;
+            arm(world, perceiver, o, false);
+            if expired || every {
+                send(world, APPEAR, perceiver, o, vec![0, 1, 0, every.into()]);
+            }
+            continue;
+        }
+        if seen {
+            appear(world, perceiver, o);
+        } else if let Some(p) = world.get_mut(perceiver).map(|p| &mut p.creature) {
+            p.perceived.push(o);
+            p.announced.insert(o, hostile);
+        }
+    }
+    // Nothing stealthed met: the countdown is zeroed, so the first sighting is at once.
+    if !stealth_seen && let Some(p) = world.get_mut(perceiver) {
+        p.creature.stealth_countdown_ms = 0.0;
     }
 }
 
@@ -440,7 +589,12 @@ mod tests {
         let (mut w, _, me, foe) = setup(1, [5.0, 0.0, 0.0]);
         w.get_mut(foe).unwrap().state.insert("stealth", 1);
         perceive(&mut w, SEE);
-        assert_eq!(events(&mut w), [(foe, APPEAR, me, vec![1, 0, 0, 0])]);
+        // The engine rolls nothing: the first sighting raises APPEAR with bStealthed = 1 (int 0 is 0 there), the foe
+        // not entering the set.
+        assert_eq!(
+            events(&mut w),
+            [(me, APPEAR, foe, vec![0, 1, 0, 0]), (foe, APPEAR, me, vec![1, 0, 0, 0])]
+        );
         assert!(!perceives(&w, me, foe));
         let (mut w, _, me, friend) = setup(0, [5.0, 0.0, 0.0]);
         w.get_mut(friend).unwrap().state.insert("stealth", 1);
@@ -694,5 +848,164 @@ mod tests {
             .insert(crate::objects::PLACEABLE_STATE, 0);
         w.get_mut(door).unwrap().active = false;
         assert!(!blocks_sight(&w, &Door, door));
+    }
+
+    /// Runs one perception update `ms` later.
+    fn tick(w: &mut World, ms: f64) {
+        w.now += ms / 1000.0;
+        perceive(w, SEE);
+    }
+
+    fn stealth_appears_to(w: &mut World, to: u32) -> usize {
+        events(w)
+            .iter()
+            .filter(|e| e.0 == to && e.1 == APPEAR && e.3[1] == 1)
+            .count()
+    }
+
+    #[test]
+    fn a_stealthed_hostile_in_sight_raises_appear_when_the_6_s_countdown_runs_out() {
+        // Neither side is in the party: nothing arms the countdown, so it is raised at every update.
+        let (mut w, _, me, foe) = setup(1, [5.0, 0.0, 0.0]);
+        w.get_mut(foe).unwrap().state.insert("stealth", 1);
+        w.now = 10.0;
+        w.perceive_clock = 10.0;
+        tick(&mut w, 16.0);
+        assert_eq!(stealth_appears_to(&mut w, me), 1);
+        tick(&mut w, 16.0);
+        assert_eq!(stealth_appears_to(&mut w, me), 1);
+
+        // A party member perceiving a stealthed hostile: first sighting at once, then every 6 s.
+        let (mut w, _, me, foe) = setup(1, [5.0, 0.0, 0.0]);
+        w.get_mut(me).unwrap().state.insert("follower_state", 1); // party.rs ACTIVE
+        w.get_mut(foe).unwrap().state.insert("stealth", 1);
+        tick(&mut w, 100.0);
+        assert_eq!(stealth_appears_to(&mut w, me), 1);
+        assert_eq!(
+            w.get(me).unwrap().creature.stealth_countdown_ms,
+            STEALTH_CHECK_INTERVAL_MS
+        );
+        for _ in 0..50 {
+            tick(&mut w, 100.0);
+        }
+        assert_eq!(stealth_appears_to(&mut w, me), 0);
+        for _ in 0..10 {
+            tick(&mut w, 100.0);
+        }
+        assert_eq!(stealth_appears_to(&mut w, me), 1);
+        assert!(!perceives(&w, me, foe));
+        // An update that meets no stealthed creature zeroes the countdown.
+        w.get_mut(foe).unwrap().state.insert("stealth", 0);
+        perceive(&mut w, BLIND);
+        assert_eq!(w.get(me).unwrap().creature.stealth_countdown_ms, 0.0);
+    }
+
+    fn hero_has(w: &mut World, level: f32, abilities: &[i32]) {
+        let hero = w.hero();
+        let h = w.get_mut(hero).unwrap();
+        h.properties.insert((15, crate::properties::BASE), level);
+        h.abilities.extend(abilities.iter().copied());
+    }
+
+    /// A world with the hero (the party's leader) at the origin of an area, and a hostile creature `at`, of `level`.
+    fn tracking_world(at: [f32; 3], level: f32) -> (World, u32, u32) {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().area = area;
+        let foe = w.add(ObjectType::Creature, "o", "o", area, at);
+        w.get_mut(foe).unwrap().state.insert("group", 1);
+        w.get_mut(foe)
+            .unwrap()
+            .properties
+            .insert((15, crate::properties::BASE), level);
+        (w, hero, foe)
+    }
+
+    #[test]
+    fn survival_ranges_and_detect_levels() {
+        let mut w = World::default();
+        assert_eq!(survival(&w).range, 0.0);
+        hero_has(&mut w, 10.0, &[100_051]);
+        let s = survival(&w);
+        assert_eq!((s.rank, s.detect), (1, 8));
+        assert!((s.range - 42.6).abs() < 0.01);
+        let hero = w.hero();
+        w.get_mut(hero).unwrap().abilities.extend([100_053, 100_052]);
+        let s = survival(&w);
+        assert_eq!((s.rank, s.detect), (3, 12));
+        assert!((s.range - 60.35).abs() < 0.01);
+        w.get_mut(hero).unwrap().abilities.insert(100_054);
+        let s = survival(&w);
+        assert!(s.appear_every_update && s.range == 71.0 && s.detect == 10_010);
+    }
+
+    #[test]
+    fn survival_tracks_trackable_creatures_by_level_past_range_and_sight_for_the_leader() {
+        // Survival 1 at level 10: Level 8 or less, out to 42.6 m, with no sight (BLIND), and silently.
+        let (mut w, hero, foe) = tracking_world([50.0, 0.0, 0.0], 8.0);
+        hero_has(&mut w, 10.0, &[100_051]);
+        perceive(&mut w, BLIND);
+        assert!(!perceives(&w, hero, foe)); // beyond 42.6 m
+        w.get_mut(foe).unwrap().position = [40.0, 0.0, 0.0];
+        perceive(&mut w, BLIND);
+        assert!(perceives(&w, hero, foe));
+        assert!(!events(&mut w).iter().any(|e| e.0 == hero));
+        // Kept while tracked even between 30 and 42.6 m, as it is let go at 60 only when untracked.
+        perceive(&mut w, BLIND);
+        assert!(events(&mut w).is_empty());
+
+        // Level 9 is too high for rank 1; one not Trackable is never tracked.
+        let (mut w, hero, foe) = tracking_world([40.0, 0.0, 0.0], 9.0);
+        hero_has(&mut w, 10.0, &[100_051]);
+        perceive(&mut w, BLIND);
+        assert!(!perceives(&w, hero, foe));
+        let (mut w, hero, foe) = tracking_world([40.0, 0.0, 0.0], 8.0);
+        hero_has(&mut w, 10.0, &[100_051]);
+        w.get_mut(foe).unwrap().state.insert("can_be_tracked", 0);
+        perceive(&mut w, BLIND);
+        assert!(!perceives(&w, hero, foe));
+        // Rank 2 reaches the leader's level, rank 3 two above, rank 4 any.
+        for (ability, level, tracked) in [
+            (100_052, 10.0, true),
+            (100_052, 11.0, false),
+            (100_053, 12.0, true),
+            (100_054, 60.0, true),
+        ] {
+            let (mut w, hero, foe) = tracking_world([40.0, 0.0, 0.0], level);
+            hero_has(&mut w, 10.0, &[ability]);
+            perceive(&mut w, BLIND);
+            assert_eq!(perceives(&w, hero, foe), tracked, "{ability} {level}");
+        }
+    }
+
+    #[test]
+    fn sense_darkspawn_tracks_race_7_at_42_6_m() {
+        let (mut w, hero, ogre) = tracking_world([40.0, 0.0, 0.0], 30.0);
+        let area = w.get(ogre).unwrap().area;
+        let other = w.add(ObjectType::Creature, "e", "e", area, [41.0, 0.0, 0.0]);
+        w.get_mut(other).unwrap().state.insert("group", 1);
+        w.get_mut(ogre).unwrap().state.insert("race", 7);
+        hero_has(&mut w, 5.0, &[4050]);
+        let s = survival(&w);
+        assert!(s.darkspawn && s.rank == 0 && (s.range - 42.6).abs() < 0.01);
+        perceive(&mut w, BLIND);
+        assert!(perceives(&w, hero, ogre));
+        assert!(!perceives(&w, hero, other));
+    }
+
+    #[test]
+    fn survival_4_raises_appear_for_a_seen_stealthed_every_update() {
+        let (mut w, hero, foe) = tracking_world([5.0, 0.0, 0.0], 1.0);
+        w.get_mut(foe).unwrap().state.insert("stealth", 1);
+        hero_has(&mut w, 1.0, &[100_054]);
+        perceive(&mut w, SEE);
+        perceive(&mut w, SEE);
+        let to_hero: Vec<_> = events(&mut w)
+            .into_iter()
+            .filter(|e| e.0 == hero && e.1 == APPEAR)
+            .collect();
+        assert_eq!(to_hero.len(), 2);
+        assert_eq!(to_hero[0].3, vec![0, 1, 0, 1]);
     }
 }
