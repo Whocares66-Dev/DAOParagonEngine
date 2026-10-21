@@ -1087,9 +1087,21 @@ fn start_effects(
         .drain(..)
         .filter_map(|(target, e)| Some((target, i64::from(*e.ints.first()?))))
         .collect();
+    // A visual effect taken off before it was drawn (a conjure's of 0 s) is started all the same, with its key: not wanted
+    // next frame, it is stopped there and plays its cessation, as the engine's effect object does (issue #137).
+    let gone: Vec<(u32, i32, i64)> = std::mem::take(&mut world.0.applied_visuals)
+        .into_iter()
+        .filter(|&(object, id, _)| {
+            world.0.get(object).is_some_and(|o| o.active)
+                && !wanted.iter().any(|w| (w.0, w.1) == (object, id))
+                && !have.contains(&(object, id))
+        })
+        .map(|(object, id, row)| (object, id, i64::from(row)))
+        .collect();
     let starts = wanted
         .into_iter()
         .filter(|w| !have.contains(&(w.0, w.1)))
+        .chain(gone)
         .map(|(object, id, row)| (object, Some(id), row))
         .chain(instants.into_iter().map(|(object, row)| (object, None, row)));
     for (object, id, row) in starts {

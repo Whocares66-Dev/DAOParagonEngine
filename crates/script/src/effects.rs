@@ -432,6 +432,11 @@ impl Functions<'_> {
             }
             return;
         }
+        if e.kind == TYPE_VISUAL_EFFECT
+            && let Some(&row) = e.ints.first()
+        {
+            self.world.applied_visuals.push((target, e.id, row));
+        }
         if let Some(o) = self.world.get_mut(target) {
             let id = e.id;
             o.effects.push(e);

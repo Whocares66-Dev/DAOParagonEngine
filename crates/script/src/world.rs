@@ -338,6 +338,11 @@ pub struct World {
     /// an impact): never kept on their target, so handed here for the host to play once: the
     /// target and the effect. The host takes them.
     pub instant_visuals: Vec<(u32, crate::effects::EffectData)>,
+    /// Visual effects kept on their target as they are applied (the target and the effect's id and row), for the host to
+    /// start even one taken off before it is drawn: the engine makes the effect's object at the apply, and its removal
+    /// sends it to its cessation (a conjure's effect of 0 s, an Instant ability's, plays its impact and cessation as the
+    /// cast begins; issue #137). The host takes them.
+    pub applied_visuals: Vec<(u32, i32, i32)>,
 }
 
 impl Default for World {
@@ -389,6 +394,7 @@ impl Default for World {
             current_list: None,
             deactivated_at_end: HashMap::new(),
             instant_visuals: Vec::new(),
+            applied_visuals: Vec::new(),
         };
         world.module = world.add(ObjectType::Module, "", "", OBJECT_INVALID, [0.0; 3]);
         // The hero (the player's creature, tag "player") and the party, which exist from the
