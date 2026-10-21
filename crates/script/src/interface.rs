@@ -82,9 +82,15 @@ pub struct Interface {
     /// Party members flagged able to level up, and each one's auto level-up setting.
     pub can_level_up: HashSet<u32>,
     pub auto_level_up: HashMap<u32, i32>,
-    /// Map pins (waypoints) by object, as `SetMapPinState` set their MapNoteEnabled; one never set
-    /// has its template's (GetMapPinState).
-    pub map_pins: HashMap<u32, bool>,
+    /// The journal's plot destinations (`Journal+0x118`, exe 0x006F58E0): the tag of each object the map points to and the
+    /// GUIDs (lower case) of the plots naming it, in the order they were added. A plot flag's setting adds a tag of its
+    /// PlotAssistList (13019) or, for one that advances the plot, removes it (0x0075F7E0, 0x006F6130).
+    pub plot_destinations: Vec<(String, Vec<String>)>,
+    /// What the party has explored of each area, by its tag in lower case: the bits of the 6 m cells over the area's map
+    /// rectangle (the exe's grid at `CCArea+0x4F8`, saved as SavegameAreaMap 16016; paragon's fog.rs says how it is laid).
+    pub explored: HashMap<String, Vec<u8>>,
+    /// The pairs of area tags `LinkAreaMiniMaps` joined: their explored ground is shared when either is loaded.
+    pub minimap_links: Vec<(String, String)>,
     /// The abilities in each creature's quickslots (`SetQuickslot`), by creature and slot.
     pub quickslots: HashMap<(u32, i32), i32>,
     /// The world map: its maps and pins, GUI status and travel (worldmap.rs).
@@ -136,7 +142,9 @@ impl Default for Interface {
             party_picker: 0,
             can_level_up: HashSet::new(),
             auto_level_up: HashMap::new(),
-            map_pins: HashMap::new(),
+            plot_destinations: Vec::new(),
+            explored: HashMap::new(),
+            minimap_links: Vec::new(),
             quickslots: HashMap::new(),
             world_map: crate::worldmap::WorldMap::default(),
             achievements: HashSet::new(),
@@ -661,8 +669,9 @@ impl Functions<'_> {
                 // player's area) is the map's to judge.
                 let pin = m.pop_object()?;
                 let on = m.pop_int()? != 0;
-                if self.world.get(pin).is_some_and(|o| o.kind == ObjectType::Waypoint) {
-                    self.world.interface.map_pins.insert(pin, on);
+                // The waypoint's own MapNoteEnabled (+0x444), which the area's placing and a save set as it loads.
+                if let Some(o) = self.world.get_mut(pin).filter(|o| o.kind == ObjectType::Waypoint) {
+                    o.state.insert("map_note_enabled", on.into());
                 }
             }
             653 => {
@@ -672,10 +681,7 @@ impl Functions<'_> {
                 let pin = m.pop_object()?;
                 let v = match self.world.get(pin).filter(|o| o.kind == ObjectType::Waypoint) {
                     None => -1,
-                    Some(o) => match self.world.interface.map_pins.get(&pin) {
-                        Some(&on) => on.into(),
-                        None => o.state.get("map_note_enabled").copied().unwrap_or(0),
-                    },
+                    Some(o) => o.state.get("map_note_enabled").copied().unwrap_or(0),
                 };
                 m.push(Value::Int(v));
             }
@@ -718,10 +724,15 @@ impl Functions<'_> {
                 let whole = !uid.is_empty() && self.data.is_some_and(|d| d.addin_whole(&uid));
                 m.push(Value::Int(whole.into()));
             }
-            // LinkAreaMiniMaps: there are no minimaps to link; FALSE.
+            // LinkAreaMiniMaps (`CCModule::ForScript_LinkAreaMiniMaps` 0x00602AF0): the pair is kept, as the module keeps
+            // it (+0x340), for the explored ground to be shared (the host reads the pairs as an area loads); FALSE.
             357 => {
-                m.pop_string()?;
-                m.pop_string()?;
+                let a = m.pop_string()?.to_ascii_lowercase();
+                let b = m.pop_string()?.to_ascii_lowercase();
+                let links = &mut self.world.interface.minimap_links;
+                if !links.contains(&(a.clone(), b.clone())) {
+                    links.push((a, b));
+                }
                 m.push(Value::Int(0));
             }
             // CreatePool: no pools; FALSE, the creatures being placed as the area places them.
@@ -1357,7 +1368,7 @@ mod tests {
         assert_eq!(call(&mut world, c, 653, &[O(pin)]), [I(1)]);
         call(&mut world, c, 652, &[O(c), I(1)]);
         assert_eq!(call(&mut world, c, 653, &[O(c)]), [I(-1)]);
-        assert!(!world.interface.map_pins.contains_key(&c));
+        assert!(!world.get(c).unwrap().state.contains_key("map_note_enabled"));
         let ops = vec![
             int(1),
             Op::Const(Value::Object(pin)),

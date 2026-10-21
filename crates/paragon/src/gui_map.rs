@@ -8,9 +8,10 @@
 //! picture it fills (`Area.MinimapWidth`, `Height`: the layout's texture coordinates, 3137).
 //!
 //! The movie sets `blendMode = "alpha"` on the picture inside a clip that is no layer, which Ruffle dropped (the picture never
-//! showed); our Ruffle fork draws it normally there. The movie then erases the picture's unexplored part with `mapmask`, a
-//! picture the engine makes of what the party has seen (no file has it): atlas.rs answers it with nothing, so the whole picture
-//! shows, dark rim included, until Paragon keeps an explored record.
+//! showed); our Ruffle fork draws it normally there. The movie then blends the picture with `mapmask`, a picture the engine makes
+//! of what the party has explored (no file has it): fog.rs keeps that record and paints it, and it is registered under its name
+//! for atlas.rs to find. The same module's grid says which of the area's plot givers, plot destinations and map notes show
+//! (`MapNoteVisible`), and [`pins`] builds those three lists the movie observes.
 //!
 //! **The world map.** The maps are the game's `.map` files (DAOLib dev/gff4_fields.csv, 24000 to 24020): each pin its place on
 //! the picture, name, tooltip, area, type and state; its picture the row of worldmaps (table 171) names. A pin's state is what
@@ -20,12 +21,17 @@
 //! (random encounters included), and the screen sends the movie's pre-transition message at once, there being no route to animate.
 
 use crate::dialogue::Talks;
+use crate::fog::{compose, Grid, SEEN};
 use crate::gui::SharedTree;
 use crate::gui_tree::{PinView, Screen};
 use crate::level::{Install, LevelName};
+use crate::savegame::SaveTree;
 use crate::scripting::ScriptWorld;
 use bevy::prelude::*;
 use daolib_sys::Gff4;
+use paragon_gui::atlas::decode_dds;
+use paragon_gui::gfx::Image;
+use std::collections::HashMap;
 
 /// The picture of an area's map and where it lies.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -53,6 +59,67 @@ pub struct MapView {
     pub ids: Vec<i32>,
     pub positions: Vec<f32>,
     pub flags: Vec<i32>,
+    /// The plot givers, the plot destinations and the map notes of the player's area (`Journal.PlotGivers`,
+    /// `Journal.PlotDestinations`, `MapNoteList.MapNotes`), as the engine rebuilds them (exe 0x006F1FE0, 0x006F20E0, 0x007C4370).
+    pub givers: Vec<MapObject>,
+    pub destinations: Vec<DestinationView>,
+    pub notes: Vec<NoteView>,
+    /// The mask the movie loads is the picture through the explored ground, to be shown as it is (gui.rs sets the clips so).
+    pub fogged: bool,
+}
+
+/// An object the map marks: what the movie reads of it (`Name`, `WorldPositionX`, `WorldPositionY`, `MapNoteVisible`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MapObject {
+    pub name: String,
+    pub x: f32,
+    pub y: f32,
+    /// `MapNoteVisible`: on the full map an object shows only within 34.2 m of an explored cell (fog.rs).
+    pub visible: bool,
+}
+
+impl MapObject {
+    pub fn field(&self, rest: &[&str]) -> Option<String> {
+        match rest {
+            ["Name"] => Some(self.name.clone()),
+            ["WorldPositionX"] => Some(self.x.to_string()),
+            ["WorldPositionY"] => Some(self.y.to_string()),
+            ["MapNoteVisible"] => Some(u8::from(self.visible).to_string()),
+            _ => None,
+        }
+    }
+}
+
+/// A plot destination: its object, its plot's name and whether the journal's active plot names it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DestinationView {
+    pub object: MapObject,
+    pub tooltip: String,
+    pub active: bool,
+}
+
+/// A waypoint's map note: its text and its pin's picture (a library symbol of the movie), and its place.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct NoteView {
+    pub text: String,
+    pub icon: String,
+    pub at: MapObject,
+}
+
+impl MapView {
+    /// A list's notice: its members' names and visibility, which the movie rebuilds its pins on (positions it follows by their
+    /// own observers).
+    pub fn digest<'a>(&self, members: impl Iterator<Item = &'a MapObject>) -> String {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        let mut n = 0;
+        for m in members {
+            n += 1;
+            m.name.hash(&mut h);
+            m.visible.hash(&mut h);
+        }
+        format!("{n}#{:x}", h.finish())
+    }
 }
 
 /// The world map as the movie reads it (`WorldMap.PrimaryMap.*`).
@@ -130,19 +197,78 @@ fn area_map(install: &daolib_sys::Index, layout: &str) -> Option<AreaMap> {
     })
 }
 
+/// The explored grid of the player's area, which the map's fog is made of (fog.rs), and what is made of it.
+#[derive(Default)]
+pub struct Fog {
+    tag: String,
+    layout: String,
+    grid: Option<Grid>,
+    /// Counts the grid's changes (and its being made anew), which the mask is painted again for.
+    version: u64,
+    painted: Option<(String, u64)>,
+    /// Whether the mask given is the picture through the explored ground.
+    fogged: bool,
+    /// The brush's alpha, its width and height, read once.
+    brush: Option<Option<(Vec<u8>, usize, usize)>>,
+    /// The map's picture, decoded once for the texture it was read for.
+    picture: Option<(String, Option<Image>)>,
+    /// Object names by template, as the talk table gives them.
+    names: HashMap<String, String>,
+}
+
+impl Fog {
+    /// The grid of an area, made as the exe's area load makes it (0x0068BB75 to 0x0068BDC0): taken from what the area kept
+    /// (this session's or the save tree's) when it is as big as the grid, the areas `LinkAreaMiniMaps` joined OR-ed in.
+    fn make(world: &paragon_script::World, tree: Option<&SaveTree>, tag: &str, map: &AreaMap) -> Option<Grid> {
+        if !(map.right > map.left && map.top > map.bottom) {
+            return None;
+        }
+        let mut grid = Grid::new(map.left, map.bottom, map.right, map.top);
+        let kept = |tag: &str| -> Vec<u8> {
+            world
+                .interface
+                .explored
+                .get(tag)
+                .cloned()
+                .or_else(|| tree.and_then(|t| t.area(tag)).map(|a| a.explored))
+                .unwrap_or_default()
+        };
+        grid.load(&kept(tag));
+        for (a, b) in &world.interface.minimap_links {
+            let other = if a == tag {
+                b
+            } else if b == tag {
+                a
+            } else {
+                continue;
+            };
+            grid.merge(&kept(other));
+        }
+        Some(grid)
+    }
+}
+
 /// The map views, made each frame while a map movie is up (and the area's map when the level changes).
 #[allow(clippy::too_many_arguments)]
 pub fn map_view(
     tree: Res<SharedTree>,
-    world: Res<ScriptWorld>,
+    mut world: ResMut<ScriptWorld>,
     install: Res<Install>,
     talks: Res<Talks>,
     level: Option<Res<LevelName>>,
+    saves: Option<Res<SaveTree>>,
+    registered: Res<crate::gui_portrait::Registered>,
     mut cache: Local<Option<(String, Option<AreaMap>)>>,
+    mut fog: Local<Fog>,
 ) {
-    let (screens_up, front_end) = {
+    let (screens_up, map_up, front_end, plot_assist) = {
         let t = tree.0.lock().unwrap();
-        (t.up(Screen::Map) || t.up(Screen::WorldMap), t.front_end)
+        (
+            t.up(Screen::Map) || t.up(Screen::WorldMap),
+            t.up(Screen::Map),
+            t.front_end,
+            t.options.get(&["GameOptions", "PlotAssist"]).as_deref() != Some("0"),
+        )
     };
     if front_end != 2 {
         return;
@@ -156,6 +282,86 @@ pub fn map_view(
         *cache = Some((layout.clone(), map));
     }
     let map = cache.as_ref().and_then(|(_, m)| m.clone()).unwrap_or_default();
+    // The fog: the grid of the player's area, the cell of the controlled creature marked as it changes (0x007C9D20).
+    let tag = {
+        let w = &world.0;
+        w.get(w.hero())
+            .and_then(|h| w.get(h.area))
+            .map(|a| a.tag.to_ascii_lowercase())
+            .unwrap_or_default()
+    };
+    if !tag.is_empty() && (fog.tag != tag || fog.layout != layout || fog.grid.is_none() && !map.texture.is_empty()) {
+        fog.grid = Fog::make(&world.0, saves.as_deref(), &tag, &map);
+        fog.tag = tag.clone();
+        fog.layout = layout.clone();
+        fog.version += 1;
+    }
+    if let Some(grid) = fog.grid.as_mut() {
+        let place = {
+            let w = &world.0;
+            w.get(paragon_script::controlled(w))
+                .map(|c| (c.position[0], c.position[1]))
+        };
+        // The cell the creature stands in as the area becomes the current one, and as it changes.
+        if place.is_some_and(|(x, y)| grid.mark(x, y)) || !world.0.interface.explored.contains_key(&tag) && grid.any() {
+            world.0.interface.explored.insert(tag.clone(), grid.bytes().to_vec());
+            fog.version += 1;
+        }
+    }
+    let mut fogged = fog.fogged;
+    // The mask, painted again while the full map is up and what it is made of has changed (the exe does it at each update).
+    if map_up && fog.painted != Some((tag.clone(), fog.version)) {
+        fog.painted = Some((tag.clone(), fog.version));
+        if fog.brush.is_none() {
+            fog.brush = Some(
+                install
+                    .0
+                    .read("mapvisbrush.dds")
+                    .ok()
+                    .and_then(|b| decode_dds(&b))
+                    .map(|i| (i.rgba.chunks(4).map(|p| p[3]).collect(), i.width as usize, i.height as usize)),
+            );
+        }
+        let mask = match (&fog.grid, fog.brush.as_ref().and_then(Option::as_ref)) {
+            (Some(grid), Some((alpha, w, h))) => Some(grid.mask(alpha, *w, *h)),
+            _ => None,
+        };
+        if fog.picture.as_ref().is_none_or(|(t, _)| *t != map.texture) {
+            let image = install
+                .0
+                .read(&format!("{}.dds", map.texture))
+                .ok()
+                .and_then(|b| decode_dds(&b));
+            fog.picture = Some((map.texture.clone(), image));
+        }
+        // The picture through the mask, which is what the movie's clip for the mask is given (fog.rs, `compose`).
+        let shown = match (&mask, fog.picture.as_ref().and_then(|(_, i)| i.as_ref())) {
+            (Some(mask), Some(picture)) => {
+                let (cw, ch) = (
+                    (picture.width as f32 * map.width).round().max(1.0) as usize,
+                    (picture.height as f32 * map.height).round().max(1.0) as usize,
+                );
+                Some(Image {
+                    width: cw as u32,
+                    height: ch as u32,
+                    rgba: compose(mask, &picture.rgba, picture.width as usize, picture.height as usize, cw, ch),
+                })
+            }
+            _ => None,
+        };
+        fogged = shown.is_some();
+        match shown {
+            Some(image) => {
+                debug!("map mask painted for {tag}: {} cells", fog.grid.as_ref().map_or(0, |g| g.count()));
+                if let Some(path) = std::env::var_os("PARAGON_MASK_DUMP") {
+                    let _ = std::fs::write(path, image.png());
+                }
+                registered.0.lock().unwrap().insert("mapmask".into(), image);
+            }
+            None => _ = registered.0.lock().unwrap().remove("mapmask"),
+        }
+    }
+    fog.fogged = fogged;
     let w = &world.0;
     let hero = w.get(w.hero());
     let area = hero.map(|h| h.area);
@@ -198,6 +404,8 @@ pub fn map_view(
                 | (i32::from(near) << 4),
         );
     }
+    let Fog { grid, names, .. } = &mut *fog;
+    let (givers, destinations, notes) = pins(w, area, &install.0, &talks, plot_assist, grid.as_ref(), names);
     let view = MapView {
         map,
         north: 0,
@@ -205,6 +413,10 @@ pub fn map_view(
         ids,
         positions,
         flags,
+        givers,
+        destinations,
+        notes,
+        fogged: fog.fogged,
     };
     // The world map: the pins of the map the party's area is on (else the wide open world), their states as kept.
     let mut t = tree.0.lock().unwrap();
@@ -250,6 +462,145 @@ pub fn map_view(
             t.worldmap = view;
         }
     }
+}
+
+/// An object's name as the map shows it: what a script named it, its template's, else its tag.
+fn object_name(
+    w: &paragon_script::World,
+    o: &paragon_script::Object,
+    install: &daolib_sys::Index,
+    talks: &Talks,
+    names: &mut HashMap<String, String>,
+) -> String {
+    if let Some(n) = o.strings.get("name") {
+        return n.clone();
+    }
+    if let Some(n) = w.interface.names.get(&o.id).and_then(|s| talks.string(*s as u32)) {
+        return n;
+    }
+    let file = match o.kind {
+        paragon_script::ObjectType::Creature => format!("{}.utc", o.resref),
+        paragon_script::ObjectType::Placeable => format!("{}.utp", o.resref),
+        _ => return o.tag.clone(),
+    };
+    names
+        .entry(file.clone())
+        .or_insert_with(|| {
+            install
+                .read(&file)
+                .ok()
+                .and_then(|b| daolib_sys::Gff3::parse(&b).ok())
+                .and_then(|g| talks.string(g.strref("LocName")?))
+                .unwrap_or_else(|| o.tag.clone())
+        })
+        .clone()
+}
+
+/// The plot givers, the plot destinations and the map notes of the player's area, as the engine's lists hold them.
+///
+/// - Plot givers (`Journal::RebuildPlotGivers` 0x006F1FE0): the objects `SetPlotGiver` flagged (+0x25A), in the player's area
+///   and in the world (active, 0x00699FA0), only with the PlotAssist option on.
+/// - Plot destinations (0x006F20E0): for each tag the journal's destination map holds (0x0075F7E0 adds a flag's
+///   PlotAssistList), its objects in the area and in the world; the tooltip is the name of the first plot naming the tag or of
+///   the journal's active one, which makes it an active destination. PlotAssist on only.
+/// - Map notes (`CCWayPoint::UpdateMapNoteList` 0x007C4370): the waypoints with HasMapNote and MapNoteEnabled in the area; the
+///   pin's picture is the Icon of the waypointtypes row (table 106) of the note's type.
+///
+/// `MapNoteVisible` is true within 34.2 m of an explored cell (0x007C9A50), or whatever there is no grid to say.
+fn pins(
+    w: &paragon_script::World,
+    area: Option<u32>,
+    install: &daolib_sys::Index,
+    talks: &Talks,
+    plot_assist: bool,
+    grid: Option<&Grid>,
+    names: &mut HashMap<String, String>,
+) -> (Vec<MapObject>, Vec<DestinationView>, Vec<NoteView>) {
+    use paragon_script::ObjectType;
+    let shown = |x: f32, y: f32| grid.is_none_or(|g| g.near(x, y, SEEN));
+    let mut givers = Vec::new();
+    let mut destinations = Vec::new();
+    let mut notes = Vec::new();
+    let Some(area) = area else {
+        return (givers, destinations, notes);
+    };
+    let object = |id: u32, names: &mut HashMap<String, String>| {
+        let o = w.get(id)?;
+        Some(MapObject {
+            name: object_name(w, o, install, talks, names),
+            x: o.position[0],
+            y: o.position[1],
+            visible: shown(o.position[0], o.position[1]),
+        })
+    };
+    let mut ids = w.ids();
+    ids.sort_unstable();
+    if plot_assist {
+        for &id in &ids {
+            let Some(o) = w.get(id) else { continue };
+            if matches!(o.kind, ObjectType::Creature | ObjectType::Placeable)
+                && o.area == area
+                && o.is_active()
+                && o.state.get("plot_giver").copied().unwrap_or(0) != 0
+            {
+                givers.extend(object(id, names));
+            }
+        }
+        for (tag, guids) in &w.interface.plot_destinations {
+            let (mut tooltip, mut active) = (String::new(), false);
+            for (i, guid) in guids.iter().enumerate() {
+                let Some(plot) = crate::plots::plot(install, guid) else {
+                    continue;
+                };
+                let name = talks.string(plot.name).unwrap_or_default();
+                if i == 0 {
+                    tooltip = name.clone();
+                }
+                if !w.journal.marked.is_empty() && plot.resref.eq_ignore_ascii_case(&w.journal.marked) {
+                    tooltip = name;
+                    active = true;
+                }
+            }
+            for id in w.tagged(tag) {
+                if w.get(id).is_some_and(|o| o.area == area && o.is_active())
+                    && let Some(object) = object(id, names)
+                {
+                    destinations.push(DestinationView {
+                        object,
+                        tooltip: tooltip.clone(),
+                        active,
+                    });
+                }
+            }
+        }
+    }
+    for &id in &ids {
+        let Some(o) = w.get(id) else { continue };
+        let Some(note) = crate::fog::map_note_of(o).filter(|n| n.enabled && o.kind == ObjectType::Waypoint) else {
+            continue;
+        };
+        if o.area != area {
+            continue;
+        }
+        // The Icon column of waypointtypes (table 106); a type with none draws nothing.
+        let icon = install
+            .worksheet_cell(106, note.kind, "Icon")
+            .ok()
+            .and_then(|c| c.text().map(str::to_owned))
+            .unwrap_or_default();
+        let text = talks.string(note.text).unwrap_or_default();
+        notes.push(NoteView {
+            at: MapObject {
+                name: format!("{text}|{icon}"),
+                x: o.position[0],
+                y: o.position[1],
+                visible: shown(o.position[0], o.position[1]),
+            },
+            text,
+            icon,
+        });
+    }
+    (givers, destinations, notes)
 }
 
 /// The world map's messages: a click on a pin travels (`GameModeController.AreaTransition <area> <pin>`: the script world is asked

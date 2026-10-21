@@ -59,6 +59,7 @@ fn read(install: &daolib_sys::Index) -> HashMap<String, Arc<PlotData>> {
                     reward: f.reward,
                     journal: f.journal,
                     ends_plot: f.ends_plot,
+                    assists: f.assists.clone(),
                 })
                 .collect(),
         });

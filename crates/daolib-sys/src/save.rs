@@ -297,6 +297,9 @@ pub struct Quickslot {
 /// A creature: the hero (`CRP1`), a party pool member (`CRL1`) or one an area keeps (`CRE1`).
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SavedCreature {
+    /// SavegameIsPlotGiver (16455): SetPlotGiver's flag, which the map points to.
+    #[serde(default)]
+    pub plot_giver: bool,
     pub id: u32,
     pub template: String,
     pub tag: String,
@@ -387,6 +390,7 @@ fn creature(c: &Gff4Node) -> SavedCreature {
     };
     let appearance = c.child(l::SAVEGAME_APPEARANCE);
     SavedCreature {
+        plot_giver: flag(c, l::SAVEGAME_IS_PLOT_GIVER),
         id: c.int(l::OBJECT_ID).unwrap_or(0) as u32,
         template: c.string(l::TEMPLATE_RES_REF).unwrap_or_default(),
         tag: c.string(l::SAVEGAME_OBJECT_TAG).unwrap_or_default(),
@@ -481,6 +485,9 @@ fn creature(c: &Gff4Node) -> SavedCreature {
 /// A placeable (`PLC1`).
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SavedPlaceable {
+    /// SavegameIsPlotGiver (16455).
+    #[serde(default)]
+    pub plot_giver: bool,
     pub id: u32,
     pub template: String,
     pub tag: String,
@@ -532,6 +539,10 @@ pub struct SavedWaypoint {
     pub position: [f32; 3],
     pub orientation: [f32; 4],
     pub active: bool,
+    /// Its map note (SavegameWaypointMapNote 16710 and its enabled, type and text: 16711, 16713, 16714), none where
+    /// it has none (16710 zero).
+    #[serde(default)]
+    pub map_note: Option<crate::MapNote>,
 }
 
 /// An area the save keeps (`ARE1`): the objects in it as they were left.
@@ -550,6 +561,10 @@ pub struct SavedArea {
     pub aoes: usize,
     pub stores: usize,
     pub sounds: usize,
+    /// SavegameAreaMap (16016): the explored grid, `W * H / 8 + 1` bytes, bit `y * W + x` (LSB first) of the cell in row y
+    /// and column x of the 6 m cells over the area's map rectangle (exe 0x007C9620, 0x007C9580).
+    #[serde(default)]
+    pub explored: Vec<u8>,
 }
 
 fn area(a: &Gff4Node) -> SavedArea {
@@ -560,6 +575,7 @@ fn area(a: &Gff4Node) -> SavedArea {
             .list(l::SAVEGAME_AREA_PLACEABLES)
             .iter()
             .map(|p| SavedPlaceable {
+                plot_giver: flag(p, l::SAVEGAME_IS_PLOT_GIVER),
                 id: p.int(l::OBJECT_ID).unwrap_or(0) as u32,
                 template: p.string(l::TEMPLATE_RES_REF).unwrap_or_default(),
                 tag: p.string(l::SAVEGAME_OBJECT_TAG).unwrap_or_default(),
@@ -612,9 +628,15 @@ fn area(a: &Gff4Node) -> SavedArea {
                 position: vec3(w, l::POSITION),
                 orientation: quat(w, l::ORIENTATION),
                 active: flag(w, l::SAVEGAME_OBJECT_ACTIVE),
+                map_note: flag(w, l::SAVEGAME_WAYPOINT_MAP_NOTE).then(|| crate::MapNote {
+                    enabled: flag(w, l::SAVEGAME_WAYPOINT_MAP_NOTE_ENABLED),
+                    kind: int(w, l::SAVEGAME_WAYPOINT_MAP_NOTE_TYPE),
+                    text: w.strref(l::SAVEGAME_WAYPOINT_MAP_NOTE_LOC_TEXT).unwrap_or(u32::MAX),
+                }),
             })
             .collect(),
         rooms_viewed: a.numbers(l::SAVEGAME_AREA_ROOMS_VIEWED),
+        explored: a.bytes(l::SAVEGAME_AREA_MAP),
         effects: effects(a),
         vars: vars(a),
         aoes: a.list(l::SAVEGAME_AREA_AOES).len(),
@@ -692,6 +714,10 @@ pub struct SavedCampaign {
     pub world_map_gui: i32,
     #[serde(default)]
     pub world_map_pins: Vec<(String, String, i32)>,
+    /// The journal's plot destinations (SavegameJournalPlotDestinationList 16513): each object tag the map points to, and
+    /// the GUIDs of the plots naming it (16514, 16515).
+    #[serde(default)]
+    pub plot_destinations: Vec<(String, Vec<String>)>,
 }
 
 fn quests(j: &Gff4Node, label: u32) -> Vec<SavedQuest> {
@@ -839,6 +865,20 @@ impl Save {
             journal_completed: journal
                 .as_ref()
                 .map(|j| quests(j, l::SAVEGAME_JOURNAL_COMPLETE_LIST))
+                .unwrap_or_default(),
+            plot_destinations: journal
+                .as_ref()
+                .map(|j| {
+                    j.list(l::SAVEGAME_JOURNAL_PLOT_DESTINATION_LIST)
+                        .iter()
+                        .map(|d| {
+                            (
+                                d.string(l::SAVEGAME_JOURNAL_PLOT_DESTINATION_TAG).unwrap_or_default(),
+                                d.strings(l::SAVEGAME_JOURNAL_PLOT_DESTINATION_GUID_LIST),
+                            )
+                        })
+                        .collect()
+                })
                 .unwrap_or_default(),
             plot_actions: actions
                 .as_ref()

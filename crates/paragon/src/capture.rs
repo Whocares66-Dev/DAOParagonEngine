@@ -202,6 +202,7 @@ fn creature_of(world: &World, id: u32, hero: bool) -> Option<SavedCreature> {
     let mut abilities: Vec<i32> = o.abilities.iter().copied().collect();
     abilities.sort_unstable();
     Some(SavedCreature {
+        plot_giver: state("plot_giver").unwrap_or(0) != 0,
         id,
         template: o.resref.clone(),
         tag: o.tag.clone(),
@@ -285,6 +286,7 @@ fn creature_of(world: &World, id: u32, hero: bool) -> Option<SavedCreature> {
 fn placeable_of(world: &World, id: u32, o: &Object) -> SavedPlaceable {
     let state = |k: &str| o.state.get(k).copied();
     SavedPlaceable {
+        plot_giver: state("plot_giver").unwrap_or(0) != 0,
         id,
         template: o.resref.clone(),
         tag: o.tag.clone(),
@@ -329,6 +331,8 @@ pub(crate) fn area_of(world: &World, area: u32, outlines: &dyn Fn(u32) -> Vec<f3
         id: area,
         vars: vars_of(&a.locals),
         effects: effects_of(&a.effects, world.now),
+        // What the party has explored (SavegameAreaMap), as the fog keeps it.
+        explored: world.interface.explored.get(&a.tag.to_ascii_lowercase()).cloned().unwrap_or_default(),
         ..SavedArea::default()
     };
     let mut ids = world.ids();
@@ -358,6 +362,7 @@ pub(crate) fn area_of(world: &World, area: u32, outlines: &dyn Fn(u32) -> Vec<f3
                 position: o.position,
                 orientation: quaternion(o.facing),
                 active: o.active,
+                map_note: crate::fog::map_note_of(o),
             }),
             _ => {}
         }
@@ -456,6 +461,7 @@ pub fn capture(
             wm.maps.get(&wm.primary).map(|m| m.tag.clone()).unwrap_or_default()
         },
         world_map_gui: world.interface.world_map.gui_status,
+        plot_destinations: world.interface.plot_destinations.clone(),
         // Every pin by its map's tag and its own, with its status.
         world_map_pins: {
             let wm = &world.interface.world_map;

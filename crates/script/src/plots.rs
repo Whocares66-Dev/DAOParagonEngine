@@ -61,6 +61,8 @@ pub struct PlotFlagData {
     pub journal: u32,
     /// Whether setting it ends the plot (its quest is done).
     pub ends_plot: bool,
+    /// Its PlotAssistList (13019): the tags of the objects the map points to, with whether reaching one advances the plot.
+    pub assists: Vec<(String, bool)>,
 }
 
 impl PlotData {
@@ -121,6 +123,7 @@ impl Functions<'_> {
     pub fn set_plot_flag(&mut self, plot: &str, flag: i32, value: bool, owner: u32, call_script: bool) {
         let (data, key, mut words) = self.words(plot);
         let defined = flag >= FIRST_DEFINED;
+        let assists = data.as_ref().and_then(|d| d.flag(flag)).map(|f| f.assists.clone());
         if let Some(data) = data.filter(|_| defined || call_script) {
             let old = stored(&words, flag);
             self.ask_plot(&data, SET_PLOT, flag, value.into(), old, owner);
@@ -131,6 +134,26 @@ impl Functions<'_> {
         self.world.set_plot_words(&key, words);
         if value {
             self.journal_flag(&key, flag);
+            // The flag set TRUE gives the journal its plot destinations (0x0075FA9B to 0x0075FB59): each tag of its
+            // assists is added with the plot's GUID, or taken away where reaching it advances the plot.
+            for (tag, advances) in assists.into_iter().flatten() {
+                let list = &mut self.world.interface.plot_destinations;
+                let at = list.iter().position(|(t, _)| t.eq_ignore_ascii_case(&tag));
+                if advances {
+                    if let Some(at) = at {
+                        list[at].1.retain(|g| *g != key);
+                        if list[at].1.is_empty() {
+                            list.remove(at);
+                        }
+                    }
+                } else {
+                    match at {
+                        Some(at) if !list[at].1.contains(&key) => list[at].1.push(key.clone()),
+                        Some(_) => {}
+                        None => list.push((tag, vec![key.clone()])),
+                    }
+                }
+            }
         }
     }
 
@@ -302,6 +325,7 @@ mod tests {
                         reward: 9,
                         journal: u32::MAX,
                         ends_plot: false,
+                        assists: Vec::new(),
                     }],
                 })
             })

@@ -233,6 +233,7 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
             ("rank", c.rank),
             ("race", c.race),
             ("plot", c.plot.into()),
+            ("plot_giver", c.plot_giver.into()),
             ("interactive", c.interactive.into()),
             ("can_be_tracked", c.trackable.into()),
             ("stealth", c.stealth),
@@ -310,6 +311,7 @@ pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
         o.facing = facing_of(p.orientation);
         o.state.insert(paragon_script::PLACEABLE_STATE, p.state.max(0));
         o.state.insert("plot", p.plot.into());
+        o.state.insert("plot_giver", p.plot_giver.into());
         o.state.insert("team", p.team);
         o.state.insert("interactive", p.useable.into());
         set_vars(&mut o.locals, &p.vars);
@@ -339,6 +341,7 @@ pub fn apply_saved(f: &mut Functions<'_>, id: u32, saved: &SavedObject) {
         SavedObject::Waypoint(w) => {
             if let Some(o) = f.world.get_mut(id) {
                 o.active = w.active;
+                crate::fog::set_map_note(o, w.map_note);
             }
         }
     }
@@ -396,6 +399,7 @@ pub fn world_from_save(game: &std::path::Path, install: &daolib_sys::Index, save
         save.campaign.world_map_gui,
         &save.campaign.world_map_pins,
     );
+    world.interface.plot_destinations = save.campaign.plot_destinations.clone();
     world.plot_actions.enabled = save.campaign.plot_actions_enabled;
     for [id, state, count, _updated] in &save.campaign.plot_actions {
         world.plot_actions.states.insert(*id, *state);
@@ -575,6 +579,7 @@ pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea) {
             state: 0,
             useable: true,
             rooms: (-1, -1),
+            map_note: None,
             saved: Some(SavedObject::Creature(Box::new(c.clone()))),
         })
         .collect();
@@ -607,6 +612,7 @@ pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea) {
                         .total_cmp(&b.at.distance(Vec3::from_array(p.position)))
                 })
                 .map_or((-1, -1), |f| f.rooms),
+            map_note: None,
             saved: Some(SavedObject::Placeable(Box::new(p.clone()))),
         })
         .collect();

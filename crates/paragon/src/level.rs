@@ -3203,6 +3203,7 @@ pub fn draw_made(
                         state: 0,
                         useable: true,
                         rooms: (-1, -1),
+                        map_note: None,
                         saved: None,
                     },
                     creature,
@@ -3411,6 +3412,7 @@ pub fn draw_figures(
             state: 0,
             useable: true,
             rooms: (-1, -1),
+            map_note: None,
             saved: None,
         };
         let (entity, built) = d.draw_creature_into(entity, &placed, None);
@@ -3442,6 +3444,7 @@ pub fn draw_figures(
             state: 0,
             useable: true,
             rooms: (-1, -1),
+            map_note: None,
             saved: None,
         };
         let (entity, built) = d.draw_creature_into(entity, &placed, paper.look.as_ref());
@@ -3890,6 +3893,8 @@ pub fn spawn_area(
         if let Some(o) = world.0.get_mut(id) {
             o.active = wp.active;
             o.facing = wp.turn.to_euler(EulerRot::ZYX).0.to_degrees();
+            // Its map note, which the area map shows while it is enabled (CCWayPoint load, exe 0x007C4522).
+            crate::fog::set_map_note(o, wp.map_note);
         }
         if let Some(saved) = &wp.saved {
             crate::scripting::with_install_data(&mut world.0, &install.0, |f| {

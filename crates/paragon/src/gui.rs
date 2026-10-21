@@ -1543,14 +1543,25 @@ fn drive(
         }
         // The area map's batch of creatures, as the engine pushes it (`SharedMap.Batch*`), then the movie's update.
         if matches!(movie.name.as_str(), "minimap" | "map") && movie.elapsed > 0.5 {
-            let (ids, positions, flags) = {
+            let (ids, positions, flags, fogged) = {
                 let t = tree.0.lock().unwrap();
                 (
                     t.mapview.ids.clone(),
                     t.mapview.positions.clone(),
                     t.mapview.flags.clone(),
+                    t.mapview.fogged,
                 )
             };
+            // The area map's fog: the clip for `mapmask` holds the picture through the explored ground (gui_map.rs, fog.rs), shown
+            // as it is, in the place of the three layers' `alpha` and `erase` blends, which Ruffle does not make of them what the
+            // game's Scaleform does: that clip is drawn normally and the two copies of the picture are hidden.
+            if movie.name == "map" && fogged {
+                let map = "Map.cm_MapContainer.Map_mc";
+                gui.set_variable(&format!("{map}.MapMask_mc.blendMode"), ExternalValue::String("normal".into()));
+                for clip in ["MapImage_mc", "MapImageAlpha_mc"] {
+                    gui.set_variable(&format!("{map}.{clip}._visible"), ExternalValue::Bool(false));
+                }
+            }
             let list = |v: Vec<f64>| ExternalValue::List(v.into_iter().map(ExternalValue::Number).collect());
             gui.set_variable(
                 "SharedLibrary.SharedMap.BatchCreatureIDs",

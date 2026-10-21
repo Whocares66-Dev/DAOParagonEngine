@@ -35,6 +35,8 @@ pub struct Placed {
     pub useable: bool,
     /// A placeable's RoomIDs, the rooms it stands between (a door's two sides), -1 for none (rooms.rs).
     pub rooms: (i32, i32),
+    /// A waypoint's map note as the area places it (HasMapNote and the rest); none for the others.
+    pub map_note: Option<daolib_sys::MapNote>,
     /// What the save it was restored from kept of it (savegame.rs); none for an object of the file.
     pub saved: Option<crate::savegame::SavedObject>,
 }
@@ -125,6 +127,7 @@ impl From<&daolib_sys::AreaObject> for Placed {
             state: o.state,
             useable: o.useable,
             rooms: o.rooms,
+            map_note: o.map_note,
             saved: None,
         }
     }
@@ -222,6 +225,8 @@ pub fn template_script(install: &Index, template: &str) -> Option<TemplateScript
         ("team", "TeamId"),
         ("rank", "Rank"),
         ("plot", "Plot"),
+        // SetPlotGiver's flag from the template (exe +0x25A), which the area map points to.
+        ("plot_giver", "IsPlotGiver"),
         // A placeable's health and its maximum (+0x66C, +0x670; `Placeable_HandleSpawned` raises the maximum of one
         // with 1.1 or less from placeable_types): the template's, so that IsDead (health at or below 0) is not true of
         // every placeable at spawn (inferred: the .utp's field names are the loader's).

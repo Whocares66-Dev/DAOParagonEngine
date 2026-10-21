@@ -243,6 +243,7 @@ struct dl_plot
     struct Flag
     {
         std::string name, areaLocationTag, offerId;
+        std::vector<std::string> assistTags; // PlotAssistList's tags (13020), in the file's order
     };
     std::string resref, guid, script, journalImage, parent, parentGuid;
     std::vector<Flag> flags; // the flags' text in UTF-8, by index
@@ -2587,6 +2588,19 @@ extern "C"
         return 1;
     }
 
+    int dl_area_waypoint_note(const dl_area *area, uint32_t at, int32_t *has, uint32_t *text, int32_t *type,
+                              int32_t *enabled)
+    {
+        if (at >= area->area.waypoints.size())
+            return 0;
+        const auto &w = area->area.waypoints[at];
+        *has = w.hasMapNote ? 1 : 0;
+        *text = w.mapNote;
+        *type = w.mapNoteType;
+        *enabled = w.mapNoteEnabled ? 1 : 0;
+        return 1;
+    }
+
     int dl_area_object_team(const dl_area *area, uint32_t kind, uint32_t at, int32_t *team, int32_t *rank)
     {
         if (kind == 0 && at < area->area.creatures.size())
@@ -3487,7 +3501,12 @@ extern "C"
             out->parent = Utf8(p.parent);
             out->parentGuid = Utf8(p.parentGuid);
             for (const auto &flag : p.flags)
-                out->flags.push_back({Utf8(flag.name), Utf8(flag.areaLocationTag), Utf8(flag.offerId)});
+            {
+                dl_plot::Flag text{Utf8(flag.name), Utf8(flag.areaLocationTag), Utf8(flag.offerId), {}};
+                for (const auto &assist : flag.assists)
+                    text.assistTags.push_back(Utf8(assist.tag));
+                out->flags.push_back(std::move(text));
+            }
             return out.release();
         });
     }
@@ -3574,6 +3593,20 @@ extern "C"
         *area_location_tag = text.areaLocationTag.c_str();
         *offer_id = text.offerId.c_str();
         return flag.id;
+    }
+
+    uint32_t dl_plot_flag_assist_count(const dl_plot *plot, uint32_t at)
+    {
+        return at < plot->plot.flags.size() ? static_cast<uint32_t>(plot->plot.flags[at].assists.size()) : 0;
+    }
+
+    int dl_plot_flag_assist(const dl_plot *plot, uint32_t at, uint32_t assist, const char **tag, uint8_t *advances)
+    {
+        if (at >= plot->plot.flags.size() || assist >= plot->plot.flags[at].assists.size())
+            return 0;
+        *tag = plot->flags[at].assistTags[assist].c_str();
+        *advances = plot->plot.flags[at].assists[assist].advancesPlot;
+        return 1;
     }
 
     dl_cube *dl_cube_decode(const uint8_t *data, size_t len)

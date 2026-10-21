@@ -671,7 +671,19 @@ impl Tree {
                 ["CameraPivotPositionY"] => Some(self.mapview.pivot.1.to_string()),
                 _ => None,
             },
-            "MapNoteList" => Some(String::new()),
+            // The waypoints' map notes, which the area map pins (the notice is the list's digest).
+            "MapNoteList" => match rest {
+                ["MapNotes"] => Some(self.mapview.digest(self.mapview.notes.iter().map(|n| &n.at))),
+                ["MapNotes", n, tail @ ..] => {
+                    let note = self.mapview.notes.get(n.parse::<usize>().ok()?)?;
+                    match tail {
+                        ["MapNote"] => Some(note.text.clone()),
+                        ["Icon"] => Some(note.icon.clone()),
+                        _ => note.at.field(tail),
+                    }
+                }
+                _ => Some(String::new()),
+            },
             "Objects" => match rest {
                 [id, tail @ ..] => {
                     let id: u32 = id.parse().ok()?;
@@ -1041,8 +1053,22 @@ impl Tree {
                     _ => None,
                 }
             }
-            // The conversation history, the plot givers and destinations (the area map's pins): none kept yet.
-            ["Conversations"] | ["PlotGivers"] | ["PlotDestinations"] => Some(String::new()),
+            // The conversation history: none kept yet.
+            ["Conversations"] => Some(String::new()),
+            // The area map's plot givers and destinations (the list's notice is its digest; each member's path is read by the
+            // movie as `SharedMap` reads it: a destination's name and place through its `Object`).
+            ["PlotGivers"] => Some(self.mapview.digest(self.mapview.givers.iter())),
+            ["PlotGivers", n, tail @ ..] => self.mapview.givers.get(n.parse::<usize>().ok()?)?.field(tail),
+            ["PlotDestinations"] => Some(self.mapview.digest(self.mapview.destinations.iter().map(|d| &d.object))),
+            ["PlotDestinations", n, tail @ ..] => {
+                let d = self.mapview.destinations.get(n.parse::<usize>().ok()?)?;
+                match tail {
+                    ["Object", rest @ ..] => d.object.field(rest),
+                    ["Tooltip"] => Some(d.tooltip.clone()),
+                    ["ActiveQuest"] => Some(u8::from(d.active).to_string()),
+                    _ => None,
+                }
+            }
             _ => None,
         }
     }
@@ -1052,11 +1078,11 @@ impl Tree {
         if path == "WorldMap.PrimaryMap.Locations" {
             return self.worldmap.pins.len();
         }
-        if matches!(
-            path,
-            "Journal.PlotGivers" | "Journal.PlotDestinations" | "MapNoteList.MapNotes"
-        ) {
-            return 0;
+        match path {
+            "Journal.PlotGivers" => return self.mapview.givers.len(),
+            "Journal.PlotDestinations" => return self.mapview.destinations.len(),
+            "MapNoteList.MapNotes" => return self.mapview.notes.len(),
+            _ => {}
         }
         if let Some(rest) = path.strip_prefix("Journal.") {
             let parts: Vec<&str> = rest.split('.').collect();

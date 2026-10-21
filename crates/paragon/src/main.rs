@@ -22,6 +22,7 @@ mod dialogue;
 mod dof;
 mod doors;
 mod face;
+mod fog;
 mod follow;
 mod frame;
 mod gamesound;

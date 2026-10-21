@@ -456,6 +456,9 @@ extern "C"
     int dl_area_placeable_useable(const dl_area *area, uint32_t at, int32_t *out); // its Useable (the instance's)
     int dl_area_placeable_rooms(const dl_area *area, uint32_t at, int32_t out[2]); // its RoomIDs, -1 for none
     // A creature's or placeable's (kind 0 or 1) own TeamId and Rank, which the area sets over its template's.
+    // A waypoint's map note (HasMapNote, the note's string reference, MapNoteType, MapNoteEnabled).
+    int dl_area_waypoint_note(const dl_area *area, uint32_t at, int32_t *has, uint32_t *text, int32_t *type,
+                              int32_t *enabled);
     int dl_area_object_team(const dl_area *area, uint32_t kind, uint32_t at, int32_t *team, int32_t *rank);
     // A trigger's kind (3 reverb, 4 sounds, 5 script; -1 for one placed from a template), its
     // region's script, and its outline's corners (from its place, not turned).
@@ -736,6 +739,10 @@ extern "C"
     int32_t dl_plot_entry_type(const dl_plot *plot);
     uint8_t dl_plot_allow_pausing(const dl_plot *plot);
     uint32_t dl_plot_flag_count(const dl_plot *plot);
+    // A flag's PlotAssistList (13019): how many, and the tag of one (PlotAssistTag 13020) with its PlotAssistAdvancesPlot
+    // (13021) as the file has it (255 for set); the marks the map points to.
+    uint32_t dl_plot_flag_assist_count(const dl_plot *plot, uint32_t at);
+    int dl_plot_flag_assist(const dl_plot *plot, uint32_t at, uint32_t assist, const char **tag, uint8_t *advances);
     // The flag at `at`, in the file's order: its number, returned (-1 where there is none), and
     // its fields; ends_plot and multi_reward as the file has them (255 for set).
     int32_t dl_plot_flag(const dl_plot *plot, uint32_t at, const char **name, int32_t *reward, uint32_t *journal,

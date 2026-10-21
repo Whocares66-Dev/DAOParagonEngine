@@ -595,6 +595,14 @@ pub mod ffi {
         pub fn dl_plot_entry_type(plot: *const Plot) -> i32;
         pub fn dl_plot_allow_pausing(plot: *const Plot) -> u8;
         pub fn dl_plot_flag_count(plot: *const Plot) -> u32;
+        pub fn dl_plot_flag_assist_count(plot: *const Plot, at: u32) -> u32;
+        pub fn dl_plot_flag_assist(
+            plot: *const Plot,
+            at: u32,
+            assist: u32,
+            tag: *mut *const c_char,
+            advances: *mut u8,
+        ) -> i32;
         pub fn dl_plot_flag(
             plot: *const Plot,
             at: u32,
@@ -702,6 +710,14 @@ pub mod ffi {
         pub fn dl_area_placeable_state(area: *const Area, at: u32, out: *mut i32) -> i32;
         pub fn dl_area_placeable_useable(area: *const Area, at: u32, out: *mut i32) -> i32;
         pub fn dl_area_placeable_rooms(area: *const Area, at: u32, out: *mut i32) -> i32;
+        pub fn dl_area_waypoint_note(
+            area: *const Area,
+            at: u32,
+            has: *mut i32,
+            text: *mut u32,
+            kind: *mut i32,
+            enabled: *mut i32,
+        ) -> i32;
         pub fn dl_area_object_team(area: *const Area, kind: u32, at: u32, team: *mut i32, rank: *mut i32) -> i32;
         pub fn dl_gff3_float(gff: *const Gff3, path: *const c_char, out: *mut f64) -> i32;
         pub fn dl_gff3_struct_id(gff: *const Gff3, path: *const c_char, out: *mut u32) -> i32;
@@ -3205,6 +3221,9 @@ pub struct PlotFlag {
     pub multi_reward: bool,
     pub area_location_tag: String,
     pub offer_id: String,
+    /// Its PlotAssistList (13019): the tags of the objects the map points to, each with whether reaching it advances
+    /// the plot (the engine removes such a destination as the flag is set, adds the others).
+    pub assists: Vec<(String, bool)>,
 }
 
 impl PlotFlag {
@@ -3275,6 +3294,13 @@ impl Plot {
                     multi_reward: multi != 0,
                     area_location_tag: text(tag),
                     offer_id: text(offer),
+                    assists: (0..unsafe { ffi::dl_plot_flag_assist_count(raw, at) })
+                        .filter_map(|i| {
+                            let (mut tag, mut advances): (*const c_char, u8) = (std::ptr::null(), 0);
+                            (unsafe { ffi::dl_plot_flag_assist(raw, at, i, &mut tag, &mut advances) } != 0)
+                                .then(|| (text(tag), advances != 0))
+                        })
+                        .collect(),
                 }
             })
             .collect();
@@ -3552,6 +3578,19 @@ pub struct AreaObject {
     /// A creature's or placeable's own TeamId and Rank, which the area sets over its template's;
     /// None for the other kinds.
     pub team: Option<(i32, i32)>,
+    /// A waypoint's map note (HasMapNote, MapNoteEnabled, MapNoteType, the note's string reference); none for the other
+    /// kinds and for a waypoint with no note.
+    pub map_note: Option<MapNote>,
+}
+
+/// A waypoint's map note, as its area places it (core's area::Waypoint).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct MapNote {
+    pub enabled: bool,
+    /// A row of waypointtypes (table 106): its Icon is the pin's picture.
+    pub kind: i32,
+    /// The note's text, a string reference (u32::MAX for none).
+    pub text: u32,
 }
 
 /// An area (`.are`), as core's area::AreaOf reads it: its level's layout, its row of
@@ -3658,6 +3697,16 @@ impl Area {
                             useable: useable != 0,
                             rooms: (rooms[0], rooms[1]),
                             team,
+                            map_note: (kind == 2).then(|| {
+                                let (mut has, mut text, mut note, mut enabled) = (0i32, u32::MAX, 0i32, 0i32);
+                                unsafe { ffi::dl_area_waypoint_note(raw, i, &mut has, &mut text, &mut note, &mut enabled) };
+                                (has != 0).then_some(MapNote {
+                                    enabled: enabled != 0,
+                                    kind: note,
+                                    text,
+                                })
+                            })
+                            .flatten(),
                         }
                     })
                 })
