@@ -22,6 +22,8 @@ mod dialogue;
 mod dof;
 mod doors;
 mod face;
+// The explored grid is kept and saved without the interface too; its mask and counts are the map movie's.
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
 mod fog;
 mod follow;
 mod frame;
