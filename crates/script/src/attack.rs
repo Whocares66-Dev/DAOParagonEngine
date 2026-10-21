@@ -240,6 +240,139 @@ pub fn deathblow_impact(world: &mut World, attacker: u32, target: u32) {
     attack_impact(world, attacker, target, &swing);
 }
 
+/// syncdeathanimations (table 102) and its rows 1 to 23; the unsynchronized deaths (table 103).
+pub const TABLE_SYNC_DEATH: i32 = 102;
+const SYNC_DEATH_ROWS: i32 = 23;
+/// The positional rows of table 102 a script may name (CommandDeathBlow's type 19 to 23).
+const POSITIONAL_FIRST: i32 = 19;
+const POSITIONAL_LAST: i32 = 23;
+
+/// Whether a creature is humanoid as combat has it (`IsHumanoid`, `0x00666450`): its apr_base `CombatModelTree` contains
+/// "combat_humanoid" (not its ModelType, so genlocks and hurlocks are).
+pub fn combat_humanoid(f: &Functions<'_>, creature: u32) -> bool {
+    combat_humanoid_look(f, f.world.get(creature).map_or(0, |o| o.appearance))
+}
+
+/// [`combat_humanoid`] of an apr_base row.
+fn combat_humanoid_look(f: &Functions<'_>, appearance: i32) -> bool {
+    f.data
+        .and_then(|d| d.m2da_string(TABLE_APPEARANCE, "CombatModelTree", appearance, ""))
+        .is_some_and(|tree| tree.contains("combat_humanoid"))
+}
+
+/// The row of table 102 a deathblow plays (the start handler `0x00745E10`, read by lib-agent-2, cbt-db; the pseudo-code there): a
+/// non-zero `kind` from the script is the row itself; otherwise an exact match of `Partsbased`, `PiercingType`, `Position`,
+/// `Appearance` and `WeaponWield`, then `rand() % n` among the n rows that match (called only for n > 1). 0 where there is no
+/// row (a weapon whose PiercingType is neither 1 blade nor 2 blunt, a target that takes none, no match): the attacker then plays
+/// animation 107 and the target dies the plain table-103 row 1 death.
+/// - `Partsbased` is 1 with the gore option on (`gore`: its byte, `0x00838210`, is not identified; the game's default is on) and a
+///   non-empty `Neck_Model` in the target's apr_base row.
+/// - `PiercingType` is the main-hand weapon's, table 6: 1 gives 1, 2 gives 0.
+/// - A target that is not combat-humanoid is read by apr_base `ValidDeathBlows`: below 0 none, 0 Appearance 0, 1 Appearance 1, 2
+///   Appearance 1 with a Position of 1 to 5 (`0x006A3780`: which of the large creature's spots the attacker is at, its tables 118 to 122
+///   not read here, so 1).
+/// - `WeaponWield` is the attacker's weapon style, 0 when Position is not 0.
+/// - `target_look` is the host's apr_base row for a target the world has none for.
+/// - `standin` is the host's (piercing, style) for a creature whose weapons the script world does not hold.
+pub fn deathblow_row(
+    f: &Functions<'_>,
+    attacker: u32,
+    target: u32,
+    kind: i32,
+    gore: bool,
+    standin: Option<(i32, i32)>,
+    target_look: Option<i32>,
+    rand: &mut dyn FnMut() -> u32,
+) -> (i32, String) {
+    let Some(data) = f.data else {
+        return (0, "no data".into());
+    };
+    if kind != 0 {
+        return (kind, "the script's row".into());
+    }
+    // The target's apr_base row: the script world's, else the host's (a template with no Appearance field leaves the world's at 0).
+    let appearance = f
+        .world
+        .get(target)
+        .map(|o| o.appearance)
+        .filter(|a| *a != 0)
+        .or(target_look)
+        .unwrap_or(0);
+    let neck = data
+        .m2da_string(TABLE_APPEARANCE, "Neck_Model", appearance, "")
+        .is_some_and(|n| !n.is_empty());
+    let partsbased = i32::from(gore && neck);
+    let piercing = match f.main_hand_piercing(attacker).or(standin.map(|s| s.0)) {
+        Some(2) => 0,
+        Some(1) => 1,
+        other => return (0, format!("main-hand PiercingType {other:?}")),
+    };
+    let (mut position, mut look) = (0, 0);
+    if !combat_humanoid_look(f, appearance) {
+        match data
+            .m2da_int(TABLE_APPEARANCE, "ValidDeathBlows", appearance, "")
+            .unwrap_or(-1)
+        {
+            v if v < 0 => {
+                let tree = data.m2da_string(TABLE_APPEARANCE, "CombatModelTree", appearance, "");
+                return (
+                    0,
+                    format!("ValidDeathBlows {v} (appearance {appearance}, combat tree {tree:?})"),
+                );
+            }
+            2 => {
+                look = 1;
+                position = 1;
+            }
+            v => look = v,
+        }
+    }
+    let style = match (f.weapon_style(attacker), standin) {
+        (0, Some((_, wield))) => wield,
+        (style, _) => style,
+    };
+    let wield = if position == 0 { style } else { 0 };
+    let int = |column: &str, row: i32| data.m2da_int(TABLE_SYNC_DEATH, column, row, "").unwrap_or(0);
+    let matches: Vec<i32> = (1..=SYNC_DEATH_ROWS)
+        .filter(|&r| {
+            int("Partsbased", r) == partsbased
+                && int("PiercingType", r) == piercing
+                && int("Position", r) == position
+                && int("Appearance", r) == look
+                && int("WeaponWield", r) == wield
+        })
+        .collect();
+    let key = format!(
+        "Partsbased {partsbased} PiercingType {piercing} Position {position} Appearance {look} WeaponWield {wield}: {} rows",
+        matches.len()
+    );
+    let row = match matches.len() {
+        0 => 0,
+        1 => matches[0],
+        n => matches[rand() as usize % n],
+    };
+    (row, key)
+}
+
+/// Whether a script's deathblow type names one of the positional rows (19 to 23).
+pub fn positional_row(row: i32) -> bool {
+    (POSITIONAL_FIRST..=POSITIONAL_LAST).contains(&row)
+}
+
+/// Where a deathblow's attacker is placed: on the line from the target to it, at both personal spaces and 1.2 m from the target
+/// (sub-action 37's placement record, `0x007A5A30`, over 0.15 s; the target is neither moved nor turned). A large creature's
+/// own spots (tables 118 to 122: the Broodmother, the High Dragon) are not read here.
+pub fn deathblow_spot(f: &Functions<'_>, attacker: u32, target: u32) -> Option<[f32; 2]> {
+    let (a, t) = (f.world.get(attacker)?, f.world.get(target)?);
+    let (dx, dy) = (a.position[0] - t.position[0], a.position[1] - t.position[1]);
+    let d = dx.hypot(dy);
+    if d < 1e-4 {
+        return None;
+    }
+    let want = reach(f, attacker, target);
+    Some([t.position[0] + dx / d * want, t.position[1] + dy / d * want])
+}
+
 impl Functions<'_> {
     fn pop_attack_effect(&mut self, m: &mut Machine) -> Result<EffectData, String> {
         match m.pop()? {

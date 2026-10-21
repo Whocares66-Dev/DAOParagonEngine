@@ -344,6 +344,19 @@ impl World {
         }
     }
 
+    /// Gives an object a command at the front of its queue, as the engine's own `QueueNewCommand` with addToFront set does (the
+    /// evade's `0x0073D150`); the caller clears first where the add behaviour says so.
+    pub fn add_command_front(&mut self, object: u32, mut command: CommandData) -> bool {
+        command.id = self.next_command_id();
+        match self.get_mut(object) {
+            Some(o) => {
+                o.commands.push_front(command);
+                true
+            }
+            None => false,
+        }
+    }
+
     /// Whether an object is doing nothing and has nothing queued.
     pub fn idle(&self, object: u32) -> bool {
         self.get(object)

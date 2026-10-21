@@ -47,8 +47,8 @@ pub use ability::{
 };
 pub use attack::{
     ATTACK_IMPACT, AttackRecord, COMMAND_PENDING, DEFAULT_PER_SPACE, Hand, MELEE_REACH, RESULT_DEATHBLOW, RESULT_MISS,
-    Swing, TARGET_DESTROYED, attack_impact, attack_pending, deathblow_impact, in_ranged_reach, in_striking_reach,
-    per_space, ranged_range, reach,
+    Swing, TARGET_DESTROYED, attack_impact, attack_pending, combat_humanoid, deathblow_impact, deathblow_row,
+    deathblow_spot, in_ranged_reach, in_striking_reach, per_space, positional_row, ranged_range, reach,
 };
 pub use chains::{ChainEntry, ability_chains};
 pub use combat::hostile_to;

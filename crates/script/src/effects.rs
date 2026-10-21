@@ -433,7 +433,9 @@ impl Functions<'_> {
             return;
         }
         if let Some(o) = self.world.get_mut(target) {
+            let id = e.id;
             o.effects.push(e);
+            self.world.effect_poses.push((target, id, true));
         }
     }
 
@@ -520,6 +522,7 @@ impl Functions<'_> {
         if let Some(o) = self.world.get_mut(holder) {
             o.effects.retain(|x| x.id != id);
         }
+        self.world.effect_poses.push((holder, id, false));
     }
 
     /// Takes off an object's effects a test picks, each with its REMOVE_EFFECT: never one the

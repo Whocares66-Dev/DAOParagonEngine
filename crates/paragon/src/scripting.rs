@@ -470,12 +470,13 @@ pub struct Performer {
     /// A swing of its own missed at this target and reached its reaction event: the target's evade is asked
     /// (`evade`).
     evade_for: Option<u32>,
-    /// The evade under way: its node and when it ends.
-    evading: Option<(AnimationNodeIndex, f32)>,
-    /// How it wields (table 102's WeaponWield: 1 one weapon, 2 two, 3 two-handed), for a deathblow's clips.
+    /// How it wields as its model was built (table 102's WeaponWield: 1 one weapon, 2 two, 3 two-handed): the stand-in for
+    /// a creature whose weapons the script world does not hold (spawned from a template, not equipped there).
     pub wield: i32,
     /// A deathblow it gives, under way (`deathblow`).
     blow: Option<Blow>,
+    /// The pose of an effect it stands under (`effect_poses`).
+    pose: Option<Pose>,
     /// A synchronized death it takes: its React clip playing, held from its commands until it ends.
     hold: Option<Hold>,
 }
@@ -488,6 +489,8 @@ struct Blow {
     impact_at: f32,
     impacted: bool,
     until: f32,
+    /// The slide to its place (sub-action 37's placement record, 0.15 s): from, to and when it began.
+    slide: Option<(Vec2, Vec2, f32)>,
 }
 
 /// A creature in the sync partner's clip: until it ends, and the loop it goes on to when it has died.
@@ -672,11 +675,13 @@ pub const EVADE_V2: i32 = 176;
 /// The angle within which a target must face its attacker to evade (0x006AAE20: 30 degrees).
 const EVADE_FACING: f32 = 30.0;
 
-/// How hard an override layer weighs against the clips it covers (it replaces the bones it keys; the
-/// graph blends by weights, so it is weighed over them), and how long it takes to rise and to fall.
-const OVERRIDE_WEIGHT: f32 = 4.0;
-const OVERRIDE_RISE: f32 = 0.12;
-const OVERRIDE_FALL: f32 = 0.35;
+/// An override layer (the hit's flinch, row 103) rises linearly from 0 to weight 1 over 0.20 s (blend rate 5.0, `0x00659300` to
+/// `0x00696B50`; lib-agent-2, layer2) and then holds the clip's pose on the bones it keys. No fade-out was found in the exe (the sampler
+/// `0x00549E30` gives W >= 1 the override alone): the layer is let go when the clip ends, its fall unresolved.
+const OVERRIDE_WEIGHT: f32 = 1.0;
+const OVERRIDE_RISE: f32 = 0.20;
+/// The equip overlay's (rows 108, 109) fall: a stand-in.
+const UPPER_FALL: f32 = 0.35;
 
 /// The animations the scripts asked a creature to play over what it does (`PlayAdditiveAnimation`,
 /// lib-agent-2 anim2-hits: the hit reaction, row 103, an override clip that keys only the body and
@@ -720,7 +725,12 @@ fn additive_animations(
                 }
             } else if let Some(active) = player.animation_mut(node) {
                 let rise = (t / OVERRIDE_RISE).min(1.0);
-                let fall = ((length - t) / OVERRIDE_FALL).min(1.0);
+                // The flinch holds to the clip's end; the equip overlay (`upper`) keeps its stand-in fall.
+                let fall = if slot == 0 {
+                    1.0
+                } else {
+                    ((length - t) / UPPER_FALL).min(1.0)
+                };
                 active.set_weight(OVERRIDE_WEIGHT * rise.min(fall));
             }
         }
@@ -728,22 +738,19 @@ fn additive_animations(
     // What was asked of a creature without clips for it is let go.
 }
 
-/// The target's evade on a miss (lib-agent-2, anim2hit 3, 0x006AAE20): the attacker's swing clip reached its event 2 with the
-/// blow a miss; a target that is standing, with no command or an attack on this attacker not yet swinging, and facing
-/// the attacker within 30 degrees, plays Evade v1 (181) or v2 (176) by the parity of rand(), if it has the clip for 181.
-/// The engine adds this as a play-animation command to the target (`0x0073D150`, flags 1, 0, 2: whether it queues in front
-/// or behind is not read); here it is a clip over what the target stands doing, handing back to its pause. The engine's
-/// reach gate (0x006A3DC0) is a melee swing's, and only melee swings carry event 2.
+/// The target's evade on a miss (lib-agent-2, anim2hit 3 and cbt-ev, 0x006AAE20): the attacker's swing clip reached its event 2 with
+/// the blow a miss. The gate (cbt-ev, "Q3", read at 0x006AAE9E to 0x006AAF4E), after the clip and facing: the target is
+/// idle (no command) and the attacker's own queue is empty (its count includes the command under way, so an attacker mid-attack
+/// never finds it so: inferred); or its own attack command is in its Swing sub-action (1: `0x0073C7B0`), aimed at this attacker, with a
+/// melee weapon, and both its hands' results still 0 or 3 (no result yet, or a miss). Never while it walks up (sub-actions 4, 50, 39),
+/// turns or uses an ability. The attacker's melee reach (`0x006A3DC0`) is implied by a melee swing having reached its event 2.
+/// The target must face the attacker within 30 degrees. Then Evade v1 (181) or v2 (176) by the parity of rand(): the engine adds a
+/// PlayAnimation command in front with override 2 (`0x0073D150`: flags 1, 0, 2 call `ClearAllCommands(1, 0)` first), so the target's
+/// whole queue is cleared (its own swing cancelled, -2) and the evade is its one command.
 fn evade(
     time: Res<Time>,
-    world: Res<ScriptWorld>,
-    mut creatures: Query<(
-        &ScriptObject,
-        &mut Performer,
-        &mut AnimationPlayer,
-        &mut AnimationTransitions,
-        &crate::level::Walker,
-    )>,
+    mut world: ResMut<ScriptWorld>,
+    mut creatures: Query<(&ScriptObject, &mut Performer, &crate::level::Walker)>,
 ) {
     let now = time.elapsed_secs();
     let asked: Vec<(u32, u32)> = creatures
@@ -754,22 +761,30 @@ fn evade(
         let Some(from) = world.0.get(attacker).map(|o| Vec2::new(o.position[0], o.position[1])) else {
             continue;
         };
-        for (object, mut performer, mut player, mut transitions, walker) in &mut creatures {
+        let attacker_queue = world
+            .0
+            .get(attacker)
+            .map_or(0, |o| o.commands.len() + usize::from(o.current.is_some()));
+        for (object, mut performer, walker) in &mut creatures {
             if object.0 != target || world.0.creature_dead(target) || world.0.frozen.contains(&target) {
                 continue;
             }
             let Some(o) = world.0.get(target) else { continue };
-            let standing = walker.next >= walker.path.len() && walker.speed < 0.01;
-            let free = o.current.is_none() && o.commands.is_empty();
-            let waiting = performer
-                .attack
-                .as_ref()
-                .is_some_and(|a| a.target == attacker && a.swing.is_none());
-            if !standing
-                || !(free || waiting)
-                || performer.evading.is_some()
-                || !performer.clips.contains_key(&EVADE_V1)
-            {
+            let allowed = if o.current.is_none() {
+                attacker_queue == 0
+            } else if o.current.as_ref().is_some_and(|c| c.kind == ATTACK) {
+                performer.attack.as_ref().is_some_and(|a| {
+                    a.target == attacker
+                        && a.swing
+                            .as_ref()
+                            .is_some_and(|s| s.melee && s.swing.hands.iter().all(|h| matches!(h.result, 0 | 3)))
+                })
+            } else {
+                false
+            };
+            // The clip must be the tree's own: a creature without an evade node (wolf, ogre) resolves row 181 to its pause.
+            let has_clip = performer.clips.get(&EVADE_V1).is_some_and(|c| c.0 != performer.pause);
+            if !allowed || !has_clip {
                 continue;
             }
             let here = Vec2::new(o.position[0], o.position[1]);
@@ -783,36 +798,36 @@ fn evade(
             } else {
                 EVADE_V1
             };
-            let Some(&(node, seconds)) = performer.clips.get(&row).or_else(|| performer.clips.get(&EVADE_V1)) else {
-                continue;
+            let row = if performer.clips.contains_key(&row) {
+                row
+            } else {
+                EVADE_V1
             };
-            transitions.play(&mut player, node, BLEND);
-            performer.evading = Some((node, now + seconds));
-            info!("{now:.2} s: object {target} evades {attacker} (row {row}, {seconds:.2} s)");
-        }
-    }
-    // An evade ends in the pause, unless something else has taken the creature since.
-    for (object, mut performer, mut player, mut transitions, _) in &mut creatures {
-        if let Some((node, until)) = performer.evading
-            && now >= until
-        {
-            performer.evading = None;
-            if transitions.get_main_animation() == Some(node) {
-                let pause = performer.pause;
-                transitions.play(&mut player, pause, BLEND).repeat();
-            }
-            debug!("{now:.2} s: object {} ends its evade", object.0);
+            world.0.clear_all_commands(target);
+            world.0.add_command_front(
+                target,
+                CommandData {
+                    kind: PLAY_ANIMATION,
+                    ints: vec![row, 1, 0],
+                    ..CommandData::default()
+                },
+            );
+            info!("{now:.2} s: object {target} evades {attacker} (row {row})");
         }
     }
 }
 
 /// The deathblow's rows: table 102 `syncdeathanimations`, whose rows give the attacker's clip (CastAnim) and the target's (React).
 const TABLE_SYNC_DEATH: i32 = 102;
-const SYNC_DEATH_ROWS: i32 = 23;
 /// The clip event that lands the kill, in the target's React clip (events.gda 30, DeathblowDamage).
 const DEATHBLOW_DAMAGE: u32 = 30;
 /// A deathblow's partner carries a DEATHBLOW command whose first int is this, so that it is not begun as one.
 const PARTNER: i32 = -1;
+/// The attacker's animation where no row of table 102 fits (anim_base 107, Attack v1), and the unsynchronized deaths, table 103.
+const DEATHBLOW_DEFAULT_CAST: i32 = 107;
+const TABLE_UNSYNC_DEATH: i32 = 103;
+/// How long the attacker takes to slide to its place (0x0074639D: 0.15).
+const DEATHBLOW_SLIDE: f32 = 0.15;
 
 /// The first time of an event in a clip's .evt, seconds.
 fn event_time(install: &daolib_sys::Index, file: &str, id: u32) -> Option<f32> {
@@ -824,14 +839,14 @@ fn event_time(install: &daolib_sys::Index, file: &str, id: u32) -> Option<f32> {
     events.iter().find(|e| e.id == id).map(|e| e.time as f32)
 }
 
-/// CommandDeathBlow (type 38; the scripts queue it at the front after SetAttackResult 4: combat_h.nss; lib-agent-2, anim2hit 1,
-/// the start handler about 0x00745F00 and sub-action 0x007A7290): a row of table 102 syncdeathanimations by the target's
-/// ValidDeathBlows (2: the positional rows 19 to 23), else the weapon style (WeaponWield), humanoid or beast (Appearance); the attacker
-/// plays its CastAnim and the target its React, the target held from its commands (the engine puts a deathblow command on it too,
-/// which is why IsImmortal answers true of it), and the kill lands at the React clip's event 30 as an attack's impact does, the
-/// record's result 4. The death's clip is the React, going on to its row's TransitionTo loop. Inferred, the pick not read in the exe:
-/// a row at random of those the clips exist for (the engine's `rand() % n` of the key's rows, whose PiercingType half is not read: all
-/// taken), and the attacker where it stands (the clips' root motion is not played).
+/// CommandDeathBlow (type 38; the scripts queue it at the front after SetAttackResult 4: combat_h.nss; lib-agent-2, anim2hit 1 and
+/// cbt-db, the start handler 0x00745E10 and sub-action 0x007A7290): a row of table 102 syncdeathanimations by
+/// `paragon_script::deathblow_row` (the exact match, `rand() % n` among several), the attacker playing its CastAnim and the target
+/// its React, the target held from its commands (the engine puts a type-7 command on it, and a deathblow command, which is why
+/// IsImmortal answers true of it) and neither moved nor turned; the attacker slides to its place on their line over 0.15 s
+/// (`paragon_script::deathblow_spot`). The kill lands at the React clip's event 30 as an attack's impact does, the record's result 4.
+/// No row: the attacker plays 107 and the target dies the table-103 row 1 death. The death's clip is the React, going on to its row's
+/// TransitionTo loop. Not done: the large creatures' own spots (tables 118 to 122) and the slow motion.
 #[allow(clippy::type_complexity)]
 fn deathblow(
     time: Res<Time>,
@@ -848,14 +863,14 @@ fn deathblow(
         &AnimationGraphHandle,
         &crate::level::ClipRest,
         &crate::level::ClipTree,
-        &Transform,
+        &mut Transform,
     )>,
 ) {
     use paragon_script::Data;
     let now = time.elapsed_secs();
     let data = InstallData::new(&install.0, None);
     // The deathblows begun this frame: attacker, its command and the target.
-    let starts: Vec<(u32, u64, u32)> = creatures
+    let starts: Vec<(u32, u64, u32, i32)> = creatures
         .iter()
         .filter_map(|(object, performer, ..)| {
             let c = world.0.get(object.0)?.current.as_ref()?;
@@ -865,72 +880,82 @@ fn deathblow(
                         object.0,
                         c.id,
                         c.objects.first().copied().unwrap_or(paragon_script::OBJECT_INVALID),
+                        c.ints.first().copied().unwrap_or(0),
                     )
                 },
             )
         })
         .collect();
-    for (attacker, command, target) in starts {
+    for (attacker, command, target, kind) in starts {
         let target_ok = world
             .0
             .get(target)
             .is_some_and(|o| o.kind == paragon_script::ObjectType::Creature)
             && !world.0.creature_dead(target)
             && target != attacker;
-        let (wield, from) = creatures
+        let (from, wield) = creatures
             .iter()
             .find(|c| c.0.0 == attacker)
-            .map_or((1, Vec2::ZERO), |c| (c.1.wield, c.8.translation.truncate()));
-        // The rows that fit.
-        let (appearance, humanoid) = world.0.get(target).map_or((0, true), |o| {
-            (o.appearance, o.state.get("parts_built").is_some_and(|h| *h != 0))
-        });
-        let valid = data.m2da_int(2, "ValidDeathBlows", appearance, "").unwrap_or(1);
-        let int = |column: &str, row: i32| data.m2da_int(TABLE_SYNC_DEATH, column, row, "").unwrap_or(0);
-        let mut pool: Vec<(i32, i32)> = (1..=SYNC_DEATH_ROWS)
-            .filter(|&r| {
-                if valid == 2 {
-                    int("Position", r) > 0
-                } else {
-                    int("Position", r) == 0
-                        && int("Partsbased", r) == 0
-                        && int("WeaponWield", r) == wield
-                        && int("Appearance", r) == i32::from(!humanoid)
-                }
-            })
-            .map(|r| (int("CastAnim", r), int("React", r)))
-            .collect();
-        // Begun in a random order, the first whose two clips exist.
-        let start = creatures
-            .iter_mut()
-            .find(|c| c.0.0 == attacker)
-            .map_or(0, |mut c| c.1.random() as usize);
-        if !pool.is_empty() {
-            let n = pool.len();
-            pool.rotate_left(start % n);
-        }
+            .map_or((Vec2::ZERO, 1), |c| (c.8.translation.truncate(), c.1.wield));
+        // A creature the script world holds no weapon for (spawned from a template: items are not equipped there) is taken as
+        // wielding a blade in the style its model was built in; the engine would find no row for an empty hand.
+        let look = creatures.iter().find(|c| c.0.0 == target).map(|c| c.7.appearance);
+        let standin = world
+            .0
+            .get(attacker)
+            .is_some_and(|o| o.equipped.is_empty())
+            .then_some((1, wield));
+        // The row: the script's type, else table 102's exact match (paragon_script::deathblow_row, lib-agent-2 cbt-db: the start handler
+        // 0x00745E10), the gore option taken as on (the game's default; its byte, 0x00838210, is not identified). None: the attacker
+        // plays animation 107 and the target dies the plain table-103 row 1 death.
+        let (row, spot) = {
+            let mut rand = || {
+                creatures
+                    .iter_mut()
+                    .find(|c| c.0.0 == attacker)
+                    .map_or(0, |mut c| c.1.random())
+            };
+            let mut functions = paragon_script::Functions::new(&mut world.0);
+            functions.data = Some(&data);
+            let (row, why) = if target_ok {
+                paragon_script::deathblow_row(&functions, attacker, target, kind, true, standin, look, &mut rand)
+            } else {
+                (0, "no target".into())
+            };
+            info!("{now:.2} s: object {attacker}'s deathblow row {row} ({why})");
+            (row, paragon_script::deathblow_spot(&functions, attacker, target))
+        };
+        let (cast, react) = if row > 0 {
+            (
+                data.m2da_int(TABLE_SYNC_DEATH, "CastAnim", row, "").unwrap_or(0),
+                data.m2da_int(TABLE_SYNC_DEATH, "React", row, "").unwrap_or(0),
+            )
+        } else {
+            (
+                DEATHBLOW_DEFAULT_CAST,
+                data.m2da_int(TABLE_UNSYNC_DEATH, "React", 1, "").unwrap_or(250),
+            )
+        };
         let mut chosen = None;
         if target_ok {
-            for (cast, react) in pool {
-                let a = creatures.iter_mut().find(|c| c.0.0 == attacker).and_then(|mut c| {
-                    load_row(&install.0, &mut graphs, &mut clip_assets, c.5, c.6, c.7, &mut c.1, cast)
-                });
-                let t = creatures.iter_mut().find(|c| c.0.0 == target).and_then(|mut c| {
-                    load_row(
-                        &install.0,
-                        &mut graphs,
-                        &mut clip_assets,
-                        c.5,
-                        c.6,
-                        c.7,
-                        &mut c.1,
-                        react,
-                    )
-                });
-                if let (Some(a), Some(t)) = (a, t) {
-                    chosen = Some((cast, react, a, t));
-                    break;
-                }
+            let a = creatures
+                .iter_mut()
+                .find(|c| c.0.0 == attacker)
+                .and_then(|mut c| load_row(&install.0, &mut graphs, &mut clip_assets, c.5, c.6, c.7, &mut c.1, cast));
+            let t = creatures.iter_mut().find(|c| c.0.0 == target).and_then(|mut c| {
+                load_row(
+                    &install.0,
+                    &mut graphs,
+                    &mut clip_assets,
+                    c.5,
+                    c.6,
+                    c.7,
+                    &mut c.1,
+                    react,
+                )
+            });
+            if let (Some(a), Some(t)) = (a, t) {
+                chosen = Some((cast, react, a, t));
             }
         }
         let Some((cast, react, (cast_node, cast_len), (react_node, react_len))) = chosen else {
@@ -939,7 +964,7 @@ fn deathblow(
                 paragon_script::deathblow_impact(&mut world.0, attacker, target);
             }
             world.0.complete(attacker, if target_ok { SUCCESSFUL } else { FAILED });
-            info!("{now:.2} s: object {attacker}'s deathblow on {target} has no clips (valid {valid}, wield {wield})");
+            info!("{now:.2} s: object {attacker}'s deathblow on {target} has no clips (row {row})");
             continue;
         };
         // The target's loop after its React (the row's TransitionTo), and where the kill lands.
@@ -980,8 +1005,8 @@ fn deathblow(
             c.4.speed = 0.0;
             c.4.running = false;
             c.3.play(&mut c.2, react_node, BLEND);
+            // The target is neither moved nor turned (cbt-db, "Placement").
             to = c.8.translation.truncate();
-            c.4.facing = f32::atan2(-(from.x - to.x), from.y - to.y);
         }
         world.0.melee.release(target, None);
         if let Some(o) = world.0.get_mut(target) {
@@ -994,11 +1019,21 @@ fn deathblow(
             });
         }
         if let Some(mut c) = creatures.iter_mut().find(|c| c.0.0 == attacker) {
+            // A plain death (no row) has no event 30: the kill lands at the attacker's blow, its clip's event 1.
+            if row == 0
+                && let Some(t) = install
+                    .0
+                    .anim_clip(c.7.appearance, c.7.gender, cast)
+                    .and_then(|f| event_time(&install.0, &f, 1))
+            {
+                land = t;
+            }
             let p = &mut *c.1;
             p.attack = None;
             p.until = None;
             p.moving = false;
             p.blow = Some(Blow {
+                slide: spot.map(|s| (from, Vec2::from_array(s), now)),
                 command,
                 target,
                 impact_at: now + land,
@@ -1010,15 +1045,26 @@ fn deathblow(
             c.4.speed = 0.0;
             c.4.running = false;
             c.3.play(&mut c.2, cast_node, BLEND);
-            c.4.facing = f32::atan2(-(to.x - from.x), to.y - from.y);
+            // Turned to the target from where it will stand.
+            let at = spot.map_or(from, Vec2::from_array);
+            c.4.facing = f32::atan2(-(to.x - at.x), to.y - at.y);
         }
         info!(
             "{now:.2} s: object {attacker} deathblows {target}: rows {cast} and {react}, the kill at {land:.2} s of {react_len:.2} s"
         );
     }
     // The blows under way: the kill, then the end.
-    for (object, mut performer, mut player, mut transitions, ..) in &mut creatures {
+    for (object, mut performer, mut player, mut transitions, _, _, _, _, mut at) in &mut creatures {
         if let Some(blow) = performer.blow.as_mut() {
+            if let Some((from, to, began)) = blow.slide {
+                let t = ((now - began) / DEATHBLOW_SLIDE).clamp(0.0, 1.0);
+                let here = from.lerp(to, t);
+                at.translation.x = here.x;
+                at.translation.y = here.y;
+                if t >= 1.0 {
+                    blow.slide = None;
+                }
+            }
             if !blow.impacted && now >= blow.impact_at {
                 blow.impacted = true;
                 paragon_script::deathblow_impact(&mut world.0, object.0, blow.target);
@@ -1057,6 +1103,247 @@ fn deathblow(
             }
             let pause = performer.pause;
             transitions.play(&mut player, pause, BLEND).repeat();
+        }
+    }
+}
+
+/// The pose of the effect a creature stands under (sub-action 51 of ExecuteEffect, `0x007AAC10`: lib-agent-2, cbt-kd).
+struct Pose {
+    /// The effect type shown (the engine's cmd.int[0]): a different top effect starts its own pose.
+    kind: i32,
+    /// The animation row playing now, and when a one-shot's step ends (its TransitionTo then takes over).
+    row: i32,
+    step_end: Option<f32>,
+    /// The end clip (a knockdown's getup) under way: when it is done.
+    ending: Option<f32>,
+}
+
+/// effects.gda (table 136): `Animation` and `Priority` by effect type, copied onto the effect when it is made (`0x00A650C0`).
+const TABLE_EFFECTS: i32 = 136;
+/// The native paralysis (EFFECT_TYPE_PARALYZE 8): priority 998 from its handler (`0x007A05B0`), no clip, the animation paused.
+const EFFECT_PARALYZE: i32 = 8;
+const PARALYZE_PRIORITY: i32 = 998;
+/// The effect types that are deaths (EFFECT_TYPE_DEATH, FEIGN_DEATH, SIMULATE_DEATH): `die` shows those.
+const DEATH_EFFECTS: [i32; 3] = [7, 1041, 1045];
+/// anim_base's pause.
+const PAUSE_ROW: i32 = 1;
+
+/// What a creature's top-priority effect shows (`creature+0x158`, then `0x00A65380`'s priority): its type and animation row, from the
+/// creature's effects with an animation (the effect's own, else effects.gda's) and a priority above 0; the native paralysis shows no row.
+fn top_effect(world: &paragon_script::World, object: u32, data: &impl paragon_script::Data) -> Option<(i32, i32)> {
+    let o = world.get(object)?;
+    o.effects
+        .iter()
+        .filter(|e| !e.invalid && !DEATH_EFFECTS.contains(&e.kind))
+        .filter_map(|e| {
+            if e.kind == EFFECT_PARALYZE {
+                return Some((PARALYZE_PRIORITY, e.kind, 0));
+            }
+            if e.kind < 12 {
+                return None;
+            }
+            let animation = if e.animation != 0 {
+                e.animation
+            } else {
+                data.m2da_int(TABLE_EFFECTS, "Animation", e.kind, "").unwrap_or(0)
+            };
+            let priority = data.m2da_int(TABLE_EFFECTS, "Priority", e.kind, "").unwrap_or(0);
+            (animation != 0 && priority > 0).then_some((priority, e.kind, animation))
+        })
+        .max_by_key(|(priority, ..)| *priority)
+        .map(|(_, kind, animation)| (kind, animation))
+}
+
+/// The effects' poses (lib-agent-2, cbt-kd, sub-action 51; the world says "look again" in `effect_poses`, the list `effects` is the one
+/// truth). Each tick the creature shows the animation of its top-priority effect: a loop (stun, spell sleep: dazed) or a one-shot whose
+/// TransitionTo follows (a knockdown: talent_chargereaction 148, 1.37 s, then the loop 151 while the effect stands); paralysis shows no
+/// clip, the animation paused where it is and resumed at removal. When the effect is gone the engine plays TransitionTo of the clip shown
+/// (and once more if that is a loop), the pause where there is none: a knockdown 151 to the getup 152 (2.13 s), a stun or a slip to
+/// the pause, crossfaded over a fifth of its length. While the pose lasts the creature's commands wait (their host state is dropped, so a
+/// move or an attack begins again after it); the effects' rules are not touched. A creature whose trees lack the row shows nothing.
+#[allow(clippy::type_complexity)]
+fn effect_poses(
+    time: Res<Time>,
+    install: Res<crate::level::Install>,
+    mut world: ResMut<ScriptWorld>,
+    mut graphs: ResMut<Assets<AnimationGraph>>,
+    mut clip_assets: ResMut<Assets<AnimationClip>>,
+    mut creatures: Query<(
+        &ScriptObject,
+        &mut Performer,
+        &mut AnimationPlayer,
+        &mut AnimationTransitions,
+        &mut crate::level::Walker,
+        &AnimationGraphHandle,
+        &crate::level::ClipRest,
+        &crate::level::ClipTree,
+    )>,
+) {
+    use paragon_script::Data;
+    let now = time.elapsed_secs();
+    let data = InstallData::new(&install.0, None);
+    let asked: std::collections::HashSet<u32> = std::mem::take(&mut world.0.effect_poses)
+        .into_iter()
+        .map(|(o, ..)| o)
+        .collect();
+    let looping = |row: i32| data.m2da_int(TABLE_ANIMATIONS, "Type", row, "").unwrap_or(0) & 1 != 0;
+    let transition = |row: i32| data.m2da_int(TABLE_ANIMATIONS, "TransitionTo", row, "").unwrap_or(0);
+    for (object, mut performer, mut player, mut transitions, mut walker, graph, rest, tree) in &mut creatures {
+        if performer.pose.is_none() && !asked.contains(&object.0) {
+            continue;
+        }
+        if world.0.creature_dead(object.0) {
+            if performer.pose.take().is_some_and(|p| p.kind == EFFECT_PARALYZE) {
+                player.resume_all();
+            }
+            continue;
+        }
+        let top = top_effect(&world.0, object.0, &data);
+        let shown = performer.pose.as_ref().map(|p| (p.kind, p.row, p.step_end, p.ending));
+        match (top, shown) {
+            // The same effect still tops: a one-shot's step ends and its TransitionTo takes over.
+            (Some((kind, _)), Some((shown, row, Some(end), None))) if kind == shown && now >= end => {
+                let next = transition(row);
+                let made = if next == 0 {
+                    None
+                } else {
+                    load_row(
+                        &install.0,
+                        &mut graphs,
+                        &mut clip_assets,
+                        graph,
+                        rest,
+                        tree,
+                        &mut performer,
+                        next,
+                    )
+                };
+                if let Some((node, length)) = made {
+                    let repeat = looping(next);
+                    let play = transitions.play(&mut player, node, BLEND);
+                    if repeat {
+                        play.repeat();
+                    }
+                    performer.pose = Some(Pose {
+                        kind: shown,
+                        row: next,
+                        step_end: (!repeat).then_some(now + length),
+                        ending: None,
+                    });
+                } else if let Some(p) = performer.pose.as_mut() {
+                    p.step_end = None;
+                }
+            }
+            (Some((kind, _)), Some((shown, _, _, None))) if kind == shown => {}
+            // An effect tops that is not shown: its start.
+            (Some((kind, animation)), shown) => {
+                if shown.is_some_and(|p| p.0 == EFFECT_PARALYZE) {
+                    player.resume_all();
+                }
+                performer.pose = None;
+                // The commands wait and begin again after the pose.
+                let p = &mut *performer;
+                p.attack = None;
+                p.until = None;
+                p.moving = false;
+                p.animation = None;
+                p.start_at = None;
+                walker.path.clear();
+                walker.next = 0;
+                walker.speed = 0.0;
+                walker.running = false;
+                walker.turning = None;
+                if kind == EFFECT_PARALYZE {
+                    player.pause_all();
+                    performer.pose = Some(Pose {
+                        kind,
+                        row: 0,
+                        step_end: None,
+                        ending: None,
+                    });
+                } else if let Some((node, length)) = load_row(
+                    &install.0,
+                    &mut graphs,
+                    &mut clip_assets,
+                    graph,
+                    rest,
+                    tree,
+                    &mut performer,
+                    animation,
+                ) {
+                    let repeat = looping(animation);
+                    let play = transitions.play(&mut player, node, BLEND);
+                    if repeat {
+                        play.repeat();
+                    }
+                    performer.pose = Some(Pose {
+                        kind,
+                        row: animation,
+                        step_end: (!repeat).then_some(now + length),
+                        ending: None,
+                    });
+                    debug!(
+                        "{now:.2} s: object {} shows effect {kind}: row {animation} ({length:.2} s)",
+                        object.0
+                    );
+                }
+            }
+            // The effect is gone: the paralysis resumes; a clip's TransitionTo, once more past a loop, plays out.
+            (None, Some((kind, row, _, None))) => {
+                if kind == EFFECT_PARALYZE {
+                    player.resume_all();
+                    performer.pose = None;
+                    continue;
+                }
+                let mut end = transition(row);
+                if end != 0 && looping(end) {
+                    end = transition(end);
+                }
+                if end == 0 {
+                    end = PAUSE_ROW;
+                }
+                let made = if looping(end) {
+                    None
+                } else {
+                    load_row(
+                        &install.0,
+                        &mut graphs,
+                        &mut clip_assets,
+                        graph,
+                        rest,
+                        tree,
+                        &mut performer,
+                        end,
+                    )
+                };
+                if let Some((node, length)) = made {
+                    transitions.play(&mut player, node, BLEND);
+                    performer.pose = Some(Pose {
+                        kind,
+                        row: end,
+                        step_end: None,
+                        ending: Some(now + length),
+                    });
+                    debug!("{now:.2} s: object {} gets up: row {end} ({length:.2} s)", object.0);
+                } else {
+                    // A loop's end: a crossfade over 20% of the pause clip's length (blend -2.0, `0x00694FE0`).
+                    let fade = performer
+                        .clips
+                        .get(&PAUSE_ROW)
+                        .map_or(BLEND, |&(_, length)| Duration::from_secs_f32((length * 0.2).max(0.05)));
+                    let pause = performer.pause;
+                    transitions.play(&mut player, pause, fade).repeat();
+                    performer.pose = None;
+                }
+            }
+            (None, Some((_, _, _, Some(done)))) => {
+                if now >= done {
+                    let pause = performer.pause;
+                    transitions.play(&mut player, pause, BLEND).repeat();
+                    performer.pose = None;
+                }
+            }
+            (None, None) => {}
         }
     }
 }
@@ -1219,8 +1506,8 @@ impl Performer {
             run_length: 0.0,
             stopping: None,
             evade_for: None,
-            evading: None,
             wield: 1,
+            pose: None,
             blow: None,
             hold: None,
         }
@@ -1356,6 +1643,7 @@ impl Plugin for ScriptPlugin {
                     fetch_clips,
                     carry_out,
                     evade,
+                    effect_poses,
                     deathblow,
                     die,
                     places_to_world,
@@ -2029,7 +2317,12 @@ fn stance(
             if let Some(o) = world.0.get_mut(object.0) {
                 o.state.insert("weapons_unsheathed", i32::from(fighting));
             }
+            // The draw (108) only while the sheathe (109) is at weight 0 and the other way about (lib-agent-2, layer2; rows 100 and 101 are
+            // not played here).
+            let opposite = if row == 108 { 109 } else { 108 };
+            let blocked = performer.upper.is_some() && performer.drawing.is_some_and(|d| d.1 == opposite);
             if was != fighting
+                && !blocked
                 && let Some((node, seconds)) = clip
             {
                 player.play(node).set_weight(0.0);
@@ -2126,7 +2419,10 @@ fn carry_out(
             continue;
         }
         // In a synchronized death's clip (a deathblow's React, or its Cast): nothing else is done until it ends.
-        if performer.hold.as_ref().is_some_and(|h| now < h.until) || performer.blow.is_some() {
+        if performer.hold.as_ref().is_some_and(|h| now < h.until)
+            || performer.blow.is_some()
+            || performer.pose.is_some()
+        {
             continue;
         }
         // S5: an attack under way goes on.
@@ -2792,8 +3088,7 @@ fn new_game(
 // the places' layout is inferred); the turn to face is at
 // once (the engine turns to within a degree); the swing is anim_combat's Attack v1 or Miss v1 (the
 // engine's pick by the results, 0x0069F530, is not read); and the impact comes at a fixed
-// fraction of the swing (the engine's is the clip's animation event 1, which Paragon's clips do
-// not carry yet).
+// fraction of the swing where the clip's file cannot be read (the engine's is the clip's animation event 1).
 // ---------------------------------------------------------------------------------------------
 
 /// anim_combat's Attack v1 and Miss v1: the swings an attack plays, for a hit and a miss.
@@ -2807,8 +3102,9 @@ const HIT_ROWS: [(i32, u8); 6] = [(107, 1), (106, 1), (138, 1), (139, 2), (140, 
 const MISS_ROWS: [(i32, u8); 4] = [(105, 1), (182, 1), (191, 2), (192, 2)];
 
 /// A swing clip's events: when the blow lands (1 AttackImpact) and when its target reacts (2
-/// AttackImpactReaction), seconds into the clip; none for a clip without them (the two-handed
-/// ones have no impact event).
+/// AttackImpactReaction), seconds into the clip. Every `mh_c.*_atk_v*` clip has event 1, the two-handers' too
+/// (tw_atk_v1 to v3 at 1.27, 1.20, 1.07 s, sw_atk_v1 and v2 at 0.97 and 1.20: lib-agent-2, cbt-ev Q4, which corrects
+/// ANIMATION.md); the half-swing stand-in is only for a clip whose file cannot be read.
 pub fn swing_events(install: &daolib_sys::Index, file: &str) -> (Option<f32>, Option<f32>) {
     let _phase = daolib_sys::profile::phase("swing_events");
     let stem = file.strip_suffix(".ani").unwrap_or(file);
@@ -2822,7 +3118,7 @@ pub fn swing_events(install: &daolib_sys::Index, file: &str) -> (Option<f32>, Op
 }
 /// A swing's length when neither the scripts (SetAttackDuration) nor a clip gives one.
 const SWING_SECONDS: f32 = 1.5;
-/// Stand-in: the impact at this fraction of the swing (the engine's is the clip's event 1).
+/// Stand-in, for a clip with no readable event 1: the impact at this fraction of the swing.
 const IMPACT_AT: f32 = 0.5;
 /// How far the target may move from where the approach was walking before a new path is found.
 const REPATH: f32 = 0.5;
@@ -2961,6 +3257,8 @@ const WITHDRAW: i32 = 248;
 /// The swing played: the scripts' results, when it lands and when it ends.
 struct SwingState {
     swing: paragon_script::Swing,
+    /// A melee swing (the evade's gate: not a shot).
+    melee: bool,
     /// The clip's AttackImpactReaction (event 2): when the target reacts to a miss, and whether it has.
     react_at: Option<f32>,
     reacted: bool,
@@ -3195,8 +3493,8 @@ impl Attacking<'_> {
             Some((node, _)) => _ = body.transitions.play(body.player, node, BLEND).set_speed(speed),
             None => _ = body.transitions.play(body.player, pause, BLEND).repeat(),
         }
-        // The blow lands at the clip's AttackImpact event, over the speed; a clip without one (the
-        // two-handed swings) at a fraction of the swing.
+        // The blow lands at the clip's AttackImpact event, over the speed (the two-handed swings' too: event 1 at
+        // 1.07 to 1.27 s); a clip whose events cannot be read at a fraction of the swing.
         let impact = body
             .performer
             .swing_events
@@ -3216,6 +3514,7 @@ impl Attacking<'_> {
         if let Some(state) = body.performer.attack.as_mut() {
             state.swing = Some(SwingState {
                 swing,
+                melee: true,
                 react_at: react.map(|t| now + t),
                 reacted: false,
                 impact_at: now + impact,
@@ -3276,6 +3575,7 @@ impl Attacking<'_> {
         if let Some(state) = body.performer.attack.as_mut() {
             state.swing = Some(SwingState {
                 swing,
+                melee: false,
                 react_at: None,
                 reacted: false,
                 impact_at: fire_at + launched,

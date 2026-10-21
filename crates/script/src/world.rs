@@ -273,6 +273,10 @@ pub struct World {
     /// The animations the scripts asked a creature to play over what it does (`PlayAdditiveAnimation`):
     /// the creature and the anim_base row, for the host to play and clear.
     pub additive_animations: Vec<(u32, i32)>,
+    /// The effects put on or taken off an object since the host last looked (object, effect id, whether applied): the host shows the
+    /// pose of the object's top-priority effect (sub-action 51, `0x007AAC10`) over `effects`, which stays the one list. Filled by
+    /// `hold_effect` and `remove_effect`.
+    pub effect_poses: Vec<(u32, i32, bool)>,
     /// The plot actions control (objects.rs).
     pub plot_actions: crate::objects::PlotActions,
     /// The journal as a save keeps it (issue #20): no script command writes it yet, so it is what a load gave.
@@ -346,6 +350,7 @@ impl Default for World {
             destroyed: Vec::new(),
             area_transition: None,
             additive_animations: Vec::new(),
+            effect_poses: Vec::new(),
             plot_actions: Default::default(),
             journal: Default::default(),
             party_state: Default::default(),
@@ -779,6 +784,7 @@ impl World {
         self.spawn_dead_pending.retain(|o| !gone.contains(o));
         self.path_blockers.retain(|k, v| !gone.contains(k) && !gone.contains(v));
         self.additive_animations.retain(|(o, _)| !gone.contains(o));
+        self.effect_poses.retain(|(o, ..)| !gone.contains(o));
         self.deactivated_at_end.retain(|o, _| !gone.contains(o));
         self.party_state.motion.retain(|o, _| !gone.contains(o));
         for id in ids {

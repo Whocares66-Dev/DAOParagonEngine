@@ -49,6 +49,7 @@ impl Plugin for ParagonRemotePlugin {
             .with_method_main("paragon/use", use_placeable)
             // sf-valor: debug switches for driving a fight past what a test needs to see.
             .with_method_main("paragon/immortal", immortal)
+            .with_method_main("paragon/effect", effect)
             .with_method_main("paragon/plot", plot)
             // The loot panel's buttons: Take All and the single takes.
             .with_method_main("paragon/loot", loot)
@@ -1110,6 +1111,36 @@ fn immortal(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         o.state.insert("immortal", value.into());
     }
     Ok(json!({ "object": object, "immortal": value }))
+}
+
+/// Debug (#33): an effect of a type kept on a creature without its scripts, or taken off by its id, so that its pose (`effect_poses`)
+/// can be looked at: `{tag, type}` answers the effect's id, `{tag, remove: id}` takes it off. The scripts' rules (a stun's penalties) are not run.
+fn effect(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let tag = param(&params, "tag")
+        .and_then(Value::as_str)
+        .ok_or_else(|| bad("effect wants a tag"))?;
+    let object = object_of(world, tag)?;
+    let script = &mut world.resource_mut::<ScriptWorld>().0;
+    if let Some(id) = param(&params, "remove").and_then(Value::as_i64) {
+        if let Some(o) = script.get_mut(object) {
+            o.effects.retain(|e| e.id != id as i32);
+        }
+        script.effect_poses.push((object, id as i32, false));
+        return Ok(json!({ "object": object, "removed": id }));
+    }
+    let kind = param(&params, "type")
+        .and_then(Value::as_i64)
+        .ok_or_else(|| bad("effect wants a type (or remove)"))? as i32;
+    let id = 900_000 + script.effect_poses.len() as i32 + script.get(object).map_or(0, |o| o.effects.len() as i32);
+    if let Some(o) = script.get_mut(object) {
+        o.effects.push(paragon_script::EffectData {
+            id,
+            kind,
+            ..paragon_script::EffectData::default()
+        });
+    }
+    script.effect_poses.push((object, id, true));
+    Ok(json!({ "object": object, "effect": id }))
 }
 
 /// sf-valor, debug: a plot's flag read, or with `value` set as a conversation's action sets it (the

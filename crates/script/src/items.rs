@@ -368,6 +368,13 @@ impl Functions<'_> {
             .then(|| self.base_float(main, "Range").unwrap_or(0.0).min(RANGED_CAP))
     }
 
+    /// bitm_base's PiercingType of the base item in a creature's main hand (1 blade, 2 blunt: the deathblow's weapon key,
+    /// `0x00745F11` to `0x00745F3A`); none for an empty hand.
+    pub(crate) fn main_hand_piercing(&self, creature: u32) -> Option<i32> {
+        let main = in_slot(self.world, creature, SLOT_MAIN, active_set(self.world, creature))?;
+        self.base_column(main, "PiercingType")
+    }
+
     /// bitm_base's StackSize of an item's base item; 0 where it has none.
     pub(crate) fn max_stack(&self, item: u32) -> i32 {
         self.base_column(item, "StackSize").unwrap_or(0)
