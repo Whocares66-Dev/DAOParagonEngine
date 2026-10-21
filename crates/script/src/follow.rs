@@ -512,6 +512,10 @@ pub fn party_attack(world: &mut World, target: u32) {
             continue;
         }
         world.clear_all_commands(member);
+        // The order writes the target into each member's combat data +4 itself (0x00712C05).
+        if let Some(o) = world.get_mut(member) {
+            o.creature.attack_target = Some(target);
+        }
         let mut flags = vec![false; FLAG_PLAYER + 1];
         flags[FLAG_PLAYER] = true;
         world.add_command(

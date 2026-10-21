@@ -416,6 +416,58 @@ impl World {
         true
     }
 
+    /// The other writers of a creature's combat data +4 (GetAttackTarget; DAOLib dev note on the attack target, read in the
+    /// exe): the UseAbility step (0x00743F50, store 0x00744204) once its checks pass, the target object or none for a
+    /// ground-target ability, and a self-cast keeps the old value.
+    pub fn ability_target_written(&mut self, user: u32, target: u32) {
+        if target == user {
+            return;
+        }
+        let target = Some(target).filter(|&t| self.get(t).is_some());
+        if let Some(o) = self
+            .get_mut(user)
+            .filter(|o| o.kind == crate::world::ObjectType::Creature)
+        {
+            o.creature.attack_target = target;
+        }
+    }
+
+    /// The end of a UseAbility (0x00746BA0, store 0x00746D32): a creature of the party (byte +0xC95) that is not in the
+    /// combat state is left with no target.
+    pub fn ability_target_ended(&mut self, user: u32) {
+        let out_of_combat = self
+            .get(user)
+            .is_some_and(|o| o.state.get("combat_state").copied().unwrap_or(0) != 1);
+        if out_of_combat
+            && crate::party::in_party(self, user)
+            && let Some(o) = self.get_mut(user)
+        {
+            o.creature.attack_target = None;
+        }
+    }
+
+    /// CCCreature::Update's check (0x007C3490, from 0x006BE7FF): a target that is gone or dead is put back to none.
+    pub fn validate_attack_targets(&mut self) {
+        let stale: Vec<u32> = self
+            .ids()
+            .into_iter()
+            .filter(|&id| {
+                self.get(id)
+                    .and_then(|o| {
+                        o.creature
+                            .attack_target
+                            .filter(|_| o.kind == crate::world::ObjectType::Creature)
+                    })
+                    .is_some_and(|t| self.get(t).is_none() || self.is_dead(t))
+            })
+            .collect();
+        for id in stale {
+            if let Some(o) = self.get_mut(id) {
+                o.creature.attack_target = None;
+            }
+        }
+    }
+
     /// Whether an object is doing nothing and has nothing queued.
     pub fn idle(&self, object: u32) -> bool {
         self.get(object)

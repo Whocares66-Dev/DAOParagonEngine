@@ -1710,6 +1710,7 @@ impl Plugin for ScriptPlugin {
                     places_to_world,
                     crate::creature_stamps::sync,
                     crate::savegame::end_loading,
+                    validate_attack_targets,
                 )
                     .chain(),
             )
@@ -4204,6 +4205,11 @@ impl Caster<'_> {
     }
 }
 
+/// CCCreature::Update's validation of the combat data's +4 (0x006BE7FF to 0x007C3490), once a frame.
+fn validate_attack_targets(mut world: ResMut<ScriptWorld>) {
+    world.0.validate_attack_targets();
+}
+
 impl Abilities<'_> {
     fn say(&mut self, line: String) {
         if self.log {
@@ -4266,6 +4272,8 @@ impl Abilities<'_> {
                 return None;
             }
         };
+        // The step's checks passed: it writes the target at the creature's combat data +4 (0x00744204), before the approach.
+        self.world.0.ability_target_written(object, target);
         let melee = target != object && row.range == 0 && self.world.0.get(target).is_some();
         Some(Casting {
             command: command.id,
@@ -4304,6 +4312,8 @@ impl Abilities<'_> {
         if current == Some(state.command) {
             self.world.0.complete(object, status);
         }
+        // The end handler (0x00746D32) clears the target of a party member out of combat.
+        self.world.0.ability_target_ended(object);
         self.world.0.melee.release(object, None);
         self.end_conjure_effect(object, state);
         match (until, body.performer.as_deref_mut()) {

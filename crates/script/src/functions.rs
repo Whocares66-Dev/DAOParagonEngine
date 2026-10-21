@@ -857,6 +857,56 @@ mod tests {
         assert_eq!(call(&mut world, area, 522, &[O(hurlock)]), [O(OBJECT_INVALID)]);
     }
 
+    /// The other writers of the attack target (DAOLib's note, read in the exe): the ability step (0x00744204), the
+    /// validation (0x007C3490), the ability's end (0x00746D32), and the party's attack order (0x00712C05).
+    #[test]
+    fn the_attack_target_has_its_other_writers() {
+        use crate::combat::tests::call;
+        use Value::{Int as I, Object as O};
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let mage = world.add(ObjectType::Creature, "m", "", area, [0.0; 3]);
+        let foe = world.add(ObjectType::Creature, "f", "", area, [1.0, 0.0, 0.0]);
+        let ally = world.add(ObjectType::Creature, "y", "", area, [2.0, 0.0, 0.0]);
+        for c in [mage, foe, ally] {
+            world.set_dead_for_test(c, false);
+        }
+        let target = |w: &mut World| call(w, area, 522, &[O(mage)]);
+        // A cast replaces the target; a self-cast keeps it; a ground-target cast (no object) puts none.
+        world.ability_target_written(mage, foe);
+        assert_eq!(target(&mut world), [O(foe)]);
+        world.ability_target_written(mage, mage);
+        assert_eq!(target(&mut world), [O(foe)]);
+        world.ability_target_written(mage, ally);
+        assert_eq!(target(&mut world), [O(ally)]);
+        world.ability_target_written(mage, OBJECT_INVALID);
+        assert_eq!(target(&mut world), [O(OBJECT_INVALID)]);
+        // A target gone or dead is cleared at the next update, not before.
+        world.ability_target_written(mage, foe);
+        world.validate_attack_targets();
+        assert_eq!(target(&mut world), [O(foe)]);
+        world.set_dead_for_test(foe, true);
+        world.validate_attack_targets();
+        assert_eq!(target(&mut world), [O(OBJECT_INVALID)]);
+        // The cast's end clears it for a party member out of combat, not in combat, not for a creature outside the party.
+        world.ability_target_written(mage, ally);
+        world.ability_target_ended(mage);
+        assert_eq!(target(&mut world), [O(ally)], "not in the party");
+        world.get_mut(mage).unwrap().state.insert("follower_state", 1);
+        call(&mut world, area, 525, &[O(mage), I(1)]);
+        world.ability_target_ended(mage);
+        assert_eq!(target(&mut world), [O(ally)], "in combat");
+        call(&mut world, area, 525, &[O(mage), I(0)]);
+        world.ability_target_written(mage, ally);
+        world.ability_target_ended(mage);
+        assert_eq!(target(&mut world), [O(OBJECT_INVALID)]);
+        // The party's attack order writes it into each selected member.
+        world.get_mut(mage).unwrap().creature.attack_target = None;
+        crate::party::select(&mut world, mage, false);
+        crate::party_attack(&mut world, foe);
+        assert_eq!(world.get(mage).unwrap().creature.attack_target, Some(foe));
+    }
+
     /// sf-creatures (#18): a tag both areas use finds the one in the hero's area first, the
     /// other after it.
     /// GetObjectByTag (211) as lib-agent-2 read it: a case-sensitive tag, the newest registration
