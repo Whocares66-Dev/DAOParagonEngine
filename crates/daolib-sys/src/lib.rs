@@ -740,6 +740,7 @@ pub mod ffi {
             capacity: usize,
         ) -> i32;
         pub fn dl_gda_column_hash(name: *const c_char) -> u32;
+        pub fn dl_table_rows(index: *const Index, table: *const c_char, ids: *mut i32, capacity: usize) -> i64;
         pub fn dl_worksheet_rows(index: *const Index, worksheet: i32, ids: *mut i32, capacity: usize) -> i64;
         pub fn dl_worksheet_columns(index: *const Index, worksheet: i32, hashes: *mut u32, capacity: usize) -> i64;
         pub fn dl_worksheet_cell_hashed(
@@ -2487,6 +2488,18 @@ impl Index {
         };
         let mut ids = vec![0i32; count];
         unsafe { ffi::dl_worksheet_rows(self.0, worksheet, ids.as_mut_ptr(), ids.len()) };
+        Ok(ids)
+    }
+
+    /// The IDs of the rows of a table file the game takes (`ts_x.gda`), in the file's order.
+    pub fn table_rows(&self, table: &str) -> Result<Vec<i32>> {
+        let c = c_text(table)?;
+        let count = unsafe { ffi::dl_table_rows(self.0, c.as_ptr(), std::ptr::null_mut(), 0) };
+        let Ok(count) = usize::try_from(count) else {
+            return Err(last_error());
+        };
+        let mut ids = vec![0i32; count];
+        unsafe { ffi::dl_table_rows(self.0, c.as_ptr(), ids.as_mut_ptr(), ids.len()) };
         Ok(ids)
     }
 

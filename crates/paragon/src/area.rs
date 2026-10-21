@@ -224,6 +224,9 @@ pub fn template_script(install: &Index, template: &str) -> Option<TemplateScript
         ("group", "GroupId"),
         ("team", "TeamId"),
         ("rank", "Rank"),
+        // A creature's (a placeable's TreasureCategory is the same field): the treasure scripts roll its loot by it
+        // (GetCreatureProperty 315).
+        ("treasure_category", "TreasureCategory"),
         ("plot", "Plot"),
         // SetPlotGiver's flag from the template (exe +0x25A), which the area map points to.
         ("plot_giver", "IsPlotGiver"),

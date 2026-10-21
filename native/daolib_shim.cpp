@@ -2830,6 +2830,28 @@ extern "C"
         });
     }
 
+    int64_t dl_table_rows(const dl_index *index, const char *table, int32_t *ids, size_t capacity)
+    {
+        return Guard([&]() -> int64_t {
+            const auto gda = index->index->Table(table);
+            const auto key = gda ? gda->ColumnOf("ID") : std::nullopt;
+            if (!key)
+            {
+                Fail(std::string("no table ") + table + " with an ID column");
+                return -1;
+            }
+            int64_t count = 0;
+            for (const auto &r : gda->Rows())
+                if (const auto *id = std::get_if<std::int64_t>(&r[*key]))
+                {
+                    if (static_cast<size_t>(count) < capacity)
+                        ids[count] = static_cast<int32_t>(*id);
+                    ++count;
+                }
+            return count;
+        });
+    }
+
     int dl_full_face_eyes(const char *eyes, char *out, size_t capacity)
     {
         return Guard([&]() -> int {

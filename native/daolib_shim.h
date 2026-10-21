@@ -771,6 +771,9 @@ extern "C"
     // m2da). Returns 1 for a number (written to *number), 2 for text (written to text), 0 for none.
     int dl_table_cell(const dl_index *index, const char *table, int32_t row, const char *column, double *number,
                       char *text, size_t capacity);
+    // The IDs of the rows of the table file the game takes (`table`, "ts_x.gda"), in the file's order: how
+    // many there are, -1 for none; up to `capacity` are written.
+    int64_t dl_table_rows(const dl_index *index, const char *table, int32_t *ids, size_t capacity);
     int dl_worksheet_cell(const dl_index *index, int32_t worksheet, int32_t row, const char *column, double *number,
                           char *text, size_t capacity);
 

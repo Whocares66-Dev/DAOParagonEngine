@@ -1752,7 +1752,7 @@ pub(crate) struct InstallData<'a> {
     talks: Option<&'a crate::dialogue::Talks>,
     /// Each table's row IDs in order, as asked for (`GetM2DARowIdFromRowIndex` walks a table
     /// index by index).
-    rows: RefCell<HashMap<i32, Option<Rc<[i32]>>>>,
+    rows: RefCell<HashMap<(i32, String), Option<Rc<[i32]>>>>,
 }
 
 /// script.ldf's `GENDER_FEMALE`.
@@ -1811,11 +1811,45 @@ impl<'a> InstallData<'a> {
         }
     }
 
-    fn rows_of(&self, table: i32) -> Option<Rc<[i32]>> {
+    /// The table file GetM2DA* name when their table number is -1 (DAOLib dev/script_commands/actionsys.md: the
+    /// by-name fallback is used only for -1; any other number goes to the m2da_base table and the name is ignored).
+    fn file_of(file: &str) -> String {
+        let name = file.to_ascii_lowercase();
+        if name.ends_with(".gda") {
+            name
+        } else {
+            format!("{name}.gda")
+        }
+    }
+
+    /// A cell of a table by its m2da_base number, or, for -1, of the table file named.
+    fn cell(&self, table: i32, column: &str, row: i32, file: &str) -> Option<daolib_sys::Cell> {
+        if table == -1 {
+            return self.install.table_cell(&Self::file_of(file), row, column).ok();
+        }
+        self.install.worksheet_cell(table, row, column).ok()
+    }
+
+    /// A table's row IDs, by its m2da_base number or, for -1, the file named; kept.
+    fn rows_of(&self, table: i32, file: &str) -> Option<Rc<[i32]>> {
+        let key = (
+            table,
+            if table == -1 {
+                Self::file_of(file)
+            } else {
+                String::new()
+            },
+        );
         self.rows
             .borrow_mut()
-            .entry(table)
-            .or_insert_with(|| self.install.worksheet_rows(table).ok().map(Rc::from))
+            .entry(key)
+            .or_insert_with(|| {
+                if table == -1 {
+                    self.install.table_rows(&Self::file_of(file)).ok().map(Rc::from)
+                } else {
+                    self.install.worksheet_rows(table).ok().map(Rc::from)
+                }
+            })
             .clone()
     }
 }
@@ -1860,28 +1894,16 @@ impl paragon_script::Data for InstallData<'_> {
         crate::walk::current().map(|grid| crate::walk::safe_spot(&grid, at, max_radius))
     }
 
-    fn m2da_int(&self, table: i32, column: &str, row: i32, _file: &str) -> Option<i32> {
-        self.install
-            .worksheet_cell(table, row, column)
-            .ok()?
-            .number()
-            .map(|n| n as i32)
+    fn m2da_int(&self, table: i32, column: &str, row: i32, file: &str) -> Option<i32> {
+        self.cell(table, column, row, file)?.number().map(|n| n as i32)
     }
 
-    fn m2da_float(&self, table: i32, column: &str, row: i32, _file: &str) -> Option<f32> {
-        self.install
-            .worksheet_cell(table, row, column)
-            .ok()?
-            .number()
-            .map(|n| n as f32)
+    fn m2da_float(&self, table: i32, column: &str, row: i32, file: &str) -> Option<f32> {
+        self.cell(table, column, row, file)?.number().map(|n| n as f32)
     }
 
-    fn m2da_string(&self, table: i32, column: &str, row: i32, _file: &str) -> Option<String> {
-        self.install
-            .worksheet_cell(table, row, column)
-            .ok()?
-            .text()
-            .map(str::to_owned)
+    fn m2da_string(&self, table: i32, column: &str, row: i32, file: &str) -> Option<String> {
+        self.cell(table, column, row, file)?.text().map(str::to_owned)
     }
 
     fn string(&self, id: i32) -> Option<String> {
@@ -1895,12 +1917,12 @@ impl paragon_script::Data for InstallData<'_> {
         self.talks?.string_female(u32::try_from(id).ok()?)
     }
 
-    fn m2da_rows(&self, table: i32, _file: &str) -> Option<i32> {
-        i32::try_from(self.rows_of(table)?.len()).ok()
+    fn m2da_rows(&self, table: i32, file: &str) -> Option<i32> {
+        i32::try_from(self.rows_of(table, file)?.len()).ok()
     }
 
-    fn m2da_row_id(&self, table: i32, index: i32, _file: &str) -> Option<i32> {
-        self.rows_of(table)?.get(usize::try_from(index).ok()?).copied()
+    fn m2da_row_id(&self, table: i32, index: i32, file: &str) -> Option<i32> {
+        self.rows_of(table, file)?.get(usize::try_from(index).ok()?).copied()
     }
 
     /// The row is the row's ID, as `GetM2DAInt`'s is, whatever script.ldf says ("the 0 based index
@@ -2153,11 +2175,21 @@ fn run_scripts(
     let mut functions = paragon_script::Functions::new(&mut world.0);
     functions.scripts = Some(&mut scripts);
     functions.data = Some(&data);
+    // The deaths it finishes are DEATH (4) delivered by the host, not through the queue: traced as the queued ones are.
+    let dying: Vec<u32> = functions.world.dying.iter().map(|d| d.0).collect();
     paragon_script::expire_effects(&mut functions);
+    let finished: Vec<u32> = dying
+        .into_iter()
+        .filter(|d| !functions.world.dying.iter().any(|x| x.0 == *d))
+        .collect();
     // Health and mana or stamina regenerating, as the engine's creature update does.
     paragon_script::regenerate(&mut functions, time.delta_secs());
     for line in functions.log.drain(..) {
         info!("script: {line}");
+    }
+    for creature in finished {
+        let script = world.0.get(creature).map(|o| o.script.clone()).unwrap_or_default();
+        trace.push(format!("{:.2} s: event 4 to {creature}: {script}", world.0.now));
     }
     for (name, target, kind, result) in done.ran {
         let now = world.0.now;
@@ -4766,5 +4798,21 @@ fn begin(command: &CommandData, now: f32) -> Option<(f32, Option<AnimationNodeIn
     match command.kind {
         WAIT => Some((now + command.floats.first().copied().unwrap_or(0.0), None)),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod death_loot_tests {
+    use super::InstallData;
+
+    /// GetM2DA*'s table number -1 names a table file (DAOLib dev/script_commands/actionsys.md): the treasure
+    /// scripts read their item tables so (`TS_DarkspawnCreNormal`), lower case with the extension.
+    #[test]
+    fn a_table_named_by_a_script_is_its_gda_file() {
+        assert_eq!(
+            InstallData::file_of("TS_DarkspawnCreNormal"),
+            "ts_darkspawncrenormal.gda"
+        );
+        assert_eq!(InstallData::file_of("ts_x.GDA"), "ts_x.gda");
     }
 }
