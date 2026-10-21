@@ -308,7 +308,7 @@ fn record_frames(mut commands: Commands, time: Res<Time<Real>>, mut recording: R
 
 /// Reads the camera, or with `position` and `target` (game coordinates) places it.
 fn camera(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    // With yaw, pitch (degrees) or zoom (0 tactical to 1 close), the game's camera is set and
+    // With yaw, pitch (degrees) or zoom (the controller's setting, -1 tactical to 1 close, as Eluvian's camera zoom), the game's camera is set and
     // drives the camera; with a position and target, the camera is placed and the game's let go.
     if ["yaw", "pitch", "zoom"].iter().any(|k| param(&params, k).is_some()) {
         let mut game = world.resource_mut::<crate::camera::GameCamera>();
@@ -320,7 +320,7 @@ fn camera(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
             game.pitch = (pitch as f32).to_radians();
         }
         if let Some(zoom) = param(&params, "zoom").and_then(Value::as_f64) {
-            game.zoom = (zoom as f32).clamp(0.0, 1.0);
+            game.zoom = (zoom as f32).clamp(-1.0, 1.0);
             game.zoom_goal = game.zoom;
         }
         return Ok(json!({ "game": true }));
