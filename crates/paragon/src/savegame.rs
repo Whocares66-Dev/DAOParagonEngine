@@ -400,6 +400,14 @@ pub fn world_from_save(game: &std::path::Path, install: &daolib_sys::Index, save
         &save.campaign.world_map_pins,
     );
     world.interface.plot_destinations = save.campaign.plot_destinations.clone();
+    // The active (marked) quest, made active after the quest lists as the engine's load does (0x006F81F5) if it is still
+    // among the active ones, else none (lib-agent-2's reading; DAOLib dev/SAVES.md).
+    let marked = &save.campaign.journal_marked;
+    world.journal.marked = if world.journal.active.iter().any(|q| q.resref.eq_ignore_ascii_case(marked)) {
+        marked.clone()
+    } else {
+        String::new()
+    };
     world.plot_actions.enabled = save.campaign.plot_actions_enabled;
     for [id, state, count, _updated] in &save.campaign.plot_actions {
         world.plot_actions.states.insert(*id, *state);

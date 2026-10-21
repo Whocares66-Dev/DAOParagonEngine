@@ -718,6 +718,10 @@ pub struct SavedCampaign {
     /// the GUIDs of the plots naming it (16514, 16515).
     #[serde(default)]
     pub plot_destinations: Vec<(String, Vec<String>)>,
+    /// The journal's active (marked) quest (SavegameJournal's own SavegameJournalResRef, 16510): its plot's resref, or ""
+    /// for none (DAOLib dev/SAVES.md).
+    #[serde(default)]
+    pub journal_marked: String,
 }
 
 fn quests(j: &Gff4Node, label: u32) -> Vec<SavedQuest> {
@@ -865,6 +869,10 @@ impl Save {
             journal_completed: journal
                 .as_ref()
                 .map(|j| quests(j, l::SAVEGAME_JOURNAL_COMPLETE_LIST))
+                .unwrap_or_default(),
+            journal_marked: journal
+                .as_ref()
+                .and_then(|j| j.string(l::SAVEGAME_JOURNAL_RES_REF))
                 .unwrap_or_default(),
             plot_destinations: journal
                 .as_ref()

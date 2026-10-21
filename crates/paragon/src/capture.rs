@@ -467,6 +467,7 @@ pub fn capture(
         },
         world_map_gui: world.interface.world_map.gui_status,
         plot_destinations: world.interface.plot_destinations.clone(),
+        journal_marked: world.journal.marked.clone(),
         // Every pin by its map's tag and its own, with its status.
         world_map_pins: {
             let wm = &world.interface.world_map;
