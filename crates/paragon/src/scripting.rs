@@ -2541,10 +2541,16 @@ fn carry_out(
             if let Some(c) = world.0.get(object.0).and_then(|o| o.current.as_ref()) {
                 walker.running = runs(c);
             }
-            match grid
-                .as_ref()
-                .and_then(|g| find_route(&mut world.0, g, object.0, at.translation.truncate(), to.truncate()))
-            {
+            match grid.as_ref().and_then(|g| {
+                find_route(
+                    &mut world.0,
+                    &install.0,
+                    g,
+                    object.0,
+                    at.translation.truncate(),
+                    to.truncate(),
+                )
+            }) {
                 Some(path) if path.len() >= 2 => {
                     walker.path = path;
                     walker.next = 1;
@@ -2731,10 +2737,24 @@ fn carry_out(
             }
             let path = grid.as_ref().and_then(|g| {
                 if placeable {
-                    find_route(&mut world.0, g, object.0, here.truncate(), there.0.truncate())
+                    find_route(
+                        &mut world.0,
+                        &install.0,
+                        g,
+                        object.0,
+                        here.truncate(),
+                        there.0.truncate(),
+                    )
                 } else {
-                    find_route(&mut world.0, g, object.0, here.truncate(), there.0.truncate())
-                        .map(|p| within(p, there.0.truncate(), TALK_REACH))
+                    find_route(
+                        &mut world.0,
+                        &install.0,
+                        g,
+                        object.0,
+                        here.truncate(),
+                        there.0.truncate(),
+                    )
+                    .map(|p| within(p, there.0.truncate(), TALK_REACH))
                 }
             });
             match path {
@@ -2827,7 +2847,7 @@ fn carry_out(
             for goal in goals {
                 match grid
                     .as_ref()
-                    .and_then(|g| find_route(&mut world.0, g, object.0, from, goal))
+                    .and_then(|g| find_route(&mut world.0, &install.0, g, object.0, from, goal))
                 {
                     Some(leg) => {
                         path.extend(leg.into_iter().skip(usize::from(!path.is_empty())));
@@ -2898,7 +2918,7 @@ fn carry_out(
             }
             let mut path = grid
                 .as_ref()
-                .and_then(|g| find_route(&mut world.0, g, object.0, here.truncate(), spot));
+                .and_then(|g| find_route(&mut world.0, &install.0, g, object.0, here.truncate(), spot));
             // ApproachMelee (0x007AA560): a walk refused with -9 (a path barred) whose blocker is the target itself asks
             // the spot again with the 5th argument set (the line spot and the near side's are skipped, the far side's is
             // taken: UseRing::retry), and walks on. A door whose own patch cuts the user off from the side the line from
@@ -2910,7 +2930,7 @@ fn carry_out(
                 spot = again;
                 path = grid
                     .as_ref()
-                    .and_then(|g| find_route(&mut world.0, g, object.0, here.truncate(), spot));
+                    .and_then(|g| find_route(&mut world.0, &install.0, g, object.0, here.truncate(), spot));
             }
             match path {
                 Some(path) if path.len() >= 2 => {
@@ -2945,14 +2965,14 @@ fn carry_out(
             let away = command.floats.get(4).copied().unwrap_or(0.0);
             let path = grid.as_ref().and_then(|g| {
                 if placeable {
-                    find_route(&mut world.0, g, object.0, here, there)
+                    find_route(&mut world.0, &install.0, g, object.0, here, there)
                 } else if away > 0.0 {
                     let d = (here - there).normalize_or(Vec2::X);
-                    find_route(&mut world.0, g, object.0, here, here + d * away)
+                    find_route(&mut world.0, &install.0, g, object.0, here, here + d * away)
                 } else if here.distance(there) <= range {
                     Some(vec![at.translation])
                 } else {
-                    find_route(&mut world.0, g, object.0, here, there).map(|p| within(p, there, range))
+                    find_route(&mut world.0, &install.0, g, object.0, here, there).map(|p| within(p, there, range))
                 }
             });
             match path {
@@ -3014,9 +3034,16 @@ fn carry_out(
                 performer.start_at = Some(now + delay as f32 / 1000.0);
                 continue;
             }
-            let path = grid
-                .as_ref()
-                .and_then(|g| find_route(&mut world.0, g, object.0, at.translation.truncate(), target.truncate()));
+            let path = grid.as_ref().and_then(|g| {
+                find_route(
+                    &mut world.0,
+                    &install.0,
+                    g,
+                    object.0,
+                    at.translation.truncate(),
+                    target.truncate(),
+                )
+            });
             match path {
                 Some(path) if path.len() >= 2 => {
                     walker.path = path;
@@ -3218,11 +3245,25 @@ fn ring_fits(grid: Option<&crate::walk::Grid>, p: [f32; 2]) -> bool {
     )
 }
 
+/// The pathfinder's mover for a creature: its size is the creature's personal space (apr_base's PerSpace by its
+/// appearance, `paragon_script::per_space`: the exe's vslot 0x9C, DAOLib's dev/PATHFINDING.md section 2), and with it
+/// whether it is wide (`Mover::is_wide`, path +0x8D: MovementController::Step 0x00A62640 sets it when the grid's cell
+/// is smaller than that size). The stamp class (`creature+0xC90`) stays 0: Paragon stamps no creatures.
+fn mover_of(install: &daolib_sys::Index, world: &paragon_script::World, object: u32) -> crate::walkgrid::Mover {
+    let data = InstallData::new(install, None);
+    let appearance = world.get(object).map_or(0, |o| o.appearance);
+    crate::walkgrid::Mover {
+        size: paragon_script::per_space_of(Some(&data), appearance),
+        ..crate::walkgrid::Mover::default()
+    }
+}
+
 /// A path for a creature, RequestPath's ends included (`WalkGrid::find_route`, 0x0073EA80): a start that was not
 /// free and was moved by NearestFree puts the creature there, as SetPosition does (the script world's `placed`,
 /// applied to its drawn place in the next frame by `places_to_world`).
 fn find_route(
     world: &mut paragon_script::World,
+    install: &daolib_sys::Index,
     grid: &crate::walk::Grid,
     object: u32,
     from: Vec2,
@@ -3230,7 +3271,7 @@ fn find_route(
 ) -> Option<Vec<Vec3>> {
     // The creature's note of a barred path is made afresh by each search (0x00A476B0).
     world.path_blockers.remove(&object);
-    let route = grid.0.find_route(from, to, crate::walkgrid::Mover::default())?;
+    let route = grid.0.find_route(from, to, mover_of(install, world, object))?;
     if let Some(barred) = route.barred {
         // Answer 6: no path; the creature's PathBlocker names the placeable over the barred cell, the object
         // COMMAND_COMPLETE (-9) then carries (a stand-in cell of the stamps, see WalkGrid::stamper).
@@ -3484,7 +3525,7 @@ impl Attacking<'_> {
             if walked || moved {
                 let path = self
                     .grid
-                    .and_then(|g| find_route(&mut self.world.0, g, object, here.truncate(), goal));
+                    .and_then(|g| find_route(&mut self.world.0, self.install, g, object, here.truncate(), goal));
                 match path {
                     Some(path) if path.len() >= 2 => {
                         if state.goal.is_none()
@@ -4126,7 +4167,7 @@ impl Abilities<'_> {
             if walked || moved {
                 match self
                     .grid
-                    .and_then(|g| find_route(&mut self.world.0, g, object, here.truncate(), goal))
+                    .and_then(|g| find_route(&mut self.world.0, self.install, g, object, here.truncate(), goal))
                 {
                     Some(path) if path.len() >= 2 => {
                         if state.goal.is_none()

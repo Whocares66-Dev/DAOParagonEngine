@@ -101,6 +101,13 @@ pub struct UseRing {
 }
 
 impl Mover {
+    /// The wide flag (path +0x8D): set by MovementController::Step (0x00A62640) when the grid's cell size (0x00A46980)
+    /// is under the mover's size, the parameter at +4 (the same size the straight walk's `wide` tests, world +0xC8);
+    /// the engine never clears it in a path's life. So a mover is wide when `size > cell`.
+    pub fn is_wide(self, cell: f32) -> bool {
+        self.size > cell
+    }
+
     /// The kind of the stamp that is its own class's (0x00A469C0: `sete al; add al,5`).
     fn own_stamp(self) -> u8 {
         if self.class != 0 { 5 } else { 6 }
@@ -906,13 +913,17 @@ impl WalkGrid {
     /// What a coarse step onto a node (not the goal, at a distance) adds to its octile cost (MapAbstractionSearchEnvironment's
     /// slot 2, 0x00A457E0; the second level's 0x00A45670 the same): twice the block side for a placeable counter on its
     /// cell, and again for a cell of kind over 7, of kind 6, or crowded.
-    fn coarse_penalty(&self, at: (i32, i32), side: f32) -> f32 {
+    fn coarse_penalty(&self, at: (i32, i32), side: f32, m: Mover) -> f32 {
         let mut cost = 0.0;
         if self.placeable_counter(at.0, at.1) != 0 {
             cost += side;
         }
         let kind = self.kind(at.0, at.1);
-        if kind > 7 || kind == 6 || self.crowd_counter(at.0, at.1) != 0 {
+        // A wide mover (path +0x8D, [`Mover::is_wide`]) also minds any of the 8 neighbours being kind 8 or more
+        // (0x00A45A3E, DAOLib's dev/PATHFINDING.md section 10), so a door leaf's cells beside an entrance turn it away.
+        let beside = m.is_wide(self.cell)
+            && (-1..=1).any(|dr| (-1..=1).any(|dc| (dr, dc) != (0, 0) && self.kind(at.0 + dr, at.1 + dc) >= 8));
+        if kind > 7 || kind == 6 || self.crowd_counter(at.0, at.1) != 0 || beside {
             cost += side;
         }
         cost
@@ -953,6 +964,7 @@ impl WalkGrid {
         to: (u32, u8),
         start: (i32, i32),
         goal: (i32, i32),
+        m: Mover,
     ) -> Option<Vec<(u32, u8)>> {
         let second = self.levels.get(1)?;
         let (start, goal) = (self.super_place(from.0, start), self.super_place(to.0, goal));
@@ -974,7 +986,7 @@ impl WalkGrid {
             |a, b| {
                 let cost = Self::octile(place(a), place(b), std::f32::consts::SQRT_2);
                 if b != to && cost != 0.0 {
-                    cost + self.coarse_penalty(place(b), side)
+                    cost + self.coarse_penalty(place(b), side, m)
                 } else {
                     cost
                 }
@@ -1029,6 +1041,7 @@ impl WalkGrid {
         from_cell: (i32, i32),
         to_cell: (i32, i32),
         mask: Option<&HashSet<(u32, u8)>>,
+        m: Mover,
     ) -> Option<Vec<(u32, u8)>> {
         let level = self.levels.first()?;
         let place = |n: (u32, u8)| -> (i32, i32) {
@@ -1059,7 +1072,7 @@ impl WalkGrid {
                     if level.blocks[b.0 as usize].len() != 1 {
                         cost += 1.0;
                     }
-                    cost += self.coarse_penalty(place(b), side);
+                    cost += self.coarse_penalty(place(b), side, m);
                 }
                 cost
             },
@@ -1079,7 +1092,7 @@ impl WalkGrid {
     ///   (`route[n / 2]` of the engine's goal-first route, 0x00A4A080), the start keeping its entrance's own place
     ///   (0x00A4A840 is not called then); the rest is [`Self::replan`]'s. Shorter, the first level plans to the goal,
     ///   both ends' places overwritten by their cells.
-    fn plan(&self, start: (i32, i32), goal: (i32, i32)) -> Planned {
+    fn plan(&self, start: (i32, i32), goal: (i32, i32), m: Mover) -> Planned {
         let (Some((sb, _)), Some((gb, _))) = (self.block_of(start.0, start.1), self.block_of(goal.0, goal.1)) else {
             return Planned::Nowhere;
         };
@@ -1097,7 +1110,7 @@ impl WalkGrid {
         if let (Some(a), Some(b)) = (self.super_node(from), self.super_node(to))
             && a != b
         {
-            let Some(route) = self.super_route(a, b, start, goal) else {
+            let Some(route) = self.super_route(a, b, start, goal, m) else {
                 return Planned::Nowhere;
             };
             if route.len() > SUPER_MASK_OVER {
@@ -1118,7 +1131,7 @@ impl WalkGrid {
         } else {
             (start, goal)
         };
-        match self.first_level_route(from, to, from_cell, to_cell, mask.as_ref()) {
+        match self.first_level_route(from, to, from_cell, to_cell, mask.as_ref(), m) {
             Some(nodes) => Planned::Route(Plan { nodes, supers }),
             None => Planned::Nowhere,
         }
@@ -1130,7 +1143,7 @@ impl WalkGrid {
     /// to the super nodes between the tail's parent and the goal, and what it finds is appended without the node that
     /// joins. A goal with no region, or a plan that fails, leaves the half route as it is (the engine answers 8 or
     /// appends nothing).
-    fn replan(&self, nodes: &mut Vec<(u32, u8)>, supers: &[(u32, u8)], goal: (i32, i32)) {
+    fn replan(&self, nodes: &mut Vec<(u32, u8)>, supers: &[(u32, u8)], goal: (i32, i32), m: Mover) {
         let Some((gb, _)) = self.block_of(goal.0, goal.1) else {
             return;
         };
@@ -1150,7 +1163,7 @@ impl WalkGrid {
             None => supers.iter().copied().collect(),
         };
         let to = (gb, gr as u8);
-        if let Some(rest) = self.first_level_route(tail, to, self.node_cell(tail), goal, Some(&corridor)) {
+        if let Some(rest) = self.first_level_route(tail, to, self.node_cell(tail), goal, Some(&corridor), m) {
             for node in rest {
                 if nodes.last() != Some(&node) {
                     nodes.push(node);
@@ -1163,7 +1176,7 @@ impl WalkGrid {
     /// goal's own cells for the first and the last where the plan is to the goal.
     #[cfg(test)]
     pub(crate) fn coarse_route(&self, start: (i32, i32), goal: (i32, i32)) -> Coarse {
-        match self.plan(start, goal) {
+        match self.plan(start, goal, Mover::default()) {
             Planned::Nowhere => Coarse::Nowhere,
             Planned::Same => Coarse::Same,
             Planned::Route(plan) => {
@@ -1232,7 +1245,7 @@ impl WalkGrid {
     ) -> Option<Found> {
         self.index(start.0, start.1)?;
         self.index(goal.0, goal.1)?;
-        let (mut nodes, supers, mut calls) = match self.plan(start, goal) {
+        let (mut nodes, supers, mut calls) = match self.plan(start, goal, m) {
             Planned::Nowhere if !self.levels.is_empty() => return None,
             Planned::Route(Plan { nodes, supers }) => {
                 // The super A* is call 1 where there is one, the first level's plan the next.
@@ -1251,14 +1264,14 @@ impl WalkGrid {
         let complete = loop {
             calls += 1;
             if let Some(complete) = done {
-                if smoother.is_settled() {
+                if smoother.is_settled() || calls > 100_000 {
                     break complete;
                 }
                 smoother.step(calls, true);
                 continue;
             }
             if calls == REPLAN_CALL && supers.len() >= SUPER_MIDPOINT_AT {
-                self.replan(&mut nodes, &supers, goal);
+                self.replan(&mut nodes, &supers, goal, m);
                 continue;
             }
             // The driver's choice between a leg and a pass over the points so far (0x00A4E1B0).
@@ -1335,8 +1348,10 @@ impl WalkGrid {
             if was_first {
                 new_points.push(ends.map_or_else(|| self.centre(start.0, start.1), |e| on_ground(e.0)));
             }
-            new_points.extend(appended.iter().map(|&(r, c)| self.centre(r, c)));
             let goal_point = ends.filter(|_| ending == Some(true)).map(|e| on_ground(e.1));
+            // The last leg's goal cell is never appended (cut 0, V[0]); the exact goal follows its smoothing instead.
+            let kept = appended.len() - usize::from(goal_point.is_some() && last);
+            new_points.extend(appended[..kept].iter().map(|&(r, c)| self.centre(r, c)));
             smoother.leg(new_points, goal_point);
             done = ending;
         };
@@ -2192,7 +2207,9 @@ mod tests {
             g.super_node((0, 0)).unwrap(),
             g.super_node((block_at(&g, 15, 0), 0)).unwrap(),
         );
-        let route = g.super_route(a, b, start, goal).expect("a super route");
+        let route = g
+            .super_route(a, b, start, goal, Mover::default())
+            .expect("a super route");
         assert_eq!(route.len(), 8);
         assert!(route.iter().all(|&(_, e)| e == 0));
         // Eight nodes are over five: the first level keeps to the upper chain though the lower costs it less.
@@ -2246,6 +2263,30 @@ mod tests {
     fn turns(path: &[(i32, i32)]) -> usize {
         let steps: Vec<(i32, i32)> = path.windows(2).map(|w| (w[1].0 - w[0].0, w[1].1 - w[0].1)).collect();
         steps.windows(2).filter(|w| w[0] != w[1]).count()
+    }
+
+    #[test]
+    fn a_wide_mover_pays_the_coarse_penalty_for_a_blocked_neighbour_of_an_entrance_a_narrow_one_does_not() {
+        // A door leaf's cell (kind 8) beside the entrance cell (12, 12), as on Ishal's first floor.
+        let mut g = make(vec![0u8; 625], 25);
+        g.set_kind(12, 13, 8);
+        let (narrow, wide) = (
+            Mover { size: g.cell, class: 0 },
+            Mover {
+                size: g.cell + 0.1,
+                class: 0,
+            },
+        );
+        // Wide is size over the cell (MovementController::Step 0x00A62640): the cell's own size is not.
+        assert!(!narrow.is_wide(g.cell) && wide.is_wide(g.cell));
+        assert_eq!(g.coarse_penalty((12, 12), 20.0, narrow), 0.0);
+        assert_eq!(g.coarse_penalty((12, 12), 20.0, wide), 20.0);
+        // The entrance cell itself kind 8 costs both; a cell with no blocked neighbour costs neither.
+        assert_eq!(g.coarse_penalty((12, 13), 20.0, narrow), 20.0);
+        assert_eq!(g.coarse_penalty((5, 5), 20.0, wide), 0.0);
+        // The neighbour term and the cell's own are one charge, not two.
+        g.set_kind(12, 12, 8);
+        assert_eq!(g.coarse_penalty((12, 12), 20.0, wide), 20.0);
     }
 
     #[test]

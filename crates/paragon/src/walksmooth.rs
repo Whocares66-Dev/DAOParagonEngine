@@ -11,8 +11,8 @@
 //!   duplicates, spikes and collinear points and cuts a corner to the midpoints of its edges.
 //!
 //! [`Smoother::step`] is the driver's choice (0x00A4E1B0) between a leg and a pass on each call. Not ported: the
-//! follower's next waypoint (P+0x88) is fixed at 0, because Paragon plans a whole path before anything follows it,
-//! and P+0x8C (a large mover near its goal, which turns the passes between legs off), which Paragon does not track.
+//! follower's next waypoint (P+0x88) is fixed at 0, because Paragon plans a whole path before anything follows it
+//! ([`Smoother::is_settled`] says how that ends the passes), and P+0x8C (a large mover near its goal, which turns the passes between legs off), which Paragon does not track.
 
 use crate::walkgrid::{Mover, WalkGrid};
 use bevy::prelude::*;
@@ -85,15 +85,13 @@ impl<'a> Smoother<'a> {
 
     /// The append of a leg (0x00A4C630 and the calls round it in 0x00A4D1F0): the first leg starts with the exact
     /// start, which is `new_points[0]`, and is smoothed from 0, a later one from the last index before the append.
-    /// The exact goal, `goal`, ends the last leg's points (see the deviation noted in the body).
+    /// The last leg's exact goal, `goal`, is appended after its Smooth (0x00A4D888), so it is outside the leg's
+    /// smoothed range: the window slide and the tail's collapse of the driver's later calls take it in
+    /// ([`Smoother::step`]). The leg's goal cell is not among `new_points` (cut 0: V[0] is never appended).
     pub fn leg(&mut self, new_points: impl IntoIterator<Item = Vec3>, goal: Option<Vec3>) {
         let first = self.points.is_empty();
         let old_last = (self.len() - 1).max(0);
         self.points.extend(new_points);
-        // DEVIATION from the reading (section 11 appends the exact goal after the last leg's smoothing): the goal is in
-        // the smoothed range. Measured against the running game (the survey in doors.rs) it agrees at least as often in
-        // every area and fixes the knee a leg's end cell leaves before the goal (Ishal, door open: 1 of 5 to 3 of 5).
-        self.points.extend(goal);
         if self.enabled && !self.points.is_empty() {
             let last = self.len() - 1;
             self.smooth(old_last, last);
@@ -103,6 +101,7 @@ impl<'a> Smoother<'a> {
                 self.run_end = self.tail;
             }
         }
+        self.points.extend(goal);
     }
 
     /// Smooth (0x00A4C790) over `lo..=hi`: the points removed (negative if re-spacing added more).
@@ -259,11 +258,14 @@ impl<'a> Smoother<'a> {
         }
     }
 
-    /// 0x00A4C4A0: nothing more for the passes to do. INFERRED: the follower does not move here, so the corner pass
-    /// is also finished when it has left the window near the base (`settled - base > 5`), else it would never end.
+    /// 0x00A4C4A0 asks W.30 and W.3C to have reached the last point (or P+0x8C to be set, which Paragon does not
+    /// track). INFERRED, the follower model: Paragon plans a whole path before anything follows it, so the follower's
+    /// next waypoint (W.44) stays at 0, and the corner pass cannot get past 0x00A4BA70's `W.3C - W.44 > 5`; the path
+    /// is finished when the window is at the end and the corner pass is settled by that test (the same as the engine's
+    /// own end once its follower has walked on). Moving the base on as the corner pass settles was measured worse
+    /// against the running game's walks (West Brecilian at 2%: 205 of 480 against 364).
     pub fn is_settled(&self) -> bool {
-        !self.enabled
-            || (self.tail >= self.len() - 1 && (self.settled >= self.len() - 1 || self.settled - self.base > 5))
+        !self.enabled || (self.tail >= self.len() - 1 && (self.settled >= self.len() - 1 || self.corner_settled()))
     }
 
     /// The driver's choice (0x00A4E1B0) on a slice: true where it runs a leg, false where it ran a pass instead.
@@ -289,7 +291,7 @@ impl<'a> Smoother<'a> {
             return true;
         }
         // An odd slice, or the path is done.
-        if !(self.settled - self.base > 5 || self.settled == self.tail) {
+        if !self.corner_settled() {
             self.corner_window();
             return false;
         }
@@ -302,6 +304,12 @@ impl<'a> Smoother<'a> {
             return false;
         }
         !done
+    }
+
+    /// 0x00A4BA70 (checked): the corner pass is settled when W.3C is more than 5 points past the follower's next
+    /// waypoint W.44, or has reached the window's start W.30.
+    fn corner_settled(&self) -> bool {
+        self.settled - self.base > 5 || self.settled == self.tail
     }
 
     /// 0x00A4CEE0: whether the tail is no longer one octile chain (or is done and must be collapsed).
@@ -483,11 +491,72 @@ mod tests {
             assert!(slice < 100, "never settles: {:?}", s.points);
             assert!(!s.step(slice, true));
         }
-        // The goal is in the smoothed range: the zigzag is gone and what is left is on the line, goal last (a collinear
-        // point may stay, as no pass drops one that is farther than the size from its neighbours).
+        // The zigzag is gone and what is left is on the line, goal last (a collinear point may stay, as no pass drops
+        // one that is farther than the size from its neighbours).
         assert!(s.points.len() <= 3, "{:?}", s.points);
         assert!(s.points.iter().all(|p| p.y == 1.0));
         assert_eq!(s.points[0], Vec3::new(1.0, 1.0, 0.0));
         assert_eq!(*s.points.last().expect("goal"), Vec3::new(3.5, 1.0, 0.0));
+    }
+
+    #[test]
+    fn the_exact_goal_is_appended_after_the_legs_smoothing_and_the_driver_takes_it_in_afterwards() {
+        let g = open(40);
+        let mut s = Smoother::new(&g, Mover { size: 4.0, class: 0 }, true);
+        // A leg ending off the line of its goal by a knee: the goal is not in the leg's own Smooth.
+        s.leg(
+            pts(&[(1.0, 1.0), (1.5, 1.0), (2.0, 1.0)]),
+            Some(Vec3::new(2.0, 5.0, 0.0)),
+        );
+        assert_eq!(
+            s.points.len(),
+            3,
+            "the leg's own Smooth left its ends and the goal: {:?}",
+            s.points
+        );
+        assert_eq!(
+            s.points[1],
+            Vec3::new(2.0, 1.0, 0.0),
+            "the goal is not yet in the range"
+        );
+        // done does not end the path: the window has not reached the goal.
+        assert!(!s.is_settled());
+        let mut slice = 0;
+        while !s.is_settled() {
+            slice += 1;
+            assert!(slice < 100);
+            s.step(slice, true);
+        }
+        // The window's Smooth took the goal in: the knee (2, 1) is cut where the straight walk is clear.
+        assert_eq!(*s.points.last().expect("goal"), Vec3::new(2.0, 5.0, 0.0));
+        assert!(s.points.len() <= 3, "{:?}", s.points);
+        assert!(length(&s.points) <= 4.0 + 1.0 + 1e-3);
+    }
+
+    #[test]
+    fn a_long_done_path_is_settled_only_when_the_window_is_at_its_end_and_the_corner_pass_settled() {
+        let g = open(60);
+        let mut s = Smoother::new(&g, Mover { size: 4.0, class: 0 }, true);
+        // A square wave of 3 m edges, 40 points: the corner pass works near the follower and goes on in steps of five.
+        let mut list = Vec::new();
+        for i in 0..20 {
+            let x = 10.0 + 1.5 * i as f32;
+            list.push((x, 10.0));
+            list.push((x + 0.75, 12.0));
+        }
+        s.leg(pts(&list), Some(Vec3::new(40.0, 11.0, 0.0)));
+        let mut slice = 0;
+        while !s.is_settled() {
+            assert!(s.tail < s.len() - 1 || !s.corner_settled());
+            slice += 1;
+            assert!(slice < 1000, "never settles: {:?}", s.points);
+            s.step(slice, true);
+        }
+        // The window is at the end, the goal in it, and the corner pass settled as 0x00A4BA70 says.
+        assert!(s.tail >= s.len() - 1 && s.corner_settled());
+        assert_eq!(*s.points.last().expect("goal"), Vec3::new(40.0, 11.0, 0.0));
+        // The window took the first run in and shortened it; the far end is left as it was.
+        assert!(s.points.len() < list.len(), "{:?}", s.points);
+        assert_eq!(s.points[s.points.len() - 2], Vec3::new(39.25, 12.0, 0.0));
     }
 }

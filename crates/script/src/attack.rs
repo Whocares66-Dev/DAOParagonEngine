@@ -102,8 +102,12 @@ impl Swing {
 /// [`DEFAULT_PER_SPACE`].
 pub fn per_space(f: &Functions<'_>, object: u32) -> f32 {
     let appearance = f.world.get(object).map_or(0, |o| o.appearance);
-    f.data
-        .and_then(|d| d.m2da_float(TABLE_APPEARANCE, "PerSpace", appearance, ""))
+    per_space_of(f.data, appearance)
+}
+
+/// [`per_space`] of an appearance row, over the data tables alone.
+pub fn per_space_of(data: Option<&dyn crate::game::Data>, appearance: i32) -> f32 {
+    data.and_then(|d| d.m2da_float(TABLE_APPEARANCE, "PerSpace", appearance, ""))
         .filter(|s| *s > 0.0)
         .unwrap_or(DEFAULT_PER_SPACE)
 }
