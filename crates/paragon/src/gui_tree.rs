@@ -594,6 +594,12 @@ impl Tree {
             "Party.QuickbarExpandValue" | "GUI.SelectedBookPage" => return Some("0".into()),
             "GUI.MinimapOpen" => return Some("1".into()),
             "Area.Name" => return Some(self.area.clone()),
+            // The tutorials (issue #122): none is listed and no training step runs, so the popup movie hides its boxes;
+            // unanswered, `undefined != 0` read as enabled and `undefined` as a step, and the training box was shown empty,
+            // its divider a gold line across the frame (popuplayer's UpdateTrainingText). Enabled is the option's (inferred:
+            // the engine's Tutorials tree is not read).
+            "Tutorials.TrainingStep" => return Some("0".into()),
+            "Tutorials.Enabled" => return self.options.get(&["GameOptions", "ShowTutorials"]),
             _ => {}
         }
         // The creature the level-up works on, as `CharGenCreature`.
