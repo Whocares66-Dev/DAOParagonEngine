@@ -317,7 +317,11 @@ pub fn projectile_launched(f: &mut Functions<'_>, caster: u32, ability: i32, tar
     e.creator = caster;
     e.target = caster;
     e.ints = vec![ability];
-    e.objects = vec![caster, OBJECT_INVALID, target];
+    // ability_core reads this event's object 1 as the target and object 2 as the item (its non-impact
+    // layout, ability_core.nss:50): an item here would be the cooldown's tag (`Ability_SetCooldown`),
+    // and a cooldown kept under the target's tag is one the AI's `GetRemainingCooldown(self, ability)`
+    // never sees. A spell has no item.
+    e.objects = vec![caster, target, OBJECT_INVALID];
     e.locations = vec![location_of(f.world, caster, target, point)];
     if let Err(error) = f.handle_event(caster, e, ABILITY_CORE) {
         f.log
@@ -608,6 +612,8 @@ mod tests {
         f.world.get_mut(caster).unwrap().locals.ints.clear();
         projectile_launched(&mut f, caster, ARCANE_BOLT, target, [0.0; 3]);
         assert_eq!(ints(&world, caster)[0], ARCANE_BOLT);
+        // Object 1 the target, object 2 (the item the cooldown is tagged with) none.
+        assert_eq!(objects(&world, caster), [caster, target, OBJECT_INVALID]);
         // A dead caster casts nothing.
         world.set_dead_for_test(caster, true);
         let mut f = Functions::new(&mut world);

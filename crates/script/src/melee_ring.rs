@@ -440,20 +440,29 @@ pub fn sweep(world: &mut World) {
     }
 }
 
-/// `GetCreaturesInMeleeRing`: the creatures holding places on `owner`'s ring 0 whose places lie from
-/// `start` to `end` degrees (inferred: the places' own bearing, clockwise from +Y; both equal, or
-/// 360 or more apart, is all of the ring), the hostile ones only where asked.
+/// `GetCreaturesInMeleeRing` (0x006712f0): the creatures holding places on `owner`'s ring 0 whose
+/// places lie from `start` to `end` degrees **from the owner's facing** (read: the handler adds the
+/// signed angle between the owner's forward vector and +Y, `ForScript_GetAngleBetweenObjects`, to both
+/// ends before asking the ring; so the appearance's `AttackFL` 290 +- 45 is the ogre's front left),
+/// the angles clockwise like the places' bearings (inferred, from the names); both equal, or 360 or
+/// more apart, is all of the ring. The hostile ones only where asked.
 pub fn creatures_in_ring(world: &World, owner: u32, start: f32, end: f32, hostile_only: bool, ring: i32) -> Vec<u32> {
     if ring != 0 {
         return Vec::new();
     }
     let all = start == end || (end - start).abs() >= 360.0;
     let span = (end - start).rem_euclid(360.0);
+    let Some(o) = world.get(owner) else {
+        return Vec::new();
+    };
+    let facing = o.facing.to_radians();
+    let face = bearing(-facing.sin(), facing.cos());
+    let first = start + face;
     world
         .melee
         .holders(owner)
         .into_iter()
-        .filter(|(_, a)| all || (a - start).rem_euclid(360.0) <= span)
+        .filter(|(_, a)| all || (a - first).rem_euclid(360.0) <= span)
         .map(|(h, _)| h)
         .filter(|&h| !hostile_only || hostile_to(world, owner, h))
         .collect()
@@ -656,5 +665,29 @@ mod tests {
         world.get_mut(b).unwrap().current = None;
         sweep(&mut world);
         assert!(world.melee.holders(target).is_empty());
+    }
+
+    /// The angles are from the owner's facing: an attacker straight ahead is in the front arc
+    /// whichever way the owner faces, and is at its back left (225 +- 35) only when the owner has
+    /// turned away from it.
+    #[test]
+    fn ring_angles_are_from_the_facing() {
+        let mut world = World::default();
+        let target = creature(&mut world, [0.0, 0.0, 0.0]);
+        let a = creature(&mut world, [0.0, 5.0, 0.0]);
+        spot(&mut world, a, target, &|_| true).unwrap();
+        let front = |w: &World| creatures_in_ring(w, target, -45.0, 45.0, false, 0).len();
+        let back_left = |w: &World| creatures_in_ring(w, target, 225.0 - 35.0, 225.0 + 35.0, false, 0).len();
+        // Facing 0 is +Y (the ring code's own reading of the facing).
+        world.get_mut(target).unwrap().facing = 0.0;
+        assert_eq!((front(&world), back_left(&world)), (1, 0));
+        // Turned 135 degrees: the attacker is now 135 from the front the other way.
+        world.get_mut(target).unwrap().facing = 135.0;
+        assert_eq!(front(&world), 0);
+        let turned = (world.get(target).unwrap().facing, back_left(&world));
+        assert_eq!(
+            turned.1 + creatures_in_ring(&world, target, 90.0, 180.0, false, 0).len(),
+            1
+        );
     }
 }
