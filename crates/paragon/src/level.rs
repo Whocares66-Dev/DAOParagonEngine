@@ -2772,20 +2772,19 @@ pub fn redraw_changed(
 
 /// The hero redrawn where it stands when its looks change: its appearance (a shape taken) or what
 /// it has equipped.
-pub fn redraw_hero(world: &mut World, mut last: Local<Option<daolib_sys::Look>>) {
+pub fn redraw_hero(world: &mut World) {
     let look = crate::character::hero_look(&world.resource::<crate::scripting::ScriptWorld>().0);
-    if look.is_none() || *last == look {
-        return;
-    }
-    let first = last.is_none();
-    *last = look;
-    if first {
-        return;
-    }
-    let mut players = world.query_filtered::<(Entity, &Transform), With<Player>>();
-    let Some((entity, at)) = players.iter(world).next().map(|(e, t)| (e, *t)) else {
+    let mut players = world.query_filtered::<(Entity, &Transform, Option<&HeroDrawnFrom>), With<Player>>();
+    let Some((entity, at, drawn)) = players
+        .iter(world)
+        .next()
+        .map(|(e, t, d)| (e, *t, d.map(|d| d.0.clone())))
+    else {
         return;
     };
+    if !hero_needs_redraw(drawn.as_ref().and_then(Option::as_ref), look.as_ref()) {
+        return;
+    }
     info!("the hero's looks change: drawn again");
     world.despawn(entity);
     let turn = at.rotation;
@@ -2793,6 +2792,18 @@ pub fn redraw_hero(world: &mut World, mut last: Local<Option<daolib_sys::Look>>)
     if let Err(e) = world.run_system_cached(spawn_character) {
         warn!("the hero drawn again: {e}");
     }
+}
+
+/// The looks the hero was drawn from: none where it was drawn before the scripts made it (a game begun directly in an
+/// area is made a second in, after the level's stand-in figure, which has no appearance and so no pause clip: a
+/// creature the scripts' commands cannot move, issue #129).
+#[derive(Component)]
+pub struct HeroDrawnFrom(pub Option<daolib_sys::Look>);
+
+/// Whether the hero is drawn again: its looks now are not what it was drawn from (a stand-in, a shape taken, an
+/// item changed). Never for no looks (a level shown without scripts keeps its figure).
+fn hero_needs_redraw(drawn: Option<&daolib_sys::Look>, now: Option<&daolib_sys::Look>) -> bool {
+    now.is_some() && drawn != now
 }
 
 /// What drawing a placed object takes: the loader, the commands and assets, the creatures' clips
@@ -4225,10 +4236,8 @@ pub fn spawn_character(
     // PARAGON_CHARACTER's model or template, else the hero as character creation made it, else a
     // stand-in.
     let chosen = std::env::var("PARAGON_CHARACTER").ok();
-    let hero_look = chosen
-        .is_none()
-        .then(|| script_world.as_ref().and_then(|w| crate::character::hero_look(&w.0)))
-        .flatten();
+    let current_look = script_world.as_ref().and_then(|w| crate::character::hero_look(&w.0));
+    let hero_look = chosen.is_none().then(|| current_look.clone()).flatten();
     let file = chosen.unwrap_or_else(|| {
         if hero_look.is_some() {
             "hero".into()
@@ -4267,6 +4276,7 @@ pub fn spawn_character(
         .spawn((
             Name::new(format!("character {file}")),
             Player,
+            HeroDrawnFrom(current_look),
             Transform::from_translation(at),
             Visibility::default(),
             ChildOf(root),
@@ -4581,4 +4591,44 @@ pub fn spawn_character(
         built.models.len(),
         built.drawn
     );
+}
+
+#[cfg(test)]
+mod hero_redraw_tests {
+    use super::hero_needs_redraw;
+    use daolib_sys::Look;
+
+    fn look(appearance: i32) -> Look {
+        Look {
+            appearance,
+            gender: 1,
+            head_morph: String::new(),
+            hair_color: 0,
+            skin_tint: 0,
+            eyes_color: 0,
+            body_tint: 0,
+            body_tint_mask: 0,
+            tattoo_tint: 0,
+            tattoo: 0,
+            head_rows: [1, 1, 1, 0xFF, 0xFF, 0xFF],
+            equipment: Vec::new(),
+        }
+    }
+
+    /// Issue #129: a hero drawn as the level's stand-in (no looks) before the scripts made it is drawn again once they
+    /// have; one drawn from its looks is not, until they change; a level with no scripts keeps its figure.
+    #[test]
+    fn the_hero_is_redrawn_when_its_looks_differ_from_what_it_was_drawn_from() {
+        let made = look(15);
+        assert!(
+            hero_needs_redraw(None, Some(&made)),
+            "a stand-in gives way to the made hero"
+        );
+        assert!(
+            !hero_needs_redraw(Some(&made), Some(&made)),
+            "drawn from these looks already"
+        );
+        assert!(hero_needs_redraw(Some(&made), Some(&look(16))), "a shape taken");
+        assert!(!hero_needs_redraw(None, None), "no scripts, no looks");
+    }
 }

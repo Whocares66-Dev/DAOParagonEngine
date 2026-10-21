@@ -47,6 +47,15 @@ pub fn save_file(name: &str) -> PathBuf {
     saves_dir().join(format!("{clean}.json"))
 }
 
+/// The corpse decay's total time to keep (field 16499): kept where the save it came from had one or a script
+/// (command 702) has changed the default, else none.
+fn decay_total(world: &World, base: Option<&Save>) -> Option<i32> {
+    let total = world.decay.total_ms as i32;
+    base.and_then(|b| b.campaign.creature_time_before_decay)
+        .map(|_| total)
+        .or((total != 60_000).then_some(total))
+}
+
 fn vars_of(l: &Locals) -> Vec<Var> {
     let mut out = Vec::new();
     for (name, v) in &l.ints {
@@ -425,7 +434,7 @@ pub fn capture(
     let campaign = SavedCampaign {
         id: world.module(),
         resource: base.map(|b| b.campaign.resource.clone()).unwrap_or_default(),
-        creature_time_before_decay: base.and_then(|b| b.campaign.creature_time_before_decay),
+        creature_time_before_decay: decay_total(world, base),
         vars: module.map(|m| vars_of(&m.locals)).unwrap_or_default(),
         entry_area: here,
         entry_area_list: base.map(|b| b.campaign.entry_area_list.clone()).unwrap_or_default(),
@@ -578,6 +587,27 @@ pub fn save_game(world: &mut bevy::ecs::world::World, name: &str) -> Result<Path
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_decay_total_is_kept_when_set() {
+        let mut world = World::default();
+        assert_eq!(decay_total(&world, None), None);
+        world.decay.total_ms = 90_000.0;
+        assert_eq!(decay_total(&world, None), Some(90_000));
+        let mut base = Save::from_parts(
+            Default::default(),
+            Default::default(),
+            Default::default(),
+            Vec::new(),
+            Vec::new(),
+            0,
+            0,
+        );
+        world.decay.total_ms = 60_000.0;
+        assert_eq!(decay_total(&world, Some(&base)), None);
+        base.campaign.creature_time_before_decay = Some(60_000);
+        assert_eq!(decay_total(&world, Some(&base)), Some(60_000));
+    }
 
     /// A save of the original loaded into the script world and captured again keeps its hero, its party,
     /// its backpack and purse, its plots and what the area held (PARAGON_TEST_SAVE names the save).

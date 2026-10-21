@@ -348,6 +348,14 @@ pub fn apply_saved(f: &mut Functions<'_>, id: u32, saved: &SavedObject) {
     }
 }
 
+/// The corpse decay's total time as the save kept it (SavegameCreatureTimeBeforeDecay, ms; what script command 702 set);
+/// a save with none leaves the world's default.
+fn restore_decay(world: &mut World, save: &Save) {
+    if let Some(ms) = save.campaign.creature_time_before_decay {
+        world.decay.total_ms = f64::from(ms);
+    }
+}
+
 /// The script world of a loaded game: the new game's world (the module's script and variables, the
 /// area lists) with the hero and the party under the save's ids and as it left them, the plots,
 /// the module's variables and the groups' hostilities set from the save.
@@ -414,6 +422,7 @@ pub fn world_from_save(game: &std::path::Path, install: &daolib_sys::Index, save
     } else {
         String::new()
     };
+    restore_decay(&mut world, save);
     world.plot_actions.enabled = save.campaign.plot_actions_enabled;
     for [id, state, count, _updated] in &save.campaign.plot_actions {
         world.plot_actions.states.insert(*id, *state);
@@ -904,5 +913,25 @@ mod tests {
         world.init_resource::<SaveTree>();
         assert_eq!(leave_area(&mut world), None);
         assert!(world.get_resource::<SaveTree>().is_some());
+    }
+
+    /// The corpse decay's total time is the save's (command 702's value, 16499), the default where the save has none.
+    #[test]
+    fn the_saved_decay_total_is_restored() {
+        let mut save = Save::from_parts(
+            Default::default(),
+            Default::default(),
+            Default::default(),
+            Vec::new(),
+            Vec::new(),
+            0,
+            0,
+        );
+        let mut world = World::default();
+        restore_decay(&mut world, &save);
+        assert_eq!(world.decay.total_ms, 60_000.0);
+        save.campaign.creature_time_before_decay = Some(90_000);
+        restore_decay(&mut world, &save);
+        assert_eq!(world.decay.total_ms, 90_000.0);
     }
 }
