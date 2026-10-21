@@ -5999,3 +5999,6 @@ extern "C"
     }
 
 } // extern "C"
+
+// The writing of a saved game, in the same unit for the helpers above.
+#include "save_write.inc"

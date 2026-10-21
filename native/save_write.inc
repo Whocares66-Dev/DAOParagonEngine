@@ -1,0 +1,1014 @@
+// A saved game written (core's savegame::Write, DAOLib #221): the original's bytes with Paragon's state laid over
+// what core read of them. Included at the end of daolib_shim.cpp, which holds the helpers it uses.
+//
+// The model is Paragon's (the views of daolib_shim.h, which daolib-sys fills from its Saved* structs: capture.rs's
+// work); this is its mapping to core's Save, in one place. Core's Save is read from the original, each object the
+// views name is found in it by its id (in any list: an object that moved is a copy of the one it was) and has the
+// fields Paragon carries laid over it, so what Paragon does not model rides along as the file had it. A field that
+// capture.rs fixes at a stand-in (a creature's importance, its class ranks, an item's cost, ...) is not laid over an
+// object the file has; an object the file lacks gets every one.
+
+#include <algorithm>
+#include <cwctype>
+#include <unordered_map>
+#include <unordered_set>
+
+namespace
+{
+
+template <class V> std::span<const V> Span(const V *at, uint32_t count)
+{
+    return at && count ? std::span<const V>(at, count) : std::span<const V>();
+}
+
+template <class T, class V> void Assign(std::vector<T> &to, const V *at, uint32_t count)
+{
+    to.clear();
+    for (const auto &v : Span(at, count))
+        to.push_back(static_cast<T>(v));
+}
+
+sv::Vec3 V3(const float (&f)[3])
+{
+    return {f[0], f[1], f[2]};
+}
+
+sv::Quat Q4(const float (&f)[4])
+{
+    return {f[0], f[1], f[2], f[3]};
+}
+
+// An orientation is set where it turns: Paragon keeps a facing and builds the quaternion from it, so one that is the
+// same turn within a hundredth of a degree is left as the file has it.
+void PutTurn(sv::Opt<sv::Quat> &field, const float (&f)[4], bool make)
+{
+    if (!field)
+    {
+        if (make)
+            field = Q4(f);
+        return;
+    }
+    const auto &q = *field;
+    const float dot = std::abs(q.x * f[0] + q.y * f[1] + q.z * f[2] + q.w * f[3]);
+    if (dot < 0.9999999f)
+        field = Q4(f);
+}
+
+bool SameText(std::wstring_view a, std::wstring_view b)
+{
+    return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](wchar_t x, wchar_t y) {
+               return std::towlower(x) == std::towlower(y);
+           });
+}
+
+// A field the file has, or any field of an object the file lacks, is set.
+template <class T> void Put(sv::Opt<T> &field, T value, bool make)
+{
+    if (field || make)
+        field = std::move(value);
+}
+
+// What the objects of the original are, by id, and the ids in use, for the objects Paragon made.
+struct WriteCtx
+{
+    sv::Save before;
+    std::unordered_map<uint32_t, const sv::Creature *> creatures;
+    std::unordered_map<uint32_t, const sv::Placeable *> placeables;
+    std::unordered_map<uint32_t, const sv::Trigger *> triggers;
+    std::unordered_map<uint32_t, const sv::Waypoint *> waypoints;
+    std::unordered_map<uint32_t, const sv::Item *> items;
+    std::unordered_set<uint32_t> used;
+    uint32_t lastId = 0;
+    int32_t lastEffect = 0;
+    uint32_t created = 0, removed = 0, renumbered = 0;
+    std::vector<std::string> notes;
+
+    void Use(const sv::Opt<uint32_t> &id)
+    {
+        if (id && *id != sv::kNoObject)
+            used.insert(*id);
+    }
+    void CollectItems(const std::vector<sv::Item> &list)
+    {
+        for (const auto &i : list)
+        {
+            if (i.id && *i.id != sv::kNoObject)
+                items.emplace(*i.id, &i);
+            Use(i.id);
+        }
+    }
+    void CollectItems(const sv::Opt<std::vector<sv::Item>> &list)
+    {
+        if (list)
+            CollectItems(*list);
+    }
+    void CollectCreature(const sv::Creature &c)
+    {
+        if (c.id && *c.id != sv::kNoObject)
+            creatures.emplace(*c.id, &c);
+        Use(c.id);
+        CollectItems(c.equipment);
+        CollectItems(c.backpack);
+        CollectItems(c.plotItems);
+    }
+    void Collect()
+    {
+        if (before.hero)
+            CollectCreature(*before.hero);
+        for (const auto &c : before.party.pool)
+            CollectCreature(c);
+        CollectItems(before.party.backpack);
+        CollectItems(before.party.plotItems);
+        for (const auto &a : before.areas)
+        {
+            for (const auto &c : a.creatures)
+                CollectCreature(c);
+            for (const auto &p : a.placeables)
+            {
+                if (p.id && *p.id != sv::kNoObject)
+                    placeables.emplace(*p.id, &p);
+                Use(p.id);
+                CollectItems(p.items);
+            }
+            for (const auto &t : a.triggers)
+            {
+                if (t.id && *t.id != sv::kNoObject)
+                    triggers.emplace(*t.id, &t);
+                Use(t.id);
+            }
+            for (const auto &w : a.waypoints)
+            {
+                if (w.id && *w.id != sv::kNoObject)
+                    waypoints.emplace(*w.id, &w);
+                Use(w.id);
+            }
+            for (const auto &s : a.stores)
+                CollectItems(s.items);
+        }
+        for (const auto &pool : before.idPools)
+            if (pool.group == 0)
+                lastId = std::max(lastId, pool.lastId);
+        for (const auto id : used)
+            lastId = std::max(lastId, id);
+        lastEffect = before.state.effectStartingId;
+    }
+
+    // The id a new object takes: its own where nothing in the file has it, else the next of the world database's.
+    uint32_t Claim(uint32_t want)
+    {
+        // Paragon numbers what it makes from 0x7F000000, far from the game's database: those are renumbered.
+        if (want != 0 && want != sv::kNoObject && want < 0x7F000000u && !used.contains(want))
+        {
+            used.insert(want);
+            lastId = std::max(lastId, want);
+            return want;
+        }
+        do
+            ++lastId;
+        while (used.contains(lastId));
+        used.insert(lastId);
+        ++renumbered;
+        return lastId;
+    }
+};
+
+void PutData(sv::DataArrays &d, const dl_sv_data &v)
+{
+    Assign(d.ints, v.ints, v.int_count);
+    Assign(d.floats, v.floats, v.float_count);
+    Assign(d.bools, v.bools, v.bool_count);
+    Assign(d.objects, v.objects, v.object_count);
+    d.strings.clear();
+    for (const auto s : Span(v.strings, v.string_count))
+        d.strings.push_back(Wide(s));
+    d.vectors.clear();
+    for (uint32_t i = 0; i < v.vector_count && v.vectors; ++i)
+        d.vectors.push_back({v.vectors[i * 3], v.vectors[i * 3 + 1], v.vectors[i * 3 + 2]});
+    d.quaternions.clear();
+    for (uint32_t i = 0; i < v.quaternion_count && v.quaternions; ++i)
+        d.quaternions.push_back(
+            {v.quaternions[i * 4], v.quaternions[i * 4 + 1], v.quaternions[i * 4 + 2], v.quaternions[i * 4 + 3]});
+}
+
+bool SameData(const sv::DataArrays &d, const dl_sv_data &v)
+{
+    const auto ints = Span(v.ints, v.int_count);
+    const auto objects = Span(v.objects, v.object_count);
+    return d.ints.size() == ints.size() && std::equal(d.ints.begin(), d.ints.end(), ints.begin()) &&
+           d.objects.size() == objects.size() && std::equal(d.objects.begin(), d.objects.end(), objects.begin()) &&
+           d.floats.size() == v.float_count && d.strings.size() == v.string_count;
+}
+
+// `add`: a variable the file lacks is added (always for a new object; for the others only the campaign's and the
+// areas' non-default ones: Paragon materialises every local its template declares, the file keeps those a script set).
+void SyncVars(std::vector<sv::Variable> &vars, std::span<const dl_sv_var> views, bool add = false)
+{
+    for (const auto &v : views)
+    {
+        const std::wstring name = Wide(v.name);
+        sv::VariableValue value;
+        switch (v.kind)
+        {
+        case 0:
+            value = sv::VariableValue(std::in_place_index<0>, v.int_value);
+            break;
+        case 1:
+            value = sv::VariableValue(std::in_place_index<1>, v.float_value);
+            break;
+        case 2:
+            value = sv::VariableValue(std::in_place_index<2>, Wide(v.text));
+            break;
+        case 3:
+            value = sv::VariableValue(std::in_place_index<3>, sv::ObjectId{v.object_value});
+            break;
+        default:
+            value = sv::VariableValue(std::in_place_index<4>, sv::ResRef{Wide(v.text)});
+            break;
+        }
+        const auto at = std::find_if(vars.begin(), vars.end(), [&](const auto &x) { return SameText(x.name, name); });
+        if (at == vars.end())
+        {
+            // A variable the file lacks is added only with a value that is not the default's: Paragon holds every
+            // local it was given, the file keeps those a script set (and the game loads only declared names).
+            const bool plain = (v.kind == 0 && v.int_value == 0) || (v.kind == 1 && v.float_value == 0) ||
+                               (v.kind == 2 && (!v.text || !*v.text)) ||
+                               (v.kind == 3 && (v.object_value == 0 || v.object_value == sv::kNoObject)) ||
+                               (v.kind == 4 && (!v.text || !*v.text));
+            if (!add || plain)
+                continue;
+            sv::Variable made;
+            made.name = name;
+            made.value = std::move(value);
+            vars.push_back(std::move(made));
+        }
+        else if (at->value.index() == value.index())
+            at->value = std::move(value);
+    }
+}
+
+// The effects are the views' (an effect gone from the object is gone); one the file has keeps what Paragon does not
+// carry, and takes its clock.
+void SyncEffects(std::vector<sv::Effect> &effects, std::span<const dl_sv_effect> views, WriteCtx &ctx)
+{
+    std::vector<sv::Effect> out;
+    std::vector<bool> taken(effects.size());
+    for (const auto &v : views)
+    {
+        // An effect of that id the list has and no view took yet (ids repeat in a file).
+        std::size_t at = 0;
+        while (at < effects.size() && (taken[at] || effects[at].id != v.id))
+            ++at;
+        const bool make = at == effects.size();
+        if (!make)
+            taken[at] = true;
+        sv::Effect e = make ? sv::Effect{} : effects[at];
+        if (make)
+        {
+            e.id = v.id;
+            e.type = v.type;
+            e.durationType = v.duration_type;
+            e.duration = v.duration;
+            e.animation = v.animation;
+            e.creator = v.creator;
+            e.abilityId = v.ability;
+            e.flags = v.flags;
+            if (v.priority != 0)
+                e.priority = v.priority;
+            PutData(e.engineData, v.engine);
+            PutData(e.data, v.data);
+            ctx.lastEffect = std::max(ctx.lastEffect, v.id + 1);
+        }
+        if (make || v.time_index > 0)
+            e.timeIndex = v.time_index;
+        out.push_back(std::move(e));
+    }
+    effects = std::move(out);
+}
+
+void PutCommand(sv::Command &c, const dl_sv_command &v)
+{
+    c.commandId = v.type;
+    c.isStatic = v.is_static;
+    c.playerIssued = v.player_issued;
+    PutData(c.data, v.data);
+}
+
+void PutSubaction(sv::Subaction &s, const dl_sv_subaction &v)
+{
+    s.id = v.id;
+    s.coreSubaction = v.flag;
+    s.coreInterruptable = v.interruptable;
+    s.timeIndex = v.time_index;
+    s.lastTimeIndex = v.last_time_index;
+    s.length = v.length;
+    s.startTime = v.start_time;
+    PutData(s.data, v.data);
+}
+
+// An object's command queue and the one under way. The queue is the views', by place; the command under way keeps its
+// sub-actions where it is the one the file has (Paragon carries none of its own), else they are cleared.
+template <class View> void PutQueue(std::vector<sv::Command> &commands, std::optional<sv::ActionQueue> &queue, const View &v)
+{
+    std::vector<sv::Command> out;
+    const auto views = Span(v.commands, v.command_count);
+    for (std::size_t i = 0; i < views.size(); ++i)
+    {
+        sv::Command c = i < commands.size() ? commands[i] : sv::Command{};
+        PutCommand(c, views[i]);
+        out.push_back(std::move(c));
+    }
+    commands = std::move(out);
+    const auto subs = Span(v.subactions, v.subaction_count);
+    if (v.current_command)
+    {
+        if (!queue)
+            queue.emplace();
+        const bool same = queue->current && queue->current->commandId == v.current_command->type &&
+                          SameData(queue->current->data, v.current_command->data);
+        if (!queue->current)
+            queue->current.emplace();
+        PutCommand(*queue->current, *v.current_command);
+        if (!v.has_action_queue && !same)
+            queue->subactions.clear();
+    }
+    else if (queue)
+    {
+        queue->current.reset();
+        if (!v.has_action_queue)
+            queue->subactions.clear();
+    }
+    if (queue && v.has_action_queue)
+    {
+        std::vector<sv::Subaction> list;
+        for (std::size_t i = 0; i < subs.size(); ++i)
+        {
+            sv::Subaction s = i < queue->subactions.size() ? queue->subactions[i] : sv::Subaction{};
+            PutSubaction(s, subs[i]);
+            list.push_back(std::move(s));
+        }
+        queue->subactions = std::move(list);
+    }
+}
+
+void PutItem(WriteCtx &ctx, sv::Item &it, const dl_sv_item &v, bool make)
+{
+    if (make)
+    {
+        it.id = ctx.Claim(v.id);
+        it.templateResRef = Wide(v.template_resref);
+        it.cost = v.cost;
+        it.baseCost = v.base_cost;
+        it.abilityId = static_cast<uint32_t>(v.ability);
+    }
+    Put(it.tag, Wide(v.tag), make);
+    Put(it.stackSize, v.stack, make);
+    Put(it.craftingRecipeId, v.crafting_recipe, make);
+    Put(it.droppable, v.droppable, make);
+    Put(it.damaged, v.damaged, make);
+    Put(it.irremovable, v.irremovable, make);
+    Put(it.indestructible, v.indestructible, make);
+    Put(it.stealable, v.stealable, make);
+    Put(it.infinite, v.infinite, make);
+    Put(it.plot, v.plot, make);
+    Put(it.materialType, v.material, make);
+    Assign(it.properties, v.properties, v.property_count);
+    Assign(it.propertyPowers, v.powers, v.power_count);
+    Assign(it.propertyEffectIds, v.property_effects, v.property_effect_count);
+    it.subitemResRefs.clear();
+    for (const auto s : Span(v.subitems, v.subitem_count))
+        it.subitemResRefs.push_back(Wide(s));
+    SyncVars(it.variables, Span(v.vars, v.var_count), make);
+    SyncEffects(it.effects, Span(v.effects, v.effect_count), ctx);
+}
+
+// A list of items: the views', each the file's item of that id (wherever it was) with Paragon's fields laid over, or
+// a new one. Equipment is placed by the view (slot, weapon set); a container's own place is kept for an item the
+// container had, and a new one takes the next place.
+void SyncItems(WriteCtx &ctx, std::vector<sv::Item> &list, std::span<const dl_sv_item> views, bool equipment)
+{
+    std::unordered_set<uint32_t> here;
+    float next = 0;
+    for (const auto &i : list)
+    {
+        if (i.id)
+            here.insert(*i.id);
+        if (i.position)
+            next = std::max(next, i.position->x + 1);
+    }
+    std::vector<sv::Item> out;
+    std::vector<bool> taken(list.size());
+    for (const auto &v : views)
+    {
+        // The list's own item of that id first (ids repeat in a file), else any the file has.
+        std::size_t at = 0;
+        while (at < list.size() && (taken[at] || !list[at].id || *list[at].id != v.id))
+            ++at;
+        const bool own = at < list.size();
+        if (own)
+            taken[at] = true;
+        const auto old = ctx.items.find(v.id);
+        const bool make = !own && old == ctx.items.end();
+        sv::Item it = own ? list[at] : make ? sv::Item{} : *old->second;
+        PutItem(ctx, it, v, make);
+        if (equipment)
+            it.position = V3(v.position);
+        else if (make || !own)
+            it.position = sv::Vec3{next++, 0, 0};
+        if (make)
+            ++ctx.created;
+        out.push_back(std::move(it));
+    }
+    list = std::move(out);
+}
+
+void SyncItems(WriteCtx &ctx, sv::Opt<std::vector<sv::Item>> &list, std::span<const dl_sv_item> views, bool equipment,
+               bool make)
+{
+    if (!list && !make && views.empty())
+        return;
+    if (!list)
+        list.emplace();
+    SyncItems(ctx, *list, views, equipment);
+}
+
+void PutStats(std::vector<sv::Stat> &stats, std::span<const dl_sv_stat> views)
+{
+    for (const auto &v : views)
+    {
+        const auto at = std::find_if(stats.begin(), stats.end(), [&](const auto &s) { return s.index == v.property; });
+        if (at == stats.end())
+            continue;
+        Put(at->base, v.base, false);
+        Put(at->modifier, v.modifier, false);
+        if (v.has_current)
+            Put(at->current, v.current, false);
+    }
+}
+
+// A list of tactics rows by place, each keeping what the file has of its row.
+void PutTactics(std::vector<sv::TacticEntry> &rows, std::span<const dl_sv_tactic_entry> views)
+{
+    std::vector<sv::TacticEntry> out;
+    for (std::size_t i = 0; i < views.size(); ++i)
+    {
+        const auto &e = views[i];
+        sv::TacticEntry t;
+        if (i < rows.size())
+            t.source = rows[i].source;
+        const auto none = [](uint32_t id) { return id == 0 || id == sv::kNoObject; };
+        t.targetObject = e.target_object;
+        t.conditionObject = e.condition_object;
+        if (i < rows.size())
+        {
+            // 0 and -1 both mean no object: the file's own is kept.
+            if (none(e.target_object) && none(rows[i].targetObject))
+                t.targetObject = rows[i].targetObject;
+            if (none(e.condition_object) && none(rows[i].conditionObject))
+                t.conditionObject = rows[i].conditionObject;
+        }
+        t.enabled = e.enabled;
+        t.target = e.target;
+        t.condition = e.condition;
+        t.command = e.command;
+        t.commandParam = e.command_param;
+        t.commandItemTag = Wide(e.item_tag);
+        t.commandItemResRef = Wide(e.item_resref);
+        out.push_back(std::move(t));
+    }
+    rows = std::move(out);
+}
+
+// A creature: Paragon's live state over the file's, or all of it over a new one.
+void PutCreature(WriteCtx &ctx, sv::Creature &c, const dl_sv_creature &v, bool make)
+{
+    if (make)
+    {
+        c.id = ctx.Claim(v.id);
+        c.templateResRef = Wide(v.template_resref);
+    }
+    Put(c.tag, Wide(v.tag), make);
+    Put(c.position, V3(v.position), make);
+    PutTurn(c.orientation, v.orientation, make);
+    Put(c.active, v.active, make);
+    Put(c.partyMembers, static_cast<int8_t>(v.follower_state), make);
+    Put(c.nonPartyMembers, static_cast<int8_t>(v.non_party), make);
+    Put(c.partySubstate, v.follower_substate, make);
+    Put(c.partyLocked, v.follower_locked, make);
+    Put(c.partyFollow, v.follower_follow, make);
+    if (make)
+        c.eventScript = Wide(v.event_script);
+    if (v.name && *v.name)
+        Put(c.nameText, Wide(v.name), false);
+    Put(c.immortal, v.immortal, make);
+    Put(c.plot, v.plot, make);
+    Put(c.plotGiver, v.plot_giver, make);
+    Put(c.groupId, static_cast<uint32_t>(v.group), make);
+    Put(c.teamId, v.team, make);
+    Put(c.race, static_cast<uint8_t>(v.race), make);
+    Put(c.rank, static_cast<uint32_t>(v.rank), make);
+    Put(c.stealth, static_cast<uint8_t>(v.stealth), make);
+    Put(c.interactive, v.interactive, make);
+    Put(c.trackable, v.trackable, make);
+    Put(c.roamRadius, v.roam_radius, false);
+    Put(c.roamCenter, V3(v.roam_center), false);
+    if (make)
+    {
+        // What capture.rs fixes, given to a creature the file has not.
+        Put(c.importance, v.importance, true);
+        Put(c.noPermDeath, v.no_perm_death, true);
+        Put(c.timeSinceDeath, v.time_since_death, true);
+        Put(c.controllable, v.controllable, true);
+        Put(c.poolName, Wide(v.pool_name), true);
+    }
+    if (c.stats && v.has_stats)
+    {
+        auto &s = *c.stats;
+        PutStats(s.stats, Span(v.stats, v.stat_count));
+        PutStats(s.heroicStats, Span(v.heroic_stats, v.heroic_stat_count));
+        // The abilities Paragon holds as one set: those the file has stay where they are, the others join the talents.
+        std::unordered_set<uint32_t> known(s.spells.begin(), s.spells.end());
+        known.insert(s.talents.begin(), s.talents.end());
+        known.insert(s.skills.begin(), s.skills.end());
+        for (const auto a : Span(v.talents, v.talent_count))
+            if (known.insert(static_cast<uint32_t>(a)).second)
+                s.talents.push_back(static_cast<uint32_t>(a));
+        Assign(s.modalAbilities, v.modal_abilities, v.modal_ability_count);
+    }
+    Put(c.activeSet, static_cast<uint32_t>(v.equipment_set), make);
+    SyncItems(ctx, c.equipment, Span(v.equipment, v.equipment_count), true, make);
+    SyncItems(ctx, c.backpack, Span(v.backpack, v.backpack_count), false, false);
+    SyncEffects(c.effects, Span(v.effects, v.effect_count), ctx);
+    SyncVars(c.variables, Span(v.vars, v.var_count), make);
+    PutQueue(c.commands, c.actionQueue, v);
+    if (v.tactics)
+    {
+        const auto &t = *v.tactics;
+        if (!c.tactics)
+            c.tactics.emplace();
+        c.tactics->enabled = t.enabled;
+        c.tactics->dirty = t.dirty;
+        c.tactics->presetType = t.preset_type;
+        c.tactics->presetIndex = t.preset_index;
+        PutTactics(c.tactics->entries, Span(t.entries, t.entry_count));
+        Assign(c.tactics->presetList, t.preset_list, t.preset_count);
+        std::vector<std::vector<sv::TacticEntry>> custom;
+        const auto lists = Span(t.custom, t.custom_count);
+        for (std::size_t i = 0; i < lists.size(); ++i)
+        {
+            std::vector<sv::TacticEntry> rows =
+                i < c.tactics->custom.size() ? c.tactics->custom[i] : std::vector<sv::TacticEntry>{};
+            PutTactics(rows, Span(lists[i].entries, lists[i].entry_count));
+            custom.push_back(std::move(rows));
+        }
+        c.tactics->custom = std::move(custom);
+        c.tacticsHasTable = 1;
+    }
+}
+
+void PutPlaceable(WriteCtx &ctx, sv::Placeable &p, const dl_sv_placeable &v, bool make)
+{
+    if (make)
+    {
+        p.id = ctx.Claim(v.id);
+        p.templateResRef = Wide(v.template_resref);
+    }
+    Put(p.tag, Wide(v.tag), make);
+    Put(p.position, V3(v.position), make);
+    PutTurn(p.orientation, v.orientation, make);
+    Put(p.state, static_cast<uint16_t>(v.state), make);
+    Put(p.useable, v.useable, make);
+    Put(p.active, v.active, make);
+    Put(p.immortal, v.immortal, make);
+    Put(p.plot, v.plot, make);
+    Put(p.plotGiver, v.plot_giver, make);
+    Put(p.health, static_cast<int32_t>(v.health), make);
+    if (make)
+        p.eventScript = Wide(v.event_script);
+    Put(p.teamId, v.team, make);
+    if (make)
+    {
+        Put(p.maxHealth, static_cast<int32_t>(v.max_health), true);
+        Put(p.maxItems, v.max_items, true);
+        Put(p.treasureGroup, v.treasure_group, true);
+        Put(p.rank, v.rank, true);
+        Put(p.pickLock, v.pick_lock, true);
+        Put(p.trapDetected, v.trap_detected, true);
+        Put(p.isBodybag, v.body_bag, true);
+    }
+    SyncItems(ctx, p.items, Span(v.items, v.item_count), false);
+    SyncEffects(p.effects, Span(v.effects, v.effect_count), ctx);
+    SyncVars(p.variables, Span(v.vars, v.var_count), make);
+    PutQueue(p.commands, p.actionQueue, v);
+}
+
+void PutTrigger(WriteCtx &ctx, sv::Trigger &t, const dl_sv_trigger &v, bool make)
+{
+    if (make)
+    {
+        t.id = ctx.Claim(v.id);
+        t.label = v.kind ? v.kind : "TRGR";
+        t.templateResRef = Wide(v.template_resref);
+        for (uint32_t i = 0; i < v.point_count && v.geometry; ++i)
+            t.geometry.push_back({v.geometry[i * 3], v.geometry[i * 3 + 1], v.geometry[i * 3 + 2]});
+    }
+    Put(t.tag, Wide(v.tag), make);
+    Put(t.position, V3(v.position), make);
+    PutTurn(t.orientation, v.orientation, make);
+    Put(t.active, v.active, make);
+    if (make)
+        t.eventScript = Wide(v.event_script);
+    SyncVars(t.variables, Span(v.vars, v.var_count), make);
+    PutQueue(t.commands, t.actionQueue, v);
+}
+
+void PutWaypoint(WriteCtx &ctx, sv::Waypoint &w, const dl_sv_waypoint &v, bool make)
+{
+    if (make)
+        w.id = ctx.Claim(v.id);
+    Put(w.tag, Wide(v.tag), make);
+    Put(w.position, V3(v.position), make);
+    PutTurn(w.orientation, v.orientation, make);
+    Put(w.active, v.active, make);
+}
+
+// A list of one kind of object: the views', each the file's of that id (in any area) with the views' fields laid
+// over, or a new one; the file's objects the views lack are left out.
+template <class T, class V, class Index, class F>
+void SyncObjects(WriteCtx &ctx, std::vector<T> &list, std::span<const V> views, const Index &index, F put,
+                 bool keepOthers = false)
+{
+    std::vector<T> out;
+    std::unordered_set<uint32_t> kept;
+    std::vector<bool> taken(list.size());
+    for (const auto &v : views)
+    {
+        // The list's own object of that id first, else any the file has.
+        std::size_t at = 0;
+        while (at < list.size() && (taken[at] || !list[at].id || *list[at].id != v.id))
+            ++at;
+        const bool own = at < list.size();
+        if (own)
+            taken[at] = true;
+        const auto old = index.find(v.id);
+        const bool make = !own && old == index.end();
+        T o = own ? list[at] : make ? T{} : *old->second;
+        put(ctx, o, v, make);
+        if (make)
+            ++ctx.created;
+        else
+            kept.insert(v.id);
+        out.push_back(std::move(o));
+    }
+    for (std::size_t i = 0; i < list.size(); ++i)
+        if (!taken[i])
+        {
+            // The kinds Paragon does not hold whole (triggers, waypoints) are kept; the others are gone.
+            if (keepOthers)
+                out.push_back(list[i]);
+            else
+                ++ctx.removed;
+        }
+    list = std::move(out);
+}
+
+void PutArea(WriteCtx &ctx, sv::Area &a, const dl_sv_area &v)
+{
+    SyncObjects(ctx, a.placeables, Span(v.placeables, v.placeable_count), ctx.placeables, PutPlaceable);
+    SyncObjects(ctx, a.triggers, Span(v.triggers, v.trigger_count), ctx.triggers, PutTrigger, true);
+    SyncObjects(ctx, a.waypoints, Span(v.waypoints, v.waypoint_count), ctx.waypoints, PutWaypoint, true);
+    SyncObjects(ctx, a.creatures, Span(v.creatures, v.creature_count), ctx.creatures,
+                [](WriteCtx &c, sv::Creature &o, const dl_sv_creature &view, bool make) {
+                    if (make)
+                        o.kind = sv::Creature::Kind::Area;
+                    PutCreature(c, o, view, make);
+                });
+    if (v.room_viewed_count)
+        Assign(a.roomsViewed, v.rooms_viewed, v.room_viewed_count);
+    SyncEffects(a.effects, Span(v.effects, v.effect_count), ctx);
+    SyncVars(a.variables, Span(v.vars, v.var_count), true);
+    if (v.explored_size && v.explored_size == a.map.bits.size())
+        Assign(a.map.bits, v.explored, v.explored_size);
+}
+
+// The journal's quests of one list, from the views: each the file's quest of that resref (in any list) or a new one.
+void PutQuests(std::vector<sv::Quest> &list, std::span<const dl_sv_quest> views, const std::vector<sv::Quest> &all)
+{
+    std::vector<sv::Quest> out;
+    for (const auto &v : views)
+    {
+        const std::wstring resref = Wide(v.resref);
+        const auto old = std::find_if(all.begin(), all.end(), [&](const sv::Quest &q) { return SameText(q.resRef, resref); });
+        sv::Quest q;
+        if (old != all.end())
+            q = *old;
+        else
+        {
+            q.resRef = resref;
+            q.parentPlot = Wide(v.parent);
+            q.group = Wide(v.group);
+            q.titleStrref = v.has_title ? v.title : sv::kNoStrref;
+            q.textStrref = v.has_text ? v.text : sv::kNoStrref;
+        }
+        q.completed = v.completed;
+        out.push_back(std::move(q));
+    }
+    list = std::move(out);
+}
+
+void PutCampaign(sv::Campaign &c, const dl_sv_campaign &v)
+{
+    SyncVars(c.variables, Span(v.vars, v.var_count), true);
+    if (v.entry_area && *v.entry_area)
+    {
+        c.entryArea = Wide(v.entry_area);
+        if (v.entry_area_list && *v.entry_area_list)
+            c.entryAreaList = Wide(v.entry_area_list);
+        c.entryPosition = V3(v.entry_position);
+        c.entryOrientation = V3(v.entry_orientation);
+    }
+    c.creatureTimeBeforeDecay = v.creature_time_before_decay;
+    for (const auto &g : Span(v.groups, v.group_count))
+    {
+        auto at = std::find_if(c.groups.begin(), c.groups.end(),
+                               [&](const auto &x) { return x.id == static_cast<uint32_t>(g.id); });
+        if (at == c.groups.end())
+        {
+            if (g.hostile_count == 0)
+                continue;
+            sv::Group made;
+            made.id = static_cast<uint32_t>(g.id);
+            c.groups.push_back(std::move(made));
+            at = c.groups.end() - 1;
+        }
+        Assign(at->hostiles, g.hostiles, g.hostile_count);
+    }
+    std::vector<sv::Quest> all;
+    for (const auto *list : {&c.journal.active, &c.journal.completed, &c.journal.orphans})
+        all.insert(all.end(), list->begin(), list->end());
+    PutQuests(c.journal.active, Span(v.active, v.active_count), all);
+    PutQuests(c.journal.completed, Span(v.completed, v.completed_count), all);
+    c.journal.activeResRef = Wide(v.journal_marked);
+    for (const auto &d : Span(v.destinations, v.destination_count))
+    {
+        const std::wstring tag = Wide(d.tag);
+        auto at = std::find_if(c.journal.plotDestinations.begin(), c.journal.plotDestinations.end(),
+                               [&](const auto &x) { return SameText(x.tag, tag); });
+        if (at == c.journal.plotDestinations.end())
+        {
+            sv::PlotDestination made;
+            made.tag = tag;
+            c.journal.plotDestinations.push_back(std::move(made));
+            at = c.journal.plotDestinations.end() - 1;
+        }
+        at->guids.clear();
+        for (const auto g : Span(d.guids, d.guid_count))
+            at->guids.push_back(Wide(g));
+    }
+    for (const auto &p : Span(v.plot_actions, v.plot_action_count))
+    {
+        auto at = std::find_if(c.plotActions.list.begin(), c.plotActions.list.end(),
+                               [&](const auto &x) { return x.id == p.id; });
+        if (at == c.plotActions.list.end())
+        {
+            c.plotActions.list.push_back({});
+            at = c.plotActions.list.end() - 1;
+            at->id = static_cast<uint16_t>(p.id);
+        }
+        at->state = static_cast<uint16_t>(p.state);
+        at->count = p.count;
+        at->updated = static_cast<int8_t>(p.updated);
+    }
+    c.plotActions.enabled = v.plot_actions_enabled;
+    if (v.world_map && *v.world_map)
+        c.worldMap.primaryMap = Wide(v.world_map);
+    c.worldMap.guiStatus = static_cast<uint32_t>(v.world_map_gui);
+    for (const auto &p : Span(v.pins, v.pin_count))
+    {
+        const std::wstring map = Wide(p.map), tag = Wide(p.tag);
+        for (auto &m : c.worldMap.maps)
+            if (SameText(m.tag, map))
+                for (auto &pin : m.pins)
+                    if (SameText(pin.tag, tag))
+                        pin.state = static_cast<int8_t>(p.state);
+    }
+}
+
+void PutParty(WriteCtx &ctx, sv::Party &p, const dl_sv_party &v)
+{
+    SyncObjects(ctx, p.pool, Span(v.pool, v.pool_count), ctx.creatures,
+                [](WriteCtx &c, sv::Creature &o, const dl_sv_creature &view, bool make) {
+                    if (make)
+                        o.kind = sv::Creature::Kind::Pool;
+                    PutCreature(c, o, view, make);
+                });
+    SyncItems(ctx, p.backpack, Span(v.backpack, v.backpack_count), false, false);
+    SyncItems(ctx, p.plotItems, Span(v.plot_items, v.plot_item_count), false, false);
+    Put(p.money, v.money, false);
+    Put(p.maxItems, v.max_items, false);
+    if (v.recipe_count)
+    {
+        std::vector<int32_t> recipes;
+        Assign(recipes, v.recipes, v.recipe_count);
+        p.craftingRecipes = std::move(recipes);
+    }
+    if (v.selected)
+        p.selectedCharacter = v.selected;
+    Put(p.leader, v.leader, v.leader != 0);
+    for (const auto &a : Span(v.approvals, v.approval_count))
+    {
+        const auto at = std::find_if(p.approvals.begin(), p.approvals.end(),
+                                     [&](const auto &x) { return x.id == static_cast<uint32_t>(a.id); });
+        if (at != p.approvals.end())
+            at->level = a.level;
+    }
+    Put(p.holdPositions, v.hold_positions, false);
+    Put(p.runInDriveMode, v.run_in_drive_mode, false);
+    for (const auto &e : Span(v.plots, v.plot_count))
+    {
+        const std::wstring guid = Wide(e.guid);
+        auto at = std::find_if(p.plots.begin(), p.plots.end(), [&](const auto &x) { return SameText(x.guid, guid); });
+        if (at == p.plots.end())
+        {
+            p.plots.push_back({});
+            at = p.plots.end() - 1;
+            at->guid = guid;
+        }
+        at->flags = {e.words[0], e.words[1], e.words[2], e.words[3]};
+    }
+    std::unordered_set<uint32_t> seen(p.seenLines.begin(), p.seenLines.end());
+    for (const auto line : Span(v.seen_lines, v.seen_line_count))
+        if (seen.insert(line).second)
+            p.seenLines.push_back(line);
+}
+
+// The events: the file's other than script events (the engine's own, which Paragon does not have), and the views'.
+void PutEvents(sv::GameState &state, std::span<const dl_sv_event> views)
+{
+    std::vector<sv::QueuedEvent> old;
+    std::vector<sv::QueuedEvent> out;
+    for (auto &e : state.eventQueue)
+        if (e.id == 10)
+            old.push_back(std::move(e));
+        else
+            out.push_back(std::move(e));
+    std::vector<const dl_sv_event *> mine;
+    for (const auto &v : views)
+        if (v.id == 10)
+            mine.push_back(&v);
+    for (std::size_t i = 0; i < mine.size(); ++i)
+    {
+        const auto &v = *mine[i];
+        sv::QueuedEvent e = i < old.size() ? old[i] : sv::QueuedEvent{};
+        e.label = v.kind ? v.kind : "ESCR";
+        e.day = static_cast<uint32_t>(v.day);
+        e.time = static_cast<uint32_t>(v.time);
+        e.caller = v.caller;
+        e.target = v.target;
+        e.id = static_cast<uint32_t>(v.id);
+        if (v.has_script)
+        {
+            if (!e.script)
+                e.script.emplace();
+            e.script->type = v.script_type;
+            e.script->creator = v.script_creator;
+            e.script->target = v.script_target;
+            e.script->scriptName = Wide(v.script_name);
+            PutData(e.script->data, v.script_data);
+        }
+        out.push_back(std::move(e));
+    }
+    state.eventQueue = std::move(out);
+}
+
+} // namespace
+
+struct dl_save_written
+{
+    std::vector<std::byte> bytes;
+    std::string report;
+    std::vector<uint32_t> duplicates;
+    uint32_t created = 0, removed = 0, renumbered = 0, unwritten = 0;
+};
+
+extern "C"
+{
+
+    dl_save_written *dl_save_write(const uint8_t *original, size_t len, const dl_sv_top *top, const dl_sv_area *areas,
+                                   uint32_t area_count)
+    {
+        return Guard([&]() -> dl_save_written * {
+            const auto bytes = Copied(original, len);
+            auto read = sv::Read(bytes);
+            if (!read || !read->hero)
+            {
+                Fail("the original is not a saved game with a hero");
+                return nullptr;
+            }
+            WriteCtx ctx;
+            ctx.before = *read;
+            ctx.Collect();
+            if (const auto dups = read->DuplicateIds(); !dups.empty())
+                ctx.notes.push_back("the original holds " + std::to_string(dups.size()) + " object ids more than once");
+            auto &save = *read;
+            PutCampaign(save.campaign, top->campaign);
+            PutCreature(ctx, *save.hero, top->hero, false);
+            PutParty(ctx, save.party, top->party);
+            save.timePlayedSeconds = top->seconds_played;
+            save.state.worldDay = top->world_day;
+            save.state.worldTimeMs = top->world_time;
+            PutEvents(save.state, Span(top->events, top->event_count));
+            for (const auto &view : Span(areas, area_count))
+            {
+                const std::wstring tag = Wide(view.tag);
+                const auto at = std::find_if(save.areas.begin(), save.areas.end(),
+                                             [&](const auto &a) { return SameText(a.tag, tag); });
+                if (at == save.areas.end())
+                {
+                    ctx.notes.push_back("area " + Utf8(tag) + " is not in the original: not written");
+                    continue;
+                }
+                PutArea(ctx, *at, view);
+            }
+            save.state.effectStartingId = std::max(save.state.effectStartingId, ctx.lastEffect);
+            for (auto &pool : save.idPools)
+                if (pool.group == 0)
+                    pool.lastId = std::max(pool.lastId, ctx.lastId);
+            auto written = sv::Write(bytes, save);
+            if (!written)
+            {
+                Fail("core could not write the save");
+                return nullptr;
+            }
+            auto out = std::make_unique<dl_save_written>();
+            out->bytes = std::move(written->bytes);
+            out->duplicates = std::move(written->duplicateIds);
+            out->created = ctx.created;
+            out->removed = ctx.removed;
+            out->renumbered = ctx.renumbered;
+            for (const auto &u : written->unwritten)
+            {
+                out->unwritten += static_cast<uint32_t>(u.count);
+                out->report += u.structLabel + " " + std::to_string(u.field) + ": " + u.reason + " (" +
+                               std::to_string(u.count) + ")\n";
+            }
+            for (const auto &n : ctx.notes)
+                out->report += n + "\n";
+            return out.release();
+        });
+    }
+
+    const uint8_t *dl_save_written_bytes(const dl_save_written *w, size_t *len)
+    {
+        *len = w->bytes.size();
+        return reinterpret_cast<const uint8_t *>(w->bytes.data());
+    }
+
+    const char *dl_save_written_report(const dl_save_written *w)
+    {
+        return w->report.c_str();
+    }
+
+    const uint32_t *dl_save_written_duplicates(const dl_save_written *w, uint32_t *count)
+    {
+        *count = static_cast<uint32_t>(w->duplicates.size());
+        return w->duplicates.data();
+    }
+
+    void dl_save_written_counts(const dl_save_written *w, uint32_t *created, uint32_t *removed, uint32_t *renumbered,
+                                uint32_t *unwritten)
+    {
+        *created = w->created;
+        *removed = w->removed;
+        *renumbered = w->renumbered;
+        *unwritten = w->unwritten;
+    }
+
+    void dl_save_written_free(dl_save_written *w)
+    {
+        delete w;
+    }
+
+    // The metadata of a save written: the original's .met with what the load screen shows set.
+    dl_save_written *dl_save_meta_write(const uint8_t *original, size_t len, const dl_save_meta *meta)
+    {
+        return Guard([&]() -> dl_save_written * {
+            const auto bytes = Copied(original, len);
+            const auto file = core::gff4::File::Parse(bytes);
+            const auto root = file ? file->Root() : std::nullopt;
+            if (!root || file->Type() != "SVMT")
+            {
+                Fail("not a save's metadata");
+                return nullptr;
+            }
+            core::gff4::Editor edit(*file);
+            edit.SetNumber(*root, core::SaveMeta::kTimePlayed, meta->seconds_played);
+            edit.SetNumber(*root, core::SaveMeta::kLevel, meta->level);
+            edit.SetString(*root, core::SaveMeta::kArea, Wide(meta->area));
+            edit.SetString(*root, core::SaveMeta::kName, Wide(meta->name));
+            auto out = std::make_unique<dl_save_written>();
+            out->bytes = edit.Bytes();
+            return out.release();
+        });
+    }
+
+} // extern "C"

@@ -1339,6 +1339,26 @@ extern "C"
 
     int dl_save_meta_parse(const uint8_t *data, size_t len, dl_save_meta *out);
 
+    // -- A saved game written in the original's format (core's savegame::Write, DAOLib #221): the original's .das
+    // bytes with Paragon's state, given as the views above (daolib-sys fills them from its Saved* model), laid over
+    // what core read of them. An object is matched with the file's by its id; what Paragon does not carry stays as
+    // the file has it, and an object of the views the file lacks is made, with a fresh id if its own is taken. The
+    // areas given are laid over those of the original of the same tag. Null for an original that is not a save.
+    typedef struct dl_save_written dl_save_written;
+    dl_save_written *dl_save_write(const uint8_t *original, size_t len, const dl_sv_top *top, const dl_sv_area *areas,
+                                   uint32_t area_count);
+    const uint8_t *dl_save_written_bytes(const dl_save_written *w, size_t *len);
+    // What could not be written (core's `unwritten`), one line each, and the notes of the mapping.
+    const char *dl_save_written_report(const dl_save_written *w);
+    // The object ids the written save holds more than once.
+    const uint32_t *dl_save_written_duplicates(const dl_save_written *w, uint32_t *count);
+    // Objects made, objects left out (gone from the views), objects given a fresh id, and members not written.
+    void dl_save_written_counts(const dl_save_written *w, uint32_t *created, uint32_t *removed, uint32_t *renumbered,
+                                uint32_t *unwritten);
+    void dl_save_written_free(dl_save_written *w);
+    // The metadata of a save written: the original's .das.met with the time played, level, area and name set.
+    dl_save_written *dl_save_meta_write(const uint8_t *original, size_t len, const dl_save_meta *meta);
+
     // -- An area's colour grade, as its row of areadata.gda (Area Data) gives it, read by
     // lib-agent in play and in the exe (2026-10-17): the curve texture the frame's last pass
     // (da_hsvmatrix) reads per channel, and the HSV values written over the pass's own.

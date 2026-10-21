@@ -154,13 +154,30 @@ fn load(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     Ok(json!({ "loaded": name, "area": area }))
 }
 
-/// The running game saved as Paragon's own (issue #20): `name` of a file in Paragon's saves folder (PARAGON_SAVES,
-/// else `%LOCALAPPDATA%\Paragon\saves`), never the game's profile. Loaded again with `paragon/load` of `paragon:<name>`.
+/// The running game saved. By default as Paragon's own (issue #20): `name` of a file in Paragon's saves folder
+/// (PARAGON_SAVES, else `%LOCALAPPDATA%\Paragon\saves`), loaded again with `paragon/load` of `paragon:<name>`. With
+/// `format` "original", as a saved game of the original in the profile: laid over the file of `base`
+/// (`<character>/<slot>`; the game loaded from by default), into a new slot of that character (`slot`, a name that
+/// does not exist; else the next `Slot_<n>`), named `name` on the load screen. Never over a slot that exists. The
+/// result lists what the writer could not write and the ids it holds twice.
 fn save(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let name = param(&params, "name")
         .and_then(Value::as_str)
         .ok_or_else(|| bad("save wants a name"))?
         .to_owned();
+    if param(&params, "format").and_then(Value::as_str) == Some("original") {
+        let base = param(&params, "base").and_then(Value::as_str);
+        let slot = param(&params, "slot").and_then(Value::as_str);
+        let made = crate::savewrite::save_original(world, base, slot, &name).map_err(bad)?;
+        let w = &made.written;
+        return Ok(json!({
+            "saved": name, "format": "original", "character": made.character, "slot": made.slot,
+            "load": format!("{}/{}", made.character, made.slot),
+            "folder": made.folder.display().to_string(), "path": made.das.display().to_string(), "bytes": made.bytes,
+            "created": w.created, "removed": w.removed, "renumbered": w.renumbered,
+            "unwritten": w.unwritten, "report": w.report, "duplicateIds": w.duplicate_ids,
+        }));
+    }
     let path = crate::capture::save_game(world, &name).map_err(bad)?;
     Ok(
         json!({ "saved": name, "path": path.display().to_string(), "bytes": std::fs::metadata(&path).map_or(0, |m| m.len()) }),

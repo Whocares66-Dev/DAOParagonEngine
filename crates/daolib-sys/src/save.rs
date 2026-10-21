@@ -507,6 +507,12 @@ mod sys {
         pub name: [c_char; 128],
     }
 
+    /// A save written (`dl_save_write`): opaque.
+    #[repr(C)]
+    pub struct dl_save_written {
+        _private: [u8; 0],
+    }
+
     unsafe extern "C" {
         pub fn dl_save_open(data: *const u8, len: usize) -> *mut c_void;
         pub fn dl_save_free(save: *mut c_void);
@@ -515,8 +521,30 @@ mod sys {
         pub fn dl_save_area_view(area: *const c_void) -> *const dl_sv_area;
         pub fn dl_save_area_free(area: *mut c_void);
         pub fn dl_save_meta_parse(data: *const u8, len: usize, out: *mut dl_save_meta) -> i32;
+        pub fn dl_save_write(
+            original: *const u8,
+            len: usize,
+            top: *const dl_sv_top,
+            areas: *const dl_sv_area,
+            area_count: u32,
+        ) -> *mut dl_save_written;
+        pub fn dl_save_written_bytes(w: *const dl_save_written, len: *mut usize) -> *const u8;
+        pub fn dl_save_written_report(w: *const dl_save_written) -> *const c_char;
+        pub fn dl_save_written_duplicates(w: *const dl_save_written, count: *mut u32) -> *const u32;
+        pub fn dl_save_written_counts(
+            w: *const dl_save_written,
+            created: *mut u32,
+            removed: *mut u32,
+            renumbered: *mut u32,
+            unwritten: *mut u32,
+        );
+        pub fn dl_save_written_free(w: *mut dl_save_written);
+        pub fn dl_save_meta_write(original: *const u8, len: usize, meta: *const dl_save_meta) -> *mut dl_save_written;
     }
 }
+
+mod write;
+pub use write::Written;
 
 /// A list of the shim's: empty for none (a null pointer is not a slice).
 fn list<'a, T>(p: *const T, n: u32) -> &'a [T] {

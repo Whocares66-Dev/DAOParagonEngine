@@ -634,8 +634,8 @@ pub fn read(path: &Path) -> Result<Save, String> {
     serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// The running game saved under `name` (a file of Paragon's saves folder); its path.
-pub fn save_game(world: &mut bevy::ecs::world::World, name: &str) -> Result<PathBuf, String> {
+/// The running game as a save (the model), with the save it was loaded from if there was one.
+pub fn capture_game(world: &bevy::ecs::world::World) -> Result<(Save, Option<std::sync::Arc<Save>>), String> {
     let script = world.resource::<crate::scripting::ScriptWorld>();
     let base = world.get_resource::<savegame::LoadedGame>().map(|l| l.save.clone());
     let triggers = world.get_resource::<crate::interact::Triggers>();
@@ -647,6 +647,12 @@ pub fn save_game(world: &mut bevy::ecs::world::World, name: &str) -> Result<Path
     };
     let tree = world.get_resource::<savegame::SaveTree>().cloned().unwrap_or_default();
     let save = capture(&script.0, base.as_deref(), &tree, &outline)?;
+    Ok((save, base))
+}
+
+/// The running game saved under `name` (a file of Paragon's saves folder); its path.
+pub fn save_game(world: &mut bevy::ecs::world::World, name: &str) -> Result<PathBuf, String> {
+    let (save, _) = capture_game(world)?;
     let path = save_file(name);
     write(&save, &path)?;
     Ok(path)

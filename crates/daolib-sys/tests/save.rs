@@ -129,3 +129,185 @@ fn a_saves_metadata_reads() {
     assert!(meta.level >= 1);
     assert!(!meta.character.is_empty());
 }
+
+/// A save read and written back over its own file with nothing changed (DAOLib's writer, #221), through the model
+/// and the shim's views, into a temp folder, never the profile: how close the bytes come, and that it reads again.
+#[test]
+fn a_save_written_unchanged_reads_the_same() {
+    let Some(path) = the_save() else {
+        return;
+    };
+    let original = std::fs::read(&path).expect("read");
+    let save = Save::parse(&original).expect("save");
+    let written = save.write_original(&original).expect("written");
+    eprintln!(
+        "unchanged: {} bytes against {}, created {}, removed {}, renumbered {}, unwritten {}, duplicates {}\n{}",
+        written.bytes.len(),
+        original.len(),
+        written.created,
+        written.removed,
+        written.renumbered,
+        written.unwritten,
+        written.duplicate_ids.len(),
+        written.report
+    );
+    let dir = std::env::temp_dir().join("paragon-save-writer-test");
+    std::fs::create_dir_all(&dir).expect("dir");
+    let out = dir.join("unchanged.das");
+    std::fs::write(&out, &written.bytes).expect("write");
+    let again = Save::open(&out).expect("the written save reads");
+    assert_eq!(again.campaign.entry_area, save.campaign.entry_area);
+    assert_eq!(again.hero.id, save.hero.id);
+    assert_eq!(again.hero.position, save.hero.position);
+    assert_eq!(again.party.pool.len(), save.party.pool.len());
+    assert_eq!(again.area_tags, save.area_tags);
+    assert_eq!(written.created, 0);
+    assert_eq!(written.removed, 0);
+    assert!(
+        written.bytes == original,
+        "an unchanged save is written back byte for byte"
+    );
+    let differing = written.bytes.iter().zip(&original).filter(|(a, b)| a != b).count();
+    eprintln!(
+        "{differing} bytes differ in the first {} of both",
+        written.bytes.len().min(original.len())
+    );
+}
+
+/// A change in the model reaches the file: the hero moved, a plot flag set, an item added.
+#[test]
+fn a_changed_model_is_written() {
+    let Some(path) = the_save() else {
+        return;
+    };
+    let original = std::fs::read(&path).expect("read");
+    let mut save = Save::parse(&original).expect("save");
+    save.hero.position[0] += 3.0;
+    if let Some(p) = save.party.plots.first_mut() {
+        p.words[0] ^= 1;
+    }
+    let mut item = save.hero.backpack.first().cloned().unwrap_or_default();
+    item.id = 0;
+    item.template = "gen_im_misc_deed".into();
+    item.tag = "gen_im_misc_deed".into();
+    item.stack = 1;
+    save.hero.backpack.push(item);
+    let written = save.write_original(&original).expect("written");
+    let again = Save::parse(&written.bytes).expect("reads");
+    assert!((again.hero.position[0] - (save.hero.position[0])).abs() < 1e-4);
+    assert_eq!(again.party.plots[0].words[0], save.party.plots[0].words[0]);
+    eprintln!("changed: {}\n{}", written.report, written.duplicate_ids.len());
+}
+
+/// The fields at which two models differ, by path (arrays of objects by their id, tag or place), counted by the path
+/// with its indices taken out.
+fn model_diff(
+    a: &serde_json::Value,
+    b: &serde_json::Value,
+    path: &str,
+    out: &mut std::collections::BTreeMap<String, usize>,
+) {
+    use serde_json::Value;
+    match (a, b) {
+        (Value::Object(x), Value::Object(y)) => {
+            for (k, v) in x {
+                match y.get(k) {
+                    Some(w) => model_diff(v, w, &format!("{path}.{k}"), out),
+                    None => *out.entry(format!("{path}.{k} (gone)")).or_default() += 1,
+                }
+            }
+        }
+        (Value::Array(x), Value::Array(y)) => {
+            // Objects with an id, or a name, are paired by it (a list's order is not a field).
+            let key = |v: &Value| {
+                let o = v.as_object()?;
+                ["id", "name", "tag", "guid", "resref"]
+                    .iter()
+                    .find_map(|k| o.get(*k).filter(|v| !v.is_null() && v.as_u64() != Some(0)))
+                    .map(|v| v.to_string())
+            };
+            let keys: Vec<Option<String>> = x.iter().map(key).collect();
+            let unique = keys.iter().all(Option::is_some) && {
+                let mut k: Vec<_> = keys.iter().flatten().collect();
+                k.sort();
+                k.dedup();
+                k.len() == keys.len()
+            };
+            if unique {
+                let mut gone = 0;
+                for (v, k) in x.iter().zip(&keys) {
+                    match y.iter().find(|w| key(w) == *k) {
+                        Some(w) => model_diff(v, w, &format!("{path}[]"), out),
+                        None => gone += 1,
+                    }
+                }
+                if gone > 0 {
+                    *out.entry(format!("{path}[] gone from the other")).or_default() += gone;
+                }
+                let new = y.iter().filter(|w| !keys.contains(&key(w))).count();
+                if new > 0 {
+                    if path.ends_with("vars") && std::env::var_os("PARAGON_TEST_VARS").is_some() {
+                        for w in y.iter().filter(|w| !keys.contains(&key(w))) {
+                            eprintln!("    new var {path}: {w}");
+                        }
+                    }
+                    *out.entry(format!("{path}[] only in the other")).or_default() += new;
+                }
+                return;
+            }
+            if x.len() != y.len() {
+                *out.entry(format!("{path}[] length {} -> {}", x.len().min(9), y.len().min(9)))
+                    .or_default() += 1;
+            }
+            for (v, w) in x.iter().zip(y) {
+                model_diff(v, w, &format!("{path}[]"), out);
+            }
+        }
+        _ if a != b => *out.entry(path.to_owned()).or_default() += 1,
+        _ => {}
+    }
+}
+
+fn whole(save: &Save) -> serde_json::Value {
+    let areas: Vec<_> = save.area_tags.iter().filter_map(|t| save.area(t)).collect();
+    serde_json::json!({
+        "campaign": save.campaign, "hero": save.hero, "party": save.party, "areas": areas,
+        "events": save.events, "seconds": save.seconds_played, "timer": save.world_timer,
+        "effect": save.next_effect_id, "last": save.last_object_id,
+    })
+}
+
+/// What the unchanged write changes, field by field: the model of the file read again against the original's.
+#[test]
+fn the_unchanged_write_differs_in_these_fields() {
+    let Some(path) = the_save() else {
+        return;
+    };
+    let original = std::fs::read(&path).expect("read");
+    let save = Save::parse(&original).expect("save");
+    let written = save.write_original(&original).expect("written");
+    let again = Save::parse(&written.bytes).expect("reads");
+    let mut out = std::collections::BTreeMap::new();
+    model_diff(&whole(&save), &whole(&again), "", &mut out);
+    eprintln!("{} differing fields", out.len());
+    for (path, n) in &out {
+        eprintln!("  {n:6} {path}");
+    }
+}
+
+/// Two saves' models compared field by field: PARAGON_TEST_SAVE and the file PARAGON_TEST_OTHER (a `.das`, such as
+/// one Paragon wrote over it).
+#[test]
+fn another_save_differs_in_these_fields() {
+    let (Some(path), Ok(other)) = (the_save(), std::env::var("PARAGON_TEST_OTHER")) else {
+        return;
+    };
+    let a = Save::open(&path).expect("save");
+    let b = Save::open(std::path::Path::new(&other)).expect("other");
+    let mut out = std::collections::BTreeMap::new();
+    model_diff(&whole(&a), &whole(&b), "", &mut out);
+    eprintln!("{} differing fields", out.len());
+    for (path, n) in &out {
+        eprintln!("  {n:6} {path}");
+    }
+}

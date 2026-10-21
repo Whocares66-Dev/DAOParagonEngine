@@ -68,6 +68,7 @@ mod render_path;
 mod rooms;
 mod savecommand;
 mod savegame;
+mod savewrite;
 mod scripting;
 mod shadow;
 mod sky;
