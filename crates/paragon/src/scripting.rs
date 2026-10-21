@@ -1680,7 +1680,9 @@ fn trace_clips(
     creatures: Query<(Entity, &ScriptObject, &Performer, &AnimationTransitions)>,
 ) {
     for (entity, object, performer, transitions) in &creatures {
-        let Some(main) = transitions.get_main_animation() else { continue };
+        let Some(main) = transitions.get_main_animation() else {
+            continue;
+        };
         if last.insert(entity, main) == Some(main) {
             continue;
         }
