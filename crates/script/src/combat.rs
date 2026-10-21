@@ -147,6 +147,9 @@ pub struct CreatureData {
     /// Whether `ScaleEquippedItems` has scaled its items (the exe's ItemsScaled, +0xCC4, saved as
     /// SavegameCreatureItemsScaled): a later call with level 0 does nothing (items.rs).
     pub items_scaled: bool,
+    /// The corpse decay's state (decay.rs): the milliseconds since death (+0xC88), whether a delay was
+    /// set (+0xC8C), whether the decay step has run (+0x794), and the fade's alpha (+0x190) while it runs.
+    pub decay: crate::decay::CorpseDecay,
 }
 
 /// The default float answer of the weapon getters' shared handler (0x0066A3B0): -0.1, the
@@ -1016,7 +1019,16 @@ impl Functions<'_> {
             672 => {
                 let o = m.pop_object()?;
                 let force = m.pop_int()? != 0;
+                let before = body_bag(self.world, o);
                 spawn_body_bag(self.world, o, force);
+                // A made bag of a DecayBehaviour 3 creature (Rage Demon, Shade, Ash Wraith) sets the decay
+                // delay to 1000 ms: it fades about a second after (COMBAT.md, 0x0069F360(1000)).
+                if before == OBJECT_INVALID
+                    && body_bag(self.world, o) != OBJECT_INVALID
+                    && crate::decay::behaviour(self, o) == 3
+                {
+                    crate::decay::set_decay_delay(self.world, o, 1000.0);
+                }
             }
             729 => {
                 // SetDead: the exe registers no handler for 729 (the coverage example's handler
@@ -1057,11 +1069,17 @@ impl Functions<'_> {
                 let _restart = m.pop_int()?;
                 self.world.additive_animations.push((o, row));
             }
-            // Combat not played yet: its arguments taken, nothing done. SetBodybagDecayDelay.
+            // SetBodybagDecayDelay (0x0066BE50): the corpse's decay delay (0x0069F360) on the bag's creature
+            // (a creature given is taken as it is; decay.rs).
             698 => {
-                for _ in 0..arity(command).expect("listed") {
-                    m.pop()?;
-                }
+                let o = m.pop_object()?;
+                let ms = m.pop_int()?;
+                let creature = self
+                    .world
+                    .get(o)
+                    .and_then(|b| b.state.get("body_bag_of"))
+                    .map_or(o, |&c| c as u32);
+                crate::decay::set_decay_delay(self.world, creature, f64::from(ms));
             }
             _ => unreachable!("arity() lists only these"),
         }

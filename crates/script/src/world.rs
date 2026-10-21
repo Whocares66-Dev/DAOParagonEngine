@@ -292,6 +292,8 @@ pub struct World {
     /// creature, its killer and when. `expire_effects` finishes each `effects::DEATH_DELAY` after
     /// that; a host playing the death animation moves the time with `play_death`.
     pub dying: Vec<(u32, u32, f64)>,
+    /// The corpses' decay globals and the corpses waiting to fade (decay.rs).
+    pub decay: crate::decay::Decays,
     /// Objects whose update the engine skips while a conversation plays: its owner and the
     /// player's character, or a staged cutscene's actors (CCCreature::Update returns at once for
     /// them in GM_DIALOG, 0x006BE500, lib-agent-2's reading): no commands, no effect ageing, no
@@ -357,6 +359,7 @@ impl Default for World {
             effect_events: Default::default(),
             property_rows: None,
             dying: Vec::new(),
+            decay: crate::decay::Decays::default(),
             frozen: Default::default(),
             spawn_dead_pending: Vec::new(),
             registrations: 0,
@@ -822,7 +825,15 @@ impl World {
         }
         // A creature's destructor (0x006BAFE0) destroys its body bag with it (DAOLib
         // dev/script_commands/objects.md, DestroyObject).
+        // A decayed corpse leaves its bag (decay.rs): the bag is unlinked instead.
         if o.kind == ObjectType::Creature
+            && o.creature.decay.stepped
+            && let Some(&bag) = o.state.get("body_bag")
+        {
+            if let Some(b) = self.get_mut(bag as u32) {
+                b.state.remove("body_bag_of");
+            }
+        } else if o.kind == ObjectType::Creature
             && let Some(&bag) = o.state.get("body_bag")
             && self.get(bag as u32).is_some_and(|b| b.kind == ObjectType::Placeable)
         {

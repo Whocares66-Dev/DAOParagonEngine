@@ -1936,6 +1936,14 @@ impl paragon_script::Data for InstallData<'_> {
         crate::walk::current().map(|grid| crate::walk::safe_spot(&grid, at, max_radius))
     }
 
+    /// apr_base's `DecayBehaviour` (0x006A3A80): 0 and 3 decay, 1 and 2 never.
+    fn decay_behaviour(&self, appearance: i32) -> Option<i32> {
+        self.install
+            .table_number("apr_base.gda", appearance, "DecayBehaviour")
+            .ok()
+            .map(|n| n as i32)
+    }
+
     fn m2da_int(&self, table: i32, column: &str, row: i32, file: &str) -> Option<i32> {
         self.cell(table, column, row, file)?.number().map(|n| n as i32)
     }
@@ -2226,6 +2234,8 @@ fn run_scripts(
         .collect();
     // Health and mana or stamina regenerating, as the engine's creature update does.
     paragon_script::regenerate(&mut functions, time.delta_secs());
+    // The dead creatures' decay (decay.rs): the fade is `creature.decay.fade`; the end destroys the creature.
+    paragon_script::decay_corpses(&mut functions, time.delta_secs());
     for line in functions.log.drain(..) {
         info!("script: {line}");
     }

@@ -19,6 +19,7 @@ mod chains;
 mod combat;
 mod commands;
 mod creature;
+mod decay;
 mod decode;
 mod effects;
 mod events;
@@ -60,6 +61,7 @@ pub use commands::{
     START_CONVERSATION, SUCCESSFUL, SWITCH_WEAPON_SETS, TURN, USE_ABILITY, USE_OBJECT, WAIT, queue_command_front,
 };
 pub use creature::{set_immortal, state_key};
+pub use decay::{CorpseDecay, Decays, decay_corpses};
 pub use decode::{Fields, op_of};
 pub use effects::{
     DEATH_DELAY, DURATION_DEATH, DURATION_INNATE, DURATION_TEMPORARY, EffectData, EngineArguments, Projectile,

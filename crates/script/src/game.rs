@@ -25,6 +25,10 @@ pub trait Data {
     fn placeable_state(&self, _appearance: i32, _state: i32) -> Option<[i32; 7]> {
         None
     }
+    /// An appearance's `DecayBehaviour` (apr_base's column, 0x006A3A80); none where the host has no such table.
+    fn decay_behaviour(&self, _appearance: i32) -> Option<i32> {
+        None
+    }
     fn m2da_float(&self, table: i32, column: &str, row: i32, file: &str) -> Option<f32>;
     fn m2da_string(&self, table: i32, column: &str, row: i32, file: &str) -> Option<String>;
     /// The ground under a point of the area shown (the engine's GroundHeight, 0x00685430: a ray down
@@ -116,9 +120,7 @@ pub struct ObjectTemplate {
 
 /// Functions whose systems Paragon does not have yet (sound, ...), by number and argument
 /// count: they take their arguments and do nothing, and return nothing.
-const NOTHING_YET: &[(u16, u8)] = &[
-    (702, 1), // SetCreaturesGlobalMaxTimeBeforeDecay: bodies do not decay yet
-];
+const NOTHING_YET: &[(u16, u8)] = &[];
 
 impl Functions<'_> {
     /// A game-state function by its number (one `arity` lists).
@@ -131,6 +133,8 @@ impl Functions<'_> {
         }
         match command {
             502 => m.push(Value::Object(self.world.hero())),
+            // SetCreaturesGlobalMaxTimeBeforeDecay (0x00665630): the engine's global, stored as given (decay.rs).
+            702 => self.world.decay.total_ms = f64::from(m.pop_int()?),
             // #34: GetPartyLeader: the leader (+0x1E8), apart from control (party.rs).
             624 => m.push(Value::Object(crate::party::leader(self.world))),
             150 => {
@@ -405,6 +409,7 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
     }
     Some(match command {
         502 | 624 | 529 | 176 | 15 | 395 => 0,
+        702 => 1, // SetCreaturesGlobalMaxTimeBeforeDecay
         719 => 1, // GetCreatureGoreLevel
         720 => 2, // SetCreatureGoreLevel                                   // GetHero, GetPartyLeader, GetGameMode
         500 | 129 | 399 | 83 | 504 | 149 | 674 | 104 | 708 | 237 | 150 | 275 => 1,
