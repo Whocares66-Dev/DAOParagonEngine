@@ -232,10 +232,14 @@ TOOLS = {
         "with animation (a row of the animation tables) and loops; wait with seconds; attack with target "
         "(the tag of the creature to swing at once, as CommandAttack); ability with ability (an abi_base ID, "
         "e.g. 200254 Arcane Bolt) and target (a tag) or to [x, y] (a ground target), as CommandUseAbility. "
-        "clear: empty its queue first.",
+        "clear: empty its queue first. A move of the creature the player controls is the player's order (run as the "
+        "party's run/walk toggle says, on by default); another creature's is a script's walk; run and player "
+        "(booleans) say otherwise.",
         {
             "tag": "string",
             "kind": "string",
+            "run": "boolean",
+            "player": "boolean",
             "to": "array",
             "facing": "number",
             "animation": "number",

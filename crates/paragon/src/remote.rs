@@ -445,16 +445,36 @@ fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         })
     };
     let c = match kind {
-        "move" | "jump" => CommandData {
-            kind: if kind == "move" {
-                paragon_script::MOVE_TO_LOCATION
-            } else {
-                paragon_script::JUMP_TO_LOCATION
-            },
-            ints: vec![0, 0],
-            location: Some(place().ok_or_else(|| bad("move and jump want `to`: [x, y]"))?),
-            ..CommandData::default()
-        },
+        "move" | "jump" => {
+            let to = place().ok_or_else(|| bad("move and jump want `to`: [x, y]"))?;
+            // A move of the creature the player controls is the player's order, as the click's and Eluvian's `order` move
+            // (flag 6, PARTY.md "Orders to the selected"): run or walked as the party's run/walk toggle says (on, as the
+            // game's party runs until told to walk). Any other creature's move is a script's AddCommand
+            // (CommandMoveToLocation, bRun 0: a walk). `player` and `run` say otherwise.
+            let player = kind == "move"
+                && param(&params, "player")
+                    .and_then(Value::as_bool)
+                    .unwrap_or_else(|| paragon_script::controlled(script) == object);
+            let run = kind == "move"
+                && param(&params, "run")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(player && script.party_state.run);
+            let mut c = CommandData {
+                kind: if kind == "move" {
+                    paragon_script::MOVE_TO_LOCATION
+                } else {
+                    paragon_script::JUMP_TO_LOCATION
+                },
+                ints: vec![run.into(), 0],
+                location: Some(to),
+                ..CommandData::default()
+            };
+            if kind == "move" {
+                c.set_flag(paragon_script::FLAG_RUN, run);
+                c.set_flag(paragon_script::FLAG_PLAYER, player);
+            }
+            c
+        }
         // A conversation started as CommandStartConversation starts one: its walk, then the
         // dialogue event to the target (`dialog` names a file, else the target's own).
         "talk" => CommandData {
@@ -1205,11 +1225,23 @@ fn effect(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let kind = param(&params, "type")
         .and_then(Value::as_i64)
         .ok_or_else(|| bad("effect wants a type (or remove)"))? as i32;
+    let install = world.resource::<crate::level::Install>().0.clone();
+    let script = &mut world.resource_mut::<ScriptWorld>().0;
     let id = 900_000 + script.effect_poses.len() as i32 + script.get(object).map_or(0, |o| o.effects.len() as i32);
+    // Its row's flags and animation as the effect's constructor copies them (effects.gda), so what it disables is disabled.
+    let (flags, animation) = {
+        use paragon_script::Data;
+        let data = crate::scripting::InstallData::new(&install, None);
+        let column = |c: &str| data.m2da_int(136, c, kind, "").unwrap_or(0);
+        (column("Flags"), column("Animation"))
+    };
+    let script = &mut world.resource_mut::<ScriptWorld>().0;
     if let Some(o) = script.get_mut(object) {
         o.effects.push(paragon_script::EffectData {
             id,
             kind,
+            flags,
+            animation,
             ..paragon_script::EffectData::default()
         });
     }

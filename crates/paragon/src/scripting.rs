@@ -2478,7 +2478,12 @@ fn stance(
             }
         }
         let Some(o) = world.0.get(object.0) else { continue };
-        let fighting = o.state.get("combat_state").copied().unwrap_or(0) != 0 && !world.0.creature_dead(object.0);
+        // The dead change no stance: their clips are `die`'s (Die, then Dead), which a pause of the exploring idle, played
+        // as combat ended with the death, cut after 36 ms to 80 ms (#139), and no Sheathing is queued for them.
+        if world.0.creature_dead(object.0) {
+            continue;
+        }
+        let fighting = o.state.get("combat_state").copied().unwrap_or(0) != 0;
         if fighting == performer.in_combat {
             continue;
         }

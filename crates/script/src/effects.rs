@@ -35,6 +35,27 @@ const EVENT_REMOVE: i32 = 34;
 /// APPLY_EFFECT event.
 const LAST_NATIVE: i32 = 11;
 
+/// effects.gda's number among the m2da tables.
+const TABLE_EFFECTS: i32 = 136;
+
+/// script.ldf's `EFFECT_FLAG_*`: what an effect disables in its holder (`GetEffectsFlags`; effects.gda's `Flags`).
+pub const FLAG_DISABLE_TALENTS: i32 = 8;
+pub const FLAG_DISABLE_SPELLS: i32 = 16;
+pub const FLAG_DISABLE_SKILLS: i32 = 32;
+pub const FLAG_DISABLE_ITEMS: i32 = 64;
+
+/// The flags of an object's valid effects together (the exe's 0x00A64740 over the effects holder, skipping the invalid
+/// ones): 0 for an area, the module or an object not there. A creature's base flags (inferred: apr_base's
+/// DefaultEffectFlags, 0x006A9000) are not added.
+pub fn effects_flags(world: &World, object: u32) -> i32 {
+    world
+        .get(object)
+        .filter(|o| !matches!(o.kind, ObjectType::Area | ObjectType::Module))
+        .map_or(0, |o| {
+            o.effects.iter().filter(|e| !e.invalid).fold(0, |f, e| f | e.flags)
+        })
+}
+
 /// How deep effect events may raise one another before the next is dropped.
 const DEPTH: u32 = 32;
 
@@ -347,10 +368,26 @@ impl Functions<'_> {
             };
             running.last_id
         };
+        // The effect's constructor (0x00A650C0) copies its row's `Flags` and `Animation` from effects.gda (the native types'
+        // handlers set theirs: the paralysis row's are its 1023 and 998, which the handler's own values equal), so
+        // `GetEffectsFlags` and the engine's own refusals see what the row says of every effect, the scripts' EffectStun
+        // as the native paralysis.
+        let row = |column: &str| {
+            self.data
+                .and_then(|d| d.m2da_int(TABLE_EFFECTS, column, kind, ""))
+                .unwrap_or(0)
+        };
+        let (flags, animation) = if kind == 0 {
+            (0, 0)
+        } else {
+            (row("Flags"), row("Animation"))
+        };
         EffectData {
             id,
             kind,
             creator,
+            flags,
+            animation,
             ..EffectData::default()
         }
     }
@@ -902,14 +939,7 @@ impl Functions<'_> {
                 // together; 0 for an area or the module. A creature's base flags (inferred:
                 // apr_base's DefaultEffectFlags, 0x006A9000) are not added.
                 let object = m.pop_object()?;
-                let flags = self
-                    .world
-                    .get(object)
-                    .filter(|o| !matches!(o.kind, ObjectType::Area | ObjectType::Module))
-                    .map_or(0, |o| {
-                        o.effects.iter().filter(|e| !e.invalid).fold(0, |f, e| f | e.flags)
-                    });
-                m.push(Value::Int(flags));
+                m.push(Value::Int(effects_flags(self.world, object)));
             }
             635 => {
                 // ApplyEffectVisualEffect (0x0065D300, effect_access.md): a visual effect (type

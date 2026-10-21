@@ -208,6 +208,18 @@ pub fn can_use(f: &Functions<'_>, caster: u32, ability: i32) -> Result<AbilityRo
     usable(f.world, f.data, caster, ability)
 }
 
+/// The `EFFECT_FLAG_DISABLE_*` bit that stops abilities of a type (1 talent, 2 spell, 3 skill, 4 item).
+fn disabled_mask(ability_type: i32) -> i32 {
+    use crate::effects::{FLAG_DISABLE_ITEMS, FLAG_DISABLE_SKILLS, FLAG_DISABLE_SPELLS, FLAG_DISABLE_TALENTS};
+    match ability_type {
+        1 => FLAG_DISABLE_TALENTS,
+        2 => FLAG_DISABLE_SPELLS,
+        3 => FLAG_DISABLE_SKILLS,
+        4 => FLAG_DISABLE_ITEMS,
+        _ => 0,
+    }
+}
+
 /// `can_use` over the world and the data tables alone: the one rule, asked by the command's checks and by the interface
 /// (the quickbar's disabled overlay) alike.
 pub fn usable(
@@ -223,6 +235,13 @@ pub fn usable(
     let row = data.and_then(|d| AbilityRow::read(d, ability)).ok_or(FAILED)?;
     if !o.abilities.contains(&ability) {
         return Err(FAILED);
+    }
+    // The use's sub-action 7 fails -8 where the caster's disabled flags (`0x00A64740`, its effects' `Flags`) meet the
+    // ability's type: talents, spells, skills and items each have a bit (the scripts' AI reads the same,
+    // `_AI_IsCommandValid`; which mask the command carries in the exe is inferred from them). A paralysed, stunned or
+    // slept creature uses none, whoever orders it.
+    if crate::effects::effects_flags(world, caster) & disabled_mask(row.ability_type) != 0 {
+        return Err(DISABLED);
     }
     let now = world.now;
     let cooling = o
@@ -573,6 +592,54 @@ mod tests {
                     .unwrap_or(0)
             })
             .collect()
+    }
+
+    /// effects.gda's rows of a paralysis (8) and a stun (1027): their `Flags` and `Animation`.
+    struct EffectRows;
+
+    impl Data for EffectRows {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, file: &str) -> Option<i32> {
+            match (table, column, row) {
+                (136, "Flags", 8) => Some(1023),
+                (136, "Flags", 1027) => Some(543),
+                (136, "Animation", 1027) => Some(271),
+                _ => Rows.m2da_int(table, column, row, file),
+            }
+        }
+        fn m2da_float(&self, table: i32, column: &str, row: i32, file: &str) -> Option<f32> {
+            Rows.m2da_float(table, column, row, file)
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// An effect made takes its row's flags and animation from effects.gda, and a creature under one that disables its
+    /// type's abilities may not use them (-8), until the effect is gone.
+    #[test]
+    fn a_paralysed_creature_uses_no_ability() {
+        let (mut world, _scripts, caster, _) = scene(RESULT_SUCCESS);
+        assert!(usable(&world, Some(&EffectRows), caster, ARCANE_BOLT).is_ok());
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&EffectRows);
+        let stun = f.new_effect(1027, caster);
+        let paralysis = f.new_effect(8, caster);
+        assert_eq!((stun.flags, stun.animation), (543, 271));
+        assert_eq!((paralysis.flags, paralysis.animation), (1023, 0));
+        assert_eq!(f.new_effect(0, caster).flags, 0);
+        world.get_mut(caster).unwrap().effects.push(paralysis);
+        // Spells (bit 16) are among both effects' flags.
+        assert_eq!(
+            usable(&world, Some(&EffectRows), caster, ARCANE_BOLT).err(),
+            Some(DISABLED)
+        );
+        world
+            .get_mut(caster)
+            .unwrap()
+            .effects
+            .iter_mut()
+            .for_each(|e| e.invalid = true);
+        assert!(usable(&world, Some(&EffectRows), caster, ARCANE_BOLT).is_ok());
     }
 
     #[test]
