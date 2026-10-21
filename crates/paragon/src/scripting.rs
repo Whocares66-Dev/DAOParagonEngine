@@ -4492,6 +4492,18 @@ impl Abilities<'_> {
             "{now:.2} s: object {object}: ABILITY_CAST_START {ability} on ability_core (mana {mana:?} -> {after:?})"
         ));
         let clip = (state.row.cast_anim > 0).then(|| body.clip(state.row.cast_anim));
+        // The impact comes from the cast animation's own event (0x007A7440, DAOLib dev/ABILITIES.md): a body whose
+        // animation set has no such clip plays nothing, so the use ends at once with the cost paid and no impact,
+        // no projectile and no cooldown (Eluvian: Arcane Bolt as a mouse or a stone golem). Only the rows a creature
+        // is given clips for (`CASTS`): any other row's clip is not loaded, and its cast is timed by a stand-in.
+        if matches!(clip, Some(None)) && body.performer.is_some() && CASTS.contains(&state.row.cast_anim) {
+            self.say(format!(
+                "{now:.2} s: object {object} has no cast clip (row {}) for ability {ability}: no impact",
+                state.row.cast_anim
+            ));
+            self.end(object, &state, SUCCESSFUL, body);
+            return (None, None);
+        }
         let seconds = match clip {
             Some(Some((node, length))) => {
                 body.play(node, false);
@@ -5137,6 +5149,13 @@ fn begin(command: &CommandData, now: f32) -> Option<(f32, Option<AnimationNodeIn
     }
 }
 
+/// An ability's clip as the creature's own: core's lookup falls back to the creature's pause where its trees have
+/// no clip for an animation (the rat's and the stone golem's have no cast), and the engine plays nothing then. A
+/// clip of a cast row (`CASTS`) that is the pause itself is therefore none; any other row's is kept.
+pub fn own_clip(row: i32, file: Option<String>, pause: Option<&str>) -> Option<String> {
+    file.filter(|f| !CASTS.contains(&row) || Some(f.as_str()) != pause)
+}
+
 #[cfg(test)]
 mod death_loot_tests {
     use super::InstallData;
@@ -5150,6 +5169,26 @@ mod death_loot_tests {
             "ts_darkspawncrenormal.gda"
         );
         assert_eq!(InstallData::file_of("ts_x.GDA"), "ts_x.gda");
+    }
+
+    #[test]
+    fn a_cast_clip_that_is_the_pause_is_none() {
+        use super::{CASTS, own_clip};
+        let cast = CASTS[2];
+        assert_eq!(
+            own_clip(cast, Some("c_rat.pause.ani".into()), Some("c_rat.pause.ani")),
+            None
+        );
+        assert_eq!(
+            own_clip(cast, Some("c_golema.ua_acast.ani".into()), Some("c_golema.dormant.ani")).as_deref(),
+            Some("c_golema.ua_acast.ani")
+        );
+        // Another row (a swing) is kept even where it is the pause's file.
+        assert_eq!(
+            own_clip(100, Some("c_rat.pause.ani".into()), Some("c_rat.pause.ani")).as_deref(),
+            Some("c_rat.pause.ani")
+        );
+        assert_eq!(own_clip(cast, None, Some("p.ani")), None);
     }
 }
 

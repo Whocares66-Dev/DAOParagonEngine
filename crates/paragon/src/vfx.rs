@@ -1341,12 +1341,12 @@ fn remote_materials(
     };
     for (&owner, &rmp) in &wanted {
         set(owner, rmp);
-        commands.entity(owner).insert(RemoteOn);
+        commands.entity(owner).try_insert(RemoteOn);
     }
     for owner in &marked {
         if !wanted.contains_key(&owner) {
             set(owner, none);
-            commands.entity(owner).remove::<RemoteOn>();
+            commands.entity(owner).try_remove::<RemoteOn>();
         }
     }
 }

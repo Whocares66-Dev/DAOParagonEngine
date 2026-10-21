@@ -2972,7 +2972,8 @@ impl Drawing<'_, '_, '_, '_> {
         // Each animation's clip from the creature's trees (core's anb::ClipOf): 1 the pause.
         let appearance = built.appearance.unwrap_or(1);
         let clip_of = |id: i32| install.anim_clip(appearance, built.gender, id);
-        let Some(pause) = clip_of(1).and_then(&mut make) else {
+        let pause_file_name = clip_of(1);
+        let Some(pause) = pause_file_name.clone().and_then(&mut make) else {
             return;
         };
         let mut chosen = vec![pause];
@@ -3009,7 +3010,10 @@ impl Drawing<'_, '_, '_, '_> {
             .chain(crate::scripting::TWITCHES)
             .chain(crate::scripting::OVERLAYS)
         {
-            let file = style_of(id).or_else(|| clip_of(id));
+            // An ability's clip is the creature's own: core's lookup falls back to the pause where its trees have
+            // none (the rat's and the stone golem's have no cast), and the engine plays nothing then, so no
+            // impact comes (the use ends at once, cost paid: seen in Eluvian, a mage in mouse form).
+            let file = crate::scripting::own_clip(id, style_of(id).or_else(|| clip_of(id)), pause_file_name.as_deref());
             if crate::scripting::SWINGS.contains(&id)
                 && let Some(file) = &file
             {
@@ -4416,10 +4420,15 @@ pub fn spawn_character(
             .chain(crate::scripting::TWITCHES)
             .chain(crate::scripting::OVERLAYS)
         {
-            let file = built
-                .style
-                .and_then(|style| install.0.anim_clip_in_tree(style, id))
-                .or_else(|| install.0.anim_clip(appearance, built.gender, id));
+            // An ability's clip is the creature's own, not core's fallback to the pause (see animate_creature).
+            let file = crate::scripting::own_clip(
+                id,
+                built
+                    .style
+                    .and_then(|style| install.0.anim_clip_in_tree(style, id))
+                    .or_else(|| install.0.anim_clip(appearance, built.gender, id)),
+                pause_file.as_deref(),
+            );
             if crate::scripting::SWINGS.contains(&id)
                 && let Some(file) = &file
             {

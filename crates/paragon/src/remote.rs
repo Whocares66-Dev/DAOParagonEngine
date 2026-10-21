@@ -1013,6 +1013,35 @@ fn object_json(world: &World, id: u32) -> Value {
         "effects": o.effects.len(),
         // Each effect's type and source ability, for looking at what the AI's conditions see.
         "effect_kinds": o.effects.iter().map(|e| json!([e.kind, e.ability])).collect::<Vec<_>>(),
+        // Ability cooldowns running: [ability, item tag, seconds left].
+        "cooldowns": o
+            .creature
+            .cooldowns
+            .iter()
+            .filter(|(_, end)| **end > script.now)
+            .map(|((a, tag), end)| json!([a, tag, end - script.now]))
+            .collect::<Vec<_>>(),
+        // The properties as GetCreatureProperty answers them: id -> [total, current] (current -1 where it has none).
+        "totals": (1..=60)
+            .map(|p| (
+                p.to_string(),
+                json!([paragon_script::property(script, id, p, 1), paragon_script::property(script, id, p, 3)]),
+            ))
+            .collect::<serde_json::Map<_, _>>(),
+        // The same with each effect's duration type, length and seconds left (none while it has no end), for
+        // comparing an effect's time with the game's (Eluvian's `creature` effects).
+        "effect_list": o
+            .effects
+            .iter()
+            .map(|e| json!({
+                "kind": e.kind,
+                "ability": e.ability,
+                "creator": e.creator,
+                "durationType": e.duration_type,
+                "duration": e.duration,
+                "remaining": e.ends.map(|t| (t - script.now).max(0.0)),
+            }))
+            .collect::<Vec<_>>(),
         // Items (paragon-script's items.rs): equipped by slot, the backpack, each by id and
         // template; an item's own holder and stack.
         "equipped": o
