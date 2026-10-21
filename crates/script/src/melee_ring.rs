@@ -444,7 +444,7 @@ pub fn sweep(world: &mut World) {
 /// places lie from `start` to `end` degrees **from the owner's facing** (read: the handler adds the
 /// signed angle between the owner's forward vector and +Y, `ForScript_GetAngleBetweenObjects`, to both
 /// ends before asking the ring; so the appearance's `AttackFL` 290 +- 45 is the ogre's front left),
-/// the angles clockwise like the places' bearings (inferred, from the names); both equal, or 360 or
+/// the angles clockwise like the places' bearings (read: 0x004D4CC0's sign, clockwise; dev/TURN_BASED.md); both equal, or 360 or
 /// more apart, is all of the ring. The hostile ones only where asked.
 pub fn creatures_in_ring(world: &World, owner: u32, start: f32, end: f32, hostile_only: bool, ring: i32) -> Vec<u32> {
     if ring != 0 {
