@@ -923,6 +923,18 @@ extern "C"
         dl_sv_data data;
     } dl_sv_command;
 
+    // A SAC1: a sub-action of the command under way, as saved (the engine puts them back raw: DAOLib dev/SAVES.md).
+    typedef struct dl_sv_subaction
+    {
+        uint32_t id; // the sub-action's type
+        uint8_t flag, interruptable;
+        int32_t time_index; // elapsed ms
+        int32_t last_time_index;
+        int32_t length; // duration ms, 0 untimed
+        int32_t start_time; // the delay still to spend, ms
+        dl_sv_data data;
+    } dl_sv_subaction;
+
     // A PTE1: one row of a creature's tactics.
     typedef struct dl_sv_tactic_entry
     {
@@ -1080,6 +1092,9 @@ extern "C"
         const dl_sv_command *commands; // SavegameCommandList: the queue
         uint32_t command_count;
         const dl_sv_command *current_command; // the action queue's current command; null for none
+        const dl_sv_subaction *subactions; // the action queue's, with the current command
+        uint32_t subaction_count;
+        int32_t has_action_queue; // the save has a CAQ1 (its list may be empty)
         const dl_sv_tactics *tactics; // null where the save has no table (SavegameTacticsHasTable is 0 or absent)
     } dl_sv_creature;
 
@@ -1109,6 +1124,9 @@ extern "C"
         const dl_sv_command *commands;
         uint32_t command_count;
         const dl_sv_command *current_command;
+        const dl_sv_subaction *subactions;
+        uint32_t subaction_count;
+        int32_t has_action_queue;
     } dl_sv_placeable;
 
     typedef struct dl_sv_trigger
@@ -1128,6 +1146,9 @@ extern "C"
         const dl_sv_command *commands;
         uint32_t command_count;
         const dl_sv_command *current_command;
+        const dl_sv_subaction *subactions;
+        uint32_t subaction_count;
+        int32_t has_action_queue;
     } dl_sv_trigger;
 
     typedef struct dl_sv_waypoint

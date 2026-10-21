@@ -55,6 +55,18 @@ mod sys {
     }
 
     #[repr(C)]
+    pub struct dl_sv_subaction {
+        pub id: u32,
+        pub flag: u8,
+        pub interruptable: u8,
+        pub time_index: i32,
+        pub last_time_index: i32,
+        pub length: i32,
+        pub start_time: i32,
+        pub data: dl_sv_data,
+    }
+
+    #[repr(C)]
     pub struct dl_sv_tactic_entry {
         pub target_object: u32,
         pub condition_object: u32,
@@ -235,6 +247,9 @@ mod sys {
         pub commands: *const dl_sv_command,
         pub command_count: u32,
         pub current_command: *const dl_sv_command,
+        pub subactions: *const dl_sv_subaction,
+        pub subaction_count: u32,
+        pub has_action_queue: i32,
         pub tactics: *const dl_sv_tactics,
     }
 
@@ -272,6 +287,9 @@ mod sys {
         pub commands: *const dl_sv_command,
         pub command_count: u32,
         pub current_command: *const dl_sv_command,
+        pub subactions: *const dl_sv_subaction,
+        pub subaction_count: u32,
+        pub has_action_queue: i32,
     }
 
     #[repr(C)]
@@ -291,6 +309,9 @@ mod sys {
         pub commands: *const dl_sv_command,
         pub command_count: u32,
         pub current_command: *const dl_sv_command,
+        pub subactions: *const dl_sv_subaction,
+        pub subaction_count: u32,
+        pub has_action_queue: i32,
     }
 
     #[repr(C)]
@@ -559,6 +580,21 @@ pub struct SavedCommand {
     pub data: DataArrays,
 }
 
+/// A sub-action of the command under way (`SAC1`), as the engine puts it back on a load (raw, no rebasing): its type,
+/// its flag and interruptable bytes, the elapsed and last-elapsed milliseconds, the duration (0 untimed) and the delay
+/// still to spend, and its data.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SavedSubaction {
+    pub kind: u32,
+    pub flag: bool,
+    pub interruptable: u8,
+    pub elapsed_ms: i32,
+    pub last_ms: i32,
+    pub length_ms: i32,
+    pub delay_ms: i32,
+    pub data: DataArrays,
+}
+
 /// One row of a party member's tactics (`PTE1`).
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SavedTacticEntry {
@@ -747,6 +783,10 @@ pub struct SavedCreature {
     pub commands: Vec<SavedCommand>,
     #[serde(default)]
     pub current_command: Option<SavedCommand>,
+    /// The sub-actions of the command under way: none where the save has no action queue struct (a save of Paragon's own
+    /// does not keep them), a list, perhaps empty, where it has.
+    #[serde(default)]
+    pub current_subactions: Option<Vec<SavedSubaction>>,
     /// Its tactics, where the save has a table (SavegameTacticsHasTable).
     #[serde(default)]
     pub tactics: Option<SavedTactics>,
@@ -799,6 +839,8 @@ pub struct SavedPlaceable {
     pub commands: Vec<SavedCommand>,
     #[serde(default)]
     pub current_command: Option<SavedCommand>,
+    #[serde(default)]
+    pub current_subactions: Option<Vec<SavedSubaction>>,
 }
 
 /// A trigger (`TRGR` and its kinds).
@@ -819,6 +861,8 @@ pub struct SavedTrigger {
     pub commands: Vec<SavedCommand>,
     #[serde(default)]
     pub current_command: Option<SavedCommand>,
+    #[serde(default)]
+    pub current_subactions: Option<Vec<SavedSubaction>>,
 }
 
 /// A waypoint (`WPT1`).
@@ -976,6 +1020,24 @@ fn command(c: &sys::dl_sv_command) -> SavedCommand {
         player_issued: c.player_issued != 0,
         data: data_arrays(&c.data),
     }
+}
+
+fn subactions(at: *const sys::dl_sv_subaction, n: u32, has: i32) -> Option<Vec<SavedSubaction>> {
+    (has != 0).then(|| {
+        list(at, n)
+            .iter()
+            .map(|s| SavedSubaction {
+                kind: s.id,
+                flag: s.flag != 0,
+                interruptable: s.interruptable,
+                elapsed_ms: s.time_index,
+                last_ms: s.last_time_index,
+                length_ms: s.length,
+                delay_ms: s.start_time,
+                data: data_arrays(&s.data),
+            })
+            .collect()
+    })
 }
 
 fn commands(at: *const sys::dl_sv_command, n: u32) -> Vec<SavedCommand> {
@@ -1163,6 +1225,7 @@ fn creature(c: &sys::dl_sv_creature) -> SavedCreature {
             .collect(),
         commands: commands(c.commands, c.command_count),
         current_command: current_command(c.current_command),
+        current_subactions: subactions(c.subactions, c.subaction_count, c.has_action_queue),
         tactics: tactics(c.tactics),
     }
 }
@@ -1196,6 +1259,7 @@ fn placeable(p: &sys::dl_sv_placeable) -> SavedPlaceable {
         vars: vars(list(p.vars, p.var_count)),
         commands: commands(p.commands, p.command_count),
         current_command: current_command(p.current_command),
+        current_subactions: subactions(p.subactions, p.subaction_count, p.has_action_queue),
     }
 }
 
@@ -1220,6 +1284,7 @@ fn area(a: &sys::dl_sv_area) -> SavedArea {
                 vars: vars(list(t.vars, t.var_count)),
                 commands: commands(t.commands, t.command_count),
                 current_command: current_command(t.current_command),
+                current_subactions: subactions(t.subactions, t.subaction_count, t.has_action_queue),
             })
             .collect(),
         waypoints: list(a.waypoints, a.waypoint_count)

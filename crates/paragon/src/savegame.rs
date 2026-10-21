@@ -61,13 +61,13 @@ impl SaveTree {
         let key = tag.to_ascii_lowercase();
         if let Some(mut area) = self.written.get(&key).cloned() {
             for c in &mut area.creatures {
-                (c.commands, c.current_command) = (Vec::new(), None);
+                (c.commands, c.current_command, c.current_subactions) = (Vec::new(), None, None);
             }
             for p in &mut area.placeables {
-                (p.commands, p.current_command) = (Vec::new(), None);
+                (p.commands, p.current_command, p.current_subactions) = (Vec::new(), None, None);
             }
             for t in &mut area.triggers {
-                (t.commands, t.current_command) = (Vec::new(), None);
+                (t.commands, t.current_command, t.current_subactions) = (Vec::new(), None, None);
             }
             return Some(area);
         }
@@ -321,7 +321,13 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         }
     }
     // Its commands and, for a party member, its tactics (the creature's restore, 0x006BE980, after its stats).
-    crate::savecommand::restore_commands(f.world, id, c.current_command.as_ref(), &c.commands);
+    crate::savecommand::restore_commands(
+        f.world,
+        id,
+        c.current_command.as_ref(),
+        &c.commands,
+        c.current_subactions.as_deref(),
+    );
     if let Some(t) = &c.tactics {
         crate::savecommand::restore_tactics(f.world, id, t);
     }
@@ -352,7 +358,13 @@ pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
     for item in &p.items {
         paragon_script::restore_item(f, id, &item_of(item), Holding::Pack);
     }
-    crate::savecommand::restore_commands(f.world, id, p.current_command.as_ref(), &p.commands);
+    crate::savecommand::restore_commands(
+        f.world,
+        id,
+        p.current_command.as_ref(),
+        &p.commands,
+        p.current_subactions.as_deref(),
+    );
     f.world.truncate_queue(queued);
 }
 
@@ -366,7 +378,13 @@ pub fn apply_saved(f: &mut Functions<'_>, id: u32, saved: &SavedObject) {
                 o.active = t.active;
                 set_vars(&mut o.locals, &t.vars);
             }
-            crate::savecommand::restore_commands(f.world, id, t.current_command.as_ref(), &t.commands);
+            crate::savecommand::restore_commands(
+                f.world,
+                id,
+                t.current_command.as_ref(),
+                &t.commands,
+                t.current_subactions.as_deref(),
+            );
         }
         SavedObject::Waypoint(w) => {
             if let Some(o) = f.world.get_mut(id) {
@@ -552,9 +570,8 @@ pub fn world_from_save(game: &std::path::Path, install: &daolib_sys::Index, save
     world
 }
 
-/// The world timer's day in milliseconds, for an event due on another day than the save's (inferred:
-/// the engine's day is not read; nearly every saved event is due on the save's own day).
-const DAY_MS: i64 = 86_400_000;
+/// The world timer's day in milliseconds (`WorldTimer` +0x4C: DAOLib dev/SAVES.md :58).
+const DAY_MS: i64 = paragon_script::DAY_MS;
 
 /// The AI master's queue as the save keeps it (SavegameEventQueue, read back at 0x0064AAD0): each script
 /// event queued again for its target, due as far from now as it was from the save's world timer. An

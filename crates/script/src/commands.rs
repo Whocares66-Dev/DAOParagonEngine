@@ -58,6 +58,27 @@ pub struct Location {
     pub facing: f32,
 }
 
+/// A sub-action of the command under way as a save keeps it (`SAC1`; the exe's sub-action record, 0x00744FC0): its type,
+/// its two bytes, its elapsed and last elapsed milliseconds, its duration (0 untimed), the delay still to spend, and its
+/// data's ints. Durations on the creature's own clock, not stamps.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Subaction {
+    pub kind: u32,
+    pub flag: bool,
+    pub interruptable: u8,
+    pub elapsed_ms: i32,
+    pub last_ms: i32,
+    pub length_ms: i32,
+    pub delay_ms: i32,
+    pub ints: Vec<i32>,
+}
+
+/// The sub-action types the host resumes (`CSSubActionHandler`'s numbers: DAOLib dev/script_commands/commands.md):
+/// a wait (36) and an animation (37). Sub-action 50 is the ability's or attack's COMMAND_PENDING step.
+pub const SUBACTION_WAIT: u32 = 36;
+pub const SUBACTION_ANIMATION: u32 = 37;
+pub const SUBACTION_PENDING: u32 = 50;
+
 /// A command: its type and its arguments, each kind by index as the constructor took them (an
 /// animation's id, loops, play-next and blend-in; a wait's seconds; a move's location and run).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -345,22 +366,46 @@ impl World {
     }
 
     /// A saved game's load puts an object's saved commands back (the common object read, 0x00698ED0, only on a saved
-    /// game's load: DAOLib dev/SAVES.md): the command under way first, then the queue, each with a new id (the saved id
-    /// is never read: 0x00744DF0) and none started. The restore itself is not read (0x007468C0, 0x00747100), so a
-    /// command that was under way begins again from its start (`start_next`), its sub-actions' progress not kept. The
-    /// object's own queue is replaced; false for no such object.
-    pub fn restore_commands(&mut self, object: u32, commands: Vec<CommandData>) -> bool {
-        let ids: Vec<u64> = commands.iter().map(|_| self.next_command_id()).collect();
+    /// game's load: DAOLib dev/SAVES.md :92). The queue is appended in order, each command with a new id (the saved id
+    /// is never read: 0x00744DF0), none started. The command that was under way (the action queue's, never in the
+    /// queue: :98) goes back as `current` with its sub-actions where they were (0x00747100: raw, the start handler not
+    /// called), for the host to resume from them (`Object::resumed`). With `resumed` none (a save of Paragon's own,
+    /// which keeps no sub-actions) it begins again at the front of the queue instead. The object's own commands are
+    /// replaced; false for no such object.
+    pub fn restore_commands(
+        &mut self,
+        object: u32,
+        current: Option<CommandData>,
+        queue: Vec<CommandData>,
+        resumed: Option<Vec<Subaction>>,
+    ) -> bool {
+        let resume = current.is_some().then_some(resumed).flatten();
+        let (current, queue) = match (current, &resume) {
+            (Some(c), Some(_)) => (Some(c), queue),
+            (Some(c), None) => (None, std::iter::once(c).chain(queue).collect()),
+            (None, _) => (None, queue),
+        };
+        let mut ids: Vec<u64> = queue.iter().chain(&current).map(|_| self.next_command_id()).collect();
         let Some(o) = self.get_mut(object) else { return false };
-        o.current = None;
-        o.commands = commands
-            .into_iter()
-            .zip(ids)
-            .map(|(mut c, id)| {
-                c.id = id;
-                c
-            })
-            .collect();
+        let mut give = |mut c: CommandData| {
+            c.id = ids.remove(0);
+            c
+        };
+        o.current = current.map(&mut give);
+        o.commands = queue.into_iter().map(&mut give).collect();
+        o.resumed = resume;
+        // An attack's start writes its target (0x00742FD0), which the resumed command does not run.
+        let target = o
+            .current
+            .as_ref()
+            .filter(|c| c.kind == ATTACK)
+            .and_then(|c| c.objects.first().copied());
+        if let Some(t) = target.filter(|&t| self.get(t).is_some())
+            && let Some(o) = self.get_mut(object)
+            && o.kind == crate::world::ObjectType::Creature
+        {
+            o.creature.attack_target = Some(t);
+        }
         true
     }
 
@@ -1814,7 +1859,10 @@ mod tests {
             ..CommandData::default()
         };
         w.add_command(c, wait(9.0));
-        assert!(w.restore_commands(c, vec![wait(1.0), wait(2.0)]));
+        // Of a save with no sub-actions (Paragon's own): the one under way begins again at the front.
+        assert!(w.restore_commands(c, Some(wait(0.5)), vec![wait(1.0), wait(2.0)], None));
+        assert_eq!(w.get(c).unwrap().commands.len(), 3);
+        assert!(w.restore_commands(c, None, vec![wait(1.0), wait(2.0)], None));
         let o = w.get(c).unwrap();
         assert!(o.current.is_none());
         let ids: Vec<u64> = o.commands.iter().map(|q| q.id).collect();
@@ -1823,6 +1871,37 @@ mod tests {
         let first = w.start_next(c).cloned().expect("the front begins");
         assert_eq!(first.floats, [1.0]);
         assert_eq!(w.get(c).unwrap().commands.len(), 1);
-        assert!(!w.restore_commands(OBJECT_INVALID, Vec::new()));
+        assert!(!w.restore_commands(OBJECT_INVALID, None, Vec::new(), None));
+    }
+
+    /// A save of the original: the command under way comes back as current with its sub-actions, not in the queue, for
+    /// the host to resume.
+    #[test]
+    fn a_restored_command_under_way_resumes_with_its_sub_actions() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let wait = |seconds: f32| CommandData {
+            kind: WAIT,
+            floats: vec![seconds],
+            ..CommandData::default()
+        };
+        let sub = Subaction {
+            kind: SUBACTION_WAIT,
+            elapsed_ms: 400,
+            length_ms: 1000,
+            ..Subaction::default()
+        };
+        assert!(w.restore_commands(c, Some(wait(1.0)), vec![wait(2.0)], Some(vec![sub.clone()])));
+        let o = w.get(c).unwrap();
+        assert_eq!(o.current.as_ref().map(|q| q.floats[0]), Some(1.0));
+        assert_eq!(o.commands.len(), 1);
+        assert_eq!(o.resumed, Some(vec![sub]));
+        assert_ne!(o.current.as_ref().unwrap().id, o.commands[0].id);
+        // The host's step takes the current command as it is, not the queue's front.
+        assert_eq!(w.start_next(c).map(|q| q.floats[0]), Some(1.0));
+        assert_eq!(w.get(c).unwrap().commands.len(), 1);
+        // No command under way: nothing to resume.
+        assert!(w.restore_commands(c, None, Vec::new(), Some(vec![Subaction::default()])));
+        assert!(w.get(c).unwrap().resumed.is_none());
     }
 }

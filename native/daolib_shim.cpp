@@ -5355,10 +5355,32 @@ dl_sv_command Command(Arena &a, const sv::Command &c)
     return out;
 }
 
-// An object's queued commands and the one under way (its action queue's current command).
-void Commands(Arena &a, const std::vector<sv::Command> &commands, const std::optional<sv::ActionQueue> &queue,
-              const dl_sv_command *&at, uint32_t &count, const dl_sv_command *&current)
+// An object's queued commands and the one under way (its action queue's current command and sub-actions).
+template <class View> void Commands(Arena &a, const std::vector<sv::Command> &commands,
+                                    const std::optional<sv::ActionQueue> &queue, View &o)
 {
+    const dl_sv_command *&at = o.commands;
+    uint32_t &count = o.command_count;
+    const dl_sv_command *&current = o.current_command;
+    o.has_action_queue = queue.has_value();
+    if (queue)
+    {
+        std::vector<dl_sv_subaction> subs;
+        for (const auto &s : queue->subactions)
+        {
+            dl_sv_subaction one{};
+            one.id = s.id;
+            one.flag = s.coreSubaction;
+            one.interruptable = s.coreInterruptable;
+            one.time_index = s.timeIndex;
+            one.last_time_index = s.lastTimeIndex;
+            one.length = s.length;
+            one.start_time = s.startTime;
+            one.data = Data(a, s.data);
+            subs.push_back(one);
+        }
+        a.Set(o.subactions, o.subaction_count, std::move(subs));
+    }
     std::vector<dl_sv_command> out;
     for (const auto &c : commands)
         out.push_back(Command(a, c));
@@ -5604,7 +5626,7 @@ dl_sv_creature Creature(Arena &a, const sv::Creature &c)
         o.class_rank_count = static_cast<uint32_t>(c.classRanks->size());
         o.class_ranks = a.Hold(std::move(pairs));
     }
-    Commands(a, c.commands, c.actionQueue, o.commands, o.command_count, o.current_command);
+    Commands(a, c.commands, c.actionQueue, o);
     // The engine reads the table only when SavegameTacticsHasTable is not 0 (0x006BECBF).
     if (c.tactics && c.tacticsHasTable.value_or(0) != 0)
         o.tactics = TacticsView(a, *c.tactics);
@@ -5640,7 +5662,7 @@ dl_sv_placeable Placeable(Arena &a, const sv::Placeable &p)
     o.body_bag = p.isBodybag.value_or(0);
     Effects(a, p.effects, o.effects, o.effect_count);
     Vars(a, p.variables, o.vars, o.var_count);
-    Commands(a, p.commands, p.actionQueue, o.commands, o.command_count, o.current_command);
+    Commands(a, p.commands, p.actionQueue, o);
     return o;
 }
 
@@ -5661,7 +5683,7 @@ dl_sv_trigger Trigger(Arena &a, const sv::Trigger &t)
     o.point_count = static_cast<uint32_t>(t.geometry.size());
     o.geometry = a.Hold(std::move(xy));
     Vars(a, t.variables, o.vars, o.var_count);
-    Commands(a, t.commands, t.actionQueue, o.commands, o.command_count, o.current_command);
+    Commands(a, t.commands, t.actionQueue, o);
     return o;
 }
 

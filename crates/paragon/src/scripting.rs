@@ -2753,9 +2753,45 @@ fn carry_out(
                 transitions.play(&mut player, pause, BLEND).repeat();
             }
         }
+        // A command a load put back as under way resumes from its saved sub-actions: the engine's restore calls no start
+        // handler (0x00747100; DAOLib dev/SAVES.md :92).
+        let resumed = world
+            .0
+            .get_mut(object.0)
+            .filter(|o| o.current.is_some())
+            .and_then(|o| o.resumed.take());
         let Some(command) = world.0.start_next(object.0).cloned() else {
             continue;
         };
+        let mut resume_elapsed = 0.0;
+        if let Some(subs) = resumed {
+            match resume_of(&command, &subs) {
+                Resume::Complete => {
+                    // No sub-action left: the first step ends the command with success (StepCommands).
+                    world.0.complete(object.0, SUCCESSFUL);
+                    trace_lines.push(format!(
+                        "{now:.2} s: object {} resumes a command with no sub-action left",
+                        object.0
+                    ));
+                    continue;
+                }
+                Resume::Wait(seconds) => {
+                    performer.until = Some(now + seconds);
+                    trace_lines.push(format!(
+                        "{now:.2} s: object {} resumes its wait, {seconds:.2} s left",
+                        object.0
+                    ));
+                    continue;
+                }
+                Resume::Animation(elapsed) => resume_elapsed = elapsed,
+                Resume::Begin => info!(
+                    "load: object {} resumes command {} whose sub-actions {:?} Paragon does not model: begun again from its first step",
+                    object.0,
+                    command.kind,
+                    subs.iter().map(|s| s.kind).collect::<Vec<_>>()
+                ),
+            }
+        }
         // #34: run or walked, as the move says; anything else walks.
         walker.running = runs(&command);
         // S5: a use-ability command is carried out by `use_abilities`, from the next frame.
@@ -3207,6 +3243,10 @@ fn carry_out(
                 &mut trace_lines,
                 trace,
             );
+            // Resumed: the clip plays again from its start, the step's time what was left of it.
+            if let Some(until) = performer.until.filter(|_| resume_elapsed > 0.0) {
+                performer.until = Some((until - resume_elapsed).max(now));
+            }
             continue;
         }
         // A deathblow is `deathblow`'s, from the next frame.
@@ -5007,6 +5047,44 @@ fn step_animation(
     }
 }
 
+/// What a command put back by a load does at its first step.
+#[derive(Debug, PartialEq)]
+enum Resume {
+    /// Its saved sub-action list is empty: it ends with success.
+    Complete,
+    /// A wait with so many seconds left.
+    Wait(f32),
+    /// An animation with so many seconds already played.
+    Animation(f32),
+    /// Sub-actions Paragon has no state for (a move's path, a swing's or a conjure's progress, the ability's pending
+    /// step): the command begins again, its first step the handler's next.
+    Begin,
+}
+
+/// How a command with these saved sub-actions resumes. The waits' and animations' own time (sub-actions 36 and 37: the
+/// duration and the elapsed milliseconds) is kept; the others are the nearest behaviour, a fresh begin, which is said.
+fn resume_of(command: &CommandData, subs: &[paragon_script::Subaction]) -> Resume {
+    use paragon_script::{SUBACTION_ANIMATION, SUBACTION_WAIT};
+    if subs.is_empty() {
+        return Resume::Complete;
+    }
+    let find = |kind: u32| subs.iter().find(|s| s.kind == kind);
+    match command.kind {
+        WAIT => find(SUBACTION_WAIT).map_or(Resume::Begin, |s| {
+            let total = if s.length_ms > 0 {
+                s.length_ms
+            } else {
+                s.ints.first().copied().unwrap_or(0)
+            };
+            Resume::Wait((total - s.elapsed_ms).max(0) as f32 / 1000.0)
+        }),
+        PLAY_ANIMATION => find(SUBACTION_ANIMATION).map_or(Resume::Begin, |s| {
+            Resume::Animation(s.elapsed_ms.max(0) as f32 / 1000.0)
+        }),
+        _ => Resume::Begin,
+    }
+}
+
 /// When a Wait ends, or None for a command not carried out here.
 fn begin(command: &CommandData, now: f32) -> Option<(f32, Option<AnimationNodeIndex>)> {
     match command.kind {
@@ -5028,5 +5106,60 @@ mod death_loot_tests {
             "ts_darkspawncrenormal.gda"
         );
         assert_eq!(InstallData::file_of("ts_x.GDA"), "ts_x.gda");
+    }
+}
+
+#[cfg(test)]
+mod resume_tests {
+    use super::*;
+    use paragon_script::{SUBACTION_ANIMATION, SUBACTION_PENDING, SUBACTION_WAIT, Subaction};
+
+    fn sub(kind: u32, elapsed_ms: i32, length_ms: i32) -> Subaction {
+        Subaction {
+            kind,
+            elapsed_ms,
+            length_ms,
+            ..Subaction::default()
+        }
+    }
+
+    fn of(kind: i32) -> CommandData {
+        CommandData {
+            kind,
+            ..CommandData::default()
+        }
+    }
+
+    /// A command put back by a load resumes from its saved sub-actions (DAOLib dev/SAVES.md :92): an empty list ends it
+    /// with success, a wait and an animation keep their elapsed time, the rest begins again.
+    #[test]
+    fn a_resumed_command_goes_on_from_its_sub_actions() {
+        assert_eq!(resume_of(&of(WAIT), &[]), Resume::Complete);
+        assert_eq!(
+            resume_of(&of(WAIT), &[sub(SUBACTION_WAIT, 400, 1000)]),
+            Resume::Wait(0.6)
+        );
+        assert_eq!(
+            resume_of(&of(WAIT), &[sub(SUBACTION_WAIT, 2000, 1000)]),
+            Resume::Wait(0.0)
+        );
+        let untimed = Subaction {
+            ints: vec![1500],
+            ..sub(SUBACTION_WAIT, 500, 0)
+        };
+        assert_eq!(
+            resume_of(&of(WAIT), &[untimed]),
+            Resume::Wait(1.0),
+            "the duration from the data where none is kept"
+        );
+        assert_eq!(
+            resume_of(&of(PLAY_ANIMATION), &[sub(SUBACTION_ANIMATION, 1250, 3000)]),
+            Resume::Animation(1.25)
+        );
+        assert_eq!(
+            resume_of(&of(PLAY_ANIMATION), &[sub(SUBACTION_WAIT, 0, 0)]),
+            Resume::Begin
+        );
+        assert_eq!(resume_of(&of(ATTACK), &[sub(SUBACTION_PENDING, 0, 0)]), Resume::Begin);
     }
 }

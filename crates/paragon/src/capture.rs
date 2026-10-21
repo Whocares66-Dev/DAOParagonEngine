@@ -296,6 +296,7 @@ fn creature_of(world: &World, id: u32, hero: bool) -> Option<SavedCreature> {
         class_ranks: Vec::new(),
         commands,
         current_command,
+        current_subactions: None,
         tactics: crate::savecommand::tactics_of(world, id),
     })
 }
@@ -331,6 +332,7 @@ fn placeable_of(world: &World, id: u32, o: &Object) -> SavedPlaceable {
         vars: vars_of(&o.locals),
         commands,
         current_command,
+        current_subactions: None,
     }
 }
 
@@ -374,6 +376,7 @@ pub(crate) fn area_of(world: &World, area: u32, outlines: &dyn Fn(u32) -> Vec<f3
                 out.triggers.push(SavedTrigger {
                     commands,
                     current_command,
+                    current_subactions: None,
                     id,
                     kind: "TRGR".into(),
                     template: o.resref.clone(),
@@ -572,17 +575,16 @@ pub fn capture(
 /// (handler id 10) due at a day and milliseconds of the world timer, as far on from it as it is from now. The queue
 /// holds the script world's events; the engine's own (plain events) have no counterpart here.
 pub(crate) fn events_of(world: &World) -> Vec<SavedEvent> {
-    let (day, time) = world.world_timer();
     world
         .pending_events()
         .into_iter()
         .map(|(to, q)| {
             let e = &q.event;
-            let due_ms = ((q.at - world.now).max(0.0) * 1000.0).round() as i32;
+            let (day, time) = world.timer_after((q.at - world.now).max(0.0));
             SavedEvent {
                 kind: "ESCR".into(),
                 day,
-                time: time.saturating_add(due_ms),
+                time,
                 caller: e.creator,
                 target: to,
                 id: 10,
@@ -831,6 +833,7 @@ mod tests {
             hero2,
             read.hero.current_command.as_ref(),
             &read.hero.commands,
+            read.hero.current_subactions.as_deref(),
         );
         crate::savecommand::restore_tactics(&mut again, hero2, read.hero.tactics.as_ref().unwrap());
         savegame::restore_events(&mut again, &read);

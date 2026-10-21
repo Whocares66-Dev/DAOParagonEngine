@@ -59,7 +59,8 @@ pub use commands::{
     ATTACK, AnimationStep, CLEARED, COMMAND_COMPLETE, CommandData, DEATHBLOW, FLAG_PLAYER, FLAG_RUN, FLY, INTERACT,
     INVALID_DATA, JUMP_TO_LOCATION, JUMP_TO_OBJECT, LOOPING, Location, MOVE_AWAY_FROM_OBJECT, MOVE_TO_LOCATION,
     MOVE_TO_OBJECT, MOVE_TO_POINTS, PATH_ACTION_REQUIRED, PLAY_ANIMATION, PlayingAnimation, SHEATHING,
-    START_CONVERSATION, SUCCESSFUL, SWITCH_WEAPON_SETS, TURN, USE_ABILITY, USE_OBJECT, WAIT, queue_command_front,
+    START_CONVERSATION, SUBACTION_ANIMATION, SUBACTION_PENDING, SUBACTION_WAIT, SUCCESSFUL, SWITCH_WEAPON_SETS,
+    Subaction, TURN, USE_ABILITY, USE_OBJECT, WAIT, queue_command_front,
 };
 pub use creature::{set_immortal, state_key};
 pub use decay::{CorpseDecay, Decays, decay_corpses};
@@ -103,5 +104,5 @@ pub use plots::stored as plot_stored;
 pub use plots::{FIRST_DEFINED, GET_PLOT, PlotData, PlotFlagData, SET_PLOT};
 pub use properties::{health_of, property, regenerate, restore_dead, restore_property};
 pub use value::{Engine, Kind, OBJECT_INVALID, Value};
-pub use world::{Journal, JournalEntry, Locals, Object, ObjectType, World};
+pub use world::{DAY_MS, Journal, JournalEntry, Locals, Object, ObjectType, World};
 pub use worldmap::{LOCATION_ACTIVE, LOCATION_NOT_ACTIVE, MapDef, PinDef, WorldMap};

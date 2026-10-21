@@ -6,16 +6,15 @@
 //! what it read.
 //!
 //! What a load does with them (DAOLib dev/SAVES.md): the common object read (0x00698ED0) restores an object's
-//! commands and action queue only on a saved game's load, not when an area comes back from the kept list. The
-//! restore itself (0x007468C0, 0x00744DF0, 0x00747100) is not read, so the command that was under way (the action
-//! queue's current command) is put first in the queue and begins again from its start; its sub-actions' progress
-//! is not carried.
+//! commands and action queue only on a saved game's load, not when an area comes back from the kept list. The restore
+//! (0x00744DF0, 0x00747100) puts the queue back in order and the command under way as the current one with its
+//! sub-actions raw, its start handler not called: it resumes (SAVES.md :92), and is never in the queue (:98).
 
 use bevy::prelude::*;
-use daolib_sys::save::{DataArrays, SavedCommand, SavedTacticEntry, SavedTactics};
+use daolib_sys::save::{DataArrays, SavedCommand, SavedSubaction, SavedTacticEntry, SavedTactics};
 use paragon_script::{
     ATTACK, CommandData, FLY, JUMP_TO_LOCATION, Location, MOVE_TO_LOCATION, MOVE_TO_POINTS, OBJECT_INVALID,
-    PLAY_ANIMATION, TURN, Tactic, TacticsData, USE_ABILITY, WAIT, World,
+    PLAY_ANIMATION, Subaction, TURN, Tactic, TacticsData, USE_ABILITY, WAIT, World,
 };
 
 /// SavegameTacticEntryTargetObjectID and ConditionObjectID: 0xFFFFFFFF for no object, and 0 where the row names none (the
@@ -185,18 +184,40 @@ pub fn saved_from_command(c: &CommandData) -> SavedCommand {
     }
 }
 
-/// An object's saved commands put back (a saved game's load): the one under way first, then the queue.
-pub fn restore_commands(world: &mut World, object: u32, current: Option<&SavedCommand>, queued: &[SavedCommand]) {
+fn subaction_from_saved(s: &SavedSubaction) -> Subaction {
+    Subaction {
+        kind: s.kind,
+        flag: s.flag,
+        interruptable: s.interruptable,
+        elapsed_ms: s.elapsed_ms,
+        last_ms: s.last_ms,
+        length_ms: s.length_ms,
+        delay_ms: s.delay_ms,
+        ints: s.data.ints.clone(),
+    }
+}
+
+/// An object's saved commands put back (a saved game's load): the queue in order, and the command under way as the
+/// current one with its saved sub-actions (`subactions` none for a save that keeps none: it then begins again at the
+/// queue's front). The restore itself is the engine's (0x00744DF0, 0x00747100; DAOLib dev/SAVES.md :92).
+pub fn restore_commands(
+    world: &mut World,
+    object: u32,
+    current: Option<&SavedCommand>,
+    queued: &[SavedCommand],
+    subactions: Option<&[SavedSubaction]>,
+) {
     let Some(o) = world.get(object) else { return };
     let (area, facing) = (o.area, o.facing);
-    let commands: Vec<CommandData> = current
-        .into_iter()
-        .chain(queued)
-        .map(|c| command_from_saved(c, area, facing))
-        .collect();
-    if !commands.is_empty() {
-        world.restore_commands(object, commands);
+    if current.is_none() && queued.is_empty() {
+        return;
     }
+    world.restore_commands(
+        object,
+        current.map(|c| command_from_saved(c, area, facing)),
+        queued.iter().map(|c| command_from_saved(c, area, facing)).collect(),
+        subactions.map(|l| l.iter().map(subaction_from_saved).collect()),
+    );
 }
 
 /// An object's commands as a save keeps them: its queue, and the command under way.
@@ -492,7 +513,7 @@ mod tests {
             },
             ..SavedCommand::default()
         };
-        restore_commands(&mut world, hero, Some(&wait(500)), &[wait(1000), wait(2000)]);
+        restore_commands(&mut world, hero, Some(&wait(500)), &[wait(1000), wait(2000)], None);
         let o = world.get(hero).unwrap();
         assert!(o.current.is_none(), "begun by the host, from the queue's front");
         assert_eq!(
@@ -551,5 +572,42 @@ mod tests {
         );
         restore_tactics(&mut world, stranger, &saved);
         assert_eq!(tactics_of(&world, stranger), None);
+    }
+
+    /// A save of the original keeps the command under way with its sub-actions: it goes back as the current command, not
+    /// in the queue, with them for the host.
+    #[test]
+    fn the_command_under_way_comes_back_current_with_its_sub_actions() {
+        let mut world = World::default();
+        let hero = world.hero();
+        let animation = SavedCommand {
+            kind: 14,
+            data: DataArrays {
+                ints: vec![800, 0, 15, 0, 0, 0, 0, 0],
+                bools: vec![0, 0, 0, 0, 1],
+                ..DataArrays::default()
+            },
+            ..SavedCommand::default()
+        };
+        let subs = [SavedSubaction {
+            kind: 37,
+            elapsed_ms: 1500,
+            length_ms: 4000,
+            ..SavedSubaction::default()
+        }];
+        restore_commands(&mut world, hero, Some(&animation), &[], Some(&subs));
+        let o = world.get(hero).unwrap();
+        assert_eq!(o.current.as_ref().map(|c| c.kind), Some(14));
+        assert!(o.commands.is_empty());
+        let resumed = o.resumed.as_ref().expect("its sub-actions");
+        assert_eq!(
+            (resumed[0].kind, resumed[0].elapsed_ms, resumed[0].length_ms),
+            (37, 1500, 4000)
+        );
+        // Of a save with none (Paragon's own) it is queued to begin.
+        restore_commands(&mut world, hero, Some(&animation), &[], None);
+        let o = world.get(hero).unwrap();
+        assert!(o.current.is_none() && o.resumed.is_none());
+        assert_eq!(o.commands.len(), 1);
     }
 }

@@ -141,6 +141,9 @@ pub struct Object {
     /// Its commands waiting, and the one under way.
     pub commands: VecDeque<CommandData>,
     pub current: Option<CommandData>,
+    /// The saved sub-actions of `current`, put back by a load and not yet taken up by the host: the command resumes from
+    /// them, it does not begin (`restore_commands`).
+    pub resumed: Option<Vec<crate::commands::Subaction>>,
     /// The command it last finished (`GetPreviousCommand`).
     pub previous: Option<CommandData>,
     /// What `SetCommandResult` last set.
@@ -209,6 +212,14 @@ pub enum EngineData {
 }
 
 /// Every object, by id; the engine structures the scripts hold, by handle; the events waiting.
+/// A day of the world timer in milliseconds: 5 x 1,440,000, set only by the constructor (`WorldTimer` +0x4C; DAOLib
+/// dev/SAVES.md). One game hour is 5 minutes.
+pub const DAY_MS: i64 = 7_200_000;
+
+/// The timer a new game starts at: the constructor's `SetDate` (year 1340, month 6, day 1, 23:59:56), which `WorldTime`
+/// reads as day 450,381 and 3,296,000 ms.
+const NEW_GAME_TIMER_MS: f64 = (450_381 * DAY_MS + 3_296_000) as f64;
+
 #[derive(Debug)]
 pub struct World {
     objects: HashMap<u32, Object>,
@@ -216,14 +227,12 @@ pub struct World {
     module: u32,
     /// The game's time in seconds, which the host moves on.
     pub now: f64,
-    /// What `now` was when the world timer read 0 and when the playthrough's play time did: a load puts the world timer
-    /// back to the save's (`WorldTimer::Load`, 0x00A36010) and the play time to the seconds played it kept, whatever
-    /// `now` is then. [`World::world_time`] and [`World::play_time`] read them.
-    pub clock_zero: f64,
+    /// The world timer (`EC::WorldTimer`, DAOLib dev/SAVES.md "the world timer"): its total in milliseconds when `now`
+    /// was 0, so that (day, ms) = the total divided by a day of [`DAY_MS`]. A load sets it (`SetTime`, 0xA35A80: the
+    /// offsets, the running total, which is the host's `now`, left alone). A new game's is the constructor's date.
+    pub timer_offset_ms: f64,
+    /// What `now` was when the play time read 0: a load puts the play time to the seconds played the save kept.
     pub play_zero: f64,
-    /// The world timer's day as the save kept it (`SavegameWorldTimerDay`): not advanced here, the day's length being
-    /// unread, so the milliseconds into it go on past one.
-    pub world_day: i32,
     /// The scripts' random numbers' state (`Random`, `RandomFloat`; xorshift), which the host may
     /// seed; carried from one script run to the next.
     pub random: u64,
@@ -337,8 +346,7 @@ impl Default for World {
             next: 2,
             module: OBJECT_INVALID,
             now: 0.0,
-            clock_zero: 0.0,
-            world_day: 0,
+            timer_offset_ms: NEW_GAME_TIMER_MS,
             play_zero: 0.0,
             random: 0x9E37_79B9_7F4A_7C15,
             queue: Vec::new(),
@@ -468,6 +476,7 @@ impl World {
                 locals: Locals::default(),
                 commands: VecDeque::new(),
                 current: None,
+                resumed: None,
                 previous: None,
                 command_result: 0,
                 appearance: 0,
@@ -770,27 +779,28 @@ impl World {
         });
     }
 
-    /// The world timer's total in seconds (GetTime, 0x00653C50: `WorldTimer` +0x18).
-    pub fn world_time(&self) -> f64 {
-        self.now - self.clock_zero
-    }
-
     /// The seconds played in this playthrough (GetPlayTime, the saves' `SavegamePlayerTimePlayed`).
     pub fn play_time(&self) -> f64 {
         self.now - self.play_zero
     }
 
     /// Puts the clocks to a save's, as of `now`: the world timer at its day and milliseconds (`WorldTimer::Load`,
-    /// 0x00A36010: 16701, 16702), the play time at the seconds played.
+    /// 0x00A36010: 16701, 16702, then `SetTime`), the play time at the seconds played.
     pub fn set_clocks(&mut self, day: i32, time_ms: i32, played: f64) {
-        self.world_day = day;
-        self.clock_zero = self.now - f64::from(time_ms) / 1000.0;
+        self.timer_offset_ms = f64::from(day) * DAY_MS as f64 + f64::from(time_ms) - self.now * 1000.0;
         self.play_zero = self.now - played;
     }
 
-    /// The world timer as a save writes it: its day and the milliseconds into it.
+    /// The world timer as a save writes it (`WorldTimer::WorldTime`, 0xA35AF0): the day and the milliseconds into it,
+    /// below [`DAY_MS`].
     pub fn world_timer(&self) -> (i32, i32) {
-        (self.world_day, (self.world_time() * 1000.0).round() as i32)
+        self.timer_after(0.0)
+    }
+
+    /// The world timer `seconds` from now: what an event due then is saved with.
+    pub fn timer_after(&self, seconds: f64) -> (i32, i32) {
+        let total = (self.timer_offset_ms + (self.now + seconds) * 1000.0).round() as i64;
+        (total.div_euclid(DAY_MS) as i32, total.rem_euclid(DAY_MS) as i32)
     }
 
     /// The events waiting, each with the object it is delivered to, in the order queued: what a save writes
@@ -1085,6 +1095,13 @@ mod clock_tests {
         assert_eq!(w.play_time() as i32, 4_241);
         w.now = 130.5;
         assert_eq!(w.world_timer(), (450_280, 5_620_530));
+        // WorldTime carries the milliseconds into days of 7,200,000.
+        assert_eq!(w.timer_after(1_600.0), (450_281, 20_530));
+        assert_eq!(
+            World::default().world_timer(),
+            (450_381, 3_296_000),
+            "a new game's date"
+        );
         assert_eq!(w.play_time() as i32, 4_251);
         let event = |kind: i32, at: f64| Queued {
             at,
