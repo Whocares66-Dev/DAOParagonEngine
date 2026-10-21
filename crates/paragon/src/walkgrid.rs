@@ -288,26 +288,35 @@ impl WalkGrid {
         true
     }
 
-    /// The straight-walk test (0x00A4BB80 through 0x00A46710/0x00A46760, flags 0 and 0): the segment
-    /// sampled every half cell from the start, the start itself first. At each sample: the cell's
-    /// placeable counter non-zero fails; then of the 3 by 3 cells about it, blocked are kind 8 and up,
-    /// 7, kind 6 for a class 0 mover and kind 5 for any other. A wide mover (size over one cell)
-    /// fails on any blocked cell; a narrow one fails if its own cell is blocked, or if a walk round
-    /// the eight neighbours (12 steps) meets four unblocked in a row while some are blocked (a
-    /// wall's side is refused, a pocket accepted; the ring's order and the wrap are inferred). A height
-    /// step over 0.5 m between the cells of consecutive samples fails.
+    /// The straight-walk test (0x00A4BB80 through 0x00A46710/0x00A46760, flags 0 and 0; DAOLib
+    /// dev/PATHFINDING.md section 3). Samples at t = 0, step, ... while t <= 1, the step half a cell of the
+    /// segment's length (the end itself is a sample only if t lands on it); a sample's cell is
+    /// trunc((v - padding - base) / cell + 0.5) (0x00A49410 for y, 0x00A49440 for x, padding half a cell).
+    /// At each sample: the cell's placeable counter non-zero fails; blocked are kind 8 and up, 7, kind 6 for
+    /// a class 0 mover and kind 5 for any other. A wide mover (size over one cell) fails on any blocked cell
+    /// of the 3 by 3; a narrow one fails if its own cell is blocked, else counts each blocked neighbour by
+    /// direction in nine counters zeroed once for the whole line (0x00A4BCD8). A height step over 0.5 m
+    /// between the cells of consecutive samples fails. Once, after the last sample and only if some neighbour
+    /// was blocked, the ring 0, 1, 2, 5, 8, 7, 6, 3 of the 3 by 3 (row major) is walked for 12 steps, and
+    /// four directions in a row with a count of 0 fail (0x00A4BE5E to 0x00A4BEF3): walls on one side refuse
+    /// the line, walls on both sides let it through.
     pub fn direct(&self, from: Vec2, to: Vec2, m: Mover) -> bool {
-        const RING: [(i32, i32); 8] = [(-1, -1), (-1, 0), (-1, 1), (0, 1), (1, 1), (1, 0), (1, -1), (0, -1)];
+        const RING: [usize; 8] = [0, 1, 2, 5, 8, 7, 6, 3];
         let wide = m.size > self.cell;
         let blocked = |r: i32, c: i32| {
             let kind = self.kind(r, c);
             kind >= 8 || kind == 7 || (kind == 6 && m.class == 0) || (kind == 5 && m.class != 0)
         };
-        let n = ((to - from).length() / (self.cell * 0.5)).ceil().max(1.0) as i32;
+        let to_cell = |v: f32, base: f32| ((v - self.cell * 0.5 - base) / self.cell + 0.5).trunc() as i32;
+        let length = (to - from).length();
+        let step = if length > 0.0 { self.cell * 0.5 / length } else { 2.0 };
+        let mut counts = [0u32; 9];
         let mut previous: Option<f32> = None;
-        for i in 0..=n {
-            let p = from.lerp(to, i as f32 / n as f32);
-            let (r, c) = self.cell_of(p);
+        let mut t = 0.0f32;
+        while t <= 1.0 {
+            let p = from.lerp(to, t);
+            t += step;
+            let (r, c) = (to_cell(p.y, self.base.y), to_cell(p.x, self.base.x));
             if self.placeable_counter(r, c) != 0 {
                 return false;
             }
@@ -316,24 +325,23 @@ impl WalkGrid {
                 return false;
             }
             previous = Some(height);
-            let around: Vec<bool> = RING.iter().map(|&(dr, dc)| blocked(r + dr, c + dc)).collect();
-            let any = blocked(r, c) || around.iter().any(|&b| b);
-            if wide {
-                if any {
-                    return false;
-                }
-            } else {
-                if blocked(r, c) {
-                    return false;
-                }
-                if around.iter().any(|&b| b) {
-                    let mut run = 0;
-                    for step in 0..12 {
-                        run = if around[step % 8] { 0 } else { run + 1 };
-                        if run >= 4 {
+            for dr in -1..=1 {
+                for dc in -1..=1 {
+                    if blocked(r + dr, c + dc) {
+                        if wide || (dr == 0 && dc == 0) {
                             return false;
                         }
+                        counts[((dr + 1) * 3 + dc + 1) as usize] += 1;
                     }
+                }
+            }
+        }
+        if counts.iter().any(|&n| n > 0) {
+            let mut run = 0;
+            for step in 0..12 {
+                run = if counts[RING[step % 8]] > 0 { 0 } else { run + 1 };
+                if run >= 4 {
+                    return false;
                 }
             }
         }
@@ -2069,6 +2077,41 @@ mod tests {
         let mut s = make(vec![0u8; 100], 10);
         s.set_kind(5, 4, 6);
         assert!(s.step_cost((5, 4), false, class0, true, (0, 0)) > s.step_cost((5, 4), false, class1, true, (0, 0)));
+    }
+
+    #[test]
+    fn the_straight_walk_refuses_walls_on_one_side_and_passes_between_walls_and_in_the_open() {
+        let class0 = Mover { size: 0.5, class: 0 };
+        let line = |g: &WalkGrid| g.direct(g.centre(5, 1).truncate(), g.centre(5, 8).truncate(), class0);
+        let mut g = make(vec![0u8; 100], 10);
+        assert!(line(&g));
+        // A wall along one side: refused, though no single sample's ring would have said so by the line's end.
+        for c in 0..10 {
+            g.set_kind(4, c, 8);
+        }
+        assert!(!line(&g));
+        // Walls on both sides: the counts fill both halves of the ring, and the line passes.
+        for c in 0..10 {
+            g.set_kind(6, c, 8);
+        }
+        assert!(line(&g));
+        // A line whose own cell is blocked fails at once.
+        g.set_kind(5, 3, 8);
+        assert!(!line(&g));
+    }
+
+    #[test]
+    fn a_sample_cell_is_trunc_of_the_offset_over_the_cell_plus_a_half() {
+        let g = make(vec![0u8; 100], 10);
+        let class0 = Mover { size: 0.5, class: 0 };
+        // Local (-0.2, -0.2) truncates to cell (0, 0), as the exe's does, where a floor gives (-1, -1): a
+        // blocked cell (0, 0) is the sample's own.
+        let mut h = make(vec![0u8; 100], 10);
+        h.set_kind(0, 0, 8);
+        let p = g.base + Vec2::splat(-0.2);
+        assert!(!h.direct(p, p, class0));
+        // The same point with the cell clear is open.
+        assert!(g.direct(p, p, class0));
     }
 
     #[test]
