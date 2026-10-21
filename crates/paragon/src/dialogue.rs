@@ -175,6 +175,15 @@ impl Dialogue {
         })
     }
 
+    /// Whether the line's replies are on offer, so a reply can be chosen: past the line's offer time, not held back by its
+    /// cut, not in the second after a continue taken by itself (the input system's own tests). In the game they are not
+    /// shown before, so there is nothing to choose.
+    pub fn offering(&self, held: bool, now: f32) -> bool {
+        self.0
+            .as_ref()
+            .is_some_and(|p| !p.replies.is_empty() && (p.offered || now >= p.offer_at) && !held && now >= p.deaf_until)
+    }
+
     /// How many replies the line offers (a skip is `0` to `DialogueInput`, a reply its number from 1).
     #[cfg(feature = "gui")]
     pub fn reply_count(&self) -> usize {

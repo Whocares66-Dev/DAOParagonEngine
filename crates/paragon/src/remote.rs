@@ -824,6 +824,15 @@ fn choose(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     if !world.resource::<Dialogue>().is_playing() {
         return Err(bad("no conversation is playing"));
     }
+    // A reply is refused, not kept, while none is on offer (the line still playing, its cut holding them): the game shows
+    // none to choose, and a choice silently dropped hid a driver's mistake. Going on (no reply) is always taken.
+    let held = world
+        .get_resource::<crate::dialogue::RepliesHeld>()
+        .is_some_and(|h| h.0);
+    let now = world.resource::<Time>().elapsed_secs();
+    if reply.is_some() && !world.resource::<Dialogue>().offering(held, now) {
+        return Err(bad("the line is still playing: no reply is offered yet"));
+    }
     world.resource_mut::<DialogueInput>().0 = Some(reply.map_or(0, |r| r.max(1)));
     Ok(json!({ "chosen": reply }))
 }
