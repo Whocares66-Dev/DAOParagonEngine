@@ -23,6 +23,7 @@ mod decay;
 mod decode;
 mod effects;
 mod events;
+mod flee;
 mod follow;
 mod functions;
 mod game;
@@ -44,7 +45,7 @@ mod worldmap;
 pub use ability::{
     ABILITY_CAST_IMPACT, ABILITY_CAST_START, ABILITY_CORE, AbilityRow, DISABLED, Flight, MAX_RANGE,
     PROJECTILE_LAUNCHED, RESULT_SUCCESS, ability_pending, can_use, cast_impact, cast_start, conjure_seconds,
-    projectile_launched, usable,
+    projectile_launched, target_valid, usable,
 };
 pub use attack::{
     ATTACK_IMPACT, AttackRecord, COMMAND_PENDING, DEFAULT_PER_SPACE, Hand, MELEE_REACH, RESULT_DEATHBLOW, RESULT_MISS,
@@ -69,6 +70,7 @@ pub use effects::{
     remove_visual_effects,
 };
 pub use events::{Dispatched, EventData, Queued, Scripts, dispatch, run_event};
+pub use flee::{fan_step, flee_goal};
 pub use follow::{
     ARRIVAL, FollowState, Ground, MOVE_DELAY, Motion, SLOTS, WALKING, flip_sides, follow_update, group_move,
     issue_move, party_after_conversation, party_attack, party_follow, replan, should_move, slot_of, would_be,

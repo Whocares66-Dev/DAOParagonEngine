@@ -131,11 +131,7 @@ impl<'a> Functions<'a> {
     /// `Random`'s next number below `below`, from the world's generator (xorshift): kept on the
     /// world, not on the functions, so each script run goes on from where the last left it.
     pub(crate) fn random(&mut self, below: i32) -> i32 {
-        let seed = &mut self.world.random;
-        *seed ^= *seed << 13;
-        *seed ^= *seed >> 7;
-        *seed ^= *seed << 17;
-        if below <= 0 { 0 } else { (*seed % below as u64) as i32 }
+        self.world.random_below(below)
     }
 }
 

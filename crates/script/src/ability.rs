@@ -234,6 +234,51 @@ pub fn usable(
     Ok(row)
 }
 
+/// An ability's `TargetType` bits (ABI_base; the scripts' `TARGET_TYPE_*`): the engine's target test reads them.
+pub const TARGET_SELF: i32 = 0x01;
+pub const TARGET_FRIENDLY: i32 = 0x02;
+pub const TARGET_HOSTILE: i32 = 0x04;
+pub const TARGET_PLACEABLE: i32 = 0x08;
+pub const TARGET_GROUND: i32 = 0x20;
+pub const TARGET_BODY: i32 = 0x40;
+/// Set on an ability that may be used by one follower on another that is hostile to it (an enemy follower).
+pub const TARGET_FOLLOWER_VS_FOLLOWER: i32 = 0x80;
+
+/// Whether `target` is valid for an ability of `target_type` cast by `caster`: the engine's test after the cast's checks
+/// (`0x00742E00`, read in the exe 2026-10-20; DAOLib dev/ABILITIES.md names it), which ends the command at once, no mana
+/// spent, where it fails. The ground bit lets no target (-1) through. A creature: itself needs the self bit; a dead
+/// one, the body bit; a living one that is not hostile to the caster (a neutral too), the friendly bit; one that is, the
+/// hostile bit, except that a follower against a follower is allowed only by the 0x80 bit. A placeable needs the
+/// placeable bit. The scripts' `Ability_IsAbilityTargetValid` checks only death and dying (it is not a hostility test).
+pub fn target_valid(world: &World, caster: u32, target: u32, target_type: i32) -> bool {
+    use crate::world::ObjectType;
+    if target_type & TARGET_GROUND != 0 && target == OBJECT_INVALID {
+        return true;
+    }
+    let Some(t) = world.get(target) else {
+        return false;
+    };
+    match t.kind {
+        ObjectType::Creature => {
+            if target == caster {
+                return target_type & TARGET_SELF != 0;
+            }
+            if world.creature_dead(target) {
+                return target_type & TARGET_BODY != 0;
+            }
+            if !crate::combat::hostile_to(world, target, caster) {
+                return target_type & TARGET_FRIENDLY != 0;
+            }
+            if crate::party::in_pool(world, caster) && crate::party::in_pool(world, target) {
+                return target_type & TARGET_FOLLOWER_VS_FOLLOWER != 0;
+            }
+            target_type & TARGET_HOSTILE != 0
+        }
+        ObjectType::Placeable => target_type & TARGET_PLACEABLE != 0,
+        _ => true,
+    }
+}
+
 /// The location an ability's events carry: the target's position, else the ground point, in the
 /// caster's area.
 fn location_of(world: &World, caster: u32, target: u32, point: [f32; 3]) -> Location {
@@ -651,5 +696,59 @@ mod tests {
         let (_, q) = world.next_due_to().unwrap();
         assert_eq!(q.event.kind, COMMAND_COMPLETE);
         assert_eq!(q.event.ints, [USE_ABILITY, 1, ARCANE_BOLT]);
+    }
+}
+
+#[cfg(test)]
+mod target_tests {
+    use super::*;
+    use crate::world::ObjectType;
+
+    fn creature(world: &mut World, group: i32, tag: &str) -> u32 {
+        let o = world.add(ObjectType::Creature, tag, tag, world.module(), [0.0; 3]);
+        world.get_mut(o).unwrap().state.insert("group", group);
+        world.set_dead_for_test(o, false);
+        o
+    }
+
+    #[test]
+    fn a_neutral_target_is_not_a_hostile_abilitys() {
+        let mut world = World::default();
+        let hero = creature(&mut world, 0, "hero");
+        let foe = creature(&mut world, 1, "foe");
+        let neutral = creature(&mut world, 3, "neutral");
+        // Group 0 (the party's) is hostile to 1 and not to 3 (2 and 3 are the game's neutral groups).
+        assert!(target_valid(&world, hero, foe, TARGET_HOSTILE));
+        assert!(!target_valid(&world, hero, foe, TARGET_FRIENDLY));
+        assert!(
+            !target_valid(&world, hero, neutral, TARGET_HOSTILE),
+            "a neutral is no hostile one"
+        );
+        assert!(target_valid(&world, hero, neutral, TARGET_HOSTILE | TARGET_FRIENDLY));
+    }
+
+    #[test]
+    fn self_ground_body_and_placeable_targets() {
+        let mut world = World::default();
+        let hero = creature(&mut world, 0, "hero");
+        let plc = world.add(ObjectType::Placeable, "p", "p", world.module(), [0.0; 3]);
+        assert!(target_valid(&world, hero, hero, TARGET_SELF));
+        assert!(!target_valid(&world, hero, hero, TARGET_FRIENDLY | TARGET_HOSTILE));
+        assert!(target_valid(
+            &world,
+            hero,
+            OBJECT_INVALID,
+            TARGET_GROUND | TARGET_HOSTILE
+        ));
+        assert!(!target_valid(&world, hero, OBJECT_INVALID, TARGET_HOSTILE));
+        let corpse = creature(&mut world, 1, "corpse");
+        world.set_dead_for_test(corpse, true);
+        assert!(
+            !target_valid(&world, hero, corpse, TARGET_HOSTILE),
+            "a body needs the body bit"
+        );
+        assert!(target_valid(&world, hero, corpse, TARGET_BODY));
+        assert!(target_valid(&world, hero, plc, TARGET_PLACEABLE));
+        assert!(!target_valid(&world, hero, plc, TARGET_HOSTILE));
     }
 }

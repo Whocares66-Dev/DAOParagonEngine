@@ -3051,8 +3051,8 @@ fn carry_out(
         }
         // A move to an object (0x00746F00, commands.md): to a placeable, its use spot (here the
         // walkable ground nearest it, as for a use); to anything else, within float 0's range of it
-        // (ApproachRanged), or away from it by float 4 where that is set (MoveAwayFromObject:
-        // inferred, the sub-action's reading of float 4).
+        // (ApproachRanged), or, where float 4 is set (MoveAwayFromObject), to the point
+        // `flee_goal` finds (0x007A5450, read: a straight walk to a point float 4 from the target, else no path).
         if command.kind == MOVE_TO_OBJECT
             && let Some(target) = command.objects.first().and_then(|o| world.0.get(*o))
         {
@@ -3061,12 +3061,31 @@ fn carry_out(
             let here = at.translation.truncate();
             let range = command.floats.first().copied().unwrap_or(0.0);
             let away = command.floats.get(4).copied().unwrap_or(0.0);
+            // Away from a creature (0x007A5450): a point `away` from the target, straight to walk, none else.
+            let flee = (!placeable && away != 0.0).then(|| {
+                with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
+                    paragon_script::per_space(f, object.0)
+                })
+            });
             let path = grid.as_ref().and_then(|g| {
                 if placeable {
                     find_route(&mut world.0, &install.0, g, object.0, here, there)
-                } else if away > 0.0 {
-                    let d = (here - there).normalize_or(Vec2::X);
-                    find_route(&mut world.0, &install.0, g, object.0, here, here + d * away)
+                } else if let Some(space) = flee {
+                    let mover = crate::walkgrid::Mover {
+                        size: space,
+                        ..Default::default()
+                    };
+                    let goal = paragon_script::flee_goal(
+                        here.to_array(),
+                        there.to_array(),
+                        away,
+                        space,
+                        &mut |n| world.0.random_below(n),
+                        &|p, strict| g.0.is_free_with(Vec2::from_array(p), space * 0.5, false, strict),
+                        &|p| g.0.direct(here, Vec2::from_array(p), mover),
+                    )?;
+                    let goal = Vec2::from_array(goal);
+                    Some(vec![at.translation, goal.extend(g.0.ground(goal))])
                 } else if here.distance(there) <= range {
                     Some(vec![at.translation])
                 } else {
@@ -4040,6 +4059,13 @@ impl Abilities<'_> {
         ));
         let checked = self.with(|f| {
             let row = paragon_script::can_use(f, object, ability)?;
+            // The engine's target test (0x00742E00) for a target given: a neutral one is no hostile ability's, and the
+            // command ends at once with no mana spent. A command with no target is left to ability_core, as before.
+            if target != paragon_script::OBJECT_INVALID
+                && !paragon_script::target_valid(f.world, object, target, row.target_type)
+            {
+                return Err(-1);
+            }
             let reach = if target == object {
                 None
             } else if row.range == 0 && f.world.get(target).is_some() {

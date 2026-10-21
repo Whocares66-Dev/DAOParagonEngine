@@ -394,6 +394,16 @@ impl Default for World {
 }
 
 impl World {
+    /// `Random`'s next number below `below`, from the world's generator (xorshift), which goes on from
+    /// one script run to the next.
+    pub fn random_below(&mut self, below: i32) -> i32 {
+        let seed = &mut self.random;
+        *seed ^= *seed << 13;
+        *seed ^= *seed >> 7;
+        *seed ^= *seed << 17;
+        if below <= 0 { 0 } else { (*seed % below as u64) as i32 }
+    }
+
     /// Adds an object and returns its id. Ids start at 2: the compiler's `OBJECT_SELF` and
     /// `OBJECT_INVALID` constants are 0 and 1 (NWN's).
     pub fn add(&mut self, kind: ObjectType, tag: &str, resref: &str, area: u32, position: [f32; 3]) -> u32 {

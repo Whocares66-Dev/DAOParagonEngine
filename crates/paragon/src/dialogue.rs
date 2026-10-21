@@ -651,8 +651,21 @@ fn start(
     mut dialogue: ResMut<Dialogue>,
     barks: Query<(Entity, &Bark)>,
     mut open_at: ResMut<OpenAt>,
+    mut waiting: Local<std::collections::VecDeque<StartConversation>>,
 ) {
-    for s in starts.read() {
+    // The game-mode queue (0x00641220 inserts at the front, 0x00640C60 takes the back): first in, first out, and a
+    // dialogue request waits while one is pending or playing (0x00640C80); its start line is chosen when it is taken
+    // (Conversation::Start, 0x007F2210), with none that passes, or an ambient one, it is dropped and the next is taken.
+    // DAOLib 56d70f6: dev/TURN_BASED.md:538 ("A second conversation waits for the first, and is tested again then"),
+    // the first-in-first-out correction at TURN_BASED.md:485 and CUTSCENES.md:288. Sloth asks twice because the first
+    // line's action clears SLOTH_SURRENDERS, whose SET case (bhm600pt_harrowing) calls UT_Talk again.
+    waiting.extend(starts.read().map(|s| StartConversation {
+        owner: s.owner,
+        tag: s.tag.clone(),
+        file: s.file.clone(),
+    }));
+    while dialogue.0.is_none() {
+        let Some(s) = waiting.pop_front() else { break };
         let mut run = Runner {
             world: &mut world,
             install: &install.0,
@@ -672,7 +685,7 @@ fn start(
                 continue;
             }
         };
-        let mut once = HashSet::new();
+        let once = HashSet::new();
         let first = match open_at.0.take() {
             Some(at) => Some(at),
             None => first_holding(&mut run, &conversation, &conversation.starts.clone(), false, &once),
@@ -681,87 +694,104 @@ fn start(
             info!("conversation {file}: no opening line holds");
             continue;
         };
-        let opening = line(&conversation, first).cloned();
-        if let Some(opening) = opening.filter(|l| l.ambient) {
-            // A bark: its owner's and speaker's barks cleared, its line done and shown.
-            let speaker = speaker_of(run.world, s.owner, &opening);
+        // The line the start ends on (PlayLine's, through the empty and Skip lines: Conversation::Start tests
+        // IsLineAmbient on it, 0x007F2342; DAOLib 034173c: PLOTS.md:35 and TURN_BASED.md:538, where the surrender asks twice
+        // and the second plays as a bark): ambient, it plays as a bark and refuses
+        // dialogue mode, so the next request is taken at once.
+        let opening_ambient = line(&conversation, first).is_some_and(|l| l.ambient);
+        let (conversation, once, bark_line, act) = if opening_ambient {
+            (conversation, once, first, true)
+        } else {
+            // A conversation clears its owner's barks.
             for (entity, bark) in &barks {
-                if bark.owner == s.owner || bark.speaker == speaker {
+                if bark.owner == s.owner {
                     commands.entity(entity).despawn();
                 }
             }
-            switch(run.world, &opening, true);
-            run.act(&opening.action);
-            spoken(run.world, &mut once, first, &opening);
-            info!("bark {file} by {}", s.tag);
-            let voice = near_hero(run.world, speaker)
-                .then(|| voice_of(&voices, run.world, &conversation, &opening))
-                .flatten();
-            let bark = commands.spawn((
-                Bark {
-                    owner: s.owner,
-                    owner_tag: s.tag.clone(),
-                    speaker,
-                    conversation,
-                    line: first,
-                    until: time.elapsed_secs() + bark_seconds(voice.as_ref().map(|v| v.seconds)),
-                    once,
-                },
-                Text::new(talks.text(opening.text)),
-                TextFont {
-                    font_size: bevy::text::FontSize::Px(18.0),
-                    ..default()
-                },
-                TextColor(Color::WHITE),
-                TextShadow::default(),
-                Node {
-                    position_type: PositionType::Absolute,
-                    max_width: Val::Px(420.0),
-                    ..default()
-                },
-                Visibility::Hidden,
-            ));
-            if let Some(clip) = voice {
-                speak.write(Speak {
-                    slot: VoiceSlot::Bark(bark.id()),
-                    clip,
-                    speaker: Some(speaker),
-                });
+            let mut playing = Playing {
+                owner: s.owner,
+                owner_tag: s.tag.clone(),
+                file: file.to_owned(),
+                conversation,
+                line: first,
+                replies: Vec::new(),
+                once,
+                before: run.world.0.interface.game_mode,
+                voiced: None,
+                offer_at: 0.0,
+                offered: false,
+                deaf_until: 0.0,
+                voice_until: None,
+            };
+            if !arrive(&mut run, &mut playing, first) {
+                end(run.world, s.owner);
+                continue;
             }
+            if line(&playing.conversation, playing.line).is_some_and(|l| l.ambient) {
+                // Its action was done as the line was reached.
+                (playing.conversation, playing.once, playing.line, false)
+            } else {
+                info!("conversation {file} with {}", s.tag);
+                // Dialogue mode (4), forced, as the engine's own switch is; its participants, the
+                // owner and the hero, frozen (lib-agent-2: only they stop; the world goes on).
+                let hero = run.world.0.hero();
+                run.world.0.set_game_mode(4, true);
+                run.world.0.frozen.insert(s.owner);
+                run.world.0.frozen.insert(hero);
+                dialogue.0 = Some(playing);
+                continue;
+            }
+        };
+        let Some(opening) = line(&conversation, bark_line).cloned() else {
             continue;
-        }
-        // A conversation clears its owner's barks.
+        };
+        let mut once = once;
+        // A bark: its owner's and speaker's barks cleared, its line done and shown.
+        let speaker = speaker_of(run.world, s.owner, &opening);
         for (entity, bark) in &barks {
-            if bark.owner == s.owner {
+            if bark.owner == s.owner || bark.speaker == speaker {
                 commands.entity(entity).despawn();
             }
         }
-        let mut playing = Playing {
-            owner: s.owner,
-            owner_tag: s.tag.clone(),
-            file: file.to_owned(),
-            conversation,
-            line: first,
-            replies: Vec::new(),
-            once,
-            before: run.world.0.interface.game_mode,
-            voiced: None,
-            offer_at: 0.0,
-            offered: false,
-            deaf_until: 0.0,
-            voice_until: None,
-        };
-        if arrive(&mut run, &mut playing, first) {
-            info!("conversation {file} with {}", s.tag);
-            // Dialogue mode (4), forced, as the engine's own switch is; its participants, the
-            // owner and the hero, frozen (lib-agent-2: only they stop; the world goes on).
-            let hero = run.world.0.hero();
-            run.world.0.set_game_mode(4, true);
-            run.world.0.frozen.insert(s.owner);
-            run.world.0.frozen.insert(hero);
-            dialogue.0 = Some(playing);
-        } else {
-            end(run.world, s.owner);
+        if act {
+            switch(run.world, &opening, true);
+            run.act(&opening.action);
+            spoken(run.world, &mut once, bark_line, &opening);
+        }
+        info!("bark {file} by {}", s.tag);
+        let voice = near_hero(run.world, speaker)
+            .then(|| voice_of(&voices, run.world, &conversation, &opening))
+            .flatten();
+        let bark = commands.spawn((
+            Bark {
+                owner: s.owner,
+                owner_tag: s.tag.clone(),
+                speaker,
+                conversation,
+                line: bark_line,
+                until: time.elapsed_secs() + bark_seconds(voice.as_ref().map(|v| v.seconds)),
+                once,
+            },
+            Text::new(talks.text(opening.text)),
+            TextFont {
+                font_size: bevy::text::FontSize::Px(18.0),
+                ..default()
+            },
+            TextColor(Color::WHITE),
+            TextShadow::default(),
+            Node {
+                position_type: PositionType::Absolute,
+                max_width: Val::Px(420.0),
+                ..default()
+            },
+            Visibility::Hidden,
+        ));
+        if let Some(clip) = voice {
+            speak.write(Speak {
+                slot: VoiceSlot::Bark(bark.id()),
+                clip,
+                speaker: Some(speaker),
+            });
         }
     }
 }

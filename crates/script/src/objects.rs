@@ -983,6 +983,8 @@ impl Functions<'_> {
                 let initiator = m.pop_object()?;
                 let target = m.pop_object()?;
                 let file = m.pop_string()?.to_string();
+                self.log
+                    .push(format!("BeginConversation {initiator} {target} {file:?}"));
                 self.world.conversations.push((initiator, target, file));
                 m.push(Value::Int(1));
             }
