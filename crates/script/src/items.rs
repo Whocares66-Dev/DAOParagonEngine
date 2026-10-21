@@ -368,6 +368,14 @@ impl Functions<'_> {
             .then(|| self.base_float(main, "Range").unwrap_or(0.0).min(RANGED_CAP))
     }
 
+    /// The prj_base row of the projectile a creature's ranged attack shoots: bitm_base's `Projectile` of the main hand's
+    /// base item (a bow's arrow, a staff's bolt; DAOLib dev/ABILITIES.md, "Projectiles": a weapon's projectile is the
+    /// base item's, or the weapon's local override, which is not read here); none for a melee weapon or an empty hand.
+    pub(crate) fn weapon_projectile(&self, creature: u32) -> Option<i32> {
+        let main = in_slot(self.world, creature, SLOT_MAIN, active_set(self.world, creature))?;
+        self.base_column(main, "Projectile").filter(|p| *p > 0)
+    }
+
     /// bitm_base's PiercingType of the base item in a creature's main hand (1 blade, 2 blunt: the deathblow's weapon key,
     /// `0x00745F11` to `0x00745F3A`); none for an empty hand.
     pub(crate) fn main_hand_piercing(&self, creature: u32) -> Option<i32> {
@@ -1834,6 +1842,7 @@ mod tests {
                 int(BITM_BASE, "Ammo", base, ammo);
             }
             // bitm_base: WeaponWield (a longsword 2, a greatsword 3), BaseDamage.
+            int(BITM_BASE, "Projectile", 19, 5);
             int(BITM_BASE, "WeaponWield", 2, 2);
             int(BITM_BASE, "WeaponWield", 5, 3);
             int(BITM_BASE, "BaseDamage", 2, 7);
@@ -2501,7 +2510,15 @@ mod tests {
             f.ranged_attack_range(c)
         };
         assert_eq!(range(&mut w), Some(45.0));
+        // Its projectile's prj_base row: the bow's, none for a melee weapon.
+        let projectile = |w: &mut World| {
+            let mut f = Functions::new(w);
+            f.data = Some(&data);
+            f.weapon_projectile(c)
+        };
+        assert_eq!(projectile(&mut w), Some(5));
         equip(&mut w, great, 0);
+        assert_eq!(projectile(&mut w), None);
         assert_eq!(range(&mut w), None);
         equip(&mut w, bow, 0);
         // Not a combat_humanoid (a dragon's tree): none, whatever it holds.

@@ -143,6 +143,21 @@ pub fn in_ranged_reach(f: &Functions<'_>, attacker: u32, target: u32, range: f32
     (spaces..=range).contains(&d)
 }
 
+/// How long a ranged attack's projectile flies from the shooter to the target: prj_base's flight of the weapon's
+/// projectile (`Flight`, ability.rs) over the distance on the ground; 0 where the weapon has no projectile row or no
+/// tables are at hand. The engine's own shot is a projectile object (`0x007E87C0` makes the impact), so the blow lands
+/// after the flight, not at the launch (side by side with the game, 2026-10-21: an arrow's impact about 0.1 s after
+/// the launch event).
+pub fn ranged_flight_seconds(f: &Functions<'_>, attacker: u32, target: u32) -> f32 {
+    let (Some(a), Some(t)) = (f.world.get(attacker), f.world.get(target)) else {
+        return 0.0;
+    };
+    let d = (a.position[0] - t.position[0]).hypot(a.position[1] - t.position[1]);
+    f.weapon_projectile(attacker)
+        .and_then(|row| f.data.and_then(|data| crate::ability::Flight::read(data, row)))
+        .map_or(0.0, |flight| flight.seconds_to(d))
+}
+
 /// Both personal spaces, the least distance of a ranged approach (a target that is not a creature has none).
 pub fn ranged_spaces(f: &Functions<'_>, attacker: u32, target: u32) -> f32 {
     per_space(f, attacker)

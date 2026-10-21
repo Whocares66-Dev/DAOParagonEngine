@@ -139,12 +139,15 @@ pub fn conjure_seconds(start: f32, looped: Option<f32>, loops: i32, command_time
     }
 }
 
-/// A projectile's flight, prj_base's `InitialSpeed`, `Acceleration` and `TopSpeed` (m/s and m/s²,
-/// inferred; the engine's integration, `0x007E6900`, is not read).
+/// A projectile's flight, prj_base's `InitialSpeed`, `Acceleration`, `MinSpeed` and `TopSpeed` (m/s and m/s²,
+/// inferred; the engine's integration, `0x007E6900`, is not read). `MinSpeed` is a floor on the speed: Arcane Bolt
+/// (row 137) has InitialSpeed 5 and MinSpeed 15, and the game's bolt flies 2.5 m in 0.16 s, not the 0.37 s that starting
+/// at 5 m/s takes (side by side with the game, 2026-10-21, #127: Paragon's flight ran 0.2 s late).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Flight {
     pub initial: f32,
     pub acceleration: f32,
+    pub min: f32,
     pub top: f32,
 }
 
@@ -158,23 +161,28 @@ impl Flight {
         let initial = float("InitialSpeed")?;
         let acceleration = float("Acceleration").unwrap_or(0.0);
         let top = float("TopSpeed").filter(|t| *t > 0.0).unwrap_or(initial.max(1.0));
+        let min = float("MinSpeed").unwrap_or(0.0).max(0.0);
         Some(Self {
             initial,
             acceleration,
+            min,
             top,
         })
     }
 
-    /// The speed after `t` seconds: v = min(top, initial + acceleration × t) (inferred).
+    /// The speed after `t` seconds: v = min(top, max(MinSpeed, initial + acceleration × t)) (inferred).
     pub fn speed_at(&self, t: f32) -> f32 {
-        (self.initial + self.acceleration * t).min(self.top).max(0.0)
+        (self.initial + self.acceleration * t)
+            .max(self.min)
+            .min(self.top)
+            .max(0.0)
     }
 
     /// The seconds the projectile takes to fly `distance` metres, speeding up to its top speed and
     /// holding it (inferred: a straight flight, no gravity, `Simulation` ignored).
     pub fn seconds_to(&self, distance: f32) -> f32 {
         let d = distance.max(0.0);
-        let v0 = self.initial.max(0.0).min(self.top);
+        let v0 = self.initial.max(self.min).max(0.0).min(self.top);
         let a = self.acceleration;
         if a <= 0.0 {
             return if v0 > 0.0 { d / v0 } else { 0.0 };
@@ -459,6 +467,7 @@ mod tests {
                 (TABLE_RANGES, "PrimaryRange", 4) => Some(35.0),
                 (TABLE_PROJECTILES, "InitialSpeed", 137) => Some(5.0),
                 (TABLE_PROJECTILES, "Acceleration", 137) => Some(10.0),
+                (TABLE_PROJECTILES, "MinSpeed", 137) => Some(15.0),
                 (TABLE_PROJECTILES, "TopSpeed", 137) => Some(40.0),
                 _ => None,
             }
@@ -586,10 +595,13 @@ mod tests {
     #[test]
     fn flight_speeds_up_to_its_top() {
         let flight = Flight::read(&Rows, 137).unwrap();
-        // 10 m from 5 m/s at 10 m/s²: 5t + 5t² = 10, t = 1.
-        assert!((flight.seconds_to(10.0) - 1.0).abs() < 1e-5);
-        // Top speed (40) at 3.5 s after 78.75 m; 40 m more at 40 m/s.
-        assert!((flight.seconds_to(118.75) - 4.5).abs() < 1e-4);
+        // Starts at MinSpeed 15 (above InitialSpeed 5), 10 m/s²: 15t + 5t² = 10, t = (-15 + sqrt(425)) / 10.
+        assert!((flight.seconds_to(10.0) - 0.56155).abs() < 1e-4);
+        // 2.5 m: 0.158 s, not the 0.37 s of a start at 5 m/s.
+        assert!((flight.seconds_to(2.5) - 0.15831).abs() < 1e-4);
+        // Top speed (40) at 2.5 s after 68.75 m; 40 m more at 40 m/s.
+        assert!((flight.seconds_to(108.75) - 3.5).abs() < 1e-4);
+        assert_eq!(flight.speed_at(0.0), 15.0);
         assert_eq!(flight.speed_at(10.0), 40.0);
         assert!(Flight::read(&Rows, 0).is_none());
     }

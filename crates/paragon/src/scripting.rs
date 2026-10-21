@@ -3943,6 +3943,10 @@ impl Attacking<'_> {
             .get(&FIRE)
             .and_then(|e| e[2])
             .unwrap_or(fire_clip * IMPACT_AT);
+        // The projectile's flight (prj_base's, the weapon's projectile) from the launch to the blow.
+        let flight = with_functions(self.world, self.install, self.cache, self.talks, |f| {
+            paragon_script::ranged_flight_seconds(f, object, target)
+        });
         // What follows the aim: its loop through the wait, Fire, and Fire's Withdraw, the loop and the Withdraw each a
         // clip's TransitionTo (the animation set's, at 3.0), Fire the step's own play.
         let mut steps = Vec::new();
@@ -3970,9 +3974,9 @@ impl Attacking<'_> {
                 melee: false,
                 react_at: None,
                 reacted: false,
-                impact_at: fire_at + launched,
+                impact_at: fire_at + launched + flight,
                 impacted: false,
-                until: fire_at + fire_seconds,
+                until: (fire_at + fire_seconds).max(fire_at + launched + flight),
                 steps,
             });
         }
