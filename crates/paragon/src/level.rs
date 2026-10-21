@@ -2993,6 +2993,20 @@ impl Drawing<'_, '_, '_, '_> {
                 draw_events.insert(row, crate::scripting::weapon_events(install, &file));
             }
         }
+        // The moving draw and sheathe: the upper body's equip and unequip (108, 109) in the style's overlay tree.
+        for row in crate::scripting::UPPER {
+            let Some(file) = built
+                .style
+                .and_then(|style| install.anim_clip_in_tree(&crate::scripting::overlay_tree(style), row))
+            else {
+                continue;
+            };
+            if let Some(made) = make(file.clone()) {
+                chosen.push(made);
+                ids.push(row);
+                draw_events.insert(row, crate::scripting::weapon_events(install, &file));
+            }
+        }
         let walk_at = walk.map(|w| {
             chosen.push(w);
             chosen.len() - 1
@@ -4367,6 +4381,24 @@ pub fn spawn_character(
     let mut draw_events = HashMap::default();
     for row in crate::scripting::DRAWS {
         let Some(file) = built.style.and_then(|style| install.0.anim_clip_in_tree(style, row)) else {
+            continue;
+        };
+        if let Ok(clip) = crate::anim::read_clip(&install.0, &file) {
+            let (mut bevy_clip, _) = crate::anim::bevy_clip(&clip, &built.rest);
+            crate::creature_sound::add_events(&install.0, &file, &mut bevy_clip);
+            own_clips.insert(
+                row,
+                (graph.add_clip(clips.add(bevy_clip), 1.0, graph.root), clip.length),
+            );
+            draw_events.insert(row, crate::scripting::weapon_events(&install.0, &file));
+        }
+    }
+    // The upper body's equip and unequip (108, 109) of its style's overlay tree, for a draw on the move.
+    for row in crate::scripting::UPPER {
+        let Some(file) = built
+            .style
+            .and_then(|style| install.0.anim_clip_in_tree(&crate::scripting::overlay_tree(style), row))
+        else {
             continue;
         };
         if let Ok(clip) = crate::anim::read_clip(&install.0, &file) {

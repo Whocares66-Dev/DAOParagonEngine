@@ -455,6 +455,8 @@ pub struct Performer {
     /// The override layer playing over what it does (a hit's flinch, anim_base 103): its node, when it
     /// began and its length (`additive_animations`).
     flinch: Option<(AnimationNodeIndex, f32, f32)>,
+    /// The upper body's equip or unequip (anim_combat 108, 109) while the legs move: the same kind of layer.
+    upper: Option<(AnimationNodeIndex, f32, f32)>,
     /// A Sheathing command waiting out its delay (the draw's 0 to 99 ms, the sheathing's 1 to 3 s).
     deferred: Option<CommandData>,
     /// The run cycle's events that choose the stop clip's foot (25 MvmtSetTransition: its time and
@@ -654,6 +656,15 @@ fn move_weapons(
 /// flinch of body and face (humanoid_overlay.anb's `bdmg`, mh_o.rct_odmg_v1, 1.3 s).
 pub const OVERLAYS: [i32; 3] = [103, EVADE_V1, EVADE_V2];
 
+/// anim_combat 108 `equip` and 109 `unequip`: the draw and the sheathe of a creature on the move, the upper body's
+/// override clips of its weapon style's overlay tree (lib-agent-2, ANIMATION.md "Drawing", 0x00696B50(row, 0, 3.0)).
+pub const UPPER: [i32; 2] = [108, 109];
+
+/// The overlay tree of a weapon style's tree (`ow.anb` has `owoverlay.anb`, `staff.anb` `staffoverlay.anb`).
+pub fn overlay_tree(style: &str) -> String {
+    format!("{}overlay.anb", style.strip_suffix(".anb").unwrap_or(style))
+}
+
 /// anim_combat's Evade v1 and v2 (rows 181 and 176): the target's block or dodge on a miss. The clip is the weapon style's
 /// (`rct_ow_block`, `rct_sw_block`, `rct_tw_block_v2`, `rct_dw_block`, else `rct_ev_v1`; lib-agent-2, anim2hit 3).
 pub const EVADE_V1: i32 = 181;
@@ -694,17 +705,24 @@ fn additive_animations(
                 debug!("{now:.2} s: object {} has no clip for additive row {row}", object.0);
             }
         }
-        let Some((node, began, length)) = performer.flinch else {
-            continue;
-        };
-        let t = now - began;
-        if t >= length {
-            player.stop(node);
-            performer.flinch = None;
-        } else if let Some(active) = player.animation_mut(node) {
-            let rise = (t / OVERRIDE_RISE).min(1.0);
-            let fall = ((length - t) / OVERRIDE_FALL).min(1.0);
-            active.set_weight(OVERRIDE_WEIGHT * rise.min(fall));
+        for slot in [0, 1] {
+            let layer = if slot == 0 { performer.flinch } else { performer.upper };
+            let Some((node, began, length)) = layer else {
+                continue;
+            };
+            let t = now - began;
+            if t >= length {
+                player.stop(node);
+                if slot == 0 {
+                    performer.flinch = None;
+                } else {
+                    performer.upper = None;
+                }
+            } else if let Some(active) = player.animation_mut(node) {
+                let rise = (t / OVERRIDE_RISE).min(1.0);
+                let fall = ((length - t) / OVERRIDE_FALL).min(1.0);
+                active.set_weight(OVERRIDE_WEIGHT * rise.min(fall));
+            }
         }
     }
     // What was asked of a creature without clips for it is let go.
@@ -1193,6 +1211,7 @@ impl Performer {
             dual_wield: false,
             last_swing: None,
             flinch: None,
+            upper: None,
             drawing: None,
             deferred: None,
             stop_events: Vec::new(),
@@ -1926,6 +1945,7 @@ fn die(
 /// the new idle at once; one under way keeps its clip until its command ends. The hero's walk cycle
 /// and pause are walk.rs's (its Walker's), swapped the same way.
 fn stance(
+    time: Res<Time>,
     mut commands: Commands,
     mut world: ResMut<ScriptWorld>,
     mut creatures: Query<(
@@ -1937,6 +1957,7 @@ fn stance(
         Option<&crate::level::Weapons>,
     )>,
 ) {
+    let now = time.elapsed_secs();
     for (object, mut performer, mut walker, mut player, mut transitions, weapons) in &mut creatures {
         // Its weapons where its drawn state says (Sheathing, sub-action 48: commands.md), at once, as
         // a change the scripts make without the command moves them (the draw and the sheathing
@@ -1982,8 +2003,21 @@ fn stance(
         let humanoid = o.state.get("humanoid").copied().unwrap_or(0) != 0 || weapons.is_some();
         let free = o.current.is_none() && o.commands.is_empty();
         if humanoid && performer.moving {
+            // On the move the upper body draws or sheathes over the legs (0x006ABA40, 0x006ABBF0: row 108 or 109
+            // at a 3.0 blend, no command), the weapons moving at its events; with no such clip at once.
+            let was = o.state.get("weapons_unsheathed").copied().unwrap_or(0) != 0;
+            let row = if fighting { 108 } else { 109 };
+            let clip = performer.clips.get(&row).copied();
             if let Some(o) = world.0.get_mut(object.0) {
                 o.state.insert("weapons_unsheathed", i32::from(fighting));
+            }
+            if was != fighting
+                && let Some((node, seconds)) = clip
+            {
+                player.play(node).set_weight(0.0);
+                performer.upper = Some((node, now, seconds));
+                performer.drawing = Some((now, row, 0));
+                performer.drawn = fighting;
             }
         } else if humanoid && (free || !fighting) {
             // The command's delay: a draw's 0 to 99 ms, a sheathing's 1000 to 2999 ms (0x006ABA40,
