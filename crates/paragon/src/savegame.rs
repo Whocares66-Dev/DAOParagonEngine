@@ -403,7 +403,12 @@ pub fn world_from_save(game: &std::path::Path, install: &daolib_sys::Index, save
     // The active (marked) quest, made active after the quest lists as the engine's load does (0x006F81F5) if it is still
     // among the active ones, else none (lib-agent-2's reading; DAOLib dev/SAVES.md).
     let marked = &save.campaign.journal_marked;
-    world.journal.marked = if world.journal.active.iter().any(|q| q.resref.eq_ignore_ascii_case(marked)) {
+    world.journal.marked = if world
+        .journal
+        .active
+        .iter()
+        .any(|q| q.resref.eq_ignore_ascii_case(marked))
+    {
         marked.clone()
     } else {
         String::new()

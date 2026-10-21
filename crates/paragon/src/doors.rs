@@ -486,7 +486,8 @@ mod tests {
     /// Issue #96 survey of the engine's searches against ours, `PARAGON_SURVEY=<area>` with the rest of the switches in
     /// the test (`cargo test -p paragon path_survey -- --ignored --nocapture`): `PARAGON_SURVEY_DUMP=<json>` writes
     /// sample goals for Eluvian's `geometry` with `walk` to be asked (over the grid's free cells, `PARAGON_SURVEY_STRIDE`
-    /// cells apart, from `PARAGON_SURVEY_FROM="x,y"`); `PARAGON_SURVEY_IN=<json>` reads what the engine answered (rows of
+    /// cells apart, from `PARAGON_SURVEY_FROM="x,y"`); `PARAGON_SURVEY_RAW` measures the search's cells, not the path pulled
+    /// taut; `PARAGON_SURVEY_ALL` also runs the first level alone and the flat search; `PARAGON_SURVEY_IN=<json>` reads what the engine answered (rows of
     /// `to`, `from`, `result`, `length`, `reached`) and prints each beside this search's route.
     #[test]
     #[ignore = "reads the install and prints"]
@@ -531,12 +532,22 @@ mod tests {
         // And with the first coarse level only, as the search was before the second level (#96).
         let mut first = grid.clone();
         first.levels.truncate(1);
+        // The length a found path may differ from the engine's by, as a fraction (`PARAGON_SURVEY_TOL`, 0.1).
+        let tolerance: f32 = std::env::var("PARAGON_SURVEY_TOL")
+            .ok()
+            .and_then(|t| t.parse().ok())
+            .unwrap_or(0.1);
         println!("levels: {}", grid.levels.len());
+        // PARAGON_SURVEY_ALL also runs the first level alone and the one flat search, for the comparison.
+        let all = std::env::var("PARAGON_SURVEY_ALL").is_ok();
         for (label, grid) in [
             ("coarse to fine", &grid),
             ("first coarse level only", &first),
             ("one fine search", &flat),
-        ] {
+        ]
+        .into_iter()
+        .filter(|(label, _)| all || *label == "coarse to fine")
+        {
             let mut tally = std::collections::BTreeMap::<String, u32>::new();
             for row in &rows {
                 if row["to"].is_null() || row["result"].is_null() {
@@ -544,7 +555,8 @@ mod tests {
                 }
                 let (from, to) = (xy(&row["from"]), xy(&row["to"]));
                 let vanilla = row["result"].as_str().unwrap_or("?");
-                let route = grid.find_route(from, to, Mover::default());
+                let route =
+                    grid.find_route_with(from, to, Mover::default(), std::env::var("PARAGON_SURVEY_RAW").is_err());
                 let (class, end, length) = match &route {
                     None => ("none".to_owned(), None, 0.0),
                     Some(r) if r.barred.is_some() => ("barred".to_owned(), r.barred, 0.0),
@@ -567,7 +579,7 @@ mod tests {
                     && match v_class {
                         "found" => {
                             let v = row["length"].as_f64().unwrap_or(0.0) as f32;
-                            (length - v).abs() <= 0.1 * v.max(1.0)
+                            (length - v).abs() <= tolerance * v.max(1.0)
                         }
                         "barred" | "gave up" => reached.zip(end).is_none_or(|(a, b)| a.distance(b) < 1.5),
                         _ => true,
