@@ -77,6 +77,7 @@ mod vfx;
 mod video;
 mod walk;
 mod walkgrid;
+mod walksmooth;
 mod worldmap_files;
 
 use bevy::camera::Exposure;

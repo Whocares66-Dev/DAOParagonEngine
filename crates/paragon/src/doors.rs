@@ -486,8 +486,9 @@ mod tests {
     /// Issue #96 survey of the engine's searches against ours, `PARAGON_SURVEY=<area>` with the rest of the switches in
     /// the test (`cargo test -p paragon path_survey -- --ignored --nocapture`): `PARAGON_SURVEY_DUMP=<json>` writes
     /// sample goals for Eluvian's `geometry` with `walk` to be asked (over the grid's free cells, `PARAGON_SURVEY_STRIDE`
-    /// cells apart, from `PARAGON_SURVEY_FROM="x,y"`); `PARAGON_SURVEY_RAW` measures the search's cells, not the path pulled
-    /// taut; `PARAGON_SURVEY_ALL` also runs the first level alone and the flat search; `PARAGON_SURVEY_IN=<json>` reads what the engine answered (rows of
+    /// cells apart, from `PARAGON_SURVEY_FROM="x,y"`); `PARAGON_SURVEY_RAW` measures the search's cells, not the smoothed path (the engine's passes, walksmooth.rs);
+    /// `PARAGON_SURVEY_SIZE` gives the walker's personal space, `PARAGON_SURVEY_MAP="x0,y0,x1,y1"` prints the kinds of a window and
+    /// `PARAGON_SURVEY_POINTS` the points of each walk that differs; `PARAGON_SURVEY_ALL` also runs the first level alone and the flat search; `PARAGON_SURVEY_IN=<json>` reads what the engine answered (rows of
     /// `to`, `from`, `result`, `length`, `reached`) and prints each beside this search's route.
     #[test]
     #[ignore = "reads the install and prints"]
@@ -537,9 +538,34 @@ mod tests {
             .ok()
             .and_then(|t| t.parse().ok())
             .unwrap_or(0.1);
-        println!("levels: {}", grid.levels.len());
+        println!("levels: {} cell {} base {:?}", grid.levels.len(), grid.cell, grid.base);
         // PARAGON_SURVEY_ALL also runs the first level alone and the one flat search, for the comparison.
         let all = std::env::var("PARAGON_SURVEY_ALL").is_ok();
+        // PARAGON_SURVEY_MAP="x0,y0,x1,y1" prints the kinds of the cells in that window, north first.
+        if let Ok(w) = std::env::var("PARAGON_SURVEY_MAP") {
+            let v: Vec<f32> = w.split(',').filter_map(|t| t.parse().ok()).collect();
+            let mut y = v[3];
+            while y >= v[1] {
+                let line: String = (0..)
+                    .map(|i| v[0] + i as f32 * 0.5)
+                    .take_while(|&x| x <= v[2])
+                    .map(|x| {
+                        let (r, c) = grid.cell_of(Vec2::new(x, y));
+                        char::from_digit(u32::from(grid.kind(r, c)), 16).unwrap_or('?')
+                    })
+                    .collect();
+                println!("{y:7.2} {line}");
+                y -= 0.5;
+            }
+        }
+        // The sampled walker's personal space (`PARAGON_SURVEY_SIZE`), the stand-in's 0.5 by default.
+        let mover = Mover {
+            size: std::env::var("PARAGON_SURVEY_SIZE")
+                .ok()
+                .and_then(|t| t.parse().ok())
+                .unwrap_or(Mover::default().size),
+            ..Mover::default()
+        };
         for (label, grid) in [
             ("coarse to fine", &grid),
             ("first coarse level only", &first),
@@ -555,8 +581,7 @@ mod tests {
                 }
                 let (from, to) = (xy(&row["from"]), xy(&row["to"]));
                 let vanilla = row["result"].as_str().unwrap_or("?");
-                let route =
-                    grid.find_route_with(from, to, Mover::default(), std::env::var("PARAGON_SURVEY_RAW").is_err());
+                let route = grid.find_route_with(from, to, mover, std::env::var("PARAGON_SURVEY_RAW").is_err());
                 let (class, end, length) = match &route {
                     None => ("none".to_owned(), None, 0.0),
                     Some(r) if r.barred.is_some() => ("barred".to_owned(), r.barred, 0.0),
@@ -599,6 +624,11 @@ mod tests {
                         reached.map(|r| (r.x, r.y)),
                         end.map(|e| (e.x, e.y)),
                     );
+                    if std::env::var("PARAGON_SURVEY_POINTS").is_ok()
+                        && let Some(r) = &route
+                    {
+                        println!("  points {:?}", r.points.iter().map(|p| (p.x, p.y)).collect::<Vec<_>>());
+                    }
                 }
             }
             println!("{label}: {tally:#?}");

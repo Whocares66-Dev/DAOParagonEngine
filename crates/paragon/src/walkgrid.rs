@@ -19,9 +19,9 @@
 //! first level's block regions and a fine A* between each two of its points ([`WalkGrid::search_route`]); the
 //! fine A* keeps the node nearest the goal where it fails, and two stretches in a row that fail end the search short
 //! of the goal, as found; the second coarse level restricts and halves the first's search (see [`WalkGrid::coarse_route`]).
-//! What is not matched: the engine's smoothing
-//! of the committed points (Paragon pulls the cells taut itself), the searches' time budgets (mover+0xCC and +0xD0, whose
-//! values are not read). Not ported: creature stamps (`PlaceObstacle`
+//! The committed points are smoothed as the engine does ([`crate::walksmooth`]). What is not matched: the searches'
+//! time budgets (a 3 ms stopwatch per A* call, machine-dependent: a free improvement, DAOLib's dev/PATHFINDING.md
+//! section 11). Not ported: creature stamps (`PlaceObstacle`
 //! 0x006A3BC0, so no cell is 5 or 6 in play and there is no own stamp to lift before the search,
 //! LiftObstacle 0x00A627D0; [`Mover::class`] and the kind 5 and 6 tests are the hooks), the crowding
 //! ring (bits 6 and 7, written by the same) and the physics rays (stand-ins are marked).
@@ -638,61 +638,48 @@ impl WalkGrid {
         self.bytes.iter().filter(|b| (*b & 0x0F) < 5).count()
     }
 
-    /// Whether a straight walk between two cells crosses only open ground, for pulling a found path
-    /// taut (Paragon's own: the engine's path smoothing is not read): every cell the segment touches
-    /// under kind 5, so a cell the search stepped over at a cost stays a waypoint.
-    fn clear(&self, a: (i32, i32), b: (i32, i32)) -> bool {
-        let (from, to) = (self.centre(a.0, a.1).truncate(), self.centre(b.0, b.1).truncate());
-        let steps = ((to - from).length() / (self.cell * 0.25)).ceil().max(1.0) as i32;
-        (0..=steps).all(|i| {
-            let p = from.lerp(to, i as f32 / steps as f32);
-            let (r, c) = self.cell_of(p);
-            self.walkable(r, c)
-        })
-    }
-
     /// The fine search's step rule (0x00A455C0): from a cell under 9 onto one under 8, the height
     /// step 0.5 m or less; a wide mover will not step onto a crowded cell (0x00A461A0); a diagonal
     /// is dropped when either orthogonal cell is kind 7.
-    fn step_ok(&self, from: (i32, i32), to: (i32, i32), m: Mover) -> bool {
+    fn step_ok(&self, from: (i32, i32), to: (i32, i32), m: Mover, wide: bool) -> bool {
         let (dr, dc) = (to.0 - from.0, to.1 - from.1);
         self.kind(from.0, from.1) < 9
             && self.kind(to.0, to.1) < 8
             && (self.height(to.0, to.1) - self.height(from.0, from.1)).abs() <= STEP_HEIGHT
-            && !(m.size > self.cell && self.crowd_counter(to.0, to.1) != 0)
+            && !(wide && m.size > self.cell && self.crowd_counter(to.0, to.1) != 0)
             && !(dr != 0 && dc != 0 && (self.kind(from.0 + dr, from.1) == 7 || self.kind(from.0, from.1 + dc) == 7))
     }
 
-    /// The fine search's cost of a step onto a cell (0x00A45AA0): an orthogonal step 1, a diagonal 1.5
-    /// (the note's "dx + 1.5 dy" form read so: inferred), then +7 for a stamp of the mover's own
-    /// class, +3 for a crowded cell, +8 for kind 7, +1 for each of the four diagonal neighbours of kind
-    /// 8 and up and +1 more if any neighbour is kind 7 (the note's "diagonal-ish": inferred as the
-    /// eight), +2 for a placeable counter.
-    ///
-    /// With `penalties` off (the environment's flag at +8, which 0x00A4D1F0 sets for the leg after a failed one, pf3
-    /// section 2d; INFERRED: that the flag gates every addition) only the step itself is charged.
-    fn step_cost(&self, to: (i32, i32), diagonal: bool, m: Mover, penalties: bool) -> f32 {
+    /// The fine search's cost of a step onto a cell (0x00A45AA0; DAOLib's dev/PATHFINDING.md section 11, "the penalties'
+    /// switch"): an orthogonal step 1, a diagonal 1.5, and then, unless the environment's penalties-off byte (+8) is set
+    /// or the cell is the goal itself, the penalty terms: for a mover whose creature stamps stop it (`class != 0`) +7 for
+    /// kind 5 and no crowding term; for the other class +7 for kind 6 and +3 for each step of the crowding ring; +8 for
+    /// kind 7; +1 for each of the four diagonal neighbours of kind 8 and up and +1 once if any of those four is kind 7;
+    /// +2 for a placeable counter. The byte is set by a leg after a failed one (`penalties` false), together with the
+    /// wide filter off ([`WalkGrid::step_ok`]), until a leg succeeds.
+    fn step_cost(&self, to: (i32, i32), diagonal: bool, m: Mover, penalties: bool, goal: (i32, i32)) -> f32 {
         let (r, c) = to;
         let mut cost = if diagonal { 1.5 } else { 1.0 };
-        if !penalties {
+        if !penalties || to == goal {
             return cost;
         }
         let kind = self.kind(r, c);
         if kind == m.own_stamp() {
             cost += 7.0;
         }
-        if self.crowd_counter(r, c) != 0 {
-            cost += 3.0;
+        if m.class == 0 {
+            cost += 3.0 * f32::from(self.crowd_counter(r, c));
         }
         if kind == 7 {
             cost += 8.0;
         }
-        for (dr, dc) in [(-1, -1), (-1, 1), (1, -1), (1, 1)] {
+        let diagonals = [(-1, -1), (-1, 1), (1, -1), (1, 1)];
+        for (dr, dc) in diagonals {
             if self.kind(r + dr, c + dc) >= 8 {
                 cost += 1.0;
             }
         }
-        if (-1..=1).any(|dr| (-1..=1).any(|dc| (dr, dc) != (0, 0) && self.kind(r + dr, c + dc) == 7)) {
+        if diagonals.iter().any(|&(dr, dc)| self.kind(r + dr, c + dc) == 7) {
             cost += 1.0;
         }
         if self.placeable_counter(r, c) != 0 {
@@ -780,7 +767,7 @@ impl WalkGrid {
             // own order (kept as before).
             for (dr, dc) in [(0, 1), (0, -1), (1, 0), (-1, 0), (-1, -1), (-1, 1), (1, -1), (1, 1)] {
                 let (nr, nc) = (r + dr, c + dc);
-                if !self.step_ok((r, c), (nr, nc), m) {
+                if !self.step_ok((r, c), (nr, nc), m, penalties) {
                     continue;
                 }
                 let next = at(nr, nc);
@@ -794,7 +781,7 @@ impl WalkGrid {
                 } else {
                     0.0
                 };
-                let low = half(here + self.step_cost((nr, nc), dr != 0 && dc != 0, m, penalties) + turn);
+                let low = half(here + self.step_cost((nr, nc), dr != 0 && dc != 0, m, penalties, goal) + turn);
                 if state == HeapState::Open && low >= g2[next] {
                     continue;
                 }
@@ -1222,7 +1209,27 @@ impl WalkGrid {
     ///   three points the two tests take (the leg's start and end and the next entrance's cell).
     /// - A long route over the second level (26 nodes or more) is planned to its middle only; on the driver's
     ///   [`REPLAN_CALL`]th call the rest is planned ([`Self::replan`]).
+    #[cfg(test)]
     pub fn search_route(&self, start: (i32, i32), goal: (i32, i32), m: Mover) -> Option<Found> {
+        self.search_route_from(start, goal, None, m, true)
+    }
+
+    /// [`WalkGrid::search_route`] with the exact ends, whose points the path starts and (reached) ends with, and the
+    /// engine's smoothing ([`crate::walksmooth`]) of the points as the legs commit them, or none of it.
+    ///
+    /// The search has no time budget. The engine's is a wall-clock stopwatch restarted at each A* call, 3 ms (6 ms for
+    /// an AI level 4 creature) read in a millisecond clock (0x00A53440, 0x00A555B0, RequestPath 0x0073EA80; DAOLib's
+    /// dev/PATHFINDING.md section 11), so what it gives up on depends on the machine, and a fine leg that runs out
+    /// counts as a failed one. That is not ported: Paragon finding the long routes vanilla times out on is an accepted
+    /// improvement, kept as the two failed legs in a row of the walled-in pockets alone.
+    pub fn search_route_from(
+        &self,
+        start: (i32, i32),
+        goal: (i32, i32),
+        ends: Option<(Vec2, Vec2)>,
+        m: Mover,
+        smooth: bool,
+    ) -> Option<Found> {
         self.index(start.0, start.1)?;
         self.index(goal.0, goal.1)?;
         let (mut nodes, supers, mut calls) = match self.plan(start, goal) {
@@ -1235,13 +1242,27 @@ impl WalkGrid {
             _ => (Vec::new(), Vec::new(), 0),
         };
         let mut cells = vec![start];
+        let mut smoother = crate::walksmooth::Smoother::new(self, m, smooth);
+        let on_ground = |p: Vec2| p.extend(self.ground(p));
+        let mut done: Option<bool> = None;
         // The cell the next leg starts from (P+0x28), the index of the node it was last aimed at (P+0x2C), the failed
         // legs in a row (P+0x48).
         let (mut at, mut index, mut failed, mut first_leg) = (start, 0usize, 0u32, true);
         let complete = loop {
             calls += 1;
+            if let Some(complete) = done {
+                if smoother.is_settled() {
+                    break complete;
+                }
+                smoother.step(calls, true);
+                continue;
+            }
             if calls == REPLAN_CALL && supers.len() >= SUPER_MIDPOINT_AT {
                 self.replan(&mut nodes, &supers, goal);
+                continue;
+            }
+            // The driver's choice between a leg and a pass over the points so far (0x00A4E1B0).
+            if !smoother.points.is_empty() && !smoother.step(calls, false) {
                 continue;
             }
             // The leg's end: the next node whose entrance cell is walkable, else the goal.
@@ -1270,6 +1291,7 @@ impl WalkGrid {
             if let Some(&barred) = path.iter().rev().find(|&&(r, c)| self.kind(r, c) == 7) {
                 return Some(Found {
                     cells,
+                    points: Vec::new(),
                     complete: false,
                     barred: Some(barred),
                 });
@@ -1284,28 +1306,43 @@ impl WalkGrid {
             // The first leg's start is the path's first point already (the exact start position); a later leg's is the
             // cell the last commit stopped at, not yet in it.
             let skip = usize::from(first_leg);
-            if committed > skip {
-                cells.extend_from_slice(&path[skip..committed]);
-            }
+            let mut appended: Vec<(i32, i32)> = if committed > skip {
+                path[skip..committed].to_vec()
+            } else {
+                Vec::new()
+            };
+            let was_first = first_leg;
             first_leg = false;
             at = path[path.len() - 1 - cut];
+            let mut ending = None;
             if !reached && !last {
                 failed += 1;
                 if failed > 1 {
                     // Gave up; the node the commit stopped at is the path's end (the engine's is the exact position).
-                    cells.push(at);
-                    break false;
+                    appended.push(at);
+                    ending = Some(false);
                 }
             } else {
                 failed = 0;
                 if last {
-                    cells.push(end);
-                    break reached;
+                    appended.push(end);
+                    ending = Some(reached);
                 }
             }
+            cells.extend_from_slice(&appended);
+            // The exact start leads the first leg's points, the exact goal follows the last leg once smoothed.
+            let mut new_points: Vec<Vec3> = Vec::new();
+            if was_first {
+                new_points.push(ends.map_or_else(|| self.centre(start.0, start.1), |e| on_ground(e.0)));
+            }
+            new_points.extend(appended.iter().map(|&(r, c)| self.centre(r, c)));
+            let goal_point = ends.filter(|_| ending == Some(true)).map(|e| on_ground(e.1));
+            smoother.leg(new_points, goal_point);
+            done = ending;
         };
         Some(Found {
             cells,
+            points: smoother.points,
             complete,
             barred: None,
         })
@@ -1366,11 +1403,9 @@ impl WalkGrid {
         self.find_route_with(from, to, m, true)
     }
 
-    /// [`WalkGrid::find_route`], with the found cells pulled taut or not. The pulling is Paragon's own (the engine's
-    /// smoothing, 0x00A4C790, is not read); without it the points are the search's cells, whose length is what the
-    /// running game's paths measure (the survey in doors.rs: 474 of 480 walks in the West Brecilian Forest agree in
-    /// length with the cells, 450 with the pulled path).
-    pub fn find_route_with(&self, from: Vec2, to: Vec2, m: Mover, taut: bool) -> Option<Route> {
+    /// [`WalkGrid::find_route`], with the engine's smoothing of the points ([`crate::walksmooth`], 0x00A4C790) or, off,
+    /// the search's cells as they are (the survey's raw measure in doors.rs).
+    pub fn find_route_with(&self, from: Vec2, to: Vec2, m: Mover, smooth: bool) -> Option<Route> {
         let (mut start, mut goal) = (from, to);
         let dir = (goal - start).normalize_or_zero();
         if !self.is_free(goal, m.size) {
@@ -1405,7 +1440,7 @@ impl WalkGrid {
                 barred: None,
             });
         }
-        let found = self.search_route(a, b, m);
+        let found = self.search_route_from(a, b, Some((start, goal)), m, smooth);
         // Answer 6: a stretch of the search ended on a shut door's cell (kind 7); no path is made.
         if let Some(Found {
             barred: Some((r, c)), ..
@@ -1418,7 +1453,7 @@ impl WalkGrid {
                 barred: Some(Vec2::new(at.x, at.y)),
             });
         }
-        let Some(Found { cells, complete, .. }) = found.filter(|f| f.complete || f.cells.len() > 1) else {
+        let Some(Found { cells, points, .. }) = found.filter(|f| f.complete || f.cells.len() > 1) else {
             // The last fallback: a straight line the physics walk test passes, the ends within 0.5 m
             // of a height (0x00B1B7B4).
             let straight = (self.ground(start) - self.ground(goal)).abs() < 0.5 && self.sight(start, goal);
@@ -1436,37 +1471,7 @@ impl WalkGrid {
                 barred: None,
             });
         }
-        // A goal the search could not reach: the path ends at the nearest cell it could (see [`WalkGrid::search_route`]),
-        // and the goal's own point is not the path's end.
-        let goal = if complete {
-            goal
-        } else {
-            self.centre(cells[cells.len() - 1].0, cells[cells.len() - 1].1)
-                .truncate()
-        };
-        // The cells pulled taut: from each kept cell, the farthest along that a straight walk reaches.
-        let mut kept = vec![cells[0]];
-        let mut k = 0;
-        if !taut {
-            kept = cells.clone();
-            k = cells.len();
-        }
-        while k + 1 < cells.len() {
-            let mut far = k + 1;
-            for j in (k + 1..cells.len()).rev() {
-                if self.clear(cells[k], cells[j]) {
-                    far = j;
-                    break;
-                }
-            }
-            kept.push(cells[far]);
-            k = far;
-        }
-        let mut points: Vec<Vec3> = kept.iter().map(|&(r, c)| self.centre(r, c)).collect();
-        // The ends where they are, not their cells' middles.
-        let last = points.len() - 1;
-        (points[0].x, points[0].y) = (start.x, start.y);
-        (points[last].x, points[last].y) = (goal.x, goal.y);
+        // A goal the search could not reach ends the path at the nearest cell it could (see [`WalkGrid::search_route`]).
         Some(Route {
             points,
             moved_start,
@@ -1592,6 +1597,9 @@ fn coarse_astar(
 /// A search's outcome ([`WalkGrid::search_route`]).
 #[derive(Debug)]
 pub struct Found {
+    /// The path's points, smoothed by the engine's passes ([`crate::walksmooth`]) and led and ended by the exact
+    /// ends (the goal only where `complete`).
+    pub points: Vec<Vec3>,
     /// The cells walked, the start first; the last is the goal's where `complete`, else where the search gave up.
     pub cells: Vec<(i32, i32)>,
     /// Whether the goal was reached.
@@ -1723,6 +1731,13 @@ impl EngineHeap {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// For the smoothing's tests ([`crate::walksmooth`]).
+    impl WalkGrid {
+        pub(crate) fn test_grid(bytes: Vec<u8>, side: i32) -> WalkGrid {
+            make(bytes, side)
+        }
+    }
 
     fn make(bytes: Vec<u8>, side: i32) -> WalkGrid {
         let count = (side * side) as usize;
@@ -2038,7 +2053,7 @@ mod tests {
         // The class's stamp costs the search, and the other class's does not.
         let mut s = make(vec![0u8; 100], 10);
         s.set_kind(5, 4, 6);
-        assert!(s.step_cost((5, 4), false, class0, true) > s.step_cost((5, 4), false, class1, true));
+        assert!(s.step_cost((5, 4), false, class0, true, (0, 0)) > s.step_cost((5, 4), false, class1, true, (0, 0)));
     }
 
     #[test]
@@ -2244,9 +2259,9 @@ mod tests {
         // Without the charge a cell's step cost is the step alone: the retry after a failed leg (penalties off).
         let mut stamped = make(vec![0u8; 100], 10);
         stamped.set_kind(5, 4, 6);
-        assert!(stamped.step_cost((5, 4), false, Mover::default(), true) > 1.0);
-        assert_eq!(stamped.step_cost((5, 4), false, Mover::default(), false), 1.0);
-        assert_eq!(stamped.step_cost((5, 4), true, Mover::default(), false), 1.5);
+        assert!(stamped.step_cost((5, 4), false, Mover::default(), true, (0, 0)) > 1.0);
+        assert_eq!(stamped.step_cost((5, 4), false, Mover::default(), false, (0, 0)), 1.0);
+        assert_eq!(stamped.step_cost((5, 4), true, Mover::default(), false, (0, 0)), 1.5);
     }
 
     fn item(f: f32, g: f32, key: usize) -> HeapItem {
