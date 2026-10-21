@@ -5337,7 +5337,78 @@ dl_sv_data Data(Arena &a, const sv::DataArrays &d)
         flat.insert(flat.end(), {v.x, v.y, v.z});
     out.vector_count = static_cast<uint32_t>(d.vectors.size());
     out.vectors = a.Hold(std::move(flat));
+    std::vector<float> quats;
+    for (const auto &q : d.quaternions)
+        quats.insert(quats.end(), {q.x, q.y, q.z, q.w});
+    out.quaternion_count = static_cast<uint32_t>(d.quaternions.size());
+    out.quaternions = a.Hold(std::move(quats));
     return out;
+}
+
+dl_sv_command Command(Arena &a, const sv::Command &c)
+{
+    dl_sv_command out{};
+    out.type = c.commandId;
+    out.is_static = c.isStatic;
+    out.player_issued = c.playerIssued;
+    out.data = Data(a, c.data);
+    return out;
+}
+
+// An object's queued commands and the one under way (its action queue's current command).
+void Commands(Arena &a, const std::vector<sv::Command> &commands, const std::optional<sv::ActionQueue> &queue,
+              const dl_sv_command *&at, uint32_t &count, const dl_sv_command *&current)
+{
+    std::vector<dl_sv_command> out;
+    for (const auto &c : commands)
+        out.push_back(Command(a, c));
+    a.Set(at, count, std::move(out));
+    current = nullptr;
+    if (queue && queue->current)
+        current = a.Hold(std::vector<dl_sv_command>{Command(a, *queue->current)});
+}
+
+dl_sv_tactic_entry TacticEntry(Arena &a, const sv::TacticEntry &e)
+{
+    dl_sv_tactic_entry out{};
+    out.target_object = e.targetObject;
+    out.condition_object = e.conditionObject;
+    out.enabled = e.enabled;
+    out.target = e.target;
+    out.condition = e.condition;
+    out.command = e.command;
+    out.command_param = e.commandParam;
+    out.item_tag = a.Str(e.commandItemTag);
+    out.item_resref = a.Str(e.commandItemResRef);
+    return out;
+}
+
+std::vector<dl_sv_tactic_entry> TacticEntries(Arena &a, const std::vector<sv::TacticEntry> &entries)
+{
+    std::vector<dl_sv_tactic_entry> out;
+    for (const auto &e : entries)
+        out.push_back(TacticEntry(a, e));
+    return out;
+}
+
+const dl_sv_tactics *TacticsView(Arena &a, const sv::Tactics &t)
+{
+    dl_sv_tactics out{};
+    out.enabled = t.enabled;
+    out.dirty = t.dirty;
+    out.preset_type = t.presetType;
+    out.preset_index = t.presetIndex;
+    a.Set(out.entries, out.entry_count, TacticEntries(a, t.entries));
+    a.Set(out.preset_list, out.preset_count, std::vector<std::uint8_t>(t.presetList));
+    std::vector<dl_sv_tactic_list> custom;
+    for (const auto &list : t.custom)
+    {
+        dl_sv_tactic_list one{};
+        a.Set(one.entries, one.entry_count, TacticEntries(a, list));
+        custom.push_back(one);
+    }
+    a.Set(out.custom, out.custom_count, std::move(custom));
+    return a.Hold(std::vector<dl_sv_tactics>{out});
 }
 
 void Vars(Arena &a, const std::vector<sv::Variable> &vars, const dl_sv_var *&at, uint32_t &count)
@@ -5445,30 +5516,7 @@ void Stats(Arena &a, const std::vector<sv::Stat> &stats, const dl_sv_stat *&at, 
     a.Set(at, count, std::move(out));
 }
 
-// The own text of a talk-table string (a character's typed name): a count of UTF-16 units and the units,
-// at an offset in the file's data (core's Tlk gives the offset, not the text).
-std::wstring OwnText(const core::gff4::File &file, const core::gff4::TlkString &t)
-{
-    if (t.text == 0 || t.text == 0xFFFFFFFFu)
-        return {};
-    const std::size_t p = file.DataOffset() + t.text;
-    const auto count = file.U32(p);
-    const auto bytes = file.Bytes();
-    if (!count || *count == 0 || p + 4 + std::size_t{2} * *count > bytes.size())
-        return {};
-    std::wstring text(*count, L'\0');
-    for (std::uint32_t i = 0; i < *count; ++i)
-    {
-        const auto lo = std::to_integer<unsigned>(bytes[p + 4 + std::size_t{2} * i]);
-        const auto hi = std::to_integer<unsigned>(bytes[p + 5 + std::size_t{2} * i]);
-        text[i] = static_cast<wchar_t>(lo | (hi << 8));
-    }
-    while (!text.empty() && text.back() == L'\0')
-        text.pop_back();
-    return text;
-}
-
-dl_sv_creature Creature(Arena &a, const sv::Creature &c, const std::wstring &name)
+dl_sv_creature Creature(Arena &a, const sv::Creature &c)
 {
     dl_sv_creature o{};
     o.plot_giver = c.plotGiver.value_or(0);
@@ -5482,7 +5530,7 @@ dl_sv_creature Creature(Arena &a, const sv::Creature &c, const std::wstring &nam
     o.event_script = a.Str(c.eventScript.value_or(L""));
     o.has_name_strref = c.nameStrref && *c.nameStrref != sv::kNoStrref;
     o.name_strref = o.has_name_strref ? *c.nameStrref : 0;
-    o.name = a.Str(name);
+    o.name = a.Str(c.nameText.value_or(L""));
     o.immortal = c.immortal.value_or(0);
     o.plot = c.plot.value_or(0);
     o.group = static_cast<int32_t>(c.groupId.value_or(0));
@@ -5556,6 +5604,10 @@ dl_sv_creature Creature(Arena &a, const sv::Creature &c, const std::wstring &nam
         o.class_rank_count = static_cast<uint32_t>(c.classRanks->size());
         o.class_ranks = a.Hold(std::move(pairs));
     }
+    Commands(a, c.commands, c.actionQueue, o.commands, o.command_count, o.current_command);
+    // The engine reads the table only when SavegameTacticsHasTable is not 0 (0x006BECBF).
+    if (c.tactics && c.tacticsHasTable.value_or(0) != 0)
+        o.tactics = TacticsView(a, *c.tactics);
     return o;
 }
 
@@ -5588,6 +5640,7 @@ dl_sv_placeable Placeable(Arena &a, const sv::Placeable &p)
     o.body_bag = p.isBodybag.value_or(0);
     Effects(a, p.effects, o.effects, o.effect_count);
     Vars(a, p.variables, o.vars, o.var_count);
+    Commands(a, p.commands, p.actionQueue, o.commands, o.command_count, o.current_command);
     return o;
 }
 
@@ -5608,6 +5661,7 @@ dl_sv_trigger Trigger(Arena &a, const sv::Trigger &t)
     o.point_count = static_cast<uint32_t>(t.geometry.size());
     o.geometry = a.Hold(std::move(xy));
     Vars(a, t.variables, o.vars, o.var_count);
+    Commands(a, t.commands, t.actionQueue, o.commands, o.command_count, o.current_command);
     return o;
 }
 
@@ -5637,7 +5691,7 @@ dl_sv_area AreaView(Arena &a, const sv::Area &area)
     a.Set(o.placeables, o.placeable_count, std::move(placeables));
     std::vector<dl_sv_creature> creatures;
     for (const auto &c : area.creatures)
-        creatures.push_back(Creature(a, c, L""));
+        creatures.push_back(Creature(a, c));
     a.Set(o.creatures, o.creature_count, std::move(creatures));
     std::vector<dl_sv_trigger> triggers;
     for (const auto &t : area.triggers)
@@ -5710,7 +5764,7 @@ dl_sv_campaign CampaignView(Arena &a, const sv::Campaign &c)
     a.Set(o.destinations, o.destination_count, std::move(destinations));
     std::vector<dl_sv_plot_action> actions;
     for (const auto &p : c.plotActions.list)
-        actions.push_back({p.id, p.state, p.count, p.updated});
+        actions.push_back({p.id, p.state, p.count.value_or(0), p.updated});
     a.Set(o.plot_actions, o.plot_action_count, std::move(actions));
     o.plot_actions_enabled = c.plotActions.enabled != 0;
     o.world_map = a.Str(c.worldMap.primaryMap);
@@ -5729,7 +5783,7 @@ dl_sv_party PartyView(Arena &a, const sv::Party &p)
     o.id = p.id;
     std::vector<dl_sv_creature> pool;
     for (const auto &c : p.pool)
-        pool.push_back(Creature(a, c, L""));
+        pool.push_back(Creature(a, c));
     a.Set(o.pool, o.pool_count, std::move(pool));
     static const std::vector<sv::Item> none;
     Items(a, p.backpack ? *p.backpack : none, o.backpack, o.backpack_count);
@@ -5765,14 +5819,6 @@ std::wstring Wide(const char *utf8)
         return {};
     std::wstring out(static_cast<std::size_t>(size - 1), L'\0');
     MultiByteToWideChar(CP_UTF8, 0, utf8, -1, out.data(), size);
-    return out;
-}
-
-std::wstring Lower(std::wstring_view text)
-{
-    std::wstring out(text);
-    for (auto &c : out)
-        c = static_cast<wchar_t>(std::towlower(c));
     return out;
 }
 
@@ -5820,16 +5866,8 @@ extern "C"
             const auto &s = out->save;
             auto &a = out->arena;
             auto &t = out->top;
-            // The hero's name as the save gives it in its own text (core keeps the string reference only).
-            constexpr std::uint32_t kPlayerchar = 16002, kPlayerCharChar = 16208, kObjectName = 16255;
-            std::wstring heroName;
-            if (const auto top = file->Root())
-                if (const auto p = top->Child(kPlayerchar))
-                    if (const auto c = p->Child(kPlayerCharChar))
-                        if (const auto n = c->Tlk(kObjectName))
-                            heroName = OwnText(*file, *n);
             t.campaign = CampaignView(a, s.campaign);
-            t.hero = Creature(a, *s.hero, heroName);
+            t.hero = Creature(a, *s.hero);
             t.party = PartyView(a, s.party);
             t.seconds_played = s.timePlayedSeconds;
             t.build = s.version.buildNumber;
@@ -5916,16 +5954,12 @@ extern "C"
     dl_save_area *dl_save_area_read(const dl_save *save, const char *tag)
     {
         return Guard([&]() -> dl_save_area * {
-            const std::wstring wanted = Lower(Wide(tag));
-            for (const auto &area : save->save.areas)
-            {
-                if (Lower(area.tag) != wanted)
-                    continue;
-                auto out = std::make_unique<dl_save_area>();
-                out->view = AreaView(out->arena, area);
-                return out.release();
-            }
-            return nullptr;
+            const auto *area = save->save.FindArea(Wide(tag));
+            if (!area)
+                return nullptr;
+            auto out = std::make_unique<dl_save_area>();
+            out->view = AreaView(out->arena, *area);
+            return out.release();
         });
     }
 

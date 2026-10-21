@@ -2292,7 +2292,6 @@ fn actions(
     mut stage: ResMut<crate::gui_stage::Stage>,
     time: Res<Time>,
     mut job: ResMut<crate::gui_saves::SaveJob>,
-    loaded: Option<Res<crate::savegame::LoadedGame>>,
 ) {
     let taken: Vec<String> = std::mem::take(&mut *messages.0.lock().unwrap());
     let was_finished = tree.0.lock().unwrap().finished;
@@ -2309,8 +2308,7 @@ fn actions(
         if crate::gui_journal::message(&message, &mut world, &tree) {
             continue;
         }
-        let base = loaded.as_ref().map_or(0, |l| l.save.seconds_played);
-        if crate::gui_saves::message(&message, &tree, &world, &install.0, &talks, &mut job, base) {
+        if crate::gui_saves::message(&message, &tree, &world, &install.0, &talks, &mut job) {
             continue;
         }
         if screen_message(&message, &tree, &mut world, &install.0, &mut cache, &talks) {

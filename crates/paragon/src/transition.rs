@@ -118,7 +118,7 @@ fn change_area(world: &mut World) {
         .resource_mut::<ScriptWorld>()
         .0
         .set_game_mode(crate::savegame::GM_LOADING, true);
-    if let Some(saved) = world.resource::<crate::savegame::SaveTree>().area(&area.tag) {
+    if let Some(saved) = world.resource::<crate::savegame::SaveTree>().area_for_entry(&area.tag) {
         crate::savegame::overlay_area(&mut area, &saved);
         info!("area {} built from the save tree", area.tag);
     }

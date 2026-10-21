@@ -62,6 +62,61 @@ fn the_typed_reader_gives_the_rest_of_the_save() {
     assert!(explored > 0, "some area has a map");
 }
 
+/// What core's reader gives of the creatures' commands and tactics and of the game state (the clocks and the event
+/// queue): the party's tactics have rows, a queued event is due on a day of the world timer, and the commands read with
+/// their data.
+#[test]
+fn the_save_carries_commands_tactics_and_the_clock() {
+    let Some(path) = the_save() else {
+        return;
+    };
+    let save = Save::open(&path).expect("save");
+    // The world timer is a day and the milliseconds into it; every save seen has a day well past 0.
+    assert!(
+        save.world_timer.0 > 0 && save.world_timer.1 >= 0,
+        "{:?}",
+        save.world_timer
+    );
+    assert!(save.seconds_played >= 0);
+    for e in &save.events {
+        assert!(e.day >= save.world_timer.0 - 1 && e.id != 0, "{e:?}");
+    }
+    let party: Vec<_> = std::iter::once(&save.hero).chain(&save.party.pool).collect();
+    let with_tactics: Vec<_> = party.iter().filter_map(|c| c.tactics.as_ref()).collect();
+    if save.party.pool.iter().any(|m| m.party_member) {
+        assert!(!with_tactics.is_empty(), "a party member has a tactics table");
+    }
+    assert!(with_tactics.iter().all(|t| !t.entries.is_empty()));
+    // A command is its type and its parameter block; the hero's wait of every save is 1000 ms or 2000 in one.
+    let commands = party
+        .iter()
+        .flat_map(|c| c.current_command.iter().chain(&c.commands))
+        .count();
+    let area = save.area(&save.campaign.entry_area).expect("area");
+    let of_area = area
+        .creatures
+        .iter()
+        .flat_map(|c| c.current_command.iter().chain(&c.commands))
+        .count()
+        + area
+            .placeables
+            .iter()
+            .flat_map(|p| p.current_command.iter().chain(&p.commands))
+            .count();
+    println!("{commands} commands in the party, {of_area} in the entry area");
+    for c in party
+        .iter()
+        .flat_map(|c| c.current_command.iter().chain(&c.commands))
+        .chain(
+            area.creatures
+                .iter()
+                .flat_map(|c| c.current_command.iter().chain(&c.commands)),
+        )
+    {
+        assert!(c.kind != 0, "{c:?}");
+    }
+}
+
 #[test]
 fn a_saves_metadata_reads() {
     let Some(path) = the_save() else {

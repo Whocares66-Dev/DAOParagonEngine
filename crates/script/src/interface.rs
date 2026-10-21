@@ -711,10 +711,11 @@ impl Functions<'_> {
             }
             627 => ui.cheat_used = true,
             188 => ui.paused = m.pop_int()? != 0,
-            // GetTime: the game's clock in seconds (the scripts' AI timers count seconds).
-            705 => m.push(Value::Int(self.world.now as i32)),
-            // GetPlayTime: this playthrough's seconds; the session's until saves are kept.
-            830 => m.push(Value::Int(self.world.now as i32)),
+            // GetTime: the world timer's total in seconds (the scripts' AI timers count seconds); a load puts it
+            // back to the save's.
+            705 => m.push(Value::Int(self.world.world_time() as i32)),
+            // GetPlayTime: this playthrough's seconds, from the save's time played.
+            830 => m.push(Value::Int(self.world.play_time() as i32)),
             // GetPRCEnabled (0x0066D6D0, DAOLib dev/script_commands/item_prop.md): the add-in of that UID
             // (exactly as given) installed, enabled and authorised. Here: installed, enabled in AddIns.xml and its
             // content readable (core's Index::Whole), Paragon's stand-in for "authorised": an add-in whose archives

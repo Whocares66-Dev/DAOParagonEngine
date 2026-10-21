@@ -42,6 +42,49 @@ mod sys {
         pub string_count: u32,
         pub vectors: *const f32,
         pub vector_count: u32,
+        pub quaternions: *const f32,
+        pub quaternion_count: u32,
+    }
+
+    #[repr(C)]
+    pub struct dl_sv_command {
+        pub kind: u8,
+        pub is_static: u8,
+        pub player_issued: u8,
+        pub data: dl_sv_data,
+    }
+
+    #[repr(C)]
+    pub struct dl_sv_tactic_entry {
+        pub target_object: u32,
+        pub condition_object: u32,
+        pub enabled: u8,
+        pub target: u8,
+        pub condition: u16,
+        pub command: i32,
+        pub command_param: i32,
+        pub item_tag: *const c_char,
+        pub item_resref: *const c_char,
+    }
+
+    #[repr(C)]
+    pub struct dl_sv_tactic_list {
+        pub entries: *const dl_sv_tactic_entry,
+        pub entry_count: u32,
+    }
+
+    #[repr(C)]
+    pub struct dl_sv_tactics {
+        pub enabled: u8,
+        pub dirty: u8,
+        pub preset_type: u8,
+        pub preset_index: u8,
+        pub entries: *const dl_sv_tactic_entry,
+        pub entry_count: u32,
+        pub preset_list: *const u8,
+        pub preset_count: u32,
+        pub custom: *const dl_sv_tactic_list,
+        pub custom_count: u32,
     }
 
     #[repr(C)]
@@ -189,6 +232,10 @@ mod sys {
         pub sound_set: *const c_char,
         pub class_ranks: *const i32,
         pub class_rank_count: u32,
+        pub commands: *const dl_sv_command,
+        pub command_count: u32,
+        pub current_command: *const dl_sv_command,
+        pub tactics: *const dl_sv_tactics,
     }
 
     #[repr(C)]
@@ -222,6 +269,9 @@ mod sys {
         pub effect_count: u32,
         pub vars: *const dl_sv_var,
         pub var_count: u32,
+        pub commands: *const dl_sv_command,
+        pub command_count: u32,
+        pub current_command: *const dl_sv_command,
     }
 
     #[repr(C)]
@@ -238,6 +288,9 @@ mod sys {
         pub point_count: u32,
         pub vars: *const dl_sv_var,
         pub var_count: u32,
+        pub commands: *const dl_sv_command,
+        pub command_count: u32,
+        pub current_command: *const dl_sv_command,
     }
 
     #[repr(C)]
@@ -491,6 +544,47 @@ pub struct DataArrays {
     pub objects: Vec<u32>,
     pub strings: Vec<String>,
     pub vectors: Vec<[f32; 3]>,
+    #[serde(default)]
+    pub quaternions: Vec<[f32; 4]>,
+}
+
+/// A command of an object's queue, or the one it has under way (`CMD1`; the `CAQ1`'s sub-actions are not carried).
+/// `data` is the command's parameter block as the exe keeps it (`CDataArrays`: DAOLib dev/script_commands/commands.md).
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SavedCommand {
+    /// commands.gda's row (`COMMAND_TYPE_*`).
+    pub kind: u8,
+    pub is_static: bool,
+    pub player_issued: bool,
+    pub data: DataArrays,
+}
+
+/// One row of a party member's tactics (`PTE1`).
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SavedTacticEntry {
+    pub target_object: u32,
+    pub condition_object: u32,
+    pub enabled: bool,
+    pub target: u8,
+    pub condition: u16,
+    pub command: i32,
+    pub command_param: i32,
+    pub item_tag: String,
+    pub item_resref: String,
+}
+
+/// A party member's tactics (`PTT1`): the rows, the preset in use and the custom presets.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SavedTactics {
+    pub enabled: bool,
+    pub dirty: bool,
+    /// 0 none, 1 custom, 2 predefined (DAOLib dev/PARTY.md).
+    pub preset_type: u8,
+    pub preset_index: u8,
+    pub entries: Vec<SavedTacticEntry>,
+    /// The predefined presets added (tacticsuserpresets rows).
+    pub preset_list: Vec<u8>,
+    pub custom: Vec<Vec<SavedTacticEntry>>,
 }
 
 /// An event waiting in the AI master's queue (SavegameAIMaster's SavegameEventQueue: `EBAS`, or `ESCR`
@@ -648,6 +742,14 @@ pub struct SavedCreature {
     pub morph: Vec<u8>,
     pub sound_set: String,
     pub class_ranks: Vec<(i32, i32)>,
+    /// The commands queued (SavegameCommandList) and the one under way (the action queue's current command).
+    #[serde(default)]
+    pub commands: Vec<SavedCommand>,
+    #[serde(default)]
+    pub current_command: Option<SavedCommand>,
+    /// Its tactics, where the save has a table (SavegameTacticsHasTable).
+    #[serde(default)]
+    pub tactics: Option<SavedTactics>,
 }
 
 /// A creature's appearance (`APP1`, `APL1`, `APC1`): its row of apr_base, gender, gore.
@@ -693,6 +795,10 @@ pub struct SavedPlaceable {
     pub body_bag: bool,
     pub effects: Vec<SavedEffect>,
     pub vars: Vec<Var>,
+    #[serde(default)]
+    pub commands: Vec<SavedCommand>,
+    #[serde(default)]
+    pub current_command: Option<SavedCommand>,
 }
 
 /// A trigger (`TRGR` and its kinds).
@@ -709,6 +815,10 @@ pub struct SavedTrigger {
     /// The outline, x and y pairs.
     pub geometry: Vec<f32>,
     pub vars: Vec<Var>,
+    #[serde(default)]
+    pub commands: Vec<SavedCommand>,
+    #[serde(default)]
+    pub current_command: Option<SavedCommand>,
 }
 
 /// A waypoint (`WPT1`).
@@ -855,7 +965,59 @@ fn data_arrays(d: &sys::dl_sv_data) -> DataArrays {
         objects: list(d.objects, d.object_count).to_vec(),
         strings: strings(d.strings, d.string_count),
         vectors: list(d.vectors, d.vector_count * 3).as_chunks::<3>().0.to_vec(),
+        quaternions: list(d.quaternions, d.quaternion_count * 4).as_chunks::<4>().0.to_vec(),
     }
+}
+
+fn command(c: &sys::dl_sv_command) -> SavedCommand {
+    SavedCommand {
+        kind: c.kind,
+        is_static: c.is_static != 0,
+        player_issued: c.player_issued != 0,
+        data: data_arrays(&c.data),
+    }
+}
+
+fn commands(at: *const sys::dl_sv_command, n: u32) -> Vec<SavedCommand> {
+    list(at, n).iter().map(command).collect()
+}
+
+fn current_command(at: *const sys::dl_sv_command) -> Option<SavedCommand> {
+    // SAFETY: the view holds one command or null.
+    (!at.is_null()).then(|| command(unsafe { &*at }))
+}
+
+fn tactic_entries(e: &[sys::dl_sv_tactic_entry]) -> Vec<SavedTacticEntry> {
+    e.iter()
+        .map(|e| SavedTacticEntry {
+            target_object: e.target_object,
+            condition_object: e.condition_object,
+            enabled: e.enabled != 0,
+            target: e.target,
+            condition: e.condition,
+            command: e.command,
+            command_param: e.command_param,
+            item_tag: cs(e.item_tag),
+            item_resref: cs(e.item_resref),
+        })
+        .collect()
+}
+
+fn tactics(t: *const sys::dl_sv_tactics) -> Option<SavedTactics> {
+    // SAFETY: the view holds one table or null.
+    let t = unsafe { t.as_ref() }?;
+    Some(SavedTactics {
+        enabled: t.enabled != 0,
+        dirty: t.dirty != 0,
+        preset_type: t.preset_type,
+        preset_index: t.preset_index,
+        entries: tactic_entries(list(t.entries, t.entry_count)),
+        preset_list: list(t.preset_list, t.preset_count).to_vec(),
+        custom: list(t.custom, t.custom_count)
+            .iter()
+            .map(|l| tactic_entries(list(l.entries, l.entry_count)))
+            .collect(),
+    })
 }
 
 fn effects(e: &[sys::dl_sv_effect]) -> Vec<SavedEffect> {
@@ -999,6 +1161,9 @@ fn creature(c: &sys::dl_sv_creature) -> SavedCreature {
             .iter()
             .map(|p| (p[0], p[1]))
             .collect(),
+        commands: commands(c.commands, c.command_count),
+        current_command: current_command(c.current_command),
+        tactics: tactics(c.tactics),
     }
 }
 
@@ -1029,6 +1194,8 @@ fn placeable(p: &sys::dl_sv_placeable) -> SavedPlaceable {
         body_bag: p.body_bag != 0,
         effects: effects(list(p.effects, p.effect_count)),
         vars: vars(list(p.vars, p.var_count)),
+        commands: commands(p.commands, p.command_count),
+        current_command: current_command(p.current_command),
     }
 }
 
@@ -1051,6 +1218,8 @@ fn area(a: &sys::dl_sv_area) -> SavedArea {
                 event_script: cs(t.event_script),
                 geometry: list(t.geometry, t.point_count * 2).to_vec(),
                 vars: vars(list(t.vars, t.var_count)),
+                commands: commands(t.commands, t.command_count),
+                current_command: current_command(t.current_command),
             })
             .collect(),
         waypoints: list(a.waypoints, a.waypoint_count)

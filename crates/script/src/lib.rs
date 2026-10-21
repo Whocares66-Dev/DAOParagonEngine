@@ -54,7 +54,7 @@ pub use attack::{
     ranged_spaces, reach, sight_cut,
 };
 pub use chains::{ChainEntry, ability_chains};
-pub use combat::hostile_to;
+pub use combat::{Tactic, TacticsData, hostile_to, restore_tactics, tactics_of};
 pub use commands::{
     ATTACK, AnimationStep, CLEARED, COMMAND_COMPLETE, CommandData, DEATHBLOW, FLAG_PLAYER, FLAG_RUN, FLY, INTERACT,
     INVALID_DATA, JUMP_TO_LOCATION, JUMP_TO_OBJECT, LOOPING, Location, MOVE_AWAY_FROM_OBJECT, MOVE_TO_LOCATION,

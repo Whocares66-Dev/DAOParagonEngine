@@ -216,6 +216,14 @@ pub struct World {
     module: u32,
     /// The game's time in seconds, which the host moves on.
     pub now: f64,
+    /// What `now` was when the world timer read 0 and when the playthrough's play time did: a load puts the world timer
+    /// back to the save's (`WorldTimer::Load`, 0x00A36010) and the play time to the seconds played it kept, whatever
+    /// `now` is then. [`World::world_time`] and [`World::play_time`] read them.
+    pub clock_zero: f64,
+    pub play_zero: f64,
+    /// The world timer's day as the save kept it (`SavegameWorldTimerDay`): not advanced here, the day's length being
+    /// unread, so the milliseconds into it go on past one.
+    pub world_day: i32,
     /// The scripts' random numbers' state (`Random`, `RandomFloat`; xorshift), which the host may
     /// seed; carried from one script run to the next.
     pub random: u64,
@@ -329,6 +337,9 @@ impl Default for World {
             next: 2,
             module: OBJECT_INVALID,
             now: 0.0,
+            clock_zero: 0.0,
+            world_day: 0,
+            play_zero: 0.0,
             random: 0x9E37_79B9_7F4A_7C15,
             queue: Vec::new(),
             queued: 0,
@@ -759,6 +770,37 @@ impl World {
         });
     }
 
+    /// The world timer's total in seconds (GetTime, 0x00653C50: `WorldTimer` +0x18).
+    pub fn world_time(&self) -> f64 {
+        self.now - self.clock_zero
+    }
+
+    /// The seconds played in this playthrough (GetPlayTime, the saves' `SavegamePlayerTimePlayed`).
+    pub fn play_time(&self) -> f64 {
+        self.now - self.play_zero
+    }
+
+    /// Puts the clocks to a save's, as of `now`: the world timer at its day and milliseconds (`WorldTimer::Load`,
+    /// 0x00A36010: 16701, 16702), the play time at the seconds played.
+    pub fn set_clocks(&mut self, day: i32, time_ms: i32, played: f64) {
+        self.world_day = day;
+        self.clock_zero = self.now - f64::from(time_ms) / 1000.0;
+        self.play_zero = self.now - played;
+    }
+
+    /// The world timer as a save writes it: its day and the milliseconds into it.
+    pub fn world_timer(&self) -> (i32, i32) {
+        (self.world_day, (self.world_time() * 1000.0).round() as i32)
+    }
+
+    /// The events waiting, each with the object it is delivered to, in the order queued: what a save writes
+    /// (`AIMaster::Save`, 0x0064A9D0).
+    pub fn pending_events(&self) -> Vec<(u32, &Queued)> {
+        let mut all: Vec<_> = self.queue.iter().collect();
+        all.sort_by_key(|(a, ..)| *a);
+        all.into_iter().map(|(_, to, q)| (*to, q)).collect()
+    }
+
     /// The events waiting, taken, for a test.
     #[cfg(test)]
     pub(crate) fn take_due_events_for_test(&mut self) -> Vec<crate::events::EventData> {
@@ -1022,5 +1064,39 @@ impl Object {
     /// filter (0x0067FEC0) ask it.
     pub fn is_active(&self) -> bool {
         self.active && !self.deactivating
+    }
+}
+
+#[cfg(test)]
+mod clock_tests {
+    use super::*;
+    use crate::events::Queued;
+
+    /// A load puts the world timer and the time played to the save's whatever the host's clock says, and the clocks
+    /// go on from there; the queue is read back in the order it was made.
+    #[test]
+    fn the_clocks_go_on_from_a_save() {
+        let mut w = World {
+            now: 120.0,
+            ..World::default()
+        };
+        w.set_clocks(450_280, 5_610_030, 4_241.0);
+        assert_eq!(w.world_timer(), (450_280, 5_610_030));
+        assert_eq!(w.play_time() as i32, 4_241);
+        w.now = 130.5;
+        assert_eq!(w.world_timer(), (450_280, 5_620_530));
+        assert_eq!(w.play_time() as i32, 4_251);
+        let event = |kind: i32, at: f64| Queued {
+            at,
+            event: crate::events::EventData::new(kind),
+            script: None,
+        };
+        w.queue_to(7, event(1, 140.0));
+        w.queue_to(8, event(2, 135.0));
+        let pending = w.pending_events();
+        assert_eq!(
+            pending.iter().map(|(to, q)| (*to, q.event.kind)).collect::<Vec<_>>(),
+            [(7, 1), (8, 2)]
+        );
     }
 }

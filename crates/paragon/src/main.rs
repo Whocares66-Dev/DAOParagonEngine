@@ -65,6 +65,7 @@ mod pool;
 mod remote;
 mod render_path;
 mod rooms;
+mod savecommand;
 mod savegame;
 mod scripting;
 mod shadow;

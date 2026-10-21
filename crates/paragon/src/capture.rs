@@ -5,17 +5,19 @@
 //!
 //! The game's own format is not written (DAOLib's core has the GFF4 Editor, which changes a file
 //! it has; building a save from nothing is the writer asked of lib-agent in dev/PARAGON_SAVES.md).
-//! What is not kept yet: the journal and plot actions (copied from the save loaded, if there was one), the
-//! commands and tactics, the items' properties, an effect's engine data beyond what the script world
-//! holds, and the sounds, stores and AOEs of an area.
+//! What is kept: the creatures', placeables' and triggers' commands (the one under way and the queue), the party's
+//! tactics, the event queue's events and the clocks (the world timer, the time played). What is not kept yet: the journal and
+//! plot actions (copied from the save loaded, if there was one), a command's sub-actions, the items' properties, an
+//! effect's engine data beyond what the script world holds, and the sounds, stores and AOEs of an area.
 
 #![cfg_attr(not(feature = "remote"), allow(dead_code))]
 
 use crate::savegame;
 use bevy::prelude::*;
 use daolib_sys::save::{
-    DataArrays, Quickslot, Save, SavedAppearance, SavedArea, SavedCampaign, SavedCreature, SavedEffect, SavedItem,
-    SavedParty, SavedPlaceable, SavedPlot, SavedQuest, SavedTrigger, SavedWaypoint, Stat, Var, VarValue,
+    DataArrays, Quickslot, Save, SavedAppearance, SavedArea, SavedCampaign, SavedCreature, SavedEffect, SavedEvent,
+    SavedItem, SavedParty, SavedPlaceable, SavedPlot, SavedQuest, SavedScriptEvent, SavedTrigger, SavedWaypoint, Stat,
+    Var, VarValue,
 };
 use paragon_script::{EffectData, Locals, Object, ObjectType, World};
 use std::path::{Path, PathBuf};
@@ -115,6 +117,7 @@ fn effects_of(effects: &[EffectData], now: f64) -> Vec<SavedEffect> {
                 objects: e.engine.objects.clone(),
                 strings: Vec::new(),
                 vectors: e.engine.vectors.clone(),
+                quaternions: Vec::new(),
             },
             data: DataArrays {
                 ints: e.ints.clone(),
@@ -123,6 +126,7 @@ fn effects_of(effects: &[EffectData], now: f64) -> Vec<SavedEffect> {
                 objects: e.objects.clone(),
                 strings: e.strings.clone(),
                 vectors: e.vectors.clone(),
+                quaternions: Vec::new(),
             },
         })
         .collect()
@@ -208,6 +212,7 @@ fn creature_of(world: &World, id: u32, hero: bool) -> Option<SavedCreature> {
             .filter_map(|((s, slot), item)| item_of(world, *item, [*slot as f32, *s as f32, 0.0])),
     );
     let pooled = paragon_script::party_pool(world).contains(&id) || id == world.hero();
+    let (commands, current_command) = crate::savecommand::commands_of(world, id);
     let mut abilities: Vec<i32> = o.abilities.iter().copied().collect();
     abilities.sort_unstable();
     Some(SavedCreature {
@@ -289,11 +294,15 @@ fn creature_of(world: &World, id: u32, hero: bool) -> Option<SavedCreature> {
         },
         sound_set: String::new(),
         class_ranks: Vec::new(),
+        commands,
+        current_command,
+        tactics: crate::savecommand::tactics_of(world, id),
     })
 }
 
 fn placeable_of(world: &World, id: u32, o: &Object) -> SavedPlaceable {
     let state = |k: &str| o.state.get(k).copied();
+    let (commands, current_command) = crate::savecommand::commands_of(world, id);
     SavedPlaceable {
         plot_giver: state("plot_giver").unwrap_or(0) != 0,
         id,
@@ -320,6 +329,8 @@ fn placeable_of(world: &World, id: u32, o: &Object) -> SavedPlaceable {
         body_bag: false,
         effects: effects_of(&o.effects, world.now),
         vars: vars_of(&o.locals),
+        commands,
+        current_command,
     }
 }
 
@@ -358,18 +369,23 @@ pub(crate) fn area_of(world: &World, area: u32, outlines: &dyn Fn(u32) -> Vec<f3
         match o.kind {
             ObjectType::Creature => out.creatures.extend(creature_of(world, id, false)),
             ObjectType::Placeable => out.placeables.push(placeable_of(world, id, o)),
-            ObjectType::Trigger => out.triggers.push(SavedTrigger {
-                id,
-                kind: "TRGR".into(),
-                template: o.resref.clone(),
-                tag: o.tag.clone(),
-                position: o.position,
-                orientation: quaternion(o.facing),
-                active: o.active,
-                event_script: o.script.clone(),
-                geometry: outlines(id),
-                vars: vars_of(&o.locals),
-            }),
+            ObjectType::Trigger => {
+                let (commands, current_command) = crate::savecommand::commands_of(world, id);
+                out.triggers.push(SavedTrigger {
+                    commands,
+                    current_command,
+                    id,
+                    kind: "TRGR".into(),
+                    template: o.resref.clone(),
+                    tag: o.tag.clone(),
+                    position: o.position,
+                    orientation: quaternion(o.facing),
+                    active: o.active,
+                    event_script: o.script.clone(),
+                    geometry: outlines(id),
+                    vars: vars_of(&o.locals),
+                });
+            }
             ObjectType::Waypoint => out.waypoints.push(SavedWaypoint {
                 id,
                 tag: o.tag.clone(),
@@ -538,15 +554,56 @@ pub fn capture(
     let area_tags = areas.iter().map(|a| a.tag.clone()).collect();
     let mut next = world.ids().into_iter().max().unwrap_or(0);
     next = next.max(base.map_or(0, |b| b.last_object_id));
-    Ok(Save::from_parts(
+    let mut save = Save::from_parts(
         campaign,
         hero_saved,
         party,
         areas,
         area_tags,
-        (base.map_or(0, |b| b.seconds_played) as f64 + world.now) as i32,
+        world.play_time() as i32,
         next,
-    ))
+    );
+    save.world_timer = world.world_timer();
+    save.events = events_of(world);
+    Ok(save)
+}
+
+/// The events waiting in the world's queue as the save keeps them (`AIMaster::Save`, 0x0064A9D0): each a script event
+/// (handler id 10) due at a day and milliseconds of the world timer, as far on from it as it is from now. The queue
+/// holds the script world's events; the engine's own (plain events) have no counterpart here.
+pub(crate) fn events_of(world: &World) -> Vec<SavedEvent> {
+    let (day, time) = world.world_timer();
+    world
+        .pending_events()
+        .into_iter()
+        .map(|(to, q)| {
+            let e = &q.event;
+            let due_ms = ((q.at - world.now).max(0.0) * 1000.0).round() as i32;
+            SavedEvent {
+                kind: "ESCR".into(),
+                day,
+                time: time.saturating_add(due_ms),
+                caller: e.creator,
+                target: to,
+                id: 10,
+                script: Some(SavedScriptEvent {
+                    kind: e.kind,
+                    creator: e.creator,
+                    target: e.target,
+                    script: q.script.clone().unwrap_or_default(),
+                    data: DataArrays {
+                        ints: e.ints.clone(),
+                        floats: e.floats.clone(),
+                        bools: Vec::new(),
+                        objects: e.objects.clone(),
+                        strings: e.strings.clone(),
+                        vectors: Vec::new(),
+                        quaternions: Vec::new(),
+                    },
+                }),
+            }
+        })
+        .collect()
 }
 
 /// Writes a save as JSON.
@@ -679,5 +736,125 @@ mod tests {
         let read = read(&path).expect("read");
         assert_eq!(read.hero, again.hero);
         let _ = std::fs::remove_file(path);
+    }
+
+    /// Commands, tactics, queued events and the clocks go into a save of Paragon's own and come back: a world restored
+    /// from what another captured captures the same (save, load, save).
+    #[test]
+    fn commands_tactics_events_and_clocks_round_trip() {
+        use paragon_script::{CommandData, Queued, WAIT};
+        let mut world = World::default();
+        world.now = 40.0;
+        world.set_clocks(450_280, 5_610_030, 4_241.0);
+        world.now = 50.0;
+        let hero = world.hero();
+        let area = world.add(ObjectType::Area, "tst100ar", "tst100ar", 2, [0.0; 3]);
+        savegame::adopt_party(&mut world, area);
+        let door = world.add(ObjectType::Placeable, "door", "door", area, [1.0, 2.0, 0.0]);
+        for (o, seconds) in [(hero, 1.5), (hero, 2.0), (door, 0.5)] {
+            world.add_command(
+                o,
+                CommandData {
+                    kind: WAIT,
+                    floats: vec![seconds],
+                    ..CommandData::default()
+                },
+            );
+        }
+        let walking = CommandData {
+            kind: paragon_script::MOVE_TO_LOCATION,
+            ints: vec![1],
+            flags: vec![false, true],
+            location: Some(paragon_script::Location {
+                area,
+                position: [3.0, 4.0, 0.0],
+                facing: 90.0,
+            }),
+            ..CommandData::default()
+        };
+        world.add_command(hero, walking);
+        world.start_next(hero);
+        let tactics = crate::savecommand::tactics_of(&world, hero).expect("the hero has tactics");
+        let tactics = daolib_sys::save::SavedTactics {
+            enabled: false,
+            preset_type: 2,
+            preset_list: vec![4],
+            entries: vec![daolib_sys::save::SavedTacticEntry {
+                enabled: true,
+                target: 1,
+                condition: 2,
+                command: 3,
+                command_param: 4,
+                target_object: 99,
+                condition_object: u32::MAX,
+                item_tag: "tag".into(),
+                item_resref: "resref".into(),
+            }],
+            ..tactics
+        };
+        crate::savecommand::restore_tactics(&mut world, hero, &tactics);
+        let mut event = paragon_script::EventData::new(1001);
+        event.creator = hero;
+        event.target = hero;
+        event.ints = vec![5];
+        world.queue(Queued {
+            at: 53.5,
+            event,
+            script: Some("gen00pt_test".into()),
+        });
+        let tree = savegame::SaveTree::default();
+        let first = capture(&world, None, &tree, &|_| Vec::new()).expect("capture");
+        assert_eq!(first.world_timer, (450_280, 5_620_030));
+        assert_eq!(first.seconds_played, 4_251);
+        assert_eq!(first.hero.commands.len(), 2, "the queue behind the move");
+        assert!(first.hero.current_command.is_some());
+        assert_eq!(first.hero.tactics.as_ref(), Some(&tactics));
+        assert_eq!(first.events.len(), 1);
+        assert_eq!((first.events[0].day, first.events[0].time), (450_280, 5_623_530));
+        let placed = first.areas.iter().find(|a| a.tag == "tst100ar").expect("the area");
+        assert_eq!(placed.placeables[0].commands.len(), 1);
+
+        // Through JSON, then into a world with another clock: the same save again.
+        let path = std::env::temp_dir().join("paragon-capture-roundtrip.json");
+        write(&first, &path).expect("write");
+        let read = read(&path).expect("read");
+        let _ = std::fs::remove_file(path);
+        assert_eq!(read.hero.commands, first.hero.commands);
+        let mut again = World::default();
+        again.now = 900.0;
+        again.set_clocks(read.world_timer.0, read.world_timer.1, f64::from(read.seconds_played));
+        let hero2 = again.hero();
+        let area2 = again.add(ObjectType::Area, "tst100ar", "tst100ar", 2, [0.0; 3]);
+        savegame::adopt_party(&mut again, area2);
+        crate::savecommand::restore_commands(
+            &mut again,
+            hero2,
+            read.hero.current_command.as_ref(),
+            &read.hero.commands,
+        );
+        crate::savecommand::restore_tactics(&mut again, hero2, read.hero.tactics.as_ref().unwrap());
+        savegame::restore_events(&mut again, &read);
+        again.now = 905.0;
+        let second = capture(&again, None, &tree, &|_| Vec::new()).expect("capture");
+        assert_eq!(
+            second.world_timer,
+            (450_280, 5_625_030),
+            "the clock goes on from the save's"
+        );
+        assert_eq!(second.seconds_played, 4_256);
+        // The command under way began again from the front of the queue; nothing else changed.
+        let kinds = |c: &daolib_sys::save::SavedCreature| {
+            c.current_command
+                .iter()
+                .chain(&c.commands)
+                .map(|c| (c.kind, c.data.clone()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(kinds(&second.hero), kinds(&first.hero));
+        assert_eq!(second.hero.tactics, first.hero.tactics);
+        assert_eq!(second.events.len(), 1);
+        assert_eq!(second.events[0].script, first.events[0].script);
+        // Due 3.5 s after the first capture; 5 s on in the second world it is overdue, so due now.
+        assert_eq!(second.events[0].time, 5_625_030);
     }
 }

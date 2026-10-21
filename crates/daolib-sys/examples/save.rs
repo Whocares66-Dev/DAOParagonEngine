@@ -83,4 +83,45 @@ hero heroic {:?}",
             started.elapsed()
         );
     }
+    // The commands and tactics the save keeps: the party's, then every creature of every area.
+    let mut every: Vec<(String, &daolib_sys::save::SavedCreature)> = vec![("hero".into(), &save.hero)];
+    every.extend(save.party.pool.iter().map(|m| ("pool".to_owned(), m)));
+    for (who, m) in &every {
+        if m.tactics.is_some() || !m.commands.is_empty() || m.current_command.is_some() {
+            println!(
+                "{who} {} commands {:?} current {:?}",
+                m.template, m.commands, m.current_command
+            );
+            if let Some(t) = &m.tactics {
+                println!("  tactics {}", t.entries.len());
+                println!("  {t:?}");
+            }
+        }
+    }
+    let (mut with_commands, mut total, mut tactics) = (0, 0, 0);
+    for tag in &save.area_tags {
+        let Some(area) = save.area(tag) else { continue };
+        for c in &area.creatures {
+            tactics += usize::from(c.tactics.is_some());
+            if !c.commands.is_empty() || c.current_command.is_some() {
+                with_commands += 1;
+                total += c.commands.len() + usize::from(c.current_command.is_some());
+                if with_commands <= 6 {
+                    println!(
+                        "{tag} {} {}: current {:?}, queued {:?}",
+                        c.template, c.id, c.current_command, c.commands
+                    );
+                }
+            }
+        }
+        for p in &area.placeables {
+            if !p.commands.is_empty() || p.current_command.is_some() {
+                println!(
+                    "{tag} placeable {}: current {:?}, queued {:?}",
+                    p.template, p.current_command, p.commands
+                );
+            }
+        }
+    }
+    println!("{with_commands} area creatures with commands ({total} commands), {tactics} with tactics");
 }

@@ -910,7 +910,47 @@ extern "C"
         uint32_t string_count;
         const float *vectors; // three floats each
         uint32_t vector_count;
+        const float *quaternions; // four floats each: x, y, z, w
+        uint32_t quaternion_count;
     } dl_sv_data;
+
+    // A CMD1: a command of an object's queue, or the one under way (a CAQ1's current command). The sub-actions of the
+    // CAQ1 are not carried.
+    typedef struct dl_sv_command
+    {
+        uint8_t type; // SavegameCommandCommandid: commands.gda's row
+        uint8_t is_static, player_issued;
+        dl_sv_data data;
+    } dl_sv_command;
+
+    // A PTE1: one row of a creature's tactics.
+    typedef struct dl_sv_tactic_entry
+    {
+        uint32_t target_object, condition_object;
+        uint8_t enabled, target;
+        uint16_t condition;
+        int32_t command, command_param;
+        const char *item_tag;
+        const char *item_resref;
+    } dl_sv_tactic_entry;
+
+    typedef struct dl_sv_tactic_list
+    {
+        const dl_sv_tactic_entry *entries;
+        uint32_t entry_count;
+    } dl_sv_tactic_list;
+
+    // A PTT1: a party member's tactics.
+    typedef struct dl_sv_tactics
+    {
+        uint8_t enabled, dirty, preset_type, preset_index;
+        const dl_sv_tactic_entry *entries;
+        uint32_t entry_count;
+        const uint8_t *preset_list;
+        uint32_t preset_count;
+        const dl_sv_tactic_list *custom;
+        uint32_t custom_count;
+    } dl_sv_tactics;
 
     typedef struct dl_sv_effect
     {
@@ -1037,6 +1077,10 @@ extern "C"
         const char *sound_set;
         const int32_t *class_ranks; // pairs of class id and rank
         uint32_t class_rank_count;
+        const dl_sv_command *commands; // SavegameCommandList: the queue
+        uint32_t command_count;
+        const dl_sv_command *current_command; // the action queue's current command; null for none
+        const dl_sv_tactics *tactics; // null where the save has no table (SavegameTacticsHasTable is 0 or absent)
     } dl_sv_creature;
 
     typedef struct dl_sv_placeable
@@ -1062,6 +1106,9 @@ extern "C"
         uint32_t effect_count;
         const struct dl_sv_var *vars;
         uint32_t var_count;
+        const dl_sv_command *commands;
+        uint32_t command_count;
+        const dl_sv_command *current_command;
     } dl_sv_placeable;
 
     typedef struct dl_sv_trigger
@@ -1078,6 +1125,9 @@ extern "C"
         uint32_t point_count;
         const struct dl_sv_var *vars;
         uint32_t var_count;
+        const dl_sv_command *commands;
+        uint32_t command_count;
+        const dl_sv_command *current_command;
     } dl_sv_trigger;
 
     typedef struct dl_sv_waypoint

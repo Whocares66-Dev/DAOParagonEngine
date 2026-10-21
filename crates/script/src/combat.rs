@@ -25,14 +25,82 @@ const VISUAL_RADIUS: f32 = 60.0;
 const INTS: u8 = 0x40;
 const OBJECTS: u8 = 0x43;
 
-/// One of a creature's tactics, as `SetTacticEntry` sets it.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+/// One of a creature's tactics, as `SetTacticEntry` sets it (a `PartyTacticEntry`, saved as a PTE1).
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Tactic {
     pub enabled: bool,
     pub target_type: i32,
     pub condition: i32,
     pub command: i32,
     pub param: i32,
+    /// The objects a per-follower tactic names and the item its command uses: set by a save's load alone
+    /// (`SetTacticEntry` sets none: GetTacticTargetObject, GetTacticConditionObject, GetTacticCommandItemTag).
+    pub target_object: Option<u32>,
+    pub condition_object: Option<u32>,
+    pub item_tag: String,
+    pub item_resref: String,
+}
+
+/// A creature's tactics as the exe's `PartyTactics` keeps them and a save writes them (PTT1; DAOLib dev/PARTY.md,
+/// "Tactics: the engine's share"): `restore_tactics` puts them back, `tactics_of` reads them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TacticsData {
+    pub enabled: bool,
+    pub dirty: bool,
+    /// 0 none, 1 custom, 2 predefined.
+    pub preset_type: u8,
+    pub preset_index: u8,
+    pub entries: Vec<Tactic>,
+    pub presets: Vec<i32>,
+    pub custom: Vec<Vec<Tactic>>,
+}
+
+/// The custom preset slots a new `PartyTactics` has (`NumCustomSlots`, resized at 0x007B1625).
+const CUSTOM_SLOTS: usize = 3;
+
+/// A creature's tactics, as the exe has them: none unless it is in the party's pool.
+pub fn tactics_of(world: &World, o: u32) -> Option<TacticsData> {
+    if !crate::party::in_pool(world, o) {
+        return None;
+    }
+    let c = &world.get(o)?.creature;
+    Some(TacticsData {
+        enabled: !c.party_ai_off,
+        dirty: c.tactic_dirty,
+        preset_type: c.tactic_preset_type,
+        preset_index: c.tactic_preset_index,
+        entries: (1..=c.num_tactics)
+            .map(|i| c.tactics.get(&i).cloned().unwrap_or_default())
+            .collect(),
+        presets: c.tactic_presets.clone(),
+        custom: c.tactic_custom.clone(),
+    })
+}
+
+/// A saved game's load puts a party member's tactics back (`PartyTactics::Load`, 0x007AFBF0, from the creature's
+/// restore 0x006BE980 when SavegameTacticsHasTable is set): its rules replace the template's, not merged
+/// (DAOLib dev/SAVES.md). A creature outside the pool has no tactics object and is left alone: false.
+pub fn restore_tactics(world: &mut World, o: u32, t: TacticsData) -> bool {
+    if !crate::party::in_pool(world, o) {
+        return false;
+    }
+    let Some(obj) = world.get_mut(o) else { return false };
+    let c = &mut obj.creature;
+    fresh_tactics(c);
+    c.party_ai_off = !t.enabled;
+    c.tactic_dirty = t.dirty;
+    c.tactic_preset_type = t.preset_type;
+    c.tactic_preset_index = t.preset_index;
+    c.num_tactics = t.entries.len() as i32;
+    c.tactics = t
+        .entries
+        .into_iter()
+        .enumerate()
+        .map(|(i, e)| (i as i32 + 1, e))
+        .collect();
+    c.tactic_presets = t.presets;
+    c.tactic_custom = t.custom;
+    true
 }
 
 /// script.ldf's `EVENT_TYPE_LOAD_TACTICS_PRESET`.
@@ -49,9 +117,28 @@ pub const TACTICS_AT_FIRST: i32 = 4;
 pub(crate) fn fresh_tactics(c: &mut CreatureData) {
     c.tactics.clear();
     c.num_tactics = TACTICS_AT_FIRST;
-    c.tactic_preset = 0;
+    // PresetType 1 (custom), PresetIndex 0 and Dirty 1: the constructor's (DAOLib dev/PARTY.md).
+    c.tactic_preset_type = 1;
+    c.tactic_preset_index = 0;
+    c.tactic_dirty = true;
     c.tactic_presets.clear();
+    c.tactic_custom = vec![Vec::new(); CUSTOM_SLOTS];
     c.party_ai_off = false;
+}
+
+impl CreatureData {
+    /// What GetTacticPresetID answers (0x00651650): `PresetIdList[PresetIndex]` only if PresetType is 2 and the
+    /// preset is not dirty, else 0.
+    fn tactic_preset(&self) -> i32 {
+        if self.tactic_preset_type == 2 && !self.tactic_dirty {
+            self.tactic_presets
+                .get(usize::from(self.tactic_preset_index))
+                .copied()
+                .unwrap_or(0)
+        } else {
+            0
+        }
+    }
 }
 
 /// A creature's cast record as `SetAbilityResult` fills it (the exe's 0x50-byte record behind
@@ -114,7 +201,13 @@ pub struct CreatureData {
     /// Its tactics by index, how many it may have, its preset and the presets added it.
     pub tactics: BTreeMap<i32, Tactic>,
     pub num_tactics: i32,
-    pub tactic_preset: i32,
+    /// The preset in use as the exe keeps it: its type (0 none, 1 custom, 2 predefined), its index in the list of
+    /// presets added, whether the rows were changed since (which makes GetTacticPresetID answer 0), and the custom
+    /// presets' rows.
+    pub tactic_preset_type: u8,
+    pub tactic_preset_index: u8,
+    pub tactic_dirty: bool,
+    pub tactic_custom: Vec<Vec<Tactic>>,
     pub tactic_presets: Vec<i32>,
     /// #34: its party AI switched off (the tactics' `Enabled` false, +0x5C; party.rs's
     /// `party_ai`).
@@ -414,7 +507,7 @@ impl Functions<'_> {
         }
         self.creature_data(o)
             .and_then(|c| c.tactics.get(&index))
-            .copied()
+            .cloned()
             .unwrap_or_default()
     }
 
@@ -781,13 +874,16 @@ impl Functions<'_> {
             772 | 365 => {
                 // #34: GetNumTactics (0x0066D580) answers 0 while the party AI is off, or with no
                 // tactics. GetTacticPresetID (0x00651650) answers the preset SetTacticPresetID made
-                // the creature's (PresetType 2), else 0; the screen's Dirty, which also makes it 0,
-                // is the interface's, not kept.
+                // the creature's (PresetType 2), else 0, and 0 while Dirty (the screen's change of a
+                // row, `DirtyPreset`: a save may carry it).
                 let o = m.pop_object()?;
-                let v = self
-                    .creature_data(o)
-                    .filter(|_| self.has_tactics(o))
-                    .map_or(0, |c| if command == 772 { c.num_tactics } else { c.tactic_preset });
+                let v = self.creature_data(o).filter(|_| self.has_tactics(o)).map_or(0, |c| {
+                    if command == 772 {
+                        c.num_tactics
+                    } else {
+                        c.tactic_preset()
+                    }
+                });
                 let off = command == 772 && self.creature_data(o).is_some_and(|c| c.party_ai_off);
                 m.push(Value::Int(if off { 0 } else { v }));
             }
@@ -804,6 +900,10 @@ impl Functions<'_> {
                 {
                     c.num_tactics = n;
                     c.tactics.retain(|&i, _| i <= n);
+                    // Every custom preset is resized with it (Party.md).
+                    for custom in &mut c.tactic_custom {
+                        custom.resize(n as usize, Tactic::default());
+                    }
                 }
             }
             367 => {
@@ -843,8 +943,11 @@ impl Functions<'_> {
                 if let Err(error) = self.run_on_object(o, e) {
                     self.log.push(format!("LOAD_TACTICS_PRESET of {o}: {error}"));
                 }
+                // PresetIndex, PresetType 2 (0x007ADB40); a preset just loaded is not dirty.
                 if let Some(c) = self.creature_only_mut(o) {
-                    c.tactic_preset = preset;
+                    c.tactic_preset_index = c.tactic_presets.iter().position(|&p| p == preset).unwrap_or(0) as u8;
+                    c.tactic_preset_type = 2;
+                    c.tactic_dirty = false;
                 }
             }
             774..=778 => {
@@ -874,13 +977,21 @@ impl Functions<'_> {
                 } else {
                     OBJECT_INVALID
                 };
-                m.push(Value::Object(none));
+                let t = self.tactic(o, index);
+                m.push(Value::Object(
+                    if command == 372 {
+                        t.target_object
+                    } else {
+                        t.condition_object
+                    }
+                    .unwrap_or(none),
+                ));
             }
             374 => {
-                // GetTacticCommandItemTag: the item's tag, which SetTacticEntry does not set; "".
-                m.pop_object()?;
-                m.pop_int()?;
-                m.push(Value::String("".into()));
+                // GetTacticCommandItemTag: the item's tag, which SetTacticEntry does not set (a save's load does).
+                let o = m.pop_object()?;
+                let index = m.pop_int()?;
+                m.push(Value::String(self.tactic(o, index).item_tag.as_str().into()));
             }
             319 => {
                 // SetTacticEntry (0x006615F0, Party.md): the index counted from 1, within the
@@ -894,6 +1005,7 @@ impl Functions<'_> {
                     condition: m.pop_int()?,
                     command: m.pop_int()?,
                     param: m.pop_int()?,
+                    ..Tactic::default()
                 };
                 if self.has_tactic(o, index)
                     && self.tactic_allowed(&t)
@@ -1932,5 +2044,54 @@ pub(crate) mod tests {
         crate::ability::cast_impact(&mut w, c, 10500, c, [0.0; 3], &[]);
         let (_, q) = w.next_due_to().unwrap();
         assert_eq!(q.event.ints, [10500, 3, 0, 0]);
+    }
+
+    /// A save's tactics put back: refused for a creature with no tactics object (outside the pool), else the scripts read
+    /// them as saved (rows from 1, the objects and the item, the party AI switch, the preset id).
+    #[test]
+    fn saved_tactics_are_restored_and_read_by_the_scripts() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        assert!(!restore_tactics(&mut w, c, TacticsData::default()));
+        assert_eq!(tactics_of(&w, c), None);
+        w.get_mut(c).unwrap().state.insert("follower_state", 2);
+        let t = |command| Tactic {
+            enabled: true,
+            target_type: 2,
+            condition: 3,
+            command,
+            param: 5,
+            target_object: Some(40),
+            condition_object: None,
+            item_tag: "potion".into(),
+            item_resref: "gen_im_potion".into(),
+        };
+        let data = TacticsData {
+            enabled: true,
+            dirty: false,
+            preset_type: 2,
+            preset_index: 1,
+            entries: vec![t(7), t(8)],
+            presets: vec![3, 9],
+            custom: vec![vec![t(1)], Vec::new(), Vec::new()],
+        };
+        assert!(restore_tactics(&mut w, c, data.clone()));
+        assert_eq!(tactics_of(&w, c), Some(data.clone()));
+        assert_eq!(call(&mut w, c, 772, &[O(c)]), [I(2)]);
+        assert_eq!(call(&mut w, c, 365, &[O(c)]), [I(9)], "PresetIdList[PresetIndex]");
+        assert_eq!(call(&mut w, c, 777, &[O(c), I(2)]), [I(8)]);
+        assert_eq!(call(&mut w, c, 372, &[O(c), I(1)]), [O(40)]);
+        assert_eq!(call(&mut w, c, 373, &[O(c), I(1)]), [O(OBJECT_INVALID)]);
+        assert_eq!(call(&mut w, c, 374, &[O(c), I(1)]), [Value::String("potion".into())]);
+        // A dirty preset answers 0; Enabled off is the party AI off, and GetNumTactics 0 with it.
+        let dirty = TacticsData {
+            dirty: true,
+            enabled: false,
+            ..data
+        };
+        assert!(restore_tactics(&mut w, c, dirty));
+        assert_eq!(call(&mut w, c, 365, &[O(c)]), [I(0)]);
+        assert_eq!(call(&mut w, c, 772, &[O(c)]), [I(0)]);
+        assert!(w.get(c).unwrap().creature.party_ai_off);
     }
 }

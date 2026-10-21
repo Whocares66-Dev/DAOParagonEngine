@@ -1,0 +1,555 @@
+//! The commands and tactics of a save and of the script world (issue #20): a save keeps a command as the exe's
+//! parameter block (`CDataArrays`: ints, floats, flags, objects, strings and vectors by index; DAOLib
+//! dev/script_commands/commands.md), the script world keeps it as its constructors make it (`CommandData`), which
+//! differs for a few kinds (a wait's milliseconds are seconds here, a turn's direction a facing, a location a place
+//! and a facing). Both ways are here, so a save of the original restores and a save of Paragon's own writes back
+//! what it read.
+//!
+//! What a load does with them (DAOLib dev/SAVES.md): the common object read (0x00698ED0) restores an object's
+//! commands and action queue only on a saved game's load, not when an area comes back from the kept list. The
+//! restore itself (0x007468C0, 0x00744DF0, 0x00747100) is not read, so the command that was under way (the action
+//! queue's current command) is put first in the queue and begins again from its start; its sub-actions' progress
+//! is not carried.
+
+use bevy::prelude::*;
+use daolib_sys::save::{DataArrays, SavedCommand, SavedTacticEntry, SavedTactics};
+use paragon_script::{
+    ATTACK, CommandData, FLY, JUMP_TO_LOCATION, Location, MOVE_TO_LOCATION, MOVE_TO_POINTS, OBJECT_INVALID,
+    PLAY_ANIMATION, TURN, Tactic, TacticsData, USE_ABILITY, WAIT, World,
+};
+
+/// SavegameTacticEntryTargetObjectID and ConditionObjectID: 0xFFFFFFFF for no object, and 0 where the row names none (the
+/// rows of the original's saves hold 0 for most; the getters answer their defaults for them).
+const NO_OBJECT: u32 = u32::MAX;
+
+/// A facing in degrees as a location's orientation vector (DAOLib dev/script_commands/locations.md): 0 is -y.
+fn direction(facing: f32) -> [f32; 3] {
+    let a = facing.to_radians();
+    [-a.sin(), -a.cos(), 0.0]
+}
+
+/// The facing of an orientation vector: atan2(-x, -y) in degrees, a zero vector as (1, 0, 0).
+fn facing_of_direction(v: [f32; 3]) -> f32 {
+    let (x, y) = if v[0] * v[0] + v[1] * v[1] <= 1e-6 {
+        (1.0, 0.0)
+    } else {
+        (v[0], v[1])
+    };
+    (-x).atan2(-y).to_degrees()
+}
+
+/// A command of a save as the script world keeps it. `area` is the owner's, and `facing` its own: the exe's
+/// command keeps no area, and a move that saved no orientation does not turn.
+pub fn command_from_saved(c: &SavedCommand, area: u32, facing: f32) -> CommandData {
+    let d = &c.data;
+    let int = |i: usize| d.ints.get(i).copied().unwrap_or(0);
+    let flag = |i: usize| d.bools.get(i).is_some_and(|b| *b != 0);
+    let at = |position: [f32; 3], toward: Option<&[f32; 3]>| Location {
+        area,
+        position,
+        facing: toward.map_or(facing, |v| facing_of_direction(*v)),
+    };
+    let mut out = CommandData {
+        kind: i32::from(c.kind),
+        ints: d.ints.clone(),
+        floats: d.floats.clone(),
+        objects: d.objects.clone(),
+        strings: d.strings.clone(),
+        flags: d.bools.iter().map(|b| *b != 0).collect(),
+        is_static: c.is_static,
+        ..CommandData::default()
+    };
+    match out.kind {
+        // Int 0 the milliseconds (CommandWait, 0x0066FDB0).
+        WAIT => {
+            out.ints.clear();
+            out.floats = vec![int(0).max(0) as f32 / 1000.0];
+        }
+        // Int 0 the animation, int 2 the loops, int 7 the blend (2: none), flag 4 play next (0x0066FC20); as
+        // the script's arguments, in their order.
+        PLAY_ANIMATION => {
+            out.ints = vec![int(0), int(2), i32::from(flag(4)), i32::from(int(7) != 2)];
+            out.floats.clear();
+        }
+        // Vector 0 the direction (0x0066E9D0).
+        TURN => {
+            out.floats = d
+                .vectors
+                .first()
+                .map_or_else(Vec::new, |v| vec![facing_of_direction(*v)]);
+        }
+        // Int 2 the forced result, object 0 the target (0x0066E710).
+        ATTACK => out.ints = vec![int(2)],
+        // Int 0 the ability, object 0 the target, vector 0 the point, float 0 the conjure time, string 0 the item.
+        USE_ABILITY => {
+            let point = d.vectors.first().copied().unwrap_or_default();
+            out.ints = vec![int(0)];
+            out.floats = vec![point[0], point[1], point[2], d.floats.first().copied().unwrap_or(-1.0)];
+            out.objects.truncate(1);
+        }
+        // Vector 0 the position and vector 1 the orientation, flag 1 the run (0x0066F080); the run is also int 0
+        // for the host.
+        MOVE_TO_LOCATION => {
+            out.ints = vec![i32::from(flag(1))];
+            out.location = d.vectors.first().map(|p| at(*p, d.vectors.get(1)));
+        }
+        FLY => out.location = d.vectors.first().map(|p| at(*p, d.vectors.get(1))),
+        // The same, and object 0 the location's area (0x00670010).
+        JUMP_TO_LOCATION => {
+            let area = out.objects.first().copied().unwrap_or(area);
+            out.objects.clear();
+            out.location = d.vectors.first().map(|p| Location {
+                area,
+                ..at(*p, d.vectors.get(1))
+            });
+        }
+        // Vector 5 + i the places' positions alone (0x00673280).
+        MOVE_TO_POINTS => {
+            out.locations = d
+                .vectors
+                .iter()
+                .skip(5)
+                .map(|p| Location {
+                    area,
+                    position: *p,
+                    facing: 0.0,
+                })
+                .collect();
+        }
+        _ => {}
+    }
+    out
+}
+
+/// A command of the script world as a save keeps it: the exe's layout, which `command_from_saved` reads back.
+pub fn saved_from_command(c: &CommandData) -> SavedCommand {
+    let mut d = DataArrays {
+        ints: c.ints.clone(),
+        floats: c.floats.clone(),
+        bools: c.flags.iter().map(|b| i32::from(*b)).collect(),
+        objects: c.objects.clone(),
+        strings: c.strings.clone(),
+        ..DataArrays::default()
+    };
+    let int = |i: usize| c.ints.get(i).copied().unwrap_or(0);
+    let float = |i: usize| c.floats.get(i).copied().unwrap_or(0.0);
+    let place = |l: &Location| [l.position, direction(l.facing)];
+    match c.kind {
+        WAIT => {
+            d.ints = vec![(float(0).max(0.0) * 1000.0).round() as i32];
+            d.floats.clear();
+        }
+        PLAY_ANIMATION => {
+            d.ints = vec![
+                int(0),
+                0,
+                int(1),
+                0,
+                0,
+                0,
+                0,
+                if c.ints.len() > 3 && int(3) == 0 { 2 } else { 0 },
+            ];
+            d.bools = vec![0, 0, 0, 0, i32::from(int(2) != 0)];
+            d.floats.clear();
+        }
+        TURN => {
+            d.vectors = c.floats.first().map(|f| direction(*f)).into_iter().collect();
+            d.floats.clear();
+        }
+        ATTACK => d.ints = vec![0, 0, int(0)],
+        USE_ABILITY => {
+            d.ints = vec![int(0)];
+            d.vectors = vec![[float(0), float(1), float(2)]];
+            d.floats = vec![c.floats.get(3).copied().unwrap_or(-1.0)];
+            d.objects = vec![c.objects.first().copied().unwrap_or(OBJECT_INVALID), OBJECT_INVALID];
+        }
+        MOVE_TO_LOCATION | FLY | JUMP_TO_LOCATION => {
+            d.ints.clear();
+            d.vectors = c.location.iter().flat_map(place).collect();
+            if c.kind == JUMP_TO_LOCATION {
+                d.objects = c.location.iter().map(|l| l.area).collect();
+            }
+        }
+        MOVE_TO_POINTS => {
+            d.vectors = vec![[0.0; 3]; 5];
+            d.vectors.extend(c.locations.iter().map(|l| l.position));
+        }
+        _ => {}
+    }
+    SavedCommand {
+        kind: c.kind as u8,
+        is_static: c.is_static,
+        player_issued: c.flag(paragon_script::FLAG_PLAYER),
+        data: d,
+    }
+}
+
+/// An object's saved commands put back (a saved game's load): the one under way first, then the queue.
+pub fn restore_commands(world: &mut World, object: u32, current: Option<&SavedCommand>, queued: &[SavedCommand]) {
+    let Some(o) = world.get(object) else { return };
+    let (area, facing) = (o.area, o.facing);
+    let commands: Vec<CommandData> = current
+        .into_iter()
+        .chain(queued)
+        .map(|c| command_from_saved(c, area, facing))
+        .collect();
+    if !commands.is_empty() {
+        world.restore_commands(object, commands);
+    }
+}
+
+/// An object's commands as a save keeps them: its queue, and the command under way.
+pub fn commands_of(world: &World, object: u32) -> (Vec<SavedCommand>, Option<SavedCommand>) {
+    world.get(object).map_or((Vec::new(), None), |o| {
+        (
+            o.commands.iter().map(saved_from_command).collect(),
+            o.current.as_ref().map(saved_from_command),
+        )
+    })
+}
+
+fn tactic_from_saved(e: &SavedTacticEntry) -> Tactic {
+    let object = |id: u32| (id != NO_OBJECT && id != 0).then_some(id);
+    Tactic {
+        enabled: e.enabled,
+        target_type: i32::from(e.target),
+        condition: i32::from(e.condition),
+        command: e.command,
+        param: e.command_param,
+        target_object: object(e.target_object),
+        condition_object: object(e.condition_object),
+        item_tag: e.item_tag.clone(),
+        item_resref: e.item_resref.clone(),
+    }
+}
+
+fn saved_from_tactic(t: &Tactic) -> SavedTacticEntry {
+    SavedTacticEntry {
+        target_object: t.target_object.unwrap_or(NO_OBJECT),
+        condition_object: t.condition_object.unwrap_or(NO_OBJECT),
+        enabled: t.enabled,
+        target: t.target_type as u8,
+        condition: t.condition as u16,
+        command: t.command,
+        command_param: t.param,
+        item_tag: t.item_tag.clone(),
+        item_resref: t.item_resref.clone(),
+    }
+}
+
+/// A party member's saved tactics put back, if it has a tactics object (it is in the pool).
+pub fn restore_tactics(world: &mut World, object: u32, saved: &SavedTactics) {
+    let data = TacticsData {
+        enabled: saved.enabled,
+        dirty: saved.dirty,
+        preset_type: saved.preset_type,
+        preset_index: saved.preset_index,
+        entries: saved.entries.iter().map(tactic_from_saved).collect(),
+        presets: saved.preset_list.iter().map(|p| i32::from(*p)).collect(),
+        custom: saved
+            .custom
+            .iter()
+            .map(|l| l.iter().map(tactic_from_saved).collect())
+            .collect(),
+    };
+    if !paragon_script::restore_tactics(world, object, data) {
+        debug!("load: {object} has saved tactics but is not in the pool");
+    }
+}
+
+/// A party member's tactics as a save keeps them; none for a creature that has no tactics object.
+pub fn tactics_of(world: &World, object: u32) -> Option<SavedTactics> {
+    let t = paragon_script::tactics_of(world, object)?;
+    Some(SavedTactics {
+        enabled: t.enabled,
+        dirty: t.dirty,
+        preset_type: t.preset_type,
+        preset_index: t.preset_index,
+        entries: t.entries.iter().map(saved_from_tactic).collect(),
+        preset_list: t.presets.iter().map(|p| *p as u8).collect(),
+        custom: t
+            .custom
+            .iter()
+            .map(|l| l.iter().map(saved_from_tactic).collect())
+            .collect(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use paragon_script::{MOVE_TO_OBJECT, SHEATHING, START_CONVERSATION, USE_OBJECT};
+
+    const AREA: u32 = 77;
+    const FACING: f32 = 33.0;
+
+    /// A command of the script world written and read back is itself (the area and ids aside).
+    fn round_trip(c: CommandData) -> CommandData {
+        command_from_saved(&saved_from_command(&c), AREA, FACING)
+    }
+
+    fn at(position: [f32; 3], facing: f32) -> Location {
+        Location {
+            area: AREA,
+            position,
+            facing,
+        }
+    }
+
+    #[test]
+    fn a_wait_is_the_exes_milliseconds_in_a_save() {
+        let wait = CommandData {
+            kind: WAIT,
+            floats: vec![1.5],
+            ..CommandData::default()
+        };
+        let saved = saved_from_command(&wait);
+        assert_eq!(saved.data.ints, [1500]);
+        assert!(saved.data.floats.is_empty());
+        assert_eq!(round_trip(wait.clone()), wait);
+        // A save of the original: Wait with int 0 = 1000 (a hero's, in every save seen).
+        let original = SavedCommand {
+            kind: 13,
+            data: DataArrays {
+                ints: vec![1000],
+                ..DataArrays::default()
+            },
+            ..SavedCommand::default()
+        };
+        assert_eq!(command_from_saved(&original, AREA, FACING).floats, [1.0]);
+    }
+
+    #[test]
+    fn an_animation_is_read_from_the_exes_ints_and_flag() {
+        // A creature of a real save plays animation 800, 15 loops, play next off, blend on.
+        let original = SavedCommand {
+            kind: 14,
+            data: DataArrays {
+                ints: vec![800, 0, 15, 0, 0, 0, 0, 0],
+                bools: vec![0, 0, 0, 0, 1],
+                ..DataArrays::default()
+            },
+            ..SavedCommand::default()
+        };
+        let c = command_from_saved(&original, AREA, FACING);
+        assert_eq!(c.ints, [800, 15, 1, 1]);
+        let played = CommandData {
+            kind: PLAY_ANIMATION,
+            ints: vec![640, -1, 0, 0],
+            ..CommandData::default()
+        };
+        let saved = saved_from_command(&played);
+        assert_eq!(
+            (saved.data.ints[0], saved.data.ints[2], saved.data.ints[7]),
+            (640, -1, 2)
+        );
+        assert_eq!(round_trip(played.clone()).ints, played.ints);
+    }
+
+    #[test]
+    fn moves_and_jumps_keep_their_places() {
+        let flags = |run: bool| {
+            let mut f = vec![false; 11];
+            f[1] = run;
+            f[10] = true;
+            f
+        };
+        let go = CommandData {
+            kind: MOVE_TO_LOCATION,
+            ints: vec![1],
+            flags: flags(true),
+            location: Some(at([1.0, 2.0, 3.0], 90.0)),
+            ..CommandData::default()
+        };
+        let back = round_trip(go.clone());
+        assert_eq!(
+            (back.ints.clone(), back.flags.clone()),
+            (go.ints.clone(), go.flags.clone())
+        );
+        let l = back.location.expect("a place");
+        assert_eq!((l.area, l.position), (AREA, [1.0, 2.0, 3.0]));
+        assert!((l.facing - 90.0).abs() < 1e-3);
+        let jump = CommandData {
+            kind: JUMP_TO_LOCATION,
+            location: Some(at([4.0, 5.0, 6.0], -45.0)),
+            ..CommandData::default()
+        };
+        let saved = saved_from_command(&jump);
+        assert_eq!(saved.data.objects, [AREA], "a jump's area is its object 0 (0x00670010)");
+        let back = round_trip(jump);
+        assert!(back.objects.is_empty());
+        assert_eq!(back.location.map(|l| l.area), Some(AREA));
+        let points = CommandData {
+            kind: MOVE_TO_POINTS,
+            ints: vec![0, 0, 0, 0, 2, 0, 0],
+            locations: vec![at([1.0, 1.0, 0.0], 0.0), at([2.0, 2.0, 0.0], 0.0)],
+            flags: vec![false; 16],
+            ..CommandData::default()
+        };
+        assert_eq!(saved_from_command(&points).data.vectors.len(), 7);
+        assert_eq!(round_trip(points.clone()).locations, points.locations);
+    }
+
+    #[test]
+    fn a_move_with_no_saved_orientation_keeps_the_creatures_facing() {
+        // Real saves: a party member's move to a location has vector 0 alone.
+        let original = SavedCommand {
+            kind: 20,
+            data: DataArrays {
+                ints: vec![0],
+                floats: vec![1e-6],
+                bools: vec![0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+                vectors: vec![[16.25, 233.3, 31.0]],
+                ..DataArrays::default()
+            },
+            ..SavedCommand::default()
+        };
+        let c = command_from_saved(&original, AREA, FACING);
+        assert_eq!(c.location, Some(at([16.25, 233.3, 31.0], FACING)));
+        assert!(c.flag(paragon_script::FLAG_RUN));
+        assert!(c.flag(12));
+    }
+
+    #[test]
+    fn the_other_constructors_come_back_as_they_went() {
+        for c in [
+            CommandData {
+                kind: TURN,
+                floats: vec![120.0],
+                ..CommandData::default()
+            },
+            CommandData {
+                kind: ATTACK,
+                ints: vec![2],
+                objects: vec![9],
+                ..CommandData::default()
+            },
+            CommandData {
+                kind: USE_ABILITY,
+                ints: vec![30001],
+                floats: vec![1.0, 2.0, 3.0, -1.0],
+                objects: vec![5],
+                strings: vec!["tag".into()],
+                ..CommandData::default()
+            },
+            CommandData {
+                kind: MOVE_TO_OBJECT,
+                floats: vec![2.0, 1.0],
+                objects: vec![4],
+                flags: vec![false, true, false, false, false, true],
+                ..CommandData::default()
+            },
+            CommandData {
+                kind: USE_OBJECT,
+                ints: vec![3],
+                objects: vec![4],
+                ..CommandData::default()
+            },
+            CommandData {
+                kind: START_CONVERSATION,
+                objects: vec![4],
+                strings: vec!["dlg".into()],
+                ..CommandData::default()
+            },
+            CommandData {
+                kind: SHEATHING,
+                ints: vec![1, 1500],
+                ..CommandData::default()
+            },
+            CommandData {
+                kind: FLY,
+                flags: vec![false],
+                is_static: true,
+                location: Some(at([1.0, 0.0, 0.0], 10.0)),
+                ..CommandData::default()
+            },
+        ] {
+            let back = round_trip(c.clone());
+            assert_eq!(back.kind, c.kind);
+            assert_eq!(
+                (&back.ints, &back.objects, &back.strings),
+                (&c.ints, &c.objects, &c.strings)
+            );
+            assert_eq!((back.is_static, &back.flags), (c.is_static, &c.flags));
+            assert_eq!(back.floats.len(), c.floats.len());
+            for (a, b) in back.floats.iter().zip(&c.floats) {
+                assert!((a - b).abs() < 1e-3, "{:?} and {:?}", back.floats, c.floats);
+            }
+        }
+    }
+
+    /// The command under way is put first in the queue, and the saved ids are not kept.
+    #[test]
+    fn a_load_restores_the_command_under_way_and_the_queue() {
+        let mut world = World::default();
+        let hero = world.hero();
+        let wait = |ms: i32| SavedCommand {
+            kind: 13,
+            data: DataArrays {
+                ints: vec![ms],
+                ..DataArrays::default()
+            },
+            ..SavedCommand::default()
+        };
+        restore_commands(&mut world, hero, Some(&wait(500)), &[wait(1000), wait(2000)]);
+        let o = world.get(hero).unwrap();
+        assert!(o.current.is_none(), "begun by the host, from the queue's front");
+        assert_eq!(
+            o.commands.iter().map(|c| c.floats[0]).collect::<Vec<_>>(),
+            [0.5, 1.0, 2.0]
+        );
+        let ids: Vec<u64> = o.commands.iter().map(|c| c.id).collect();
+        assert!(ids.iter().all(|i| *i != 0) && ids[0] != ids[1] && ids[1] != ids[2]);
+        // And back out: the queue is written, the current command is not (none under way yet).
+        let (queued, current) = commands_of(&world, hero);
+        assert_eq!(queued.len(), 3);
+        assert!(current.is_none());
+        assert_eq!(queued[0].data.ints, [500]);
+    }
+
+    #[test]
+    fn tactics_round_trip_through_the_pool() {
+        let mut world = World::default();
+        let hero = world.hero();
+        let entry = |command| SavedTacticEntry {
+            target_object: NO_OBJECT,
+            condition_object: 12,
+            enabled: true,
+            target: 2,
+            condition: 3,
+            command,
+            command_param: 7,
+            item_tag: "potion".into(),
+            item_resref: "gen_im_potion".into(),
+        };
+        let saved = SavedTactics {
+            enabled: false,
+            dirty: false,
+            preset_type: 2,
+            preset_index: 1,
+            entries: vec![entry(5), entry(6), entry(7)],
+            preset_list: vec![4, 9],
+            custom: vec![vec![entry(1)], Vec::new(), Vec::new()],
+        };
+        restore_tactics(&mut world, hero, &saved);
+        assert_eq!(tactics_of(&world, hero), Some(saved.clone()));
+        let data = paragon_script::tactics_of(&world, hero).unwrap();
+        assert_eq!(data.entries[2].condition_object, Some(12));
+        assert_eq!(data.entries[2].target_object, None);
+        assert!(
+            !paragon_script::party_ai(&world, hero),
+            "the table's Enabled is the party AI switch"
+        );
+        // A creature outside the pool has none, and a save's table for it is let go.
+        let stranger = world.add(
+            paragon_script::ObjectType::Creature,
+            "x",
+            "x",
+            paragon_script::OBJECT_INVALID,
+            [0.0; 3],
+        );
+        restore_tactics(&mut world, stranger, &saved);
+        assert_eq!(tactics_of(&world, stranger), None);
+    }
+}

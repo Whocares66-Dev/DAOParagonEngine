@@ -14,8 +14,10 @@
 //! from the struct under the same object ids (0x0068B1B0 -> 0x006882C0), or from its templates when the
 //! tree has none. A save written later holds every area of the tree (capture.rs).
 //!
-//! Not restored yet: the creatures' commands and tactics (core reads them, `daolib_sys::save` does not carry them
-//! yet) and the event queue's engine events; a heroic list and an item's properties are kept as saved, not interpreted.
+//! The creatures', placeables' and triggers' commands and the party's tactics are restored as a saved game's load does
+//! (savecommand.rs; not when an area comes back from the tree), the event queue's script events and the clocks (the world
+//! timer, the time played) too. Not restored: the queue's engine events (no consumer), a command's sub-actions, a heroic
+//! list and an item's properties are kept as saved, not interpreted.
 
 use crate::area::{Area, Placed};
 use bevy::prelude::*;
@@ -50,6 +52,26 @@ impl SaveTree {
             .get(&key)
             .cloned()
             .or_else(|| self.base.as_ref().and_then(|b| b.area(tag)))
+    }
+
+    /// The struct to build an area from when the party enters it. An area of the save loaded comes whole; one left in
+    /// this game comes back without its commands, which the engine restores only on a saved game's load (the common
+    /// object read, 0x00698ED0: DAOLib dev/SAVES.md).
+    pub fn area_for_entry(&self, tag: &str) -> Option<SavedArea> {
+        let key = tag.to_ascii_lowercase();
+        if let Some(mut area) = self.written.get(&key).cloned() {
+            for c in &mut area.creatures {
+                (c.commands, c.current_command) = (Vec::new(), None);
+            }
+            for p in &mut area.placeables {
+                (p.commands, p.current_command) = (Vec::new(), None);
+            }
+            for t in &mut area.triggers {
+                (t.commands, t.current_command) = (Vec::new(), None);
+            }
+            return Some(area);
+        }
+        self.base.as_ref().and_then(|b| b.area(tag))
     }
 
     /// An area's struct written (an area left).
@@ -298,6 +320,11 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
             paragon_script::restore_item(f, id, &item_of(item), Holding::Pack);
         }
     }
+    // Its commands and, for a party member, its tactics (the creature's restore, 0x006BE980, after its stats).
+    crate::savecommand::restore_commands(f.world, id, c.current_command.as_ref(), &c.commands);
+    if let Some(t) = &c.tactics {
+        crate::savecommand::restore_tactics(f.world, id, t);
+    }
     f.world.truncate_queue(queued);
 }
 
@@ -325,6 +352,7 @@ pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
     for item in &p.items {
         paragon_script::restore_item(f, id, &item_of(item), Holding::Pack);
     }
+    crate::savecommand::restore_commands(f.world, id, p.current_command.as_ref(), &p.commands);
     f.world.truncate_queue(queued);
 }
 
@@ -338,6 +366,7 @@ pub fn apply_saved(f: &mut Functions<'_>, id: u32, saved: &SavedObject) {
                 o.active = t.active;
                 set_vars(&mut o.locals, &t.vars);
             }
+            crate::savecommand::restore_commands(f.world, id, t.current_command.as_ref(), &t.commands);
         }
         SavedObject::Waypoint(w) => {
             if let Some(o) = f.world.get_mut(id) {
@@ -367,6 +396,8 @@ pub fn world_from_save(game: &std::path::Path, install: &daolib_sys::Index, save
     let _phase = daolib_sys::profile::phase("world_from_save");
     let mut world = crate::scripting::world_of_campaign(game, install);
     world.now = now;
+    // The world timer and the time played go on from the save's (WorldTimer::Load, 0x00A36010, at the load's step 5).
+    world.set_clocks(save.world_timer.0, save.world_timer.1, f64::from(save.seconds_played));
     crate::character::embed_morph(save.hero.morph.clone());
     let (hero, party) = (world.hero(), world.party());
     world.rekey(hero, save.hero.id);
@@ -542,16 +573,21 @@ pub fn restore_events(world: &mut World, save: &Save) {
         let due_ms = (i64::from(e.day) - i64::from(day)) * DAY_MS + i64::from(e.time) - i64::from(time);
         let mut event = paragon_script::EventData::new(s.kind);
         event.creator = s.creator;
-        event.target = e.target;
+        // The event's own target, apart from the object it is delivered to (a perception event names another).
+        event.target = if s.target == u32::MAX { e.target } else { s.target };
         event.ints = s.data.ints.clone();
         event.floats = s.data.floats.clone();
         event.objects = s.data.objects.clone();
         event.strings = s.data.strings.clone();
-        world.queue(paragon_script::Queued {
-            at: world.now + due_ms.max(0) as f64 / 1000.0,
-            event,
-            script: (!s.script.is_empty()).then(|| s.script.clone()),
-        });
+        let at = world.now + due_ms.max(0) as f64 / 1000.0;
+        world.queue_to(
+            e.target,
+            paragon_script::Queued {
+                at,
+                event,
+                script: (!s.script.is_empty()).then(|| s.script.clone()),
+            },
+        );
         queued += 1;
     }
     if queued + skipped > 0 {
@@ -933,5 +969,29 @@ mod tests {
         save.campaign.creature_time_before_decay = Some(90_000);
         restore_decay(&mut world, &save);
         assert_eq!(world.decay.total_ms, 90_000.0);
+    }
+
+    /// An area left in this game comes back without its commands (the engine restores them only on a saved game's load);
+    /// the tree keeps them whole for the next save.
+    #[test]
+    fn an_area_left_returns_without_its_commands() {
+        let command = daolib_sys::save::SavedCommand {
+            kind: 13,
+            ..Default::default()
+        };
+        let mut tree = SaveTree::default();
+        tree.write(SavedArea {
+            tag: "TST100AR".into(),
+            creatures: vec![SavedCreature {
+                commands: vec![command.clone()],
+                current_command: Some(command.clone()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        let entered = tree.area_for_entry("tst100ar").expect("written");
+        assert!(entered.creatures[0].commands.is_empty() && entered.creatures[0].current_command.is_none());
+        assert_eq!(tree.area("tst100ar").expect("kept").creatures[0].commands.len(), 1);
+        assert!(tree.area_for_entry("other").is_none());
     }
 }

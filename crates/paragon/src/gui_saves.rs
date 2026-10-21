@@ -256,13 +256,7 @@ fn hero_name(world: &ScriptWorld) -> String {
 
 /// The lists made again for the mode and character the screen is in (`RefreshHeroesMessage`, and what the load handler does to
 /// the list as the mode is set).
-pub fn refresh(
-    tree: &crate::gui::SharedTree,
-    world: &ScriptWorld,
-    install: &daolib_sys::Index,
-    talks: &Talks,
-    base: i32,
-) {
+pub fn refresh(tree: &crate::gui::SharedTree, world: &ScriptWorld, install: &daolib_sys::Index, talks: &Talks) {
     let mut t = tree.0.lock().unwrap();
     if t.saves.hero.is_empty() {
         t.saves.hero = hero_name(world);
@@ -290,7 +284,7 @@ pub fn refresh(
                 name: "New Save".into(),
                 slot: -1,
                 class_id,
-                time_played: hms(i64::from(base) + world.0.now as i64),
+                time_played: hms(world.0.play_time() as i64),
                 hero: hero.clone(),
                 own: true,
                 ..Default::default()
@@ -316,7 +310,6 @@ pub fn message(
     install: &daolib_sys::Index,
     talks: &Talks,
     job: &mut SaveJob,
-    base: i32,
 ) -> bool {
     let (name, args) = message.split_once(' ').unwrap_or((message, ""));
     let n: Vec<i32> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();
@@ -328,9 +321,9 @@ pub fn message(
                 t.saves.mode = n.first().copied().unwrap_or(0);
                 t.saves.hero = hero_name(world);
             }
-            refresh(tree, world, install, talks, base);
+            refresh(tree, world, install, talks);
         }
-        "SaveLoad.RefreshHeroes" => refresh(tree, world, install, talks, base),
+        "SaveLoad.RefreshHeroes" => refresh(tree, world, install, talks),
         "SaveLoad.SelectHero" => {
             {
                 let mut t = tree.0.lock().unwrap();
@@ -342,7 +335,7 @@ pub fn message(
                     t.saves.hero = h.name.clone();
                 }
             }
-            refresh(tree, world, install, talks, base);
+            refresh(tree, world, install, talks);
         }
         // `<slot> <kind>`: the save the entry stands for.
         "SaveLoad.LoadGame" => {
@@ -411,9 +404,6 @@ pub fn run_jobs(world: &mut World) {
                     let script = world.resource::<ScriptWorld>();
                     let w = &script.0;
                     let h = w.hero();
-                    let base = world
-                        .get_resource::<crate::savegame::LoadedGame>()
-                        .map_or(0, |l| l.save.seconds_played);
                     (
                         hero_name(script),
                         world
@@ -425,7 +415,7 @@ pub fn run_jobs(world: &mut World) {
                             .clone(),
                         paragon_script::property(w, h, 27, 1) as i32,
                         paragon_script::property(w, h, 15, 1) as i32,
-                        base + w.now as i32,
+                        w.play_time() as i32,
                     )
                 };
                 let meta = OwnMeta {
@@ -462,10 +452,7 @@ fn refresh_world(world: &mut World) {
     let tree = world.resource::<crate::gui::SharedTree>().clone();
     let install = world.resource::<crate::level::Install>().0.clone();
     let talks = world.resource::<Talks>().clone();
-    let base = world
-        .get_resource::<crate::savegame::LoadedGame>()
-        .map_or(0, |l| l.save.seconds_played);
-    refresh(&tree, world.resource::<ScriptWorld>(), &install, &talks, base);
+    refresh(&tree, world.resource::<ScriptWorld>(), &install, &talks);
 }
 
 /// Every screen let go (a save or a load has begun: the game goes on without them).

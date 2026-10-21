@@ -344,6 +344,26 @@ impl World {
         }
     }
 
+    /// A saved game's load puts an object's saved commands back (the common object read, 0x00698ED0, only on a saved
+    /// game's load: DAOLib dev/SAVES.md): the command under way first, then the queue, each with a new id (the saved id
+    /// is never read: 0x00744DF0) and none started. The restore itself is not read (0x007468C0, 0x00747100), so a
+    /// command that was under way begins again from its start (`start_next`), its sub-actions' progress not kept. The
+    /// object's own queue is replaced; false for no such object.
+    pub fn restore_commands(&mut self, object: u32, commands: Vec<CommandData>) -> bool {
+        let ids: Vec<u64> = commands.iter().map(|_| self.next_command_id()).collect();
+        let Some(o) = self.get_mut(object) else { return false };
+        o.current = None;
+        o.commands = commands
+            .into_iter()
+            .zip(ids)
+            .map(|(mut c, id)| {
+                c.id = id;
+                c
+            })
+            .collect();
+        true
+    }
+
     /// Whether an object is doing nothing and has nothing queued.
     pub fn idle(&self, object: u32) -> bool {
         self.get(object)
@@ -1779,5 +1799,30 @@ mod tests {
             steps([640, 1, 1, 1], &length),
             (vec![(Some(640), 1.0), (None, 0.0)], INVALID_DATA, None)
         );
+    }
+
+    /// A saved game's load puts the commands back as a queue with new ids, none begun: the host's first step takes the
+    /// front, the command that was under way.
+    #[test]
+    fn restored_commands_are_a_queue_with_new_ids() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let wait = |seconds: f32| CommandData {
+            kind: WAIT,
+            floats: vec![seconds],
+            id: 999,
+            ..CommandData::default()
+        };
+        w.add_command(c, wait(9.0));
+        assert!(w.restore_commands(c, vec![wait(1.0), wait(2.0)]));
+        let o = w.get(c).unwrap();
+        assert!(o.current.is_none());
+        let ids: Vec<u64> = o.commands.iter().map(|q| q.id).collect();
+        assert_eq!(o.commands.iter().map(|q| q.floats[0]).collect::<Vec<_>>(), [1.0, 2.0]);
+        assert!(ids.iter().all(|&i| i != 999 && i != 0) && ids[0] != ids[1]);
+        let first = w.start_next(c).cloned().expect("the front begins");
+        assert_eq!(first.floats, [1.0]);
+        assert_eq!(w.get(c).unwrap().commands.len(), 1);
+        assert!(!w.restore_commands(OBJECT_INVALID, Vec::new()));
     }
 }

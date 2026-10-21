@@ -30,7 +30,7 @@ The large pieces between Paragon and the game, as of 2026-10-19, in the order th
 |---|---|---|
 | The interface (Scaleform movies): inventory and equipping, character sheet, level-up, quickbar, journal, codex, map, world map, main menu, options, the loading screens | #19, #73 | the game's movies on Ruffle (our fork for inline images, b402955): the HUD, quickbar, inventory, character record and level-up (c14bdca, 8dc9bf4); the loading screens being ported; not yet the journal, codex, map, world map, stores, tactics, options, the save and load screens |
 | Character creation's screens | #17 | made from PARAGON_NEW_GAME as the game makes it |
-| Saving and loading, the original game's saves imported | #20 | the original's saves load (af56373), Paragon's own are written and loaded (b7af59b), areas keep their state across transitions in one save tree (50da3cb, 0697c48); not yet commands, tactics and the event queue restored, the clock after a load, the original's format written, add-in content |
+| Saving and loading, the original game's saves imported | #20 | the original's saves load (af56373), Paragon's own are written and loaded (b7af59b), areas keep their state across transitions in one save tree (50da3cb, 0697c48); commands (the one under way is begun again from its start, its sub-actions' progress is not kept), tactics, the event queue's script events and the clocks (the world timer, the time played) restored as a saved game's load does, and carried through Paragon's own saves; not yet the original's format written, the world timer's day length (the day is kept as saved, not advanced), add-in content |
 
 ## After the origin
 
