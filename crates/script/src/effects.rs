@@ -77,6 +77,9 @@ const TYPE_AOE: i32 = 5;
 const TYPE_MODIFY_PROPERTY: i32 = 1012;
 const TYPE_DAMAGE: i32 = 1013;
 const TYPE_IMPACT: i32 = 1024;
+const TYPE_KNOCKDOWN: i32 = 1014;
+/// The seconds a knockdown applied INSTANT is kept for (see `hold_effect`).
+const INSTANT_KNOCKDOWN_SECONDS: f32 = 7.0 / 6.0;
 const TYPE_DECREASE_PROPERTY: i32 = 1058;
 
 /// effect_modify_property_h's `EFFECT_MODIFY_PROPERTY_ATTRIBUTE_ALL`: the six attributes, 1 to 6.
@@ -448,6 +451,18 @@ impl Functions<'_> {
             let row = e.ints.first().copied().unwrap_or(0);
             put(&mut e.engine.ints, 2, 0, row);
             put(&mut e.objects, 0, OBJECT_INVALID, target);
+        }
+        if e.duration_type == DURATION_INSTANT && e.kind == TYPE_KNOCKDOWN {
+            // effects.gda's knockdown row has AllowInstant 0 and AllowTemp 1, and a knockdown applied INSTANT (the bear's slam,
+            // monster_singletarget.nss) stays on its target as a TEMPORARY effect: read on the Harrowing's demon in Eluvian
+            // (2026-10-21, paragon-agent-2's helper): KNOCKDOWN, TEMPORARY, 1.166 s, ability 90019, the demon held by
+            // ExecuteEffect for the fall and the get-up (about 4 s). The duration is the script's when it gave one, else that
+            // 7/6 s, the demon's fall clip (the humanoid's 148 is 1.37 s: inferred the same rule). Dropped as instant, the
+            // slam's knockdown never held anyone, and the bear lost the demon's turns it takes in the game.
+            e.duration_type = DURATION_TEMPORARY;
+            if e.duration <= 0.0 {
+                e.duration = INSTANT_KNOCKDOWN_SECONDS;
+            }
         }
         if e.duration_type == DURATION_TEMPORARY {
             e.ends = Some(now + f64::from(e.duration));
@@ -1884,6 +1899,21 @@ mod tests {
         let c = world.add(ObjectType::Creature, "c", "c", world.module(), [0.0; 3]);
         world.get_mut(c).unwrap().script = script.into();
         c
+    }
+
+    #[test]
+    fn an_instant_knockdown_is_kept_as_a_temporary_one() {
+        // The bear's slam applies EffectKnockdown INSTANT; the game keeps it 7/6 s (Eluvian, the Harrowing's demon).
+        let mut world = World::default();
+        let keeper = creature(&mut world, "keeper");
+        apply(&mut world, keeper, keeper, TYPE_KNOCKDOWN, DURATION_INSTANT, 0.0);
+        let held = &world.get(keeper).unwrap().effects;
+        assert_eq!(held.len(), 1);
+        assert_eq!(held[0].duration_type, DURATION_TEMPORARY);
+        assert!(held[0].ends.is_some_and(|t| (t - world.now - 7.0 / 6.0).abs() < 1e-6));
+        // The damage effect stays instant, never kept.
+        apply(&mut world, keeper, keeper, TYPE_DAMAGE, DURATION_INSTANT, 0.0);
+        assert_eq!(world.get(keeper).unwrap().effects.len(), 1);
     }
 
     #[test]
