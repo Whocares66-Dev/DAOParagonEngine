@@ -4306,7 +4306,9 @@ impl Abilities<'_> {
             command.ints, command.floats
         ));
         let checked = self.with(|f| {
-            let row = paragon_script::can_use(f, object, ability)?;
+            let mut row = paragon_script::can_use(f, object, ability)?;
+            // An archer's shot (Flags bit 0) flies the weapon's projectile, any other its own (0x006B71B8).
+            row.projectile = paragon_script::ability_projectile(f, object, &row);
             // The engine's target test (0x00742E00) for a target given: a neutral one is no hostile ability's, and the
             // command ends at once with no mana spent. A command with no target is left to ability_core, as before.
             if target != paragon_script::OBJECT_INVALID

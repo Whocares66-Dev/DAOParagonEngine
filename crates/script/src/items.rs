@@ -293,6 +293,10 @@ const STORED_FOR: &str = "stored_for";
 const STORED_SLOT: &str = "stored_slot";
 const STORED_SET: &str = "stored_set";
 
+/// An ammunition item the default-ammo step made (as opposed to one the creature was given): destroyed, not packed,
+/// when it leaves its slot.
+const MADE_AMMO: &str = "made_ammo";
+
 /// SetMaxInventorySize's bounds (0x007CA4F0).
 const MAX_INVENTORY: i32 = 125;
 
@@ -368,29 +372,89 @@ impl Functions<'_> {
             .then(|| self.base_float(main, "Range").unwrap_or(0.0).min(RANGED_CAP))
     }
 
-    /// The prj_base row of the projectile a creature's ranged attack shoots: the main hand's item's own
-    /// `PROJECTILE_OVERRIDE` local where it sets one, else bitm_base's `Projectile` of its base item, else that of the
-    /// base item its `Ammo` names (DAOLib dev/ABILITIES.md, "Projectiles": a weapon's projectile is the base item's, or
-    /// the weapon's local override). Every bow and staff of the core table has `Projectile` 0 and its ammunition's row
-    /// the projectile: a bow's Ammo 27 "Ammunition - Arrow" is row 1 Arrow, a staff's 101 is row 6 Mage Base Attack, as
-    /// the game's flying sounds say (Eluvian's `eluvian.sound.played`, 2026-10-21: `arrow/movement/arrow_proj` from a
-    /// bandit's longbow, `combat/fxa_staff_gen_p_n` from a staff); the order of the three is inferred. None for a melee
-    /// weapon or an empty hand.
+    /// The prj_base row of the projectile a creature's weapon shoots (`0x006B6FF1..0x006B709B`, DAOLib dev/COMBAT.md "A
+    /// shot's projectile"): bitm_base's `Projectile` of the base item of the item in RANGEDAMMO (slot 2) of the
+    /// active set, replaced by the main hand's local `PROJECTILE_OVERRIDE` where that is not 0, and read only where
+    /// there is an ammunition item. The weapon's own `Projectile` is never read. None for no ammunition or a row of 0
+    /// (the shot goes straight to its impact). The slot is the engine's own to fill ([`Self::default_ammo`]).
     pub(crate) fn weapon_projectile(&self, creature: u32) -> Option<i32> {
-        let main = in_slot(self.world, creature, SLOT_MAIN, active_set(self.world, creature))?;
-        let local = self
-            .world
-            .get(main)
+        let set = active_set(self.world, creature);
+        let ammo = in_slot(self.world, creature, SLOT_RANGEDAMMO, set)?;
+        let mut row = self.base_column(ammo, "Projectile").unwrap_or(0);
+        let local = in_slot(self.world, creature, SLOT_MAIN, set)
+            .and_then(|main| self.world.get(main))
             .and_then(|o| o.locals.ints.get("PROJECTILE_OVERRIDE").copied())
-            .filter(|p| *p > 0);
-        local
-            .or_else(|| self.base_column(main, "Projectile").filter(|p| *p > 0))
-            .or_else(|| {
-                let ammo = self.base_column(main, "Ammo").filter(|a| *a > 0)?;
-                self.data?
-                    .m2da_int(BITM_BASE, "Projectile", ammo, "")
-                    .filter(|p| *p > 0)
-            })
+            .unwrap_or(0);
+        if local != 0 {
+            row = local;
+        }
+        (row > 0).then_some(row)
+    }
+
+    /// The effect row attached to a weapon's projectile (+0x4AC): the ammunition item's local `ITEM_CRUST` (well-known
+    /// variable 10), 0 for none.
+    pub(crate) fn weapon_projectile_crust(&self, creature: u32) -> i32 {
+        in_slot(self.world, creature, SLOT_RANGEDAMMO, active_set(self.world, creature))
+            .and_then(|ammo| self.world.get(ammo))
+            .and_then(|o| o.locals.ints.get("ITEM_CRUST").copied())
+            .unwrap_or(0)
+    }
+
+    /// The projectile row of an ability's launch: a weapon's (an archer's shot, `abi_base` `Flags` bit 0,
+    /// `0x006B71B8`) or the ability's own `Projectile` (`ability.projectile`), 0 for none.
+    pub(crate) fn ability_projectile(&self, caster: u32, ability: &crate::ability::AbilityRow) -> i32 {
+        if ability.flags & 1 != 0 {
+            self.weapon_projectile(caster).unwrap_or(0)
+        } else {
+            ability.projectile
+        }
+    }
+
+    /// The engine's default-ammo step (`0x006A6810`, DAOLib dev/COMBAT.md): where a weapon set's RANGEDAMMO is empty
+    /// and its main hand's `Ammo` is not 0, an item of that base item (`0x006A0750`) is made and equipped there. Run
+    /// when a main hand is equipped and when a weapon set is switched to (its caller is not read: inferred from the
+    /// wield, `0x006A6640`, which the equip calls). Ammunition already there that is not the weapon's is cleared first
+    /// (ITEMS.md "an equipped ammo item must match the weapon's Ammo").
+    pub(crate) fn default_ammo(&mut self, creature: u32, set: i32) {
+        let set = if set < 0 { active_set(self.world, creature) } else { set };
+        let Some(main) = in_slot(self.world, creature, SLOT_MAIN, set) else {
+            return;
+        };
+        let want = self.base_column(main, "Ammo").unwrap_or(0);
+        if let Some(ammo) = in_slot(self.world, creature, SLOT_RANGEDAMMO, set) {
+            if self.item(ammo).is_some_and(|i| i.base_item == want) {
+                return;
+            }
+            self.drop_ammo(ammo);
+        }
+        if want <= 0 {
+            return;
+        }
+        let id = self.world.add(ObjectType::Item, "", "", OBJECT_INVALID, [0.0; 3]);
+        let template = ItemTemplate {
+            base_item: want,
+            stack: 1,
+            ability: -1,
+            ..ItemTemplate::default()
+        };
+        if let Some(o) = self.world.get_mut(id) {
+            o.item = Some(ItemData::of(&template));
+            o.state.insert(MADE_AMMO, 1);
+        }
+        if !self.equip(creature, id, SLOT_RANGEDAMMO, set) {
+            self.remove_and_destroy(id);
+        }
+    }
+
+    /// An ammunition item taken out of its slot: the engine's own made one is destroyed, a player's goes to the pack.
+    fn drop_ammo(&mut self, ammo: u32) {
+        let made = self.world.get(ammo).is_some_and(|o| o.state.contains_key(MADE_AMMO));
+        if made {
+            self.unequip(ammo);
+            self.remove_and_destroy(ammo);
+        } else {
+            self.unequip(ammo);
+        }
     }
 
     /// bitm_base's PiercingType of the base item in a creature's main hand (1 blade, 2 blunt: the deathblow's weapon key,
@@ -774,7 +838,7 @@ impl Functions<'_> {
             && slot != SLOT_RANGEDAMMO
             && let Some(ammo) = in_slot(self.world, creature, SLOT_RANGEDAMMO, set)
         {
-            self.unequip(ammo);
+            self.drop_ammo(ammo);
         }
         // Ammunition the main hand does not shoot clears the hands (read in outline).
         if kind == TYPE_AMMO {
@@ -808,6 +872,9 @@ impl Functions<'_> {
         if in_active {
             self.add_stats(creature, item);
             self.equip_event(EVENT_EQUIP, creature, item, slot);
+        }
+        if slot == SLOT_MAIN {
+            self.default_ammo(creature, set);
         }
         true
     }
@@ -867,6 +934,7 @@ impl Functions<'_> {
             }
             self.add_stats(creature, item);
         }
+        self.default_ammo(creature, next);
         // The switch's equips and unequips come through the creature's handlers (inferred,
         // lib-agent-2-scalepass.md), which work out its weapon condition again.
         self.weapons_changed(creature);
@@ -1845,13 +1913,17 @@ mod tests {
             let mut int = |table, column: &str, row, v| _ = t.ints.insert((table, column.to_ascii_lowercase(), row), v);
             // bitm_base: EquippableSlots, Type, StackSize, Ammo.
             for (base, slots, kind, stack, ammo) in [
-                (38, 16, 4, 1, 0), // clothing
-                (1, 64, 4, 1, 0),  // light boots
-                (2, 3, 2, 1, 0),   // longsword
-                (5, 1, 2, 1, 0),   // greatsword
-                (6, 2, 3, 1, 0),   // kite shield
-                (19, 1, 6, 1, 27), // shortbow
-                (27, 4, 7, 99, 0), // arrows
+                (38, 16, 4, 1, 0),  // clothing
+                (1, 64, 4, 1, 0),   // light boots
+                (2, 3, 2, 1, 0),    // longsword
+                (5, 1, 2, 1, 0),    // greatsword
+                (6, 2, 3, 1, 0),    // kite shield
+                (19, 1, 6, 1, 27),  // shortbow
+                (27, 4, 7, 99, 0),  // arrows
+                (20, 1, 6, 1, 28),  // crossbow
+                (28, 4, 7, 99, 0),  // bolts
+                (21, 1, 5, 1, 101), // staff
+                (101, 4, 7, 1, 0),  // the staff's bolt
             ] {
                 int(BITM_BASE, "EquippableSlots", base, slots);
                 int(BITM_BASE, "Type", base, kind);
@@ -1861,6 +1933,10 @@ mod tests {
             // bitm_base: WeaponWield (a longsword 2, a greatsword 3), BaseDamage.
             // A bow's projectile is its ammunition's (the core table's bows have none of their own).
             int(BITM_BASE, "Projectile", 27, 1);
+            int(BITM_BASE, "Projectile", 28, 2);
+            int(BITM_BASE, "Projectile", 101, 6);
+            // A bow's own Projectile is never read (the engine's is the ammunition's).
+            int(BITM_BASE, "Projectile", 19, 9);
             int(BITM_BASE, "WeaponWield", 2, 2);
             int(BITM_BASE, "WeaponWield", 5, 3);
             int(BITM_BASE, "BaseDamage", 2, 7);
@@ -2535,7 +2611,57 @@ mod tests {
             f.weapon_projectile(c)
         };
         assert_eq!(projectile(&mut w), Some(1));
-        // The weapon's own PROJECTILE_OVERRIDE before its base item's.
+        equip(&mut w, great, 0);
+        assert_eq!(projectile(&mut w), None);
+        assert_eq!(range(&mut w), None);
+        equip(&mut w, bow, 0);
+        // Not a combat_humanoid (a dragon's tree): none, whatever it holds.
+        equip(&mut w, great, 0);
+        assert_eq!(style(&mut w), [I(3)]);
+        w.get_mut(c).unwrap().appearance = 4;
+        assert_eq!(style(&mut w), [I(0)]);
+    }
+
+    #[test]
+    fn the_ammunition_slot_is_the_engines_and_gives_the_projectile() {
+        let data = Tables::new();
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let make = |w: &mut World, base: i32| {
+            let id = w.add(ObjectType::Item, "i", "i", OBJECT_INVALID, [0.0; 3]);
+            let t = ItemTemplate {
+                base_item: base,
+                stack: 1,
+                ..ItemTemplate::default()
+            };
+            w.get_mut(id).unwrap().item = Some(ItemData::of(&t));
+            id
+        };
+        let projectile = |w: &mut World| {
+            let mut f = Functions::new(w);
+            f.data = Some(&data);
+            f.weapon_projectile(c)
+        };
+        let equip = |w: &mut World, item, slot| {
+            let mut f = Functions::new(w);
+            f.data = Some(&data);
+            f.equip(c, item, slot, -1)
+        };
+        let ammo_base = |w: &World| {
+            w.get(c)
+                .unwrap()
+                .equipped
+                .get(&SLOT_RANGEDAMMO)
+                .map(|i| w.get(*i).unwrap().item.as_ref().unwrap().base_item)
+        };
+        // No ammunition and no weapon: no projectile.
+        assert_eq!(projectile(&mut w), None);
+        // A bow equipped fills slot 2 with its Ammo's base item, and its row is that item's, not the bow's own 9.
+        let bow = make(&mut w, 19);
+        assert!(equip(&mut w, bow, SLOT_MAIN));
+        assert_eq!(ammo_base(&w), Some(27));
+        assert_eq!(projectile(&mut w), Some(1));
+        // The override wins, and only the main hand's.
         w.get_mut(bow)
             .unwrap()
             .locals
@@ -2547,15 +2673,82 @@ mod tests {
             .locals
             .ints
             .insert("PROJECTILE_OVERRIDE".into(), 0);
-        equip(&mut w, great, 0);
+        assert_eq!(projectile(&mut w), Some(1));
+        // The ammunition's ITEM_CRUST.
+        let ammo = w.get(c).unwrap().equipped[&SLOT_RANGEDAMMO];
+        w.get_mut(ammo).unwrap().locals.ints.insert("ITEM_CRUST".into(), 12);
+        let crust = |w: &mut World| {
+            let mut f = Functions::new(w);
+            f.data = Some(&data);
+            f.weapon_projectile_crust(c)
+        };
+        assert_eq!(crust(&mut w), 12);
+        // No ammunition item, no projectile, whatever the override says.
+        w.get_mut(bow)
+            .unwrap()
+            .locals
+            .ints
+            .insert("PROJECTILE_OVERRIDE".into(), 3);
+        {
+            let mut f = Functions::new(&mut w);
+            f.data = Some(&data);
+            f.unequip(ammo);
+        }
         assert_eq!(projectile(&mut w), None);
-        assert_eq!(range(&mut w), None);
-        equip(&mut w, bow, 0);
-        // Not a combat_humanoid (a dragon's tree): none, whatever it holds.
-        equip(&mut w, great, 0);
-        assert_eq!(style(&mut w), [I(3)]);
-        w.get_mut(c).unwrap().appearance = 4;
-        assert_eq!(style(&mut w), [I(0)]);
+        w.get_mut(bow)
+            .unwrap()
+            .locals
+            .ints
+            .insert("PROJECTILE_OVERRIDE".into(), 0);
+        // A crossbow takes the same path; the bow's arrows do not stay.
+        let crossbow = make(&mut w, 20);
+        assert!(equip(&mut w, crossbow, SLOT_MAIN));
+        assert_eq!(ammo_base(&w), Some(28));
+        assert_eq!(projectile(&mut w), Some(2));
+        // A staff's ammunition is its own, and a melee weapon clears it (the made item is destroyed).
+        let staff = make(&mut w, 21);
+        assert!(equip(&mut w, staff, SLOT_MAIN));
+        assert_eq!(ammo_base(&w), Some(101));
+        assert_eq!(projectile(&mut w), Some(6));
+        let sword = make(&mut w, 2);
+        assert!(equip(&mut w, sword, SLOT_MAIN));
+        assert_eq!(ammo_base(&w), None);
+        assert_eq!(projectile(&mut w), None);
+        // A weapon set's switch fills the new set's slot.
+        let bow2 = make(&mut w, 19);
+        assert!(equip_in_set(&mut w, &data, c, bow2, 1));
+        {
+            let mut f = Functions::new(&mut w);
+            f.data = Some(&data);
+            f.switch_weapon_set(c, 1);
+        }
+        assert_eq!(ammo_base(&w), Some(27));
+        assert_eq!(projectile(&mut w), Some(1));
+        // An ability with Flags bit 0 flies the weapon's projectile, another its own.
+        let row = |flags, projectile| crate::ability::AbilityRow {
+            id: 1,
+            ability_type: 1,
+            cost: 0.0,
+            target_type: 0,
+            range: 1,
+            speed: 0,
+            conjure_anim: 0,
+            cast_anim: 0,
+            projectile,
+            conjure_vfx: 0,
+            crust: 0,
+            flags,
+        };
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        assert_eq!(f.ability_projectile(c, &row(1, 5)), 1);
+        assert_eq!(f.ability_projectile(c, &row(0, 5)), 5);
+    }
+
+    fn equip_in_set(w: &mut World, data: &Tables, c: u32, item: u32, set: i32) -> bool {
+        let mut f = Functions::new(w);
+        f.data = Some(data);
+        f.equip(c, item, SLOT_MAIN, set)
     }
 
     #[test]

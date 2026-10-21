@@ -144,7 +144,7 @@ pub fn in_ranged_reach(f: &Functions<'_>, attacker: u32, target: u32, range: f32
 }
 
 /// How long a ranged attack's projectile flies from the shooter to the target: prj_base's flight of the weapon's
-/// projectile (`Flight`, ability.rs) over the distance on the ground; 0 where the weapon has no projectile row or no
+/// projectile (`Flight`, ability.rs; the ammunition's row) over the distance on the ground; 0 where the weapon has no projectile row or no
 /// tables are at hand. The engine's own shot is a projectile object (`0x007E87C0` makes the impact), so the blow lands
 /// after the flight, not at the launch (side by side with the game, 2026-10-21: an arrow's impact about 0.1 s after
 /// the launch event).
@@ -158,11 +158,22 @@ pub fn ranged_flight_seconds(f: &Functions<'_>, attacker: u32, target: u32) -> f
         .map_or(0.0, |flight| flight.seconds_to(d))
 }
 
-/// The prj_base row of the projectile a creature's ranged attack shoots (bitm_base's `Projectile` of the main hand's base
-/// item); none for a melee weapon or an empty hand. Its sounds are the row's: `SoundFlying` in flight, `SoundMatType` at
-/// the impact (DAOLib dev/EFFECTS.md, "prj_base").
+/// The prj_base row of the projectile a creature's ranged attack shoots: bitm_base's `Projectile` of the ammunition
+/// item's base item (the engine fills the slot itself, items.rs `default_ammo`), the main hand's `PROJECTILE_OVERRIDE`
+/// replacing it; none without ammunition. Its sounds are the row's: `SoundFlying` in flight, `SoundMatType` at the impact
+/// (DAOLib dev/EFFECTS.md, "prj_base"; dev/COMBAT.md, "A shot's projectile").
 pub fn ranged_projectile(f: &Functions<'_>, attacker: u32) -> Option<i32> {
     f.weapon_projectile(attacker)
+}
+
+/// The effect row attached to a ranged attack's projectile: the ammunition item's `ITEM_CRUST` local, 0 for none.
+pub fn ranged_projectile_crust(f: &Functions<'_>, attacker: u32) -> i32 {
+    f.weapon_projectile_crust(attacker)
+}
+
+/// The prj_base row an ability launches: the weapon's (as an attack's) where its `Flags` bit 0 is set, else its own.
+pub fn ability_projectile(f: &Functions<'_>, caster: u32, ability: &crate::ability::AbilityRow) -> i32 {
+    f.ability_projectile(caster, ability)
 }
 
 /// Both personal spaces, the least distance of a ranged approach (a target that is not a creature has none).
