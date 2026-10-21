@@ -1665,8 +1665,54 @@ impl Plugin for ScriptPlugin {
                     move_weapons,
                     additive_animations,
                     trace_clips.run_if(|| std::env::var_os("PARAGON_ANIM_TRACE").is_some()),
+                    fade_corpses,
                 ),
             );
+    }
+}
+
+/// A figure's mesh while its corpse fades (`fade_corpses`): its enhanced material made its own.
+#[derive(Component)]
+struct Fading;
+
+/// A decaying corpse's fade (decay.rs, the creature's alpha at +0x190, 1 to 0 over its last 2 s): drawn as the game's
+/// mml_fOpacityMultiplier over its character materials, which blend while it is below 1 (the corpse is destroyed when
+/// the fade ends, so nothing is put back). The vanilla path's character materials are the figure's own (level.rs makes
+/// one per part); the enhanced path's are shared by key, so a fading mesh is given its own copy first.
+fn fade_corpses(
+    mut commands: Commands,
+    world: Res<ScriptWorld>,
+    creatures: Query<(Entity, &ScriptObject)>,
+    children: Query<&Children>,
+    mut meshes: Query<(&mut crate::render_path::PathMaterials, Has<Fading>)>,
+    mut characters: ResMut<Assets<crate::material::DaoCharacter>>,
+    mut standard: ResMut<Assets<StandardMaterial>>,
+) {
+    for (entity, object) in &creatures {
+        let Some(alpha) = world.0.get(object.0).and_then(|o| o.creature.decay.fade) else {
+            continue;
+        };
+        for part in children.iter_descendants(entity) {
+            let Ok((mut materials, fading)) = meshes.get_mut(part) else {
+                continue;
+            };
+            if let crate::render_path::Vanilla::Character(handle) = &materials.vanilla
+                && let Some(mut m) = characters.get_mut(handle)
+            {
+                m.params.misc.x = alpha;
+                m.alpha_mode = AlphaMode::Blend;
+            }
+            if !fading {
+                if let Some(own) = standard.get(&materials.enhanced).cloned() {
+                    materials.enhanced = standard.add(own);
+                }
+                commands.entity(part).insert(Fading);
+            }
+            if let Some(mut m) = standard.get_mut(&materials.enhanced) {
+                m.base_color.set_alpha(alpha);
+                m.alpha_mode = AlphaMode::Blend;
+            }
+        }
     }
 }
 
