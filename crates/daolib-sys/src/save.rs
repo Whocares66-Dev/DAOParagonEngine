@@ -1,14 +1,469 @@
 //! A saved game of the original, read (DAOLib dev/SAVES.md; issue #20): `<name>.das`, GFF4 of type
-//! SAVE, walked through the shim's struct-by-struct access to core's generic GFF4 reader. A
-//! stopgap for the typed reader core does not have yet (DAOLib dev/PARAGON_SAVES.md asks for it):
-//! it copies the file's values into plain Rust, and is to be swapped for core's.
+//! SAVE, read by core's typed reader (`dao::core::savegame::Read`, DAOLib #202) through the shim's views
+//! (`dl_save_*` in daolib_shim.h). The plain Rust structs here are Paragon's model of a save, the one its
+//! own JSON saves (capture.rs) share: the views are copied into them, so that what core read is the one
+//! source of what a save holds.
 //!
-//! Read 2026-10-19 against saves of the profile (a Dalish start at level 1, a level 27 hero with a
-//! dog in the Stone Prisoner's tower): the shapes and labels are `tools/gff4.py --dump`'s.
+//! A field the save lacks is core's `Opt`, none, which means the object's template's value; the model takes
+//! the field's zero (or a stated default) for it, as it did before core's reader. A creature's stats are
+//! none (`has_stats` false) for a template whose Combatant flag is set: the writer saves combatants' stats
+//! only, so none means the template keeps its stats, not that the creature was never active.
 
-use crate::save_labels as l;
-use crate::{Gff4, Gff4Node, Result};
+use crate::{Result, last_error};
+use std::ffi::{CStr, c_char, c_void};
 use std::path::Path;
+
+/// The shim's views of a saved game (`dl_sv_*` in daolib_shim.h), laid out as C has them.
+#[allow(non_camel_case_types)]
+mod sys {
+    use super::{c_char, c_void};
+
+    #[repr(C)]
+    pub struct dl_sv_var {
+        pub name: *const c_char,
+        pub kind: i32,
+        pub int_value: i32,
+        pub float_value: f32,
+        pub object_value: u32,
+        pub text: *const c_char,
+    }
+
+    #[repr(C)]
+    pub struct dl_sv_data {
+        pub ints: *const i32,
+        pub int_count: u32,
+        pub floats: *const f32,
+        pub float_count: u32,
+        pub bools: *const u8,
+        pub bool_count: u32,
+        pub objects: *const u32,
+        pub object_count: u32,
+        pub strings: *const *const c_char,
+        pub string_count: u32,
+        pub vectors: *const f32,
+        pub vector_count: u32,
+    }
+
+    #[repr(C)]
+    pub struct dl_sv_effect {
+        pub id: i32,
+        pub kind: i32,
+        pub duration_type: i32,
+        pub duration: i32,
+        pub time_index: i32,
+        pub animation: i32,
+        pub priority: i32,
+        pub creator: u32,
+        pub ability: i32,
+        pub flags: i32,
+        pub engine: dl_sv_data,
+        pub data: dl_sv_data,
+    }
+
+    #[repr(C)]
+    pub struct dl_sv_item {
+        pub id: u32,
+        pub template_resref: *const c_char,
+        pub tag: *const c_char,
+        pub position: [f32; 3],
+        pub cost: i32,
+        pub base_cost: i32,
+        pub stack: i32,
+        pub ability: i32,
+        pub properties: *const i32,
+        pub property_count: u32,
+        pub powers: *const i32,
+        pub power_count: u32,
+        pub property_effects: *const i32,
+        pub property_effect_count: u32,
+        pub subitems: *const *const c_char,
+        pub subitem_count: u32,
+        pub crafting_recipe: i32,
+        pub droppable: u8,
+        pub damaged: u8,
+        pub irremovable: u8,
+        pub indestructible: u8,
+        pub stealable: u8,
+        pub infinite: u8,
+        pub plot: u8,
+        pub material: i32,
+        pub vars: *const dl_sv_var,
+        pub var_count: u32,
+        pub effects: *const dl_sv_effect,
+        pub effect_count: u32,
+    }
+
+    #[repr(C)]
+    pub struct dl_sv_stat {
+        pub property: i32,
+        pub base: f32,
+        pub modifier: f32,
+        pub has_current: i32,
+        pub current: f32,
+    }
+
+    #[repr(C)]
+    pub struct dl_sv_quickslot {
+        pub ability: i32,
+        pub item_tag: *const c_char,
+        pub template_resref: *const c_char,
+        pub number: i32,
+    }
+
+    #[repr(C)]
+    pub struct dl_sv_creature {
+        pub plot_giver: u8,
+        pub id: u32,
+        pub template_resref: *const c_char,
+        pub tag: *const c_char,
+        pub position: [f32; 3],
+        pub orientation: [f32; 4],
+        pub active: u8,
+        pub party_member: u8,
+        pub event_script: *const c_char,
+        pub has_name_strref: i32,
+        pub name_strref: u32,
+        pub name: *const c_char,
+        pub immortal: u8,
+        pub plot: u8,
+        pub group: i32,
+        pub team: i32,
+        pub race: i32,
+        pub rank: i32,
+        pub importance: i32,
+        pub no_perm_death: u8,
+        pub time_since_death: i32,
+        pub stealth: i32,
+        pub can_level_up: i32,
+        pub controllable: u8,
+        pub interactive: u8,
+        pub trackable: u8,
+        pub non_party: u8,
+        pub follower_substate: i32,
+        pub follower_locked: u8,
+        pub follower_follow: u8,
+        pub roam_radius: f32,
+        pub roam_center: [f32; 3],
+        pub pool_name: *const c_char,
+        pub has_stats: i32,
+        pub spells: *const i32,
+        pub spell_count: u32,
+        pub talents: *const i32,
+        pub talent_count: u32,
+        pub skills: *const i32,
+        pub skill_count: u32,
+        pub modal_abilities: *const i32,
+        pub modal_ability_count: u32,
+        pub stats: *const dl_sv_stat,
+        pub stat_count: u32,
+        pub heroic_stats: *const dl_sv_stat,
+        pub heroic_stat_count: u32,
+        pub quickslots: *const dl_sv_quickslot,
+        pub quickslot_count: u32,
+        pub auto_level_up: u8,
+        pub has_appearance_type: i32,
+        pub appearance_type: i32,
+        pub has_appearance_gender: i32,
+        pub appearance_gender: i32,
+        pub has_appearance_original: i32,
+        pub appearance_original: i32,
+        pub gore: f32,
+        pub decapitated: u8,
+        pub heraldry: *const u8,
+        pub heraldry_count: u32,
+        pub morph_name: *const c_char,
+        pub equipment_set: i32,
+        pub equipment: *const dl_sv_item,
+        pub equipment_count: u32,
+        pub backpack: *const dl_sv_item,
+        pub backpack_count: u32,
+        pub plot_items: *const dl_sv_item,
+        pub plot_item_count: u32,
+        pub money: i32,
+        pub effects: *const dl_sv_effect,
+        pub effect_count: u32,
+        pub vars: *const dl_sv_var,
+        pub var_count: u32,
+        pub morph: *const u8,
+        pub morph_size: u32,
+        pub sound_set: *const c_char,
+        pub class_ranks: *const i32,
+        pub class_rank_count: u32,
+    }
+
+    #[repr(C)]
+    pub struct dl_sv_placeable {
+        pub plot_giver: u8,
+        pub id: u32,
+        pub template_resref: *const c_char,
+        pub tag: *const c_char,
+        pub position: [f32; 3],
+        pub orientation: [f32; 4],
+        pub state: i32,
+        pub useable: u8,
+        pub active: u8,
+        pub immortal: u8,
+        pub plot: u8,
+        pub health: f32,
+        pub max_health: f32,
+        pub event_script: *const c_char,
+        pub items: *const dl_sv_item,
+        pub item_count: u32,
+        pub max_items: i32,
+        pub treasure_group: i32,
+        pub rank: i32,
+        pub team: i32,
+        pub pick_lock: i32,
+        pub trap_detected: u8,
+        pub has_name_strref: i32,
+        pub name_strref: u32,
+        pub body_bag: u8,
+        pub effects: *const dl_sv_effect,
+        pub effect_count: u32,
+        pub vars: *const dl_sv_var,
+        pub var_count: u32,
+    }
+
+    #[repr(C)]
+    pub struct dl_sv_trigger {
+        pub id: u32,
+        pub kind: *const c_char,
+        pub template_resref: *const c_char,
+        pub tag: *const c_char,
+        pub position: [f32; 3],
+        pub orientation: [f32; 4],
+        pub active: u8,
+        pub event_script: *const c_char,
+        pub geometry: *const f32,
+        pub point_count: u32,
+        pub vars: *const dl_sv_var,
+        pub var_count: u32,
+    }
+
+    #[repr(C)]
+    pub struct dl_sv_waypoint {
+        pub id: u32,
+        pub tag: *const c_char,
+        pub position: [f32; 3],
+        pub orientation: [f32; 4],
+        pub active: u8,
+        pub has_map_note: i32,
+        pub map_note_enabled: u8,
+        pub map_note_type: i32,
+        pub map_note_text: u32,
+    }
+
+    #[repr(C)]
+    pub struct dl_sv_area {
+        pub tag: *const c_char,
+        pub id: u32,
+        pub placeables: *const dl_sv_placeable,
+        pub placeable_count: u32,
+        pub creatures: *const dl_sv_creature,
+        pub creature_count: u32,
+        pub triggers: *const dl_sv_trigger,
+        pub trigger_count: u32,
+        pub waypoints: *const dl_sv_waypoint,
+        pub waypoint_count: u32,
+        pub rooms_viewed: *const u32,
+        pub room_viewed_count: u32,
+        pub effects: *const dl_sv_effect,
+        pub effect_count: u32,
+        pub vars: *const dl_sv_var,
+        pub var_count: u32,
+        pub aoe_count: u32,
+        pub store_count: u32,
+        pub sound_count: u32,
+        pub explored: *const u8,
+        pub explored_size: u32,
+    }
+
+    #[repr(C)]
+    pub struct dl_sv_quest {
+        pub resref: *const c_char,
+        pub parent: *const c_char,
+        pub group: *const c_char,
+        pub completed: u8,
+        pub has_title: i32,
+        pub title: u32,
+        pub has_text: i32,
+        pub text: u32,
+    }
+
+    #[repr(C)]
+    pub struct dl_sv_group {
+        pub id: i32,
+        pub hostiles: *const i32,
+        pub hostile_count: u32,
+    }
+
+    #[repr(C)]
+    pub struct dl_sv_plot_action {
+        pub id: i32,
+        pub state: i32,
+        pub count: i32,
+        pub updated: i32,
+    }
+
+    #[repr(C)]
+    pub struct dl_sv_pin {
+        pub map: *const c_char,
+        pub tag: *const c_char,
+        pub state: i32,
+    }
+
+    #[repr(C)]
+    pub struct dl_sv_destination {
+        pub tag: *const c_char,
+        pub guids: *const *const c_char,
+        pub guid_count: u32,
+    }
+
+    #[repr(C)]
+    pub struct dl_sv_campaign {
+        pub id: u32,
+        pub resource: *const c_char,
+        pub creature_time_before_decay: i32,
+        pub vars: *const dl_sv_var,
+        pub var_count: u32,
+        pub entry_area: *const c_char,
+        pub entry_area_list: *const c_char,
+        pub entry_position: [f32; 3],
+        pub entry_orientation: [f32; 3],
+        pub groups: *const dl_sv_group,
+        pub group_count: u32,
+        pub active: *const dl_sv_quest,
+        pub active_count: u32,
+        pub completed: *const dl_sv_quest,
+        pub completed_count: u32,
+        pub journal_marked: *const c_char,
+        pub destinations: *const dl_sv_destination,
+        pub destination_count: u32,
+        pub plot_actions: *const dl_sv_plot_action,
+        pub plot_action_count: u32,
+        pub plot_actions_enabled: u8,
+        pub world_map: *const c_char,
+        pub world_map_gui: i32,
+        pub pins: *const dl_sv_pin,
+        pub pin_count: u32,
+    }
+
+    #[repr(C)]
+    pub struct dl_sv_plot {
+        pub guid: *const c_char,
+        pub words: [u32; 4],
+    }
+
+    #[repr(C)]
+    pub struct dl_sv_approval {
+        pub id: i32,
+        pub level: i32,
+    }
+
+    #[repr(C)]
+    pub struct dl_sv_party {
+        pub id: u32,
+        pub pool: *const dl_sv_creature,
+        pub pool_count: u32,
+        pub backpack: *const dl_sv_item,
+        pub backpack_count: u32,
+        pub plot_items: *const dl_sv_item,
+        pub plot_item_count: u32,
+        pub money: i32,
+        pub max_items: i32,
+        pub recipes: *const i32,
+        pub recipe_count: u32,
+        pub selected: u32,
+        pub leader: u32,
+        pub approvals: *const dl_sv_approval,
+        pub approval_count: u32,
+        pub hold_positions: u8,
+        pub run_in_drive_mode: u8,
+        pub quickbar_locked: u8,
+        pub auto_level_default: u8,
+        pub plots: *const dl_sv_plot,
+        pub plot_count: u32,
+        pub seen_lines: *const u32,
+        pub seen_line_count: u32,
+    }
+
+    #[repr(C)]
+    pub struct dl_sv_event {
+        pub kind: *const c_char,
+        pub day: i32,
+        pub time: i32,
+        pub caller: u32,
+        pub target: u32,
+        pub id: i32,
+        pub has_script: i32,
+        pub script_type: i32,
+        pub script_creator: u32,
+        pub script_target: u32,
+        pub script_name: *const c_char,
+        pub script_data: dl_sv_data,
+    }
+
+    #[repr(C)]
+    pub struct dl_sv_top {
+        pub campaign: dl_sv_campaign,
+        pub hero: dl_sv_creature,
+        pub party: dl_sv_party,
+        pub seconds_played: i32,
+        pub build: i32,
+        pub area_tags: *const *const c_char,
+        pub area_tag_count: u32,
+        pub world_day: i32,
+        pub world_time: i32,
+        pub next_effect_id: i32,
+        pub last_object_id: u32,
+        pub events: *const dl_sv_event,
+        pub event_count: u32,
+    }
+
+    #[repr(C)]
+    pub struct dl_save_meta {
+        pub seconds_played: i32,
+        pub level: i32,
+        pub character_class: i32,
+        pub gender: i32,
+        pub race: i32,
+        pub background: i32,
+        pub area: [c_char; 256],
+        pub character: [c_char; 128],
+        pub name: [c_char; 128],
+    }
+
+    unsafe extern "C" {
+        pub fn dl_save_open(data: *const u8, len: usize) -> *mut c_void;
+        pub fn dl_save_free(save: *mut c_void);
+        pub fn dl_save_top(save: *const c_void) -> *const dl_sv_top;
+        pub fn dl_save_area_read(save: *const c_void, tag: *const c_char) -> *mut c_void;
+        pub fn dl_save_area_view(area: *const c_void) -> *const dl_sv_area;
+        pub fn dl_save_area_free(area: *mut c_void);
+        pub fn dl_save_meta_parse(data: *const u8, len: usize, out: *mut dl_save_meta) -> i32;
+    }
+}
+
+/// A list of the shim's: empty for none (a null pointer is not a slice).
+fn list<'a, T>(p: *const T, n: u32) -> &'a [T] {
+    if p.is_null() || n == 0 {
+        &[]
+    } else {
+        unsafe { std::slice::from_raw_parts(p, n as usize) }
+    }
+}
+
+fn cs(p: *const c_char) -> String {
+    if p.is_null() {
+        String::new()
+    } else {
+        unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned()
+    }
+}
+
+fn strings(p: *const *const c_char, n: u32) -> Vec<String> {
+    list(p, n).iter().map(|s| cs(*s)).collect()
+}
 
 /// A script variable of an object (`ScriptVarTable`): one struct per variable, the struct's
 /// template saying its type (SVI1 int, SVF1 float, SVS1 string, SVO1 object, SVR1 resource).
@@ -27,49 +482,6 @@ pub struct Var {
     pub value: VarValue,
 }
 
-fn vars(node: &Gff4Node) -> Vec<Var> {
-    node.list(l::SCRIPT_VAR_TABLE)
-        .iter()
-        .filter_map(|v| {
-            let name = v.string(l::SCRIPT_VAR_TABLE_NAME)?;
-            let value = match v.label().as_str() {
-                "SVI1" => VarValue::Int(v.int(l::SCRIPT_VAR_TABLE_VALUE)? as i32),
-                "SVF1" => VarValue::Float(v.float(l::SCRIPT_VAR_TABLE_VALUE)?),
-                "SVS1" => VarValue::Text(v.string(l::SCRIPT_VAR_TABLE_VALUE)?),
-                "SVO1" => VarValue::Object(v.int(l::SCRIPT_VAR_TABLE_VALUE)? as u32),
-                "SVR1" => VarValue::Resource(v.string(l::SCRIPT_VAR_TABLE_VALUE)?),
-                _ => return None,
-            };
-            Some(Var { name, value })
-        })
-        .collect()
-}
-
-fn vec3(node: &Gff4Node, label: u32) -> [f32; 3] {
-    let f = node.floats(label);
-    [
-        f.first().copied().unwrap_or(0.0),
-        f.get(1).copied().unwrap_or(0.0),
-        f.get(2).copied().unwrap_or(0.0),
-    ]
-}
-
-fn quat(node: &Gff4Node, label: u32) -> [f32; 4] {
-    let f = node.floats(label);
-    if f.len() < 4 {
-        return [0.0, 0.0, 0.0, 1.0];
-    }
-    [f[0], f[1], f[2], f[3]]
-}
-
-fn int(node: &Gff4Node, label: u32) -> i32 {
-    node.int(label).unwrap_or(0) as i32
-}
-
-fn flag(node: &Gff4Node, label: u32) -> bool {
-    node.int(label).unwrap_or(0) != 0
-}
-
 /// A dataarray (`DTA1`): the typed lists an effect keeps its arguments in.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct DataArrays {
@@ -79,37 +491,6 @@ pub struct DataArrays {
     pub objects: Vec<u32>,
     pub strings: Vec<String>,
     pub vectors: Vec<[f32; 3]>,
-}
-
-fn data_arrays(node: Option<Gff4Node>) -> DataArrays {
-    let Some(n) = node else {
-        return DataArrays::default();
-    };
-    DataArrays {
-        ints: n
-            .numbers(l::SAVEGAME_DATAARRAY_INT)
-            .into_iter()
-            .map(|v| v as i32)
-            .collect(),
-        floats: n.float_list(l::SAVEGAME_DATAARRAY_FLOAT),
-        bools: n
-            .numbers(l::SAVEGAME_DATAARRAY_BOOL)
-            .into_iter()
-            .map(|v| v as i32)
-            .collect(),
-        objects: n.numbers(l::SAVEGAME_DATAARRAY_OID),
-        strings: n.strings(l::SAVEGAME_DATAARRAY_STRING),
-        vectors: n
-            .list_bytes(l::SAVEGAME_DATAARRAY_VECTOR, crate::Element::Vector4)
-            .as_chunks::<16>()
-            .0
-            .iter()
-            .map(|c| {
-                let f = |i: usize| f32::from_le_bytes([c[i], c[i + 1], c[i + 2], c[i + 3]]);
-                [f(0), f(4), f(8)]
-            })
-            .collect(),
-    }
 }
 
 /// An event waiting in the AI master's queue (SavegameAIMaster's SavegameEventQueue: `EBAS`, or `ESCR`
@@ -139,24 +520,6 @@ pub struct SavedScriptEvent {
     pub data: DataArrays,
 }
 
-fn event_of(e: &Gff4Node) -> SavedEvent {
-    SavedEvent {
-        kind: e.label(),
-        day: int(e, l::SAVEGAME_EVENT_DAY),
-        time: int(e, l::SAVEGAME_EVENT_TIME),
-        caller: int(e, l::SAVEGAME_EVENT_CALLER_ID) as u32,
-        target: int(e, l::SAVEGAME_EVENT_TARGET_ID) as u32,
-        id: int(e, l::SAVEGAME_EVENT_ID),
-        script: e.child(l::SAVEGAME_EVENT_SCRIPT).map(|s| SavedScriptEvent {
-            kind: int(&s, l::SAVEGAME_SCRIPT_EVENT_TYPE),
-            creator: int(&s, l::SAVEGAME_SCRIPT_EVENT_CREATOR) as u32,
-            target: int(&s, l::SAVEGAME_SCRIPT_EVENT_TARGET) as u32,
-            script: s.string(l::SAVEGAME_SCRIPT_EVENT_SCRIPT_NAME).unwrap_or_default(),
-            data: data_arrays(s.child(l::SAVEGAME_SCRIPT_EVENT_DATA)),
-        }),
-    }
-}
-
 /// An effect on an object (`GME1`).
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SavedEffect {
@@ -172,26 +535,6 @@ pub struct SavedEffect {
     pub flags: i32,
     pub engine: DataArrays,
     pub data: DataArrays,
-}
-
-fn effects(node: &Gff4Node) -> Vec<SavedEffect> {
-    node.list(l::SAVEGAME_EFFECT_LIST)
-        .iter()
-        .map(|e| SavedEffect {
-            id: int(e, l::SAVEGAME_EFFECT_ID),
-            kind: int(e, l::SAVEGAME_EFFECT_TYPE),
-            duration_type: int(e, l::SAVEGAME_EFFECT_DURATION_TYPE),
-            duration: e.float(l::SAVEGAME_EFFECT_DURATION).unwrap_or(0.0),
-            time_index: e.float(l::SAVEGAME_EFFECT_TIME_INDEX).unwrap_or(0.0),
-            animation: int(e, l::SAVEGAME_EFFECT_ANIMATION),
-            priority: int(e, l::SAVEGAME_EFFECT_PRIORITY),
-            creator: e.int(l::SAVEGAME_EFFECT_CREATOR).unwrap_or(0) as u32,
-            ability: int(e, l::SAVEGAME_EFFECT_ABILITY_ID),
-            flags: int(e, l::SAVEGAME_EFFECT_FLAGS),
-            engine: data_arrays(e.child(l::SAVEGAME_EFFECT_ENGINE_DATA)),
-            data: data_arrays(e.child(l::SAVEGAME_DATAARRAY)),
-        })
-        .collect()
 }
 
 /// An item (`ITL1`) in a creature's equipment, a backpack or a container. In equipment its
@@ -224,45 +567,6 @@ pub struct SavedItem {
     pub effects: Vec<SavedEffect>,
 }
 
-fn items(node: &Gff4Node, label: u32) -> Vec<SavedItem> {
-    node.list(label)
-        .iter()
-        .map(|i| SavedItem {
-            id: i.int(l::OBJECT_ID).unwrap_or(0) as u32,
-            template: i.string(l::TEMPLATE_RES_REF).unwrap_or_default(),
-            tag: i.string(l::SAVEGAME_OBJECT_TAG).unwrap_or_default(),
-            position: vec3(i, l::POSITION),
-            cost: int(i, l::ITEM_COST),
-            base_cost: int(i, l::ITEM_BASE_COST),
-            stack: int(i, l::ITEM_STACK_SIZE).max(1),
-            ability: int(i, l::ITEM_ABILITY_ID),
-            properties: i.numbers(l::ITEM_PROPERTIES).into_iter().map(|v| v as i32).collect(),
-            powers: i
-                .numbers(l::ITEM_PROPERTY_POWERS)
-                .into_iter()
-                .map(|v| v as i32)
-                .collect(),
-            property_effects: i
-                .numbers(l::ITEM_PROPERTY_EFFECT_ID)
-                .into_iter()
-                .map(|v| v as i32)
-                .collect(),
-            subitems: i.strings(l::ITEM_SUBITEMS_RES_REFS),
-            crafting_recipe: int(i, l::ITEM_CRAFTING_RECIPE_ID),
-            droppable: flag(i, l::SAVEGAME_ITEM_DROPPABLE),
-            damaged: flag(i, l::SAVEGAME_ITEM_DAMAGED),
-            irremovable: flag(i, l::SAVEGAME_ITEM_IRREMOVABLE),
-            indestructible: flag(i, l::SAVEGAME_ITEM_INDESTRUCTIBLE),
-            stealable: flag(i, l::SAVEGAME_ITEM_STEALABLE),
-            infinite: flag(i, l::SAVEGAME_ITEM_INFINITE),
-            plot: flag(i, l::SAVEGAME_OBJECT_PLOT),
-            material: int(i, l::SAVEGAME_ITEM_MATERIAL_TYPE),
-            vars: vars(i),
-            effects: effects(i),
-        })
-        .collect()
-}
-
 /// One of a creature's properties (`ATTR`, `DPLT`, `SMPL`): by properties.gda's row.
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Stat {
@@ -271,18 +575,6 @@ pub struct Stat {
     pub modifier: f32,
     /// A depletable's current value (health, mana, stamina).
     pub current: Option<f32>,
-}
-
-fn stats(node: &Gff4Node, label: u32) -> Vec<Stat> {
-    node.list(label)
-        .iter()
-        .map(|s| Stat {
-            property: int(s, l::SAVEGAME_STAT_PROPERTY_INDEX),
-            base: s.float(l::SAVEGAME_STAT_PROPERTY_BASE).unwrap_or(0.0),
-            modifier: s.float(l::SAVEGAME_STAT_PROPERTY_MODIFIER).unwrap_or(0.0),
-            current: s.float(l::SAVEGAME_STAT_PROPERTY_CURRENT),
-        })
-        .collect()
 }
 
 /// A quickbar slot (`CQS1`).
@@ -334,7 +626,7 @@ pub struct SavedCreature {
     pub roam_radius: f32,
     pub roam_center: [f32; 3],
     pub pool_name: String,
-    /// None for a creature that was never active: it has no stats to keep (an area's Duncan).
+    /// False where the save has no stats list for it (core's `stats` none: the template's Combatant flag is set, the writer saves combatants' stats only): the template's stats stay. Not "never active".
     pub has_stats: bool,
     pub spells: Vec<i32>,
     pub talents: Vec<i32>,
@@ -368,118 +660,6 @@ pub struct SavedAppearance {
     pub decapitated: bool,
     pub heraldry: Vec<i32>,
     pub morph_name: String,
-}
-
-fn creature(c: &Gff4Node) -> SavedCreature {
-    let stats_node = c.child(l::SAVEGAME_CREATURE_STATS);
-    let quickslots = |n: &Gff4Node, label: u32| -> Vec<Quickslot> {
-        n.list(label)
-            .iter()
-            .map(|q| Quickslot {
-                ability: int(q, l::SAVEGAME_QUICKSLOT_ABILITY),
-                item_tag: q.string(l::SAVEGAME_QUICKSLOT_ITEM_TAG).unwrap_or_default(),
-                template: q.string(l::SAVEGAME_QUICKSLOT_TEMPLATE).unwrap_or_default(),
-                number: int(q, l::SAVEGAME_QUICKSLOT_NUMBER),
-            })
-            .collect()
-    };
-    let numbers = |n: &Option<Gff4Node>, label: u32| -> Vec<i32> {
-        n.as_ref()
-            .map(|n| n.numbers(label).into_iter().map(|v| v as i32).collect())
-            .unwrap_or_default()
-    };
-    let appearance = c.child(l::SAVEGAME_APPEARANCE);
-    SavedCreature {
-        plot_giver: flag(c, l::SAVEGAME_IS_PLOT_GIVER),
-        id: c.int(l::OBJECT_ID).unwrap_or(0) as u32,
-        template: c.string(l::TEMPLATE_RES_REF).unwrap_or_default(),
-        tag: c.string(l::SAVEGAME_OBJECT_TAG).unwrap_or_default(),
-        position: vec3(c, l::POSITION),
-        orientation: quat(c, l::ORIENTATION),
-        active: flag(c, l::SAVEGAME_OBJECT_ACTIVE),
-        party_member: flag(c, l::SAVEGAME_PARTY_MEMBERS),
-        event_script: c.string(l::SAVEGAME_OBJECT_EVENT_SCRIPT).unwrap_or_default(),
-        name_strref: c.strref(l::SAVEGAME_OBJECT_NAME).filter(|s| *s != 0xFFFF_FFFF),
-        name: c.tlk_text(l::SAVEGAME_OBJECT_NAME),
-        immortal: flag(c, l::SAVEGAME_OBJECT_IMMORTAL),
-        plot: flag(c, l::SAVEGAME_OBJECT_PLOT),
-        group: int(c, l::SAVEGAME_GROUP_ID),
-        team: c.int(l::SAVEGAME_TEAM_ID).unwrap_or(-1) as i32,
-        race: int(c, l::SAVEGAME_CREATURE_RACE),
-        rank: int(c, l::SAVEGAME_CREATURE_RANK),
-        importance: int(c, l::SAVEGAME_OBJECT_IMPORTANCE),
-        no_perm_death: flag(c, l::SAVEGAME_CREATURE_NO_PERM_DEATH),
-        time_since_death: int(c, l::SAVEGAME_CREATURE_TIME_SINCE_DEATH),
-        stealth: int(c, l::SAVEGAME_CREATURE_STEALTH),
-        can_level_up: c.int(l::SAVEGAME_CAN_LEVEL_UP).unwrap_or(0) as i32,
-        controllable: flag(c, l::SAVEGAME_CREATURE_CONTROLLABLE),
-        interactive: flag(c, l::SAVEGAME_CREATURE_INTERACTIVE),
-        trackable: flag(c, l::SAVEGAME_CREATURE_TRACKABLE),
-        non_party: flag(c, l::SAVEGAME_NON_PARTY_MEMBERS),
-        follower_substate: int(c, l::SAVEGAME_PARTY_MEMBER_SUBSTATE),
-        follower_locked: flag(c, l::SAVEGAME_PARTY_MEMBER_LOCKED),
-        follower_follow: flag(c, l::SAVEGAME_PARTY_MEMBER_FOLLOW),
-        roam_radius: c.float(l::SAVEGAME_CREATURE_ROAM_RADIUS).unwrap_or(0.0),
-        roam_center: vec3(c, l::SAVEGAME_CREATURE_ROAM_CENTER),
-        pool_name: c.string(l::SAVEGAME_CREATURE_POOL_NAME).unwrap_or_default(),
-        has_stats: stats_node.is_some(),
-        spells: numbers(&stats_node, l::SAVEGAME_SPELL_LIST),
-        talents: numbers(&stats_node, l::SAVEGAME_TALENT_LIST),
-        skills: numbers(&stats_node, l::SAVEGAME_SKILL_LIST),
-        modal_abilities: numbers(&stats_node, l::SAVEGAME_CREATURE_MODAL_ABILITY_LIST),
-        stats: stats_node
-            .as_ref()
-            .map(|n| stats(n, l::SAVEGAME_STAT_LIST))
-            .unwrap_or_default(),
-        heroic_stats: stats_node
-            .as_ref()
-            .map(|n| stats(n, l::SAVEGAME_HEROIC_STAT_LIST))
-            .unwrap_or_default(),
-        quickslots: stats_node
-            .as_ref()
-            .map(|n| {
-                [l::SAVEGAME_QUICKSLOTS, l::SAVEGAME_QUICKSLOTS1]
-                    .into_iter()
-                    .flat_map(|label| quickslots(n, label))
-                    .collect()
-            })
-            .unwrap_or_default(),
-        auto_level_up: stats_node.as_ref().is_some_and(|n| flag(n, l::SAVEGAME_AUTO_LEVEL_UP)),
-        appearance: appearance
-            .map(|a| SavedAppearance {
-                kind: a.int(l::SAVEGAME_APPEARANCE_TYPE).map(|v| v as i32),
-                gender: a.int(l::SAVEGAME_APPEARANCE_GENDER).map(|v| v as i32),
-                original: a.int(l::SAVEGAME_APPEARANCE_ORIGINAL_TYPE).map(|v| v as i32),
-                gore: a.float(l::SAVEGAME_APPEARANCE_GORE).unwrap_or(0.0),
-                decapitated: flag(&a, l::SAVEGAME_APPEARANCE_DECAPITATED),
-                heraldry: a
-                    .bytes(l::SAVEGAME_APPEARANCE_ITEM_HERALDRY_VARIATION)
-                    .into_iter()
-                    .map(i32::from)
-                    .collect(),
-                morph_name: a.string(l::SAVEGAME_APPEARANCE_MORPH_NAME).unwrap_or_default(),
-            })
-            .unwrap_or_default(),
-        equipment_set: int(c, l::SAVEGAME_EQUIPMENT_ACTIVE_SET),
-        equipment: items(c, l::SAVEGAME_EQUIPMENT_ITEMS),
-        backpack: items(c, l::SAVEGAME_BACKPACK),
-        plot_items: items(c, l::SAVEGAME_PLOT_ITEMS),
-        money: int(c, l::SAVEGAME_MONEY),
-        effects: effects(c),
-        vars: vars(c),
-        morph: c.bytes(l::SAVEGAME_PLAYER_MORPH),
-        sound_set: c.string(l::SAVEGAME_PLAYER_SOUND_SET).unwrap_or_default(),
-        class_ranks: c
-            .list(l::SAVEGAME_CREATURE_CLASS_RANK_LIST)
-            .iter()
-            .map(|r| {
-                (
-                    int(r, l::SAVEGAME_CREATURE_CLASS_ID),
-                    int(r, l::SAVEGAME_CREATURE_CLASS_RANK),
-                )
-            })
-            .collect(),
-    }
 }
 
 /// A placeable (`PLC1`).
@@ -567,84 +747,6 @@ pub struct SavedArea {
     pub explored: Vec<u8>,
 }
 
-fn area(a: &Gff4Node) -> SavedArea {
-    SavedArea {
-        tag: a.string(l::TAG).unwrap_or_default(),
-        id: a.int(l::OBJECT_ID).unwrap_or(0) as u32,
-        placeables: a
-            .list(l::SAVEGAME_AREA_PLACEABLES)
-            .iter()
-            .map(|p| SavedPlaceable {
-                plot_giver: flag(p, l::SAVEGAME_IS_PLOT_GIVER),
-                id: p.int(l::OBJECT_ID).unwrap_or(0) as u32,
-                template: p.string(l::TEMPLATE_RES_REF).unwrap_or_default(),
-                tag: p.string(l::SAVEGAME_OBJECT_TAG).unwrap_or_default(),
-                position: vec3(p, l::POSITION),
-                orientation: quat(p, l::ORIENTATION),
-                state: int(p, l::SAVEGAME_AREA_PLACEABLE_STATE),
-                useable: flag(p, l::SAVEGAME_AREA_PLACEABLE_USEABLE),
-                active: flag(p, l::SAVEGAME_OBJECT_ACTIVE),
-                immortal: flag(p, l::SAVEGAME_OBJECT_IMMORTAL),
-                plot: flag(p, l::SAVEGAME_OBJECT_PLOT),
-                health: p.float(l::SAVEGAME_OBJECT_HEALTH).unwrap_or(0.0),
-                max_health: p.float(l::SAVEGAME_OBJECT_MAX_HEALTH).unwrap_or(0.0),
-                event_script: p.string(l::SAVEGAME_OBJECT_EVENT_SCRIPT).unwrap_or_default(),
-                items: items(p, l::SAVEGAME_ITEMS),
-                max_items: int(p, l::SAVEGAME_MAX_ITEMS),
-                treasure_group: int(p, l::SAVEGAME_OBJECT_TREASURE_GROUP),
-                rank: int(p, l::SAVEGAME_OBJECT_RANK),
-                team: p.int(l::SAVEGAME_TEAM_ID).unwrap_or(-1) as i32,
-                pick_lock: int(p, l::SAVEGAME_OBJECT_PICK_LOCK),
-                trap_detected: flag(p, l::SAVEGAME_OBJECT_TRAP_DETECTED),
-                name_strref: p.strref(l::SAVEGAME_OBJECT_NAME).filter(|s| *s != 0xFFFF_FFFF),
-                body_bag: flag(p, l::SAVEGAME_IS_BODYBAG),
-                effects: effects(p),
-                vars: vars(p),
-            })
-            .collect(),
-        creatures: a.list(l::SAVEGAME_AREA_CREATURES).iter().map(creature).collect(),
-        triggers: a
-            .list(l::SAVEGAME_AREA_TRIGGERS)
-            .iter()
-            .map(|t| SavedTrigger {
-                id: t.int(l::OBJECT_ID).unwrap_or(0) as u32,
-                kind: t.label(),
-                template: t.string(l::TEMPLATE_RES_REF).unwrap_or_default(),
-                tag: t.string(l::SAVEGAME_OBJECT_TAG).unwrap_or_default(),
-                position: vec3(t, l::POSITION),
-                orientation: quat(t, l::ORIENTATION),
-                active: flag(t, l::SAVEGAME_OBJECT_ACTIVE),
-                event_script: t.string(l::SAVEGAME_OBJECT_EVENT_SCRIPT).unwrap_or_default(),
-                geometry: t.floats(l::SAVEGAME_AREA_TRIGGER_GEOMETRY),
-                vars: vars(t),
-            })
-            .collect(),
-        waypoints: a
-            .list(l::SAVEGAME_AREA_WAYPOINTS)
-            .iter()
-            .map(|w| SavedWaypoint {
-                id: w.int(l::OBJECT_ID).unwrap_or(0) as u32,
-                tag: w.string(l::SAVEGAME_OBJECT_TAG).unwrap_or_default(),
-                position: vec3(w, l::POSITION),
-                orientation: quat(w, l::ORIENTATION),
-                active: flag(w, l::SAVEGAME_OBJECT_ACTIVE),
-                map_note: flag(w, l::SAVEGAME_WAYPOINT_MAP_NOTE).then(|| crate::MapNote {
-                    enabled: flag(w, l::SAVEGAME_WAYPOINT_MAP_NOTE_ENABLED),
-                    kind: int(w, l::SAVEGAME_WAYPOINT_MAP_NOTE_TYPE),
-                    text: w.strref(l::SAVEGAME_WAYPOINT_MAP_NOTE_LOC_TEXT).unwrap_or(u32::MAX),
-                }),
-            })
-            .collect(),
-        rooms_viewed: a.numbers(l::SAVEGAME_AREA_ROOMS_VIEWED),
-        explored: a.bytes(l::SAVEGAME_AREA_MAP),
-        effects: effects(a),
-        vars: vars(a),
-        aoes: a.list(l::SAVEGAME_AREA_AOES).len(),
-        stores: a.list(l::SAVEGAME_AREA_STORES).len(),
-        sounds: a.list(l::SAVEGAME_AREA_SOUNDS).len(),
-    }
-}
-
 /// The plot manager's flags of one plot: its GUID and the four words of 32 flags.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SavedPlot {
@@ -691,6 +793,10 @@ pub struct SavedQuest {
 pub struct SavedCampaign {
     pub id: u32,
     pub resource: String,
+    /// SavegameCreatureTimeBeforeDecay (16499): the global time a corpse stays, in ms (core: 60000 where the save lacks it); none in
+    /// Paragon's own saves, which keep none.
+    #[serde(default)]
+    pub creature_time_before_decay: Option<i32>,
     /// The module's variables.
     pub vars: Vec<Var>,
     /// Where the campaign starts, which a save's writing makes where the party is: the area's tag
@@ -724,18 +830,361 @@ pub struct SavedCampaign {
     pub journal_marked: String,
 }
 
-fn quests(j: &Gff4Node, label: u32) -> Vec<SavedQuest> {
-    j.list(label)
-        .iter()
-        .map(|q| SavedQuest {
-            resref: q.string(l::SAVEGAME_JOURNAL_RES_REF).unwrap_or_default(),
-            parent: q.string(l::SAVEGAME_JOURNAL_PARENT_PLOT).unwrap_or_default(),
-            group: q.string(l::SAVEGAME_JOURNAL_QUEST_GROUP).unwrap_or_default(),
-            completed: flag(q, l::SAVEGAME_JOURNAL_QUEST_COMPLETED),
-            title: q.strref(l::SAVEGAME_JOURNAL_TITLE),
-            text: q.strref(l::SAVEGAME_JOURNAL_TEXT),
+// -- The views copied into the model
+
+fn vars(v: &[sys::dl_sv_var]) -> Vec<Var> {
+    v.iter()
+        .map(|v| Var {
+            name: cs(v.name),
+            value: match v.kind {
+                0 => VarValue::Int(v.int_value),
+                1 => VarValue::Float(v.float_value),
+                2 => VarValue::Text(cs(v.text)),
+                3 => VarValue::Object(v.object_value),
+                _ => VarValue::Resource(cs(v.text)),
+            },
         })
         .collect()
+}
+
+fn data_arrays(d: &sys::dl_sv_data) -> DataArrays {
+    DataArrays {
+        ints: list(d.ints, d.int_count).to_vec(),
+        floats: list(d.floats, d.float_count).to_vec(),
+        bools: list(d.bools, d.bool_count).iter().map(|b| i32::from(*b)).collect(),
+        objects: list(d.objects, d.object_count).to_vec(),
+        strings: strings(d.strings, d.string_count),
+        vectors: list(d.vectors, d.vector_count * 3).as_chunks::<3>().0.to_vec(),
+    }
+}
+
+fn effects(e: &[sys::dl_sv_effect]) -> Vec<SavedEffect> {
+    e.iter()
+        .map(|e| SavedEffect {
+            id: e.id,
+            kind: e.kind,
+            duration_type: e.duration_type,
+            // The save keeps them in milliseconds (4000, 599000: seen in saves), the model in seconds.
+            duration: e.duration as f32 / 1000.0,
+            time_index: e.time_index as f32 / 1000.0,
+            animation: e.animation,
+            priority: e.priority,
+            creator: e.creator,
+            ability: e.ability,
+            flags: e.flags,
+            engine: data_arrays(&e.engine),
+            data: data_arrays(&e.data),
+        })
+        .collect()
+}
+
+fn items(items: &[sys::dl_sv_item]) -> Vec<SavedItem> {
+    items
+        .iter()
+        .map(|i| SavedItem {
+            id: i.id,
+            template: cs(i.template_resref),
+            tag: cs(i.tag),
+            position: i.position,
+            cost: i.cost,
+            base_cost: i.base_cost,
+            stack: i.stack.max(1),
+            ability: i.ability,
+            properties: list(i.properties, i.property_count).to_vec(),
+            powers: list(i.powers, i.power_count).to_vec(),
+            property_effects: list(i.property_effects, i.property_effect_count).to_vec(),
+            subitems: strings(i.subitems, i.subitem_count),
+            crafting_recipe: i.crafting_recipe,
+            droppable: i.droppable != 0,
+            damaged: i.damaged != 0,
+            irremovable: i.irremovable != 0,
+            indestructible: i.indestructible != 0,
+            stealable: i.stealable != 0,
+            infinite: i.infinite != 0,
+            plot: i.plot != 0,
+            material: i.material,
+            vars: vars(list(i.vars, i.var_count)),
+            effects: effects(list(i.effects, i.effect_count)),
+        })
+        .collect()
+}
+
+fn stats(s: &[sys::dl_sv_stat]) -> Vec<Stat> {
+    s.iter()
+        .map(|s| Stat {
+            property: s.property,
+            base: s.base,
+            modifier: s.modifier,
+            current: (s.has_current != 0).then_some(s.current),
+        })
+        .collect()
+}
+
+fn creature(c: &sys::dl_sv_creature) -> SavedCreature {
+    let name = cs(c.name);
+    SavedCreature {
+        plot_giver: c.plot_giver != 0,
+        id: c.id,
+        template: cs(c.template_resref),
+        tag: cs(c.tag),
+        position: c.position,
+        orientation: c.orientation,
+        active: c.active != 0,
+        party_member: c.party_member != 0,
+        event_script: cs(c.event_script),
+        name_strref: (c.has_name_strref != 0).then_some(c.name_strref),
+        name: (!name.is_empty()).then_some(name),
+        immortal: c.immortal != 0,
+        plot: c.plot != 0,
+        group: c.group,
+        team: c.team,
+        race: c.race,
+        rank: c.rank,
+        importance: c.importance,
+        no_perm_death: c.no_perm_death != 0,
+        time_since_death: c.time_since_death,
+        stealth: c.stealth,
+        can_level_up: c.can_level_up,
+        controllable: c.controllable != 0,
+        interactive: c.interactive != 0,
+        trackable: c.trackable != 0,
+        non_party: c.non_party != 0,
+        follower_substate: c.follower_substate,
+        follower_locked: c.follower_locked != 0,
+        follower_follow: c.follower_follow != 0,
+        roam_radius: c.roam_radius,
+        roam_center: c.roam_center,
+        pool_name: cs(c.pool_name),
+        has_stats: c.has_stats != 0,
+        spells: list(c.spells, c.spell_count).to_vec(),
+        talents: list(c.talents, c.talent_count).to_vec(),
+        skills: list(c.skills, c.skill_count).to_vec(),
+        modal_abilities: list(c.modal_abilities, c.modal_ability_count).to_vec(),
+        stats: stats(list(c.stats, c.stat_count)),
+        heroic_stats: stats(list(c.heroic_stats, c.heroic_stat_count)),
+        quickslots: list(c.quickslots, c.quickslot_count)
+            .iter()
+            .map(|q| Quickslot {
+                ability: q.ability,
+                item_tag: cs(q.item_tag),
+                template: cs(q.template_resref),
+                number: q.number,
+            })
+            .collect(),
+        auto_level_up: c.auto_level_up != 0,
+        appearance: SavedAppearance {
+            kind: (c.has_appearance_type != 0).then_some(c.appearance_type),
+            gender: (c.has_appearance_gender != 0).then_some(c.appearance_gender),
+            original: (c.has_appearance_original != 0).then_some(c.appearance_original),
+            gore: c.gore,
+            decapitated: c.decapitated != 0,
+            heraldry: list(c.heraldry, c.heraldry_count)
+                .iter()
+                .map(|b| i32::from(*b))
+                .collect(),
+            morph_name: cs(c.morph_name),
+        },
+        equipment_set: c.equipment_set,
+        equipment: items(list(c.equipment, c.equipment_count)),
+        backpack: items(list(c.backpack, c.backpack_count)),
+        plot_items: items(list(c.plot_items, c.plot_item_count)),
+        money: c.money,
+        effects: effects(list(c.effects, c.effect_count)),
+        vars: vars(list(c.vars, c.var_count)),
+        morph: list(c.morph, c.morph_size).to_vec(),
+        sound_set: cs(c.sound_set),
+        class_ranks: list(c.class_ranks, c.class_rank_count * 2)
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|p| (p[0], p[1]))
+            .collect(),
+    }
+}
+
+fn placeable(p: &sys::dl_sv_placeable) -> SavedPlaceable {
+    SavedPlaceable {
+        plot_giver: p.plot_giver != 0,
+        id: p.id,
+        template: cs(p.template_resref),
+        tag: cs(p.tag),
+        position: p.position,
+        orientation: p.orientation,
+        state: p.state,
+        useable: p.useable != 0,
+        active: p.active != 0,
+        immortal: p.immortal != 0,
+        plot: p.plot != 0,
+        health: p.health,
+        max_health: p.max_health,
+        event_script: cs(p.event_script),
+        items: items(list(p.items, p.item_count)),
+        max_items: p.max_items,
+        treasure_group: p.treasure_group,
+        rank: p.rank,
+        team: p.team,
+        pick_lock: p.pick_lock,
+        trap_detected: p.trap_detected != 0,
+        name_strref: (p.has_name_strref != 0).then_some(p.name_strref),
+        body_bag: p.body_bag != 0,
+        effects: effects(list(p.effects, p.effect_count)),
+        vars: vars(list(p.vars, p.var_count)),
+    }
+}
+
+fn area(a: &sys::dl_sv_area) -> SavedArea {
+    SavedArea {
+        tag: cs(a.tag),
+        id: a.id,
+        placeables: list(a.placeables, a.placeable_count).iter().map(placeable).collect(),
+        creatures: list(a.creatures, a.creature_count).iter().map(creature).collect(),
+        triggers: list(a.triggers, a.trigger_count)
+            .iter()
+            .map(|t| SavedTrigger {
+                id: t.id,
+                kind: cs(t.kind),
+                template: cs(t.template_resref),
+                tag: cs(t.tag),
+                position: t.position,
+                orientation: t.orientation,
+                active: t.active != 0,
+                event_script: cs(t.event_script),
+                geometry: list(t.geometry, t.point_count * 2).to_vec(),
+                vars: vars(list(t.vars, t.var_count)),
+            })
+            .collect(),
+        waypoints: list(a.waypoints, a.waypoint_count)
+            .iter()
+            .map(|w| SavedWaypoint {
+                id: w.id,
+                tag: cs(w.tag),
+                position: w.position,
+                orientation: w.orientation,
+                active: w.active != 0,
+                map_note: (w.has_map_note != 0).then_some(crate::MapNote {
+                    enabled: w.map_note_enabled != 0,
+                    kind: w.map_note_type,
+                    text: w.map_note_text,
+                }),
+            })
+            .collect(),
+        rooms_viewed: list(a.rooms_viewed, a.room_viewed_count).to_vec(),
+        effects: effects(list(a.effects, a.effect_count)),
+        vars: vars(list(a.vars, a.var_count)),
+        aoes: a.aoe_count as usize,
+        stores: a.store_count as usize,
+        sounds: a.sound_count as usize,
+        explored: list(a.explored, a.explored_size).to_vec(),
+    }
+}
+
+fn quests(q: &[sys::dl_sv_quest]) -> Vec<SavedQuest> {
+    q.iter()
+        .map(|q| SavedQuest {
+            resref: cs(q.resref),
+            parent: cs(q.parent),
+            group: cs(q.group),
+            completed: q.completed != 0,
+            title: (q.has_title != 0).then_some(q.title),
+            text: (q.has_text != 0).then_some(q.text),
+        })
+        .collect()
+}
+
+fn campaign(c: &sys::dl_sv_campaign) -> SavedCampaign {
+    SavedCampaign {
+        id: c.id,
+        resource: cs(c.resource),
+        creature_time_before_decay: Some(c.creature_time_before_decay),
+        vars: vars(list(c.vars, c.var_count)),
+        entry_area: cs(c.entry_area),
+        entry_area_list: cs(c.entry_area_list),
+        entry_position: c.entry_position,
+        entry_orientation: c.entry_orientation,
+        groups: list(c.groups, c.group_count)
+            .iter()
+            .map(|g| (g.id, list(g.hostiles, g.hostile_count).to_vec()))
+            .collect(),
+        journal_active: quests(list(c.active, c.active_count)),
+        journal_completed: quests(list(c.completed, c.completed_count)),
+        journal_marked: cs(c.journal_marked),
+        plot_destinations: list(c.destinations, c.destination_count)
+            .iter()
+            .map(|d| (cs(d.tag), strings(d.guids, d.guid_count)))
+            .collect(),
+        plot_actions: list(c.plot_actions, c.plot_action_count)
+            .iter()
+            .map(|p| [p.id, p.state, p.count, p.updated])
+            .collect(),
+        plot_actions_enabled: c.plot_actions_enabled != 0,
+        world_map: cs(c.world_map),
+        world_map_gui: c.world_map_gui,
+        world_map_pins: list(c.pins, c.pin_count)
+            .iter()
+            .map(|p| (cs(p.map), cs(p.tag), p.state))
+            .collect(),
+    }
+}
+
+fn party(p: &sys::dl_sv_party) -> SavedParty {
+    SavedParty {
+        id: p.id,
+        pool: list(p.pool, p.pool_count).iter().map(creature).collect(),
+        backpack: items(list(p.backpack, p.backpack_count)),
+        plot_items: items(list(p.plot_items, p.plot_item_count)),
+        money: p.money,
+        max_items: p.max_items,
+        recipes: list(p.recipes, p.recipe_count).to_vec(),
+        selected: p.selected,
+        leader: p.leader,
+        approval: list(p.approvals, p.approval_count)
+            .iter()
+            .map(|a| (a.id, a.level))
+            .collect(),
+        hold_positions: p.hold_positions != 0,
+        run_in_drive_mode: p.run_in_drive_mode != 0,
+        quickbar_locked: p.quickbar_locked != 0,
+        auto_level_default: p.auto_level_default != 0,
+        plots: list(p.plots, p.plot_count)
+            .iter()
+            .map(|e| SavedPlot {
+                guid: cs(e.guid),
+                words: e.words,
+            })
+            .collect(),
+        seen_lines: list(p.seen_lines, p.seen_line_count).to_vec(),
+    }
+}
+
+fn event_of(e: &sys::dl_sv_event) -> SavedEvent {
+    SavedEvent {
+        kind: cs(e.kind),
+        day: e.day,
+        time: e.time,
+        caller: e.caller,
+        target: e.target,
+        id: e.id,
+        script: (e.has_script != 0).then(|| SavedScriptEvent {
+            kind: e.script_type,
+            creator: e.script_creator,
+            target: e.script_target,
+            script: cs(e.script_name),
+            data: data_arrays(&e.script_data),
+        }),
+    }
+}
+
+/// A save opened in the shim: core's typed save, which the model's areas are read from as asked.
+struct Handle(*mut c_void);
+
+// The shim's save is read-only once opened (its views are built then, and an area's by its own arena).
+unsafe impl Send for Handle {}
+unsafe impl Sync for Handle {}
+
+impl Drop for Handle {
+    fn drop(&mut self) {
+        unsafe { sys::dl_save_free(self.0) };
+    }
 }
 
 /// A save's metadata (`.das.met`): what the load screen shows.
@@ -754,18 +1203,21 @@ pub struct Meta {
 
 impl Meta {
     pub fn parse(bytes: &[u8]) -> Result<Self> {
-        let file = Gff4::parse(bytes)?;
-        let m = file.root().ok_or_else(crate::last_error)?;
+        let mut m = std::mem::MaybeUninit::<sys::dl_save_meta>::zeroed();
+        if unsafe { sys::dl_save_meta_parse(bytes.as_ptr(), bytes.len(), m.as_mut_ptr()) } == 0 {
+            return Err(last_error());
+        }
+        let m = unsafe { m.assume_init() };
         Ok(Self {
-            area: m.string(16800).unwrap_or_default(),
-            seconds_played: int(&m, 16801),
-            level: int(&m, 16802),
-            class: int(&m, 16803),
-            gender: int(&m, 16804),
-            race: int(&m, 16805),
-            background: int(&m, 16806),
-            character: m.string(16807).unwrap_or_default(),
-            name: m.string(16808).unwrap_or_default(),
+            area: cs(m.area.as_ptr()),
+            seconds_played: m.seconds_played,
+            level: m.level,
+            class: m.character_class,
+            gender: m.gender,
+            race: m.race,
+            background: m.background,
+            character: cs(m.character.as_ptr()),
+            name: cs(m.name.as_ptr()),
         })
     }
 }
@@ -775,7 +1227,7 @@ impl Meta {
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Save {
     #[serde(skip)]
-    file: Option<Gff4>,
+    file: Option<Handle>,
     /// Areas the save holds whole, as Paragon's own saves keep them (an original's are read from the file).
     #[serde(default)]
     pub areas: Vec<SavedArea>,
@@ -834,204 +1286,26 @@ impl Save {
     }
 
     pub fn parse(bytes: &[u8]) -> Result<Self> {
-        let file = Gff4::parse(bytes)?;
-        let root = file.root().ok_or_else(crate::last_error)?;
-        let campaign = root
-            .child(l::SAVEGAME_CAMPAIGN)
-            .ok_or_else(|| crate::Error("no SavegameCampaign".to_owned()))?;
-        let journal = campaign.child(l::SAVEGAME_JOURNAL);
-        let actions = campaign.child(l::SAVEGAME_PLOT_ACTIONS);
-        let campaign = SavedCampaign {
-            id: campaign.int(l::OBJECT_ID).unwrap_or(0) as u32,
-            resource: campaign.string(l::SAVEGAME_CAMPAIGN_RESOURCE).unwrap_or_default(),
-            vars: vars(&campaign),
-            entry_area: campaign.string(l::CAMPAIGN_CIFENTRY_AREA).unwrap_or_default(),
-            entry_area_list: campaign.string(l::CAMPAIGN_CIFENTRY_AREA_LIST).unwrap_or_default(),
-            entry_position: vec3(&campaign, l::CAMPAIGN_CIFENTRY_POSITION),
-            entry_orientation: vec3(&campaign, l::CAMPAIGN_CIFENTRY_ORIENTATION),
-            groups: campaign
-                .list(l::SAVEGAME_GROUP_LIST)
-                .iter()
-                .map(|g| {
-                    (
-                        int(g, l::SAVEGAME_GROUP_ID),
-                        g.numbers(l::SAVEGAME_GROUP_HOSTILES)
-                            .into_iter()
-                            .map(|v| v as i32)
-                            .collect(),
-                    )
-                })
-                .collect(),
-            journal_active: journal
-                .as_ref()
-                .map(|j| quests(j, l::SAVEGAME_JOURNAL_ACTIVE_LIST))
-                .unwrap_or_default(),
-            journal_completed: journal
-                .as_ref()
-                .map(|j| quests(j, l::SAVEGAME_JOURNAL_COMPLETE_LIST))
-                .unwrap_or_default(),
-            journal_marked: journal
-                .as_ref()
-                .and_then(|j| j.string(l::SAVEGAME_JOURNAL_RES_REF))
-                .unwrap_or_default(),
-            plot_destinations: journal
-                .as_ref()
-                .map(|j| {
-                    j.list(l::SAVEGAME_JOURNAL_PLOT_DESTINATION_LIST)
-                        .iter()
-                        .map(|d| {
-                            (
-                                d.string(l::SAVEGAME_JOURNAL_PLOT_DESTINATION_TAG).unwrap_or_default(),
-                                d.strings(l::SAVEGAME_JOURNAL_PLOT_DESTINATION_GUID_LIST),
-                            )
-                        })
-                        .collect()
-                })
-                .unwrap_or_default(),
-            plot_actions: actions
-                .as_ref()
-                .map(|a| {
-                    a.list(l::SAVEGAME_PLOT_ACTIONS_LIST)
-                        .iter()
-                        .map(|p| {
-                            [
-                                int(p, l::SAVEGAME_PLOT_ACTION_ID),
-                                int(p, l::SAVEGAME_PLOT_ACTION_STATE),
-                                p.int(l::SAVEGAME_PLOT_ACTION_COUNT).unwrap_or(-1) as i32,
-                                int(p, l::SAVEGAME_PLOT_ACTION_UPDATED),
-                            ]
-                        })
-                        .collect()
-                })
-                .unwrap_or_default(),
-            plot_actions_enabled: actions
-                .as_ref()
-                .is_some_and(|a| flag(a, l::SAVEGAME_PLOT_ACTIONS_ENABLED)),
-            world_map: campaign
-                .child(l::SAVEGAME_WORLDMAP)
-                .and_then(|w| w.string(l::SAVEGAME_WORLDMAP_PRIMARY_MAP))
-                .unwrap_or_default(),
-            world_map_gui: campaign
-                .child(l::SAVEGAME_WORLDMAP)
-                .map_or(0, |w| int(&w, l::SAVEGAME_WORLDMAP_GUISTATUS)),
-            world_map_pins: campaign
-                .child(l::SAVEGAME_WORLDMAP)
-                .map(|w| {
-                    w.list(l::SAVEGAME_WORLDMAP_MAP_LIST)
-                        .iter()
-                        .flat_map(|m| {
-                            let map = m.string(l::SAVEGAME_WORLDMAP_MAP_TAG).unwrap_or_default();
-                            m.list(l::SAVEGAME_WORLDMAP_MAP_PIN_LIST)
-                                .iter()
-                                .map(|p| {
-                                    (
-                                        map.clone(),
-                                        p.string(l::SAVEGAME_WORLDMAP_MAP_PIN_TAG).unwrap_or_default(),
-                                        int(p, l::SAVEGAME_WORLDMAP_MAP_PIN_STATE),
-                                    )
-                                })
-                                .collect::<Vec<_>>()
-                        })
-                        .collect()
-                })
-                .unwrap_or_default(),
-        };
-        let player = root.child(l::SAVEGAME_PLAYERCHAR);
-        let hero = player
-            .as_ref()
-            .and_then(|p| p.child(l::SAVEGAME_PLAYER_CHAR_CHAR))
-            .map(|c| creature(&c))
-            .ok_or_else(|| crate::Error("no SavegamePlayerCharChar".to_owned()))?;
-        let party_node = root.child(l::SAVEGAME_PARTY_LIST);
-        let party = party_node
-            .map(|p| SavedParty {
-                id: p.int(l::OBJECT_ID).unwrap_or(0) as u32,
-                pool: p.list(l::SAVEGAME_PARTY_POOL_MEMBERS).iter().map(creature).collect(),
-                backpack: items(&p, l::SAVEGAME_BACKPACK),
-                plot_items: items(&p, l::SAVEGAME_PLOT_ITEMS),
-                money: int(&p, l::SAVEGAME_MONEY),
-                max_items: int(&p, l::SAVEGAME_MAX_ITEMS),
-                recipes: p
-                    .numbers(l::SAVEGAME_CRAFTING_RECIPE_LIST)
-                    .into_iter()
-                    .map(|v| v as i32)
-                    .collect(),
-                selected: p.int(l::SAVEGAME_SELECTED_CHARACTER).unwrap_or(0) as u32,
-                leader: p.int(l::SAVEGAME_PARTY_LEADER).unwrap_or(0) as u32,
-                approval: p
-                    .list(l::SAVEGAME_PARTY_APPROVAL_LIST)
-                    .iter()
-                    .map(|a| {
-                        (
-                            int(a, l::SAVEGAME_PARTY_APPROVAL_ID),
-                            int(a, l::SAVEGAME_PARTY_APPROVAL_LEVEL),
-                        )
-                    })
-                    .collect(),
-                hold_positions: flag(&p, l::SAVEGAME_PARTY_HOLD_POSITIONS),
-                run_in_drive_mode: flag(&p, l::SAVEGAME_PARTY_RUN_IN_DRIVE_MODE),
-                quickbar_locked: flag(&p, l::SAVEGAME_PARTY_QUICKBAR_LOCKED),
-                auto_level_default: flag(&p, l::SAVEGAME_PARTY_AUTO_LEVEL_DEFAULT),
-                plots: p
-                    .child(l::SAVEGAME_PLOT_MANAGER)
-                    .map(|m| {
-                        m.list(l::SAVEGAME_PLOT_LIST)
-                            .iter()
-                            .filter_map(|e| {
-                                Some(SavedPlot {
-                                    guid: e.string(l::SAVEGAME_PLOT_GUID)?,
-                                    words: [
-                                        e.int(l::SAVEGAME_PLOT_FLAGS1).unwrap_or(0) as u32,
-                                        e.int(l::SAVEGAME_PLOT_FLAGS2).unwrap_or(0) as u32,
-                                        e.int(l::SAVEGAME_PLOT_FLAGS3).unwrap_or(0) as u32,
-                                        e.int(l::SAVEGAME_PLOT_FLAGS4).unwrap_or(0) as u32,
-                                    ],
-                                })
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default(),
-                seen_lines: p.numbers(l::SAVEGAME_PARTY_SEEN_LINES),
-            })
-            .unwrap_or_default();
-        let area_tags = root
-            .list(l::SAVEGAME_AREA_LIST)
-            .iter()
-            .map(|a| a.string(l::TAG).unwrap_or_default())
-            .collect();
+        let _phase = crate::profile::phase("core savegame::Read");
+        let raw = unsafe { sys::dl_save_open(bytes.as_ptr(), bytes.len()) };
+        if raw.is_null() {
+            return Err(last_error());
+        }
+        let handle = Handle(raw);
+        let top = unsafe { &*sys::dl_save_top(raw) };
         Ok(Self {
-            seconds_played: player.as_ref().map_or(0, |p| int(p, l::SAVEGAME_PLAYER_TIME_PLAYED)),
-            build: root
-                .child(l::SAVEGAME_VERSION)
-                .map_or(0, |v| v.int(l::SAVEGAME_BUILD_NUMBER).unwrap_or(0) as i32),
-            world_timer: root
-                .child(l::SAVEGAME_GAME_STATE)
-                .and_then(|g| g.child(l::SAVEGAME_WORLD_TIMER))
-                .map_or((0, 0), |t| {
-                    (
-                        int(&t, l::SAVEGAME_WORLD_TIMER_DAY),
-                        int(&t, l::SAVEGAME_WORLD_TIMER_TIME),
-                    )
-                }),
-            next_effect_id: root
-                .child(l::SAVEGAME_GAME_STATE)
-                .map_or(0, |g| int(&g, l::SAVEGAME_EFFECT_STARTING_ID)),
-            last_object_id: root
-                .list(l::SAVEGAME_WORLD_DATABASE)
-                .iter()
-                .find(|g| int(g, l::SAVEGAME_WORLD_DBIDGROUP) == 0)
-                .map_or(0, |g| g.int(l::SAVEGAME_WORLD_DBLAST_ID).unwrap_or(0) as u32),
-            events: root
-                .child(l::SAVEGAME_GAME_STATE)
-                .and_then(|g| g.child(l::SAVEGAME_AIMASTER))
-                .map(|ai| ai.list(l::SAVEGAME_EVENT_QUEUE).iter().map(event_of).collect())
-                .unwrap_or_default(),
-            file: Some(file),
+            seconds_played: top.seconds_played,
+            build: top.build,
+            world_timer: (top.world_day, top.world_time),
+            next_effect_id: top.next_effect_id,
+            last_object_id: top.last_object_id,
+            events: list(top.events, top.event_count).iter().map(event_of).collect(),
             areas: Vec::new(),
-            campaign,
-            hero,
-            party,
-            area_tags,
+            campaign: campaign(&top.campaign),
+            hero: creature(&top.hero),
+            party: party(&top.party),
+            area_tags: strings(top.area_tags, top.area_tag_count),
+            file: Some(handle),
         })
     }
 
@@ -1040,11 +1314,15 @@ impl Save {
         if let Some(a) = self.areas.iter().find(|a| a.tag.eq_ignore_ascii_case(tag)) {
             return Some(a.clone());
         }
-        let root = self.file.as_ref()?.root()?;
-        root.list(l::SAVEGAME_AREA_LIST)
-            .iter()
-            .find(|a| a.string(l::TAG).is_some_and(|t| t.eq_ignore_ascii_case(tag)))
-            .map(area)
+        let handle = self.file.as_ref()?;
+        let tag = std::ffi::CString::new(tag).ok()?;
+        let raw = unsafe { sys::dl_save_area_read(handle.0, tag.as_ptr()) };
+        if raw.is_null() {
+            return None;
+        }
+        let saved = area(unsafe { &*sys::dl_save_area_view(raw) });
+        unsafe { sys::dl_save_area_free(raw) };
+        Some(saved)
     }
 }
 

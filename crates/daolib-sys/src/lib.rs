@@ -13,7 +13,6 @@ mod video;
 pub use video::{Decoded, Video, VideoInfo};
 pub mod profile;
 pub mod save;
-mod save_labels;
 pub use collision::{Collision, Hit};
 mod sound;
 pub use sound::{

@@ -45,6 +45,8 @@
 #include "dao/core/MaterialObject.h"
 #include "dao/core/Model.h"
 #include "dao/core/Plot.h"
+#include "dao/core/Savegame.h"
+#include "dao/core/SaveMeta.h"
 #include "dao/core/Stage.h"
 
 #include <Windows.h>
@@ -54,6 +56,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstring>
+#include <cwctype>
 #include <exception>
 #include <filesystem>
 #include <map>
@@ -5234,6 +5237,706 @@ extern "C"
             std::memcpy(out, pcm->data(), pcm->size() * sizeof(std::int16_t));
             return static_cast<int64_t>(pcm->size() / (s.channels ? s.channels : 1));
         });
+    }
+
+} // extern "C"
+
+// -- A saved game of the original (core's savegame::Read), as the views of daolib_shim.h
+
+namespace
+{
+
+namespace sv = dao::core::savegame;
+
+// What the views point into: the strings, lists and byte runs a view holds, kept until the arena goes.
+class Arena
+{
+  public:
+    const char *Str(std::wstring_view wide)
+    {
+        return Keep(Utf8(wide));
+    }
+
+    const char *Str(const std::string &utf8)
+    {
+        return Keep(utf8);
+    }
+
+    // The elements of a list, kept; null for none.
+    template <class T> const T *Hold(std::vector<T> &&list)
+    {
+        if (list.empty())
+            return nullptr;
+        auto held = std::make_shared<std::vector<T>>(std::move(list));
+        keep_.push_back(held);
+        return held->data();
+    }
+
+    // A list's pointer and its count set in a view.
+    template <class T> void Set(const T *&at, uint32_t &count, std::vector<T> &&list)
+    {
+        count = static_cast<uint32_t>(list.size());
+        at = Hold(std::move(list));
+    }
+
+    // A list of strings.
+    void Set(const char *const *&at, uint32_t &count, const std::vector<std::wstring> &list)
+    {
+        std::vector<const char *> out;
+        for (const auto &s : list)
+            out.push_back(Str(s));
+        count = static_cast<uint32_t>(out.size());
+        at = Hold(std::move(out));
+    }
+
+  private:
+    const char *Keep(std::string text)
+    {
+        auto held = std::make_shared<std::string>(std::move(text));
+        keep_.push_back(held);
+        return held->c_str();
+    }
+
+    std::vector<std::shared_ptr<void>> keep_;
+};
+
+template <class T, class U> std::vector<T> Cast(const std::vector<U> &list)
+{
+    std::vector<T> out;
+    out.reserve(list.size());
+    for (const auto &v : list)
+        out.push_back(static_cast<T>(v));
+    return out;
+}
+
+void Put(float (&to)[3], const sv::Vec3 &v)
+{
+    to[0] = v.x;
+    to[1] = v.y;
+    to[2] = v.z;
+}
+
+void Put(float (&to)[4], const sv::Quat &q)
+{
+    to[0] = q.x;
+    to[1] = q.y;
+    to[2] = q.z;
+    to[3] = q.w;
+}
+
+dl_sv_data Data(Arena &a, const sv::DataArrays &d)
+{
+    dl_sv_data out{};
+    a.Set(out.ints, out.int_count, std::vector<std::int32_t>(d.ints));
+    a.Set(out.floats, out.float_count, std::vector<float>(d.floats));
+    a.Set(out.bools, out.bool_count, std::vector<std::uint8_t>(d.bools));
+    a.Set(out.objects, out.object_count, std::vector<std::uint32_t>(d.objects));
+    a.Set(out.strings, out.string_count, d.strings);
+    std::vector<float> flat;
+    for (const auto &v : d.vectors)
+        flat.insert(flat.end(), {v.x, v.y, v.z});
+    out.vector_count = static_cast<uint32_t>(d.vectors.size());
+    out.vectors = a.Hold(std::move(flat));
+    return out;
+}
+
+void Vars(Arena &a, const std::vector<sv::Variable> &vars, const dl_sv_var *&at, uint32_t &count)
+{
+    std::vector<dl_sv_var> out;
+    for (const auto &v : vars)
+    {
+        dl_sv_var one{};
+        one.name = a.Str(v.name);
+        one.kind = static_cast<int32_t>(v.value.index());
+        one.text = "";
+        switch (v.value.index())
+        {
+        case 0:
+            one.int_value = std::get<0>(v.value);
+            break;
+        case 1:
+            one.float_value = std::get<1>(v.value);
+            break;
+        case 2:
+            one.text = a.Str(std::get<2>(v.value));
+            break;
+        case 3:
+            one.object_value = std::get<3>(v.value).id;
+            break;
+        default:
+            one.text = a.Str(std::get<4>(v.value).name);
+            break;
+        }
+        out.push_back(one);
+    }
+    a.Set(at, count, std::move(out));
+}
+
+void Effects(Arena &a, const std::vector<sv::Effect> &effects, const dl_sv_effect *&at, uint32_t &count)
+{
+    std::vector<dl_sv_effect> out;
+    for (const auto &e : effects)
+    {
+        dl_sv_effect one{};
+        one.id = e.id;
+        one.type = e.type;
+        one.duration_type = e.durationType;
+        one.duration = e.duration;
+        one.time_index = e.timeIndex;
+        one.animation = e.animation;
+        one.priority = e.Priority();
+        one.creator = e.creator;
+        one.ability = e.abilityId;
+        one.flags = e.flags;
+        one.engine = Data(a, e.engineData);
+        one.data = Data(a, e.data);
+        out.push_back(one);
+    }
+    a.Set(at, count, std::move(out));
+}
+
+void Items(Arena &a, const std::vector<sv::Item> &items, const dl_sv_item *&at, uint32_t &count)
+{
+    std::vector<dl_sv_item> out;
+    for (const auto &i : items)
+    {
+        dl_sv_item one{};
+        one.id = i.id.value_or(0);
+        one.template_resref = a.Str(i.templateResRef.value_or(L""));
+        one.tag = a.Str(i.tag.value_or(L""));
+        Put(one.position, i.position.value_or(sv::Vec3{}));
+        one.cost = i.cost.value_or(0);
+        one.base_cost = i.baseCost.value_or(0);
+        one.stack = i.stackSize.value_or(0);
+        one.ability = static_cast<int32_t>(i.abilityId.value_or(0));
+        a.Set(one.properties, one.property_count, std::vector<std::int32_t>(i.properties));
+        a.Set(one.powers, one.power_count, std::vector<std::int32_t>(i.propertyPowers));
+        a.Set(one.property_effects, one.property_effect_count, std::vector<std::int32_t>(i.propertyEffectIds));
+        a.Set(one.subitems, one.subitem_count, i.subitemResRefs);
+        one.crafting_recipe = i.craftingRecipeId.value_or(0);
+        one.droppable = i.droppable.value_or(0);
+        one.damaged = i.damaged.value_or(0);
+        one.irremovable = i.irremovable.value_or(0);
+        one.indestructible = i.indestructible.value_or(0);
+        one.stealable = i.stealable.value_or(0);
+        one.infinite = i.infinite.value_or(0);
+        one.plot = i.plot.value_or(0);
+        one.material = i.materialType.value_or(0);
+        Vars(a, i.variables, one.vars, one.var_count);
+        Effects(a, i.effects, one.effects, one.effect_count);
+        out.push_back(one);
+    }
+    a.Set(at, count, std::move(out));
+}
+
+void Stats(Arena &a, const std::vector<sv::Stat> &stats, const dl_sv_stat *&at, uint32_t &count)
+{
+    std::vector<dl_sv_stat> out;
+    for (const auto &s : stats)
+    {
+        dl_sv_stat one{};
+        one.property = s.index;
+        one.base = s.base.value_or(0.0f);
+        one.modifier = s.modifier.value_or(0.0f);
+        one.has_current = s.current.has_value();
+        one.current = s.current.value_or(0.0f);
+        out.push_back(one);
+    }
+    a.Set(at, count, std::move(out));
+}
+
+// The own text of a talk-table string (a character's typed name): a count of UTF-16 units and the units,
+// at an offset in the file's data (core's Tlk gives the offset, not the text).
+std::wstring OwnText(const core::gff4::File &file, const core::gff4::TlkString &t)
+{
+    if (t.text == 0 || t.text == 0xFFFFFFFFu)
+        return {};
+    const std::size_t p = file.DataOffset() + t.text;
+    const auto count = file.U32(p);
+    const auto bytes = file.Bytes();
+    if (!count || *count == 0 || p + 4 + std::size_t{2} * *count > bytes.size())
+        return {};
+    std::wstring text(*count, L'\0');
+    for (std::uint32_t i = 0; i < *count; ++i)
+    {
+        const auto lo = std::to_integer<unsigned>(bytes[p + 4 + std::size_t{2} * i]);
+        const auto hi = std::to_integer<unsigned>(bytes[p + 5 + std::size_t{2} * i]);
+        text[i] = static_cast<wchar_t>(lo | (hi << 8));
+    }
+    while (!text.empty() && text.back() == L'\0')
+        text.pop_back();
+    return text;
+}
+
+dl_sv_creature Creature(Arena &a, const sv::Creature &c, const std::wstring &name)
+{
+    dl_sv_creature o{};
+    o.plot_giver = c.plotGiver.value_or(0);
+    o.id = c.id.value_or(0);
+    o.template_resref = a.Str(c.templateResRef.value_or(L""));
+    o.tag = a.Str(c.tag.value_or(L""));
+    Put(o.position, c.position.value_or(sv::Vec3{}));
+    Put(o.orientation, c.orientation.value_or(sv::Quat{}));
+    o.active = c.active.value_or(0);
+    o.party_member = c.partyMembers.value_or(0) != 0;
+    o.event_script = a.Str(c.eventScript.value_or(L""));
+    o.has_name_strref = c.nameStrref && *c.nameStrref != sv::kNoStrref;
+    o.name_strref = o.has_name_strref ? *c.nameStrref : 0;
+    o.name = a.Str(name);
+    o.immortal = c.immortal.value_or(0);
+    o.plot = c.plot.value_or(0);
+    o.group = static_cast<int32_t>(c.groupId.value_or(0));
+    o.team = c.teamId.value_or(-1);
+    o.race = c.race.value_or(0);
+    o.rank = static_cast<int32_t>(c.rank.value_or(0));
+    o.importance = c.importance.value_or(0);
+    o.no_perm_death = c.noPermDeath.value_or(0);
+    o.time_since_death = c.timeSinceDeath.value_or(0);
+    o.stealth = c.stealth.value_or(0);
+    o.can_level_up = c.canLevelUp.value_or(0);
+    o.controllable = c.controllable.value_or(0);
+    o.interactive = c.interactive.value_or(0);
+    o.trackable = c.trackable.value_or(0);
+    o.non_party = c.nonPartyMembers.value_or(0) != 0;
+    o.follower_substate = c.partySubstate.value_or(0);
+    o.follower_locked = c.partyLocked.value_or(0);
+    o.follower_follow = c.partyFollow.value_or(0);
+    o.roam_radius = c.roamRadius.value_or(0.0f);
+    Put(o.roam_center, c.roamCenter.value_or(sv::Vec3{}));
+    o.pool_name = a.Str(c.poolName.value_or(L""));
+    o.has_stats = c.stats.has_value();
+    if (c.stats)
+    {
+        const auto &s = *c.stats;
+        a.Set(o.spells, o.spell_count, Cast<std::int32_t>(s.spells));
+        a.Set(o.talents, o.talent_count, Cast<std::int32_t>(s.talents));
+        a.Set(o.skills, o.skill_count, Cast<std::int32_t>(s.skills));
+        a.Set(o.modal_abilities, o.modal_ability_count, std::vector<std::int32_t>(s.modalAbilities));
+        Stats(a, s.stats, o.stats, o.stat_count);
+        Stats(a, s.heroicStats, o.heroic_stats, o.heroic_stat_count);
+        std::vector<dl_sv_quickslot> slots;
+        for (std::size_t bar = 0; bar < 2; ++bar)
+            for (const auto &q : s.quickslots[bar])
+                slots.push_back({static_cast<int32_t>(q.ability), a.Str(q.itemTag), a.Str(q.templateResRef), q.number});
+        a.Set(o.quickslots, o.quickslot_count, std::move(slots));
+        o.auto_level_up = s.autoLevelUp.value_or(0) != 0;
+    }
+    o.morph_name = "";
+    if (c.appearance)
+    {
+        const auto &p = *c.appearance;
+        o.has_appearance_type = p.type.has_value();
+        o.appearance_type = p.type.value_or(0);
+        o.has_appearance_gender = p.gender.has_value();
+        o.appearance_gender = p.gender.value_or(0);
+        o.has_appearance_original = p.originalType.has_value();
+        o.appearance_original = p.originalType.value_or(0);
+        o.gore = p.gore.value_or(0.0f);
+        o.decapitated = p.decapitated.value_or(0);
+        if (p.heraldryVariation)
+            a.Set(o.heraldry, o.heraldry_count, std::vector<std::uint8_t>(*p.heraldryVariation));
+        o.morph_name = a.Str(p.morphName.value_or(L""));
+    }
+    o.equipment_set = static_cast<int32_t>(c.activeSet.value_or(0));
+    static const std::vector<sv::Item> none;
+    Items(a, c.equipment ? *c.equipment : none, o.equipment, o.equipment_count);
+    Items(a, c.backpack ? *c.backpack : none, o.backpack, o.backpack_count);
+    Items(a, c.plotItems ? *c.plotItems : none, o.plot_items, o.plot_item_count);
+    o.money = c.money.value_or(0);
+    Effects(a, c.effects, o.effects, o.effect_count);
+    Vars(a, c.variables, o.vars, o.var_count);
+    o.morph_size = static_cast<uint32_t>(c.playerMorph.size());
+    o.morph = a.Hold(std::vector<std::uint8_t>(c.playerMorph));
+    o.sound_set = a.Str(c.playerSoundSet.value_or(L""));
+    if (c.classRanks)
+    {
+        std::vector<std::int32_t> pairs;
+        for (const auto &r : *c.classRanks)
+            pairs.insert(pairs.end(), {static_cast<std::int32_t>(r.classId), static_cast<std::int32_t>(r.rank)});
+        o.class_rank_count = static_cast<uint32_t>(c.classRanks->size());
+        o.class_ranks = a.Hold(std::move(pairs));
+    }
+    return o;
+}
+
+dl_sv_placeable Placeable(Arena &a, const sv::Placeable &p)
+{
+    dl_sv_placeable o{};
+    o.plot_giver = p.plotGiver.value_or(0);
+    o.id = p.id.value_or(0);
+    o.template_resref = a.Str(p.templateResRef.value_or(L""));
+    o.tag = a.Str(p.tag.value_or(L""));
+    Put(o.position, p.position.value_or(sv::Vec3{}));
+    Put(o.orientation, p.orientation.value_or(sv::Quat{}));
+    o.state = p.state.value_or(0);
+    o.useable = p.useable.value_or(0);
+    o.active = p.active.value_or(0);
+    o.immortal = p.immortal.value_or(0);
+    o.plot = p.plot.value_or(0);
+    o.health = static_cast<float>(p.health.value_or(0));
+    o.max_health = static_cast<float>(p.maxHealth.value_or(0));
+    o.event_script = a.Str(p.eventScript.value_or(L""));
+    Items(a, p.items, o.items, o.item_count);
+    o.max_items = p.maxItems.value_or(0);
+    o.treasure_group = p.treasureGroup.value_or(0);
+    o.rank = p.rank.value_or(0);
+    o.team = p.teamId.value_or(-1);
+    o.pick_lock = p.pickLock.value_or(0);
+    o.trap_detected = p.trapDetected.value_or(0);
+    o.has_name_strref = p.nameStrref && *p.nameStrref != sv::kNoStrref;
+    o.name_strref = o.has_name_strref ? *p.nameStrref : 0;
+    o.body_bag = p.isBodybag.value_or(0);
+    Effects(a, p.effects, o.effects, o.effect_count);
+    Vars(a, p.variables, o.vars, o.var_count);
+    return o;
+}
+
+dl_sv_trigger Trigger(Arena &a, const sv::Trigger &t)
+{
+    dl_sv_trigger o{};
+    o.id = t.id.value_or(0);
+    o.kind = a.Str(t.label);
+    o.template_resref = a.Str(t.templateResRef.value_or(L""));
+    o.tag = a.Str(t.tag.value_or(L""));
+    Put(o.position, t.position.value_or(sv::Vec3{}));
+    Put(o.orientation, t.orientation.value_or(sv::Quat{}));
+    o.active = t.active.value_or(0);
+    o.event_script = a.Str(t.eventScript.value_or(L""));
+    std::vector<float> xy;
+    for (const auto &g : t.geometry)
+        xy.insert(xy.end(), {g.x, g.y});
+    o.point_count = static_cast<uint32_t>(t.geometry.size());
+    o.geometry = a.Hold(std::move(xy));
+    Vars(a, t.variables, o.vars, o.var_count);
+    return o;
+}
+
+dl_sv_waypoint Waypoint(Arena &a, const sv::Waypoint &w)
+{
+    dl_sv_waypoint o{};
+    o.id = w.id.value_or(0);
+    o.tag = a.Str(w.tag.value_or(L""));
+    Put(o.position, w.position.value_or(sv::Vec3{}));
+    Put(o.orientation, w.orientation.value_or(sv::Quat{}));
+    o.active = w.active.value_or(0);
+    o.has_map_note = w.mapNote.value_or(0) != 0;
+    o.map_note_enabled = w.mapNoteEnabled.value_or(0);
+    o.map_note_type = static_cast<int32_t>(w.mapNoteType.value_or(0));
+    o.map_note_text = w.mapNoteTextStrref.value_or(sv::kNoStrref);
+    return o;
+}
+
+dl_sv_area AreaView(Arena &a, const sv::Area &area)
+{
+    dl_sv_area o{};
+    o.tag = a.Str(area.tag);
+    o.id = area.id;
+    std::vector<dl_sv_placeable> placeables;
+    for (const auto &p : area.placeables)
+        placeables.push_back(Placeable(a, p));
+    a.Set(o.placeables, o.placeable_count, std::move(placeables));
+    std::vector<dl_sv_creature> creatures;
+    for (const auto &c : area.creatures)
+        creatures.push_back(Creature(a, c, L""));
+    a.Set(o.creatures, o.creature_count, std::move(creatures));
+    std::vector<dl_sv_trigger> triggers;
+    for (const auto &t : area.triggers)
+        triggers.push_back(Trigger(a, t));
+    a.Set(o.triggers, o.trigger_count, std::move(triggers));
+    std::vector<dl_sv_waypoint> waypoints;
+    for (const auto &w : area.waypoints)
+        waypoints.push_back(Waypoint(a, w));
+    a.Set(o.waypoints, o.waypoint_count, std::move(waypoints));
+    a.Set(o.rooms_viewed, o.room_viewed_count, Cast<std::uint32_t>(area.roomsViewed));
+    Effects(a, area.effects, o.effects, o.effect_count);
+    Vars(a, area.variables, o.vars, o.var_count);
+    o.aoe_count = static_cast<uint32_t>(area.aoes.size());
+    o.store_count = static_cast<uint32_t>(area.stores.size());
+    o.sound_count = static_cast<uint32_t>(area.sounds.size());
+    a.Set(o.explored, o.explored_size, std::vector<std::uint8_t>(area.map.bits));
+    return o;
+}
+
+void Quests(Arena &a, const std::vector<sv::Quest> &quests, const dl_sv_quest *&at, uint32_t &count)
+{
+    std::vector<dl_sv_quest> out;
+    for (const auto &q : quests)
+    {
+        dl_sv_quest one{};
+        one.resref = a.Str(q.resRef);
+        one.parent = a.Str(q.parentPlot);
+        one.group = a.Str(q.group);
+        one.completed = q.completed;
+        one.has_title = q.titleStrref != sv::kNoStrref;
+        one.title = q.titleStrref;
+        one.has_text = q.textStrref != sv::kNoStrref;
+        one.text = q.textStrref;
+        out.push_back(one);
+    }
+    a.Set(at, count, std::move(out));
+}
+
+dl_sv_campaign CampaignView(Arena &a, const sv::Campaign &c)
+{
+    dl_sv_campaign o{};
+    o.id = c.id;
+    o.resource = a.Str(c.resource);
+    o.creature_time_before_decay = c.creatureTimeBeforeDecay;
+    Vars(a, c.variables, o.vars, o.var_count);
+    o.entry_area = a.Str(c.entryArea);
+    o.entry_area_list = a.Str(c.entryAreaList);
+    Put(o.entry_position, c.entryPosition);
+    Put(o.entry_orientation, c.entryOrientation);
+    std::vector<dl_sv_group> groups;
+    for (const auto &g : c.groups)
+    {
+        dl_sv_group one{};
+        one.id = static_cast<int32_t>(g.id);
+        a.Set(one.hostiles, one.hostile_count, Cast<std::int32_t>(g.hostiles));
+        groups.push_back(one);
+    }
+    a.Set(o.groups, o.group_count, std::move(groups));
+    Quests(a, c.journal.active, o.active, o.active_count);
+    Quests(a, c.journal.completed, o.completed, o.completed_count);
+    o.journal_marked = a.Str(c.journal.activeResRef);
+    std::vector<dl_sv_destination> destinations;
+    for (const auto &d : c.journal.plotDestinations)
+    {
+        dl_sv_destination one{};
+        one.tag = a.Str(d.tag);
+        a.Set(one.guids, one.guid_count, d.guids);
+        destinations.push_back(one);
+    }
+    a.Set(o.destinations, o.destination_count, std::move(destinations));
+    std::vector<dl_sv_plot_action> actions;
+    for (const auto &p : c.plotActions.list)
+        actions.push_back({p.id, p.state, p.count, p.updated});
+    a.Set(o.plot_actions, o.plot_action_count, std::move(actions));
+    o.plot_actions_enabled = c.plotActions.enabled != 0;
+    o.world_map = a.Str(c.worldMap.primaryMap);
+    o.world_map_gui = static_cast<int32_t>(c.worldMap.guiStatus);
+    std::vector<dl_sv_pin> pins;
+    for (const auto &m : c.worldMap.maps)
+        for (const auto &p : m.pins)
+            pins.push_back({a.Str(m.tag), a.Str(p.tag), p.state});
+    a.Set(o.pins, o.pin_count, std::move(pins));
+    return o;
+}
+
+dl_sv_party PartyView(Arena &a, const sv::Party &p)
+{
+    dl_sv_party o{};
+    o.id = p.id;
+    std::vector<dl_sv_creature> pool;
+    for (const auto &c : p.pool)
+        pool.push_back(Creature(a, c, L""));
+    a.Set(o.pool, o.pool_count, std::move(pool));
+    static const std::vector<sv::Item> none;
+    Items(a, p.backpack ? *p.backpack : none, o.backpack, o.backpack_count);
+    Items(a, p.plotItems ? *p.plotItems : none, o.plot_items, o.plot_item_count);
+    o.money = p.money.value_or(0);
+    o.max_items = p.maxItems.value_or(0);
+    if (p.craftingRecipes)
+        a.Set(o.recipes, o.recipe_count, std::vector<std::int32_t>(*p.craftingRecipes));
+    o.selected = p.selectedCharacter == sv::kNoObject ? 0 : p.selectedCharacter;
+    o.leader = p.leader.value_or(0);
+    std::vector<dl_sv_approval> approvals;
+    for (const auto &r : p.approvals)
+        approvals.push_back({static_cast<int32_t>(r.id), r.level});
+    a.Set(o.approvals, o.approval_count, std::move(approvals));
+    o.hold_positions = p.holdPositions.value_or(0);
+    o.run_in_drive_mode = p.runInDriveMode.value_or(0);
+    o.quickbar_locked = p.quickbarLocked.value_or(0);
+    o.auto_level_default = p.autoLevelDefault.value_or(0);
+    std::vector<dl_sv_plot> plots;
+    for (const auto &e : p.plots)
+        plots.push_back({a.Str(e.guid), {e.flags[0], e.flags[1], e.flags[2], e.flags[3]}});
+    a.Set(o.plots, o.plot_count, std::move(plots));
+    a.Set(o.seen_lines, o.seen_line_count, std::vector<std::uint32_t>(p.seenLines));
+    return o;
+}
+
+std::wstring Wide(const char *utf8)
+{
+    if (!utf8 || !*utf8)
+        return {};
+    const int size = MultiByteToWideChar(CP_UTF8, 0, utf8, -1, nullptr, 0);
+    if (size <= 1)
+        return {};
+    std::wstring out(static_cast<std::size_t>(size - 1), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, utf8, -1, out.data(), size);
+    return out;
+}
+
+std::wstring Lower(std::wstring_view text)
+{
+    std::wstring out(text);
+    for (auto &c : out)
+        c = static_cast<wchar_t>(std::towlower(c));
+    return out;
+}
+
+} // namespace
+
+struct dl_save
+{
+    sv::Save save;
+    Arena arena;
+    dl_sv_top top{};
+};
+
+struct dl_save_area
+{
+    Arena arena;
+    dl_sv_area view{};
+};
+
+extern "C"
+{
+
+    dl_save *dl_save_open(const uint8_t *data, size_t len)
+    {
+        return Guard([&]() -> dl_save * {
+            const auto bytes = Copied(data, len);
+            const auto file = core::gff4::File::Parse(bytes);
+            if (!file)
+            {
+                Fail("not a GFF4 file: a saved game");
+                return nullptr;
+            }
+            auto save = sv::Read(*file);
+            if (!save)
+            {
+                Fail("not a saved game (GFF4 type SAVE)");
+                return nullptr;
+            }
+            if (!save->hero)
+            {
+                Fail("the save has no hero (SavegamePlayerCharChar)");
+                return nullptr;
+            }
+            auto out = std::make_unique<dl_save>();
+            out->save = std::move(*save);
+            const auto &s = out->save;
+            auto &a = out->arena;
+            auto &t = out->top;
+            // The hero's name as the save gives it in its own text (core keeps the string reference only).
+            constexpr std::uint32_t kPlayerchar = 16002, kPlayerCharChar = 16208, kObjectName = 16255;
+            std::wstring heroName;
+            if (const auto top = file->Root())
+                if (const auto p = top->Child(kPlayerchar))
+                    if (const auto c = p->Child(kPlayerCharChar))
+                        if (const auto n = c->Tlk(kObjectName))
+                            heroName = OwnText(*file, *n);
+            t.campaign = CampaignView(a, s.campaign);
+            t.hero = Creature(a, *s.hero, heroName);
+            t.party = PartyView(a, s.party);
+            t.seconds_played = s.timePlayedSeconds;
+            t.build = s.version.buildNumber;
+            std::vector<std::wstring> tags;
+            for (const auto &area : s.areas)
+                tags.push_back(area.tag);
+            a.Set(t.area_tags, t.area_tag_count, tags);
+            t.world_day = s.state.worldDay;
+            t.world_time = s.state.worldTimeMs;
+            t.next_effect_id = s.state.effectStartingId;
+            for (const auto &pool : s.idPools)
+                if (pool.group == 0)
+                {
+                    t.last_object_id = pool.lastId;
+                    break;
+                }
+            std::vector<dl_sv_event> events;
+            for (const auto &e : s.state.eventQueue)
+            {
+                dl_sv_event one{};
+                one.kind = a.Str(e.label);
+                one.day = static_cast<int32_t>(e.day);
+                one.time = static_cast<int32_t>(e.time);
+                one.caller = e.caller;
+                one.target = e.target;
+                one.id = static_cast<int32_t>(e.id);
+                one.script_name = "";
+                if (e.script)
+                {
+                    one.has_script = 1;
+                    one.script_type = e.script->type;
+                    one.script_creator = e.script->creator;
+                    one.script_target = e.script->target;
+                    one.script_name = a.Str(e.script->scriptName);
+                    one.script_data = Data(a, e.script->data);
+                }
+                events.push_back(one);
+            }
+            a.Set(t.events, t.event_count, std::move(events));
+            return out.release();
+        });
+    }
+
+    int dl_save_meta_parse(const uint8_t *data, size_t len, dl_save_meta *out)
+    {
+        return Guard([&]() -> int {
+            const auto bytes = Copied(data, len);
+            const auto meta = core::SaveMeta::Parse(bytes);
+            if (!meta)
+            {
+                Fail("not a save's metadata");
+                return 0;
+            }
+            *out = {};
+            out->seconds_played = meta->secondsPlayed;
+            out->level = meta->level;
+            out->character_class = meta->characterClass;
+            out->gender = meta->gender;
+            out->race = meta->race;
+            out->background = meta->background;
+            const auto put = [](char *to, std::size_t size, const std::wstring &text) {
+                std::string utf8 = Utf8(text);
+                if (utf8.size() >= size)
+                    utf8.resize(size - 1);
+                std::memcpy(to, utf8.c_str(), utf8.size() + 1);
+            };
+            put(out->area, sizeof out->area, meta->area);
+            put(out->character, sizeof out->character, meta->character);
+            put(out->name, sizeof out->name, meta->name);
+            return 1;
+        });
+    }
+
+    void dl_save_free(dl_save *save)
+    {
+        delete save;
+    }
+
+    const dl_sv_top *dl_save_top(const dl_save *save)
+    {
+        return &save->top;
+    }
+
+    dl_save_area *dl_save_area_read(const dl_save *save, const char *tag)
+    {
+        return Guard([&]() -> dl_save_area * {
+            const std::wstring wanted = Lower(Wide(tag));
+            for (const auto &area : save->save.areas)
+            {
+                if (Lower(area.tag) != wanted)
+                    continue;
+                auto out = std::make_unique<dl_save_area>();
+                out->view = AreaView(out->arena, area);
+                return out.release();
+            }
+            return nullptr;
+        });
+    }
+
+    const dl_sv_area *dl_save_area_view(const dl_save_area *area)
+    {
+        return &area->view;
+    }
+
+    void dl_save_area_free(dl_save_area *area)
+    {
+        delete area;
     }
 
 } // extern "C"

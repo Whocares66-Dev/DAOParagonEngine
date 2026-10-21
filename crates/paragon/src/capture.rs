@@ -425,6 +425,7 @@ pub fn capture(
     let campaign = SavedCampaign {
         id: world.module(),
         resource: base.map(|b| b.campaign.resource.clone()).unwrap_or_default(),
+        creature_time_before_decay: base.and_then(|b| b.campaign.creature_time_before_decay),
         vars: module.map(|m| vars_of(&m.locals)).unwrap_or_default(),
         entry_area: here,
         entry_area_list: base.map(|b| b.campaign.entry_area_list.clone()).unwrap_or_default(),

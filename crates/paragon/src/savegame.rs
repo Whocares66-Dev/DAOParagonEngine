@@ -2,8 +2,8 @@
 //! its area, with the hero and the party as they were, the plots, the module's variables, and the
 //! area's objects as left, each under the id the save gave it.
 //!
-//! The reading is `daolib_sys::save` (a stopgap for core's: DAOLib dev/PARAGON_SAVES.md asks for
-//! the typed reader). What a load does is the engine's (DAOLib dev/LOAD_EVENTS.md, dev/SAVES.md):
+//! The reading is `daolib_sys::save`, core's typed reader of a saved game (DAOLib #202) copied into Paragon's
+//! model of a save, which its own saves share (capture.rs). What a load does is the engine's (DAOLib dev/LOAD_EVENTS.md, dev/SAVES.md):
 //! the area is built from its saved struct rather than its template, the objects restored from
 //! save data send no SPAWN, and the area's load events are the save's (AREALOADSAVE_SPECIAL 41,
 //! PRELOADEXIT 42, POSTLOADEXIT 43), the game in mode 9 (Loading) until the last has run.
@@ -14,8 +14,8 @@
 //! from the struct under the same object ids (0x0068B1B0 -> 0x006882C0), or from its templates when the
 //! tree has none. A save written later holds every area of the tree (capture.rs).
 //!
-//! Not restored yet: the creatures' commands and tactics and the event queue (the readings are not in
-//! `daolib_sys::save`); a heroic list and an item's properties are kept as saved, not interpreted.
+//! Not restored yet: the creatures' commands and tactics (core reads them, `daolib_sys::save` does not carry them
+//! yet) and the event queue's engine events; a heroic list and an item's properties are kept as saved, not interpreted.
 
 use crate::area::{Area, Placed};
 use bevy::prelude::*;
@@ -276,6 +276,7 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
             .map(|s| (s.property, s.base, s.modifier))
             .collect();
     }
+    // A creature whose save has no stats keeps its template's (core's `stats` none: the template's Combatant flag).
     for s in c.stats.iter().filter(|_| c.has_stats) {
         paragon_script::restore_property(f.world, id, s.property, s.base, s.modifier, s.current);
     }

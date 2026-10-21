@@ -872,6 +872,400 @@ extern "C"
     // A talk-table string's reference.
     int dl_g4s_tlk(const dl_g4s *s, uint32_t label, uint32_t *strref);
 
+    // -- A saved game of the original, as core's typed reader gives it (core's savegame::Read, DAOLib
+    // #202; the layout is DAOLib dev/SAVES.md). The save is opened once (dl_save_open) and read as views: plain
+    // structs whose strings (UTF-8), lists and byte runs live in an arena the view's owner holds, alive until
+    // that owner is freed. dl_save_top is the save without its areas (the campaign, the hero, the party, the
+    // events), alive as long as the save is; dl_save_area_read is one area read whole (its objects, items and
+    // effects), alive until dl_save_area_free, which a save of a long game wants one at a time (187 areas).
+    // A field the save lacks (core's Opt) is given as the value Paragon's model takes for it, with a `has_` flag
+    // where the absence matters to a reader; a creature's stats are `has_stats` 0 where core's are none, which
+    // is the template's Combatant flag and means the template's stats stay, not that it was never active.
+
+    typedef struct dl_save dl_save;
+    typedef struct dl_save_area dl_save_area;
+
+    typedef struct dl_sv_var
+    {
+        const char *name;
+        int32_t kind; // 0 int, 1 float, 2 text, 3 object, 4 resource
+        int32_t int_value;
+        float float_value;
+        uint32_t object_value;
+        const char *text; // the text of a text or a resource variable
+    } dl_sv_var;
+
+    // A DTA1: the arrays an effect, a command or an event carries its data in.
+    typedef struct dl_sv_data
+    {
+        const int32_t *ints;
+        uint32_t int_count;
+        const float *floats;
+        uint32_t float_count;
+        const uint8_t *bools;
+        uint32_t bool_count;
+        const uint32_t *objects;
+        uint32_t object_count;
+        const char *const *strings;
+        uint32_t string_count;
+        const float *vectors; // three floats each
+        uint32_t vector_count;
+    } dl_sv_data;
+
+    typedef struct dl_sv_effect
+    {
+        int32_t id;
+        int32_t type;
+        int32_t duration_type;
+        int32_t duration;
+        int32_t time_index;
+        int32_t animation;
+        int32_t priority; // the priority the engine ends with (core's Effect::Priority)
+        uint32_t creator;
+        int32_t ability;
+        int32_t flags;
+        dl_sv_data engine;
+        dl_sv_data data;
+    } dl_sv_effect;
+
+    typedef struct dl_sv_item
+    {
+        uint32_t id;
+        const char *template_resref;
+        const char *tag;
+        float position[3]; // (slot, weapon set, 0) for an equipped item
+        int32_t cost;
+        int32_t base_cost;
+        int32_t stack; // 0 where the save lacks it
+        int32_t ability;
+        const int32_t *properties;
+        uint32_t property_count;
+        const int32_t *powers;
+        uint32_t power_count;
+        const int32_t *property_effects;
+        uint32_t property_effect_count;
+        const char *const *subitems;
+        uint32_t subitem_count;
+        int32_t crafting_recipe;
+        uint8_t droppable, damaged, irremovable, indestructible, stealable, infinite, plot;
+        int32_t material;
+        const struct dl_sv_var *vars;
+        uint32_t var_count;
+        const dl_sv_effect *effects;
+        uint32_t effect_count;
+    } dl_sv_item;
+
+    typedef struct dl_sv_stat
+    {
+        int32_t property;
+        float base;
+        float modifier;
+        int32_t has_current;
+        float current;
+    } dl_sv_stat;
+
+    typedef struct dl_sv_quickslot
+    {
+        int32_t ability;
+        const char *item_tag;
+        const char *template_resref;
+        int32_t number;
+    } dl_sv_quickslot;
+
+    typedef struct dl_sv_creature
+    {
+        uint8_t plot_giver;
+        uint32_t id;
+        const char *template_resref;
+        const char *tag;
+        float position[3];
+        float orientation[4]; // x, y, z, w
+        uint8_t active, party_member;
+        const char *event_script;
+        int32_t has_name_strref;
+        uint32_t name_strref;
+        const char *name; // the name the save gives in its own text (the hero's); "" for none
+        uint8_t immortal, plot;
+        int32_t group, team, race, rank, importance;
+        uint8_t no_perm_death;
+        int32_t time_since_death;
+        int32_t stealth, can_level_up;
+        uint8_t controllable, interactive, trackable, non_party;
+        int32_t follower_substate;
+        uint8_t follower_locked, follower_follow;
+        float roam_radius;
+        float roam_center[3];
+        const char *pool_name;
+        int32_t has_stats; // 0: the template's stats stay
+        const int32_t *spells;
+        uint32_t spell_count;
+        const int32_t *talents;
+        uint32_t talent_count;
+        const int32_t *skills;
+        uint32_t skill_count;
+        const int32_t *modal_abilities;
+        uint32_t modal_ability_count;
+        const dl_sv_stat *stats;
+        uint32_t stat_count;
+        const dl_sv_stat *heroic_stats;
+        uint32_t heroic_stat_count;
+        const dl_sv_quickslot *quickslots; // the first two quick bars
+        uint32_t quickslot_count;
+        uint8_t auto_level_up;
+        int32_t has_appearance_type, appearance_type;
+        int32_t has_appearance_gender, appearance_gender;
+        int32_t has_appearance_original, appearance_original;
+        float gore;
+        uint8_t decapitated;
+        const uint8_t *heraldry;
+        uint32_t heraldry_count;
+        const char *morph_name;
+        int32_t equipment_set;
+        const dl_sv_item *equipment;
+        uint32_t equipment_count;
+        const dl_sv_item *backpack;
+        uint32_t backpack_count;
+        const dl_sv_item *plot_items;
+        uint32_t plot_item_count;
+        int32_t money;
+        const dl_sv_effect *effects;
+        uint32_t effect_count;
+        const struct dl_sv_var *vars;
+        uint32_t var_count;
+        const uint8_t *morph; // the hero's head, an embedded morph file
+        uint32_t morph_size;
+        const char *sound_set;
+        const int32_t *class_ranks; // pairs of class id and rank
+        uint32_t class_rank_count;
+    } dl_sv_creature;
+
+    typedef struct dl_sv_placeable
+    {
+        uint8_t plot_giver;
+        uint32_t id;
+        const char *template_resref;
+        const char *tag;
+        float position[3];
+        float orientation[4];
+        int32_t state;
+        uint8_t useable, active, immortal, plot;
+        float health, max_health;
+        const char *event_script;
+        const dl_sv_item *items;
+        uint32_t item_count;
+        int32_t max_items, treasure_group, rank, team, pick_lock;
+        uint8_t trap_detected;
+        int32_t has_name_strref;
+        uint32_t name_strref;
+        uint8_t body_bag;
+        const dl_sv_effect *effects;
+        uint32_t effect_count;
+        const struct dl_sv_var *vars;
+        uint32_t var_count;
+    } dl_sv_placeable;
+
+    typedef struct dl_sv_trigger
+    {
+        uint32_t id;
+        const char *kind; // TRGR, TRTP, TRAT, TRAR, TRAV or TRAM
+        const char *template_resref;
+        const char *tag;
+        float position[3];
+        float orientation[4];
+        uint8_t active;
+        const char *event_script;
+        const float *geometry; // x, y, z of each point as saved
+        uint32_t point_count;
+        const struct dl_sv_var *vars;
+        uint32_t var_count;
+    } dl_sv_trigger;
+
+    typedef struct dl_sv_waypoint
+    {
+        uint32_t id;
+        const char *tag;
+        float position[3];
+        float orientation[4];
+        uint8_t active;
+        int32_t has_map_note;
+        uint8_t map_note_enabled;
+        int32_t map_note_type;
+        uint32_t map_note_text; // a string reference, 0xFFFFFFFF for none
+    } dl_sv_waypoint;
+
+    typedef struct dl_sv_area
+    {
+        const char *tag;
+        uint32_t id;
+        const dl_sv_placeable *placeables;
+        uint32_t placeable_count;
+        const dl_sv_creature *creatures;
+        uint32_t creature_count;
+        const dl_sv_trigger *triggers;
+        uint32_t trigger_count;
+        const dl_sv_waypoint *waypoints;
+        uint32_t waypoint_count;
+        const uint32_t *rooms_viewed;
+        uint32_t room_viewed_count;
+        const dl_sv_effect *effects;
+        uint32_t effect_count;
+        const struct dl_sv_var *vars;
+        uint32_t var_count;
+        uint32_t aoe_count, store_count, sound_count;
+        const uint8_t *explored; // SavegameAreaMap: bit y * W + x, least significant first
+        uint32_t explored_size;
+    } dl_sv_area;
+
+    typedef struct dl_sv_quest
+    {
+        const char *resref;
+        const char *parent;
+        const char *group;
+        uint8_t completed;
+        int32_t has_title;
+        uint32_t title;
+        int32_t has_text;
+        uint32_t text;
+    } dl_sv_quest;
+
+    typedef struct dl_sv_group
+    {
+        int32_t id;
+        const int32_t *hostiles;
+        uint32_t hostile_count;
+    } dl_sv_group;
+
+    typedef struct dl_sv_plot_action
+    {
+        int32_t id, state, count, updated;
+    } dl_sv_plot_action;
+
+    typedef struct dl_sv_pin
+    {
+        const char *map;
+        const char *tag;
+        int32_t state;
+    } dl_sv_pin;
+
+    typedef struct dl_sv_destination
+    {
+        const char *tag;
+        const char *const *guids;
+        uint32_t guid_count;
+    } dl_sv_destination;
+
+    typedef struct dl_sv_campaign
+    {
+        uint32_t id;
+        const char *resource;
+        int32_t creature_time_before_decay; // SavegameCreatureTimeBeforeDecay (16499): ms a corpse stays, 60000 by default
+        const struct dl_sv_var *vars;
+        uint32_t var_count;
+        const char *entry_area;
+        const char *entry_area_list;
+        float entry_position[3];
+        float entry_orientation[3];
+        const dl_sv_group *groups;
+        uint32_t group_count;
+        const dl_sv_quest *active;
+        uint32_t active_count;
+        const dl_sv_quest *completed;
+        uint32_t completed_count;
+        const char *journal_marked; // the quest marked active (16510), "" for none
+        const dl_sv_destination *destinations; // the journal's plot destinations (16513 to 16515)
+        uint32_t destination_count;
+        const dl_sv_plot_action *plot_actions;
+        uint32_t plot_action_count;
+        uint8_t plot_actions_enabled;
+        const char *world_map; // the primary map
+        int32_t world_map_gui;
+        const dl_sv_pin *pins;
+        uint32_t pin_count;
+    } dl_sv_campaign;
+
+    typedef struct dl_sv_plot
+    {
+        const char *guid;
+        uint32_t words[4];
+    } dl_sv_plot;
+
+    typedef struct dl_sv_approval
+    {
+        int32_t id, level;
+    } dl_sv_approval;
+
+    typedef struct dl_sv_party
+    {
+        uint32_t id;
+        const dl_sv_creature *pool;
+        uint32_t pool_count;
+        const dl_sv_item *backpack;
+        uint32_t backpack_count;
+        const dl_sv_item *plot_items;
+        uint32_t plot_item_count;
+        int32_t money, max_items;
+        const int32_t *recipes;
+        uint32_t recipe_count;
+        uint32_t selected, leader;
+        const dl_sv_approval *approvals;
+        uint32_t approval_count;
+        uint8_t hold_positions, run_in_drive_mode, quickbar_locked, auto_level_default;
+        const dl_sv_plot *plots;
+        uint32_t plot_count;
+        const uint32_t *seen_lines;
+        uint32_t seen_line_count;
+    } dl_sv_party;
+
+    typedef struct dl_sv_event
+    {
+        const char *kind; // EBAS or ESCR
+        int32_t day, time;
+        uint32_t caller, target;
+        int32_t id;
+        int32_t has_script;
+        int32_t script_type;
+        uint32_t script_creator, script_target;
+        const char *script_name;
+        dl_sv_data script_data;
+    } dl_sv_event;
+
+    typedef struct dl_sv_top
+    {
+        dl_sv_campaign campaign;
+        dl_sv_creature hero;
+        dl_sv_party party;
+        int32_t seconds_played;
+        int32_t build;
+        const char *const *area_tags;
+        uint32_t area_tag_count;
+        int32_t world_day, world_time;
+        int32_t next_effect_id;
+        uint32_t last_object_id; // the last id of the world database's group 0
+        const dl_sv_event *events;
+        uint32_t event_count;
+    } dl_sv_top;
+
+    // The save in a .das's bytes (core's savegame::Read); null if they are not a save with a hero, with the
+    // reason in dl_last_error.
+    dl_save *dl_save_open(const uint8_t *data, size_t len);
+    void dl_save_free(dl_save *save);
+    const dl_sv_top *dl_save_top(const dl_save *save);
+    // The area of that tag (compared without regard to case), read whole; null if the save keeps none.
+    dl_save_area *dl_save_area_read(const dl_save *save, const char *tag);
+    const dl_sv_area *dl_save_area_view(const dl_save_area *area);
+    void dl_save_area_free(dl_save_area *area);
+
+    // A save's metadata (<name>.das.met, core's SaveMeta): what the load screen shows, its text as UTF-8 (cut to fit).
+    typedef struct dl_save_meta
+    {
+        int32_t seconds_played, level, character_class, gender, race, background;
+        char area[256];
+        char character[128];
+        char name[128];
+    } dl_save_meta;
+
+    int dl_save_meta_parse(const uint8_t *data, size_t len, dl_save_meta *out);
+
     // -- An area's colour grade, as its row of areadata.gda (Area Data) gives it, read by
     // lib-agent in play and in the exe (2026-10-17): the curve texture the frame's last pass
     // (da_hsvmatrix) reads per channel, and the HSV values written over the pass's own.
