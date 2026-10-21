@@ -215,6 +215,8 @@ fn creature_of(world: &World, id: u32, hero: bool) -> Option<SavedCreature> {
     let (commands, current_command) = crate::savecommand::commands_of(world, id);
     let mut abilities: Vec<i32> = o.abilities.iter().copied().collect();
     abilities.sort_unstable();
+    let mut modal: Vec<i32> = o.creature.modal.iter().copied().collect();
+    modal.sort_unstable();
     Some(SavedCreature {
         plot_giver: state("plot_giver").unwrap_or(0) != 0,
         id,
@@ -223,7 +225,7 @@ fn creature_of(world: &World, id: u32, hero: bool) -> Option<SavedCreature> {
         position: o.position,
         orientation: quaternion(o.facing),
         active: o.active,
-        party_member: paragon_script::party_members(world).contains(&id),
+        follower_state: state("follower_state").unwrap_or(0),
         event_script: o.script.clone(),
         name_strref: None,
         name: o.strings.get("name").cloned(),
@@ -252,7 +254,7 @@ fn creature_of(world: &World, id: u32, hero: bool) -> Option<SavedCreature> {
         spells: Vec::new(),
         talents: abilities,
         skills: Vec::new(),
-        modal_abilities: Vec::new(),
+        modal_abilities: modal,
         stats: stats_of(o),
         heroic_stats: o
             .heroic
@@ -553,7 +555,10 @@ pub fn capture(
         },
     };
     let mut hero_saved = creature_of(world, hero, true).ok_or("no hero")?;
-    hero_saved.party_member = true;
+    // The hero is in the party unless a script made it a follower of another state (the Fade).
+    if hero_saved.follower_state == 0 {
+        hero_saved.follower_state = 1;
+    }
     let area_tags = areas.iter().map(|a| a.tag.clone()).collect();
     let mut next = world.ids().into_iter().max().unwrap_or(0);
     next = next.max(base.map_or(0, |b| b.last_object_id));
@@ -859,5 +864,82 @@ mod tests {
         assert_eq!(second.events[0].script, first.events[0].script);
         // Due 3.5 s after the first capture; 5 s on in the second world it is overdue, so due now.
         assert_eq!(second.events[0].time, 5_625_030);
+    }
+
+    /// The follower states (ACTIVE 1, AVAILABLE 2, LOCKEDACTIVE 7) and a creature's active modes go into a save of
+    /// Paragon's own and come back as they were: save, JSON, load, save.
+    #[test]
+    fn follower_states_and_modes_round_trip() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "tst100ar", "tst100ar", 2, [0.0; 3]);
+        savegame::adopt_party(&mut world, area);
+        let states = [("sten", 1), ("morrigan", 2), ("wynne", 7)];
+        for (tag, state) in states {
+            let id = world.add(ObjectType::Creature, tag, tag, area, [1.0, 2.0, 0.0]);
+            paragon_script::restore_follower_state(&mut world, id, state);
+            if tag == "sten" {
+                world.get_mut(id).unwrap().creature.modal.extend([200, 201]);
+            }
+        }
+        let tree = savegame::SaveTree::default();
+        let first = capture(&world, None, &tree, &|_| Vec::new()).expect("capture");
+        let of = |s: &Save, tag: &str| s.party.pool.iter().find(|m| m.tag == tag).cloned().expect(tag);
+        for (tag, state) in states {
+            assert_eq!(of(&first, tag).follower_state, state, "{tag}");
+        }
+        assert_eq!(of(&first, "sten").modal_abilities, vec![200, 201]);
+        assert!(of(&first, "morrigan").modal_abilities.is_empty());
+        assert!(of(&first, "wynne").in_party() && !of(&first, "morrigan").in_party());
+        assert_eq!(first.hero.follower_state, 1);
+
+        let path = std::env::temp_dir().join("paragon-capture-party.json");
+        write(&first, &path).expect("write");
+        let read = read(&path).expect("read");
+        let _ = std::fs::remove_file(path);
+
+        // Loaded as savegame.rs loads a member: the state and the modes, in a world of its own.
+        let mut again = World::default();
+        let area2 = again.add(ObjectType::Area, "tst100ar", "tst100ar", 2, [0.0; 3]);
+        savegame::adopt_party(&mut again, area2);
+        for m in &read.party.pool {
+            let id = again.add(ObjectType::Creature, &m.template, &m.tag, area2, m.position);
+            paragon_script::restore_follower_state(&mut again, id, m.follower_state);
+            again
+                .get_mut(id)
+                .unwrap()
+                .creature
+                .modal
+                .extend(m.modal_abilities.iter().copied());
+        }
+        let second = capture(&again, None, &tree, &|_| Vec::new()).expect("capture");
+        for (tag, state) in states {
+            assert_eq!(of(&second, tag).follower_state, state, "{tag} again");
+            assert_eq!(
+                of(&second, tag).modal_abilities,
+                of(&first, tag).modal_abilities,
+                "{tag}"
+            );
+        }
+        assert_eq!(
+            paragon_script::party_members(&again).len(),
+            3,
+            "the hero, Sten and Wynne"
+        );
+    }
+
+    /// A Paragon save from before the state was kept wrote a bool: true reads as ACTIVE.
+    #[test]
+    fn an_old_save_s_party_member_bool_reads_as_active() {
+        let mut json = serde_json::to_value(daolib_sys::save::SavedCreature::default()).expect("json");
+        let fields = json.as_object_mut().unwrap();
+        fields.remove("follower_state");
+        fields.insert("party_member".into(), true.into());
+        let c: daolib_sys::save::SavedCreature = serde_json::from_value(json.clone()).expect("old");
+        assert_eq!(c.follower_state, 1);
+        let fields = json.as_object_mut().unwrap();
+        fields.remove("party_member");
+        fields.insert("follower_state".into(), 7.into());
+        let c: daolib_sys::save::SavedCreature = serde_json::from_value(json).expect("new");
+        assert!(c.in_party());
     }
 }

@@ -1032,7 +1032,9 @@ extern "C"
         const char *tag;
         float position[3];
         float orientation[4]; // x, y, z, w
-        uint8_t active, party_member;
+        uint8_t active;
+        /// SavegamePartyMembers (16203): the follower state as saved (0 none, 1 ACTIVE, 2 AVAILABLE, 3 UNAVAILABLE, 5 SUSPENDED, 7 LOCKEDACTIVE).
+        uint8_t follower_state;
         const char *event_script;
         int32_t has_name_strref;
         uint32_t name_strref;

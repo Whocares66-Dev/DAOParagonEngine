@@ -527,11 +527,8 @@ pub fn world_from_save(game: &std::path::Path, install: &daolib_sys::Index, save
                 }
             }
             // Joining the pool first, so that its items go where a pool member's go.
-            let state = if m.party_member {
-                if m.follower_locked { 7 } else { 1 }
-            } else {
-                2
-            };
+            // The state as saved (SavegamePartyMembers); a record without one is the camp's, AVAILABLE.
+            let state = if m.follower_state == 0 { 2 } else { m.follower_state };
             paragon_script::restore_follower_state(f.world, id, state);
             apply_creature(f, id, m);
             if let Some(o) = f.world.get_mut(id) {

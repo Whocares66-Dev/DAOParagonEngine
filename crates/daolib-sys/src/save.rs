@@ -174,7 +174,7 @@ mod sys {
         pub position: [f32; 3],
         pub orientation: [f32; 4],
         pub active: u8,
-        pub party_member: u8,
+        pub follower_state: u8,
         pub event_script: *const c_char,
         pub has_name_strref: i32,
         pub name_strref: u32,
@@ -716,6 +716,27 @@ pub struct Quickslot {
     pub number: i32,
 }
 
+/// A follower state, or a bool as Paragon's first saves wrote it (true ACTIVE).
+fn state_or_bool<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<i32, D::Error> {
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum Either {
+        State(i32),
+        Flag(bool),
+    }
+    Ok(match <Either as serde::Deserialize>::deserialize(d)? {
+        Either::State(s) => s,
+        Either::Flag(f) => i32::from(f),
+    })
+}
+
+impl SavedCreature {
+    /// In the party at the save: ACTIVE (1) or LOCKEDACTIVE (7).
+    pub fn in_party(&self) -> bool {
+        matches!(self.follower_state, 1 | 7)
+    }
+}
+
 /// A creature: the hero (`CRP1`), a party pool member (`CRL1`) or one an area keeps (`CRE1`).
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SavedCreature {
@@ -729,9 +750,12 @@ pub struct SavedCreature {
     /// A quaternion x, y, z, w.
     pub orientation: [f32; 4],
     pub active: bool,
-    /// In the party at the save: SavegamePartyMembers is the follower state, and only ACTIVE (1) and LOCKEDACTIVE (7)
-    /// are in the party; a camp member (AVAILABLE, 2) is in the pool alone.
-    pub party_member: bool,
+    /// SavegamePartyMembers (16203): the follower state, GetFollowerState's answer (DAOLib SAVE_WRITER.md): 0 none,
+    /// 1 ACTIVE, 2 AVAILABLE (the camp's), 3 UNAVAILABLE, 5 SUSPENDED, 7 LOCKEDACTIVE. Only ACTIVE and LOCKEDACTIVE are
+    /// in the party (`in_party`); the others are in the pool alone. Paragon saves from before it was a state wrote
+    /// `party_member`, a bool, read as ACTIVE or none.
+    #[serde(default, alias = "party_member", deserialize_with = "state_or_bool")]
+    pub follower_state: i32,
     pub event_script: String,
     pub name_strref: Option<u32>,
     /// The name the save gave it itself (the hero's, as typed in character creation).
@@ -1155,7 +1179,7 @@ fn creature(c: &sys::dl_sv_creature) -> SavedCreature {
         position: c.position,
         orientation: c.orientation,
         active: c.active != 0,
-        party_member: c.party_member != 0,
+        follower_state: i32::from(c.follower_state),
         event_script: cs(c.event_script),
         name_strref: (c.has_name_strref != 0).then_some(c.name_strref),
         name: (!name.is_empty()).then_some(name),

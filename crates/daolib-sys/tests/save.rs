@@ -83,7 +83,7 @@ fn the_save_carries_commands_tactics_and_the_clock() {
     }
     let party: Vec<_> = std::iter::once(&save.hero).chain(&save.party.pool).collect();
     let with_tactics: Vec<_> = party.iter().filter_map(|c| c.tactics.as_ref()).collect();
-    if save.party.pool.iter().any(|m| m.party_member) {
+    if save.party.pool.iter().any(|m| m.in_party()) {
         assert!(!with_tactics.is_empty(), "a party member has a tactics table");
     }
     assert!(with_tactics.iter().all(|t| !t.entries.is_empty()));

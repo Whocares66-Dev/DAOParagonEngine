@@ -51,7 +51,7 @@ fn main() {
         p.id,
         p.pool
             .iter()
-            .map(|m| (m.template.as_str(), m.id, m.active, m.party_member))
+            .map(|m| (m.template.as_str(), m.id, m.active, m.follower_state))
             .collect::<Vec<_>>(),
         p.backpack.len(),
         p.money,
