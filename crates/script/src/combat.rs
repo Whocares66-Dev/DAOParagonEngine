@@ -1881,6 +1881,7 @@ pub(crate) mod tests {
             plot: false,
             unique: false,
             damaged: false,
+            made: false,
             heraldry: 0,
             value: 0,
             ability: 0,

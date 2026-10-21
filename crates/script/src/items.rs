@@ -126,6 +126,9 @@ pub struct ItemData {
     pub plot: bool,
     pub unique: bool,
     pub damaged: bool,
+    /// The engine's made ammunition (item +0x5D0, DAOLib dev/COMBAT.md "A shot's projectile"): raises no inventory
+    /// events, is never used up by a shot, is destroyed (not packed) where it is taken off, and is never saved.
+    pub made: bool,
     pub heraldry: i32,
     pub value: i32,
     pub ability: i32,
@@ -151,7 +154,7 @@ pub struct ItemProps {
 }
 
 impl ItemData {
-    pub(crate) fn of(t: &ItemTemplate) -> Self {
+    pub fn of(t: &ItemTemplate) -> Self {
         Self {
             base_item: t.base_item,
             material: t.material,
@@ -165,6 +168,7 @@ impl ItemData {
             plot: t.plot,
             unique: t.unique,
             damaged: t.damaged,
+            made: false,
             heraldry: t.heraldry,
             value: t.value,
             ability: t.ability,
@@ -293,10 +297,6 @@ const STORED_FOR: &str = "stored_for";
 const STORED_SLOT: &str = "stored_slot";
 const STORED_SET: &str = "stored_set";
 
-/// An ammunition item the default-ammo step made (as opposed to one the creature was given): destroyed, not packed,
-/// when it leaves its slot.
-const MADE_AMMO: &str = "made_ammo";
-
 /// SetMaxInventorySize's bounds (0x007CA4F0).
 const MAX_INVENTORY: i32 = 125;
 
@@ -341,6 +341,19 @@ pub fn equip_item(f: &mut Functions<'_>, creature: u32, item: u32, slot: i32) ->
 /// `GUI.SelectedChar.UnequipItem <item>` (`CCCreature::Unequip`): the item out of its slot into the backpack.
 pub fn unequip_item(f: &mut Functions<'_>, item: u32) -> bool {
     f.unequip(item)
+}
+
+/// Ammunition made again for a creature's weapon sets where a load restored its equipment (made ammunition is never
+/// saved): the step of every add to the equipment, for each set.
+pub fn make_ammo(f: &mut Functions<'_>, creature: u32) {
+    for set in 0..2 {
+        f.default_ammo(creature, set);
+    }
+}
+
+/// A weapon shot's Projectile Fire: the shooter's real ammunition spent one, ammunition made where the slot is empty.
+pub fn shot_fired(f: &mut Functions<'_>, creature: u32) {
+    f.shot_fired(creature);
 }
 
 /// `GUI.SelectedChar.DropItem <item>`: the item out of whoever holds it and destroyed (the panel's destroy).
@@ -410,25 +423,26 @@ impl Functions<'_> {
         }
     }
 
-    /// The engine's default-ammo step (`0x006A6810`, DAOLib dev/COMBAT.md): where a weapon set's RANGEDAMMO is empty
-    /// and its main hand's `Ammo` is not 0, an item of that base item (`0x006A0750`) is made and equipped there. Run
-    /// when a main hand is equipped and when a weapon set is switched to (its caller is not read: inferred from the
-    /// wield, `0x006A6640`, which the equip calls). Ammunition already there that is not the weapon's is cleared first
-    /// (ITEMS.md "an equipped ammo item must match the weapon's Ammo").
+    /// The engine's ammunition step (`0x006A6810`, DAOLib dev/COMBAT.md "Where it is made"): where a weapon set's
+    /// main hand has a non-zero `Ammo` and the set's RANGEDAMMO is empty or holds another base item, an item of that
+    /// base item marked made (`0x006A0750`, item +0x5D0) is equipped there. Run on every add to the equipment of a
+    /// launcher (`Equipment` slot 21, 0x00797D10), after a real ammunition item is taken off, after a shot, and after
+    /// a load (made ammunition is never saved). Not run on a weapon set's switch: each set keeps its own. Another
+    /// base item's ammunition already there is taken off first (a real one goes to the pack, a made one is destroyed).
     pub(crate) fn default_ammo(&mut self, creature: u32, set: i32) {
         let set = if set < 0 { active_set(self.world, creature) } else { set };
         let Some(main) = in_slot(self.world, creature, SLOT_MAIN, set) else {
             return;
         };
         let want = self.base_column(main, "Ammo").unwrap_or(0);
+        if want <= 0 {
+            return;
+        }
         if let Some(ammo) = in_slot(self.world, creature, SLOT_RANGEDAMMO, set) {
             if self.item(ammo).is_some_and(|i| i.base_item == want) {
                 return;
             }
-            self.drop_ammo(ammo);
-        }
-        if want <= 0 {
-            return;
+            self.unequip_in(ammo, false);
         }
         let id = self.world.add(ObjectType::Item, "", "", OBJECT_INVALID, [0.0; 3]);
         let template = ItemTemplate {
@@ -437,24 +451,62 @@ impl Functions<'_> {
             ability: -1,
             ..ItemTemplate::default()
         };
+        let mut data = ItemData::of(&template);
+        data.made = true;
         if let Some(o) = self.world.get_mut(id) {
-            o.item = Some(ItemData::of(&template));
-            o.state.insert(MADE_AMMO, 1);
+            o.item = Some(data);
         }
         if !self.equip(creature, id, SLOT_RANGEDAMMO, set) {
             self.remove_and_destroy(id);
         }
     }
 
-    /// An ammunition item taken out of its slot: the engine's own made one is destroyed, a player's goes to the pack.
-    fn drop_ammo(&mut self, ammo: u32) {
-        let made = self.world.get(ammo).is_some_and(|o| o.state.contains_key(MADE_AMMO));
-        if made {
-            self.unequip(ammo);
-            self.remove_and_destroy(ammo);
-        } else {
-            self.unequip(ammo);
+    /// Whether an item is the engine's made ammunition.
+    fn is_made(&self, item: u32) -> bool {
+        self.item(item).is_some_and(|i| i.made)
+    }
+
+    /// A weapon shot's Projectile Fire (`0x006985A0` after `0x006AFA40`, weapon path only): a real ammunition item
+    /// with a `Projectile` loses one and is deleted when its stack runs out (made ammunition is skipped, `0x00762100`),
+    /// then, with RANGEDAMMO empty, ammunition is made.
+    pub(crate) fn shot_fired(&mut self, creature: u32) {
+        let set = active_set(self.world, creature);
+        if let Some(ammo) = in_slot(self.world, creature, SLOT_RANGEDAMMO, set)
+            && !self.is_made(ammo)
+            && self.base_column(ammo, "Projectile").unwrap_or(0) > 0
+        {
+            let left = self.item(ammo).map_or(0, |i| i.stack) - 1;
+            if left > 0 {
+                if let Some(i) = self.item_mut(ammo) {
+                    i.stack = left;
+                }
+            } else {
+                self.inventory_event(EVENT_INVENTORY_REMOVED, creature, ammo);
+                self.remove_and_destroy(ammo);
+            }
         }
+        self.default_ammo(creature, set);
+    }
+
+    /// The made ammunition of a creature's weapon set destroyed (`0x006A5CD0`): out of its slot, no event but UNEQUIP.
+    fn destroy_made_ammo(&mut self, creature: u32, set: i32) {
+        if let Some(ammo) = in_slot(self.world, creature, SLOT_RANGEDAMMO, set)
+            && self.is_made(ammo)
+        {
+            self.remove_and_destroy(ammo);
+        }
+    }
+
+    /// The weapon set an equipped item is in.
+    fn set_of(&self, creature: u32, item: u32) -> Option<i32> {
+        let o = self.world.get(creature)?;
+        if o.equipped.values().any(|i| *i == item) {
+            return Some(active_set(self.world, creature));
+        }
+        o.weapon_sets
+            .iter()
+            .find(|(_, i)| **i == item)
+            .map(|((set, _), _)| *set)
     }
 
     /// bitm_base's PiercingType of the base item in a creature's main hand (1 blade, 2 blunt: the deathblow's weapon key,
@@ -642,6 +694,7 @@ impl Functions<'_> {
     /// for the caller to raise UNEQUIP once the item is where it goes.
     pub(crate) fn detach(&mut self, item: u32) -> (u32, Option<i32>) {
         let owner = self.item(item).map_or(OBJECT_INVALID, |i| i.owner);
+        let set = self.set_of(owner, item);
         let mut slot = None;
         if let Some(o) = self.world.get_mut(owner) {
             slot = o.equipped.iter().find(|(_, i)| **i == item).map(|(s, _)| *s);
@@ -659,6 +712,12 @@ impl Functions<'_> {
         }
         if let Some(i) = self.item_mut(item) {
             i.owner = OBJECT_INVALID;
+        }
+        // A launcher taken off destroys its set's made ammunition (`Equipment` slot 22, 0x00797E20).
+        if let Some(set) = set
+            && self.base_column(item, "Ammo").unwrap_or(0) != 0
+        {
+            self.destroy_made_ammo(owner, set);
         }
         (owner, slot)
     }
@@ -695,6 +754,10 @@ impl Functions<'_> {
     /// INVENTORY_ADDED or INVENTORY_REMOVED to an inventory's owner, queued: object 0 the item,
     /// int 0 0 (1 when delivered at once, which nothing here does).
     pub(crate) fn inventory_event(&mut self, kind: i32, owner: u32, item: u32) {
+        // Made ammunition raises none (item +0x5D0).
+        if self.is_made(item) {
+            return;
+        }
         for owner in self.world.inventory_recipients(owner) {
             if self.world.get(owner).is_none() {
                 continue;
@@ -819,7 +882,7 @@ impl Functions<'_> {
             self.equip_event(EVENT_UNEQUIP, from, item, s);
         }
         if let Some(old) = in_slot(self.world, creature, slot, set) {
-            self.unequip(old);
+            self.unequip_in(old, false);
         }
         let main = in_slot(self.world, creature, SLOT_MAIN, set);
         let off = in_slot(self.world, creature, SLOT_OFFHAND, set);
@@ -827,18 +890,18 @@ impl Functions<'_> {
             && self.two_handed(item)
             && let Some(off) = off
         {
-            self.unequip(off);
+            self.unequip_in(off, false);
         }
         if slot == SLOT_OFFHAND
             && let Some(main) = main.filter(|m| self.two_handed(*m))
         {
-            self.unequip(main);
+            self.unequip_in(main, false);
         }
         if matches!(kind, TYPE_MELEE | TYPE_SHIELD | TYPE_STAFF)
             && slot != SLOT_RANGEDAMMO
             && let Some(ammo) = in_slot(self.world, creature, SLOT_RANGEDAMMO, set)
         {
-            self.drop_ammo(ammo);
+            self.unequip_in(ammo, false);
         }
         // Ammunition the main hand does not shoot clears the hands (read in outline).
         if kind == TYPE_AMMO {
@@ -847,7 +910,7 @@ impl Functions<'_> {
             if shoots == 0 || shoots != base {
                 for hand in [SLOT_MAIN, SLOT_OFFHAND] {
                     if let Some(h) = in_slot(self.world, creature, hand, set) {
-                        self.unequip(h);
+                        self.unequip_in(h, false);
                     }
                 }
             }
@@ -873,27 +936,39 @@ impl Functions<'_> {
             self.add_stats(creature, item);
             self.equip_event(EVENT_EQUIP, creature, item, slot);
         }
-        if slot == SLOT_MAIN {
+        // The add to the equipment makes ammunition for a launcher (Equipment slot 21, 0x00797D10).
+        if self.base_column(item, "Ammo").unwrap_or(0) != 0 {
             self.default_ammo(creature, set);
         }
         true
     }
 
-    /// `CCCreature::Unequip`: an equipped item out of its slot into its wearer's inventory, its
-    /// stats off and UNEQUIP run at once. False where it is not equipped.
+    /// `CCCreature::Unequip` (0x006B7690): an equipped item out of its slot into its wearer's inventory, its
+    /// stats off and UNEQUIP run at once. Made ammunition is destroyed instead (`0x006A5CD0`), and real ammunition
+    /// taken off has ammunition made in its place from the main hand's `Ammo`. False where it is not equipped.
     pub(crate) fn unequip(&mut self, item: u32) -> bool {
+        self.unequip_in(item, true)
+    }
+
+    /// [`Self::unequip`], with whether real ammunition leaves ammunition made behind (an equip's own clearing of a slot
+    /// does not: the slot is about to be filled).
+    fn unequip_in(&mut self, item: u32, make: bool) -> bool {
         let owner = self.item(item).map_or(OBJECT_INVALID, |i| i.owner);
-        let equipped = self
-            .world
-            .get(owner)
-            .is_some_and(|o| o.equipped.values().chain(o.weapon_sets.values()).any(|i| *i == item));
-        if !equipped {
+        let Some(set) = self.set_of(owner, item) else {
             return false;
+        };
+        if self.is_made(item) {
+            self.remove_and_destroy(item);
+            return true;
         }
+        let ammo = self.base_column(item, "Type") == Some(TYPE_AMMO);
         let (owner, slot) = self.detach(item);
         self.put_in(owner, item);
         if let Some(slot) = slot {
             self.equip_event(EVENT_UNEQUIP, owner, item, slot);
+        }
+        if ammo && make {
+            self.default_ammo(owner, set);
         }
         true
     }
@@ -934,7 +1009,6 @@ impl Functions<'_> {
             }
             self.add_stats(creature, item);
         }
-        self.default_ammo(creature, next);
         // The switch's equips and unequips come through the creature's handlers (inferred,
         // lib-agent-2-scalepass.md), which work out its weapon condition again.
         self.weapons_changed(creature);
@@ -2714,7 +2788,7 @@ mod tests {
         assert!(equip(&mut w, sword, SLOT_MAIN));
         assert_eq!(ammo_base(&w), None);
         assert_eq!(projectile(&mut w), None);
-        // A weapon set's switch fills the new set's slot.
+        // A bow equipped into the other set made its ammunition there, and the switch keeps it.
         let bow2 = make(&mut w, 19);
         assert!(equip_in_set(&mut w, &data, c, bow2, 1));
         {
@@ -2743,6 +2817,81 @@ mod tests {
         f.data = Some(&data);
         assert_eq!(f.ability_projectile(c, &row(1, 5)), 1);
         assert_eq!(f.ability_projectile(c, &row(0, 5)), 5);
+    }
+
+    #[test]
+    fn made_ammunition_is_made_on_adds_spent_by_real_arrows_and_never_kept() {
+        let data = Tables::new();
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let make = |w: &mut World, base: i32, stack: i32| {
+            let id = w.add(ObjectType::Item, "i", "i", OBJECT_INVALID, [0.0; 3]);
+            let t = ItemTemplate {
+                base_item: base,
+                stack,
+                ..ItemTemplate::default()
+            };
+            w.get_mut(id).unwrap().item = Some(ItemData::of(&t));
+            id
+        };
+        let run = |w: &mut World, op: &mut dyn FnMut(&mut Functions<'_>)| {
+            let mut f = Functions::new(w);
+            f.data = Some(&data);
+            op(&mut f);
+        };
+        let ammo = |w: &World, set: i32| in_slot(w, c, SLOT_RANGEDAMMO, set);
+        let bow = make(&mut w, 19, 1);
+        run(&mut w, &mut |f| assert!(f.equip(c, bow, SLOT_MAIN, -1)));
+        // An add of a launcher makes the ammunition, marked made.
+        let made = ammo(&w, 0).unwrap();
+        assert!(w.get(made).unwrap().item.as_ref().unwrap().made);
+        // Made ammunition raises no inventory event and is not used up by a shot.
+        let queued = w.queue_len();
+        run(&mut w, &mut |f| f.inventory_event(EVENT_INVENTORY_REMOVED, c, made));
+        assert_eq!(w.queue_len(), queued);
+        run(&mut w, &mut |f| f.shot_fired(c));
+        assert_eq!(ammo(&w, 0), Some(made));
+        // Real arrows over it: the made ones are destroyed, not packed; each shot spends one.
+        let arrows = make(&mut w, 27, 2);
+        run(&mut w, &mut |f| assert!(f.equip(c, arrows, SLOT_RANGEDAMMO, -1)));
+        assert_eq!(ammo(&w, 0), Some(arrows));
+        assert!(w.get(made).is_none());
+        run(&mut w, &mut |f| f.shot_fired(c));
+        assert_eq!(w.get(arrows).unwrap().item.as_ref().unwrap().stack, 1);
+        assert_eq!(ammo(&w, 0), Some(arrows));
+        // The last one deletes the stack and ammunition is made in its place.
+        run(&mut w, &mut |f| f.shot_fired(c));
+        assert!(w.get(arrows).is_none());
+        let again = ammo(&w, 0).unwrap();
+        assert!(w.get(again).unwrap().item.as_ref().unwrap().made);
+        // Real arrows taken off go to the pack, and ammunition is made in their place.
+        let more = make(&mut w, 27, 5);
+        run(&mut w, &mut |f| assert!(f.equip(c, more, SLOT_RANGEDAMMO, -1)));
+        run(&mut w, &mut |f| assert!(f.unequip(more)));
+        assert!(w.get(c).unwrap().inventory.contains(&more));
+        let third = ammo(&w, 0).unwrap();
+        assert!(w.get(third).unwrap().item.as_ref().unwrap().made);
+        // Made ammunition taken off directly is destroyed, never packed; a load makes it again.
+        run(&mut w, &mut |f| assert!(f.unequip(third)));
+        assert!(w.get(third).is_none());
+        assert_eq!(ammo(&w, 0), None);
+        assert!(!w.get(c).unwrap().inventory.contains(&third));
+        run(&mut w, &mut |f| make_ammo(f, c));
+        assert!(ammo(&w, 0).is_some_and(|a| w.get(a).unwrap().item.as_ref().unwrap().made));
+        // A weapon set's switch adds and removes nothing: each set keeps its own made ammunition.
+        let bow2 = make(&mut w, 20, 1);
+        run(&mut w, &mut |f| assert!(f.equip(c, bow2, SLOT_MAIN, 1)));
+        let (first, second) = (ammo(&w, 0).unwrap(), ammo(&w, 1).unwrap());
+        assert_ne!(first, second);
+        run(&mut w, &mut |f| f.switch_weapon_set(c, 1));
+        assert_eq!(ammo(&w, 1), Some(second));
+        run(&mut w, &mut |f| f.switch_weapon_set(c, 0));
+        assert_eq!(ammo(&w, 0), Some(first));
+        // The launcher taken off destroys its set's made ammunition.
+        run(&mut w, &mut |f| assert!(f.unequip(bow)));
+        assert!(w.get(first).is_none());
+        assert_eq!(ammo(&w, 0), None);
+        assert_eq!(ammo(&w, 1), Some(second));
     }
 
     fn equip_in_set(w: &mut World, data: &Tables, c: u32, item: u32, set: i32) -> bool {

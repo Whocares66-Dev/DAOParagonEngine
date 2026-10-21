@@ -3704,6 +3704,10 @@ impl Attacking<'_> {
                 && now >= shot.launch_at
             {
                 shot.launched = true;
+                // Projectile Fire spends a real arrow and makes ammunition where the slot is empty.
+                with_functions(self.world, self.install, self.cache, self.talks, |f| {
+                    paragon_script::shot_fired(f, object)
+                });
                 let at = |id: u32| {
                     self.world
                         .0
@@ -4833,7 +4837,13 @@ impl Abilities<'_> {
         let to = self.aim(state).unwrap_or(state.point);
         if let Some(flight) = state.flight {
             let point = to.to_array();
-            self.with(|f| paragon_script::projectile_launched(f, object, ability, target, point));
+            self.with(|f| {
+                if state.row.flags & 1 != 0 {
+                    // A weapon-path projectile (an archer's talent): its arrow is spent as an attack's is.
+                    paragon_script::shot_fired(f, object);
+                }
+                paragon_script::projectile_launched(f, object, ability, target, point)
+            });
             let from = body.at.translation;
             let distance = from.truncate().distance(to.truncate());
             let seconds = flight.seconds_to(distance);

@@ -319,6 +319,8 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         };
         paragon_script::restore_item(f, id, &item_of(item), holding);
     }
+    // Made ammunition is never saved: the equipment's adds make it again.
+    paragon_script::make_ammo(f, id);
     if !paragon_script::party_pool(f.world).contains(&id) && id != f.world.hero() {
         for item in c.backpack.iter().chain(&c.plot_items) {
             paragon_script::restore_item(f, id, &item_of(item), Holding::Pack);

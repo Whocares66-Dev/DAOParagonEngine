@@ -151,6 +151,10 @@ fn quaternion(facing: f32) -> [f32; 4] {
 fn item_of(world: &World, id: u32, position: [f32; 3]) -> Option<SavedItem> {
     let o = world.get(id)?;
     let i = o.item.as_ref()?;
+    // Made ammunition is never saved (item +0x5D0): a load makes it again.
+    if i.made {
+        return None;
+    }
     Some(SavedItem {
         id,
         template: o.resref.clone(),
@@ -928,6 +932,26 @@ mod tests {
     }
 
     /// A Paragon save from before the state was kept wrote a bool: true reads as ACTIVE.
+    /// The engine's made ammunition is never written (item +0x5D0), a real item in the same slot is.
+    #[test]
+    fn made_ammunition_is_not_saved() {
+        use paragon_script::{ItemData, ItemTemplate, ObjectType};
+        let mut world = World::default();
+        let c = world.add(ObjectType::Creature, "c", "c", u32::MAX, [0.0; 3]);
+        let mut item = |made: bool, slot: i32| {
+            let id = world.add(ObjectType::Item, "i", "i", u32::MAX, [0.0; 3]);
+            let mut data = ItemData::of(&ItemTemplate::default());
+            data.made = made;
+            world.get_mut(id).unwrap().item = Some(data);
+            world.get_mut(c).unwrap().equipped.insert(slot, id);
+        };
+        item(true, 2);
+        item(false, 0);
+        let saved = creature_of(&world, c, false).expect("creature");
+        assert_eq!(saved.equipment.len(), 1);
+        assert_eq!(saved.equipment[0].position[0], 0.0);
+    }
+
     #[test]
     fn an_old_save_s_party_member_bool_reads_as_active() {
         let mut json = serde_json::to_value(daolib_sys::save::SavedCreature::default()).expect("json");
