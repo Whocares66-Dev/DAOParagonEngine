@@ -4015,7 +4015,7 @@ impl Body<'_> {
 // integrated simply, `Flight`), whose arrival queues ABILITY_CAST_IMPACT (`cast_impact`); without
 // one, CAST_IMPACT at once. The command completes when the cast ends, the projectile flying on
 // (inferred: the engine's projectile is an object of its own). An aimed ability (abi_base Flags
-// & 1, a bow talent) is carried out unaimed.
+// & 1, a bow talent) is shot as a ranged attack is: Aim, its loop, Fire and Withdraw (`CastPhase::Aimed`).
 // ---------------------------------------------------------------------------------------------
 
 /// anim_base's conjure starts (Direct, Area), their loops (the starts' TransitionTo) and the casts
@@ -4090,6 +4090,17 @@ enum CastPhase {
         /// When the cast clip is done and the clip that follows it (cast-end, anim2-cast) takes
         /// over, its node and when it is over.
         then: Option<(f32, i32, f32, bool)>,
+    },
+    /// An aimed ability's shot (abi_base `Flags` & 1, a bow talent: after the conjure `0x007A4DD0` queues sub-action 37
+    /// playing Aim 249, the aim 6 and 37 playing Fire 243 before the use; DAOLib dev/ABILITIES.md): when the aim's loop,
+    /// Fire and Withdraw begin (each none once begun, or where the creature has no clip), when it strikes, and when it ends.
+    Aimed {
+        loop_at: Option<f32>,
+        fire_at: Option<f32>,
+        withdraw_at: Option<f32>,
+        impact_at: f32,
+        impacted: bool,
+        until: f32,
     },
 }
 
@@ -4360,6 +4371,45 @@ impl Abilities<'_> {
         }
         match state.phase {
             CastPhase::Approach => self.approach(object, state, body),
+            CastPhase::Aimed {
+                mut loop_at,
+                mut fire_at,
+                mut withdraw_at,
+                impact_at,
+                mut impacted,
+                until,
+            } => {
+                for (at, row, repeat, blend) in [
+                    (&mut loop_at, AIM_LOOP, true, TRANSITION_BLEND),
+                    (&mut fire_at, FIRE, false, BLEND),
+                    (&mut withdraw_at, WITHDRAW, false, TRANSITION_BLEND),
+                ] {
+                    if at.is_some_and(|t| now >= t) {
+                        *at = None;
+                        if let Some((node, _)) = body.clip(row) {
+                            body.play_with(node, repeat, blend);
+                        }
+                    }
+                }
+                let mut launched = None;
+                if !impacted && now >= impact_at {
+                    impacted = true;
+                    launched = self.impact(object, &state, body);
+                }
+                state.phase = CastPhase::Aimed {
+                    loop_at,
+                    fire_at,
+                    withdraw_at,
+                    impact_at,
+                    impacted,
+                    until,
+                };
+                if now >= until {
+                    self.end(object, &state, SUCCESSFUL, body);
+                    return (None, launched);
+                }
+                (Some(state), launched)
+            }
             CastPhase::Conjure { until, loop_from } => {
                 if let Some((from, row)) = loop_from
                     && now >= from
@@ -4585,6 +4635,11 @@ impl Abilities<'_> {
         self.say(format!(
             "{now:.2} s: object {object}: ABILITY_CAST_START {ability} on ability_core (mana {mana:?} -> {after:?})"
         ));
+        if state.row.flags & 1 != 0
+            && let Some((aim, aim_length)) = body.clip(AIM)
+        {
+            return self.aimed(object, state, body, aim, aim_length);
+        }
         let clip = (state.row.cast_anim > 0).then(|| body.clip(state.row.cast_anim));
         // The impact comes from the cast animation's own event (0x007A7440, DAOLib dev/ABILITIES.md): a body whose
         // animation set has no such clip plays nothing, so the use ends at once with the cost paid and no impact,
@@ -4638,6 +4693,52 @@ impl Abilities<'_> {
             then,
         };
         // With no cast clip, the impact and the end come in this same frame.
+        self.carry_out(object, state, body)
+    }
+
+    /// An aimed ability's shot (`CastPhase::Aimed`), its steps as a ranged attack's (`Attacking::shoot`): Aim at its own
+    /// length (the game plays a talent's at speed 1.0), the aim's loop for SetAimLoopDuration's seconds where the
+    /// talent's scripts set one, Fire, its impact at Fire's ProjectileFire event (else half of it), then Withdraw.
+    fn aimed(
+        &mut self,
+        object: u32,
+        mut state: Casting,
+        body: &mut Caster<'_>,
+        aim: AnimationNodeIndex,
+        aim_length: f32,
+    ) -> (Option<Casting>, Option<Projectile>) {
+        let now = self.now;
+        let wait = self
+            .world
+            .0
+            .get(object)
+            .and_then(|o| o.creature.attack.aim_loop)
+            .unwrap_or(0.0)
+            .max(0.0);
+        let fire = body.clip(FIRE);
+        let fire_at = now + aim_length + wait;
+        let fire_length = fire.map_or(0.0, |(_, length)| length);
+        let withdraw = body.clip(WITHDRAW).filter(|_| fire.is_some());
+        let launched = body
+            .performer
+            .as_ref()
+            .and_then(|p| p.cast_events.get(&FIRE))
+            .and_then(|e| e[2])
+            .unwrap_or(fire_length * IMPACT_AT);
+        body.play(aim, false);
+        self.say(format!(
+            "{now:.2} s: object {object} aims ability {}: aim {aim_length:.2} s, wait {wait:.2} s, fire {:.2} s",
+            state.ability,
+            fire_length + withdraw.map_or(0.0, |(_, length)| length)
+        ));
+        state.phase = CastPhase::Aimed {
+            loop_at: (wait > 0.0 && body.clip(AIM_LOOP).is_some()).then_some(now + aim_length),
+            fire_at: fire.map(|_| fire_at),
+            withdraw_at: withdraw.map(|_| fire_at + fire_length),
+            impact_at: fire_at + launched,
+            impacted: false,
+            until: fire_at + fire_length + withdraw.map_or(0.0, |(_, length)| length),
+        };
         self.carry_out(object, state, body)
     }
 
