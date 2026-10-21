@@ -465,8 +465,10 @@ pub struct Performer {
     /// Where a turned start's clip leaves the run cycle (its MvmtSetOffset event, in seconds), by row.
     pub offsets: HashMap<i32, f32>,
     pub run_length: f32,
-    /// When the stop clip under way hands back to the pause.
-    stopping: Option<f32>,
+    /// When the one-shot under way (a run's stop clip, a cast's end) hands back to the pause, and that clip: the hand-back
+    /// is the clip's own TransitionTo, so it comes whatever the creature's command or stance, unless another clip has
+    /// taken over meanwhile.
+    stopping: Option<(f32, AnimationNodeIndex, Duration)>,
     /// A swing of its own missed at this target and reached its reaction event: the target's evade is asked
     /// (`evade`).
     evade_for: Option<u32>,
@@ -1130,6 +1132,18 @@ struct Pose {
 const TABLE_EFFECTS: i32 = 136;
 /// The native paralysis (EFFECT_TYPE_PARALYZE 8): priority 998 from its handler (`0x007A05B0`), no clip, the animation paused.
 const EFFECT_PARALYZE: i32 = 8;
+/// EFFECT_TYPE_KNOCKDOWN (effects.gda 1014, Animation 148).
+const EFFECT_KNOCKDOWN: i32 = 1014;
+
+/// The fade into an effect's pose as it begins: a knockdown's fall at 3.0 (seen in play, Eluvian's animation.played:
+/// 148 at blend 3.0), the rest at the commands' 2.5 (a stun's dazed loop was seen at -2.0, a fifth of its step: not done).
+fn start_blend(kind: i32) -> Duration {
+    if kind == EFFECT_KNOCKDOWN {
+        TRANSITION_BLEND
+    } else {
+        BLEND
+    }
+}
 const PARALYZE_PRIORITY: i32 = 998;
 /// The effect types that are deaths (EFFECT_TYPE_DEATH, FEIGN_DEATH, SIMULATE_DEATH): `die` shows those.
 const DEATH_EFFECTS: [i32; 3] = [7, 1041, 1045];
@@ -1228,7 +1242,7 @@ fn effect_poses(
                 };
                 if let Some((node, length)) = made {
                     let repeat = looping(next);
-                    let play = transitions.play(&mut player, node, BLEND);
+                    let play = transitions.play(&mut player, node, TRANSITION_BLEND);
                     if repeat {
                         play.repeat();
                     }
@@ -1280,7 +1294,7 @@ fn effect_poses(
                     animation,
                 ) {
                     let repeat = looping(animation);
-                    let play = transitions.play(&mut player, node, BLEND);
+                    let play = transitions.play(&mut player, node, start_blend(kind));
                     if repeat {
                         play.repeat();
                     }
@@ -1329,7 +1343,7 @@ fn effect_poses(
                     )
                 };
                 if let Some((node, length)) = made {
-                    transitions.play(&mut player, node, BLEND);
+                    transitions.play(&mut player, node, TRANSITION_BLEND);
                     performer.pose = Some(Pose {
                         kind,
                         row: end,
@@ -1351,7 +1365,7 @@ fn effect_poses(
             (None, Some((_, _, _, Some(done)))) => {
                 if now >= done {
                     let pause = performer.pause;
-                    transitions.play(&mut player, pause, BLEND).repeat();
+                    transitions.play(&mut player, pause, TRANSITION_BLEND).repeat();
                     performer.pose = None;
                 }
             }
@@ -1399,6 +1413,18 @@ fn idle_twitch(
                     .seek_to(walker.start_offset);
             }
         }
+        // A one-shot's end hands back to the pause (the animation set's Done, 0x00696C50, at 3.0: the game's Pause after a
+        // cast's end comes 0.8 s after Cast Direct end 290 while the caster's AI Wait runs, Eluvian's animation.played).
+        if let Some((back, clip, blend)) = performer.stopping
+            && now >= back
+        {
+            performer.stopping = None;
+            if transitions.get_main_animation() == Some(clip) && !world.0.creature_dead(object.0) {
+                let pause = performer.pause;
+                transitions.play(&mut player, pause, blend).repeat();
+            }
+            continue;
+        }
         let Some(o) = world.0.get(object.0) else { continue };
         let standing = !world.0.creature_dead(object.0)
             && o.current.is_none()
@@ -1413,16 +1439,10 @@ fn idle_twitch(
             && performer.start_at.is_none();
         if !standing {
             performer.twitching = None;
-            performer.stopping = None;
             performer.twitch_next = 0.0;
             continue;
         }
-        if let Some(back) = performer.stopping {
-            if now >= back {
-                performer.stopping = None;
-                let pause = performer.pause;
-                transitions.play(&mut player, pause, BLEND).repeat();
-            }
+        if performer.stopping.is_some() {
             continue;
         }
         if let Some(back) = performer.twitching {
@@ -1527,7 +1547,7 @@ impl Performer {
 
     /// A figure drawn again (the hero's shape changed, `level::redraw_hero`): the new figure's clips, cycles, stances and
     /// their events taken, everything the creature is doing kept (its commands' state, its pose, its draw, its hold), which
-    /// names animations by row. The layers playing on the old graph (the flinch, the upper body's) are dropped with it.
+    /// names animations by row. The clips playing on the old graph (the flinch, the upper body's, a stop handing back to the pause) are dropped with it.
     pub fn refigure(&mut self, figure: Performer) {
         self.pause = figure.pause;
         self.clips = figure.clips;
@@ -1545,6 +1565,7 @@ impl Performer {
         self.wield = figure.wield;
         self.flinch = None;
         self.upper = None;
+        self.stopping = None;
     }
 
     /// The next of a small generator (xorshift), for the picks the engine makes with rand().
@@ -1656,6 +1677,12 @@ impl Performer {
 /// at 0x007A4558; the .tbi's per-pair Bezier curves, 0.43 to 0.6 s over seven pairs, are not
 /// played yet).
 const BLEND: Duration = Duration::from_millis(400);
+
+/// A clip's TransitionTo when it is done (the animation set's Done handler, 0x00696C50): blend 3.0, 1/3 s. Seen in play
+/// (Eluvian's animation.played): Aim 249 -> Aim Loop 242, Fire 243 -> Withdraw 248 -> Pause 1, Cast Direct 246 -> Cast
+/// Direct end 290 -> Pause, the knockdown's 148 -> 151 -> 152 -> Pause, every one at 3.0 where the commands' own plays are
+/// at 2.5.
+const TRANSITION_BLEND: Duration = Duration::from_nanos(333_333_333);
 
 /// The movement tree's blend (rate 4.0, 0.25 s: animmove, MovementAnimController's [+0x50]), for its
 /// cycles and the pause it goes back to.
@@ -2617,11 +2644,9 @@ fn carry_out(
         }
         // A move or a timed command the scripts cleared (ClearAllCommands) stops where it is: its
         // command gone, or an ability begun in its place (use_abilities' to carry out, not this).
+        let current = world.0.get(object.0).map(|o| o.current.as_ref().map(|c| c.kind));
         if (performer.moving || performer.until.is_some() || performer.start_at.is_some())
-            && world
-                .0
-                .get(object.0)
-                .is_some_and(|o| o.current.as_ref().is_none_or(|c| c.kind == USE_ABILITY))
+            && current.is_some_and(|c| c.is_none_or(|k| k == USE_ABILITY))
         {
             performer.moving = false;
             performer.until = None;
@@ -2633,8 +2658,13 @@ fn carry_out(
             performer.goal = None;
             walker.path.clear();
             walker.next = 0;
-            let pause = performer.pause;
-            transitions.play(&mut player, pause, BLEND).repeat();
+            // An ability in its place plays its own clips (`use_abilities`: its approach's walk or stand, then its conjure or
+            // cast), which may have begun this frame already: a pause here would take the cast clip's place (Wynne's Arcane
+            // Bolt ordered over her AI's Wait played Cast Direct end 290 and never Cast Direct 246).
+            if current == Some(None) {
+                let pause = performer.pause;
+                transitions.play(&mut player, pause, BLEND).repeat();
+            }
         }
         // #34: a move whose start a group move put off (0x006ADF70's delay) sets off when it is
         // due, its way found as a retargeted move's is (below), to where its command says then.
@@ -2728,7 +2758,7 @@ fn carry_out(
             };
             if let Some((node, seconds)) = stop {
                 transitions.play(&mut player, node, MOVE_BLEND);
-                performer.stopping = Some(now + (seconds - BLEND.as_secs_f32()).max(0.1));
+                performer.stopping = Some((now + (seconds - BLEND.as_secs_f32()).max(0.1), node, BLEND));
             } else {
                 let pause = performer.pause;
                 transitions.play(&mut player, pause, MOVE_BLEND).repeat();
@@ -3536,6 +3566,10 @@ const FIRE: i32 = 243;
 /// (`AnimationStepLength`, 0x006957A0: the clip plus what it runs on into, up to the first loop; DAOLib dev/ANIMATION.md and
 /// src/dao/Animation.cpp). Bow: Fire 0.433 s + Withdraw 0.333 s = the 766 ms seen in play.
 const WITHDRAW: i32 = 248;
+/// anim_base's `Aim Loop`, Aim's TransitionTo (a loop): what a shot holds through SetAimLoopDuration's wait. Seen in play
+/// (Eluvian's animation.played, a bandit archer at 8 m): Aim 249 at 1.044 for 1.50 s, Aim Loop 242 for 0.30 s, Fire 243 for
+/// 0.43 s, Withdraw 248 for 0.33 s, Pause; the arrow's attack_impact about 0.1 s after Fire begins.
+const AIM_LOOP: i32 = 242;
 
 /// The swing played: the scripts' results, when it lands and when it ends.
 struct SwingState {
@@ -3548,8 +3582,9 @@ struct SwingState {
     impact_at: f32,
     impacted: bool,
     until: f32,
-    /// A shot's Fire clip, started when the aim is done: when, and its animation row.
-    then: Option<(f32, i32)>,
+    /// The clips that follow the first, in order: when each begins, its animation row (found in the figure's clips when it
+    /// plays), whether it loops and its fade in (a shot's Aim Loop, Fire and Withdraw).
+    steps: Vec<(f32, i32, bool, Duration)>,
 }
 
 /// What an attack needs of the frame besides the attacker's own components.
@@ -3597,22 +3632,37 @@ impl Attacking<'_> {
         };
         let target = state.target;
         // Cleared under it (ClearAllCommands, a deathblow put in front): nothing more to do.
-        let current = self.world.0.get(object).and_then(|o| o.current.as_ref()).map(|c| c.id);
-        if current != Some(state.command) {
+        let current = self
+            .world
+            .0
+            .get(object)
+            .and_then(|o| o.current.as_ref())
+            .map(|c| (c.id, c.kind));
+        if current.map(|c| c.0) != Some(state.command) {
             body.performer.attack = None;
             self.world.0.melee.release(object, None);
-            body.stand();
+            // An ability put in its place plays its own clips, perhaps already this frame (`use_abilities`): standing here
+            // would put the pause over its cast (Wynne's Glyph of Paralysis ordered over her attack showed no Cast Area 247).
+            if current.is_some_and(|c| c.1 == USE_ABILITY) {
+                body.walker.path.clear();
+                body.walker.next = 0;
+            } else {
+                body.stand();
+            }
             self.say(format!("{now:.2} s: object {object}'s attack is cleared"));
             return;
         }
         // The swing: its impact (stand-in: at a fixed fraction of it), then its end.
         if let Some(s) = state.swing.as_mut() {
-            if let Some((at, row)) = s.then
+            while let Some(&(at, row, repeat, blend)) = s.steps.first()
                 && now >= at
             {
-                s.then = None;
+                s.steps.remove(0);
                 if let Some(&(node, _)) = body.performer.clips.get(&row) {
-                    body.transitions.play(body.player, node, BLEND);
+                    let active = body.transitions.play(body.player, node, blend);
+                    if repeat {
+                        active.repeat();
+                    }
                 }
             }
             if !s.reacted
@@ -3812,9 +3862,15 @@ impl Attacking<'_> {
             (Some(d), Some((_, length))) if humanoid => ((length - 0.2 * d) / d).max(0.1),
             _ => 1.0,
         };
+        // Its fade in: a fifth of the time asked (the step's blend -2.0, 0x00694FE0's 20 % of its length), the same fifth
+        // the speed takes off the clip. Seen in play: blend 2.39 for a 2.09 s swing, 2.63 for 1.90 s, 5.0 for 1.0 s.
+        let fade = match (swing.duration.filter(|d| *d > 0.0), clip) {
+            (Some(d), Some(_)) if humanoid => Duration::from_secs_f32((0.2 * d).max(0.05)),
+            _ => BLEND,
+        };
         let pause = body.performer.pause;
         match clip {
-            Some((node, _)) => _ = body.transitions.play(body.player, node, BLEND).set_speed(speed),
+            Some((node, _)) => _ = body.transitions.play(body.player, node, fade).set_speed(speed),
             None => _ = body.transitions.play(body.player, pause, BLEND).repeat(),
         }
         // The blow lands at the clip's AttackImpact event, over the speed (the two-handed swings' too: event 1 at
@@ -3844,7 +3900,7 @@ impl Attacking<'_> {
                 impact_at: now + impact,
                 impacted: false,
                 until: now + seconds,
-                then: None,
+                steps: Vec::new(),
             });
         }
     }
@@ -3887,6 +3943,18 @@ impl Attacking<'_> {
             .get(&FIRE)
             .and_then(|e| e[2])
             .unwrap_or(fire_clip * IMPACT_AT);
+        // What follows the aim: its loop through the wait, Fire, and Fire's Withdraw, the loop and the Withdraw each a
+        // clip's TransitionTo (the animation set's, at 3.0), Fire the step's own play.
+        let mut steps = Vec::new();
+        if wait > 0.0 && aim.is_some() && clips.contains_key(&AIM_LOOP) {
+            steps.push((now + aim_seconds, AIM_LOOP, true, TRANSITION_BLEND));
+        }
+        if let Some((_, length)) = fire {
+            steps.push((fire_at, FIRE, false, BLEND));
+            if clips.contains_key(&WITHDRAW) {
+                steps.push((fire_at + length, WITHDRAW, false, TRANSITION_BLEND));
+            }
+        }
         let pause = body.performer.pause;
         match aim {
             Some((node, _)) => _ = body.transitions.play(body.player, node, BLEND).set_speed(aim_speed),
@@ -3905,7 +3973,7 @@ impl Attacking<'_> {
                 impact_at: fire_at + launched,
                 impacted: false,
                 until: fire_at + fire_seconds,
-                then: fire.map(|_| (fire_at, FIRE)),
+                steps,
             });
         }
     }
@@ -3953,7 +4021,7 @@ impl Body<'_> {
 /// anim_base's conjure starts (Direct, Area), their loops (the starts' TransitionTo) and the casts
 /// (Direct, Area): the clips a creature is given for its abilities (level.rs); and a ranged attack's shot, `Aim`
 /// (249) and `Fire` (243).
-pub const CASTS: [i32; 11] = [244, 264, 246, 245, 265, 247, 290, 291, AIM, FIRE, WITHDRAW];
+pub const CASTS: [i32; 12] = [244, 264, 246, 245, 265, 247, 290, 291, AIM, AIM_LOOP, FIRE, WITHDRAW];
 
 /// A cast clip's events (anim2-cast): when the projectile is made (9 Projectile Load), launched (10
 /// Projectile Fire) and an area cast lands (7 Ability Cast Impact), seconds into the clip.
@@ -4091,8 +4159,13 @@ impl Caster<'_> {
     }
 
     fn play(&mut self, node: AnimationNodeIndex, repeat: bool) {
+        self.play_with(node, repeat, BLEND);
+    }
+
+    /// `play` at another blend: a TransitionTo's (`TRANSITION_BLEND`).
+    fn play_with(&mut self, node: AnimationNodeIndex, repeat: bool, blend: Duration) {
         if let (Some(player), Some(transitions)) = (self.player.as_deref_mut(), self.transitions.as_deref_mut()) {
-            let active = transitions.play(player, node, BLEND);
+            let active = transitions.play(player, node, blend);
             if repeat {
                 active.repeat();
             }
@@ -4204,7 +4277,14 @@ impl Abilities<'_> {
 
     /// The use ended; with `until` a clip still playing (the cast's end) hands back to the pause at that
     /// time (a `Performer`'s `stopping`), else the pause plays now.
-    fn end_keeping(&mut self, object: u32, state: &Casting, status: i32, body: &mut Caster<'_>, until: Option<f32>) {
+    fn end_keeping(
+        &mut self,
+        object: u32,
+        state: &Casting,
+        status: i32,
+        body: &mut Caster<'_>,
+        until: Option<(f32, AnimationNodeIndex)>,
+    ) {
         let current = self.world.0.get(object).and_then(|o| o.current.as_ref()).map(|c| c.id);
         if current == Some(state.command) {
             self.world.0.complete(object, status);
@@ -4212,10 +4292,10 @@ impl Abilities<'_> {
         self.world.0.melee.release(object, None);
         self.end_conjure_effect(object, state);
         match (until, body.performer.as_deref_mut()) {
-            (Some(until), Some(performer)) => {
+            (Some((until, clip)), Some(performer)) => {
                 body.walker.path.clear();
                 body.walker.next = 0;
-                performer.stopping = Some(until);
+                performer.stopping = Some((until, clip, TRANSITION_BLEND));
             }
             _ => body.stand(),
         }
@@ -4256,9 +4336,20 @@ impl Abilities<'_> {
         body: &mut Caster<'_>,
     ) -> (Option<Casting>, Option<Projectile>) {
         let now = self.now;
-        let current = self.world.0.get(object).and_then(|o| o.current.as_ref()).map(|c| c.id);
-        if current != Some(state.command) {
-            body.stand();
+        let current = self
+            .world
+            .0
+            .get(object)
+            .and_then(|o| o.current.as_ref())
+            .map(|c| (c.id, c.kind));
+        if current.map(|c| c.0) != Some(state.command) {
+            // An attack put in its place plays its own walk or swing, perhaps already this frame (`carry_out`).
+            if current.is_some_and(|c| c.1 == ATTACK) {
+                body.walker.path.clear();
+                body.walker.next = 0;
+            } else {
+                body.stand();
+            }
             self.world.0.melee.release(object, None);
             self.end_conjure_effect(object, &state);
             self.say(format!(
@@ -4274,7 +4365,7 @@ impl Abilities<'_> {
                     && now >= from
                 {
                     if let Some((node, _)) = body.clip(row) {
-                        body.play(node, true);
+                        body.play_with(node, true, TRANSITION_BLEND);
                     }
                     state.phase = CastPhase::Conjure { until, loop_from: None };
                 }
@@ -4306,7 +4397,7 @@ impl Abilities<'_> {
                     && now >= at
                 {
                     if let Some((node, _)) = body.clip(row) {
-                        body.play(node, false);
+                        body.play_with(node, false, TRANSITION_BLEND);
                     }
                     then = Some((at, row, length, true));
                     state.phase = CastPhase::Cast {
@@ -4320,8 +4411,9 @@ impl Abilities<'_> {
                     // The command is done a fifth of the cast and its end early; the end plays on and
                     // hands back to the pause when it is over (Done, 0x00696C50).
                     match then {
-                        Some((at, _, length, true)) => {
-                            self.end_keeping(object, &state, SUCCESSFUL, body, Some(at + length))
+                        Some((at, row, length, true)) => {
+                            let until = body.clip(row).map(|(node, _)| (at + length, node));
+                            self.end_keeping(object, &state, SUCCESSFUL, body, until)
                         }
                         _ => self.end(object, &state, SUCCESSFUL, body),
                     }
