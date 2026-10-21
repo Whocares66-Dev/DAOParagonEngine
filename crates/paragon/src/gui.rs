@@ -2370,7 +2370,12 @@ fn actions(
                 });
             }
         } else if message == "Container.InventoryClosedMessage" || message == "GUI.HideFullScreenGUI" {
-            world.0.interface.open_container = None;
+            // The panel closed runs the container's emptied check (an empty body bag is no more interactive).
+            if let Some(container) = world.0.interface.open_container.take() {
+                crate::scripting::with_functions(&mut world, &install.0, &mut cache, Some(&talks), |f| {
+                    paragon_script::close_container(f, container)
+                });
+            }
             // The screen is told it is closing (its `FinishScene`, where a level-up sends its end) before it is taken away.
             let mut tree = tree.0.lock().unwrap();
             if tree.any_screen() {

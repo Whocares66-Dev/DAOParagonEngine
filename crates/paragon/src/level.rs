@@ -4069,6 +4069,7 @@ pub fn spawn_area(
             o.script = t.script;
             o.locals = t.locals;
             o.state.extend(t.state);
+            o.strings.extend(t.strings);
             // Its Appearance, for its state controller (paragon-script's objects.rs).
             o.appearance = t.appearance.unwrap_or(0);
             placed.set_vars(&mut o.locals);

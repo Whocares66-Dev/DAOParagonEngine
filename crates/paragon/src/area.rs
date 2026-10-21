@@ -185,6 +185,8 @@ pub struct TemplateScript {
     pub script: String,
     pub locals: paragon_script::Locals,
     pub state: Vec<(&'static str, i32)>,
+    /// The text the script functions read (a placeable's KeyName, which GetPlaceableKeyTag answers).
+    pub strings: Vec<(&'static str, String)>,
     /// Its conversation (a creature's DialogResRef, a placeable's Conversation); empty for none.
     pub dialog: String,
     /// Its PerceptionClass, a row of ranges.gda (m2da 134), where it has one.
@@ -241,14 +243,24 @@ pub fn template_script(install: &Index, template: &str) -> Option<TemplateScript
         ("race", "Race"),
         ("package", "Package"),
         ("package_ai", "PackageAI"),
+        // A placeable's lock (the getters 154, 155 and 157, which placeable_h's unlock reads): whether a use removes
+        // the key, whether only the key opens it, and the lock's difficulty.
+        ("auto_remove_key", "AutoRemoveKey"),
+        ("key_required", "KeyRequired"),
+        ("pick_lock_level", "PickLock"),
     ]
     .into_iter()
     .filter_map(|(key, field)| file.int(field).map(|v| (key, v as i32)))
     .collect();
+    let strings = [("key_tag", "KeyName")]
+        .into_iter()
+        .filter_map(|(key, field)| file.text(field).filter(|t| !t.is_empty()).map(|t| (key, t)))
+        .collect();
     Some(TemplateScript {
         script: file.text("EventScript").unwrap_or_default(),
         locals,
         state,
+        strings,
         // A creature's DialogResRef, a placeable's Conversation (sf-creatures: the basement's
         // cannon, bookcase, statue and phylactery talk through theirs).
         dialog: file
@@ -335,5 +347,22 @@ mod tests {
             teams("bhm600cr_spirit_wolf"),
             [(4, 1), (5, 1), (6, 1), (9, 1), (9, 1), (9, 1), (9, 1)]
         );
+    }
+
+    /// A placeable's lock is its template's: the laboratory key's door keeps its KeyName, which the unlock reads, and its
+    /// flags (issue #142: the door was unlockable by nothing).
+    #[test]
+    fn a_locked_doors_key_is_its_templates() {
+        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+        if !game.join("bin_ship").exists() {
+            return;
+        }
+        let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        let door = template_script(&install, "bhm200ip_to_spider_cave.utp").expect("door");
+        assert_eq!(door.strings, [("key_tag", "bhm200ip_laboratory_key".to_owned())]);
+        let state = |k: &str| door.state.iter().find(|s| s.0 == k).map(|s| s.1);
+        assert_eq!(state("key_required"), Some(1));
+        assert_eq!(state("auto_remove_key"), Some(1));
+        assert_eq!(state("pick_lock_level"), Some(10000));
     }
 }

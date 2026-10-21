@@ -86,7 +86,8 @@ pub use items::{
     give_placeable_items, give_template_items, make_ammo, restore_item, shot_fired, switch_weapon_set, unequip_item,
 };
 pub use loot::{
-    BACKPACK_MAX, Loot, acquire_all_items, acquire_item, container_acquire_item, create_items_in, fill_body_bag,
+    BACKPACK_MAX, Loot, acquire_all_items, acquire_item, close_container, container_acquire_item, create_items_in,
+    fill_body_bag,
 };
 pub use machine::{Error, Host, Instruction, Machine, Op, Pair, SavedState, Script};
 pub use melee_ring::{

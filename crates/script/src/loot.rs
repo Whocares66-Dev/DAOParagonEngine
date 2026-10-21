@@ -87,6 +87,13 @@ pub fn container_acquire_item(f: &mut Functions<'_>, container: u32, item: u32) 
     take_one(f, container, item)
 }
 
+/// `Container.InventoryClosedMessage` (`CCPlaceable::HandleMessage` 0x0074E8D0, DAOLib dev/PLACEABLES.md): the
+/// panel closed runs the emptied-container check (0x0074E710) on the container, so a body bag opened empty (or
+/// emptied by single takes) is not interactive once it is closed, as one emptied by Take All is at once.
+pub fn close_container(f: &mut Functions<'_>, container: u32) {
+    f.emptied(container);
+}
+
 fn take_one(f: &mut Functions<'_>, to: u32, item: u32) -> Loot {
     let mut loot = Loot::default();
     if !f.possessor(to) || f.item(item).is_none() {
@@ -567,6 +574,25 @@ mod tests {
         s.give(open, "sword", 1);
         s.with(|f| acquire_all_items(f, hero, open));
         assert!(s.world.get(open).is_some_and(|o| !o.state.contains_key("interactive")));
+    }
+
+    #[test]
+    fn closing_an_empty_body_bags_panel_makes_it_not_interactive() {
+        let mut s = scene();
+        let bag = s.chest;
+        let module = s.world.module();
+        let corpse = s.world.add(ObjectType::Creature, "dead", "dead", module, [0.0; 3]);
+        let o = s.world.get_mut(bag).unwrap();
+        o.state.insert("body_bag_of", corpse as i32);
+        o.state.insert(CANNOT_ADD, 1);
+        s.with(|f| close_container(f, bag));
+        assert_eq!(s.world.get(bag).unwrap().state["interactive"], 0);
+        // A bag still holding something stays usable.
+        let full = s.world.add(ObjectType::Placeable, "full", "full", module, [0.0; 3]);
+        s.world.get_mut(full).unwrap().state.insert(CANNOT_ADD, 1);
+        s.give(full, "sword", 1);
+        s.with(|f| close_container(f, full));
+        assert!(!s.world.get(full).unwrap().state.contains_key("interactive"));
     }
 
     #[test]
