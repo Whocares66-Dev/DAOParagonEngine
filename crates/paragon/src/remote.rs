@@ -404,8 +404,8 @@ fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     // S5: the attack's target, by its id or its tag.
     let by_id = param(&params, "targetId").and_then(Value::as_u64).map(|id| id as u32);
     let target = match (kind, param(&params, "target").and_then(Value::as_str)) {
-        ("attack" | "ability", _) if by_id.is_some() => by_id,
-        ("attack", Some(t)) => Some(object_of(world, t)?),
+        ("attack" | "ability" | "deathblow", _) if by_id.is_some() => by_id,
+        ("attack" | "deathblow", Some(t)) => Some(object_of(world, t)?),
         ("attack", None) => return Err(bad("attack wants a target (a tag)")),
         ("ability" | "talk", Some(t)) => Some(object_of(world, t)?),
         _ => None,
@@ -476,6 +476,23 @@ fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
             objects: target.into_iter().collect(),
             ..CommandData::default()
         },
+        // A deathblow as the scripts queue it: the attack's result 4 set (SetAttackResult), then CommandDeathBlow(target, 0).
+        "deathblow" => {
+            let t = target.ok_or_else(|| bad("deathblow wants a target (a tag)"))?;
+            if let Some(o) = script.get_mut(object) {
+                o.creature.attack.hands[0] = paragon_script::Hand {
+                    result: paragon_script::RESULT_DEATHBLOW,
+                    target: t,
+                    effect: 0,
+                };
+            }
+            CommandData {
+                kind: paragon_script::DEATHBLOW,
+                ints: vec![0],
+                objects: vec![t],
+                ..CommandData::default()
+            }
+        }
         // S5: CommandUseAbility(ability, target, the ground point, conjure time -1, no item).
         "ability" => {
             let ability = num("ability").ok_or_else(|| bad("ability wants an ability (an abi_base ID)"))? as i32;

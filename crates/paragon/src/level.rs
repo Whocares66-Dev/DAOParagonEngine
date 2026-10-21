@@ -3054,6 +3054,11 @@ impl Drawing<'_, '_, '_, '_> {
         performer.swing_events = swing_events;
         performer.cast_events = cast_events;
         performer.dual_wield = built.style == Some("dw.anb");
+        performer.wield = match built.style {
+            Some("dw.anb") => 2,
+            Some("tw.anb") => 3,
+            _ => 1,
+        };
         performer.stop_events = run_events;
         performer.run_length = run_length;
         for (row, at) in stop_ids {
@@ -4459,6 +4464,11 @@ pub fn spawn_character(
         performer.swing_events = swing_events;
         performer.cast_events = cast_events;
         performer.dual_wield = built.style == Some("dw.anb");
+        performer.wield = match built.style {
+            Some("dw.anb") => 2,
+            Some("tw.anb") => 3,
+            _ => 1,
+        };
         performer.stop_events = built
             .appearance
             .and_then(|a| install.0.anim_clip(a, built.gender, 70))

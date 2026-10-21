@@ -226,6 +226,20 @@ pub fn attack_impact(world: &mut World, attacker: u32, target: u32, swing: &Swin
     }
 }
 
+/// A deathblow's kill (DeathblowDamage, event 30 of the target's React clip: lib-agent-2, anim2hit 1): the impact of the
+/// attacker's record as `SetAttackResult` left it (result 4), as a swing's impact is. Nothing when the record has no hand.
+pub fn deathblow_impact(world: &mut World, attacker: u32, target: u32) {
+    let Some(record) = world.get(attacker).map(|o| &o.creature.attack) else {
+        return;
+    };
+    let swing = Swing {
+        hands: record.hands,
+        duration: record.duration,
+        aim_loop: record.aim_loop,
+    };
+    attack_impact(world, attacker, target, &swing);
+}
+
 impl Functions<'_> {
     fn pop_attack_effect(&mut self, m: &mut Machine) -> Result<EffectData, String> {
         match m.pop()? {
