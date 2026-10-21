@@ -3697,16 +3697,19 @@ impl Area {
                             useable: useable != 0,
                             rooms: (rooms[0], rooms[1]),
                             team,
-                            map_note: (kind == 2).then(|| {
-                                let (mut has, mut text, mut note, mut enabled) = (0i32, u32::MAX, 0i32, 0i32);
-                                unsafe { ffi::dl_area_waypoint_note(raw, i, &mut has, &mut text, &mut note, &mut enabled) };
-                                (has != 0).then_some(MapNote {
-                                    enabled: enabled != 0,
-                                    kind: note,
-                                    text,
+                            map_note: (kind == 2)
+                                .then(|| {
+                                    let (mut has, mut text, mut note, mut enabled) = (0i32, u32::MAX, 0i32, 0i32);
+                                    unsafe {
+                                        ffi::dl_area_waypoint_note(raw, i, &mut has, &mut text, &mut note, &mut enabled)
+                                    };
+                                    (has != 0).then_some(MapNote {
+                                        enabled: enabled != 0,
+                                        kind: note,
+                                        text,
+                                    })
                                 })
-                            })
-                            .flatten(),
+                                .flatten(),
                         }
                     })
                 })

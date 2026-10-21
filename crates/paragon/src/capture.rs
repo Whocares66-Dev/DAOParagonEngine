@@ -332,7 +332,12 @@ pub(crate) fn area_of(world: &World, area: u32, outlines: &dyn Fn(u32) -> Vec<f3
         vars: vars_of(&a.locals),
         effects: effects_of(&a.effects, world.now),
         // What the party has explored (SavegameAreaMap), as the fog keeps it.
-        explored: world.interface.explored.get(&a.tag.to_ascii_lowercase()).cloned().unwrap_or_default(),
+        explored: world
+            .interface
+            .explored
+            .get(&a.tag.to_ascii_lowercase())
+            .cloned()
+            .unwrap_or_default(),
         ..SavedArea::default()
     };
     let mut ids = world.ids();

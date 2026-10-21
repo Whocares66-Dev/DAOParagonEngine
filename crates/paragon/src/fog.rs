@@ -172,7 +172,10 @@ impl Grid {
             let (x0, y0) = (fx.floor(), fy.floor());
             let (tx, ty) = (fx - x0, fy - y0);
             let at = |x: f64, y: f64| {
-                let (x, y) = ((x as i64).clamp(0, brush_w as i64 - 1), (y as i64).clamp(0, brush_h as i64 - 1));
+                let (x, y) = (
+                    (x as i64).clamp(0, brush_w as i64 - 1),
+                    (y as i64).clamp(0, brush_h as i64 - 1),
+                );
                 f64::from(brush[y as usize * brush_w + x as usize])
             };
             let top = at(x0, y0) * (1.0 - tx) + at(x0 + 1.0, y0) * tx;
@@ -225,7 +228,10 @@ pub fn compose(mask: &[u8], picture: &[u8], pw: usize, ph: usize, cw: usize, ch:
         let (x0, y0) = (fx.floor(), fy.floor());
         let (tx, ty) = (fx - x0, fy - y0);
         let at = |x: f64, y: f64| {
-            let (x, y) = ((x as i64).clamp(0, MASK as i64 - 1), (y as i64).clamp(0, MASK as i64 - 1));
+            let (x, y) = (
+                (x as i64).clamp(0, MASK as i64 - 1),
+                (y as i64).clamp(0, MASK as i64 - 1),
+            );
             f64::from(mask[(y as usize * MASK + x as usize) * 4 + 3])
         };
         let top = at(x0, y0) * (1.0 - tx) + at(x0 + 1.0, y0) * tx;

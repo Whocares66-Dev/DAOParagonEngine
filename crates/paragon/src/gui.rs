@@ -1557,7 +1557,10 @@ fn drive(
             // game's Scaleform does: that clip is drawn normally and the two copies of the picture are hidden.
             if movie.name == "map" && fogged {
                 let map = "Map.cm_MapContainer.Map_mc";
-                gui.set_variable(&format!("{map}.MapMask_mc.blendMode"), ExternalValue::String("normal".into()));
+                gui.set_variable(
+                    &format!("{map}.MapMask_mc.blendMode"),
+                    ExternalValue::String("normal".into()),
+                );
                 for clip in ["MapImage_mc", "MapImageAlpha_mc"] {
                     gui.set_variable(&format!("{map}.{clip}._visible"), ExternalValue::Bool(false));
                 }

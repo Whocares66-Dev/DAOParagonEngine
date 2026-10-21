@@ -21,7 +21,7 @@
 //! (random encounters included), and the screen sends the movie's pre-transition message at once, there being no route to animate.
 
 use crate::dialogue::Talks;
-use crate::fog::{compose, Grid, SEEN};
+use crate::fog::{Grid, SEEN, compose};
 use crate::gui::SharedTree;
 use crate::gui_tree::{PinView, Screen};
 use crate::level::{Install, LevelName};
@@ -319,7 +319,13 @@ pub fn map_view(
                     .read("mapvisbrush.dds")
                     .ok()
                     .and_then(|b| decode_dds(&b))
-                    .map(|i| (i.rgba.chunks(4).map(|p| p[3]).collect(), i.width as usize, i.height as usize)),
+                    .map(|i| {
+                        (
+                            i.rgba.chunks(4).map(|p| p[3]).collect(),
+                            i.width as usize,
+                            i.height as usize,
+                        )
+                    }),
             );
         }
         let mask = match (&fog.grid, fog.brush.as_ref().and_then(Option::as_ref)) {
@@ -344,7 +350,14 @@ pub fn map_view(
                 Some(Image {
                     width: cw as u32,
                     height: ch as u32,
-                    rgba: compose(mask, &picture.rgba, picture.width as usize, picture.height as usize, cw, ch),
+                    rgba: compose(
+                        mask,
+                        &picture.rgba,
+                        picture.width as usize,
+                        picture.height as usize,
+                        cw,
+                        ch,
+                    ),
                 })
             }
             _ => None,
@@ -352,7 +365,10 @@ pub fn map_view(
         fogged = shown.is_some();
         match shown {
             Some(image) => {
-                debug!("map mask painted for {tag}: {} cells", fog.grid.as_ref().map_or(0, |g| g.count()));
+                debug!(
+                    "map mask painted for {tag}: {} cells",
+                    fog.grid.as_ref().map_or(0, |g| g.count())
+                );
                 if let Some(path) = std::env::var_os("PARAGON_MASK_DUMP") {
                     let _ = std::fs::write(path, image.png());
                 }
