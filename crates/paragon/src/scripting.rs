@@ -803,14 +803,16 @@ fn evade(
             } else {
                 EVADE_V1
             };
-            world.0.clear_all_commands(target);
-            world.0.add_command_front(
+            // QueueNewCommand's own path: add behaviour 2 clears hard, through the scripts' ClearAllCommands.
+            paragon_script::queue_command_front(
+                &mut world.0,
                 target,
                 CommandData {
                     kind: PLAY_ANIMATION,
                     ints: vec![row, 1, 0],
                     ..CommandData::default()
                 },
+                2,
             );
             info!("{now:.2} s: object {target} evades {attacker} (row {row})");
         }

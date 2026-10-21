@@ -344,19 +344,6 @@ impl World {
         }
     }
 
-    /// Gives an object a command at the front of its queue, as the engine's own `QueueNewCommand` with addToFront set does (the
-    /// evade's `0x0073D150`); the caller clears first where the add behaviour says so.
-    pub fn add_command_front(&mut self, object: u32, mut command: CommandData) -> bool {
-        command.id = self.next_command_id();
-        match self.get_mut(object) {
-            Some(o) => {
-                o.commands.push_front(command);
-                true
-            }
-            None => false,
-        }
-    }
-
     /// Whether an object is doing nothing and has nothing queued.
     pub fn idle(&self, object: u32) -> bool {
         self.get(object)
@@ -1238,6 +1225,30 @@ impl Functions<'_> {
         self.data
             .and_then(|d| d.m2da_int(TABLE_COMMANDS, column, kind, ""))
             .unwrap_or(ADD_APPEND)
+    }
+}
+
+/// A command queued at the front with an add behaviour given, as the engine's own `QueueNewCommand` does it (`0x0073D000`, then
+/// `QueueCommand` `0x0073CD10`): the behaviour's clear first, by the same `ClearAllCommands` the scripts' commands go through
+/// (`Functions::clear`: soft 1, hard 2; static commands stay), then the command in front. The evade's (`0x0073D150`: front, not
+/// static, override 2) is one. False where there is no such object.
+pub fn queue_command_front(world: &mut World, object: u32, mut command: CommandData, behaviour: i32) -> bool {
+    if world.get(object).is_none() {
+        return false;
+    }
+    command.id = world.next_command_id();
+    let mut f = Functions::new(world);
+    match f.add_behaviour(object, command.kind, behaviour) {
+        ADD_SOFT_CLEAR => _ = f.clear(object, false),
+        ADD_HARD_CLEAR => _ = f.clear(object, true),
+        _ => {}
+    }
+    match world.get_mut(object) {
+        Some(o) => {
+            o.commands.push_front(command);
+            true
+        }
+        None => false,
     }
 }
 
