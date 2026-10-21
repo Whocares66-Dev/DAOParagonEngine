@@ -496,7 +496,9 @@ struct Blow {
 /// A creature in the sync partner's clip: until it ends, and the loop it goes on to when it has died.
 struct Hold {
     until: f32,
-    then: Option<AnimationNodeIndex>,
+    /// The loop's animation row, found in the figure's clips when it plays (rows, not graph nodes, so a figure drawn
+    /// again keeps it).
+    then: Option<i32>,
 }
 
 /// The movement tree's transition clips (movement.anb's Transition node; lib-agent-2, animmove and
@@ -990,7 +992,7 @@ fn deathblow(
                     &mut c.1,
                     after,
                 )
-                .map(|(n, _)| n)
+                .map(|_| after)
             } else {
                 None
             };
@@ -1092,7 +1094,10 @@ fn deathblow(
         let then = hold.then;
         performer.hold = None;
         if world.0.creature_dead(object.0) {
-            let node = then.or_else(|| performer.clips.get(&DEAD).map(|c| c.0));
+            let node = then
+                .and_then(|row| performer.clips.get(&row))
+                .or_else(|| performer.clips.get(&DEAD))
+                .map(|c| c.0);
             if let Some(node) = node {
                 transitions.play(&mut player, node, BLEND).repeat();
             }
@@ -1518,6 +1523,28 @@ impl Performer {
             blow: None,
             hold: None,
         }
+    }
+
+    /// A figure drawn again (the hero's shape changed, `level::redraw_hero`): the new figure's clips, cycles, stances and
+    /// their events taken, everything the creature is doing kept (its commands' state, its pose, its draw, its hold), which
+    /// names animations by row. The layers playing on the old graph (the flinch, the upper body's) are dropped with it.
+    pub fn refigure(&mut self, figure: Performer) {
+        self.pause = figure.pause;
+        self.clips = figure.clips;
+        self.walk = figure.walk;
+        self.run = figure.run;
+        self.exploring = figure.exploring;
+        self.fighting = figure.fighting;
+        self.events = figure.events;
+        self.swing_events = figure.swing_events;
+        self.cast_events = figure.cast_events;
+        self.dual_wield = figure.dual_wield;
+        self.stop_events = figure.stop_events;
+        self.offsets = figure.offsets;
+        self.run_length = figure.run_length;
+        self.wield = figure.wield;
+        self.flinch = None;
+        self.upper = None;
     }
 
     /// The next of a small generator (xorshift), for the picks the engine makes with rand().
@@ -3519,8 +3546,8 @@ struct SwingState {
     impact_at: f32,
     impacted: bool,
     until: f32,
-    /// A shot's Fire clip, started when the aim is done: when, and its node.
-    then: Option<(f32, AnimationNodeIndex)>,
+    /// A shot's Fire clip, started when the aim is done: when, and its animation row.
+    then: Option<(f32, i32)>,
 }
 
 /// What an attack needs of the frame besides the attacker's own components.
@@ -3578,11 +3605,13 @@ impl Attacking<'_> {
         }
         // The swing: its impact (stand-in: at a fixed fraction of it), then its end.
         if let Some(s) = state.swing.as_mut() {
-            if let Some((at, node)) = s.then
+            if let Some((at, row)) = s.then
                 && now >= at
             {
                 s.then = None;
-                body.transitions.play(body.player, node, BLEND);
+                if let Some(&(node, _)) = body.performer.clips.get(&row) {
+                    body.transitions.play(body.player, node, BLEND);
+                }
             }
             if !s.reacted
                 && let Some(at) = s.react_at
@@ -3874,7 +3903,7 @@ impl Attacking<'_> {
                 impact_at: fire_at + launched,
                 impacted: false,
                 until: fire_at + fire_seconds,
-                then: fire.map(|(node, _)| (fire_at, node)),
+                then: fire.map(|_| (fire_at, FIRE)),
             });
         }
     }
@@ -3981,7 +4010,7 @@ enum CastPhase {
     /// The conjure, until when, and when its loop clip takes over from its start.
     Conjure {
         until: f32,
-        loop_from: Option<(f32, AnimationNodeIndex)>,
+        loop_from: Option<(f32, i32)>,
     },
     /// The cast: when it strikes (or launches), and when it ends.
     Cast {
@@ -3990,7 +4019,7 @@ enum CastPhase {
         until: f32,
         /// When the cast clip is done and the clip that follows it (cast-end, anim2-cast) takes
         /// over, its node and when it is over.
-        then: Option<(f32, AnimationNodeIndex, f32, bool)>,
+        then: Option<(f32, i32, f32, bool)>,
     },
 }
 
@@ -4239,10 +4268,12 @@ impl Abilities<'_> {
         match state.phase {
             CastPhase::Approach => self.approach(object, state, body),
             CastPhase::Conjure { until, loop_from } => {
-                if let Some((from, node)) = loop_from
+                if let Some((from, row)) = loop_from
                     && now >= from
                 {
-                    body.play(node, true);
+                    if let Some((node, _)) = body.clip(row) {
+                        body.play(node, true);
+                    }
                     state.phase = CastPhase::Conjure { until, loop_from: None };
                 }
                 if now < until {
@@ -4269,11 +4300,13 @@ impl Abilities<'_> {
                 }
                 // The cast clip done, the clip that follows it plays (the animation set's Done handler
                 // plays a finished clip's TransitionTo, 0x00696C50).
-                if let Some((at, node, length, false)) = then
+                if let Some((at, row, length, false)) = then
                     && now >= at
                 {
-                    body.play(node, false);
-                    then = Some((at, node, length, true));
+                    if let Some((node, _)) = body.clip(row) {
+                        body.play(node, false);
+                    }
+                    then = Some((at, row, length, true));
                     state.phase = CastPhase::Cast {
                         impact_at,
                         impacted: impacted || launched.is_some() || impact_at <= now,
@@ -4424,8 +4457,8 @@ impl Abilities<'_> {
             if let Some((node, _)) = start {
                 body.play(node, false);
             }
-            let loop_from = match (start, looped) {
-                (Some((_, length)), Some((node, _))) if length < seconds => Some((now + length, node)),
+            let loop_from = match (start, looped, state.loop_anim) {
+                (Some((_, length)), Some(_), Some(row)) if length < seconds => Some((now + length, row)),
                 _ => None,
             };
             self.say(format!(
@@ -4486,9 +4519,9 @@ impl Abilities<'_> {
             events[1].or(events[0])
         };
         let (command, then) = match (clip, end) {
-            (Some(Some((_, length))), Some((node, end_length))) => (
+            (Some(Some((_, length))), Some((_, end_length))) => (
                 0.8 * (length + end_length),
-                Some((now + length, node, end_length, false)),
+                Some((now + length, end_row, end_length, false)),
             ),
             _ => (seconds, None),
         };

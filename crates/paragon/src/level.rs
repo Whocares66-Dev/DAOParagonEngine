@@ -147,6 +147,21 @@ pub struct Walker {
     pub turn_speed: f32,
 }
 
+impl Walker {
+    /// A figure drawn again (`redraw_hero`): the new figure's cycles and their speeds, the walk under way kept (its path, its
+    /// facing, its speed now); a start clip of the old graph's is dropped.
+    fn refigure(&mut self, figure: Walker) {
+        self.walk = figure.walk;
+        self.pause = figure.pause;
+        self.walk_speed = figure.walk_speed;
+        self.clip_speed = figure.clip_speed;
+        self.run = figure.run;
+        self.run_speed = figure.run_speed;
+        self.run_clip_speed = figure.run_clip_speed;
+        self.start = None;
+    }
+}
+
 /// The script-world object of the area shown (the save tree builds an area afresh on each entry, so there is no
 /// other registry): what draw_made draws the objects the scripts made in it by.
 #[derive(Resource, Default)]
@@ -2774,25 +2789,36 @@ pub fn redraw_changed(
 /// it has equipped.
 pub fn redraw_hero(world: &mut World) {
     let look = crate::character::hero_look(&world.resource::<crate::scripting::ScriptWorld>().0);
-    let mut players = world.query_filtered::<(Entity, &Transform, Option<&HeroDrawnFrom>), With<Player>>();
-    let Some((entity, at, drawn)) = players
-        .iter(world)
-        .next()
-        .map(|(e, t, d)| (e, *t, d.map(|d| d.0.clone())))
-    else {
+    let mut players = world.query_filtered::<(Entity, Option<&HeroDrawnFrom>), With<Player>>();
+    let Some((entity, drawn)) = players.iter(world).next().map(|(e, d)| (e, d.map(|d| d.0.clone()))) else {
         return;
     };
     if !hero_needs_redraw(drawn.as_ref().and_then(Option::as_ref), look.as_ref()) {
         return;
     }
     info!("the hero's looks change: drawn again");
-    world.despawn(entity);
-    let turn = at.rotation;
-    world.insert_resource(StartAt(Some(at.translation.truncate()), Some(turn)));
+    // Only the figure goes: its meshes and skeleton, its animation and what is bound to its bones. The creature's entity
+    // stays with everything it is doing (its commands' components, its walk, its pose: they name animations by row), and
+    // spawn_character dresses it again (#129's follow-up: a shape taken mid-cast restarted the cast and undid the form).
+    world.entity_mut(entity).despawn_related::<Children>();
+    world.entity_mut(entity).remove::<(
+        AnimationPlayer,
+        AnimationGraphHandle,
+        ClipRest,
+        bevy::animation::transition::AnimationTransitions,
+        crate::lookat::LookAt,
+        crate::face::FaceRig,
+    )>();
+    world.insert_resource(Redraw(entity));
     if let Err(e) = world.run_system_cached(spawn_character) {
         warn!("the hero drawn again: {e}");
     }
+    world.remove_resource::<Redraw>();
 }
+
+/// The hero being drawn again (`redraw_hero`): spawn_character dresses this entity instead of making one.
+#[derive(Resource)]
+pub struct Redraw(Entity);
 
 /// The looks the hero was drawn from: none where it was drawn before the scripts made it (a game begun directly in an
 /// area is made a second in, after the level's stand-in figure, which has no appearance and so no pause clip: a
@@ -4199,15 +4225,24 @@ pub fn spawn_character(
     roots: Query<Entity, With<LevelRoot>>,
     mut assets: DrawAssets,
     level_lights: Option<Res<LevelLights>>,
-    mut bindposes: ResMut<Assets<SkinnedMeshInverseBindposes>>,
-    mut clips: ResMut<Assets<AnimationClip>>,
-    mut graphs: ResMut<Assets<AnimationGraph>>,
+    (mut bindposes, mut clips, mut graphs): (
+        ResMut<Assets<SkinnedMeshInverseBindposes>>,
+        ResMut<Assets<AnimationClip>>,
+        ResMut<Assets<AnimationGraph>>,
+    ),
     script_world: Option<Res<crate::scripting::ScriptWorld>>,
-    start_at: Option<Res<StartAt>>,
+    // Where it starts, and the hero's entity where it is drawn again (`redraw_hero`).
+    (start_at, redraw): (Option<Res<StartAt>>, Option<Res<Redraw>>),
+    mut drawn: Query<(
+        &Transform,
+        Option<&mut crate::scripting::Performer>,
+        Option<&mut Walker>,
+    )>,
 ) {
     let (Some(grid), Ok(root)) = (grid, roots.single()) else {
         return;
     };
+    let redraw = redraw.map(|r| r.0);
     let _phase = daolib_sys::profile::phase("spawn_character (self)");
     let grid = &grid.0;
     let turn = start_at.as_ref().and_then(|s| s.1);
@@ -4232,6 +4267,10 @@ pub fn spawn_character(
     let mut at = start.extend(grid.height(row, column));
     if let Some(ground) = &ground {
         at.z = ground.height(at.to_array());
+    }
+    // Drawn again where it stands.
+    if let Some(Ok((placed, ..))) = redraw.map(|e| drawn.get(e)) {
+        at = placed.translation;
     }
     // PARAGON_CHARACTER's model or template, else the hero as character creation made it, else a
     // stand-in.
@@ -4272,16 +4311,24 @@ pub fn spawn_character(
         cache: Cache::default(),
         pending: Vec::new(),
     };
-    let walker = commands
-        .spawn((
-            Name::new(format!("character {file}")),
-            Player,
-            HeroDrawnFrom(current_look),
-            Transform::from_translation(at),
-            Visibility::default(),
-            ChildOf(root),
-        ))
-        .id();
+    let walker = match redraw {
+        Some(entity) => {
+            commands
+                .entity(entity)
+                .insert((Name::new(format!("character {file}")), HeroDrawnFrom(current_look)));
+            entity
+        }
+        None => commands
+            .spawn((
+                Name::new(format!("character {file}")),
+                Player,
+                HeroDrawnFrom(current_look),
+                Transform::from_translation(at),
+                Visibility::default(),
+                ChildOf(root),
+            ))
+            .id(),
+    };
     // The creature walked is the scripts' hero (GetHero, the party, the player conversations speak
     // to), its place theirs.
     if let Some(world) = &script_world {
@@ -4308,8 +4355,8 @@ pub fn spawn_character(
         Some(walker),
     );
     let mut state = Walker::default();
-    // Turned as the waypoint it arrives at is, as a creature an area places is.
-    if let Some(turn) = turn {
+    // Turned as the waypoint it arrives at is, as a creature an area places is (not one drawn again: it keeps its turn).
+    if let Some(turn) = turn.filter(|_| redraw.is_none()) {
         state.facing = turn.to_euler(EulerRot::ZXY).0;
         commands
             .entity(walker)
@@ -4562,9 +4609,20 @@ pub fn spawn_character(
             run_speed: fighting_speed,
             run_clip_speed: fighting_clip_speed,
         });
-        commands
-            .entity(walker)
-            .insert((performer, bevy::animation::transition::AnimationTransitions::new()));
+        // A figure drawn again keeps what the creature is doing; only its figure's clips are new.
+        match redraw.and_then(|e| drawn.get_mut(e).ok()).and_then(|(_, p, _)| p) {
+            Some(mut kept) => {
+                kept.refigure(performer);
+                commands
+                    .entity(walker)
+                    .insert(bevy::animation::transition::AnimationTransitions::new());
+            }
+            None => {
+                commands
+                    .entity(walker)
+                    .insert((performer, bevy::animation::transition::AnimationTransitions::new()));
+            }
+        }
         if let Some(look) = built
             .appearance
             .and_then(|a| crate::lookat::make(&install.0, a, built.gender, &built.look_bones, 0x4A31_77C5))
@@ -4585,7 +4643,12 @@ pub fn spawn_character(
         install.0.anim_clip(appearance, built.gender, 56),
         install.0.anim_clip(appearance, built.gender, 70)
     );
-    commands.entity(walker).insert(state);
+    match redraw.and_then(|e| drawn.get_mut(e).ok()).and_then(|(_, _, w)| w) {
+        Some(mut kept) => kept.refigure(state),
+        None => {
+            commands.entity(walker).insert(state);
+        }
+    }
     info!(
         "character {file} at {at:?}: {} models, {} meshes",
         built.models.len(),
