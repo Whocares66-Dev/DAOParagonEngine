@@ -33,6 +33,26 @@ pub struct ClipSound {
     pub weight: f32,
 }
 
+/// A projectile's sounds, a ranged attack's arrow or an ability's bolt (CProjectile, DAOLib dev/EFFECTS.md "prj_base"):
+/// its row's `SoundFlying` loops from the launch, following it, and stops at the arrival, where the target gives the
+/// impact `sound_weapon_hits[SoundMatType][the target's armour]` (the target's slot 54, `0x006A0220`).
+#[derive(Message, Clone, Debug)]
+pub struct ProjectileSound {
+    pub shooter: u32,
+    pub target: u32,
+    /// The prj_base row.
+    pub row: i32,
+    pub phase: ProjectilePhase,
+}
+
+#[derive(Clone, Debug)]
+pub enum ProjectilePhase {
+    /// Launched from `from` toward `to` (the game's space), arriving after `seconds`.
+    Launched { from: Vec3, to: Vec3, seconds: f32 },
+    /// Arrived at the target; `hit` when it struck it (a missed arrow flies past it and its impact is not the target's).
+    Arrived { hit: bool },
+}
+
 /// A clip's sound events (`<stem>.evt`) put into the Bevy clip.
 pub fn add_events(install: &Index, file: &str, clip: &mut AnimationClip) {
     let stem = file.strip_suffix(".ani").unwrap_or(file);
@@ -243,7 +263,11 @@ pub struct CreatureSoundPlugin;
 impl Plugin for CreatureSoundPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Voices>()
-            .add_systems(Update, (gait_and_vegetation, clip_sounds).chain());
+            .init_resource::<Flights>()
+            .add_message::<ProjectileSound>()
+            .add_systems(Update, (gait_and_vegetation, clip_sounds).chain())
+            // In the frame the scripts launch or land a projectile (use_abilities, then carry_out).
+            .add_systems(Update, projectile_sounds.after(crate::scripting::carry_out));
     }
 }
 
@@ -441,6 +465,112 @@ fn clip_sounds(
             _ => {}
         }
     }
+}
+
+/// m2da_base's Projectiles, prj_base.
+const PROJECTILES: i32 = 1006;
+
+/// A projectile's flying sound under way.
+struct InFlight {
+    shooter: u32,
+    target: u32,
+    from: Vec3,
+    to: Vec3,
+    started: f32,
+    seconds: f32,
+    voices: Vec<VoiceId>,
+}
+
+#[derive(Resource, Default)]
+struct Flights(Vec<InFlight>);
+
+/// A flying sound left without its arrival (the shot cleared in flight) is stopped this long after it was due.
+const FLIGHT_GRACE: f32 = 1.0;
+
+/// The projectiles' sounds (`ProjectileSound`): the flying loop started at the launch and moved along the flight each
+/// frame, stopped at the arrival, and the impact on the target.
+#[allow(clippy::too_many_arguments)]
+fn projectile_sounds(
+    mut events: MessageReader<ProjectileSound>,
+    time: Res<Time>,
+    install: Res<Install>,
+    world: Res<ScriptWorld>,
+    listener: Res<Listener>,
+    mut mixer: ResMut<Mixer>,
+    mut flights: ResMut<Flights>,
+) {
+    let now = time.elapsed_secs();
+    let install = &install.0;
+    let prj_text = |row: i32, column: &str| {
+        install
+            .worksheet_cell(PROJECTILES, row, column)
+            .ok()
+            .and_then(|c| c.text().map(|t| t.trim().to_owned()))
+            .filter(|t| !t.is_empty())
+    };
+    for ev in events.read() {
+        match ev.phase {
+            ProjectilePhase::Launched { from, to, seconds } => {
+                let voices = prj_text(ev.row, "SoundFlying").map_or_else(Vec::new, |path| {
+                    start_event(&mut mixer, &listener, &path, from, true, true, &[], "projectile")
+                });
+                flights.0.push(InFlight {
+                    shooter: ev.shooter,
+                    target: ev.target,
+                    from,
+                    to,
+                    started: now,
+                    seconds,
+                    voices,
+                });
+            }
+            ProjectilePhase::Arrived { hit } => {
+                let found = flights
+                    .0
+                    .iter()
+                    .position(|f| f.shooter == ev.shooter && f.target == ev.target);
+                let at = found.map(|i| flights.0[i].to);
+                if let Some(i) = found {
+                    for v in flights.0.remove(i).voices {
+                        mixer.fade_out(v, 0.05);
+                    }
+                }
+                if !hit {
+                    continue;
+                }
+                let Some(at) = at.or_else(|| world.0.get(ev.target).map(|o| Vec3::from_array(o.position) + Vec3::Z))
+                else {
+                    continue;
+                };
+                let material = install
+                    .worksheet_cell(PROJECTILES, ev.row, "SoundMatType")
+                    .ok()
+                    .and_then(|c| c.number())
+                    .map_or(0, |v| v as i32);
+                let armour = materials(install, &world.0, ev.target).map_or(0, |m| m.armour);
+                let path = material_label(install, armour)
+                    .and_then(|l| cell_text(install, "sound_weapon_hits.gda", material, &l));
+                match path {
+                    Some(p) => play_event(&mut mixer, &listener, &p, at, true, &[], "projectile hit"),
+                    None => debug!("sound: projectile {} on {} has no hit event", ev.row, ev.target),
+                }
+            }
+        }
+    }
+    flights.0.retain(|f| {
+        let t = now - f.started;
+        if t > f.seconds + FLIGHT_GRACE {
+            for &v in &f.voices {
+                mixer.fade_out(v, 0.05);
+            }
+            return false;
+        }
+        let along = if f.seconds > 0.0 { (t / f.seconds).min(1.0) } else { 1.0 };
+        for &v in &f.voices {
+            mixer.set_at(v, f.from.lerp(f.to, along));
+        }
+        true
+    });
 }
 
 #[cfg(test)]

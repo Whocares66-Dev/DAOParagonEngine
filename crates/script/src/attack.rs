@@ -158,6 +158,13 @@ pub fn ranged_flight_seconds(f: &Functions<'_>, attacker: u32, target: u32) -> f
         .map_or(0.0, |flight| flight.seconds_to(d))
 }
 
+/// The prj_base row of the projectile a creature's ranged attack shoots (bitm_base's `Projectile` of the main hand's base
+/// item); none for a melee weapon or an empty hand. Its sounds are the row's: `SoundFlying` in flight, `SoundMatType` at
+/// the impact (DAOLib dev/EFFECTS.md, "prj_base").
+pub fn ranged_projectile(f: &Functions<'_>, attacker: u32) -> Option<i32> {
+    f.weapon_projectile(attacker)
+}
+
 /// Both personal spaces, the least distance of a ranged approach (a target that is not a creature has none).
 pub fn ranged_spaces(f: &Functions<'_>, attacker: u32, target: u32) -> f32 {
     per_space(f, attacker)

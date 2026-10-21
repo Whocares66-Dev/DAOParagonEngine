@@ -51,7 +51,7 @@ pub use attack::{
     ATTACK_IMPACT, AttackRecord, COMMAND_PENDING, DEFAULT_PER_SPACE, Hand, MELEE_REACH, RESULT_DEATHBLOW, RESULT_MISS,
     Swing, TARGET_DESTROYED, attack_impact, attack_pending, combat_humanoid, deathblow_impact, deathblow_row,
     deathblow_spot, in_ranged_reach, in_striking_reach, per_space, per_space_of, positional_row, ranged_flight_seconds,
-    ranged_range, ranged_spaces, reach, sight_cut,
+    ranged_projectile, ranged_range, ranged_spaces, reach, sight_cut,
 };
 pub use chains::{ChainEntry, ability_chains};
 pub use combat::{Tactic, TacticsData, hostile_to, restore_tactics, tactics_of};

@@ -1695,6 +1695,7 @@ impl Plugin for ScriptPlugin {
         app.init_resource::<ScriptWorld>()
             .init_resource::<ScriptCache>()
             .init_resource::<ScriptTrace>()
+            .add_message::<crate::creature_sound::ProjectileSound>()
             .add_systems(
                 Update,
                 (
@@ -2586,7 +2587,7 @@ pub(crate) fn show_active(
 /// Each creature's current command carried out: ended when its time is up (and the next taken),
 /// begun when there is one and nothing under way.
 #[allow(clippy::too_many_arguments)]
-fn carry_out(
+pub(crate) fn carry_out(
     time: Res<Time>,
     grid: Option<Res<crate::walk::Grid>>,
     mut world: ResMut<ScriptWorld>,
@@ -2603,9 +2604,11 @@ fn carry_out(
     )>,
     mut trace_lines: ResMut<ScriptTrace>,
     ground: Option<Res<crate::ground::Ground>>,
+    mut projectile_sounds: MessageWriter<crate::creature_sound::ProjectileSound>,
 ) {
     let now = time.elapsed_secs();
     let trace = std::env::var_os("PARAGON_SCRIPT_TRACE").is_some();
+    let mut shots = Vec::new();
     for (object, mut performer, mut player, mut transitions, mut at, mut walker) in &mut creatures {
         // sf-creatures: the dead do nothing (their death is `die`'s); nor do a conversation's
         // participants (World.frozen), whose update the engine skips in dialogue mode.
@@ -2632,6 +2635,7 @@ fn carry_out(
                 talks: talks.as_deref(),
                 trace: &mut trace_lines,
                 log: trace,
+                shots: &mut shots,
             };
             let mut body = Body {
                 performer: &mut performer,
@@ -2900,6 +2904,7 @@ fn carry_out(
                 talks: talks.as_deref(),
                 trace: &mut trace_lines,
                 log: trace,
+                shots: &mut shots,
             };
             let mut body = Body {
                 performer: &mut performer,
@@ -3324,6 +3329,7 @@ fn carry_out(
             None => world.0.complete(object.0, FAILED),
         }
     }
+    projectile_sounds.write_batch(shots);
 }
 
 /// PARAGON_NEW_GAME="race,gender,class,background[,name]": the hero made as character creation
@@ -3586,6 +3592,17 @@ struct SwingState {
     /// The clips that follow the first, in order: when each begins, its animation row (found in the figure's clips when it
     /// plays), whether it loops and its fade in (a shot's Aim Loop, Fire and Withdraw).
     steps: Vec<(f32, i32, bool, Duration)>,
+    /// A shot's projectile, for its sounds: none for a swing or a weapon without one.
+    shot: Option<Shot>,
+}
+
+/// A ranged attack's projectile, heard (creature_sound's `ProjectileSound`): its prj_base row, when it leaves (Fire's
+/// ProjectileFire event), how long it flies, and whether it has left.
+struct Shot {
+    row: i32,
+    launch_at: f32,
+    seconds: f32,
+    launched: bool,
 }
 
 /// What an attack needs of the frame besides the attacker's own components.
@@ -3601,6 +3618,8 @@ struct Attacking<'a> {
     talks: Option<&'a crate::dialogue::Talks>,
     trace: &'a mut ScriptTrace,
     log: bool,
+    /// The projectiles' sounds of the frame, written once the creatures are done.
+    shots: &'a mut Vec<crate::creature_sound::ProjectileSound>,
 }
 
 impl Attacking<'_> {
@@ -3675,8 +3694,42 @@ impl Attacking<'_> {
                     body.performer.evade_for = Some(target);
                 }
             }
+            if let Some(shot) = s.shot.as_mut()
+                && !shot.launched
+                && now >= shot.launch_at
+            {
+                shot.launched = true;
+                let at = |id: u32| {
+                    self.world
+                        .0
+                        .get(id)
+                        .map(|o| Vec3::from_array(o.position) + Vec3::Z * PROJECTILE_HEIGHT)
+                };
+                if let (Some(from), Some(to)) = (at(object), at(target)) {
+                    self.shots.push(crate::creature_sound::ProjectileSound {
+                        shooter: object,
+                        target,
+                        row: shot.row,
+                        phase: crate::creature_sound::ProjectilePhase::Launched {
+                            from,
+                            to,
+                            seconds: shot.seconds,
+                        },
+                    });
+                }
+            }
             if !s.impacted && now >= s.impact_at {
                 s.impacted = true;
+                if let Some(shot) = s.shot.as_ref() {
+                    // The arrow's impact is the target's when it struck it (0x007E90B0; a miss flies past).
+                    let hit = s.swing.hands.first().is_some_and(|h| !matches!(h.result, 0 | 3 | 8));
+                    self.shots.push(crate::creature_sound::ProjectileSound {
+                        shooter: object,
+                        target,
+                        row: shot.row,
+                        phase: crate::creature_sound::ProjectilePhase::Arrived { hit },
+                    });
+                }
                 paragon_script::attack_impact(&mut self.world.0, object, target, &s.swing);
                 let results: Vec<i32> = s.swing.hands.iter().map(|h| h.result).collect();
                 self.say(format!("{now:.2} s: object {object} strikes {target}: {results:?}"));
@@ -3902,6 +3955,7 @@ impl Attacking<'_> {
                 impacted: false,
                 until: now + seconds,
                 steps: Vec::new(),
+                shot: None,
             });
         }
     }
@@ -3945,8 +3999,11 @@ impl Attacking<'_> {
             .and_then(|e| e[2])
             .unwrap_or(fire_clip * IMPACT_AT);
         // The projectile's flight (prj_base's, the weapon's projectile) from the launch to the blow.
-        let flight = with_functions(self.world, self.install, self.cache, self.talks, |f| {
-            paragon_script::ranged_flight_seconds(f, object, target)
+        let (flight, row) = with_functions(self.world, self.install, self.cache, self.talks, |f| {
+            (
+                paragon_script::ranged_flight_seconds(f, object, target),
+                paragon_script::ranged_projectile(f, object),
+            )
         });
         // What follows the aim: its loop through the wait, Fire, and Fire's Withdraw, the loop and the Withdraw each a
         // clip's TransitionTo (the animation set's, at 3.0), Fire the step's own play.
@@ -3979,6 +4036,12 @@ impl Attacking<'_> {
                 impacted: false,
                 until: (fire_at + fire_seconds).max(fire_at + launched + flight),
                 steps,
+                shot: row.map(|row| Shot {
+                    row,
+                    launch_at: fire_at + launched,
+                    seconds: flight,
+                    launched: false,
+                }),
             });
         }
     }
@@ -4845,6 +4908,7 @@ fn use_abilities(
         Query<&GlobalTransform>,
         Query<&GlobalTransform, With<crate::level::LevelRoot>>,
     ),
+    mut projectile_sounds: MessageWriter<crate::creature_sound::ProjectileSound>,
 ) {
     let to_level = roots
         .single()
@@ -4921,6 +4985,12 @@ fn use_abilities(
             );
             abilities.say(line);
             p.struck = Some(health);
+            projectile_sounds.write(crate::creature_sound::ProjectileSound {
+                shooter: p.caster,
+                target: p.target,
+                row: p.row,
+                phase: crate::creature_sound::ProjectilePhase::Arrived { hit: true },
+            });
             if !drawn_as_model {
                 at.scale = Vec3::ZERO;
             }
@@ -4978,6 +5048,16 @@ fn use_abilities(
             if let Some(hold) = crate::vfx::hold_point(entity, p.crust, &children, &hooks, &names, &globals, to_level) {
                 p.start = hold;
             }
+            projectile_sounds.write(crate::creature_sound::ProjectileSound {
+                shooter: p.caster,
+                target: p.target,
+                row: p.row,
+                phase: crate::creature_sound::ProjectilePhase::Launched {
+                    from: p.start,
+                    to: p.to + Vec3::Z * PROJECTILE_HEIGHT,
+                    seconds: p.arrives - p.launched,
+                },
+            });
             // Its look: prj_base's ModelName, an effect's model, played on it as it flies and
             // facing its way (vfx.rs); a sphere where it names none.
             let model = (p.row > 0)
