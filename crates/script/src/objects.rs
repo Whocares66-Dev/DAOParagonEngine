@@ -797,19 +797,20 @@ impl Functions<'_> {
             606 => {
                 // GetMeleeRingPosition (0x0066CAC0, objects.md): the centre of the creature's ring
                 // nRingIndex, (0, 0, 0) for anything not a creature or an index not below its
-                // ring count (compared unsigned, so a negative one too). A creature has ring 0
-                // and rings 1 to 9 where its appearance has meleering1 to 9 rows, which the host
-                // gives as "melee_rings" (1 where it gives none). The centre is the creature's
-                // position, as each update places it; the ring's own offset along the facing, or
-                // a model node's place, is not read: left out.
+                // ring count (compared unsigned, so a negative one too). The rings are melee_ring.rs's:
+                // ring 0 the creature's own, rings 1 to 9 where its appearance has meleering1 to 9 rows.
                 let o = m.pop_object()?;
                 let ring = m.pop_int()?;
                 let v = self
                     .world
                     .get(o)
                     .filter(|o| o.kind == ObjectType::Creature)
-                    .filter(|o| (ring as u32) < o.state.get("melee_rings").copied().unwrap_or(1) as u32)
-                    .map_or([0.0; 3], |o| o.position);
+                    .and_then(|_| {
+                        crate::melee_ring::ring_geoms(self, o)
+                            .get(ring as u32 as usize)
+                            .map(|g| g.centre)
+                    })
+                    .unwrap_or([0.0; 3]);
                 m.push_vector(v);
             }
             186 => {
@@ -1826,8 +1827,6 @@ mod tests {
         assert_eq!(ring(&mut world, c, 1), v(0.0, 0.0, 0.0));
         assert_eq!(ring(&mut world, c, -1), v(0.0, 0.0, 0.0));
         assert_eq!(ring(&mut world, p, 0), v(0.0, 0.0, 0.0));
-        world.get_mut(c).unwrap().state.insert("melee_rings", 3);
-        assert_eq!(ring(&mut world, c, 2), v(1.0, 2.0, 3.0));
     }
 
     /// GetPCSpeaker: the controlled creature, a conversation or none.

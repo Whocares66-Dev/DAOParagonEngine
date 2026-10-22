@@ -5412,10 +5412,19 @@ fn test_move(mut world: ResMut<ScriptWorld>, time: Res<Time>, mut done: Local<bo
 /// Mouse's human form set where the mouse is, bhm600cr_mouse's EVENT_TYPE_DIALOGUE).
 fn places_to_world(
     mut world: ResMut<ScriptWorld>,
-    mut creatures: Query<(&ScriptObject, &mut Transform, Option<&mut crate::level::Walker>)>,
+    mut creatures: Query<(Entity, &ScriptObject, &mut Transform, Option<&mut crate::level::Walker>)>,
+    (children, hooks, globals, roots): (
+        Query<&Children>,
+        Query<&crate::vfx::CrustHook>,
+        Query<&GlobalTransform>,
+        Query<&GlobalTransform, With<crate::level::LevelRoot>>,
+    ),
 ) {
+    let to_level = roots
+        .single()
+        .map_or(bevy::math::Affine3A::IDENTITY, |r| r.affine().inverse());
     let placed = std::mem::take(&mut world.0.placed);
-    for (object, mut at, walker) in &mut creatures {
+    for (entity, object, mut at, walker) in &mut creatures {
         let Some(o) = world.0.get_mut(object.0) else { continue };
         if placed.contains(&object.0) {
             at.translation = Vec3::from_array(o.position);
@@ -5427,6 +5436,16 @@ fn places_to_world(
         }
         o.position = at.translation.to_array();
         o.facing = at.rotation.to_euler(EulerRot::ZYX).0.to_degrees();
+        // Its model's crust nodes, where the animation has them (the melee rings 1 to 9 are centred on them,
+        // melee_ring.rs: the node's world place as the graphics last updated it, 0x0055DDF0), in the model's order.
+        o.creature.crust_nodes = children
+            .iter_descendants(entity)
+            .filter_map(|e| {
+                let hook = hooks.get(e).ok()?;
+                let node = globals.get(e).ok()?.translation();
+                Some((i32::from(hook.0), to_level.transform_point3(node).to_array()))
+            })
+            .collect();
     }
 }
 

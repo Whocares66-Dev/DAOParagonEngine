@@ -258,6 +258,11 @@ pub struct CreatureData {
     pub cooldowns: HashMap<(i32, String), f64>,
     /// Its perception list, in the order perceived (perception.rs, `TriggerPerception`).
     pub perceived: Vec<u32>,
+    /// Where its model's crust nodes are, by `MMHNodeCrustHookID`, in the order the model has them (the first of an
+    /// id is the node the engine finds, `0x00547D20`), in the game's space: the animated nodes' world positions as
+    /// the host last placed them. The host writes them as it writes the creature's place; the melee rings 1 to 9
+    /// are centred on them (melee_ring.rs, DAOLib dev/TURN_BASED.md).
+    pub crust_nodes: Vec<(i32, [f32; 3])>,
     /// Whether each one perceived was hostile when last announced (APPEAR) (perception.rs).
     pub announced: HashMap<u32, bool>,
     /// Those perceived whose hostility a change of group or of group hostility may have changed,
