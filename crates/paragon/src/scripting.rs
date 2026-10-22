@@ -3554,6 +3554,8 @@ const PLACE_FAR_MOVE: f32 = 1.5;
 const PLACE_NOISE: f32 = 0.05;
 /// `COMMAND_FAILED_NO_SPACE_IN_MELEE_RING`.
 const NO_SPACE: i32 = -5;
+/// COMMAND_FAILED_NO_LINE_OF_SIGHT: a ranged approach given up for want of a sight (DAOLib dev/ABILITIES.md).
+const NO_SIGHT: i32 = -6;
 /// A melee approach's arrival: within this far of its ring place in x and y (the move update
 /// 0x007A9130 answers 1 within float 2 + 0.05 of the goal, float 2 never set by AttackStep, so 0;
 /// the goal is the place itself, float 1 = 0; lib-agent-2's reading, 2026-10-18,
@@ -3741,6 +3743,21 @@ struct Shot {
     launched: bool,
 }
 
+/// Whether a ranged use sees its target (`Combat::LineOfSight`, 0x0067C750), shared by a ranged attack's approach
+/// (sub-action 15) and a projectile ability's (the same sub-action, its flag 7): a creature target by the eye-to-eye
+/// ray (mask 0x24, creatures not blocking); a placeable by the placeable branch's ray (mask 4, `Ground::placeable_clear`),
+/// from the attacker's eye to its place. Clear where the level has no collision.
+fn shot_sight(ground: Option<&crate::ground::Ground>, world: &World, attacker: u32, target: u32) -> bool {
+    ground.is_none_or(|g| match (world.get(attacker), world.get(target)) {
+        (Some(a), Some(t)) if t.kind != paragon_script::ObjectType::Creature => g.placeable_clear(
+            [a.position[0], a.position[1], a.position[2] + paragon_script::EYE_HEIGHT],
+            t.position,
+            target,
+        ),
+        _ => g.sees(world, attacker, target),
+    })
+}
+
 /// What an attack needs of the frame besides the attacker's own components.
 struct Attacking<'a> {
     ground: Option<&'a crate::ground::Ground>,
@@ -3920,34 +3937,17 @@ impl Attacking<'_> {
             // (`paragon_script::sight_cut`, 0x007A9130), the swing then waiting for a sight until the command's timeout.
             // A creature target: the eye-to-eye ray (mask 0x24, creatures not blocking); a placeable: the placeable
             // branch's ray (mask 4, `Ground::placeable_clear`), from the attacker's eye to its place.
-            let sight = self
-                .ground
-                .is_none_or(|g| match (self.world.0.get(object), self.world.0.get(target)) {
-                    (Some(a), Some(t)) if t.kind != paragon_script::ObjectType::Creature => g.placeable_clear(
-                        [a.position[0], a.position[1], a.position[2] + paragon_script::EYE_HEIGHT],
-                        t.position,
-                        target,
-                    ),
-                    _ => g.sees(&self.world.0, object, target),
-                });
+            let sight = shot_sight(self.ground, &self.world.0, object, target);
             let stop = range - state.cut;
             let within = with_functions(self.world, self.install, self.cache, self.talks, |f| {
                 paragon_script::in_ranged_reach(f, object, target, stop)
             });
-            let mut arrived = within && sight;
-            if within && !sight {
-                let spaces = with_functions(self.world, self.install, self.cache, self.talks, |f| {
-                    paragon_script::ranged_spaces(f, object, target)
-                });
-                match paragon_script::sight_cut(stop, spaces) {
-                    Some(cut) => state.cut += cut,
-                    None => gave_up = true,
-                }
-            }
-            if within && sight {
-                state.cut = 0.0;
-            }
-            arrived = arrived && !gave_up;
+            let spaces = with_functions(self.world, self.install, self.cache, self.talks, |f| {
+                paragon_script::ranged_spaces(f, object, target)
+            });
+            let (arrived, cut, gave_up_now) = paragon_script::ranged_arrival(within, sight, stop, spaces, state.cut);
+            state.cut = cut;
+            gave_up = gave_up_now;
             (arrived, there.truncate())
         } else {
             let Some(place) = melee_place(
@@ -4301,6 +4301,8 @@ pub struct Casting {
     flight: Option<paragon_script::Flight>,
     started: f32,
     goal: Option<Vec2>,
+    /// How much a ranged approach's stop distance has been cut for want of a sight (metres; an attack's `cut`).
+    cut: f32,
     /// How long the walker has stood in the approach (`paragon_script::Stall`).
     stall: paragon_script::Stall,
     phase: CastPhase,
@@ -4368,6 +4370,7 @@ fn current_of(world: &World, object: u32, property: i32) -> Option<f32> {
 
 /// What an ability's frame needs besides the caster's own components.
 struct Abilities<'a> {
+    ground: Option<&'a crate::ground::Ground>,
     now: f32,
     /// The frame's milliseconds, the creature's own (`Time`).
     ms: f32,
@@ -4534,6 +4537,7 @@ impl Abilities<'_> {
             flight,
             started: now,
             goal: None,
+            cut: 0.0,
             stall: Default::default(),
             phase: CastPhase::Approach,
         })
@@ -4767,11 +4771,25 @@ impl Abilities<'_> {
             let arrived = here.truncate().distance(place) <= ON_PLACE
                 || self.with(|f| paragon_script::in_melee_reach(f, object, target, place.to_array()));
             (arrived, place)
-        } else {
-            let arrived = state
-                .reach
-                .is_none_or(|r| here.truncate().distance(there.truncate()) <= r);
+        } else if let Some(reach) = state.reach {
+            // Within the range, and for an ability with a projectile (flag 7 of sub-action 15, DAOLib dev/ABILITIES.md)
+            // with a line of sight too: cut a metre an update without one, and given up (-6, no line of sight) where a
+            // cut would reach both spaces, as a ranged attack's approach is (`paragon_script::ranged_arrival`).
+            let stop = reach - state.cut;
+            let within = here.truncate().distance(there.truncate()) <= stop;
+            let sees = state.row.projectile == 0
+                || state.target == paragon_script::OBJECT_INVALID
+                || shot_sight(self.ground, &self.world.0, object, state.target);
+            let spaces = self.with(|f| paragon_script::ranged_spaces(f, object, state.target));
+            let (arrived, cut, gave_up) = paragon_script::ranged_arrival(within, sees, stop, spaces, state.cut);
+            state.cut = cut;
+            if gave_up {
+                self.end(object, &state, NO_SIGHT, body);
+                return (None, None);
+            }
             (arrived, there.truncate())
+        } else {
+            (true, there.truncate())
         };
         if !arrived {
             if now - state.started > APPROACH_SECONDS {
@@ -5075,6 +5093,7 @@ fn flown(flight: &paragon_script::Flight, t: f32, total: f32) -> f32 {
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn use_abilities(
     time: Res<Time>,
+    ground: Option<Res<crate::ground::Ground>>,
     grid: Option<Res<crate::walk::Grid>>,
     mut world: ResMut<ScriptWorld>,
     install: Res<crate::level::Install>,
@@ -5113,6 +5132,7 @@ fn use_abilities(
         .map_or(bevy::math::Affine3A::IDENTITY, |r| r.affine().inverse());
     let now = time.elapsed_secs();
     let mut abilities = Abilities {
+        ground: ground.as_deref(),
         now,
         ms: time.delta_secs() * 1000.0,
         grid: grid.as_deref(),

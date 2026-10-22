@@ -219,6 +219,21 @@ pub fn sight_cut(stop: f32, spaces: f32) -> Option<f32> {
     (stop - 1.0 > spaces).then_some(1.0)
 }
 
+/// One update of a ranged approach, an attack's or a projectile ability's (the same sub-action 15, 0x007AA200): whether
+/// the walker is `within` the stop distance `stop` (the range less the cuts so far, `cut`) and has a line of sight
+/// (`sight`; `spaces` the least distance, see [`sight_cut`]). Answers whether it has arrived, the cut kept, and whether
+/// the walk is given up for want of a sight.
+pub fn ranged_arrival(within: bool, sight: bool, stop: f32, spaces: f32, cut: f32) -> (bool, f32, bool) {
+    match (within, sight) {
+        (true, true) => (true, 0.0, false),
+        (true, false) => match sight_cut(stop, spaces) {
+            Some(more) => (false, cut + more, false),
+            None => (false, cut, true),
+        },
+        (false, _) => (false, cut, false),
+    }
+}
+
 /// How much farther than melee reach a blow or a use strikes (the double at `0x00ADE218`).
 pub const STRIKING_EXTRA: f32 = 1.0;
 
@@ -774,5 +789,16 @@ mod tests {
         let (mut world, _, attacker, target) = fight(1, 0);
         let f = Functions::new(&mut world);
         assert!((ranged_spaces(&f, attacker, target) - 0.7).abs() < 1e-6);
+    }
+
+    /// A ranged approach, an attack's or a projectile ability's, is one rule: arrived in range with a sight, cutting the
+    /// stop distance in range without one, and given up when a cut would reach both spaces.
+    #[test]
+    fn a_ranged_approach_arrives_with_a_sight_and_cuts_without_one() {
+        assert_eq!(ranged_arrival(true, true, 25.0, 0.7, 3.0), (true, 0.0, false));
+        assert_eq!(ranged_arrival(false, true, 25.0, 0.7, 3.0), (false, 3.0, false));
+        assert_eq!(ranged_arrival(false, false, 25.0, 0.7, 3.0), (false, 3.0, false));
+        assert_eq!(ranged_arrival(true, false, 25.0, 0.7, 3.0), (false, 4.0, false));
+        assert_eq!(ranged_arrival(true, false, 1.5, 0.7, 23.0), (false, 23.0, true));
     }
 }
