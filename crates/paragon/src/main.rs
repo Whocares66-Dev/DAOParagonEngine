@@ -62,6 +62,8 @@ mod gui_stage;
 mod gui_store;
 #[cfg(feature = "gui")]
 mod gui_tree;
+#[cfg(feature = "gui")]
+mod gui_tutorials;
 mod hud;
 mod interact;
 mod irradiance;

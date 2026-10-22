@@ -173,7 +173,11 @@ pub fn refresh(mut world: ResMut<ScriptWorld>, tree: Res<SharedTree>, talks: Res
             // The record's own description (its strref, kept through saves since #161), else the follower's state.
             let description = desc
                 .map(|d| d as i64)
-                .or_else(|| w.get(id).and_then(|o| o.state.get("approval_description").copied()).map(i64::from))
+                .or_else(|| {
+                    w.get(id)
+                        .and_then(|o| o.state.get("approval_description").copied())
+                        .map(i64::from)
+                })
                 .filter(|s| *s > 0)
                 .and_then(|s| talks.string(s as u32))
                 .unwrap_or_default();

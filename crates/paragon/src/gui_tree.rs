@@ -518,6 +518,8 @@ pub struct Tree {
     pub missing: HashSet<String>,
     /// The party's approval records (`Party.Approval`) and alerts (`Party.Alerts`), gui_approval.rs's.
     pub approvals: Vec<crate::gui_approval::ApprovalView>,
+    /// The engine's tutorial control as the popup layer reads it (gui_tutorials.rs).
+    pub tutorials: crate::gui_tutorials::View,
     pub alerts: Vec<crate::gui_approval::AlertView>,
 }
 
@@ -652,12 +654,10 @@ impl Tree {
             "Party.QuickbarExpandValue" | "GUI.SelectedBookPage" => return Some("0".into()),
             "GUI.MinimapOpen" => return Some("1".into()),
             "Area.Name" => return Some(self.area.clone()),
-            // The tutorials (issue #122): none is listed and no training step runs, so the popup movie hides its boxes;
-            // unanswered, `undefined != 0` read as enabled and `undefined` as a step, and the training box was shown empty,
-            // its divider a gold line across the frame (popuplayer's UpdateTrainingText). Enabled is the option's (inferred:
-            // the engine's Tutorials tree is not read).
+            // No training step runs (issue #122): unanswered, `undefined` read as a step and the training box was shown
+            // empty, its divider a gold line across the frame (popuplayer's UpdateTrainingText). The rest of `Tutorials` is
+            // the engine's tutorial control (gui_tutorials.rs, #162).
             "Tutorials.TrainingStep" => return Some("0".into()),
-            "Tutorials.Enabled" => return self.options.get(&["GameOptions", "ShowTutorials"]),
             _ => {}
         }
         // The creature the level-up works on, as `CharGenCreature`.
@@ -712,6 +712,7 @@ impl Tree {
                 crate::gui_chanters::get(self.chanters.as_ref()?, &rest[1..])
             }
             "Journal" => self.journal_path(rest),
+            "Tutorials" => crate::gui_tutorials::get(&self.tutorials, rest),
             "Area" => {
                 let m = &self.mapview.map;
                 match rest {
@@ -1201,6 +1202,9 @@ impl Tree {
             "Journal.PlotDestinations" => return self.mapview.destinations.len(),
             "MapNoteList.MapNotes" => return self.mapview.notes.len(),
             _ => {}
+        }
+        if let Some(n) = crate::gui_tutorials::count(&self.tutorials, path) {
+            return n;
         }
         if let Some(n) = crate::gui_chanters::count(self.chanters.as_ref(), path) {
             return n;

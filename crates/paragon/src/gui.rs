@@ -129,6 +129,7 @@ impl Plugin for GuiPlugin {
                 Update,
                 (
                     crate::gui_approval::refresh,
+                    crate::gui_tutorials::refresh,
                     refresh_tree,
                     drive.before(crate::hud::pick),
                     crate::gui_party::pointer.before(crate::hud::pick),
@@ -2282,6 +2283,8 @@ fn screen_message(
                 crate::gui_approval::hide(&mut tree.0.lock().unwrap().alerts, kind);
             }
         }
+        // The tutorial box's Next or Close (popuplayer's `Tutorials.ConsumeTutorial`, 0 the head, else all).
+        "Tutorials.ConsumeTutorial" => crate::gui_tutorials::consume(world, n.first().copied().unwrap_or(0)),
         "GUIInventory.SetItemListFilter" => tree.0.lock().unwrap().category = n.first().copied().unwrap_or(0),
         "GUIInventory.SetBackpackSort" => tree.0.lock().unwrap().sort = n.first().copied().unwrap_or(0),
         "GUIInventory.ClearNewlyAcquiredFlag" => {}
