@@ -313,16 +313,10 @@ const STORED_SET: &str = "stored_set";
 /// SetMaxInventorySize's bounds (0x007CA4F0).
 const MAX_INVENTORY: i32 = 125;
 
-/// The stores' values kept on the store object, by getter, setter, key and default. A store
-/// template (.utm) has MarkUp and MarkDown, which the host gives where it reads them; the money and
-/// the most it pays are not in the templates, so -1, "infinite" (SetStoreMoney's doc comment), is
-/// taken for both; 100% for a mark-up or mark-down never given.
-const STORES: &[(u16, u16, &str, i32)] = &[
-    (448, 449, "store_money", -1),
-    (450, 451, "store_max_buy_price", -1),
-    (452, 453, "store_markup", 100),
-    (313, 314, "store_markdown", 100),
-];
+/// The stores' getters and setters (stores.md): GetStoreMoney, GetStoreMaxBuyPrice, GetStoreMarkUp, GetStoreMarkDown and
+/// SetStoreMoney, SetStoreMaxBuyPrice, SetStoreMarkUp, SetStoreMarkDown. A store's values are `StoreData` (store.rs).
+const STORE_GETTERS: [u16; 4] = [448, 450, 452, 313];
+const STORE_SETTERS: [u16; 4] = [449, 451, 453, 314];
 
 /// GetItemsInInventory's number (script.ldf).
 const ITEMS_IN_INVENTORY: u16 = 180;
@@ -1062,7 +1056,7 @@ impl Functions<'_> {
     }
 
     /// An item out of whoever holds it (UNEQUIP where it was equipped) and destroyed.
-    fn remove_and_destroy(&mut self, item: u32) {
+    pub(crate) fn remove_and_destroy(&mut self, item: u32) {
         let (owner, slot) = self.detach(item);
         if let Some(slot) = slot {
             self.equip_event(EVENT_UNEQUIP, owner, item, slot);
@@ -1284,6 +1278,49 @@ impl Functions<'_> {
         stack
     }
 
+    /// `n` of an item as an item of its own (`0x00759740`, the copy the inventory's take splits off a stack,
+    /// DAOLib dev/script_commands/inventory.md): a new item that keeps everything the original has (its template, tag,
+    /// script, variables, properties, material, value and trade state) but its stack, which is `n`; the original's stack
+    /// is the less by `n` unless `keep` (an infinite stack, whose copy is made out of nothing). The copy is put where the
+    /// original is, silently, for the caller to move on. None for an `n` under 1 or for what is not an item.
+    pub(crate) fn split_off(&mut self, item: u32, n: i32, keep: bool) -> Option<u32> {
+        let o = self.world.get(item)?;
+        let mut data = o.item.clone()?;
+        if n < 1 {
+            return None;
+        }
+        let (tag, resref, script, locals, strings) = (
+            o.tag.clone(),
+            o.resref.clone(),
+            o.script.clone(),
+            o.locals.clone(),
+            o.strings.clone(),
+        );
+        let trade = o.state.get(crate::store::TRADE).copied();
+        let holder = data.owner;
+        data.stack = n;
+        data.owner = OBJECT_INVALID;
+        data.applied.clear();
+        let id = self
+            .world
+            .add(ObjectType::Item, &tag, &resref, OBJECT_INVALID, [0.0; 3]);
+        let c = self.world.get_mut(id)?;
+        c.item = Some(data);
+        c.script = script;
+        c.locals = locals;
+        c.strings = strings;
+        if let Some(t) = trade {
+            c.state.insert(crate::store::TRADE, t);
+        }
+        if !keep && let Some(i) = self.item_mut(item) {
+            i.stack -= n;
+        }
+        if self.world.get(holder).is_some() {
+            self.put_in(holder, id);
+        }
+        Some(id)
+    }
+
     /// An item from one object's inventory into another's (out of its slot if equipped).
     fn move_item(&mut self, item: u32, to: u32) {
         if self.world.get(to).is_none() {
@@ -1409,41 +1446,43 @@ impl Functions<'_> {
         // A store's values (DAOLib dev/script_commands/stores.md): kept on a store object alone
         // (the exe's cast slot 20); for anything else a getter answers its default and a setter
         // does nothing.
-        let store_value = |w: &World, store: u32, key: &str, default: i32| {
-            w.get(store)
-                .filter(|o| o.kind == ObjectType::Store)
-                .map(|o| o.state.get(key).copied().unwrap_or(default))
-        };
         if matches!(command, 449 | 452 | 313) {
             let store = m.pop_object()?;
+            let d = self.world.get(store).and_then(|o| o.store.as_ref());
             let v = if command == 449 {
                 // SetStoreMoney is registered with GetStoreMoney's handler (0x0065A980): it pops
                 // the store, pushes its money and returns, nMoney never popped and nothing set.
                 // The script's stack is then two cells off what its compiler expected, as in the
                 // exe (whose VM does not check the depth). No shipped script calls it.
-                store_value(self.world, store, "store_money", -1).unwrap_or(-1)
+                d.map_or(-1, |d| d.gold)
             } else {
                 // GetStoreMarkUp and GetStoreMarkDown share one handler (0x0065AB50) that pushes
                 // the store's MaxBuyPrice (+0x478), not its mark-up or mark-down; 100 for no store.
                 // No shipped script calls either.
-                store_value(self.world, store, "store_max_buy_price", -1).unwrap_or(100)
+                d.map_or(100, |d| d.max_buy_price)
             };
             m.push(Value::Int(v));
             return Ok(());
         }
-        if let Some(&(_, _, key, default)) = STORES.iter().find(|s| s.0 == command) {
+        if matches!(command, 448 | 450) {
             let store = m.pop_object()?;
-            let v = store_value(self.world, store, key, default).unwrap_or(default);
-            m.push(Value::Int(v));
+            let d = self.world.get(store).and_then(|o| o.store.as_ref());
+            m.push(Value::Int(
+                d.map_or(-1, |d| if command == 448 { d.gold } else { d.max_buy_price }),
+            ));
             return Ok(());
         }
-        if let Some(&(_, _, key, _)) = STORES.iter().find(|s| s.1 == command) {
+        if matches!(command, 451 | 453 | 314) {
             // SetStoreMaxBuyPrice, SetStoreMarkUp, SetStoreMarkDown: the int as given, no clamp;
-            // the prices it enters are the store GUI's (the host's).
+            // the prices it enters are store.rs's.
             let store = m.pop_object()?;
             let v = m.pop_int()?;
-            if let Some(o) = self.world.get_mut(store).filter(|o| o.kind == ObjectType::Store) {
-                o.state.insert(key, v);
+            if let Some(d) = self.world.get_mut(store).and_then(|o| o.store.as_mut()) {
+                match command {
+                    451 => d.max_buy_price = v,
+                    453 => d.markup = v,
+                    _ => d.markdown = v,
+                }
             }
             return Ok(());
         }
@@ -1740,10 +1779,10 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
     if let Some(&(_, args)) = NOTHING_YET.iter().find(|n| n.0 == command) {
         return Some(args);
     }
-    if STORES.iter().any(|s| s.0 == command) {
+    if STORE_GETTERS.contains(&command) {
         return Some(1);
     }
-    if STORES.iter().any(|s| s.1 == command) {
+    if STORE_SETTERS.contains(&command) {
         return Some(2);
     }
     Some(match command {
@@ -1974,15 +2013,15 @@ mod tests {
         assert_eq!(call(&mut w, store, 450, &[O(store)]), [I(90)]);
         assert_eq!(call(&mut w, store, 452, &[O(store)]), [I(90)]);
         assert_eq!(call(&mut w, store, 313, &[O(store)]), [I(90)]);
-        let o = w.get(store).unwrap();
-        assert_eq!((o.state["store_markup"], o.state["store_markdown"]), (150, 25));
+        let d = w.get(store).unwrap().store.as_ref().unwrap();
+        assert_eq!((d.markup, d.markdown), (150, 25));
         // SetStoreMoney is the getter: the money pushed, nMoney left on the stack, nothing set.
         assert_eq!(call(&mut w, store, 449, &[O(store), I(500)]), [I(500), I(-1)]);
         assert_eq!(call(&mut w, store, 448, &[O(store)]), [I(-1)]);
         // Anything not a store: the defaults, and nothing kept.
         let chest = w.add(ObjectType::Placeable, "chest", "chest", w.module(), [0.0; 3]);
         call(&mut w, store, 451, &[O(chest), I(7)]);
-        assert!(w.get(chest).unwrap().state.is_empty());
+        assert!(w.get(chest).unwrap().state.is_empty() && w.get(chest).unwrap().store.is_none());
         assert_eq!(call(&mut w, store, 450, &[O(chest)]), [I(-1)]);
         assert_eq!(call(&mut w, store, 452, &[O(chest)]), [I(100)]);
         assert_eq!(call(&mut w, store, 313, &[O(OBJECT_INVALID)]), [I(100)]);

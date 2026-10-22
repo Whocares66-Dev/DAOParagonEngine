@@ -288,14 +288,9 @@ pub fn template_script(install: &Index, template: &str) -> Option<TemplateScript
 }
 
 /// A store's template (`.utm`, DAOLib dev/script_commands/stores.md: the template load 0x007EBDD0): its MarkUp and
-/// MarkDown (100 where absent), and the items of its StoreList's panels, each (InventoryRes, StackSize, Infinite).
-pub struct StoreTemplate {
-    pub markup: i32,
-    pub markdown: i32,
-    pub items: Vec<(String, i32, bool)>,
-}
-
-pub fn store_template(install: &Index, template: &str) -> Option<StoreTemplate> {
+/// MarkDown (100 where absent), StoreGold and MaxBuyPrice (-1 where absent: infinite, no limit), the base items of its
+/// WillNotBuy and WillOnlyBuy lists, and the items of its StoreList's panels, each (InventoryRes, StackSize, Infinite).
+pub fn store_template(install: &Index, template: &str) -> Option<paragon_script::StoreTemplate> {
     let file = install
         .read(&format!("{template}.utm"))
         .and_then(|b| Gff3::parse(&b))
@@ -309,12 +304,27 @@ pub fn store_template(install: &Index, template: &str) -> Option<StoreTemplate> 
                 continue;
             };
             let stack = file.int(&at("StackSize")).unwrap_or(1).max(1) as i32;
-            items.push((resref, stack, file.int(&at("Infinite")).unwrap_or(0) != 0));
+            items.push(paragon_script::StoreStock {
+                resref,
+                stack,
+                infinite: file.int(&at("Infinite")).unwrap_or(0) != 0,
+            });
         }
     }
-    Some(StoreTemplate {
-        markup: file.int("MarkUp").map_or(100, |v| v as i32),
-        markdown: file.int("MarkDown").map_or(100, |v| v as i32),
+    let rows = |list: &str| -> Vec<i32> {
+        (0..file.count(list))
+            .filter_map(|i| file.int(&format!("{list}[{i}]/BaseItem")).map(|v| v as i32))
+            .collect()
+    };
+    Some(paragon_script::StoreTemplate {
+        data: paragon_script::StoreData {
+            markup: file.int("MarkUp").map_or(100, |v| v as i32),
+            markdown: file.int("MarkDown").map_or(100, |v| v as i32),
+            gold: file.int("StoreGold").map_or(-1, |v| v as i32),
+            max_buy_price: file.int("MaxBuyPrice").map_or(-1, |v| v as i32),
+            will_not_buy: rows("WillNotBuy"),
+            will_only_buy: rows("WillOnlyBuy"),
+        },
         items,
     })
 }

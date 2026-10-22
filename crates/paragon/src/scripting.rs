@@ -2212,6 +2212,11 @@ impl paragon_script::Data for InstallData<'_> {
         })
     }
 
+    /// A store's `.utm`: its values and stock (area.rs reads it; paragon-script's store.rs makes the store from it).
+    fn store_template(&self, resref: &str) -> Option<paragon_script::StoreTemplate> {
+        crate::area::store_template(self.install, resref)
+    }
+
     // -- Items' templates (paragon-script's items.rs).
 
     /// An item's `.uti`: its base item, material type, stack, tag, cost, flags, ability, script

@@ -637,6 +637,10 @@ pub fn read(path: &Path) -> Result<Save, String> {
 /// The running game as a save (the model), with the save it was loaded from if there was one.
 pub fn capture_game(world: &bevy::ecs::world::World) -> Result<(Save, Option<std::sync::Arc<Save>>), String> {
     let script = world.resource::<crate::scripting::ScriptWorld>();
+    // Saving is off while the party is dead (GameModeDead's enter turns it off, DAOLib dev/COMBAT.md "GM_DEAD").
+    if !paragon_script::screens::saving_allowed(&script.0) {
+        return Err("saving is off in GM_DEAD".into());
+    }
     let base = world.get_resource::<savegame::LoadedGame>().map(|l| l.save.clone());
     let triggers = world.get_resource::<crate::interact::Triggers>();
     let outline = |id: u32| -> Vec<f32> {

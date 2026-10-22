@@ -3998,18 +3998,7 @@ pub fn spawn_area(
                 crate::savegame::apply_saved(f, id, saved)
             });
         } else if let Some(t) = crate::area::store_template(&install.0, &st.template) {
-            if let Some(o) = world.0.get_mut(id) {
-                o.state.insert("store_markup", t.markup);
-                o.state.insert("store_markdown", t.markdown);
-            }
-            crate::scripting::with_install_data(&mut world.0, &install.0, |f| {
-                for (resref, stack, infinite) in &t.items {
-                    let item = paragon_script::create_items_in(f, id, resref, *stack);
-                    if *infinite && let Some(o) = f.world.get_mut(item) {
-                        o.state.insert(crate::store::INFINITE, 1);
-                    }
-                }
-            });
+            crate::scripting::with_install_data(&mut world.0, &install.0, |f| paragon_script::store::stock(f, id, &t));
         }
     }
     if !area.stores.is_empty() {

@@ -87,6 +87,10 @@ pub trait Data {
     fn item_template(&self, _resref: &str) -> Option<crate::items::ItemTemplate> {
         None
     }
+    /// A store template (`<resref>.utm`, store.rs): its values and its stock; none where there is no such template.
+    fn store_template(&self, _resref: &str) -> Option<crate::store::StoreTemplate> {
+        None
+    }
     /// A creature template's items (`<resref>.utc`'s Equip_ItemList and ItemList, items.rs); none
     /// where there is no such template.
     fn creature_items(&self, _resref: &str) -> Option<crate::items::TemplateItems> {

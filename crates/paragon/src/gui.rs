@@ -879,7 +879,7 @@ fn item_view(
         damaged: data.damaged,
         plot: data.plot,
         store_flag: o.state.get(crate::store::TRADE).copied().unwrap_or(0),
-        infinite: o.state.get(crate::store::INFINITE).copied().unwrap_or(0) != 0,
+        infinite: data.props.infinite,
     })
 }
 
@@ -2461,7 +2461,7 @@ fn actions(
         if crate::gui_map::message(&message, &tree, &mut world) {
             continue;
         }
-        if crate::gui_popup::message(&message, &tree, &mut world) {
+        if crate::gui_popup::message(&message, &tree, &mut world, &install.0, &mut cache, &talks) {
             continue;
         }
         if crate::gui_store::message(&message, &tree, &mut world, &install.0, &mut cache, &talks) {

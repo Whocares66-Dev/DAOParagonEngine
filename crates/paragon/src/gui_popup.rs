@@ -12,12 +12,14 @@
 //!   `GUIPopupLayer.InputText` first (PopupLayer.ButtonInit).
 //! - The answer is EVENT_TYPE_POPUP_RESULT (76) to the module: object 0 the owner, int 0 the row, int 1 the button (1 to 4),
 //!   string 0 the input's text (module_core.nss and sp_module.nss read it so, and module_core sends row 1's, the area
-//!   transition's, on to its owner, whose Placeable_HandlePopupResult takes the party through).
+//!   transition's, on to its owner, whose Placeable_HandlePopupResult takes the party through). The popup layer's handler
+//!   (ScriptDialogResultMessage, 0x007098C0, read) runs the event **at once** on the module (0x0064AD80, SignalEvent's
+//!   immediate path), creator the main controlled creature; paragon-script's `screens::popup_result` makes it, and it is
+//!   run here with `event_now`.
 //! - A script's box holds nothing (the world goes on under it); the game holds one asked for in a conversation until the
 //!   conversation ends, and shows no second over one that is up (Gui.cpp, seen in play).
 //!
-//! Inferred: that the input's filter is the name filter (the dog's name is the one input box the scripts ask for); which
-//! object the engine sends the event from (the module here).
+//! Inferred: that the input's filter is the name filter (the dog's name is the one input box the scripts ask for).
 
 use crate::dialogue::Talks;
 use crate::gui::SharedTree;
@@ -25,8 +27,6 @@ use crate::level::Install;
 use crate::scripting::ScriptWorld;
 use bevy::prelude::*;
 
-/// EVENT_TYPE_POPUP_RESULT.
-const POPUP_RESULT: i32 = 76;
 /// The `popups` table (m2da_base's ID).
 const POPUPS: i32 = 207;
 
@@ -92,8 +92,16 @@ pub(crate) fn show(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, instal
         .push(("popuplayer".into(), "PopupLayer".into(), "ShowDialogBoxFromGame".into()));
 }
 
-/// A script box's button: the box is down and the module told (EVENT_TYPE_POPUP_RESULT, queued as the engine's events are).
-pub(crate) fn message(message: &str, tree: &SharedTree, world: &mut ScriptWorld) -> bool {
+/// A script box's button: the box is down and the module told at once (EVENT_TYPE_POPUP_RESULT, run on the module as the
+/// engine's handler does).
+pub(crate) fn message(
+    message: &str,
+    tree: &SharedTree,
+    world: &mut ScriptWorld,
+    install: &daolib_sys::Index,
+    cache: &mut crate::scripting::ScriptCache,
+    talks: &Talks,
+) -> bool {
     let Some(args) = message.strip_prefix("GUIPopupLayer.ScriptDialogResult") else {
         return false;
     };
@@ -111,20 +119,11 @@ pub(crate) fn message(message: &str, tree: &SharedTree, world: &mut ScriptWorld)
         .get(2)
         .and_then(|o| u32::try_from(*o).ok())
         .unwrap_or(paragon_script::OBJECT_INVALID);
-    let w = &mut world.0;
-    let module = w.module();
-    let mut e = paragon_script::EventData::new(POPUP_RESULT);
-    e.creator = module;
-    e.target = module;
-    e.objects = vec![owner];
-    e.ints = vec![kind as i32, button as i32];
-    e.strings = vec![input];
-    let at = w.now;
-    w.queue(paragon_script::Queued {
-        at,
-        event: e,
-        script: None,
-    });
     info!("gui: popup row {kind}: button {button} (owner {owner})");
+    let e = paragon_script::screens::popup_result(&world.0, owner, kind as i32, button as i32, &input);
+    let module = world.0.module();
+    if let Err(err) = crate::scripting::event_now(world, install, cache, Some(talks), module, e) {
+        warn!("gui: popup result: {err}");
+    }
     true
 }

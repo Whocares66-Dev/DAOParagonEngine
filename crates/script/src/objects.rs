@@ -1164,6 +1164,7 @@ impl Functions<'_> {
                 let extension = match k {
                     ObjectType::Creature => Some("utc"),
                     ObjectType::Placeable => Some("utp"),
+                    ObjectType::Store => Some("utm"),
                     _ => None,
                 };
                 let read = extension
@@ -1202,6 +1203,12 @@ impl Functions<'_> {
                 }
                 if !script.is_empty() {
                     o.script = script.to_string();
+                }
+                // A store made by CreateObject has its template's values and stock, as one the area placed.
+                if k == ObjectType::Store
+                    && let Some(t) = self.data.and_then(|d| d.store_template(&name))
+                {
+                    crate::store::stock(self, id, &t);
                 }
                 if k == ObjectType::Creature {
                     if self.data.is_some() {

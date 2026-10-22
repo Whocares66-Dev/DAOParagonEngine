@@ -191,6 +191,8 @@ pub struct Object {
     pub inventory: Vec<u32>,
     /// A projectile's own values (effects.rs); none for any other object.
     pub projectile: Option<crate::effects::Projectile>,
+    /// A store's own values (store.rs); none for any other object.
+    pub store: Option<crate::store::StoreData>,
 }
 
 impl Object {
@@ -510,6 +512,7 @@ impl World {
                 weapon_sets: Default::default(),
                 inventory: Vec::new(),
                 projectile: None,
+                store: (kind == ObjectType::Store).then(Default::default),
             },
         );
         id

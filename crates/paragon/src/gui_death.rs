@@ -10,12 +10,15 @@
 //!   and Load game are disabled with none). Load last save sends `SaveLoad.ResumeGame`; Load game hides the movie's
 //!   contents and pushes SaveLoad in load mode over it; Quit sends `GameModeController.ShutDownToStartMenuMessage`;
 //!   captured's OK sends `GameModeController.DeathResurrectPartyMessage`, which queues EVENT_TYPE_DEATH_RES_PARTY (61) to
-//!   the module (module_core resurrects the party and goes back to explore).
+//!   the module with the hero as object 0 (module_core resurrects the party and goes back to explore). The rules (that
+//!   message, saving being off in the mode) are paragon-script's `screens`; `CapturedOnDeath` is never cleared by the engine.
 //!
 //! The load screen shows the movie's contents again as it closes (SaveLoad's own `InvokeCallbackMessage DeathScreen
 //! DeathScreen.ShowContents`, seen in play).
 //!
-//! Inferred: that Load last save loads the newest save (gui_saves' ResumeGame, the start menu's Resume: of any character).
+//! Not done here: Load last save is gui_saves' ResumeGame, which still loads the newest save of any character; the engine loads the
+//! save the options remember as the last (0x006CB910 over the LastSave setting at the app options +0x1A0), else the head
+//! of the proxy's list, not the newest of any character).
 
 use crate::dialogue::Talks;
 use crate::gui::SharedTree;
@@ -23,10 +26,7 @@ use crate::level::Install;
 use crate::scripting::ScriptWorld;
 use bevy::prelude::*;
 
-/// GM_DEAD.
-pub const DEAD: i32 = 2;
-/// EVENT_TYPE_DEATH_RES_PARTY.
-const DEATH_RES_PARTY: i32 = 61;
+pub use paragon_script::screens::GM_DEAD as DEAD;
 
 /// What the screen reads, kept in the tree while the mode lasts; the save list made for the load as the mode is entered.
 pub(crate) fn tell(
@@ -75,21 +75,8 @@ pub(crate) fn message(message: &str, world: &mut ScriptWorld) -> bool {
     if message != "GameModeController.DeathResurrectPartyMessage" {
         return false;
     }
-    let w = &mut world.0;
-    if w.interface.game_mode != DEAD {
-        return true;
+    if paragon_script::screens::death_resurrect(&mut world.0) {
+        info!("death screen: the party raised (DEATH_RES_PARTY)");
     }
-    let module = w.module();
-    let mut e = paragon_script::EventData::new(DEATH_RES_PARTY);
-    e.creator = module;
-    e.target = module;
-    let at = w.now;
-    w.queue(paragon_script::Queued {
-        at,
-        event: e,
-        script: None,
-    });
-    w.interface.captured_on_death = false;
-    info!("death screen: the party raised (DEATH_RES_PARTY)");
     true
 }

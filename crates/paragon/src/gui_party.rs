@@ -1,5 +1,7 @@
 //! The party picker (#147): the game's partypicker.gfx (scene 0x1B, GameModePartyPicker, game mode 12), opened where the
-//! scripts call ShowPartyPickerGUI, its choice put on the party as the engine's ApplyPartyPickerChanges does.
+//! scripts call ShowPartyPickerGUI. The picker's rules (who is offered and locked, a click, Accept's states and events)
+//! are paragon-script's `screens` module, read from the exe's handlers; this file is the screen: the movie's paths, the
+//! scene's pointer, the messages routed.
 //!
 //! What was taken from where:
 //! - The movie (partypicker.gfx's ActionScript, FFDec export of the install's): four portraits at the bottom, the chosen
@@ -19,12 +21,8 @@
 //! - Follower states (DAOLib dev/PARTY.md): ACTIVE 1 and LOCKEDACTIVE 7 are the party, AVAILABLE 2 in the pool but not in
 //!   it; the engine's own events (66, 67) are the picker's (0x00636F50, 0x00766AB0).
 //!
-//! Inferred, not read in the exe (GameModePartyPicker's handlers are only named): that the picker lists the pool's ACTIVE,
-//! AVAILABLE and LOCKEDACTIVE followers, the hero chosen and locked first; that a chosen follower's click takes it out and
-//! a locked one cannot be; that Accept sets each newly chosen ACTIVE and each left out AVAILABLE (a locked one kept) and
-//! raises 66 and 67 for them, then 71; that the picker's Escape (ExitPartyPickerMessage) closes it unchanged, 71 still
-//! raised. The scene: the engine shows the followers on the stage area (`char_stage`, their `char_<tag>` marks); here the
-//! followers are clicked where they stand in the area itself (#152).
+//! The scene: the engine shows the followers on the stage area (`char_stage`, their `char_<tag>` marks); here the followers
+//! are clicked where they stand in the area itself (#152).
 
 use crate::gui::SharedTree;
 use crate::gui_tree::Screen;
@@ -33,14 +31,7 @@ use crate::scripting::ScriptWorld;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
-const PARTYMEMBER_ADDED: i32 = 66;
-const PARTYMEMBER_DROPPED: i32 = 67;
-const PARTYPICKER_CLOSED: i32 = 71;
-const PARTYPICKER_INIT: i32 = 104;
-/// GM_PARTYPICKER.
-const MODE: i32 = 12;
-/// The party's size: the hero and three.
-const MOST: usize = 4;
+use paragon_script::screens::{GM_PARTYPICKER as MODE, PARTYPICKER_INIT};
 
 /// What the picker's screen shows: the chosen in order (the hero first), the locked, the follower under the pointer.
 #[derive(Clone, Debug, Default)]
@@ -81,23 +72,6 @@ impl PickerView {
     }
 }
 
-fn follower_state(world: &paragon_script::World, o: u32) -> i32 {
-    world
-        .get(o)
-        .and_then(|o| o.state.get("follower_state"))
-        .copied()
-        .unwrap_or(0)
-}
-
-/// The followers the picker offers: the pool's ACTIVE, AVAILABLE and LOCKEDACTIVE, the hero not among them.
-fn offered(world: &paragon_script::World) -> Vec<u32> {
-    let hero = world.hero();
-    paragon_script::party_pool(world)
-        .into_iter()
-        .filter(|&o| o != hero && matches!(follower_state(world, o), 1 | 2 | 7))
-        .collect()
-}
-
 /// ShowPartyPickerGUI's request, taken when nothing else is up and no conversation or cutscene runs: the module's
 /// PARTYPICKER_INIT run first, then the screen up over the party as it stands, in game mode 12.
 pub(crate) fn open(
@@ -127,22 +101,12 @@ pub(crate) fn open(
         warn!("party picker: PARTYPICKER_INIT: {err}");
     }
     let w = &world.0;
-    let hero = w.hero();
-    let mut chosen = vec![hero];
-    let mut locked = vec![hero];
-    for o in paragon_script::members_in_order(w) {
-        if o != hero && chosen.len() < MOST && matches!(follower_state(w, o), 1 | 7) {
-            chosen.push(o);
-        }
-        if o != hero && follower_state(w, o) == 7 {
-            locked.push(o);
-        }
-    }
+    let (chosen, locked) = paragon_script::screens::picker_start(w);
     let mode_before = w.interface.game_mode;
     info!(
         "party picker: open (status {}), chosen {chosen:?}, locked {locked:?}, offered {:?}",
         w.interface.party_picker,
-        offered(w)
+        paragon_script::screens::picker_offered(w)
     );
     world.0.set_game_mode(MODE, false);
     let mut t = tree.0.lock().unwrap();
@@ -181,7 +145,7 @@ pub(crate) fn pointer(
         return;
     };
     let w = &world.0;
-    let offered = offered(w);
+    let offered = paragon_script::screens::picker_offered(w);
     for &o in offered.iter().chain(&picker.chosen) {
         let Some(obj) = w.get(o) else { continue };
         let name = obj.strings.get("name").cloned().unwrap_or_else(|| {
@@ -235,23 +199,15 @@ pub(crate) fn pointer(
     if clicked && let Some(o) = over {
         let status = t.picker_status;
         let picker = t.picker.as_mut().unwrap();
-        toggle(picker, o, status);
+        toggle(w, picker, o, status);
     }
 }
 
-/// A follower clicked: out if chosen (unless locked), in if there is room.
-fn toggle(picker: &mut PickerView, o: u32, status: i32) {
-    if status != 2 {
-        return;
-    }
-    if let Some(at) = picker.chosen.iter().position(|&c| c == o) {
-        if !picker.locked.contains(&o) {
-            picker.chosen.remove(at);
-            info!("party picker: {o} unchosen");
-        }
-    } else if picker.chosen.len() < MOST {
-        picker.chosen.push(o);
-        info!("party picker: {o} chosen");
+/// A follower clicked (paragon-script's `picker_toggle`).
+fn toggle(w: &paragon_script::World, picker: &mut PickerView, o: u32, status: i32) {
+    let offered = paragon_script::screens::picker_offered(w);
+    if paragon_script::screens::picker_toggle(&mut picker.chosen, &picker.locked, &offered, status, o) {
+        info!("party picker: {o} toggled, chosen {:?}", picker.chosen);
     }
 }
 
@@ -266,19 +222,16 @@ pub(crate) fn message(message: &str, tree: &SharedTree, world: &mut ScriptWorld)
     };
     match name {
         "UnselectPartyMember" | "UnselectPartyMemberMessage" => {
-            if let Some(&o) = args.trim().parse::<usize>().ok().and_then(|n| picker.chosen.get(n)) {
-                toggle(picker, o, status);
+            if let Ok(slot) = args.trim().parse::<usize>() {
+                paragon_script::screens::picker_unselect_slot(&mut picker.chosen, &picker.locked, status, slot);
             }
         }
         "ClearPartyPicker" | "ClearPartyPickerMessage" => {
-            if status == 2 {
-                let locked = picker.locked.clone();
-                picker.chosen.retain(|o| locked.contains(o));
-            }
+            paragon_script::screens::picker_clear(&mut picker.chosen, &picker.locked, status);
         }
         "SelectPartyMemberUnderCursorMessage" => {
             if let Some((o, _, _)) = picker.over.clone() {
-                toggle(picker, o, status);
+                toggle(&world.0, picker, o, status);
             }
         }
         "SubmitPartyChanges" | "SubmitPartyChangesMessage" => {
@@ -286,13 +239,15 @@ pub(crate) fn message(message: &str, tree: &SharedTree, world: &mut ScriptWorld)
             t.closing = false;
             t.screen = Screen::None;
             drop(t);
-            apply(world, &picker, status == 2);
+            // The states and events (DROPPED, ADDED, CLOSED, queued in the engine's order), then the mode left.
+            paragon_script::screens::picker_submit(&mut world.0, &picker.chosen);
             close(world, picker.mode_before);
         }
         "ExitPartyPickerMessage" => {
             let picker = t.picker.take().unwrap();
             t.screen = Screen::None;
             drop(t);
+            paragon_script::screens::picker_exit(&mut world.0);
             close(world, picker.mode_before);
         }
         _ => return false,
@@ -300,46 +255,9 @@ pub(crate) fn message(message: &str, tree: &SharedTree, world: &mut ScriptWorld)
     true
 }
 
-fn module_event(world: &mut paragon_script::World, kind: i32, object: Option<u32>) {
-    let module = world.module();
-    let mut e = paragon_script::EventData::new(kind);
-    e.creator = module;
-    e.target = module;
-    e.objects = object.into_iter().collect();
-    let at = world.now;
-    world.queue(paragon_script::Queued {
-        at,
-        event: e,
-        script: None,
-    });
-}
-
-/// The choice put on the party (ApplyPartyPickerChanges): each newly chosen ACTIVE and ADDED, each left out AVAILABLE and
-/// DROPPED; a locked one is not touched.
-fn apply(world: &mut ScriptWorld, picker: &PickerView, can_change: bool) {
-    if !can_change {
-        return;
-    }
-    let w = &mut world.0;
-    for o in offered(w) {
-        let state = follower_state(w, o);
-        let chosen = picker.chosen.contains(&o);
-        if chosen && state == 2 {
-            paragon_script::set_follower_state(w, o, 1);
-            module_event(w, PARTYMEMBER_ADDED, Some(o));
-            info!("party picker: {o} joins the party");
-        } else if !chosen && state == 1 {
-            paragon_script::set_follower_state(w, o, 2);
-            module_event(w, PARTYMEMBER_DROPPED, Some(o));
-            info!("party picker: {o} leaves the party");
-        }
-    }
-}
-
 fn close(world: &mut ScriptWorld, mode_before: i32) {
     let w = &mut world.0;
     w.set_game_mode(if mode_before == MODE { 0 } else { mode_before }, false);
-    module_event(w, PARTYPICKER_CLOSED, None);
     info!("party picker: closed, the party {:?}", paragon_script::party_members(w));
 }
 
@@ -347,30 +265,5 @@ fn close(world: &mut ScriptWorld, mode_before: i32) {
 pub(crate) fn keys(keys: Res<ButtonInput<KeyCode>>, tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>) {
     if keys.just_pressed(KeyCode::Escape) && tree.0.lock().unwrap().picker.is_some() {
         message("ExitPartyPickerMessage", &tree, &mut world);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_locked_follower_stays_and_four_are_the_most() {
-        let mut p = PickerView {
-            chosen: vec![1, 2],
-            locked: vec![1, 2],
-            ..PickerView::default()
-        };
-        toggle(&mut p, 2, 2);
-        assert_eq!(p.chosen, vec![1, 2]);
-        for o in [3, 4, 5] {
-            toggle(&mut p, o, 2);
-        }
-        assert_eq!(p.chosen, vec![1, 2, 3, 4]);
-        toggle(&mut p, 3, 2);
-        assert_eq!(p.chosen, vec![1, 2, 4]);
-        // Read only: nothing changes.
-        toggle(&mut p, 4, 1);
-        assert_eq!(p.chosen, vec![1, 2, 4]);
     }
 }

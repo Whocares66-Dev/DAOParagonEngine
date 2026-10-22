@@ -1,0 +1,530 @@
+//! A store's trade (#148): what the engine's `Store` does with the store screen's BuyItemMessage and SellItemMessage, over
+//! the script world's items and the party's purse. The screen (the host's gui_store.rs) only sends the messages; every
+//! rule is here. lib-agent-2's reading of the store in the GOG exe (DAOLib dev/script_commands/stores.md, all checked in
+//! the disassembly unless marked):
+//!
+//! - An item's value is its own (`GetItemValue`, the item's `ItemCost`, +0x5A8, which a save keeps: SAVE_WRITER.md, "Item");
+//!   its trade state is 0, 1 bought from a store, or 2 sold to one (item +0x5C0), kept on the item, not per store, and not
+//!   saved (the item writer has no field for it), so a load puts every state back to 0.
+//! - The store pays `trunc(pct / 100 * value) * max(n, 1)`, pct its MarkUp where the item was bought from a store, else its
+//!   MarkDown (0x007EB6F0); it charges the same with MarkDown where the item was sold to a store, else MarkUp (0x007EB770).
+//!   **No skill, attribute, relationship, material or theft enters either price**: the terms are the item's value, the
+//!   two percentages and n (persuasion and coercion have no native effect on prices; haggling is a script setting MarkUp
+//!   or MarkDown, as den200pt_generic's discount does, or opening another store). materialtypes.gda has no cost column
+//!   and a stolen item carries no flag the price reads (the item's `Stealable` is the pickpocket's).
+//! - It buys (0x007EBD00) an item whose base item is not in WillNotBuy, or (only where WillNotBuy is empty) is in a
+//!   non-empty WillOnlyBuy, for a total within its money (StoreGold) and its MaxBuyPrice (-1 for no limit in either);
+//!   MaxBuyPrice is compared with the total for the n items.
+//! - Selling (0x007EC2C0) moves the item into the store, state 0 if it was 1 else 2, the store's money down by the price,
+//!   the seller's purse up. Buying (0x007ECF00) is refused for a price over the purse; the item's infinite flag is cleared
+//!   and its state is 0 if it was 2 else 1, the store's money up, the purse down; an item the buyer cannot take goes back,
+//!   an infinite-stack copy being destroyed.
+//! - A part of a stack is a split-off copy of n (0x00759740, the take of 0x00762100): a new item that keeps everything the
+//!   original has but its stack ([`Functions::split_off`]).
+//!
+//! Inferred here: that a buy of an infinite item takes a copy and leaves the store's item (the exe "destroys an
+//! infinite-stack copy" where it cannot be placed, so it buys a copy); that the copy of a split keeps the trade state
+//! (the copy constructor copying the attribute); that a copy bought of an infinite item is made in stacks of the base
+//! item's StackSize as CreateItemOnObject makes them; that the seller's and buyer's purse is the party's for a member
+//! of the pool (`Inventory`+0x28 of the party object).
+
+use crate::functions::Functions;
+use crate::value::OBJECT_INVALID;
+use crate::world::{ObjectType, World};
+
+/// An item's trade state (item +0x5C0): 0 none, 1 bought from a store, 2 sold to one.
+pub const TRADE: &str = "store_trade";
+
+/// What a store keeps (the `Store` object's fields, stores.md): MarkUp +0x454 and MarkDown +0x464 in percent, StoreGold
+/// +0x474 (-1 for infinite), MaxBuyPrice +0x478 (-1 for no limit), the base item rows of WillNotBuy +0x47C and
+/// WillOnlyBuy +0x48C.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoreData {
+    pub markup: i32,
+    pub markdown: i32,
+    pub gold: i32,
+    pub max_buy_price: i32,
+    pub will_not_buy: Vec<i32>,
+    pub will_only_buy: Vec<i32>,
+}
+
+impl Default for StoreData {
+    fn default() -> Self {
+        Self {
+            markup: 100,
+            markdown: 100,
+            gold: -1,
+            max_buy_price: -1,
+            will_not_buy: Vec::new(),
+            will_only_buy: Vec::new(),
+        }
+    }
+}
+
+/// One item of a store's stock: its template, its stack and whether the store holds it in infinite supply (the template's
+/// `Infinite`, item +0x650).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoreStock {
+    pub resref: String,
+    pub stack: i32,
+    pub infinite: bool,
+}
+
+/// A store's template (`.utm`, the template load 0x007EBDD0): the store's values and the items of its StoreList's panels.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StoreTemplate {
+    pub data: StoreData,
+    pub items: Vec<StoreStock>,
+}
+
+/// Why a trade was refused.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Refused {
+    NotAStore,
+    NotHeld,
+    TooDear,
+    WillNotBuy,
+    NoRoom,
+}
+
+fn data(world: &World, store: u32) -> Option<&StoreData> {
+    world.get(store)?.store.as_ref()
+}
+
+fn trade_of(world: &World, item: u32) -> i32 {
+    world.get(item).and_then(|o| o.state.get(TRADE).copied()).unwrap_or(0)
+}
+
+fn value(world: &World, item: u32) -> i32 {
+    world.get(item).and_then(|o| o.item.as_ref()).map_or(0, |i| i.value)
+}
+
+fn stack(world: &World, item: u32) -> i32 {
+    world
+        .get(item)
+        .and_then(|o| o.item.as_ref())
+        .map_or(1, |i| i.stack.max(1))
+}
+
+/// The store's mark-up and mark-down, in percent (100 for a store never given any, and for anything that is not one).
+pub fn marks(world: &World, store: u32) -> (i32, i32) {
+    data(world, store).map_or((100, 100), |d| (d.markup, d.markdown))
+}
+
+fn total(pct: i32, value: i32, n: i32) -> i32 {
+    ((f64::from(pct) / 100.0 * f64::from(value)) as i32).saturating_mul(n.max(1))
+}
+
+/// What the store pays for `n` of the item (0x007EB6F0).
+pub fn pays(world: &World, store: u32, item: u32, n: i32) -> i32 {
+    let (up, down) = marks(world, store);
+    let pct = if trade_of(world, item) == 1 { up } else { down };
+    total(pct, value(world, item), n)
+}
+
+/// What the store charges for `n` of the item (0x007EB770).
+pub fn charges(world: &World, store: u32, item: u32, n: i32) -> i32 {
+    let (up, down) = marks(world, store);
+    let pct = if trade_of(world, item) == 2 { down } else { up };
+    total(pct, value(world, item), n)
+}
+
+/// Whether the store buys `n` of the item for `price` (0x007EBD00): by its base item first, then its money and the most it
+/// pays for the lot.
+pub fn will_buy(world: &World, store: u32, item: u32, price: i32) -> bool {
+    let (Some(d), Some(base)) = (
+        data(world, store),
+        world.get(item).and_then(|o| o.item.as_ref()).map(|i| i.base_item),
+    ) else {
+        return false;
+    };
+    let kind_ok = if d.will_not_buy.is_empty() {
+        d.will_only_buy.is_empty() || d.will_only_buy.contains(&base)
+    } else {
+        // WillNotBuy decides alone: WillOnlyBuy is not looked at while it has an entry.
+        !d.will_not_buy.contains(&base)
+    };
+    kind_ok && (d.gold == -1 || price <= d.gold) && (d.max_buy_price == -1 || price <= d.max_buy_price)
+}
+
+/// The party's purse as the buyer or seller `who` has it, in copper (a pool member's is the party's).
+pub fn money(world: &World, who: u32) -> i32 {
+    world
+        .get(world.pack_of(who))
+        .and_then(|p| p.state.get("money").copied())
+        .unwrap_or(0)
+}
+
+fn add_money(world: &mut World, who: u32, by: i32) {
+    let purse = world.pack_of(who);
+    if let Some(p) = world.get_mut(purse) {
+        let v = p.state.get("money").copied().unwrap_or(0).saturating_add(by);
+        p.state.insert("money", v.max(0));
+    }
+}
+
+fn add_store_money(world: &mut World, store: u32, by: i32) {
+    if let Some(d) = world.get_mut(store).and_then(|s| s.store.as_mut())
+        && d.gold != -1
+    {
+        d.gold = d.gold.saturating_add(by);
+    }
+}
+
+/// A store given what its template says: its values, and its stock made in its inventory, an infinite item flagged so
+/// (the item's `Infinite`, kept and saved as `ItemProps::infinite`).
+pub fn stock(f: &mut Functions<'_>, store: u32, template: &StoreTemplate) {
+    if f.world.get(store).is_none_or(|s| s.kind != ObjectType::Store) {
+        return;
+    }
+    if let Some(s) = f.world.get_mut(store) {
+        s.store = Some(template.data.clone());
+    }
+    for it in &template.items {
+        let item = f.create_items(&it.resref, store, it.stack.max(1), "", true);
+        if it.infinite
+            && let Some(i) = f.item_mut(item)
+        {
+            i.props.infinite = true;
+        }
+    }
+}
+
+/// The party sells `n` of an item to the store (SellItemMessage): the price paid.
+pub fn sell(f: &mut Functions<'_>, store: u32, item: u32, n: i32) -> Result<i32, Refused> {
+    if f.world.get(store).is_none_or(|s| s.kind != ObjectType::Store) {
+        return Err(Refused::NotAStore);
+    }
+    let holder = f.world.get(item).and_then(|o| o.item.as_ref()).map(|i| i.owner);
+    let Some(holder) = holder.filter(|h| *h != store && *h != OBJECT_INVALID) else {
+        return Err(Refused::NotHeld);
+    };
+    let have = stack(f.world, item);
+    let n = n.clamp(1, have);
+    let price = pays(f.world, store, item, n);
+    if !will_buy(f.world, store, item, price) {
+        return Err(Refused::WillNotBuy);
+    }
+    let sold = if n >= have {
+        item
+    } else {
+        f.split_off(item, n, false).ok_or(Refused::NotHeld)?
+    };
+    let was = trade_of(f.world, sold);
+    if crate::loot::container_acquire_item(f, store, sold).moved.is_empty() {
+        // Back where it was: a part merged into its stack again.
+        if sold != item {
+            crate::items::destroy_item(f, sold);
+            if let Some(i) = f.item_mut(item) {
+                i.stack += n;
+            }
+        }
+        return Err(Refused::NoRoom);
+    }
+    // (A stack merged into one of the store's is gone; the state is on what remains, as the engine's attribute is.)
+    if let Some(o) = f.world.get_mut(sold) {
+        o.state.insert(TRADE, if was == 1 { 0 } else { 2 });
+    }
+    add_store_money(f.world, store, -price);
+    add_money(f.world, holder, price);
+    Ok(price)
+}
+
+/// The buyer buys `n` of an item from the store (BuyItemMessage): the price charged.
+pub fn buy(f: &mut Functions<'_>, store: u32, buyer: u32, item: u32, n: i32) -> Result<i32, Refused> {
+    if f.world.get(store).is_none_or(|s| s.kind != ObjectType::Store) {
+        return Err(Refused::NotAStore);
+    }
+    if f.world.get(item).and_then(|o| o.item.as_ref()).map(|i| i.owner) != Some(store) {
+        return Err(Refused::NotHeld);
+    }
+    let infinite = f.item(item).is_some_and(|i| i.props.infinite);
+    let have = stack(f.world, item);
+    let n = if infinite { n.max(1) } else { n.clamp(1, have) };
+    let price = charges(f.world, store, item, n);
+    if price > money(f.world, buyer) {
+        return Err(Refused::TooDear);
+    }
+    let was = trade_of(f.world, item);
+    // An infinite item is bought as a copy and the store keeps its own; a part of a finite stack is split off it.
+    let bought = if infinite {
+        f.split_off(item, n, true)
+    } else if n >= have {
+        Some(item)
+    } else {
+        f.split_off(item, n, false)
+    }
+    .ok_or(Refused::NotHeld)?;
+    if let Some(i) = f.item_mut(bought) {
+        i.props.infinite = false;
+    }
+    if crate::loot::acquire_item(f, buyer, bought).moved.is_empty() {
+        // Back to the store: a copy made for an infinite item is destroyed, a part merged back.
+        if bought != item {
+            crate::items::destroy_item(f, bought);
+            if !infinite && let Some(i) = f.item_mut(item) {
+                i.stack += n;
+            }
+        }
+        return Err(Refused::NoRoom);
+    }
+    if let Some(o) = f.world.get_mut(bought) {
+        o.state.insert(TRADE, if was == 2 { 0 } else { 1 });
+    }
+    add_store_money(f.world, store, price);
+    add_money(f.world, buyer, -price);
+    Ok(price)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::Data;
+    use crate::items::ItemTemplate;
+
+    /// bitm_base StackSize: row 27 arrows 99, the rest 1.
+    struct Tables;
+
+    impl Data for Tables {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            (table == 6 && column.eq_ignore_ascii_case("StackSize")).then_some(if row == 27 { 99 } else { 1 })
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn item_template(&self, resref: &str) -> Option<ItemTemplate> {
+            let (base, value) = match resref {
+                "sword" => (2, 7),
+                "arrows" => (27, 11),
+                "potion" => (30, 100),
+                _ => return None,
+            };
+            Some(ItemTemplate {
+                base_item: base,
+                stack: 1,
+                value,
+                tag: resref.into(),
+                ability: -1,
+                ..Default::default()
+            })
+        }
+    }
+
+    struct Scene {
+        world: World,
+        hero: u32,
+        store: u32,
+    }
+
+    fn scene(template: StoreTemplate) -> Scene {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let hero = world.add(ObjectType::Creature, "hero", "hero", area, [0.0; 3]);
+        let store = world.add(ObjectType::Store, "store", "store", area, [0.0; 3]);
+        world.get_mut(hero).unwrap().state.insert("money", 1000);
+        let mut s = Scene { world, hero, store };
+        s.with(|f| stock(f, store, &template));
+        s
+    }
+
+    impl Scene {
+        fn with<T>(&mut self, call: impl FnOnce(&mut Functions<'_>) -> T) -> T {
+            let mut f = Functions::new(&mut self.world);
+            f.data = Some(&Tables);
+            call(&mut f)
+        }
+
+        fn purse(&self) -> i32 {
+            money(&self.world, self.hero)
+        }
+
+        fn held(&self, who: u32) -> Vec<(String, i32)> {
+            self.world
+                .backpack(who)
+                .iter()
+                .map(|i| (self.world.get(*i).unwrap().resref.clone(), stack(&self.world, *i)))
+                .collect()
+        }
+
+        fn gold(&self) -> i32 {
+            data(&self.world, self.store).unwrap().gold
+        }
+    }
+
+    fn stock_of(items: &[(&str, i32, bool)], tweak: impl FnOnce(&mut StoreData)) -> StoreTemplate {
+        let mut data = StoreData {
+            markup: 150,
+            markdown: 25,
+            ..Default::default()
+        };
+        tweak(&mut data);
+        StoreTemplate {
+            data,
+            items: items
+                .iter()
+                .map(|(r, s, i)| StoreStock {
+                    resref: (*r).into(),
+                    stack: *s,
+                    infinite: *i,
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn prices_follow_the_trade_state_and_truncate_before_the_count() {
+        let mut s = scene(stock_of(&[("sword", 1, false)], |_| {}));
+        let sword = s.world.get(s.store).unwrap().inventory[0];
+        // trunc(1.5 * 7) = 10, trunc(0.25 * 7) = 1, and a count of 0 is one.
+        assert_eq!(charges(&s.world, s.store, sword, 3), 30);
+        assert_eq!(pays(&s.world, s.store, sword, 3), 3);
+        assert_eq!(pays(&s.world, s.store, sword, 0), 1);
+        // Bought from a store: it sells back at the mark-up; sold to one: it buys back at the mark-down.
+        s.world.get_mut(sword).unwrap().state.insert(TRADE, 1);
+        assert_eq!(pays(&s.world, s.store, sword, 1), 10);
+        s.world.get_mut(sword).unwrap().state.insert(TRADE, 2);
+        assert_eq!(charges(&s.world, s.store, sword, 1), 1);
+        assert_eq!(marks(&s.world, s.store), (150, 25));
+        assert_eq!(marks(&s.world, s.hero), (100, 100));
+    }
+
+    #[test]
+    fn a_purchase_and_a_sale_move_the_item_and_the_money() {
+        let mut s = scene(stock_of(&[("sword", 1, false)], |d| d.gold = 500));
+        let (store, hero) = (s.store, s.hero);
+        let sword = s.world.get(store).unwrap().inventory[0];
+        assert_eq!(s.with(|f| buy(f, store, hero, sword, 1)), Ok(10));
+        assert_eq!((s.purse(), s.gold()), (990, 510));
+        assert!(s.held(store).is_empty());
+        assert_eq!(s.held(hero), [("sword".to_owned(), 1)]);
+        assert_eq!(trade_of(&s.world, sword), 1);
+        // It goes back at what was paid (the mark-up), as its state says.
+        assert_eq!(s.with(|f| sell(f, store, sword, 1)), Ok(10));
+        assert_eq!((s.purse(), s.gold()), (1000, 500));
+        assert_eq!(trade_of(&s.world, sword), 0);
+        // Sold again it is the store's to sell at the mark-down's price: state 2 buys back cheaply.
+        assert_eq!(s.with(|f| buy(f, store, hero, sword, 1)), Ok(10));
+        assert_eq!(s.with(|f| sell(f, store, sword, 1)), Ok(10));
+        s.world.get_mut(sword).unwrap().state.insert(TRADE, 0);
+        assert_eq!(s.with(|f| sell(f, store, sword, 1)), Err(Refused::NotHeld));
+    }
+
+    #[test]
+    fn a_part_of_a_stack_is_a_copy_that_keeps_the_rest_and_the_properties() {
+        let mut s = scene(stock_of(&[("arrows", 20, false)], |_| {}));
+        let (store, hero) = (s.store, s.hero);
+        let arrows = s.world.get(store).unwrap().inventory[0];
+        s.world.get_mut(arrows).unwrap().item.as_mut().unwrap().props.properties = vec![5];
+        assert_eq!(s.with(|f| buy(f, store, hero, arrows, 8)), Ok(8 * 16));
+        // The store keeps 12 in the original item; the buyer has a new item of 8 with the same properties.
+        assert_eq!(s.world.get(arrows).unwrap().item.as_ref().unwrap().stack, 12);
+        let bought = s.world.backpack(hero)[0];
+        assert_ne!(bought, arrows);
+        let i = s.world.get(bought).unwrap().item.as_ref().unwrap();
+        assert_eq!((i.stack, i.props.properties.clone()), (8, vec![5]));
+        // Sold back 3: they were bought from a store, so they go back at the mark-up; a copy of 3 merges into the store's
+        // stack, the buyer's stack 5.
+        assert_eq!(s.with(|f| sell(f, store, bought, 3)), Ok(3 * 16));
+        assert_eq!(s.world.get(bought).unwrap().item.as_ref().unwrap().stack, 5);
+        assert_eq!(s.held(store), [("arrows".to_owned(), 15)]);
+    }
+
+    #[test]
+    fn an_infinite_item_is_bought_as_a_copy_and_stays() {
+        let mut s = scene(stock_of(&[("potion", 1, true)], |_| {}));
+        let (store, hero) = (s.store, s.hero);
+        let potion = s.world.get(store).unwrap().inventory[0];
+        assert!(s.item_infinite(potion));
+        assert_eq!(s.with(|f| buy(f, store, hero, potion, 1)), Ok(150));
+        assert_eq!(s.with(|f| buy(f, store, hero, potion, 1)), Ok(150));
+        // The store still has it, infinite; the copies are not.
+        assert_eq!(s.held(store), [("potion".to_owned(), 1)]);
+        assert!(s.item_infinite(potion));
+        let copies = s.world.backpack(hero).to_vec();
+        assert_eq!(copies.len(), 2);
+        assert!(
+            copies
+                .iter()
+                .all(|c| !s.item_infinite(*c) && trade_of(&s.world, *c) == 1)
+        );
+        assert_eq!(s.purse(), 700);
+    }
+
+    impl Scene {
+        fn item_infinite(&self, item: u32) -> bool {
+            self.world.get(item).unwrap().item.as_ref().unwrap().props.infinite
+        }
+    }
+
+    #[test]
+    fn a_purchase_over_the_purse_is_refused_and_changes_nothing() {
+        let mut s = scene(stock_of(&[("arrows", 3, false)], |_| {}));
+        let (store, hero) = (s.store, s.hero);
+        let arrows = s.world.get(store).unwrap().inventory[0];
+        s.world.get_mut(hero).unwrap().state.insert("money", 40);
+        assert_eq!(s.with(|f| buy(f, store, hero, arrows, 3)), Err(Refused::TooDear));
+        assert_eq!((s.purse(), stack(&s.world, arrows)), (40, 3));
+        assert_eq!(s.with(|f| buy(f, store, hero, arrows, 2)), Ok(32));
+        assert_eq!(s.purse(), 8);
+    }
+
+    #[test]
+    fn what_a_store_will_buy_follows_its_lists_money_and_limit() {
+        let mut s = scene(stock_of(&[], |d| {
+            d.will_not_buy = vec![2];
+            d.gold = 20;
+            d.max_buy_price = 15;
+        }));
+        let (store, hero) = (s.store, s.hero);
+        let sword = s.with(|f| f.create_items("sword", hero, 1, "", true));
+        let potion = s.with(|f| f.create_items("potion", hero, 1, "", true));
+        // WillNotBuy: the sword's base item 2 is refused (the potion's 100 copper is too much anyway).
+        assert_eq!(s.with(|f| sell(f, store, sword, 1)), Err(Refused::WillNotBuy));
+        assert_eq!(s.with(|f| sell(f, store, potion, 1)), Err(Refused::WillNotBuy));
+        // WillNotBuy empty: WillOnlyBuy lets only its rows through; MaxBuyPrice is for the whole lot.
+        s.world.get_mut(store).unwrap().store = Some(StoreData {
+            will_only_buy: vec![27],
+            max_buy_price: -1,
+            gold: -1,
+            ..Default::default()
+        });
+        assert_eq!(s.with(|f| sell(f, store, sword, 1)), Err(Refused::WillNotBuy));
+        // WillNotBuy non-empty and WillOnlyBuy too: WillOnlyBuy is ignored.
+        let both = StoreData {
+            will_not_buy: vec![30],
+            will_only_buy: vec![27],
+            ..Default::default()
+        };
+        s.world.get_mut(store).unwrap().store = Some(both);
+        assert!(will_buy(&s.world, store, sword, 1));
+        let lot = s.with(|f| f.create_items("sword", hero, 1, "", true));
+        s.world.get_mut(store).unwrap().store = Some(StoreData {
+            max_buy_price: 2,
+            markdown: 100,
+            ..Default::default()
+        });
+        // 7 copper is over the most it pays.
+        assert_eq!(s.with(|f| sell(f, store, lot, 1)), Err(Refused::WillNotBuy));
+        s.world.get_mut(store).unwrap().store.as_mut().unwrap().max_buy_price = 7;
+        assert_eq!(s.with(|f| sell(f, store, lot, 1)), Ok(7));
+        // A store's money falls with what it pays, and a sale over what is left is refused.
+        s.world.get_mut(store).unwrap().store.as_mut().unwrap().gold = 5;
+        assert_eq!(s.with(|f| sell(f, store, sword, 1)), Err(Refused::WillNotBuy));
+    }
+
+    #[test]
+    fn a_store_given_a_template_holds_its_stock_and_values() {
+        let s = scene(stock_of(&[("sword", 1, false), ("arrows", 30, true)], |d| {
+            d.will_only_buy = vec![27];
+        }));
+        let d = data(&s.world, s.store).unwrap();
+        assert_eq!((d.markup, d.markdown, d.gold, d.max_buy_price), (150, 25, -1, -1));
+        assert_eq!(d.will_only_buy, [27]);
+        assert_eq!(s.held(s.store), [("sword".to_owned(), 1), ("arrows".to_owned(), 30)]);
+        let arrows = s.world.get(s.store).unwrap().inventory[1];
+        assert!(s.item_infinite(arrows));
+    }
+}

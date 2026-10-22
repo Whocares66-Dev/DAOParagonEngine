@@ -10,12 +10,12 @@ use crate::value::{OBJECT_INVALID, Value};
 use crate::world::{ObjectType, World};
 
 /// script.ldf's `FOLLOWER_STATE_ACTIVE`, `_AVAILABLE` and `_LOCKEDACTIVE`.
-const ACTIVE: i32 = 1;
-const AVAILABLE: i32 = 2;
+pub(crate) const ACTIVE: i32 = 1;
+pub(crate) const AVAILABLE: i32 = 2;
 /// `FOLLOWER_STATE_UNAVAILABLE` and `_SUSPENDED`: out of the party, still in its pool.
 const UNAVAILABLE: i32 = 3;
 const SUSPENDED: i32 = 5;
-const LOCKED_ACTIVE: i32 = 7;
+pub(crate) const LOCKED_ACTIVE: i32 = 7;
 
 /// Approval's range in the game's interface, -100 to 100.
 const APPROVAL: i32 = 100;
