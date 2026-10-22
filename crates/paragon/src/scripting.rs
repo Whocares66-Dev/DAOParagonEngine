@@ -466,7 +466,7 @@ pub struct Performer {
     drawing: Option<(f32, i32, usize)>,
     /// Its swings' events by row (`swing_events`), whether it fights with two weapons (a DW style:
     /// each hand's swing has its own rows), and the last swing it picked (its key and index).
-    pub swing_events: HashMap<i32, (Option<f32>, Option<f32>)>,
+    pub swing_events: HashMap<i32, SwingEvents>,
     /// Its cast clips' events by row (`cast_events`: 7, 9, 10).
     pub cast_events: HashMap<i32, [Option<f32>; 3]>,
     pub dual_wield: bool,
@@ -1644,11 +1644,12 @@ impl Performer {
     /// The row of a swing's clip (the engine's picker, 0x00A3AFE0, lib-agent-2 anim2-hits): of the
     /// rows of its result that fit the hands that landed (`mask`: 1 the main hand's, 2 the off hand's,
     /// 3 both), at random, never the one it last swung for the same key (with more than two, nor the one
-    /// before it). Those it has no clip for are left out; none left, Attack v1.
+    /// before it). The pool is the table's, whatever clips the creature has: a row it has no clip for plays Attack v1
+    /// (`0x006A41A0`'s fallback to row 107, DAOLib dev/ANIMATION.md), so the rage demon, with no v5, swings v1 for two picks in six.
     fn pick_swing(&mut self, missed: bool, mask: u8) -> i32 {
         let pool: Vec<i32> = if missed { &MISS_ROWS[..] } else { &HIT_ROWS[..] }
             .iter()
-            .filter(|(row, wield)| wield & mask != 0 && self.clips.contains_key(row))
+            .filter(|(_, wield)| wield & mask != 0)
             .map(|(row, _)| *row)
             .collect();
         let n = pool.len();
@@ -3494,7 +3495,7 @@ const MISS_ROWS: [(i32, u8); 4] = [(105, 1), (182, 1), (191, 2), (192, 2)];
 /// AttackImpactReaction), seconds into the clip. Every `mh_c.*_atk_v*` clip has event 1, the two-handers' too
 /// (tw_atk_v1 to v3 at 1.27, 1.20, 1.07 s, sw_atk_v1 and v2 at 0.97 and 1.20: lib-agent-2, cbt-ev Q4, which corrects
 /// ANIMATION.md); the half-swing stand-in is only for a clip whose file cannot be read.
-pub fn swing_events(install: &daolib_sys::Index, file: &str) -> (Option<f32>, Option<f32>) {
+pub fn swing_events(install: &daolib_sys::Index, file: &str) -> SwingEvents {
     let _phase = daolib_sys::profile::phase("swing_events");
     let stem = file.strip_suffix(".ani").unwrap_or(file);
     let events = install
@@ -3502,8 +3503,30 @@ pub fn swing_events(install: &daolib_sys::Index, file: &str) -> (Option<f32>, Op
         .ok()
         .and_then(|b| daolib_sys::clip_events(&b).ok())
         .unwrap_or_default();
-    let first = |id: u32| events.iter().find(|e| e.id == id).map(|e| e.time as f32);
-    (first(1), first(2))
+    SwingEvents::of(&events)
+}
+
+/// A swing clip's events as the swing uses them: every AttackImpact (event 1) with the hand it is for, in time order, and
+/// the first AttackImpactReaction (event 2).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SwingEvents {
+    /// Seconds into the clip and the hand (0 main, 1 off) of each event 1. A clip may carry several: the rage demon's
+    /// atk_v3 has a "|Left" one at 0.53 s and a plain one at 1.17 s.
+    pub impacts: Vec<(f32, usize)>,
+    pub react: Option<f32>,
+}
+
+impl SwingEvents {
+    pub fn of(events: &[daolib_sys::ClipEvent]) -> SwingEvents {
+        let mut impacts: Vec<(f32, usize)> = events
+            .iter()
+            .filter(|e| e.id == 1)
+            .map(|e| (e.time as f32, paragon_script::impact_hand(&e.text)))
+            .collect();
+        impacts.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let react = events.iter().find(|e| e.id == 2).map(|e| e.time as f32);
+        SwingEvents { impacts, react }
+    }
 }
 /// A swing's length when neither the scripts (SetAttackDuration) nor a clip gives one.
 const SWING_SECONDS: f32 = 1.5;
@@ -3681,14 +3704,21 @@ struct SwingState {
     /// The clip's AttackImpactReaction (event 2): when the target reacts to a miss, and whether it has.
     react_at: Option<f32>,
     reacted: bool,
-    impact_at: f32,
-    impacted: bool,
+    /// The blows of the swing, each at its clip event (a shot's one arrow: every hand).
+    impacts: Vec<Impact>,
     until: f32,
     /// The clips that follow the first, in order: when each begins, its animation row (found in the figure's clips when it
     /// plays), whether it loops and its fade in (a shot's Aim Loop, Fire and Withdraw).
     steps: Vec<(f32, i32, bool, Duration)>,
     /// A shot's projectile, for its sounds: none for a swing or a weapon without one.
     shot: Option<Shot>,
+}
+
+/// One AttackImpact of a swing: when it falls, the hand whose record it raises (none: every hand's, a shot's), and whether it has.
+struct Impact {
+    at: f32,
+    hand: Option<usize>,
+    done: bool,
 }
 
 /// A ranged attack's projectile, heard (creature_sound's `ProjectileSound`): its prj_base row, when it leaves (Fire's
@@ -3817,11 +3847,18 @@ impl Attacking<'_> {
                     });
                 }
             }
-            if !s.impacted && now >= s.impact_at {
-                s.impacted = true;
+            for i in 0..s.impacts.len() {
+                if s.impacts[i].done || now < s.impacts[i].at {
+                    continue;
+                }
+                s.impacts[i].done = true;
+                // An impact raises the blow of its own hand; a hand with no record raises none (the demon's "|Left" clips).
+                let blow = s.impacts[i]
+                    .hand
+                    .map_or_else(|| s.swing.clone(), |h| s.swing.of_hand(h));
                 if let Some(shot) = s.shot.as_ref() {
                     // The arrow's impact is the target's when it struck it (0x007E90B0; a miss flies past).
-                    let hit = s.swing.hands.first().is_some_and(|h| !matches!(h.result, 0 | 3 | 8));
+                    let hit = blow.hands.first().is_some_and(|h| !matches!(h.result, 0 | 3 | 8));
                     self.shots.push(crate::creature_sound::ProjectileSound {
                         shooter: object,
                         target,
@@ -3829,13 +3866,13 @@ impl Attacking<'_> {
                         phase: crate::creature_sound::ProjectilePhase::Arrived { hit },
                     });
                 }
-                paragon_script::attack_impact(&mut self.world.0, object, target, &s.swing);
+                paragon_script::attack_impact(&mut self.world.0, object, target, &blow);
                 // The weapons' on-hit events of the landed blows (item_props.rs).
                 let data = InstallData::new(self.install, self.talks);
                 let mut functions = paragon_script::Functions::new(&mut self.world.0);
                 functions.data = Some(&data);
-                paragon_script::landed_blow(&mut functions, object, target, &s.swing, s.shot.is_some());
-                let results: Vec<i32> = s.swing.hands.iter().map(|h| h.result).collect();
+                paragon_script::landed_blow(&mut functions, object, target, &blow, s.shot.is_some());
+                let results: Vec<i32> = blow.hands.iter().map(|h| h.result).collect();
                 self.say(format!("{now:.2} s: object {object} strikes {target}: {results:?}"));
             }
             if now >= s.until {
@@ -4001,7 +4038,9 @@ impl Attacking<'_> {
         };
         let row = body.performer.pick_swing(swing.missed(), mask.max(1));
         let clips = &body.performer.clips;
-        let clip = clips.get(&row).or_else(|| clips.get(&ATTACK_SWING)).copied();
+        // The row played: the picked one, else Attack v1 (the creature has no clip for the pick).
+        let row = if clips.contains_key(&row) { row } else { ATTACK_SWING };
+        let clip = clips.get(&row).copied();
         let humanoid = self
             .world
             .0
@@ -4033,21 +4072,27 @@ impl Attacking<'_> {
         }
         // The blow lands at the clip's AttackImpact event, over the speed (the two-handed swings' too: event 1 at
         // 1.07 to 1.27 s); a clip whose events cannot be read at a fraction of the swing.
-        let impact = body
-            .performer
-            .swing_events
-            .get(&row)
-            .and_then(|e| e.0)
-            .map_or(seconds * IMPACT_AT, |t| t / speed);
-        let react = body
-            .performer
-            .swing_events
-            .get(&row)
-            .and_then(|e| e.1)
-            .map(|t| t / speed);
+        let events = body.performer.swing_events.get(&row);
+        let impacts: Vec<Impact> = match events.filter(|e| !e.impacts.is_empty()) {
+            Some(e) => e
+                .impacts
+                .iter()
+                .map(|&(t, hand)| Impact {
+                    at: now + t / speed,
+                    hand: Some(hand),
+                    done: false,
+                })
+                .collect(),
+            None => vec![Impact {
+                at: now + seconds * IMPACT_AT,
+                hand: Some(0),
+                done: false,
+            }],
+        };
+        let react = events.and_then(|e| e.react).map(|t| t / speed);
         let results: Vec<i32> = swing.hands.iter().map(|h| h.result).collect();
         self.say(format!(
-            "{now:.2} s: object {object} swings at {target}: {results:?} for {seconds:.2} s"
+            "{now:.2} s: object {object} swings at {target}: {results:?} for {seconds:.2} s, row {row}"
         ));
         if let Some(state) = body.performer.attack.as_mut() {
             state.swing = Some(SwingState {
@@ -4055,8 +4100,7 @@ impl Attacking<'_> {
                 melee: true,
                 react_at: react.map(|t| now + t),
                 reacted: false,
-                impact_at: now + impact,
-                impacted: false,
+                impacts,
                 until: now + seconds,
                 steps: Vec::new(),
                 shot: None,
@@ -4136,8 +4180,11 @@ impl Attacking<'_> {
                 melee: false,
                 react_at: None,
                 reacted: false,
-                impact_at: fire_at + launched + flight,
-                impacted: false,
+                impacts: vec![Impact {
+                    at: fire_at + launched + flight,
+                    hand: None,
+                    done: false,
+                }],
                 until: (fire_at + fire_seconds).max(fire_at + launched + flight),
                 steps,
                 shot: row.map(|row| Shot {
@@ -6125,5 +6172,64 @@ mod chargen_tests {
             abilities: abilities.to_vec(),
             name: "Tester".into(),
         }
+    }
+}
+
+/// The rage demon's swing clips, with the events the game's files give them (c_ragedemon.atk_v*.evt, read through ghilana
+/// 2026-10-21): only a plain event 1 strikes with the main hand, so a demon swings five clips and strikes with two of
+/// them (Eluvian, the Harrowing: 13 of 25 swings with an impact, at 0.78 to 0.81 s and 1.17 to 1.20 s).
+#[cfg(test)]
+mod swing_event_tests {
+    use super::*;
+
+    fn event(time: f64, id: u32, text: &str) -> daolib_sys::ClipEvent {
+        daolib_sys::ClipEvent {
+            time,
+            id,
+            target: 1,
+            text: text.into(),
+        }
+    }
+
+    #[test]
+    fn a_left_impact_belongs_to_the_off_hand() {
+        let v1 = SwingEvents::of(&[event(0.83, 19, " "), event(0.97, 1, "|Left")]);
+        assert_eq!(v1.impacts, [(0.97, 1)]);
+        let v3 = SwingEvents::of(&[event(0.53, 1, "|Left"), event(1.07, 19, ""), event(1.17, 1, "")]);
+        assert_eq!(v3.impacts, [(0.53, 1), (1.17, 0)]);
+        let v6 = SwingEvents::of(&[event(0.87, 7, ""), event(0.9, 19, "|Left")]);
+        assert!(v6.impacts.is_empty());
+    }
+
+    #[test]
+    fn impacts_come_in_time_order_and_react_is_the_first_event_2() {
+        let e = SwingEvents::of(&[
+            event(1.2, 1, ""),
+            event(0.8, 2, ""),
+            event(0.87, 2, ""),
+            event(0.5, 1, "|Left"),
+        ]);
+        assert_eq!(e.impacts, [(0.5, 1), (1.2, 0)]);
+        assert_eq!(e.react, Some(0.8));
+    }
+
+    /// A creature with only a main-hand record strikes at a plain impact and not at a "|Left" one.
+    #[test]
+    fn a_hand_with_no_record_strikes_nothing() {
+        let swing = paragon_script::Swing {
+            hands: [
+                paragon_script::Hand {
+                    result: 1,
+                    target: 2,
+                    effect: 106,
+                },
+                paragon_script::Hand::default(),
+            ],
+            duration: None,
+            aim_loop: None,
+        };
+        assert_eq!(swing.of_hand(0).hands[0].result, 1);
+        assert_eq!(swing.of_hand(1).hands[0].result, 0);
+        assert_eq!(swing.of_hand(1).hands[1].result, 0);
     }
 }

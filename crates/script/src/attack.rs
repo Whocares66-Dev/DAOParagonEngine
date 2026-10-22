@@ -96,6 +96,27 @@ impl Swing {
             .filter(|h| h.result != 0)
             .all(|h| h.result == RESULT_MISS)
     }
+
+    /// The swing as one animation event of its clip strikes it: only the hand that event is for keeps its record (an
+    /// impact event raises the blow of its own hand, `0x006A6230`; a hand with no record, result 0, raises none).
+    pub fn of_hand(&self, hand: usize) -> Swing {
+        let mut one = self.clone();
+        for (i, h) in one.hands.iter_mut().enumerate() {
+            if i != hand {
+                *h = Hand::default();
+            }
+        }
+        one
+    }
+}
+
+/// Which hand an AttackImpact event (animation event 1) is for: the off hand's when its string names "Left" (the dual
+/// wielders' left swings, `0x006A6230` picking the off-hand record by the string at `0x00B0F840`; DAOLib
+/// dev/ANIMATION.md, "Dual wield"), else the main hand's. A creature that holds nothing in its off hand has no record
+/// there, so its clips' "|Left" impacts raise nothing: the rage demon's attack_v1, v4 and v6 never strike (seen in
+/// Eluvian, 13 of 25 swings with an impact).
+pub fn impact_hand(event_text: &str) -> usize {
+    usize::from(event_text.contains("Left"))
 }
 
 /// A creature's personal space: apr_base's `PerSpace` by its appearance, else
@@ -494,14 +515,20 @@ impl Functions<'_> {
             }
             695 => {
                 // GetAttackImpactDamageEffect (0x0065E180): the kept effect of that id, else an
-                // empty one.
+                // empty one. It is taken, not copied: the store's getter (0x007C3770) removes the effect
+                // from its list (std::remove and erase, 0x004E9640) and the command deletes it after the
+                // script's copy is made, so a second impact event for the same effect (a clip with two
+                // AttackImpact at one time, the bear's atk_v3) finds none and strikes for nothing; seen in
+                // Eluvian, a pair of impacts and one damage.
                 let attacker = m.pop_object()?;
                 let id = m.pop_int()?;
                 let e = self
                     .world
-                    .get(attacker)
-                    .and_then(|o| o.creature.attack.effects.iter().find(|(i, _)| *i == id))
-                    .map(|(_, e)| e.clone())
+                    .get_mut(attacker)
+                    .and_then(|o| {
+                        let kept = &mut o.creature.attack.effects;
+                        kept.iter().position(|(i, _)| *i == id).map(|at| kept.remove(at).1)
+                    })
                     .unwrap_or_default();
                 let kept = self.world.keep(EngineData::Effect(e));
                 m.push(Value::Engine(Engine { kind: EFFECT, id: kept }));
@@ -641,6 +668,12 @@ mod tests {
             panic!("no effect")
         };
         assert_eq!(e.floats, [5.0]);
+        // Fetched, it is gone: a second impact for the same effect finds an empty one.
+        let again = crate::combat::tests::call(&mut world, attacker, 695, &[Value::Object(attacker), Value::Int(1)]);
+        let Value::Engine(Engine { id, .. }) = again[0] else {
+            panic!()
+        };
+        assert!(matches!(world.engine(id), Some(EngineData::Effect(e)) if *e == EffectData::default()));
         // An id not kept is an empty effect.
         let stack = crate::combat::tests::call(&mut world, attacker, 695, &[Value::Object(attacker), Value::Int(2)]);
         let Value::Engine(Engine { id, .. }) = stack[0] else {

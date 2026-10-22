@@ -1144,6 +1144,8 @@ fn object_json(world: &World, id: u32) -> Value {
         "abilities": abilities,
         // sf-objects: its perception list and modal abilities on (paragon-script's combat.rs).
         "perceived": o.creature.perceived,
+        // Its threat table, [enemy, value] in the order the AI reads it (GetThreatEnemy, GetThreatValueByObjectID).
+        "threat": o.creature.threat,
         "modal": o.creature.modal,
         "effects": o.effects.len(),
         // Each effect's type and source ability, for looking at what the AI's conditions see.
