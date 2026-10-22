@@ -64,7 +64,9 @@ impl Plugin for ParagonRemotePlugin {
             .with_method_main("paragon/save", save)
             .with_method_main("paragon/give", give)
             // An item equipped as the inventory screen equips it (equip_item), for a test or a driver.
-            .with_method_main("paragon/equip", equip);
+            .with_method_main("paragon/equip", equip)
+            .with_method_main("paragon/use_item", use_item)
+            .with_method_main("paragon/levelup", levelup);
         // The game's interface movies (the `gui` feature): a pointer, buttons and the wheel, for a test.
         #[cfg(feature = "gui")]
         let remote = remote.with_method_main("paragon/gui", gui);
@@ -759,6 +761,91 @@ fn equip(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
                 paragon_script::equip_item(f, object, item, slot)
             });
             Ok(json!({ "object": object, "item": item, "slot": slot, "equipped": equipped }))
+        })
+    })
+}
+
+/// Uses an item as the quickbar's click does (`spending::use_item`): `tag` the user, `item` the item's object id, `target`
+/// a tag (the user itself by default), `ability` in place of the item's own. Answers the ability ordered, or why it was
+/// refused (not an item, not carried, no ability, no stack, on cooldown, disabled, a target it may not take).
+fn use_item(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let tag = param(&params, "tag")
+        .and_then(Value::as_str)
+        .ok_or_else(|| bad("use_item wants a tag"))?;
+    let item = param(&params, "item")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| bad("use_item wants an item id"))? as u32;
+    let caster = object_of(world, tag)?;
+    let target = match param(&params, "target").and_then(Value::as_str) {
+        Some(t) => Some(object_of(world, t)?),
+        None => None,
+    };
+    let ability = param(&params, "ability").and_then(Value::as_i64).map(|a| a as i32);
+    let install = world.resource::<crate::level::Install>().0.clone();
+    world.resource_scope(|world, talks: Mut<Talks>| {
+        let mut script = world.resource_mut::<ScriptWorld>();
+        crate::scripting::spending::use_item(&mut script, &install, Some(&talks), caster, item, target, ability)
+            .map(|ability| json!({ "object": caster, "item": item, "ability": ability }))
+            .map_err(bad)
+    })
+}
+
+/// Spends a creature's level-up points as the level-up screen's confirm does (`spending::level_up`): `tag`,
+/// `attributes` [[attribute 1 to 6, points], ...], `abilities` [ids], `specializations` [ids]. With nothing to spend it
+/// answers the points left. Refused whole, with the reason, where any pick is not allowed.
+fn levelup(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let tag = param(&params, "tag")
+        .and_then(Value::as_str)
+        .ok_or_else(|| bad("levelup wants a tag"))?;
+    let creature = object_of(world, tag)?;
+    let ids = |name: &str| -> Vec<i32> {
+        param(&params, name)
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(Value::as_i64).map(|v| v as i32).collect())
+            .unwrap_or_default()
+    };
+    let attributes: Vec<(i32, i32)> = param(&params, "attributes")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(|pair| {
+                    let pair = pair.as_array()?;
+                    Some((pair.first()?.as_i64()? as i32, pair.get(1)?.as_i64()? as i32))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let spend = paragon_script::Spending {
+        attributes,
+        abilities: ids("abilities"),
+        specializations: ids("specializations"),
+    };
+    let points = |p: paragon_script::Points| json!({ "attribute": p.attribute, "skill": p.skill, "talent": p.talent, "specialization": p.specialization });
+    let install = world.resource::<crate::level::Install>().0.clone();
+    world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
+        world.resource_scope(|world, talks: Mut<Talks>| {
+            let mut script = world.resource_mut::<ScriptWorld>();
+            if spend.attributes.is_empty() && spend.abilities.is_empty() && spend.specializations.is_empty() {
+                let left = crate::scripting::spending::level_up_points(
+                    &mut script,
+                    &install,
+                    &mut cache,
+                    Some(&talks),
+                    creature,
+                );
+                return Ok(json!({ "object": creature, "points": points(left) }));
+            }
+            crate::scripting::spending::level_up(&mut script, &install, &mut cache, Some(&talks), creature, &spend)
+                .map(|r| {
+                    json!({
+                        "object": creature,
+                        "before": points(r.before),
+                        "after": points(r.after),
+                        "attributes": r.attributes,
+                        "events": r.events,
+                    })
+                })
+                .map_err(bad)
         })
     })
 }

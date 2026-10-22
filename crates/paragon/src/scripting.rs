@@ -187,8 +187,8 @@ pub fn event_now(
     Ok(log)
 }
 
-// Used by the remote commands paragon-agent puts over these two functions.
-#[allow(dead_code)]
+// The remote control's paragon/use_item and paragon/levelup call these (the interface will too).
+#[cfg_attr(not(feature = "remote"), allow(dead_code))]
 pub mod spending;
 
 /// A character made as the character creation screen makes one (DAOLib dev/CHARGEN.md, lib-agent-2's
@@ -1393,6 +1393,50 @@ fn effect_poses(
     }
 }
 
+/// A creature made active with an animation (SetObjectActive's nAnimation: the wisps' 1, the rage demon's 648 by
+/// WR_SetObjectActive where apr_base BHasAppearAnim says so) plays its clip at once, as the engine's slot 44 does with an
+/// instant blend (0x006618B0; DAOLib PARTY.md:16). The script world has queued the static Wait that holds the creature for
+/// 80 % of the clip, and a Wait plays nothing over it.
+#[allow(clippy::type_complexity)]
+fn appear_clips(
+    install: Res<crate::level::Install>,
+    mut world: ResMut<ScriptWorld>,
+    mut graphs: ResMut<Assets<AnimationGraph>>,
+    mut clip_assets: ResMut<Assets<AnimationClip>>,
+    mut creatures: Query<(
+        &ScriptObject,
+        &mut Performer,
+        &mut AnimationPlayer,
+        &mut AnimationTransitions,
+        &AnimationGraphHandle,
+        &crate::level::ClipRest,
+        &crate::level::ClipTree,
+    )>,
+) {
+    if world.0.appear_clips.is_empty() {
+        return;
+    }
+    let asked = std::mem::take(&mut world.0.appear_clips);
+    for (object, mut performer, mut player, mut transitions, graph, rest, tree) in &mut creatures {
+        let Some(&(_, row)) = asked.iter().rev().find(|(o, _)| *o == object.0) else {
+            continue;
+        };
+        if let Some((node, length)) = load_row(
+            &install.0,
+            &mut graphs,
+            &mut clip_assets,
+            graph,
+            rest,
+            tree,
+            &mut performer,
+            row,
+        ) {
+            transitions.play(&mut player, node, Duration::ZERO);
+            debug!("object {} appears: row {row} ({length:.2} s)", object.0);
+        }
+    }
+}
+
 /// The pause's twitches, anim_base rows 640 to 644 (pausetwitch_v1 to v5): one-shot clips the engine
 /// picks among at random, not the trees.
 pub const TWITCHES: [i32; 5] = [640, 641, 642, 643, 644];
@@ -1725,6 +1769,7 @@ impl Plugin for ScriptPlugin {
                     carry_out,
                     evade,
                     effect_poses,
+                    appear_clips,
                     deathblow,
                     die,
                     places_to_world,
