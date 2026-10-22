@@ -295,6 +295,12 @@ TOOLS = {
         "id sold to it (sell) or bought from it (buy), count of each, as the store screen trades.",
         {"tag": "string", "markup": "number", "markdown": "number", "sell": "number", "buy": "number", "count": "number"},
     ),
+    "paragon_gift": (
+        forward("paragon/gift"),
+        "Give an item (item: an id from the party's backpack) to a follower (tag or id), as the gift screen does: "
+        "EVENT_TYPE_GIFT_ITEM to the follower; the scripts change the approval and destroy the item.",
+        {"tag": "string", "id": "number", "item": "number"},
+    ),
     "paragon_object": (
         forward("paragon/object"),
         "An object in full by tag or id (the hero with neither): state, locals, properties, abilities.",

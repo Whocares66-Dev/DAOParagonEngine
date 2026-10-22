@@ -417,6 +417,87 @@ pub fn restore_follower_state(world: &mut World, o: u32, state: i32) {
     renew_follower_entry(world, o);
 }
 
+/// The notice AdjustFollowerApproval(bNotify) queues on the party (party+0x330, type 8, 0x006298F0; Party.md): the raw
+/// amount asked for, not the change made after the clamp. A pending one for the follower has the amount added to it, and
+/// is removed if the sum is 0.
+fn queue_approval_notice(world: &mut World, follower: u32, amount: i32) {
+    let notices = &mut world.interface.approval_notices;
+    match notices.iter().position(|(f, _)| *f == follower) {
+        Some(i) => {
+            notices[i].1 = notices[i].1.saturating_add(amount);
+            if notices[i].1 == 0 {
+                notices.remove(i);
+            }
+        }
+        None => notices.push((follower, amount)),
+    }
+}
+
+/// The party's approval records as a save keeps them (PRTY's SavegamePartyApprovalList 16275, one APRV each: the follower's
+/// object id and its Approval), those of the creatures SetFollowerApprovalEnabled made one for, by id. The record's
+/// Desc (SavegamePartyApprovalDesc 16297, a string for the interface) is not here: the scripts set it again as the
+/// approval moves.
+pub fn approval_records(world: &World) -> Vec<(i32, i32)> {
+    let mut found: Vec<(i32, i32)> = world
+        .ids()
+        .into_iter()
+        .filter(|&o| {
+            world
+                .get(o)
+                .is_some_and(|c| c.state.get("approval_enabled").copied().unwrap_or(0) != 0)
+        })
+        .map(|o| {
+            (
+                o as i32,
+                world.get(o).and_then(|c| c.state.get("approval").copied()).unwrap_or(0),
+            )
+        })
+        .collect();
+    found.sort_unstable();
+    found
+}
+
+/// A load's approvals (the PRTY step 16275 of dev/SAVES.md, after the pool is placed): each record is made for its follower
+/// (as SetFollowerApprovalEnabled makes one) with the saved approval, kept as saved (the load writes the attribute as
+/// it is read); a record for an id no creature has is dropped.
+pub fn restore_approval(world: &mut World, records: &[(i32, i32)]) {
+    for &(id, level) in records {
+        let o = id as u32;
+        if !is_creature(world, o) {
+            continue;
+        }
+        if let Some(c) = world.get_mut(o) {
+            c.state.insert("approval_enabled", 1);
+            c.state.insert("approval", level);
+        }
+    }
+}
+
+/// The approval notices waiting for the interface (the floating "approval changed" text), taken: follower and amount.
+pub fn take_approval_notices(world: &mut World) -> Vec<(u32, i32)> {
+    std::mem::take(&mut world.interface.approval_notices)
+}
+
+/// EVENT_TYPE_GIFT_ITEM (script.ldf).
+pub const GIFT_ITEM: i32 = 82;
+
+/// The gift screen's give (GiftItemMessage, GameModeGUI::HandleMessage 0x00718210): an EVENT_TYPE_GIFT_ITEM, the item its
+/// object 0, signalled to the follower (creator: the party's +0x1F8 attribute, the hero here), and nothing else, no
+/// check of the item or the follower: the follower's `rules_core` reckons the approval and the module's handler moves
+/// the item (approval_h's Approval_HandleGift, sp_module_item_acq). Queued for now.
+pub fn gift_item(world: &mut World, follower: u32, item: u32) {
+    let mut event = crate::events::EventData::new(GIFT_ITEM);
+    event.creator = world.hero();
+    event.target = follower;
+    event.objects.push(item);
+    let at = world.now;
+    world.queue(crate::events::Queued {
+        at,
+        event,
+        script: None,
+    });
+}
+
 /// SetFollowerState from the host (the remote control's, for testing a party): the script function's own work.
 pub fn set_follower_state(world: &mut World, o: u32, state: i32) {
     Functions::new(world).set_follower_state(o, state);
@@ -721,10 +802,13 @@ impl Functions<'_> {
                 // notice for a pool member, record or not: the interface's, none here.
                 let o = m.pop_object()?;
                 let amount = m.pop_int()?;
-                m.pop_int()?;
+                let notify = m.pop_int()? != 0;
                 if self.state(o, "approval_enabled", 0) != 0 {
                     let v = self.state(o, "approval", 0).saturating_add(amount);
                     self.set_state(o, "approval", v.clamp(-APPROVAL, APPROVAL));
+                }
+                if notify && amount != 0 && pool(self.world).contains(&o) {
+                    queue_approval_notice(self.world, o, amount);
                 }
             }
             382 => {
@@ -861,6 +945,75 @@ mod tests {
     use super::*;
     use crate::combat::tests::call;
     use Value::{Int as I, Object as O};
+
+    /// AdjustFollowerApproval(bNotify) queues the notice for a pool member, record or not, with the raw amount, merging
+    /// per follower and dropping a sum of 0 (0x006298F0, Party.md); a creature outside the pool gets none.
+    #[test]
+    fn approval_notices() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let f = w.add(ObjectType::Creature, "f", "", w.module(), [0.0; 3]);
+        let stranger = w.add(ObjectType::Creature, "s", "", w.module(), [0.0; 3]);
+        call(&mut w, hero, 706, &[O(f), I(2)]);
+        // No record: nothing changes, the notice is queued all the same. No notify, no zero amount: none.
+        call(&mut w, hero, 324, &[O(f), I(5), I(1)]);
+        call(&mut w, hero, 324, &[O(f), I(7), I(0)]);
+        call(&mut w, hero, 324, &[O(f), I(0), I(1)]);
+        call(&mut w, hero, 324, &[O(stranger), I(9), I(1)]);
+        assert_eq!(call(&mut w, hero, 622, &[O(f)]), [I(0)]);
+        assert_eq!(w.interface.approval_notices, [(f, 5)]);
+        // Merged with the pending one, the raw amount past the clamp; removed when the sum is 0.
+        call(&mut w, hero, 382, &[O(f), I(1)]);
+        call(&mut w, hero, 324, &[O(f), I(200), I(1)]);
+        assert_eq!(call(&mut w, hero, 622, &[O(f)]), [I(APPROVAL)]);
+        assert_eq!(w.interface.approval_notices, [(f, 205)]);
+        call(&mut w, hero, 324, &[O(f), I(-205), I(1)]);
+        assert!(w.interface.approval_notices.is_empty());
+        call(&mut w, hero, 324, &[O(f), I(-3), I(1)]);
+        assert_eq!(take_approval_notices(&mut w), [(f, -3)]);
+        assert!(take_approval_notices(&mut w).is_empty());
+    }
+
+    /// A save's approval records are the creatures with approval enabled and their approval, and a load makes them again.
+    #[test]
+    fn approval_records_round_trip() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let f = w.add(ObjectType::Creature, "f", "", w.module(), [0.0; 3]);
+        let g = w.add(ObjectType::Creature, "g", "", w.module(), [0.0; 3]);
+        assert!(approval_records(&w).is_empty());
+        call(&mut w, hero, 382, &[O(f), I(1)]);
+        call(&mut w, hero, 324, &[O(f), I(-40), I(0)]);
+        call(&mut w, hero, 382, &[O(g), I(1)]);
+        assert_eq!(approval_records(&w), [(f as i32, -40), (g as i32, 0)]);
+        let saved = approval_records(&w);
+        let mut fresh = World::default();
+        let f2 = fresh.add(ObjectType::Creature, "f", "", fresh.module(), [0.0; 3]);
+        assert_eq!(f2, f);
+        restore_approval(&mut fresh, &saved);
+        let hero2 = fresh.hero();
+        assert_eq!(call(&mut fresh, hero2, 622, &[O(f2)]), [I(-40)]);
+        // The record exists again, so the approval moves; the one with no creature is dropped.
+        call(&mut fresh, hero2, 324, &[O(f2), I(10), I(0)]);
+        assert_eq!(call(&mut fresh, hero2, 622, &[O(f2)]), [I(-30)]);
+        assert_eq!(approval_records(&fresh), [(f2 as i32, -30)]);
+    }
+
+    /// The gift screen's give is an EVENT_TYPE_GIFT_ITEM to the follower with the item as its object 0.
+    #[test]
+    fn a_gift_is_an_event_to_the_follower() {
+        let mut w = World::default();
+        let f = w.add(ObjectType::Creature, "f", "", w.module(), [0.0; 3]);
+        let item = w.add(ObjectType::Item, "i", "", w.module(), [0.0; 3]);
+        gift_item(&mut w, f, item);
+        let events = w.take_due_events_for_test();
+        assert_eq!(events.len(), 1);
+        assert_eq!(
+            (events[0].kind, events[0].target, events[0].objects.clone()),
+            (82, f, vec![item])
+        );
+        assert_eq!(events[0].creator, w.hero());
+    }
 
     #[test]
     fn money() {

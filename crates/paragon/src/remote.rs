@@ -64,6 +64,8 @@ impl Plugin for ParagonRemotePlugin {
             .with_method_main("paragon/load", load)
             .with_method_main("paragon/save", save)
             .with_method_main("paragon/give", give)
+            // The gift screen's give: an item of the party's backpack to a follower (paragon_script::gift_item).
+            .with_method_main("paragon/gift", gift)
             // #154: a store's state, and a trade with it as the store screen makes one.
             .with_method_main("paragon/store", store)
             // An item equipped as the inventory screen equips it (equip_item), for a test or a driver.
@@ -720,6 +722,32 @@ fn follower(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let state = param(&params, "state").and_then(Value::as_i64).unwrap_or(1) as i32;
     paragon_script::set_follower_state(&mut world.resource_mut::<ScriptWorld>().0, id, state);
     Ok(json!({ "object": id, "state": state }))
+}
+
+/// Gives the item `item` (an id from the party's backpack) to the follower `tag` (or `id`), as the gift screen does
+/// (GiftItemMessage: EVENT_TYPE_GIFT_ITEM to the follower; the scripts reckon the approval, move the item and destroy it).
+/// The answer: the follower's approval before, and the pending approval notices; read the approval after a frame.
+fn gift(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let follower = match (
+        param(&params, "id").and_then(Value::as_u64),
+        param(&params, "tag").and_then(Value::as_str),
+    ) {
+        (Some(id), _) => id as u32,
+        (None, Some(tag)) => object_of(world, tag)?,
+        (None, None) => return Err(bad("gift wants a follower tag or id")),
+    };
+    let item = param(&params, "item")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| bad("gift wants an item id"))? as u32;
+    let script = &mut world.resource_mut::<ScriptWorld>().0;
+    if script.get(item).is_none() {
+        return Err(bad("no such item"));
+    }
+    let before = script
+        .get(follower)
+        .map_or(0, |o| o.state.get("approval").copied().unwrap_or(0));
+    paragon_script::gift_item(script, follower, item);
+    Ok(json!({ "follower": follower, "item": item, "approval_before": before }))
 }
 
 /// Makes `count` items of the template `item` in the inventory of `tag`, for a loot panel to show.
