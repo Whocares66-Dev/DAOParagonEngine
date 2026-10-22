@@ -235,6 +235,23 @@ impl Ground {
         self.0.collision.read().ok()?.cast(from, to, mask)
     }
 
+    /// An arrow's static ray (0x007E8C10): the closest shape under `mask` between two points, classified as the engine's
+    /// 0x00648B70 does: a placeable shape (bit 0x4, with its owner's id) is an object, any other a wall.
+    pub fn arrow_ray(&self, from: [f32; 3], to: [f32; 3], mask: u32) -> Option<([f32; 3], paragon_script::Struck)> {
+        let hit = self.first_cast(from, to, mask)?;
+        let owner = hit.prop.filter(|_| hit.bits0 & 0x4 != 0).and_then(|p| {
+            self.0
+                .owners
+                .lock()
+                .ok()
+                .and_then(|o| o.get(&p).map(|(owner, _)| *owner))
+        });
+        Some((
+            hit.point,
+            owner.map_or(paragon_script::Struck::Wall, paragon_script::Struck::Object),
+        ))
+    }
+
     #[cfg(feature = "remote")]
     /// The first thing a ray meets under a mask (debugging: the remote control's `paragon/sight`).
     pub fn first_hit(&self, from: [f32; 3], to: [f32; 3], mask: u32) -> Option<daolib_sys::Hit> {
@@ -333,6 +350,25 @@ impl Ground {
                     .and_then(|o| o.get(&prop).copied())
                     .is_none_or(|(owner, blocks)| owner == target || !blocks),
             }
+    }
+
+    /// The attack's sight (`Combat::LineOfSight` 0x0067C750 over 0x0067C610 and 0x0067C3F0, DAOLib dev/COMBAT.md): the closest hit
+    /// under mask 0x24 between the ends as given blocks, unless it is a placeable that is `ignore` or does not block sight
+    /// (not a door or base type 8), or lies within 0.1 m of `feet` (the target's unraised place). Clear with no hit.
+    pub fn attack_sight(&self, from: [f32; 3], to: [f32; 3], ignore: u32, feet: [f32; 3]) -> bool {
+        let Some(hit) = self.first_cast(from, to, SIGHT_MASK) else {
+            return true;
+        };
+        if (0..3).map(|i| (hit.point[i] - feet[i]).powi(2)).sum::<f32>().sqrt() < 0.1 {
+            return true;
+        }
+        if hit.bits0 & 0x4 != 0
+            && let Some(prop) = hit.prop
+            && let Some((owner, blocks)) = self.0.owners.lock().ok().and_then(|o| o.get(&prop).copied())
+        {
+            return owner == ignore || !blocks;
+        }
+        false
     }
 
     /// Whether one creature sees another (0x0067C530): the ray between their eyes, each

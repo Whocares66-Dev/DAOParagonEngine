@@ -394,6 +394,12 @@ impl Functions<'_> {
             .then(|| self.base_float(main, "Range").unwrap_or(0.0).min(RANGED_CAP))
     }
 
+    /// The bitm_base `Type` of the main hand's weapon of the active set (item +0x6E0): 5 staff, 6 bow or crossbow.
+    pub(crate) fn main_hand_type(&self, creature: u32) -> Option<i32> {
+        let main = in_slot(self.world, creature, SLOT_MAIN, active_set(self.world, creature))?;
+        self.base_column(main, "Type")
+    }
+
     /// The prj_base row of the projectile a creature's weapon shoots (`0x006B6FF1..0x006B709B`, DAOLib dev/COMBAT.md "A
     /// shot's projectile"): bitm_base's `Projectile` of the base item of the item in RANGEDAMMO (slot 2) of the
     /// active set, replaced by the main hand's local `PROJECTILE_OVERRIDE` where that is not 0, and read only where

@@ -49,8 +49,14 @@ pub struct ProjectileSound {
 pub enum ProjectilePhase {
     /// Launched from `from` toward `to` (the game's space), arriving after `seconds`.
     Launched { from: Vec3, to: Vec3, seconds: f32 },
-    /// Arrived at the target; `hit` when it struck it (a missed arrow flies past it and its impact is not the target's).
-    Arrived { hit: bool },
+    /// Arrived at the target; `hit` when it struck it (a missed arrow flies past it and its impact is not the target's;
+    /// a blocked one stops short). `stuck` is where it stopped in a wall or an object before the target (the arrow's sweep,
+    /// 0x007E8C10): the arrow stays there for 3 s, which drawing is not done yet.
+    Arrived {
+        hit: bool,
+        #[allow(dead_code)] // read by the arrow's drawing, paragon-agent's
+        stuck: Option<paragon_script::ArrowStop>,
+    },
 }
 
 /// A clip's sound events (`<stem>.evt`) put into the Bevy clip.
@@ -524,7 +530,7 @@ fn projectile_sounds(
                     voices,
                 });
             }
-            ProjectilePhase::Arrived { hit } => {
+            ProjectilePhase::Arrived { hit, .. } => {
                 let found = flights
                     .0
                     .iter()

@@ -2154,6 +2154,10 @@ impl paragon_script::Data for InstallData<'_> {
         crate::ground::current().map(|g| g.line_of_sight(from, to))
     }
 
+    fn attack_line_of_sight(&self, from: [f32; 3], to: [f32; 3], ignore: u32, feet: [f32; 3]) -> Option<bool> {
+        crate::ground::current().map(|g| g.attack_sight(from, to, ignore, feet))
+    }
+
     fn ground_height(&self, at: [f32; 3]) -> Option<f32> {
         crate::ground::current().map(|g| g.height(at))
     }
@@ -3831,14 +3835,55 @@ struct Shot {
     launch_at: f32,
     seconds: f32,
     launched: bool,
+    /// The row's flight, and the distance the arrow must fly before its static test runs (`arrow_sweep_skip`).
+    flight: Option<paragon_script::Flight>,
+    skip: f32,
+    /// The arrow in flight once launched, the time of its last step, whether it has reached its aim, and where it was
+    /// stopped by a wall or an object (the host draws it stuck there: `ProjectilePhase::Arrived`).
+    arrow: Option<paragon_script::Arrow>,
+    last: f32,
+    arrived: bool,
+    stuck: Option<paragon_script::ArrowStop>,
+    /// A miss's fixed destination (`paragon_script::miss_destination`, 0x007E76D0): the arrow flies straight at it, not at the
+    /// target, and its impact comes where a wall stops it (DAOLib dev/COMBAT.md:177).
+    miss: Option<[f32; 3]>,
+}
+
+/// Stand-in where the shooter has no Prop01 node posed (`CreatureData::prop01` is the arrow's launch, 0x007E80E0): its
+/// height measured from vanilla's sweep watch (DAOLib #229, hurlock archers: the first rays at z 0.92 to 0.95).
+const ARROW_LAUNCH_HEIGHT: f32 = 0.95;
+/// Stand-in where the target has no CrustHook1 posed (`crust_nodes`, the aim's hook, 0x007E6F00): measured the same way
+/// (rays ending at z 1.35 to 1.40 over a human hero's feet).
+const ARROW_AIM_HEIGHT: f32 = 1.4;
+
+/// The aim point of an arrow at a target: its CrustHook1 as the host last posed it (the hook the projectile sets as its aim,
+/// 0x007E6F4A), else its feet plus the stand-in height. None where the target is gone.
+fn arrow_aim_of(world: &World, target: u32) -> Option<[f32; 3]> {
+    world.get(target).map(|o| {
+        o.creature.crust_nodes.iter().find(|(id, _)| *id == 1).map_or(
+            [o.position[0], o.position[1], o.position[2] + ARROW_AIM_HEIGHT],
+            |(_, at)| *at,
+        )
+    })
 }
 
 /// Whether a ranged use sees its target (`Combat::LineOfSight`, 0x0067C750), shared by a ranged attack's approach
 /// (sub-action 15) and a projectile ability's (the same sub-action, its flag 7): a creature target by the eye-to-eye
-/// ray (mask 0x24, creatures not blocking); a placeable by the placeable branch's ray (mask 4, `Ground::placeable_clear`),
+/// ray of the attack's own ends (mask 0x24, creatures not blocking); a placeable by the placeable branch's ray (mask 4, `Ground::placeable_clear`),
 /// from the attacker's eye to its place. Clear where the level has no collision.
-fn shot_sight(ground: Option<&crate::ground::Ground>, world: &World, attacker: u32, target: u32) -> bool {
+fn shot_sight(
+    ground: Option<&crate::ground::Ground>,
+    world: &World,
+    attacker: u32,
+    target: u32,
+    ends: Option<([f32; 3], [f32; 3])>,
+) -> bool {
     ground.is_none_or(|g| match (world.get(attacker), world.get(target)) {
+        // A creature target: the attack's own ray (`paragon_script::attack_sight_ends`), not perception's.
+        (Some(_), Some(t)) if ends.is_some() => {
+            let (from, to) = ends.unwrap_or_default();
+            g.attack_sight(from, to, target, t.position)
+        }
         (Some(a), Some(t)) if t.kind != paragon_script::ObjectType::Creature => g.placeable_clear(
             [a.position[0], a.position[1], a.position[2] + paragon_script::EYE_HEIGHT],
             t.position,
@@ -3942,6 +3987,30 @@ impl Attacking<'_> {
                 && now >= shot.launch_at
             {
                 shot.launched = true;
+                shot.last = now;
+                let speed = shot.flight.map_or(60.0, |f| f.initial);
+                shot.arrow = self.world.0.get(object).map(|o| {
+                    paragon_script::Arrow::new(
+                        o.creature.prop01.unwrap_or([
+                            o.position[0],
+                            o.position[1],
+                            o.position[2] + ARROW_LAUNCH_HEIGHT,
+                        ]),
+                        speed,
+                    )
+                });
+                // A miss (result 3 alone) is retargeted at the release (0x007E822A -> 0x007E76D0): a fixed point past the target.
+                if s.swing.hands[0].result == paragon_script::RESULT_MISS
+                    && let (Some(arrow), Some(aim)) = (shot.arrow, arrow_aim_of(&self.world.0, target))
+                {
+                    let angle = self.world.0.random_below(180) as f32;
+                    let unit = self.world.0.random_below(32768) as f32 / 32767.0;
+                    shot.miss = Some(paragon_script::miss_destination(arrow.at, aim, angle, unit));
+                    // The impact comes when the arrow stops, not at the planned time.
+                    for i in s.impacts.iter_mut() {
+                        i.at = f32::INFINITY;
+                    }
+                }
                 // Projectile Fire spends a real arrow and makes ammunition where the slot is empty.
                 with_functions(self.world, self.install, self.cache, self.talks, |f| {
                     paragon_script::shot_fired(f, object)
@@ -3965,6 +4034,59 @@ impl Attacking<'_> {
                     });
                 }
             }
+            // The arrow's steps (0x007E9170, DAOLib dev/COMBAT.md:152): each frame it re-reads its aim, moves toward it at the
+            // flight's speed and sweeps the step (0x007E8C10, `paragon_script::Arrow::step`); a stop makes the swing's hits BLOCKED
+            // and the impact comes at once, at the hit point. At the planned impact an arrow not yet there finishes its path.
+            if let Some(shot) = s.shot.as_mut()
+                && shot.launched
+                && !shot.arrived
+                && shot.stuck.is_none()
+                && let Some(mut arrow) = shot.arrow
+                && let Some(aim) = shot.miss.or_else(|| arrow_aim_of(&self.world.0, target))
+            {
+                let due = shot.miss.is_none() && s.impacts.first().is_some_and(|i| now >= i.at);
+                let dt = (now - shot.last).max(0.0);
+                shot.last = now;
+                let ground = self.ground;
+                let ray = |a: [f32; 3], b: [f32; 3], m: u32| ground.and_then(|g| g.arrow_ray(a, b, m));
+                // With a miss's target id -1 the original target is not excluded from the sweep (0x007E8CF9).
+                let ignored = if shot.miss.is_some() {
+                    paragon_script::OBJECT_INVALID
+                } else {
+                    target
+                };
+                let (stop, arrived) = match shot.flight.as_ref().filter(|_| !due) {
+                    Some(flight) => arrow.fly(flight, dt, aim, shot.skip, object, ignored, ray),
+                    // At the planned impact (or with no row read) the arrow finishes its path in one step.
+                    None => arrow.step(aim, f32::MAX, shot.skip, object, ignored, ray),
+                };
+                shot.arrow = Some(arrow);
+                shot.arrived = arrived || due;
+                if shot.miss.is_some() {
+                    // The command goes on while the arrow flies; one past 1000 m is removed with no impact (0x007E9630).
+                    s.until = s.until.max(now + 0.1);
+                    if arrived && stop.is_none() {
+                        for i in s.impacts.iter_mut() {
+                            i.done = true;
+                        }
+                    }
+                }
+                if let Some(stop) = stop {
+                    shot.stuck = Some(stop);
+                    // A miss stays a miss (only a non-3 becomes 5); a wall behind it is struck all the same.
+                    if shot.miss.is_none() {
+                        paragon_script::block_arrow(&mut s.swing);
+                    }
+                    for i in s.impacts.iter_mut().filter(|i| !i.done) {
+                        i.at = i.at.min(now);
+                    }
+                    let line = format!(
+                        "{now:.2} s: object {object}'s arrow is stopped at {:?} by {:?}, {:.1} m flown",
+                        stop.point, stop.object, arrow.flown
+                    );
+                    self.say(line);
+                }
+            }
             for i in 0..s.impacts.len() {
                 if s.impacts[i].done || now < s.impacts[i].at {
                     continue;
@@ -3974,14 +4096,15 @@ impl Attacking<'_> {
                 let blow = s.impacts[i]
                     .hand
                     .map_or_else(|| s.swing.clone(), |h| s.swing.of_hand(h));
+                let stuck = s.shot.as_ref().and_then(|shot| shot.stuck);
                 if let Some(shot) = s.shot.as_ref() {
-                    // The arrow's impact is the target's when it struck it (0x007E90B0; a miss flies past).
-                    let hit = blow.hands.first().is_some_and(|h| !matches!(h.result, 0 | 3 | 8));
+                    // The arrow's impact is the target's when it struck it (0x007E90B0; a miss flies past, a block stops short).
+                    let hit = blow.hands.first().is_some_and(|h| !matches!(h.result, 0 | 3 | 5 | 8));
                     self.shots.push(crate::creature_sound::ProjectileSound {
                         shooter: object,
                         target,
                         row: shot.row,
-                        phase: crate::creature_sound::ProjectilePhase::Arrived { hit },
+                        phase: crate::creature_sound::ProjectilePhase::Arrived { hit, stuck },
                     });
                 }
                 paragon_script::attack_impact(&mut self.world.0, object, target, &blow);
@@ -4027,7 +4150,10 @@ impl Attacking<'_> {
             // (`paragon_script::sight_cut`, 0x007A9130), the swing then waiting for a sight until the command's timeout.
             // A creature target: the eye-to-eye ray (mask 0x24, creatures not blocking); a placeable: the placeable
             // branch's ray (mask 4, `Ground::placeable_clear`), from the attacker's eye to its place.
-            let sight = shot_sight(self.ground, &self.world.0, object, target);
+            let ends = with_functions(self.world, self.install, self.cache, self.talks, |f| {
+                paragon_script::attack_sight_ends(f, object, target)
+            });
+            let sight = shot_sight(self.ground, &self.world.0, object, target, ends);
             let stop = range - state.cut;
             let within = with_functions(self.world, self.install, self.cache, self.talks, |f| {
                 paragon_script::in_ranged_reach(f, object, target, stop)
@@ -4248,12 +4374,15 @@ impl Attacking<'_> {
             .and_then(|e| e[2])
             .unwrap_or(fire_clip * IMPACT_AT);
         // The projectile's flight (prj_base's, the weapon's projectile) from the launch to the blow.
-        let (flight, row) = with_functions(self.world, self.install, self.cache, self.talks, |f| {
-            (
-                paragon_script::ranged_flight_seconds(f, object, target),
-                paragon_script::ranged_projectile(f, object),
-            )
-        });
+        let (flight, row, arrow_flight, arrow_skip) =
+            with_functions(self.world, self.install, self.cache, self.talks, |f| {
+                (
+                    paragon_script::ranged_flight_seconds(f, object, target),
+                    paragon_script::ranged_projectile(f, object),
+                    paragon_script::ranged_flight(f, object),
+                    paragon_script::arrow_sweep_skip(paragon_script::per_space(f, object)),
+                )
+            });
         // What follows the aim: its loop through the wait, Fire, and Fire's Withdraw, the loop and the Withdraw each a
         // clip's TransitionTo (the animation set's, at 3.0), Fire the step's own play.
         let mut steps = Vec::new();
@@ -4293,6 +4422,13 @@ impl Attacking<'_> {
                     launch_at: fire_at + launched,
                     seconds: flight,
                     launched: false,
+                    flight: arrow_flight,
+                    skip: arrow_skip,
+                    arrow: None,
+                    last: 0.0,
+                    arrived: false,
+                    stuck: None,
+                    miss: None,
                 }),
             });
         }
@@ -4883,9 +5019,10 @@ impl Abilities<'_> {
             // cut would reach both spaces, as a ranged attack's approach is (`paragon_script::ranged_arrival`).
             let stop = reach - state.cut;
             let within = here.truncate().distance(there.truncate()) <= stop;
+            let ends = self.with(|f| paragon_script::attack_sight_ends(f, object, state.target));
             let sees = state.row.projectile == 0
                 || state.target == paragon_script::OBJECT_INVALID
-                || shot_sight(self.ground, &self.world.0, object, state.target);
+                || shot_sight(self.ground, &self.world.0, object, state.target, ends);
             let spaces = self.with(|f| paragon_script::ranged_spaces(f, object, state.target));
             let (arrived, cut, gave_up) = paragon_script::ranged_arrival(within, sees, stop, spaces, state.cut);
             state.cut = cut;
@@ -5343,7 +5480,7 @@ fn use_abilities(
                 shooter: p.caster,
                 target: p.target,
                 row: p.row,
-                phase: crate::creature_sound::ProjectilePhase::Arrived { hit: true },
+                phase: crate::creature_sound::ProjectilePhase::Arrived { hit: true, stuck: None },
             });
             if !drawn_as_model {
                 at.scale = Vec3::ZERO;
@@ -5507,11 +5644,12 @@ fn test_move(mut world: ResMut<ScriptWorld>, time: Res<Time>, mut done: Local<bo
 fn places_to_world(
     mut world: ResMut<ScriptWorld>,
     mut creatures: Query<(Entity, &ScriptObject, &mut Transform, Option<&mut crate::level::Walker>)>,
-    (children, hooks, globals, roots): (
+    (children, hooks, globals, roots, names): (
         Query<&Children>,
         Query<&crate::vfx::CrustHook>,
         Query<&GlobalTransform>,
         Query<&GlobalTransform, With<crate::level::LevelRoot>>,
+        Query<&Name>,
     ),
 ) {
     let to_level = roots
@@ -5540,6 +5678,15 @@ fn places_to_world(
                 Some((i32::from(hook.0), to_level.transform_point3(node).to_array()))
             })
             .collect();
+        // Its node `head`'s height above the model's own z (the attack's sight ends, 0x0067C750 via slot 0x1B0).
+        o.creature.head = children
+            .iter_descendants(entity)
+            .find(|e| names.get(*e).is_ok_and(|n| n.as_str().eq_ignore_ascii_case("head")))
+            .and_then(|e| globals.get(e).ok())
+            .map(|g| to_level.transform_point3(g.translation()).z - at.translation.z);
+        // Its node Prop01, where a plain ranged attack's arrow is held (`crate::vfx::hold_point`, crust 0).
+        o.creature.prop01 =
+            crate::vfx::hold_point(entity, 0, &children, &hooks, &names, &globals, to_level).map(|p| p.to_array());
     }
 }
 

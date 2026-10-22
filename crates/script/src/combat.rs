@@ -266,6 +266,12 @@ pub struct CreatureData {
     /// the host last placed them. The host writes them as it writes the creature's place; the melee rings 1 to 9
     /// are centred on them (melee_ring.rs, DAOLib dev/TURN_BASED.md).
     pub crust_nodes: Vec<(i32, [f32; 3])>,
+    /// Where its model's node `Prop01` (the right hand) is, in the game's space, as the host last posed it: where a plain
+    /// ranged attack's arrow is held and leaves from (0x007E80E0, DAOLib dev/COMBAT.md:149); none where it has no such node.
+    pub prop01: Option<[f32; 3]>,
+    /// How far its model's node `head` is above the model's own z, as the host last posed it (slot 0x1B0, 0x006A1A30 with 1;
+    /// the attack's sight test raises each end by it, 0x0067C750); none with no model or no such node (then 1.75 m).
+    pub head: Option<f32>,
     /// Whether each one perceived was hostile when last announced (APPEAR) (perception.rs).
     pub announced: HashMap<u32, bool>,
     /// Those perceived whose hostility a change of group or of group hostility may have changed,

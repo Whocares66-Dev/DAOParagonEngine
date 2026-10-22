@@ -50,6 +50,13 @@ pub trait Data {
     fn line_of_sight(&self, _from: [f32; 3], _to: [f32; 3]) -> Option<bool> {
         None
     }
+    /// The attack's sight test (`Combat::LineOfSight`, 0x0067C750 over 0x0067C610 and 0x0067C3F0): the closest hit under mask 0x24
+    /// between two points as given (the ends already raised, see `attack_sight_ends`) blocks, unless it is a placeable that is
+    /// the `ignore` object or does not block sight (doors and base type 8, 0x0067A670), or lies within 0.1 m of `feet` (the
+    /// target's unraised place). None where the host has no collision.
+    fn attack_line_of_sight(&self, _from: [f32; 3], _to: [f32; 3], _ignore: u32, _feet: [f32; 3]) -> Option<bool> {
+        None
+    }
     fn ground_height(&self, _at: [f32; 3]) -> Option<f32> {
         None
     }

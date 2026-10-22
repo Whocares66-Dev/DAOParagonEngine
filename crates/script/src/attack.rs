@@ -43,6 +43,182 @@ pub const RANGED_CAP: f32 = 60.0;
 /// m2da_base's number of apr_base (the scripts' `TABLE_APPEARANCE`).
 const TABLE_APPEARANCE: i32 = 2;
 
+/// script.ldf's `COMBAT_RESULT_BLOCKED`: the only writer is an arrow's sweep (0x007E94AB).
+pub const RESULT_BLOCKED: i32 = 5;
+
+/// The mask of an arrow's or bolt's static ray (0x007E8C10, DAOLib dev/COMBAT.md, "An arrow's flight, and where BLOCKED
+/// comes from"): Placeables 0x4, StaticGeometry 0x20, or 0x1000. prj_base rows 1 and 3 have StaticCollisions 1 and
+/// DynamicCollisions 0, so no other test runs.
+pub const ARROW_MASK: u32 = 0x1024;
+
+/// What an arrow's ray met under [`ARROW_MASK`], as the classifier (0x00648B70) splits it: a wall (static geometry), or an
+/// object (a placeable shape with an actor id).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Struck {
+    Wall,
+    Object(u32),
+}
+
+/// Where an arrow stopped, the game's coordinates, and what it stuck in: the host draws it there for `ImpactTimeout` (3 s).
+/// `object` is none for a wall: the engine's wall hit writes no id (a defect, see [`block_arrow`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ArrowStop {
+    pub point: [f32; 3],
+    pub object: Option<u32>,
+}
+
+/// The seam for shields: whether a thing the ray met stops the arrow. The engine's rule (0x007E8CF9, 0x007E8D01): a wall
+/// does; an object does when its id is neither the target's nor the shooter's. What makes a vanilla shield hittable is
+/// UNREAD: every shield's `.phy` is a lone GOB with no shapes and a body's capsules are outside the mask (COMBAT.md). The
+/// leads: whether a held item's `CrustHook1` enters the wearer's crust map (0x00562E00, 0x00544CB0), moving the arrow's aim
+/// from the chest to the shield; and who calls `PhysicsActor` slots 22 to 24 (0x0081E5F0), which rewrite a shape's mask.
+/// Whatever the answer is, it lands here (the aim point) and in the host's classification of what the ray met.
+pub fn arrow_stopped_by(struck: Struck, shooter: u32, target: u32) -> bool {
+    match struck {
+        Struck::Wall => true,
+        Struck::Object(id) => id != target && id != shooter,
+    }
+}
+
+/// The distance an arrow must have flown before its static test runs (0x007E6A10, DAOLib dev/COMBAT.md:154): the caster's
+/// apr_base `PerSpace` plus 1.2 m (the double at 0xAFEBC0), a distance along the path.
+pub fn arrow_sweep_skip(per_space: f32) -> f32 {
+    per_space + 1.2
+}
+
+/// An arrow in flight, one step per update (0x007E9170, COMBAT.md:152): the aim is re-read each step, the arrow moves toward it
+/// by up to speed x dt, and the step's old to new position is swept, once the distance flown before the step has reached the
+/// skip. A homing polyline, not one chord.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Arrow {
+    pub at: [f32; 3],
+    /// The distance flown (+0x468), added after a step's sweep.
+    pub flown: f32,
+    /// Its speed: prj_base's InitialSpeed at first, then each update `Flight::step` (CProjectile Update 0x007E9170, DAOLib
+    /// dev/EFFECTS.md), the one flight model of the ability projectiles too.
+    pub speed: f32,
+}
+
+impl Arrow {
+    pub fn new(at: [f32; 3], speed: f32) -> Self {
+        Self { at, flown: 0.0, speed }
+    }
+
+    /// One update of `dt` seconds: the speed first, then the step ([`Arrow::step`]) by speed x dt.
+    pub fn fly(
+        &mut self,
+        flight: &crate::ability::Flight,
+        dt: f32,
+        aim: [f32; 3],
+        skip: f32,
+        shooter: u32,
+        target: u32,
+        ray: impl FnOnce([f32; 3], [f32; 3], u32) -> Option<([f32; 3], Struck)>,
+    ) -> (Option<ArrowStop>, bool) {
+        self.speed = flight.step(self.speed, dt);
+        self.step(aim, self.speed * dt, skip, shooter, target, ray)
+    }
+
+    /// One step toward `aim` by at most `reach` metres; `ray(from, to, mask)` is the host's closest-shape ray. Answers where
+    /// it stopped and what it stuck in when the step met a wall or an object that counts ([`arrow_stopped_by`]); the arrow
+    /// then lies at the hit point. Also true when it has reached the aim (the second answer).
+    pub fn step(
+        &mut self,
+        aim: [f32; 3],
+        reach: f32,
+        skip: f32,
+        shooter: u32,
+        target: u32,
+        ray: impl FnOnce([f32; 3], [f32; 3], u32) -> Option<([f32; 3], Struck)>,
+    ) -> (Option<ArrowStop>, bool) {
+        let d: [f32; 3] = std::array::from_fn(|i| aim[i] - self.at[i]);
+        let length = d.iter().map(|v| v * v).sum::<f32>().sqrt();
+        let (to, moved, arrived) = if length <= reach {
+            (aim, length, true)
+        } else {
+            (
+                std::array::from_fn(|i| self.at[i] + d[i] / length * reach),
+                reach,
+                false,
+            )
+        };
+        let swept = if self.flown >= skip && moved > 0.0 {
+            ray(self.at, to, ARROW_MASK).filter(|(_, struck)| arrow_stopped_by(*struck, shooter, target))
+        } else {
+            None
+        };
+        if let Some((point, struck)) = swept {
+            self.at = point;
+            return (
+                Some(ArrowStop {
+                    point,
+                    object: match struck {
+                        Struck::Wall => None,
+                        Struck::Object(id) => Some(id),
+                    },
+                }),
+                false,
+            );
+        }
+        self.at = to;
+        self.flown += moved;
+        // The engine's 1000 m cap on a flight (EFFECTS.md, CProjectile Update 0x007E9170) ends it as an arrival.
+        (None, arrived || self.flown >= 1000.0)
+    }
+}
+
+/// Where a missed arrow flies (0x007E76D0, called once at the release for a result of 3 alone; DAOLib dev/COMBAT.md:177):
+/// `p` is the arrow's place, `a` the usual aim (the crust hook, else the feet). The offset is perpendicular to d = a - p, at the
+/// angle -`angle_degrees` (rand() % 180) about d [I: which half circle], its length max(`unit` x min(|d| / 10, 1), 0.2) m with
+/// `unit` the rand() / 32767. The destination is p + normalize(a + offset - p) x 1000: a fixed point, never re-aimed.
+pub fn miss_destination(p: [f32; 3], a: [f32; 3], angle_degrees: f32, unit: f32) -> [f32; 3] {
+    let cross = |u: [f32; 3], v: [f32; 3]| {
+        [
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ]
+    };
+    let norm = |v: [f32; 3]| v.iter().map(|x| x * x).sum::<f32>().sqrt();
+    let unit_of = |v: [f32; 3]| {
+        let n = norm(v);
+        if n > 0.0 {
+            [v[0] / n, v[1] / n, v[2] / n]
+        } else {
+            [0.0, 0.0, 1.0]
+        }
+    };
+    let d: [f32; 3] = std::array::from_fn(|i| a[i] - p[i]);
+    let length = norm(d);
+    let dir = unit_of(d);
+    let mut across = cross(dir, [0.0, 0.0, 1.0]);
+    if norm(across) < 1e-6 {
+        across = cross(dir, [1.0, 0.0, 0.0]);
+    }
+    let u = unit_of(across);
+    let v = cross(dir, u);
+    let size = (unit * (length / 10.0).min(1.0)).max(0.2);
+    let angle = -angle_degrees.to_radians();
+    let aim: [f32; 3] = std::array::from_fn(|i| a[i] + size * (angle.cos() * u[i] + angle.sin() * v[i]));
+    let to = unit_of(std::array::from_fn(|i| aim[i] - p[i]));
+    std::array::from_fn(|i| p[i] + to[i] * 1000.0)
+}
+
+/// A stop applied to the swing the arrow carries (0x007E94AB): each hand's result becomes BLOCKED unless it is a miss (3); a
+/// roll of 0 (no attack with that hand) stays 0. So only a would-be hit turns BLOCKED, and the scripts then turn it into a
+/// miss with the floating "Blocked" (combat_h.nss:1062-1079). No facing or stance test exists.
+/// Deliberate departure: the engine's wall hit writes no id, so the projectile's target becomes the float bits of the
+/// step's length; here a wall strikes no object (`ArrowStop::object` none) and the target is kept.
+pub fn block_arrow(swing: &mut Swing) {
+    for h in swing
+        .hands
+        .iter_mut()
+        .filter(|h| h.result != 0 && h.result != RESULT_MISS)
+    {
+        h.result = RESULT_BLOCKED;
+    }
+}
+
 /// How many impact effects an attacker keeps for `GetAttackImpactDamageEffect` (the engine's
 /// store, `0x007C3840`, is not read for its size): a swing's two and some to spare.
 const KEPT_EFFECTS: usize = 8;
@@ -178,6 +354,12 @@ pub fn ranged_flight_seconds(f: &Functions<'_>, attacker: u32, target: u32) -> f
     f.weapon_projectile(attacker)
         .and_then(|row| f.data.and_then(|data| crate::ability::Flight::read(data, row)))
         .map_or(0.0, |flight| flight.seconds_to(d))
+}
+
+/// The prj_base `Flight` of a ranged attacker's projectile: none without a projectile row or tables.
+pub fn ranged_flight(f: &Functions<'_>, attacker: u32) -> Option<crate::ability::Flight> {
+    f.weapon_projectile(attacker)
+        .and_then(|row| f.data.and_then(|data| crate::ability::Flight::read(data, row)))
 }
 
 /// The prj_base row of the projectile a creature's ranged attack shoots: bitm_base's `Projectile` of the ammunition
@@ -320,6 +502,44 @@ pub fn attack_pending(f: &mut Functions<'_>, attacker: u32, target: u32, ranged:
     Ok(swing)
 }
 
+/// A creature's head height where it has no model or no `head` node (0x00B0F44C).
+pub const DEFAULT_HEAD: f32 = 1.75;
+
+/// The ends of the attack's sight ray at a creature target (`Combat::LineOfSight`, 0x0067C750; DAOLib dev/COMBAT.md, the attack's
+/// sight test; read by lib-agent-2): not perception's feet + 1.8 m both ends. The start is the attacker's place moved sideways
+/// along normalize(dir x up) (its right, up being +z [I]) by 0.35 m for a bow or crossbow (bitm `Type` 6) or 0.5 m for a staff
+/// (5), the offset of 0x007C3680, which only a combat-record state (the gate 0x007C34C0) allows: here assumed to hold, as an
+/// attack happens in combat [I]. Each end is raised by its creature's head height (`CreatureData::head`, 1.75 m without).
+/// The end is the target's place plus its head height. None for a target that is not a creature (the placeable branch's).
+pub fn attack_sight_ends(f: &Functions<'_>, attacker: u32, target: u32) -> Option<([f32; 3], [f32; 3])> {
+    let (a, t) = (f.world.get(attacker)?, f.world.get(target)?);
+    if t.kind != crate::world::ObjectType::Creature {
+        return None;
+    }
+    let d: [f32; 3] = std::array::from_fn(|i| t.position[i] - a.position[i]);
+    // dir x up = (dy, -dx, 0), normalized with dir.
+    let length = d.iter().map(|v| v * v).sum::<f32>().sqrt();
+    let right = if length > 0.0 {
+        [d[1] / length, -d[0] / length]
+    } else {
+        [0.0, 0.0]
+    };
+    let shift = match f.main_hand_type(attacker) {
+        Some(6) => 0.35,
+        Some(5) => 0.5,
+        _ => 0.0,
+    };
+    let head = |o: &crate::world::Object| o.creature.head.unwrap_or(DEFAULT_HEAD);
+    Some((
+        [
+            a.position[0] + right[0] * shift,
+            a.position[1] + right[1] * shift,
+            a.position[2] + head(a),
+        ],
+        [t.position[0], t.position[1], t.position[2] + head(t)],
+    ))
+}
+
 /// The swing's first-run tests after the target is found: striking reach, then the elevation (at most 60 degrees from the
 /// attacker's position to the target's slot 29 point; the angle's arithmetic is [I]), then the line of sight eye to eye
 /// (`Data::line_of_sight`, `CCArea::LineOfSight` 0x0067C3F0; seen where the host has no collision).
@@ -338,6 +558,14 @@ fn swing_may_strike(f: &Functions<'_>, attacker: u32, target: u32) -> bool {
     let flat = (point[0] - a.position[0]).hypot(point[1] - a.position[1]);
     if (point[2] - a.position[2]).abs().atan2(flat).to_degrees() > MOST_ELEVATION {
         return false;
+    }
+    // The attack's own sight test (0x0067C750), not perception's eye-to-eye ray: for a creature target its ends and rule
+    // (`attack_sight_ends`, `Data::attack_line_of_sight`); a placeable's is the host's ray as before.
+    if let Some((from, to)) = attack_sight_ends(f, attacker, target) {
+        return f
+            .data
+            .and_then(|d| d.attack_line_of_sight(from, to, target, t.position))
+            .unwrap_or(true);
     }
     let eye = |p: [f32; 3]| [p[0], p[1], p[2] + crate::perception::EYE_HEIGHT];
     f.data
@@ -701,6 +929,103 @@ mod tests {
         attack_pending(&mut f, attacker, target, false)
     }
 
+    fn swing_of(result: i32) -> Swing {
+        Swing {
+            hands: [
+                Hand {
+                    result,
+                    target: 2,
+                    effect: 7,
+                },
+                Hand::default(),
+            ],
+            ..Swing::default()
+        }
+    }
+
+    #[test]
+    fn an_arrow_is_blocked_by_a_wall_but_a_miss_stays() {
+        let mut arrow = Arrow::new([0.0; 3], 60.0);
+        arrow.flown = 2.0;
+        let (stop, _) = arrow.step([10.0, 0.0, 0.0], 5.0, arrow_sweep_skip(0.4), 1, 2, |_, _, mask| {
+            assert_eq!(mask, 0x1024);
+            Some(([3.0, 0.0, 0.0], Struck::Wall))
+        });
+        assert_eq!(stop.unwrap().object, None);
+        assert_eq!(arrow.at, [3.0, 0.0, 0.0]);
+        let mut hit = swing_of(1);
+        block_arrow(&mut hit);
+        assert_eq!(hit.hands[0].result, RESULT_BLOCKED);
+        let mut miss = swing_of(RESULT_MISS);
+        block_arrow(&mut miss);
+        assert_eq!(miss.hands[0].result, RESULT_MISS);
+        let mut none = swing_of(0);
+        block_arrow(&mut none);
+        assert_eq!(none.hands[0].result, 0);
+    }
+
+    #[test]
+    fn the_caster_and_the_target_never_block_and_the_start_is_skipped() {
+        for id in [1, 2] {
+            let mut arrow = Arrow::new([0.0; 3], 60.0);
+            arrow.flown = 5.0;
+            let (stop, _) = arrow.step([10.0, 0.0, 0.0], 1.0, 1.6, 1, 2, |_, _, _| {
+                Some(([5.0; 3], Struck::Object(id)))
+            });
+            assert_eq!(stop, None);
+            assert_eq!(arrow.flown, 6.0);
+        }
+        // Another object blocks and is the one struck.
+        let mut arrow = Arrow::new([0.0; 3], 60.0);
+        arrow.flown = 5.0;
+        let (stop, _) = arrow.step([10.0, 0.0, 0.0], 1.0, 1.6, 1, 2, |_, _, _| {
+            Some(([0.5; 3], Struck::Object(9)))
+        });
+        assert_eq!(stop.unwrap().object, Some(9));
+        // Under the skip nothing is swept at all (the ray is never asked), and the distance flown grows.
+        let mut arrow = Arrow::new([0.0; 3], 60.0);
+        let (stop, arrived) = arrow.step([1.0, 0.0, 0.0], 5.0, 1.6, 1, 2, |_, _, _| panic!("swept"));
+        assert_eq!((stop, arrived, arrow.flown), (None, true, 1.0));
+    }
+
+    #[test]
+    fn a_miss_flies_straight_past_the_target_and_is_removed_at_1000_m() {
+        let p = [0.0, 0.0, 1.0];
+        let a = [10.0, 0.0, 1.0];
+        let dest = miss_destination(p, a, 90.0, 0.5);
+        let length = (0..3).map(|i| (dest[i] - p[i]).powi(2)).sum::<f32>().sqrt();
+        assert!((length - 1000.0).abs() < 0.01);
+        // At 10 m the offset is 0.5 m: the line passes the aim within 0.5 m but not through it.
+        let along = (a[0] - p[0]) / (dest[0] - p[0]);
+        let off = (0..3)
+            .map(|i| (p[i] + (dest[i] - p[i]) * along - a[i]).powi(2))
+            .sum::<f32>()
+            .sqrt();
+        assert!((off - 0.5).abs() < 0.01, "{off}");
+        // It flies on to the fixed point with no wall in the way: never stopped, arrived only at the 1000 m cap.
+        let mut arrow = Arrow::new(p, 60.0);
+        let mut stops = 0;
+        let mut done = false;
+        for _ in 0..40 {
+            let (stop, arrived) = arrow.step(dest, 60.0, 1.6, 1, 2, |_, _, _| None);
+            stops += usize::from(stop.is_some());
+            if arrived {
+                done = true;
+                break;
+            }
+        }
+        assert!(done && stops == 0 && arrow.flown >= 1000.0 - 0.01);
+        // A wall behind the target stops it; the swing is not made BLOCKED by it (the host leaves a miss alone: result 3 stays).
+        let mut arrow = Arrow::new(p, 60.0);
+        arrow.flown = 5.0;
+        let (stop, _) = arrow.step(dest, 60.0, 1.6, 1, 2, |_, _, _| Some(([20.0, 0.0, 1.0], Struck::Wall)));
+        assert!(stop.is_some());
+        let mut miss = swing_of(RESULT_MISS);
+        // block_arrow is not applied to a miss by the host; and if it were, a miss stays a miss.
+        block_arrow(&mut miss);
+        assert_eq!(miss.hands[0].result, RESULT_MISS);
+    }
+
     #[test]
     fn pending_reads_back_the_results() {
         let (mut world, mut scripts, attacker, target) = fight(1, RESULT_MISS);
@@ -891,6 +1216,10 @@ mod tests {
                 None
             }
             fn line_of_sight(&self, _: [f32; 3], _: [f32; 3]) -> Option<bool> {
+                Some(self.0)
+            }
+            // The swing's first run asks the attack's own sight test at a creature (0x0067C750).
+            fn attack_line_of_sight(&self, _: [f32; 3], _: [f32; 3], _: u32, _: [f32; 3]) -> Option<bool> {
                 Some(self.0)
             }
         }
