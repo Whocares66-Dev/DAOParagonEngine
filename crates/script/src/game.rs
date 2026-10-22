@@ -19,6 +19,10 @@ pub trait Data {
     fn plot(&self, _plot: &str) -> Option<std::sync::Arc<crate::plots::PlotData>> {
         None
     }
+    /// Whether the module has an area of this tag (an `.are` of the install); none where the host cannot say.
+    fn area_known(&self, _tag: &str) -> Option<bool> {
+        None
+    }
     /// A placeable's state controller row for a state (placeable_types' StateController table, by
     /// the placeable's appearance): Action0, Success0, Success0a, Action1, Success1, Success1a,
     /// BlockVis.

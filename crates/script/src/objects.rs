@@ -932,7 +932,12 @@ impl Functions<'_> {
                 // DoAreaTransition: kept for the host, which loads the area and places the party.
                 let area = m.pop_string()?;
                 let waypoint = m.pop_string()?;
-                let ok = !area.is_empty();
+                // CCModule::ForScript_DoAreaTransition (0x00600A40) looks the tag up in the module's areas (map +0x2D0,
+                // then each area list +0x300) and returns false at 0x00600B66 for a tag none has: no request, no
+                // loading mode, the waypoint never read; command 745's wrapper (0x0065F5F0) answers the script 0
+                // (DAOLib dev/LOAD_EVENTS.md:207, lib-agent-2). The bhm200 stair's "none" ends here.
+                let known = self.data.and_then(|d| d.area_known(&area)).unwrap_or(true);
+                let ok = !area.is_empty() && known;
                 if ok {
                     self.world.area_transition = Some((area.to_string(), waypoint.to_string()));
                 }

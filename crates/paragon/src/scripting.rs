@@ -433,7 +433,7 @@ pub struct Performer {
     /// Its attack command under way (S5, `Attacking::carry_out`).
     attack: Option<AttackState>,
     /// The placeable a use-object command walks to, used when the walk ends.
-    using: Option<u32>,
+    using: Option<(u32, Vec2)>,
     /// The one a start-conversation command walks to, and the dialog named, spoken to when the
     /// walk ends.
     talking: Option<(u32, String)>,
@@ -2109,6 +2109,12 @@ impl paragon_script::Data for InstallData<'_> {
         crate::anim::read_clip(self.install, &file).ok().map(|clip| clip.length)
     }
 
+    /// Whether the module has an area of this tag (command 745's check, 0x00600A40). The engine's area map is keyed by the
+    /// area's tag; here a `<tag>.are` resource stands for it, the tag taken as the resref (inferred, #169).
+    fn area_known(&self, tag: &str) -> Option<bool> {
+        Some(self.install.read(&format!("{tag}.are")).is_ok())
+    }
+
     /// A placeable state controller's row: placeable_types' StateController names the table
     /// (statecnt_door, ...), read by its file as the exe reads it by name.
     fn placeable_state(&self, appearance: i32, state: i32) -> Option<[i32; 7]> {
@@ -2875,13 +2881,29 @@ pub(crate) fn carry_out(
             }
             performer.moving = false;
             performer.goal = None;
-            if let Some(target) = performer.using.take() {
-                use_placeable(&mut world, &install.0, &mut cache, talks.as_deref(), target, object.0);
+            // A use's walk ended: ApproachMelee (0x007AA560) is done only on arrival (the spot within 0.05 m, or slot 33's
+            // test, 0x0074D0A0: within 1.0 of the placeable's centre, or no farther from it than the spot is); a walk
+            // that stops short (a path to the nearest point of an unreachable place: the answer 1 with a path that
+            // stops short, DAOLib dev/PATHFINDING.md section 8) leaves the user standing, and the move update's stuck
+            // counter ends the command with -4, INVALID_PATH (dev/PLACEABLES.md (c); dev/TURN_BASED.md "When the approach
+            // would not arrive"), with no use sent. The counter's 1 s of standing is not waited out here.
+            let mut status = SUCCESSFUL;
+            if let Some((target, spot)) = performer.using.take() {
+                let here = at.translation.truncate();
+                let centre = world.0.get(target).map(|o| Vec2::new(o.position[0], o.position[1]));
+                let arrived = centre.is_none_or(|c| {
+                    here.distance(c) <= 1.0 || here.distance(c) <= spot.distance(c) || here.distance(spot) < 0.05
+                });
+                if arrived {
+                    use_placeable(&mut world, &install.0, &mut cache, talks.as_deref(), target, object.0);
+                } else {
+                    status = -4;
+                }
             }
             if let Some((target, file)) = performer.talking.take() {
                 speak_to(&mut world.0, target, object.0, file);
             }
-            world.0.complete(object.0, SUCCESSFUL);
+            world.0.complete(object.0, status);
             trace_lines.push(format!("{now:.2} s: object {} arrives", object.0));
             if trace {
                 info!("{now:.2} s: object {} arrives", object.0);
@@ -3273,7 +3295,7 @@ pub(crate) fn carry_out(
                     walker.path = path;
                     walker.next = 1;
                     performer.moving = true;
-                    performer.using = Some(target);
+                    performer.using = Some((target, spot));
                     if let Some((walk, rate)) = performer.walk {
                         transitions.play(&mut player, walk, MOVE_BLEND).repeat().set_speed(rate);
                     }

@@ -178,18 +178,39 @@ fn placeable_patches(
     placeables: Query<&ScriptObject, With<crate::interact::Usable>>,
     mut stamped: Local<HashMap<u32, (i32, Vec2, Vec2)>>,
     mut files: Local<HashMap<i32, Option<Arc<Vec<daolib_sys::WalkPatch>>>>>,
+    mut appearances: Local<HashMap<u32, i32>>,
 ) {
     let Some(mut grid) = grid else { return };
     if grid.is_added() {
         stamped.clear();
+        appearances.clear();
     }
     let mut changed = 0;
     let walkable_before = grid.0.walkable_count();
     for object in &placeables {
-        let Some(o) = world.0.get(object.0) else { continue };
+        let Some(o) = world.0.get(object.0) else {
+            // A destroyed placeable (DestroyObject: the bhm700 brick wall the cannon breaks) leaves no patch on the
+            // grid: DestroyObject -> event 0xB (0x00698A50) -> CCPlaceable +0xFC (0x00750A60), which takes the current
+            // state's patch out (0x0074DBA0 with remove = 1, at 0x00750AB9) before the area's remove (DAOLib
+            // dev/PLACEABLES.md:216). Taken here once the object is gone from the world, the stamp we kept being
+            // the state it had. The guards (+0x6D8 bit 0 with +0x638 != 1; health <= 0 with 0x0074D1B0) and the
+            // event's +0x2BC test are unread and not modelled; a state past the patch count, or with no patch,
+            // does nothing, as there.
+            if let Some((old, old_at, old_facing)) = stamped.remove(&object.0)
+                && let Some(patches) = appearances
+                    .remove(&object.0)
+                    .and_then(|a| files.get(&a).cloned().flatten())
+                && let Some(patch) = usize::try_from(old).ok().and_then(|i| patches.get(i))
+            {
+                grid.0.unstamp(object.0, patch, old_at, old_facing);
+                changed += 1;
+            }
+            continue;
+        };
         if o.appearance <= 0 {
             continue;
         }
+        appearances.insert(object.0, o.appearance);
         let state = o.state.get(paragon_script::PLACEABLE_STATE).copied().unwrap_or(0);
         let before = stamped.get(&object.0).copied();
         let at = Vec2::new(o.position[0], o.position[1]);
