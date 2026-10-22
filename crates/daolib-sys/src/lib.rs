@@ -740,6 +740,7 @@ pub mod ffi {
             capacity: usize,
         ) -> i32;
         pub fn dl_gda_column_hash(name: *const c_char) -> u32;
+        pub fn dl_effect_type_name(kind: i32) -> *const c_char;
         pub fn dl_table_rows(index: *const Index, table: *const c_char, ids: *mut i32, capacity: usize) -> i64;
         pub fn dl_worksheet_rows(index: *const Index, worksheet: i32, ids: *mut i32, capacity: usize) -> i64;
         pub fn dl_worksheet_columns(index: *const Index, worksheet: i32, hashes: *mut u32, capacity: usize) -> i64;
@@ -2486,6 +2487,12 @@ impl Index {
 /// case as UTF-16LE, what a table stores and the scripts' `HASH_*` constants give.
 pub fn gda_column_hash(name: &str) -> u32 {
     c_text(name).map_or(0, |n| unsafe { ffi::dl_gda_column_hash(n.as_ptr()) })
+}
+
+/// An effect type's script constant, "EFFECT_TYPE_STUN" (DAOLib's generated ScriptConstants.h, from script.ldf and
+/// effect_constants_h.nss, as Eluvian names them); none for a type no constant names.
+pub fn effect_type_name(kind: i32) -> Option<String> {
+    Some(text(unsafe { ffi::dl_effect_type_name(kind) })).filter(|n| !n.is_empty())
 }
 
 impl Index {

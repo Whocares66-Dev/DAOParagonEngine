@@ -306,6 +306,14 @@ TOOLS = {
         "An object in full by tag or id (the hero with neither): state, locals, properties, abilities.",
         {"tag": "string", "id": "number"},
     ),
+    "paragon_snapshot": (
+        forward("paragon/snapshot"),
+        "One frame's state in Eluvian's snapshot schema (eluvian/snapshot 1), for its snapshot_diff against the "
+        "game's: area, mode, paused, gameTime (the world clock a save keeps, seconds), every creature of the area "
+        "keyed tag|template#k, the party and the one controlled. plots [name] adds their flags, vars [{object, name, "
+        "type}] locals, file a path to write it to as well.",
+        {"plots": "array", "vars": "array", "file": "string"},
+    ),
     "paragon_chargen": (
         forward("paragon/chargen"),
         "Make the hero as character creation does: race (1 dwarf, 2 elf, 3 human), gender (1, 2), class (1 "

@@ -49,6 +49,7 @@
 #include "dao/core/Savegame.h"
 #include "dao/core/SaveMeta.h"
 #include "dao/core/Stage.h"
+#include "dao/generated/ScriptConstants.h"
 
 #include <Windows.h>
 
@@ -3936,6 +3937,13 @@ extern "C"
     uint32_t dl_gda_column_hash(const char *name)
     {
         return core::GdaColumnHash(name);
+    }
+
+    const char *dl_effect_type_name(int32_t type)
+    {
+        // A name is a literal of the generated header, so its view ends in a NUL.
+        const auto name = dao::script::Name(static_cast<dao::script::EffectType>(type));
+        return name.empty() ? "" : name.data();
     }
 
     int64_t dl_worksheet_rows(const dl_index *index, int32_t worksheet, int32_t *ids, size_t capacity)

@@ -47,6 +47,7 @@ impl Plugin for ParagonRemotePlugin {
             .with_method_main("paragon/stamps", stamps)
             .with_method_main("paragon/chargen", chargen)
             .with_method_main("paragon/object", object)
+            .with_method_main("paragon/snapshot", snapshot)
             .with_method_main("paragon/use", use_placeable)
             // sf-valor: debug switches for driving a fight past what a test needs to see.
             .with_method_main("paragon/immortal", immortal)
@@ -1312,6 +1313,229 @@ fn object_json(world: &World, id: u32) -> Value {
         "item": o.item.as_ref().map(|i| json!({ "owner": i.owner, "baseItem": i.base_item, "material": i.material, "stack": i.stack })),
         "areaTransition": script.area_transition,
     })
+}
+
+/// The game mode as Eluvian's snapshot names it (its ModeName over the engine's GameMode, which the scripts' GM_*
+/// number the same).
+fn mode_name(mode: i32) -> &'static str {
+    match mode {
+        0 => "explore",
+        1 => "combat",
+        2 => "dead",
+        3 => "gui",
+        4 => "dialog",
+        5 => "cutscene",
+        6 => "flycam",
+        7 => "fixed",
+        8 => "pregame",
+        9 => "loading",
+        10 => "movie",
+        11 => "chargen",
+        12 => "partypicker",
+        m if m < 0 => "none",
+        _ => "unknown",
+    }
+}
+
+/// One frame's state in Eluvian's snapshot schema ("eluvian/snapshot 1", DAOEluvianMCP #167, its src/game/Snapshot.cpp
+/// read field by field), for its snapshot_diff to compare with the game's at the same moment of the same save. Every
+/// creature of the hero's area, inactive ones too, keyed `tag|template#k`, k counting that tag and template in the order
+/// they were made (the ids' order, as the game's). `plots` [name, ...] adds every named flag of each (a defined flag
+/// answered by its plot's script, as GetPartyPlotFlag with nCallScript FALSE does); `vars` [{object, name, type}] adds
+/// locals, the object module, area, hero, controlled, a creature's key or an id, the type int, float, string or
+/// object; `file` writes it there as well. Not given: the events `cursor`, Paragon having no events bus.
+fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    use paragon_script::{OBJECT_INVALID, ObjectType};
+    use std::collections::HashMap;
+    let paused = world.resource::<Time<Virtual>>().is_paused();
+    let frame = world.resource::<bevy::diagnostic::FrameCount>().0;
+    // The plots first: a defined flag's read runs its script, which needs the world mutable.
+    let plots = match param(&params, "plots") {
+        None => None,
+        Some(Value::Array(names)) => {
+            let names: Vec<String> = names.iter().filter_map(Value::as_str).map(str::to_owned).collect();
+            Some(snapshot_plots(world, &names)?)
+        }
+        Some(_) => return Err(bad(r#"snapshot: `plots` lists plots by name, like ["bed000pt_main"]"#)),
+    };
+    let script = &world.resource::<ScriptWorld>().0;
+    let hero = script.hero();
+    let area = script.get(hero).map_or(OBJECT_INVALID, |h| h.area);
+    let mut creatures: Vec<&paragon_script::Object> = script
+        .ids()
+        .into_iter()
+        .filter_map(|id| script.get(id))
+        .filter(|o| o.kind == ObjectType::Creature && o.area == area)
+        .collect();
+    creatures.sort_unstable_by_key(|o| o.id);
+    let mut counts: HashMap<(&str, &str), u32> = HashMap::new();
+    let keys: HashMap<u32, String> = creatures
+        .iter()
+        .map(|o| {
+            let k = counts.entry((o.tag.as_str(), o.resref.as_str())).or_default();
+            *k += 1;
+            (o.id, format!("{}|{}#{}", o.tag, o.resref, *k - 1))
+        })
+        .collect();
+    // A creature of the area by its key, any other object by its id as Eluvian formats one, none as null.
+    let key_of = |id: u32| match keys.get(&id) {
+        _ if id == OBJECT_INVALID => Value::Null,
+        Some(key) => json!(key),
+        None => json!(format!("{id:#x}")),
+    };
+    let depletable = |id: u32, p: i32| {
+        // PROPERTY_VALUE_CURRENT 3 and PROPERTY_VALUE_TOTAL 1, as Eluvian's Depletable asks them.
+        json!({ "current": paragon_script::property(script, id, p, 3), "max": paragon_script::property(script, id, p, 1) })
+    };
+    let mut listed = serde_json::Map::new();
+    for o in &creatures {
+        let key = &keys[&o.id];
+        let effects: Vec<Value> = o
+            .effects
+            .iter()
+            .map(|e| {
+                json!({
+                    "type": daolib_sys::effect_type_name(e.kind).map_or_else(|| json!(e.kind), |n| json!(n)),
+                    "ability": (e.ability > 0).then_some(e.ability),
+                    "remaining": e.ends.map(|t| (t - script.now).max(0.0)),
+                })
+            })
+            .collect();
+        listed.insert(
+            key.clone(),
+            json!({
+                "key": key,
+                "id": o.id,
+                "tag": o.tag,
+                "template": o.resref,
+                "name": o.strings.get("name"),
+                "position": { "x": o.position[0], "y": o.position[1], "z": o.position[2] },
+                "facingDegrees": o.facing,
+                // PROPERTY_DEPLETABLE_HEALTH 7 and PROPERTY_DEPLETABLE_MANA_STAMINA 8.
+                "health": depletable(o.id, 7),
+                "stamina": depletable(o.id, 8),
+                "dead": script.is_dead(o.id),
+                "active": o.is_active(),
+                "group": o.state.get("group").copied().unwrap_or(0),
+                "combatState": o.state.get("combat_state").copied().unwrap_or(0),
+                "attackTarget": o.creature.attack_target.map_or(Value::Null, key_of),
+                "command": o.current.as_ref().map(|c| c.kind),
+                "effects": effects,
+            }),
+        );
+    }
+    let party: Vec<Value> = paragon_script::party_members(script).into_iter().map(key_of).collect();
+    let (day, ms) = script.world_timer();
+    let mut answer = json!({
+        "schema": "eluvian/snapshot 1",
+        "source": "paragon",
+        "area": script.get(area).map(|a| a.tag.clone()),
+        "mode": mode_name(script.interface.game_mode),
+        "paused": paused,
+        // The world timer a save writes and a load restores, in seconds: a day is DAY_MS.
+        "gameTime": f64::from(day) * (paragon_script::DAY_MS / 1000) as f64 + f64::from(ms) / 1000.0,
+        "worldTime": { "day": day, "ms": ms },
+        "frame": frame,
+        "creatures": listed,
+        "party": party,
+        "controlled": key_of(paragon_script::controlled(script)),
+    });
+    if let Some(plots) = plots {
+        answer["plots"] = plots;
+    }
+    if let Some(asked) = param(&params, "vars") {
+        let Some(asked) = asked.as_array() else {
+            return Err(bad(
+                r#"snapshot: `vars` is [{"object": "module", "name": "...", "type": "int"}, ...]"#,
+            ));
+        };
+        let by_key: HashMap<&str, u32> = keys.iter().map(|(id, key)| (key.as_str(), *id)).collect();
+        let mut vars = Vec::new();
+        for var in asked {
+            let name = var.get("name").and_then(Value::as_str).ok_or_else(|| {
+                bad(r#"snapshot: each of `vars` is {"object": "module", "name": "...", "type": "int"}"#)
+            })?;
+            let object = var.get("object").and_then(Value::as_str).unwrap_or("module");
+            let kind = var.get("type").and_then(Value::as_str).unwrap_or("int");
+            let id = match object {
+                "module" => script.module(),
+                "area" => area,
+                "hero" => hero,
+                "controlled" => paragon_script::controlled(script),
+                _ => by_key
+                    .get(object)
+                    .copied()
+                    .or_else(|| {
+                        let hex = object.strip_prefix("0x")?;
+                        u32::from_str_radix(hex, 16).ok()
+                    })
+                    .or_else(|| object.parse().ok())
+                    .ok_or_else(|| {
+                        bad(format!(
+                            "snapshot: no object `{object}` for a variable; give module, area, hero, controlled, a \
+                             creature's key as this snapshot names it, or an id"
+                        ))
+                    })?,
+            };
+            // A variable the object does not keep reads as 0 or empty, as the game's GetLocal* answer it.
+            let locals = script.get(id).map(|o| &o.locals);
+            let value = match kind {
+                "int" => json!(locals.and_then(|l| l.ints.get(name)).copied().unwrap_or(0)),
+                "float" => json!(locals.and_then(|l| l.floats.get(name)).copied().unwrap_or(0.0)),
+                "string" => json!(locals.and_then(|l| l.strings.get(name)).cloned().unwrap_or_default()),
+                "object" => key_of(
+                    locals
+                        .and_then(|l| l.objects.get(name))
+                        .copied()
+                        .unwrap_or(OBJECT_INVALID),
+                ),
+                _ => {
+                    return Err(bad(format!(
+                        "snapshot: a variable's `type` is int, float, string or object, not `{kind}`"
+                    )));
+                }
+            };
+            vars.push(json!({ "object": object, "name": name, "type": kind, "value": value }));
+        }
+        answer["vars"] = json!(vars);
+    }
+    if let Some(path) = param(&params, "file").and_then(Value::as_str) {
+        let text = serde_json::to_string_pretty(&answer).map_err(|e| bad(e.to_string()))?;
+        std::fs::write(path, text + "\n")
+            .map_err(|e| bad(format!("snapshot: `file`: {path} cannot be written: {e}")))?;
+        answer["file"] = json!(path);
+    }
+    Ok(answer)
+}
+
+/// The plots asked of a snapshot, {plot: {flag name: set}}: every flag the plot names, its stored flags as kept and its
+/// defined ones as its script answers them (GetPartyPlotFlag with nCallScript FALSE, which Eluvian's snapshot calls).
+fn snapshot_plots(world: &mut World, names: &[String]) -> Result<Value, BrpError> {
+    let install = world.resource::<crate::level::Install>().0.clone();
+    let mut plots = serde_json::Map::new();
+    for name in names {
+        let plot = crate::plots::plot(&install, name).ok_or_else(|| bad(format!("snapshot: no plot {name}")))?;
+        let flags: Vec<(String, i32)> = plot
+            .flags
+            .iter()
+            .filter(|f| !f.name.is_empty() && f.id < 512)
+            .map(|f| (f.name.clone(), f.id))
+            .collect();
+        let values = world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
+            world.resource_scope(|world, talks: Mut<Talks>| {
+                let mut script = world.resource_mut::<ScriptWorld>();
+                let hero = script.0.hero();
+                crate::scripting::with_functions(&mut script, &install, &mut cache, Some(&talks), |f| {
+                    flags
+                        .iter()
+                        .map(|(flag, id)| (flag.clone(), json!(f.plot_flag(&plot.guid, *id, hero, false))))
+                        .collect::<serde_json::Map<_, _>>()
+                })
+            })
+        });
+        plots.insert(name.clone(), Value::Object(values));
+    }
+    Ok(Value::Object(plots))
 }
 
 /// Uses a placeable (`tag`) as the hero would: EVENT_TYPE_USE to its script.

@@ -786,6 +786,9 @@ extern "C"
     // and returns how many there are; dl_worksheet_columns the hashes of up to `capacity` columns
     // (the ID column too) and returns how many there are; each -1 for a table there is not.
     uint32_t dl_gda_column_hash(const char *name);
+    // An effect type's script constant, "EFFECT_TYPE_STUN" (DAOLib's generated ScriptConstants.h,
+    // from script.ldf and effect_constants_h.nss); "" for a type no constant names.
+    const char *dl_effect_type_name(int32_t type);
     int64_t dl_worksheet_rows(const dl_index *index, int32_t worksheet, int32_t *ids, size_t capacity);
     int64_t dl_worksheet_columns(const dl_index *index, int32_t worksheet, uint32_t *hashes, size_t capacity);
     // As dl_worksheet_cell, the column by its hash.
