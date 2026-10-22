@@ -49,6 +49,8 @@ pub enum Screen {
     WorldMap,
     /// The options (scene 0x11), pushed over the Escape menu.
     Options,
+    /// A merchant's store (scene 0x20), which OpenStore opens (#148).
+    Store,
     /// The party picker (scene 0x1B, game mode 12), which ShowPartyPickerGUI opens (#147).
     PartyPicker,
 }
@@ -67,6 +69,7 @@ impl Screen {
             "WorldMap" => Self::WorldMap,
             // (The class is the name `FinishScene` is called on; a hide by the key is given it.)
             "Options" | "OptionsMenu" => Self::Options,
+            "Store" => Self::Store,
             "PartyPicker" => Self::PartyPicker,
             _ => return None,
         })
@@ -85,6 +88,7 @@ impl Screen {
             Self::Map => "map",
             Self::WorldMap => "worldmap",
             Self::Options => "optionsmenu",
+            Self::Store => "store",
             Self::PartyPicker => "partypicker",
         }
     }
@@ -102,6 +106,7 @@ impl Screen {
             Self::Map => "Map",
             Self::WorldMap => "WorldMap",
             Self::Options => "OptionsMenu",
+            Self::Store => "Store",
             Self::PartyPicker => "PartyPicker",
         }
     }
@@ -110,7 +115,13 @@ impl Screen {
     pub fn book(self) -> bool {
         matches!(
             self,
-            Self::Inventory | Self::CharacterRecord | Self::LevelUp | Self::Journal | Self::Map | Self::WorldMap
+            Self::Inventory
+                | Self::CharacterRecord
+                | Self::LevelUp
+                | Self::Journal
+                | Self::Map
+                | Self::WorldMap
+                | Self::Store
         )
     }
 }
@@ -166,6 +177,10 @@ pub struct ItemView {
     /// Its row's StorePanel, which the inventory's category tabs filter by.
     pub panel: i32,
     pub irremovable: bool,
+    /// Its trade state (item +0x5C0: 1 just bought from a store, 2 just sold to one), the store screen's prices read it.
+    pub store_flag: i32,
+    /// A store holds it in infinite supply.
+    pub infinite: bool,
 }
 
 /// An ability listed for the level-up screen: its place in the list and what the screen reads of its abi_base row.
@@ -208,6 +223,17 @@ pub struct ContainerView {
 }
 
 /// What the movies read of the paperdoll (`Paperdoll.CameraMode`, `Paperdoll.PaperCreature.*`).
+/// The store the store screen shows (`Store`, the token OpenStoreMessage binds): its name, its mark-up and mark-down (in
+/// percent, which the movie prices the items by) and what it holds, as the screen's category filter lists it.
+#[derive(Clone, Debug, Default)]
+pub struct StoreView {
+    pub id: u32,
+    pub name: String,
+    pub markup: i32,
+    pub markdown: i32,
+    pub items: Vec<ItemView>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct PaperdollView {
     pub camera_mode: i32,
@@ -419,6 +445,8 @@ pub struct Tree {
     pub sort: i32,
     /// The loot panel's container, while one is open (the world's `OpenInventory`).
     pub container: Option<ContainerView>,
+    /// The store the store screen is up over.
+    pub store: Option<StoreView>,
     /// The party picker while it is up, and the scripts' PP_GUI_STATUS (SetPartyPickerGUIStatus).
     pub picker: Option<crate::gui_party::PickerView>,
     pub picker_status: i32,
@@ -570,8 +598,10 @@ impl ItemView {
             // ITEM_ABILITY_INVALID (ItemUtils.as) where the item has none.
             ["AbilityID"] => Some(if self.ability > 0 { self.ability } else { 200_000 }.to_string()),
             ["Irremovable"] => flag(self.irremovable),
-            ["StoreFlag"] | ["RuneSlotMask"] | ["RecipeID"] => Some("0".into()),
-            ["NewlyAcquired"] | ["Indestructible"] | ["InfiniteStock"] | ["DefaultAmmo"] => Some("0".into()),
+            ["StoreFlag"] => Some(self.store_flag.to_string()),
+            ["InfiniteStock"] => flag(self.infinite),
+            ["RuneSlotMask"] | ["RecipeID"] => Some("0".into()),
+            ["NewlyAcquired"] | ["Indestructible"] | ["DefaultAmmo"] => Some("0".into()),
             ["Properties"] | ["RuneSlots"] => Some("0".into()),
             _ => None,
         }
@@ -857,6 +887,51 @@ impl Tree {
                 _ => None,
             },
             "PartyPicker" => self.picker.as_ref()?.get(rest),
+            "Store" => {
+                let s = self.store.as_ref()?;
+                match rest {
+                    [] | ["ID"] => Some(s.id.to_string()),
+                    ["Name"] => Some(s.name.clone()),
+                    ["MarkUp"] => Some(s.markup.to_string()),
+                    ["MarkDown"] => Some(s.markdown.to_string()),
+                    _ => None,
+                }
+            }
+            "GUIStore" => {
+                let digest = |items: &[ItemView]| {
+                    items
+                        .iter()
+                        .map(|i| format!("{}x{}s{}", i.id, i.stack, i.store_flag))
+                        .collect::<Vec<_>>()
+                        .join(",")
+                };
+                let entry = |items: &[ItemView], n: &str, tail: &[&str]| {
+                    let item = items.get(n.parse::<usize>().ok()?)?;
+                    match tail {
+                        ["GroupSize"] => Some("1".into()),
+                        ["AbilityInstance"] => Some("0".into()),
+                        ["Item", field @ ..] => item.field(field),
+                        _ => None,
+                    }
+                };
+                let store = self.store.as_ref().map_or(&[][..], |s| &s.items[..]);
+                match rest {
+                    ["StoreView"] => Some(digest(store)),
+                    ["PartyBackpackView"] => Some(digest(&self.backpack_items)),
+                    ["StoreView", n, tail @ ..] => entry(store, n, tail),
+                    ["PartyBackpackView", n, tail @ ..] => entry(&self.backpack_items, n, tail),
+                    _ => None,
+                }
+            }
+            // The item split's stack (`GUIPopupLayer.ItemStack` is the item's id, which the store's Popups.ShowItemSplitDialog
+            // writes): its cost, trade state and icon, for the sale's value.
+            "GUIPopupLayer" => match rest {
+                ["ItemStack", field @ ..] => {
+                    let id = self.written.get("GUIPopupLayer.ItemStack")?.parse().ok()?;
+                    self.item(id)?.field(field)
+                }
+                _ => None,
+            },
             "GUIBookback" => match rest {
                 ["ShowBlack"] => Some("0".into()),
                 ["ShowContents"] => Some(u8::from(self.book_up()).to_string()),
@@ -1141,7 +1216,10 @@ impl Tree {
             "PartyPicker.SelectedPartyMember" => self.picker.as_ref().map_or(0, |p| p.chosen.len()),
             "Party.Members" => self.members.len(),
             "Party.Summons" | "Party.PoolMembers" | "Party.Approval" => 0,
-            "GUIInventory.PartyBackpackView" | "GUIInventory.PartyPlotItemsView" => self.backpack_items.len(),
+            "GUIInventory.PartyBackpackView" | "GUIInventory.PartyPlotItemsView" | "GUIStore.PartyBackpackView" => {
+                self.backpack_items.len()
+            }
+            "GUIStore.StoreView" => self.store.as_ref().map_or(0, |s| s.items.len()),
             "Container.Inventory" | "GUIInventory.ContainerView" => {
                 self.container.as_ref().map_or(0, |c| c.items.len())
             }
@@ -1297,6 +1375,7 @@ impl Tree {
         self.backpack_items
             .iter()
             .chain(self.container.iter().flat_map(|c| c.items.iter()))
+            .chain(self.store.iter().flat_map(|s| s.items.iter()))
             .chain(self.members.iter().flat_map(|m| m.equipment.values()))
             .find(|i| i.id == id)
     }

@@ -3974,6 +3974,47 @@ pub fn spawn_area(
             });
         }
     }
+    // The stores (#148): objects the merchants' plots find by tag (`store_` and the merchant's), with their template's
+    // script, variables, mark-up and mark-down and stock; one a save restored keeps what it was given.
+    for st in &area.stores {
+        let id = world.0.add_as(
+            st.saved.as_ref().map(|s| s.id()),
+            paragon_script::ObjectType::Store,
+            &st.tag,
+            &st.template,
+            area_object,
+            st.at.to_array(),
+        );
+        if let Some(tt) = crate::area::template_script(&install.0, &format!("{}.utm", st.template))
+            && let Some(o) = world.0.get_mut(id)
+        {
+            o.script = tt.script;
+            o.locals = tt.locals;
+            o.active = st.active;
+            st.set_vars(&mut o.locals);
+        }
+        if let Some(saved) = &st.saved {
+            crate::scripting::with_install_data(&mut world.0, &install.0, |f| {
+                crate::savegame::apply_saved(f, id, saved)
+            });
+        } else if let Some(t) = crate::area::store_template(&install.0, &st.template) {
+            if let Some(o) = world.0.get_mut(id) {
+                o.state.insert("store_markup", t.markup);
+                o.state.insert("store_markdown", t.markdown);
+            }
+            crate::scripting::with_install_data(&mut world.0, &install.0, |f| {
+                for (resref, stack, infinite) in &t.items {
+                    let item = paragon_script::create_items_in(f, id, resref, *stack);
+                    if *infinite && let Some(o) = f.world.get_mut(item) {
+                        o.state.insert(crate::store::INFINITE, 1);
+                    }
+                }
+            });
+        }
+    }
+    if !area.stores.is_empty() {
+        info!("area {}: {} stores", area.tag, area.stores.len());
+    }
     let (lamps, fills_from) = level_lights
         .as_ref()
         .map_or((Vec::new(), 0), |lights| lights.lamps_and_fills());

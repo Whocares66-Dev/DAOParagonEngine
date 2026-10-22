@@ -135,7 +135,28 @@ _global.daoTop = function(mc, all, x, y)
    }
    if(mc != _root && mc.hitTest(x, y, true) && (all || _global.daoHandles(mc)))
    {
-      return mc;
+      // Flash's hitTest counts the shapes of a hidden child, Scaleform's pick does not: a clip hit only through hidden
+      // children is not hit (the store's sort picker, whose hidden overlay covers the stage, took every click, #148): the
+      // hidden children under the point are moved away while the clip is tested again, then put back.
+      var moved = new Array();
+      for(var j = 0; j < kids.length; j++)
+      {
+         var h = kids[j].c;
+         if((!h._visible || h.hitTestDisable == true) && h.hitTest(x, y, true))
+         {
+            moved.push(h);
+            h._x += 1000000;
+         }
+      }
+      var hit = moved.length == 0 || mc.hitTest(x, y, true);
+      for(var m = 0; m < moved.length; m++)
+      {
+         moved[m]._x -= 1000000;
+      }
+      if(hit)
+      {
+         return mc;
+      }
    }
    return null;
 };

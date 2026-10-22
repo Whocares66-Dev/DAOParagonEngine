@@ -53,6 +53,8 @@ mod gui_saves;
 #[cfg(feature = "gui")]
 mod gui_stage;
 #[cfg(feature = "gui")]
+mod gui_store;
+#[cfg(feature = "gui")]
 mod gui_tree;
 mod hud;
 mod interact;
@@ -77,6 +79,7 @@ mod scripting;
 mod shadow;
 mod sky;
 mod soundbank;
+mod store;
 mod tilt;
 mod transition;
 mod trees;
@@ -435,6 +438,7 @@ fn main() -> AppExit {
                     "map",
                     "worldmap",
                     "optionsmenu",
+                    "store",
                     "partypicker",
                     "popuplayer",
                 ]

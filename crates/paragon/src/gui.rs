@@ -88,6 +88,12 @@ impl GuiInput {
             }
             "release" => self.events.push(RemoteEvent::Button(button, false)),
             "wheel" => self.events.push(RemoteEvent::Wheel(amount)),
+            // A double click in one frame (a test's calls a frame each can be further apart than a double click's 0.4 s).
+            "double" => {
+                for down in [true, false, true, false] {
+                    self.events.push(RemoteEvent::Button(button, down));
+                }
+            }
             "type" => {}
             other => return Err(format!("no gui action {other}")),
         }
@@ -153,6 +159,7 @@ impl Plugin for GuiPlugin {
                     screen_keys,
                     levelup_chains,
                     crate::gui_popup::show,
+                    crate::gui_store::open,
                     crate::gui_party::open,
                     crate::gui_party::keys,
                     actions,
@@ -284,6 +291,7 @@ fn screen_open(name: &str, tree: &Tree) -> bool {
         "inventory" => tree.front_end == 2 && (tree.container.is_some() || tree.screen == Screen::Inventory),
         "characterrecord" => tree.front_end == 2 && tree.screen == Screen::CharacterRecord,
         "levelup" => tree.front_end == 2 && tree.screen == Screen::LevelUp,
+        "store" => tree.front_end == 2 && tree.screen == Screen::Store,
         "partypicker" => tree.front_end == 2 && tree.screen == Screen::PartyPicker,
         // The start menu pushes the load screen and the options over itself (StartMenu.as's LoadGame and Options).
         "saveload" | "optionsmenu" => matches!(tree.front_end, 0 | 2) && tree.up(screen_of(name)),
@@ -568,21 +576,16 @@ fn refresh_tree(
                 ..Default::default()
             })
             .collect()
-    } else if tree.container.is_some() || tree.screen == Screen::Inventory {
+    } else if tree.container.is_some() || matches!(tree.screen, Screen::Inventory | Screen::Store) {
         let category = tree.category;
+        let store_up = tree.screen == Screen::Store;
         let mut items: Vec<crate::gui_tree::ItemView> = w
             .backpack(w.party())
             .iter()
             .filter_map(|&i| item_view(w, &install.0, &talks, &mut item_names, i))
-            // The category tabs (inferred from bitm_base's StorePanel: 5 weapons, 1 armour, 4 accessories, the rest other).
-            .filter(|i| match category {
-                1 => i.panel == 5 && !i.plot,
-                2 => i.panel == 1 && !i.plot,
-                3 => i.panel == 4 && !i.plot,
-                4 => !matches!(i.panel, 1 | 4 | 5) && !i.plot,
-                6 => i.plot,
-                _ => true,
-            })
+            // A store buys no plot item (its pack list is the backpack's other items).
+            .filter(|i| !(store_up && i.plot))
+            .filter(|i| in_category(i, category, false))
             .collect();
         match tree.sort {
             1 => items.sort_by_key(|a| a.name.to_lowercase()),
@@ -593,6 +596,36 @@ fn refresh_tree(
     } else {
         Vec::new()
     };
+    // The store screen's store: what OpenStore opened, its stock under the same tabs.
+    let (store_up, category) = (tree.screen == Screen::Store, tree.category);
+    tree.store = w.interface.store.filter(|s| w.get(*s).is_some() && store_up).map(|s| {
+        let (markup, markdown) = crate::store::marks(w, s);
+        let o = w.get(s);
+        let name = o
+            .and_then(|o| {
+                o.strings.get("name").cloned().or_else(|| {
+                    let g = install
+                        .0
+                        .read(&format!("{}.utm", o.resref))
+                        .ok()
+                        .and_then(|b| Gff3::parse(&b).ok())?;
+                    talks.string(g.strref("LocName")?)
+                })
+            })
+            .unwrap_or_default();
+        crate::gui_tree::StoreView {
+            id: s,
+            name,
+            markup,
+            markdown,
+            items: w
+                .backpack(s)
+                .iter()
+                .filter_map(|&i| item_view(w, &install.0, &talks, &mut item_names, i))
+                .filter(|i| in_category(i, category, true))
+                .collect(),
+        }
+    });
     tree.money = w
         .get(w.party())
         .and_then(|p| p.state.get("money").copied())
@@ -768,6 +801,22 @@ fn refresh_tree(
         .collect();
 }
 
+/// Whether an item is under a category tab of the inventory's or the store's (`SetItemListFilter`): 1 weapons, 2 armour, 3
+/// accessories, 4 other, 6 plot items, 7 the store's buy-back (what was sold to it; for the party's list what was bought),
+/// anything else all. Inferred from bitm_base's StorePanel (5 weapons, 1 armour, 4 accessories, the rest other); 5,
+/// crafting, is taken as other.
+fn in_category(i: &crate::gui_tree::ItemView, category: i32, store: bool) -> bool {
+    match category {
+        1 => i.panel == 5 && !i.plot,
+        2 => i.panel == 1 && !i.plot,
+        3 => i.panel == 4 && !i.plot,
+        4 | 5 => !matches!(i.panel, 1 | 4 | 5) && !i.plot,
+        6 => i.plot,
+        7 => i.store_flag == if store { 2 } else { 1 },
+        _ => true,
+    }
+}
+
 /// An item as the inventory movie reads it: its name and icon from its template (`.uti`: Name, Icon), else its base item's
 /// (bitm_base's NameStrRef and DefaultIcon).
 fn item_view(
@@ -826,6 +875,8 @@ fn item_view(
         unique: data.unique,
         damaged: data.damaged,
         plot: data.plot,
+        store_flag: o.state.get(crate::store::TRADE).copied().unwrap_or(0),
+        infinite: o.state.get(crate::store::INFINITE).copied().unwrap_or(0) != 0,
     })
 }
 
@@ -1193,6 +1244,7 @@ fn screen_of(movie: &str) -> Screen {
         Screen::Map,
         Screen::WorldMap,
         Screen::Options,
+        Screen::Store,
         Screen::PartyPicker,
     ]
     .into_iter()
@@ -1305,12 +1357,16 @@ fn drive(
         .collect();
     let movie_names: Vec<String> = movies.0.iter().map(|m| m.name.clone()).collect();
     let device = shared.0.device.lock().unwrap().clone();
-    // The front screen: the last of the movies that is not one of the HUD's; the message box's while one is up.
+    // The front screen: the last of the movies up that is not one of the HUD's; the message box's while one is up.
     let popup = tree.0.lock().unwrap().popup;
     let front = if popup {
         movies.0.iter().position(|m| m.name == "popuplayer")
     } else {
-        movies.0.iter().rposition(|m| !HUD.contains(&m.name.as_str()))
+        let t = tree.0.lock().unwrap();
+        movies
+            .0
+            .iter()
+            .rposition(|m| !HUD.contains(&m.name.as_str()) && screen_open(&m.name, &t))
     };
     // The characters the front movie's text field cannot take (`FilterKeyboardInput`).
     let illegal = tree.0.lock().unwrap().illegal.clone();
@@ -1527,7 +1583,7 @@ fn drive(
         // scene: here the book's movie is loaded into the inventory's own, under everything, so the blend finds it.
         if matches!(
             movie.name.as_str(),
-            "inventory" | "characterrecord" | "levelup" | "journal" | "map" | "worldmap"
+            "inventory" | "characterrecord" | "levelup" | "journal" | "map" | "worldmap" | "store"
         ) {
             if movie.book.is_none() {
                 movie.book = Some(movie.elapsed);
@@ -2394,6 +2450,9 @@ fn actions(
             continue;
         }
         if crate::gui_popup::message(&message, &tree, &mut world) {
+            continue;
+        }
+        if crate::gui_store::message(&message, &tree, &mut world, &install.0, &mut cache, &talks) {
             continue;
         }
         if crate::gui_party::message(&message, &tree, &mut world) {

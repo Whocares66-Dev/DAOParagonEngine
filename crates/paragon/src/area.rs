@@ -72,6 +72,8 @@ pub struct Area {
     pub waypoints: Vec<Placed>,
     /// Its StageList: where a conversation line's cut is set, by tag (cutscene.rs).
     pub stages: Vec<Placed>,
+    /// Its StoreList: the merchants' stores (`.utm`), which the scripts find by tag and OpenStore opens (#148).
+    pub stores: Vec<Placed>,
     pub triggers: Vec<Trigger>,
     /// Its row of areadata.gda: the int AREA_ID in its own VarTable, which the engine reads when
     /// the area loads (0x00688340) and grades the frame by (0x0067AFD0; lib-agent-2).
@@ -152,6 +154,7 @@ impl Area {
             placeables: area.placeables.iter().map(Placed::from).collect(),
             waypoints: area.waypoints.iter().map(Placed::from).collect(),
             stages: area.stages.iter().map(Placed::from).collect(),
+            stores: area.stores.iter().map(Placed::from).collect(),
             triggers: area
                 .triggers
                 .iter()
@@ -281,6 +284,38 @@ pub fn template_script(install: &Index, template: &str) -> Option<TemplateScript
         })
         .map(|v| v as i32)
         .collect(),
+    })
+}
+
+/// A store's template (`.utm`, DAOLib dev/script_commands/stores.md: the template load 0x007EBDD0): its MarkUp and
+/// MarkDown (100 where absent), and the items of its StoreList's panels, each (InventoryRes, StackSize, Infinite).
+pub struct StoreTemplate {
+    pub markup: i32,
+    pub markdown: i32,
+    pub items: Vec<(String, i32, bool)>,
+}
+
+pub fn store_template(install: &Index, template: &str) -> Option<StoreTemplate> {
+    let file = install
+        .read(&format!("{template}.utm"))
+        .and_then(|b| Gff3::parse(&b))
+        .ok()?;
+    let mut items = Vec::new();
+    for panel in 0..file.count("StoreList") {
+        let list = format!("StoreList[{panel}]/ItemList");
+        for i in 0..file.count(&list) {
+            let at = |f: &str| format!("{list}[{i}]/{f}");
+            let Some(resref) = file.text(&at("InventoryRes")).filter(|r| !r.is_empty()) else {
+                continue;
+            };
+            let stack = file.int(&at("StackSize")).unwrap_or(1).max(1) as i32;
+            items.push((resref, stack, file.int(&at("Infinite")).unwrap_or(0) != 0));
+        }
+    }
+    Some(StoreTemplate {
+        markup: file.int("MarkUp").map_or(100, |v| v as i32),
+        markdown: file.int("MarkDown").map_or(100, |v| v as i32),
+        items,
     })
 }
 
