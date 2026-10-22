@@ -7,12 +7,13 @@
 use crate::grade::{AreaGradeSetting, GameGrade};
 use crate::material::DaoStatic;
 use bevy::anti_alias::smaa::Smaa;
-use bevy::camera::{CompositingSpace, Hdr};
+use bevy::camera::{CameraMainTextureUsages, CompositingSpace, Hdr};
 use bevy::core_pipeline::prepass::{DeferredPrepass, DepthPrepass};
 use bevy::light::ShadowFilteringMethod;
 use bevy::pbr::{DistanceFog, FogFalloff, ScreenSpaceAmbientOcclusion};
 use bevy::post_process::bloom::Bloom;
 use bevy::prelude::*;
+use bevy::render::render_resource::TextureUsages;
 use bevy::render::view::{Msaa, Tonemapping};
 
 pub struct RenderPathPlugin;
@@ -213,8 +214,10 @@ fn set_up_cameras(
                         Smaa,
                         DistanceFog,
                     )>()
-                    // The game's 8-bit gamma back buffer: Rgba8Unorm, blended as stored (gamma.rs).
+                    // The game's 8-bit gamma back buffer: Rgba8Unorm, blended as stored (gamma.rs); the interface's
+                    // movies are drawn over it and copied back into it (gui.rs, #179).
                     .insert((
+                        CameraMainTextureUsages::default().with(TextureUsages::COPY_DST),
                         Tonemapping::None,
                         CompositingSpace::Srgb,
                         Msaa::Sample4,

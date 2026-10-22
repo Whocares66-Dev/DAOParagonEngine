@@ -2,6 +2,7 @@
 //! engine's side of `fscommand` and `ExternalInterface`, and the pointer.
 
 use crate::bridge::{self, Init};
+use crate::layers::{Layers, MovieTarget};
 use ruffle_core::backend::log::LogBackend;
 use ruffle_core::backend::navigator::{
     ErrorResponse, NavigationMethod, NavigatorBackend, NullExecutor, NullSpawner, OwnedFuture, Request, SuccessResponse,
@@ -19,7 +20,6 @@ use ruffle_core::{Player, PlayerBuilder, PlayerEvent, StageAlign, StageScaleMode
 use ruffle_render::backend::RenderBackend;
 use ruffle_render_wgpu::backend::WgpuRenderBackend;
 use ruffle_render_wgpu::descriptors::Descriptors;
-use ruffle_render_wgpu::target::TextureTarget;
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -338,7 +338,9 @@ impl Gui {
         })
     }
 
-    /// Plays `swf` on `device`, drawing into a texture of Ruffle's own (`texture`) that is `size` pixels.
+    /// Plays `swf` on `device`, `size` pixels: into a texture of its own (`texture`), or over the game's frame with the
+    /// other movies while `layers` says so, in `place` among them.
+    #[expect(clippy::too_many_arguments)]
     pub fn on_device(
         device: Device,
         swf: &[u8],
@@ -347,6 +349,7 @@ impl Gui {
         files: Files,
         host: Option<Box<dyn Host>>,
         init: &[(String, Init)],
+        (layers, place): (Layers, usize),
     ) -> Result<Self, String> {
         let descriptors = Arc::new(Descriptors::new(
             device.instance,
@@ -354,19 +357,22 @@ impl Gui {
             device.device,
             device.queue,
         ));
-        let target = TextureTarget::new(&descriptors.device, size).map_err(|e| e.to_string())?;
+        let target = MovieTarget::new(&descriptors.device, size, layers, place);
         let backend = WgpuRenderBackend::new(descriptors, target).map_err(|e| e.to_string())?;
         Self::new(Box::new(backend), swf, name, size, files, host, init)
     }
 
-    /// The texture the movie is drawn in (Rgba8Unorm). It is a new one after a `resize`.
-    pub fn texture(&mut self) -> Option<wgpu::Texture> {
+    fn with_backend<R>(&mut self, f: impl FnOnce(&mut WgpuRenderBackend<MovieTarget>) -> R) -> Option<R> {
         self.with_player(|p| {
             let renderer: &mut dyn std::any::Any = p.renderer_mut();
-            renderer
-                .downcast_mut::<WgpuRenderBackend<TextureTarget>>()
-                .map(|b| b.target().get_texture())
+            renderer.downcast_mut::<WgpuRenderBackend<MovieTarget>>().map(f)
         })
+    }
+
+    /// The texture the movie is drawn in when it is not drawn over the frame (Rgba8Unorm). It is a new one after a
+    /// `resize`.
+    pub fn texture(&mut self) -> Option<wgpu::Texture> {
+        self.with_backend(|b| b.target().texture())
     }
 
     /// Advances by `ms` milliseconds: runs the movie's frames and the loads it waits for.
@@ -415,6 +421,11 @@ impl Gui {
     }
 
     pub fn render(&mut self) {
+        // The staging belts of the frames the render world has submitted since, free again (layers.rs).
+        self.with_backend(|b| {
+            let done = b.target().take_done();
+            b.recall_staging(done);
+        });
         self.player.lock().unwrap().render();
     }
 

@@ -5,4 +5,6 @@ pub mod atlas;
 pub mod bridge;
 pub mod gfx;
 #[cfg(feature = "ruffle")]
+pub mod layers;
+#[cfg(feature = "ruffle")]
 pub mod player;

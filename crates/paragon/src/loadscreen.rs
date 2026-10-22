@@ -68,6 +68,9 @@ pub struct LoadScreen {
     pub movie: bool,
     /// The world map's movie is up (gui.rs says): a load begun under it shows it.
     pub world_map: bool,
+    /// The movies are drawn over the game's frame (gui.rs, #179), which is black under them while the world is not drawn:
+    /// the backdrop node, which would lie over them, is not shown.
+    pub over_frame: bool,
     since: Option<std::time::Instant>,
     calm: u32,
     pending: bool,
@@ -119,10 +122,16 @@ fn spawn_backdrop(mut commands: Commands) {
     ));
 }
 
+impl LoadScreen {
+    /// The world is not drawn: the scene is up, and not yet in its Outro. The world shows from the Outro's start (the
+    /// scene's Hide gives world rendering back first, 0x00A55910), the movie fading over it.
+    pub fn world_hidden(&self) -> bool {
+        self.up && !(self.outro && self.movie)
+    }
+}
+
 fn show_backdrop(screen: Res<LoadScreen>, mut backdrop: Query<&mut Visibility, With<Backdrop>>) {
-    // The world shows from the Outro's start (the scene's Hide gives world rendering back first, 0x00A55910), the movie
-    // fading over it.
-    let want = if screen.up && !(screen.outro && screen.movie) {
+    let want = if screen.world_hidden() && !screen.over_frame {
         Visibility::Inherited
     } else {
         Visibility::Hidden

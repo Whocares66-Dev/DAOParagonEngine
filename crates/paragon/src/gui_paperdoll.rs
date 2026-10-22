@@ -126,6 +126,7 @@ fn paperdoll(
     mut nodes: Query<&mut Node>,
     mut materials_ui: ResMut<Assets<PaperdollMaterial>>,
     movies: Query<(&crate::gui::MovieNode, &ImageNode, &GlobalZIndex)>,
+    over_frame: Option<Res<crate::gui::InterfaceFrame>>,
     figures: Figures,
 ) {
     let (page, member) = {
@@ -245,7 +246,11 @@ fn paperdoll(
     {
         // On the screen's own movie: over it, under the movies after it (the tooltips).
         commands.entity(made.node).insert(z);
-        material.movie = movie;
+        // The movies drawn over the frame (#179), the movie's picture is the frame's with the movies on it.
+        material.movie = match over_frame.as_deref() {
+            Some(frame) if frame.on => frame.image.clone(),
+            _ => movie,
+        };
         material.rect = Vec4::new(
             ((w - STAGE.0) / 2.0 + WINDOW.0) / w,
             ((h - STAGE.1) / 2.0 + WINDOW.1) / h,

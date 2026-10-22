@@ -4,8 +4,10 @@
 //! the place of the placeholder in hud.rs.
 //!
 //! A movie is Scaleform's `.gfx` (Flash 8, ActionScript 2) made a plain SWF (paragon-gui's `gfx`: its pictures cut from
-//! the install's atlases) and played by Ruffle on Bevy's own GPU device, into a texture of Ruffle's, which a render-world
-//! system copies into the image a UI node shows. The window's pointer is the movie's, in pixels, and the movie is given
+//! the install's atlases) and played by Ruffle on Bevy's own GPU device. On the vanilla path the movies are drawn in turn
+//! over the game's frame, after its effects and grade, as the engine draws them into its back buffer (#179, paragon-gui's
+//! layers.rs), so their blend modes act on the scene; else each into a texture of Ruffle's, which a render-world system
+//! copies into the image a UI node shows. The window's pointer is the movie's, in pixels, and the movie is given
 //! the window's size (NoScale, centred, as the engine does: `Stage.width` is the window's).
 //!
 //! The engine's side: the movie's `fscommand`s and `ExternalInterface` calls read the data tree (gui_tree.rs: the party,
@@ -18,16 +20,20 @@ use crate::gui_tree::{Member, Screen, Slot, Tree};
 use crate::hud::GuiTaken;
 use crate::level::Install;
 use crate::scripting::ScriptWorld;
+use bevy::core_pipeline::schedule::{Core3d, Core3dSystems};
+use bevy::core_pipeline::upscaling::upscaling;
 use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
 use bevy::render::render_asset::RenderAssets;
-use bevy::render::renderer::{RenderAdapter, RenderDevice, RenderInstance, RenderQueue};
+use bevy::render::renderer::{RenderAdapter, RenderContext, RenderDevice, RenderInstance, RenderQueue, ViewQuery};
 use bevy::render::texture::GpuImage;
+use bevy::render::view::ViewTarget;
 use bevy::render::{ExtractSchedule, Render, RenderApp, RenderSystems};
 use bevy::window::PrimaryWindow;
 use daolib_sys::Gff3;
 use paragon_gui::atlas::Atlases;
 use paragon_gui::gfx;
+use paragon_gui::layers::Layers;
 use paragon_gui::player::{Control, Device, ExternalValue, Gui, Host, InitValue, Reply};
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
@@ -40,8 +46,20 @@ struct Shared(Arc<SharedInner>);
 struct SharedInner {
     /// Bevy's GPU, taken from the render world once it exists.
     device: Mutex<Option<Device>>,
-    /// Each movie's frame (Ruffle's texture) and the image it is copied to.
+    /// Each movie's frame (Ruffle's texture) and the image it is copied to, when the movies are not drawn over the frame.
     frames: Mutex<Vec<Option<(paragon_gui::player::wgpu::Texture, AssetId<Image>)>>>,
+    /// The movies drawn over the game's frame (#179).
+    layers: Layers,
+    /// The image the frame with the movies over it is copied to, for what reads the interface's picture (the paperdoll).
+    composite: Mutex<Option<AssetId<Image>>>,
+}
+
+/// The frame with the movies drawn over it, while they are (the vanilla path, #179): the movies' own nodes then show
+/// nothing, and what reads a movie's picture reads this.
+#[derive(Resource)]
+pub(crate) struct InterfaceFrame {
+    pub(crate) image: Handle<Image>,
+    pub(crate) on: bool,
 }
 
 /// What the movies asked the engine for that nothing answers, kept for the log and the remote control.
@@ -131,6 +149,7 @@ impl Plugin for GuiPlugin {
                     crate::gui_approval::refresh,
                     crate::gui_tutorials::refresh,
                     refresh_tree,
+                    over_frame,
                     drive.before(crate::hud::pick),
                     crate::gui_party::pointer.before(crate::hud::pick),
                 )
@@ -212,12 +231,20 @@ impl Plugin for GuiPlugin {
         if let Some(render) = app.get_sub_app_mut(RenderApp) {
             render
                 .insert_resource(shared)
-                .add_systems(ExtractSchedule, share_device)
+                .add_systems(ExtractSchedule, (share_device, extract_layers))
                 .add_systems(
                     Render,
-                    copy_frames
-                        .after(RenderSystems::PrepareAssets)
-                        .in_set(RenderSystems::Queue),
+                    (
+                        copy_frames
+                            .after(RenderSystems::PrepareAssets)
+                            .in_set(RenderSystems::Queue),
+                        finish_layers.in_set(RenderSystems::Cleanup),
+                    ),
+                )
+                // After the vanilla view's frame effects and grade, before the frame goes to the window.
+                .add_systems(
+                    Core3d,
+                    interface_over_frame.after(Core3dSystems::PostProcess).before(upscaling),
                 );
         }
     }
@@ -269,6 +296,107 @@ fn copy_frames(
     }
     if let Some(encoder) = encoder {
         queue.submit([encoder.finish()]);
+    }
+}
+
+/// At extraction: the movies' frames recorded this frame, for the render world (layers.rs).
+fn extract_layers(shared: Res<Shared>) {
+    shared.0.layers.extract();
+}
+
+/// After the frame is submitted: the movies' frames handed on are done, their staging belts free again.
+fn finish_layers(shared: Res<Shared>) {
+    shared.0.layers.finish_frame();
+}
+
+/// Whether the movies are drawn over the game's frame this frame (#179): with the vanilla path's view up, whose frame is
+/// the game's 8-bit gamma back buffer (gamma.rs). Else (the enhanced path, or no view) each movie is laid over the frame
+/// by its node.
+fn over_frame(
+    shared: Res<Shared>,
+    views: Query<&Camera, With<crate::frame::GameFrameEffects>>,
+    windows: Query<&Window, With<PrimaryWindow>>,
+    load: Option<ResMut<crate::loadscreen::LoadScreen>>,
+    mut frame: ResMut<InterfaceFrame>,
+    mut images: ResMut<Assets<Image>>,
+    mut nodes: Query<&mut ImageNode, With<MovieNode>>,
+) {
+    let Some(device) = shared.0.device.lock().unwrap().clone() else {
+        return;
+    };
+    let Ok(window) = windows.single() else { return };
+    let size = (window.physical_width(), window.physical_height());
+    let on = views.iter().any(|camera| camera.is_active);
+    let blank = load.as_ref().is_some_and(|l| l.world_hidden());
+    if let Some(mut load) = load
+        && load.over_frame != on
+    {
+        load.over_frame = on;
+    }
+    shared.0.layers.set(on, blank, &device.device, size);
+    if frame.on != on {
+        frame.on = on;
+        for mut node in &mut nodes {
+            node.color = if on { Color::NONE } else { Color::WHITE };
+        }
+    }
+    if on
+        && images
+            .get(&frame.image)
+            .is_some_and(|image| (image.width(), image.height()) != size)
+        && let Some(mut image) = images.get_mut(&frame.image)
+    {
+        *image = blank_image(size);
+    }
+}
+
+/// In the vanilla view, after its frame effects and grade: the movies drawn over the frame, in their order, as the
+/// engine's GUI pass draws each movie's view into the back buffer (paragon-gui's layers.rs). The frame is copied into the
+/// movies' picture (black while a loading screen keeps the world from being drawn), their command buffers follow, and the
+/// picture is copied back into the frame, which Bevy's last blit then takes to the window as it is.
+fn interface_over_frame(
+    view: ViewQuery<&ViewTarget, With<crate::frame::GameFrameEffects>>,
+    shared: Res<Shared>,
+    images: Res<RenderAssets<GpuImage>>,
+    mut ctx: RenderContext,
+) {
+    use paragon_gui::player::wgpu;
+    let target = view.into_inner();
+    let Some(over) = shared.0.layers.take() else { return };
+    let frame: &wgpu::Texture = target.main_texture();
+    let size = frame.size();
+    if over.picture.size() != size || frame.format() != wgpu::TextureFormat::Rgba8Unorm {
+        return;
+    }
+    let encoder = ctx.command_encoder();
+    if over.blank {
+        let view = over.picture.create_view(&Default::default());
+        encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("paragon interface: black under the loading screen"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        });
+    } else {
+        encoder.copy_texture_to_texture(frame.as_image_copy(), over.picture.as_image_copy(), size);
+    }
+    for buffer in over.buffers {
+        ctx.add_command_buffer(buffer);
+    }
+    let encoder = ctx.command_encoder();
+    encoder.copy_texture_to_texture(over.picture.as_image_copy(), frame.as_image_copy(), size);
+    if let Some(id) = *shared.0.composite.lock().unwrap()
+        && let Some(image) = images.get(id)
+        && image.texture.size() == size
+    {
+        encoder.copy_texture_to_texture(over.picture.as_image_copy(), image.texture.as_image_copy(), size);
     }
 }
 
@@ -509,12 +637,19 @@ fn spawn_nodes(
     mut commands: Commands,
     mut images: ResMut<Assets<Image>>,
     names: Res<MovieNames>,
+    shared: Res<Shared>,
     mut movies: NonSendMut<Movies>,
     windows: Query<&Window, With<PrimaryWindow>>,
 ) {
     let size = windows
         .single()
         .map_or((1024, 768), |w| (w.physical_width(), w.physical_height()));
+    let composite = images.add(blank_image(size));
+    *shared.0.composite.lock().unwrap() = Some(composite.id());
+    commands.insert_resource(InterfaceFrame {
+        image: composite,
+        on: false,
+    });
     for (i, name) in names.0.iter().enumerate() {
         let handle = images.add(blank_image(size));
         commands.spawn((
@@ -1636,6 +1771,7 @@ fn drive(
                     files,
                     Some(Box::new(hook)),
                     &init,
+                    (shared.0.layers.clone(), i),
                 )?;
                 // The game's two fonts, as its GFxFontMap names them.
                 if let (Ok(text), Ok(title)) = (index.read("nogard_text.ttf"), index.read("nogard.ttf")) {
@@ -1892,9 +2028,9 @@ fn drive(
             debug!("gui {} trace: {line}", movie.name);
         }
         gui.render();
-        if let Some(texture) = gui.texture() {
-            shared.0.frames.lock().unwrap()[i] = Some((texture, movie.image.id()));
-        }
+        // Drawn over the frame, the movie has no picture of its own.
+        let own = gui.texture().filter(|_| !shared.0.layers.is_on());
+        shared.0.frames.lock().unwrap()[i] = own.map(|texture| (texture, movie.image.id()));
     }
     if talk_asked.is_some() {
         asked.0 = talk_asked;
