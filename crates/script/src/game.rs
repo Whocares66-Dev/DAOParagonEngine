@@ -40,6 +40,12 @@ pub trait Data {
     /// from z + 3.0 m, the input z where nothing is met); none where the host has no collision.
     /// Objects made by CreateObject, and the point GetSafeLocation or a safe SetPosition finds, are
     /// put on it.
+    /// `CCArea::LineOfSight` (0x0067C3F0) over the area shown, between two points as given (the callers add the
+    /// eye height): whether the closest hit under mask 0x24 lets sight through (none: yes; the level: no; a
+    /// placeable: unless it blocks sight). None where the host has no collision.
+    fn line_of_sight(&self, _from: [f32; 3], _to: [f32; 3]) -> Option<bool> {
+        None
+    }
     fn ground_height(&self, _at: [f32; 3]) -> Option<f32> {
         None
     }

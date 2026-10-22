@@ -875,18 +875,38 @@ impl Functions<'_> {
                 m.push(Value::Array(OBJECTS, found));
             }
             46 => {
-                // CheckLineOfSightObject: nothing blocks sight (no walls are read): seen within an
-                // area.
+                // CheckLineOfSightObject (0x00668DB0, math.md): FALSE for an object missing or in another area;
+                // else the ray from the source's position to the target's, each 1.8 m up (`EYE_HEIGHT`), over
+                // the level (`Data::line_of_sight`, 0x0067C3F0). Where the host has no collision, seen.
                 let a = m.pop_object()?;
                 let b = m.pop_object()?;
-                let seen = matches!((self.world.get(a), self.world.get(b)), (Some(a), Some(b)) if a.area == b.area);
+                let seen = match (self.world.get(a), self.world.get(b)) {
+                    (Some(a), Some(b)) if a.area == b.area => {
+                        let eye = |p: [f32; 3]| [p[0], p[1], p[2] + crate::perception::EYE_HEIGHT];
+                        self.data
+                            .and_then(|d| d.line_of_sight(eye(a.position), eye(b.position)))
+                            .unwrap_or(true)
+                    }
+                    _ => false,
+                };
                 m.push(Value::Int(seen.into()));
             }
             47 => {
-                // CheckLineOfSightVector: nothing blocks sight (no walls are read).
-                m.pop_vector()?;
-                m.pop_vector()?;
-                m.push(Value::Int(1));
+                // CheckLineOfSightVector (0x00655CA0, math.md): the same ray between two ground points, 1.8 m
+                // added to each z, in OBJECT_SELF's area; FALSE for a caller in no area.
+                let from = m.pop_vector()?;
+                let to = m.pop_vector()?;
+                let eye = |p: [f32; 3]| [p[0], p[1], p[2] + crate::perception::EYE_HEIGHT];
+                let in_area = self
+                    .world
+                    .get(m.caller)
+                    .is_some_and(|o| self.world.get(o.area).is_some());
+                let seen = in_area
+                    && self
+                        .data
+                        .and_then(|d| d.line_of_sight(eye(from), eye(to)))
+                        .unwrap_or(true);
+                m.push(Value::Int(seen.into()));
             }
             39 => {
                 // IsInTrigger: triggers' shapes are not read; in none.
@@ -1378,6 +1398,83 @@ mod tests {
         let mut functions = Functions::new(world);
         functions.data = Some(data);
         Machine::default().run(&script, &mut functions).unwrap();
+    }
+
+    /// A host whose ray answers by the height of its start, and keeps the points it was asked.
+    struct Rays(std::cell::RefCell<Vec<([f32; 3], [f32; 3])>>);
+
+    impl crate::game::Data for Rays {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn line_of_sight(&self, from: [f32; 3], to: [f32; 3]) -> Option<bool> {
+            self.0.borrow_mut().push((from, to));
+            Some(from[0] < 5.0)
+        }
+    }
+
+    /// CheckLineOfSightObject (46) and CheckLineOfSightVector (47) cast eye to eye (1.8 m up) through the host's ray;
+    /// the Object form is FALSE across areas, the Vector form for a caller in no area.
+    #[test]
+    fn line_of_sight_commands_cast_from_eye_to_eye() {
+        let mut w = World::default();
+        let area = area_with(&mut w);
+        let other = w.add(ObjectType::Area, "o", "o", w.module(), [0.0; 3]);
+        let a = w.add(ObjectType::Creature, "a", "a", area, [1.0, 2.0, 0.5]);
+        let b = w.add(ObjectType::Creature, "b", "b", area, [8.0, 9.0, 0.5]);
+        let far = w.add(ObjectType::Creature, "f", "f", other, [1.0, 2.0, 0.5]);
+        let rays = Rays(Default::default());
+        let run = |w: &mut World, caller: u32, ops: Vec<Op>| {
+            let script = Arc::new(Script::assemble("test", ops));
+            let mut machine = Machine::default();
+            machine.caller = caller;
+            let mut f = Functions::new(w);
+            f.data = Some(&rays);
+            machine.run(&script, &mut f).unwrap();
+            machine.stack().to_vec()
+        };
+        let los = |x: u32, y: u32| vec![object(y), object(x), Op::Action { command: 46, args: 2 }, Op::Retn];
+        assert_eq!(run(&mut w, a, los(a, b)), [Value::Int(1)]);
+        assert_eq!(
+            rays.0.borrow().last().copied(),
+            Some(([1.0, 2.0, 2.3], [8.0, 9.0, 2.3]))
+        );
+        assert_eq!(run(&mut w, a, los(b, a)), [Value::Int(0)]);
+        let asked = rays.0.borrow().len();
+        assert_eq!(run(&mut w, a, los(a, far)), [Value::Int(0)]);
+        assert_eq!(rays.0.borrow().len(), asked);
+        // The Vector form: ground points, 1.8 m added, in OBJECT_SELF's area.
+        let vector = |from: [f32; 3], to: [f32; 3]| {
+            let mut ops = Vec::new();
+            for v in [to, from] {
+                ops.extend(v.map(float));
+            }
+            ops.push(Op::Action { command: 47, args: 2 });
+            ops.push(Op::Retn);
+            ops
+        };
+        let r = run(&mut w, a, vector([1.0, 2.0, 0.0], [3.0, 4.0, 0.0]));
+        assert_eq!(r, [Value::Int(1)]);
+        let (from, to) = rays.0.borrow().last().copied().unwrap();
+        assert_eq!((from[2], to[2]), (1.8, 1.8));
+        assert_eq!(
+            run(&mut w, a, vector([9.0, 2.0, 0.0], [3.0, 4.0, 0.0])),
+            [Value::Int(0)]
+        );
+        // A caller in no area: FALSE, with no ray cast.
+        let lost = w.add(ObjectType::Creature, "l", "l", OBJECT_INVALID, [0.0; 3]);
+        let asked = rays.0.borrow().len();
+        assert_eq!(
+            run(&mut w, lost, vector([1.0, 2.0, 0.0], [3.0, 4.0, 0.0])),
+            [Value::Int(0)]
+        );
+        assert_eq!(rays.0.borrow().len(), asked);
     }
 
     #[test]

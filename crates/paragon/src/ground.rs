@@ -211,6 +211,36 @@ impl Ground {
         z
     }
 
+    /// `CCArea::LineOfSight` (0x0067C3F0) as the script commands CheckLineOfSightObject/Vector use it (DAOLib
+    /// dev/script_commands/math.md): the closest hit of the ray under mask 0x24 decides. None: seen. The level
+    /// (no prop): not. A placeable: seen unless it blocks sight (`CCPlaceable::BlocksSight`: a door, base type 1
+    /// or 8). Creatures are outside the mask. Unlike [`Ground::sees`] a see-through placeable hides what is behind it.
+    pub fn line_of_sight(&self, from: [f32; 3], to: [f32; 3]) -> bool {
+        let Some(hit) = self.first_cast(from, to, SIGHT_MASK) else {
+            return true;
+        };
+        match hit.prop {
+            None => false,
+            Some(prop) => self
+                .0
+                .owners
+                .lock()
+                .ok()
+                .and_then(|o| o.get(&prop).copied())
+                .is_none_or(|(_, blocks)| !blocks),
+        }
+    }
+
+    fn first_cast(&self, from: [f32; 3], to: [f32; 3], mask: u32) -> Option<daolib_sys::Hit> {
+        self.0.collision.read().ok()?.cast(from, to, mask)
+    }
+
+    #[cfg(feature = "remote")]
+    /// The first thing a ray meets under a mask (debugging: the remote control's `paragon/sight`).
+    pub fn first_hit(&self, from: [f32; 3], to: [f32; 3], mask: u32) -> Option<daolib_sys::Hit> {
+        self.first_cast(from, to, mask)
+    }
+
     /// Whether the ray between two points meets nothing under the eye-to-eye mask.
     pub fn clear(&self, from: [f32; 3], to: [f32; 3]) -> bool {
         self.0

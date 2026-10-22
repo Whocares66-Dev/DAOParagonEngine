@@ -2109,6 +2109,10 @@ impl paragon_script::Data for InstallData<'_> {
         self.install.whole(uid)
     }
 
+    fn line_of_sight(&self, from: [f32; 3], to: [f32; 3]) -> Option<bool> {
+        crate::ground::current().map(|g| g.line_of_sight(from, to))
+    }
+
     fn ground_height(&self, at: [f32; 3]) -> Option<f32> {
         crate::ground::current().map(|g| g.height(at))
     }

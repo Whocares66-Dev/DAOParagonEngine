@@ -18,7 +18,8 @@ pub(crate) use crate::properties::{BASE, CURRENT, TOTAL};
 pub(crate) const HEALTH: i32 = 7;
 pub(crate) const MANA_STAMINA: i32 = 8;
 
-/// How far `TriggerPerception` sees (its doc comment: "the visual radius (about 60m)").
+/// How far `TriggerPerception` sees, on the ground (0x006A2BB0's double 60.0 at 0x00B03BF8; its doc comment: "the
+/// visual radius (about 60m)").
 const VISUAL_RADIUS: f32 = 60.0;
 
 /// The int[] and object[] type bytes.
@@ -778,8 +779,14 @@ impl Functions<'_> {
                 let b = m.pop_object()?;
                 let seen = match (self.world.get(a), self.world.get(b)) {
                     (Some(x), Some(y)) => {
-                        let d = (0..3).map(|i| (x.position[i] - y.position[i]).powi(2)).sum::<f32>();
-                        a != b && !self.world.creature_dead(b) && x.area == y.area && d <= VISUAL_RADIUS * VISUAL_RADIUS
+                        // 0x006A2BB0 (COMBAT.md): the same area, the other alive and active, and under 60.0 on the
+                        // ground (x and y alone); no sight test.
+                        let d = (0..2).map(|i| (x.position[i] - y.position[i]).powi(2)).sum::<f32>();
+                        a != b
+                            && !self.world.creature_dead(b)
+                            && y.is_active()
+                            && x.area == y.area
+                            && d < VISUAL_RADIUS * VISUAL_RADIUS
                     }
                     _ => false,
                 };
@@ -1832,6 +1839,14 @@ pub(crate) mod tests {
         let far = w.add(ObjectType::Creature, "f", "f", area, [100.0, 0.0, 0.0]);
         w.get_mut(near).unwrap().state.insert("group", 1);
         assert_eq!(call(&mut w, c, 166, &[O(c), O(far)]), [I(0)]);
+        // Flat distance: 59 m away and 100 m up is still seen; 61 m is not; one inactive is not.
+        let high = w.add(ObjectType::Creature, "h", "h", area, [59.0, 0.0, 100.0]);
+        let edge = w.add(ObjectType::Creature, "e", "e", area, [61.0, 0.0, 0.0]);
+        assert_eq!(call(&mut w, c, 166, &[O(c), O(edge)]), [I(0)]);
+        assert_eq!(call(&mut w, c, 166, &[O(c), O(high)]), [I(1)]);
+        w.get_mut(high).unwrap().active = false;
+        call(&mut w, c, 446, &[O(c)]);
+        assert_eq!(call(&mut w, c, 166, &[O(c), O(high)]), [I(0)]);
         assert_eq!(call(&mut w, c, 166, &[O(c), O(near)]), [I(1)]);
         assert_eq!(call(&mut w, c, 170, &[O(c), O(near)]), [I(1)]);
         assert_eq!(call(&mut w, c, 164, &[O(c)]), [I(1)]);

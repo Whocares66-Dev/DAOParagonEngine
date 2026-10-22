@@ -50,6 +50,7 @@ impl Plugin for ParagonRemotePlugin {
             .with_method_main("paragon/use", use_placeable)
             // sf-valor: debug switches for driving a fight past what a test needs to see.
             .with_method_main("paragon/immortal", immortal)
+            .with_method_main("paragon/sight", sight)
             .with_method_main("paragon/effect", effect)
             .with_method_main("paragon/plot", plot)
             // The loot panel's buttons: Take All and the single takes.
@@ -924,6 +925,19 @@ fn event(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let mut e = paragon_script::EventData::new(kind as i32);
     e.target = object;
     e.creator = script.hero();
+    // `creator`: an object's id (or a tag) for the event's creator, as an attacker is the ATTACKED event's.
+    if let Some(c) = param(&params, "creator") {
+        e.creator = match (c.as_u64(), c.as_str()) {
+            (Some(id), _) => id as u32,
+            (_, Some(tag)) => script
+                .by_tag(tag, 0)
+                .ok_or_else(|| bad(format!("no object tagged {tag}")))?,
+            _ => e.creator,
+        };
+    }
+    if let Some(list) = param(&params, "objects").and_then(Value::as_array) {
+        e.objects = list.iter().filter_map(Value::as_u64).map(|id| id as u32).collect();
+    }
     e.ints = ints;
     let at = script.now + delay;
     script.queue(paragon_script::Queued {
@@ -1362,6 +1376,26 @@ fn trace(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         .map(|(n, line)| json!({ "n": n, "line": line }))
         .collect();
     Ok(json!({ "lines": lines, "last": trace.last() }))
+}
+
+/// Debug: what a ray between two points (`from`, `to`, game coordinates) meets under a mask (`mask`, the eye-to-eye 0x24 by
+/// default) in the area's static physics and placeables: `clear`, or the hit's point, distance, mask bits, room and prop.
+fn sight(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let from = float3(param(&params, "from")).ok_or_else(|| bad("sight wants from: [x, y, z]"))?;
+    let to = float3(param(&params, "to")).ok_or_else(|| bad("sight wants to: [x, y, z]"))?;
+    let mask = param(&params, "mask")
+        .and_then(Value::as_u64)
+        .map_or(crate::ground::SIGHT_MASK, |m| m as u32);
+    let ground = world
+        .get_resource::<crate::ground::Ground>()
+        .cloned()
+        .ok_or_else(|| bad("no collision in this area"))?;
+    Ok(match ground.first_hit(from, to, mask) {
+        None => json!({ "clear": true }),
+        Some(h) => json!({
+            "clear": false, "point": h.point, "distance": h.distance, "bits0": h.bits0, "room": h.room, "prop": h.prop,
+        }),
+    })
 }
 
 /// sf-valor, debug: an object made immortal or not (its `Immortal`, as `SetImmortal` sets it:
