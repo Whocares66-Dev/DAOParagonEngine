@@ -20,7 +20,7 @@
 //! 0x0E when another list is swapped in (state 4); a saved game (kind 2) and a new game (kind 8) show Loading. Only Loading
 //! shows the hint. CustomLoading and the fade screen are never chosen, and SetLoadImage is a stub.
 //!
-//! Stand-ins: the Saving screen and the world map's are not made; the list in memory is the current area's list (the
+//! Stand-ins: the Saving screen is not made; the list in memory is the current area's list (the
 //! engine keeps a list it fast-loaded as well, which is not modelled).
 
 use crate::level::{LevelRoot, ModuleLoaded};
@@ -38,12 +38,16 @@ const SHOWN_MOST: f32 = 40.0;
 /// Frames in a row with nothing compiling before the area counts as ready.
 const CALM_FRAMES: u32 = 10;
 
-/// Which scene: Loading 0x0E (the `load_town` movie, with the hint) or LightLoading 0x21 (`load_light`, the word alone).
+/// Which scene: Loading 0x0E (the `load_town` movie, with the hint), LightLoading 0x21 (`load_light`, the word alone), or the
+/// world map 0x10, which a load shows in their place when the map is usable (0x006C6060, read in the GOG exe: its scene is up
+/// and a travel is under way, `WorldMap` +0xA8 non-zero); it has no outro and is hidden when the load is over (gui_map.rs's
+/// `travel`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Kind {
     #[default]
     Town,
     Light,
+    WorldMap,
 }
 
 /// What the screen is doing. gui.rs reads it to show the movie and writes `closed` when the movie's outro has ended.
@@ -62,6 +66,8 @@ pub struct LoadScreen {
     pub closed: bool,
     /// A movie is played over the backdrop (the `gui` feature, with `load_town` among the movies).
     pub movie: bool,
+    /// The world map's movie is up (gui.rs says): a load begun under it shows it.
+    pub world_map: bool,
     since: Option<std::time::Instant>,
     calm: u32,
     pending: bool,
@@ -175,6 +181,10 @@ fn run(
         }
         // Only the Loading scene shows the hint; a hint a "?" is in is a missing string, which the movie ignores.
         screen.kind = std::mem::take(&mut screen.next);
+        // 0x006C6060: the world map's scene up (GUIWorldMap +0xBC) and a travel under way (WorldMap +0xA8 non-zero).
+        if screen.world_map && script.0.interface.world_map.travel.state != 0 {
+            screen.kind = Kind::WorldMap;
+        }
         screen.text = if screen.kind == Kind::Town && !screen.hint.contains('?') {
             screen.hint.clone()
         } else {
@@ -200,7 +210,7 @@ fn run(
             info!("load screen: the area is ready after {shown:.1} s");
         }
     }
-    if screen.outro && (!screen.movie || screen.closed || shown > SHOWN_MOST + 5.0) {
+    if screen.outro && (!screen.movie || screen.kind == Kind::WorldMap || screen.closed || shown > SHOWN_MOST + 5.0) {
         screen.up = false;
         screen.outro = false;
         info!("load screen: down");

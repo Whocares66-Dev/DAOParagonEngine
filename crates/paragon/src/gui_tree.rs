@@ -425,6 +425,13 @@ pub struct Tree {
     /// The area map's and the world map's data (gui_map.rs).
     pub mapview: crate::gui_map::MapView,
     pub worldmap: crate::gui_map::WorldMapView,
+    /// The world map's movie is among those played (else the screen's travel is done without it, gui_map.rs's `travel`).
+    pub map_movie: bool,
+    /// A travel's leg on the world map (gui_map.rs): where it is, the movie's last `GetTravelling` and `GetAnimating`, and
+    /// whether the movie has been told the area is loaded (`AreaLoadedNotify`).
+    pub map_leg: crate::gui_map::Leg,
+    pub map_motion: Option<(bool, bool)>,
+    pub map_notified: bool,
     /// The journal screen's data.
     pub journal: JournalView,
     /// The full-screen screen up (the book's), apart from the loot panel's container.
@@ -495,6 +502,8 @@ pub struct Tree {
     pub loading_text: String,
     /// The scene is LightLoading (`load_light`), not Loading (`load_town`).
     pub loading_light: bool,
+    /// The scene is the world map, a travel's (loadscreen.rs), and neither of the two is shown.
+    pub loading_map: bool,
     pub loading_outro: bool,
     pub loading_closed: bool,
     pub conversation: Option<ConversationView>,
@@ -771,7 +780,7 @@ impl Tree {
                 let w = &self.worldmap;
                 match rest {
                     ["GUIStatus"] => Some("2".into()),
-                    ["GUITravelStatus"] => Some("0".into()),
+                    ["GUITravelStatus"] => Some(w.travel_status.to_string()),
                     ["LastClickedPinIndex"] => Some("-1".into()),
                     ["SecondaryMap"] => Some("0".into()),
                     ["PrimaryMap", tail @ ..] => match tail {
@@ -785,6 +794,24 @@ impl Tree {
                                 .collect::<Vec<_>>()
                                 .join(","),
                         ),
+                        // The route's points, before the random encounter (its last the encounter's) and after it.
+                        [
+                            list @ ("TravelPathBeforeRandomEncounter" | "TravelPathAfterRandomEncounter"),
+                            n,
+                            f,
+                        ] => {
+                            let points = if *list == "TravelPathBeforeRandomEncounter" {
+                                &w.before
+                            } else {
+                                &w.after
+                            };
+                            let (x, y) = points.get(n.parse::<usize>().ok()?)?;
+                            match *f {
+                                "X" => Some(x.to_string()),
+                                "Y" => Some(y.to_string()),
+                                _ => None,
+                            }
+                        }
                         ["Locations", n, f] => {
                             let p = w.pins.get(n.parse::<usize>().ok()?)?;
                             match *f {
@@ -1194,8 +1221,11 @@ impl Tree {
 
     /// How many members a list has (`GetNumMembers`).
     pub fn count(&self, path: &str) -> usize {
-        if path == "WorldMap.PrimaryMap.Locations" {
-            return self.worldmap.pins.len();
+        match path {
+            "WorldMap.PrimaryMap.Locations" => return self.worldmap.pins.len(),
+            "WorldMap.PrimaryMap.TravelPathBeforeRandomEncounter" => return self.worldmap.before.len(),
+            "WorldMap.PrimaryMap.TravelPathAfterRandomEncounter" => return self.worldmap.after.len(),
+            _ => {}
         }
         match path {
             "Journal.PlotGivers" => return self.mapview.givers.len(),

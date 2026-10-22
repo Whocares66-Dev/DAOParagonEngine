@@ -124,4 +124,4 @@ pub use properties::{health_of, property, regenerate, restore_dead, restore_prop
 pub use store::{Refused, StoreData, StoreStock, StoreTemplate};
 pub use value::{Engine, Kind, OBJECT_INVALID, Value};
 pub use world::{DAY_MS, Journal, JournalEntry, Locals, Object, ObjectType, World};
-pub use worldmap::{LOCATION_ACTIVE, LOCATION_NOT_ACTIVE, MapDef, PinDef, WorldMap};
+pub use worldmap::{LOCATION_ACTIVE, LOCATION_NOT_ACTIVE, MapDef, PinDef, TrailDef, WorldMap};

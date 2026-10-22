@@ -183,7 +183,11 @@ impl Plugin for GuiPlugin {
         } else {
             u8::from(!self.0.iter().any(|m| m == "chargen")) + 1
         };
-        app.world().resource::<SharedTree>().0.lock().unwrap().front_end = front;
+        {
+            let mut tree = app.world().resource::<SharedTree>().0.lock().unwrap();
+            tree.front_end = front;
+            tree.map_movie = self.0.iter().any(|m| m == "worldmap");
+        }
         if self.0.iter().any(|m| m == "load_town" || m == "load_light") {
             app.init_resource::<crate::loadscreen::LoadScreen>()
                 .world_mut()
@@ -312,8 +316,8 @@ fn screen_open(name: &str, tree: &Tree) -> bool {
         // and the HUD's scenes are not shown then.
         "conversation" => matches!(tree.game_mode, 4 | 5),
         // The loading screen's scene, over the rest while the area is built (loadscreen.rs).
-        "load_town" => tree.loading_up && !tree.loading_light,
-        "load_light" => tree.loading_up && tree.loading_light,
+        "load_town" => tree.loading_up && !tree.loading_light && !tree.loading_map,
+        "load_light" => tree.loading_up && tree.loading_light && !tree.loading_map,
         // (The Escape menu has the world to itself: the game hides the HUD under it.)
         // (Nor in the party picker, whose own portraits are at the bottom.)
         // The alerts (an approval's change among them) are shown in a conversation too, where most approval changes are
@@ -588,6 +592,8 @@ fn refresh_tree(
     tree.loading_text.clone_from(&load_screen.text);
     tree.loading_outro = load_screen.outro;
     tree.loading_light = load_screen.kind == crate::loadscreen::Kind::Light;
+    tree.loading_map = load_screen.kind == crate::loadscreen::Kind::WorldMap;
+    load_screen.world_map = tree.map_movie && tree.up(Screen::WorldMap);
     if tree.loading_closed {
         load_screen.closed = true;
     }
@@ -1615,6 +1621,9 @@ fn drive(
                 Err(e) => {
                     error!("gui {}: {e}", movie.name);
                     movie.started = true;
+                    if movie.name == "worldmap" {
+                        tree.0.lock().unwrap().map_movie = false;
+                    }
                     continue;
                 }
             }
@@ -1671,6 +1680,13 @@ fn drive(
         tree.0.lock().unwrap().resolution = size;
         // (The tree is locked per lookup: the callbacks the batch runs ask the hook for more.)
         gui.pump_tokens(&mut |path| tree.0.lock().unwrap().observed(path));
+        // A travel's leg: the engine's load step 7 asks the world map's movie whether it is still travelling and animating its
+        // route (GUIWorldMap 0x0072EDC0, WorldMap.as's `GetTravelling` and `GetAnimating`); gui_map.rs's `travel` holds the load.
+        if movie.name == "worldmap" && tree.0.lock().unwrap().map_leg != crate::gui_map::Leg::None {
+            let travelling = matches!(gui.invoke("WorldMap", "GetTravelling", &[]), ExternalValue::Bool(true));
+            let animating = matches!(gui.invoke("WorldMap", "GetAnimating", &[]), ExternalValue::Bool(true));
+            tree.0.lock().unwrap().map_motion = Some((travelling, animating));
+        }
         // The inventory's pages blend (multiply) with the book they are read in, which the game draws under them as another
         // scene: here the book's movie is loaded into the inventory's own, under everything, so the blend finds it.
         if matches!(
@@ -2451,7 +2467,13 @@ fn screen_keys(keys: Res<ButtonInput<KeyCode>>, tree: Res<SharedTree>, messages:
             out.push(format!("GUI.ToggleFullScreenGUI {scene}"));
         }
     }
-    if keys.just_pressed(KeyCode::Escape) && !tree.closing && !tree.popup && tree.screen != Screen::PartyPicker {
+    // (Nor while the world map animates a travel: its movie has pushed the DisableAll context.)
+    if keys.just_pressed(KeyCode::Escape)
+        && !tree.closing
+        && !tree.popup
+        && tree.screen != Screen::PartyPicker
+        && tree.map_leg == crate::gui_map::Leg::None
+    {
         if let Some(top) = tree.pushed.last() {
             out.push(format!("GameModeController.HideGUIScreen {}", top.class()));
         } else if tree.screen == Screen::MainMenu {
