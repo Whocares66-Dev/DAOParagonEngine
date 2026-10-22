@@ -782,6 +782,10 @@ impl World {
         // The controller keeps the mode it left (+0x88), which GetGameMode answers in FlyCam's
         // place (DAOLib dev/script_commands/game_modes.md).
         self.interface.previous_game_mode = old;
+        if old == 9 && mode != 9 {
+            // script.ldf's GM_LOADING ended: a world map travel's destination has loaded.
+            self.world_map_loaded();
+        }
         if self.module == OBJECT_INVALID {
             return;
         }

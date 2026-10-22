@@ -3880,6 +3880,20 @@ pub fn spawn_area(
         );
         if let Some(a) = world.0.get_mut(id) {
             a.script = area.script.clone();
+            // The area file's whole VarTable (AREA_PARTY_CAMP, PARTY_PICKER_ENABLED, ...) before the save's over it.
+            for (name, value) in &area.variables.ints {
+                a.locals.ints.insert(name.clone(), *value as i32);
+            }
+            for (name, value) in &area.variables.floats {
+                a.locals.floats.insert(name.clone(), *value);
+            }
+            for (name, kind, value) in &area.variables.texts {
+                if *kind == 12 {
+                    a.locals.resources.insert(name.clone(), value.clone());
+                } else {
+                    a.locals.strings.insert(name.clone(), value.clone());
+                }
+            }
             if let Some(n) = area.area_id {
                 a.locals.ints.insert("AREA_ID".into(), n);
             }

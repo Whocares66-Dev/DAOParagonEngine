@@ -19,7 +19,10 @@
 //! random encounter's area, 2 to the destination. The movie then animates the route and sends `WorldMapPreTransitionMessage`:
 //! state 1 asks for the area transition to the encounter's area and waypoint, state 2 raises `EVENT_TYPE_WORLDMAP_PRETRANSITION`
 //! (92) to the module, which transitions to the area it stored. Paragon plays no route animation, so the host sends the message
-//! at once (`pre_transition`). Not read: the route along the map's graph, where `EVENT_TYPE_WORLDMAP_POSTTRANSITION` (103) is raised.
+//! at once (`pre_transition`), after `ROUTE_SECONDS` of the wall clock (the game is paused while the map is up, so the script's time does not run;
+//! `travel_progress` gives the screen how far the route is). `EVENT_TYPE_WORLDMAP_POSTTRANSITION` (103) is raised when the loading of
+//! the destination's area ends (`world_map_loaded`, from `World::set_game_mode`; where the engine raises it is inferred). Not read: the
+//! route along the map's graph and its length, `WorldMapSwapMapsMessage` (`world_map_swap_maps` swaps the two maps by its name).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -38,6 +41,14 @@ pub const LOCATION_ACTIVE: i32 = 2;
 const WORLD_MAP_CLOSED: i32 = 75;
 const BEGIN_TRAVEL: i32 = 91;
 const PRE_TRANSITION: i32 = 92;
+/// `EVENT_TYPE_WORLDMAP_POSTTRANSITION`: raised to the module once the area a travel went to has loaded.
+pub const POST_TRANSITION: i32 = 103;
+
+/// Seconds the route takes on the map before a travel's next step. The movie animates the route along the map's graph and sends
+/// the pre-transition message when it ends (0x00700B90); the length of that animation is the movie's and was not read, so this is
+/// a stand-in, to be compared with the running game.
+pub const ROUTE_SECONDS: f64 = 2.0;
+// The route is timed by the wall clock, not the script's: the game is paused while the map is up, so the script's time stands still.
 
 /// A string reference no entry has.
 pub const NO_STRING: u32 = u32::MAX;
@@ -104,6 +115,12 @@ pub struct Travel {
     pub waypoint: String,
     /// The pre-transition message has been sent for this state.
     pub started: bool,
+    /// The script time at which the route animation ends and the pre-transition message is sent.
+    pub route_start: std::time::Instant,
+    /// How long the route takes (`ROUTE_SECONDS`; a test sets it).
+    pub route: std::time::Duration,
+    /// The destination's area transition was asked for: `EVENT_TYPE_WORLDMAP_POSTTRANSITION` (103) is raised when its loading ends.
+    pub arrival: bool,
 }
 
 /// The world map: the engine's `WorldMap` and the maps it holds.
@@ -135,6 +152,9 @@ impl Default for WorldMap {
                 area: String::new(),
                 waypoint: String::new(),
                 started: false,
+                route_start: std::time::Instant::now(),
+                route: std::time::Duration::from_secs_f64(ROUTE_SECONDS),
+                arrival: false,
             },
         }
     }
@@ -292,6 +312,7 @@ impl World {
         ];
         event.objects = vec![if source.is_some() { map.player } else { OBJECT_INVALID }];
         self.interface.world_map.travel.destination = dest_id;
+        self.interface.world_map.travel.arrival = false;
         let at = self.now;
         self.queue(Queued {
             at,
@@ -306,13 +327,14 @@ impl World {
     /// to the module. True where it did, and the screen is to close.
     pub fn world_map_pre_transition(&mut self) -> bool {
         let travel = &mut self.interface.world_map.travel;
-        if travel.state == 0 || travel.started {
+        if travel.state == 0 || travel.started || travel.route_start.elapsed() < travel.route {
             return false;
         }
         travel.started = true;
         match travel.state {
             1 => self.area_transition = Some((travel.area.clone(), travel.waypoint.clone())),
             _ => {
+                travel.arrival = true;
                 let mut event = EventData::new(PRE_TRANSITION);
                 event.creator = self.module();
                 event.target = self.module();
@@ -324,6 +346,47 @@ impl World {
                 });
             }
         }
+        true
+    }
+
+    /// How far the route animation is, 0 to 1, while a travel is under way (for the screen's route and `WorldMap.GetAnimating`);
+    /// `None` with no travel or once the pre-transition message was sent.
+    pub fn travel_progress(&self) -> Option<f32> {
+        let travel = &self.interface.world_map.travel;
+        if travel.state == 0 || travel.started {
+            return None;
+        }
+        let done = travel.route_start.elapsed().as_secs_f32() / travel.route.as_secs_f32().max(f32::EPSILON);
+        Some(done.clamp(0.0, 1.0))
+    }
+
+    /// The loading mode ended (a change of the game mode from `GM_LOADING`): a travel that asked for its destination's area
+    /// raises `EVENT_TYPE_WORLDMAP_POSTTRANSITION` (103) to the module, once. Where the engine raises it is not read (arrays.md
+    /// lists it open); `sp_module_travel` answers it with the cutscenes owed on arriving (`WM_HandleCutscenesWOW`), so after the
+    /// load is inferred.
+    pub(crate) fn world_map_loaded(&mut self) {
+        if !std::mem::take(&mut self.interface.world_map.travel.arrival) {
+            return;
+        }
+        let mut event = EventData::new(POST_TRANSITION);
+        event.creator = self.module();
+        event.target = self.module();
+        let at = self.now;
+        self.queue(Queued {
+            at,
+            event,
+            script: None,
+        });
+    }
+
+    /// `WorldMapSwapMapsMessage` (0x00701240; by its name a swap of the primary and the secondary map, not read): the two change
+    /// places, the screen showing the other. False where there is no secondary map.
+    pub fn world_map_swap_maps(&mut self) -> bool {
+        let wm = &mut self.interface.world_map;
+        if !wm.maps.contains_key(&wm.secondary) {
+            return false;
+        }
+        std::mem::swap(&mut wm.primary, &mut wm.secondary);
         true
     }
 
@@ -400,12 +463,15 @@ impl Functions<'_> {
                 travel.waypoint = waypoint.to_string();
                 travel.state = if encounter { 1 } else { 2 };
                 travel.started = false;
+                travel.arrival = false;
+                travel.route_start = std::time::Instant::now();
                 self.world.interface.world_map.open = true;
             }
             697 => {
                 let wm = &mut self.world.interface.world_map;
                 wm.travel.state = 2;
                 wm.travel.started = false;
+                wm.travel.route_start = std::time::Instant::now();
                 wm.open = true;
             }
             _ => return Ok(false),
@@ -568,6 +634,10 @@ mod tests {
         run(&mut w, script);
         assert_eq!(w.interface.world_map.travel.state, 2);
         assert!(w.interface.world_map.open);
+        assert!(!w.world_map_pre_transition(), "the route is still animating");
+        assert!(w.travel_progress().is_some_and(|p| p < 1.0));
+        w.interface.world_map.travel.route = std::time::Duration::ZERO;
+        assert_eq!(w.travel_progress(), Some(1.0));
         assert!(w.world_map_pre_transition());
         assert!(!w.world_map_pre_transition(), "once");
         assert!(w.take_due_events_for_test().iter().any(|e| e.kind == PRE_TRANSITION));
@@ -581,12 +651,73 @@ mod tests {
         ];
         run(&mut w, script);
         assert_eq!(w.interface.world_map.travel.state, 1);
+        w.interface.world_map.travel.route = std::time::Duration::ZERO;
         assert!(w.world_map_pre_transition());
         assert_eq!(w.area_transition, Some(("ran100ar".into(), "start".into())));
         run(&mut w, vec![Op::Action { command: 697, args: 0 }, Op::Retn]);
         assert_eq!(w.interface.world_map.travel.state, 2);
+        w.interface.world_map.travel.route = std::time::Duration::ZERO;
         assert!(w.world_map_pre_transition());
         w.world_map_closed(1);
         assert_eq!(w.interface.world_map.travel.state, 0);
+    }
+
+    fn straight_travel(w: &mut World, area: &str, waypoint: &str) {
+        let script = vec![
+            Op::Const(Value::Object(OBJECT_INVALID)),
+            Op::Const(Value::String(waypoint.into())),
+            Op::Const(Value::String(area.into())),
+            Op::Action { command: 696, args: 3 },
+            Op::Retn,
+        ];
+        run(w, script);
+        w.interface.world_map.travel.route = std::time::Duration::ZERO;
+        assert!(w.world_map_pre_transition());
+        w.take_due_events_for_test();
+    }
+
+    #[test]
+    fn the_post_transition_follows_the_destinations_load_once() {
+        let (mut w, ..) = world();
+        w.set_game_mode(9, true);
+        straight_travel(&mut w, "", "");
+        w.set_game_mode(1, false);
+        assert!(w.take_due_events_for_test().iter().any(|e| e.kind == POST_TRANSITION));
+        w.set_game_mode(9, true);
+        w.set_game_mode(1, false);
+        assert!(
+            !w.take_due_events_for_test().iter().any(|e| e.kind == POST_TRANSITION),
+            "once"
+        );
+    }
+
+    #[test]
+    fn an_encounters_area_load_raises_no_post_transition() {
+        let (mut w, ..) = world();
+        w.set_game_mode(9, true);
+        straight_travel(&mut w, "ran100ar", "start");
+        w.set_game_mode(1, false);
+        assert!(!w.take_due_events_for_test().iter().any(|e| e.kind == POST_TRANSITION));
+    }
+
+    #[test]
+    fn the_maps_swap_when_there_is_a_secondary() {
+        let (mut w, map, ..) = world();
+        w.interface.world_map.primary = map;
+        assert!(!w.world_map_swap_maps(), "no secondary");
+        let other = w.add(ObjectType::Map, "wm_und", "wm_und", w.module(), [0.0; 3]);
+        w.interface.world_map.maps.insert(
+            other,
+            Map {
+                tag: "wm_und".into(),
+                ..Map::default()
+            },
+        );
+        w.interface.world_map.secondary = other;
+        assert!(w.world_map_swap_maps());
+        assert_eq!(
+            (w.interface.world_map.primary, w.interface.world_map.secondary),
+            (other, map)
+        );
     }
 }

@@ -3614,6 +3614,9 @@ pub struct Area {
     /// The script its events go to (ScriptResRefID).
     pub script: String,
     pub area_id: Option<i32>,
+    /// Its own VarTable (AREA_PARTY_CAMP, PARTY_PICKER_ENABLED, AREA_ID and the rest): the variables the engine puts on the area
+    /// object when it is first made.
+    pub variables: AreaVars,
     /// Its display name's string reference (the Name field; none where it has none).
     pub name: Option<u32>,
     pub creatures: Vec<AreaObject>,
@@ -3626,6 +3629,15 @@ pub struct Area {
     pub music_preset: String,
     pub reverb_preset: String,
     pub sounds: Vec<AreaSound>,
+}
+
+/// An area's own VarTable by type.
+#[derive(Clone, Debug, Default)]
+pub struct AreaVars {
+    pub ints: Vec<(String, i64)>,
+    pub floats: Vec<(String, f32)>,
+    /// (name, type, text): type 3 a string, 12 a resource.
+    pub texts: Vec<(String, u8, String)>,
 }
 
 /// A trigger an area places: the object, its kind (3 reverb, 4 sounds, 5 script; -1 for one placed
@@ -3728,12 +3740,34 @@ impl Area {
                 .collect()
         };
         let mut id = 0i32;
+        // Kind 6 of the variable accessors is the area's own VarTable.
+        let variables = {
+            let count = unsafe { ffi::dl_area_object_var_count(raw, 6, 0) };
+            let name = |v: u32| text(unsafe { ffi::dl_area_object_var_name(raw, 6, 0, v) });
+            let mut vars = AreaVars::default();
+            for v in 0..count {
+                let (mut int, mut float) = (0i64, 0f32);
+                if unsafe { ffi::dl_area_object_var_int(raw, 6, 0, v, &mut int) } != 0 {
+                    vars.ints.push((name(v), int));
+                } else if unsafe { ffi::dl_area_object_var_float(raw, 6, 0, v, &mut float) } != 0 {
+                    vars.floats.push((name(v), float));
+                } else {
+                    let p = unsafe { ffi::dl_area_object_var_text(raw, 6, 0, v) };
+                    if !p.is_null() {
+                        vars.texts
+                            .push((name(v), unsafe { ffi::dl_area_object_var_type(raw, 6, 0, v) }, text(p)));
+                    }
+                }
+            }
+            vars
+        };
         let audio = sound::area_audio(raw);
         let area = Self {
             tag: text(unsafe { ffi::dl_area_tag(raw) }),
             layout: text(unsafe { ffi::dl_area_layout(raw) }),
             script: text(unsafe { ffi::dl_area_script(raw) }),
             area_id: (unsafe { ffi::dl_area_id(raw, &mut id) } != 0).then_some(id),
+            variables,
             name: Some(unsafe { ffi::dl_area_name(raw) }).filter(|n| *n != u32::MAX),
             creatures: objects(0),
             placeables: objects(1),

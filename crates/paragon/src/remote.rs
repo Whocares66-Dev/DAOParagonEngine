@@ -53,6 +53,8 @@ impl Plugin for ParagonRemotePlugin {
             .with_method_main("paragon/sight", sight)
             .with_method_main("paragon/effect", effect)
             .with_method_main("paragon/plot", plot)
+            // #112: the world map's pins read, or one set active or not (as SetWorldMapLocationStatus does).
+            .with_method_main("paragon/pin", pin)
             // The loot panel's buttons: Take All and the single takes.
             .with_method_main("paragon/loot", loot)
             // sf-objects: a creature property set, for testing.
@@ -110,6 +112,14 @@ fn game_space(v: Vec3) -> [f32; 3] {
 
 /// The object of a tag, in the world.
 fn object_of(world: &World, tag: &str) -> Result<u32, BrpError> {
+    // `#<id>` names an object by its id, `#module` the module (which has no tag): for an event to it.
+    if let Some(rest) = tag.strip_prefix('#') {
+        let script = &world.resource::<ScriptWorld>().0;
+        return match rest {
+            "module" => Ok(script.module()),
+            _ => rest.parse::<u32>().map_err(|_| bad(format!("no object {tag}"))),
+        };
+    }
     world
         .resource::<ScriptWorld>()
         .0
@@ -1484,6 +1494,38 @@ fn effect(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     }
     script.effect_poses.push((object, id, true));
     Ok(json!({ "object": object, "effect": id }))
+}
+
+/// #112, debug: the primary map's pins as `{tag, area, status}`; with `pin` (a tag) and `status` (1 not active, 2 active) that pin's
+/// status is set as SetWorldMapLocationStatus sets it (the flash suppressed).
+fn pin(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let script = &mut world.resource_mut::<ScriptWorld>().0;
+    let wm = &script.interface.world_map;
+    if let Some(tag) = param(&params, "pin").and_then(Value::as_str) {
+        let status = param(&params, "status").and_then(Value::as_i64).unwrap_or(2) as i32;
+        let id = wm
+            .maps
+            .values()
+            .find_map(|m| {
+                m.pins
+                    .iter()
+                    .copied()
+                    .find(|p| wm.pins.get(p).is_some_and(|p| p.def.tag == tag))
+            })
+            .ok_or_else(|| bad(format!("no pin {tag}")))?;
+        script.set_world_map_location_status(id, status, true);
+    }
+    let wm = &script.interface.world_map;
+    let pins: Vec<Value> = wm
+        .primary_pins()
+        .map(|(_, p)| json!({ "tag": p.def.tag, "area": p.def.area, "status": p.status, "terrain": p.def.terrain }))
+        .collect();
+    let player = wm
+        .maps
+        .get(&wm.primary)
+        .and_then(|m| wm.pins.get(&m.player))
+        .map(|p| p.def.tag.clone());
+    Ok(json!({ "pins": pins, "player": player }))
 }
 
 /// sf-valor, debug: a plot's flag read, or with `value` set as a conversation's action sets it (the

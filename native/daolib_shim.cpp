@@ -639,6 +639,15 @@ struct dl_area
 {
     core::area::Area area;
 
+    // The variables of an object of a kind, or, for kind 6, of the area itself (its VarTable).
+    const std::vector<core::area::Variable> *Vars(uint32_t kind, uint32_t at) const
+    {
+        if (kind == 6)
+            return &area.variables;
+        const auto *placed = Object(kind, at);
+        return placed ? &placed->variables : nullptr;
+    }
+
     // The placed part of an object of a kind, if there is one at that place.
     const core::area::Placed *Object(uint32_t kind, uint32_t at) const
     {
@@ -2491,22 +2500,22 @@ extern "C"
 
     uint32_t dl_area_object_var_count(const dl_area *area, uint32_t kind, uint32_t at)
     {
-        const auto *placed = area->Object(kind, at);
-        return placed ? static_cast<uint32_t>(placed->variables.size()) : 0;
+        const auto *vars = area->Vars(kind, at);
+        return vars ? static_cast<uint32_t>(vars->size()) : 0;
     }
 
     const char *dl_area_object_var_name(const dl_area *area, uint32_t kind, uint32_t at, uint32_t var)
     {
-        const auto *placed = area->Object(kind, at);
-        return placed && var < placed->variables.size() ? placed->variables[var].name.c_str() : "";
+        const auto *vars = area->Vars(kind, at);
+        return vars && var < vars->size() ? (*vars)[var].name.c_str() : "";
     }
 
     int dl_area_object_var_int(const dl_area *area, uint32_t kind, uint32_t at, uint32_t var, int64_t *out)
     {
-        const auto *placed = area->Object(kind, at);
-        if (!placed || var >= placed->variables.size())
+        const auto *vars = area->Vars(kind, at);
+        if (!vars || var >= vars->size())
             return 0;
-        const auto *value = std::get_if<std::int32_t>(&placed->variables[var].value);
+        const auto *value = std::get_if<std::int32_t>(&(*vars)[var].value);
         if (!value)
             return 0;
         *out = *value;
@@ -2515,16 +2524,16 @@ extern "C"
 
     uint8_t dl_area_object_var_type(const dl_area *area, uint32_t kind, uint32_t at, uint32_t var)
     {
-        const auto *placed = area->Object(kind, at);
-        return placed && var < placed->variables.size() ? placed->variables[var].type : 0;
+        const auto *vars = area->Vars(kind, at);
+        return vars && var < vars->size() ? (*vars)[var].type : 0;
     }
 
     int dl_area_object_var_float(const dl_area *area, uint32_t kind, uint32_t at, uint32_t var, float *out)
     {
-        const auto *placed = area->Object(kind, at);
-        if (!placed || var >= placed->variables.size())
+        const auto *vars = area->Vars(kind, at);
+        if (!vars || var >= vars->size())
             return 0;
-        const auto *value = std::get_if<float>(&placed->variables[var].value);
+        const auto *value = std::get_if<float>(&(*vars)[var].value);
         if (!value)
             return 0;
         *out = *value;
@@ -2533,10 +2542,10 @@ extern "C"
 
     const char *dl_area_object_var_text(const dl_area *area, uint32_t kind, uint32_t at, uint32_t var)
     {
-        const auto *placed = area->Object(kind, at);
-        if (!placed || var >= placed->variables.size())
+        const auto *vars = area->Vars(kind, at);
+        if (!vars || var >= vars->size())
             return nullptr;
-        const auto *value = std::get_if<std::string>(&placed->variables[var].value);
+        const auto *value = std::get_if<std::string>(&(*vars)[var].value);
         return value ? value->c_str() : nullptr;
     }
 

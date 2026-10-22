@@ -78,6 +78,8 @@ pub struct Area {
     /// Its row of areadata.gda: the int AREA_ID in its own VarTable, which the engine reads when
     /// the area loads (0x00688340) and grades the frame by (0x0067AFD0; lib-agent-2).
     pub area_id: Option<i32>,
+    /// The area's own VarTable, which its object takes at its first entry (level.rs spawn_area).
+    pub variables: daolib_sys::AreaVars,
     /// Its sound (#30): MusicPreset (`music\Mage Origin`), ReverbPreset and the sound objects of its
     /// SoundList.
     pub music_preset: String,
@@ -173,6 +175,7 @@ impl Area {
                 })
                 .collect(),
             area_id: area.area_id,
+            variables: area.variables.clone(),
             music_preset: area.music_preset,
             reverb_preset: area.reverb_preset,
             sounds: area.sounds,
@@ -363,6 +366,23 @@ mod tests {
             placeable_model(&install, "bhm100ip_tower_entrance").as_deref(),
             Some("PLC_DblWdDrR_01_0")
         );
+    }
+
+    /// An area's own VarTable reaches Paragon whole (#158): the camp says it is a camp and that its party picker is enabled, which
+    /// sp_module_ppicker_closed and world_maps_h read; the tower's AREA_ID is among its variables too.
+    #[test]
+    fn an_areas_own_variables_are_read() {
+        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+        if !game.join("bin_ship").exists() {
+            return;
+        }
+        let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        let camp = Area::read(&install, "cam104ar_camp_arch1").expect("area");
+        let int = |name: &str| camp.variables.ints.iter().find(|(n, _)| n == name).map(|(_, v)| *v);
+        assert_eq!(int("AREA_PARTY_CAMP"), Some(1));
+        assert_eq!(int("PARTY_PICKER_ENABLED"), Some(1));
+        let tower = Area::read(&install, "bhm100ar_tower_level_1").expect("area");
+        assert!(tower.variables.ints.iter().any(|(n, v)| n == "AREA_ID" && *v == 54));
     }
 
     /// The Fade's creatures: a template's talents and spells are its abilities (the wisp's attack
