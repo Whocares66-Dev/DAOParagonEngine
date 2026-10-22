@@ -44,6 +44,8 @@ pub struct PickerView {
     pub names: std::collections::HashMap<u32, (String, String, Option<String>, i32)>,
     /// The mode the game was in when the picker opened, given back when it closes.
     pub mode_before: i32,
+    /// The `partypicker` 2DA's tags in its ID order: the entries' order (paragon-script's `picker_offered`).
+    pub order: Vec<String>,
 }
 
 impl PickerView {
@@ -102,11 +104,12 @@ pub(crate) fn open(
     }
     let w = &world.0;
     let (chosen, locked) = paragon_script::screens::picker_start(w);
+    let order = picker_order(&install.0);
     let mode_before = w.interface.game_mode;
     info!(
         "party picker: open (status {}), chosen {chosen:?}, locked {locked:?}, offered {:?}",
         w.interface.party_picker,
-        paragon_script::screens::picker_offered(w)
+        paragon_script::screens::picker_offered(w, &order)
     );
     world.0.set_game_mode(MODE, false);
     let mut t = tree.0.lock().unwrap();
@@ -118,8 +121,22 @@ pub(crate) fn open(
         chosen,
         locked,
         mode_before,
+        order,
         ..PickerView::default()
     });
+}
+
+/// The `partypicker` table's (158) tags in the order of its ID column.
+fn picker_order(install: &daolib_sys::Index) -> Vec<String> {
+    let mut rows: Vec<(i64, String)> = (0..64)
+        .map_while(|row| {
+            let cell = |c: &str| install.worksheet_cell(158, row, c).ok();
+            let tag = cell("Tag")?.text().map(str::to_owned)?;
+            Some((cell("ID").and_then(|c| c.number()).map_or(i64::MAX, |n| n as i64), tag))
+        })
+        .collect();
+    rows.sort_by_key(|r| r.0);
+    rows.into_iter().map(|r| r.1).collect()
 }
 
 /// The followers' names and portraits for the movie, and the one under the pointer (the area's own figures: the engine's
@@ -127,7 +144,7 @@ pub(crate) fn open(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn pointer(
     tree: Res<SharedTree>,
-    world: Res<ScriptWorld>,
+    mut world: ResMut<ScriptWorld>,
     install: Res<Install>,
     talks: Res<crate::dialogue::Talks>,
     portraits: Res<crate::gui_portrait::PortraitNames>,
@@ -145,7 +162,7 @@ pub(crate) fn pointer(
         return;
     };
     let w = &world.0;
-    let offered = paragon_script::screens::picker_offered(w);
+    let offered = paragon_script::screens::picker_offered(w, &picker.order);
     for &o in offered.iter().chain(&picker.chosen) {
         let Some(obj) = w.get(o) else { continue };
         let name = obj.strings.get("name").cloned().unwrap_or_else(|| {
@@ -199,14 +216,13 @@ pub(crate) fn pointer(
     if clicked && let Some(o) = over {
         let status = t.picker_status;
         let picker = t.picker.as_mut().unwrap();
-        toggle(w, picker, o, status);
+        toggle(&mut world.0, picker, o, status);
     }
 }
 
 /// A follower clicked (paragon-script's `picker_toggle`).
-fn toggle(w: &paragon_script::World, picker: &mut PickerView, o: u32, status: i32) {
-    let offered = paragon_script::screens::picker_offered(w);
-    if paragon_script::screens::picker_toggle(&mut picker.chosen, &picker.locked, &offered, status, o) {
+fn toggle(w: &mut paragon_script::World, picker: &mut PickerView, o: u32, status: i32) {
+    if paragon_script::screens::picker_toggle(w, &mut picker.chosen, status, o) {
         info!("party picker: {o} toggled, chosen {:?}", picker.chosen);
     }
 }
@@ -223,15 +239,15 @@ pub(crate) fn message(message: &str, tree: &SharedTree, world: &mut ScriptWorld)
     match name {
         "UnselectPartyMember" | "UnselectPartyMemberMessage" => {
             if let Ok(slot) = args.trim().parse::<usize>() {
-                paragon_script::screens::picker_unselect_slot(&mut picker.chosen, &picker.locked, status, slot);
+                paragon_script::screens::picker_unselect_slot(&mut world.0, &mut picker.chosen, status, slot);
             }
         }
         "ClearPartyPicker" | "ClearPartyPickerMessage" => {
-            paragon_script::screens::picker_clear(&mut picker.chosen, &picker.locked, status);
+            paragon_script::screens::picker_clear(&mut world.0, &mut picker.chosen, status);
         }
         "SelectPartyMemberUnderCursorMessage" => {
             if let Some((o, _, _)) = picker.over.clone() {
-                toggle(&world.0, picker, o, status);
+                toggle(&mut world.0, picker, o, status);
             }
         }
         "SubmitPartyChanges" | "SubmitPartyChangesMessage" => {
@@ -240,14 +256,15 @@ pub(crate) fn message(message: &str, tree: &SharedTree, world: &mut ScriptWorld)
             t.screen = Screen::None;
             drop(t);
             // The states and events (DROPPED, ADDED, CLOSED, queued in the engine's order), then the mode left.
-            paragon_script::screens::picker_submit(&mut world.0, &picker.chosen);
+            let offered = paragon_script::screens::picker_offered(&world.0, &picker.order);
+            paragon_script::screens::picker_submit(&mut world.0, &offered, &picker.chosen);
             close(world, picker.mode_before);
         }
         "ExitPartyPickerMessage" => {
             let picker = t.picker.take().unwrap();
             t.screen = Screen::None;
             drop(t);
-            paragon_script::screens::picker_exit(&mut world.0);
+            // Escape raises no event at all (DAOLib PARTY.md:403).
             close(world, picker.mode_before);
         }
         _ => return false,

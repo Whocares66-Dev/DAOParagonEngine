@@ -566,6 +566,13 @@ impl Functions<'_> {
             self.log.push(format!("gui: movie {name}"));
             return Ok(());
         }
+        if command == 779 {
+            // ShowChantersGUI(nBoard): the board is built for the screen (chanters.rs).
+            let board = m.pop_int()?;
+            self.show_chanters(board);
+            self.log.push(format!("gui: chanter's board {board}"));
+            return Ok(());
+        }
         if let Some(&(_, args, name)) = GUIS.iter().find(|g| g.0 == command) {
             // The first argument, where it is a name, says which (the movie, the cutscene, ...).
             let mut what = String::new();

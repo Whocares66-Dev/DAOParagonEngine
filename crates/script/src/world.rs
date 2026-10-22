@@ -302,6 +302,8 @@ pub struct World {
     pub plot_actions: crate::objects::PlotActions,
     /// The journal as a save keeps it (issue #20): no script command writes it yet, so it is what a load gave.
     pub journal: Journal,
+    /// The Chanter's board ShowChantersGUI built, for the screen (chanters.rs); none until then and after it is cleared.
+    pub chanter_board: Option<crate::chanters::ChanterBoard>,
     /// Who the player controls and who follows outside the party (party.rs).
     pub party_state: crate::party::PartyData,
     /// The effect events being run at once (effects.rs): the applied effect's validity, the
@@ -387,6 +389,7 @@ impl Default for World {
             effect_poses: Vec::new(),
             plot_actions: Default::default(),
             journal: Default::default(),
+            chanter_board: None,
             party_state: Default::default(),
             effect_events: Default::default(),
             property_rows: None,

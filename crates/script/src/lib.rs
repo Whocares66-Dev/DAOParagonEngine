@@ -16,6 +16,7 @@
 mod ability;
 mod attack;
 mod chains;
+pub mod chanters;
 mod combat;
 mod commands;
 mod creature;
@@ -59,6 +60,7 @@ pub use attack::{
     reach, sight_cut,
 };
 pub use chains::{ChainEntry, ability_chains};
+pub use chanters::{ChanterBoard, ChanterEntry};
 pub use combat::decay_threat;
 pub use combat::{Tactic, TacticsData, hostile_to, restore_tactics, tactics_of};
 pub use commands::{
