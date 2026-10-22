@@ -153,20 +153,87 @@ pub struct CastRecord {
     pub projectile_target: i32,
 }
 
+/// A threat entry's value to every reader and to the sort: the stored threat (+4, the scripts') plus the proximity
+/// bonus (+8, the engine's, rewritten each frame by `decay_threat`) (DAOLib dev/script_commands/threatsystem.md,
+/// "The engine's per-frame update").
+pub(crate) fn threat_total(e: &(u32, f32, f32)) -> f32 {
+    e.1 + e.2
+}
+
+/// The creature's property 40 total is the threat the engine takes from every entry each second
+/// (`PROPERTY_SIMPLE_THREAT_DECREASE_RATE`, -0.5 by the scripts' `AS_SetCommonStats`); inside 60 m (flat) an enemy
+/// adds up to 100 to its entry.
+const THREAT_DECREASE_RATE: i32 = 40;
+const PROXIMITY_RANGE: f32 = 60.0;
+const PROXIMITY_BONUS: f32 = 100.0;
+
+/// The engine's per-frame threat update, 0x00741AC0 (called from 0x006AB620, from `CCCreature::Update` at
+/// 0x006BE7EE; DAOLib dev/script_commands/threatsystem.md, "The engine's per-frame update"): for a creature that is
+/// alive, is not a non-combatant (`Combatant`, +0xBD4, is 0; byte +0xC94, unread, taken as 0) and is in combat (state
+/// non-zero), each entry's stored threat becomes max(threat + ms * 0.001 * rate, 0) (entries at 0 stay), its
+/// proximity term becomes 100 * (60 - d) / 60 for the flat distance d to that enemy under 60 (0 otherwise, or if it
+/// is not a creature), and the table is sorted again by stored plus proximity (the exe's sort is not stable; this
+/// one is).
+pub fn decay_threat(f: &mut Functions<'_>, ms: f32) {
+    let rows = f.property_rows();
+    let world = &mut *f.world;
+    for id in world.ids() {
+        if world.frozen.contains(&id) || world.creature_dead(id) {
+            continue;
+        }
+        let Some(o) = world.get(id) else { continue };
+        if o.kind != ObjectType::Creature
+            || o.creature.threat.is_empty()
+            || o.state.get("combatant").copied().unwrap_or(0) != 0
+            || o.state.get("combat_state").copied().unwrap_or(0) == 0
+        {
+            continue;
+        }
+        let rate = crate::properties::get(&rows, o, THREAT_DECREASE_RATE, TOTAL);
+        let at = o.position;
+        let near: Vec<f32> = o
+            .creature
+            .threat
+            .iter()
+            .map(|e| {
+                world
+                    .get(e.0)
+                    .filter(|x| x.kind == ObjectType::Creature)
+                    .map_or(0.0, |x| {
+                        let d = ((x.position[0] - at[0]).powi(2) + (x.position[1] - at[1]).powi(2)).sqrt();
+                        if d < PROXIMITY_RANGE {
+                            PROXIMITY_BONUS * (PROXIMITY_RANGE - d) / PROXIMITY_RANGE
+                        } else {
+                            0.0
+                        }
+                    })
+            })
+            .collect();
+        let Some(o) = world.get_mut(id) else { continue };
+        for (e, near) in o.creature.threat.iter_mut().zip(near) {
+            e.1 = (e.1 + ms * 0.001 * rate).max(0.0);
+            e.2 = near;
+        }
+        o.creature
+            .threat
+            .sort_by(|a, b| threat_total(b).total_cmp(&threat_total(a)));
+    }
+}
+
 /// An enemy's threat changed, as `UpdateThreatTable` (0x00741D80, DAOLib
 /// dev/script_commands/threatsystem.md) changes the table: an entry's threat never below 0; a
-/// new enemy appended with its change (at least 0), but at 5 entries only if its change is at
-/// least the fifth's; then sorted, most hated first, and, if there were more than 5 before, the
-/// entry at the old size's last index erased (the exe's cap, off by one: the table reaches 6, and a
+/// new enemy appended with its change (at least 0) and no proximity yet, but at 5 entries only if its change is at
+/// least the fifth's; then sorted, most hated (stored plus proximity) first, and, if there were more than 5 before,
+/// the entry at the old size's last index erased (the exe's cap, off by one: the table reaches 6, and a
 /// 7th newcomer erases the 6th-ranked, not itself). The exe's sort is not stable; this one is.
-pub(crate) fn update_threat(table: &mut Vec<(u32, f32)>, enemy: u32, change: f32) {
+pub(crate) fn update_threat(table: &mut Vec<(u32, f32, f32)>, enemy: u32, change: f32) {
     let n = table.len();
     match table.iter().rposition(|e| e.0 == enemy) {
         Some(i) => table[i].1 = (table[i].1 + change).max(0.0),
         None if n == 5 && change < table[4].1 => return,
-        None => table.push((enemy, change.max(0.0))),
+        None => table.push((enemy, change.max(0.0), 0.0)),
     }
-    table.sort_by(|a, b| b.1.total_cmp(&a.1));
+    table.sort_by(|a, b| threat_total(b).total_cmp(&threat_total(a)));
     if n > 5 {
         table.remove(n - 1);
     }
@@ -182,9 +249,10 @@ pub struct CreatureData {
     /// through the attack's end, so an enemy between two swings still has its target (the AI's "being attacked by a
     /// melee attack" condition reads it).
     pub attack_target: Option<u32>,
-    /// Its threat table: each enemy and its threat, the most hated first (the AI's
-    /// `GetThreatEnemy(oCreature, 0)`: "0 is the most hated").
-    pub threat: Vec<(u32, f32)>,
+    /// Its threat table: each enemy, its stored threat (the entry's +4, the scripts') and its proximity term (+8, the
+    /// engine's, `decay_threat`), the most hated (stored plus proximity) first (the AI's
+    /// `GetThreatEnemy(oCreature, 0)`: "0 is the most hated"). The one home of both; readers add them.
+    pub threat: Vec<(u32, f32, f32)>,
     /// When each ability's cooldown ends (the world's time), by ability and its item's tag.
     pub cooldowns: HashMap<(i32, String), f64>,
     /// Its perception list, in the order perceived (perception.rs, `TriggerPerception`).
@@ -633,7 +701,7 @@ impl Functions<'_> {
                 let entry = self.creature_data(o).and_then(|c| c.threat.get(i)).copied();
                 m.push(match command {
                     200 => Value::Object(entry.map_or(OBJECT_INVALID, |e| e.0)),
-                    _ => Value::Float(entry.map_or(0.0, |e| e.1)),
+                    _ => Value::Float(entry.map_or(0.0, |e| threat_total(&e))),
                 });
             }
             198 => {
@@ -642,7 +710,7 @@ impl Functions<'_> {
                 let v = self
                     .creature_data(o)
                     .and_then(|c| c.threat.iter().find(|e| e.0 == enemy))
-                    .map_or(0.0, |e| e.1);
+                    .map_or(0.0, threat_total);
                 m.push(Value::Float(v));
             }
             204 => {
@@ -1951,7 +2019,38 @@ pub(crate) mod tests {
         // A threat never below 0; a negative change for a newcomer is a 0 entry.
         let mut t = Vec::new();
         update_threat(&mut t, 9, -3.0);
-        assert_eq!(t, [(9, 0.0)]);
+        assert_eq!(t, [(9, 0.0, 0.0)]);
+    }
+
+    #[test]
+    fn threat_decays_and_nears_each_frame() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let far = w.add(ObjectType::Creature, "far", "far", w.module(), [90.0, 0.0, 0.0]);
+        let near = w.add(ObjectType::Creature, "near", "near", w.module(), [30.0, 0.0, 5.0]);
+        call(&mut w, c, 204, &[O(c), O(far), F(20.0)]);
+        call(&mut w, c, 204, &[O(c), O(near), F(10.0)]);
+        w.get_mut(c).unwrap().properties.insert((40, BASE), -0.5);
+        let run = |w: &mut World, ms: f32| decay_threat(&mut Functions::new(w), ms);
+        // Out of combat: nothing.
+        run(&mut w, 1000.0);
+        assert_eq!(w.get(c).unwrap().creature.threat, [(far, 20.0, 0.0), (near, 10.0, 0.0)]);
+        w.get_mut(c).unwrap().state.insert("combat_state", 2);
+        run(&mut w, 2000.0);
+        // Decayed 1.0; the flat distance 30 gives 50; the near one now leads.
+        let t = w.get(c).unwrap().creature.threat.clone();
+        assert_eq!(t, [(near, 9.0, 50.0), (far, 19.0, 0.0)]);
+        assert_eq!(call(&mut w, c, 200, &[O(c), I(0)]), [O(near)]);
+        assert_eq!(call(&mut w, c, 198, &[O(c), O(near)]), [F(59.0)]);
+        // A non-combatant is left alone.
+        w.get_mut(c).unwrap().state.insert("combatant", 1);
+        run(&mut w, 2000.0);
+        assert_eq!(w.get(c).unwrap().creature.threat, t);
+        w.get_mut(c).unwrap().state.insert("combatant", 0);
+        // Never below 0, and an entry at 0 stays.
+        run(&mut w, 100000.0);
+        let t = &w.get(c).unwrap().creature.threat;
+        assert_eq!((t[0].1, t[1].1, t.len()), (0.0, 0.0, 2));
     }
 
     #[test]

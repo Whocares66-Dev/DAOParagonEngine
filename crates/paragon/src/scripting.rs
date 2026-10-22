@@ -2422,6 +2422,8 @@ fn run_scripts(
         .collect();
     // Health and mana or stamina regenerating, as the engine's creature update does.
     paragon_script::regenerate(&mut functions, time.delta_secs());
+    // The threat decay and proximity term (0x00741AC0, from CCCreature::Update).
+    paragon_script::decay_threat(&mut functions, time.delta_secs() * 1000.0);
     // The dead creatures' decay (decay.rs): the fade is `creature.decay.fade`; the end destroys the creature.
     paragon_script::decay_corpses(&mut functions, time.delta_secs());
     for line in functions.log.drain(..) {

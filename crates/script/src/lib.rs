@@ -57,6 +57,7 @@ pub use attack::{
     reach, sight_cut,
 };
 pub use chains::{ChainEntry, ability_chains};
+pub use combat::decay_threat;
 pub use combat::{Tactic, TacticsData, hostile_to, restore_tactics, tactics_of};
 pub use commands::{
     ATTACK, AnimationStep, CLEARED, COMMAND_COMPLETE, CommandData, DEATHBLOW, FLAG_PLAYER, FLAG_RUN, FLY, INTERACT,
