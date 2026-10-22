@@ -516,6 +516,9 @@ pub struct Tree {
     pub illegal: String,
     /// Paths asked and not found, for the log.
     pub missing: HashSet<String>,
+    /// The party's approval records (`Party.Approval`) and alerts (`Party.Alerts`), gui_approval.rs's.
+    pub approvals: Vec<crate::gui_approval::ApprovalView>,
+    pub alerts: Vec<crate::gui_approval::AlertView>,
 }
 
 /// An action's name in words (`ToggleFullPartySelect`: "Toggle Full Party Select").
@@ -1232,7 +1235,9 @@ impl Tree {
             "PartyPicker.LockedPartyMembers" => self.picker.as_ref().map_or(0, |p| p.locked.len()),
             "PartyPicker.SelectedPartyMember" => self.picker.as_ref().map_or(0, |p| p.chosen.len()),
             "Party.Members" => self.members.len(),
-            "Party.Summons" | "Party.PoolMembers" | "Party.Approval" => 0,
+            "Party.Approval" => self.approvals.len(),
+            "Party.Alerts" => self.alerts.len(),
+            "Party.Summons" | "Party.PoolMembers" => 0,
             "GUIInventory.PartyBackpackView" | "GUIInventory.PartyPlotItemsView" | "GUIStore.PartyBackpackView" => {
                 self.backpack_items.len()
             }
@@ -1273,6 +1278,7 @@ impl Tree {
             ["QuickbarLocked"] => Some("0".into()),
             ["HoldPositions"] => Some("0".into()),
             ["PartyPickerGUIStatus"] => Some(self.picker_status.to_string()),
+            ["Approval", ..] | ["Alerts", ..] => crate::gui_approval::get(&self.approvals, &self.alerts, rest),
             _ => None,
         }
     }

@@ -35,6 +35,8 @@ mod ground;
 #[cfg(feature = "gui")]
 mod gui;
 #[cfg(feature = "gui")]
+mod gui_approval;
+#[cfg(feature = "gui")]
 mod gui_chanters;
 #[cfg(feature = "gui")]
 mod gui_death;
@@ -430,6 +432,7 @@ fn main() -> AppExit {
                     "portraits",
                     "minimap",
                     "navbar",
+                    "notifications",
                     "conversation",
                     "inventory",
                     "characterrecord",

@@ -128,6 +128,7 @@ impl Plugin for GuiPlugin {
             .add_systems(
                 Update,
                 (
+                    crate::gui_approval::refresh,
                     refresh_tree,
                     drive.before(crate::hud::pick),
                     crate::gui_party::pointer.before(crate::hud::pick),
@@ -314,6 +315,9 @@ fn screen_open(name: &str, tree: &Tree) -> bool {
         "load_light" => tree.loading_up && tree.loading_light,
         // (The Escape menu has the world to itself: the game hides the HUD under it.)
         // (Nor in the party picker, whose own portraits are at the bottom.)
+        // The alerts (an approval's change among them) are shown in a conversation too, where most approval changes are
+        // made; not over the start menu or creation.
+        "notifications" => tree.front_end == 2 && !tree.up(Screen::MainMenu),
         "quickbar" | "portraits" | "minimap" | "navbar" => {
             !matches!(tree.game_mode, 4 | 5 | 12) && tree.front_end == 2 && !tree.up(Screen::MainMenu)
         }
@@ -1174,11 +1178,10 @@ impl Host for Hook {
                     debug!("gui {}: {name} {path} = {value}", self.movie);
                     // A number attribute takes NaN (a layout not yet made) as 0.
                     let value = if value == "NaN" { "0" } else { value };
-                    self.tree
-                        .lock()
-                        .unwrap()
-                        .written
-                        .insert(path.to_owned(), value.to_owned());
+                    let mut tree = self.tree.lock().unwrap();
+                    if !crate::gui_approval::set(&mut tree.alerts, path, value) {
+                        tree.written.insert(path.to_owned(), value.to_owned());
+                    }
                 }
                 None
             }
@@ -2263,6 +2266,21 @@ fn screen_message(
                 return true;
             };
             make_chains(tree, world, install, cache, talks, c as u32, kind, mode);
+        }
+        // The inventory's gift (its radial menu's Gift, or a gift dropped on the paperdoll): `GiftItem <follower> <item>`, the
+        // follower the one selected in the party bar (gui_approval.rs).
+        "GameModeController.GiftItem" => {
+            let (Some(&follower), Some(&item)) = (n.first(), n.get(1)) else {
+                return true;
+            };
+            info!("gui: gift {item} to {follower}");
+            paragon_script::gift_item(&mut world.0, follower as u32, item as u32);
+        }
+        // An alert faded out or clicked (notifications.gfx's `Alert.Hide`).
+        "Party.HideAlert" => {
+            if let Some(&kind) = n.first() {
+                crate::gui_approval::hide(&mut tree.0.lock().unwrap().alerts, kind);
+            }
         }
         "GUIInventory.SetItemListFilter" => tree.0.lock().unwrap().category = n.first().copied().unwrap_or(0),
         "GUIInventory.SetBackpackSort" => tree.0.lock().unwrap().sort = n.first().copied().unwrap_or(0),

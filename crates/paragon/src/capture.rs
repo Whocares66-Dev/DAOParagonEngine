@@ -435,7 +435,7 @@ pub(crate) fn area_of(world: &World, area: u32, outlines: &dyn Fn(u32) -> Vec<f3
 
 /// The game as it is, written as a save: the area the party is in from the script world, every other area the
 /// save tree holds (those left, those of the save loaded) as the tree has it. `base` is the save it was loaded
-/// from, whose approval and recipes are copied (not yet in the script world).
+/// from, whose recipes are copied (not yet in the script world).
 pub fn capture(
     world: &World,
     base: Option<&Save>,
