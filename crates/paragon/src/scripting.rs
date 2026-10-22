@@ -210,6 +210,20 @@ pub struct Chargen {
     pub name: String,
 }
 
+impl Chargen {
+    /// `CharGenEnd`'s int 1, the movie's exit point (DAOLib dev/CHARGEN.md, "CharGenEnd's int 1"): 1 BASIC, the Quick Play,
+    /// where sys_chargen levels the character automatically (`AL_DoAutoLevelUp` spends the points left by its tables); 2
+    /// ADVANCED, every page, where the player has spent them and nothing is levelled for him. A character with nothing
+    /// spent by its maker is a Quick Play's.
+    pub fn exit_point(&self) -> i32 {
+        if self.attributes.is_empty() && self.abilities.is_empty() {
+            1
+        } else {
+            2
+        }
+    }
+}
+
 pub fn make_character(
     world: &mut ScriptWorld,
     install: &daolib_sys::Index,
@@ -315,15 +329,16 @@ pub fn finish_character(
         steps.push(event(48, vec![], vec![c.sound_set.clone()]));
     }
     steps.extend(c.attributes.iter().map(|(a, p)| event(50, vec![*a, *p], vec![])));
-    steps.extend(c.abilities.iter().map(|a| event(51, vec![*a, 1], vec![])));
+    // int 1 is 0 for a skill, talent or spell (sys_chargen spends properties 35 / 36), 1 only for a specialization.
+    steps.extend(c.abilities.iter().map(|a| event(51, vec![*a, 0], vec![])));
     let name = if c.name.is_empty() {
         "Hero".to_owned()
     } else {
         c.name.clone()
     };
     steps.push(event(49, vec![], vec![name]));
-    // CHARGEN_END: create mode, a normal start (1).
-    steps.push(event(59, vec![0, 1], vec![]));
+    // CHARGEN_END: create mode, with the movie's exit point.
+    steps.push(event(59, vec![0, c.exit_point()], vec![]));
     let mut log = Vec::new();
     for step in steps {
         let kind = step.kind;
@@ -5648,5 +5663,338 @@ mod resume_tests {
             ..sub(SUBACTION_MOVE_POINTS, 0, 0)
         };
         assert_eq!(resume_of(&of(MOVE_TO_POINTS), &[points]), Resume::Waypoint(2));
+    }
+}
+
+/// The hero character creation makes, against what the game itself makes (Eluvian's `chargen` over a new game, 2026-10-21,
+/// the same choices each time: the scripts' own starting equipment and points, the player's spending of them as the screen
+/// sends it). Skipped where there is no install.
+#[cfg(test)]
+mod chargen_tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn game() -> Option<PathBuf> {
+        let game = std::env::var("PARAGON_GAME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins"));
+        game.join("bin_ship").exists().then_some(game)
+    }
+
+    /// The hero a creation makes, its world kept.
+    fn made(c: &Chargen) -> Option<(ScriptWorld, daolib_sys::Index)> {
+        let game = game()?;
+        let install =
+            daolib_sys::Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        let mut world = ScriptWorld(world_of_campaign(&game, &install));
+        let mut cache = ScriptCache::default();
+        make_character(&mut world, &install, &mut cache, None, c).expect("made");
+        // What the end of creation queued for the module (MODULE_CHARGEN_DONE, whose Campaign_ChargenDone asks for the
+        // origin's area), delivered as the frame's dispatcher does.
+        let mut scripts = InstallScripts {
+            install: &install,
+            cache: &mut cache.0,
+        };
+        let data = InstallData::new(&install, None);
+        paragon_script::dispatch(&mut world.0, &mut scripts, Some(&data));
+        Some((world, install))
+    }
+
+    fn base(world: &ScriptWorld, property: i32) -> f32 {
+        paragon_script::property(&world.0, world.0.hero(), property, 2)
+    }
+
+    /// What a made hero is, to compare.
+    #[derive(Debug, PartialEq)]
+    struct Hero {
+        attributes: [f32; 6],
+        health: f32,
+        mana: f32,
+        points: [f32; 4],
+        level: f32,
+        experience: f32,
+        background: f32,
+        class: f32,
+        abilities: Vec<i32>,
+        equipped: Vec<(i32, String)>,
+        other_set: Vec<((i32, i32), String)>,
+        backpack: Vec<(String, i32)>,
+        flags: Vec<i32>,
+        tactics: (i32, u8, u8, bool),
+        start: Option<(String, String)>,
+        name: String,
+        tag: String,
+        party: Vec<u32>,
+        appearance: i32,
+    }
+
+    fn hero_of(world: &ScriptWorld) -> Hero {
+        let w = &world.0;
+        let hero = w.hero();
+        let o = w.get(hero).unwrap();
+        let resref = |i: u32| w.get(i).map(|o| o.resref.clone()).unwrap_or_default();
+        let mut abilities: Vec<i32> = o.abilities.iter().copied().collect();
+        abilities.sort_unstable();
+        let mut equipped: Vec<(i32, String)> = o.equipped.iter().map(|(s, i)| (*s, resref(*i))).collect();
+        equipped.sort();
+        let other_set = o.weapon_sets.iter().map(|(k, i)| (*k, resref(*i))).collect();
+        let backpack = w
+            .backpack(hero)
+            .iter()
+            .filter(|i| !resref(**i).starts_with("gen_im_cft"))
+            .map(|i| {
+                (
+                    resref(*i),
+                    w.get(*i).and_then(|o| o.item.as_ref()).map_or(0, |i| i.stack),
+                )
+            })
+            .collect();
+        // PLT_GEN00PT_BACKGROUNDS, by its GUID.
+        let flags = (0..300)
+            .filter(|f| w.plot_flag("C9736A91F42440758E570D9ECD796597", *f))
+            .collect();
+        Hero {
+            attributes: [1, 2, 3, 4, 5, 6].map(|p| base(world, p)),
+            health: base(world, 7),
+            mana: base(world, 8),
+            points: [34, 35, 36, 38].map(|p| base(world, p)),
+            level: base(world, 12),
+            experience: base(world, 13),
+            background: base(world, 37),
+            class: base(world, 27),
+            abilities,
+            equipped,
+            other_set,
+            backpack,
+            flags,
+            tactics: (
+                o.creature.num_tactics,
+                o.creature.tactic_preset_type,
+                o.creature.tactic_preset_index,
+                o.creature.tactic_dirty,
+            ),
+            start: w.area_transition.clone(),
+            name: o.strings.get("name").cloned().unwrap_or_default(),
+            tag: o.tag.clone(),
+            party: paragon_script::party_members(w),
+            appearance: o.appearance,
+        }
+    }
+
+    /// What the game makes of each origin's hero (Eluvian's `chargen`, the choices below, read once the area has begun):
+    /// the attributes, health and mana the class and race give and the player's points added, no point left, the abilities
+    /// with the background's and the race's, the items the origin's row gives (the poultices one stack), the one plot flag
+    /// of the background, the creature's tactics and where the origin begins.
+    #[test]
+    fn each_origin_makes_the_games_hero() {
+        let poultices = || vec![("gen_im_qck_health_101".to_owned(), 3)];
+        let worn = |list: &[(i32, &str)]| list.iter().map(|(s, r)| (*s, (*r).to_owned())).collect::<Vec<_>>();
+        struct Origin {
+            name: &'static str,
+            c: Chargen,
+            attributes: [f32; 6],
+            health: f32,
+            mana: f32,
+            abilities: Vec<i32>,
+            equipped: Vec<(i32, String)>,
+            sets: Vec<((i32, i32), &'static str)>,
+            backpack: Vec<(String, i32)>,
+            flag: i32,
+            tactics: i32,
+            area: &'static str,
+            appearance: i32,
+        }
+        let origins = [
+            Origin {
+                name: "human mage",
+                c: chargen(3, 1, 2, 4, &[(4, 3), (3, 2)], &[100011, 10001, 10104]),
+                attributes: [11.0, 11.0, 16.0, 19.0, 12.0, 10.0],
+                health: 85.0,
+                mana: 115.0,
+                abilities: vec![4001, 4002, 4023, 10001, 10104, 100011, 100061, 100110, 200254],
+                equipped: worn(&[(4, "gen_im_cth_mag_app"), (6, "gen_im_arm_bot_lgt_ltr")]),
+                sets: vec![],
+                backpack: vec![],
+                flag: 0,
+                tactics: 3,
+                area: "bhm500ar_tower_harrowing",
+                appearance: 15,
+            },
+            Origin {
+                name: "human noble warrior",
+                c: chargen(3, 1, 1, 5, &[(1, 3), (6, 2)], &[100011, 14, 3028]),
+                attributes: [18.0, 14.0, 10.0, 11.0, 11.0, 15.0],
+                health: 100.0,
+                mana: 100.0,
+                abilities: vec![14, 617, 3028, 4001, 4002, 4022, 100011, 100100, 100101],
+                equipped: worn(&[
+                    (0, "gen_im_wep_mel_lsw_lsw"),
+                    (1, "gen_im_arm_shd_sml_wdn"),
+                    (4, "gen_im_arm_cht_lgt_rlr"),
+                    (6, "gen_im_arm_bot_lgt_rlr"),
+                    (7, "gen_im_arm_glv_lgt_rlr"),
+                ]),
+                sets: vec![((1, 0), "gen_im_wep_rng_sbw_sbw")],
+                backpack: poultices(),
+                flag: 7,
+                tactics: 2,
+                area: "bhn100ar_castle_cousland",
+                appearance: 15,
+            },
+            Origin {
+                name: "dalish elf rogue",
+                c: chargen(2, 2, 3, 1, &[(2, 3), (5, 2)], &[100011, 3026, 100075]),
+                attributes: [10.0, 17.0, 14.0, 12.0, 16.0, 10.0],
+                health: 90.0,
+                mana: 90.0,
+                abilities: vec![603, 3026, 4001, 4002, 4020, 100011, 100051, 100071, 100075],
+                equipped: worn(&[
+                    (0, "gen_im_wep_rng_sbw_sbw"),
+                    (4, "gen_im_arm_cht_lgt_dal"),
+                    (6, "gen_im_arm_bot_lgt_dal"),
+                    (7, "gen_im_arm_glv_lgt_dal"),
+                ]),
+                sets: vec![((1, 0), "gen_im_wep_mel_dag_dar"), ((1, 1), "gen_im_wep_mel_dag_dar")],
+                backpack: poultices(),
+                flag: 4,
+                tactics: 2,
+                area: "bed100ar_forest_clearing",
+                appearance: 2,
+            },
+            Origin {
+                name: "dwarf noble rogue",
+                c: chargen(1, 1, 3, 5, &[(2, 3), (5, 2)], &[100011, 3026, 100075]),
+                attributes: [11.0, 18.0, 12.0, 10.0, 16.0, 12.0],
+                health: 90.0,
+                mana: 90.0,
+                abilities: vec![603, 3026, 3080, 4001, 4002, 4020, 100011, 100071, 100075, 100100],
+                equipped: worn(&[
+                    (4, "gen_im_arm_cht_med_dwi"),
+                    (6, "gen_im_arm_bot_med_dwi"),
+                    (7, "gen_im_arm_glv_med_dwi"),
+                ]),
+                sets: vec![],
+                backpack: poultices(),
+                flag: 2,
+                tactics: 2,
+                area: "bdn120ar_royal_palace",
+                appearance: 3,
+            },
+            Origin {
+                name: "dwarf commoner warrior",
+                c: chargen(1, 1, 1, 2, &[(1, 3), (6, 2)], &[100011, 14, 3028]),
+                attributes: [18.0, 14.0, 10.0, 10.0, 10.0, 17.0],
+                health: 100.0,
+                mana: 100.0,
+                abilities: vec![14, 3028, 3044, 3080, 4001, 4002, 4022, 100011, 100021, 100100],
+                equipped: worn(&[
+                    (0, "gen_im_wep_mel_dag_dag"),
+                    (1, "gen_im_wep_mel_dag_dag"),
+                    (4, "gen_im_arm_cht_lgt_dus"),
+                    (6, "gen_im_arm_bot_lgt_dus"),
+                    (7, "gen_im_arm_glv_lgt_dus"),
+                ]),
+                sets: vec![],
+                backpack: poultices(),
+                flag: 1,
+                tactics: 2,
+                area: "bdc200ar_slums",
+                appearance: 3,
+            },
+            // The game's hero, read once the origin's area has begun, wears the clothing its script puts on him; here
+            // the template's own items, which that script then changes.
+            Origin {
+                name: "city elf warrior",
+                c: chargen(2, 1, 1, 3, &[(1, 3), (6, 2)], &[100061, 14, 3028]),
+                attributes: [17.0, 13.0, 12.0, 12.0, 10.0, 15.0],
+                health: 100.0,
+                mana: 100.0,
+                abilities: vec![14, 3028, 3044, 4001, 4002, 4022, 100011, 100061, 100100],
+                equipped: worn(&[
+                    (0, "gen_im_wep_mel_dag_dag"),
+                    (1, "gen_im_wep_mel_dag_dag"),
+                    (4, "gen_im_arm_cht_lgt_ltr"),
+                    (6, "gen_im_arm_bot_lgt_ltr"),
+                    (7, "gen_im_arm_glv_lgt_ltr"),
+                ]),
+                backpack: vec![
+                    ("gen_im_cth_com_f02".to_owned(), 1),
+                    ("gen_im_qck_health_101".to_owned(), 3),
+                ],
+                sets: vec![],
+                flag: 3,
+                tactics: 2,
+                area: "bec110ar_players_house",
+                appearance: 2,
+            },
+        ];
+        for o in origins {
+            let Some((world, _)) = made(&o.c) else { return };
+            let h = hero_of(&world);
+            let at = |what: &str| format!("{}: {what}", o.name);
+            assert_eq!(h.attributes, o.attributes, "{}", at("attributes"));
+            assert_eq!((h.health, h.mana), (o.health, o.mana), "{}", at("health and mana"));
+            assert_eq!(h.points, [0.0; 4], "{}", at("points left"));
+            assert_eq!((h.level, h.experience), (1.0, 0.0), "{}", at("level"));
+            assert_eq!(h.abilities, o.abilities, "{}", at("abilities"));
+            // Made ammunition has no template: the game's own listing leaves it out.
+            let worn: Vec<_> = h.equipped.iter().filter(|(_, r)| !r.is_empty()).cloned().collect();
+            assert_eq!(worn, o.equipped, "{}", at("worn"));
+            let sets: Vec<_> = h
+                .other_set
+                .iter()
+                .filter(|(_, r)| !r.is_empty())
+                .map(|(k, r)| (*k, r.as_str()))
+                .collect();
+            assert_eq!(sets, o.sets, "{}", at("the other weapon set"));
+            assert_eq!(h.backpack, o.backpack, "{}", at("backpack"));
+            assert_eq!(h.flags, [o.flag], "{}", at("background flags"));
+            assert_eq!(h.tactics.0, o.tactics, "{}", at("tactics slots"));
+            assert_eq!(h.tactics.1, 2, "{}", at("a predefined tactics preset"));
+            assert_eq!(
+                h.start.as_ref().map(|s| s.0.as_str()),
+                Some(o.area),
+                "{}",
+                at("the origin's area")
+            );
+            assert_eq!(
+                (h.name.as_str(), h.tag.as_str()),
+                ("Tester", "player"),
+                "{}",
+                at("name")
+            );
+            assert_eq!(h.party, [world.0.hero()], "{}", at("party"));
+            assert_eq!(h.appearance, o.appearance, "{}", at("appearance"));
+        }
+    }
+
+    /// The Quick Play (nothing spent by the maker) ends the screen with exit point 1, where sys_chargen spends the points
+    /// left by its tables; the pages' (every point spent by the player) with 2, where it spends none: a character made with
+    /// his points spent must not have them spent again.
+    #[test]
+    fn creation_ends_with_the_movies_exit_point() {
+        assert_eq!(chargen(3, 1, 2, 4, &[], &[]).exit_point(), 1);
+        assert_eq!(chargen(3, 1, 2, 4, &[(4, 5)], &[]).exit_point(), 2);
+        assert_eq!(chargen(3, 1, 2, 4, &[], &[100011]).exit_point(), 2);
+    }
+
+    fn chargen(
+        race: i32,
+        gender: i32,
+        class: i32,
+        background: i32,
+        attributes: &[(i32, i32)],
+        abilities: &[i32],
+    ) -> Chargen {
+        Chargen {
+            gender,
+            race,
+            class,
+            background,
+            sound_set: String::new(),
+            attributes: attributes.to_vec(),
+            abilities: abilities.to_vec(),
+            name: "Tester".into(),
+        }
     }
 }

@@ -1128,7 +1128,17 @@ impl Functions<'_> {
         if replace {
             for entry in &items.backpack {
                 if let Some(item) = made(self, entry) {
-                    self.put_in(creature, item);
+                    // The list loader adds through `Backpack::Add` (0x00762240), which merges an item onto a stack
+                    // that takes it: a template's three poultices are one stack of three.
+                    if let Some(onto) = self.stack_for(creature, item) {
+                        let more = self.item(item).map_or(0, |i| i.stack);
+                        if let Some(i) = self.item_mut(onto) {
+                            i.stack += more;
+                        }
+                        self.world.destroy(item);
+                    } else {
+                        self.put_in(creature, item);
+                    }
                 }
             }
         }

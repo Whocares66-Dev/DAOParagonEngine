@@ -225,6 +225,14 @@ impl Functions<'_> {
             set_immortal(self.world, o, v);
             return Ok(());
         }
+        // IsHumanoid is read from the creature's appearance as it stands (`ForScript_IsHumanoid`, 0x006A25A0), so a hero
+        // whose race creation has just changed is answered for the new look; the state is the host's where there is no data.
+        if command == 363 && self.data.is_some() {
+            let o = m.pop_object()?;
+            let v = i32::from(self.world.get(o).is_some() && crate::attack::combat_humanoid(self, o));
+            m.push(Value::Int(v));
+            return Ok(());
+        }
         if let Some(&(_, _, key, default)) = STATES.iter().find(|s| s.0 == command) {
             let o = m.pop_object()?;
             let v = match self.world.get(o) {
