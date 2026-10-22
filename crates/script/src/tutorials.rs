@@ -1,6 +1,7 @@
 //! The tutorials (issue #162): the control the module keeps at +0x498 (lib-agent-2's reading of the exe, DAOLib dev/PLOTS.md).
 //!
-//! - `SetPlotFlag`'s tail (0x0076014A, `plots.rs`): a flag set TRUE of a plot whose entry type's `IsTutorial` (plottypes, 13 and
+//! - `SetPlotFlag`'s tail (0x0076014A, `plots.rs`), taken only when the new value differs from the old (the compare at 0x0075FC78
+//!   inside the non-zero test; #183: a flag set again adds nothing): a flag set TRUE of a plot whose entry type's `IsTutorial` (plottypes, 13 and
 //!   15) is set, with the client option `ShowTutorials` on, calls `AddTutorial` (0x00693F10): the title is the plot's PlotName
 //!   (13008), the text that flag's PlotFlagJournal (13004), the codex resref the plot's, and PlotAllowPausing (13023) decides the
 //!   pause. Then, whether or not the option is on, flag + 1 is set TRUE if the plot has it: each flag is a page, and setting the
@@ -206,6 +207,21 @@ mod tests {
         // A plot of another type adds nothing.
         set(&mut world, "quest", 0);
         assert_eq!(world.interface.tutorials.entries.len(), 3);
+    }
+
+    #[test]
+    fn a_flag_set_again_adds_nothing() {
+        // SetPlotFlag's tail runs only when the new value differs from the old (0x0075FC78, DAOLib dev/PLOTS.md, #183): a
+        // second combat's WR_SetPlotFlag of the same tutorial flag queues nothing, though the pages were consumed.
+        let mut world = World::default();
+        set(&mut world, "tut", 0);
+        world.interface.tutorials.consume(Consume::All);
+        assert!(!world.interface.tutorials.paused);
+        set(&mut world, "tut", 0);
+        assert!(world.interface.tutorials.entries.is_empty());
+        assert!(!world.interface.tutorials.paused);
+        // The flag read back as set.
+        assert!(crate::plot_stored(&world.plot_words("aa", [0; 4]), 0));
     }
 
     #[test]

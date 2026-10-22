@@ -136,15 +136,18 @@ impl Functions<'_> {
         let (data, key, mut words) = self.words(plot);
         let defined = flag >= FIRST_DEFINED;
         let assists = data.as_ref().and_then(|d| d.flag(flag)).map(|f| f.assists.clone());
+        // The old value comes from the call at 0x0075F93F (stored at 0x0075F947), before the script runs. The whole tail below
+        // (the journal, the tutorial add, the plot destinations, the page chain) is one gate in the exe: the value set non-zero
+        // and different from the old (the compare at 0x0075FC78, `je 0x0075FC7F`; DAOLib dev/PLOTS.md, #183).
+        let old = stored(&words, flag);
         if let Some(data) = data.filter(|_| defined || call_script) {
-            let old = stored(&words, flag);
             self.ask_plot(&data, SET_PLOT, flag, value.into(), old, owner);
             // The script may have set flags of its own plot meanwhile.
             words = self.world.plot_words(&key, data.stored);
         }
         store(&mut words, flag, value);
         self.world.set_plot_words(&key, words);
-        if value {
+        if value && !old {
             self.journal_flag(&key, flag);
             self.tutorial_tail(&key, flag, owner, call_script);
             // The flag set TRUE gives the journal its plot destinations (0x0075FA9B to 0x0075FB59): each tag of its
@@ -653,5 +656,50 @@ mod tests {
                 "9"
             ]
         );
+    }
+
+    #[test]
+    fn a_flag_set_again_does_not_run_the_tail() {
+        // SetPlotFlag's whole tail (journal, plot destinations, tutorial add, page chain) is one gate: non-zero and changed
+        // (0x0075FC78; #183).
+        struct Assisting;
+        impl crate::game::Data for Assisting {
+            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+                None
+            }
+            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+                None
+            }
+            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+                None
+            }
+            fn plot(&self, plot: &str) -> Option<Arc<PlotData>> {
+                plot.eq_ignore_ascii_case("assisting").then(|| {
+                    Arc::new(PlotData {
+                        guid: "AB".into(),
+                        resref: "assisting".into(),
+                        flags: vec![PlotFlagData {
+                            id: 0,
+                            name: "F".into(),
+                            journal: u32::MAX,
+                            assists: vec![("npc".into(), false)],
+                            ..PlotFlagData::default()
+                        }],
+                        ..PlotData::default()
+                    })
+                })
+            }
+        }
+        let mut world = World::default();
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&Assisting);
+        f.set_plot_flag("assisting", 0, true, 0, false);
+        assert_eq!(f.world.interface.plot_destinations.len(), 1);
+        f.world.interface.plot_destinations.clear();
+        f.set_plot_flag("assisting", 0, true, 0, false);
+        assert!(f.world.interface.plot_destinations.is_empty());
+        f.set_plot_flag("assisting", 0, false, 0, false);
+        f.set_plot_flag("assisting", 0, true, 0, false);
+        assert_eq!(f.world.interface.plot_destinations.len(), 1);
     }
 }
