@@ -83,9 +83,38 @@ hero heroic {:?}",
             started.elapsed()
         );
     }
+    // The same for the creatures of the area the party is in.
+    if let Some(a) = save.area(&c.entry_area) {
+        for m in &a.creatures {
+            let worn = m.effects.iter().filter(|e| e.duration_type == 4).count();
+            if worn > 0 {
+                println!(
+                    "area {} {}: {} effects, {worn} worn-item",
+                    m.template,
+                    m.id,
+                    m.effects.len()
+                );
+            }
+        }
+    }
     // The commands and tactics the save keeps: the party's, then every creature of every area.
     let mut every: Vec<(String, &daolib_sys::save::SavedCreature)> = vec![("hero".into(), &save.hero)];
     every.extend(save.party.pool.iter().map(|m| ("pool".to_owned(), m)));
+    // The effects each party creature holds, and the duration-4 ones an item put on its wearer (creator, type).
+    for (who, m) in &every {
+        let worn: Vec<_> = m.effects.iter().filter(|e| e.duration_type == 4).collect();
+        println!(
+            "{who} {} {}: {} effects, worn-item {:?}, equipment {:?}",
+            m.template,
+            m.id,
+            m.effects.len(),
+            worn.iter().map(|e| (e.creator, e.kind)).collect::<Vec<_>>(),
+            m.equipment
+                .iter()
+                .map(|i| (i.id, i.template.as_str()))
+                .collect::<Vec<_>>()
+        );
+    }
     for (who, m) in &every {
         if m.tactics.is_some() || !m.commands.is_empty() || m.current_command.is_some() {
             println!(
