@@ -450,6 +450,9 @@ pub struct Tree {
     /// The party picker while it is up, and the scripts' PP_GUI_STATUS (SetPartyPickerGUIStatus).
     pub picker: Option<crate::gui_party::PickerView>,
     pub picker_status: i32,
+    /// The death screen's hint (`GUIDeath.DeathHint`) and the party's CapturedOnDeath.
+    pub death_hint: String,
+    pub captured: bool,
     /// `Party.BackpackSize` and `Party.BackpackMaxSize`.
     pub backpack: (usize, usize),
     /// The party's backpack as the inventory's right page lists it (`GUIInventory.PartyBackpackView`), while the panel is up.
@@ -887,6 +890,7 @@ impl Tree {
                 _ => None,
             },
             "PartyPicker" => self.picker.as_ref()?.get(rest),
+            "GUIDeath" if rest == ["DeathHint"] => Some(self.death_hint.clone()),
             "Store" => {
                 let s = self.store.as_ref()?;
                 match rest {
@@ -1241,6 +1245,7 @@ impl Tree {
                 self.member(i, tail)
             }
             ["Hero", "ID"] => Some(self.hero.to_string()),
+            ["CapturedOnDeath"] => Some(u8::from(self.captured).to_string()),
             ["BackpackSort"] => Some(self.sort.to_string()),
             ["InCamp"] => Some("0".into()),
             ["MemberSelected", n] => {

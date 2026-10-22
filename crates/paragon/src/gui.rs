@@ -162,6 +162,7 @@ impl Plugin for GuiPlugin {
                     crate::gui_store::open,
                     crate::gui_party::open,
                     crate::gui_party::keys,
+                    crate::gui_death::tell,
                     actions,
                     portrait_talk,
                     screens,
@@ -293,6 +294,8 @@ fn screen_open(name: &str, tree: &Tree) -> bool {
         "levelup" => tree.front_end == 2 && tree.screen == Screen::LevelUp,
         "store" => tree.front_end == 2 && tree.screen == Screen::Store,
         "partypicker" => tree.front_end == 2 && tree.screen == Screen::PartyPicker,
+        // GameModeDead's scene, up while the mode lasts.
+        "deathscreen" => tree.front_end == 2 && tree.game_mode == crate::gui_death::DEAD,
         // The start menu pushes the load screen and the options over itself (StartMenu.as's LoadGame and Options).
         "saveload" | "optionsmenu" => matches!(tree.front_end, 0 | 2) && tree.up(screen_of(name)),
         "mainmenu" | "journal" | "map" | "worldmap" => tree.front_end == 2 && tree.up(screen_of(name)),
@@ -2323,6 +2326,15 @@ fn screen_keys(keys: Res<ButtonInput<KeyCode>>, tree: Res<SharedTree>, messages:
         return;
     }
     let mut out = messages.0.lock().unwrap();
+    // Dead, the one binding is PopGUIScreenMessage: Escape closes the load screen pushed over the death screen.
+    if tree.game_mode == crate::gui_death::DEAD {
+        if keys.just_pressed(KeyCode::Escape)
+            && let Some(top) = tree.pushed.last()
+        {
+            out.push(format!("GameModeController.HideGUIScreen {}", top.class()));
+        }
+        return;
+    }
     for (key, scene) in [
         (KeyCode::KeyI, "Inventory"),
         (KeyCode::KeyC, "CharacterRecord"),
@@ -2456,6 +2468,9 @@ fn actions(
             continue;
         }
         if crate::gui_party::message(&message, &tree, &mut world) {
+            continue;
+        }
+        if crate::gui_death::message(&message, &mut world) {
             continue;
         }
         if crate::gui_journal::message(&message, &mut world, &tree) {

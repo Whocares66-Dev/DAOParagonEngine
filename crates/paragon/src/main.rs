@@ -35,6 +35,8 @@ mod ground;
 #[cfg(feature = "gui")]
 mod gui;
 #[cfg(feature = "gui")]
+mod gui_death;
+#[cfg(feature = "gui")]
 mod gui_journal;
 #[cfg(feature = "gui")]
 mod gui_map;
@@ -433,6 +435,7 @@ fn main() -> AppExit {
                     "load_town",
                     "load_light",
                     "mainmenu",
+                    "deathscreen",
                     "saveload",
                     "journal",
                     "map",

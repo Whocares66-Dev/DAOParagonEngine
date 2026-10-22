@@ -149,6 +149,11 @@ pub struct Interface {
     pub popups: Vec<Popup>,
     /// ShowPartyPickerGUI asked for the party picker (GameModePartyPicker), until the host opens it.
     pub party_picker_asked: bool,
+    /// SetDeathHint's row and table (205 `deathhints` unless given; player_core gives 272, `deathhintsrandom`): the death
+    /// screen's `GUIDeath.DeathHint`, the row's StrRef (0x00660DC0, DAOLib dev/script_commands/spells_combat.md).
+    pub death_hint: Option<(i32, i32)>,
+    /// The party's CapturedOnDeath, which ShowDeathScreen sets: the death screen shows its "captured" page.
+    pub captured_on_death: bool,
 }
 
 impl Default for Interface {
@@ -185,6 +190,8 @@ impl Default for Interface {
             start_chargen: None,
             popups: Vec::new(),
             party_picker_asked: false,
+            death_hint: None,
+            captured_on_death: false,
         }
     }
 }
@@ -199,7 +206,6 @@ const NOTHING_YET: &[(u16, u8)] = &[
     (513, 0), // DoAutoSave: no saves yet
     (832, 0), // SaveGamePostCampaign
     (322, 2), // SetLoadHint: kept in `load_hint` (the arguments are popped there, before this list)
-    (321, 2), // SetDeathHint: no death screen
     (182, 2), // SetSoundSet
     // PlayMusic and StopMusic: one handler (0x0065CFD0) that pops the name and does nothing
     // (sounds.md); music is the area's and its music-volume triggers'.
@@ -254,7 +260,6 @@ const GUIS: &[(u16, u8, &str)] = &[
     (723, 2, "area unlocked"),           // ShowAreaUnlockedNotification
     (749, 2, "floaty icon"),             // ShowFloatyIcon
     (648, 1, "cutscene played"),         // PlayCutscene
-    (771, 1, "death screen"),            // ShowDeathScreen
     (788, 0, "general scoreboard"),      // ShowGeneralScoreboardGUI
     (789, 0, "championship scoreboard"), // ShowChampionshipScoreboardGUI
     (790, 0, "tournament scoreboard"),   // ShowTournamentScoreboardGUI
@@ -579,6 +584,23 @@ impl Functions<'_> {
         if SOUNDS.contains(&command) {
             return self.sound_function(m, command);
         }
+        if command == 321 {
+            // SetDeathHint(nDeathHint, n2DAReference = 205): kept for the death screen, which resolves it.
+            let hint = m.pop_int()?;
+            let table = m.pop_int()?;
+            self.world.interface.death_hint = Some((hint, table));
+            return Ok(());
+        }
+        if command == 771 {
+            // ShowDeathScreen(bCaptured) (0x00660D60, DAOLib dev/script_commands/spells_combat.md): CapturedOnDeath is
+            // 1 alone, then the game mode dead (2) always; the screen is the host's (GameModeDead shows GUIDeath).
+            let captured = m.pop_int()? == 1;
+            self.world.interface.captured_on_death = captured;
+            self.world.set_game_mode(2, false);
+            self.log
+                .push(format!("gui: death screen{}", if captured { ", captured" } else { "" }));
+            return Ok(());
+        }
         if command == 794 {
             // ShowPartyPickerGUI: ShowPartyPickerMessage, which the explore and GUI modes take (0x007183A0) and the
             // host's party picker answers (GameModePartyPicker); asked for here, opened there.
@@ -879,9 +901,9 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         // StartCharGen
         746 => 3,
         // OpenStore, StopSound, PlaySoundObject, StopSoundObject, SetMusicIntensity
-        447 | 478 | 480 | 481 | 486 => 1,
+        447 | 478 | 480 | 481 | 486 | 771 => 1,
         // PlaySound, SetMusicVolumeStateByTag, SetPartyPickerStage
-        477 | 488 | 858 => 2,
+        477 | 488 | 858 | 321 => 2,
         479 => 3, // PlaySoundSet
         179 | 704 | 530 | 842 | 750 | 633 | 384 | 311 | 653 | 755 | 756 | 752 | 616 | 603 | 638 | 629 | 844 | 188
         | 828 | 310 | 650 | 618 | 831 => 1,
@@ -977,6 +999,54 @@ mod tests {
         assert_eq!(log, ["gui: start menu, credits first"]);
         assert!(!world.interface.paused);
         assert_eq!(world.interface.game_mode, 8);
+    }
+
+    #[test]
+    fn popups_pickers_and_death_are_asked_of_the_host() {
+        let mut world = World::default();
+        let owner = world.add(ObjectType::Placeable, "exit", "exit", world.module(), [0.0; 3]);
+        let (log, _) = run(
+            &mut world,
+            vec![
+                // ShowPopup(321167, 1, exit, FALSE, 0); a type 0 one shows nothing.
+                int(0),
+                int(0),
+                Op::Const(Value::Object(owner)),
+                int(1),
+                int(321167),
+                Op::Action { command: 323, args: 5 },
+                int(0),
+                int(0),
+                Op::Const(Value::Object(owner)),
+                int(0),
+                int(5),
+                Op::Action { command: 323, args: 5 },
+                // ShowPartyPickerGUI(); SetDeathHint(3, 272); ShowDeathScreen(TRUE).
+                Op::Action { command: 794, args: 0 },
+                int(272),
+                int(3),
+                Op::Action { command: 321, args: 2 },
+                int(1),
+                Op::Action { command: 771, args: 1 },
+                Op::Retn,
+            ],
+        );
+        let ui = &world.interface;
+        assert_eq!(
+            ui.popups,
+            [Popup {
+                message: 321167,
+                kind: 1,
+                owner,
+                input: false,
+                default_input: 0,
+            }]
+        );
+        assert!(ui.party_picker_asked);
+        assert_eq!(ui.death_hint, Some((3, 272)));
+        assert!(ui.captured_on_death);
+        assert_eq!(ui.game_mode, 2);
+        assert!(log.contains(&"gui: party picker".to_owned()));
     }
 
     #[test]
