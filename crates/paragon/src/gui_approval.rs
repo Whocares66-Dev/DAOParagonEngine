@@ -168,11 +168,12 @@ pub fn refresh(mut world: ResMut<ScriptWorld>, tree: Res<SharedTree>, talks: Res
     };
     let approvals: Vec<ApprovalView> = paragon_script::approval_records(w)
         .into_iter()
-        .map(|(id, approval)| {
+        .map(|(id, approval, desc)| {
             let id = id as u32;
-            let description = w
-                .get(id)
-                .and_then(|o| o.state.get("approval_description").copied())
+            // The record's own description (its strref, kept through saves since #161), else the follower's state.
+            let description = desc
+                .map(|d| d as i64)
+                .or_else(|| w.get(id).and_then(|o| o.state.get("approval_description").copied()).map(i64::from))
                 .filter(|s| *s > 0)
                 .and_then(|s| talks.string(s as u32))
                 .unwrap_or_default();
