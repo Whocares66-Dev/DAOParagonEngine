@@ -459,7 +459,7 @@ mod tests {
         assert_eq!(s.held(store), [("arrows".to_owned(), 1)]);
         assert!(s.item_infinite(arrows));
         // A finite stack splits only for 0 < n < its stack: n at the stack takes the item itself.
-        let finite = s.with(|f| f.create_items("arrows", store, 4, "", true));
+        let finite = s.with(|f| f.create_items("arrows", store, 4, "finite", true));
         assert_eq!(s.with(|f| f.split_off(finite, 4)), None);
         assert_eq!(s.with(|f| f.split_off(finite, 0)), None);
         assert!(s.with(|f| f.split_off(finite, 3)).is_some());

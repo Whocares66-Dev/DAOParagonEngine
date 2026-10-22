@@ -1233,8 +1233,8 @@ impl Functions<'_> {
 
     /// `CreateItemOnObject`: the items made into the target's inventory (a creature, placeable or
     /// store): a stackable one split by its maximum stack, an unstackable one as that many items;
-    /// each tagged if a tag is given, and droppable as asked; INVENTORY_ADDED queued for each.
-    /// The first item, or none.
+    /// each tagged if a tag is given, and droppable as asked; each added as loot is (`add_item`), INVENTORY_ADDED
+    /// queued for each placed one (copper onto the party becomes money, no item). The first item's id, or none.
     pub(crate) fn create_items(&mut self, resref: &str, target: u32, count: i32, tag: &str, droppable: bool) -> u32 {
         let holds = self
             .world
@@ -1272,9 +1272,13 @@ impl Functions<'_> {
             if !tag.is_empty() {
                 self.world.register(item);
             }
-            self.put_in(target, item);
-            self.inventory_event(EVENT_INVENTORY_ADDED, target, item);
+            // One by one through the same add as loot (0x007634B0 -> 0x00762D60 -> 0x00762C40 -> `Inventory::Add`
+            // 0x00740950; DAOLib dev/ITEMS.md "Copper made by it"): copper onto a pool member goes whole to the
+            // party's money, the item deleted and no INVENTORY_ADDED raised; the others are placed (or merged) and
+            // INVENTORY_ADDED is queued. The flag 0x10 skips `CanAdd`, so no capacity test.
+            self.add_item(item, target, false);
         }
+        // The id the handler reads after the add (0x0067385E): for copper a freed item's, [I] its old id.
         first
     }
 

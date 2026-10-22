@@ -276,7 +276,7 @@ impl Functions<'_> {
     /// after (0x00762990: remove, then add; the ADDED event at the end of the add, 0x00762558). Copper going to a
     /// pool member is added to the party's purse and the item deleted (`Inventory::Add` 0x00740950, 0x007409FA to
     /// 0x00740AAB: base item 0x11 and the Inventory's owner the party object); going to any other creature it stays
-    /// a copper stack in its backpack and its own money is untouched; the item's own event runs and it is
+    /// a copper stack in its backpack and its own money is untouched (`add_item`); the item's own event runs and it is
     /// gone. An item merged into a stack is gone the same way, its size in the stack when the event runs.
     /// `now`: the events delivered at once (the takes) or queued (the body bag's fill).
     pub(crate) fn move_into(&mut self, item: u32, to: u32, now: bool) -> bool {
@@ -290,13 +290,24 @@ impl Functions<'_> {
         if !self.can_add(to, item) {
             return false;
         }
-        let merge = self.stack_for(to, item);
         let (from, slot) = self.detach(item);
         if let Some(slot) = slot {
             self.equip_event(EVENT_UNEQUIP, from, item, slot);
         }
         self.raise_inventory(EVENT_INVENTORY_REMOVED, from, item, now);
         self.emptied(from);
+        self.add_item(item, to, now);
+        true
+    }
+
+    /// The add of one item with no holder into `to` (`Inventory::Add` 0x00740950 and `Backpack::Add` 0x00762240):
+    /// copper into a pool member's Inventory is added whole to the party's purse and the item deleted, with no
+    /// INVENTORY_ADDED (the branch 0x00740A01-0x00740A56 makes no call to 0x00763390, the raise; DAOLib dev/ITEMS.md,
+    /// "Copper made by it"; the absence of the raise is [I]); an item that merges onto a stack is gone the same way
+    /// with the event raised; else it is placed, the event raised. Answers whether an item was placed or merged
+    /// (true), false when it was consumed as money.
+    pub(crate) fn add_item(&mut self, item: u32, to: u32, now: bool) -> bool {
+        let merge = self.stack_for(to, item);
         let stack = self.item(item).map_or(0, |i| i.stack);
         let copper = self.item(item).is_some_and(|i| i.base_item == COPPER);
         let purse = self
@@ -304,13 +315,15 @@ impl Functions<'_> {
             .get(to)
             .filter(|o| o.kind == ObjectType::Creature && copper && crate::party::in_pool(self.world, to))
             .and_then(|_| self.purse(to));
-        let consumed = if let Some(purse) = purse {
+        if let Some(purse) = purse {
             if let Some(p) = self.world.get_mut(purse) {
                 let v = p.state.get("money").copied().unwrap_or(0).saturating_add(stack);
                 p.state.insert("money", v);
             }
-            true
-        } else if let Some(onto) = merge {
+            self.world.destroy(item);
+            return false;
+        }
+        let consumed = if let Some(onto) = merge {
             if let Some(i) = self.item_mut(onto) {
                 i.stack += stack;
             }
@@ -604,13 +617,48 @@ mod tests {
     }
 
     #[test]
+    fn created_copper_onto_a_party_member_is_money_with_no_item_and_no_added_event() {
+        // CreateItemOnObject adds through `Inventory::Add` 0x00740950 (DAOLib dev/ITEMS.md "Copper made by it", #178).
+        let mut s = scene();
+        let hero = s.hero;
+        s.world.get_mut(hero).unwrap().state.insert("follower_state", 1);
+        let queued = s.world.queue_len();
+        let id = s.give(hero, "gen_im_copper", 250);
+        assert_ne!(id, crate::value::OBJECT_INVALID);
+        assert_eq!(s.world.get(s.world.pack_of(hero)).unwrap().state["money"], 250);
+        assert!(s.world.get(id).is_none());
+        assert!(s.world.backpack(hero).is_empty());
+        assert_eq!(s.world.queue_len(), queued);
+        // More than one stack (StackSize 1,000,000): the whole amount, however split.
+        let id = s.give(hero, "gen_im_copper", 1_500_000);
+        assert_ne!(id, crate::value::OBJECT_INVALID);
+        assert_eq!(s.world.get(s.world.pack_of(hero)).unwrap().state["money"], 1_500_250);
+        assert!(s.world.backpack(hero).is_empty());
+    }
+
+    #[test]
+    fn created_copper_onto_a_creature_outside_the_pool_stays_a_stack_and_raises_added() {
+        let mut s = scene();
+        let hero = s.hero;
+        let queued = s.world.queue_len();
+        let id = s.give(hero, "gen_im_copper", 250);
+        assert_eq!(s.world.backpack(hero), [id]);
+        assert_eq!(s.stack(id), 250);
+        assert!(s.world.get(hero).unwrap().state.get("money").is_none_or(|&m| m == 0));
+        assert_eq!(s.world.queue_len(), queued + 1);
+    }
+
+    #[test]
     fn stacks_merge_only_when_can_stack_says_so() {
         let mut s = scene();
         let (hero, chest) = (s.hero, s.chest);
         let base = s.give(hero, "arrows", 10);
         let alike = s.give(chest, "arrows", 5);
         let other = |s: &mut Scene, change: &dyn Fn(&mut crate::world::Object)| {
-            let item = s.give(chest, "arrows", 5);
+            // Each in a holder of its own: made into the chest it would merge onto `alike`.
+            let area = s.world.get(chest).unwrap().area;
+            let holder = s.world.add(ObjectType::Placeable, "h", "h", area, [0.0; 3]);
+            let item = s.give(holder, "arrows", 5);
             change(s.world.get_mut(item).unwrap());
             s.with(|f| f.stack_for(hero, item)).0
         };
