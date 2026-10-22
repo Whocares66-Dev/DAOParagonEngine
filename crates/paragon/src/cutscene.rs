@@ -216,6 +216,10 @@ struct Acted {
     clips: HashMap<usize, Clip>,
     pose: Option<Clip>,
     prepared: bool,
+    /// The graph its clips were added to: a figure drawn again meanwhile (level.rs's `redraw_hero` keeps the entity and gives
+    /// it a new graph) is prepared again, its old nodes naming other clips on the new graph (a seek past their ends panicked
+    /// bevy_animation's event step).
+    graph: Option<AssetId<AnimationGraph>>,
 }
 
 /// A clip on an actor's graph: its node, its length, and whether it is an overlay.
@@ -1220,7 +1224,16 @@ fn prepare(
     let tree = playing.cut.blend_tree.clone();
     for (i, acted) in playing.actors.iter_mut().enumerate() {
         if acted.prepared {
-            continue;
+            let now = acted
+                .entity
+                .and_then(|e| actors.get(e).ok())
+                .and_then(|a| a.0.map(|g| g.0.id()));
+            if acted.graph.is_none() || now == acted.graph {
+                continue;
+            }
+            acted.prepared = false;
+            acted.clips.clear();
+            acted.pose = None;
         }
         let Some(entity) = acted.entity else {
             acted.prepared = true;
@@ -1242,6 +1255,7 @@ fn prepare(
         let (Some(graph), Some(rest), Some(mut player)) = (graph, rest, player) else {
             continue;
         };
+        acted.graph = Some(graph.0.id());
         let Some(mut graph) = graphs.get_mut(&graph.0) else {
             continue;
         };

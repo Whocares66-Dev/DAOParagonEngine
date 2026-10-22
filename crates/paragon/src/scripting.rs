@@ -1473,7 +1473,9 @@ fn idle_twitch(
                     .play(&mut player, cycle, MOVE_BLEND)
                     .repeat()
                     .set_speed(rate)
-                    .seek_to(walker.start_offset);
+                    // Without the events between (a cycle still fading out may stand later than the offset: seeking it
+                    // back with seek_to panicked bevy_animation's event step).
+                    .set_seek_time(walker.start_offset);
             }
         }
         // A one-shot's end hands back to the pause (the animation set's Done, 0x00696C50, at 3.0: the game's Pause after a
