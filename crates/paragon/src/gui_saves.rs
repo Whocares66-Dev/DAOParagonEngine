@@ -553,13 +553,19 @@ fn refresh_world(world: &mut World) {
 /// and the front end the game's, from the start menu too.
 pub fn into_game(world: &mut World) {
     close_screens(world);
-    world.resource::<crate::gui::SharedTree>().0.lock().unwrap().front_end = 2;
+    // Without the interface (PARAGON_GUI=off) there are no screens.
+    if let Some(tree) = world.get_resource::<crate::gui::SharedTree>() {
+        tree.0.lock().unwrap().front_end = 2;
+    }
 }
 
 /// Every screen let go (a save or a load has begun: the game goes on without them), with what the screens held of the world
 /// they were over: the loot panel's container, the store, the party picker, the Chanter's board.
 fn close_screens(world: &mut World) {
-    let mut t = world.resource::<crate::gui::SharedTree>().0.lock().unwrap();
+    let Some(tree) = world.get_resource::<crate::gui::SharedTree>() else {
+        return;
+    };
+    let mut t = tree.0.lock().unwrap();
     t.pushed.clear();
     t.screen = Screen::None;
     t.closing = false;

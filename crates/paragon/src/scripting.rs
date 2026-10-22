@@ -1816,9 +1816,11 @@ fn tutorial_pause(world: Res<ScriptWorld>, mut time: ResMut<Time<Virtual>>, mut 
 }
 
 /// The client option `ShowTutorials` (DragonAge.ini [GameOptions], gui_options.rs's `apply` loads the options) handed to the
-/// tutorials' control; on until the options are loaded, as the game starts.
+/// tutorials' control; on until the options are loaded, as the game starts. Without the interface (PARAGON_GUI=off) there is no
+/// tree, and the option stays on.
 #[cfg(feature = "gui")]
-fn tutorial_option(tree: Res<crate::gui::SharedTree>, mut world: ResMut<ScriptWorld>) {
+fn tutorial_option(tree: Option<Res<crate::gui::SharedTree>>, mut world: ResMut<ScriptWorld>) {
+    let Some(tree) = tree else { return };
     let t = tree.0.lock().unwrap();
     if t.options.loaded() {
         let show = t.options.number("GameOptions.ShowTutorials") != 0.0;
