@@ -29,6 +29,13 @@ pub const FIRST_DEFINED: i32 = 128;
 /// script called would never end; script.ldf warns of it).
 const DEPTH: u32 = 16;
 
+/// PlotEntryType 1 ("Plot") and 12 ("Chanters", plottypes): the plots the journal lists as quests. The Chanter's board's
+/// quests are type 12 under the type 1 `lot100pt_chanter`, and a type 12 under a type 12 is its part
+/// (`lot100pt_bandits2_sub`); vanilla lists all three after the board's quest is accepted (Eluvian's journal, 2026-10-21).
+pub fn is_quest_type(entry_type: i32) -> bool {
+    matches!(entry_type, 1 | 12)
+}
+
 /// A plot as its file has it (core's plot::Plot, through the host).
 #[derive(Clone, Debug, Default)]
 pub struct PlotData {
@@ -164,13 +171,13 @@ impl Functions<'_> {
     /// tool); the rule for which flag's text an entry shows is the last one set, as a save's own `QEST` keeps.
     fn journal_flag(&mut self, plot: &str, flag: i32) {
         let Some(data) = self.plot(plot) else { return };
-        if data.entry_type != 1 {
+        if !is_quest_type(data.entry_type) {
             return;
         }
         let Some(f) = data.flag(flag).filter(|f| f.journal != u32::MAX) else {
             return;
         };
-        let (parent, group) = match self.plot(&data.parent).filter(|p| p.entry_type == 1) {
+        let (parent, group) = match self.plot(&data.parent).filter(|p| is_quest_type(p.entry_type)) {
             Some(_) => (data.parent.clone(), String::new()),
             None => (String::new(), data.parent.clone()),
         };
@@ -387,6 +394,74 @@ mod tests {
         world.add(ObjectType::Creature, "owner", "owner", OBJECT_INVALID, [0.0; 3]);
         let scripts = Table([("plot_test".to_owned(), Arc::new(plot_test()))].into_iter().collect());
         (world, scripts)
+    }
+
+    /// A Chanter's quest (entry type 12) under the board's plot (type 1) and its own part: all three are listed once their flags
+    /// with journal text are set, the part under the quest and the quest under the board.
+    #[test]
+    fn the_chanters_quests_are_listed_in_the_journal_under_their_parents() {
+        struct Chanter;
+        impl crate::game::Data for Chanter {
+            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+                None
+            }
+            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+                None
+            }
+            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+                None
+            }
+            fn plot(&self, plot: &str) -> Option<Arc<PlotData>> {
+                let (entry_type, parent) = match plot {
+                    "lot100pt_chanter" => (1, "lot_plot_group"),
+                    "lot100pt_bandits2" => (12, "lot100pt_chanter"),
+                    "lot100pt_bandits2_sub" => (12, "lot100pt_bandits2"),
+                    "lot_plot_group" => (14, ""),
+                    _ => return None,
+                };
+                Some(Arc::new(PlotData {
+                    resref: plot.into(),
+                    name: 5,
+                    entry_type,
+                    parent: parent.into(),
+                    flags: vec![PlotFlagData {
+                        id: 0,
+                        name: "F".into(),
+                        reward: 0,
+                        journal: 9,
+                        ends_plot: false,
+                        assists: Vec::new(),
+                    }],
+                    ..PlotData::default()
+                }))
+            }
+        }
+        let mut world = World::default();
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&Chanter);
+        for plot in [
+            "lot100pt_chanter",
+            "lot100pt_bandits2",
+            "lot100pt_bandits2_sub",
+            "lot_plot_group",
+        ] {
+            f.journal_flag(plot, 0);
+        }
+        let listed: Vec<_> = f
+            .world
+            .journal
+            .active
+            .iter()
+            .map(|e| (e.resref.as_str(), e.parent.as_str(), e.group.as_str()))
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                ("lot100pt_chanter", "", "lot_plot_group"),
+                ("lot100pt_bandits2", "lot100pt_chanter", ""),
+                ("lot100pt_bandits2_sub", "lot100pt_bandits2", ""),
+            ]
+        );
     }
 
     #[test]

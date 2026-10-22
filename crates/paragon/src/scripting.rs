@@ -3328,9 +3328,19 @@ pub(crate) fn carry_out(
             };
             // A jump (0x007A4100 to a location, 20 m; JumpToObject's, 5 m; lib-agent-2-jumpz.md): to
             // GetSafeLocation's point about the target, reachable, on the ground; with none the command
-            // fails and the creature stays. Without a grid, the target as given. Not ported: a party
-            // member sent onto the controlled creature's own spot takes its formation spot (0x006AA440).
+            // fails and the creature stays. Without a grid, the target as given. A jump to an object
+            // aims at `jump_spot` (0x006AA440): a follower sent to the controlled creature takes its
+            // slot of the arrival formation, another creature target a spot at both personal spaces.
             if matches!(command.kind, JUMP_TO_LOCATION | JUMP_TO_OBJECT) {
+                let target = match (command.kind, command.objects.first()) {
+                    (JUMP_TO_OBJECT, Some(&to)) => {
+                        with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
+                            paragon_script::jump_spot(f, object.0, to)
+                        })
+                        .map_or(target, Vec3::from_array)
+                    }
+                    _ => target,
+                };
                 let reach = if command.kind == JUMP_TO_LOCATION { 20.0 } else { 5.0 };
                 let target = match grid.as_ref() {
                     Some(g) => match crate::walk::safe_spot(&g.0, target.to_array(), reach) {

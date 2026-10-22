@@ -7,6 +7,7 @@
 //! not unlocked, nothing"; where a setter has a getter, the state is kept here so the two agree.
 //! What a player would read on screen goes to the log, as `DEBUG_PrintToScreen` does.
 
+use crate::events::EventData;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -92,6 +93,9 @@ pub struct Interface {
     pub max_level: i32,
     /// The party picker's `PP_GUI_STATUS_*`, 0 at first.
     pub party_picker: i32,
+    /// The GUI scenes shown (the scene's shown byte, +0xBC), by `GUI_*` id: what `gui_opened` raises
+    /// EVENT_TYPE_GUI_OPENED once for, and `gui_closed` lets go.
+    pub gui_shown: HashSet<i32>,
     /// Party members flagged able to level up, and each one's auto level-up setting.
     pub can_level_up: HashSet<u32>,
     pub auto_level_up: HashMap<u32, i32>,
@@ -166,6 +170,7 @@ impl Default for Interface {
             story_plot: String::new(),
             max_level: 25,
             party_picker: 0,
+            gui_shown: HashSet::new(),
             can_level_up: HashSet::new(),
             auto_level_up: HashMap::new(),
             plot_destinations: Vec::new(),
@@ -246,7 +251,8 @@ const NOTHING_YET: &[(u16, u8)] = &[
 ];
 
 /// GUIs a script opens, by number, argument count and name: their arguments taken and the GUI
-/// named in the log, none being shown.
+/// named in the log (the screens are the host's, which shows them and tells `gui_opened`; ShowChantersGUI also builds
+/// the board, chanters.rs).
 const GUIS: &[(u16, u8, &str)] = &[
     (410, 3, "inventory"),               // OpenInventory
     (779, 1, "chanter's board"),         // ShowChantersGUI
@@ -267,6 +273,63 @@ const GUIS: &[(u16, u8, &str)] = &[
 
 /// The sound functions `sound_function` answers.
 const SOUNDS: &[u16] = &[477, 478, 480, 481, 486, 487, 488, 479];
+
+/// script.ldf's `EVENT_TYPE_GUI_OPENED`, raised with the scene's `GUI_*` id as int 0.
+pub const GUI_OPENED: i32 = 84;
+const TRAINING_GUI_TACTICS_OPENED: i32 = 1061;
+const TRAINING_GUI_LEVELUP_OPENED: i32 = 1062;
+const TRAINING_GUI_INVENTORY_OPENED: i32 = 1063;
+/// script.ldf's `GUI_INVENTORY`, `GUI_LEVEL_UP` and `GUI_TACTICS`.
+const GUI_INVENTORY: i32 = 8;
+const GUI_LEVEL_UP: i32 = 46;
+const GUI_TACTICS: i32 = 23;
+
+/// The training event a scene raises after EVENT_TYPE_GUI_OPENED, to the player's object
+/// (`ShowScene`, 0x0060AEB0, DAOLib dev/GUI.md): the inventory's unless it is a container view, the level-up's,
+/// the tactics'.
+fn training_event(scene: i32, container: bool) -> Option<i32> {
+    match scene {
+        GUI_INVENTORY if !container => Some(TRAINING_GUI_INVENTORY_OPENED),
+        GUI_LEVEL_UP => Some(TRAINING_GUI_LEVELUP_OPENED),
+        GUI_TACTICS => Some(TRAINING_GUI_TACTICS_OPENED),
+        _ => None,
+    }
+}
+
+/// A GUI scene has been shown: the one place a screen opening is told to the scripts. The host calls this where its
+/// screen goes up (the engine's `ShowScene(id)`, 0x0060AEB0, which every opening goes through: a script's
+/// ShowChantersGUI/OpenStore/OpenInventory, a key's toggle, a mode's own screen). Does nothing for a scene already shown;
+/// otherwise raises EVENT_TYPE_GUI_OPENED (84), `scene` its int 0 (script.ldf's `GUI_*`, 22 for the Chanter's board),
+/// delivered at once (0x0064AD80) to the module (inferred: module_core's tutorials handle it), then the scene's training event to the
+/// controlled creature. `container` says the inventory is a container's view. Returns whether it was raised.
+pub fn gui_opened(f: &mut Functions<'_>, scene: i32, container: bool) -> bool {
+    if scene < 0 || !f.world.interface.gui_shown.insert(scene) {
+        return false;
+    }
+    let module = f.world.module();
+    let mut e = EventData::new(GUI_OPENED);
+    e.creator = module;
+    e.target = module;
+    e.ints = vec![scene];
+    if let Err(error) = f.run_on_object(module, e) {
+        f.log.push(format!("GUI_OPENED {scene}: {error}"));
+    }
+    if let Some(kind) = training_event(scene, container) {
+        let player = crate::party::controlled(f.world);
+        let mut e = EventData::new(kind);
+        e.creator = player;
+        e.target = player;
+        if let Err(error) = f.run_on_object(player, e) {
+            f.log.push(format!("training event {kind}: {error}"));
+        }
+    }
+    true
+}
+
+/// A GUI scene has been closed or hidden: its shown byte is clear, so opening it again raises the event again.
+pub fn gui_closed(world: &mut crate::world::World, scene: i32) {
+    world.interface.gui_shown.remove(&scene);
+}
 
 impl Functions<'_> {
     /// The objects of a kind and a tag in the controlled creature's area, as the exe walks that
@@ -927,6 +990,25 @@ mod tests {
     use super::*;
     use crate::machine::{Op, Script};
     use crate::world::World;
+
+    #[test]
+    fn a_scene_raises_gui_opened_once_until_closed() {
+        let mut w = World::default();
+        let mut f = Functions::new(&mut w);
+        assert!(gui_opened(&mut f, 22, false));
+        assert!(!gui_opened(&mut f, 22, false));
+        assert!(gui_opened(&mut f, 9, false));
+        gui_closed(f.world, 22);
+        assert!(gui_opened(&mut f, 22, false));
+        assert!(!gui_opened(&mut f, -1, false));
+        assert_eq!(training_event(8, false), Some(1063));
+        assert_eq!(training_event(8, true), None);
+        assert_eq!(
+            (training_event(46, false), training_event(23, false)),
+            (Some(1062), Some(1061))
+        );
+        assert_eq!(training_event(22, false), None);
+    }
 
     fn run(world: &mut World, ops: Vec<Op>) -> (Vec<String>, Vec<Value>) {
         let script = Arc::new(Script::assemble("test", ops));

@@ -83,12 +83,12 @@ pub use events::{Dispatched, EventData, Queued, Scripts, dispatch, run_event};
 pub use flee::{fan_step, flee_goal};
 pub use follow::{
     ARRIVAL, FollowState, Ground, MOVE_DELAY, Motion, SLOTS, WALKING, flip_sides, follow_update, group_move,
-    issue_move, party_after_conversation, party_attack, party_follow, replan, should_move, slot_of, would_be,
-    would_be_location,
+    issue_move, jump_spot, party_after_conversation, party_attack, party_follow, replan, should_move, slot_of,
+    would_be, would_be_location,
 };
 pub use functions::{Functions, arity_of};
 pub use game::{Data, ObjectTemplate};
-pub use interface::{Interface, Popup, SoundRequest};
+pub use interface::{GUI_OPENED, Interface, Popup, SoundRequest, gui_closed, gui_opened};
 pub use item_props::landed_blow;
 pub use items::{
     Holding, ItemData, ItemProps, ItemTemplate, SavedItem, TemplateItem, TemplateItems, destroy_item, equip_item,

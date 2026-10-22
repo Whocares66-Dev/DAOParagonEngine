@@ -223,6 +223,30 @@ pub fn would_be(world: &World, leader: u32, slot: usize, arrival: bool, ground: 
     Some(ground.and_then(|g| g(spot, l.position)).unwrap_or(spot))
 }
 
+/// Where `CommandJumpToObject(target)` puts `mover` before the safe-location search (0x007A3D?? to 0x006AA440, DAOLib
+/// dev/LOAD_EVENTS.md "Jumping to the leader mid-area", dev/PATHFINDING.md section 8B): a party member that is not the
+/// controlled creature, sent to the controlled creature, takes its slot of the arrival formation about it; any other
+/// creature target gives a random angle at both personal spaces' distance from it; a target that is not a creature,
+/// its own place. The facing is not given here. The host then asks GetSafeLocation within 5 m of the answer.
+pub fn jump_spot(f: &mut Functions<'_>, mover: u32, target: u32) -> Option<[f32; 3]> {
+    let t = f.world.get(target)?;
+    let (kind, at) = (t.kind, t.position);
+    if kind != ObjectType::Creature {
+        return Some(at);
+    }
+    let leader = controlled(f.world);
+    if target == leader
+        && mover != leader
+        && let Some(slot) = slot_of(f.world, mover, leader).filter(|s| *s < SLOTS)
+    {
+        return would_be(f.world, leader, slot, true, None);
+    }
+    let away = per_space(f, mover) + per_space(f, target);
+    let angle = f.world.random_below(3600) as f32 * 0.1;
+    let [x, y] = forward(angle);
+    Some([at[0] + x * away, at[1] + y * away, at[2]])
+}
+
 /// What a creature is doing as the follow reads it: its current command, else its queue's first
 /// (0x0073C600); none for idle.
 fn doing(world: &World, o: u32) -> Option<&CommandData> {
@@ -597,6 +621,21 @@ mod tests {
 
     fn near(a: [f32; 3], b: [f32; 3]) -> bool {
         (0..3).all(|i| (a[i] - b[i]).abs() < 1e-4)
+    }
+
+    #[test]
+    fn a_jump_to_the_leader_lands_on_the_followers_arrival_slot() {
+        let (mut w, f) = party(2, [0.0, -20.0, 0.0]);
+        let hero = w.hero();
+        let mut fns = Functions::new(&mut w);
+        // Facing 0, standing: slot 0 is behind and to the left, slot 1 to the right (the arrival table).
+        assert!(near(jump_spot(&mut fns, f[0], hero).unwrap(), [-1.0, -0.5, 0.0]));
+        assert!(near(jump_spot(&mut fns, f[1], hero).unwrap(), [1.0, -0.5, 0.0]));
+        // The controlled creature itself, and a target that is not a creature: the target's place.
+        let spot = jump_spot(&mut fns, hero, f[0]).unwrap();
+        let away = (spot[0] - 0.0).hypot(spot[1] + 20.0);
+        let want = per_space(&fns, hero) + per_space(&fns, f[0]);
+        assert!((away - want).abs() < 1e-3, "{away} vs {want}");
     }
 
     #[test]
