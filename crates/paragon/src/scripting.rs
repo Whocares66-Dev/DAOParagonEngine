@@ -434,6 +434,8 @@ pub struct Performer {
     attack: Option<AttackState>,
     /// The placeable a use-object command walks to, used when the walk ends.
     using: Option<(u32, Vec2)>,
+    /// A move to an object's timeout: when it fails as COMMAND_FAILED_TIMEOUT (-10), from the command's float 5.
+    deadline: Option<f32>,
     /// The one a start-conversation command walks to, and the dialog named, spoken to when the
     /// walk ends.
     talking: Option<(u32, String)>,
@@ -1578,6 +1580,7 @@ impl Performer {
             moving: false,
             attack: None,
             using: None,
+            deadline: None,
             talking: None,
             drawn: false,
             goal: None,
@@ -2841,6 +2844,7 @@ pub(crate) fn carry_out(
         {
             let to = Vec3::from_array(to.position);
             performer.goal = Some(to);
+            performer.deadline = None;
             if let Some(c) = world.0.get(object.0).and_then(|o| o.current.as_ref()) {
                 walker.running = runs(c);
             }
@@ -2876,9 +2880,22 @@ pub(crate) fn carry_out(
         }
         // A move is done when its path is walked and the creature has stopped.
         if performer.moving {
+            if performer.deadline.is_some_and(|t| now >= t) {
+                performer.deadline = None;
+                performer.moving = false;
+                performer.goal = None;
+                walker.path.clear();
+                walker.next = 0;
+                world.0.complete(object.0, TIMEOUT);
+                let pause = performer.pause;
+                transitions.play(&mut player, pause, BLEND).repeat();
+                trace_lines.push(format!("{now:.2} s: object {} times out", object.0));
+                continue;
+            }
             if walker.next < walker.path.len() || walker.speed > 0.01 || walker.turning.is_some() {
                 continue;
             }
+            performer.deadline = None;
             performer.moving = false;
             performer.goal = None;
             // A use's walk ended: ApproachMelee (0x007AA560) is done only on arrival (the spot within 0.05 m, or slot 33's
@@ -3331,18 +3348,22 @@ pub(crate) fn carry_out(
                 if placeable {
                     find_route(&mut world.0, &install.0, g, object.0, here, there)
                 } else if let Some(space) = flee {
-                    let mover = crate::walkgrid::Mover {
-                        size: space,
-                        ..Default::default()
-                    };
+                    // The mover as the pathfinder sees it, its class too: a ghost (the wisps) minds no creature's stamp (kind 6).
+                    let mover = mover_of(&install.0, &world.0, object.0);
+                    // 0x007A5450 lifts the mover's own stamp (LiftObstacle 0x00A627D0 at 0x007A553C) before any candidate and puts it
+                    // back on both exits (PlaceObstacle 0x006A3BC0 at 0x007A596D, 0x007A59A3); the target's is not lifted (DAOLib
+                    // dev/PATHFINDING.md "The away goal"). Without it a class 0 mover's start cell is kind 6 and the straight
+                    // walk (Direct 0x00A626F0) fails at its first sample.
+                    let lifted = g.0.lifted(object.0);
+                    let grid = lifted.as_ref().unwrap_or(&g.0);
                     let goal = paragon_script::flee_goal(
                         here.to_array(),
                         there.to_array(),
                         away,
                         space,
                         &mut |n| world.0.random_below(n),
-                        &|p, strict| g.0.is_free_with(Vec2::from_array(p), space * 0.5, false, strict),
-                        &|p| g.0.direct(here, Vec2::from_array(p), mover),
+                        &|p, strict| grid.is_free_with(Vec2::from_array(p), space * 0.5, false, strict),
+                        &|p| grid.direct(here, Vec2::from_array(p), mover),
                     )?;
                     let goal = Vec2::from_array(goal);
                     Some(vec![at.translation, goal.extend(g.0.ground(goal))])
@@ -3357,6 +3378,9 @@ pub(crate) fn carry_out(
                     walker.path = path;
                     walker.next = 1;
                     performer.moving = true;
+                    // The approach's timeout, only where the command carries one in its float 5 (DAOLib dev/TURN_BASED.md,
+                    // "What ends an approach otherwise": from the approach's first run, -10 when it runs out).
+                    performer.deadline = command.floats.get(5).copied().filter(|t| *t > 0.0).map(|t| now + t);
                     if let Some((walk, rate)) = performer.cycle(walker.running) {
                         transitions.play(&mut player, walk, MOVE_BLEND).repeat().set_speed(rate);
                     }
@@ -4994,12 +5018,17 @@ impl Abilities<'_> {
             self.end(object, &state, SUCCESSFUL, body);
             return (None, None);
         }
+        // A cast row the creature has no clip loaded for (a monster's own: the bear's Rage and Slam, 2023 and 2017) is
+        // timed from the files, not by the hero's Arcane Bolt stand-in: `own_cast_timing`.
+        let own = (matches!(clip, Some(None)) && !CASTS.contains(&state.row.cast_anim))
+            .then(|| self.own_cast_timing(object, state.row.cast_anim))
+            .flatten();
         let seconds = match clip {
             Some(Some((node, length))) => {
                 body.play(node, false);
                 length
             }
-            Some(None) => CAST_SECONDS,
+            Some(None) => own.map_or(CAST_SECONDS, |(command, _)| command),
             None => 0.0,
         };
         self.say(format!(
@@ -5014,7 +5043,7 @@ impl Abilities<'_> {
             _ => 0,
         };
         let end = (end_row > 0).then(|| body.clip(end_row)).flatten();
-        let events = body.cast_events(state.row.cast_anim);
+        let events = own.map_or_else(|| body.cast_events(state.row.cast_anim), |(_, events)| events);
         let at = if state.flight.is_some() {
             events[2].or(events[1])
         } else {
@@ -5035,6 +5064,36 @@ impl Abilities<'_> {
         };
         // With no cast clip, the impact and the end come in this same frame.
         self.carry_out(object, state, body)
+    }
+
+    /// How long the use command of a cast row a creature has no loaded clip for lasts, and the cast clip's events, from
+    /// the files. The cast is sub-action 37 with flag 3 (0x007A767F), whose duration is `L - L * 20 / 100` in integer
+    /// milliseconds (0x007A44AE..0x007A44C7, 0x00694FE0), L being `AnimationStepLength` (0x006957A0): the cast clip plus
+    /// its TransitionTo chain up to the first looping clip (DAOLib dev/ANIMATION.md, "Sub-action 8, the use"; dev/PARTY.md
+    /// "Activating with an animation queues a Wait" has the other length, the single clip). Each clip is the creature's
+    /// own (`InstallData::animation_length`, 0x00A5F7A0). None where the tree has no clip of its own for the row (core's
+    /// lookup then falls back to the pause, which is not a cast).
+    fn own_cast_timing(&self, object: u32, row: i32) -> Option<(f32, [Option<f32>; 3])> {
+        use paragon_script::Data;
+        let o = self.world.0.get(object)?;
+        let (appearance, gender) = (o.appearance, o.state.get("gender").copied().unwrap_or(1));
+        let file = self.install.anim_clip(appearance, gender, row)?;
+        if self.install.anim_clip(appearance, gender, 1).as_deref() == Some(file.as_str()) {
+            return None;
+        }
+        let data = InstallData::new(self.install, self.talks);
+        let looping = |r: i32| data.m2da_int(TABLE_ANIMATIONS, "Type", r, "").unwrap_or(0) & 1 != 0;
+        let (mut step, mut at) = (0, row);
+        for _ in 0..8 {
+            step += (data.animation_length(appearance, gender, at)? * 1000.0) as i32;
+            let next = data.m2da_int(TABLE_ANIMATIONS, "TransitionTo", at, "").unwrap_or(0);
+            if next <= 0 || looping(next) {
+                break;
+            }
+            at = next;
+        }
+        let command = step - step * 20 / 100;
+        Some((command as f32 / 1000.0, cast_events(self.install, &file)))
     }
 
     /// An aimed ability's shot (`CastPhase::Aimed`), its steps as a ranged attack's (`Attacking::shoot`): Aim at its own
@@ -5807,6 +5866,10 @@ mod death_loot_tests {
         // The Harrowing's rage demon is knocked down for 1.166 s in the original (Eluvian, ability 90019): its own tree's clip.
         let demon_fall = data.animation_length(27, 1, 148).expect("the demon's knockdown clip");
         assert!((demon_fall - 7.0 / 6.0).abs() < 0.01, "{demon_fall}");
+        // The Harrowing bear's Rage (CastAnim 2023): its cast impact is the clip's event (1.25 s in Eluvian).
+        let file = index.anim_clip(9, 1, 2023).expect("the bear's rage file");
+        let impact = crate::scripting::cast_events(&index, &file)[0].expect("the rage clip's cast impact event");
+        assert!((impact - 1.25).abs() < 0.1, "{impact}");
     }
 
     #[test]
