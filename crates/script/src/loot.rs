@@ -207,7 +207,12 @@ impl Functions<'_> {
     /// through; a stack that merges fits; else the entries must be under the limit. (Scripted adds, which
     /// set the flag 0x10 and skip all this, do not come here.)
     fn can_add(&self, to: u32, item: u32) -> bool {
-        !self.in_backpack(item)
+        // A store keeps its items in its own container (+0x444, stores.md), not a Backpack: the backpack's 96 slots
+        // are not its limit (#157). No store limit is read (a MaxItems of the .utm is not in DAOLib's notes).
+        self.world
+            .get(to)
+            .is_some_and(|o| o.kind == crate::world::ObjectType::Store)
+            || !self.in_backpack(item)
             || self.stack_for(to, item).is_some()
             || (self.entries(to) as i32) < self.world.max_slots(to)
     }

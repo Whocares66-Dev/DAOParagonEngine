@@ -375,6 +375,18 @@ mod tests {
     }
 
     #[test]
+    fn a_store_with_ninety_six_items_still_takes_a_sale() {
+        let mut s = scene(stock_of(&[], |_| {}));
+        let (store, hero) = (s.store, s.hero);
+        for _ in 0..crate::loot::BACKPACK_MAX {
+            s.with(|f| f.create_items("sword", store, 1, "", true));
+        }
+        let sword = s.with(|f| f.create_items("sword", hero, 1, "", true));
+        assert!(s.with(|f| sell(f, store, sword, 1)).is_ok());
+        assert_eq!(s.held(store).len(), crate::loot::BACKPACK_MAX + 1);
+    }
+
+    #[test]
     fn prices_follow_the_trade_state_and_truncate_before_the_count() {
         let mut s = scene(stock_of(&[("sword", 1, false)], |_| {}));
         let sword = s.world.get(s.store).unwrap().inventory[0];
