@@ -634,14 +634,18 @@ fn pins(
 pub fn message(message: &str, tree: &SharedTree, world: &mut ScriptWorld) -> bool {
     let (name, args) = message.split_once(' ').unwrap_or((message, ""));
     match name {
+        // BeginTravelFromAreaTransition (0x00700CA0, from the handler 0x007180E0): the source area's string and the destination's
+        // index in the primary map's pins, as the movie sends them (the screen's pins are that list in its order).
         "GameModeController.AreaTransition" => {
-            let index = args.split_whitespace().nth(1).and_then(|i| i.parse::<usize>().ok());
+            let mut a = args.split_whitespace();
+            let source = a.next().unwrap_or("");
+            let index = a.next().and_then(|i| i.parse::<usize>().ok());
             let tag = {
                 let t = tree.0.lock().unwrap();
                 index.and_then(|i| t.worldmap.pins.get(i).map(|p| p.tag.clone()))
             };
-            match tag {
-                Some(tag) if world.0.world_map_click(&tag) => info!("world map: travel to {tag}"),
+            match index {
+                Some(i) if world.0.world_map_travel(source, i) => info!("world map: travel to {tag:?} from {source}"),
                 Some(_) => {}
                 None => warn!("world map: no pin {args}"),
             }
