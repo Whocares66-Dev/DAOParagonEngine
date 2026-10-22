@@ -458,6 +458,7 @@ mod sys {
     pub struct dl_sv_approval {
         pub id: i32,
         pub level: i32,
+        pub desc_strref: u32,
     }
 
     #[repr(C)]
@@ -1044,6 +1045,9 @@ pub struct SavedParty {
     pub selected: u32,
     pub leader: u32,
     pub approval: Vec<(i32, i32)>,
+    /// Each approval record's description (APRV's Desc), a string reference, by follower id; a record without one is absent.
+    #[serde(default)]
+    pub approval_desc: Vec<(i32, u32)>,
     pub hold_positions: bool,
     pub run_in_drive_mode: bool,
     pub quickbar_locked: bool,
@@ -1514,6 +1518,11 @@ fn party(p: &sys::dl_sv_party) -> SavedParty {
         approval: list(p.approvals, p.approval_count)
             .iter()
             .map(|a| (a.id, a.level))
+            .collect(),
+        approval_desc: list(p.approvals, p.approval_count)
+            .iter()
+            .filter(|a| a.desc_strref != u32::MAX)
+            .map(|a| (a.id, a.desc_strref))
             .collect(),
         hold_positions: p.hold_positions != 0,
         run_in_drive_mode: p.run_in_drive_mode != 0,

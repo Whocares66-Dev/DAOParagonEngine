@@ -60,6 +60,10 @@ fn main() {
         p.plots.len()
     );
     println!(
+        "approval (id, level) {:?}, descriptions {:?}",
+        p.approval, p.approval_desc
+    );
+    println!(
         "hero stats {:?}
 hero heroic {:?}",
         &h.stats[..h.stats.len().min(8)],

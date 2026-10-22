@@ -199,6 +199,29 @@ fn a_changed_model_is_written() {
     eprintln!("changed: {}\n{}", written.report, written.duplicate_ids.len());
 }
 
+/// The approval list is the model's: a record changed, one added and one dropped come back as written, with the
+/// description (APRV's Desc), in memory only.
+#[test]
+fn the_approval_list_is_written_as_given() {
+    let Some(path) = the_save() else {
+        return;
+    };
+    let original = std::fs::read(&path).expect("read");
+    let mut save = Save::parse(&original).expect("save");
+    eprintln!(
+        "approvals read: {:?} {:?}",
+        save.party.approval, save.party.approval_desc
+    );
+    let first = save.party.approval.first().map(|a| a.0);
+    save.party.approval = vec![(0x1234, 42), (0x5678, -17)];
+    save.party.approval_desc = vec![(0x5678, 99)];
+    let written = save.write_original(&original).expect("written");
+    let again = Save::parse(&written.bytes).expect("reads");
+    assert_eq!(again.party.approval, vec![(0x1234, 42), (0x5678, -17)]);
+    assert_eq!(again.party.approval_desc, vec![(0x5678, 99)]);
+    let _ = first;
+}
+
 /// The fields at which two models differ, by path (arrays of objects by their id, tag or place), counted by the path
 /// with its indices taken out.
 fn model_diff(

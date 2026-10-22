@@ -434,11 +434,10 @@ fn queue_approval_notice(world: &mut World, follower: u32, amount: i32) {
 }
 
 /// The party's approval records as a save keeps them (PRTY's SavegamePartyApprovalList 16275, one APRV each: the follower's
-/// object id and its Approval), those of the creatures SetFollowerApprovalEnabled made one for, by id. The record's
-/// Desc (SavegamePartyApprovalDesc 16297, a string for the interface) is not here: the scripts set it again as the
-/// approval moves.
-pub fn approval_records(world: &World) -> Vec<(i32, i32)> {
-    let mut found: Vec<(i32, i32)> = world
+/// object id and its Approval), those of the creatures SetFollowerApprovalEnabled made one for, by id, each with its
+/// Desc (SavegamePartyApprovalDesc 16297, the string reference SetFollowerApprovalDescription gave; none until then).
+pub fn approval_records(world: &World) -> Vec<(i32, i32, Option<u32>)> {
+    let mut found: Vec<(i32, i32, Option<u32>)> = world
         .ids()
         .into_iter()
         .filter(|&o| {
@@ -447,9 +446,11 @@ pub fn approval_records(world: &World) -> Vec<(i32, i32)> {
                 .is_some_and(|c| c.state.get("approval_enabled").copied().unwrap_or(0) != 0)
         })
         .map(|o| {
+            let state = |k: &str| world.get(o).and_then(|c| c.state.get(k).copied());
             (
                 o as i32,
-                world.get(o).and_then(|c| c.state.get("approval").copied()).unwrap_or(0),
+                state("approval").unwrap_or(0),
+                state("approval_description").map(|d| d as u32),
             )
         })
         .collect();
@@ -460,8 +461,8 @@ pub fn approval_records(world: &World) -> Vec<(i32, i32)> {
 /// A load's approvals (the PRTY step 16275 of dev/SAVES.md, after the pool is placed): each record is made for its follower
 /// (as SetFollowerApprovalEnabled makes one) with the saved approval, kept as saved (the load writes the attribute as
 /// it is read); a record for an id no creature has is dropped.
-pub fn restore_approval(world: &mut World, records: &[(i32, i32)]) {
-    for &(id, level) in records {
+pub fn restore_approval(world: &mut World, records: &[(i32, i32, Option<u32>)]) {
+    for &(id, level, desc) in records {
         let o = id as u32;
         if !is_creature(world, o) {
             continue;
@@ -469,6 +470,10 @@ pub fn restore_approval(world: &mut World, records: &[(i32, i32)]) {
         if let Some(c) = world.get_mut(o) {
             c.state.insert("approval_enabled", 1);
             c.state.insert("approval", level);
+            match desc {
+                Some(d) => c.state.insert("approval_description", d as i32),
+                None => c.state.remove("approval_description"),
+            };
         }
     }
 }
@@ -984,8 +989,9 @@ mod tests {
         assert!(approval_records(&w).is_empty());
         call(&mut w, hero, 382, &[O(f), I(1)]);
         call(&mut w, hero, 324, &[O(f), I(-40), I(0)]);
+        call(&mut w, hero, 829, &[O(f), I(1234)]);
         call(&mut w, hero, 382, &[O(g), I(1)]);
-        assert_eq!(approval_records(&w), [(f as i32, -40), (g as i32, 0)]);
+        assert_eq!(approval_records(&w), [(f as i32, -40, Some(1234)), (g as i32, 0, None)]);
         let saved = approval_records(&w);
         let mut fresh = World::default();
         let f2 = fresh.add(ObjectType::Creature, "f", "", fresh.module(), [0.0; 3]);
@@ -996,7 +1002,7 @@ mod tests {
         // The record exists again, so the approval moves; the one with no creature is dropped.
         call(&mut fresh, hero2, 324, &[O(f2), I(10), I(0)]);
         assert_eq!(call(&mut fresh, hero2, 622, &[O(f2)]), [I(-30)]);
-        assert_eq!(approval_records(&fresh), [(f2 as i32, -30)]);
+        assert_eq!(approval_records(&fresh), [(f2 as i32, -30, Some(1234))]);
     }
 
     /// The gift screen's give is an EVENT_TYPE_GIFT_ITEM to the follower with the item as its object 0.

@@ -1289,6 +1289,7 @@ extern "C"
     typedef struct dl_sv_approval
     {
         int32_t id, level;
+        uint32_t desc_strref; /* 0xFFFFFFFF: none */
     } dl_sv_approval;
 
     typedef struct dl_sv_party

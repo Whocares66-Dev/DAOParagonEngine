@@ -547,6 +547,7 @@ pub fn capture(
     let (plot_items, backpack): (Vec<u32>, Vec<u32>) = pack
         .into_iter()
         .partition(|id| world.get(*id).and_then(|o| o.item.as_ref()).is_some_and(|i| i.plot));
+    let approvals = paragon_script::approval_records(world);
     let party = SavedParty {
         id: party_id,
         pool: paragon_script::party_pool(world)
@@ -565,7 +566,8 @@ pub fn capture(
         recipes: base.map(|b| b.party.recipes.clone()).unwrap_or_default(),
         selected: paragon_script::selection(world).first().copied().unwrap_or(hero),
         leader: paragon_script::leader(world),
-        approval: base.map(|b| b.party.approval.clone()).unwrap_or_default(),
+        approval: approvals.iter().map(|r| (r.0, r.1)).collect(),
+        approval_desc: approvals.iter().filter_map(|r| r.2.map(|d| (r.0, d))).collect(),
         hold_positions: world.party_state.hold,
         run_in_drive_mode: world.party_state.run,
         quickbar_locked: false,
@@ -902,6 +904,43 @@ mod tests {
         assert_eq!(second.events[0].script, first.events[0].script);
         // Due 3.5 s after the first capture; 5 s on in the second world it is overdue, so due now.
         assert_eq!(second.events[0].time, 5_625_030);
+    }
+
+    /// The world's approval records, not the base save's, go into a save, through its JSON, and come back (#161).
+    #[test]
+    fn approval_round_trips() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "tst100ar", "tst100ar", 2, [0.0; 3]);
+        savegame::adopt_party(&mut world, area);
+        let id = world.add(ObjectType::Creature, "alistair", "alistair", area, [1.0, 2.0, 0.0]);
+        paragon_script::restore_follower_state(&mut world, id, 1);
+        paragon_script::restore_approval(&mut world, &[(id as i32, 37, Some(555))]);
+        let tree = savegame::SaveTree::default();
+        let first = capture(&world, None, &tree, &|_| Vec::new()).expect("capture");
+        assert_eq!(first.party.approval, vec![(id as i32, 37)]);
+        assert_eq!(first.party.approval_desc, vec![(id as i32, 555)]);
+        let path = std::env::temp_dir().join("paragon-capture-approval.json");
+        write(&first, &path).expect("write");
+        let read = read(&path).expect("read");
+        let _ = std::fs::remove_file(path);
+        assert_eq!(read.party.approval, first.party.approval);
+        assert_eq!(read.party.approval_desc, first.party.approval_desc);
+        let mut again = World::default();
+        let area2 = again.add(ObjectType::Area, "tst100ar", "tst100ar", 2, [0.0; 3]);
+        savegame::adopt_party(&mut again, area2);
+        let id2 = again.add(ObjectType::Creature, "alistair", "alistair", area2, [1.0, 2.0, 0.0]);
+        assert_eq!(id2, id);
+        let records: Vec<(i32, i32, Option<u32>)> = read
+            .party
+            .approval
+            .iter()
+            .map(|&(i, l)| (i, l, read.party.approval_desc.iter().find(|d| d.0 == i).map(|d| d.1)))
+            .collect();
+        paragon_script::restore_approval(&mut again, &records);
+        assert_eq!(
+            paragon_script::approval_records(&again),
+            paragon_script::approval_records(&world)
+        );
     }
 
     /// The follower states (ACTIVE 1, AVAILABLE 2, LOCKEDACTIVE 7) and a creature's active modes go into a save of

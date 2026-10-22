@@ -587,6 +587,17 @@ pub fn world_from_save(game: &std::path::Path, install: &daolib_sys::Index, save
         for item in save.party.backpack.iter().chain(&save.party.plot_items) {
             paragon_script::restore_item(f, party, &item_of(item), Holding::Pack);
         }
+        // The approvals (PRTY's APRV list), after the pool is placed: the follower's state in the world is the one copy.
+        let approvals: Vec<(i32, i32, Option<u32>)> = save
+            .party
+            .approval
+            .iter()
+            .map(|&(id, level)| {
+                let desc = save.party.approval_desc.iter().find(|d| d.0 == id).map(|d| d.1);
+                (id, level, desc)
+            })
+            .collect();
+        paragon_script::restore_approval(f.world, &approvals);
         f.world.party_state.hold = save.party.hold_positions;
         f.world.party_state.run = save.party.run_in_drive_mode;
         let selected = if f.world.get(save.party.selected).is_some() {

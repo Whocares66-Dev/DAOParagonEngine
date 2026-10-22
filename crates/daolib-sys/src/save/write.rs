@@ -552,7 +552,11 @@ fn party(a: &mut Arena, p: &super::SavedParty) -> sys::dl_sv_party {
     let list = p
         .approval
         .iter()
-        .map(|(id, level)| sys::dl_sv_approval { id: *id, level: *level })
+        .map(|(id, level)| sys::dl_sv_approval {
+            id: *id,
+            level: *level,
+            desc_strref: p.approval_desc.iter().find(|d| d.0 == *id).map_or(u32::MAX, |d| d.1),
+        })
         .collect();
     (o.approvals, o.approval_count) = a.v(list);
     o.hold_positions = u8::from(p.hold_positions);

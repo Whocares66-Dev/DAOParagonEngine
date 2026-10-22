@@ -5847,7 +5847,7 @@ dl_sv_party PartyView(Arena &a, const sv::Party &p)
     o.leader = p.leader.value_or(0);
     std::vector<dl_sv_approval> approvals;
     for (const auto &r : p.approvals)
-        approvals.push_back({static_cast<int32_t>(r.id), r.level});
+        approvals.push_back({static_cast<int32_t>(r.id), r.level, r.descStrref});
     a.Set(o.approvals, o.approval_count, std::move(approvals));
     o.hold_positions = p.holdPositions.value_or(0);
     o.run_in_drive_mode = p.runInDriveMode.value_or(0);

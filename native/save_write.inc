@@ -990,12 +990,22 @@ void PutParty(WriteCtx &ctx, sv::Party &p, const dl_sv_party &v)
     if (v.selected)
         p.selectedCharacter = v.selected;
     Put(p.leader, v.leader, v.leader != 0);
-    for (const auto &a : Span(v.approvals, v.approval_count))
     {
-        const auto at = std::find_if(p.approvals.begin(), p.approvals.end(),
-                                     [&](const auto &x) { return x.id == static_cast<uint32_t>(a.id); });
-        if (at != p.approvals.end())
-            at->level = a.level;
+        // The approval list is the world's: each record as given, a saved one's source kept.
+        std::vector<sv::Approval> approvals;
+        for (const auto &a : Span(v.approvals, v.approval_count))
+        {
+            const auto at = std::find_if(p.approvals.begin(), p.approvals.end(),
+                                         [&](const auto &x) { return x.id == static_cast<uint32_t>(a.id); });
+            sv::Approval r = at != p.approvals.end() ? *at : sv::Approval{};
+            r.id = static_cast<uint32_t>(a.id);
+            r.level = a.level;
+            if (r.descStrref != a.desc_strref)
+                r.descText.clear();
+            r.descStrref = a.desc_strref;
+            approvals.push_back(std::move(r));
+        }
+        p.approvals = std::move(approvals);
     }
     Put(p.holdPositions, v.hold_positions, false);
     Put(p.runInDriveMode, v.run_in_drive_mode, false);
