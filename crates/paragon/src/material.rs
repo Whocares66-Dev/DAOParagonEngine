@@ -1123,9 +1123,8 @@ impl Material for DaoDistortion {
 /// The uniform block of [`DaoTree`], laid out as `shaders/dao_tree.wesl`'s `DaoTree`.
 #[derive(ShaderType, Clone, Debug)]
 pub struct DaoTreeParams {
-    /// g_vColorMultiplier: the colour added to the sun's (the shaders' c14, c12 and c5), and in w how
-    /// much the trunk darkens toward the ground. The instance's tint times the level's
-    /// (EnvTreeColorTint, EnvTreeColorLevelTint): inferred, where the engine writes it not read.
+    /// g_vColorMultiplier: the colour added to the sun's (the shaders' c14, c12 and c5), and in w the weight of the
+    /// shadow's blend. The instance's EnvTreeColorTint, as 0x52DFA0 writes it (DAOLib dev/TREES.md, 4).
     pub color_multiplier: Vec4,
     /// g_vLightDir as the way the light travels, in Bevy's space; w > 0 for a sun.
     pub sun_direction: Vec4,

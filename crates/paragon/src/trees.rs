@@ -582,7 +582,6 @@ pub fn spawn(
         let name = name.rsplit(['\\', '/']).next().unwrap_or(name);
         name.rsplit_once('.').map_or(name, |(s, _)| s).to_ascii_lowercase()
     };
-    let level_tint = Vec4::from_array(layout.tree_tint);
     let mut materials: HashMap<(String, TreePart, [u32; 4]), PathMaterials> = HashMap::default();
     let mut drawn = 0usize;
     for (room_at, room_turn, tree) in &placed {
@@ -598,7 +597,10 @@ pub fn spawn(
             rotation: Quat::from_rotation_z(heading),
             scale: Vec3::splat(tree.scale),
         };
-        let tint = Vec4::from_array(tree.tint) * level_tint;
+        // g_vColorMultiplier is the instance's EnvTreeColorTint alone (DAOLib dev/TREES.md, 4: 0x5CBFD5 copies the .rml
+        // node's tint into the instance, 0x52DFA0 writes it to +0xC5C per part drawn); the level's EnvTreeColorLevelTint is
+        // read into the controller list and never reaches the draw.
+        let tint = Vec4::from_array(tree.tint);
         let (near, far) = lod_distances(tree_parts.size, tree.scale, tree.draw_distance);
         for (part, mesh, cut) in &tree_parts.meshes {
             let key = (name.clone(), *part, tint.to_array().map(f32::to_bits));
