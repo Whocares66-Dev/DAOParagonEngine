@@ -555,8 +555,7 @@ pub fn run_jobs(world: &mut World) {
         match crate::savegame::load_game(world, &name) {
             Ok(area) => {
                 remember_played(&name);
-                // From the start menu too: the game is what is up now.
-                world.resource::<crate::gui::SharedTree>().0.lock().unwrap().front_end = 2;
+                into_game(world);
                 info!("loaded {name} at {area}");
             }
             Err(e) => error!("save screen: loading {name}: {e}"),
@@ -571,7 +570,15 @@ fn refresh_world(world: &mut World) {
     refresh(&tree, world.resource::<ScriptWorld>(), &install, &talks);
 }
 
-/// Every screen let go (a save or a load has begun: the game goes on without them).
+/// A game loaded, by the load screen, the death screen's Load last save or the remote control (#159): every screen let go
+/// and the front end the game's, from the start menu too.
+pub fn into_game(world: &mut World) {
+    close_screens(world);
+    world.resource::<crate::gui::SharedTree>().0.lock().unwrap().front_end = 2;
+}
+
+/// Every screen let go (a save or a load has begun: the game goes on without them), with what the screens held of the world
+/// they were over: the loot panel's container, the store, the party picker, the Chanter's board.
 fn close_screens(world: &mut World) {
     let mut t = world.resource::<crate::gui::SharedTree>().0.lock().unwrap();
     t.pushed.clear();
@@ -580,6 +587,10 @@ fn close_screens(world: &mut World) {
     t.finished = false;
     t.popup = false;
     t.saves.mode = 0;
+    t.container = None;
+    t.store = None;
+    t.picker = None;
+    t.chanters = None;
 }
 
 /// The picture of the game as it was when the menu was opened, for the save made from it (the engine's `screen.dds` is taken

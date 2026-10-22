@@ -158,6 +158,9 @@ fn load(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         }
     };
     let area = crate::savegame::load_game(world, &name).map_err(bad)?;
+    // As the load screen's load: the screens let go, the front end the game's (#159).
+    #[cfg(feature = "gui")]
+    crate::gui_saves::into_game(world);
     Ok(json!({ "loaded": name, "area": area }))
 }
 
