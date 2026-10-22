@@ -185,6 +185,17 @@ fn own_file() -> Option<PathBuf> {
     std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("Paragon").join("options.ini"))
 }
 
+/// A value of the game's own DragonAge.ini (`Section.Key`), read now; the file is never written.
+pub fn game_value(key: &str) -> Option<String> {
+    documents()
+        .iter()
+        .filter_map(|r| std::fs::read_to_string(r.join("Settings").join("DragonAge.ini")).ok())
+        .map(|t| parse(&t))
+        .next()?
+        .get(key)
+        .cloned()
+}
+
 /// An ini's `Section.Key` values.
 fn parse(text: &str) -> Values {
     let mut out = Values::new();

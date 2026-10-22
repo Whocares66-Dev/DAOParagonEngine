@@ -392,29 +392,84 @@ pub fn message(
             }
         }
         "SaveLoad.DeleteHero" => warn!("save screen: the profile's characters are not deleted"),
-        // The start menu's Resume (StartMenu.as:103): the newest save of any character, loaded (inferred: the button is shown
-        // only while there is a character, and the engine's choice of save was not read).
+        // The start menu's Resume and the death screen's Load last save (ResumeGame, 0x006D15E0; DAOLib SAVES.md:247): the
+        // character is the running game's, else the one whose save is newest (the engine's hero list is newest first); with
+        // no save of it nothing is done, even where the last played is there; else the last played (saved or loaded) where
+        // its file still is, of whatever character, else that character's newest.
         "SaveLoad.ResumeGame" => {
-            let newest = tree
-                .0
-                .lock()
-                .unwrap()
-                .saves
-                .heroes
-                .iter()
-                .filter_map(|h| saves_of(&h.name, true).into_iter().next())
-                .max_by_key(|e| e.at);
-            match newest {
-                Some(e) => {
-                    info!("resume: {} ({})", e.name, e.load);
-                    job.load = Some(e.load);
+            let t = tree.0.lock().unwrap();
+            let in_game = t.front_end == 2;
+            let heroes: Vec<String> = t.saves.heroes.iter().map(|h| h.name.clone()).collect();
+            drop(t);
+            let hero = if in_game {
+                Some(hero_name(world))
+            } else {
+                heroes
+                    .iter()
+                    .filter_map(|h| saves_of(h, true).into_iter().next().map(|e| (e.at, h.clone())))
+                    .max_by_key(|(at, _)| *at)
+                    .map(|(_, h)| h)
+            };
+            let saves = hero.as_deref().map(|h| saves_of(h, true)).unwrap_or_default();
+            match saves.first() {
+                Some(newest) => {
+                    let load = last_played()
+                        .filter(|l| loadable(l))
+                        .unwrap_or_else(|| newest.load.clone());
+                    info!("resume: {load}");
+                    job.load = Some(load);
                 }
-                None => warn!("resume: no save"),
+                None => warn!("resume: {} has no save", hero.unwrap_or_default()),
             }
         }
         _ => return false,
     }
     true
+}
+
+/// Where the last game saved or loaded is kept: the engine's client option LastPlayedGame (DragonAge.ini's GameOptions, set on
+/// every save and every load, 0x00646622, 0x00645799; DAOLib SAVES.md:247). The game's ini is never written, so Paragon's is a
+/// file of its own beside its saves (a test's PARAGON_SAVES keeps its own), holding a load name (`<character>/<slot>`, or
+/// `paragon:<name>`).
+fn last_played_file() -> PathBuf {
+    crate::capture::saves_dir().join("last_played")
+}
+
+/// A game saved or loaded becomes the last played.
+pub fn remember_played(load: &str) {
+    let path = last_played_file();
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Err(e) = std::fs::write(&path, load) {
+        warn!("last played: {e}");
+    }
+}
+
+/// The last game played: Paragon's own, else the game's LastPlayedGame (a savegame.das path,
+/// `...\Characters\<character>\Saves\<slot>\savegame.das`) as a load name.
+fn last_played() -> Option<String> {
+    if let Ok(own) = std::fs::read_to_string(last_played_file())
+        && !own.trim().is_empty()
+    {
+        return Some(own.trim().to_owned());
+    }
+    let path = PathBuf::from(crate::options::game_value("GameOptions.LastPlayedGame")?);
+    let slot = path.parent()?;
+    let character = slot.parent()?.parent()?;
+    Some(format!(
+        "{}/{}",
+        character.file_name()?.to_string_lossy(),
+        slot.file_name()?.to_string_lossy()
+    ))
+}
+
+/// Whether a load name's save is still there (the engine only tests that the file opens).
+fn loadable(load: &str) -> bool {
+    match load.strip_prefix("paragon:") {
+        Some(name) => crate::capture::save_file(name).is_file(),
+        None => daolib_sys::save::find_save(load).is_some(),
+    }
 }
 
 /// A save or load asked for, done. A load lets the screens go and loads (`savegame::load_game`); a save writes Paragon's own
@@ -488,6 +543,7 @@ pub fn run_jobs(world: &mut World) {
                 if let Some(shot) = world.resource::<PendingShot>().0.clone() {
                     let _ = std::fs::write(picture_path(&s), shot);
                 }
+                remember_played(&format!("paragon:{s}"));
                 info!("saved slot {slot} ({}) to {}", meta.name, path.display());
                 close_screens(world);
             }
@@ -498,6 +554,7 @@ pub fn run_jobs(world: &mut World) {
         close_screens(world);
         match crate::savegame::load_game(world, &name) {
             Ok(area) => {
+                remember_played(&name);
                 // From the start menu too: the game is what is up now.
                 world.resource::<crate::gui::SharedTree>().0.lock().unwrap().front_end = 2;
                 info!("loaded {name} at {area}");
