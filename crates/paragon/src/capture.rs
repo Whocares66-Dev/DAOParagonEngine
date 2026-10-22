@@ -8,7 +8,8 @@
 //! What is kept: the creatures', placeables' and triggers' commands (the one under way and the queue), the party's
 //! tactics, the event queue's events and the clocks (the world timer, the time played). What is not kept yet: the journal and
 //! plot actions (copied from the save loaded, if there was one), a command's sub-actions, the items' properties, an
-//! effect's engine data beyond what the script world holds, and the sounds, stores and AOEs of an area.
+//! effect's engine data beyond what the script world holds, and the sounds and AOEs of an area. A store is kept as the
+//! engine keeps it (#154): its money, marks, buy lists and stock, not its variables nor its items' trade state.
 
 #![cfg_attr(not(feature = "remote"), allow(dead_code))]
 
@@ -16,8 +17,8 @@ use crate::savegame;
 use bevy::prelude::*;
 use daolib_sys::save::{
     DataArrays, Quickslot, Save, SavedAppearance, SavedArea, SavedCampaign, SavedCreature, SavedEffect, SavedEvent,
-    SavedItem, SavedParty, SavedPlaceable, SavedPlot, SavedQuest, SavedScriptEvent, SavedTrigger, SavedWaypoint, Stat,
-    Var, VarValue,
+    SavedItem, SavedParty, SavedPlaceable, SavedPlot, SavedQuest, SavedScriptEvent, SavedStore, SavedTrigger,
+    SavedWaypoint, Stat, Var, VarValue,
 };
 use paragon_script::{EffectData, Locals, Object, ObjectType, World};
 use std::path::{Path, PathBuf};
@@ -342,6 +343,28 @@ fn placeable_of(world: &World, id: u32, o: &Object) -> SavedPlaceable {
     }
 }
 
+/// A store as the engine writes it (STO1, 0x007EB510): its money, marks, buy lists and stock. Its variables are not
+/// saved (the struct has none), nor its items' trade state (item +0x5C0).
+fn store_of(world: &World, id: u32, o: &Object) -> SavedStore {
+    let d = o.store.clone().unwrap_or_default();
+    let rows = |l: &[i32]| l.iter().map(|r| *r as u32).collect();
+    SavedStore {
+        id,
+        template: o.resref.clone(),
+        tag: o.tag.clone(),
+        position: o.position,
+        event_script: o.script.clone(),
+        markup: Some(d.markup),
+        markdown: Some(d.markdown),
+        gold: Some(d.gold),
+        max_buy_price: Some(d.max_buy_price),
+        will_not_buy: rows(&d.will_not_buy),
+        will_only_buy: rows(&d.will_only_buy),
+        items: items_of(world, &o.inventory),
+        max_items: None,
+    }
+}
+
 /// The objects that go with the party from area to area: the hero, the pool, the followers outside it.
 pub(crate) fn travelling(world: &World) -> Vec<u32> {
     let mut all = paragon_script::party_pool(world);
@@ -395,6 +418,7 @@ pub(crate) fn area_of(world: &World, area: u32, outlines: &dyn Fn(u32) -> Vec<f3
                     vars: vars_of(&o.locals),
                 });
             }
+            ObjectType::Store => out.stores.push(store_of(world, id, o)),
             ObjectType::Waypoint => out.waypoints.push(SavedWaypoint {
                 id,
                 tag: o.tag.clone(),
@@ -960,6 +984,88 @@ mod tests {
         let saved = creature_of(&world, c, false).expect("creature");
         assert_eq!(saved.equipment.len(), 1);
         assert_eq!(saved.equipment[0].position[0], 0.0);
+    }
+
+    /// A store goes into a save of Paragon's own and comes back as the engine's load gives it (#154): its money, marks
+    /// and max price as left, the buy lists added to the template's (each row once), its stock in place of the
+    /// template's under the items' ids, an infinite item still so; save, JSON, load, save.
+    #[test]
+    fn a_store_round_trips() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "tst100ar", "tst100ar", 2, [0.0; 3]);
+        savegame::adopt_party(&mut world, area);
+        let store = world.add(ObjectType::Store, "store_tst", "store_tst", area, [4.0, 5.0, 0.0]);
+        world.get_mut(store).unwrap().store = Some(paragon_script::StoreData {
+            markup: 150,
+            markdown: 50,
+            gold: 400,
+            max_buy_price: 900,
+            will_not_buy: vec![5, 7],
+            will_only_buy: Vec::new(),
+        });
+        let mut f = paragon_script::Functions::new(&mut world);
+        for (resref, stack, infinite) in [("gen_im_wep_sword", 1, false), ("gen_im_potion", 3, true)] {
+            let item = paragon_script::SavedItem {
+                resref: resref.into(),
+                stack,
+                value: 70,
+                props: paragon_script::ItemProps {
+                    infinite,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            paragon_script::restore_item(&mut f, store, &item, paragon_script::Holding::Pack);
+        }
+        let tree = savegame::SaveTree::default();
+        let first = capture(&world, None, &tree, &|_| Vec::new()).expect("capture");
+        let placed = first.areas.iter().find(|a| a.tag == "tst100ar").expect("the area");
+        assert_eq!(placed.stores.len(), 1);
+        let s = &placed.stores[0];
+        assert_eq!(
+            (s.tag.as_str(), s.markup, s.markdown, s.gold, s.max_buy_price),
+            ("store_tst", Some(150), Some(50), Some(400), Some(900))
+        );
+        assert_eq!(s.will_not_buy, [5, 7]);
+        assert_eq!(s.items.len(), 2);
+        assert!(s.items[1].infinite && s.items[1].stack == 3);
+
+        let path = std::env::temp_dir().join("paragon-capture-store.json");
+        write(&first, &path).expect("write");
+        let read = read(&path).expect("read");
+        let _ = std::fs::remove_file(path);
+        let saved = read.areas.iter().find(|a| a.tag == "tst100ar").unwrap().stores[0].clone();
+        assert_eq!(&saved, s);
+
+        // Loaded as level.rs places a saved store: a new id, its template's values, then the save's over them.
+        let mut again = World::default();
+        let area2 = again.add(ObjectType::Area, "tst100ar", "tst100ar", 2, [0.0; 3]);
+        savegame::adopt_party(&mut again, area2);
+        let store2 = again.add(ObjectType::Store, "store_tst", "store_tst", area2, saved.position);
+        again.get_mut(store2).unwrap().store = Some(paragon_script::StoreData {
+            will_not_buy: vec![5],
+            ..Default::default()
+        });
+        savegame::apply_store(&mut paragon_script::Functions::new(&mut again), store2, &saved);
+        let d = again.get(store2).unwrap().store.clone().unwrap();
+        assert_eq!((d.markup, d.markdown, d.gold, d.max_buy_price), (150, 50, 400, 900));
+        assert_eq!(d.will_not_buy, [5, 7], "the template's row once, the save's added");
+        let second = capture(&again, None, &tree, &|_| Vec::new()).expect("capture");
+        let s2 = &second.areas.iter().find(|a| a.tag == "tst100ar").unwrap().stores[0];
+        assert_eq!(s2.items, s.items, "the stock under the same ids");
+        assert_eq!(
+            (s2.markup, s2.markdown, s2.gold, &s2.will_not_buy),
+            (s.markup, s.markdown, s.gold, &s.will_not_buy)
+        );
+    }
+
+    /// An area of a save of Paragon's from before stores were kept wrote their count: it reads as none.
+    #[test]
+    fn an_old_save_s_store_count_reads_as_none() {
+        let mut json = serde_json::to_value(SavedArea::default()).expect("json");
+        json.as_object_mut().unwrap().insert("stores".into(), 3.into());
+        let a: SavedArea = serde_json::from_value(json).expect("old");
+        assert!(a.stores.is_empty());
     }
 
     #[test]

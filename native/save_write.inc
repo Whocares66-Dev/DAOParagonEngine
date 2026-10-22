@@ -143,7 +143,10 @@ struct WriteCtx
                 Use(w.id);
             }
             for (const auto &s : a.stores)
+            {
+                Use(s.id);
                 CollectItems(s.items);
+            }
         }
         for (const auto &pool : before.idPools)
             if (pool.group == 0)
@@ -781,6 +784,68 @@ void SyncObjects(WriteCtx &ctx, std::vector<T> &list, std::span<const V> views, 
     list = std::move(out);
 }
 
+void PutStore(WriteCtx &ctx, sv::Store &s, const dl_sv_store &v, bool make)
+{
+    if (make)
+    {
+        s.id = ctx.Claim(v.id);
+        s.templateResRef = Wide(v.template_resref);
+        s.eventScript = Wide(v.event_script);
+        if (v.has_max_items)
+            s.maxItems = v.max_items;
+    }
+    Put(s.tag, Wide(v.tag), make);
+    Put(s.position, V3(v.position), make);
+    // The store's own values, which the engine always writes (0x007EB510): set whether the file had them or not.
+    if (v.has_markup)
+        s.markUp = v.markup;
+    if (v.has_markdown)
+        s.markDown = v.markdown;
+    if (v.has_gold)
+        s.gold = v.gold;
+    if (v.has_max_buy_price)
+        s.maxBuyPrice = v.max_buy_price;
+    Assign(s.willNotBuy, v.will_not_buy, v.will_not_buy_count);
+    Assign(s.willOnlyBuy, v.will_only_buy, v.will_only_buy_count);
+    SyncItems(ctx, s.items, Span(v.items, v.item_count), false);
+}
+
+// The stores of an area: the engine reads no ObjectID for a store (a new one at each load), so each view is the file's
+// store of this area with the same tag (else the same template), in order, with the view's fields laid over, or a new
+// one. The file's stores no view names are kept (Paragon may not hold them: an area from an older save of its own).
+void SyncStores(WriteCtx &ctx, std::vector<sv::Store> &list, std::span<const dl_sv_store> views)
+{
+    std::vector<sv::Store> out;
+    std::vector<bool> taken(list.size());
+    const auto find = [&](const auto &same) {
+        for (std::size_t i = 0; i < list.size(); ++i)
+            if (!taken[i] && same(list[i]))
+                return i;
+        return list.size();
+    };
+    for (const auto &v : views)
+    {
+        const std::wstring tag = Wide(v.tag), resref = Wide(v.template_resref);
+        const auto tagOf = [](const sv::Store &s) { return s.tag && !s.tag->empty() ? *s.tag : s.templateResRef.value_or(L""); };
+        const std::wstring want = tag.empty() ? resref : tag;
+        std::size_t at = find([&](const sv::Store &s) { return SameText(tagOf(s), want); });
+        if (at == list.size())
+            at = find([&](const sv::Store &s) { return SameText(s.templateResRef.value_or(L""), resref); });
+        const bool make = at == list.size();
+        sv::Store s = make ? sv::Store{} : list[at];
+        if (!make)
+            taken[at] = true;
+        PutStore(ctx, s, v, make);
+        if (make)
+            ++ctx.created;
+        out.push_back(std::move(s));
+    }
+    for (std::size_t i = 0; i < list.size(); ++i)
+        if (!taken[i])
+            out.push_back(list[i]);
+    list = std::move(out);
+}
+
 void PutArea(WriteCtx &ctx, sv::Area &a, const dl_sv_area &v)
 {
     SyncObjects(ctx, a.placeables, Span(v.placeables, v.placeable_count), ctx.placeables, PutPlaceable);
@@ -792,6 +857,7 @@ void PutArea(WriteCtx &ctx, sv::Area &a, const dl_sv_area &v)
                         o.kind = sv::Creature::Kind::Area;
                     PutCreature(c, o, view, make);
                 });
+    SyncStores(ctx, a.stores, Span(v.stores, v.store_count));
     if (v.room_viewed_count)
         Assign(a.roomsViewed, v.rooms_viewed, v.room_viewed_count);
     SyncEffects(a.effects, Span(v.effects, v.effect_count), ctx);

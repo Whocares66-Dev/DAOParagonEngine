@@ -3975,10 +3975,11 @@ pub fn spawn_area(
         }
     }
     // The stores (#148): objects the merchants' plots find by tag (`store_` and the merchant's), with their template's
-    // script, variables, mark-up and mark-down and stock; one a save restored keeps what it was given.
+    // script, variables, mark-up and mark-down and stock; one a save restored (#154) is its template's with what the save
+    // kept laid over, its stock the save's. A store reads no ObjectID from a save: it gets a new id at each load (SAVES.md).
     for st in &area.stores {
         let id = world.0.add_as(
-            st.saved.as_ref().map(|s| s.id()),
+            None,
             paragon_script::ObjectType::Store,
             &st.tag,
             &st.template,
@@ -3993,11 +3994,15 @@ pub fn spawn_area(
             o.active = st.active;
             st.set_vars(&mut o.locals);
         }
+        let template = crate::area::store_template(&install.0, &st.template);
         if let Some(saved) = &st.saved {
+            if let Some(o) = world.0.get_mut(id) {
+                o.store = Some(template.map(|t| t.data).unwrap_or_default());
+            }
             crate::scripting::with_install_data(&mut world.0, &install.0, |f| {
                 crate::savegame::apply_saved(f, id, saved)
             });
-        } else if let Some(t) = crate::area::store_template(&install.0, &st.template) {
+        } else if let Some(t) = template {
             crate::scripting::with_install_data(&mut world.0, &install.0, |f| paragon_script::store::stock(f, id, &t));
         }
     }

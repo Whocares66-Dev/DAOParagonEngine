@@ -77,11 +77,27 @@ hero heroic {:?}",
             a.triggers.len(),
             a.waypoints.len(),
             a.aoes,
-            a.stores,
+            a.stores.len(),
             a.sounds,
             a.vars.len(),
             started.elapsed()
         );
+    }
+    // The stores of every kept area: their money, marks and stock.
+    for a in save.area_tags.iter().filter_map(|t| save.area(t)) {
+        for s in &a.stores {
+            println!(
+                "store {} {} ({}): gold {:?}, up {:?}, down {:?}, max buy {:?}, {} items",
+                a.tag,
+                s.tag,
+                s.template,
+                s.gold,
+                s.markup,
+                s.markdown,
+                s.max_buy_price,
+                s.items.len()
+            );
+        }
     }
     // The same for the creatures of the area the party is in.
     if let Some(a) = save.area(&c.entry_area) {

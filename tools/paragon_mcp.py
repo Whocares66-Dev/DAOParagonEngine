@@ -289,6 +289,12 @@ TOOLS = {
         "Use a placeable (tag, or id for one of several sharing a tag) as the hero: EVENT_TYPE_USE to its script.",
         {"tag": "string", "id": "number"},
     ),
+    "paragon_store": (
+        forward("paragon/store"),
+        "A store by tag (store_camp_bodahn): its money, marks, buy lists and stock; markup and markdown set, an item "
+        "id sold to it (sell) or bought from it (buy), count of each, as the store screen trades.",
+        {"tag": "string", "markup": "number", "markdown": "number", "sell": "number", "buy": "number", "count": "number"},
+    ),
     "paragon_object": (
         forward("paragon/object"),
         "An object in full by tag or id (the hero with neither): state, locals, properties, abilities.",

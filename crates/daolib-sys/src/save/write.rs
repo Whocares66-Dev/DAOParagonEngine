@@ -6,7 +6,7 @@
 
 use super::{
     DataArrays, Meta, Save, SavedArea, SavedCommand, SavedCreature, SavedEffect, SavedItem, SavedPlaceable, SavedQuest,
-    SavedSubaction, SavedTactics, SavedTrigger, SavedWaypoint, Stat, Var, VarValue, sys,
+    SavedStore, SavedSubaction, SavedTactics, SavedTrigger, SavedWaypoint, Stat, Var, VarValue, sys,
 };
 use crate::{Result, last_error};
 use std::ffi::{CStr, CString, c_char};
@@ -429,6 +429,27 @@ fn area(a: &mut Arena, s: &SavedArea) -> sys::dl_sv_area {
     (o.effects, o.effect_count) = effects(a, &s.effects);
     (o.vars, o.var_count) = vars(a, &s.vars);
     (o.explored, o.explored_size) = a.v(s.explored.clone());
+    let list = s.stores.iter().map(|st| store(a, st)).collect();
+    (o.stores, o.store_count) = a.v(list);
+    o
+}
+
+fn store(a: &mut Arena, s: &SavedStore) -> sys::dl_sv_store {
+    let mut o: sys::dl_sv_store = zeroed();
+    o.id = s.id;
+    o.template_resref = a.s(&s.template);
+    o.tag = a.s(&s.tag);
+    o.position = s.position;
+    o.event_script = a.s(&s.event_script);
+    let opt = |v: Option<i32>| (i32::from(v.is_some()), v.unwrap_or(0));
+    (o.has_markup, o.markup) = opt(s.markup);
+    (o.has_markdown, o.markdown) = opt(s.markdown);
+    (o.has_gold, o.gold) = opt(s.gold);
+    (o.has_max_buy_price, o.max_buy_price) = opt(s.max_buy_price);
+    (o.has_max_items, o.max_items) = opt(s.max_items);
+    (o.will_not_buy, o.will_not_buy_count) = a.v(s.will_not_buy.clone());
+    (o.will_only_buy, o.will_only_buy_count) = a.v(s.will_only_buy.clone());
+    (o.items, o.item_count) = items(a, &s.items);
     o
 }
 

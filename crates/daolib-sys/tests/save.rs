@@ -444,3 +444,66 @@ fn a_made_creatures_stats_are_written_in_full() {
     assert_eq!(s.current, Some(7.0));
     assert!(c.stats.len() > 1);
 }
+
+/// A store of the save round-trips through the model (issue #154): its money, marks and buy lists changed, an item sold
+/// to it added and one bought from it taken out are what the written file reads back; the file's other stores stay.
+#[test]
+fn a_changed_store_is_written() {
+    let Some(path) = the_save() else {
+        return;
+    };
+    let original = std::fs::read(&path).expect("read");
+    let mut save = Save::parse(&original).expect("save");
+    let Some(mut area) = save
+        .area_tags
+        .clone()
+        .iter()
+        .filter_map(|t| save.area(t))
+        .find(|a| a.stores.iter().any(|s| !s.items.is_empty()))
+    else {
+        eprintln!("no store with items in this save");
+        return;
+    };
+    let tag = area.tag.clone();
+    let stores = area.stores.len();
+    let s = area.stores.iter_mut().find(|s| !s.items.is_empty()).unwrap();
+    let store_tag = if s.tag.is_empty() {
+        s.template.clone()
+    } else {
+        s.tag.clone()
+    };
+    eprintln!(
+        "{tag}: {stores} stores; {store_tag} gold {:?} up {:?} down {:?}, {} items",
+        s.gold,
+        s.markup,
+        s.markdown,
+        s.items.len()
+    );
+    let gone = s.items.remove(0).id;
+    let mut sold = s.items[0].clone();
+    sold.id = 0;
+    sold.template = "gen_im_misc_deed".into();
+    sold.tag = "store_test_sold".into();
+    sold.stack = 1;
+    s.items.push(sold);
+    s.gold = Some(12_345);
+    s.markup = Some(150);
+    s.markdown = Some(50);
+    s.will_not_buy = vec![3, 4];
+    let left = s.items.len();
+    save.areas.push(area);
+    let written = save.write_original(&original).expect("written");
+    let again = Save::parse(&written.bytes).expect("reads");
+    let area = again.area(&tag).expect("area");
+    assert_eq!(area.stores.len(), stores);
+    let s = area
+        .stores
+        .iter()
+        .find(|s| s.tag.eq_ignore_ascii_case(&store_tag) || s.template.eq_ignore_ascii_case(&store_tag))
+        .expect("the store");
+    assert_eq!((s.gold, s.markup, s.markdown), (Some(12_345), Some(150), Some(50)));
+    assert_eq!(s.will_not_buy, [3, 4]);
+    assert_eq!(s.items.len(), left);
+    assert!(s.items.iter().all(|i| i.id != gone));
+    assert!(s.items.iter().any(|i| i.tag == "store_test_sold" && i.id != 0));
+}

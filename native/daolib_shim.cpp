@@ -5705,6 +5705,29 @@ dl_sv_waypoint Waypoint(Arena &a, const sv::Waypoint &w)
     return o;
 }
 
+dl_sv_store StoreView(Arena &a, const sv::Store &s)
+{
+    dl_sv_store o{};
+    o.id = s.id.value_or(0);
+    o.template_resref = a.Str(s.templateResRef.value_or(L""));
+    o.tag = a.Str(s.tag.value_or(L""));
+    Put(o.position, s.position.value_or(sv::Vec3{}));
+    o.event_script = a.Str(s.eventScript.value_or(L""));
+    const auto opt = [](const sv::Opt<std::int32_t> &v, int32_t &has, int32_t &value) {
+        has = v.has_value();
+        value = v.value_or(0);
+    };
+    opt(s.markUp, o.has_markup, o.markup);
+    opt(s.markDown, o.has_markdown, o.markdown);
+    opt(s.gold, o.has_gold, o.gold);
+    opt(s.maxBuyPrice, o.has_max_buy_price, o.max_buy_price);
+    opt(s.maxItems, o.has_max_items, o.max_items);
+    a.Set(o.will_not_buy, o.will_not_buy_count, std::vector<std::uint32_t>(s.willNotBuy));
+    a.Set(o.will_only_buy, o.will_only_buy_count, std::vector<std::uint32_t>(s.willOnlyBuy));
+    Items(a, s.items, o.items, o.item_count);
+    return o;
+}
+
 dl_sv_area AreaView(Arena &a, const sv::Area &area)
 {
     dl_sv_area o{};
@@ -5730,7 +5753,10 @@ dl_sv_area AreaView(Arena &a, const sv::Area &area)
     Effects(a, area.effects, o.effects, o.effect_count);
     Vars(a, area.variables, o.vars, o.var_count);
     o.aoe_count = static_cast<uint32_t>(area.aoes.size());
-    o.store_count = static_cast<uint32_t>(area.stores.size());
+    std::vector<dl_sv_store> stores;
+    for (const auto &s : area.stores)
+        stores.push_back(StoreView(a, s));
+    a.Set(o.stores, o.store_count, std::move(stores));
     o.sound_count = static_cast<uint32_t>(area.sounds.size());
     a.Set(o.explored, o.explored_size, std::vector<std::uint8_t>(area.map.bits));
     return o;

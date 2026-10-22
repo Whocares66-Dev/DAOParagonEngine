@@ -58,6 +58,10 @@ pub fn quirks(save: &mut Save, deactivating: &dyn Fn(u32) -> bool) {
         for t in &mut a.triggers {
             t.tag = tag_of(&t.tag, &t.template);
         }
+        for s in &mut a.stores {
+            s.tag = tag_of(&s.tag, &s.template);
+            item_quirks(&mut s.items);
+        }
     }
 }
 

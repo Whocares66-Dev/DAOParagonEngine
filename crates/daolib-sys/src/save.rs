@@ -350,6 +350,32 @@ mod sys {
         pub sound_count: u32,
         pub explored: *const u8,
         pub explored_size: u32,
+        pub stores: *const dl_sv_store,
+    }
+
+    #[repr(C)]
+    pub struct dl_sv_store {
+        pub id: u32,
+        pub template_resref: *const c_char,
+        pub tag: *const c_char,
+        pub position: [f32; 3],
+        pub event_script: *const c_char,
+        pub has_markup: i32,
+        pub markup: i32,
+        pub has_markdown: i32,
+        pub markdown: i32,
+        pub has_gold: i32,
+        pub gold: i32,
+        pub has_max_buy_price: i32,
+        pub max_buy_price: i32,
+        pub will_not_buy: *const u32,
+        pub will_not_buy_count: u32,
+        pub will_only_buy: *const u32,
+        pub will_only_buy_count: u32,
+        pub items: *const dl_sv_item,
+        pub item_count: u32,
+        pub has_max_items: i32,
+        pub max_items: i32,
     }
 
     #[repr(C)]
@@ -932,6 +958,46 @@ pub struct SavedWaypoint {
     pub map_note: Option<crate::MapNote>,
 }
 
+/// A store (`STO1`; exe 0x007EB510 writes it, 0x007EC0B0 reads it: DAOLib dev/SAVES.md). The engine reads no ObjectID
+/// for a store (it gets a new one at each load) and the struct has no variables; a value the save lacks (none) is the
+/// template's, and the buy lists are appended to the template's. Its items are its stock as left.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SavedStore {
+    pub id: u32,
+    pub template: String,
+    pub tag: String,
+    pub position: [f32; 3],
+    pub event_script: String,
+    /// SavegameStoreMarkUp (16151), percent.
+    pub markup: Option<i32>,
+    /// SavegameStoreMarkDown (16150), percent.
+    pub markdown: Option<i32>,
+    /// StoreGold (16152), copper; -1 infinite.
+    pub gold: Option<i32>,
+    /// MaxBuyPrice (16153); -1 no limit.
+    pub max_buy_price: Option<i32>,
+    /// WillNotBuy (16154) and WillOnlyBuy (16155): base item rows.
+    pub will_not_buy: Vec<u32>,
+    pub will_only_buy: Vec<u32>,
+    /// SavegameStoreItemList (16156).
+    pub items: Vec<SavedItem>,
+    pub max_items: Option<i32>,
+}
+
+/// An area's stores as a save of Paragon's keeps them: a list, or the count an older one wrote (read as none).
+fn stores_or_count<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Vec<SavedStore>, D::Error> {
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum Stores {
+        List(Vec<SavedStore>),
+        Count(#[allow(dead_code)] usize),
+    }
+    Ok(match <Stores as serde::Deserialize>::deserialize(d)? {
+        Stores::List(l) => l,
+        Stores::Count(_) => Vec::new(),
+    })
+}
+
 /// An area the save keeps (`ARE1`): the objects in it as they were left.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SavedArea {
@@ -944,10 +1010,12 @@ pub struct SavedArea {
     pub rooms_viewed: Vec<u32>,
     pub effects: Vec<SavedEffect>,
     pub vars: Vec<Var>,
-    /// How many of each other kind it holds (AOEs, stores, sounds): not read yet.
+    /// How many of each other kind it holds (AOEs, sounds): not read yet.
     pub aoes: usize,
-    pub stores: usize,
     pub sounds: usize,
+    /// Its stores (SavegameAreaStores 16017).
+    #[serde(default, deserialize_with = "stores_or_count")]
+    pub stores: Vec<SavedStore>,
     /// SavegameAreaMap (16016): the explored grid, `W * H / 8 + 1` bytes, bit `y * W + x` (LSB first) of the cell in row y
     /// and column x of the 6 m cells over the area's map rectangle (exe 0x007C9620, 0x007C9580).
     #[serde(default)]
@@ -1316,6 +1384,25 @@ fn placeable(p: &sys::dl_sv_placeable) -> SavedPlaceable {
     }
 }
 
+fn store(s: &sys::dl_sv_store) -> SavedStore {
+    let has = |h: i32, v: i32| (h != 0).then_some(v);
+    SavedStore {
+        id: s.id,
+        template: cs(s.template_resref),
+        tag: cs(s.tag),
+        position: s.position,
+        event_script: cs(s.event_script),
+        markup: has(s.has_markup, s.markup),
+        markdown: has(s.has_markdown, s.markdown),
+        gold: has(s.has_gold, s.gold),
+        max_buy_price: has(s.has_max_buy_price, s.max_buy_price),
+        will_not_buy: list(s.will_not_buy, s.will_not_buy_count).to_vec(),
+        will_only_buy: list(s.will_only_buy, s.will_only_buy_count).to_vec(),
+        items: items(list(s.items, s.item_count)),
+        max_items: has(s.has_max_items, s.max_items),
+    }
+}
+
 fn area(a: &sys::dl_sv_area) -> SavedArea {
     SavedArea {
         tag: cs(a.tag),
@@ -1359,7 +1446,7 @@ fn area(a: &sys::dl_sv_area) -> SavedArea {
         effects: effects(list(a.effects, a.effect_count)),
         vars: vars(list(a.vars, a.var_count)),
         aoes: a.aoe_count as usize,
-        stores: a.store_count as usize,
+        stores: list(a.stores, a.store_count).iter().map(store).collect(),
         sounds: a.sound_count as usize,
         explored: list(a.explored, a.explored_size).to_vec(),
     }

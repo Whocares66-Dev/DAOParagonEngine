@@ -22,7 +22,8 @@
 use crate::area::{Area, Placed};
 use bevy::prelude::*;
 use daolib_sys::save::{
-    Save, SavedArea, SavedCreature, SavedEffect, SavedItem, SavedPlaceable, SavedTrigger, SavedWaypoint, Var, VarValue,
+    Save, SavedArea, SavedCreature, SavedEffect, SavedItem, SavedPlaceable, SavedStore, SavedTrigger, SavedWaypoint,
+    Var, VarValue,
 };
 use paragon_script::{EffectData, Functions, Holding, Locals, ObjectType, World};
 use std::collections::HashMap;
@@ -101,6 +102,7 @@ pub enum SavedObject {
     Placeable(Box<SavedPlaceable>),
     Trigger(Box<SavedTrigger>),
     Waypoint(SavedWaypoint),
+    Store(Box<SavedStore>),
 }
 
 impl SavedObject {
@@ -111,6 +113,7 @@ impl SavedObject {
             SavedObject::Placeable(p) => p.id,
             SavedObject::Trigger(t) => t.id,
             SavedObject::Waypoint(w) => w.id,
+            SavedObject::Store(s) => s.id,
         }
     }
 }
@@ -374,6 +377,38 @@ pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
     f.world.truncate_queue(queued);
 }
 
+/// A store's saved state over its template's (the store's load, 0x007EC0B0, after the template's): the values the save
+/// has, the buy lists added to the template's, and its stock as left, in place of the template's. The engine appends the
+/// lists without a test, so each round trip doubles them (a vanilla fault: DAOLib dev/SAVES.md); a base item already
+/// listed is not listed again here, which buys and refuses the same. An item's trade state is not saved: 0 after a load.
+pub fn apply_store(f: &mut Functions<'_>, id: u32, s: &SavedStore) {
+    let queued = f.world.queue_len();
+    if let Some(o) = f.world.get_mut(id) {
+        if !s.event_script.is_empty() {
+            o.script = s.event_script.clone();
+        }
+        let d = o.store.get_or_insert_with(Default::default);
+        d.markup = s.markup.unwrap_or(d.markup);
+        d.markdown = s.markdown.unwrap_or(d.markdown);
+        d.gold = s.gold.unwrap_or(d.gold);
+        d.max_buy_price = s.max_buy_price.unwrap_or(d.max_buy_price);
+        for (list, saved) in [
+            (&mut d.will_not_buy, &s.will_not_buy),
+            (&mut d.will_only_buy, &s.will_only_buy),
+        ] {
+            for row in saved.iter().map(|r| *r as i32) {
+                if !list.contains(&row) {
+                    list.push(row);
+                }
+            }
+        }
+    }
+    for item in &s.items {
+        paragon_script::restore_item(f, id, &item_of(item), Holding::Pack);
+    }
+    f.world.truncate_queue(queued);
+}
+
 /// A saved creature or placeable restored onto an object just made for it.
 pub fn apply_saved(f: &mut Functions<'_>, id: u32, saved: &SavedObject) {
     match saved {
@@ -398,6 +433,7 @@ pub fn apply_saved(f: &mut Functions<'_>, id: u32, saved: &SavedObject) {
                 crate::fog::set_map_note(o, w.map_note);
             }
         }
+        SavedObject::Store(s) => apply_store(f, id, s),
     }
 }
 
@@ -699,6 +735,42 @@ pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea) {
         .collect();
     area.creatures = creatures;
     area.placeables = placeables;
+    // The stores as saved (the area's load takes the save's list, 0x0067AC00), each built from its template and then
+    // given what the save kept; a tag the save wrote "" is the template's resref. A save has no Active for a store: the
+    // file's store of that template gives it. A save with none (one of Paragon's from before #154 kept no stores) leaves
+    // the file's, as their templates have them.
+    if !saved.stores.is_empty() {
+        area.stores = saved
+            .stores
+            .iter()
+            .map(|s| {
+                let file = area
+                    .stores
+                    .iter()
+                    .find(|f| f.template.eq_ignore_ascii_case(&s.template));
+                Placed {
+                    tag: if s.tag.is_empty() {
+                        s.template.clone()
+                    } else {
+                        s.tag.clone()
+                    },
+                    template: s.template.clone(),
+                    at: Vec3::from_array(s.position),
+                    turn: Quat::IDENTITY,
+                    active: file.is_none_or(|f| f.active),
+                    vars: Vec::new(),
+                    floats: Vec::new(),
+                    texts: Vec::new(),
+                    team: None,
+                    state: 0,
+                    useable: true,
+                    rooms: (-1, -1),
+                    map_note: None,
+                    saved: Some(SavedObject::Store(Box::new(s.clone()))),
+                }
+            })
+            .collect();
+    }
     // A trigger or waypoint of the file takes the save's of the same tag, nearest it.
     let near = |a: Vec3, b: [f32; 3]| a.distance(Vec3::from_array(b));
     for t in &mut area.triggers {

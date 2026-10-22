@@ -63,6 +63,8 @@ impl Plugin for ParagonRemotePlugin {
             .with_method_main("paragon/load", load)
             .with_method_main("paragon/save", save)
             .with_method_main("paragon/give", give)
+            // #154: a store's state, and a trade with it as the store screen makes one.
+            .with_method_main("paragon/store", store)
             // An item equipped as the inventory screen equips it (equip_item), for a test or a driver.
             .with_method_main("paragon/equip", equip)
             .with_method_main("paragon/use_item", use_item)
@@ -740,6 +742,59 @@ fn give(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
             Ok(json!({ "object": object, "item": made }))
         })
     })
+}
+
+/// A store (`tag`, as `store_camp_bodahn`) as the trade sees it, after what is asked of it, in this order: `markup` and
+/// `markdown` set (SetStoreMarkUp, SetStoreMarkDown), `sell` (an item id the party holds) sold to it, `buy` (an item id
+/// of its stock) bought from it, `count` of each (1), as the store screen's SellItemMessage and BuyItemMessage (store.rs).
+/// The answer: the store's values, its stock (id, template, stack, infinite), the party's purse and each trade's price
+/// or why it was refused.
+fn store(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let tag = param(&params, "tag")
+        .and_then(Value::as_str)
+        .ok_or_else(|| bad("store wants a tag"))?;
+    let store = object_of(world, tag)?;
+    let id = |name: &str| param(&params, name).and_then(Value::as_u64).map(|v| v as u32);
+    let (sell, buy) = (id("sell"), id("buy"));
+    let count = param(&params, "count").and_then(Value::as_i64).unwrap_or(1) as i32;
+    let mark = |name: &str| param(&params, name).and_then(Value::as_i64).map(|v| v as i32);
+    let (markup, markdown) = (mark("markup"), mark("markdown"));
+    let install = world.resource::<crate::level::Install>().0.clone();
+    let trades = world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
+        world.resource_scope(|world, talks: Mut<Talks>| {
+            let mut script = world.resource_mut::<ScriptWorld>();
+            crate::scripting::with_functions(&mut script, &install, &mut cache, Some(&talks), |f| {
+                if let Some(d) = f.world.get_mut(store).and_then(|o| o.store.as_mut()) {
+                    d.markup = markup.unwrap_or(d.markup);
+                    d.markdown = markdown.unwrap_or(d.markdown);
+                }
+                let buyer = paragon_script::controlled(f.world);
+                let sold = sell.map(|i| format!("{:?}", paragon_script::store::sell(f, store, i, count)));
+                let bought = buy.map(|i| format!("{:?}", paragon_script::store::buy(f, store, buyer, i, count)));
+                (sold, bought)
+            })
+        })
+    });
+    let script = &world.resource::<ScriptWorld>().0;
+    let o = script.get(store).ok_or_else(|| bad("no such store"))?;
+    let stock: Vec<Value> = o
+        .inventory
+        .iter()
+        .filter_map(|i| {
+            let item = script.get(*i)?;
+            let data = item.item.as_ref()?;
+            Some(json!([i, item.resref, data.stack, data.props.infinite]))
+        })
+        .collect();
+    let d = o.store.clone().unwrap_or_default();
+    Ok(json!({
+        "store": store, "tag": o.tag, "template": o.resref,
+        "markup": d.markup, "markdown": d.markdown, "gold": d.gold, "maxBuyPrice": d.max_buy_price,
+        "willNotBuy": d.will_not_buy, "willOnlyBuy": d.will_only_buy,
+        "items": stock.len(), "stock": stock,
+        "purse": paragon_script::store::money(script, script.hero()),
+        "sold": trades.0, "bought": trades.1,
+    }))
 }
 
 /// Equips `item` (an object id held by the creature or its party) on the creature of `tag`, in `slot` (script.ldf's

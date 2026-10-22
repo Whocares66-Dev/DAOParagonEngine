@@ -1166,6 +1166,29 @@ extern "C"
         uint32_t map_note_text; // a string reference, 0xFFFFFFFF for none
     } dl_sv_waypoint;
 
+    // An STO1 (exe 0x007EB510 writes it, 0x007EC0B0 reads it; DAOLib dev/SAVES.md): a store as left. The engine reads no
+    // ObjectID for a store (it gets a new one at each load) and no variables (the struct has none); a value the save
+    // lacks is the template's (`has_` 0), and the buy lists are appended to the template's.
+    typedef struct dl_sv_store
+    {
+        uint32_t id;
+        const char *template_resref;
+        const char *tag;
+        float position[3];
+        const char *event_script;
+        int32_t has_markup, markup;
+        int32_t has_markdown, markdown;
+        int32_t has_gold, gold; // copper, -1 infinite
+        int32_t has_max_buy_price, max_buy_price; // -1 no limit
+        const uint32_t *will_not_buy; // base item rows
+        uint32_t will_not_buy_count;
+        const uint32_t *will_only_buy;
+        uint32_t will_only_buy_count;
+        const dl_sv_item *items;
+        uint32_t item_count;
+        int32_t has_max_items, max_items;
+    } dl_sv_store;
+
     typedef struct dl_sv_area
     {
         const char *tag;
@@ -1187,6 +1210,7 @@ extern "C"
         uint32_t aoe_count, store_count, sound_count;
         const uint8_t *explored; // SavegameAreaMap: bit y * W + x, least significant first
         uint32_t explored_size;
+        const dl_sv_store *stores; // store_count of them
     } dl_sv_area;
 
     typedef struct dl_sv_quest
