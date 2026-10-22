@@ -4623,9 +4623,12 @@ pub fn spawn_character(
         match redraw.and_then(|e| drawn.get_mut(e).ok()).and_then(|(_, p, _)| p) {
             Some(mut kept) => {
                 kept.refigure(performer);
-                commands
-                    .entity(walker)
-                    .insert(bevy::animation::transition::AnimationTransitions::new());
+                // The new figure's player starts in its pause: the kept Performer is not new, so nothing else would start a
+                // clip on it, and the figure stood in its rest pose until the next command's clip.
+                let mut player = AnimationPlayer::default();
+                let mut transitions = bevy::animation::transition::AnimationTransitions::new();
+                transitions.play(&mut player, pause, std::time::Duration::ZERO).repeat();
+                commands.entity(walker).insert((player, transitions));
             }
             None => {
                 commands
