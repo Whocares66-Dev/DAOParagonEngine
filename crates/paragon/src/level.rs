@@ -4252,6 +4252,12 @@ pub fn spawn_area(
         (area_object, loads[1]),
         (area_object, loads[2]),
     ] {
+        // Step 2 of the area-load machine (0x007008D0 from 0x006C8EF0), before step 3's SPECIAL: on every load of a travel,
+        // the encounter's area and the destination's, EVENT_TYPE_WORLDMAP_POSTTRANSITION (103) to the module (arrays.md,
+        // "A journey as the engine runs it"). A load of a save has another loading screen, not the world map.
+        if kind == loads[0] && !module_loaded.from_save {
+            world.0.world_map_area_load();
+        }
         let mut e = paragon_script::EventData::new(kind);
         e.target = target;
         // The hero: the area scripts read the load events' creator as the player

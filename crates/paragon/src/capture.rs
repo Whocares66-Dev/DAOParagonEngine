@@ -541,6 +541,20 @@ pub fn capture(
             pins.sort();
             pins
         },
+        world_map_activated: {
+            let wm = &world.interface.world_map;
+            let mut flagged: Vec<(String, String)> = wm
+                .pins
+                .values()
+                .filter(|p| p.activated)
+                .map(|p| {
+                    let map = wm.maps.get(&p.map).map(|m| m.tag.clone()).unwrap_or_default();
+                    (map, p.def.tag.clone())
+                })
+                .collect();
+            flagged.sort();
+            Some(flagged)
+        },
     };
     let party_id = world.party();
     let pack: Vec<u32> = world.backpack(hero).to_vec();

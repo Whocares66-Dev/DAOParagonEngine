@@ -531,6 +531,11 @@ fn campaign(a: &mut Arena, c: &super::SavedCampaign) -> sys::dl_sv_campaign {
             map: a.s(map),
             tag: a.s(tag),
             state: *state,
+            // Without a list (an older JSON save), the flag follows the state, as the reader of such a save took it.
+            activated: i32::from(match &c.world_map_activated {
+                Some(list) => list.iter().any(|(m, t)| m == map && t == tag),
+                None => *state != 1,
+            }),
         })
         .collect();
     (o.pins, o.pin_count) = a.v(list);

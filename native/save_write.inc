@@ -965,7 +965,10 @@ void PutCampaign(sv::Campaign &c, const dl_sv_campaign &v)
             if (SameText(m.tag, map))
                 for (auto &pin : m.pins)
                     if (SameText(pin.tag, tag))
+                    {
                         pin.state = static_cast<int8_t>(p.state);
+                        pin.activatedPreviously = p.activated != 0 ? 1 : 0;
+                    }
     }
 }
 

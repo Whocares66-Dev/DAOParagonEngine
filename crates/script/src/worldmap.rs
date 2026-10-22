@@ -18,11 +18,16 @@
 //! **The travel** (`WorldMapStartTravelling`, 696, and `WorldMapCompleteRandomEncounter`, 697; arrays.md): a state, 0 none, 1 to a
 //! random encounter's area, 2 to the destination. The movie then animates the route and sends `WorldMapPreTransitionMessage`:
 //! state 1 asks for the area transition to the encounter's area and waypoint, state 2 raises `EVENT_TYPE_WORLDMAP_PRETRANSITION`
-//! (92) to the module, which transitions to the area it stored. Paragon plays no route animation, so the host sends the message
-//! at once (`pre_transition`), after `ROUTE_SECONDS` of the wall clock (the game is paused while the map is up, so the script's time does not run;
-//! `travel_progress` gives the screen how far the route is). `EVENT_TYPE_WORLDMAP_POSTTRANSITION` (103) is raised when the loading of
-//! the destination's area ends (`world_map_loaded`, from `World::set_game_mode`; where the engine raises it is inferred). Not read: the
-//! route along the map's graph and its length, `WorldMapSwapMapsMessage` (`world_map_swap_maps` swaps the two maps by its name).
+//! (92) to the module, which transitions to the area it stored. The message (`world_map_pre_transition`) comes at once: the movie
+//! sends it at the click, as its animation of the route begins, so the area's load runs while
+//! the route is drawn (DAOLib `dev/script_commands/arrays.md`, "A journey as the engine runs it"). The engine holds in step 7 of its
+//! area load (0x006C91A0..0x006C9238), before POSTLOADEXIT, polling the movie's `GetTravelling` and `GetAnimating` with the game
+//! paused: here the screen says so with `World::set_world_map_animating`, and the area's POSTLOADEXIT (39, 43) waits while it is
+//! set (`world_map_holds`, from `next_due_to`). `EVENT_TYPE_WORLDMAP_POSTTRANSITION` (103) has one raiser, 0x007008D0, called from
+//! step 2 of the area-load machine (0x006C8EF0) on EVERY area load while `WorldMap` +0x100 is set (`world_map_area_load`): the
+//! PreTransition handler sets it (`travelling`) and only `WorldMapClosed` clears it. `WorldMapSwapMapsMessage` (`world_map_swap_maps`)
+//! swaps only when both maps are set. A pin's "activated once" flag is the save's field 16792. Not read: whether the movie's message
+//! reaches the engine in the same frame; the route's length.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -43,12 +48,6 @@ const BEGIN_TRAVEL: i32 = 91;
 const PRE_TRANSITION: i32 = 92;
 /// `EVENT_TYPE_WORLDMAP_POSTTRANSITION`: raised to the module once the area a travel went to has loaded.
 pub const POST_TRANSITION: i32 = 103;
-
-/// Seconds the route takes on the map before a travel's next step. The movie animates the route along the map's graph and sends
-/// the pre-transition message when it ends (0x00700B90); the length of that animation is the movie's and was not read, so this is
-/// a stand-in, to be compared with the running game.
-pub const ROUTE_SECONDS: f64 = 2.0;
-// The route is timed by the wall clock, not the script's: the game is paused while the map is up, so the script's time stands still.
 
 /// A string reference no entry has.
 pub const NO_STRING: u32 = u32::MAX;
@@ -115,12 +114,6 @@ pub struct Travel {
     pub waypoint: String,
     /// The pre-transition message has been sent for this state.
     pub started: bool,
-    /// The script time at which the route animation ends and the pre-transition message is sent.
-    pub route_start: std::time::Instant,
-    /// How long the route takes (`ROUTE_SECONDS`; a test sets it).
-    pub route: std::time::Duration,
-    /// The destination's area transition was asked for: `EVENT_TYPE_WORLDMAP_POSTTRANSITION` (103) is raised when its loading ends.
-    pub arrival: bool,
 }
 
 /// The world map: the engine's `WorldMap` and the maps it holds.
@@ -135,6 +128,12 @@ pub struct WorldMap {
     /// Whether the screen is to be up (OpenPrimaryWorldMap, ClosePrimaryWorldMap).
     pub open: bool,
     pub travel: Travel,
+    /// `WorldMap` +0x100: set by the PreTransition handler (0x00700B90), cleared only by `WorldMapClosed` (0x00700610). While it
+    /// is set every area load raises POSTTRANSITION (103).
+    pub travelling: bool,
+    /// The screen's movie is travelling or animating its route (`GetTravelling`, `GetAnimating`): the area's load holds before its
+    /// POSTLOADEXIT while it is set (the engine's load step 7). Set and cleared by the screen; never set with no screen.
+    pub animating: bool,
 }
 
 impl Default for WorldMap {
@@ -152,10 +151,9 @@ impl Default for WorldMap {
                 area: String::new(),
                 waypoint: String::new(),
                 started: false,
-                route_start: std::time::Instant::now(),
-                route: std::time::Duration::from_secs_f64(ROUTE_SECONDS),
-                arrival: false,
             },
+            travelling: false,
+            animating: false,
         }
     }
 }
@@ -222,16 +220,26 @@ impl World {
         }
     }
 
-    /// Sets the statuses a save kept, by map tag and pin tag. A pin that was not "not active" has been active (inferred: the
-    /// save's own "activated previously" flag, 16792, is not read), so it does not flash again.
-    pub fn restore_world_map(&mut self, primary: &str, gui_status: i32, pins: &[(String, String, i32)]) {
+    /// Sets the statuses a save kept, by map tag and pin tag, and each pin's "activated once" flag (field 16792, the pin's +0x1B8,
+    /// set at load by 0x007F7090) from `activated`, the pins that have it. With `None` (a save of Paragon's older JSON, which kept
+    /// no flag) a pin that was not "not active" is taken as having been active, so it does not flash again.
+    pub fn restore_world_map(
+        &mut self,
+        primary: &str,
+        gui_status: i32,
+        pins: &[(String, String, i32)],
+        activated: Option<&[(String, String)]>,
+    ) {
         let wm = &mut self.interface.world_map;
         for (map, pin, status) in pins {
             let id = wm.map_tagged(map).and_then(|m| wm.pin_tagged(m, pin));
             if let Some(p) = id.and_then(|id| wm.pins.get_mut(&id)) {
                 p.status = *status;
                 p.previous = *status;
-                p.activated = *status != LOCATION_NOT_ACTIVE;
+                p.activated = match activated {
+                    Some(list) => list.iter().any(|(m, t)| m == map && t == pin),
+                    None => *status != LOCATION_NOT_ACTIVE,
+                };
             }
         }
         wm.gui_status = gui_status;
@@ -312,7 +320,6 @@ impl World {
         ];
         event.objects = vec![if source.is_some() { map.player } else { OBJECT_INVALID }];
         self.interface.world_map.travel.destination = dest_id;
-        self.interface.world_map.travel.arrival = false;
         let at = self.now;
         self.queue(Queued {
             at,
@@ -322,19 +329,22 @@ impl World {
         true
     }
 
-    /// The movie's `WorldMapPreTransitionMessage` (0x00700B90), which Paragon sends as soon as a travel is under way, there being
-    /// no route to animate: state 1 asks for the area transition to the encounter, state 2 raises `EVENT_TYPE_WORLDMAP_PRETRANSITION`
-    /// to the module. True where it did, and the screen is to close.
+    /// The movie's `WorldMapPreTransitionMessage` (0x00700B90), which the screen sends at the click, as the route's animation
+    /// begins (arrays.md): it sets `WorldMap` +0x100 (`travelling`); state 1 asks for the area transition to the encounter, state 2
+    /// raises `EVENT_TYPE_WORLDMAP_PRETRANSITION` to the module. There is no wait before it. True where it did; the screen then holds
+    /// the load with `set_world_map_animating` while its movie animates, and closes (`world_map_closed`) after the load.
     pub fn world_map_pre_transition(&mut self) -> bool {
         let travel = &mut self.interface.world_map.travel;
-        if travel.state == 0 || travel.started || travel.route_start.elapsed() < travel.route {
+        if travel.state == 0 || travel.started {
             return false;
         }
         travel.started = true;
-        match travel.state {
-            1 => self.area_transition = Some((travel.area.clone(), travel.waypoint.clone())),
+        let state = travel.state;
+        let area = (travel.area.clone(), travel.waypoint.clone());
+        self.interface.world_map.travelling = true;
+        match state {
+            1 => self.area_transition = Some(area),
             _ => {
-                travel.arrival = true;
                 let mut event = EventData::new(PRE_TRANSITION);
                 event.creator = self.module();
                 event.target = self.module();
@@ -349,23 +359,24 @@ impl World {
         true
     }
 
-    /// How far the route animation is, 0 to 1, while a travel is under way (for the screen's route and `WorldMap.GetAnimating`);
-    /// `None` with no travel or once the pre-transition message was sent.
-    pub fn travel_progress(&self) -> Option<f32> {
-        let travel = &self.interface.world_map.travel;
-        if travel.state == 0 || travel.started {
-            return None;
-        }
-        let done = travel.route_start.elapsed().as_secs_f32() / travel.route.as_secs_f32().max(f32::EPSILON);
-        Some(done.clamp(0.0, 1.0))
+    /// The screen's movie is travelling or animating its route, or has finished (`GetTravelling` or `GetAnimating`, polled by the
+    /// engine's load step 7, 0x006C91A0..0x006C9238): the load's POSTLOADEXIT waits while it is set.
+    pub fn set_world_map_animating(&mut self, animating: bool) {
+        self.interface.world_map.animating = animating;
     }
 
-    /// The loading mode ended (a change of the game mode from `GM_LOADING`): a travel that asked for its destination's area
-    /// raises `EVENT_TYPE_WORLDMAP_POSTTRANSITION` (103) to the module, once. Where the engine raises it is not read (arrays.md
-    /// lists it open); `sp_module_travel` answers it with the cutscenes owed on arriving (`WM_HandleCutscenesWOW`), so after the
-    /// load is inferred.
-    pub(crate) fn world_map_loaded(&mut self) {
-        if !std::mem::take(&mut self.interface.world_map.travel.arrival) {
+    /// Whether the area load holds this event: the area's POSTLOADEXIT (39, or 43 from a save) waits in step 7 while the world map's
+    /// movie animates.
+    pub(crate) fn world_map_holds(&self, kind: i32) -> bool {
+        self.interface.world_map.animating && matches!(kind, 39 | 43)
+    }
+
+    /// Step 2 of the area-load machine (0x006C8EF0 calls 0x007008D0 at 0x006C8FE1): on every area load while `WorldMap` +0x100 is set,
+    /// with the world map the loading screen (the caller says so), `EVENT_TYPE_WORLDMAP_POSTTRANSITION` (103) goes to the module with
+    /// no arguments, at once. So it is raised on an encounter's area load too, and on the destination's. The host calls it before the
+    /// area's AREALOAD_SPECIAL (step 3), the event queued due now.
+    pub fn world_map_area_load(&mut self) {
+        if !self.interface.world_map.travelling {
             return;
         }
         let mut event = EventData::new(POST_TRANSITION);
@@ -379,14 +390,15 @@ impl World {
         });
     }
 
-    /// `WorldMapSwapMapsMessage` (0x00701240; by its name a swap of the primary and the secondary map, not read): the two change
-    /// places, the screen showing the other. False where there is no secondary map.
+    /// `WorldMapSwapMapsMessage` (0x00701240, calling 0x00700E00): with both maps set, `SetPrimary` (the secondary's id) and then
+    /// `SetSecondary` (the old primary's id), the ordinary setters with their refresh; with either null, nothing. False where nothing.
     pub fn world_map_swap_maps(&mut self) -> bool {
         let wm = &mut self.interface.world_map;
-        if !wm.maps.contains_key(&wm.secondary) {
+        if !wm.maps.contains_key(&wm.primary) || !wm.maps.contains_key(&wm.secondary) {
             return false;
         }
         std::mem::swap(&mut wm.primary, &mut wm.secondary);
+        self.refresh_player_pins();
         true
     }
 
@@ -394,6 +406,7 @@ impl World {
     /// raised to the module with `kind` as its int (the script reads 0 for a cancel, 1 for a travel).
     pub fn world_map_closed(&mut self, kind: i32) {
         self.interface.world_map.travel.state = 0;
+        self.interface.world_map.travelling = false;
         self.interface.world_map.open = false;
         let mut event = EventData::new(WORLD_MAP_CLOSED);
         event.creator = self.module();
@@ -463,15 +476,12 @@ impl Functions<'_> {
                 travel.waypoint = waypoint.to_string();
                 travel.state = if encounter { 1 } else { 2 };
                 travel.started = false;
-                travel.arrival = false;
-                travel.route_start = std::time::Instant::now();
                 self.world.interface.world_map.open = true;
             }
             697 => {
                 let wm = &mut self.world.interface.world_map;
                 wm.travel.state = 2;
                 wm.travel.started = false;
-                wm.travel.route_start = std::time::Instant::now();
                 wm.open = true;
             }
             _ => return Ok(false),
@@ -623,7 +633,7 @@ mod tests {
     #[test]
     fn travelling_ends_in_the_pre_transition() {
         let (mut w, ..) = world();
-        // A straight travel: the module is told, once.
+        // A straight travel: the module is told, once, with no wait for a route.
         let script = vec![
             Op::Const(Value::Object(OBJECT_INVALID)),
             Op::Const(Value::String("".into())),
@@ -634,11 +644,9 @@ mod tests {
         run(&mut w, script);
         assert_eq!(w.interface.world_map.travel.state, 2);
         assert!(w.interface.world_map.open);
-        assert!(!w.world_map_pre_transition(), "the route is still animating");
-        assert!(w.travel_progress().is_some_and(|p| p < 1.0));
-        w.interface.world_map.travel.route = std::time::Duration::ZERO;
-        assert_eq!(w.travel_progress(), Some(1.0));
-        assert!(w.world_map_pre_transition());
+        assert!(!w.interface.world_map.travelling);
+        assert!(w.world_map_pre_transition(), "no delay before the pre-transition");
+        assert!(w.interface.world_map.travelling, "+0x100 set");
         assert!(!w.world_map_pre_transition(), "once");
         assert!(w.take_due_events_for_test().iter().any(|e| e.kind == PRE_TRANSITION));
         // An encounter: the area transition is asked for, and completing it travels on.
@@ -651,15 +659,14 @@ mod tests {
         ];
         run(&mut w, script);
         assert_eq!(w.interface.world_map.travel.state, 1);
-        w.interface.world_map.travel.route = std::time::Duration::ZERO;
         assert!(w.world_map_pre_transition());
         assert_eq!(w.area_transition, Some(("ran100ar".into(), "start".into())));
         run(&mut w, vec![Op::Action { command: 697, args: 0 }, Op::Retn]);
         assert_eq!(w.interface.world_map.travel.state, 2);
-        w.interface.world_map.travel.route = std::time::Duration::ZERO;
         assert!(w.world_map_pre_transition());
         w.world_map_closed(1);
         assert_eq!(w.interface.world_map.travel.state, 0);
+        assert!(!w.interface.world_map.travelling, "only WorldMapClosed clears +0x100");
     }
 
     fn straight_travel(w: &mut World, area: &str, waypoint: &str) {
@@ -671,40 +678,84 @@ mod tests {
             Op::Retn,
         ];
         run(w, script);
-        w.interface.world_map.travel.route = std::time::Duration::ZERO;
         assert!(w.world_map_pre_transition());
         w.take_due_events_for_test();
     }
 
     #[test]
-    fn the_post_transition_follows_the_destinations_load_once() {
+    fn the_post_transition_is_raised_on_every_load_while_travelling() {
         let (mut w, ..) = world();
-        w.set_game_mode(9, true);
-        straight_travel(&mut w, "", "");
-        w.set_game_mode(1, false);
-        assert!(w.take_due_events_for_test().iter().any(|e| e.kind == POST_TRANSITION));
-        w.set_game_mode(9, true);
-        w.set_game_mode(1, false);
-        assert!(
-            !w.take_due_events_for_test().iter().any(|e| e.kind == POST_TRANSITION),
-            "once"
-        );
-    }
-
-    #[test]
-    fn an_encounters_area_load_raises_no_post_transition() {
-        let (mut w, ..) = world();
-        w.set_game_mode(9, true);
+        // Outside a travel: none.
+        w.world_map_area_load();
+        assert!(!w.take_due_events_for_test().iter().any(|e| e.kind == POST_TRANSITION));
+        // The encounter's area load, then the destination's.
         straight_travel(&mut w, "ran100ar", "start");
-        w.set_game_mode(1, false);
+        w.world_map_area_load();
+        let sent = w.take_due_events_for_test();
+        let e = sent
+            .iter()
+            .find(|e| e.kind == POST_TRANSITION)
+            .expect("the encounter's load");
+        assert_eq!((e.target, e.creator), (w.module(), w.module()));
+        assert!(e.ints.is_empty() && e.strings.is_empty() && e.objects.is_empty());
+        w.world_map_area_load();
+        assert!(w.take_due_events_for_test().iter().any(|e| e.kind == POST_TRANSITION));
+        // The screen closed: a later load raises none.
+        w.world_map_closed(1);
+        w.take_due_events_for_test();
+        w.world_map_area_load();
         assert!(!w.take_due_events_for_test().iter().any(|e| e.kind == POST_TRANSITION));
     }
 
     #[test]
-    fn the_maps_swap_when_there_is_a_secondary() {
+    fn the_load_holds_its_postloadexit_while_the_map_animates() {
+        let (mut w, ..) = world();
+        for kind in [39, 38] {
+            let mut e = EventData::new(kind);
+            e.target = w.module();
+            let at = w.now;
+            w.queue(Queued {
+                at,
+                event: e,
+                script: None,
+            });
+        }
+        // No screen: nothing holds.
+        assert!(!w.world_map_holds(39));
+        w.set_world_map_animating(true);
+        assert_eq!(w.next_due().map(|q| q.event.kind), Some(38), "PRELOADEXIT is not held");
+        assert!(w.next_due().is_none(), "POSTLOADEXIT waits");
+        assert!(w.has_queued(39));
+        w.set_world_map_animating(false);
+        assert_eq!(w.next_due().map(|q| q.event.kind), Some(39));
+    }
+
+    #[test]
+    fn a_pins_activated_flag_is_the_saves_own() {
+        let (mut w, _, camp, lothering) = world();
+        let pins = [
+            ("wm_wow".to_owned(), "wml_wow_camp".to_owned(), LOCATION_ACTIVE),
+            ("wm_wow".to_owned(), "wml_wow_lothering".to_owned(), LOCATION_ACTIVE),
+        ];
+        let flagged = [("wm_wow".to_owned(), "wml_wow_camp".to_owned())];
+        w.restore_world_map("wm_wow", 2, &pins, Some(&flagged));
+        assert!(w.interface.world_map.pins[&camp].activated);
+        assert!(
+            !w.interface.world_map.pins[&lothering].activated,
+            "active, but never flagged"
+        );
+        // An older save has no flag: the state stands for it.
+        w.restore_world_map("wm_wow", 2, &pins, None);
+        assert!(w.interface.world_map.pins[&lothering].activated);
+    }
+
+    #[test]
+    fn the_maps_swap_only_when_both_are_set() {
         let (mut w, map, ..) = world();
+        assert!(!w.world_map_swap_maps(), "neither");
         w.interface.world_map.primary = map;
         assert!(!w.world_map_swap_maps(), "no secondary");
+        assert_eq!(w.interface.world_map.primary, map, "nothing changed");
         let other = w.add(ObjectType::Map, "wm_und", "wm_und", w.module(), [0.0; 3]);
         w.interface.world_map.maps.insert(
             other,
@@ -719,5 +770,8 @@ mod tests {
             (w.interface.world_map.primary, w.interface.world_map.secondary),
             (other, map)
         );
+        w.interface.world_map.primary = OBJECT_INVALID;
+        assert!(!w.world_map_swap_maps(), "no primary");
+        assert_eq!(w.interface.world_map.secondary, map);
     }
 }

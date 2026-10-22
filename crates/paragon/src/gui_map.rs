@@ -644,9 +644,32 @@ pub fn message(message: &str, tree: &SharedTree, world: &mut ScriptWorld) -> boo
     true
 }
 
-/// The movie's pre-transition message, sent as soon as a travel is under way (the route is not animated): the script world raises
-/// the travel's next event, and the screen closes as it does when the travel ends.
-pub fn travel(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>) {
+/// Where a leg of a travel is: none, the pre-transition sent and the load not yet begun, or the load under way (GM_LOADING).
+#[derive(Default, PartialEq)]
+pub enum Leg {
+    #[default]
+    None,
+    Sent,
+    Loading,
+}
+
+/// The movie's pre-transition message, sent at the click as the route's animation begins (arrays.md, "A journey as the engine runs
+/// it"): the script world raises the leg's event or transition, and the screen goes. The engine's load holds before POSTLOADEXIT
+/// while the movie answers `GetTravelling` or `GetAnimating`; no route is drawn here, so the screen says it is animating and done
+/// in the same frame. The close (`WorldMapClosedMessage` 1, which clears the travelling flag event 103 is raised under) waits
+/// until the leg's load has ended, as the engine's `WorldMap.AreaLoadedNotify` comes after the load (DAOLib GUI.md:428), so 103 is
+/// raised on the encounter's load and on the destination's. Each leg closes after its own load; a random encounter's
+/// `WorldMapCompleteRandomEncounter` opens the screen again for the next.
+pub fn travel(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, mut leg: Local<Leg>) {
+    let mode = world.0.interface.game_mode;
+    match *leg {
+        Leg::Sent if mode == 9 => *leg = Leg::Loading,
+        Leg::Loading if mode != 9 => {
+            *leg = Leg::None;
+            world.0.world_map_closed(1);
+        }
+        _ => {}
+    }
     if world.0.interface.world_map.travel.state == 0 || world.0.interface.world_map.travel.started {
         return;
     }
@@ -656,7 +679,9 @@ pub fn travel(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>) {
     if !world.0.world_map_pre_transition() {
         return;
     }
-    world.0.world_map_closed(1);
+    world.0.set_world_map_animating(true);
+    world.0.set_world_map_animating(false);
+    *leg = Leg::Sent;
     let mut t = tree.0.lock().unwrap();
     t.pushed.clear();
     t.screen = Screen::None;

@@ -410,6 +410,7 @@ mod sys {
         pub map: *const c_char,
         pub tag: *const c_char,
         pub state: i32,
+        pub activated: i32,
     }
 
     #[repr(C)]
@@ -1099,6 +1100,11 @@ pub struct SavedCampaign {
     pub world_map_gui: i32,
     #[serde(default)]
     pub world_map_pins: Vec<(String, String, i32)>,
+    /// The pins whose "activated once" flag is set (field 16792, the engine's pin +0x1B8: DAOLib dev/script_commands/arrays.md,
+    /// "A journey as the engine runs it"), by map tag and pin tag. `None` in a save of Paragon's older JSON, which kept no flag:
+    /// the world takes a pin that is not "not active" as having been active.
+    #[serde(default)]
+    pub world_map_activated: Option<Vec<(String, String)>>,
     /// The journal's plot destinations (SavegameJournalPlotDestinationList 16513): each object tag the map points to, and
     /// the GUIDs of the plots naming it (16514, 16515).
     #[serde(default)]
@@ -1501,6 +1507,13 @@ fn campaign(c: &sys::dl_sv_campaign) -> SavedCampaign {
             .iter()
             .map(|p| (cs(p.map), cs(p.tag), p.state))
             .collect(),
+        world_map_activated: Some(
+            list(c.pins, c.pin_count)
+                .iter()
+                .filter(|p| p.activated != 0)
+                .map(|p| (cs(p.map), cs(p.tag)))
+                .collect(),
+        ),
     }
 }
 

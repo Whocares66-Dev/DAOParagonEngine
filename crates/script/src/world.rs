@@ -782,10 +782,6 @@ impl World {
         // The controller keeps the mode it left (+0x88), which GetGameMode answers in FlyCam's
         // place (DAOLib dev/script_commands/game_modes.md).
         self.interface.previous_game_mode = old;
-        if old == 9 && mode != 9 {
-            // script.ldf's GM_LOADING ended: a world map travel's destination has loaded.
-            self.world_map_loaded();
-        }
         self.interface.tutorials.mode_changed(old, mode);
         if self.module == OBJECT_INVALID {
             return;
@@ -966,7 +962,7 @@ impl World {
             .queue
             .iter()
             .enumerate()
-            .filter(|(_, (_, _, q))| q.at <= self.now)
+            .filter(|(_, (_, _, q))| q.at <= self.now && !self.world_map_holds(q.event.kind))
             .min_by(|(_, (a, _, qa)), (_, (b, _, qb))| qa.at.total_cmp(&qb.at).then(a.cmp(b)))?;
         let (_, to, queued) = self.queue.remove(at);
         Some((to, queued))

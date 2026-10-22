@@ -1242,6 +1242,7 @@ extern "C"
         const char *map;
         const char *tag;
         int32_t state;
+        int32_t activated; // field 16792, the pin's "activated once" flag
     } dl_sv_pin;
 
     typedef struct dl_sv_destination

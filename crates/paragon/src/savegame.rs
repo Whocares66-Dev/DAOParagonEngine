@@ -498,6 +498,7 @@ pub fn world_from_save(game: &std::path::Path, install: &daolib_sys::Index, save
         &save.campaign.world_map,
         save.campaign.world_map_gui,
         &save.campaign.world_map_pins,
+        save.campaign.world_map_activated.as_deref(),
     );
     world.interface.plot_destinations = save.campaign.plot_destinations.clone();
     // The active (marked) quest, made active after the quest lists as the engine's load does (0x006F81F5) if it is still

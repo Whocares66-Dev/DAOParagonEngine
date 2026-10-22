@@ -530,3 +530,53 @@ fn a_changed_store_is_written() {
     assert!(s.items.iter().all(|i| i.id != gone));
     assert!(s.items.iter().any(|i| i.tag == "store_test_sold" && i.id != 0));
 }
+
+/// A pin's "activated once" flag (field 16792, the pin's +0x1B8) is read, and written back as changed: flipped on the first pin,
+/// it reads flipped from the written file, the rest as they were.
+#[test]
+fn a_pins_activated_flag_round_trips() {
+    let Some(path) = the_save() else {
+        return;
+    };
+    let original = std::fs::read(&path).expect("read");
+    let mut save = Save::parse(&original).expect("save");
+    let before = save
+        .campaign
+        .world_map_activated
+        .clone()
+        .expect("the reader gives the list");
+    let Some((map, tag, _)) = save.campaign.world_map_pins.first().cloned() else {
+        return;
+    };
+    // Unchanged it reads back the same.
+    let same = Save::parse(&save.write_original(&original).expect("written").bytes).expect("reads");
+    assert_eq!(same.campaign.world_map_activated.as_ref(), Some(&before));
+    let mut flipped = before.clone();
+    match flipped.iter().position(|(m, t)| *m == map && *t == tag) {
+        Some(at) => _ = flipped.remove(at),
+        None => flipped.push((map, tag)),
+    }
+    save.campaign.world_map_activated = Some(flipped.clone());
+    let again = Save::parse(&save.write_original(&original).expect("written").bytes).expect("reads");
+    let mut got = again.campaign.world_map_activated.expect("list");
+    let mut want = flipped;
+    got.sort();
+    want.sort();
+    assert_eq!(got, want);
+}
+
+/// The flag in Paragon's own JSON: kept as a list, and a save of the older JSON, with none, reads as `None`.
+#[test]
+fn a_pins_activated_flag_is_kept_in_json() {
+    let c = daolib_sys::save::SavedCampaign {
+        world_map_activated: Some(vec![("wm_wow".into(), "wml_wow_camp".into())]),
+        ..Default::default()
+    };
+    let json = serde_json::to_string(&c).unwrap();
+    let back: daolib_sys::save::SavedCampaign = serde_json::from_str(&json).unwrap();
+    assert_eq!(back.world_map_activated, c.world_map_activated);
+    let mut old: serde_json::Value = serde_json::from_str(&json).unwrap();
+    old.as_object_mut().unwrap().remove("world_map_activated");
+    let back: daolib_sys::save::SavedCampaign = serde_json::from_value(old).unwrap();
+    assert_eq!(back.world_map_activated, None);
+}
