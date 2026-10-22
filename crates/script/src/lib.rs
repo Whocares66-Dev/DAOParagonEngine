@@ -43,6 +43,7 @@ mod properties;
 pub mod screens;
 pub mod store;
 mod strings;
+pub mod tutorials;
 mod value;
 mod world;
 mod worldmap;

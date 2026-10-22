@@ -161,6 +161,8 @@ pub struct Interface {
     /// The approval notices AdjustFollowerApproval(bNotify) queued for a pool member (party+0x330's type 8, the floating
     /// "approval changed" text): the follower and the amount, one per follower, until the host's interface takes them.
     pub approval_notices: Vec<(u32, i32)>,
+    /// The tutorials' control (+0x498 of the module): the pages waiting, `Tutorials.Enabled`, the pause (tutorials.rs).
+    pub tutorials: crate::tutorials::TutorialControl,
 }
 
 impl Default for Interface {
@@ -201,6 +203,7 @@ impl Default for Interface {
             death_hint: None,
             captured_on_death: false,
             approval_notices: Vec::new(),
+            tutorials: Default::default(),
         }
     }
 }

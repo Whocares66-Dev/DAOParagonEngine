@@ -1794,8 +1794,37 @@ impl Plugin for ScriptPlugin {
                     additive_animations,
                     trace_clips.run_if(|| std::env::var_os("PARAGON_ANIM_TRACE").is_some()),
                     fade_corpses,
+                    tutorial_pause,
+                    #[cfg(feature = "gui")]
+                    tutorial_option,
                 ),
             );
+    }
+}
+
+/// The game is paused while the tutorials' control says it is (`TutorialControl::paused`, set by a tutorial that allows pausing
+/// and let go when the list empties), as Paragon pauses for a screen (gui.rs `screen_pause`): the game's clock stops.
+fn tutorial_pause(world: Res<ScriptWorld>, mut time: ResMut<Time<Virtual>>, mut ours: Local<bool>) {
+    let paused = world.0.interface.tutorials.paused;
+    if paused && !*ours && !time.is_paused() {
+        time.pause();
+        *ours = true;
+    } else if !paused && *ours {
+        time.unpause();
+        *ours = false;
+    }
+}
+
+/// The client option `ShowTutorials` (DragonAge.ini [GameOptions], gui_options.rs's `apply` loads the options) handed to the
+/// tutorials' control; on until the options are loaded, as the game starts.
+#[cfg(feature = "gui")]
+fn tutorial_option(tree: Res<crate::gui::SharedTree>, mut world: ResMut<ScriptWorld>) {
+    let t = tree.0.lock().unwrap();
+    if t.options.loaded() {
+        let show = t.options.number("GameOptions.ShowTutorials") != 0.0;
+        if world.0.interface.tutorials.show != show {
+            world.0.interface.tutorials.show = show;
+        }
     }
 }
 

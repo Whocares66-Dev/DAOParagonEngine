@@ -1,0 +1,272 @@
+//! The tutorials (issue #162): the control the module keeps at +0x498 (lib-agent-2's reading of the exe, DAOLib dev/PLOTS.md).
+//!
+//! - `SetPlotFlag`'s tail (0x0076014A, `plots.rs`): a flag set TRUE of a plot whose entry type's `IsTutorial` (plottypes, 13 and
+//!   15) is set, with the client option `ShowTutorials` on, calls `AddTutorial` (0x00693F10): the title is the plot's PlotName
+//!   (13008), the text that flag's PlotFlagJournal (13004), the codex resref the plot's, and PlotAllowPausing (13023) decides the
+//!   pause. Then, whether or not the option is on, flag + 1 is set TRUE if the plot has it: each flag is a page, and setting the
+//!   first adds them all.
+//! - An entry goes before the first one with another codex resref, else at the end (inferred); there is no dedupe. The game
+//!   pauses if the entry allows it and the mode is explore or combat (inferred: that the popup layer opens after the add).
+//! - `ConsumeTutorial` (0x00693630): 0 removes the head, 1 clears all; once the list is empty the game is unpaused if the control
+//!   paused it. Nothing is marked seen and no codex entry is made.
+//! - `Tutorials.Enabled`, the control's +0x74: 1 on entering explore (0x0070E820) or combat, 0 on leaving explore (not into the GUI
+//!   mode or loading, where a further test stands: inferred as unchanged), on leaving the GUI mode (0x007188C0) and at the main
+//!   menu (pregame).
+//!
+//! The host shows `entries` in its popup, calls `consume`, and puts the game's pause where `paused` says.
+
+/// A tutorial page waiting to be shown.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tutorial {
+    /// The plot's name, a talk-table string (u32::MAX for none).
+    pub title: u32,
+    /// The flag's journal text, a talk-table string (u32::MAX for none).
+    pub text: u32,
+    /// The plot's resref: the codex entry the tutorial belongs to.
+    pub codex: String,
+    pub allow_pausing: bool,
+}
+
+/// What `ConsumeTutorial` takes: 0 the head, 1 all.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Consume {
+    Head,
+    All,
+}
+
+impl Consume {
+    /// The engine's argument: 0 the head, anything else all.
+    pub fn of(mode: i32) -> Self {
+        if mode == 0 { Self::Head } else { Self::All }
+    }
+}
+
+const GM_EXPLORE: i32 = 0;
+const GM_COMBAT: i32 = 1;
+const GM_GUI: i32 = 3;
+const GM_LOADING: i32 = 9;
+
+#[derive(Clone, Debug)]
+pub struct TutorialControl {
+    /// The pages waiting, the head first.
+    pub entries: Vec<Tutorial>,
+    /// `Tutorials.Enabled` (+0x74).
+    pub enabled: bool,
+    /// Whether this control has paused the game: the host's pause follows it.
+    pub paused: bool,
+    /// The client option `ShowTutorials` (on at first; the host sets it from its options).
+    pub show: bool,
+}
+
+impl Default for TutorialControl {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+            enabled: false,
+            paused: false,
+            show: true,
+        }
+    }
+}
+
+impl TutorialControl {
+    /// `AddTutorial`: the entry goes before the first with another codex resref, else last; the game pauses if the entry
+    /// allows it and `mode` is explore or combat.
+    pub fn add(&mut self, entry: Tutorial, mode: i32) {
+        let pause = entry.allow_pausing && matches!(mode, GM_EXPLORE | GM_COMBAT);
+        let at = self
+            .entries
+            .iter()
+            .position(|e| e.codex != entry.codex)
+            .unwrap_or(self.entries.len());
+        self.entries.insert(at, entry);
+        if pause {
+            self.paused = true;
+        }
+    }
+
+    /// `ConsumeTutorial`: the head or all taken; the game unpaused once the list is empty, if this control paused it.
+    pub fn consume(&mut self, what: Consume) {
+        match what {
+            Consume::Head => {
+                if !self.entries.is_empty() {
+                    self.entries.remove(0);
+                }
+            }
+            Consume::All => self.entries.clear(),
+        }
+        if self.entries.is_empty() {
+            self.paused = false;
+        }
+    }
+
+    /// `Tutorials.Enabled` as a switch of game mode moves it.
+    pub fn mode_changed(&mut self, old: i32, new: i32) {
+        if old == new {
+            return;
+        }
+        if matches!(new, GM_EXPLORE | GM_COMBAT) {
+            self.enabled = true;
+        } else if (old == GM_EXPLORE && new != GM_GUI && new != GM_LOADING) || old == GM_GUI || new == 8 {
+            // Leaving explore (not into the GUI mode or loading), leaving the GUI mode, the main menu (GM_PREGAME, 8).
+            self.enabled = false;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::functions::Functions;
+    use crate::plots::{PlotData, PlotFlagData};
+    use crate::world::World;
+    use std::sync::Arc;
+
+    struct Tut;
+
+    impl crate::game::Data for Tut {
+        /// plottypes (worksheet 108): rows 13 and 15 are tutorials.
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            (table == 108 && column == "IsTutorial").then(|| i32::from(matches!(row, 13 | 15)))
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn plot(&self, plot: &str) -> Option<Arc<PlotData>> {
+            let flag = |id: i32| PlotFlagData {
+                id,
+                name: format!("F{id}"),
+                journal: 100 + id as u32,
+                ..PlotFlagData::default()
+            };
+            match plot {
+                "tut" | "aa" => Some(Arc::new(PlotData {
+                    resref: "tut".into(),
+                    guid: "AA".into(),
+                    name: 7,
+                    entry_type: 13,
+                    allow_pausing: true,
+                    flags: vec![flag(0), flag(1), flag(2), flag(4)],
+                    ..PlotData::default()
+                })),
+                "quest" | "bb" => Some(Arc::new(PlotData {
+                    resref: "quest".into(),
+                    guid: "BB".into(),
+                    entry_type: 1,
+                    flags: vec![flag(0), flag(1)],
+                    ..PlotData::default()
+                })),
+                _ => None,
+            }
+        }
+    }
+
+    fn set(world: &mut World, plot: &str, flag: i32) {
+        let mut f = Functions::new(world);
+        f.data = Some(&Tut);
+        f.set_plot_flag(plot, flag, true, 0, false);
+    }
+
+    #[test]
+    fn a_tutorial_flag_adds_its_page_and_the_following_pages() {
+        let mut world = World::default();
+        set(&mut world, "tut", 0);
+        let list = &world.interface.tutorials;
+        let pages: Vec<_> = list
+            .entries
+            .iter()
+            .map(|e| (e.title, e.text, e.codex.as_str()))
+            .collect();
+        // Flag 0, 1 and 2 are pages (3 is not a flag of the plot: the chain stops).
+        assert_eq!(pages, [(7, 100, "tut"), (7, 101, "tut"), (7, 102, "tut")]);
+        assert!(list.paused);
+        assert!(crate::plot_stored(&world.plot_words("aa", [0; 4]), 2));
+        assert!(!crate::plot_stored(&world.plot_words("aa", [0; 4]), 4));
+        // A plot of another type adds nothing.
+        set(&mut world, "quest", 0);
+        assert_eq!(world.interface.tutorials.entries.len(), 3);
+    }
+
+    #[test]
+    fn with_show_tutorials_off_nothing_is_added_but_the_later_flags_are_set() {
+        let mut world = World::default();
+        world.interface.tutorials.show = false;
+        set(&mut world, "tut", 0);
+        assert!(world.interface.tutorials.entries.is_empty());
+        assert!(!world.interface.tutorials.paused);
+        let words = world.plot_words("aa", [0; 4]);
+        assert!(crate::plot_stored(&words, 0) && crate::plot_stored(&words, 1) && crate::plot_stored(&words, 2));
+    }
+
+    #[test]
+    fn consuming_the_head_or_all_unpauses_when_empty() {
+        let mut world = World::default();
+        set(&mut world, "tut", 0);
+        let t = &mut world.interface.tutorials;
+        t.consume(Consume::Head);
+        assert_eq!(t.entries.len(), 2);
+        assert!(t.paused);
+        t.consume(Consume::All);
+        assert!(t.entries.is_empty());
+        assert!(!t.paused);
+        // Consuming nothing is harmless.
+        t.consume(Consume::Head);
+    }
+
+    #[test]
+    fn an_entry_goes_before_the_first_of_another_codex() {
+        let mut t = TutorialControl::default();
+        let e = |codex: &str| Tutorial {
+            title: 0,
+            text: 0,
+            codex: codex.into(),
+            allow_pausing: false,
+        };
+        t.add(e("a"), 0);
+        t.add(e("a"), 0);
+        t.add(e("b"), 0);
+        let order: Vec<_> = t.entries.iter().map(|e| e.codex.as_str()).collect();
+        assert_eq!(order, ["b", "a", "a"]);
+        // Not pausing, and not paused in another mode either.
+        t.add(
+            Tutorial {
+                allow_pausing: true,
+                ..e("c")
+            },
+            4,
+        );
+        assert!(!t.paused);
+    }
+
+    #[test]
+    fn enabled_follows_the_game_mode() {
+        let mut world = World::default();
+        let enabled = |w: &World| w.interface.tutorials.enabled;
+        assert!(!enabled(&world));
+        world.set_game_mode(1, false);
+        assert!(enabled(&world));
+        world.set_game_mode(0, false);
+        assert!(enabled(&world));
+        // Into the GUI mode: kept; out of it into dialogue: off.
+        world.set_game_mode(3, false);
+        assert!(enabled(&world));
+        world.set_game_mode(4, false);
+        assert!(!enabled(&world));
+        // Back to explore: on; leaving it for a cutscene: off.
+        world.set_game_mode(0, false);
+        assert!(enabled(&world));
+        world.set_game_mode(5, false);
+        assert!(!enabled(&world));
+        // Explore, then the GUI mode, then back to explore: on throughout.
+        world.set_game_mode(0, false);
+        world.set_game_mode(3, false);
+        world.set_game_mode(0, false);
+        assert!(enabled(&world));
+        // The main menu.
+        world.set_game_mode(8, false);
+        assert!(!enabled(&world));
+    }
+}

@@ -49,6 +49,7 @@ fn read(install: &daolib_sys::Index) -> HashMap<String, Arc<PlotData>> {
             entry_type: plot.entry_type,
             parent: plot.parent.clone(),
             priority: plot.priority,
+            allow_pausing: plot.allow_pausing,
             stored: plot.stored,
             flags: plot
                 .flags

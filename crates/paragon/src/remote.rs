@@ -55,6 +55,7 @@ impl Plugin for ParagonRemotePlugin {
             .with_method_main("paragon/plot", plot)
             // #112: the world map's pins read, or one set active or not (as SetWorldMapLocationStatus does).
             .with_method_main("paragon/pin", pin)
+            .with_method_main("paragon/tutorials", tutorials)
             // The loot panel's buttons: Take All and the single takes.
             .with_method_main("paragon/loot", loot)
             // sf-objects: a creature property set, for testing.
@@ -1566,6 +1567,29 @@ fn plot(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         })
     });
     Ok(json!({ "plot": name, "flag": flag, "value": now, "set": value.is_some() }))
+}
+
+/// The tutorials' control (paragon-script's tutorials.rs), debug: `{consume?: "head" | "all"}` first takes the head or all
+/// (`ConsumeTutorial`), then answers the pages waiting (title and text resolved), `enabled`, `paused` and `show`.
+fn tutorials(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let consume = match param(&params, "consume").and_then(Value::as_str) {
+        None => None,
+        Some("head") => Some(paragon_script::tutorials::Consume::Head),
+        Some("all") => Some(paragon_script::tutorials::Consume::All),
+        Some(_) => return Err(bad("consume is head or all")),
+    };
+    if let Some(what) = consume {
+        world.resource_mut::<ScriptWorld>().0.interface.tutorials.consume(what);
+    }
+    let talks = world.resource::<Talks>();
+    let text = |id: u32| talks.string(id).unwrap_or_default();
+    let t = &world.resource::<ScriptWorld>().0.interface.tutorials;
+    let entries: Vec<Value> = t
+        .entries
+        .iter()
+        .map(|e| json!({ "title": text(e.title), "text": text(e.text), "codex": e.codex, "allowPausing": e.allow_pausing }))
+        .collect();
+    Ok(json!({ "entries": entries, "enabled": t.enabled, "paused": t.paused, "show": t.show }))
 }
 
 /// The loot panel's buttons (`paragon_script::acquire_all_items`, `acquire_item`, `container_acquire_item`):

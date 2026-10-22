@@ -786,6 +786,7 @@ impl World {
             // script.ldf's GM_LOADING ended: a world map travel's destination has loaded.
             self.world_map_loaded();
         }
+        self.interface.tutorials.mode_changed(old, mode);
         if self.module == OBJECT_INVALID {
             return;
         }

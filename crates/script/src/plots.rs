@@ -25,6 +25,9 @@ pub const GET_PLOT: i32 = 28;
 /// The first defined flag: one below it is stored, one at or above it the plot script's.
 pub const FIRST_DEFINED: i32 = 128;
 
+/// The m2da_base number of plottypes.
+const PLOT_TYPES: i32 = 108;
+
 /// How deep plot scripts may ask one another (a script asking its own defined flag with the
 /// script called would never end; script.ldf warns of it).
 const DEPTH: u32 = 16;
@@ -52,6 +55,8 @@ pub struct PlotData {
     /// The parent plot's resref ("mnp_plot_group" for a quest under a group), "" for none, and its priority.
     pub parent: String,
     pub priority: i32,
+    /// Its PlotAllowPausing (13023): a tutorial's popup may pause the game.
+    pub allow_pausing: bool,
     /// Flags 0 to 127 as the file sets them: flag n is bit n % 32 of word n / 32.
     pub stored: [u32; 4],
     pub flags: Vec<PlotFlagData>,
@@ -141,6 +146,7 @@ impl Functions<'_> {
         self.world.set_plot_words(&key, words);
         if value {
             self.journal_flag(&key, flag);
+            self.tutorial_tail(&key, flag, owner, call_script);
             // The flag set TRUE gives the journal its plot destinations (0x0075FA9B to 0x0075FB59): each tag of its
             // assists is added with the plot's GUID, or taken away where reaching it advances the plot.
             for (tag, advances) in assists.into_iter().flatten() {
@@ -161,6 +167,36 @@ impl Functions<'_> {
                     }
                 }
             }
+        }
+    }
+
+    /// `SetPlotFlag`'s tail (0x0076014A, tutorials.rs): a flag set TRUE of a plot of a tutorial type (plottypes' IsTutorial) adds
+    /// its page when the option `ShowTutorials` is on; then, on or off, flag + 1 is set TRUE as well if the plot has it, which is
+    /// the same call again, so setting the first flag adds every page.
+    fn tutorial_tail(&mut self, plot: &str, flag: i32, owner: u32, call_script: bool) {
+        let Some(data) = self.plot(plot) else { return };
+        let is_tutorial = self
+            .data
+            .and_then(|d| d.m2da_int(PLOT_TYPES, "IsTutorial", data.entry_type, ""))
+            .is_some_and(|n| n != 0);
+        if !is_tutorial {
+            return;
+        }
+        if self.world.interface.tutorials.show {
+            let text = data.flag(flag).map_or(u32::MAX, |f| f.journal);
+            let mode = self.world.interface.game_mode;
+            self.world.interface.tutorials.add(
+                crate::tutorials::Tutorial {
+                    title: data.name,
+                    text,
+                    codex: data.resref.clone(),
+                    allow_pausing: data.allow_pausing,
+                },
+                mode,
+            );
+        }
+        if data.flag(flag + 1).is_some() {
+            self.set_plot_flag(plot, flag + 1, true, owner, call_script);
         }
     }
 
@@ -325,6 +361,7 @@ mod tests {
                     entry_type: 2,
                     parent: String::new(),
                     priority: 0,
+                    allow_pausing: false,
                     stored: [1 << 3, 0, 0, 0],
                     flags: vec![PlotFlagData {
                         id: 256,
