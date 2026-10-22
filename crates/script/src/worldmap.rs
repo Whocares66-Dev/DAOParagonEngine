@@ -403,26 +403,6 @@ impl World {
         }
     }
 
-    /// A click on a pin of the primary map by its tag, the source taken as the current area's tag (the string the movie sends is
-    /// the area's, which `gui_map.rs` does not pass on yet: [`Self::world_map_travel`] takes it). False where the pin is not one of the
-    /// primary map's.
-    pub fn world_map_click(&mut self, tag: &str) -> bool {
-        let wm = &self.interface.world_map;
-        let Some(index) = wm.maps.get(&wm.primary).and_then(|m| {
-            m.pins
-                .iter()
-                .position(|id| wm.pins.get(id).is_some_and(|p| p.def.tag == tag))
-        }) else {
-            return false;
-        };
-        let area = self
-            .get(self.hero())
-            .and_then(|h| self.get(h.area))
-            .map(|a| a.tag.clone())
-            .unwrap_or_default();
-        self.world_map_travel(&area, index)
-    }
-
     /// The area transition message's two arguments (`0x00700CA0`, see the head): the source's area-tag string and the destination's
     /// pin index. The module is sent `EVENT_TYPE_BEGIN_TRAVEL` (see the head); false where there is no primary map or no pin at the
     /// index, and then nothing is sent. No status is checked.
@@ -868,11 +848,9 @@ mod tests {
         assert_eq!(e.strings, ["", "lot100ar_lothering", ""]);
         assert_eq!(e.ints[0], 0);
         assert_eq!(e.objects, [OBJECT_INVALID]);
-        // An index past the end sends nothing; by tag finds the index.
+        // An index past the end sends nothing.
         assert!(!w.world_map_travel("camp", 99));
         assert!(w.take_due_events_for_test().iter().all(|e| e.kind != BEGIN_TRAVEL));
-        assert!(w.world_map_click("wml_wow_lothering"));
-        assert!(!w.world_map_click("wml_wow_nothing"));
     }
 
     #[test]
