@@ -2478,8 +2478,8 @@ pub fn gda_column_hash(name: &str) -> u32 {
 }
 
 impl Index {
-    /// The IDs of a merged table's rows the game takes, in the merged table's order (core's
-    /// m2da::Merged: part by part, each in its file's order), by its m2da_base ID.
+    /// The IDs of a merged table's rows the game takes, by its m2da_base ID, sorted by ID as the engine's one row vector is
+    /// (DAOLib dev/FILES.md:96): a row index is a place in this list.
     pub fn worksheet_rows(&self, worksheet: i32) -> Result<Vec<i32>> {
         let count = unsafe { ffi::dl_worksheet_rows(self.0, worksheet, std::ptr::null_mut(), 0) };
         let Ok(count) = usize::try_from(count) else {

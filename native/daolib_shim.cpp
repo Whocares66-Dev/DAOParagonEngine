@@ -3941,15 +3941,17 @@ extern "C"
                 Fail("m2da_base names no worksheet " + std::to_string(worksheet));
                 return -1;
             }
-            int64_t count = 0;
+            // The engine's merged table is one row vector sorted by ID (DAOLib dev/FILES.md:96), and a row index (the
+            // interface's Get2DAValueByRowIndex*, the scripts' GetM2DARowIdFromRowIndex) is a place in it; core's
+            // Merged keeps the parts' own order, so the taken rows are sorted here (#160).
+            std::vector<int32_t> taken;
             for (const auto &r : merged->rows)
                 if (r.taken && r.id)
-                {
-                    if (static_cast<size_t>(count) < capacity)
-                        ids[count] = static_cast<int32_t>(*r.id);
-                    ++count;
-                }
-            return count;
+                    taken.push_back(static_cast<int32_t>(*r.id));
+            std::sort(taken.begin(), taken.end());
+            for (size_t i = 0; i < taken.size() && i < capacity; ++i)
+                ids[i] = taken[i];
+            return static_cast<int64_t>(taken.size());
         });
     }
 

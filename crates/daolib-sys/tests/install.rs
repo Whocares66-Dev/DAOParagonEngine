@@ -291,6 +291,11 @@ fn a_merged_tables_rows_columns_and_hashed_cells() {
         index.worksheet_cell_hashed(1, abilities[10], label).expect("by hash")
     );
 
+    // The rows in the engine's order, sorted by ID: the classes' index 2 is the Wizard (2) whatever file comes first (#160).
+    assert!(abilities.windows(2).all(|w| w[0] < w[1]));
+    let classes = index.worksheet_rows(3).expect("classes");
+    assert_eq!(&classes[..4], &[0, 1, 2, 3]);
+
     assert!(index.worksheet_rows(-5).is_err());
     assert!(index.worksheet_cell_hashed(1, abilities[0], 0x1234_5678).is_err());
 }
