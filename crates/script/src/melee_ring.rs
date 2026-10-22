@@ -44,8 +44,20 @@ use crate::functions::Functions;
 use crate::value::OBJECT_INVALID;
 use crate::world::World;
 
-/// How near the place the attacker must be, in x and y (the exe's `InMeleeReach`, `0x006A3D00`).
-pub const PLACE_REACH: f32 = 1.25;
+/// `WithinBand` (`0x007A3090`, DAOLib dev/TURN_BASED.md, "Why an attacker with a ring offset is never in
+/// reach at its place"): the flat distance between `a` and `b` (z ignored) lies from `least` less 0.05 (not
+/// below 0) to `most` plus 0.05 (the double at `0x00AF70B0`).
+pub fn within_band(a: [f32; 2], b: [f32; 2], most: f32, least: f32) -> bool {
+    const SLACK: f32 = 0.05;
+    let d = (b[0] - a[0]).hypot(b[1] - a[1]);
+    (least - SLACK).max(0.0) <= d && d <= most + SLACK
+}
+
+/// Whether a melee approach's walk has arrived: the move update (`0x007A9130`) answers 1 by `WithinBand` of
+/// the goal, the ring place, with the sub-action's float 2, never set by AttackStep so 0, as `most`.
+pub fn on_place(here: [f32; 2], place: [f32; 2]) -> bool {
+    within_band(here, place, 0.0, 0.0)
+}
 
 /// apr_base's number in m2da_base.
 const TABLE_APPEARANCE: i32 = 2;
@@ -393,15 +405,14 @@ impl Stall {
 }
 
 /// `InMeleeReach` (slot 33, `0x006A3D00`): the centres at most both personal spaces and 1.2 m
-/// apart, and the attacker within 1.25 m of the place in x and y alone.
+/// apart, and the attacker `WithinBand` (1.2 m, least 0) of the place in x and y alone.
 pub fn in_melee_reach(f: &Functions<'_>, attacker: u32, target: u32, place: [f32; 2]) -> bool {
     let (Some(a), Some(t)) = (f.world.get(attacker), f.world.get(target)) else {
         return false;
     };
     let (a, t) = (a.position, t.position);
     let centres = ((a[0] - t[0]).powi(2) + (a[1] - t[1]).powi(2) + (a[2] - t[2]).powi(2)).sqrt();
-    centres <= crate::attack::reach(f, attacker, target)
-        && ((a[0] - place[0]).powi(2) + (a[1] - place[1]).powi(2)).sqrt() <= PLACE_REACH
+    centres <= crate::attack::reach(f, attacker, target) && within_band([a[0], a[1]], place, MELEE_REACH, 0.0)
 }
 
 /// Lets go of the places whose holders are gone, dead, or no longer attacking (or using an ability
@@ -568,7 +579,18 @@ mod tests {
         assert!((5..=8).contains(&held), "{held}");
     }
 
-    /// Reach: centres within both spaces and 1.2, and within 1.25 of the place.
+    /// `WithinBand` (0x007A3090): flat, 0.05 either side of the band, the lower bound not below 0.
+    #[test]
+    fn the_band_is_flat_and_slack() {
+        assert!(within_band([0.0, 0.0], [1.25, 0.0], 1.2, 0.0));
+        assert!(!within_band([0.0, 0.0], [1.26, 0.0], 1.2, 0.0));
+        assert!(on_place([1.0, 1.0], [1.0, 1.05]));
+        assert!(!on_place([1.0, 1.0], [1.0, 1.06]));
+        assert!(!within_band([0.0, 0.0], [0.5, 0.0], 2.0, 1.0));
+        assert!(within_band([0.0, 0.0], [0.95, 0.0], 2.0, 1.0));
+    }
+
+    /// Reach: centres within both spaces, and the place within 1.2 + 0.05 of the attacker.
     #[test]
     fn reach_needs_the_place() {
         let mut world = World::default();

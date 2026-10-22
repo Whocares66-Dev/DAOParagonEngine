@@ -106,8 +106,8 @@ pub use loot::{
 };
 pub use machine::{Error, Host, Instruction, Machine, Op, Pair, SavedState, Script};
 pub use melee_ring::{
-    PLACE_REACH, Rings, Stall, creatures_in_ring, in_melee_reach, melee_ring_spot,
-    refresh_bodies as refresh_melee_bodies, sweep as sweep_melee_rings,
+    Rings, Stall, creatures_in_ring, in_melee_reach, melee_ring_spot, on_place, refresh_bodies as refresh_melee_bodies,
+    sweep as sweep_melee_rings, within_band,
 };
 pub use objects::{PLACEABLE_ACTION, PLACEABLE_STATE, PLACEABLE_STATE_BEFORE};
 pub use party::{

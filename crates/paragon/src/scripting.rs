@@ -3599,14 +3599,10 @@ const PLACE_NOISE: f32 = 0.05;
 const NO_SPACE: i32 = -5;
 /// COMMAND_FAILED_NO_LINE_OF_SIGHT: a ranged approach given up for want of a sight (DAOLib dev/ABILITIES.md).
 const NO_SIGHT: i32 = -6;
-/// A melee approach's arrival: within this far of its ring place in x and y (the move update
-/// 0x007A9130 answers 1 within float 2 + 0.05 of the goal, float 2 never set by AttackStep, so 0;
-/// the goal is the place itself, float 1 = 0; lib-agent-2's reading, 2026-10-18,
-/// lib-agent-2-ring-reach.md). InMeleeReach is only the approach's early way out (0x007AA749 on its
-/// first run, 0x007AA8CF before each re-path), not its end: a wolf's place (its `MeleeRingOffset` 0.4
-/// in the stand radius) lies outside InMeleeReach by design, and the swing's InStrikingReach, a metre
-/// wider, lets the blow land from there.
-const ON_PLACE: f32 = 0.05;
+// A melee approach's arrival is `paragon_script::on_place` (the move update's WithinBand of the place, 0x007A9130);
+// InMeleeReach is only its early way out (0x007AA749 on the first run, 0x007AA8CF before each re-path): a wolf's
+// place (its `MeleeRingOffset` 0.4 in the stand radius) lies outside InMeleeReach by design, and the swing's
+// InStrikingReach, a metre wider, lets the blow land from there (DAOLib dev/TURN_BASED.md).
 
 /// Whether the creature's combat state is set (the approach's standing limit doubles; the exe also
 /// wants its byte at +0xCFC, not read).
@@ -4005,7 +4001,7 @@ impl Attacking<'_> {
                 self.end(object, NO_SPACE, body);
                 return;
             };
-            let arrived = here.truncate().distance(place) <= ON_PLACE
+            let arrived = paragon_script::on_place(here.truncate().to_array(), place.to_array())
                 || with_functions(self.world, self.install, self.cache, self.talks, |f| {
                     paragon_script::in_melee_reach(f, object, target, place.to_array())
                 });
@@ -4811,7 +4807,7 @@ impl Abilities<'_> {
                 self.end(object, &state, NO_SPACE, body);
                 return (None, None);
             };
-            let arrived = here.truncate().distance(place) <= ON_PLACE
+            let arrived = paragon_script::on_place(here.truncate().to_array(), place.to_array())
                 || self.with(|f| paragon_script::in_melee_reach(f, object, target, place.to_array()));
             (arrived, place)
         } else if let Some(reach) = state.reach {
