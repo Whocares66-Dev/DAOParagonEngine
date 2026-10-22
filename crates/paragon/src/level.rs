@@ -180,6 +180,27 @@ pub struct ModuleLoaded {
     /// A saved game is being loaded (savegame.rs): the module sends MODULE_LOAD alone, and the area's load events
     /// are the save's.
     pub from_save: bool,
+    /// The start menu is up and no module is loaded yet (the engine's pregame mode): the events wait for New Game's
+    /// `LoadModule` (gui.rs), which sends them with [`send_module_events`].
+    pub held: bool,
+}
+
+/// The module's load, as the engine raises it (lib-agent-2, 0x00605430): MODULE_LOAD (20) and, for a new game,
+/// MODULE_START (19), queued to the module; a saved game's load sends MODULE_LOAD alone (DAOLib dev/LOAD_EVENTS.md).
+pub fn send_module_events(world: &mut paragon_script::World, from_save: bool) {
+    let module = world.module();
+    let kinds: &[i32] = if from_save { &[20] } else { &[20, 19] };
+    for &kind in kinds {
+        let mut e = paragon_script::EventData::new(kind);
+        e.target = module;
+        e.creator = module;
+        let at = world.now;
+        world.queue(paragon_script::Queued {
+            at,
+            event: e,
+            script: None,
+        });
+    }
 }
 
 /// The box of every placed model's origin, in Bevy's space, for the camera.
@@ -3886,21 +3907,9 @@ pub fn spawn_area(
         // The load runs in mode 9 (Loading) until the area's last load event has run (savegame::end_loading).
         world.0.set_game_mode(crate::savegame::GM_LOADING, true);
     }
-    if !module_loaded.sent {
+    if !module_loaded.sent && !module_loaded.held {
         module_loaded.sent = true;
-        // A new game sends MODULE_START too; a saved game's load does not (DAOLib dev/LOAD_EVENTS.md).
-        let kinds: &[i32] = if module_loaded.from_save { &[20] } else { &[20, 19] };
-        for &kind in kinds {
-            let mut e = paragon_script::EventData::new(kind);
-            e.target = module;
-            e.creator = module;
-            let at = world.0.now;
-            world.0.queue(paragon_script::Queued {
-                at,
-                event: e,
-                script: None,
-            });
-        }
+        send_module_events(&mut world.0, module_loaded.from_save);
     }
     // The triggers: script regions (their own script) and those from a template (its .utt's), each
     // with its outline for crossing (interact.rs); reverb and sound regions are not scripts'.

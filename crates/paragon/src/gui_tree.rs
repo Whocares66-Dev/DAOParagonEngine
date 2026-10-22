@@ -426,8 +426,15 @@ pub struct Tree {
     pub options: crate::options::Options,
     /// The keys the game starts with, by action: the primary's and the secondary's text (keymap.gda, read from the install).
     pub keys: std::collections::HashMap<String, [String; 2]>,
-    /// The front end: 0 the start menu, 1 character creation, 2 the game (the menu's New Game began creation, its end the game).
+    /// The front end: 0 the start menu, 1 character creation, 2 the game, 3 a new game's opening (the menu's New Game loaded
+    /// the module, whose start plays the intro and then StartCharGen opens creation; creation's end is the game).
     pub front_end: u8,
+    /// New Game's `LoadModule` asked for the module's load (gui::front_end takes it).
+    pub module_asked: bool,
+    /// Back to the start menu was asked (the Escape menu's Quit, creation's exit): gui_saves::run_jobs takes it.
+    pub to_start_menu: bool,
+    /// A pre-rendered movie plays or waits to (video.rs): the start menu waits on the start-up list.
+    pub movie_playing: bool,
     /// The paperdoll of character creation (`Paperdoll.*`).
     pub paperdoll: PaperdollView,
     /// What character creation has chosen so far (`CharGenCreature.*`).
@@ -867,6 +874,10 @@ impl Tree {
                 ["CharCreatorRunning"] => Some(u8::from(self.front_end == 1).to_string()),
                 _ => None,
             },
+            // The start menu's buttons are shown at once (the movie waits on this; nothing else is loading under it), and its
+            // module list (Other Campaigns) is empty: the add-ins' campaigns are not played.
+            "GameMode" if rest == ["ShowStartMenuContents"] => Some("1".into()),
+            "Client" if rest == ["VersionString"] => Some(String::new()),
             "CharGenCreature" => match rest {
                 ["ID"] => Some("1".into()),
                 ["Stats", "Race"] => Some(self.chargen_race.to_string()),

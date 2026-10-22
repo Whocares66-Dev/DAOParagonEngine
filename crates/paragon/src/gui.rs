@@ -143,6 +143,7 @@ impl Plugin for GuiPlugin {
                     book_blur,
                     screen_pause,
                     quit_asked,
+                    front_end,
                 )
                     .chain(),
             );
@@ -265,11 +266,12 @@ fn screen_open(name: &str, tree: &Tree) -> bool {
         "inventory" => tree.front_end == 2 && (tree.container.is_some() || tree.screen == Screen::Inventory),
         "characterrecord" => tree.front_end == 2 && tree.screen == Screen::CharacterRecord,
         "levelup" => tree.front_end == 2 && tree.screen == Screen::LevelUp,
-        "mainmenu" | "saveload" | "journal" | "map" | "worldmap" | "optionsmenu" => {
-            tree.front_end == 2 && tree.up(screen_of(name))
-        }
+        // The start menu pushes the load screen and the options over itself (StartMenu.as's LoadGame and Options).
+        "saveload" | "optionsmenu" => matches!(tree.front_end, 0 | 2) && tree.up(screen_of(name)),
+        "mainmenu" | "journal" | "map" | "worldmap" => tree.front_end == 2 && tree.up(screen_of(name)),
         "bookfront" => tree.book_up(),
-        "startmenu2" => tree.front_end == 0,
+        // After the start-up movies (video.rs).
+        "startmenu2" => tree.front_end == 0 && !tree.movie_playing,
         "chargen" => tree.front_end == 1,
         // The conversation's scene is up in the conversation and cutscene modes alone (GM_CONVERSATION 4, GM_CUTSCENE 5),
         // and the HUD's scenes are not shown then.
@@ -1027,6 +1029,12 @@ impl Host for Hook {
             "LoadModule" => {
                 self.log(format!("LoadModule {args}"));
                 self.messages.lock().unwrap().push(format!("LoadModule {args}"));
+                None
+            }
+            // The start menu's Quit (StartMenu.as:150): the game quits (0x0051BB50).
+            "QuitGame" => {
+                info!("gui {}: QuitGame", self.movie);
+                self.tree.lock().unwrap().quit = true;
                 None
             }
             "SendMessage" => {
@@ -1789,12 +1797,19 @@ fn chargen_message(
     let chosen = tokens.get(2).and_then(|t| t.parse::<i32>().ok()).unwrap_or(0);
     let mut tree = tree.0.lock().unwrap();
     match name {
+        // New Game (`LoadModule single player`): the module is loaded and its start events sent (front_end below); its start
+        // script plays the intro, whose end opens creation (StartCharGen). The other campaigns are not played.
         "LoadModule" => {
             if tree.front_end == 0 {
-                tree.front_end = 1;
-                *state = CharGenState::default();
-                state.gender = 1;
-                info!("front end: character creation");
+                if args.trim().eq_ignore_ascii_case("single player") {
+                    tree.front_end = 3;
+                    tree.module_asked = true;
+                    tree.pushed.clear();
+                    tree.screen = Screen::None;
+                    info!("front end: new game, the module loaded");
+                } else {
+                    warn!("front end: no campaign {args} but the single player one");
+                }
             }
         }
         "GUICharGen.CharGenSelectGender" => {
@@ -1893,8 +1908,9 @@ fn chargen_message(
                 Err(e) => warn!("front end: {e}"),
             }
         }
+        // Creation's exit to the start menu: the game made again from the start (gui_saves::run_jobs).
         "GameModeController.ExitToStartMenu" | "GameModeController.ExitToStartMenuMessage" => {
-            tree.front_end = 0;
+            tree.to_start_menu = true;
         }
         _ => return false,
     }
@@ -1947,6 +1963,13 @@ fn screen_message(
             match Screen::named(args) {
                 Some(screen) if !tree.up(screen) => tree.pushed.push(screen),
                 Some(_) => {}
+                // A screen Paragon has not (the start menu's downloadable content and player profile): the menu, which hid
+                // its buttons for it, has them back, as if it had been closed at once.
+                None if tree.front_end == 0 => {
+                    debug!("gui: no screen {args}: the start menu's buttons back");
+                    tree.invokes
+                        .push(("startmenu2".into(), "StartMenu".into(), "ShowContents".into()));
+                }
                 None => warn!("gui: no screen {args} to push"),
             }
         }
@@ -1988,9 +2011,9 @@ fn screen_message(
                 tree.popup = false;
             }
         }
+        // The Escape menu's Quit (MainMenu.as:170): back to the start menu, the game let go (gui_saves::run_jobs).
         "GameModeController.ExitToStartMenuMessage" | "GameModeController.ShutDownToStartMenuMessage" => {
-            // There is no way back to the start menu from a running game yet: leaving the game quits.
-            tree.0.lock().unwrap().quit = true;
+            tree.0.lock().unwrap().to_start_menu = true;
         }
         // Spending the points: the level-up screen, for a creature (`GoToLevelUp <creature> <0>`).
         "GoToLevelUp" => {
@@ -2267,6 +2290,50 @@ fn screen_pause(tree: Res<SharedTree>, mut time: ResMut<Time<Virtual>>, mut ours
         time.unpause();
         *ours = false;
     }
+}
+
+/// The front end's steps the engine takes outside the movies: the module's load New Game asked for (MODULE_LOAD and
+/// MODULE_START sent to the module, whose start plays the intro), creation opened when a script starts it (StartCharGen,
+/// mode 0, at the intro's end: sp_module_start's `GEN_START_CHARGEN`, DAOLib dev/CHARGEN.md), and the hero list the menu's
+/// Load Game and Resume are enabled by. (The screens the menu pushes show its buttons again themselves as they close:
+/// SaveLoad.as:295, the options' likewise.)
+#[allow(clippy::too_many_arguments)]
+fn front_end(
+    tree: Res<SharedTree>,
+    mut world: ResMut<ScriptWorld>,
+    mut module: ResMut<crate::level::ModuleLoaded>,
+    video: Res<crate::video::Movies>,
+    install: Res<Install>,
+    talks: Res<Talks>,
+    mut state: ResMut<CharGenState>,
+    mut listed: Local<bool>,
+) {
+    let request = world.0.interface.start_chargen.take();
+    let front = {
+        let mut t = tree.0.lock().unwrap();
+        t.movie_playing = video.busy();
+        if std::mem::take(&mut t.module_asked) && module.held {
+            module.held = false;
+            module.sent = true;
+            crate::level::send_module_events(&mut world.0, false);
+        }
+        match request {
+            Some((_, 0)) if t.front_end == 3 => {
+                t.front_end = 1;
+                *state = CharGenState::default();
+                state.gender = 1;
+                info!("front end: character creation");
+            }
+            Some((creature, mode)) => debug!("front end: StartCharGen {creature} mode {mode} not answered"),
+            None => {}
+        }
+        t.front_end
+    };
+    // The hero list, as the start menu comes up.
+    if front == 0 && !*listed {
+        crate::gui_saves::refresh(&tree, &world, &install.0, &talks);
+    }
+    *listed = front == 0;
 }
 
 /// A message as a movie sends it, for a test (the remote control's `gui` action `send`).

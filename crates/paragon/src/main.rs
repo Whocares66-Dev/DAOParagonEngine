@@ -168,10 +168,23 @@ fn stage_marks(app: &mut App) {
 }
 
 fn main() -> AppExit {
-    // With the start menu or character creation among the interface's movies and no level named, the stage they are played
-    // over: char_stage, the area the game's creation screen is behind (gui_stage.rs).
-    let front_end =
-        std::env::var("PARAGON_GUI").is_ok_and(|g| g.split(',').any(|m| matches!(m.trim(), "startmenu2" | "chargen")));
+    // The game starts at its start menu (GameModePregame shows StartMenu, DAOLib dev/GUI.md): so does Paragon, run with no
+    // level named and none of the developer's shortcuts (PARAGON_LOAD, PARAGON_NEW_GAME, PARAGON_GUI). With the start menu
+    // or character creation among the interface's movies and no level named, the stage they are played over: char_stage,
+    // the area the game's creation screen is behind (gui_stage.rs).
+    let shortcut = std::env::args().nth(1).is_some()
+        || std::env::var_os("PARAGON_LOAD").is_some()
+        || std::env::var_os("PARAGON_NEW_GAME").is_some();
+    let gui_named = std::env::var("PARAGON_GUI").ok();
+    let start_menu = cfg!(feature = "gui")
+        && match &gui_named {
+            Some(g) => g.split(',').any(|m| m.trim() == "startmenu2"),
+            None => !shortcut,
+        };
+    let front_end = start_menu
+        || gui_named
+            .as_deref()
+            .is_some_and(|g| g.split(',').any(|m| m.trim() == "chargen"));
     // PARAGON_LOAD=<character>/<slot>: a saved game of the original, loaded at its area (issue #20).
     let loaded = match std::env::var("PARAGON_LOAD") {
         Ok(name) => match savegame::open(&name) {
@@ -373,14 +386,26 @@ fn main() -> AppExit {
         app.insert_resource(level::ModuleLoaded {
             sent: false,
             from_save: true,
+            held: false,
         });
         app.insert_resource(savegame::SaveTree::of(l.save.clone()));
         app.insert_resource(l);
+    } else if start_menu {
+        // No module is loaded under the start menu: New Game's LoadModule sends its events (gui.rs), and the game's explore
+        // camera follows the hero creation makes.
+        app.insert_resource(level::ModuleLoaded {
+            held: true,
+            ..default()
+        });
+        app.world_mut().resource_mut::<camera::GameCamera>().on = true;
+        // The start-up movies ([Movies] 0 to 9 of DragonAge.ini unless DisableIntroMovies), before the menu.
+        video::startup_movies(app.world_mut());
     }
     // The game's Flash movies over the frame (issue #19, Ruffle): its HUD's set ("hud") unless PARAGON_GUI names
-    // others; PARAGON_GUI=off leaves them out for Paragon's stand-ins.
+    // others, the start menu and creation before it when the game starts at the menu; PARAGON_GUI=off leaves them out
+    // for Paragon's stand-ins.
     #[cfg(feature = "gui")]
-    if let movie = std::env::var("PARAGON_GUI").unwrap_or_else(|_| "hud".to_owned())
+    if let movie = gui_named.unwrap_or_else(|| if start_menu { "startmenu2,chargen,hud" } else { "hud" }.to_owned())
         && movie.trim() != "off"
     {
         // "hud" is the game's HUD: the quickbar, the portraits and the minimap.

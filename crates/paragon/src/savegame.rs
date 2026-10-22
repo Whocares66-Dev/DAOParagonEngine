@@ -782,6 +782,7 @@ pub fn load_game(world: &mut bevy::ecs::world::World, name: &str) -> Result<Stri
     world.insert_resource(ModuleLoaded {
         sent: false,
         from_save: true,
+        held: false,
     });
     let h = &save.hero;
     let turn = Quat::from_rotation_z(facing_of(h.orientation).to_radians());
@@ -821,6 +822,74 @@ pub fn load_game(world: &mut bevy::ecs::world::World, name: &str) -> Result<Stri
         step(world).map_err(|e| format!("load: {what}: {e}"))?;
     }
     Ok(tag)
+}
+
+/// Back to the start menu (the Escape menu's Quit, `ExitToStartMenuMessage`; creation's own exit): the game let go as a
+/// load lets it go, the script world made again as a new game's (the campaign's, the hero default_player's), and the stage
+/// the menu and creation are over built again, its module's events held until New Game (the engine unloads the module and
+/// goes to the pregame mode, which shows the start menu; DAOLib dev/GUI.md).
+#[cfg(feature = "gui")]
+pub fn start_over(world: &mut bevy::ecs::world::World) -> Result<(), String> {
+    use crate::level::{
+        AreaToShow, GameDir, Install, LevelBounds, LevelName, LevelRoot, ModuleLoaded, Paperdoll, Player, StartAt,
+    };
+    let install = world.resource::<Install>().0.clone();
+    let game = world.resource::<GameDir>().0.clone();
+    let area = Area::read(&install, "char_stage")?;
+    world.resource_scope(|world, mut dialogue: Mut<crate::dialogue::Dialogue>| {
+        dialogue.stop(&mut world.resource_mut::<crate::scripting::ScriptWorld>());
+    });
+    if let Err(e) = world.run_system_cached(crate::cutscene::let_go_line) {
+        warn!("start menu: the line's cut: {e}");
+    }
+    world.resource_mut::<crate::cutscene::Cutscenes>().playing = None;
+    let gone: Vec<Entity> = world
+        .query_filtered::<Entity, Or<(With<LevelRoot>, With<Player>, With<Paperdoll>)>>()
+        .iter(world)
+        .collect();
+    for entity in gone {
+        // A figure may be under a root let go before it.
+        if let Ok(e) = world.get_entity_mut(entity) {
+            e.despawn();
+        }
+    }
+    world.insert_resource(crate::scripting::ScriptWorld(crate::scripting::world_of_campaign(
+        &game, &install,
+    )));
+    world.insert_resource(crate::level::ShownArea::default());
+    world.insert_resource(ModuleLoaded {
+        held: true,
+        ..Default::default()
+    });
+    world.remove_resource::<LoadedGame>();
+    world.insert_resource(SaveTree::default());
+    let grade = area.area_id.and_then(|id| crate::grade::of_area(&install, id).ok());
+    world.insert_resource(crate::grade::AreaGradeSetting(grade));
+    world.insert_resource(LevelName(area.layout.to_ascii_lowercase()));
+    world.insert_resource(LevelBounds::default());
+    world.insert_resource(StartAt::default());
+    world.insert_resource(AreaToShow(Some(area)));
+    type Step = (&'static str, fn(&mut bevy::ecs::world::World) -> Result<(), String>);
+    let steps: [Step; 4] = [
+        ("level", |w| {
+            w.run_system_cached(crate::level::spawn_level)
+                .map_err(|e| e.to_string())
+        }),
+        ("walk grid", |w| {
+            w.run_system_cached(crate::walk::read_grid).map_err(|e| e.to_string())
+        }),
+        ("area", |w| {
+            w.run_system_cached(crate::level::spawn_area).map_err(|e| e.to_string())
+        }),
+        ("character", |w| {
+            w.run_system_cached(crate::level::spawn_character)
+                .map_err(|e| e.to_string())
+        }),
+    ];
+    for (what, step) in steps {
+        step(world).map_err(|e| format!("start menu: {what}: {e}"))?;
+    }
+    Ok(())
 }
 
 /// The game mode a load runs in (GM_LOADING, 9): `SetPosition` keeps a position as given in it

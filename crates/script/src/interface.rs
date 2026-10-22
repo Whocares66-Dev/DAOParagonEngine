@@ -128,6 +128,9 @@ pub struct Interface {
     /// The game's difficulty option (`GameOptions.DifficultyLevel`, 0 casual to 3 nightmare), which the host sets from its options;
     /// `GetGameDifficulty` answers it.
     pub game_difficulty: i32,
+    /// StartCharGen's creature and mode (0 creation, 1 level-up), for the host's screen: creation's is the creation screen
+    /// over its stage, which the host opens and takes.
+    pub start_chargen: Option<(u32, i32)>,
 }
 
 impl Default for Interface {
@@ -161,6 +164,7 @@ impl Default for Interface {
             party_picker_table: "partypicker".into(),
             load_hint: None,
             game_difficulty: 1,
+            start_chargen: None,
         }
     }
 }
@@ -223,7 +227,6 @@ const GUIS: &[(u16, u8, &str)] = &[
     (779, 1, "chanter's board"),         // ShowChantersGUI
     (355, 1, "crafting"),                // ShowCraftingGUI
     (636, 0, "item upgrade"),            // OpenItemUpgradeGUI
-    (746, 3, "character creation"),      // StartCharGen
     (362, 1, "start menu"),              // ShowStartMenu
     (173, 1, "movie"),                   // PlayMovie
     (632, 1, "slideshow"),               // BeginSlideshow
@@ -476,6 +479,18 @@ impl Functions<'_> {
             self.world.set_game_mode(5, true);
             self.world.cutscene = Some(cutscene);
             self.world.cutscene_replacements = replacements;
+            return Ok(());
+        }
+        if command == 746 {
+            // StartCharGen(oCreature, nMode, bImportEnabled) (0x0066B0E0, DAOLib dev/CHARGEN.md): mode 0 publishes the
+            // creature as `CharGenCreature`, opens the creation screen (GUI screen 1) and asks for game mode 11 (character
+            // creation); mode 1 opens the level-up screen (0x2E). The screen and the mode are the host's, which takes the
+            // request (a creation already made, as PARAGON_NEW_GAME makes one, leaves it unanswered).
+            let creature = m.pop_object()?;
+            let mode = m.pop_int()?;
+            m.pop_int()?;
+            self.world.interface.start_chargen = Some((creature, mode));
+            self.log.push(format!("gui: character creation, mode {mode}"));
             return Ok(());
         }
         if command == 362 {
@@ -821,6 +836,8 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
     }
     Some(match command {
         840 | 312 | 757 | 387 | 697 | 627 | 705 | 830 | 331 | 851 | 189 | 601 | 602 | 836 | 694 => 0,
+        // StartCharGen
+        746 => 3,
         // OpenStore, StopSound, PlaySoundObject, StopSoundObject, SetMusicIntensity
         447 | 478 | 480 | 481 | 486 => 1,
         // PlaySound, SetMusicVolumeStateByTag, SetPartyPickerStage

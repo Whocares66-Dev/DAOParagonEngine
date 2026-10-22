@@ -58,6 +58,8 @@ pub enum Origin {
     Script,
     /// A cut's APBM: the cut goes on under it.
     Cutscene,
+    /// The start-up list, before the start menu: no mode is asked for, and the world is not frozen.
+    Startup,
 }
 
 /// A movie wanted.
@@ -85,6 +87,11 @@ pub struct Movies {
 impl Movies {
     pub fn push(&mut self, request: Request) {
         self.queue.push_back(request);
+    }
+
+    /// A movie plays or waits to.
+    pub fn busy(&self) -> bool {
+        self.active.is_some() || !self.queue.is_empty()
     }
 
     /// The name playing, its time and its length.
@@ -267,6 +274,29 @@ fn keys(mut keys: ResMut<ButtonInput<KeyCode>>, mut movies: ResMut<Movies>) {
         movies.skip = true;
         keys.clear_just_pressed(KeyCode::Space);
         keys.clear_just_pressed(KeyCode::Escape);
+    }
+}
+
+/// The start-up list (0x005DD5A0, 0x006DC730; DAOLib dev/CUTSCENES.md): `[Movies] 0` to `9` of DragonAge.ini queued, names
+/// as given and `(UNASSIGNED)` left out, unless `DisableIntroMovies` is set. Played before the start menu (the menu's movie
+/// waits on them, gui.rs). Not modelled: the skip refused while `FirstRun` is 1, and FirstRun's clearing (the ini is not
+/// written).
+pub fn startup_movies(world: &mut World) {
+    let options = crate::options::Options::load();
+    let value = |key: &str| options.get(&["Movies", key]);
+    if value("DisableIntroMovies").is_some_and(|v| v.trim() != "0") {
+        info!("start-up movies: DisableIntroMovies is set");
+        return;
+    }
+    let mut movies = world.resource_mut::<Movies>();
+    for n in 0..10 {
+        let Some(name) = value(&n.to_string()).filter(|v| !v.trim().is_empty() && v.trim() != "(UNASSIGNED)") else {
+            continue;
+        };
+        movies.push(Request {
+            name: name.trim().to_owned(),
+            origin: Origin::Startup,
+        });
     }
 }
 

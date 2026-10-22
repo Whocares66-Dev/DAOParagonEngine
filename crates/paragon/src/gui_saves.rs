@@ -262,8 +262,15 @@ pub fn refresh(tree: &crate::gui::SharedTree, world: &ScriptWorld, install: &dao
         t.saves.hero = hero_name(world);
     }
     t.saves.heroes = heroes(install, talks);
+    // None played (the start menu's Load Game): the character of the newest save.
     if t.saves.hero.is_empty() {
-        t.saves.hero = t.saves.heroes.first().map(|h| h.name.clone()).unwrap_or_default();
+        t.saves.hero = t
+            .saves
+            .heroes
+            .iter()
+            .max_by_key(|h| saves_of(&h.name, true).first().map_or(0, |e| e.at))
+            .map(|h| h.name.clone())
+            .unwrap_or_default();
     }
     let hero = t.saves.hero.clone();
     let mode = t.saves.mode;
@@ -319,7 +326,12 @@ pub fn message(
             {
                 let mut t = tree.0.lock().unwrap();
                 t.saves.mode = n.first().copied().unwrap_or(0);
-                t.saves.hero = hero_name(world);
+                // In the start menu no game is played: the list's own choice (refresh).
+                t.saves.hero = if t.front_end == 0 {
+                    String::new()
+                } else {
+                    hero_name(world)
+                };
             }
             refresh(tree, world, install, talks);
         }
@@ -380,6 +392,26 @@ pub fn message(
             }
         }
         "SaveLoad.DeleteHero" => warn!("save screen: the profile's characters are not deleted"),
+        // The start menu's Resume (StartMenu.as:103): the newest save of any character, loaded (inferred: the button is shown
+        // only while there is a character, and the engine's choice of save was not read).
+        "SaveLoad.ResumeGame" => {
+            let newest = tree
+                .0
+                .lock()
+                .unwrap()
+                .saves
+                .heroes
+                .iter()
+                .filter_map(|h| saves_of(&h.name, true).into_iter().next())
+                .max_by_key(|e| e.at);
+            match newest {
+                Some(e) => {
+                    info!("resume: {} ({})", e.name, e.load);
+                    job.load = Some(e.load);
+                }
+                None => warn!("resume: no save"),
+            }
+        }
         _ => return false,
     }
     true
@@ -388,6 +420,29 @@ pub fn message(
 /// A save or load asked for, done. A load lets the screens go and loads (`savegame::load_game`); a save writes Paragon's own
 /// (capture.rs) with its sidecar and the picture taken when the menu opened.
 pub fn run_jobs(world: &mut World) {
+    let back = std::mem::take(
+        &mut world
+            .resource::<crate::gui::SharedTree>()
+            .0
+            .lock()
+            .unwrap()
+            .to_start_menu,
+    );
+    if back {
+        close_screens(world);
+        match crate::savegame::start_over(world) {
+            Ok(()) => {
+                let mut t = world.resource::<crate::gui::SharedTree>().0.lock().unwrap();
+                t.front_end = 0;
+                t.saves.hero.clear();
+                info!("front end: back to the start menu");
+            }
+            Err(e) => error!("{e}"),
+        }
+        if let Some(mut stage) = world.get_resource_mut::<crate::gui_stage::Stage>() {
+            *stage = crate::gui_stage::Stage::default();
+        }
+    }
     let job = std::mem::take(&mut *world.resource_mut::<SaveJob>());
     if let Some(slot) = job.delete {
         let s = stem(slot);
@@ -442,7 +497,11 @@ pub fn run_jobs(world: &mut World) {
     if let Some(name) = job.load {
         close_screens(world);
         match crate::savegame::load_game(world, &name) {
-            Ok(area) => info!("loaded {name} at {area}"),
+            Ok(area) => {
+                // From the start menu too: the game is what is up now.
+                world.resource::<crate::gui::SharedTree>().0.lock().unwrap().front_end = 2;
+                info!("loaded {name} at {area}");
+            }
             Err(e) => error!("save screen: loading {name}: {e}"),
         }
     }
