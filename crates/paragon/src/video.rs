@@ -90,6 +90,7 @@ impl Movies {
     }
 
     /// A movie plays or waits to.
+    #[cfg_attr(not(feature = "gui"), allow(dead_code))]
     pub fn busy(&self) -> bool {
         self.active.is_some() || !self.queue.is_empty()
     }
