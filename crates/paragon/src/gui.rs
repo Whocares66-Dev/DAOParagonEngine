@@ -755,16 +755,21 @@ fn refresh_tree(
             properties.extend([7, 8]);
             properties.sort_unstable();
             properties.dedup();
+            // As the engine's producer fills each property's mirror (CCreatureStats 0x0071E300, DAOLib dev/GUI.md "A
+            // creature's Attributes.<id>.<field> tokens"): Total for every kind; an attribute's Base and Modifier; a
+            // depletable's Current and Modifier; a field it does not write reads 0.
             for p in properties {
-                let total = paragon_script::property(w, id, p, 1);
-                attributes.insert(p, (paragon_script::property(w, id, p, 3), total));
-                bases.insert(
-                    p,
-                    (
-                        paragon_script::property(w, id, p, 2),
-                        paragon_script::property(w, id, p, 4),
-                    ),
-                );
+                let value = |kind| paragon_script::property(w, id, p, kind);
+                let total = value(1);
+                let (current, base, modifier) = match paragon_script::property_kind(w, p) {
+                    1 => (0.0, value(2), value(4)),
+                    3 => (value(3), 0.0, value(4)),
+                    2 => (0.0, 0.0, 0.0),
+                    // The rows not read yet (no script has asked for a property): the getters' own answers.
+                    _ => (value(3), value(2), value(4)),
+                };
+                attributes.insert(p, (current, total));
+                bases.insert(p, (base, modifier));
             }
             let equipment = if screen_up {
                 o.equipped

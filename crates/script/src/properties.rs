@@ -240,6 +240,22 @@ pub fn property(world: &World, object: u32, property: i32, kind: i32) -> f32 {
     world.get(object).map_or(0.0, |o| get(&rows, o, property, kind))
 }
 
+/// A property's kind as GetCreaturePropertyType answers it (attribute 1, simple 2, depletable 3; 0 for a property the
+/// rows do not have, or before they are read), over the rows as read so far.
+pub fn property_kind(world: &World, property: i32) -> i32 {
+    match world
+        .property_rows
+        .as_ref()
+        .and_then(|rows| rows.get(&property))
+        .map(|r| r.kind)
+    {
+        Some(Kind::Attribute) => 1,
+        Some(Kind::Simple) => 2,
+        Some(Kind::Depletable) => 3,
+        None => 0,
+    }
+}
+
 impl Functions<'_> {
     /// properties.gda's rows, read once from the data tables and kept on the world; none where
     /// there are no tables (then `row`'s stand-ins).

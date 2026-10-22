@@ -120,7 +120,7 @@ pub use perception::{APPEAR, DEFAULT_RANGE, DISAPPEAR, EYE_HEIGHT, HERO_RANGE, K
 pub use perception::{Survival, SurvivalTables, blocks_sight, perceive_with, refresh_survival, survival};
 pub use plots::stored as plot_stored;
 pub use plots::{FIRST_DEFINED, GET_PLOT, PlotData, PlotFlagData, SET_PLOT};
-pub use properties::{health_of, property, regenerate, restore_dead, restore_property};
+pub use properties::{health_of, property, property_kind, regenerate, restore_dead, restore_property};
 pub use store::{Refused, StoreData, StoreStock, StoreTemplate};
 pub use value::{Engine, Kind, OBJECT_INVALID, Value};
 pub use world::{DAY_MS, Journal, JournalEntry, Locals, Object, ObjectType, World};
