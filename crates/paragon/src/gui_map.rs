@@ -665,20 +665,29 @@ pub fn travel(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>) {
 }
 
 /// A script's open of the world map (`OpenPrimaryWorldMap`, command 757) shows the screen, as `CloseWorldMap` (387) hides it.
+/// An open asked while the screen cannot come up (out of the game, another screen closing, a load's mode) waits until it can,
+/// rather than being taken as done (#158).
 pub fn script_open(tree: Res<SharedTree>, world: Res<ScriptWorld>, mut last: Local<bool>) {
     let want = world.0.interface.world_map.open;
     if want == *last {
         return;
     }
-    *last = want;
     let mut t = tree.0.lock().unwrap();
-    if t.front_end != 2 {
-        return;
-    }
-    if want && !t.up(Screen::WorldMap) && !t.closing {
-        t.screen = Screen::WorldMap;
-        t.pushed.clear();
-    } else if !want && t.screen == Screen::WorldMap && !t.closing {
-        t.closing = true;
+    if want {
+        if t.front_end != 2 || t.closing || t.picker.is_some() {
+            return;
+        }
+        *last = true;
+        if !t.up(Screen::WorldMap) {
+            t.screen = Screen::WorldMap;
+            t.pushed.clear();
+            t.finished = false;
+            info!("gui: world map opened (OpenPrimaryWorldMap)");
+        }
+    } else {
+        *last = false;
+        if t.front_end == 2 && t.screen == Screen::WorldMap && !t.closing {
+            t.closing = true;
+        }
     }
 }
