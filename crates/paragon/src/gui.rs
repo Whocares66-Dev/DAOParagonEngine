@@ -880,16 +880,23 @@ fn refresh_tree(
         .collect();
 }
 
-/// Whether an item is under a category tab of the inventory's or the store's (`SetItemListFilter`): 1 weapons, 2 armour, 3
-/// accessories, 4 other, 6 plot items, 7 the store's buy-back (what was sold to it; for the party's list what was bought),
-/// anything else all. Inferred from bitm_base's StorePanel (5 weapons, 1 armour, 4 accessories, the rest other); 5,
-/// crafting, is taken as other.
+/// Whether an item shows under a list's filter (`SetItemListFilter`'s value), as the engine's FilteredGroupedItemView keeps it
+/// (GUIStore 0x00729A00, GUIInventory 0x00731B10; lib-agent-2's reading, for DAOLib ITEMS.md). By bitm_base's EquippableSlots
+/// mask (1 << INVENTORY_SLOT_*) and the item's tag, not its StorePanel: 1 weapons, the main hand, ammunition or Shale's right
+/// arm (0x10005); 2 armour, chest, head, boots, gloves, Shale's chest, the dog's warpaint and collar (0xC80F0), or the off hand
+/// alone (2, the shields); 3 accessories, rings, amulets and belts (0x1E00); 5 crafting, a tag with "_im_cft" at its fourth
+/// character; 4 other, none of those slots (0xD9EF7) and not crafting; 6 plot; 7 the buy-back or sell-back list (what was
+/// sold to the store; for the party's list what was bought). Not done: the rebuild also hides a crafting recipe the party
+/// already holds (inferred: one already learned).
 fn in_category(i: &crate::gui_tree::ItemView, category: i32, store: bool) -> bool {
+    let mask = i.slots;
+    let crafting = i.tag.get(3..).is_some_and(|t| t.starts_with("_im_cft"));
     match category {
-        1 => i.panel == 5 && !i.plot,
-        2 => i.panel == 1 && !i.plot,
-        3 => i.panel == 4 && !i.plot,
-        4 | 5 => !matches!(i.panel, 1 | 4 | 5) && !i.plot,
+        1 => mask & 0x10005 != 0,
+        2 => mask & 0xC80F0 != 0 || mask == 2,
+        3 => mask & 0x1E00 != 0,
+        4 => mask & 0xD9EF7 == 0 && !crafting,
+        5 => crafting,
         6 => i.plot,
         7 => i.store_flag == if store { 2 } else { 1 },
         _ => true,
