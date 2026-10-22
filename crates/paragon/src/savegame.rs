@@ -882,6 +882,9 @@ pub fn load_game(world: &mut bevy::ecs::world::World, name: &str) -> Result<Stri
     world.insert_resource(LevelName(area.layout.to_ascii_lowercase()));
     world.insert_resource(LevelBounds::default());
     world.insert_resource(StartAt(Some(Vec2::new(h.position[0], h.position[1])), Some(turn)));
+    // The game loaded is played through its explore camera, behind the hero (#180): a load into the level viewer's
+    // free camera left it where the viewer had it, over the level's middle.
+    world.resource_mut::<crate::camera::GameCamera>().on = true;
     let tag = area.tag.clone();
     world.insert_resource(AreaToShow(Some(area)));
     world.insert_resource(SaveTree::of(save.clone()));

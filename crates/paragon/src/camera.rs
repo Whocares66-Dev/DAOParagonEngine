@@ -74,7 +74,10 @@ pub struct GameCamera {
 impl Default for GameCamera {
     fn default() -> Self {
         Self {
-            on: std::env::var_os("PARAGON_NEW_GAME").is_some() || std::env::var_os("PARAGON_FOLLOW").is_some(),
+            // A game made or loaded is the game's: its explore camera (#180), the free one the level viewer's.
+            on: ["PARAGON_NEW_GAME", "PARAGON_LOAD", "PARAGON_FOLLOW"]
+                .iter()
+                .any(|v| std::env::var_os(v).is_some()),
             yaw: 0.0,
             pitch: RESET_PITCH.to_radians(),
             zoom: 1.0,
