@@ -427,29 +427,10 @@ pub fn message(
     true
 }
 
-/// Where the last game saved or loaded is kept: the engine's client option LastPlayedGame (DragonAge.ini's GameOptions, set on
-/// every save and every load, 0x00646622, 0x00645799; DAOLib SAVES.md:247). The game's ini is never written, so Paragon's is a
-/// file of its own beside its saves (a test's PARAGON_SAVES keeps its own), holding a load name (`<character>/<slot>`, or
-/// `paragon:<name>`).
-fn last_played_file() -> PathBuf {
-    crate::capture::saves_dir().join("last_played")
-}
-
-/// A game saved or loaded becomes the last played.
-pub fn remember_played(load: &str) {
-    let path = last_played_file();
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    if let Err(e) = std::fs::write(&path, load) {
-        warn!("last played: {e}");
-    }
-}
-
 /// The last game played: Paragon's own, else the game's LastPlayedGame (a savegame.das path,
 /// `...\Characters\<character>\Saves\<slot>\savegame.das`) as a load name.
 fn last_played() -> Option<String> {
-    if let Ok(own) = std::fs::read_to_string(last_played_file())
+    if let Ok(own) = std::fs::read_to_string(crate::capture::last_played_file())
         && !own.trim().is_empty()
     {
         return Some(own.trim().to_owned());
@@ -543,7 +524,6 @@ pub fn run_jobs(world: &mut World) {
                 if let Some(shot) = world.resource::<PendingShot>().0.clone() {
                     let _ = std::fs::write(picture_path(&s), shot);
                 }
-                remember_played(&format!("paragon:{s}"));
                 info!("saved slot {slot} ({}) to {}", meta.name, path.display());
                 close_screens(world);
             }
@@ -554,7 +534,6 @@ pub fn run_jobs(world: &mut World) {
         close_screens(world);
         match crate::savegame::load_game(world, &name) {
             Ok(area) => {
-                remember_played(&name);
                 into_game(world);
                 info!("loaded {name} at {area}");
             }

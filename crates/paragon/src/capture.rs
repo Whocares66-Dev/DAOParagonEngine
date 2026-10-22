@@ -699,7 +699,27 @@ pub fn save_game(world: &mut bevy::ecs::world::World, name: &str) -> Result<Path
     let (save, _) = capture_game(world)?;
     let path = save_file(name);
     write(&save, &path)?;
+    remember_played(&format!("paragon:{name}"));
     Ok(path)
+}
+
+/// Where the last game saved or loaded is kept: the engine's client option LastPlayedGame (DragonAge.ini's GameOptions, set on
+/// every save and every load, 0x00646622, 0x00645799; DAOLib SAVES.md:247), whatever asked for it (a screen, a script, the
+/// remote control). The game's ini is never written, so Paragon's is a file of its own beside its saves (a test's
+/// PARAGON_SAVES keeps its own), holding a load name (`<character>/<slot>`, or `paragon:<name>`).
+pub fn last_played_file() -> PathBuf {
+    saves_dir().join("last_played")
+}
+
+/// A game saved or loaded becomes the last played (the save's and the load's own step, as the engine's).
+pub fn remember_played(load: &str) {
+    let path = last_played_file();
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Err(e) = std::fs::write(&path, load) {
+        bevy::log::warn!("last played: {e}");
+    }
 }
 
 #[cfg(test)]

@@ -905,6 +905,7 @@ pub fn load_game(world: &mut bevy::ecs::world::World, name: &str) -> Result<Stri
     for (what, step) in steps {
         step(world).map_err(|e| format!("load: {what}: {e}"))?;
     }
+    crate::capture::remember_played(name);
     Ok(tag)
 }
 
