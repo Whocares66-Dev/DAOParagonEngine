@@ -863,12 +863,14 @@ fn event(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         .and_then(Value::as_array)
         .map(|a| a.iter().filter_map(Value::as_i64).map(|i| i as i32).collect())
         .unwrap_or_default();
+    // `delay`: seconds from now (a pending event, as DelayCommand's, for a test of the saves' event queue).
+    let delay = param(&params, "delay").and_then(Value::as_f64).unwrap_or(0.0).max(0.0);
     let script = &mut world.resource_mut::<ScriptWorld>().0;
     let mut e = paragon_script::EventData::new(kind as i32);
     e.target = object;
     e.creator = script.hero();
     e.ints = ints;
-    let at = script.now;
+    let at = script.now + delay;
     script.queue(paragon_script::Queued {
         at,
         event: e,

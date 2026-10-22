@@ -74,6 +74,16 @@ fn with_areas(save: &mut Save) {
     }
 }
 
+/// The hero's level as the load screen shows it: properties.gda's row 15 (the level), base and modifier.
+fn hero_level(save: &Save) -> Option<i32> {
+    save.hero
+        .stats
+        .iter()
+        .find(|s| s.property == 15)
+        .map(|s| (s.base + s.modifier).round() as i32)
+        .filter(|l| *l > 0)
+}
+
 /// The next free manual slot of a character's saves folder: `Slot_<n>` for the n after the highest there.
 fn next_slot(saves: &Path) -> String {
     let highest = std::fs::read_dir(saves)
@@ -136,7 +146,8 @@ pub fn write_slot(
     with_areas(&mut save);
     quirks(&mut save, deactivating);
     let written = save.write_original(&original).map_err(|e| e.to_string())?;
-    // The metadata: the base's with the time played and the save's name; its area name and level are the base's.
+    // The metadata: the base's through core's SaveMeta::Write with the time played, the hero's level and the save's name
+    // set (the area name is the base's; the class, race and story ride along).
     let met_path = std::fs::read_dir(base_folder)
         .map_err(|e| e.to_string())?
         .filter_map(|e| e.ok())
@@ -148,6 +159,9 @@ pub fn write_slot(
             let mut meta = Meta::parse(&bytes).map_err(|e| e.to_string())?;
             meta.seconds_played = save.seconds_played;
             meta.name = name.to_owned();
+            if let Some(level) = hero_level(&save) {
+                meta.level = level;
+            }
             Some(meta.write(&bytes).map_err(|e| e.to_string())?)
         }
         None => None,

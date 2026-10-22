@@ -311,3 +311,136 @@ fn another_save_differs_in_these_fields() {
         eprintln!("  {n:6} {path}");
     }
 }
+
+/// The metadata written through core's SaveMeta::Write: unchanged it is the file, changed it takes the four fields and
+/// keeps the rest (class, race, background, the two fields the load screen needs).
+#[test]
+fn a_saves_metadata_is_written_over_its_file() {
+    let Some(path) = the_save() else {
+        return;
+    };
+    let Ok(bytes) = std::fs::read(path.with_extension("das.met")) else {
+        return;
+    };
+    let meta = Meta::parse(&bytes).expect("metadata");
+    assert_eq!(
+        meta.write(&bytes).expect("written"),
+        bytes,
+        "unchanged is byte for byte"
+    );
+    let mut changed = Meta::parse(&bytes).unwrap();
+    changed.seconds_played += 3600;
+    changed.level += 2;
+    changed.name = "A longer name than the file had".into();
+    let out = changed.write(&bytes).expect("written");
+    let again = Meta::parse(&out).expect("reads");
+    assert_eq!(
+        (again.seconds_played, again.level, again.name.as_str()),
+        (changed.seconds_played, changed.level, changed.name.as_str())
+    );
+    assert_eq!(
+        (
+            again.class,
+            again.gender,
+            again.race,
+            again.background,
+            &again.area,
+            &again.character
+        ),
+        (
+            meta.class,
+            meta.gender,
+            meta.race,
+            meta.background,
+            &meta.area,
+            &meta.character
+        )
+    );
+}
+
+/// The event queue written is the model's: a plain event built, a script event with its payload, the others removed.
+#[test]
+fn the_event_queue_written_is_the_models() {
+    let Some(path) = the_save() else {
+        return;
+    };
+    let original = std::fs::read(&path).expect("read");
+    let mut save = Save::parse(&original).expect("save");
+    eprintln!("events in the file: {}", save.events.len());
+    save.events.clear();
+    save.events.push(daolib_sys::save::SavedEvent {
+        kind: "EBAS".into(),
+        day: 450_280,
+        time: 7_199_000,
+        caller: save.hero.id,
+        target: save.hero.id,
+        id: 7,
+        script: None,
+    });
+    save.events.push(daolib_sys::save::SavedEvent {
+        kind: "ESCR".into(),
+        day: 450_281,
+        time: 12_000,
+        caller: save.hero.id,
+        target: save.hero.id,
+        id: 10,
+        script: Some(daolib_sys::save::SavedScriptEvent {
+            kind: 1001,
+            creator: save.hero.id,
+            target: save.hero.id,
+            script: "my_script".into(),
+            data: Default::default(),
+        }),
+    });
+    let written = save.write_original(&original).expect("written");
+    let again = Save::parse(&written.bytes).expect("reads");
+    assert_eq!(again.events.len(), 2, "{}", written.report);
+    assert_eq!(
+        (again.events[0].id, again.events[0].day, again.events[0].time),
+        (7, 450_280, 7_199_000)
+    );
+    assert!(again.events[0].script.is_none());
+    let s = again.events[1].script.as_ref().expect("the payload");
+    assert_eq!((again.events[1].id, s.kind, s.script.as_str()), (10, 1001, "my_script"));
+}
+
+/// A creature made with changed stats gets the full element (issue #145): its health, taken from a real one's kinds.
+#[test]
+fn a_made_creatures_stats_are_written_in_full() {
+    let Some(path) = the_save() else {
+        return;
+    };
+    let original = std::fs::read(&path).expect("read");
+    let mut save = Save::parse(&original).expect("save");
+    let tag = save.campaign.entry_area.clone();
+    let mut area = save.area(&tag).expect("area");
+    let Some(mut made) = area
+        .creatures
+        .iter()
+        .find(|c| c.has_stats && c.stats.iter().any(|s| s.current.is_some()))
+        .cloned()
+    else {
+        return;
+    };
+    let old = area.creatures.iter().map(|c| c.id).max().unwrap();
+    made.id = 0;
+    made.tag = "made_for_the_test".into();
+    let health = made.stats.iter().position(|s| s.current.is_some()).unwrap();
+    made.stats[health].current = Some(7.0);
+    let property = made.stats[health].property;
+    area.creatures.push(made);
+    save.areas.push(area);
+    let written = save.write_original(&original).expect("written");
+    eprintln!("{}", written.report);
+    let again = Save::parse(&written.bytes).expect("reads");
+    let area = again.area(&tag).expect("area");
+    let c = area
+        .creatures
+        .iter()
+        .find(|c| c.tag == "made_for_the_test")
+        .expect("made");
+    assert!(c.id > old.min(1) && c.has_stats);
+    let s = c.stats.iter().find(|s| s.property == property).expect("the property");
+    assert_eq!(s.current, Some(7.0));
+    assert!(c.stats.len() > 1);
+}

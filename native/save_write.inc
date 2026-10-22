@@ -445,6 +445,114 @@ void PutStats(std::vector<sv::Stat> &stats, std::span<const dl_sv_stat> views)
     }
 }
 
+// The stat of that property in any creature's lists of the original, preferring a creature of that template: its
+// kind (SMPL, ATTR or DPLT) and the members only a real save has (the regenerations) are taken from it, and its
+// values changed (issue #145).
+const sv::Stat *ReferenceStat(const WriteCtx &ctx, const std::wstring &templateResRef, int32_t property)
+{
+    for (const auto pass : {0, 1})
+        for (const auto &entry : ctx.creatures)
+        {
+            const sv::Creature *c = entry.second;
+            if (!c->stats || (pass == 0 && !SameText(c->templateResRef.value_or(L""), templateResRef)))
+                continue;
+            for (const auto *list : {&c->stats->stats, &c->stats->heroicStats})
+                for (const auto &s : *list)
+                    if (s.index == property)
+                        return &s;
+        }
+    return nullptr;
+}
+
+// A stats element for a creature whose file has none (the template's apply): a full one, since a present list
+// replaces the template's (issue #145). Where a real creature of the same template is in the original, its element is
+// the start (its types, its regenerations, every property the template has), with Paragon's values laid over it and
+// Paragon's other properties and abilities added. Without one, the element is built from what Paragon holds, each
+// stat of the kind the original gives that property elsewhere, else by what Paragon has (a current value: depletable;
+// a modifier: attribute), and it is left out when a depletable has no base (it would read as empty).
+void BuildStats(WriteCtx &ctx, sv::Creature &c, const dl_sv_creature &v)
+{
+    const std::wstring templ = c.templateResRef.value_or(L"");
+    sv::Stats s;
+    bool seeded = false;
+    for (const auto &entry : ctx.creatures)
+        if (entry.second->stats && SameText(entry.second->templateResRef.value_or(L""), templ))
+        {
+            s = *entry.second->stats;
+            for (auto *list : {&s.stats, &s.heroicStats, &s.heroicPartyStats})
+                for (auto &st : *list)
+                    st.source = sv::kNoSource;
+            for (auto &bar : s.quickslots)
+                for (auto &q : bar)
+                    q.source = sv::kNoSource;
+            seeded = true;
+            break;
+        }
+    bool bare = false;
+    const auto lay = [&](std::vector<sv::Stat> &to, std::span<const dl_sv_stat> views) {
+        for (const auto &view : views)
+        {
+            auto at = std::find_if(to.begin(), to.end(), [&](const auto &x) { return x.index == view.property; });
+            if (at == to.end())
+            {
+                sv::Stat st;
+                if (const auto *ref = ReferenceStat(ctx, templ, view.property))
+                {
+                    st.kind = ref->kind;
+                    st.combatRegen = ref->combatRegen;
+                    st.regen = ref->regen;
+                }
+                else
+                    st.kind = view.has_current ? sv::Stat::Kind::Depletable
+                              : view.modifier != 0 ? sv::Stat::Kind::Attribute
+                                                   : sv::Stat::Kind::Simple;
+                st.index = static_cast<uint16_t>(view.property);
+                st.base = view.base;
+                if (st.kind != sv::Stat::Kind::Simple)
+                    st.modifier = view.modifier;
+                if (st.kind == sv::Stat::Kind::Depletable)
+                    st.current = view.has_current ? view.current : view.base;
+                if (st.kind == sv::Stat::Kind::Depletable && view.base == 0 && !seeded)
+                    bare = true;
+                to.push_back(std::move(st));
+                continue;
+            }
+            // Paragon holds a property it never set as 0 (a health only damaged has no base): the template's stays.
+            if (view.base != 0 || !at->base || *at->base == 0)
+                Put(at->base, view.base, false);
+            if (view.modifier != 0 || !at->modifier || *at->modifier == 0)
+                Put(at->modifier, view.modifier, false);
+            if (view.has_current)
+                Put(at->current, view.current, false);
+        }
+    };
+    lay(s.stats, Span(v.stats, v.stat_count));
+    lay(s.heroicStats, Span(v.heroic_stats, v.heroic_stat_count));
+    if (bare)
+    {
+        ctx.notes.push_back("stats of " + Utf8(templ) +
+                            " not written: no real creature of the template to start from, and a depletable has no base");
+        return;
+    }
+    std::unordered_set<uint32_t> known(s.spells.begin(), s.spells.end());
+    known.insert(s.talents.begin(), s.talents.end());
+    known.insert(s.skills.begin(), s.skills.end());
+    for (const auto a : Span(v.spells, v.spell_count))
+        if (known.insert(static_cast<uint32_t>(a)).second)
+            s.spells.push_back(static_cast<uint32_t>(a));
+    for (const auto a : Span(v.talents, v.talent_count))
+        if (known.insert(static_cast<uint32_t>(a)).second)
+            s.talents.push_back(static_cast<uint32_t>(a));
+    for (const auto a : Span(v.skills, v.skill_count))
+        if (known.insert(static_cast<uint32_t>(a)).second)
+            s.skills.push_back(static_cast<uint32_t>(a));
+    Assign(s.modalAbilities, v.modal_abilities, v.modal_ability_count);
+    c.stats = std::move(s);
+    ctx.notes.push_back("stats written in full for " + Utf8(templ) + " (" + std::to_string(v.stat_count) +
+                        " properties of Paragon's, " +
+                        (seeded ? "over a real creature's element" : "built, none of the template to start from") + ")");
+}
+
 // A list of tactics rows by place, each keeping what the file has of its row.
 void PutTactics(std::vector<sv::TacticEntry> &rows, std::span<const dl_sv_tactic_entry> views)
 {
@@ -534,6 +642,8 @@ void PutCreature(WriteCtx &ctx, sv::Creature &c, const dl_sv_creature &v, bool m
                 s.talents.push_back(static_cast<uint32_t>(a));
         Assign(s.modalAbilities, v.modal_abilities, v.modal_ability_count);
     }
+    else if (!c.stats && v.has_stats && v.stat_count)
+        BuildStats(ctx, c, v);
     Put(c.activeSet, static_cast<uint32_t>(v.equipment_set), make);
     SyncItems(ctx, c.equipment, Span(v.equipment, v.equipment_count), true, make);
     SyncItems(ctx, c.backpack, Span(v.backpack, v.backpack_count), false, false);
@@ -841,42 +951,63 @@ void PutParty(WriteCtx &ctx, sv::Party &p, const dl_sv_party &v)
             p.seenLines.push_back(line);
 }
 
-// The events: the file's other than script events (the engine's own, which Paragon does not have), and the views'.
-void PutEvents(sv::GameState &state, std::span<const dl_sv_event> views)
+// The events: the queue is the views' (Paragon's world queue, one source of truth). Each is built with core's makers,
+// a plain event from its five members and a script event with its payload (one without is dropped by the engine, so a
+// view with a script id and no payload is left out); the file's events the views lack are removed from the queue.
+void PutEvents(WriteCtx &ctx, sv::GameState &state, std::span<const dl_sv_event> views)
 {
-    std::vector<sv::QueuedEvent> old;
     std::vector<sv::QueuedEvent> out;
-    for (auto &e : state.eventQueue)
-        if (e.id == 10)
-            old.push_back(std::move(e));
-        else
-            out.push_back(std::move(e));
-    std::vector<const dl_sv_event *> mine;
+    std::vector<bool> taken(state.eventQueue.size());
+    // The file's own event that is the same one (an unchanged event stays as the file has it, resources and all).
+    const auto same = [](const sv::QueuedEvent &o, const sv::QueuedEvent &e) {
+        if (o.id != e.id || o.day != e.day || o.time != e.time || o.caller != e.caller || o.target != e.target ||
+            o.script.has_value() != e.script.has_value())
+            return false;
+        if (!o.script)
+            return true;
+        const auto &a = *o.script;
+        const auto &b = *e.script;
+        return a.type == b.type && a.creator == b.creator && a.target == b.target && a.scriptName == b.scriptName &&
+               a.data.ints == b.data.ints && a.data.floats == b.data.floats && a.data.bools == b.data.bools &&
+               a.data.objects == b.data.objects && a.data.strings == b.data.strings &&
+               a.data.vectors.size() == b.data.vectors.size() && a.data.quaternions.size() == b.data.quaternions.size();
+    };
     for (const auto &v : views)
-        if (v.id == 10)
-            mine.push_back(&v);
-    for (std::size_t i = 0; i < mine.size(); ++i)
     {
-        const auto &v = *mine[i];
-        sv::QueuedEvent e = i < old.size() ? old[i] : sv::QueuedEvent{};
-        e.label = v.kind ? v.kind : "ESCR";
-        e.day = static_cast<uint32_t>(v.day);
-        e.time = static_cast<uint32_t>(v.time);
-        e.caller = v.caller;
-        e.target = v.target;
-        e.id = static_cast<uint32_t>(v.id);
+        const auto id = static_cast<uint32_t>(v.id);
+        const auto day = static_cast<uint32_t>(v.day);
+        const auto time = static_cast<uint32_t>(v.time);
+        sv::QueuedEvent made;
         if (v.has_script)
         {
-            if (!e.script)
-                e.script.emplace();
-            e.script->type = v.script_type;
-            e.script->creator = v.script_creator;
-            e.script->target = v.script_target;
-            e.script->scriptName = Wide(v.script_name);
-            PutData(e.script->data, v.script_data);
+            sv::ScriptEvent payload;
+            payload.type = v.script_type;
+            payload.creator = v.script_creator;
+            payload.target = v.script_target;
+            payload.scriptName = Wide(v.script_name);
+            PutData(payload.data, v.script_data);
+            made = sv::QueuedEvent::MakeScript(id, day, time, v.caller, v.target, std::move(payload));
         }
-        out.push_back(std::move(e));
+        else if (id == 10 || id == 24)
+        {
+            ctx.notes.push_back("a script event (" + std::to_string(id) + ") with no payload is left out");
+            continue;
+        }
+        else
+            made = sv::QueuedEvent::MakePlain(id, day, time, v.caller, v.target);
+        std::size_t at = 0;
+        while (at < state.eventQueue.size() && (taken[at] || !same(state.eventQueue[at], made)))
+            ++at;
+        if (at < state.eventQueue.size())
+        {
+            taken[at] = true;
+            out.push_back(state.eventQueue[at]);
+        }
+        else
+            out.push_back(std::move(made));
     }
+    ctx.notes.push_back("event queue: " + std::to_string(out.size()) + " written (" +
+                        std::to_string(state.eventQueue.size()) + " in the original)");
     state.eventQueue = std::move(out);
 }
 
@@ -916,7 +1047,7 @@ extern "C"
             save.timePlayedSeconds = top->seconds_played;
             save.state.worldDay = top->world_day;
             save.state.worldTimeMs = top->world_time;
-            PutEvents(save.state, Span(top->events, top->event_count));
+            PutEvents(ctx, save.state,Span(top->events, top->event_count));
             for (const auto &view : Span(areas, area_count))
             {
                 const std::wstring tag = Wide(view.tag);
@@ -993,20 +1124,28 @@ extern "C"
     {
         return Guard([&]() -> dl_save_written * {
             const auto bytes = Copied(original, len);
-            const auto file = core::gff4::File::Parse(bytes);
-            const auto root = file ? file->Root() : std::nullopt;
-            if (!root || file->Type() != "SVMT")
+            auto parsed = core::SaveMeta::Parse(bytes);
+            if (!parsed)
             {
                 Fail("not a save's metadata");
                 return nullptr;
             }
-            core::gff4::Editor edit(*file);
-            edit.SetNumber(*root, core::SaveMeta::kTimePlayed, meta->seconds_played);
-            edit.SetNumber(*root, core::SaveMeta::kLevel, meta->level);
-            edit.SetString(*root, core::SaveMeta::kArea, Wide(meta->area));
-            edit.SetString(*root, core::SaveMeta::kName, Wide(meta->name));
+            // Only the four fields given change; the class, race, story and the rest ride along (core's Write).
+            parsed->secondsPlayed = meta->seconds_played;
+            parsed->level = meta->level;
+            parsed->area = Wide(meta->area);
+            parsed->name = Wide(meta->name);
+            auto written = core::SaveMeta::Write(bytes, *parsed);
+            if (!written)
+            {
+                Fail("core could not write the save's metadata");
+                return nullptr;
+            }
             auto out = std::make_unique<dl_save_written>();
-            out->bytes = edit.Bytes();
+            out->bytes = std::move(written->bytes);
+            out->unwritten = static_cast<uint32_t>(written->unwritten.size());
+            for (const auto label : written->unwritten)
+                out->report += "metadata field " + std::to_string(label) + " is not in the file\n";
             return out.release();
         });
     }
