@@ -1063,6 +1063,7 @@ extern "C"
         int32_t group, team, race, rank, importance;
         uint8_t no_perm_death;
         int32_t time_since_death;
+        int32_t body_bag_id; // the creature's body bag (SavegameCreatureBodybagId, +0x790), -1 for none
         int32_t stealth, can_level_up;
         uint8_t controllable, interactive, trackable, non_party;
         int32_t follower_substate;
@@ -1139,6 +1140,7 @@ extern "C"
         int32_t has_name_strref;
         uint32_t name_strref;
         uint8_t body_bag;
+        int32_t lootable_object; // a body bag's creature (SavegamePlaceableLootableObject, +0x664), -1 for none
         const dl_sv_effect *effects;
         uint32_t effect_count;
         const struct dl_sv_var *vars;

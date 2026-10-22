@@ -5692,6 +5692,7 @@ dl_sv_creature Creature(Arena &a, const sv::Creature &c)
     o.importance = c.importance.value_or(0);
     o.no_perm_death = c.noPermDeath.value_or(0);
     o.time_since_death = c.timeSinceDeath.value_or(0);
+    o.body_bag_id = c.bodybagId ? static_cast<int32_t>(*c.bodybagId) : -1;
     o.stealth = c.stealth.value_or(0);
     o.can_level_up = c.canLevelUp.value_or(0);
     o.controllable = c.controllable.value_or(0);
@@ -5790,6 +5791,7 @@ dl_sv_placeable Placeable(Arena &a, const sv::Placeable &p)
     o.has_name_strref = p.nameStrref && *p.nameStrref != sv::kNoStrref;
     o.name_strref = o.has_name_strref ? *p.nameStrref : 0;
     o.body_bag = p.isBodybag.value_or(0);
+    o.lootable_object = p.lootableObjectId ? static_cast<int32_t>(*p.lootableObjectId) : -1;
     Effects(a, p.effects, o.effects, o.effect_count);
     Vars(a, p.variables, o.vars, o.var_count);
     Commands(a, p.commands, p.actionQueue, o);

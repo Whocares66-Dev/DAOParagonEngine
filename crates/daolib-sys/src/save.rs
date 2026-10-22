@@ -188,6 +188,7 @@ mod sys {
         pub importance: i32,
         pub no_perm_death: u8,
         pub time_since_death: i32,
+        pub body_bag_id: i32,
         pub stealth: i32,
         pub can_level_up: i32,
         pub controllable: u8,
@@ -280,6 +281,7 @@ mod sys {
         pub has_name_strref: i32,
         pub name_strref: u32,
         pub body_bag: u8,
+        pub lootable_object: i32,
         pub effects: *const dl_sv_effect,
         pub effect_count: u32,
         pub vars: *const dl_sv_var,
@@ -825,6 +827,9 @@ pub struct SavedCreature {
     pub importance: i32,
     pub no_perm_death: bool,
     pub time_since_death: i32,
+    /// SavegameCreatureBodybagId (16600, the creature's +0x790): the body bag its corpse's loot goes to.
+    #[serde(default)]
+    pub body_bag_id: Option<u32>,
     pub stealth: i32,
     pub can_level_up: i32,
     pub controllable: bool,
@@ -914,6 +919,9 @@ pub struct SavedPlaceable {
     pub trap_detected: bool,
     pub name_strref: Option<u32>,
     pub body_bag: bool,
+    /// SavegamePlaceableLootableObject (16602, +0x664): a body bag's creature.
+    #[serde(default)]
+    pub lootable_object: Option<u32>,
     pub effects: Vec<SavedEffect>,
     pub vars: Vec<Var>,
     #[serde(default)]
@@ -1298,6 +1306,7 @@ fn creature(c: &sys::dl_sv_creature) -> SavedCreature {
         importance: c.importance,
         no_perm_death: c.no_perm_death != 0,
         time_since_death: c.time_since_death,
+        body_bag_id: u32::try_from(c.body_bag_id).ok(),
         stealth: c.stealth,
         can_level_up: c.can_level_up,
         controllable: c.controllable != 0,
@@ -1386,6 +1395,7 @@ fn placeable(p: &sys::dl_sv_placeable) -> SavedPlaceable {
         trap_detected: p.trap_detected != 0,
         name_strref: (p.has_name_strref != 0).then_some(p.name_strref),
         body_bag: p.body_bag != 0,
+        lootable_object: u32::try_from(p.lootable_object).ok(),
         effects: effects(list(p.effects, p.effect_count)),
         vars: vars(list(p.vars, p.var_count)),
         commands: commands(p.commands, p.command_count),

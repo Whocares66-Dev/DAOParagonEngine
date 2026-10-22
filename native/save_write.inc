@@ -622,6 +622,10 @@ void PutCreature(WriteCtx &ctx, sv::Creature &c, const dl_sv_creature &v, bool m
     Put(c.trackable, v.trackable, make);
     Put(c.roamRadius, v.roam_radius, false);
     Put(c.roamCenter, V3(v.roam_center), false);
+    // A corpse's clock and its bag (SavegameCreatureTimeBeforeDecay's TimeSinceDeath 16481, BodybagId 16600).
+    Put(c.timeSinceDeath, v.time_since_death, false);
+    if (v.body_bag_id >= 0)
+        Put(c.bodybagId, static_cast<uint32_t>(v.body_bag_id), true);
     if (make)
     {
         // What capture.rs fixes, given to a creature the file has not.
@@ -708,6 +712,8 @@ void PutPlaceable(WriteCtx &ctx, sv::Placeable &p, const dl_sv_placeable &v, boo
         Put(p.trapDetected, v.trap_detected, true);
         Put(p.isBodybag, v.body_bag, true);
     }
+    if (v.lootable_object >= 0)
+        Put(p.lootableObjectId, static_cast<uint32_t>(v.lootable_object), true);
     SyncItems(ctx, p.items, Span(v.items, v.item_count), false);
     SyncEffects(p.effects, Span(v.effects, v.effect_count), ctx);
     SyncVars(p.variables, Span(v.vars, v.var_count), make);

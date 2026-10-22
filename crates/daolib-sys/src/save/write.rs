@@ -289,6 +289,7 @@ fn creature(a: &mut Arena, c: &SavedCreature) -> sys::dl_sv_creature {
     o.importance = c.importance;
     o.no_perm_death = u8::from(c.no_perm_death);
     o.time_since_death = c.time_since_death;
+    o.body_bag_id = c.body_bag_id.map_or(-1, |b| b as i32);
     o.stealth = c.stealth;
     o.can_level_up = c.can_level_up;
     o.controllable = u8::from(c.controllable);
@@ -353,6 +354,7 @@ fn placeable(a: &mut Arena, p: &SavedPlaceable) -> sys::dl_sv_placeable {
     o.pick_lock = p.pick_lock;
     o.trap_detected = u8::from(p.trap_detected);
     o.body_bag = u8::from(p.body_bag);
+    o.lootable_object = p.lootable_object.map_or(-1, |c| c as i32);
     (o.effects, o.effect_count) = effects(a, &p.effects);
     (o.vars, o.var_count) = vars(a, &p.vars);
     let q = queue(a, &p.commands, &p.current_command, &p.current_subactions);

@@ -267,6 +267,11 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         ] {
             o.state.insert(key, value);
         }
+        // The corpse's bag (+0x790) and clock (+0xC88, TimeSinceDeath), which the decay tick goes on adding to.
+        if let Some(bag) = c.body_bag_id {
+            o.state.insert("body_bag", bag as i32);
+        }
+        o.creature.decay.dead_ms = f64::from(c.time_since_death.max(0));
         if let Some(gender) = c.appearance.gender {
             o.state.insert("gender", gender);
         }
@@ -358,6 +363,10 @@ pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
         o.state.insert("plot_giver", p.plot_giver.into());
         o.state.insert("team", p.team);
         o.state.insert("interactive", p.useable.into());
+        // A body bag's corpse (+0x664, LootableObjectId): the link a take and the decay step follow.
+        if let Some(creature) = p.lootable_object.filter(|_| p.body_bag) {
+            o.state.insert("body_bag_of", creature as i32);
+        }
         set_vars(&mut o.locals, &p.vars);
         if !p.event_script.is_empty() {
             o.script = p.event_script.clone();

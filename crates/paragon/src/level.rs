@@ -4142,12 +4142,16 @@ pub fn spawn_area(
     // SetObjectActive (the Fade's exit, bhm600ip_exit_fade, by bhm600pt_harrowing's
     // DEMON_FIGHTS_MOUSE_ENDING).
     for placed in &area.placeables {
-        if crate::area::placeable_model(&install.0, &placed.template).is_none() {
-            warn!("placeable {}: no model", placed.template);
-            continue;
-        }
-        let Some((entity, count)) = d.draw_placeable(placed) else {
-            continue;
+        // A placeable with no model (a body bag: its appearance's ModelName is empty) is an object all the same: one
+        // the save kept comes back with what it held and its link to its corpse (the area's struct lists every object
+        // of the area, 0x00683C80); an entity with no mesh stands for it, as `draw_made`'s does.
+        let (entity, count) = match d.draw_placeable(placed) {
+            Some(drawn) => drawn,
+            None if placed.saved.is_some() => (d.place(format!("placeable {}", placed.template), placed), 0),
+            None => {
+                warn!("placeable {}: no model", placed.template);
+                continue;
+            }
         };
         drawn += count;
         // As an object of the script world: its template's script and variables, its own ints

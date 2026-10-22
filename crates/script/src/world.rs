@@ -734,6 +734,15 @@ impl World {
                 .unwrap_or(key == (0, 1) || key == (1, 2))
     }
 
+    /// The groups a script has set hostile to one another or not, in order (the pairs `SetGroupHostility` kept), for a
+    /// save to write: the engine's matrix is over every group, not the first nine (issue #186: the Wilds' darkspawn, group 18).
+    pub fn groups_set(&self) -> Vec<i32> {
+        let mut groups: Vec<i32> = self.hostile.keys().flat_map(|(a, b)| [*a, *b]).collect();
+        groups.sort_unstable();
+        groups.dedup();
+        groups
+    }
+
     /// Sets two groups hostile or not (`SetGroupHostility`); a group with itself is left be.
     pub fn set_hostile(&mut self, a: i32, b: i32, hostile: bool) {
         if a != b {

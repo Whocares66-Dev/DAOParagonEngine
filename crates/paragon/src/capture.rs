@@ -242,7 +242,9 @@ fn creature_of(world: &World, id: u32, hero: bool) -> Option<SavedCreature> {
         rank: state("rank").unwrap_or(0),
         importance: 0,
         no_perm_death: false,
-        time_since_death: 0,
+        // The corpse's clock (+0xC88, ms) and its body bag (+0x790), kept as the engine saves them (SAVES.md "Dead creatures").
+        time_since_death: o.creature.decay.dead_ms as i32,
+        body_bag_id: state("body_bag").map(|b| b as u32),
         stealth: state("stealth").unwrap_or(0),
         can_level_up: 0,
         controllable: true,
@@ -334,7 +336,9 @@ fn placeable_of(world: &World, id: u32, o: &Object) -> SavedPlaceable {
         pick_lock: 0,
         trap_detected: false,
         name_strref: None,
-        body_bag: false,
+        // IsBodyBag (+0x600) and LootableObjectId (+0x664) of a bag: the corpse it holds the loot of.
+        body_bag: state("body_bag_of").is_some(),
+        lootable_object: state("body_bag_of").map(|c| c as u32),
         effects: effects_of(&o.effects, world.now),
         vars: vars_of(&o.locals),
         commands,
@@ -371,6 +375,19 @@ pub(crate) fn travelling(world: &World) -> Vec<u32> {
     all.push(world.hero());
     all.extend(world.party_state.non_party.iter().copied());
     all
+}
+
+/// The groups' hostilities as the save keeps them (SavegameGroupList): the first nine and every group a script has set
+/// (`SetGroupHostility`), each with the groups it is hostile to. The matrix is over all groups, not the first nine: the
+/// Wilds' darkspawn (group 18) were not hostile to the party after a load (#186).
+fn groups_of(world: &World) -> Vec<(i32, Vec<i32>)> {
+    let mut ids: Vec<i32> = (0..=8).collect();
+    ids.extend(world.groups_set());
+    ids.sort_unstable();
+    ids.dedup();
+    ids.iter()
+        .map(|&a| (a, ids.iter().copied().filter(|b| world.hostile(a, *b)).collect()))
+        .collect()
 }
 
 /// The area object's saved struct: what the script world holds in it.
@@ -475,11 +492,7 @@ pub fn capture(
         }
     }
     let module = world.get(world.module());
-    let mut groups = Vec::new();
-    for a in 0..=8 {
-        let hostile: Vec<i32> = (0..=8).filter(|b| world.hostile(a, *b)).collect();
-        groups.push((a, hostile));
-    }
+    let groups = groups_of(world);
     let campaign = SavedCampaign {
         id: world.module(),
         resource: base.map(|b| b.campaign.resource.clone()).unwrap_or_default(),
@@ -1154,5 +1167,65 @@ mod tests {
         fields.insert("follower_state".into(), 7.into());
         let c: daolib_sys::save::SavedCreature = serde_json::from_value(json).expect("new");
         assert!(c.in_party());
+    }
+
+    /// A corpse's clock and body bag, a bag's corpse and its loot, and the hostility of a group above 8 come back
+    /// from what is captured (#186).
+    #[test]
+    fn a_body_bag_its_corpse_and_the_groups_round_trip() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "tst_area", "tst_area", 0, [0.0; 3]);
+        let corpse = world.add(ObjectType::Creature, "dead_one", "tst_corpse", area, [1.0, 2.0, 0.0]);
+        let bag = world.add(
+            ObjectType::Placeable,
+            "gen_ip_bodybag",
+            "gen_ip_bodybag",
+            area,
+            [1.0, 2.0, 0.0],
+        );
+        world.get_mut(corpse).unwrap().state.insert("body_bag", bag as i32);
+        world.get_mut(corpse).unwrap().creature.decay.dead_ms = 45_000.0;
+        world.get_mut(bag).unwrap().state.insert("body_bag_of", corpse as i32);
+        world.set_hostile(18, 0, true);
+        world.set_hostile(18, 4, true);
+
+        let creature = creature_of(&world, corpse, false).unwrap();
+        assert_eq!((creature.body_bag_id, creature.time_since_death), (Some(bag), 45_000));
+        let placeable = placeable_of(&world, bag, world.get(bag).unwrap());
+        assert!(placeable.body_bag);
+        assert_eq!(placeable.lootable_object, Some(corpse));
+
+        let mut fresh = World::default();
+        let area = fresh.add(ObjectType::Area, "tst_area", "tst_area", 0, [0.0; 3]);
+        let corpse = fresh.add_as(
+            Some(corpse),
+            ObjectType::Creature,
+            "dead_one",
+            "tst_corpse",
+            area,
+            [0.0; 3],
+        );
+        let bag = fresh.add_as(
+            Some(bag),
+            ObjectType::Placeable,
+            "gen_ip_bodybag",
+            "gen_ip_bodybag",
+            area,
+            [0.0; 3],
+        );
+        {
+            let mut f = paragon_script::Functions::new(&mut fresh);
+            savegame::apply_creature(&mut f, corpse, &creature);
+            savegame::apply_placeable(&mut f, bag, &placeable);
+        }
+        let c = fresh.get(corpse).unwrap();
+        assert_eq!(c.state.get("body_bag"), Some(&(bag as i32)));
+        assert_eq!(c.creature.decay.dead_ms, 45_000.0);
+        assert_eq!(fresh.get(bag).unwrap().state.get("body_bag_of"), Some(&(corpse as i32)));
+
+        let groups = groups_of(&world);
+        let hostile_to = |a: i32| groups.iter().find(|(g, _)| *g == a).map(|(_, h)| h.clone()).unwrap();
+        assert_eq!(hostile_to(18), vec![0, 4]);
+        assert!(hostile_to(0).contains(&18) && hostile_to(4).contains(&18));
     }
 }
