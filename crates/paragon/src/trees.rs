@@ -619,7 +619,10 @@ pub fn spawn(
             // The engine's level of detail runs from 1 at near to 0 at far, by the distance
             // squared, its geometry coarser as it falls and the billboard alone at 0. The coarser
             // levels are not drawn yet: the geometry is whole until it crossfades to the billboard
-            // over the last 0.15 of the range (where the billboard fades in is inferred, not read).
+            // over the last 0.15 of the range. The engine's billboard fade is SpeedTree's
+            // GetLodValues m_fBillboardFadeOut, kept by 0x52CD60, and the 0.15 (token 75005) is the
+            // images' own cross-fade (DAOLib dev/TREES.md, 3); GetLodValues is not ported, so where
+            // the billboard comes in is still inferred (#169).
             // A tree without a billboard (the grass) is gone past far, as in the game.
             let fade = (far * far - 0.15 * (far * far - near * near)).sqrt();
             let range = match part {
