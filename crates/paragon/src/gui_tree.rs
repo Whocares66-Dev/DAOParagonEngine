@@ -665,6 +665,9 @@ impl Tree {
             "Party.QuickbarExpandValue" | "GUI.SelectedBookPage" => return Some("0".into()),
             "GUI.MinimapOpen" => return Some("1".into()),
             "Area.Name" => return Some(self.area.clone()),
+            // The tooltip's text, a string the GUI keeps that the movies write: blank until one does (that it is there before
+            // the first write is inferred; the blank reaches the movie as the empty string, player.rs, #162).
+            "GUI.TooltipText" => return Some(String::new()),
             // No training step runs (issue #122): unanswered, `undefined` read as a step and the training box was shown
             // empty, its divider a gold line across the frame (popuplayer's UpdateTrainingText). The rest of `Tutorials` is
             // the engine's tutorial control (gui_tutorials.rs, #162).

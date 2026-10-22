@@ -580,18 +580,16 @@ impl Gui {
                 for (id, path, last) in &mut observers.list {
                     // Told once as it is (a path that is not there as an empty string: the portraits of members that
                     // are not there hide on it), and again when it changes.
-                    let mut now = value(path).unwrap_or_default();
-                    // A blank key is the empty string in the movie (which Ruffle would make "null": the bridge's daoSet takes the
-                    // mark off the batch's values).
-                    // (The party picker's tooltip name too: "null" would show it, #147. And the tooltip's text: popuplayer's
-                    // tutorial box fades out while it is not empty, and "null" kept the box faded, #162.)
-                    if now.is_empty()
-                        && (path.starts_with("InputMappings.")
-                            || path.starts_with("PartyPicker.")
-                            || path == "GUI.TooltipText")
-                    {
-                        now = char::from(1).to_string();
-                    }
+                    // A token that is there and blank is the engine's empty string (its string attributes are made empty, as
+                    // GameModeCutscene's `SubtitleText` ECString is, 0x006928A0), which Ruffle would make "null": it is
+                    // marked, and the bridge's daoSet takes the mark off the batch's values. ("null" showed as a blank key,
+                    // as the party picker's tooltip name, #147, kept the tutorial box faded, #162, and was a cutscene's
+                    // subtitle in the letterbox, #170.)
+                    let now = match value(path) {
+                        Some(text) if text.trim().is_empty() => format!("{}{text}", char::from(1)),
+                        Some(text) => text,
+                        None => String::new(),
+                    };
                     if last.as_ref() != Some(&now) {
                         *last = Some(now.clone());
                         ids.push(Value::Number(*id as f64));

@@ -322,10 +322,17 @@ fn screen_open(name: &str, tree: &Tree) -> bool {
         // (Nor in the party picker, whose own portraits are at the bottom.)
         // The alerts (an approval's change among them) are shown in a conversation too, where most approval changes are
         // made; not over the start menu or creation.
-        "notifications" => tree.front_end == 2 && !tree.up(Screen::MainMenu),
-        "quickbar" | "portraits" | "minimap" | "navbar" => {
-            !matches!(tree.game_mode, 4 | 5 | 12) && tree.front_end == 2 && !tree.up(Screen::MainMenu)
+        // In GM_DEAD the death screen has the frame to itself: seen in play (Eluvian's `gui` in the mode lists Tooltips,
+        // PopupLayer and DeathScreen alone; which call takes the HUD's scenes down was not read, #155).
+        "notifications" => {
+            tree.front_end == 2 && !tree.up(Screen::MainMenu) && tree.game_mode != crate::gui_death::DEAD
         }
+        "quickbar" | "portraits" | "minimap" | "navbar" => {
+            !matches!(tree.game_mode, 4 | 5 | 12 | crate::gui_death::DEAD)
+                && tree.front_end == 2
+                && !tree.up(Screen::MainMenu)
+        }
+        "floatylayer" | "armycontrol" => tree.game_mode != crate::gui_death::DEAD,
         _ => true,
     }
 }
