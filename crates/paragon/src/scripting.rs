@@ -2189,8 +2189,28 @@ impl paragon_script::Data for InstallData<'_> {
         crate::ground::current().map(|g| g.height(at))
     }
 
-    fn safe_location(&self, at: [f32; 3], max_radius: f32) -> Option<Option<[f32; 3]>> {
-        crate::walk::current().map(|grid| crate::walk::safe_spot(&grid, at, max_radius))
+    fn safe_location(
+        &self,
+        at: [f32; 3],
+        max_radius: f32,
+        probe: &paragon_script::SafeProbe,
+    ) -> Option<Option<[f32; 3]>> {
+        crate::walk::current().map(|grid| crate::walk::safe_spot(&grid, at, max_radius, true, None, probe))
+    }
+
+    fn snap_location(
+        &self,
+        at: [f32; 3],
+        max_radius: f32,
+        toward: Option<[f32; 2]>,
+        probe: &paragon_script::SafeProbe,
+    ) -> Option<Option<[f32; 3]>> {
+        crate::walk::current()
+            .map(|grid| crate::walk::safe_spot(&grid, at, max_radius, false, toward.map(Vec2::from_array), probe))
+    }
+
+    fn capsule_overlaps(&self, feet: [f32; 3], radius: f32, height: f32, above: f32) -> Option<bool> {
+        crate::ground::current().map(|g| g.overlaps_capsule(feet, radius, height, above))
     }
 
     /// apr_base's `DecayBehaviour` (0x006A3A80): 0 and 3 decay, 1 and 2 never.
@@ -3460,8 +3480,11 @@ pub(crate) fn carry_out(
                     _ => target,
                 };
                 let reach = if command.kind == JUMP_TO_LOCATION { 20.0 } else { 5.0 };
+                let probe = with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
+                    f.safe_probe(object.0, false)
+                });
                 let target = match grid.as_ref() {
-                    Some(g) => match crate::walk::safe_spot(&g.0, target.to_array(), reach) {
+                    Some(g) => match crate::walk::safe_spot(&g.0, target.to_array(), reach, true, None, &probe) {
                         Some(spot) => Vec3::from_array(spot),
                         None => {
                             world.0.complete(object.0, FAILED);
@@ -3470,6 +3493,12 @@ pub(crate) fn carry_out(
                     },
                     None => target,
                 };
+                // The jump ends in SetPosition, whose snap (0x006B1790, placement.rs) moves the creature off a shape or
+                // another creature's controller its capsule would overlap there.
+                let target = with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
+                    f.snap_placement(object.0, target.to_array())
+                });
+                let target = Vec3::from_array(target);
                 at.translation = target;
                 walker.path.clear();
                 walker.next = 0;

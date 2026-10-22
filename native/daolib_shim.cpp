@@ -507,12 +507,26 @@ struct dl_shapes
     std::vector<std::string> nodes;
 };
 
+// A sphere, box or capsule shape kept as it is, beside the triangles it is cut into: a capsule wholly inside a solid
+// touches none of its triangles, and the engine's overlap query (0x0082EC20) counts the solid.
+struct Solid
+{
+    std::uint32_t bits0 = 0;
+    core::collision::Kind kind = core::collision::Kind::Unknown;
+    core::Point dimensions{};
+    float radius = 0;
+    float height = 0;
+    core::collision::Pose pose;
+};
+
 struct dl_collision
 {
     MaskedTrees level;
+    std::vector<Solid> solids;
     struct Prop
     {
         MaskedTrees trees;
+        std::vector<Solid> solids;
         bool enabled = true;
     };
     std::vector<Prop> props;
@@ -4742,6 +4756,9 @@ extern "C"
                         continue;
                     c->triangles += local.size();
                     c->level.Add(shape.groupsMask[0], actor.room, local, pose);
+                    if (shape.kind != core::collision::Kind::Mesh)
+                        c->solids.push_back(
+                            {shape.groupsMask[0], shape.kind, shape.dimensions, shape.radius, shape.height, pose});
                     ++shapes;
                 }
             c->level.Build();
@@ -4812,6 +4829,8 @@ extern "C"
                     continue;
                 const auto pose = core::collision::Compose(placed, PoseOf(shape.rotation, shape.position));
                 prop.trees.Add(shape.mask, -1, local, pose);
+                if (shape.kind != core::collision::Kind::Mesh)
+                    prop.solids.push_back({shape.mask, shape.kind, shape.dimensions, shape.radius, shape.height, pose});
                 c->triangles += local.size();
             }
             prop.trees.Build();
@@ -4852,6 +4871,31 @@ extern "C"
         // The direction is a unit, so the hit's distance is in metres.
         const core::Point unit{d[0] / length, d[1] / length, d[2] / length};
         return NearestHit(*c, a, unit, mask, 1e-4F, length, *hit) ? 1 : 0;
+    }
+
+    int dl_collision_overlap_capsule(const dl_collision *c, const float feet[3], float radius, float height,
+                                     float centre_above, uint32_t mask)
+    {
+        // OverlapCapsule (0x0082EC20) as the snap asks it (0x006B1600): the creature's vertical capsule against every
+        // shape the mask meets, a sphere, box or capsule as a solid, a mesh by its triangles (DAOLib #233).
+        const auto capsule =
+            core::collision::CreatureCapsule({feet[0], feet[1], feet[2]}, radius, height, centre_above);
+        auto meets = [&](const MaskedTrees &trees, const std::vector<Solid> &solids) {
+            for (const auto &tree : trees.trees)
+                if (core::collision::Meets(tree.bits0, mask) && tree.tree->Overlaps(capsule))
+                    return true;
+            for (const auto &s : solids)
+                if (core::collision::Meets(s.bits0, mask) &&
+                    core::collision::Overlaps(capsule, s.kind, s.dimensions, s.radius, s.height, s.pose))
+                    return true;
+            return false;
+        };
+        if (meets(c->level, c->solids))
+            return 1;
+        for (const auto &prop : c->props)
+            if (prop.enabled && meets(prop.trees, prop.solids))
+                return 1;
+        return 0;
     }
 
     int32_t dl_collision_room_at(const dl_collision *c, const float at[3])

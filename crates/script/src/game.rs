@@ -60,6 +60,24 @@ pub trait Data {
     fn ground_height(&self, _at: [f32; 3]) -> Option<f32> {
         None
     }
+    /// Whether a creature's capsule at `feet` overlaps a shape of the area's collision under the snap's mask (0x006B1600,
+    /// `OverlapCapsule` 0x0082EC20; see `placement.rs`): vertical, of `radius`, a cylinder `height` long, its centre `above`
+    /// the feet. None where the host has no collision.
+    fn capsule_overlaps(&self, _feet: [f32; 3], _radius: f32, _height: f32, _above: f32) -> Option<bool> {
+        None
+    }
+    /// The snap's search: for a moving creature (`toward` a direction on the ground) NearestFree (0x0073E7F0, at 0x006B18A9),
+    /// else GetSafeLocation (0x0073E370 with the reachable flag 0, at 0x006B18E0): the first safe point within `max_radius`
+    /// of `at`, on the ground; the outer None where the host has no walk grid, the inner None where nothing is found.
+    fn snap_location(
+        &self,
+        _at: [f32; 3],
+        _max_radius: f32,
+        _toward: Option<[f32; 2]>,
+        _probe: &crate::SafeProbe,
+    ) -> Option<Option<[f32; 3]>> {
+        None
+    }
     /// Whether an add-in (its UID, any case) is installed, enabled in AddIns.xml and wholly readable, the
     /// host's install answering (core's `Index::Whole`, DAOLib #211). False where the host has no install.
     fn addin_whole(&self, _uid: &str) -> bool {
@@ -69,7 +87,7 @@ pub trait Data {
     /// safe point within `max_radius` of `at`, reachable from it, on the ground. `None` where the host
     /// has no walk grid to search (the point is then taken as given, on the ground); `Some(None)`
     /// where it searched and found nothing (the engine then leaves the creature where it is).
-    fn safe_location(&self, _at: [f32; 3], _max_radius: f32) -> Option<Option<[f32; 3]>> {
+    fn safe_location(&self, _at: [f32; 3], _max_radius: f32, _probe: &crate::SafeProbe) -> Option<Option<[f32; 3]>> {
         None
     }
     /// A string of the talk table by its id (`GetStringByStringId`); none where there is no

@@ -41,7 +41,7 @@ pub const MELEE_REACH: f32 = 1.2;
 pub const RANGED_CAP: f32 = 60.0;
 
 /// m2da_base's number of apr_base (the scripts' `TABLE_APPEARANCE`).
-const TABLE_APPEARANCE: i32 = 2;
+pub(crate) const TABLE_APPEARANCE: i32 = 2;
 
 /// script.ldf's `COMBAT_RESULT_BLOCKED`: the only writer is an arrow's sweep (0x007E94AB).
 pub const RESULT_BLOCKED: i32 = 5;

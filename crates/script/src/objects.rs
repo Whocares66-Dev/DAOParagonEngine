@@ -132,7 +132,7 @@ pub struct PlotActions {
 }
 
 /// An engine angle's direction on the ground: the orientation (-sin a, cos a), `Vector::FromAngle` 0x004EAE30.
-fn direction(facing: f32) -> [f32; 2] {
+pub(crate) fn direction(facing: f32) -> [f32; 2] {
     let (s, c) = facing.to_radians().sin_cos();
     [-s, c]
 }
@@ -645,7 +645,8 @@ impl Functions<'_> {
             // is asked, its z as given. A creature asked for a safe position takes GetSafeLocation's
             // within 5 m (reachable, on the ground), and stays where it is if there is none. Any other
             // move of a creature ends with its body on the ground (the snap 0x006B1790: z =
-            // GroundHeight), but in game mode 9 (loading) or for a move of 0.05 m or less. Not ported:
+            // GroundHeight, and at the nearest safe place where its capsule overlaps a shape or a creature
+            // there: placement.rs), but in game mode 9 (loading) or for a move of 0.05 m or less. Not ported:
             // a party member sent onto the controlled creature's own spot takes its formation spot
             // (0x006AA440).
             22 => {
@@ -657,19 +658,21 @@ impl Functions<'_> {
                 };
                 if kind == ObjectType::Creature {
                     let found = safe
-                        .then(|| self.data.and_then(|d| d.safe_location(p, SAFE_POSITION_REACH)))
+                        .then(|| {
+                            self.data
+                                .and_then(|d| d.safe_location(p, SAFE_POSITION_REACH, &self.safe_probe(o, true)))
+                        })
                         .flatten();
                     match found {
                         Some(Some(spot)) => p = spot,
                         Some(None) => return Ok(()),
-                        None => {
-                            let moved = (0..3).map(|i| (p[i] - was[i]).powi(2)).sum::<f32>().sqrt() > SNAP_MOVE;
-                            if (safe || (moved && self.world.interface.game_mode != GM_LOADING))
-                                && let Some(z) = self.data.and_then(|d| d.ground_height(p))
-                            {
-                                p[2] = z;
-                            }
-                        }
+                        None => {}
+                    }
+                    // The snap (0x006B1790, placement.rs): the ground's z, and the nearest safe place where the
+                    // capsule would overlap a shape or a creature's controller there.
+                    let moved = (0..3).map(|i| (p[i] - was[i]).powi(2)).sum::<f32>().sqrt() > SNAP_MOVE;
+                    if (safe || moved) && self.world.interface.game_mode != GM_LOADING || (safe && found.is_none()) {
+                        p = self.snap_placement(o, p);
                     }
                 }
                 if let Some(o) = self.world.get_mut(o) {
@@ -1394,7 +1397,7 @@ mod tests {
         fn ground_height(&self, _: [f32; 3]) -> Option<f32> {
             Some(7.0)
         }
-        fn safe_location(&self, _: [f32; 3], reach: f32) -> Option<Option<[f32; 3]>> {
+        fn safe_location(&self, _: [f32; 3], reach: f32, _: &crate::SafeProbe) -> Option<Option<[f32; 3]>> {
             assert_eq!(reach, SAFE_POSITION_REACH);
             Some(self.finds.then_some([1.0, 1.0, 7.0]))
         }
@@ -1520,6 +1523,92 @@ mod tests {
         // Not a creature: as given, safe or not.
         set_position(&mut w, &finds, p, [3.0, 3.0, 0.0], true);
         assert_eq!(w.get(p).unwrap().position, [3.0, 3.0, 0.0]);
+    }
+
+    /// Ground at 7 m, a crate 2 m square about (5, 0) that a capsule inside overlaps, and a snap's search (reachable 0,
+    /// 10 m) that finds the point just outside it, (6.5, 0).
+    struct Crate;
+
+    impl crate::game::Data for Crate {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn ground_height(&self, _: [f32; 3]) -> Option<f32> {
+            Some(7.0)
+        }
+        fn capsule_overlaps(&self, feet: [f32; 3], radius: f32, _: f32, _: f32) -> Option<bool> {
+            Some((feet[0] - 5.0).abs() < 1.0 + radius && feet[1].abs() < 1.0 + radius)
+        }
+        fn snap_location(
+            &self,
+            _: [f32; 3],
+            reach: f32,
+            toward: Option<[f32; 2]>,
+            _: &crate::SafeProbe,
+        ) -> Option<Option<[f32; 3]>> {
+            // A walker's search is NearestFree, along the way it goes; a creature standing, GetSafeLocation.
+            if toward.is_some() {
+                return Some(Some([8.5, 0.0, 7.0]));
+            }
+            assert_eq!(reach, crate::placement::SNAP_REACH);
+            Some(Some([6.5, 0.0, 7.0]))
+        }
+    }
+
+    /// SetPosition's snap (0x006B1790, issue #144): a creature put inside a shape lands at the nearest safe place, one put
+    /// clear of it takes the ground's z only, and in loading mode neither.
+    #[test]
+    fn a_creature_put_inside_a_shape_lands_at_the_nearest_safe_place() {
+        let mut w = World::default();
+        let area = area_with(&mut w);
+        let c = w.add(ObjectType::Creature, "c", "c", area, [20.0, 20.0, 0.0]);
+        let run = |w: &mut World, to: [f32; 3]| {
+            let ops = vec![
+                int(0),
+                float(to[0]),
+                float(to[1]),
+                float(to[2]),
+                object(c),
+                Op::Action { command: 22, args: 3 },
+                Op::Retn,
+            ];
+            let script = Arc::new(Script::assemble("test", ops));
+            let mut f = Functions::new(w);
+            f.data = Some(&Crate);
+            Machine::default().run(&script, &mut f).unwrap();
+        };
+        run(&mut w, [5.0, 0.0, 0.0]);
+        assert_eq!(w.get(c).unwrap().position, [6.5, 0.0, 7.0]);
+        run(&mut w, [15.0, 0.0, 0.0]);
+        assert_eq!(w.get(c).unwrap().position, [15.0, 0.0, 7.0]);
+        // A short move onto free ground: the mover's own controller, where it stood, never counts (0x006B1600 excludes
+        // its id), so no search runs and the ground's z alone is taken.
+        run(&mut w, [15.2, 0.0, 0.0]);
+        assert_eq!(w.get(c).unwrap().position, [15.2, 0.0, 7.0]);
+        // Another creature's controller is in the mask too: put onto it, the creature takes the search's point.
+        w.add(ObjectType::Creature, "o", "o", area, [30.0, 0.0, 7.0]);
+        run(&mut w, [30.1, 0.0, 0.0]);
+        assert_eq!(w.get(c).unwrap().position, [6.5, 0.0, 7.0]);
+        // A moving creature's search is NearestFree (0x00A630E0), a standing one's GetSafeLocation, and one held by a scene
+        // (frozen) counts as standing.
+        w.moving.insert(c);
+        run(&mut w, [5.0, 0.0, 0.0]);
+        assert_eq!(w.get(c).unwrap().position, [8.5, 0.0, 7.0]);
+        w.frozen.insert(c);
+        run(&mut w, [5.0, 0.0, 0.0]);
+        assert_eq!(w.get(c).unwrap().position, [6.5, 0.0, 7.0]);
+        w.frozen.clear();
+        w.moving.clear();
+        // Loading: as given.
+        w.interface.game_mode = GM_LOADING;
+        run(&mut w, [5.0, 0.0, 0.0]);
+        assert_eq!(w.get(c).unwrap().position, [5.0, 0.0, 0.0]);
     }
 
     #[test]

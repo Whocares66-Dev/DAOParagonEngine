@@ -1079,6 +1079,14 @@ pub mod ffi {
             mask: u32,
             hit: *mut dl_collision_hit,
         ) -> i32;
+        pub fn dl_collision_overlap_capsule(
+            collision: *const Collision,
+            feet: *const f32,
+            radius: f32,
+            height: f32,
+            centre_above: f32,
+            mask: u32,
+        ) -> i32;
         pub fn dl_collision_room_at(collision: *const Collision, at: *const f32) -> i32;
         pub fn dl_collision_cast_all(
             collision: *const Collision,

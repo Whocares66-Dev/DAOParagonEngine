@@ -91,6 +91,13 @@ impl Collision {
         (room != -1).then_some(room)
     }
 
+    /// Whether a creature's capsule stood at `feet` overlaps a shape that `mask` meets (OverlapCapsule 0x0082EC20, DAOLib
+    /// #233): vertical, of `radius`, its cylinder `height` long, its centre `centre_above` over the feet. A box, sphere
+    /// or capsule is solid (a capsule wholly inside overlaps), a mesh is met by its triangles.
+    pub fn overlaps_capsule(&self, feet: [f32; 3], radius: f32, height: f32, centre_above: f32, mask: u32) -> bool {
+        unsafe { ffi::dl_collision_overlap_capsule(self.0, feet.as_ptr(), radius, height, centre_above, mask) != 0 }
+    }
+
     /// The nearest shape the segment `from` to `to` meets under `mask`.
     pub fn cast(&self, from: [f32; 3], to: [f32; 3], mask: u32) -> Option<Hit> {
         // SAFETY: a plain C struct of numbers, all zero a valid value.

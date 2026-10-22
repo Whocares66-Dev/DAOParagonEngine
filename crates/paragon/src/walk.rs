@@ -64,17 +64,52 @@ fn keep_current(grid: Option<Res<Grid>>) {
     }
 }
 
+/// `toward` is NearestFree's direction, for the snap of a moving creature (placement.rs).
+/// `reachable` is GetSafeLocation's flag: a safe SetPosition and a jump ask 1, the snap's search (0x006B18E0) 0.
 /// GetSafeLocation (0x0073E370) as a creature placed at run time asks it (a safe SetPosition, a jump;
 /// lib-agent-2-jumpz.md, DAOLib dev/PATHFINDING.md): the point itself if it is safe, else the first
 /// safe point of the rings about it within `max_radius`, reachable from it; none where nothing is.
-/// Its z is the ground's: the centre's GroundHeight (0x00685430) of the given z, a ring point's that
-/// of the grid's cell height it is seeded with (0x0073DE20); without collision, those seeds.
-pub fn safe_spot(grid: &WalkGrid, at: [f32; 3], max_radius: f32) -> Option<[f32; 3]> {
+/// Safe is IsLocationSafe (0x0073DE70, `probe`): the grid's IsFree and the one ray across the creature's footprint
+/// (0x0073DEA1..0x0073DF06, 0x0067CFA0; `ray_clear`). Its z is the ground's: the centre's GroundHeight (0x00685430) of the
+/// given z, a ring point's that of the grid's cell height it is seeded with (0x0073DE20); without collision, those seeds.
+pub fn safe_spot(
+    grid: &WalkGrid,
+    at: [f32; 3],
+    max_radius: f32,
+    reachable: bool,
+    toward: Option<Vec2>,
+    probe: &paragon_script::SafeProbe,
+) -> Option<[f32; 3]> {
     let centre = Vec2::new(at[0], at[1]);
-    let found = grid.get_safe_location(centre, 0.0, max_radius, crate::walkgrid::Mover::default(), true)?;
+    let mover = crate::walkgrid::Mover::default();
+    let ground = crate::ground::current();
+    let ray = |p: Vec2| {
+        let z = if p == centre { at[2] } else { grid.ground(p) };
+        ray_clear(ground.as_ref(), probe, [p.x, p.y, z])
+    };
+    // The snap's search for a moving creature is NearestFree (0x006B18A9), which has no reachable flag (it ends in
+    // GetSafeLocation with 0).
+    let found = match toward {
+        Some(dir) => grid.nearest_free_with(centre, dir, max_radius, mover, &ray)?,
+        None => grid.get_safe_location_with(centre, 0.0, max_radius, mover, reachable, &ray)?,
+    };
     let seed = if found == centre { at[2] } else { grid.ground(found) };
-    let z = crate::ground::current().map_or(seed, |g| g.height([found.x, found.y, seed]));
+    let z = ground.map_or(seed, |g| g.height([found.x, found.y, seed]));
     Some([found.x, found.y, z])
+}
+
+/// IsLocationSafe's ray at a candidate (DAOLib dev/PATHFINDING.md :61, :409, :415, 266466d, 0x0073DEA1..0x0073DF06 and 0x0067CFA0, mask 0x02011134): from
+/// (x - s, y - s, z) to (x + s, y + s, z + 2 s), both ends lifted 0.500001 (0xB0DAA0), s the probe's half. It passes when
+/// nothing is hit; a hit on the mover's own controller passes too, and the creatures' controllers are tested here as
+/// capsules (INFERRED: a creature shape's flags byte is 0x10 and its id is the creature's) with the mover's left out.
+fn ray_clear(ground: Option<&crate::ground::Ground>, probe: &paragon_script::SafeProbe, at: [f32; 3]) -> bool {
+    const LIFT: f32 = 0.500_001;
+    let s = probe.half;
+    let from = [at[0] - s, at[1] - s, at[2] + LIFT];
+    let to = [at[0] + s, at[1] + s, at[2] + 2.0 * s + LIFT];
+    !(ground.is_some_and(|g| g.segment_blocked(from, to))
+        || probe.others.iter().any(|c| c.meets_segment(from, to))
+        || !probe.creatures_clear([at[0], at[1]]))
 }
 
 /// The overlay of walkable cells.
@@ -370,19 +405,30 @@ fn walk(
             &mut Walker,
             Option<&mut AnimationPlayer>,
             Option<&crate::scripting::Performer>,
+            Option<&crate::scripting::ScriptObject>,
         ),
         Without<crate::cutscene::Acting>,
     >,
+    mut script: ResMut<crate::scripting::ScriptWorld>,
 ) {
     let Some(grid) = grid else { return };
     let dt = time.delta_secs();
-    for (mut at, mut walker, player, performer) in &mut walkers {
+    for (mut at, mut walker, player, performer, object) in &mut walkers {
         let moving = walker.next < walker.path.len();
         // The capsule is moved only while the movement controller has a state (#177): the creature
         // update calls the controller 0x00A644E0 (at 0x006BB9CA) and moves the capsule (0x006B6880, at
         // 0x006BBA39) only when it answers true, and it answers false in state 0 (its +0xF0), a
         // creature with no move or turn. A creature standing so keeps its z as placed or loaded.
         let controlled = moving || walker.turning.is_some();
+        // What the snap's search reads (0x00A630E0, World::moving): kept without waking what watches the world.
+        if let Some(object) = object {
+            let set = &mut script.bypass_change_detection().0.moving;
+            if controlled {
+                set.insert(object.0);
+            } else {
+                set.remove(&object.0);
+            }
+        }
         let here = at.translation.truncate();
         let way = walker
             .path

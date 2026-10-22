@@ -326,6 +326,12 @@ pub struct World {
     /// them in GM_DIALOG, 0x006BE500, lib-agent-2's reading): no commands, no effect ageing, no
     /// regeneration. The host fills it as a conversation starts and empties it as it ends.
     pub frozen: std::collections::HashSet<u32>,
+    /// Creatures whose movement controller has a state (walking, running, stopping or turning in place: +0xF0 not 0, the
+    /// test 0x00A630E0 reads); the host keeps it as its walkers move (walk.rs). The snap's search is NearestFree for them.
+    /// Kept here because the walker is a Bevy component that `Functions` cannot reach, and the creature's current command
+    /// is not its state (follows, approaches, flee and jumps drive the walker too); written with `bypass_change_detection`,
+    /// as `frozen` is kept by the host.
+    pub moving: std::collections::HashSet<u32>,
     /// Creatures whose CREATURE_SPAWN_DEAD the engine reads next (`Functions::spawn_dead`): one placed
     /// (after its instance is read) and the creatures a conversation or staged scene lets go; the
     /// host runs them before the next dispatch, so before a placed creature's SPAWN.
@@ -404,6 +410,7 @@ impl Default for World {
             dying: Vec::new(),
             decay: crate::decay::Decays::default(),
             frozen: Default::default(),
+            moving: Default::default(),
             spawn_dead_pending: Vec::new(),
             registrations: 0,
             area_lists: HashMap::new(),

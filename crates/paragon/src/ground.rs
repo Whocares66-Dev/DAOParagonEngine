@@ -211,6 +211,24 @@ impl Ground {
         z
     }
 
+    /// The overlap query of SetPosition's snap (0x006B1600, `OverlapCapsule` 0x0082EC20, mask 0x02011134, DAOLib #233): a
+    /// creature's vertical capsule against the level's shapes and the placeables' that are on. Boxes, spheres and capsules
+    /// are solid in core's test, so a creature wholly inside a crate overlaps it. The creatures' controllers (the mask's
+    /// 0x10) are not in the scene: paragon-script's `placement.rs` tests those.
+    pub fn overlaps_capsule(&self, feet: [f32; 3], radius: f32, height: f32, above: f32) -> bool {
+        self.0
+            .collision
+            .read()
+            .is_ok_and(|c| c.overlaps_capsule(feet, radius, height, above, WALK_MASK))
+    }
+
+    /// IsLocationSafe's ray (0x0067CFA0 with flag 0, mask 0x02011134) against the level's shapes and the placeables': the
+    /// segment is cast closest-hit and a hit blocks it (the mover's own controller, the one hit that passes, is not in
+    /// the scene). The creatures' controllers are the caller's.
+    pub fn segment_blocked(&self, from: [f32; 3], to: [f32; 3]) -> bool {
+        self.first_cast(from, to, WALK_MASK).is_some()
+    }
+
     /// `CCArea::LineOfSight` (0x0067C3F0) as the script commands CheckLineOfSightObject/Vector use it (DAOLib
     /// dev/script_commands/math.md): the closest hit of the ray under mask 0x24 decides. None: seen. The level
     /// (no prop): not. A placeable: seen unless it blocks sight (`CCPlaceable::BlocksSight`: a door, base type 1

@@ -1645,6 +1645,13 @@ extern "C"
     // The nearest hit of the segment from -> to; 1 with `hit` written, else 0.
     int dl_collision_cast(const dl_collision *collision, const float from[3], const float to[3], uint32_t mask,
                           dl_collision_hit *hit);
+    // Whether a creature's capsule at `feet` overlaps a shape the mask meets (Physics::PhysicsScene::OverlapCapsule
+    // 0x0082EC20, asked by 0x006B1600; DAOLib dev/COLLISION.md section 5, #233): a vertical capsule of `radius` whose
+    // cylinder is `height` long and whose centre is `centre_above` over the feet. Spheres, boxes and capsules count as
+    // solids, so a capsule wholly inside one overlaps it; a mesh is met by its triangles. A placeable's shapes count
+    // while it is enabled. 1 for an overlap, else 0.
+    int dl_collision_overlap_capsule(const dl_collision *collision, const float feet[3], float radius, float height,
+                                     float centre_above, uint32_t mask);
     // The room of a point as the engine finds a creature's (0x005D1E00): a ray down from 2 m above `at` under the
     // static geometry's mask, the first hit whose actor has a room id; -1 when there is none.
     int32_t dl_collision_room_at(const dl_collision *collision, const float at[3]);

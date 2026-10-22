@@ -50,6 +50,7 @@ impl Plugin for ParagonRemotePlugin {
             .with_method_main("paragon/snapshot", snapshot)
             .with_method_main("paragon/use", use_placeable)
             // sf-valor: debug switches for driving a fight past what a test needs to see.
+            .with_method_main("paragon/setposition", set_position)
             .with_method_main("paragon/immortal", immortal)
             .with_method_main("paragon/sight", sight)
             .with_method_main("paragon/effect", effect)
@@ -1672,6 +1673,27 @@ fn sight(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
 
 /// sf-valor, debug: an object made immortal or not (its `Immortal`, as `SetImmortal` sets it:
 /// the damage scripts keep its health from falling below 1).
+/// SetPosition's snap alone (issue #144, paragon-script's `placement.rs`): the creature `tag` put at `to` [x, y, z] as the
+/// script command does with safe 0, so the jump's walk-grid pre-check (GetSafeLocation) is not in the way. Answers where it
+/// landed.
+fn set_position(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let tag = param(&params, "tag")
+        .and_then(Value::as_str)
+        .ok_or_else(|| bad("setposition wants a tag"))?;
+    let object = object_of(world, tag)?;
+    let to = float3(param(&params, "to")).ok_or_else(|| bad("setposition wants `to`: [x, y, z]"))?;
+    let install = world.resource::<crate::level::Install>().0.clone();
+    let landed = world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
+        world.resource_scope(|world, talks: Mut<Talks>| {
+            let mut script = world.resource_mut::<ScriptWorld>();
+            crate::scripting::with_functions(&mut script, &install, &mut cache, Some(&talks), |f| {
+                f.put_with_snap(object, to)
+            })
+        })
+    });
+    Ok(json!({ "object": object, "position": landed }))
+}
+
 fn immortal(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let tag = param(&params, "tag")
         .and_then(Value::as_str)

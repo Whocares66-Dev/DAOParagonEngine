@@ -383,14 +383,28 @@ impl WalkGrid {
     /// `dir` (flattened, a unit); then for d = step, 2 step, ... while d <= `reach` (d a float sum), n = trunc((d + 0.01) /
     /// step) (0xB1B7D8) and k from -n to +n the point `at + dir d + k (dir.y, -dir.x)`, k in METRES (0x0073E961 to
     /// 0x0073E988), so a row is 2n+1 points a metre apart; the first free wins. Nothing there: GetSafeLocation
-    /// (0x0073E370) with the same reach (0x0073EA3E). The engine's test is IsLocationSafe (0x0073DE70), IsFree and four
-    /// ray probes (0x0067CFA0) round the point, not ported: IsFree alone.
+    /// (0x0073E370) with the same reach (0x0073EA3E). The engine's test is IsLocationSafe (0x0073DE70): IsFree here, and one
+    /// ray (0x0067CFA0) in [`WalkGrid::nearest_free_with`].
     pub fn nearest_free(&self, at: Vec2, dir: Vec2, reach: f32, m: Mover) -> Option<Vec2> {
+        self.nearest_free_with(at, dir, reach, m, &|_| true)
+    }
+
+    /// [`WalkGrid::nearest_free`] with IsLocationSafe's ray: each candidate must also pass `ray` (0x0073DE70 step 2, see
+    /// [`WalkGrid::get_safe_location_with`]), the first probe, the row's points and the GetSafeLocation it ends in
+    /// (0x0073EA3E; all IsLocationSafe with creatureCheck 0, DAOLib dev/PATHFINDING.md :60).
+    pub fn nearest_free_with(
+        &self,
+        at: Vec2,
+        dir: Vec2,
+        reach: f32,
+        m: Mover,
+        ray: &dyn Fn(Vec2) -> bool,
+    ) -> Option<Vec2> {
         let dir = dir.normalize_or_zero();
         let step = self.cell * 0.5;
         if dir != Vec2::ZERO && step > 0.0 {
             let first = at + dir * step;
-            if self.is_free(first, m.size) {
+            if self.is_free(first, m.size) && ray(first) {
                 return Some(first);
             }
             let across = Vec2::new(dir.y, -dir.x);
@@ -399,14 +413,14 @@ impl WalkGrid {
                 let n = ((d + 0.01) / step) as i32;
                 for k in -n..=n {
                     let p = at + dir * d + across * k as f32;
-                    if self.is_free(p, m.size) {
+                    if self.is_free(p, m.size) && ray(p) {
                         return Some(p);
                     }
                 }
                 d += step;
             }
         }
-        self.get_safe_location(at, 0.0, reach, m, false)
+        self.get_safe_location_with(at, 0.0, reach, m, false, ray)
     }
 
     /// The engine's FanSearch (0x0073DF70, DAOLib dev/PATHFINDING.md), the start's first resort. For d from
@@ -575,8 +589,9 @@ impl WalkGrid {
     /// `max_radius`, a step more each, each point tested in [`WalkGrid::ring`]'s order; the first safe
     /// one wins. `reachable` asks a line from `at` to the candidate too (the engine's physics ray,
     /// 0x0067CFA0 with mask 0x2011124: [`WalkGrid::sight`] here). Safe is IsLocationSafe
-    /// (0x0073DE70): [`WalkGrid::is_free`] here, without its four rays and the creature check
-    /// (0x0073D780, passed by the party's arrival and SetPosition). None where nothing is found; the
+    /// (0x0073DE70): [`WalkGrid::is_free`] here, and the ray of [`WalkGrid::get_safe_location_with`] where the caller
+    /// gives one; the creature check (0x0073D780) is not run (the snap, GETSAFELOCATION and the spawn pass 0). None where
+    /// nothing is found; the
     /// engine leaves the output alone and the callers keep their spot.
     pub fn get_safe_location(
         &self,
@@ -586,7 +601,24 @@ impl WalkGrid {
         m: Mover,
         reachable: bool,
     ) -> Option<Vec2> {
-        if min_radius == 0.0 && self.is_free(at, m.size) {
+        self.get_safe_location_with(at, min_radius, max_radius, m, reachable, &|_| true)
+    }
+
+    /// [`WalkGrid::get_safe_location`] with IsLocationSafe's ray (0x0073DE70 step 2, DAOLib dev/PATHFINDING.md :406): a
+    /// candidate is safe when `is_free` holds and `ray` does, `ray` being the one physics ray the engine casts from
+    /// (x - s, y - s, z) to (x + s, y + s, z + 2 s) with s = max(0.6 PerSpace, 0.1), lifted 0.500001, mask 0x2011134
+    /// (walk.rs's `safe_spot` builds it over the level's collision); the centre's z is GroundHeight, a ring point's the
+    /// grid's cell height. creatureCheck's box test (0x0073D780) is off, as the snap, GETSAFELOCATION and the spawn pass 0.
+    pub fn get_safe_location_with(
+        &self,
+        at: Vec2,
+        min_radius: f32,
+        max_radius: f32,
+        m: Mover,
+        reachable: bool,
+        ray: &dyn Fn(Vec2) -> bool,
+    ) -> Option<Vec2> {
+        if min_radius == 0.0 && self.is_free(at, m.size) && ray(at) {
             return Some(at);
         }
         let step = self.cell * 0.5;
@@ -596,7 +628,7 @@ impl WalkGrid {
         let mut r = if min_radius > 0.0 { min_radius } else { step };
         while r <= max_radius {
             for p in Self::ring(at, r, step) {
-                if self.is_free(p, m.size) && (!reachable || self.sight(at, p)) {
+                if self.is_free(p, m.size) && ray(p) && (!reachable || self.sight(at, p)) {
                     return Some(p);
                 }
             }
