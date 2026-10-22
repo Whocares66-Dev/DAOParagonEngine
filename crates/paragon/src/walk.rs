@@ -358,7 +358,8 @@ fn turn_between(from: f32, to: f32) -> f32 {
 ///   (Game_WalkSpeed over Anim_WalkSpeed, 1 for the humanoids), and stops with it;
 /// - its z is the floor under it as its capsule controller finds it (0x006B6880, 0x006B2220:
 ///   `Ground::walk_height`, a ray down from z + 0.5 m with mask 0x2011134), the grid's height only
-///   where the level has no collision.
+///   where the level has no collision; a creature standing with no move or turn is not moved, its z
+///   kept (#177).
 fn walk(
     time: Res<Time>,
     grid: Option<Res<Grid>>,
@@ -377,6 +378,11 @@ fn walk(
     let dt = time.delta_secs();
     for (mut at, mut walker, player, performer) in &mut walkers {
         let moving = walker.next < walker.path.len();
+        // The capsule is moved only while the movement controller has a state (#177): the creature
+        // update calls the controller 0x00A644E0 (at 0x006BB9CA) and moves the capsule (0x006B6880, at
+        // 0x006BBA39) only when it answers true, and it answers false in state 0 (its +0xF0), a
+        // creature with no move or turn. A creature standing so keeps its z as placed or loaded.
+        let controlled = moving || walker.turning.is_some();
         let here = at.translation.truncate();
         let way = walker
             .path
@@ -507,6 +513,9 @@ fn walk(
         } else {
             here + way.normalize_or_zero() * step
         };
+        if !controlled {
+            continue;
+        }
         let (row, column) = grid.0.cell_of(next);
         let z = match &ground {
             Some(g) => g.walk_height([here.x, here.y, at.translation.z], [next.x, next.y]),
