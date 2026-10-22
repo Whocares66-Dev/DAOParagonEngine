@@ -10,10 +10,11 @@
 //!   two percentages (StoreItemEntry.GetCost, the engine's rule), and sends `Store.BuyItem <buyer> <item> <n>`,
 //!   `Store.SellItem <seller> <item> <n>`, `GUIStore.SetItemListFilter <tab>` and `GUI.HideFullScreenGUI`; a stack asks how
 //!   many through the popup layer's item split (`Popups.ShowItemSplitDialog`, `GUI.ShowItemSplitDialog`).
+//! - Showing the scene raises EVENT_TYPE_GUI_OPENED with GUI_STORE (32), as every ShowScene does (DAOLib dev/GUI.md;
+//!   gui.rs's scene_events): module_core's store tutorial follows.
 //!
 //! Inferred: that the screen opens once the conversation whose line asked for it has ended (the plots' GEN_OPEN_STORE is
-//! set by a reply's action); that the engine raises no EVENT_TYPE_GUI_OPENED here (module_core's store tutorial is not
-//! raised); the movie's own check of the purse right after its BuyItem (StoreItemEntry plays the error sound when the
+//! set by a reply's action); the movie's own check of the purse right after its BuyItem (StoreItemEntry plays the error sound when the
 //! purse has not changed by then) sees the purse a frame late here, so a purchase sounds as an error.
 
 use crate::dialogue::Talks;

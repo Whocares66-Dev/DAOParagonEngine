@@ -15,8 +15,10 @@
 //!   sees it: here the screen's copy of the entry is marked as the message is sent (the hook's `accepted_now`), and the
 //!   world's rule runs with the frame's messages.
 //!
-//! Not done: EVENT_TYPE_GUI_OPENED with the scene's id (module_core's TUT_CHANTERS_BOARD tutorial), which Paragon raises for
-//! no screen yet; the board's Texture (the movie reads no path for it).
+//! - Showing the scene raises EVENT_TYPE_GUI_OPENED with GUI_CHANTERS (22) (gui.rs's scene_events): module_core's
+//!   TUT_CHANTERS_BOARD tutorial.
+//!
+//! Not done: the board's Texture (the movie reads no path for it).
 
 use crate::gui::SharedTree;
 use crate::gui_tree::Screen;

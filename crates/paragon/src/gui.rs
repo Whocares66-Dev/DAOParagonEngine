@@ -167,6 +167,7 @@ impl Plugin for GuiPlugin {
                     actions,
                     portrait_talk,
                     screens,
+                    scene_events,
                     book_blur,
                     screen_pause,
                     quit_asked,
@@ -353,6 +354,79 @@ fn screens(tree: Res<SharedTree>, mut nodes: Query<(&MovieNode, &mut Visibility)
         if *visibility != want {
             *visibility = want;
         }
+    }
+}
+
+/// The scenes up in the game, by script.ldf's `GUI_*` id, each with whether it is the inventory as a container's view: the
+/// full-screen screens, the loot panel (the inventory's scene, 8), the death screen (19) and the conversation (4). (The
+/// HUD's scenes and the loading screens are not counted; Paragon has no tactics screen, 23.)
+fn scenes_up(tree: &Tree) -> Vec<(i32, bool)> {
+    if tree.front_end != 2 {
+        return Vec::new();
+    }
+    let id = |s: Screen| match s {
+        Screen::None => -1,
+        Screen::CharacterRecord => 0,
+        Screen::Inventory => 8,
+        Screen::Journal => 9,
+        Screen::Map => 15,
+        Screen::WorldMap => 16,
+        Screen::Options => 17,
+        Screen::MainMenu => 20,
+        Screen::SaveLoad => 21,
+        Screen::Chanters => 22,
+        Screen::PartyPicker => 27,
+        Screen::Store => 32,
+        Screen::LevelUp => 46,
+    };
+    let mut up: Vec<(i32, bool)> = std::iter::once(tree.screen)
+        .chain(tree.pushed.iter().copied())
+        .map(|s| (id(s), false))
+        .filter(|&(i, _)| i >= 0)
+        .collect();
+    if tree.container.is_some() && tree.screen != Screen::Inventory {
+        up.push((8, true));
+    }
+    if tree.game_mode == crate::gui_death::DEAD {
+        up.push((19, false));
+    }
+    if matches!(tree.game_mode, 4 | 5) {
+        up.push((4, false));
+    }
+    up
+}
+
+/// The engine's ShowScene and its hide, told to the scripts: a scene that has come up raises EVENT_TYPE_GUI_OPENED (and the
+/// inventory's, the level-up's and the tactics' their training events; paragon_script::gui_opened), a scene gone lets go of
+/// its shown flag (gui_closed). The rules' `gui_shown` is the one record of what is up as the scripts know it.
+fn scene_events(
+    tree: Res<SharedTree>,
+    mut world: ResMut<ScriptWorld>,
+    install: Res<Install>,
+    mut cache: ResMut<crate::scripting::ScriptCache>,
+    talks: Res<Talks>,
+) {
+    let up = scenes_up(&tree.0.lock().unwrap());
+    let gone: Vec<i32> = world
+        .0
+        .interface
+        .gui_shown
+        .iter()
+        .copied()
+        .filter(|s| !up.iter().any(|&(u, _)| u == *s))
+        .collect();
+    for scene in gone {
+        paragon_script::gui_closed(&mut world.0, scene);
+        debug!("gui: scene {scene} hidden");
+    }
+    for (scene, container) in up {
+        if world.0.interface.gui_shown.contains(&scene) {
+            continue;
+        }
+        crate::scripting::with_functions(&mut world, &install.0, &mut cache, Some(&talks), |f| {
+            paragon_script::gui_opened(f, scene, container)
+        });
+        info!("gui: scene {scene} shown (GUI_OPENED)");
     }
 }
 
