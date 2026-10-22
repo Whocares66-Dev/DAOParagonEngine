@@ -246,9 +246,12 @@ pub struct CreatureData {
     /// Its attack target (the combat data's +4, what `GetAttackTarget` reads, 0x00655000): written when an attack command
     /// begins (the start, 0x00742FD0: the command's target, once it names an object; DAOLib
     /// dev/script_commands/commands.md) and put back to none on leaving combat (`CCCreature::SetCombatState`'s leave,
-    /// 0x006ABBF0: DAOLib dev/ANIMATION.md, inferred as the target). Nothing else clears it that has been read: it stays
-    /// through the attack's end, so an enemy between two swings still has its target (the AI's "being attacked by a
-    /// melee attack" condition reads it).
+    /// 0x006ABBF0: DAOLib dev/ANIMATION.md). `GetAttackTarget` reads it at 0x00655063 (`[[creature+0xC60]+4]`). Written
+    /// at UseAbility's start (0x00744204: `World::ability_target_written`); cleared by the combat record's method
+    /// (0x007C3490, called from the creature's update; `[this+4] = -1` at 0x007C34B2 when the target is gone or dead:
+    /// `World::validate_attack_targets`) and at UseAbility's end (0x00746D32: `World::ability_target_ended`). Nothing
+    /// clears it at an attack's end: it stays through it, so an enemy between two swings still has its target (the AI's
+    /// "being attacked by a melee attack" condition reads it).
     pub attack_target: Option<u32>,
     /// Its threat table: each enemy, its stored threat (the entry's +4, the scripts') and its proximity term (+8, the
     /// engine's, `decay_threat`), the most hated (stored plus proximity) first (the AI's
@@ -446,49 +449,67 @@ impl Functions<'_> {
         self.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature)
     }
 
-    /// Whether a creature could take an ability, as `CCCreatureStats` 0x0071BEF0 answers
-    /// IsAbilityAvailable (DAOLib dev/script_commands/stats.md): the ability has an abi_base row;
-    /// the creature's level (property 15) is at least its PrereqLevel; it has the PrereqAbility,
-    /// where one is named; the PrereqAttribute's total is at least the PrereqAttValue, where one
-    /// is named (the record's fields named by the load order, inferred). Whether it has the
-    /// ability already is not asked. Not made: the talents of a combat-training GUI type
-    /// (guitypes' CombatTraining) against the rank in it, the record's column for that (+0x1F8)
-    /// not being found; and the exe's 0 for a creature with no interface ability holder
-    /// (stats+0x1B4, inferred: those outside the party's ability GUI). With no tables at hand
-    /// there is no row, so FALSE.
+    /// Whether a creature could take an ability, as `CCCreatureStats` 0x0071BEF0 answers IsAbilityAvailable (DAOLib
+    /// dev/script_commands/stats.md, "What 0x0071BEF0 reads"). It reads the GUI ability record found by `GuiAbilityRecords::Find` 0x0062C730 (null:
+    /// FALSE), not an abi_base row: +0x168 PrereqAbility (non-zero: the creature has it), +0x178 PrereqLevel (the level,
+    /// property 15, at least), +0x188 PrereqAttribute (non-zero: its total at least +0x198 PrereqAttValue); the columns
+    /// behind +0x178, +0x188 and +0x198 are by the load order [I]; +0x168 is PrereqAbility [C]. And the combat-training test
+    /// (0x0071BFA9-0x0071C057): when AbilityType (hash 0xE1A8F4EA) is 1 and the GUIType's guitypes row (table 111) has
+    /// CombatTraining, the record's +0x1F8 must be at most the rank (skill 100103 gives 4, 100102 3, 100101 2, 100100 1, else
+    /// 0). +0x1F8 is the PrereqAbility tree's depth [C] (DAOLib dev/CHARGEN.md "The trees": 0x0062DB40 writes it at
+    /// 0x0062DC4D..54; the depth adds 1 unless the row's GUIType (+0x1B8) is 12, 0x0062DC64, recursing into the children at
+    /// 0x0062DCAC; 0x0062E050 starts each AbilityType tree at depth 1, so a root is 1 and the next 2). Whether it has the
+    /// ability already is
+    /// not asked. The exe's 0 for a creature with no stats+0x1B4 (the party's data, made lazily by `CCCreatureStats::EnsurePartyData` 0x0071CCD0 and tested by
+    /// the command's stats getter `CCCreature::GetStats` 0x0069FE20, not by 0x0071BEF0) is not kept: Paragon makes no such record. With no tables
+    /// at hand there is no row, so FALSE.
     pub(crate) fn ability_available(&mut self, o: u32, ability: i32) -> bool {
         let Some(d) = self.data else { return false };
         let column = |c: &str| d.m2da_int(1, c, ability, "");
-        if column("AbilityType").is_none() {
+        let Some(kind) = column("AbilityType") else {
             return false;
-        }
+        };
         let level = self.property(o, 15, TOTAL).unwrap_or(0.0);
         if level < column("PrereqLevel").unwrap_or(0) as f32 {
             return false;
         }
+        let has = |w: &World, id: i32| w.get(o).is_some_and(|c| c.abilities.contains(&id));
         let needs = column("PrereqAbility").unwrap_or(0);
-        if needs != 0 && !self.world.get(o).is_some_and(|c| c.abilities.contains(&needs)) {
+        if needs != 0 && !has(self.world, needs) {
             return false;
         }
         let attribute = column("PrereqAttribute").unwrap_or(0);
-        attribute == 0
-            || self.property(o, attribute, TOTAL).unwrap_or(0.0) >= column("PrereqAttValue").unwrap_or(0) as f32
+        if attribute != 0
+            && self.property(o, attribute, TOTAL).unwrap_or(0.0) < column("PrereqAttValue").unwrap_or(0) as f32
+        {
+            return false;
+        }
+        if kind == 1 {
+            let gui = column("GUIType").unwrap_or(0);
+            if d.m2da_int(111, "CombatTraining", gui, "").unwrap_or(0) != 0 {
+                let rank = (0..4).find(|i| has(self.world, 100_103 - i)).map_or(0, |i| 4 - i);
+                if ability_depth(d, ability) > rank {
+                    return false;
+                }
+            }
+        }
+        true
     }
 
-    /// Whether a creature meets an ability's use conditions, as `CCCreatureStats` 0x0071C310
-    /// tests them for CanUseConditionedAbility (DAOLib dev/script_commands/abilities.md): those of
-    /// abi_base's Conditions also in `asked`; none, TRUE. The weapon bits (melee 0x1, shield 0x2,
-    /// ranged 0x4, dual weapons 0x40, two-handed 0x80) by the active set's main and off hand
-    /// items' bitm_base Type (the item's class, +0x6E0, inferred to be it: 2 melee, 3 shield, 6
-    /// ranged): ranged a ranged main hand, deciding alone; melee a melee weapon in either hand or
-    /// an empty main hand; shield one in the off hand; dual a melee weapon in each; two-handed a
-    /// two-handed melee weapon, failing at once. The bits each overwrite one flag, so the last
-    /// tested decides (the order taken is the bits', inferred: melee and shield give shield's
-    /// answer, as read). The class bits (warrior 0x800, mage 0x200, rogue 0x400), when any is
-    /// asked, need CurrentClass's (property 27) bit, another class passing. The mode bit (0x10)
-    /// needs Condition_Mode's modal ability on (inferred: 0x0066DD60 not read). Not made: the
-    /// appearance group (0x100, Condition_AppGroup against 0x0071A210's group, not read), which
-    /// passes; behind the target (0x8) the exe does not test either (the scripts do).
+    /// Whether a creature meets an ability's use conditions, as `ScriptBackend::ForScript_CanUseConditionedAbility` 0x0071C310 tests them for
+    /// CanUseConditionedAbility (DAOLib dev/script_commands/abilities.md): those of abi_base's Conditions also in `asked`;
+    /// none, TRUE. The weapon bits (melee 0x1, shield 0x2, ranged 0x4, dual weapons 0x40, two-handed 0x80) by the active
+    /// set's main and off hand items' class (bitm_base `Type`, +0x6E0, ITEMS.md:517: 2 melee, 3 shield, 6 ranged; two-handed
+    /// is `EquippableSlots == 1`, 0x00A664C0): ranged a ranged main hand, deciding alone; melee a melee weapon in either hand
+    /// or an empty main hand; shield one in the off hand; dual a melee weapon in each; two-handed a two-handed melee weapon,
+    /// failing at once. The bits each overwrite one flag, so the last tested decides (melee and shield give shield's answer,
+    /// as read; the order is the bits', abilities.md:8). The class bits (warrior 0x800, mage 0x200, rogue 0x400), when any
+    /// is asked, need CurrentClass's (property 27) bit, another class passing. The mode bit (0x10): Condition_Mode, when
+    /// non-zero, must be in the creature's active modal abilities (the +0xF8 vector, `CCCreatureStats::HasActiveModalAbility` 0x0066DD60 called at
+    /// 0x0071C5F2; reason 0x4BE85). The appearance-group bit (0x100): Condition_AppGroup & the appearance row's group
+    /// (`CCCreatureAppearance::GetRestrictionGroup` 0x0071A210, row +0x9C) must be non-zero, else reason 0x5D8BE; the columns are apr_base's AppearanceRestrictionGroup
+    /// and abi_base's Condition_AppGroup by name [I: hash 0xC7E5BB24 and the row offset are not matched to them]. Behind the
+    /// target (0x8) the exe does not test either (the scripts do).
     fn conditions_met(&mut self, o: u32, ability: i32, asked: i32) -> bool {
         let column = |f: &Self, c: &str| f.data.and_then(|d| d.m2da_int(1, c, ability, "")).unwrap_or(0);
         let mask = column(self, "Conditions") & asked;
@@ -532,6 +553,19 @@ impl Functions<'_> {
                 _ => 0,
             };
             if needs != 0 && mask & needs == 0 {
+                return false;
+            }
+        }
+        if mask & 0x100 != 0 {
+            let group = self
+                .world
+                .get(o)
+                .and_then(|c| {
+                    self.data
+                        .and_then(|d| d.m2da_int(2, "AppearanceRestrictionGroup", c.appearance, ""))
+                })
+                .unwrap_or(0);
+            if column(self, "Condition_AppGroup") & group == 0 {
                 return false;
             }
         }
@@ -788,9 +822,11 @@ impl Functions<'_> {
                 m.push(Value::Int(yes.into()));
             }
             166 => {
-                // Perceived if alive, not itself, in its area and within the visual radius; one
-                // newly perceived is announced with EVENT_TYPE_PERCEPTION_APPEAR, as the update
-                // announces it (inferred: the engine's TriggerPerception is not read).
+                // Perceived if alive, not itself, in its area and within the visual radius (`CCCreature::CanPerceive` 0x006A2BB0); then
+                // 0x006B32A0 -> `CCCreature::AddPerceived` 0x006B3240 always raises EVENT_TYPE_PERCEPTION_APPEAR (`CCCreature::SendPerceptionAppear` 0x006AFCF0) but puts the other
+                // in the perceived set (+0xC18) only if it is not a stealthed hostile (CCCreature::IsStealthedHostileTo,
+                // 0x006A44D0): perception::trigger. The command answers 1 either way (DAOLib dev/COMBAT.md,
+                // dev/script_commands/get_nearest.md).
                 let a = m.pop_object()?;
                 let b = m.pop_object()?;
                 let seen = match (self.world.get(a), self.world.get(b)) {
@@ -807,7 +843,7 @@ impl Functions<'_> {
                     _ => false,
                 };
                 if seen {
-                    crate::perception::appear(self.world, a, b);
+                    crate::perception::trigger(self.world, a, b);
                 }
                 m.push(Value::Int(seen.into()));
             }
@@ -985,8 +1021,8 @@ impl Functions<'_> {
             773 => {
                 // SetNumTactics (0x0066D600, Party.md): a creature's tactics resized to n, those past
                 // it deleted, no clamp; bSendNotification's notice of new slots is the interface's.
-                // The exe takes a negative n unsigned, a resize past memory (inferred: a fault);
-                // here it changes nothing.
+                // A negative n changes nothing: the exe's compare is unsigned (0x007AF31F). What a huge n
+                // does there (a resize past memory) is [I]: not ported.
                 let o = m.pop_object()?;
                 let n = m.pop_int()?;
                 m.pop_int()?;
@@ -1312,9 +1348,27 @@ pub(crate) fn body_bag(world: &World, creature: u32) -> u32 {
         .unwrap_or(OBJECT_INVALID)
 }
 
-/// Whether a creature has anything to loot: money, or a droppable item carried or worn (the
-/// exe's `0x006A90D0`, which counts money and two item lists by a test; that the test is the
-/// droppable flag and the lists the backpack and the equipment is inferred).
+/// The ability tree's depth of an ability, the record's +0x1F8 (0x0062DB40, called by 0x0062E050 with depth 1 for a root): 1 for
+/// a root (PrereqAbility 0), else the PrereqAbility's depth, plus one unless that parent is a GUIType 12 row (0x0062DC64).
+fn ability_depth(d: &dyn crate::game::Data, ability: i32) -> i32 {
+    let mut depth = 1;
+    let mut at = ability;
+    for _ in 0..16 {
+        let parent = d.m2da_int(1, "PrereqAbility", at, "").unwrap_or(0);
+        if parent == 0 {
+            break;
+        }
+        if d.m2da_int(1, "GUIType", parent, "").unwrap_or(0) != 12 {
+            depth += 1;
+        }
+        at = parent;
+    }
+    depth
+}
+
+/// Whether a creature has anything to loot (`CCCreature::HasLootableItems` `0x006A90D0`, DAOLib dev/COMBAT.md, "Loot"): money first (the count at
+/// +0xBF0), then a droppable item (`CCItem::IsDroppableByte` `0x006A4440`, item +0x4B0) in the equipment (+0xBE0), then one in the inventory
+/// (+0xBF0).
 pub(crate) fn has_loot(world: &World, o: &crate::world::Object) -> bool {
     let purse = world.get(world.pack_of(o.id));
     purse.is_some_and(|p| p.state.get("money").is_some_and(|&m| m > 0))
@@ -1454,6 +1508,14 @@ pub(crate) mod tests {
 
     impl crate::game::Data for AbilityRows {
         fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            // guitypes' CombatTraining: GUIType 20 has it. apr_base's AppearanceRestrictionGroup by row.
+            match (table, column, row) {
+                (111, "CombatTraining", 20) => return Some(1),
+                (111, "CombatTraining", _) => return Some(0),
+                (2, "AppearanceRestrictionGroup", 5) => return Some(2),
+                (2, "AppearanceRestrictionGroup", _) => return Some(0),
+                _ => {}
+            }
             if table != 1 {
                 return None;
             }
@@ -1473,6 +1535,13 @@ pub(crate) mod tests {
                     ("Conditions", 0xA00),
                 ],
                 102 => &[("AbilityType", 4), ("Conditions", 0x10), ("Condition_Mode", 200)],
+                // A combat-training chain: 110 the first rank (depth 0), 111 under it (1), 112 under that (2).
+                110 => &[("AbilityType", 1), ("GUIType", 20)],
+                111 => &[("AbilityType", 1), ("GUIType", 20), ("PrereqAbility", 110)],
+                112 => &[("AbilityType", 1), ("GUIType", 20), ("PrereqAbility", 111)],
+                // A talent of another GUI type with the same depth is not asked for a rank.
+                113 => &[("AbilityType", 1), ("GUIType", 5), ("PrereqAbility", 110)],
+                114 => &[("AbilityType", 2), ("Conditions", 0x100), ("Condition_AppGroup", 2)],
                 _ => return None,
             };
             Some(cells.iter().find(|c| c.0 == column).map_or(0, |c| c.1))
@@ -1545,6 +1614,27 @@ pub(crate) mod tests {
         w.get_mut(c).unwrap().creature.modal.insert(200);
         assert_eq!(can(&mut w, 102, -1), [I(1)]);
         assert_eq!(call_abi(&mut w, 819, &[O(OBJECT_INVALID), I(103), I(-1)]), [I(0)]);
+        // The combat-training rank: skills 100100 to 100103 give 1 to 4; a talent of depth d (a root 1) needs a rank of at least d.
+        let mut w2 = World::default();
+        let t = creature(&mut w2);
+        let avail = |w: &mut World, ability| call_abi(w, 610, &[O(t), I(ability)]);
+        assert_eq!(avail(&mut w2, 110), [I(0)], "a root is depth 1: rank 0 is too low");
+        assert_eq!(avail(&mut w2, 113), [I(0)], "its prerequisite 110 is not had");
+        w2.get_mut(t).unwrap().abilities.extend([110, 111]);
+        assert_eq!(avail(&mut w2, 113), [I(1)], "no combat training in its GUI type");
+        w2.get_mut(t).unwrap().abilities.insert(100_100);
+        assert_eq!(avail(&mut w2, 110), [I(1)], "rank 1");
+        assert_eq!(avail(&mut w2, 111), [I(0)], "depth 2 with rank 1");
+        w2.get_mut(t).unwrap().abilities.insert(100_101);
+        assert_eq!(avail(&mut w2, 111), [I(1)], "rank 2");
+        assert_eq!(avail(&mut w2, 112), [I(0)], "depth 3 with rank 2");
+        w2.get_mut(t).unwrap().abilities.insert(100_102);
+        assert_eq!(avail(&mut w2, 112), [I(1)], "rank 3");
+        // The appearance group (0x100): Condition_AppGroup & the appearance row's group, non-zero.
+        let group = |w: &mut World| call_abi(w, 819, &[O(t), I(114), I(0x100)]);
+        assert_eq!(group(&mut w2), [I(0)], "row 0: group 0");
+        w2.get_mut(t).unwrap().appearance = 5;
+        assert_eq!(group(&mut w2), [I(1)], "row 5: group 2");
         // RemoveAbility: an item ability and one with no row are kept.
         for a in [102, 103, 101] {
             call_abi(&mut w, 254, &[O(c), I(a)]);

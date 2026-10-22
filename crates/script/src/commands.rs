@@ -446,7 +446,8 @@ impl World {
         }
     }
 
-    /// CCCreature::Update's check (0x007C3490, from 0x006BE7FF): a target that is gone or dead is put back to none.
+    /// The combat record's method (0x007C3490, called from `CCCreature::Update` at 0x006BE7FF; it writes [this+4] = -1 at
+    /// 0x007C34B2): a target that is gone or dead is put back to none.
     pub fn validate_attack_targets(&mut self) {
         let stale: Vec<u32> = self
             .ids()

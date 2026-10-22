@@ -291,6 +291,32 @@ pub(crate) fn ring_geoms(f: &Functions<'_>, target: u32) -> Vec<Geom> {
         .collect()
 }
 
+/// A creature's slot 29 point as asked with `from` (`CCCreature` slot 29, `CCCreature::GetStrikePoint` `0x006A4EA0`, DAOLib dev/TURN_BASED.md): its
+/// position, overridden by the centre of the first ring in the order of `|from - centre| - radius` (`MeleeRings::NearestUsableRing` `0x007CC1A0`, the sort
+/// `0x007CBCA0`, as [`melee_ring_spot`]'s) whose disabled arc is under 360 (`MeleeRing::ArcLength` `0x007CAD50`, as `0x007CC2B0`'s); the position
+/// where none is usable. One source with the rings the approach claims.
+pub fn striking_point(f: &Functions<'_>, target: u32, from: [f32; 3]) -> [f32; 3] {
+    let Some(t) = f.world.get(target) else {
+        return from;
+    };
+    let mut best: Option<(f32, [f32; 3])> = None;
+    for g in ring_geoms(f, target) {
+        let mut span = g.data.end - g.data.start;
+        if span < 0.0 {
+            span += 360.0;
+        }
+        if span >= 360.0 {
+            continue;
+        }
+        let d = (0..3).map(|k| (from[k] - g.centre[k]).powi(2)).sum::<f32>().sqrt() - g.radius;
+        // The sort is stable: the first of equal keys, the lower ring, wins.
+        if best.is_none_or(|(b, _)| d < b) {
+            best = Some((d, g.centre));
+        }
+    }
+    best.map_or(t.position, |(_, centre)| centre)
+}
+
 /// The places a ring's disabled arc closes (`0x007CB240`), the facing `face` a bearing: ceil(span / 9) from
 /// floor(wrap360(Start + F) / 9), span = End - Start (+ 360 if negative); none where the span is 360 or more
 /// (`0x007CC2B0` is false at once: the ring is not used).

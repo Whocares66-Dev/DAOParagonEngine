@@ -133,9 +133,9 @@ pub fn per_space_of(data: Option<&dyn crate::game::Data>, appearance: i32) -> f3
         .unwrap_or(DEFAULT_PER_SPACE)
 }
 
-/// The distance between centres a melee attack strikes from: both personal spaces and 1.2 m.
+/// The distance between centres a melee attack strikes from: both personal spaces (a non-creature's 0.0) and 1.2 m.
 pub fn reach(f: &Functions<'_>, attacker: u32, target: u32) -> f32 {
-    per_space(f, attacker) + per_space(f, target) + MELEE_REACH
+    per_space(f, attacker) + space_of_target(f, target) + MELEE_REACH
 }
 
 /// The range a creature's attack shoots from, where its main hand holds a ranged weapon (a staff, a bow or a
@@ -147,19 +147,16 @@ pub fn ranged_range(f: &Functions<'_>, attacker: u32) -> Option<f32> {
 
 /// Whether a ranged attacker stands within its range of the target: the distance on the ground (x and y) at most
 /// the weapon's `range` and at least both personal spaces (the approach's arrival, `0x007AA200`: the spaces are a
-/// least distance, not added to the range). A target that is not a creature has no space of its own (inferred:
-/// `PersonalSpaces` is read in apr_base by appearance, which only a creature has). Line of sight, which the exe also
+/// least distance, not added to the range). A target that is not a creature has no space of its own: `PersonalSpaces`
+/// `CCObject::PersonalSpaces` (`0x00695320`) is the plain sum of the two objects' slot 39, and `CCObject`'s slot 39 is `0x0083A430` (`fldz`: 0.0), which
+/// items, triggers and placeables inherit; only `CCCreature::PersonalSpace` (`0x006A21A0`) reads apr_base (DAOLib dev/TURN_BASED.md,
+/// "PersonalSpaces(a, b)"). Line of sight, which the exe also
 /// asks (`0x0067C750`), is not asked here: the host's.
 pub fn in_ranged_reach(f: &Functions<'_>, attacker: u32, target: u32, range: f32) -> bool {
     let (Some(a), Some(t)) = (f.world.get(attacker), f.world.get(target)) else {
         return false;
     };
-    let spaces = per_space(f, attacker)
-        + if t.kind == crate::world::ObjectType::Creature {
-            per_space(f, target)
-        } else {
-            0.0
-        };
+    let spaces = per_space(f, attacker) + space_of_target(f, target);
     let d = (a.position[0] - t.position[0]).hypot(a.position[1] - t.position[1]);
     (spaces..=range).contains(&d)
 }
@@ -199,16 +196,16 @@ pub fn ability_projectile(f: &Functions<'_>, caster: u32, ability: &crate::abili
 
 /// Both personal spaces, the least distance of a ranged approach (a target that is not a creature has none).
 pub fn ranged_spaces(f: &Functions<'_>, attacker: u32, target: u32) -> f32 {
-    per_space(f, attacker)
-        + if f
-            .world
-            .get(target)
-            .is_some_and(|t| t.kind == crate::world::ObjectType::Creature)
-        {
-            per_space(f, target)
-        } else {
-            0.0
-        }
+    per_space(f, attacker) + space_of_target(f, target)
+}
+
+/// An object's slot 39 as `CCObject::PersonalSpaces` (`0x00695320`) sums it: a creature's `PerSpace`, 0.0 for any other object
+/// (`CCObject` slot 39 = `0x0083A430`, `fldz`, which items, triggers and placeables inherit; DAOLib dev/TURN_BASED.md).
+fn space_of_target(f: &Functions<'_>, object: u32) -> f32 {
+    match f.world.get(object) {
+        Some(o) if o.kind == crate::world::ObjectType::Creature => per_space(f, object),
+        _ => 0.0,
+    }
 }
 
 /// What a ranged approach does on an update that finds the walker within its stop distance `stop` but without a
@@ -237,10 +234,13 @@ pub fn ranged_arrival(within: bool, sight: bool, stop: f32, spaces: f32, cut: f3
 /// How much farther than melee reach a blow or a use strikes (the double at `0x00ADE218`).
 pub const STRIKING_EXTRA: f32 = 1.0;
 
-/// `InStrikingReach` (`0x006A3DC0`, ID 14500; DAOLib `Addresses.h`), the swing's and the use's test:
-/// true unless the target is a creature; else the distance in x and y from the attacker to the
-/// target's slot 29 point (taken as its position: inferred) is at most both personal spaces + 1.2 +
-/// 1.0. That is 1 m more lenient than `InMeleeReach`'s centres, which the approach arrives by.
+/// `CCCreature::InStrikingReach` (`0x006A3DC0`, ID 14500; DAOLib `Addresses.h`), the swing's and the use's test: true unless the
+/// target is a creature (its type byte is 6); else the distance in x and y from the attacker's position to the target's
+/// slot 29 point is at most both personal spaces + 1.2 + 1.0. Slot 29 of `CCCreature` (`CCCreature::GetStrikePoint`, `0x006A4EA0`) is the creature's
+/// position overridden by the centre of the nearest usable melee ring (`MeleeRings::NearestUsableRing`, `0x007CC1A0`; [`crate::melee_ring::striking_point`]),
+/// which for an offset 0 (the humans) is the position and for a wolf is 0.4 m along its facing (DAOLib dev/TURN_BASED.md,
+/// "Slot 29 (vtable +0x74) is not the position for a creature"). That is 1 m more lenient than `InMeleeReach`'s
+/// centres, which the approach arrives by.
 pub fn in_striking_reach(f: &Functions<'_>, attacker: u32, target: u32) -> bool {
     let (Some(a), Some(t)) = (f.world.get(attacker), f.world.get(target)) else {
         return false;
@@ -248,23 +248,41 @@ pub fn in_striking_reach(f: &Functions<'_>, attacker: u32, target: u32) -> bool 
     if t.kind != crate::world::ObjectType::Creature {
         return true;
     }
-    let d = (a.position[0] - t.position[0]).hypot(a.position[1] - t.position[1]);
+    let point = crate::melee_ring::striking_point(f, target, a.position);
+    let d = (a.position[0] - point[0]).hypot(a.position[1] - point[1]);
     d <= reach(f, attacker, target) + STRIKING_EXTRA
 }
 
-/// The swing's resolution, as `CSSubActionHandler::Swing` (`0x007A87C0`) asks for it: −7 for a
-/// target gone or dead; else `COMMAND_PENDING` run at once on the attacker's script and the
+/// The bit of `GetEffectsFlags` (`0x00A64740`) that the swing's first run tests on the attacker (`& 4`, 0x007A8832). Which
+/// `EFFECT_FLAG_*` it is is not read [I].
+pub const FLAG_SWING_DISABLED: i32 = 4;
+
+/// The most elevation, in degrees, between attacker and target a swing strikes across (the double 60.0 at `0x00B03BF8`,
+/// the angle `Vector::Elevation` `0x004EE5A0`, 0x007A88FE).
+const MOST_ELEVATION: f32 = 60.0;
+
+/// The swing's resolution, as `CSSubActionHandler::Swing` (`0x007A87C0`) asks for it (DAOLib dev/COMBAT.md, "The swing"):
+/// the first run's failures, none of which waits, in the exe's order: −1 for an attacker that is dead (slot 0x1D0,
+/// 0x007A8820), −8 for the attacker's flags (`0x00A64740` & 4, 0x007A8832), −7 for the target gone or dead (0x007A8BF8), −1
+/// out of striking reach (`InStrikingReach`, 0x007A88A9, to 0x007A8965 `or eax, -1`), more than 60 degrees of elevation
+/// (0x007A88FE) or out of line of sight (`Combat::LineOfSight` 0x0067C750, 0x007A8913); else `COMMAND_PENDING` run at once on the attacker's script and the
 /// results it left read back. The swing goes on with at least one hand's result set and neither a
 /// deathblow; with none set it fails (−1). A deathblow answers −2 (cleared): the scripts have put
 /// `CommandDeathBlow` in front, which clears the attack. A ranged attacker's shot is not the swing: its step
 /// (sub-action 2, `0x007A6490`) sends COMMAND_PENDING with no striking-reach test (`ranged`).
 pub fn attack_pending(f: &mut Functions<'_>, attacker: u32, target: u32, ranged: bool) -> Result<Swing, i32> {
+    if !ranged {
+        if f.world.get(attacker).is_none() || f.world.creature_dead(attacker) {
+            return Err(FAILED);
+        }
+        if crate::effects::effects_flags(f.world, f.data, attacker) & FLAG_SWING_DISABLED != 0 {
+            return Err(crate::ability::DISABLED);
+        }
+    }
     if f.world.get(target).is_none() || f.world.creature_dead(target) {
         return Err(TARGET_DESTROYED);
     }
-    // The attacker's InStrikingReach (the swing's first-run test, in order after the target's
-    // being found); the status it fails with is not read: -1 (inferred).
-    if !ranged && !in_striking_reach(f, attacker, target) {
+    if !ranged && !swing_may_strike(f, attacker, target) {
         return Err(FAILED);
     }
     let Some(o) = f.world.get_mut(attacker) else {
@@ -295,6 +313,31 @@ pub fn attack_pending(f: &mut Functions<'_>, attacker: u32, target: u32, ranged:
         return Err(FAILED);
     }
     Ok(swing)
+}
+
+/// The swing's first-run tests after the target is found: striking reach, then the elevation (at most 60 degrees from the
+/// attacker's position to the target's slot 29 point; the angle's arithmetic is [I]), then the line of sight eye to eye
+/// (`Data::line_of_sight`, `CCArea::LineOfSight` 0x0067C3F0; seen where the host has no collision).
+fn swing_may_strike(f: &Functions<'_>, attacker: u32, target: u32) -> bool {
+    if !in_striking_reach(f, attacker, target) {
+        return false;
+    }
+    let (Some(a), Some(t)) = (f.world.get(attacker), f.world.get(target)) else {
+        return false;
+    };
+    let point = if t.kind == crate::world::ObjectType::Creature {
+        crate::melee_ring::striking_point(f, target, a.position)
+    } else {
+        t.position
+    };
+    let flat = (point[0] - a.position[0]).hypot(point[1] - a.position[1]);
+    if (point[2] - a.position[2]).abs().atan2(flat).to_degrees() > MOST_ELEVATION {
+        return false;
+    }
+    let eye = |p: [f32; 3]| [p[0], p[1], p[2] + crate::perception::EYE_HEIGHT];
+    f.data
+        .and_then(|d| d.line_of_sight(eye(a.position), eye(t.position)))
+        .unwrap_or(true)
 }
 
 /// The swing's impact (the exe's `0x006A6080`): `EVENT_TYPE_ATTACK_IMPACT` queued, due now, for
@@ -762,6 +805,113 @@ mod tests {
         assert!(!crate::melee_ring::in_melee_reach(&f, attacker, target, [2.0, 0.0]));
         world.get_mut(target).unwrap().position = [3.0, 0.0, 0.0];
         assert!(!in_striking_reach(&Functions::new(&mut world), attacker, target));
+    }
+
+    /// apr_base row 9 a wolf: PerSpace 0.45 and MeleeRingOffset 0.4 (the other rows 0.35 and 0).
+    struct Wolves;
+
+    impl crate::game::Data for Wolves {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+            match (table, column, row) {
+                (TABLE_APPEARANCE, "PerSpace", 9) => Some(0.45),
+                (TABLE_APPEARANCE, "MeleeRingOffset", 9) => Some(0.4),
+                _ => None,
+            }
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// InStrikingReach measures to the target's slot 29 point (`CCCreature::GetStrikePoint`, 0x006A4EA0): the centre of its nearest usable melee ring,
+    /// a wolf's 0.4 m along its facing. Reach 0.35 + 0.45 + 1.2 + 1.0 = 3.0.
+    #[test]
+    fn striking_reach_is_to_the_rings_centre() {
+        let (mut world, _, attacker, target) = fight(1, 0);
+        world.get_mut(target).unwrap().appearance = 9;
+        world.get_mut(target).unwrap().position = [3.2, 0.0, 0.0];
+        let mut reaches = |facing: f32| {
+            world.get_mut(target).unwrap().facing = facing;
+            let mut f = Functions::new(&mut world);
+            f.data = Some(&Wolves);
+            in_striking_reach(&f, attacker, target)
+        };
+        // Facing 90 degrees the centre is 0.4 toward the attacker (-x): 2.8 away; facing 270, 3.6.
+        assert!(reaches(90.0));
+        assert!(!reaches(270.0));
+        // A disabled whole circle (360 degrees) is not used: the position, 3.2, is out.
+        struct Closed;
+        impl crate::game::Data for Closed {
+            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+                None
+            }
+            fn m2da_float(&self, table: i32, column: &str, row: i32, c: &str) -> Option<f32> {
+                match column {
+                    "MeleeRingDisabledEnd" => Some(360.0),
+                    _ => Wolves.m2da_float(table, column, row, c),
+                }
+            }
+            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+                None
+            }
+        }
+        world.get_mut(target).unwrap().facing = 90.0;
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&Closed);
+        assert!(!in_striking_reach(&f, attacker, target));
+        // A target that is not a creature has a space of 0.0 (CCObject slot 39, 0x0083A430), and is always in reach.
+        let area = f.world.get(attacker).unwrap().area;
+        let door = f.world.add(ObjectType::Placeable, "d", "d", area, [9.0, 0.0, 0.0]);
+        assert!(in_striking_reach(&f, attacker, door));
+        assert!((reach(&f, attacker, door) - 1.55).abs() < 1e-6);
+    }
+
+    /// The swing's first-run failures (0x007A87C0) answer -1 at once, before the scripts run: a dead attacker, a target
+    /// out of striking reach, more than 60 degrees of elevation, no line of sight; a dead target is -7 first.
+    #[test]
+    fn the_swings_first_run_fails_at_once() {
+        struct Sight(bool);
+        impl crate::game::Data for Sight {
+            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+                None
+            }
+            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+                None
+            }
+            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+                None
+            }
+            fn line_of_sight(&self, _: [f32; 3], _: [f32; 3]) -> Option<bool> {
+                Some(self.0)
+            }
+        }
+        let run = |world: &mut World, scripts: &mut Table, sight: bool, attacker, target| {
+            let mut f = Functions::new(world);
+            f.scripts = Some(scripts);
+            let data = Sight(sight);
+            f.data = Some(&data);
+            attack_pending(&mut f, attacker, target, false)
+        };
+        let (mut world, mut scripts, attacker, target) = fight(1, 0);
+        assert!(run(&mut world, &mut scripts, true, attacker, target).is_ok());
+        assert_eq!(run(&mut world, &mut scripts, false, attacker, target), Err(FAILED));
+        world.get_mut(target).unwrap().position = [2.0, 0.0, 10.0];
+        assert_eq!(run(&mut world, &mut scripts, true, attacker, target), Err(FAILED));
+        world.get_mut(target).unwrap().position = [2.0, 0.0, 1.0];
+        assert!(run(&mut world, &mut scripts, true, attacker, target).is_ok());
+        world.get_mut(target).unwrap().position = [30.0, 0.0, 0.0];
+        assert_eq!(run(&mut world, &mut scripts, true, attacker, target), Err(FAILED));
+        world.set_dead_for_test(target, true);
+        assert_eq!(
+            run(&mut world, &mut scripts, true, attacker, target),
+            Err(TARGET_DESTROYED)
+        );
+        world.set_dead_for_test(target, false);
+        world.set_dead_for_test(attacker, true);
+        assert_eq!(run(&mut world, &mut scripts, true, attacker, target), Err(FAILED));
     }
 
     #[test]

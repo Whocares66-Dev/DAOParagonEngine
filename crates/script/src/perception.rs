@@ -331,6 +331,23 @@ pub(crate) fn appear(world: &mut World, perceiver: u32, other: u32) {
     );
 }
 
+/// `TriggerPerception`'s add (`0x006B32A0` to `CCCreature::AddPerceived` `0x006B3240`): `EVENT_TYPE_PERCEPTION_APPEAR` is always raised
+/// (`CCCreature::SendPerceptionAppear` `0x006AFCF0`), but `other` is put in `perceiver`'s perceived set (+0xC18) only when it is not a stealthed hostile
+/// (`CCCreature::IsStealthedHostileTo`, `0x006A44D0`: the stealth flag +0x7F0 of the other, the perceiver hostile to it;
+/// DAOLib dev/COMBAT.md, "Perception"). Nothing for one already in the set (`0x006B32A0` answers 0 then).
+pub(crate) fn trigger(world: &mut World, perceiver: u32, other: u32) {
+    if !(stealthed(world, other) && hostile_to(world, perceiver, other)) {
+        return appear(world, perceiver, other);
+    }
+    if world
+        .get(perceiver)
+        .is_none_or(|o| o.creature.perceived.contains(&other))
+    {
+        return;
+    }
+    send(world, APPEAR, perceiver, other, vec![1, 1, 0, 0]);
+}
+
 /// One perception update for every creature in the world, active and alive, in the order of their
 /// ids. The engine updates each in its own `CCCreature::Update`, every frame while the game mode
 /// is explore or combat, never in another (read): the host calls this each frame, and it does
@@ -835,6 +852,24 @@ mod tests {
         // Kept to 60 m by the update.
         perceive(&mut w, SEE);
         assert!(events(&mut w).is_empty());
+    }
+
+    /// TriggerPerception's add (0x006B3240): APPEAR is raised for a stealthed hostile, which is not put in the set.
+    #[test]
+    fn trigger_perception_raises_appear_but_keeps_a_stealthed_hostile_out_of_the_set() {
+        let (mut w, _, me, foe) = setup(1, [40.0, 0.0, 0.0]);
+        w.get_mut(foe).unwrap().state.insert("stealth", 1);
+        assert_eq!(call(&mut w, me, 166, &[O(me), O(foe)]), [I(1)]);
+        assert_eq!(events(&mut w), [(me, APPEAR, foe, vec![1, 1, 0, 0])]);
+        assert!(!perceives(&w, me, foe));
+        // Again: not in the set, so raised again.
+        assert_eq!(call(&mut w, me, 166, &[O(me), O(foe)]), [I(1)]);
+        assert_eq!(events(&mut w).len(), 1);
+        // A stealthed friend is put in the set.
+        let (mut w, _, me, friend) = setup(0, [40.0, 0.0, 0.0]);
+        w.get_mut(friend).unwrap().state.insert("stealth", 1);
+        call(&mut w, me, 166, &[O(me), O(friend)]);
+        assert!(perceives(&w, me, friend));
     }
 
     /// Scripts by name, from a table.
