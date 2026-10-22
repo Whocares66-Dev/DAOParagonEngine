@@ -147,6 +147,8 @@ pub struct Interface {
     /// The message boxes scripts asked for (ShowPopup), in order, until the host shows them: one at a time, a box asked for
     /// in a conversation held until it ends (DAOLib src/dao/Gui.cpp, seen in play).
     pub popups: Vec<Popup>,
+    /// ShowPartyPickerGUI asked for the party picker (GameModePartyPicker), until the host opens it.
+    pub party_picker_asked: bool,
 }
 
 impl Default for Interface {
@@ -182,6 +184,7 @@ impl Default for Interface {
             game_difficulty: 1,
             start_chargen: None,
             popups: Vec::new(),
+            party_picker_asked: false,
         }
     }
 }
@@ -239,7 +242,6 @@ const NOTHING_YET: &[(u16, u8)] = &[
 /// GUIs a script opens, by number, argument count and name: their arguments taken and the GUI
 /// named in the log, none being shown.
 const GUIS: &[(u16, u8, &str)] = &[
-    (794, 0, "party picker"),            // ShowPartyPickerGUI
     (410, 3, "inventory"),               // OpenInventory
     (779, 1, "chanter's board"),         // ShowChantersGUI
     (355, 1, "crafting"),                // ShowCraftingGUI
@@ -577,6 +579,13 @@ impl Functions<'_> {
         if SOUNDS.contains(&command) {
             return self.sound_function(m, command);
         }
+        if command == 794 {
+            // ShowPartyPickerGUI: ShowPartyPickerMessage, which the explore and GUI modes take (0x007183A0) and the
+            // host's party picker answers (GameModePartyPicker); asked for here, opened there.
+            self.world.interface.party_picker_asked = true;
+            self.log.push("gui: party picker".into());
+            return Ok(());
+        }
         if command == 447 {
             // OpenStore (0x0065A8B0, DAOLib dev/script_commands/stores.md): a store object alone
             // is sent OpenStoreMessage, which opens the full-screen GUI `Store` (GUI mode, which
@@ -866,7 +875,7 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         return Some(args);
     }
     Some(match command {
-        840 | 312 | 757 | 387 | 697 | 627 | 705 | 830 | 331 | 851 | 189 | 601 | 602 | 836 | 694 => 0,
+        840 | 312 | 794 | 757 | 387 | 697 | 627 | 705 | 830 | 331 | 851 | 189 | 601 | 602 | 836 | 694 => 0,
         // StartCharGen
         746 => 3,
         // OpenStore, StopSound, PlaySoundObject, StopSoundObject, SetMusicIntensity

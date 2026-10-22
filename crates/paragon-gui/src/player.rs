@@ -583,7 +583,8 @@ impl Gui {
                     let mut now = value(path).unwrap_or_default();
                     // A blank key is the empty string in the movie (which Ruffle would make "null": the bridge's daoSet takes the
                     // mark off the batch's values).
-                    if now.is_empty() && path.starts_with("InputMappings.") {
+                    // (The party picker's tooltip name too: "null" would show it, #147.)
+                    if now.is_empty() && (path.starts_with("InputMappings.") || path.starts_with("PartyPicker.")) {
                         now = char::from(1).to_string();
                     }
                     if last.as_ref() != Some(&now) {

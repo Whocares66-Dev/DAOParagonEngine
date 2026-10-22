@@ -56,6 +56,8 @@ struct Messages(Arc<Mutex<Vec<String>>>);
 #[derive(Resource, Default)]
 pub struct GuiInput {
     pub cursor: Option<(f64, f64)>,
+    /// The remote control's last left press, for what the world takes of it (the party picker's scene).
+    pub last_press: Option<(f64, f64)>,
     events: Vec<RemoteEvent>,
 }
 
@@ -78,7 +80,12 @@ impl GuiInput {
         self.cursor = Some((x, y));
         match action {
             "move" => {}
-            "press" => self.events.push(RemoteEvent::Button(button, true)),
+            "press" => {
+                if button == 0 {
+                    self.last_press = Some((x, y));
+                }
+                self.events.push(RemoteEvent::Button(button, true));
+            }
             "release" => self.events.push(RemoteEvent::Button(button, false)),
             "wheel" => self.events.push(RemoteEvent::Wheel(amount)),
             "type" => {}
@@ -112,7 +119,15 @@ impl Plugin for GuiPlugin {
             .init_resource::<crate::gui_portrait::Registered>()
             .init_resource::<crate::gui_portrait::PortraitNames>()
             .add_systems(Startup, spawn_nodes)
-            .add_systems(Update, (refresh_tree, drive.before(crate::hud::pick)).chain())
+            .add_systems(
+                Update,
+                (
+                    refresh_tree,
+                    drive.before(crate::hud::pick),
+                    crate::gui_party::pointer.before(crate::hud::pick),
+                )
+                    .chain(),
+            )
             .init_resource::<TalkAsked>()
             .init_resource::<CharGenState>()
             .init_resource::<crate::gui_stage::Stage>()
@@ -138,6 +153,8 @@ impl Plugin for GuiPlugin {
                     screen_keys,
                     levelup_chains,
                     crate::gui_popup::show,
+                    crate::gui_party::open,
+                    crate::gui_party::keys,
                     actions,
                     portrait_talk,
                     screens,
@@ -267,6 +284,7 @@ fn screen_open(name: &str, tree: &Tree) -> bool {
         "inventory" => tree.front_end == 2 && (tree.container.is_some() || tree.screen == Screen::Inventory),
         "characterrecord" => tree.front_end == 2 && tree.screen == Screen::CharacterRecord,
         "levelup" => tree.front_end == 2 && tree.screen == Screen::LevelUp,
+        "partypicker" => tree.front_end == 2 && tree.screen == Screen::PartyPicker,
         // The start menu pushes the load screen and the options over itself (StartMenu.as's LoadGame and Options).
         "saveload" | "optionsmenu" => matches!(tree.front_end, 0 | 2) && tree.up(screen_of(name)),
         "mainmenu" | "journal" | "map" | "worldmap" => tree.front_end == 2 && tree.up(screen_of(name)),
@@ -281,8 +299,9 @@ fn screen_open(name: &str, tree: &Tree) -> bool {
         "load_town" => tree.loading_up && !tree.loading_light,
         "load_light" => tree.loading_up && tree.loading_light,
         // (The Escape menu has the world to itself: the game hides the HUD under it.)
+        // (Nor in the party picker, whose own portraits are at the bottom.)
         "quickbar" | "portraits" | "minimap" | "navbar" => {
-            !matches!(tree.game_mode, 4 | 5) && tree.front_end == 2 && !tree.up(Screen::MainMenu)
+            !matches!(tree.game_mode, 4 | 5 | 12) && tree.front_end == 2 && !tree.up(Screen::MainMenu)
         }
         _ => true,
     }
@@ -1174,6 +1193,7 @@ fn screen_of(movie: &str) -> Screen {
         Screen::Map,
         Screen::WorldMap,
         Screen::Options,
+        Screen::PartyPicker,
     ]
     .into_iter()
     .find(|s| s.movie() == movie)
@@ -2257,7 +2277,7 @@ fn screen_keys(keys: Res<ButtonInput<KeyCode>>, tree: Res<SharedTree>, messages:
             out.push(format!("GUI.ToggleFullScreenGUI {scene}"));
         }
     }
-    if keys.just_pressed(KeyCode::Escape) && !tree.closing && !tree.popup {
+    if keys.just_pressed(KeyCode::Escape) && !tree.closing && !tree.popup && tree.screen != Screen::PartyPicker {
         if let Some(top) = tree.pushed.last() {
             out.push(format!("GameModeController.HideGUIScreen {}", top.class()));
         } else if tree.screen == Screen::MainMenu {
@@ -2374,6 +2394,9 @@ fn actions(
             continue;
         }
         if crate::gui_popup::message(&message, &tree, &mut world) {
+            continue;
+        }
+        if crate::gui_party::message(&message, &tree, &mut world) {
             continue;
         }
         if crate::gui_journal::message(&message, &mut world, &tree) {

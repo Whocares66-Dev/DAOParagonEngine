@@ -243,7 +243,18 @@ fn ask(
     *busy = now;
     let mut members: Vec<(u32, String)> = {
         let tree: std::sync::MutexGuard<Tree> = tree.0.lock().unwrap();
-        tree.members.iter().map(|m| (m.id, m.tag.clone())).collect()
+        let mut subjects: Vec<(u32, String)> = tree.members.iter().map(|m| (m.id, m.tag.clone())).collect();
+        // The party picker's followers, whose portraits its slots show (#147).
+        if let Some(p) = &tree.picker {
+            subjects.extend(
+                p.names
+                    .iter()
+                    .filter(|(id, _)| !subjects.iter().any(|s| s.0 == **id))
+                    .map(|(id, n)| (*id, n.1.clone()))
+                    .collect::<Vec<_>>(),
+            );
+        }
+        subjects
     };
     // Character creation's paperdoll, while it is up (a figure of its own, the portrait circle of its pages).
     if paper.iter().next().is_some() && tree.0.lock().unwrap().front_end == 1 {

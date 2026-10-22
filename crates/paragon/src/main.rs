@@ -43,6 +43,8 @@ mod gui_options;
 #[cfg(feature = "gui")]
 mod gui_paperdoll;
 #[cfg(feature = "gui")]
+mod gui_party;
+#[cfg(feature = "gui")]
 mod gui_popup;
 #[cfg(feature = "gui")]
 mod gui_portrait;
@@ -433,6 +435,7 @@ fn main() -> AppExit {
                     "map",
                     "worldmap",
                     "optionsmenu",
+                    "partypicker",
                     "popuplayer",
                 ]
                 .map(str::to_owned)

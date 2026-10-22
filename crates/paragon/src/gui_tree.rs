@@ -49,6 +49,8 @@ pub enum Screen {
     WorldMap,
     /// The options (scene 0x11), pushed over the Escape menu.
     Options,
+    /// The party picker (scene 0x1B, game mode 12), which ShowPartyPickerGUI opens (#147).
+    PartyPicker,
 }
 
 impl Screen {
@@ -65,6 +67,7 @@ impl Screen {
             "WorldMap" => Self::WorldMap,
             // (The class is the name `FinishScene` is called on; a hide by the key is given it.)
             "Options" | "OptionsMenu" => Self::Options,
+            "PartyPicker" => Self::PartyPicker,
             _ => return None,
         })
     }
@@ -82,6 +85,7 @@ impl Screen {
             Self::Map => "map",
             Self::WorldMap => "worldmap",
             Self::Options => "optionsmenu",
+            Self::PartyPicker => "partypicker",
         }
     }
 
@@ -98,6 +102,7 @@ impl Screen {
             Self::Map => "Map",
             Self::WorldMap => "WorldMap",
             Self::Options => "OptionsMenu",
+            Self::PartyPicker => "PartyPicker",
         }
     }
 
@@ -414,6 +419,9 @@ pub struct Tree {
     pub sort: i32,
     /// The loot panel's container, while one is open (the world's `OpenInventory`).
     pub container: Option<ContainerView>,
+    /// The party picker while it is up, and the scripts' PP_GUI_STATUS (SetPartyPickerGUIStatus).
+    pub picker: Option<crate::gui_party::PickerView>,
+    pub picker_status: i32,
     /// `Party.BackpackSize` and `Party.BackpackMaxSize`.
     pub backpack: (usize, usize),
     /// The party's backpack as the inventory's right page lists it (`GUIInventory.PartyBackpackView`), while the panel is up.
@@ -848,6 +856,7 @@ impl Tree {
                 }
                 _ => None,
             },
+            "PartyPicker" => self.picker.as_ref()?.get(rest),
             "GUIBookback" => match rest {
                 ["ShowBlack"] => Some("0".into()),
                 ["ShowContents"] => Some(u8::from(self.book_up()).to_string()),
@@ -1128,6 +1137,8 @@ impl Tree {
             return self.options.count(list).unwrap_or(0);
         }
         match path {
+            "PartyPicker.LockedPartyMembers" => self.picker.as_ref().map_or(0, |p| p.locked.len()),
+            "PartyPicker.SelectedPartyMember" => self.picker.as_ref().map_or(0, |p| p.chosen.len()),
             "Party.Members" => self.members.len(),
             "Party.Summons" | "Party.PoolMembers" | "Party.Approval" => 0,
             "GUIInventory.PartyBackpackView" | "GUIInventory.PartyPlotItemsView" => self.backpack_items.len(),
@@ -1165,7 +1176,7 @@ impl Tree {
             ["SelectedCount"] => Some(self.selection.len().to_string()),
             ["QuickbarLocked"] => Some("0".into()),
             ["HoldPositions"] => Some("0".into()),
-            ["PartyPickerGUIStatus"] => Some("0".into()),
+            ["PartyPickerGUIStatus"] => Some(self.picker_status.to_string()),
             _ => None,
         }
     }
