@@ -82,7 +82,7 @@ mod shadow;
 mod sky;
 mod soundbank;
 // The store screen trades through it; without the interface nothing does.
-#[cfg_attr(not(feature = "gui"), allow(dead_code))]
+#[cfg_attr(not(feature = "gui"), allow(dead_code, unused_imports))]
 mod store;
 mod tilt;
 mod transition;
