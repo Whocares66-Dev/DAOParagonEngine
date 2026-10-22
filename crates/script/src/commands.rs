@@ -1010,7 +1010,12 @@ impl Functions<'_> {
                 let v = self.keep_command(CommandData {
                     kind: USE_ABILITY,
                     ints: vec![ability],
-                    floats: vec![point[0], point[1], point[2], conjure],
+                    // The engine's layout: float 0 the conjure time, vector 0 the point (here the location).
+                    floats: vec![conjure],
+                    location: Some(Location {
+                        position: point,
+                        ..Location::default()
+                    }),
                     objects: vec![target],
                     strings: vec![item],
                     ..CommandData::default()

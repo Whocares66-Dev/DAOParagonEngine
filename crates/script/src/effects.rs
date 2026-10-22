@@ -2317,7 +2317,10 @@ mod tests {
         assert_eq!(world.get(p).unwrap().area, area);
         world.now = 1.0;
         assert!(world.next_due().is_none());
-        world.now = 2.0;
+        // Frame by frame it arrives within a frame of the two seconds (ability.rs's `Flight`).
+        world.now = 1.9;
+        assert!(world.next_due().is_none());
+        world.now = 2.05;
         let impact = world.next_due().unwrap().event;
         assert_eq!((impact.kind, impact.creator, impact.target), (29, p, me));
         assert_eq!(

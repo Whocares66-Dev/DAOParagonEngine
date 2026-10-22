@@ -74,15 +74,17 @@ pub fn create_items_in(f: &mut Functions<'_>, owner: u32, resref: &str, count: i
 }
 
 /// `SelectedChar.AcquireItem <item>` (`CCCreature::HandleMessage` 0x006A70E0): one item, from whatever holds
-/// it, into the receiver's backpack. The flags 0x424 are set here too (read), so the events are delivered at
-/// once. The exe's rollback of what a failed move had moved (0x00762FB0) has nothing to undo for one item.
+/// it, into the receiver's backpack. The flags 0x424 are or'd in at 0x006A7184 (restored at 0x006A729B), so the
+/// events are delivered at once. The exe's rollback of what a failed move had moved (0x00762FB0) has nothing to undo for one item.
 pub fn acquire_item(f: &mut Functions<'_>, receiver: u32, item: u32) -> Loot {
     take_one(f, receiver, item)
 }
 
 /// `Container.AcquireItem <item>` (`CCPlaceable::HandleMessage` 0x0074FCC0): one item, a pack item dropped on
-/// the panel, into the placeable's own inventory. The same move; that the flags are 0x424 as the creature's
-/// is inferred (the handler has the same shape).
+/// the panel, into the placeable's own inventory. The same move, but under the flags 0x400 ONLY (or'd in at
+/// 0x0074FD1B, restored at 0x0074FD7E; ITEMS.md "Taking loot"): the events are delivered at once, and neither the
+/// 0x20 (REMOVED's flag 0, which no script reads) nor the 0x4 (no new-item notice) bit is set. The creature's single
+/// take (`acquire_item`) runs under 0x424.
 pub fn container_acquire_item(f: &mut Functions<'_>, container: u32, item: u32) -> Loot {
     take_one(f, container, item)
 }
@@ -111,10 +113,12 @@ fn take_one(f: &mut Functions<'_>, to: u32, item: u32) -> Loot {
 /// The use of a body bag, before anything else on any use (`0x006B9620`, called from sub-action 21 at
 /// 0x007A7A0C): a bag whose creature is still there gets that creature's droppable items, its backpack first
 /// then what it wears, and its money, moved in. Neither plot nor stealable flags are tested. Each item moves
-/// as `MoveItem` moves it, under no flags, so the events are queued. The money becomes a `gen_im_copper`
-/// stack in the bag and is taken off the creature (inferred, 0x007CA020). The creature's equipped items
-/// flagged +0x5D0 (being destroyed) are destroyed there, which has no counterpart here. Nothing for anything
-/// else.
+/// as `MoveItem` moves it (0x00762C40), under the flags the caller has set, here none, so the events are
+/// queued. Then the money (0x006B9620; COMBAT.md "The body bag", read 2026-10-22): when the creature's count
+/// (+0xBF0 -> +0x28 -> +0x90) is above 0 a new `gen_im_copper` item of that stack is made (0x007595A0), put into the
+/// bag (0x007634B0), and the count lowered by the same amount (`Money::Subtract`, 0x007CA020, lowered). The order is
+/// the backpack, the equipment, the money. The creature's equipped items flagged +0x5D0 (being destroyed) are destroyed
+/// first (0x006A5CD0), which has no counterpart here. Nothing for anything else.
 pub fn fill_body_bag(f: &mut Functions<'_>, bag: u32) {
     let Some(creature) = f
         .world
@@ -129,7 +133,7 @@ pub fn fill_body_bag(f: &mut Functions<'_>, bag: u32) {
     }
     let Some(c) = f.world.get(creature) else { return };
     let droppable = |f: &Functions<'_>, i: &u32| f.item(*i).is_some_and(|i| i.droppable);
-    // A pool member's backpack and purse are the party's (inferred: the exe reads +0xBF0 here).
+    // A pool member's backpack and purse are the party's (the exe reads the creature's +0xBF0 location here).
     let carried: Vec<u32> = f.world.backpack(creature).to_vec();
     let worn: Vec<u32> = c.equipped.values().chain(c.weapon_sets.values()).copied().collect();
     for item in carried.into_iter().chain(worn) {
@@ -150,6 +154,18 @@ pub fn fill_body_bag(f: &mut Functions<'_>, bag: u32) {
             c.state.insert("money", 0);
         }
     }
+}
+
+/// 0x00755A70's property-list test: lists of the same size, each id of one found in the other with the same power.
+fn same_properties(a: &crate::items::ItemProps, b: &crate::items::ItemProps) -> bool {
+    let power = |p: &crate::items::ItemProps, i: usize| p.powers.get(i).copied();
+    a.properties.len() == b.properties.len()
+        && a.properties.iter().enumerate().all(|(i, id)| {
+            b.properties
+                .iter()
+                .position(|o| o == id)
+                .is_some_and(|j| power(a, i) == power(b, j))
+        })
 }
 
 impl Functions<'_> {
@@ -176,9 +192,14 @@ impl Functions<'_> {
     }
 
     /// The stack in `to`'s backpack an item merges onto (`FindLocationFor`, 0x00761340, through
-    /// `Backpack`'s 0x007CA5E0): the first that holds the same kind of item and has the room. What
-    /// `CanStack` (0x00755CB0) tests was not read; here: both stack, the same template, tag, base item
-    /// and material, and the two sizes within the base item's StackSize (inferred).
+    /// `Backpack`'s 0x007CA5E0): the first for which `CanStack` (0x00755CB0, `this` the stack there) says yes: both
+    /// stack (0x00753C60), the arriving item's size is below its base item's maximum (0x00753070, table 6's column
+    /// 0x39974122: that it is `StackSize` is [I]), and 0x00755A70 finds them alike: the tag (+0xB8, an ordinal,
+    /// case-sensitive wstring compare), MaterialType (+0x4FC), the ability (+0x660), the trade state (+0x5C0), +0x5E0
+    /// (damaged), +0x640 (indestructible), +0x630 (irremovable) and the property lists (+0x680, +0x69C: the same size,
+    /// each id in the other with the same power). The template resref and the base item are not compared (the tag stands
+    /// for them). [I] The two sizes within the maximum: the merge branch of `Backpack::Add` 0x00762240 when the sum
+    /// would pass it was not read.
     pub(crate) fn stack_for(&self, to: u32, item: u32) -> Option<u32> {
         if !self.stacks(item) {
             return None;
@@ -192,10 +213,16 @@ impl Functions<'_> {
                 && self.stacks(e)
                 && match (self.item(e), self.world.get(e)) {
                     (Some(b), Some(bo)) => {
-                        b.base_item == a.base_item
+                        let trade = |o: &crate::world::Object| o.state.get(crate::store::TRADE).copied().unwrap_or(0);
+                        bo.tag == ao.tag
                             && b.material == a.material
-                            && bo.resref.eq_ignore_ascii_case(&ao.resref)
-                            && bo.tag.eq_ignore_ascii_case(&ao.tag)
+                            && b.ability == a.ability
+                            && trade(bo) == trade(ao)
+                            && b.damaged == a.damaged
+                            && b.indestructible == a.indestructible
+                            && b.irremovable == a.irremovable
+                            && same_properties(&b.props, &a.props)
+                            && a.stack < most
                             && b.stack + a.stack <= most
                     }
                     _ => false,
@@ -246,9 +273,10 @@ impl Functions<'_> {
     /// `to` cannot add it (the holder's `CanRemove` lets everything through that is read). Else it leaves
     /// its holder (UNEQUIP where it was worn, INVENTORY_REMOVED to the holder, then the emptied-container
     /// check, 0x0074FC60), and goes to `to`, merged onto a stack where one takes it, INVENTORY_ADDED to `to`
-    /// after (the order of the two is the note's, not traced to 0x00762990: inferred). Copper going to a
-    /// creature is added to its money, the party's purse (the exe's `Inventory` keeps copper in its money
-    /// location, which GetCreatureMoney reads: inferred for the add); the item's own event runs and it is
+    /// after (0x00762990: remove, then add; the ADDED event at the end of the add, 0x00762558). Copper going to a
+    /// pool member is added to the party's purse and the item deleted (`Inventory::Add` 0x00740950, 0x007409FA to
+    /// 0x00740AAB: base item 0x11 and the Inventory's owner the party object); going to any other creature it stays
+    /// a copper stack in its backpack and its own money is untouched; the item's own event runs and it is
     /// gone. An item merged into a stack is gone the same way, its size in the stack when the event runs.
     /// `now`: the events delivered at once (the takes) or queued (the body bag's fill).
     pub(crate) fn move_into(&mut self, item: u32, to: u32, now: bool) -> bool {
@@ -274,7 +302,7 @@ impl Functions<'_> {
         let purse = self
             .world
             .get(to)
-            .filter(|o| o.kind == ObjectType::Creature && copper)
+            .filter(|o| o.kind == ObjectType::Creature && copper && crate::party::in_pool(self.world, to))
             .and_then(|_| self.purse(to));
         let consumed = if let Some(purse) = purse {
             if let Some(p) = self.world.get_mut(purse) {
@@ -300,8 +328,9 @@ impl Functions<'_> {
 
     /// The check after a removal from a placeable, which `Container.InventoryClosedMessage` runs too
     /// (0x0074E710): with the container not to be added to (+0x618) and its inventory empty, it is made not
-    /// interactive; a body bag's creature is handled (0x006A93F0: made not interactive, and for a coin bag
-    /// its link to the bag cleared; that it then starts to decay is inferred and not played here); a coin
+    /// interactive; a body bag's creature is handled (`CCCreature::HandleEmptiedBodyBag`, 0x006A93F0: made not
+    /// interactive, for a coin bag its link to the bag (+0x790) set to -1, then, where 0x006A3AD0 allows its decay,
+    /// `SetDecayDelay(0)`, 0x0069F360: COMBAT.md); a coin
     /// bag (by its model's name) and a placeable with +0x614 are destroyed. An ordinary body bag stays.
     fn emptied(&mut self, container: u32) {
         let Some(o) = self.world.get(container).filter(|o| o.kind == ObjectType::Placeable) else {
@@ -326,6 +355,11 @@ impl Functions<'_> {
             if coin_bag {
                 c.state.remove("body_bag");
             }
+        }
+        if let Some(creature) = creature.filter(|&c| self.world.get(c).is_some())
+            && crate::decay::decayable(self, creature)
+        {
+            crate::decay::set_decay_delay(self.world, creature, 0.0);
         }
         if destroy {
             self.world.destroy(container);
@@ -538,7 +572,8 @@ mod tests {
         let copper = s.give(chest, "gen_im_copper", 250);
         let sword2 = s.give(chest, "sword", 1);
         let (loot, log) = s.with(|f| acquire_all_items(f, hero, chest));
-        // The arrows merged, the plot vial and the copper are not backpack entries, both swords stay.
+        // The arrows merged, the plot vial and the copper are not counted against the limit, both swords stay. The
+        // hero here is no pool member, so its Inventory's owner is not the party and the copper stays a stack.
         assert_eq!(
             loot,
             Loot {
@@ -548,12 +583,52 @@ mod tests {
         );
         assert_eq!(s.stack(stack), 15);
         assert!(s.world.get(arrows).is_none());
-        assert_eq!(s.world.get(hero).unwrap().inventory.len(), BACKPACK_MAX + 1);
+        assert_eq!(s.world.get(hero).unwrap().inventory.len(), BACKPACK_MAX + 2);
         assert_eq!(s.world.get(chest).unwrap().inventory, [sword, sword2]);
         assert!(log.iter().any(|l| l.contains("FlashFullOverlay")), "{log:?}");
-        // The copper went to the money the scripts read; it is no item.
-        assert_eq!(s.world.get(hero).unwrap().state["money"], 250);
+        // Copper taken by a creature outside the party stays a copper stack (`Inventory::Add` 0x00740950).
+        assert!(s.world.get(hero).unwrap().state.get("money").is_none_or(|&m| m == 0));
+        assert_eq!(s.stack(copper), 250);
+    }
+
+    #[test]
+    fn copper_taken_by_a_party_member_goes_to_the_purse_and_is_deleted() {
+        let mut s = scene();
+        let (hero, chest) = (s.hero, s.chest);
+        s.world.get_mut(hero).unwrap().state.insert("follower_state", 1);
+        let copper = s.give(chest, "gen_im_copper", 250);
+        let (loot, _) = s.with(|f| acquire_all_items(f, hero, chest));
+        assert_eq!(loot.moved, [copper]);
+        assert_eq!(s.world.get(s.world.pack_of(hero)).unwrap().state["money"], 250);
         assert!(s.world.get(copper).is_none());
+    }
+
+    #[test]
+    fn stacks_merge_only_when_can_stack_says_so() {
+        let mut s = scene();
+        let (hero, chest) = (s.hero, s.chest);
+        let base = s.give(hero, "arrows", 10);
+        let alike = s.give(chest, "arrows", 5);
+        let other = |s: &mut Scene, change: &dyn Fn(&mut crate::world::Object)| {
+            let item = s.give(chest, "arrows", 5);
+            change(s.world.get_mut(item).unwrap());
+            s.with(|f| f.stack_for(hero, item)).0
+        };
+        // The same tag, material, ability, trade state, flags and properties: it merges (the resref is not compared).
+        assert_eq!(s.with(|f| f.stack_for(hero, alike)).0, Some(base));
+        // A different tag (the compare is case-sensitive), material, ability, trade state or property list: it does not.
+        assert_eq!(other(&mut s, &|o| o.tag = "ARROWS".into()), None);
+        assert_eq!(other(&mut s, &|o| o.item.as_mut().unwrap().material = 3), None);
+        assert_eq!(other(&mut s, &|o| o.item.as_mut().unwrap().ability = 7), None);
+        assert_eq!(other(&mut s, &|o| _ = o.state.insert(crate::store::TRADE, 1)), None);
+        assert_eq!(other(&mut s, &|o| o.item.as_mut().unwrap().damaged = true), None);
+        assert_eq!(other(&mut s, &|o| o.item.as_mut().unwrap().indestructible = true), None);
+        assert_eq!(
+            other(&mut s, &|o| o.item.as_mut().unwrap().props.properties = vec![5]),
+            None
+        );
+        // Another template under the same tag merges: the tag stands for it.
+        assert_eq!(other(&mut s, &|o| o.resref = "other_arrows".into()), Some(base));
     }
 
     #[test]
@@ -567,6 +642,8 @@ mod tests {
         s.with(|f| acquire_all_items(f, hero, bag));
         assert_eq!(s.world.get(bag).unwrap().state["interactive"], 0);
         assert_eq!(s.world.get(corpse).unwrap().state["interactive"], 0);
+        // Its decay starts at once where it may decay (0x006A93F0: SetDecayDelay(0)).
+        assert!(s.world.get(corpse).unwrap().creature.decay.delay_set);
         let coins = s.world.add(ObjectType::Placeable, "coins", "coins", module, [0.0; 3]);
         let c = s.world.get_mut(coins).unwrap();
         c.state.insert(CANNOT_ADD, 1);

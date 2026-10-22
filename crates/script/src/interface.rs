@@ -303,12 +303,19 @@ fn training_event(scene: i32, container: bool) -> Option<i32> {
     }
 }
 
+/// The int 0 of EVENT_TYPE_GUI_OPENED: the scene's id, except the inventory (8) as a container's view, which sends 2
+/// (`ShowScene` 0x0060AEB0, GUI.md).
+fn gui_opened_int(scene: i32, container: bool) -> i32 {
+    if scene == GUI_INVENTORY && container { 2 } else { scene }
+}
+
 /// A GUI scene has been shown: the one place a screen opening is told to the scripts. The host calls this where its
 /// screen goes up (the engine's `ShowScene(id)`, 0x0060AEB0, which every opening goes through: a script's
 /// ShowChantersGUI/OpenStore/OpenInventory, a key's toggle, a mode's own screen). Does nothing for a scene already shown;
 /// otherwise raises EVENT_TYPE_GUI_OPENED (84), `scene` its int 0 (script.ldf's `GUI_*`, 22 for the Chanter's board),
-/// delivered at once (0x0064AD80) to the module (inferred: module_core's tutorials handle it), then the scene's training event to the
-/// controlled creature. `container` says the inventory is a container's view. Returns whether it was raised.
+/// delivered at once (`AIMaster::DeliverNow`, 0x0064AD80) with the module as sender and receiver and the event's field +4 the
+/// module (DAOLib dev/GUI.md, "ShowScene"), then the scene's training event to the
+/// controlled creature. Scene 8 (the inventory) as a container view sends int 0 = 2, not 8 ([`gui_opened_int`]). `container` says the inventory is a container's view. Returns whether it was raised.
 pub fn gui_opened(f: &mut Functions<'_>, scene: i32, container: bool) -> bool {
     if scene < 0 || !f.world.interface.gui_shown.insert(scene) {
         return false;
@@ -317,7 +324,7 @@ pub fn gui_opened(f: &mut Functions<'_>, scene: i32, container: bool) -> bool {
     let mut e = EventData::new(GUI_OPENED);
     e.creator = module;
     e.target = module;
-    e.ints = vec![scene];
+    e.ints = vec![gui_opened_int(scene, container)];
     if let Err(error) = f.run_on_object(module, e) {
         f.log.push(format!("GUI_OPENED {scene}: {error}"));
     }
@@ -341,7 +348,8 @@ pub fn gui_closed(world: &mut crate::world::World, scene: i32) {
 impl Functions<'_> {
     /// The objects of a kind and a tag in the controlled creature's area, as the exe walks that
     /// area's object list for ActivateSoundByTag and SetMusicVolumeStateByTag (sounds.md); the
-    /// tag compared exactly (inferred: a plain string compare). None with no controlled creature.
+    /// tag compared as the engine compares one: ordinal and case-sensitive over the whole string (`0x004C0DE0` over
+    /// std::wstring::compare 0x00414170, whose loop 0x00413800 folds nothing; sounds.md). None with no controlled creature.
     fn in_players_area(&self, kind: ObjectType, tag: &str) -> Vec<u32> {
         let Some(area) = self.world.get(crate::party::controlled(self.world)).map(|o| o.area) else {
             return Vec::new();
@@ -477,8 +485,9 @@ impl Functions<'_> {
         }
         if command == 385 {
             // SetAutoLevelUp (0x00719B10, DAOLib dev/script_commands/inventory.md): the int as
-            // given on the creature's party data, which only a member of the party pool has
-            // (inferred: the data is made on joining the pool, 0x0063A11C); nothing for another.
+            // given on the creature's party data, which only a member of the party pool has: the pool join
+            // 0x0063A020 calls SetAutoLevelUp at 0x0063A0C1, before EnsurePartyData at 0x0063A11C makes the data, so on a
+            // first join it does nothing (inventory.md); nothing for a creature not of the pool.
             let o = m.pop_object()?;
             let auto = m.pop_int()?;
             if crate::party::pool(self.world).contains(&o) {
@@ -589,8 +598,8 @@ impl Functions<'_> {
         }
         if command == 362 {
             // ShowStartMenu (0x0066A5A0, DAOLib dev/script_commands/game_modes.md): the game
-            // unpaused, then GM_PREGAME (8) asked for, unforced; the switch unloads the module
-            // (inferred). The main menu, the credits it shows first with bShowCredits (GUI scene
+            // unpaused (0x005DD310, SetPaused(false, false)), then SetGameMode(8) asked for, unforced; entering
+            // GameModePregame (0x0064CB50) tears the module down first (0x005D6A50). The main menu, the credits it shows first with bShowCredits (GUI scene
             // 62), the music's flag, a pending module's load in its place and the telemetry are
             // the host's, which has none of them: the request is named in the log.
             let credits = m.pop_int()? != 0;
@@ -718,8 +727,9 @@ impl Functions<'_> {
         if command == 307 {
             // SetLocName (0x00664440, DAOLib dev/script_commands/bio_appearance.md): the object's
             // name attribute (+0xD4) given the string id with its text empty, so a name SetName
-            // gave it is gone; the strref is not checked. Nothing for no object. Inferred: that
-            // GetNameStrref reads the same attribute's id.
+            // gave it is gone; the strref is not checked. Nothing for no object. GetNameStrref (838,
+            // 0x00669370) reads the dword at object+0xE4, the strref of the same +0xD4 attribute (objects.md; that it is
+            // the LocName is inferred there).
             let o = m.pop_object()?;
             let id = m.pop_int()?;
             if let Some(x) = self.world.get_mut(o) {
@@ -1008,6 +1018,14 @@ mod tests {
         gui_closed(f.world, 22);
         assert!(gui_opened(&mut f, 22, false));
         assert!(!gui_opened(&mut f, -1, false));
+        assert_eq!(
+            (
+                gui_opened_int(8, true),
+                gui_opened_int(8, false),
+                gui_opened_int(9, true)
+            ),
+            (2, 8, 9)
+        );
         assert_eq!(training_event(8, false), Some(1063));
         assert_eq!(training_event(8, true), None);
         assert_eq!(

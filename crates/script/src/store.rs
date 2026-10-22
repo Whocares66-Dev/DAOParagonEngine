@@ -19,14 +19,13 @@
 //!   the seller's purse up. Buying (0x007ECF00) is refused for a price over the purse; the item's infinite flag is cleared
 //!   and its state is 0 if it was 2 else 1, the store's money up, the purse down; an item the buyer cannot take goes back,
 //!   an infinite-stack copy being destroyed.
-//! - A part of a stack is a split-off copy of n (0x00759740, the take of 0x00762100): a new item that keeps everything the
-//!   original has but its stack ([`Functions::split_off`]).
-//!
-//! Inferred here: that a buy of an infinite item takes a copy and leaves the store's item (the exe "destroys an
-//! infinite-stack copy" where it cannot be placed, so it buys a copy); that the copy of a split keeps the trade state
-//! (the copy constructor copying the attribute); that a copy bought of an infinite item is made in stacks of the base
-//! item's StackSize as CreateItemOnObject makes them; that the seller's and buyer's purse is the party's for a member
-//! of the pool (`Inventory`+0x28 of the party object).
+//! - A part of a stack is a split-off copy of n (0x00759740, only called by `Backpack::Remove` 0x007619E0 through 0x00761AAE;
+//!   [`Functions::split_off`], stores.md "The split"): an item whose infinite flag (+0x650) is set gives ONE copy of size n,
+//!   not clamped to the StackSize and not chunked, the original untouched; any other splits only for 0 < n < its stack, else
+//!   the whole item is taken. The copy (0x007589D0) keeps everything but the wearer, the trade state and the infinite flag
+//!   included; the buy (0x007ECF00, flags |= 0x404) clears the flag and sets the state to `old != 2`. On failure the
+//!   copy of an infinite original is destroyed (vtable +0x198), any other has its state restored and goes back to the
+//!   store's location (+0x444). The buyer's purse is `+0xBF0` -> `+0x28` -> `+0x90`, the party's for a pool member.
 
 use crate::functions::Functions;
 use crate::value::OBJECT_INVALID;
@@ -208,7 +207,7 @@ pub fn sell(f: &mut Functions<'_>, store: u32, item: u32, n: i32) -> Result<i32,
     let sold = if n >= have {
         item
     } else {
-        f.split_off(item, n, false).ok_or(Refused::NotHeld)?
+        f.split_off(item, n).ok_or(Refused::NotHeld)?
     };
     let was = trade_of(f.world, sold);
     if crate::loot::container_acquire_item(f, store, sold).moved.is_empty() {
@@ -247,23 +246,26 @@ pub fn buy(f: &mut Functions<'_>, store: u32, buyer: u32, item: u32, n: i32) -> 
     }
     let was = trade_of(f.world, item);
     // An infinite item is bought as a copy and the store keeps its own; a part of a finite stack is split off it.
-    let bought = if infinite {
-        f.split_off(item, n, true)
-    } else if n >= have {
-        Some(item)
+    let bought = if !infinite && n >= have {
+        item
     } else {
-        f.split_off(item, n, false)
-    }
-    .ok_or(Refused::NotHeld)?;
+        f.split_off(item, n).ok_or(Refused::NotHeld)?
+    };
     if let Some(i) = f.item_mut(bought) {
         i.props.infinite = false;
     }
     if crate::loot::acquire_item(f, buyer, bought).moved.is_empty() {
-        // Back to the store: a copy made for an infinite item is destroyed, a part merged back.
+        // The failure (0x007ECF00): if the ORIGINAL in the store is infinite the taken copy is destroyed; otherwise its
+        // trade state is put back to the one read at the start and it is moved back into the store's location (where
+        // it merges onto the stack it was split from, CanStack matching again).
         if bought != item {
-            crate::items::destroy_item(f, bought);
-            if !infinite && let Some(i) = f.item_mut(item) {
-                i.stack += n;
+            if infinite {
+                crate::items::destroy_item(f, bought);
+            } else {
+                if let Some(o) = f.world.get_mut(bought) {
+                    o.state.insert(TRADE, was);
+                }
+                crate::loot::container_acquire_item(f, store, bought);
             }
         }
         return Err(Refused::NoRoom);
@@ -437,11 +439,30 @@ mod tests {
         assert_ne!(bought, arrows);
         let i = s.world.get(bought).unwrap().item.as_ref().unwrap();
         assert_eq!((i.stack, i.props.properties.clone()), (8, vec![5]));
-        // Sold back 3: they were bought from a store, so they go back at the mark-up; a copy of 3 merges into the store's
-        // stack, the buyer's stack 5.
+        // Sold back 3: they were bought from a store, so they go back at the mark-up; the copy of 3 arrives with the trade
+        // state 1, which `CanStack` (0x00755A70) compares, so it does not merge into the store's stack (the state is set
+        // after the move, stores.md [I] for the order); the buyer's stack is 5.
         assert_eq!(s.with(|f| sell(f, store, bought, 3)), Ok(3 * 16));
         assert_eq!(s.world.get(bought).unwrap().item.as_ref().unwrap().stack, 5);
-        assert_eq!(s.held(store), [("arrows".to_owned(), 15)]);
+        assert_eq!(s.held(store), [("arrows".to_owned(), 12), ("arrows".to_owned(), 3)]);
+    }
+
+    #[test]
+    fn an_infinite_item_gives_one_copy_of_the_whole_count_and_a_failed_buy_destroys_it() {
+        let mut s = scene(stock_of(&[("arrows", 1, true)], |_| {}));
+        let (store, hero) = (s.store, s.hero);
+        s.world.get_mut(hero).unwrap().state.insert("money", 100_000);
+        let arrows = s.world.get(store).unwrap().inventory[0];
+        // 250 arrows of a base item that stacks to 99: one item of 250, the original untouched (0x00759740).
+        assert_eq!(s.with(|f| buy(f, store, hero, arrows, 250)), Ok(250 * 16));
+        assert_eq!(s.held(hero), [("arrows".to_owned(), 250)]);
+        assert_eq!(s.held(store), [("arrows".to_owned(), 1)]);
+        assert!(s.item_infinite(arrows));
+        // A finite stack splits only for 0 < n < its stack: n at the stack takes the item itself.
+        let finite = s.with(|f| f.create_items("arrows", store, 4, "", true));
+        assert_eq!(s.with(|f| f.split_off(finite, 4)), None);
+        assert_eq!(s.with(|f| f.split_off(finite, 0)), None);
+        assert!(s.with(|f| f.split_off(finite, 3)).is_some());
     }
 
     #[test]

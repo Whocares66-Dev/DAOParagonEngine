@@ -123,32 +123,49 @@ impl AbilityRow {
     }
 }
 
-/// The conjure's seconds (the step's int 4, `0x00743F50`): the start clip's length and `loops`
-/// of the loop clip's when it loops at all, else 0 (DAOLib dev/ABILITIES.md, "Conjure and cast
-/// times": an Instant ability such as Arcane Bolt has no timed conjure; inferred from the formula,
-/// not seen in play; the same note's first reading has the start clip's length kept with no
-/// loops, which disagrees). A conjure time the command carries (`CommandUseAbility`'s
-/// `nConjureTime`, its float 3 here) above 0 replaces it (its exact arithmetic not settled).
+/// The conjure's seconds (the step's int 4; the builder 0x00743F50, the function that calls `CCObject::AddSubAction`
+/// (0x0073D4D0) for sub-action 50 and the approaches: read again in Ghidra 2026-10-22, its arithmetic is as DAOLib
+/// dev/ABILITIES.md, "Conjure time arithmetic", gives it). The whole of it is inside "ConjureAnim is not 0".
+/// With loops > 0 and a conjure clip that loops (0x00695390) it is `loops` of the loop clip's length (0x005CA6B0 names
+/// the clip, 0x00694E50 measures it) plus the start clip's, else 0 (IMUL then ADD, 0x0074465B). A command time T above
+/// 0, the command's own FLOAT 0 (`CDataArrays::GetFloat(0)`, 0x00744679), gives `start - (int)(T × −1000.0)` ms
+/// (the double at 0x00B0ECF8, converted by the truncating 0x008E34F0): the start clip's length plus T in whole
+/// milliseconds, the loops' result discarded. The loops formula applies only where T is 0. Times here are seconds.
 pub fn conjure_seconds(start: f32, looped: Option<f32>, loops: i32, command_time: f32) -> f32 {
+    let start_ms = (start * 1000.0) as i32;
+    let mut ms = match looped {
+        Some(l) if loops > 0 => (l * 1000.0) as i32 * loops + start_ms,
+        _ => 0,
+    };
     if command_time > 0.0 {
-        return command_time;
+        ms = start_ms + (command_time as f64 * 1000.0) as i32;
     }
-    match looped {
-        Some(l) if loops > 0 => start + l * loops as f32,
-        _ => 0.0,
-    }
+    ms as f32 / 1000.0
 }
 
-/// A projectile's flight, prj_base's `InitialSpeed`, `Acceleration`, `MinSpeed` and `TopSpeed` (m/s and m/s²,
-/// inferred; the engine's integration, `0x007E6900`, is not read). `MinSpeed` is a floor on the speed: Arcane Bolt
-/// (row 137) has InitialSpeed 5 and MinSpeed 15, and the game's bolt flies 2.5 m in 0.16 s, not the 0.37 s that starting
-/// at 5 m/s takes (side by side with the game, 2026-10-21, #127: Paragon's flight ran 0.2 s late).
+/// The frame the flight PREDICTIONS ([`Flight::seconds_to`], [`Flight::speed_at`]) step at, 60 Hz. The engine steps by its
+/// own frame's `dt` (`CProjectile::UpdateFlying`, 0x007E9170), and Paragon's ability projectiles do too (scripting.rs,
+/// [`Flight::step`] with the frame's dt); a prediction is a frame's quantum off.
+const FLIGHT_STEP: f32 = 1.0 / 60.0;
+
+/// A projectile's flight, prj_base's `InitialSpeed`, `Acceleration`, `MinSpeed` and `TopSpeed` (m/s and m/s²), the
+/// engine's own integration (`CProjectile::UpdateFlying`, 0x007E9170, launch 0x007E80E0; DAOLib dev/EFFECTS.md, "Flight
+/// integration", read 2026-10-22): the launch sets the velocity to `InitialSpeed` × the direction and moves nothing;
+/// each later frame the speed is `|v| + Acceleration × dt`, raised to `MinSpeed` and cut to `TopSpeed`, the velocity
+/// re-aimed at the destination, and the position moved by `v × dt`, or set to the destination when the remainder is
+/// under a step. The speed is kept from frame to frame, so the floor lifts it once and the acceleration is added on top:
+/// Arcane Bolt (InitialSpeed 5, MinSpeed 15, Acceleration 10) flies 15 + 10 t, not max(15, 5 + 10 t). The swept
+/// collision and the over-1000 m removal are the host's.
+/// Not ported: a projectile with `Simulation` set (0x007E9170's ballistic branch, a velocity gaining Mass × three
+/// constants at 0x00C11840 × dt, constants unread); it is flown as a straight one.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Flight {
     pub initial: f32,
     pub acceleration: f32,
     pub min: f32,
     pub top: f32,
+    /// prj_base's `Simulation` (ballistic): read, not ported.
+    pub simulation: bool,
 }
 
 impl Flight {
@@ -162,39 +179,49 @@ impl Flight {
         let acceleration = float("Acceleration").unwrap_or(0.0);
         let top = float("TopSpeed").filter(|t| *t > 0.0).unwrap_or(initial.max(1.0));
         let min = float("MinSpeed").unwrap_or(0.0).max(0.0);
+        let simulation = data
+            .m2da_int(TABLE_PROJECTILES, "Simulation", projectile, "")
+            .is_some_and(|s| s != 0);
         Some(Self {
             initial,
             acceleration,
             min,
             top,
+            simulation,
         })
     }
 
-    /// The speed after `t` seconds: v = min(top, max(MinSpeed, initial + acceleration × t)) (inferred).
-    pub fn speed_at(&self, t: f32) -> f32 {
-        (self.initial + self.acceleration * t)
-            .max(self.min)
-            .min(self.top)
-            .max(0.0)
+    /// One frame's speed from the running one: `|v| + Acceleration × dt`, then the floor, then the top (0x007E9170).
+    pub fn step(&self, speed: f32, dt: f32) -> f32 {
+        (speed.abs() + self.acceleration * dt).max(self.min).min(self.top)
     }
 
-    /// The seconds the projectile takes to fly `distance` metres, speeding up to its top speed and
-    /// holding it (inferred: a straight flight, no gravity, `Simulation` ignored).
+    /// The speed after `t` seconds of frames (the launch frame's `InitialSpeed` before the first).
+    pub fn speed_at(&self, t: f32) -> f32 {
+        let mut v = self.initial;
+        for _ in 0..(t.max(0.0) / FLIGHT_STEP) as usize {
+            v = self.step(v, FLIGHT_STEP);
+        }
+        v
+    }
+
+    /// The seconds the projectile takes to fly `distance` metres, frame by frame: it arrives on the frame whose step
+    /// is more than the remainder (the position snaps to the destination). A straight flight at a fixed destination.
     pub fn seconds_to(&self, distance: f32) -> f32 {
-        let d = distance.max(0.0);
-        let v0 = self.initial.max(self.min).max(0.0).min(self.top);
-        let a = self.acceleration;
-        if a <= 0.0 {
-            return if v0 > 0.0 { d / v0 } else { 0.0 };
+        let mut remaining = distance.max(0.0);
+        let mut v = self.initial;
+        let mut frames = 0u32;
+        // An hour at most: a flight that never moves ends there.
+        for _ in 0..216_000 {
+            v = self.step(v, FLIGHT_STEP);
+            frames += 1;
+            let step = v * FLIGHT_STEP;
+            if remaining <= step {
+                break;
+            }
+            remaining -= step;
         }
-        // Speeding up until the top speed, then flying at it.
-        let t1 = (self.top - v0) / a;
-        let d1 = v0 * t1 + 0.5 * a * t1 * t1;
-        if d <= d1 {
-            (-v0 + (v0 * v0 + 2.0 * a * d).sqrt()) / a
-        } else {
-            t1 + (d - d1) / self.top
-        }
+        frames as f32 * FLIGHT_STEP
     }
 }
 
@@ -220,7 +247,8 @@ pub fn can_use_item(
     check_use(f.world, f.data, caster, ability, tag, given)
 }
 
-/// The `EFFECT_FLAG_DISABLE_*` bit that stops abilities of a type (1 talent, 2 spell, 3 skill, 4 item).
+/// The `EFFECT_FLAG_DISABLE_*` bit that stops abilities of a type (1 talent, 2 spell, 3 skill, 4 item): the command's
+/// mask is 4 << AbilityType (0x007447F8, ABILITIES.md "Sub-action 50").
 fn disabled_mask(ability_type: i32) -> i32 {
     use crate::effects::{FLAG_DISABLE_ITEMS, FLAG_DISABLE_SKILLS, FLAG_DISABLE_SPELLS, FLAG_DISABLE_TALENTS};
     match ability_type {
@@ -312,9 +340,9 @@ pub fn check_use_why(
         return Err(no(FAILED, "the caster does not have the ability"));
     }
     // The use's sub-action 7 fails -8 where the caster's disabled flags (`0x00A64740`, its effects' `Flags`) meet the
-    // ability's type: talents, spells, skills and items each have a bit (the scripts' AI reads the same,
-    // `_AI_IsCommandValid`; which mask the command carries in the exe is inferred from them). A paralysed, stunned or
-    // slept creature uses none, whoever orders it.
+    // command's mask: sub-action 50 carries int 2 = 4 << AbilityType (SHL at 0x007447F8; DAOLib dev/ABILITIES.md,
+    // "Sub-action 50"), so talents, spells, skills and items each have a bit (the scripts' AI reads the same,
+    // `_AI_IsCommandValid`). A paralysed, stunned or slept creature uses none, whoever orders it.
     if crate::effects::effects_flags(world, data, caster) & disabled_mask(row.ability_type) != 0 {
         return Err(no(DISABLED, "an effect on the caster disables abilities of this type"));
     }
@@ -382,7 +410,7 @@ pub fn use_item(
         crate::commands::CommandData {
             kind: USE_ABILITY,
             ints: vec![ability],
-            floats: vec![0.0, 0.0, 0.0, -1.0],
+            floats: vec![-1.0],
             objects: vec![target, item],
             strings: vec![tag],
             ..crate::commands::CommandData::default()
@@ -521,9 +549,10 @@ pub fn cast_start(
     Ok(())
 }
 
-/// The projectile's launch (the creature's slot 56, `0x006AFA50`): `EVENT_TYPE_ABILITY_PROJECTILE_
+/// The projectile's launch (the creature's vtable entry 55, `0x006AFA40`, `CCCreature::RaiseProjectileLaunched`; not
+/// 0x006AFA50: DAOLib dev/ABILITIES.md): `EVENT_TYPE_ABILITY_PROJECTILE_
 /// LAUNCHED` run at once on the caster with `ability_core`, object 0 the caster, int 0 the ability,
-/// location 0 the projectile's target point (inferred). `ability_core` sets a projectile ability's
+/// location 0 the projectile's target point ([I]: the engine's vector 0 is the record's dwords from +0x10). `ability_core` sets a projectile ability's
 /// cooldown here.
 pub fn projectile_launched(f: &mut Functions<'_>, caster: u32, ability: i32, target: u32, item: u32, point: [f32; 3]) {
     let mut e = EventData::new(PROJECTILE_LAUNCHED);
@@ -699,7 +728,7 @@ mod tests {
             CommandData {
                 kind: USE_ABILITY,
                 ints: vec![ARCANE_BOLT],
-                floats: vec![0.0, 0.0, 0.0, -1.0],
+                floats: vec![-1.0],
                 objects: vec![target],
                 ..CommandData::default()
             },
@@ -801,22 +830,29 @@ mod tests {
         assert_eq!(row.conjure_loops(&Rows), 0);
         assert_eq!(row.conjure_loop_anim(&Rows), Some(264));
         assert!(AbilityRow::read(&Rows, 1).is_none());
-        // Instant: no timed conjure; one loop: start and loop; a command's own time wins.
+        // Instant: no timed conjure; one loop: start and loop; a command's time T is added to the start clip's
+        // length, in whole milliseconds, and the loops' result is dropped (0x00744679).
         assert_eq!(conjure_seconds(1.2, Some(0.8), 0, -1.0), 0.0);
         assert!((conjure_seconds(1.2, Some(0.8), 2, -1.0) - 2.8).abs() < 1e-6);
-        assert_eq!(conjure_seconds(1.2, Some(0.8), 2, 0.5), 0.5);
+        assert!((conjure_seconds(1.2, Some(0.8), 2, 0.5) - 1.7).abs() < 1e-6);
+        assert!((conjure_seconds(1.2, Some(0.8), 0, 0.5) - 1.7).abs() < 1e-6);
+        assert_eq!(conjure_seconds(1.2, None, 0, 0.0), 0.0);
     }
 
     #[test]
     fn flight_speeds_up_to_its_top() {
         let flight = Flight::read(&Rows, 137).unwrap();
-        // Starts at MinSpeed 15 (above InitialSpeed 5), 10 m/s²: 15t + 5t² = 10, t = (-15 + sqrt(425)) / 10.
-        assert!((flight.seconds_to(10.0) - 0.56155).abs() < 1e-4);
+        // Frame by frame (60 Hz): the floor lifts 5 to 15 on the first frame, then 10 m/s² on top: 15t + 5t² = 10 is
+        // 0.5616 s, to a frame's quantum.
+        assert!((flight.seconds_to(10.0) - 0.56155).abs() < 0.02);
         // 2.5 m: 0.158 s, not the 0.37 s of a start at 5 m/s.
-        assert!((flight.seconds_to(2.5) - 0.15831).abs() < 1e-4);
+        assert!((flight.seconds_to(2.5) - 0.15831).abs() < 0.02);
         // Top speed (40) at 2.5 s after 68.75 m; 40 m more at 40 m/s.
-        assert!((flight.seconds_to(108.75) - 3.5).abs() < 1e-4);
-        assert_eq!(flight.speed_at(0.0), 15.0);
+        assert!((flight.seconds_to(108.75) - 3.5).abs() < 0.03);
+        // The launch frame's speed is InitialSpeed; the first frame after it is the floor's 15 (+ 10 dt).
+        assert_eq!(flight.speed_at(0.0), 5.0);
+        assert!((flight.speed_at(1.0 / 60.0) - 15.0).abs() < 1e-3);
+        assert!((flight.speed_at(1.0) - 25.0).abs() < 0.4);
         assert_eq!(flight.speed_at(10.0), 40.0);
         assert!(Flight::read(&Rows, 0).is_none());
     }

@@ -82,9 +82,9 @@ pub fn command_from_saved(c: &SavedCommand, area: u32, facing: f32) -> CommandDa
         ATTACK => out.ints = vec![int(2)],
         // Int 0 the ability, object 0 the target, vector 0 the point, float 0 the conjure time, string 0 the item.
         USE_ABILITY => {
-            let point = d.vectors.first().copied().unwrap_or_default();
             out.ints = vec![int(0)];
-            out.floats = vec![point[0], point[1], point[2], d.floats.first().copied().unwrap_or(-1.0)];
+            out.floats = vec![d.floats.first().copied().unwrap_or(-1.0)];
+            out.location = d.vectors.first().map(|p| at(*p, None));
             out.objects.truncate(1);
         }
         // Vector 0 the position and vector 1 the orientation, flag 1 the run (0x0066F080); the run is also int 0
@@ -160,8 +160,8 @@ pub fn saved_from_command(c: &CommandData) -> SavedCommand {
         ATTACK => d.ints = vec![0, 0, int(0)],
         USE_ABILITY => {
             d.ints = vec![int(0)];
-            d.vectors = vec![[float(0), float(1), float(2)]];
-            d.floats = vec![c.floats.get(3).copied().unwrap_or(-1.0)];
+            d.vectors = vec![c.location.map_or([0.0; 3], |l| l.position)];
+            d.floats = vec![c.floats.first().copied().unwrap_or(-1.0)];
             d.objects = vec![c.objects.first().copied().unwrap_or(OBJECT_INVALID), OBJECT_INVALID];
         }
         MOVE_TO_LOCATION | FLY | JUMP_TO_LOCATION => {
@@ -451,7 +451,8 @@ mod tests {
             CommandData {
                 kind: USE_ABILITY,
                 ints: vec![30001],
-                floats: vec![1.0, 2.0, 3.0, -1.0],
+                floats: vec![-1.0],
+                location: Some(at([1.0, 2.0, 3.0], FACING)),
                 objects: vec![5],
                 strings: vec!["tag".into()],
                 ..CommandData::default()

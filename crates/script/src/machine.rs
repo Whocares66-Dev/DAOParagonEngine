@@ -607,9 +607,13 @@ impl Machine {
                     .cloned()
                     .ok_or("an array store past the stack")?;
                 match &mut self.stack[at] {
-                    // A write past the end grows the array to the index, the gap filled with 0
-                    // (lib-agent-2's reading; that an object's gap is the id 0, not
-                    // OBJECT_INVALID, is inferred).
+                    // The array store 0x00A2EC20 (DAOLib dev/NCS.md): an index above 1024 fails the run (above, 0x00A2EC7A);
+                    // a write past the end grows the array to index + 1 with the resize helper, and the gap is
+                    // filled with 0: for the object, string, resource and structure arrays that is 0x0063D330 =
+                    // 0x005D26E0(n, 0), so an object's gap is the id 0, not OBJECT_INVALID, and a string's gap a
+                    // null (read as an empty one). [I] The int and float arrays use other helpers (0x005AE960,
+                    // 0x00534B10), not read; taken as the same resize with a 0 fill. Not ported: the store's
+                    // refusal of an element whose type differs from the array's (the tag mapped by 0x00A2D010).
                     Value::Array(tag, elements) => {
                         if elements.len() <= index {
                             let gap = match crate::value::element_kind(*tag) {

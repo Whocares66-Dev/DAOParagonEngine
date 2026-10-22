@@ -78,7 +78,7 @@ pub fn set_decay_delay(world: &mut World, creature: u32, ms: f64) {
 /// Whether a dead creature may decay (0x006A3AD0): yes if a delay was set; no for a party member (inferred),
 /// a NoPermDeath one (+0xBD8), or one placed dead (CREATURE_SPAWN_DEAD above 0); else only behaviours 0 and 3.
 /// The decay-blocking effect (type 4) and +0xBD4 are not read.
-fn decayable(f: &Functions<'_>, creature: u32) -> bool {
+pub(crate) fn decayable(f: &Functions<'_>, creature: u32) -> bool {
     let Some(o) = f.world.get(creature) else { return false };
     if o.creature.decay.delay_set {
         return true;

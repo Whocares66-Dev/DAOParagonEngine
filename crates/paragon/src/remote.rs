@@ -587,7 +587,11 @@ fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
             CommandData {
                 kind: paragon_script::USE_ABILITY,
                 ints: vec![ability],
-                floats: vec![point[0], point[1], point[2], -1.0],
+                floats: vec![-1.0],
+                location: Some(paragon_script::Location {
+                    position: point,
+                    ..Default::default()
+                }),
                 objects: vec![target.unwrap_or(paragon_script::OBJECT_INVALID)],
                 strings: vec![String::new()],
                 ..CommandData::default()

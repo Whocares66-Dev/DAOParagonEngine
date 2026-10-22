@@ -86,6 +86,9 @@ pub struct Swing {
     pub hands: [Hand; 2],
     pub duration: Option<f32>,
     pub aim_loop: Option<f32>,
+    /// The swing's animation name has "|Left" in it (`0x0069E690` tests the name at swing+0x1C): the blow is the off
+    /// hand's, and its on-hit weapon is the off hand's item ([`crate::item_props::landed_blow`]).
+    pub left: bool,
 }
 
 impl Swing {
@@ -106,6 +109,7 @@ impl Swing {
                 *h = Hand::default();
             }
         }
+        one.left = hand == 1;
         one
     }
 }
@@ -305,6 +309,7 @@ pub fn attack_pending(f: &mut Functions<'_>, attacker: u32, target: u32, ranged:
         hands: record.hands,
         duration: record.duration,
         aim_loop: record.aim_loop,
+        left: false,
     };
     if swing.hands.iter().any(|h| h.result == RESULT_DEATHBLOW) {
         return Err(CLEARED);
@@ -374,6 +379,7 @@ pub fn deathblow_impact(world: &mut World, attacker: u32, target: u32) {
         hands: record.hands,
         duration: record.duration,
         aim_loop: record.aim_loop,
+        left: false,
     };
     attack_impact(world, attacker, target, &swing);
 }

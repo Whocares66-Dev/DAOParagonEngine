@@ -160,8 +160,8 @@ pub struct ItemProps {
 
 impl ItemData {
     pub fn of(t: &ItemTemplate) -> Self {
-        // INFERRED: the template's list goes through the same appender as AddItemProperty (0x00756800), which refuses an id
-        // the item has; ids and powers not above 0 are dropped as that command drops them.
+        // The template's list goes through the same appender as AddItemProperty (0x00756800, called inside the template
+        // load 0x007572D0 at 0x007577A8 and 0x007577D3; ITEMS.md), which refuses an id the item has; ids and powers not above 0 are dropped as that command drops them.
         let mut properties: Vec<(i32, i32)> = Vec::new();
         for p in t.properties.iter().filter(|p| p.0 > 0 && p.1 > 0) {
             if !properties.iter().any(|q| q.0 == p.0) {
@@ -1353,15 +1353,19 @@ impl Functions<'_> {
         stack
     }
 
-    /// `n` of an item as an item of its own (`0x00759740`, the copy the inventory's take splits off a stack,
-    /// DAOLib dev/script_commands/inventory.md): a new item that keeps everything the original has (its template, tag,
-    /// script, variables, properties, material, value and trade state) but its stack, which is `n`; the original's stack
-    /// is the less by `n` unless `keep` (an infinite stack, whose copy is made out of nothing). The copy is put where the
-    /// original is, silently, for the caller to move on. None for an `n` under 1 or for what is not an item.
-    pub(crate) fn split_off(&mut self, item: u32, n: i32, keep: bool) -> Option<u32> {
+    /// `n` of an item as an item of its own (`0x00759740`, the copy the holder's `Backpack::Remove` 0x007619E0 splits off
+    /// a stack, its only caller 0x00761AAE; DAOLib dev/script_commands/stores.md, "The split"): an item whose infinite
+    /// flag (+0x650) is set gives ONE copy of size `n`, not clamped to the base item's StackSize and not chunked, the
+    /// original left untouched; otherwise only for 0 < n < the stack a copy is made and the original's stack lowered by
+    /// `n`, else None (the caller takes the whole item). The copy (0x007589D0) keeps the tag, names, droppable and
+    /// stealable, base item, material, value, trade state, script variables, abilities, property lists and the infinite
+    /// flag (the buy clears it), but not the wearer or the being-destroyed flag. The copy is put where the original is,
+    /// silently, for the caller to move on.
+    pub(crate) fn split_off(&mut self, item: u32, n: i32) -> Option<u32> {
         let o = self.world.get(item)?;
         let mut data = o.item.clone()?;
-        if n < 1 {
+        let keep = data.props.infinite;
+        if !keep && !(0 < n && n < data.stack) {
             return None;
         }
         let (tag, resref, script, locals, strings) = (
@@ -3265,6 +3269,7 @@ mod tests {
             hands,
             duration: None,
             aim_loop: None,
+            left: false,
         };
         let mut f = Functions::new(&mut w);
         f.data = Some(&data);
@@ -3275,17 +3280,28 @@ mod tests {
         // A hit: the sword's 4001 (power 3) for the attacker, the robe's 4001 (power 1) for the struck creature as
         // both attacker and target.
         landed_blow(&mut f, c, d, &swing([hand(1), hand(0)]), false);
+        // The event is addressed to the item (0x00758180: receiver and sender the item), its creator the attacker for a
+        // weapon and the struck creature for the armour, its target field the struck creature (0x00757FC0).
         let mut events = Vec::new();
-        for e in f.world.take_due_events_for_test() {
-            events.push((e.kind, e.creator, e.target, e.objects, e.ints));
+        for (to, e) in f.world.take_due_for_test() {
+            events.push((to, e.kind, e.creator, e.target, e.objects, e.ints));
         }
         events.sort();
         let mut expected = vec![
-            (EVENT_ITEM_ONHIT, c, d, vec![c, sword], vec![4001, 3, 0]),
-            (EVENT_ITEM_ONHIT, d, d, vec![d, robe], vec![4001, 1, 0]),
+            (sword, EVENT_ITEM_ONHIT, c, d, vec![c, sword], vec![4001, 3, 0]),
+            (robe, EVENT_ITEM_ONHIT, d, d, vec![d, robe], vec![4001, 1, 0]),
         ];
         expected.sort();
         assert_eq!(events, expected);
+        // A swing whose animation name has "|Left" strikes with the off hand's weapon, not the main hand's.
+        let dagger = wear(f.world, c, "sword.uti", crate::items::SLOT_OFFHAND);
+        call(f.world, &data, c, 303, &[O(dagger), I(4001), I(2)]);
+        f.world.take_due_events_for_test();
+        let mut left = swing([hand(1), hand(0)]);
+        left.left = true;
+        landed_blow(&mut f, c, d, &left, false);
+        let items: Vec<u32> = f.world.take_due_for_test().into_iter().map(|(to, _)| to).collect();
+        assert!(items.contains(&dagger) && !items.contains(&sword), "{items:?}");
     }
 
     /// A creature, its script set (so an EQUIP or UNEQUIP it is sent is tried and, with no scripts here, logged:

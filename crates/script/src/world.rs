@@ -846,6 +846,12 @@ impl World {
         self.queue.drain(..).map(|(_, _, q)| q.event).collect()
     }
 
+    /// The events waiting, taken with the object each is to be delivered to, for a test.
+    #[cfg(test)]
+    pub(crate) fn take_due_for_test(&mut self) -> Vec<(u32, crate::events::EventData)> {
+        self.queue.drain(..).map(|(_, to, q)| (to, q.event)).collect()
+    }
+
     /// Queues an event for its time, delivered to its target.
     pub fn queue(&mut self, queued: Queued) {
         let to = queued.event.target;

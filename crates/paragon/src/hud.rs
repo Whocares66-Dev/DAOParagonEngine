@@ -284,7 +284,7 @@ pub fn use_ability(world: &mut ScriptWorld, ability: i32, name: &str, on_self: b
         paragon_script::CommandData {
             kind: paragon_script::USE_ABILITY,
             ints: vec![ability],
-            floats: vec![0.0, 0.0, 0.0, -1.0],
+            floats: vec![-1.0],
             objects: vec![target],
             strings: vec![String::new()],
             ..paragon_script::CommandData::default()

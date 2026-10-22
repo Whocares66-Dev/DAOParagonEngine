@@ -4445,7 +4445,14 @@ pub struct Projectile {
     to: Vec3,
     flight: paragon_script::Flight,
     launched: f32,
+    /// The arrival as predicted at the launch (`Flight::seconds_to`, a 60 Hz prediction): for the launch sound's length
+    /// and as the bound past which a flight that never moves is ended; the arrival itself is the per-frame flight's.
     arrives: f32,
+    /// The running speed (the exe's velocity length, +0x450), the metres flown along the ground and the game time of
+    /// the last step: `CProjectile::UpdateFlying` (0x007E9170) steps by each frame's own dt.
+    speed: f32,
+    travelled: f32,
+    last: f32,
     /// When it has struck: its target's health then, so the next frame (after the dispatcher has
     /// run the impact) can say what it did.
     struck: Option<Option<f32>>,
@@ -4552,8 +4559,7 @@ impl Abilities<'_> {
             .first()
             .copied()
             .unwrap_or(paragon_script::OBJECT_INVALID);
-        let float = |i: usize| command.floats.get(i).copied().unwrap_or(0.0);
-        let point = Vec3::new(float(0), float(1), float(2));
+        let point = command.location.map_or(Vec3::ZERO, |l| Vec3::from_array(l.position));
         // The item an item ability is used from: the command's object 1, else found by its string 0's tag (CommandUseAbility's
         // sAbilitySourceItemTag; the UseAbility step, 0x00743F50).
         let given = command
@@ -4603,8 +4609,17 @@ impl Abilities<'_> {
             Ok(c) => c,
             Err(status) => {
                 self.world.0.complete(object, status);
+                // Why: the checks' own reason, else the target's validity for the ability's TargetType.
+                let why = self.with(|f| {
+                    paragon_script::check_use_why(f.world, f.data, object, ability, &tag, given)
+                        .err()
+                        .map_or_else(
+                            || "the target is not valid for the ability's target type".to_owned(),
+                            |e| e.1,
+                        )
+                });
                 self.say(format!(
-                    "{now:.2} s: object {object} may not use ability {ability}: {status}"
+                    "{now:.2} s: object {object} may not use ability {ability}: {status} ({why})"
                 ));
                 return None;
             }
@@ -4944,7 +4959,7 @@ impl Abilities<'_> {
             .0
             .get(object)
             .and_then(|o| o.current.as_ref())
-            .and_then(|c| c.floats.get(3).copied())
+            .and_then(|c| c.floats.first().copied())
             .unwrap_or(-1.0);
         let seconds = if state.row.conjure_anim > 0 {
             paragon_script::conjure_seconds(
@@ -4954,7 +4969,8 @@ impl Abilities<'_> {
                 command_time,
             )
         } else {
-            command_time.max(0.0)
+            // No ConjureAnim: the builder's conjure block is skipped whole (0x00743F50), whatever the command's time.
+            0.0
         };
         // The conjure's visual effect (ConjureVFX): temporary on the caster for the conjure's
         // length, started with the conjure where it has an animation (0x007A66A0), so its
@@ -5178,6 +5194,9 @@ impl Abilities<'_> {
                 flight,
                 launched: now,
                 arrives: now + seconds,
+                speed: flight.initial,
+                travelled: 0.0,
+                last: now,
                 struck: None,
             });
         }
@@ -5196,21 +5215,6 @@ impl Abilities<'_> {
         ));
         None
     }
-}
-
-/// The distance a projectile has flown after `t` seconds: the inverse of `Flight::seconds_to`,
-/// found by halving over the way to `total`.
-fn flown(flight: &paragon_script::Flight, t: f32, total: f32) -> f32 {
-    let (mut low, mut high) = (0.0, total);
-    for _ in 0..24 {
-        let mid = 0.5 * (low + high);
-        if flight.seconds_to(mid) < t {
-            low = mid;
-        } else {
-            high = mid;
-        }
-    }
-    low
 }
 
 /// Each creature's use-ability command carried out (S5: abilities), and each projectile flown.
@@ -5305,11 +5309,18 @@ fn use_abilities(
             }
             continue;
         }
-        let t = now - p.launched;
+        // One frame of the flight, by the game clock's dt (a pause stops it): the speed from the running one, the
+        // position moved by it, and the arrival where the remainder is within the step (0x007E9170).
+        let dt = (now - p.last).max(0.0);
+        p.last = now;
         let total = p.from.truncate().distance(p.to.truncate()).max(1e-3);
-        let along = (flown(&p.flight, t, total) / total).min(1.0);
+        p.speed = p.flight.step(p.speed, dt);
+        let step = p.speed * dt;
+        let arrived = total - p.travelled <= step || now >= p.arrives + 10.0;
+        p.travelled = if arrived { total } else { p.travelled + step };
+        let along = (p.travelled / total).min(1.0);
         at.translation = p.start.lerp(p.to + Vec3::Z * PROJECTILE_HEIGHT, along);
-        if now >= p.arrives {
+        if arrived {
             let health = current_of(&abilities.world.0, p.target, 7);
             paragon_script::cast_impact(
                 &mut abilities.world.0,
@@ -5322,9 +5333,7 @@ fn use_abilities(
             );
             let line = format!(
                 "{now:.2} s: projectile of ability {} arrives at {}: ABILITY_CAST_IMPACT queued (at {:.1} m/s)",
-                p.ability,
-                p.target,
-                p.flight.speed_at(t)
+                p.ability, p.target, p.speed
             );
             abilities.say(line);
             p.struck = Some(health);
@@ -6405,6 +6414,7 @@ mod swing_event_tests {
             ],
             duration: None,
             aim_loop: None,
+            left: false,
         };
         assert_eq!(swing.of_hand(0).hands[0].result, 1);
         assert_eq!(swing.of_hand(1).hands[0].result, 0);

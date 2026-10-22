@@ -10,20 +10,23 @@
 //!   APPLY_EFFECT (`ApplyEffectModifyProperty`) adds it to the creature property's modifier. No material or level scales
 //!   it. IPType 3 (restrictions) and 4 (flags) make no effect. C.
 //! - Unequip (0x006C19F0 calls 0x00757B90 at 0x006C1A3E): the effects the item created, duration type 4, come off
-//!   the wearer (by creator, as here). C for the call, inferred for its filter.
+//!   the wearer. The filter, 0x00757B90 (read 2026-10-22): an effect query for creator (effect+0x40) = the item and
+//!   duration type (effect+0x28) = 4, recursing for each rune in +0x4BC (runes are not kept here). C.
 //! - `AddItemProperty` (303, 0x00665290) does nothing for an id or power not above 0; an id the item has keeps its old
 //!   power; on a worn item the new property is applied at once (0x006AC9A0, 0x00759190). `RemoveItemProperty` (304,
 //!   0x00665370) takes a worn item's effect off by its stored id (0x00757CF0). `GetItemPropertyPower` (784) sums the
 //!   powers of the entries with the id; `GetItemProperties` (316, 0x00674260) lists the ids, without duplicates, no
 //!   powers. Runes (+0x4BC) are not kept here. C.
 //! - On hit: the engine only raises EVENT_TYPE_ITEM_ONHIT (65) per landed blow and per IPType-2 property (0x00757FC0,
-//!   queued by 0x00758180 from the impact 0x006A6080 and, for a shot, the projectile's 0x007E87C0): int 0 the id, int 1
-//!   the power, object 0 the attacker, object 1 the item. rules_core.nss:241-283 (GM_COMBAT only) rolls `ProcChance`
-//!   and `ItemProp_DoEffect` (sys_itemprops_h) does the rest: [`landed_blow`] is that. C.
+//!   queued by 0x00758180 from the impact 0x006A6080 and, for a shot, the projectile's 0x007E87C0): addressed to the item
+//!   (receiver and sender), int 0 the id, int 1 the power, object 0 the creator, object 1 the item. rules_core.nss:241-283
+//!   (GM_COMBAT only) rolls `ProcChance` and `ItemProp_DoEffect` (sys_itemprops_h) does the rest: [`landed_blow`] is
+//!   that. C. See [`Functions::item_on_hit`].
+//! - A template's list goes through the appender of `AddItemProperty`, 0x00756800 (callers 0x00665357, 0x006AC9B8,
+//!   0x007577A8 and 0x007577D3 inside the template load 0x007572D0, 0x007585D2 in the save load): a duplicate id is
+//!   dropped (`ItemData::of`). C.
 //!
-//! Inferred (marked INFERRED below): who receives the queued on-hit event (here the struck creature, whose script is
-//! rules_core), the unequip's filter, and a template's list going through the appender of AddItemProperty (a duplicate
-//! id dropped). Not done: the item visual effect an IPType-1 or -2 row's `VFX` adds to the item (item visual effects are
+//! Not done: the item visual effect an IPType-1 or -2 row's `VFX` adds to the item (item visual effects are
 //! kept but not drawn), `CanUseItem`'s restrictions, and how a loaded save restores worn items' effects (a save keeps
 //! the effects and their creators; the engine's is not read).
 
@@ -191,26 +194,32 @@ impl Functions<'_> {
         true
     }
 
-    /// One landed blow of an item: EVENT_TYPE_ITEM_ONHIT queued for each of its IPType-2 properties (0x00757FC0): the
-    /// attacker its creator, int 0 the id, int 1 the power, int 2 0 (not forced), object 0 the attacker, object 1 the
-    /// item, the struck creature its target. INFERRED: the struck creature as the recipient (the engine queues it under
-    /// the item's id; rules_core's handler uses only the creator and the target).
-    pub(crate) fn item_on_hit(&mut self, attacker: u32, target: u32, item: u32) {
+    /// One landed blow of an item: EVENT_TYPE_ITEM_ONHIT (65, set at 0x007580B6) built by 0x00757FC0 for each of its
+    /// IPType-2 properties and posted by 0x00758180 (`AddEventDeltaTime(0, 0, item, item, 10, ev)`, 0x007581F2): addressed
+    /// to the ITEM, receiver and sender, queued now. `creator` is the attacker's id for a weapon (0x006A61D4; the id
+    /// held at ebp is [I]) and the STRUCK creature's own for an armour proc (0x006A620C, its slot-4 chest item); the
+    /// target field is `[record+4]`, the struck creature; object 0 the creator, object 1 the item, int 0 the id, int 1
+    /// the power, no int 2 in the engine (here 0). The script that runs is engineevents.gda's row 65, `rules_core`
+    /// (`CCObject::EventHandler` 0x00698A50 takes the event's engine script first; `events::event_script`).
+    pub(crate) fn item_on_hit(&mut self, creator: u32, target: u32, item: u32) {
         for (id, power) in self.item_properties(item) {
             if self.property_int(id, "IPType") != IP_ON_HIT {
                 continue;
             }
             let mut e = EventData::new(EVENT_ITEM_ONHIT);
-            e.creator = attacker;
+            e.creator = creator;
             e.target = target;
-            e.objects = vec![attacker, item];
+            e.objects = vec![creator, item];
             e.ints = vec![id, power, 0];
             let at = self.world.now;
-            self.world.queue(Queued {
-                at,
-                event: e,
-                script: None,
-            });
+            self.world.queue_to(
+                item,
+                Queued {
+                    at,
+                    event: e,
+                    script: None,
+                },
+            );
         }
     }
 
@@ -251,8 +260,9 @@ const SLOT_CHEST: i32 = 4;
 
 /// The on-hit events of a swing's or shot's landed blows (0x006A6080, 0x006B6F60 and 0x007E87C0): for each hand whose
 /// result is not 0 or 3 (a miss), the attacker's weapon (the bite slot's item, else the main hand's, the off hand's for
-/// the second hand: the `|Left` swing) and the struck creature's chest item (itself as the attacker); for a shot, the
-/// ammunition in the ranged slot, and not for results 0, 3 and 5. C, but for the hand to `|Left` mapping (inferred).
+/// the swing's: the off hand's where its animation name contains "|Left", `0x0069E690` testing the name at swing+0x1C,
+/// not a hand index) and the struck creature's chest item (itself as the creator); for a shot, the ammunition in the
+/// ranged slot, and not for results 0, 3 and 5. C.
 pub fn landed_blow(f: &mut Functions<'_>, attacker: u32, target: u32, swing: &crate::attack::Swing, ranged: bool) {
     for (hand, h) in swing.hands.iter().enumerate() {
         let missed = matches!(h.result, 0 | crate::attack::RESULT_MISS) || (ranged && h.result == 5);
@@ -269,7 +279,7 @@ pub fn landed_blow(f: &mut Functions<'_>, attacker: u32, target: u32, swing: &cr
             held(f, attacker, crate::items::SLOT_RANGEDAMMO)
         } else {
             held(f, attacker, crate::items::SLOT_BITE).or_else(|| {
-                let slot = if hand == 1 {
+                let slot = if swing.left {
                     crate::items::SLOT_OFFHAND
                 } else {
                     crate::items::SLOT_MAIN
