@@ -317,7 +317,14 @@ impl Gui {
             .with_align(StageAlign::empty(), true)
             .with_movie(movie)
             .with_autoplay(true)
+            .with_quality(quality())
             .build();
+        if std::env::var_os("PARAGON_GUI_DEBUG").is_some() {
+            eprintln!(
+                "gui {name}: {}",
+                player.lock().unwrap().renderer_mut().debug_info().replace('\n', "; ")
+            );
+        }
         // The movies' own stage colour (grey) is not part of the interface: over the game, only what they draw shows.
         player
             .lock()
@@ -630,5 +637,21 @@ impl Gui {
         let value = self.player.lock().unwrap().call_internal_interface(name, args);
         self.executor.run();
         value
+    }
+}
+
+/// The stage quality the movies are drawn at: 16x16 (as many samples as the adapter gives the texture, 8 here), PARAGON_GUI_QUALITY
+/// (low, medium, high, best, 8x8, 16x16) for comparing. Ruffle draws text as shapes, smoothed only by multisampling, where the
+/// game's Scaleform drew it from smoothed glyph textures; at Ruffle's default (high, 4 samples) the menus' text was visibly
+/// coarser than the game's at the same size, at 16x16 it is close (the user, 2026-10-21: "The font seems pixelated").
+fn quality() -> ruffle_render::quality::StageQuality {
+    use ruffle_render::quality::StageQuality;
+    match std::env::var("PARAGON_GUI_QUALITY").as_deref().map(str::trim) {
+        Ok("low") => StageQuality::Low,
+        Ok("medium") => StageQuality::Medium,
+        Ok("best") => StageQuality::Best,
+        Ok("8x8") => StageQuality::High8x8,
+        Ok("high") => StageQuality::High,
+        _ => StageQuality::High16x16,
     }
 }
