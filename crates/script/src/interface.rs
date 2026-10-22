@@ -1053,8 +1053,9 @@ mod tests {
     }
 
     #[test]
-    fn get_prc_enabled_and_is_package_loaded_ask_the_install() {
+    fn get_prc_enabled_asks_the_install_and_is_package_loaded_the_campaigns_packages() {
         let mut world = World::default();
+        world.set_packages(["Core_EP1".to_owned()]);
         let ops = vec![
             s("DAO_PRC_CP_1"),
             Op::Action { command: 828, args: 1 },
@@ -1063,6 +1064,8 @@ mod tests {
             s(""),
             Op::Action { command: 828, args: 1 },
             s("dao_prc_cp_1"),
+            Op::Action { command: 862, args: 1 },
+            s("CORE_ep1"),
             Op::Action { command: 862, args: 1 },
             Op::Retn,
         ];
@@ -1073,7 +1076,13 @@ mod tests {
         machine.run(&script, &mut functions).unwrap();
         assert_eq!(
             machine.stack(),
-            [Value::Int(1), Value::Int(0), Value::Int(0), Value::Int(1)]
+            [
+                Value::Int(1),
+                Value::Int(0),
+                Value::Int(0),
+                Value::Int(0),
+                Value::Int(1)
+            ]
         );
     }
 

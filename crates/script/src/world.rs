@@ -334,6 +334,8 @@ pub struct World {
     registrations: u64,
     /// Each area's list by its resref and its tag, lowercase: the campaign's tree (the host's).
     area_lists: HashMap<String, String>,
+    /// The running campaign's .cif package list, lower-cased (`IsPackageLoaded`).
+    packages: Vec<String>,
     /// The area list the party is in: the list of the area last entered (`enter`); none where the
     /// lists are not known, and then `by_tag` searches every object.
     pub current_list: Option<String>,
@@ -405,6 +407,7 @@ impl Default for World {
             spawn_dead_pending: Vec::new(),
             registrations: 0,
             area_lists: HashMap::new(),
+            packages: Vec::new(),
             current_list: None,
             deactivated_at_end: HashMap::new(),
             instant_visuals: Vec::new(),
@@ -1051,6 +1054,18 @@ impl World {
         if let Some(o) = self.objects.get_mut(&id) {
             o.registered = at;
         }
+    }
+
+    /// The running campaign's `CampaignCIFPackagesList` (ModuleResourceManager +0x84, filled by LoadModuleResources
+    /// 0x005FCE80 at 0x005FD8E1; DAOLib dev/script_commands/item_prop.md).
+    pub fn set_packages(&mut self, packages: impl IntoIterator<Item = String>) {
+        self.packages = packages.into_iter().map(|p| p.to_lowercase()).collect();
+    }
+
+    /// `IsPackageLoaded` (0x005FBC10): whether the campaign lists the package, both lower-cased.
+    pub fn package_loaded(&self, name: &str) -> bool {
+        let name = name.to_lowercase();
+        self.packages.contains(&name)
     }
 
     /// The campaign's area lists (the host's, from its .cif): each area's resref and tag with the

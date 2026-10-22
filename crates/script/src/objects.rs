@@ -4,9 +4,11 @@
 //! summaries; conversations; locals of type resource, location, player and item property; the
 //! data tables' rows.
 //!
-//! A facing is in degrees, clockwise from the south (script.ldf's DIRECTION_*: south 0, west 90,
-//! north 180, east 270), as `GetFacing` gives it; its direction in the game's axes (z up, y
-//! north) is (-sin, -cos), as the exe's VectorToAngle (0x004EE570) reads the orientation back.
+//! An object's and a location's facing is kept as the engine angle, in degrees: its direction in the game's axes (z up,
+//! y north) is (-sin, cos), 0 along +y (`Vector::FromAngle` 0x004EAE30, `ToAngle` 0x004EE570). The script's facing
+//! (script.ldf's DIRECTION_*: south 0, west 90, north 180, east 270) is 180 minus it, which `GetFacing`, `SetFacing`,
+//! `Location` and their kin map at the boundary ([`crate::commands::mirror_facing`], DAOLib
+//! dev/script_commands/posorient.md).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -129,15 +131,15 @@ pub struct PlotActions {
     pub counts: HashMap<i32, i32>,
 }
 
-/// A facing's direction on the ground.
+/// An engine angle's direction on the ground: the orientation (-sin a, cos a), `Vector::FromAngle` 0x004EAE30.
 fn direction(facing: f32) -> [f32; 2] {
     let (s, c) = facing.to_radians().sin_cos();
-    [-s, -c]
+    [-s, c]
 }
 
-/// The facing along a direction on the ground, -180 to 180 as `GetFacing` gives it.
+/// The engine angle along a direction on the ground, -180 to 180: `Vector::ToAngle` 0x004EE570, atan2(-x, y).
 fn facing_along(x: f32, y: f32) -> f32 {
-    (-x).atan2(-y).to_degrees()
+    (-x).atan2(y).to_degrees()
 }
 
 /// Whether a point is in a shape at a location: a sphere of radius `a`, or a cone along the
@@ -247,10 +249,13 @@ impl Functions<'_> {
 
     /// `GetClusterCenter` (0x00671980, DAOLib dev/script_commands/effect_access.md): the middle of
     /// the best cluster of the creator's enemies an ability's area would take. The candidates are
-    /// the creatures of the creator's area within its perception range (the exe's area query by
-    /// the range at its stats +0x68, inferred to be that; its entry flags are not read), in the
-    /// order of their distance from it (inferred: the query's order is not read); a stealthed
-    /// one the exe keeps only within a distance it reads at +0x7F4, not read: left out. Each
+    /// the creatures of the creator's area whose 3D squared distance (0x0045B080) from it is within the radius
+    /// squared, the radius the float at +0x68 of the SmartData attribute on creature+0x7C4 (read; that it is the
+    /// perception range is [I]; the entry flags, bit 2 set and bit 0 clear, are not read). The exe takes them in the
+    /// area tree's walk order (0x00685B50: the child on the centre's side of a split first, then the other where the
+    /// split is within the radius), not sorted by distance; Paragon has no such area tree, so they are in the order of
+    /// their distance from it, [I] for the tree order (the order decides which seed and which later one wins ties).
+    /// A stealthed one the exe keeps only within a distance it reads at +0x7F4, not read: left out. Each
     /// living hostile candidate seeds a cluster; every living candidate in order joins when within
     /// the radius of the seed and of each member already in. Score is enemies less allies; one
     /// with at least `size` enemies and a score at least the best so far (ties to the later) is
@@ -511,7 +516,9 @@ impl Functions<'_> {
                 // the hero); with one already pending it does nothing, so the first delay wins.
                 // An item with no delay first leaves its holder at once, destroyable or not
                 // (CCItem's slot, 0x00752C90). Not for an area, the module or the party. Plot and
-                // immortal are not consulted. A negative delay is due at once (inferred: the exe's
+                // immortal are not consulted. A negative delay is due at once (AddEventDeltaTime 0x0064ACE0 compares
+                // the milliseconds UNSIGNED against 0, objects.md, so a negative one is a huge delay queued by 0x0064A740;
+                // the sum 0x00A35B90 makes of it a time in the past, [C] by the arithmetic: due at once; the exe's
                 // due time is in the past).
                 let o = m.pop_object()?;
                 let delay = m.pop_int()?;
@@ -556,9 +563,12 @@ impl Functions<'_> {
                 // its backpack, then a creature's EVENT_TYPE_SPAWN queued. The override script, where
                 // given, is its script in the template's place. Where the host has no such template
                 // the object is made bare, its tag the template's name.
-                // Inferred (no reading of the exe's CreateObject yet): that a created creature is
-                // sent SPAWN as a placed one is (creature_core's SPAWN handler is its setup), and
-                // that the items come before it.
+                // The exe's handler is 0x00669550 over CCArea::CreateObject 0x00687830 (objects.md, CreateObject): the
+                // object is made at the location's position in the area of the CONTROLLED creature (the location's own
+                // area is ignored; here it is the location's, [I] the difference), its orientation from the location,
+                // SetActive(bSpawnActive), the override script when not empty; the order of construction, template
+                // load, SPAWN, orientation, active flag and override script is LOAD_EVENTS.md's "EVENT_TYPE_SPAWN (3)".
+                // That the items come before SPAWN is [I].
                 let kind = m.pop_int()?;
                 let template = m.pop_string()?;
                 let l = self.pop_location(m)?;
@@ -745,7 +755,8 @@ impl Functions<'_> {
             }
             658 => {
                 let mut l = self.pop_location(m)?;
-                l.facing = m.pop_float()?;
+                // SetLocationFacing: the orientation from a script facing (locations.md), kept as the engine angle.
+                l.facing = crate::commands::mirror_facing(m.pop_float()?);
                 let v = self.keep_location(l);
                 m.push(v);
             }
@@ -1542,13 +1553,13 @@ mod tests {
         let area = area_with(&mut world);
         let a = world.add(ObjectType::Creature, "a", "a", area, [0.0; 3]);
         let b = world.add(ObjectType::Creature, "b", "b", area, [0.0, 5.0, 0.0]);
-        // SetFacingObject(a, b): b is north, 180.
+        // SetFacingObject(a, b): b is north, the engine angle 0 (the script's 180).
         run(
             &mut world,
             a,
             vec![int(1), object(b), object(a), Op::Action { command: 24, args: 3 }],
         );
-        assert!((world.get(a).unwrap().facing.abs() - 180.0).abs() < 1e-3);
+        assert!(world.get(a).unwrap().facing.abs() < 1e-3);
         // GetAngleBetweenObjects: ahead. Then b moved west, to a's left when facing north.
         let angle = |world: &mut World| {
             run(
@@ -1575,7 +1586,7 @@ mod tests {
         assert!((world.get(a).unwrap().facing + 90.0).abs() < 1e-3);
         let o = run(&mut world, a, vec![object(a), Op::Action { command: 656, args: 1 }]);
         assert!(matches!(o[..], [Value::Float(x), Value::Float(y), _] if (x - 1.0).abs() < 1e-5 && y.abs() < 1e-5));
-        // SetOrientation to the south: facing 0.
+        // SetOrientation to the south: the engine angle 180 (the script's 0).
         run(
             &mut world,
             a,
@@ -1587,7 +1598,7 @@ mod tests {
                 Op::Action { command: 657, args: 2 },
             ],
         );
-        assert!(world.get(a).unwrap().facing.abs() < 1e-3);
+        assert!((world.get(a).unwrap().facing.abs() - 180.0).abs() < 1e-3);
         // Each kept for the host to move what shows it (a once); then SetPosition(b, ...).
         assert_eq!(world.placed, [a]);
         run(
@@ -1616,6 +1627,8 @@ mod tests {
         let far = world.add(ObjectType::Creature, "f", "f", area, [0.0, -20.0, 0.0]);
         let thing = world.add(ObjectType::Placeable, "p", "p", area, [1.0, 0.0, 0.0]);
         world.set_dead_for_test(north, true);
+        // Facing south: the engine angle 180.
+        world.get_mut(at).unwrap().facing = 180.0;
         let shape = |shape, a, b, dead| {
             vec![
                 int(dead),
@@ -2388,6 +2401,25 @@ mod tests {
         ops.extend(location(area, 1.0, 1.0, 45.0));
         ops.push(Op::Action { command: 465, args: 2 });
         let got = run(&mut world, area, ops);
-        assert_eq!(location_of(&world, &got[0]).facing, -180.0);
+        // The exe reads (0, 0, 1) back as -180 through the sign of a zero; here it is 180.
+        assert_eq!(location_of(&world, &got[0]).facing, 0.0);
+        assert_eq!(
+            crate::commands::mirror_facing(location_of(&world, &got[0]).facing),
+            180.0
+        );
+    }
+
+    /// Location(area, v, 0.0) is the script facing 0, south: the engine angle 180 kept; SetLocationFacing likewise.
+    #[test]
+    fn a_location_keeps_the_engine_angle_of_a_script_facing() {
+        let mut world = World::default();
+        let area = area_with(&mut world);
+        let got = run(&mut world, area, location(area, 1.0, 1.0, 0.0));
+        assert_eq!(location_of(&world, &got[0]).facing, 180.0);
+        let mut ops = vec![float(90.0)];
+        ops.extend(location(area, 1.0, 1.0, 0.0));
+        ops.push(Op::Action { command: 658, args: 2 });
+        let got = run(&mut world, area, ops);
+        assert_eq!(location_of(&world, &got[0]).facing, 90.0);
     }
 }

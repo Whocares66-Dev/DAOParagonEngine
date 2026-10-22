@@ -230,7 +230,7 @@ struct dl_campaign
 {
     core::campaign::Campaign campaign;
     std::string script, entryArea;
-    std::vector<std::string> names, texts;
+    std::vector<std::string> names, texts, packages;
     // Each area of the tree: its resref, its tag, and its area list (the tag of the root's child
     // it is under, its own for an area at the top).
     std::vector<std::array<std::string, 3>> areas;
@@ -3320,6 +3320,8 @@ extern "C"
             out->campaign = std::move(*campaign);
             out->script = Utf8(out->campaign.script);
             out->entryArea = Utf8(out->campaign.entryArea);
+            for (const auto &p : out->campaign.packages)
+                out->packages.push_back(Utf8(p));
             for (const auto &v : out->campaign.variables)
             {
                 out->names.push_back(Utf8(v.name));
@@ -3380,6 +3382,16 @@ extern "C"
         *tag = a[1].c_str();
         *list = a[2].c_str();
         return a[0].c_str();
+    }
+
+    uint32_t dl_campaign_package_count(const dl_campaign *campaign)
+    {
+        return static_cast<uint32_t>(campaign->packages.size());
+    }
+
+    const char *dl_campaign_package(const dl_campaign *campaign, uint32_t at)
+    {
+        return at < campaign->packages.size() ? campaign->packages[at].c_str() : "";
     }
 
     uint32_t dl_campaign_variable_count(const dl_campaign *campaign)

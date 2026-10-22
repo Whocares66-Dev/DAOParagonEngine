@@ -44,8 +44,10 @@ const SUPER_MIDPOINT_AT: usize = 26;
 
 /// The driver call (RequestPath's slice, 0x00A4E1B0's counter) on which a long route's second half is planned
 /// (0x00A4DDA0, lib-agent-2's pf3 section 2c): the 10th, when the super route has `SUPER_MIDPOINT_AT` nodes or more.
-/// INFERRED: that the calls after the two of the setup (the super A*, the first level) are one leg each; the smoothing
-/// steps that alternate with the legs by the slice's parity were not read.
+/// The driver adds 1 to the counter (+0x24) first thing on every call, so calls 1 and 2 are the setup's (the super A*,
+/// the first level) and the test is taken on the call where it equals 10, after the setup and before any other step
+/// (0x00A4E1B0, DAOLib dev/PATHFINDING.md section 10). A call after the setup is a leg only where 0x00A4C520 answers
+/// false (the path has at most 1 point beyond +0x44 and is not done), else a smoothing step ([`crate::walksmooth`]).
 const REPLAN_CALL: usize = 10;
 
 /// A cell's kind off the grid, as the engine answers it (0x00A49070).
@@ -362,10 +364,10 @@ impl WalkGrid {
         true
     }
 
-    /// Stand-in for the physics walk test (0x00685920, `CWalkHitInfo`: a swept line through the level's
+    /// A design stand-in for the physics ray 0x00685920 (`CWalkHitInfo`: a swept line through the level's
     /// static shapes with the mover's radius) and for the rays GetSafeLocation's "reachable" and
     /// the fan search use (0x0067CFA0): the segment sampled every half cell with no cell of kind 7 or
-    /// 8 under a sample (a shut door's or a placeable's shape, inferred). The level's walls are not read,
+    /// 8 under a sample (a shut door's or a placeable's shape). The level's walls are not read,
     /// nor the radius: kinds 9 and up are no wall here, for the Wilds' pit (kind 10 about (930, 975), a void the
     /// grid has no ground in) is open to a physics line, and the walker stops at the edge of the ground.
     /// So this is more permissive than the engine's test, which a real wall stops.
@@ -377,27 +379,26 @@ impl WalkGrid {
         })
     }
 
-    /// The engine's NearestFree (0x0073E7F0): the first free point within `reach` of `at` along `dir`
-    /// (flattened, a unit), a step (half a cell) at a time out, at each distance a row across of
-    /// -n..n cells (n = distance / cell), the first by forward distance then across; the first probe
-    /// is one step along. Nothing there: GetSafeLocation (0x0073E370) with the same reach. The
-    /// engine's test is IsLocationSafe (0x0073DE70), IsFree and four ray probes (0x0067CFA0) round
-    /// the point, not ported: IsFree alone. The row's order and spacing are inferred (the note read
-    /// the structure, not every constant).
+    /// The engine's NearestFree (0x0073E7F0, DAOLib dev/PATHFINDING.md): the first probe is one step (half a cell) along
+    /// `dir` (flattened, a unit); then for d = step, 2 step, ... while d <= `reach` (d a float sum), n = trunc((d + 0.01) /
+    /// step) (0xB1B7D8) and k from -n to +n the point `at + dir d + k (dir.y, -dir.x)`, k in METRES (0x0073E961 to
+    /// 0x0073E988), so a row is 2n+1 points a metre apart; the first free wins. Nothing there: GetSafeLocation
+    /// (0x0073E370) with the same reach (0x0073EA3E). The engine's test is IsLocationSafe (0x0073DE70), IsFree and four
+    /// ray probes (0x0067CFA0) round the point, not ported: IsFree alone.
     pub fn nearest_free(&self, at: Vec2, dir: Vec2, reach: f32, m: Mover) -> Option<Vec2> {
         let dir = dir.normalize_or_zero();
         let step = self.cell * 0.5;
-        if dir != Vec2::ZERO {
+        if dir != Vec2::ZERO && step > 0.0 {
             let first = at + dir * step;
             if self.is_free(first, m.size) {
                 return Some(first);
             }
-            let across = Vec2::new(-dir.y, dir.x);
+            let across = Vec2::new(dir.y, -dir.x);
             let mut d = step;
             while d <= reach {
-                let n = (d / self.cell) as i32;
+                let n = ((d + 0.01) / step) as i32;
                 for k in -n..=n {
-                    let p = at + dir * d + across * (k as f32 * self.cell);
+                    let p = at + dir * d + across * k as f32;
                     if self.is_free(p, m.size) {
                         return Some(p);
                     }
@@ -408,32 +409,37 @@ impl WalkGrid {
         self.get_safe_location(at, 0.0, reach, m, false)
     }
 
-    /// The engine's FanSearch (0x0073DF70), the start's first resort: for distances from a step to
-    /// `reach`, an angle jittered by `rand % 90 - 45` degrees about `dir` and swept to either side by
-    /// growing steps to 180, the first free point (the engine's test is IsLocationSafe; IsFree alone
-    /// here). The sweep's step (15 degrees) and the order of the two sides are inferred, the
-    /// termination not read, the generator not the exe's.
+    /// The engine's FanSearch (0x0073DF70, DAOLib dev/PATHFINDING.md), the start's first resort. For d from
+    /// min(step, `reach`) growing by step (half a cell) while d <= `reach` (the search ends when d exceeds it): the angle
+    /// increment is clamp(trunc(45 step / d), 5, 120) degrees (0x0073E05F to 0x0073E081); the jitter, drawn once per d,
+    /// is `rand % 60 - 45` whole degrees (0x0073E0E1 to 0x0073E0EC); the candidate angles are a = 0, inc, 2 inc, ... below
+    /// 180, each `at + d rotate(dir, a + jitter)`, then, for a > 5 only, the mirror `rotate(dir, jitter - a)`: the +
+    /// side first. The first free wins. The engine's test is IsLocationSafe and the ray 0x0067CFA0 from `start`;
+    /// IsFree alone here. The generator is not the exe's CRT rand (seed 0x00C36C10).
     pub fn fan_search(&self, start: Vec2, dir: Vec2, reach: f32, m: Mover) -> Option<Vec2> {
         let dir = dir.normalize_or(Vec2::X);
         let mut rng = Rng(u64::from(start.x.to_bits()) << 32 | u64::from(start.y.to_bits()));
         let step = self.cell * 0.5;
-        let mut d = step;
+        if step <= 0.0 {
+            return None;
+        }
+        let mut d = step.min(reach);
         while d <= reach {
-            let jitter = (rng.next() % 90) as f32 - 45.0;
-            let mut sweep = 0.0f32;
-            while sweep <= 180.0 {
-                for side in [1.0f32, -1.0] {
-                    if sweep == 0.0 && side < 0.0 {
+            let inc = ((45.0 * step / d) as i32).clamp(5, 120);
+            let jitter = (rng.next() % 60) as i32 - 45;
+            let mut a = 0;
+            while a < 180 {
+                for (side, angle) in [(0, jitter + a), (1, jitter - a)] {
+                    if side == 1 && a <= 5 {
                         continue;
                     }
-                    let a = (jitter + side * sweep).to_radians();
-                    let (s, c) = a.sin_cos();
+                    let (s, c) = (angle as f32).to_radians().sin_cos();
                     let p = start + Vec2::new(dir.x * c - dir.y * s, dir.x * s + dir.y * c) * d;
                     if self.is_free(p, m.size) {
                         return Some(p);
                     }
                 }
-                sweep += 15.0;
+                a += inc;
             }
             d += step;
         }
@@ -479,10 +485,11 @@ impl WalkGrid {
     /// [`UseRing::retry`]) that is free ([`WalkGrid::is_free`], the
     /// engine's `MovementController::IsFree`) and, for a door, seen (`sees`, `Combat::LineOfSight` with the spot's
     /// ground height: [`crate::ground::Ground::placeable_clear`]); it asks GetSafeLocation about the spot found
-    /// (to 1.5 m for a door, 3.0 else, with a ray from the spot, 0x0067CFA0), and if none of the three is accepted
+    /// (to 1.5 m for a door, 3.0 else; snap to the ground 1), and if none of the three is accepted
     /// (or that finds nothing), GetSafeLocation about the centre, to the half diagonal of the patch (at least 1 m) plus
-    /// 0.5, PersonalSpace and InteractRadius, with no ray (0x0074F5A3). None where that finds nothing too
-    /// (`COMMAND_FAILED_NO_SPACE_IN_MELEE_RING`, -5). Inferred: IsLocationSafe is IsFree here, as in
+    /// 0.5, PersonalSpace and InteractRadius, snap 0 (0x0074F5A3). Both calls in 0x0074F240 pass reachable = 0,
+    /// creatureCheck = 0 and minRadius = 0 (DAOLib dev/PLACEABLES.md, e9adb1d): no ray from the asked point. None where
+    /// that finds nothing too (`COMMAND_FAILED_NO_SPACE_IN_MELEE_RING`, -5). IsLocationSafe is IsFree here, as in
     /// [`WalkGrid::get_safe_location`], the distances are in the plane (the engine's are in space), and the
     /// radius argument of ForScript_GetSafeLocation is its largest.
     #[allow(clippy::too_many_arguments)]
@@ -555,7 +562,7 @@ impl WalkGrid {
             .find(|p| self.is_free(*p, m.size) && (!ring.door || sees(*p)));
         let centre = to_world(centre);
         accepted
-            .and_then(|p| self.get_safe_location(p, 0.0, if ring.door { 1.5 } else { 3.0 }, m, true))
+            .and_then(|p| self.get_safe_location(p, 0.0, if ring.door { 1.5 } else { 3.0 }, m, false))
             .or_else(|| {
                 let half_diagonal = (long * long * 0.25 + short * short * 0.25).sqrt();
                 let reach = half_diagonal.max(1.0) + MARGIN + ring.personal_space + ring.interact;
@@ -669,14 +676,20 @@ impl WalkGrid {
 
     /// The fine search's step rule (0x00A455C0): from a cell under 9 onto one under 8, the height
     /// step 0.5 m or less; a wide mover will not step onto a crowded cell (0x00A461A0); a diagonal
-    /// is dropped when either orthogonal cell is kind 7.
+    /// is taken only if both its orthogonal neighbours were accepted (by this same test) and neither is of kind 7
+    /// (GetSuccessors 0x00A461A0, DAOLib dev/PATHFINDING.md).
     fn step_ok(&self, from: (i32, i32), to: (i32, i32), m: Mover, wide: bool) -> bool {
         let (dr, dc) = (to.0 - from.0, to.1 - from.1);
         self.kind(from.0, from.1) < 9
             && self.kind(to.0, to.1) < 8
             && (self.height(to.0, to.1) - self.height(from.0, from.1)).abs() <= STEP_HEIGHT
             && !(wide && m.is_wide(self.cell) && self.crowd_counter(to.0, to.1) != 0)
-            && !(dr != 0 && dc != 0 && (self.kind(from.0 + dr, from.1) == 7 || self.kind(from.0, from.1 + dc) == 7))
+            && !(dr != 0
+                && dc != 0
+                && (self.kind(from.0 + dr, from.1) == 7
+                    || self.kind(from.0, from.1 + dc) == 7
+                    || !self.step_ok(from, (from.0 + dr, from.1), m, wide)
+                    || !self.step_ok(from, (from.0, from.1 + dc), m, wide)))
     }
 
     /// The fine search's cost of a step onto a cell (0x00A45AA0; DAOLib's dev/PATHFINDING.md section 11, "the penalties'
@@ -744,13 +757,15 @@ impl WalkGrid {
     /// - **a change of direction costs 1.0**: a step whose code differs from its parent's, both not 0, is charged one
     ///   more (0x00A5534D to 0x00A55369), and the sum is truncated to half a cell as it is stored;
     /// - the open list is the engine's heap ([`EngineHeap`], 0x00A53700, 0x00A54B80, 0x00A54CD0); a node popped is
-    ///   closed and not reopened (INFERRED here from the generic search's states, 0x00A52470; the fine search's own
-    ///   closed test was not read), an open one is relaxed only by a strictly smaller g (INFERRED: 0x00A55480 as the
-    ///   push).
-    ///
-    /// INFERRED: slot +8 is the octile distance in cells used for the heuristic (1 an orthogonal step, 1.5 a
-    /// diagonal: at the cheapest step costs, never over the true cost), and the neighbour order (which decides ties)
-    /// is the one in the loop.
+    ///   closed and never reopened (the node states 0x00A54B30: the pop 0x00A55160 clears bit 30 of the word, and the
+    ///   loop does nothing on a closed node), an open one is relaxed (0x00A55480, its index found by 0x00A55280 and
+    ///   sifted up by 0x00A54B80) only where its stored g (times 0.5) is strictly greater than the parent's g plus the
+    ///   step's cost, writing the direction code and truncating g as the push does. **The relaxation adds no turn
+    ///   cost**; the push's +1.0 (0x00A5534D) is the only one;
+    /// - slot +8 (0x00A45AA0) is the octile distance in cells, the heuristic and the step's cost both (1 an orthogonal
+    ///   step, 1.5 a diagonal); the neighbour order (0x00A461A0, which decides ties) is the one in the loop, and a
+    ///   diagonal is taken only if both its orthogonal neighbours were accepted and neither is of kind 7
+    ///   ([`WalkGrid::step_ok`] and the loop).
     fn fine_search(
         &self,
         start: (i32, i32),
@@ -791,10 +806,9 @@ impl WalkGrid {
                 break;
             }
             let here = f32::from(g2[top.key]) * 0.5;
-            // The neighbour-add's push order, which breaks ties for the kept node (lib-agent-2,
-            // %TEMP%\lib-agent-2-astarkeep.md): (x+1, y), (x-1, y), (x, y+1), (x, y-1), then the diagonals. A cell here is
-            // (row, column) with the row along y. INFERRED: which half of the engine's node word is x, and the diagonals'
-            // own order (kept as before).
+            // GetSuccessors' order (0x00A461A0; the node word's high half is the column x, the low the row y):
+            // (x+1, y), (x-1, y), (x, y+1), (x, y-1), then (x-1, y-1), (x+1, y-1), (x-1, y+1), (x+1, y+1). A cell here is
+            // (row, column) with the row along y.
             for (dr, dc) in [(0, 1), (0, -1), (1, 0), (-1, 0), (-1, -1), (-1, 1), (1, -1), (1, 1)] {
                 let (nr, nc) = (r + dr, c + dc);
                 if !self.step_ok((r, c), (nr, nc), m, penalties) {
@@ -806,15 +820,17 @@ impl WalkGrid {
                     continue;
                 }
                 let step = ((3 * dc + dr + 4) & 15) as u8;
-                let turn = if step != code[top.key] && step != 0 && code[top.key] != 0 {
-                    1.0
+                let cost = here + self.step_cost((nr, nc), dr != 0 && dc != 0, m, penalties, goal);
+                // The push (0x00A552E0) adds the turn's 1.0; the relaxation of an open node (0x00A55480) does not, and
+                // acts only where the node's stored g (times 0.5) is strictly greater than that sum.
+                let low = if state == HeapState::Open {
+                    let Some(low) = relaxed_g2(g2[next], cost) else {
+                        continue;
+                    };
+                    low
                 } else {
-                    0.0
+                    pushed_g2(cost, step != code[top.key] && step != 0 && code[top.key] != 0)
                 };
-                let low = half(here + self.step_cost((nr, nc), dr != 0 && dc != 0, m, penalties, goal) + turn);
-                if state == HeapState::Open && low >= g2[next] {
-                    continue;
-                }
                 (g2[next], code[next], came[next]) = (low, step, top.key as u32);
                 let h = guess(nr, nc);
                 let item = HeapItem {
@@ -1241,8 +1257,9 @@ impl WalkGrid {
     ///   another leg to follow past it commits only part of its path when the turn there is sharp (the squared
     ///   difference of the unit directions leg start to entrance, entrance to next entrance, 1.0 or more): the run of the
     ///   path's cells at its end that lie in the entrance's block, halved, and halved again if the angle at the entrance
-    ///   is obtuse; the next leg starts at the cell where the commit stops, so it rounds the corner. INFERRED: which
-    ///   three points the two tests take (the leg's start and end and the next entrance's cell).
+    ///   is obtuse (run >> 2 over run >> 1, 0x00A4BAA0); the next leg starts at the cell where the commit stops, so it
+    ///   rounds the corner. The three points are the leg's start and end and the next entrance's cell (0x00A4D1F0, which
+    ///   calls 0x00A4C140 at 0x00A4D576 and 0x00A4BAA0 at 0x00A4D691).
     /// - A long route over the second level (26 nodes or more) is planned to its middle only; on the driver's
     ///   [`REPLAN_CALL`]th call the rest is planned ([`Self::replan`]).
     #[cfg(test)]
@@ -1548,6 +1565,19 @@ pub(crate) enum Coarse {
     Midway(Vec<(i32, i32)>),
 }
 
+/// A new node's g as the fine search's push stores it (0x00A552E0): the parent's g plus the step's cost, and 1.0 more
+/// for a turn (0x00A5534D), truncated to half a cell in the 13-bit field.
+fn pushed_g2(cost: f32, turn: bool) -> u16 {
+    ((cost + if turn { 1.0 } else { 0.0 }) * 2.0).clamp(0.0, 4095.0) as u16
+}
+
+/// An open node's g after the fine search's relaxation (0x00A55480): none unless its stored g (times 0.5) is strictly
+/// greater than the parent's g plus the step's cost, which carries NO turn cost, then that sum truncated as the push
+/// does.
+fn relaxed_g2(stored: u16, cost: f32) -> Option<u16> {
+    (f32::from(stored) * 0.5 > cost).then(|| (cost * 2.0).clamp(0.0, 4095.0) as u16)
+}
+
 /// Whether the turn at `p2`, coming from `p1` and going on to `p3`, is sharp (0x00A4C140): the squared difference of the
 /// two unit directions is 1.0 or more (the float at 0x00ADDC94), a turn of 60 degrees or more. Cells are (row, column).
 fn corner_is_sharp(p1: (i32, i32), p2: (i32, i32), p3: (i32, i32)) -> bool {
@@ -1667,7 +1697,8 @@ enum HeapState {
 /// 0.001, or the f's within it and g(x) under g(y) by more than 0.001, so among equal f the larger g comes first and
 /// a full tie is decided by the heap's shape alone. A child rises only when strictly better than its parent; sifting
 /// down takes the left child unless the right is strictly better, and swaps only when the child is strictly better.
-/// A popped key is closed; a relaxed one is sifted up from its place (INFERRED for the relaxation, 0x00A533C0).
+/// A popped key is closed; a relaxed one is sifted up from its place: the fine search's relaxation finds the index by a
+/// scan (0x00A55280) and sifts up with 0x00A54B80, the generic levels' is 0x00A533C0.
 struct EngineHeap {
     items: Vec<HeapItem>,
     /// By key: the index in `items`, or `UNSEEN` or `CLOSED`.
@@ -1806,6 +1837,70 @@ mod tests {
     }
 
     #[test]
+    fn the_push_charges_a_turn_and_the_relaxation_does_not() {
+        // 0x00A552E0 adds 1.0 for a turn; 0x00A55480 adds none and acts only on a strictly smaller g.
+        assert_eq!(pushed_g2(1.5, false), 3);
+        assert_eq!(pushed_g2(1.5, true), 5);
+        assert_eq!(relaxed_g2(5, 1.9), Some(3));
+        assert_eq!(relaxed_g2(5, 2.5), None, "equal is no relaxation");
+        assert_eq!(relaxed_g2(5, 3.0), None);
+        // Truncated to half a cell as the push does.
+        assert_eq!(relaxed_g2(8, 2.9), Some(5));
+    }
+
+    #[test]
+    fn nearest_free_rows_are_a_metre_apart_and_n_is_distance_over_half_a_cell() {
+        // One free cell, 1.0 m along and 3.0 m across from `at`: the row at d = 1.0 reaches 4 metres across (n =
+        // trunc(1.01 / 0.25)); the old cell-scaled row stopped at 1 m.
+        let mut g = make(vec![8u8; 40 * 40], 40);
+        g.set_kind(14, 12, 0);
+        let at = g.centre(20, 10).truncate();
+        let found = g
+            .nearest_free(at, Vec2::X, 3.0, Mover::default())
+            .expect("the free cell");
+        assert!(
+            found.distance(at + Vec2::new(1.0, -3.0)) < 1e-4,
+            "{found:?} from {at:?}"
+        );
+        assert_eq!(
+            g.nearest_free(at, Vec2::X, 0.5, Mover::default()),
+            None,
+            "beyond the reach"
+        );
+    }
+
+    #[test]
+    fn fan_search_jitters_from_minus_45_to_14_and_takes_a_reach_under_the_step() {
+        let g = make(vec![0u8; 40 * 40], 40);
+        let m = Mover::default();
+        let centre = g.centre(20, 20).truncate();
+        let mut seen = (f32::MAX, f32::MIN);
+        for i in 0..400 {
+            let start = centre + Vec2::new(i as f32 * 0.003, (i % 7) as f32 * 0.011);
+            let p = g.fan_search(start, Vec2::X, 0.1, m).expect("free ground");
+            // d = min(step, reach): the first candidate, a = 0, is at the jitter.
+            assert!((p.distance(start) - 0.1).abs() < 1e-4);
+            let angle = (p - start).y.atan2((p - start).x).to_degrees().round();
+            seen = (seen.0.min(angle), seen.1.max(angle));
+        }
+        assert!(seen.0 >= -45.0 && seen.1 <= 14.0, "{seen:?}");
+        assert!(seen.0 < -30.0 && seen.1 > 0.0, "the range is used: {seen:?}");
+    }
+
+    #[test]
+    fn a_diagonal_needs_both_orthogonal_neighbours_accepted() {
+        let mut g = make(vec![0u8; 100], 10);
+        let m = Mover::default();
+        assert!(g.step_ok((5, 5), (6, 6), m, true));
+        // A kind 8 orthogonal neighbour (not 7) is not accepted, so the diagonal is dropped as well; so is kind 7.
+        g.set_kind(6, 5, 8);
+        assert!(!g.step_ok((5, 5), (6, 6), m, true));
+        g.set_kind(6, 5, 0);
+        g.set_kind(5, 6, 7);
+        assert!(!g.step_ok((5, 5), (6, 6), m, true));
+    }
+
+    #[test]
     fn is_free_blocks_by_kind_and_by_distance_to_the_cells_middle() {
         let g = grid();
         let blocked = g.centre(2, 2).truncate();
@@ -1855,13 +1950,13 @@ mod tests {
         assert!(route.moved_start.is_none());
         // Nothing free within 2 m: the goal is kept as it is (and, a kind 8 cell, nothing reaches it: the walk goes to
         // the nearest cell that can be reached, the corner of the open patch toward it).
-        let mut walled = make(vec![8u8; 400], 20);
+        let mut walled = make(vec![8u8; 6400], 80);
         for r in 0..3 {
             for c in 0..3 {
                 walled.set_kind(r, c, 1);
             }
         }
-        let goal = walled.centre(15, 15).truncate();
+        let goal = walled.centre(40, 40).truncate();
         assert_eq!(walled.nearest_free(goal, Vec2::X, GOAL_REACH, m), None);
         let route = walled
             .find_route(walled.centre(1, 1).truncate(), goal, m)

@@ -71,6 +71,7 @@ pub fn world_of_campaign(game: &std::path::Path, install: &daolib_sys::Index) ->
             // tree's top-level group (pre01al_kings_camp: pre100ar_kings_camp alone;
             // pre04al_kings_camp_night: the night camp and charge_betrayal_ostagar).
             let lists = campaign.areas.len();
+            world.set_packages(campaign.packages.clone());
             world.set_area_lists(campaign.areas.into_iter().flat_map(|a| {
                 [(a.resref, a.list.clone()), (a.tag, a.list)]
                     .into_iter()
@@ -3150,7 +3151,8 @@ pub(crate) fn carry_out(
         // A turn to a facing (the game's degrees, as GetFacing gives them): turned toward at the
         // mover's rate (sub-action 42, TurnToward: commands.md), done once faced.
         if command.kind == TURN {
-            let to = command.floats.first().copied().unwrap_or(0.0).to_radians();
+            // CommandTurn's angle is a script facing (0x0066E9D0 builds (-sin a, -cos a)): the walker's is the engine's.
+            let to = paragon_script::mirror_facing(command.floats.first().copied().unwrap_or(0.0)).to_radians();
             walker.turning = Some(to);
             performer.moving = true;
             // A creature standing out of combat that turns more than 30 degrees steps the turn clip

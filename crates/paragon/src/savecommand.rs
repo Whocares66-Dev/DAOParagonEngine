@@ -21,7 +21,8 @@ use paragon_script::{
 /// rows of the original's saves hold 0 for most; the getters answer their defaults for them).
 const NO_OBJECT: u32 = u32::MAX;
 
-/// A facing in degrees as a location's orientation vector (DAOLib dev/script_commands/locations.md): 0 is -y.
+/// A SCRIPT facing in degrees as an orientation vector (DAOLib dev/script_commands/locations.md): 0 is -y. A location's
+/// facing here is the engine angle, so it goes through `paragon_script::mirror_facing` on the way.
 fn direction(facing: f32) -> [f32; 3] {
     let a = facing.to_radians();
     [-a.sin(), -a.cos(), 0.0]
@@ -46,7 +47,7 @@ pub fn command_from_saved(c: &SavedCommand, area: u32, facing: f32) -> CommandDa
     let at = |position: [f32; 3], toward: Option<&[f32; 3]>| Location {
         area,
         position,
-        facing: toward.map_or(facing, |v| facing_of_direction(*v)),
+        facing: toward.map_or(facing, |v| paragon_script::mirror_facing(facing_of_direction(*v))),
     };
     let mut out = CommandData {
         kind: i32::from(c.kind),
@@ -132,7 +133,7 @@ pub fn saved_from_command(c: &CommandData) -> SavedCommand {
     };
     let int = |i: usize| c.ints.get(i).copied().unwrap_or(0);
     let float = |i: usize| c.floats.get(i).copied().unwrap_or(0.0);
-    let place = |l: &Location| [l.position, direction(l.facing)];
+    let place = |l: &Location| [l.position, direction(paragon_script::mirror_facing(l.facing))];
     match c.kind {
         WAIT => {
             d.ints = vec![(float(0).max(0.0) * 1000.0).round() as i32];

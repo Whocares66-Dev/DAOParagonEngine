@@ -573,6 +573,9 @@ extern "C"
     // the top-level group it is under: "pre01al_kings_camp"; its own for an area at the top).
     uint32_t dl_campaign_area_count(const dl_campaign *campaign);
     const char *dl_campaign_area(const dl_campaign *campaign, uint32_t at, const char **tag, const char **list);
+    // The packages the campaign lists (CampaignCIFPackagesList, core's Campaign::packages), as written.
+    uint32_t dl_campaign_package_count(const dl_campaign *campaign);
+    const char *dl_campaign_package(const dl_campaign *campaign, uint32_t at);
     uint32_t dl_campaign_variable_count(const dl_campaign *campaign);
     const char *dl_campaign_variable(const dl_campaign *campaign, uint32_t at, uint8_t *type, uint8_t *kind,
                                      int32_t *integer, float *real, const char **text);

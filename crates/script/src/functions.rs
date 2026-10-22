@@ -175,9 +175,9 @@ fn arity(command: u16) -> Option<u8> {
 /// A script named as the scripts name one (HandleEvent's resource, SetEventScript's, a plot's
 /// script), without its extension: ".ncs", or ".nss", as sp_module_item_acq's
 /// RESOURCE_SCRIPT_PRE_ITEM_ACQUIRED (R"preev_item_acquired.nss") names the prelude's handler for
-/// the darkspawn blood and the treaties (sf-creatures, #18; inferred: the exe's resource lookup
-/// is not read, but the game runs that handler, so the source's extension names the compiled
-/// script).
+/// the darkspawn blood and the treaties (sf-creatures, #18). The exe strips the extension at a dot (DAOLib
+/// dev/NCS.md, "A script named with \".nss\"": the name stripped, `<stem>.ncs` loaded, the VM appending ".ncs"
+/// itself, ExecuteScript 0x00A31E70 over 0x00A2DC10).
 pub(crate) fn script_stem(name: &str) -> &str {
     let lower = name.to_ascii_lowercase();
     if lower.ends_with(".ncs") || lower.ends_with(".nss") {
@@ -207,17 +207,18 @@ pub fn arity_of(command: u16) -> Option<u8> {
 
 impl Host for Functions<'_> {
     fn call(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
-        // COMMAND_ISPACKAGELOADED, registered by the exe but not in script.ldf: pops the package's name
-        // (a string; ScriptCommand::ISPACKAGELOADED 0x006657B0 → ScriptBackend::ForScript_ISPACKAGELOADED,
-        // whose body is unread) and pushes whether it is loaded: here whether the add-in of that UID is whole
-        // (installed, enabled, every copy readable; inferred to be the same question as GetPRCEnabled's).
+        // COMMAND_ISPACKAGELOADED, registered by the exe but not in script.ldf: pops the package's name and pushes
+        // whether it is loaded (0x006657B0 → 0x005FBC10 on the ModuleResourceManager, `[app+0xC0]`; DAOLib
+        // dev/script_commands/item_prop.md): whether the name, in any case, is in the RUNNING CAMPAIGN's .cif
+        // CampaignCIFPackagesList (+0x84, filled by LoadModuleResources 0x005FCE80 at 0x005FD8E1; core's
+        // Campaign::packages), NOT from the add-ins (GetPRCEnabled 828 is the add-in test). Single Player lists none,
+        // so it answers 0 there.
         if command == 862 {
             let name = m.pop_string()?;
             for _ in 1..args {
                 m.pop()?;
             }
-            let whole = self.data.is_some_and(|d| d.addin_whole(&name));
-            m.push(Value::Int(whole.into()));
+            m.push(Value::Int(self.world.package_loaded(&name).into()));
             return Ok(());
         }
         let wanted = arity_of(command).ok_or_else(|| format!("script function {command} is not here yet"))?;
@@ -534,8 +535,9 @@ impl Host for Functions<'_> {
                 // On a copy, pushed back (DAOLib dev/script_commands/events.md: 0x006507C0 and on):
                 // the list grown to the index, new slots zero; the object id stored as given. The
                 // exe takes the index unsigned: -1 resizes the list to 0, emptying it, and writes
-                // the value to a dummy (SetEventInteger checked, the others inferred to share its
-                // shape); -2 and below ask for ~4G entries (inferred: an allocation failure).
+                // the value to a dummy. SetEventFloat, SetEventObject and SetEventString have the same body as
+                // SetEventInteger (the setters 0x00A5B7D0, 0x00A5B950 and 0x00A5BA10, events.md); -2 and below
+                // ask for ~4G entries, [I] for what follows (an allocation failure).
                 // Here -1 empties the list and any lower index changes nothing.
                 let mut e = self.pop_event(m)?;
                 let index = m.pop_int()?;

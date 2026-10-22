@@ -556,6 +556,8 @@ pub mod ffi {
         pub fn dl_campaign_script(campaign: *const Campaign) -> *const c_char;
         pub fn dl_campaign_entry_area(campaign: *const Campaign) -> *const c_char;
         pub fn dl_campaign_entry(campaign: *const Campaign, position: *mut f32, orientation: *mut f32);
+        pub fn dl_campaign_package_count(campaign: *const Campaign) -> u32;
+        pub fn dl_campaign_package(campaign: *const Campaign, at: u32) -> *const c_char;
         pub fn dl_campaign_area_count(campaign: *const Campaign) -> u32;
         pub fn dl_campaign_area(
             campaign: *const Campaign,
@@ -3081,6 +3083,9 @@ pub struct Campaign {
     /// group it is under (the single player campaign's "pre01al_kings_camp", whose RIM is
     /// al_pre01al_kings_camp).
     pub areas: Vec<CampaignArea>,
+    /// The packages its .cif lists (`CampaignCIFPackagesList`, as written): what `IsPackageLoaded` answers from. Most
+    /// files list none.
+    pub packages: Vec<String>,
 }
 
 /// An area of a campaign's tree (`Campaign::areas`).
@@ -3134,6 +3139,9 @@ impl Campaign {
             entry_orientation,
             variables,
             areas,
+            packages: (0..unsafe { ffi::dl_campaign_package_count(raw) })
+                .map(|i| text(unsafe { ffi::dl_campaign_package(raw, i) }))
+                .collect(),
         };
         unsafe { ffi::dl_campaign_free(raw) };
         Ok(out)

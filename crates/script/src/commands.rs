@@ -140,10 +140,10 @@ const ADD_HARD_CLEAR: i32 = 2;
 
 /// Whether a command's running step gives way to a soft clear (its sub-action's byte +4 is 0).
 /// A script's PlayAnimation's (sub-action 37, its byte +4 set where the command's flag 7 is not,
-/// which no script sets: 0x00744870, lib-agent-2-playanim.md) does not; a wait's and a move's do
-/// (inferred: their sub-actions' bytes are not read). Any other
-/// kind is left running, as before (inferred: not read; an attack's swing is not interruptible,
-/// its approach is, DAOLib dev/TURN_BASED.md, which the world does not tell apart).
+/// which no script sets: 0x00744870, lib-agent-2-playanim.md) does not. The start handlers 0x00742950 (wait), 0x00745630,
+/// 0x00746F00, 0x007457C0 and 0x00742FD0 (the moves) each set the sub-action's byte +4 = 0 (DAOLib dev/script_commands/
+/// commands.md), so a wait and a move give way. Any other kind is left running, as before ([I]: not read; an attack's
+/// swing is not interruptible, its approach is, DAOLib dev/TURN_BASED.md, which the world does not tell apart).
 fn interruptible(c: &CommandData) -> bool {
     matches!(c.kind, WAIT | MOVE_TO_LOCATION | MOVE_TO_OBJECT | MOVE_TO_POINTS)
 }
@@ -160,6 +160,15 @@ fn queue_index(index: i32) -> usize {
 pub(crate) fn facing_from(facing: f32) -> f32 {
     let f = facing.rem_euclid(360.0);
     if f > 180.0 { f - 360.0 } else { f }
+}
+
+/// Between the engine angle an object and a location keep here (`Object::facing`, `Location::facing`: degrees,
+/// orientation (-sin a, cos a), 0 along +y, the exe's `Vector::FromAngle`/`ToAngle` 0x004EAE30, 0x004EE570) and the
+/// script facing (bMirrorYAxis TRUE, script.ldf's DIRECTION_*: orientation (-sin a, -cos a), 0 south): each is 180
+/// minus the other, from -180 to 180 (DAOLib dev/script_commands/posorient.md, "Two angle conventions"; locations.md).
+/// The map is its own inverse.
+pub fn mirror_facing(facing: f32) -> f32 {
+    facing_from(180.0 - facing)
 }
 
 /// Whether a name is a resource's as the exe's check 0x004C55F0 takes it (`GetEventResource`,
@@ -630,16 +639,34 @@ impl Functions<'_> {
         match command {
             // Locations and places.
             17 => {
+                // GetFacing (0x00655090, DAOLib dev/script_commands/posorient.md): with bMirrorYAxis EXACTLY 1 (the
+                // default) the orientation's y is mirrored before ToAngle, so the script facing is 180 minus the
+                // engine angle, from -180 to 180; any other value gives the engine angle itself. An id not found
+                // gives -1.0.
                 let object = m.pop_object()?;
-                m.pop_int()?;
-                m.push(Value::Float(self.world.get(object).map_or(0.0, |o| o.facing)));
+                let mirror = m.pop_int()?;
+                m.push(Value::Float(self.world.get(object).map_or(-1.0, |o| {
+                    if mirror == 1 {
+                        mirror_facing(o.facing)
+                    } else {
+                        facing_from(o.facing)
+                    }
+                })));
             }
             18 => {
+                // SetFacing (0x006551D0, posorient.md): bMirrorYAxis EXACTLY 1 takes a script facing (FromAngle, y
+                // mirrored), else the engine angle. An active creature turns over time (the facing apply 0x00655170
+                // through SetDesiredFacing 0x00A638B0, state 4); here it is at once, [I]: the host's walker takes the
+                // facing the moment the object is placed.
                 let object = m.pop_object()?;
                 let facing = m.pop_float()?;
-                m.pop_int()?;
+                let mirror = m.pop_int()?;
                 if let Some(o) = self.world.get_mut(object) {
-                    o.facing = facing;
+                    o.facing = if mirror == 1 {
+                        mirror_facing(facing)
+                    } else {
+                        facing_from(facing)
+                    };
                 }
                 self.world.place(object);
             }
@@ -657,7 +684,13 @@ impl Functions<'_> {
                 let area = m.pop_object()?;
                 let position = m.pop_vector()?;
                 let facing = m.pop_float()?;
-                let v = self.keep_location(Location { area, position, facing });
+                // Location (posorient/locations.md): the orientation is the script facing's (-sin a, -cos a), kept
+                // here as the engine angle.
+                let v = self.keep_location(Location {
+                    area,
+                    position,
+                    facing: mirror_facing(facing),
+                });
                 m.push(v);
             }
             455 => {
@@ -716,7 +749,7 @@ impl Functions<'_> {
                 // GetFacingFromLocation (0x0065B630, locations.md): the facing read back from the
                 // orientation, so from -180 to 180 (a 270 given reads back as -90), not as given.
                 let l = self.pop_location(m)?;
-                m.push(Value::Float(facing_from(l.facing)));
+                m.push(Value::Float(mirror_facing(l.facing)));
             }
             // The queue.
             533 => {
@@ -898,7 +931,9 @@ impl Functions<'_> {
             }
             // SetCommandFloat (0x0066EE60, commands.md), SetCommandObject: the command with an
             // argument set, returned. A null command is returned as it is; a negative index
-            // clears the floats and the value is lost (the exe's resize to 0, inferred).
+            // clears the floats and the value is lost (CDataArrays::SetFloat 0x00A5B7D0 compares the index
+            // unsigned with the size and resizes to index + 1, 0x00534B10 → the vector resize 0x00533920, a size
+            // of 0 for -1: commands.md).
             547 | 551 => {
                 let mut c = self.pop_command(m)?;
                 let value = m.pop()?;
@@ -1188,8 +1223,10 @@ impl Functions<'_> {
                 // once with sName as the script, or its own script where sName is empty; not
                 // through engineevents.gda. As any delivery (Functions::deliver): an event type it
                 // has switched off or no script runs nothing, and its listeners are told after.
-                // The exe does not cut ".ncs" from sName (inferred: such a name does not load);
-                // here it is cut, as for HandleEvent.
+                // The exe does not cut ".ncs" from sName: nothing in the handler strips an extension, so
+                // such a name loads as "x.ncs.ncs" and misses (NCS.md, "Where nothing strips, an extension
+                // fails"; how Resources::Find treats it is [I]); here it is cut, as for HandleEvent (a design
+                // allowance, not the exe's).
                 let e = self.pop_event(m)?;
                 let name = m.pop_string()?;
                 let caller = m.caller;
@@ -1233,8 +1270,9 @@ impl Functions<'_> {
             132 | 734 => {
                 // SetEventLocation (0x006585F0) keeps the location's position alone, its area and
                 // orientation dropped; SetEventResource (0x006591D0) the name as given, unchecked.
-                // A negative index: the exe takes it unsigned and resizes past it (inferred
-                // unsafe); here nothing changes.
+                // A negative index: SetEventLocation faults in the exe (CDataArrays::SetVector 0x00A5A9B0
+                // resizes by index + 1 and stores at data + index x 16 with no bounds check, events.md, [C] by the
+                // arithmetic); Paragon keeps "nothing changes".
                 let mut e = self.pop_event(m)?;
                 let i = usize::try_from(m.pop_int()?).ok();
                 if command == 132 {
@@ -1648,6 +1686,47 @@ mod tests {
         call(&mut w, c, 458, &[O(other), moved]);
         let o = w.get(other).unwrap();
         assert_eq!((o.area, o.position, o.facing), (area, [1.0, 2.0, 0.0], 90.0));
+    }
+
+    /// GetFacing and SetFacing (posorient.md): the script facing is 180 minus the engine angle the object keeps, only
+    /// for bMirrorYAxis exactly 1; Location and GetFacingFromLocation map the same way.
+    #[test]
+    fn script_facing_is_180_minus_the_engine_angle() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        // SetFacing(c, 0.0): south, the engine angle 180 (orientation (0, -1)).
+        call(&mut w, c, 18, &[O(c), F(0.0), I(1)]);
+        assert_eq!(w.get(c).unwrap().facing, 180.0);
+        assert_eq!(call(&mut w, c, 17, &[O(c), I(1)]), [F(0.0)]);
+        // A round trip, and GetFacing's range.
+        for a in [-170.0_f32, -90.0, 30.0, 90.0, 179.0] {
+            call(&mut w, c, 18, &[O(c), F(a), I(1)]);
+            let back = call(&mut w, c, 17, &[O(c), I(1)]);
+            assert!(
+                matches!(back[..], [Value::Float(b)] if (b - a).abs() < 1e-3),
+                "{a}: {back:?}"
+            );
+        }
+        // West (90) is the engine angle 90; east (270, read as -90) is -90.
+        call(&mut w, c, 18, &[O(c), F(270.0), I(1)]);
+        assert_eq!(w.get(c).unwrap().facing, -90.0);
+        // bMirrorYAxis 0, 2 and -1 are the engine angle both ways: only exactly 1 mirrors.
+        for mirror in [0, 2, -1] {
+            call(&mut w, c, 18, &[O(c), F(30.0), I(mirror)]);
+            assert_eq!(w.get(c).unwrap().facing, 30.0, "mirror {mirror}");
+            assert_eq!(call(&mut w, c, 17, &[O(c), I(mirror)]), [F(30.0)]);
+        }
+        assert_eq!(call(&mut w, c, 17, &[O(c), I(1)]), [F(150.0)]);
+        // An id not found gives -1.0.
+        assert_eq!(call(&mut w, c, 17, &[O(9999), I(1)]), [F(-1.0)]);
+        // GetFacingFromLocation reads the script facing back from the engine angle a location keeps.
+        let area = w.get(c).unwrap().area;
+        let l = Functions::new(&mut w).keep_location(Location {
+            area,
+            position: [1.0, 2.0, 0.0],
+            facing: 180.0,
+        });
+        assert_eq!(call(&mut w, c, 463, &[l]), [F(0.0)]);
     }
 
     /// GetEventLocation and SetEventLocation keep a position alone, the area the creator's;
