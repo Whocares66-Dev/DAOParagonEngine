@@ -338,6 +338,9 @@ pub struct World {
     /// an impact): never kept on their target, so handed here for the host to play once: the
     /// target and the effect. The host takes them.
     pub instant_visuals: Vec<(u32, crate::effects::EffectData)>,
+    /// Creatures activated with an appear animation (`SetObjectActive` with nAnimation): the creature and the animation row,
+    /// for the host to play at once (it also holds the creature with a Wait, queued by the command). The host takes them.
+    pub appear_clips: Vec<(u32, i32)>,
     /// Visual effects kept on their target as they are applied (the target and the effect's id and row), for the host to
     /// start even one taken off before it is drawn: the engine makes the effect's object at the apply, and its removal
     /// sends it to its cessation (a conjure's effect of 0 s, an Instant ability's, plays its impact and cessation as the
@@ -394,6 +397,7 @@ impl Default for World {
             current_list: None,
             deactivated_at_end: HashMap::new(),
             instant_visuals: Vec::new(),
+            appear_clips: Vec::new(),
             applied_visuals: Vec::new(),
         };
         world.module = world.add(ObjectType::Module, "", "", OBJECT_INVALID, [0.0; 3]);

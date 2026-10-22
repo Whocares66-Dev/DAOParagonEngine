@@ -2023,6 +2023,13 @@ impl<'a> InstallData<'a> {
 }
 
 impl paragon_script::Data for InstallData<'_> {
+    /// The length of the clip an animation row plays in a creature's own tree (the exe's 0x00A5F7A0): its apr_base tree's
+    /// clip for the row, as the creature plays it, read from the clip file.
+    fn animation_length(&self, appearance: i32, gender: i32, row: i32) -> Option<f32> {
+        let file = self.install.anim_clip(appearance, gender, row)?;
+        crate::anim::read_clip(self.install, &file).ok().map(|clip| clip.length)
+    }
+
     /// A placeable state controller's row: placeable_types' StateController names the table
     /// (statecnt_door, ...), read by its file as the exe reads it by name.
     fn placeable_state(&self, appearance: i32, state: i32) -> Option<[i32; 7]> {
@@ -5553,6 +5560,36 @@ mod death_loot_tests {
 
     /// GetM2DA*'s table number -1 names a table file (DAOLib dev/script_commands/actionsys.md): the treasure
     /// scripts read their item tables so (`TS_DarkspawnCreNormal`), lower case with the extension.
+    /// The install's own values the fight rules read (skipped where there is no install): the difficulty table's bonuses
+    /// for the party (Normal +5 attack and defence, applied to CREATURE_RANK_PLAYER alone: core_difficulty_h), and the clips
+    /// the engine's animation lengths give (DAOLib COMBAT.md, "An instant effect with an animation becomes temporary"; PARTY.md,
+    /// "Activating with an animation queues a Wait").
+    #[test]
+    fn the_installs_difficulty_and_animation_lengths() {
+        use paragon_script::Data as _;
+        let path = std::env::var("PARAGON_GAME")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|_| {
+                std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins")
+            });
+        if !path.join("bin_ship").exists() {
+            return;
+        }
+        let cache = std::env::temp_dir().join("paragon-index");
+        let index = daolib_sys::Index::build(&path, None, Some(&cache)).expect("index");
+        let data = InstallData::new(&index, None);
+        assert_eq!(data.m2da_float(211, "DefenseBonus", 1, ""), Some(5.0));
+        assert_eq!(data.m2da_float(211, "AttackBonus", 1, ""), Some(5.0));
+        // The Harrowing's demon (apr_base 27) appears over 4.1667 s (row 648); a male human's knockdown clip is 1.367 s.
+        let appear = data.animation_length(27, 1, 648).expect("the demon's appear clip");
+        assert!((appear - 4.1667).abs() < 0.01, "{appear}");
+        let fall = data.animation_length(1, 1, 148).expect("a human's knockdown clip");
+        assert!((fall - 1.367).abs() < 0.01, "{fall}");
+        // The Harrowing's rage demon is knocked down for 1.166 s in the original (Eluvian, ability 90019): its own tree's clip.
+        let demon_fall = data.animation_length(27, 1, 148).expect("the demon's knockdown clip");
+        assert!((demon_fall - 7.0 / 6.0).abs() < 0.01, "{demon_fall}");
+    }
+
     #[test]
     fn a_table_named_by_a_script_is_its_gda_file() {
         assert_eq!(

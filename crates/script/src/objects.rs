@@ -426,12 +426,46 @@ impl Functions<'_> {
                 m.push(Value::Object(found.unwrap_or(OBJECT_INVALID)));
             }
             140 => {
-                // The appear or disappear animation and its effect are not played; a disabled
-                // object's commands are cleared, as script.ldf says.
+                // A disabled object's commands are cleared, as script.ldf says. Activating a creature with an animation
+                // (0x006618B0, DAOLib dev/PARTY.md "Activating with an animation queues a Wait"): the clip is for the host to
+                // play at once (`World::appear_clips`), and a STATIC Wait of 80 % of its length is queued at the front, which
+                // holds the creature's AI (the Harrowing's wisps wait 2.64 s, the demon 3.33 s). nVFX is a visual effect for
+                // the clip's length, holding nothing.
                 let o = m.pop_object()?;
                 let active = m.pop_int()? != 0;
-                m.pop_int()?;
-                m.pop_int()?;
+                let animation = m.pop_int()?;
+                let vfx = m.pop_int()?;
+                let appears = active
+                    && animation != 0
+                    && self
+                        .world
+                        .get(o)
+                        .is_some_and(|x| x.kind == ObjectType::Creature && !x.active);
+                if appears {
+                    let (appearance, gender) = self
+                        .world
+                        .get(o)
+                        .map_or((0, 1), |x| (x.appearance, x.state.get("gender").copied().unwrap_or(1)));
+                    let length = self
+                        .data
+                        .and_then(|d| d.animation_length(appearance, gender, animation));
+                    let id = self.world.next_command_id();
+                    self.world.appear_clips.push((o, animation));
+                    if let Some(length) = length {
+                        if let Some(x) = self.world.get_mut(o) {
+                            x.commands.push_front(crate::commands::CommandData {
+                                id,
+                                kind: crate::commands::WAIT,
+                                floats: vec![length * 0.8],
+                                is_static: true,
+                                ..crate::commands::CommandData::default()
+                            });
+                        }
+                        if vfx > 0 {
+                            crate::effects::apply_visual_effect(self, o, vfx, 2, length, 0);
+                        }
+                    }
+                }
                 if let Some(o) = self.world.get_mut(o) {
                     o.active = active;
                     // SetActive clears a deactivation pending either way (0x00698CD0, dev/PARTY.md).
@@ -1220,6 +1254,78 @@ mod tests {
         let mut functions = Functions::new(world);
         machine.run(&script, &mut functions).unwrap();
         machine.stack().to_vec()
+    }
+
+    /// Appearance 27's clip for row 648 is 4.1667 s (c_ragedemon.appr.ani), the wisps' row 1 3.3 s.
+    struct AppearClips;
+
+    impl crate::game::Data for AppearClips {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn animation_length(&self, _appearance: i32, _gender: i32, row: i32) -> Option<f32> {
+            match row {
+                648 => Some(4.1667),
+                1 => Some(3.3),
+                _ => None,
+            }
+        }
+    }
+
+    /// SetObjectActive (140, 0x006618B0) activating a creature with an animation: the clip is handed to the host, a STATIC
+    /// Wait of 80 % of its length is queued at the front (the demon's 3.33 s, the wisps' 2.64 s), and the visual effect for
+    /// nVFX runs for the clip's length; a hard ClearAllCommands leaves the Wait; no animation, no Wait.
+    #[test]
+    fn activating_with_an_animation_queues_a_static_wait() {
+        let mut world = World::default();
+        let area = area_with(&mut world);
+        let wisp = world.add(ObjectType::Creature, "wisp", "w", area, [0.0; 3]);
+        let demon = world.add(ObjectType::Creature, "demon", "d", area, [0.0; 3]);
+        let plain = world.add(ObjectType::Creature, "plain", "p", area, [0.0; 3]);
+        for c in [wisp, demon, plain] {
+            world.get_mut(c).unwrap().active = false;
+        }
+        let rows = AppearClips;
+        let set = |world: &mut World, o: u32, animation: i32, vfx: i32| {
+            let ops = vec![
+                int(vfx),
+                int(animation),
+                int(1),
+                object(o),
+                Op::Action { command: 140, args: 4 },
+                Op::Retn,
+            ];
+            let script = Arc::new(Script::assemble("test", ops));
+            let mut machine = Machine::default();
+            let mut functions = Functions::new(world);
+            functions.data = Some(&rows);
+            machine.run(&script, &mut functions).unwrap();
+        };
+        set(&mut world, wisp, 1, 1533);
+        set(&mut world, demon, 648, 0);
+        set(&mut world, plain, 0, 0);
+        assert_eq!(world.appear_clips, [(wisp, 1), (demon, 648)]);
+        let wait = |world: &World, o: u32| world.get(o).unwrap().commands.front().cloned();
+        let w = wait(&world, wisp).unwrap();
+        assert_eq!((w.kind, w.is_static), (crate::commands::WAIT, true));
+        assert!((w.floats[0] - 2.64).abs() < 1e-4);
+        assert!((wait(&world, demon).unwrap().floats[0] - 3.33336).abs() < 1e-3);
+        assert!(wait(&world, plain).is_none());
+        assert!(world.get(wisp).unwrap().active && world.get(plain).unwrap().active);
+        // The visual effect of nVFX, for the clip's length.
+        let vfx = &world.get(wisp).unwrap().effects;
+        assert_eq!(vfx.len(), 1);
+        assert_eq!(vfx[0].ints, [1533]);
+        assert!(vfx[0].ends.is_some_and(|t| (t - 3.3).abs() < 1e-4));
+        // Already active: nothing more.
+        set(&mut world, wisp, 1, 1533);
+        assert_eq!(world.appear_clips.len(), 2);
     }
 
     fn area_with(world: &mut World) -> u32 {

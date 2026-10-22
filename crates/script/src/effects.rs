@@ -77,9 +77,6 @@ const TYPE_AOE: i32 = 5;
 const TYPE_MODIFY_PROPERTY: i32 = 1012;
 const TYPE_DAMAGE: i32 = 1013;
 const TYPE_IMPACT: i32 = 1024;
-const TYPE_KNOCKDOWN: i32 = 1014;
-/// The seconds a knockdown applied INSTANT is kept for (see `hold_effect`).
-const INSTANT_KNOCKDOWN_SECONDS: f32 = 7.0 / 6.0;
 const TYPE_DECREASE_PROPERTY: i32 = 1058;
 
 /// effect_modify_property_h's `EFFECT_MODIFY_PROPERTY_ATTRIBUTE_ALL`: the six attributes, 1 to 6.
@@ -452,18 +449,6 @@ impl Functions<'_> {
             put(&mut e.engine.ints, 2, 0, row);
             put(&mut e.objects, 0, OBJECT_INVALID, target);
         }
-        if e.duration_type == DURATION_INSTANT && e.kind == TYPE_KNOCKDOWN {
-            // effects.gda's knockdown row has AllowInstant 0 and AllowTemp 1, and a knockdown applied INSTANT (the bear's slam,
-            // monster_singletarget.nss) stays on its target as a TEMPORARY effect: read on the Harrowing's demon in Eluvian
-            // (2026-10-21, paragon-agent-2's helper): KNOCKDOWN, TEMPORARY, 1.166 s, ability 90019, the demon held by
-            // ExecuteEffect for the fall and the get-up (about 4 s). The duration is the script's when it gave one, else that
-            // 7/6 s, the demon's fall clip (the humanoid's 148 is 1.37 s: inferred the same rule). Dropped as instant, the
-            // slam's knockdown never held anyone, and the bear lost the demon's turns it takes in the game.
-            e.duration_type = DURATION_TEMPORARY;
-            if e.duration <= 0.0 {
-                e.duration = INSTANT_KNOCKDOWN_SECONDS;
-            }
-        }
         if e.duration_type == DURATION_TEMPORARY {
             e.ends = Some(now + f64::from(e.duration));
         }
@@ -473,6 +458,9 @@ impl Functions<'_> {
         }
         if e.kind == TYPE_DEATH {
             self.apply_death_natively(target, e.creator);
+        }
+        if !self.animate_effect(target, &mut e) {
+            return;
         }
         // The other native types (visual effects, areas of effect, camera shakes, paralysis,
         // movement rates, alpha) are kept, so GetHasEffects sees them; a visual effect the host
@@ -494,6 +482,61 @@ impl Functions<'_> {
             o.effects.push(e);
             self.world.effect_poses.push((target, id, true));
         }
+    }
+
+    /// What the apply (0x007A0E30, at 0x007A11DC..0x007A1225, after the APPLY_EFFECT script has run; DAOLib dev/COMBAT.md, "An
+    /// instant effect with an animation becomes temporary") does to an effect of a creature that shows an animation (its row's
+    /// priority above 0): an INSTANT one becomes TEMPORARY, its duration the animation's clip in the target's own tree (the
+    /// script's is ignored), and is dropped as invalid when the target already holds an effect of its type. Returns false for
+    /// the dropped. A TEMPORARY effect is lengthened by its clip too, unless the clip loops (the script's 0.5 s knockdown played
+    /// its get-up at 1.85 s in Eluvian: 0.5 + the human's 1.37; the engine's test, 0x00A5E940, is inferred to be a loop:
+    /// anim_base's Type bit 0, so a stun's 'dazed' or a root adds nothing; DAOLib ANIMATION.md, #132). Where the host gives no
+    /// clip lengths the clip is 0.
+    /// Whether an animation row loops (anim_base's or anim_combat's `Type`, bit 0), as ANIMATION.md has a loop.
+    fn animation_loops(&self, row: i32) -> bool {
+        const ANIM_BASE: i32 = 0;
+        const ANIM_COMBAT: i32 = 104;
+        self.data
+            .and_then(|d| {
+                d.m2da_int(ANIM_COMBAT, "Type", row, "")
+                    .or_else(|| d.m2da_int(ANIM_BASE, "Type", row, ""))
+            })
+            .is_some_and(|t| t & 1 != 0)
+    }
+
+    fn animate_effect(&mut self, target: u32, e: &mut EffectData) -> bool {
+        let Some(o) = self.world.get(target) else { return true };
+        if o.kind != ObjectType::Creature || e.animation <= 0 {
+            return true;
+        }
+        let priority = self
+            .data
+            .and_then(|d| d.m2da_int(TABLE_EFFECTS, "Priority", e.kind, ""))
+            .unwrap_or(0);
+        if priority <= 0 {
+            return true;
+        }
+        let instant = e.duration_type == DURATION_INSTANT;
+        let lengthened = e.duration_type == DURATION_TEMPORARY && !self.animation_loops(e.animation);
+        if !instant && !lengthened {
+            return true;
+        }
+        if instant && o.effects.iter().any(|x| x.kind == e.kind && !x.invalid) {
+            return false;
+        }
+        let gender = o.state.get("gender").copied().unwrap_or(1);
+        let clip = self
+            .data
+            .and_then(|d| d.animation_length(o.appearance, gender, e.animation))
+            .unwrap_or(0.0);
+        if instant {
+            e.duration_type = DURATION_TEMPORARY;
+            e.duration = clip;
+        } else {
+            e.duration += clip;
+        }
+        e.ends = Some(self.world.now + f64::from(e.duration));
+        true
     }
 
     /// The engine's own work for a death effect (EFFECT_TYPE_DEATH, 7) its script left valid
@@ -1859,6 +1902,18 @@ mod tests {
     /// `ApplyEffectOnObject(duration_type, e, target, duration)` by `caller`, `e` an `Effect(kind)`
     /// with integer 0 42; what the scripts printed.
     fn apply(world: &mut World, caller: u32, target: u32, kind: i32, duration_type: i32, duration: f32) -> Vec<String> {
+        apply_with_data(world, caller, target, kind, duration_type, duration, None)
+    }
+
+    fn apply_with_data(
+        world: &mut World,
+        caller: u32,
+        target: u32,
+        kind: i32,
+        duration_type: i32,
+        duration: f32,
+        data: Option<&dyn crate::game::Data>,
+    ) -> Vec<String> {
         let ops = vec![
             Op::Const(Value::Int(0)),
             Op::Const(Value::Object(0)),
@@ -1873,16 +1928,26 @@ mod tests {
             Op::Action { command: 597, args: 6 },
             Op::Retn,
         ];
-        run_with(world, caller, ops)
+        run_with_data(world, caller, ops, data)
     }
 
     fn run_with(world: &mut World, caller: u32, ops: Vec<Op>) -> Vec<String> {
+        run_with_data(world, caller, ops, None)
+    }
+
+    fn run_with_data(
+        world: &mut World,
+        caller: u32,
+        ops: Vec<Op>,
+        data: Option<&dyn crate::game::Data>,
+    ) -> Vec<String> {
         let script = Arc::new(Script::assemble("test", ops));
         let mut machine = Machine::default();
         machine.caller = caller;
         let mut scripts = table();
         let mut functions = Functions::new(world);
         functions.scripts = Some(&mut scripts);
+        functions.data = data;
         machine.run(&script, &mut functions).unwrap();
         functions.log
     }
@@ -1901,18 +1966,77 @@ mod tests {
         c
     }
 
+    /// effects.gda's knockdown (priority 981, animation 148) and damage rows; the clip of row 148 is 7/6 s in appearance 27's tree
+    /// (Eluvian read it on the Harrowing's demon) and 1.367 s in the others'.
+    struct KnockdownRows;
+
+    impl crate::game::Data for KnockdownRows {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            match (table, column, row) {
+                (136, "Priority", 1014) => Some(981),
+                (136, "Animation", 1014) => Some(148),
+                // The stun: priority 1, the looping 'dazed' (anim_base 271, Type 1).
+                (136, "Priority", 1027) => Some(1),
+                (136, "Animation", 1027) => Some(271),
+                (0, "Type", 271) => Some(1),
+                (104, "Type", 148) => Some(4096),
+                _ => None,
+            }
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn animation_length(&self, appearance: i32, _gender: i32, row: i32) -> Option<f32> {
+            (row == 148).then(|| if appearance == 27 { 7.0 / 6.0 } else { 1.367 })
+        }
+    }
+
     #[test]
-    fn an_instant_knockdown_is_kept_as_a_temporary_one() {
-        // The bear's slam applies EffectKnockdown INSTANT; the game keeps it 7/6 s (Eluvian, the Harrowing's demon).
+    fn an_instant_effect_with_an_animation_becomes_temporary_for_the_clip() {
+        // The bear's slam applies EffectKnockdown INSTANT (0x007A0E30, DAOLib COMBAT.md "An instant effect with an animation
+        // becomes temporary"): TEMPORARY for the animation's length in the target's tree, the script's duration ignored.
         let mut world = World::default();
         let keeper = creature(&mut world, "keeper");
-        apply(&mut world, keeper, keeper, TYPE_KNOCKDOWN, DURATION_INSTANT, 0.0);
+        world.get_mut(keeper).unwrap().appearance = 27;
+        let rows = KnockdownRows;
+        apply_with_data(&mut world, keeper, keeper, 1014, DURATION_INSTANT, 5.0, Some(&rows));
         let held = &world.get(keeper).unwrap().effects;
         assert_eq!(held.len(), 1);
         assert_eq!(held[0].duration_type, DURATION_TEMPORARY);
         assert!(held[0].ends.is_some_and(|t| (t - world.now - 7.0 / 6.0).abs() < 1e-6));
-        // The damage effect stays instant, never kept.
-        apply(&mut world, keeper, keeper, TYPE_DAMAGE, DURATION_INSTANT, 0.0);
+        // One already held: the new instant one is invalid, not added.
+        apply_with_data(&mut world, keeper, keeper, 1014, DURATION_INSTANT, 0.0, Some(&rows));
+        assert_eq!(world.get(keeper).unwrap().effects.len(), 1);
+        // A human's tree is longer; a knockdown given a TEMPORARY duration is lengthened by the clip (the 0.5 s knockdown's
+        // get-up came at 1.85 s in Eluvian).
+        let human = creature(&mut world, "keeper");
+        apply_with_data(&mut world, keeper, human, 1014, DURATION_TEMPORARY, 0.5, Some(&rows));
+        let held = &world.get(human).unwrap().effects;
+        assert!(held[0].ends.is_some_and(|t| (t - world.now - 1.867).abs() < 1e-4));
+        // A looping clip adds nothing: a 2 s stun stays 2 s.
+        apply_with_data(&mut world, keeper, human, 1027, DURATION_TEMPORARY, 2.0, Some(&rows));
+        let stun = world
+            .get(human)
+            .unwrap()
+            .effects
+            .iter()
+            .find(|x| x.kind == 1027)
+            .unwrap()
+            .ends;
+        assert!(stun.is_some_and(|t| (t - world.now - 2.0).abs() < 1e-4));
+        // An effect with no animation or priority stays instant, never kept.
+        apply_with_data(
+            &mut world,
+            keeper,
+            keeper,
+            TYPE_DAMAGE,
+            DURATION_INSTANT,
+            0.0,
+            Some(&rows),
+        );
         assert_eq!(world.get(keeper).unwrap().effects.len(), 1);
     }
 

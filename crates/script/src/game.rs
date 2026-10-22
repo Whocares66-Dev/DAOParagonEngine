@@ -30,6 +30,11 @@ pub trait Data {
         None
     }
     fn m2da_float(&self, table: i32, column: &str, row: i32, file: &str) -> Option<f32>;
+    /// The length in seconds of the clip an animation row plays in a creature's own tree (the exe's 0x00A5F7A0, via
+    /// the animation tree of the appearance and gender: `Index::anim_clip`); none where the host has none.
+    fn animation_length(&self, _appearance: i32, _gender: i32, _row: i32) -> Option<f32> {
+        None
+    }
     fn m2da_string(&self, table: i32, column: &str, row: i32, file: &str) -> Option<String>;
     /// The ground under a point of the area shown (the engine's GroundHeight, 0x00685430: a ray down
     /// from z + 3.0 m, the input z where nothing is met); none where the host has no collision.
