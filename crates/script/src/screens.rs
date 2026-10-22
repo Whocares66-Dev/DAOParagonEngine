@@ -21,9 +21,11 @@
 //!   module_core handles 66 with WR_SetObjectActive(TRUE) and the IN_PARTY flag, 67 with IN_CAMP and
 //!   WR_SetObjectActive(FALSE). All queued, the module creator and target.
 //! - Exit / Escape (0x00765960) raises no event, not even 71.
-//! - Not found: where a click's new state reaches the follower (the entry's +8 is written at the click; no SetFollowerState
-//!   is in the click handlers). Here (INFERRED) the click sets the follower's state at once, so that the picked are the
-//!   ones in state 1 at Accept, and Accept sets no state on them.
+//! - The entry's +8 is the picker's private copy of the state, and the click (0x0076605D) writes only that; no click handler
+//!   calls SetFollowerState. A picked member becomes ACTIVE through the scripts: module_core.nss:484 handles 66 with
+//!   WR_SetObjectActive(TRUE) and WR_SetPlotFlag(GEN00PT_PARTY, GEN_<X>_IN_PARTY), whose plot script (gen00pt_party.nss
+//!   SetFollowerInParty) clears IN_CAMP, activates it, WR_SetFollowerState(ACTIVE) and sends it to the leader. A dropped member
+//!   is set AVAILABLE by the accept, then 67's IN_CAMP case runs Party_SetFollowerInCamp. The 67s are queued before the 66s.
 //! - CCParty's ApplyPartyPickerChangesMessage (0x00636F50) is a second path that diffs states and queues 66, 67 and 71;
 //!   who sends it is unread. Not used here.
 //! - Event 104 (PARTYPICKER_INIT) is queued by the engine when the screen shows (0x0076C827), before the entries are
@@ -109,30 +111,31 @@ pub fn picker_start(world: &World) -> (Vec<u32>, Vec<u32>) {
     (chosen, locked)
 }
 
-/// A follower clicked: state 1 is deselected (to 2), state 2 selected (to 1) if fewer than four are chosen; the hero and
-/// states 3, 5 and 7 never toggle; only while the status is USE. True where the choice changed.
-pub fn picker_toggle(world: &mut World, chosen: &mut Vec<u32>, status: i32, who: u32) -> bool {
-    if status != PP_GUI_STATUS_USE || who == world.hero() {
+/// Whether an entry can be toggled: not the hero, and in follower state ACTIVE (1) or AVAILABLE (2); 3, 5 and 7 never.
+fn togglable(world: &World, who: u32) -> bool {
+    who != world.hero() && matches!(follower_state(world, who), ACTIVE | AVAILABLE)
+}
+
+/// A follower clicked: chosen if not (fewer than four are), unchosen if chosen; the hero and the states 3, 5 and 7 never
+/// toggle; only while the status is USE. The choice is the picker's own copy of the entries' states (the entry's +8): the
+/// click writes only that, never the follower's state (lib-agent-2, DAOLib PARTY.md:421 "A picked member becomes ACTIVE through the party plot's script", and the movie's two messages at :458). True where it changed.
+pub fn picker_toggle(world: &World, chosen: &mut Vec<u32>, status: i32, who: u32) -> bool {
+    if status != PP_GUI_STATUS_USE || !togglable(world, who) {
         return false;
     }
-    match follower_state(world, who) {
-        ACTIVE => {
-            crate::party::set_follower_state(world, who, AVAILABLE);
-            chosen.retain(|&c| c != who);
-            true
-        }
-        AVAILABLE if chosen.len() < PICKER_MOST => {
-            // (INFERRED: the exe's click handlers have no SetFollowerState; see the module's notes.)
-            crate::party::set_follower_state(world, who, ACTIVE);
-            chosen.push(who);
-            true
-        }
-        _ => false,
+    if chosen.contains(&who) {
+        chosen.retain(|&c| c != who);
+        true
+    } else if chosen.len() < PICKER_MOST {
+        chosen.push(who);
+        true
+    } else {
+        false
     }
 }
 
 /// A portrait's click (UnselectPartyMember `slot`): the one in that slot.
-pub fn picker_unselect_slot(world: &mut World, chosen: &mut Vec<u32>, status: i32, slot: usize) -> bool {
+pub fn picker_unselect_slot(world: &World, chosen: &mut Vec<u32>, status: i32, slot: usize) -> bool {
     match chosen.get(slot).copied() {
         Some(who) => picker_toggle(world, chosen, status, who),
         None => false,
@@ -140,12 +143,9 @@ pub fn picker_unselect_slot(world: &mut World, chosen: &mut Vec<u32>, status: i3
 }
 
 /// Remove All: the unselect of slots 0 to 3 in turn; the hero and the locked stay (the portraits close up as one goes).
-pub fn picker_clear(world: &mut World, chosen: &mut Vec<u32>, status: i32) {
+pub fn picker_clear(world: &World, chosen: &mut Vec<u32>, status: i32) {
     for _ in 0..PICKER_MOST {
-        let Some(at) = chosen
-            .iter()
-            .position(|&c| c != world.hero() && follower_state(world, c) == ACTIVE)
-        else {
+        let Some(at) = chosen.iter().position(|&c| togglable(world, c)) else {
             break;
         };
         picker_unselect_slot(world, chosen, status, at);
@@ -166,18 +166,21 @@ fn queue_event(world: &mut World, kind: i32, object: Option<u32>) {
     });
 }
 
-/// Accept (0x00766C10): each entry (`offered`, in its order) in state 2 is set AVAILABLE and DROPPED queued; each chosen
-/// (the slots, the hero too) in state 1 has ADDED queued, in slot order; then PARTYPICKER_CLOSED. Escape raises nothing.
+/// Accept (0x00766C10), over the picker's own entry states (an entry is 1 if chosen, else 2, for the followers in world state 1
+/// or 2): each entry (`offered`, in its order) in state 2 is set AVAILABLE (SetFollowerState) and DROPPED queued; each chosen
+/// (the slots, the hero too) in state 1 has ADDED queued, in slot order; then PARTYPICKER_CLOSED. Nothing is set on the picked:
+/// the scripts make them ACTIVE (module_core's 66 sets IN_PARTY, whose plot script runs WR_SetFollowerState(ACTIVE)); the
+/// dropped are AVAILABLE here, and 67's IN_CAMP case puts them in camp. Escape raises nothing.
 pub fn picker_submit(world: &mut World, offered: &[u32], chosen: &[u32]) {
     for &o in offered {
-        if follower_state(world, o) == AVAILABLE {
+        if togglable(world, o) && !chosen.contains(&o) {
             crate::party::set_follower_state(world, o, AVAILABLE);
             queue_event(world, PARTYMEMBER_DROPPED, Some(o));
         }
     }
     let hero = world.hero();
     for &o in chosen {
-        if o == hero || follower_state(world, o) == ACTIVE {
+        if o == hero || togglable(world, o) {
             queue_event(world, PARTYMEMBER_ADDED, Some(o));
         }
     }
@@ -263,23 +266,25 @@ mod tests {
 
     #[test]
     fn a_click_toggles_states_1_and_2_only_while_the_status_is_use() {
-        let (mut w, hero, [alistair, morrigan, leliana, sten, jowan]) = scene();
+        let (w, hero, [alistair, morrigan, leliana, sten, jowan]) = scene();
         let (mut chosen, _) = picker_start(&w);
         for never in [alistair, hero, jowan] {
-            assert!(!picker_toggle(&mut w, &mut chosen, 2, never));
+            assert!(!picker_toggle(&w, &mut chosen, 2, never));
         }
         // Read only: nothing changes.
-        assert!(!picker_toggle(&mut w, &mut chosen, 1, morrigan));
-        assert!(picker_toggle(&mut w, &mut chosen, 2, morrigan));
-        assert_eq!(follower_state(&w, morrigan), AVAILABLE);
-        assert!(picker_toggle(&mut w, &mut chosen, 2, leliana));
-        assert!(picker_toggle(&mut w, &mut chosen, 2, morrigan));
+        assert!(!picker_toggle(&w, &mut chosen, 1, morrigan));
+        assert!(picker_toggle(&w, &mut chosen, 2, morrigan));
+        // The click changed the picker's choice only, not the follower.
+        assert_eq!(follower_state(&w, morrigan), ACTIVE);
+        assert!(picker_toggle(&w, &mut chosen, 2, leliana));
+        assert_eq!(follower_state(&w, leliana), AVAILABLE);
+        assert!(picker_toggle(&w, &mut chosen, 2, morrigan));
         // Four are the most.
         assert_eq!(chosen.len(), 4);
-        assert!(!picker_toggle(&mut w, &mut chosen, 2, sten));
+        assert!(!picker_toggle(&w, &mut chosen, 2, sten));
         // A portrait's click, and Remove All leaving the hero and the locked.
-        assert!(picker_unselect_slot(&mut w, &mut chosen, 2, 2));
-        picker_clear(&mut w, &mut chosen, 2);
+        assert!(picker_unselect_slot(&w, &mut chosen, 2, 2));
+        picker_clear(&w, &mut chosen, 2);
         assert_eq!(chosen, [hero, alistair]);
     }
 
@@ -287,12 +292,14 @@ mod tests {
     fn accept_drops_then_adds_in_slot_order_then_closes() {
         let (mut w, hero, [alistair, morrigan, leliana, sten, _]) = scene();
         let (mut chosen, _) = picker_start(&w);
-        picker_toggle(&mut w, &mut chosen, 2, morrigan);
-        picker_toggle(&mut w, &mut chosen, 2, leliana);
+        picker_toggle(&w, &mut chosen, 2, morrigan);
+        picker_toggle(&w, &mut chosen, 2, leliana);
         assert_eq!(chosen, [hero, alistair, leliana]);
         let offered = picker_offered(&w, &[]);
         picker_submit(&mut w, &offered, &chosen);
-        assert_eq!(follower_state(&w, leliana), ACTIVE);
+        // The picked are left to the scripts (Leliana stays AVAILABLE until 66's plot script); the dropped are AVAILABLE.
+        assert_eq!(follower_state(&w, leliana), AVAILABLE);
+        assert_eq!(follower_state(&w, morrigan), AVAILABLE);
         assert_eq!(follower_state(&w, alistair), LOCKED_ACTIVE);
         // DROPPED for every entry in state 2 (Morrigan, Sten), ADDED for the hero and Leliana (the locked raise nothing),
         // then CLOSED.

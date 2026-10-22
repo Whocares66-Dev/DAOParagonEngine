@@ -144,7 +144,7 @@ fn picker_order(install: &daolib_sys::Index) -> Vec<String> {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn pointer(
     tree: Res<SharedTree>,
-    mut world: ResMut<ScriptWorld>,
+    world: Res<ScriptWorld>,
     install: Res<Install>,
     talks: Res<crate::dialogue::Talks>,
     portraits: Res<crate::gui_portrait::PortraitNames>,
@@ -216,12 +216,12 @@ pub(crate) fn pointer(
     if clicked && let Some(o) = over {
         let status = t.picker_status;
         let picker = t.picker.as_mut().unwrap();
-        toggle(&mut world.0, picker, o, status);
+        toggle(&world.0, picker, o, status);
     }
 }
 
 /// A follower clicked (paragon-script's `picker_toggle`).
-fn toggle(w: &mut paragon_script::World, picker: &mut PickerView, o: u32, status: i32) {
+fn toggle(w: &paragon_script::World, picker: &mut PickerView, o: u32, status: i32) {
     if paragon_script::screens::picker_toggle(w, &mut picker.chosen, status, o) {
         info!("party picker: {o} toggled, chosen {:?}", picker.chosen);
     }
@@ -239,15 +239,15 @@ pub(crate) fn message(message: &str, tree: &SharedTree, world: &mut ScriptWorld)
     match name {
         "UnselectPartyMember" | "UnselectPartyMemberMessage" => {
             if let Ok(slot) = args.trim().parse::<usize>() {
-                paragon_script::screens::picker_unselect_slot(&mut world.0, &mut picker.chosen, status, slot);
+                paragon_script::screens::picker_unselect_slot(&world.0, &mut picker.chosen, status, slot);
             }
         }
         "ClearPartyPicker" | "ClearPartyPickerMessage" => {
-            paragon_script::screens::picker_clear(&mut world.0, &mut picker.chosen, status);
+            paragon_script::screens::picker_clear(&world.0, &mut picker.chosen, status);
         }
         "SelectPartyMemberUnderCursorMessage" => {
             if let Some((o, _, _)) = picker.over.clone() {
-                toggle(&mut world.0, picker, o, status);
+                toggle(&world.0, picker, o, status);
             }
         }
         "SubmitPartyChanges" | "SubmitPartyChangesMessage" => {
