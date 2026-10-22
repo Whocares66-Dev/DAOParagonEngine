@@ -3116,7 +3116,7 @@ pub(crate) fn carry_out(
                 started: now,
                 goal: None,
                 stall: Default::default(),
-                cut: 0.0,
+                band: None,
                 swing: None,
             });
             let mut attack = Attacking {
@@ -3847,8 +3847,9 @@ struct AttackState {
     goal: Option<Vec2>,
     /// How long the walker has stood (the approach's counter, `paragon_script::Stall`).
     stall: paragon_script::Stall,
-    /// How much a ranged approach's stop distance has been cut for want of a sight (metres).
-    cut: f32,
+    /// A ranged approach's band (sub-action 15, DAOLib dev/TURN_BASED.md:194; the AIMaster time slice :209): the target's place stored at the first run (vec 1)
+    /// and the sub-action's float 2, written then as range - least and after that only by the cut, never by a re-path.
+    band: Option<(Vec2, f32)>,
     swing: Option<SwingState>,
 }
 
@@ -4275,15 +4276,15 @@ impl Attacking<'_> {
                 paragon_script::attack_sight_ends(f, object, target)
             });
             let sight = shot_sight(self.ground, &self.world.0, object, target, ends);
-            let stop = range - state.cut;
-            let within = with_functions(self.world, self.install, self.cache, self.talks, |f| {
-                paragon_script::in_ranged_reach(f, object, target, stop)
-            });
             let spaces = with_functions(self.world, self.install, self.cache, self.talks, |f| {
                 paragon_script::ranged_spaces(f, object, target)
             });
-            let (arrived, cut, gave_up_now) = paragon_script::ranged_arrival(within, sight, stop, spaces, state.cut);
-            state.cut = cut;
+            // The first run stores the target's place (vec 1) and sets float 2 = range - least (0x007AA2B4..0x007AA3D5); the
+            // band test measures to that stored place, not the moving target, and float 2 is only ever cut after that.
+            let (vec1, float2) = *state.band.get_or_insert((there.truncate(), range - spaces));
+            let within = paragon_script::within_band(here.truncate().to_array(), vec1.to_array(), float2, 0.0);
+            let (arrived, new_float2, gave_up_now) = paragon_script::ranged_run(within, sight, float2, spaces);
+            state.band = Some((vec1, new_float2));
             gave_up = gave_up_now;
             (arrived, there.truncate())
         } else {
@@ -4661,8 +4662,8 @@ pub struct Casting {
     flight: Option<paragon_script::Flight>,
     started: f32,
     goal: Option<Vec2>,
-    /// How much a ranged approach's stop distance has been cut for want of a sight (metres; an attack's `cut`).
-    cut: f32,
+    /// A ranged approach's band, as an attack's (`AttackState::band`): the target's place stored at the first run and float 2.
+    band: Option<(Vec2, f32)>,
     /// How long the walker has stood in the approach (`paragon_script::Stall`).
     stall: paragon_script::Stall,
     phase: CastPhase,
@@ -4912,7 +4913,7 @@ impl Abilities<'_> {
             flight,
             started: now,
             goal: None,
-            cut: 0.0,
+            band: None,
             stall: Default::default(),
             phase: CastPhase::Approach,
         })
@@ -5147,18 +5148,19 @@ impl Abilities<'_> {
                 || self.with(|f| paragon_script::in_melee_reach(f, object, target, place.to_array()));
             (arrived, place)
         } else if let Some(reach) = state.reach {
-            // Within the range, and for an ability with a projectile (flag 7 of sub-action 15, DAOLib dev/ABILITIES.md)
-            // with a line of sight too: cut a metre an update without one, and given up (-6, no line of sight) where a
-            // cut would reach both spaces, as a ranged attack's approach is (`paragon_script::ranged_arrival`).
-            let stop = reach - state.cut;
-            let within = here.truncate().distance(there.truncate()) <= stop;
+            // The same sub-action 15 as an attack's (0x007AA200, flag 7 for a projectile: DAOLib dev/ABILITIES.md; the band and its cut,
+            // dev/TURN_BASED.md:194): within the band of the target's place stored at the first run, and with a line of sight too,
+            // else float 2 is cut a metre a run; given up (-6, no line of sight) where a cut would reach both spaces.
             let ends = self.with(|f| paragon_script::attack_sight_ends(f, object, state.target));
             let sees = state.row.projectile == 0
                 || state.target == paragon_script::OBJECT_INVALID
                 || shot_sight(self.ground, &self.world.0, object, state.target, ends);
             let spaces = self.with(|f| paragon_script::ranged_spaces(f, object, state.target));
-            let (arrived, cut, gave_up) = paragon_script::ranged_arrival(within, sees, stop, spaces, state.cut);
-            state.cut = cut;
+            // The least distance of an ability's approach is 0, so float 2 starts as the range.
+            let (vec1, float2) = *state.band.get_or_insert((there.truncate(), reach));
+            let within = paragon_script::within_band(here.truncate().to_array(), vec1.to_array(), float2, 0.0);
+            let (arrived, new_float2, gave_up) = paragon_script::ranged_run(within, sees, float2, spaces);
+            state.band = Some((vec1, new_float2));
             if gave_up {
                 self.end(object, &state, NO_SIGHT, body);
                 return (None, None);
