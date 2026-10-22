@@ -190,9 +190,10 @@ impl Functions<'_> {
             }
             399 => {
                 // As SetFollowerState set it; FOLLOWER_STATE_INVALID until then, but for the hero,
-                // FOLLOWER_STATE_ACTIVE (1): inferred, not read in the exe. sys_rewards_h's RewardXP
-                // gives XP only to a creature whose state is not INVALID ("is party member"), and
-                // the hero, who is in the party from the start, gets its XP in the game.
+                // FOLLOWER_STATE_ACTIVE (1): read, chargen's end (0x0069DF10) creates the hero and calls
+                // SetFollowerState(hero, 1) (0x0063B9A0 at 0x0069E015; DAOLib dev/PARTY.md:581 and :645). sys_rewards_h's
+                // RewardXP gives XP only to a creature whose state is not INVALID ("is party member"), and
+                // the hero gets its XP in the game.
                 let o = m.pop_object()?;
                 let state = self.world.get(o).and_then(|o| o.state.get("follower_state")).copied();
                 let hero = o == self.world.hero() && o != OBJECT_INVALID;
@@ -274,8 +275,10 @@ impl Functions<'_> {
             15 => m.push(Value::Int(self.world.interface.game_difficulty)),
             719 => {
                 // GetCreatureGoreLevel (0x0065D5D0, bio_appearance.md): a creature's gore (its
-                // appearance's +0x180); 0.0 for anything else. The exe's 0.0 with the gore option
-                // off (inferred) is not made: there are no options yet.
+                // appearance's +0x180); 0.0 for anything else. The exe answers 0.0 when the gore option is off:
+                // the option is `ShowGore`, the client options' byte at +0x88 (`[0x00C32938]+0x88` read by
+                // 0x00838210; registered with the id 0x4F7C9 just before `ShowTutorials`, +0x98: [I], strong;
+                // bio_appearance.md). That 0.0 is not made: there are no options yet.
                 let o = m.pop_object()?;
                 let v = self
                     .world

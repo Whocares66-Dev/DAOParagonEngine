@@ -253,6 +253,20 @@ fn placeable_patches(
     }
 }
 
+/// A placeable's aim point, `CCPlaceable` slot 29 (`0x0074D580`, the point `Combat::LineOfSight` `0x0067C750` rays to; DAOLib
+/// dev/PLACEABLES.md, "The placeable's aim point"): its place; but with a model whose node 1 exists, that node's carried origin
+/// (the point (0, 0, 0, 1) through the node, `node`) divided by its w (`0x00452EF0`, `0x004D4650`) REPLACES the place, it is not
+/// added to it. Which node node 1 is (the model tree's second) and whether its transform is world-space are [I]; the host keeps
+/// no placeable's nodes for the script world, so the callers pass none.
+pub fn aim_point(position: [f32; 3], node: Option<[f32; 4]>) -> [f32; 3] {
+    match node {
+        // The division is skipped when |w| is under a small constant (`0x00B190A4`, its value not read: tiny here).
+        Some([x, y, z, w]) if w.abs() >= 1e-6 => [x / w, y / w, z / w],
+        Some([x, y, z, _]) => [x, y, z],
+        None => position,
+    }
+}
+
 /// Where `user` walks to to use a placeable: its melee-ring spot (`WalkGrid::use_spot`, 0x0074F240 over 0x0074DFB0,
 /// DAOLib dev/PLACEABLES.md (a)), from its patch for its state, its facing turned as the stamp is, the user's
 /// PersonalSpace, the template's InteractRadius and, for a door, its extra and its line of sight to each spot (the
@@ -296,13 +310,14 @@ pub fn use_spot(
     let mover = crate::walkgrid::Mover::default();
     // Combat::LineOfSight (0x0067C750) from a spot to the placeable: the user's eye over the spot's ground height (the
     // walk grid's cell height, 0x0073DE20) to the placeable's place. The user's eye is the head bone's height (1.75
-    // with none, 0x006A1A30); the placeable's aim point, its model's node 1 added to its place (0x0074D580), is its
-    // place alone here (inferred: the node is not read).
+    // with none, 0x006A1A30); the placeable's aim point is `CCPlaceable` slot 29 (0x0074D580, DAOLib dev/PLACEABLES.md,
+    // "The placeable's aim point"): [`aim_point`], the host carrying no model node for a placeable, so its place.
+    let aim = aim_point(target.position, None);
     let sees = |p: Vec2| {
         let Some(ground) = ground else { return true };
         let (row, column) = grid.cell_of(p);
         let from = [p.x, p.y, grid.height(row, column) + paragon_script::EYE_HEIGHT];
-        ground.placeable_clear(from, target.position, target.id)
+        ground.placeable_clear(from, aim, target.id)
     };
     let patch = patches_of(install, target.appearance)
         .and_then(|p| usize::try_from(state).ok().and_then(|i| p.get(i).cloned()));
@@ -752,6 +767,20 @@ mod tests {
         // Along the door's facing (-30 degrees, so (0.5, 0.866)) from the door, not along the line from the user.
         let along = (spot - door.truncate()).normalize();
         assert!(along.dot(Vec2::new(0.5, 0.866)) > 0.9, "{spot:?}");
+    }
+
+    /// `CCPlaceable` slot 29 (0x0074D580): the place, or the node's carried origin over its w in its stead, not added to it.
+    #[test]
+    fn the_aim_point_is_the_node_in_place_of_the_position() {
+        assert_eq!(aim_point([10.0, 20.0, 1.0], None), [10.0, 20.0, 1.0]);
+        assert_eq!(
+            aim_point([10.0, 20.0, 1.0], Some([1.0, 2.0, 0.5, 1.0])),
+            [1.0, 2.0, 0.5]
+        );
+        assert_eq!(
+            aim_point([10.0, 20.0, 1.0], Some([2.0, 4.0, 1.0, 2.0])),
+            [1.0, 2.0, 0.5]
+        );
     }
 
     /// Issue #96: the spot above is walled off from the courtyard (the door's patch is kind 8, which the fine search

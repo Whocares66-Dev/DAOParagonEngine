@@ -8,8 +8,18 @@
 //! format is core's), and every state lives here: the pins' statuses, the primary and secondary maps, the player's pin on each
 //! map, the GUI status and the travel under way. The screen (paragon's `gui_map.rs`) draws these and asks for a travel.
 //!
-//! **A click on a pin** (0x00700CA0): the source is the primary map's player pin (inferred: the movie names it by id; the player's
-//! pin is where the party is) and the destination the clicked pin; 0x007006F0 raises `EVENT_TYPE_BEGIN_TRAVEL` (91) to the module at
+//! **Where the maps come from** (`WorldMap::LoadMapResources` `0x00701990`, DAOLib arrays.md, "Where the maps come from"): every
+//! resource of type MAP the resource manager lists (`ECResMan::ResMan::ListNames`, the type `L"MAP"` and an empty prefix) becomes a map
+//! object, and `WorldMap::MergeLoadedMaps` (`0x00701550`) copies its pins and connections into the live map of that name. Which sources
+//! `ListNames` walks, and whether a name in several is listed once, is [I]; the host's `MapDef`s come as core reads them.
+//!
+//! **A click on a pin** (`WorldMap::BeginTravelFromAreaTransition` `0x00700CA0`, from `GameModeGUI::HandleMessage_AreaTransitionMessage`
+//! `0x007180E0`; arrays.md, "The click's two arguments"): the message carries the source's AREA-TAG STRING (+4) and the destination's
+//! PIN INDEX (+0x20). The source is the first pin of the primary map whose area string (the pin's +0x158) equals the string
+//! (`0x007C5E30`, `0x004C0DE0`), else an empty `MapLocation` (id -1), sent all the same; the destination is the pin at that index of the
+//! primary map's pins (`0x007C5EE0`; none past the end, and then nothing is sent). No pin's status is read (the movie gates a click to an
+//! active pin on a map that is not read-only). Whether the string's case is told apart is [I] (`0x004C0DE0`: no case flag visible).
+//! 0x007006F0 raises `EVENT_TYPE_BEGIN_TRAVEL` (91) to the module at
 //! once with the strings (the source's area tag, the destination's area tag, the destination's waypoint override), the ints (the
 //! source's terrain, the destination's terrain, the destination's map's world map number) and object 0, the source pin. The
 //! module's script (`sp_module_travel`) takes it from there: it may ask for an encounter or a plot area transition, and ends
@@ -393,35 +403,55 @@ impl World {
         }
     }
 
-    /// A click on a pin of the primary map: the module is sent `EVENT_TYPE_BEGIN_TRAVEL` (see the head). False where the pin is
-    /// not one of the primary map's or is not active (the movie lets a click through on an active pin alone; inferred from the
-    /// pins' states, as `gui_map.rs` had it).
+    /// A click on a pin of the primary map by its tag, the source taken as the current area's tag (the string the movie sends is
+    /// the area's, which `gui_map.rs` does not pass on yet: [`Self::world_map_travel`] takes it). False where the pin is not one of the
+    /// primary map's.
     pub fn world_map_click(&mut self, tag: &str) -> bool {
+        let wm = &self.interface.world_map;
+        let Some(index) = wm.maps.get(&wm.primary).and_then(|m| {
+            m.pins
+                .iter()
+                .position(|id| wm.pins.get(id).is_some_and(|p| p.def.tag == tag))
+        }) else {
+            return false;
+        };
+        let area = self
+            .get(self.hero())
+            .and_then(|h| self.get(h.area))
+            .map(|a| a.tag.clone())
+            .unwrap_or_default();
+        self.world_map_travel(&area, index)
+    }
+
+    /// The area transition message's two arguments (`0x00700CA0`, see the head): the source's area-tag string and the destination's
+    /// pin index. The module is sent `EVENT_TYPE_BEGIN_TRAVEL` (see the head); false where there is no primary map or no pin at the
+    /// index, and then nothing is sent. No status is checked.
+    pub fn world_map_travel(&mut self, source_area: &str, index: usize) -> bool {
         let wm = &self.interface.world_map;
         let Some(map) = wm.maps.get(&wm.primary) else {
             return false;
         };
-        let Some((dest_id, dest)) = wm.primary_pins().find(|(_, p)| p.def.tag == tag) else {
+        let Some((dest_id, dest)) = map.pins.get(index).and_then(|id| wm.pins.get(id).map(|p| (*id, p))) else {
             return false;
         };
-        if dest.status != LOCATION_ACTIVE {
-            return false;
-        }
-        let source = wm.pins.get(&map.player);
+        // The first pin by its area string (the case not told apart here: [I]), else an empty location.
+        let source = wm
+            .primary_pins()
+            .find(|(_, p)| p.def.area.eq_ignore_ascii_case(source_area));
         let mut event = EventData::new(BEGIN_TRAVEL);
         event.creator = self.module();
         event.target = self.module();
         event.strings = vec![
-            source.map(|p| p.def.area.clone()).unwrap_or_default(),
+            source.map(|(_, p)| p.def.area.clone()).unwrap_or_default(),
             dest.def.area.clone(),
             dest.def.waypoint.clone(),
         ];
         event.ints = vec![
-            source.map_or(0, |p| p.def.terrain),
+            source.map_or(0, |(_, p)| p.def.terrain),
             dest.def.terrain,
             wm.maps.get(&dest.map).map_or(0, |m| m.kind),
         ];
-        event.objects = vec![if source.is_some() { map.player } else { OBJECT_INVALID }];
+        event.objects = vec![source.map_or(OBJECT_INVALID, |(id, _)| id)];
         self.interface.world_map.travel.destination = dest_id;
         let at = self.now;
         self.queue(Queued {
@@ -813,19 +843,36 @@ mod tests {
     }
 
     #[test]
-    fn a_click_sends_begin_travel_and_only_on_an_active_pin() {
+    fn a_click_names_the_source_by_area_string_and_the_destination_by_index() {
         let (mut w, map, camp, lothering) = world();
         w.interface.world_map.primary = map;
-        w.interface.world_map.maps.get_mut(&map).unwrap().player = camp;
-        assert!(!w.world_map_click("wml_wow_lothering"), "not active");
-        w.set_world_map_location_status(lothering, LOCATION_ACTIVE, false);
-        assert!(w.world_map_click("wml_wow_lothering"));
+        // The player's pin is not the source: the string names it (here the pin of the other area).
+        w.interface.world_map.maps.get_mut(&map).unwrap().player = lothering;
+        let index = w.interface.world_map.maps[&map]
+            .pins
+            .iter()
+            .position(|p| *p == lothering)
+            .unwrap();
+        // No status is read: the pin is not active and the click goes through.
+        assert!(w.world_map_travel("camp", index));
         assert_eq!(w.interface.world_map.travel.destination, lothering);
         let sent = w.take_due_events_for_test();
         let e = sent.iter().find(|e| e.kind == BEGIN_TRAVEL).expect("event 91");
         assert_eq!(e.strings, ["camp", "lot100ar_lothering", ""]);
         assert_eq!(e.ints, [3, 4, 1]);
         assert_eq!(e.objects, [camp]);
+        // A string no pin has: an empty location is sent all the same.
+        assert!(w.world_map_travel("nowhere", index));
+        let sent = w.take_due_events_for_test();
+        let e = sent.iter().find(|e| e.kind == BEGIN_TRAVEL).expect("event 91");
+        assert_eq!(e.strings, ["", "lot100ar_lothering", ""]);
+        assert_eq!(e.ints[0], 0);
+        assert_eq!(e.objects, [OBJECT_INVALID]);
+        // An index past the end sends nothing; by tag finds the index.
+        assert!(!w.world_map_travel("camp", 99));
+        assert!(w.take_due_events_for_test().iter().all(|e| e.kind != BEGIN_TRAVEL));
+        assert!(w.world_map_click("wml_wow_lothering"));
+        assert!(!w.world_map_click("wml_wow_nothing"));
     }
 
     #[test]

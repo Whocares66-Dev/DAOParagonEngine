@@ -3579,7 +3579,7 @@ fn new_game(
 // COMMAND_SUCCESSFUL, after which the AI queues the next. Stand-ins, each marked below: every
 // attacker is melee (a ranged weapon's bitm_base Range needs items, which Paragon does not equip
 // yet); the approach walks to the attacker's place on the target's melee ring (melee_ring.rs;
-// the places' layout is inferred); the turn to face is at
+// the places' layout is read, DAOLib dev/TURN_BASED.md:201-247); the turn to face is at
 // once (the engine turns to within a degree); the swing is anim_combat's Attack v1 or Miss v1 (the
 // engine's pick by the results, 0x0069F530, is not read); and the impact comes at a fixed
 // fraction of the swing where the clip's file cannot be read (the engine's is the clip's animation event 1).
@@ -3654,8 +3654,9 @@ const NO_SIGHT: i32 = -6;
 // place (its `MeleeRingOffset` 0.4 in the stand radius) lies outside InMeleeReach by design, and the swing's
 // InStrikingReach, a metre wider, lets the blow land from there (DAOLib dev/TURN_BASED.md).
 
-/// Whether the creature's combat state is set (the approach's standing limit doubles; the exe also
-/// wants its byte at +0xCFC, not read).
+/// Whether the creature's combat state is set: the approach's standing limit is the one second only if the combat data's first
+/// dword and the byte at +0xCFC (`CCCreature::UpdateByte0xCFC` 14507, `0x006A42E0`) are both set, else doubled (`0x007A9130`).
+/// The combat state stands for both here ([I]: the byte's inputs, the object's flag bit 0x20, are not modelled).
 fn fighting(world: &paragon_script::World, object: u32) -> bool {
     world
         .get(object)
@@ -4333,7 +4334,8 @@ impl Body<'_> {
 // place as it was at the launch (a small glowing ball, its model not drawn; prj_base's speeds
 // integrated simply, `Flight`), whose arrival queues ABILITY_CAST_IMPACT (`cast_impact`); without
 // one, CAST_IMPACT at once. The command completes when the cast ends, the projectile flying on
-// (inferred: the engine's projectile is an object of its own). An aimed ability (abi_base Flags
+// (read: the engine's projectile is an object of its own, made by the creature's slot 61 `0x006B6F60`; DAOLib
+// dev/ANIMATION.md:1132, dev/COMBAT.md:161 and dev/ABILITIES.md:91). An aimed ability (abi_base Flags
 // & 1, a bow talent) is shot as a ranged attack is: Aim, its loop, Fire and Withdraw (`CastPhase::Aimed`).
 // ---------------------------------------------------------------------------------------------
 

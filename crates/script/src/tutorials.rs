@@ -5,13 +5,18 @@
 //!   (13008), the text that flag's PlotFlagJournal (13004), the codex resref the plot's, and PlotAllowPausing (13023) decides the
 //!   pause. Then, whether or not the option is on, flag + 1 is set TRUE if the plot has it: each flag is a page, and setting the
 //!   first adds them all.
-//! - An entry goes before the first one with another codex resref, else at the end (inferred); there is no dedupe. The game
-//!   pauses if the entry allows it and the mode is explore or combat (inferred: that the popup layer opens after the add).
+//! - An entry goes before the first one with another codex resref, else at the end; there is no dedupe (`AddTutorial` loops over
+//!   the list, comparing each entry's codex resref to the new one's with `0x004C0E50`, the inverse of the equality test `0x004C0DE0`,
+//!   and on the first true inserts at that index, `0x006CE860`, else appends, `0x006F1340`; the compare's return convention is [I],
+//!   as `0x00414170` was not read). The order after the add (PLOTS.md, "After the add"): the list's change notice and the open of
+//!   scene 0x1E (the popup layer; the call's identity is [I]) come first, then the pause test: the plot's AllowPausing (its field
+//!   read, `0x0075F350`, is [I]) and the game mode (`0x005D5E70`) 0 or 1.
 //! - `ConsumeTutorial` (0x00693630): 0 removes the head, 1 clears all; once the list is empty the game is unpaused if the control
 //!   paused it. Nothing is marked seen and no codex entry is made.
-//! - `Tutorials.Enabled`, the control's +0x74: 1 on entering explore (0x0070E820) or combat, 0 on leaving explore (not into the GUI
-//!   mode or loading, where a further test stands: inferred as unchanged), on leaving the GUI mode (0x007188C0) and at the main
-//!   menu (pregame).
+//! - `Tutorials.Enabled`, the control's +0x74 (`SetEnabled` 0x00692E60): 1 on entering explore (0x0070E820) or combat, 0 on leaving
+//!   explore (`GameModeExplore` slot 8, `0x00711480`: nothing when the mode left for is 3; when it is 9, nothing only if a controller
+//!   call, `(*(*(*(app+0x114)+0x58)+0x24))->vtable[0x34]`, answers 3, what that means [I]; else 0), on leaving the GUI mode
+//!   (0x007188C0) and at the main menu (0x0072E130).
 //!
 //! The host shows `entries` in its popup, calls `consume`, and puts the game's pause where `paused` says.
 
@@ -70,17 +75,19 @@ impl Default for TutorialControl {
 }
 
 impl TutorialControl {
-    /// `AddTutorial`: the entry goes before the first with another codex resref, else last; the game pauses if the entry
-    /// allows it and `mode` is explore or combat.
+    /// `AddTutorial` (`0x00693F10`): the entry goes before the first with another codex resref (`0x006CE860`), else last
+    /// (`0x006F1340`); then the change notice and the popup's open (the host shows `entries` while `enabled`), and only then
+    /// the pause test: the entry allows it and `mode` is explore or combat.
     pub fn add(&mut self, entry: Tutorial, mode: i32) {
-        let pause = entry.allow_pausing && matches!(mode, GM_EXPLORE | GM_COMBAT);
+        let allows = entry.allow_pausing;
         let at = self
             .entries
             .iter()
             .position(|e| e.codex != entry.codex)
             .unwrap_or(self.entries.len());
         self.entries.insert(at, entry);
-        if pause {
+        // The notice and the popup's open come here, in the host's drawing of `entries`; then the pause test.
+        if allows && matches!(mode, GM_EXPLORE | GM_COMBAT) {
             self.paused = true;
         }
     }
@@ -100,15 +107,26 @@ impl TutorialControl {
         }
     }
 
-    /// `Tutorials.Enabled` as a switch of game mode moves it.
+    /// `Tutorials.Enabled` as a switch of game mode moves it. The controller call that leaving explore into loading asks
+    /// (`0x00711480`) is taken as answering 3 (so nothing changes): what it answers is [I], see [`Self::mode_changed_by`].
     pub fn mode_changed(&mut self, old: i32, new: i32) {
+        self.mode_changed_by(old, new, 3);
+    }
+
+    /// `Tutorials.Enabled` as a switch of game mode moves it, `answer` the controller call's answer when leaving explore for
+    /// loading (`0x00711480`): into the GUI mode (3) nothing is done; into loading (9) nothing only if it answers 3, else off.
+    pub fn mode_changed_by(&mut self, old: i32, new: i32, answer: i32) {
         if old == new {
             return;
         }
         if matches!(new, GM_EXPLORE | GM_COMBAT) {
             self.enabled = true;
-        } else if (old == GM_EXPLORE && new != GM_GUI && new != GM_LOADING) || old == GM_GUI || new == 8 {
-            // Leaving explore (not into the GUI mode or loading), leaving the GUI mode, the main menu (GM_PREGAME, 8).
+        } else if (old == GM_EXPLORE && new != GM_GUI && (new != GM_LOADING || answer != 3))
+            || old == GM_GUI
+            || new == 8
+        {
+            // Leaving explore (not into the GUI mode; into loading only unless the call answers 3), leaving the GUI mode (0x007188C0),
+            // the main menu (GM_PREGAME, 8; 0x0072E130).
             self.enabled = false;
         }
     }
@@ -268,5 +286,16 @@ mod tests {
         // The main menu.
         world.set_game_mode(8, false);
         assert!(!enabled(&world));
+    }
+
+    /// Leaving explore into the GUI mode does nothing; into loading, nothing only if the controller call answers 3.
+    #[test]
+    fn leaving_explore_into_loading_asks_the_controller() {
+        let mut t = TutorialControl::default();
+        for (new, answer, on) in [(3, 0, true), (9, 3, true), (9, 0, false)] {
+            t.enabled = true;
+            t.mode_changed_by(0, new, answer);
+            assert_eq!(t.enabled, on, "into {new}, answer {answer}");
+        }
     }
 }

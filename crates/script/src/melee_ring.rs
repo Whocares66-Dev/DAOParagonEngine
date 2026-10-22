@@ -27,20 +27,28 @@
 //! (`0x007CC5B0`, every ring by distance less radius) goes on to the next, so with none left the
 //! approach is -5, with no fallback.
 //!
-//! Inferred, each marked: the facing vector (the model's +y turned by `facing`); the release when the
-//! target dies; the inward retry of the stand point. Not kept: the near-only places (walls and slopes
-//! beyond the host's fit test).
+//! Inferred, each marked: the facing vector (the model's +y turned by `facing`). Not kept: the near-only places
+//! (walls and slopes beyond the host's fit test). The stand point's inward retry is read (`MeleeRing::StandPoint`
+//! `0x007CBA90`, DAOLib dev/TURN_BASED.md, "Melee ring: bodies, the stand point's retry"): the step is
+//! max(0.1 * (den - dist), 0.01), a floor, and it gives up when r <= dist. A place is released only through a command's end
+//! (`0x007CC060` has two callers, `0x006A3610` the command end and `0x007CC5E5` the choice's own release):
+//! a dead target is not one, its attackers' commands end through the swing's -7 and that end releases.
+//! The places' layout is DAOLib dev/TURN_BASED.md:201-247.
 //!
-//! The bodies (`refresh_bodies`; RefreshMeleeRing, ID 14701, and `0x007CC870`; DAOLib `Addresses.h`):
-//! every frame a ring that has a claimant records the creatures its owner perceives as standing on
-//! the places their bodies cover, the nearer to the centre keeping a place, and any claim and margin
-//! on a place so covered is gone. Read: that, and that a place held by another's body is not free.
-//! Inferred: the places a body covers (the run its width gives, by the rule an attacker's claim
-//! uses, about the place under its bearing; `0x007CB920` is not read), that only a body within its
-//! stand radius and its width of the centre counts (the exe's bound is not read), that the marks
-//! are rebuilt each refresh, and a ring with bodies and no claimant being let go (the exe empties
-//! it, `MeleeRing::Clear`; an UpdateAlways ring of a claimed target keeps them). The claimants are a list of their own (`+0x30`), so a claimant whose
-//! places a body has taken is still the ring's.
+//! The bodies (`refresh_bodies`; RefreshMeleeRing, ID 14701, and `MeleeRing::MarkPerceivedBody` `0x007CC870`,
+//! DAOLib dev/TURN_BASED.md, "Melee ring: bodies"): every frame a ring that has a claimant records the creatures its owner
+//! perceives as standing on the places their bodies cover, the nearer to the centre keeping a place, and any claim and
+//! margin on a place so covered is gone. Read: a body counts when its centre is, in 2D, strictly within the ring's stored
+//! radius (+0x10) plus its own PersonalSpace of the centre (`0x004EB340`); inside the radius it is placed ON the radius;
+//! `MeleeRing::PlacesCoveredBy` (`0x007CC730`) takes the place under its bearing and walks up and down from it, each way
+//! stopping on a near-only place or at `0x007CB700` (true) or `0x007CB790` (false), then the id goes to the
+//! guard slot (+0x14) of two places beyond each end (`0x007CB920`); `MeleeRing::ClearBody` (`0x007CBBF0`) first clears the body's
+//! old marks. Inferred: the geometry of `0x007CB700` (the place's middle direction against the direction to the point: stop when
+//! the dot product is negative) and `0x007CB790` (the body's circle meets one of the place's triangle's three edges), the guard
+//! marks' start (the places beyond the run's ends) and that `0x007CB200` clears them, that the marks are rebuilt each refresh,
+//! and a ring with bodies and no claimant being let go (the exe empties it, `MeleeRing::Clear`; an UpdateAlways ring of a claimed
+//! target keeps them). The claimants are a list of their own (`+0x30`), so a claimant whose places a body has taken is still
+//! the ring's.
 //!
 //! `Stall` is the approach's standing rule (`0x007A9130`, DAOLib dev/TURN_BASED.md, "What ends an
 //! approach otherwise").
@@ -88,13 +96,14 @@ const MARGIN: i32 = 2;
 /// A place's body distance when none stands on it (the float 65505.0 the exe's places start with).
 const NO_BODY: f32 = 65505.0;
 
-/// One ring's places: who claims each, who has it as a margin, and the perceived body standing on
-/// it (+0xC, its distance +0x10); and the claimants, each with the first place of its claim (the
+/// One ring's places: who claims each (+0x18), who has it as a margin (+0x1C), the perceived body's guard marks (+0x14),
+/// and the perceived body standing on it (+0xC, its distance +0x10); and the claimants, each with the first place of its claim (the
 /// list at +0x30).
 #[derive(Clone, Debug)]
 struct Ring {
     claim: [u32; PLACES],
     margin: [u32; PLACES],
+    guard: [u32; PLACES],
     body: [u32; PLACES],
     body_distance: [f32; PLACES],
     claimants: Vec<(u32, usize)>,
@@ -105,6 +114,7 @@ impl Default for Ring {
         Self {
             claim: [OBJECT_INVALID; PLACES],
             margin: [OBJECT_INVALID; PLACES],
+            guard: [OBJECT_INVALID; PLACES],
             body: [OBJECT_INVALID; PLACES],
             body_distance: [NO_BODY; PLACES],
             claimants: Vec::new(),
@@ -129,7 +139,7 @@ impl Ring {
 
     /// Free to `attacker`: nobody else's claim, margin or body (`0x007CAED0`).
     fn free(&self, p: usize, attacker: u32) -> bool {
-        [self.claim[p], self.margin[p], self.body[p]]
+        [self.claim[p], self.margin[p], self.guard[p], self.body[p]]
             .iter()
             .all(|h| *h == OBJECT_INVALID || *h == attacker)
     }
@@ -143,6 +153,7 @@ impl Ring {
         }
         self.claim[p] = OBJECT_INVALID;
         self.margin[p] = OBJECT_INVALID;
+        self.guard[p] = OBJECT_INVALID;
     }
 }
 
@@ -440,13 +451,14 @@ fn claim_in_ring(
         }
         let angle = (c as f32 * STEP + STEP / 2.0).to_radians();
         let at = |r: f32| [centre[0] + angle.sin() * r, centre[1] + angle.cos() * r];
-        // The point at the stand radius; inferred: if it does not fit and the attacker is inside the
-        // radius, the radius steps inward (at most 0.01 m a step) toward the attacker's.
+        // The point at the stand radius; if it does not fit and the attacker is inside the radius (the byte
+        // argument `nearOK`, taken as that: [I]), the radius steps inward by max(0.1 * (den - dist), 0.01), a floor
+        // (`MeleeRing::StandPoint` `0x007CBA90`, `0x007CBB30` to `0x007CBB59`), giving up when r <= dist.
         let mut point = Some(at(den)).filter(|p| fits(*p));
         if point.is_none() && den > dist {
-            let step = ((den - dist) * 0.1).clamp(1e-3, 0.01);
+            let step = ((den - dist) * 0.1).max(0.01);
             let mut r = den - step;
-            while r >= dist && point.is_none() {
+            while r > dist && point.is_none() {
                 point = Some(at(r)).filter(|p| fits(*p));
                 r -= step;
             }
@@ -475,10 +487,78 @@ fn claim_in_ring(
     None
 }
 
-/// RefreshMeleeRing's recording of bodies (CCCreature::Update every frame; `0x007CC870`), for every
-/// ring of a target that has a claimant (or is UpdateAlways): the marks are rebuilt from the creatures its
-/// owner perceives (alive, other than the owner), each on the places its run covers about its bearing from
-/// the ring's centre, a place keeping the nearer; claims and margins on the places covered are gone. See the
+/// The distance from `p` to the segment `a`-`b`.
+fn segment_distance(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
+    let (ab, ap) = ([b[0] - a[0], b[1] - a[1]], [p[0] - a[0], p[1] - a[1]]);
+    let len2 = ab[0] * ab[0] + ab[1] * ab[1];
+    let t = if len2 > 0.0 {
+        ((ap[0] * ab[0] + ap[1] * ab[1]) / len2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (p[0] - (a[0] + ab[0] * t)).hypot(p[1] - (a[1] + ab[1] * t))
+}
+
+/// The places a body covers (`MeleeRing::PlacesCoveredBy` `0x007CC730`): none unless its centre is, in x and y, strictly
+/// within the ring's stored radius plus `width` (its PersonalSpace) of the ring's centre (`0x004EB340`); inside the radius
+/// it is put ON the radius; then the place under its bearing and the ones up and down from it, each way until a place
+/// is turned away by `0x007CB700` (the place's middle direction against the direction to the point: a negative dot
+/// product) or by `0x007CB790` (the body's circle meets none of the place's triangle's three edges). The two helpers'
+/// geometry is [I]; the near-only byte is not kept. The places in order, the lowest-going first.
+fn body_places(centre: [f32; 2], radius: f32, at: [f32; 2], width: f32) -> Vec<usize> {
+    let (dx, dy) = (at[0] - centre[0], at[1] - centre[1]);
+    let d = dx.hypot(dy);
+    if d * d >= (width + radius) * (width + radius) {
+        return Vec::new();
+    }
+    let on = |a: f32| {
+        [
+            centre[0] + a.to_radians().sin() * radius,
+            centre[1] + a.to_radians().cos() * radius,
+        ]
+    };
+    let point = if d < radius && d > 0.0 {
+        [centre[0] + dx / d * radius, centre[1] + dy / d * radius]
+    } else {
+        at
+    };
+    let c = (bearing(dx, dy) / STEP) as i32;
+    let n = PLACES as i32;
+    let turned_away = |p: i32| {
+        let p = p.rem_euclid(n);
+        let low = p as f32 * STEP;
+        let middle = (low + STEP / 2.0).to_radians();
+        let (px, py) = (point[0] - centre[0], point[1] - centre[1]);
+        let len = px.hypot(py);
+        if len > 0.0 && (middle.sin() * px + middle.cos() * py) / len < 0.0 {
+            return true;
+        }
+        let (e0, e1) = (on(low), on(low + STEP));
+        [(centre, e0), (e0, e1), (e1, centre)]
+            .iter()
+            .all(|(a, b)| segment_distance(point, *a, *b) > width)
+    };
+    let mut run = vec![c.rem_euclid(n) as usize];
+    for dir in [1, -1] {
+        for k in 1..n {
+            if run.len() >= PLACES || turned_away(c + dir * k) {
+                break;
+            }
+            let p = (c + dir * k).rem_euclid(n) as usize;
+            if dir > 0 {
+                run.push(p);
+            } else {
+                run.insert(0, p);
+            }
+        }
+    }
+    run
+}
+
+/// RefreshMeleeRing's recording of bodies (CCCreature::Update every frame; `MeleeRing::MarkPerceivedBody` `0x007CC870`), for
+/// every ring of a target that has a claimant (or is UpdateAlways): the marks are rebuilt from the creatures its owner
+/// perceives (alive, other than the owner), each on the places [`body_places`] gives, a place keeping the nearer, claims and
+/// margins on the places covered gone, and the guard marks (+0x14) two places beyond each end (`0x007CB920`). See the
 /// module's head for what is inferred (only claimed targets' rings are kept).
 pub fn refresh_bodies(f: &mut Functions<'_>) {
     let owners: Vec<u32> = f.world.melee.by_target.keys().copied().collect();
@@ -498,19 +578,10 @@ pub fn refresh_bodies(f: &mut Functions<'_>) {
                 }
                 let at = f.world.get(who).map_or([0.0; 3], |o| o.position);
                 let b = ring_data(f, who);
-                let (dx, dy) = (at[0] - centre[0], at[1] - centre[1]);
-                let distance = dx.hypot(dy);
-                // Inferred: only a body that reaches the stand circle counts.
-                let stand = (g.radius - 0.1) + b.space + b.offset;
-                if distance > stand + b.space {
-                    continue;
+                let run = body_places(centre, g.radius, [at[0], at[1]], b.space);
+                if !run.is_empty() {
+                    bodies.push((who, (at[0] - centre[0]).hypot(at[1] - centre[1]), run));
                 }
-                bodies.push((
-                    who,
-                    distance,
-                    (bearing(dx, dy) / STEP) as i32,
-                    run_half(g.radius, b.space, b.offset),
-                ));
             }
             marks.push(bodies);
         }
@@ -520,21 +591,31 @@ pub fn refresh_bodies(f: &mut Functions<'_>) {
         for (i, ring) in rings.iter_mut().enumerate() {
             ring.body = [OBJECT_INVALID; PLACES];
             ring.body_distance = [NO_BODY; PLACES];
+            ring.guard = [OBJECT_INVALID; PLACES];
             // A ring with no claimant is emptied unless UpdateAlways (`MeleeRing::Clear`).
             if ring.empty() && !geoms.get(i).is_some_and(|g| g.data.always) {
                 continue;
             }
-            for &(who, distance, c, m) in marks.get(i).into_iter().flatten() {
-                for k in -m..=m {
-                    ring.mark_body((c + k).rem_euclid(PLACES as i32) as usize, who, distance);
+            for (who, distance, run) in marks.get(i).into_iter().flatten() {
+                for &p in run {
+                    ring.mark_body(p, *who, *distance);
+                }
+                let (first, last) = (run[0] as i32, run[run.len() - 1] as i32);
+                for k in 1..=MARGIN {
+                    for p in [first - k, last + k] {
+                        let p = p.rem_euclid(PLACES as i32) as usize;
+                        if ring.guard[p] == OBJECT_INVALID {
+                            ring.guard[p] = *who;
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-/// How long an approach may stand before it fails, in ms (`0x00C0F6C8`), doubled for a creature in
-/// combat state.
+/// How long an approach may stand before it fails, in ms (`0x00C0F6C8`), doubled unless the creature's
+/// combat data and its byte +0xCFC are both set (`fighting`).
 const STALL_MS: f32 = 1000.0;
 /// An update at least this long does not add to the count (300 ms), and a walker that moved this
 /// far (2 cm) starts it again.
@@ -544,7 +625,9 @@ const STALL_MOVED: f32 = 0.02;
 /// The approach's standing counter (the sub-action's integer 1; `0x007A9130`, DAOLib
 /// dev/TURN_BASED.md): an update shorter than 300 ms in which the walker moved under 2 cm adds the
 /// creature's own milliseconds; past 1,000 ms the command fails (-4), the limit doubled when the
-/// creature's combat state is set (the exe also wants its byte at +0xCFC, not read: inferred away).
+/// creature's combat data and its byte at +0xCFC (`CCCreature::UpdateByte0xCFC` 14507, `0x006A42E0`) are both set, else
+/// doubled (`0x007A9130`, DAOLib dev/TURN_BASED.md, "Melee ring: bodies"). The host's `fighting` stands for both: the
+/// combat data's first dword (`*(creature+0xC60)`) and what the byte's flag bit 0x20 means are [I].
 /// An update that moved 2 cm, and every new path, starts it again. Host adaptation: the 2 cm is
 /// measured from where the walker last moved that far, not from the last frame, so a slow walker
 /// on fast frames is not taken for standing.
@@ -590,8 +673,9 @@ pub fn in_melee_reach(f: &Functions<'_>, attacker: u32, target: u32, place: [f32
 /// Lets go of the places whose holders are gone, dead, or no longer attacking (or using an ability
 /// at) the creature whose ring it is, and the rings of creatures gone or dead; the host calls it
 /// every frame. The exe releases at the command's end, however it ends (`0x00746A65`, `0x006A3610`,
-/// `0x007CC060`); the sweep covers what the host does not end through its own paths, and the
-/// target's death (not read in the exe: inferred).
+/// `0x007CC060`; its only other caller is the choice's own `0x007CC5E5`); the sweep covers what the host does not end
+/// through its own paths. A target's death releases nothing (read): its attackers' commands end through the swing's -7.
+/// Only an object gone from the world loses its rings here.
 pub fn sweep(world: &mut World) {
     let stale: Vec<u32> = world
         .melee
@@ -616,7 +700,7 @@ pub fn sweep(world: &mut World) {
         .by_target
         .keys()
         .copied()
-        .filter(|t| world.get(*t).is_none() || world.creature_dead(*t))
+        .filter(|t| world.get(*t).is_none())
         .collect();
     for t in gone {
         world.melee.by_target.remove(&t);
@@ -704,6 +788,75 @@ mod tests {
         // Place 0 held with its run of 3 (39, 0, 1) and a margin of two each side: the next free
         // place is 4 away on the -1 side first (35: counter-clockwise).
         assert!(second[0] < 0.0, "{second:?}");
+    }
+
+    /// The stand point's retry (`0x007CBA90`): the radius steps in by max(0.1 * (den - dist), 0.01), a floor, and gives up when
+    /// r <= dist.
+    #[test]
+    fn the_retry_steps_by_at_least_a_centimetre_and_gives_up_at_the_attacker() {
+        let mut world = World::default();
+        let target = creature(&mut world, [0.0, 0.0, 0.0]);
+        // Inside by 0.9 m: the step is 0.09 (not the 0.01 a clamp would give), so the first point that fits is at 1.81.
+        let a = creature(&mut world, [0.0, 1.0, 0.0]);
+        let got = spot(&mut world, a, target, &|p| apart(p, [0.0, 0.0]) <= 1.85).unwrap();
+        assert!((apart(got, [0.0, 0.0]) - 1.81).abs() < 1e-3, "{got:?}");
+        // At 1.85 the step is the floor 0.01: 1.89, 1.88, ..., 1.86 are tried, and 1.85 is not (r <= dist): nothing fits.
+        let b = creature(&mut world, [0.0, 1.85, 0.0]);
+        assert!(spot(&mut world, b, target, &|p| apart(p, [0.0, 0.0]) <= 1.84).is_none());
+    }
+
+    /// A body counts only strictly within the ring's stored radius plus its PersonalSpace of the centre (1.65 + 0.35 = 2.0 m),
+    /// and inside the radius it is placed on the radius; a place it covers loses its claim.
+    #[test]
+    fn a_body_counts_within_the_stored_radius_and_its_space() {
+        let run = body_places([0.0, 0.0], 1.65, [0.0, 2.0], 0.35);
+        assert!(run.is_empty(), "exactly the bound is not within it");
+        let run = body_places([0.0, 0.0], 1.65, [0.0, 1.99], 0.35);
+        assert!(run.contains(&0), "{run:?}");
+        // Inside the radius: on the radius, the same places as a body standing on it.
+        assert_eq!(
+            body_places([0.0, 0.0], 1.65, [0.0, 0.5], 0.35),
+            body_places([0.0, 0.0], 1.65, [0.0, 1.65], 0.35)
+        );
+        // A body not within the bound covers nothing and marks nothing.
+        let mut world = World::default();
+        let target = creature(&mut world, [0.0, 0.0, 0.0]);
+        let a = creature(&mut world, [0.0, 5.0, 0.0]);
+        let held = spot(&mut world, a, target, &|_| true).unwrap();
+        let near = creature(&mut world, [held[0] * 0.9, held[1] * 0.9, 0.0]);
+        world.get_mut(target).unwrap().creature.perceived = vec![near];
+        refresh_bodies(&mut Functions::new(&mut world));
+        let ring = &world.melee.by_target.get(&target).unwrap()[0];
+        assert!(ring.body.contains(&near));
+        assert!(ring.guard.contains(&near), "the guard marks beyond the run's ends");
+        let covered = ring.body.iter().position(|b| *b == near).unwrap();
+        assert_eq!(ring.claim[covered], OBJECT_INVALID, "a claim under a body is gone");
+    }
+
+    /// A target's death releases nothing (`0x007CC060` has two callers, the command end and the choice): the claims stay until
+    /// each attacker's command ends, and the ring is kept for them.
+    #[test]
+    fn the_targets_death_releases_nothing() {
+        let mut world = World::default();
+        let target = creature(&mut world, [0.0, 0.0, 0.0]);
+        let a = creature(&mut world, [5.0, 0.0, 0.0]);
+        spot(&mut world, a, target, &|_| true).unwrap();
+        world.get_mut(a).unwrap().current = Some(CommandData {
+            kind: ATTACK,
+            objects: vec![target],
+            ..Default::default()
+        });
+        world.set_dead_for_test(target, true);
+        sweep(&mut world);
+        assert_eq!(
+            world.melee.holders(target, 0).len(),
+            1,
+            "the attacker's command has not ended"
+        );
+        // The command's end is what releases.
+        world.get_mut(a).unwrap().current = None;
+        sweep(&mut world);
+        assert!(world.melee.holders(target, 0).is_empty());
     }
 
     /// A claim lets go of the old place; a released place is reused; a find alone claims nothing.

@@ -3,12 +3,15 @@
 //! screen (the full-screen GUI `Chanters`, scene 0x16) shows what is here and sends the movie's messages to these.
 //!
 //! - ShowChantersGUI(n) (0x00662F40) builds the board (`Journal::BuildChanterBoard`, 0x006F46A0, which clears any old board
-//!   first) from `jobboards` (table 115) row n: Texture, Label, HeaderStrID. A zero HeaderStrID falls back to a string made
-//!   from the Label (INFERRED). Then `jobboardplots` (116) is walked in table order for the rows whose BoardID is n, whose
-//!   PlotRef is not among the journal's completed plots (INFERRED which list), whose plot resolves, and whose VisibleFlag
-//!   is set in it. The table is not sorted or de-duplicated.
+//!   first) from `jobboards` (table 115) row n: Texture, Label, HeaderStrID. A zero HeaderStrID falls back to the
+//!   literal L"?" (at 0xAEC7B4) and the Label, put together by `0x004C35F0` (0x006F4808 to 0x006F4834; GUI.md, "the header
+//!   fallback": the concatenation is [I], `0x004C26B0` not read). Then `jobboardplots` (116) is walked in table order for the rows
+//!   whose BoardID is n, whose PlotRef is not in the journal's list at +0x74 (`0x006EBBF0`), whose plot resolves, and whose
+//!   VisibleFlag is set in it. The table is not sorted or de-duplicated. The journal's two lists: +0x58 is the plots in
+//!   progress and +0x74 the completed ones, by `SetPlotFlag`'s flow (0x0075FEF6, 0x00760067, 0x007600B8; the names, PlotList and
+//!   CompletedPlots, are [I]).
 //! - Each entry: PlotName the plot's name, JournalText the journal text of its VisibleFlag, PlotResRef the row's PlotRef,
-//!   Accepted whether the PlotRef is among the journal's active plots (INFERRED which list), and the row's AcceptedFlag kept
+//!   Accepted whether the PlotRef is among the journal's plots in progress (+0x58, `Journal::IsInFirstPlotList` 0x006EBB70), and the row's AcceptedFlag kept
 //!   to itself. The row's OfferID is read by nothing.
 //! - AcceptChantersQuestMessage(index) (0x006EB850): false for an index past the entries; else Accepted is 1 and
 //!   SetPlotFlag(plot, AcceptedFlag, 1) runs, which runs the plot's script with EVENT_TYPE_SET_PLOT. No other event, and
@@ -66,10 +69,11 @@ impl Functions<'_> {
         ) else {
             return board;
         };
+        // A zero HeaderStrID: L"?" and the Label (0x004C35F0 at 0x006F4808; the concatenation is [I]).
         board.header = if header != 0 {
             data.string(header).unwrap_or_default()
         } else {
-            label.clone()
+            format!("?{label}")
         };
         board.label = label;
         board.texture = texture;
@@ -153,7 +157,11 @@ mod tests {
     impl Data for Tables {
         fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
             match (table, column) {
-                (115, "HeaderStrID") => (row == 3).then_some(337587),
+                (115, "HeaderStrID") => match row {
+                    3 => Some(337587),
+                    7 => Some(0),
+                    _ => None,
+                },
                 (116, c) => {
                     let r = ROWS.iter().find(|r| r.4 == row)?;
                     Some(match c {
@@ -171,8 +179,12 @@ mod tests {
         }
         fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
             match (table, column) {
-                (115, "Label") => (row == 3).then(|| "Lothering".into()),
-                (115, "Texture") => (row == 3).then(|| "default_board.tga".into()),
+                (115, "Label") => match row {
+                    3 => Some("Lothering".into()),
+                    7 => Some("Camp".into()),
+                    _ => None,
+                },
+                (115, "Texture") => matches!(row, 3 | 7).then(|| "default_board.tga".into()),
                 (116, "PlotRef") => ROWS.iter().find(|r| r.4 == row).map(|r| r.0.to_owned()),
                 _ => None,
             }
@@ -249,6 +261,8 @@ mod tests {
         assert!(f.world.chanter_board.as_ref().unwrap().entries[0].accepted);
         f.clear_chanter_board();
         assert!(f.world.chanter_board.is_none() && !f.accept_chanters_quest(0));
+        // No header string: "?" and the label.
+        assert_eq!(f.build_chanter_board(7).header, "?Camp");
         // A board with no row is empty.
         assert!(f.build_chanter_board(9).entries.is_empty());
     }
