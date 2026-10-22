@@ -53,6 +53,8 @@ pub enum Screen {
     Store,
     /// The party picker (scene 0x1B, game mode 12), which ShowPartyPickerGUI opens (#147).
     PartyPicker,
+    /// The Chanter's board (scene 0x16), which ShowChantersGUI opens (#153).
+    Chanters,
 }
 
 impl Screen {
@@ -71,6 +73,7 @@ impl Screen {
             "Options" | "OptionsMenu" => Self::Options,
             "Store" => Self::Store,
             "PartyPicker" => Self::PartyPicker,
+            "Chanters" => Self::Chanters,
             _ => return None,
         })
     }
@@ -90,6 +93,7 @@ impl Screen {
             Self::Options => "optionsmenu",
             Self::Store => "store",
             Self::PartyPicker => "partypicker",
+            Self::Chanters => "chanters",
         }
     }
 
@@ -108,6 +112,7 @@ impl Screen {
             Self::Options => "OptionsMenu",
             Self::Store => "Store",
             Self::PartyPicker => "PartyPicker",
+            Self::Chanters => "Chanters",
         }
     }
 
@@ -450,6 +455,8 @@ pub struct Tree {
     /// The party picker while it is up, and the scripts' PP_GUI_STATUS (SetPartyPickerGUIStatus).
     pub picker: Option<crate::gui_party::PickerView>,
     pub picker_status: i32,
+    /// The Chanter's board while its screen is up (`Journal.ChanterBoard`), the world's as ShowChantersGUI built it.
+    pub chanters: Option<paragon_script::ChanterBoard>,
     /// The death screen's hint (`GUIDeath.DeathHint`) and the party's CapturedOnDeath.
     pub death_hint: String,
     pub captured: bool,
@@ -698,6 +705,9 @@ impl Tree {
             },
             // An empty hint is the engine's value, which the movie ignores; its own `SetText("")` leaves Ruffle's field showing
             // "null", so a blank is given instead (the movie then writes it over, and fades it in, as it does a hint).
+            "Journal" if rest.first() == Some(&"ChanterBoard") => {
+                crate::gui_chanters::get(self.chanters.as_ref()?, &rest[1..])
+            }
             "Journal" => self.journal_path(rest),
             "Area" => {
                 let m = &self.mapview.map;
@@ -1188,6 +1198,9 @@ impl Tree {
             "Journal.PlotDestinations" => return self.mapview.destinations.len(),
             "MapNoteList.MapNotes" => return self.mapview.notes.len(),
             _ => {}
+        }
+        if let Some(n) = crate::gui_chanters::count(self.chanters.as_ref(), path) {
+            return n;
         }
         if let Some(rest) = path.strip_prefix("Journal.") {
             let parts: Vec<&str> = rest.split('.').collect();

@@ -35,6 +35,8 @@ mod ground;
 #[cfg(feature = "gui")]
 mod gui;
 #[cfg(feature = "gui")]
+mod gui_chanters;
+#[cfg(feature = "gui")]
 mod gui_death;
 #[cfg(feature = "gui")]
 mod gui_journal;
@@ -445,6 +447,7 @@ fn main() -> AppExit {
                     "optionsmenu",
                     "store",
                     "partypicker",
+                    "chanters",
                     "popuplayer",
                 ]
                 .map(str::to_owned)

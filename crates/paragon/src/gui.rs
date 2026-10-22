@@ -160,6 +160,7 @@ impl Plugin for GuiPlugin {
                     levelup_chains,
                     crate::gui_popup::show,
                     crate::gui_store::open,
+                    crate::gui_chanters::open,
                     crate::gui_party::open,
                     crate::gui_party::keys,
                     crate::gui_death::tell,
@@ -294,6 +295,7 @@ fn screen_open(name: &str, tree: &Tree) -> bool {
         "levelup" => tree.front_end == 2 && tree.screen == Screen::LevelUp,
         "store" => tree.front_end == 2 && tree.screen == Screen::Store,
         "partypicker" => tree.front_end == 2 && tree.screen == Screen::PartyPicker,
+        "chanters" => tree.front_end == 2 && tree.screen == Screen::Chanters,
         // GameModeDead's scene, up while the mode lasts.
         "deathscreen" => tree.front_end == 2 && tree.game_mode == crate::gui_death::DEAD,
         // The start menu pushes the load screen and the options over itself (StartMenu.as's LoadGame and Options).
@@ -1113,6 +1115,7 @@ impl Host for Hook {
             }
             "SendMessage" => {
                 info!("gui {}: SendMessage {args}", self.movie);
+                crate::gui_chanters::accepted_now(&mut self.tree.lock().unwrap(), args);
                 self.messages.lock().unwrap().push(args.to_owned());
                 None
             }
@@ -1249,6 +1252,7 @@ fn screen_of(movie: &str) -> Screen {
         Screen::Options,
         Screen::Store,
         Screen::PartyPicker,
+        Screen::Chanters,
     ]
     .into_iter()
     .find(|s| s.movie() == movie)
@@ -2468,6 +2472,9 @@ fn actions(
             continue;
         }
         if crate::gui_party::message(&message, &tree, &mut world) {
+            continue;
+        }
+        if crate::gui_chanters::message(&message, &tree, &mut world, &install.0, &mut cache, &talks) {
             continue;
         }
         if crate::gui_death::message(&message, &mut world) {
