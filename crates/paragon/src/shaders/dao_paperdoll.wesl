@@ -12,9 +12,11 @@ import bevy_ui_render::ui_vertex_output::UiVertexOutput;
 
 @fragment
 fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
-    let under = textureSample(movie, movie_sampler, rect.xy + in.uv * rect.zw);
-    // Green: the picture's key (DXT1 blurs it a little at its edge).
-    let key = under.g - max(under.r, under.b) > 0.3;
+    // The movie's picture as the movie drew it, gamma (the texture is sRGB, sampled linear).
+    let under = pow(textureSample(movie, movie_sampler, rect.xy + in.uv * rect.zw).rgb, vec3<f32>(1.0 / 2.2));
+    // Green: the picture's key. DXT1 blurs it at its edge into the frame's dark brown, a dimmer green the key takes as well,
+    // or a green rim is left round the window (#166; the game's shows none).
+    let key = under.g - max(under.r, under.b) > 0.1;
     if !key {
         return vec4<f32>(0.0);
     }

@@ -558,6 +558,7 @@ fn refresh_tree(
     mut last_container: Local<Option<u32>>,
     time: Res<Time>,
     mut load_screen: ResMut<crate::loadscreen::LoadScreen>,
+    mut creature_names: Local<std::collections::HashMap<String, Option<String>>>,
 ) {
     let w = &world.0;
     let mut tree = tree.0.lock().unwrap();
@@ -787,7 +788,26 @@ fn refresh_tree(
                 weapon_set: o.state.get("weapon_set").copied().unwrap_or(0),
                 abilities: o.abilities.clone(),
                 id,
-                name: o.strings.get("name").cloned().unwrap_or_else(|| o.tag.clone()),
+                // The scripts' name (SetName), else its template's (.utc LocName, a string reference), as GetName gives
+                // it: a follower hired by script (Ostagar's recruits) has no name of its own.
+                name: o
+                    .strings
+                    .get("name")
+                    .cloned()
+                    .or_else(|| {
+                        creature_names
+                            .entry(o.resref.to_ascii_lowercase())
+                            .or_insert_with(|| {
+                                let g = install
+                                    .0
+                                    .read(&format!("{}.utc", o.resref))
+                                    .ok()
+                                    .and_then(|b| Gff3::parse(&b).ok())?;
+                                talks.string(g.strref("LocName")?)
+                            })
+                            .clone()
+                    })
+                    .unwrap_or_else(|| o.tag.clone()),
                 tag: o.tag.clone(),
                 portrait: portraits.0.get(&id).cloned(),
                 attributes,

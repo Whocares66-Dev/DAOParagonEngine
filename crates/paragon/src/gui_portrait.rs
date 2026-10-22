@@ -29,17 +29,25 @@ use bevy::camera::RenderTarget;
 use bevy::camera::visibility::RenderLayers;
 use bevy::prelude::*;
 use bevy::render::gpu_readback::{ReadbackComplete, ReadbackOnce};
+use bevy::render::render_resource::PipelineCache;
 use bevy::render::render_resource::{TextureFormat, TextureUsages};
+use bevy::render::{Render, RenderApp, RenderSystems};
 use daolib_sys::Clip;
 use paragon_gui::gfx::Image as Picture;
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// The render layer the portrait camera sees (the creature is on it as well as layer 0).
 const LAYER: usize = 1;
 const SIZE: u32 = 146;
-/// The frames a portrait camera is left to draw before it is read: Bevy compiles the pipelines for a new view in the
-/// background and draws nothing meanwhile (a render target of another format is a new view), which takes seconds.
+/// The engine makes a portrait at once (CCCreature::UpdatePortrait 0x006AE2D0 calls PortraitRenderer::Render 0x007F46E0 and
+/// returns), so a member is never seen without one. Here the copy is drawn by Bevy, which compiles the pipelines a new view
+/// or a new material needs in the background and draws nothing with them meanwhile: the picture is read once the copy has
+/// been drawn for `SETTLE` frames and no pipeline has been waiting for `QUIET` frames running (seen at Ostagar: 8 to 10
+/// frames, where a fixed 200 kept a recruit's ring grey for 12 s and more, #166), and after `FRAMES` whatever the pipelines.
+const SETTLE: u32 = 8;
+const QUIET: u32 = 4;
 const FRAMES: u32 = 200;
 
 /// The id the paperdoll of character creation (tag "paperdoll", a creature of its own with no object in the script world)
@@ -68,6 +76,14 @@ struct Studio {
     done: Arc<Mutex<Vec<(u32, Vec<u8>)>>>,
 }
 
+/// The pipelines the render world has waiting to compile, as its last frame left them.
+#[derive(Resource, Clone, Default)]
+struct Compiling(Arc<AtomicUsize>);
+
+fn count_compiling(cache: Res<PipelineCache>, compiling: Res<Compiling>) {
+    compiling.0.store(cache.waiting_pipelines().count(), Ordering::Relaxed);
+}
+
 struct Current {
     member: u32,
     camera: Entity,
@@ -88,6 +104,8 @@ struct Current {
     clip: Option<Clip>,
     image: Handle<Image>,
     frames: u32,
+    /// The frames in a row no pipeline has been waiting.
+    quiet: u32,
     read: bool,
 }
 
@@ -95,10 +113,17 @@ pub struct PortraitPlugin;
 
 impl Plugin for PortraitPlugin {
     fn build(&self, app: &mut App) {
+        let compiling = Compiling::default();
         app.init_resource::<Registered>()
             .init_resource::<PortraitNames>()
             .init_resource::<Studio>()
+            .insert_resource(compiling.clone())
             .add_systems(Update, (ask, make));
+        if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
+            render_app
+                .insert_resource(compiling)
+                .add_systems(Render, count_compiling.in_set(RenderSystems::Cleanup));
+        }
     }
 }
 
@@ -272,8 +297,17 @@ fn ask(
         // A static portrait needs no render.
         if let (_, Some(name)) = row_of(&install.0, &tag, appearance) {
             names.0.insert(id, name.to_ascii_lowercase());
-        } else {
+        } else if names.0.contains_key(&id) {
             studio.queue.push(id);
+        } else {
+            // One with no picture yet (a member just joined) before the pictures made again, which have one to show
+            // meanwhile.
+            let at = studio
+                .queue
+                .iter()
+                .position(|q| names.0.contains_key(q))
+                .unwrap_or(studio.queue.len());
+            studio.queue.insert(at, id);
         }
     }
 }
@@ -299,7 +333,7 @@ struct Figures<'w, 's> {
     standards: Query<'w, 's, (), With<MeshMaterial3d<StandardMaterial>>>,
 }
 
-/// The studio: one portrait at a time, a camera for a few frames, then the readback.
+/// The studio: one portrait at a time, a camera until the copy is drawn, then the readback.
 #[allow(clippy::too_many_arguments)]
 fn make(
     mut commands: Commands,
@@ -313,6 +347,7 @@ fn make(
     paper: Query<(Entity, &Paperdoll)>,
     figures: Figures,
     mut rigs: Query<&mut Transform, With<Rig>>,
+    compiling: Res<Compiling>,
 ) {
     // The entity that is a subject's figure, and what it is called by, its appearance and its gender.
     let figure_of = |member: u32| -> Option<Entity> {
@@ -412,6 +447,7 @@ fn make(
             current.materials.clear();
             current.dressed = false;
             current.frames = 0;
+            current.quiet = 0;
         }
         if let Some(a) = aim(current.clone, &current.pose, &children, &named, &transforms) {
             if let Ok(mut t) = rigs.get_mut(current.camera) {
@@ -475,8 +511,14 @@ fn make(
         // Counted once the copy is dressed: its pipelines compile from then.
         if current.dressed {
             current.frames += 1;
+            current.quiet = if compiling.0.load(Ordering::Relaxed) == 0 {
+                current.quiet + 1
+            } else {
+                0
+            };
         }
-        if current.frames == 100 {
+        let ready = current.frames >= FRAMES || (current.frames >= SETTLE && current.quiet >= QUIET);
+        if ready && !current.read {
             let total = children
                 .iter_descendants(current.clone)
                 .filter(|d| meshes.get(*d).is_ok())
@@ -511,8 +553,7 @@ fn make(
                     .get(current.camera)
                     .map_or(0, |v| v.len(std::any::TypeId::of::<Mesh3d>()))
             );
-        }
-        if current.frames >= FRAMES && !current.read {
+            debug!("portrait: read after {} frames", current.frames);
             current.read = true;
             let (member, done) = (current.member, studio.done.clone());
             commands
@@ -536,7 +577,12 @@ fn make(
     let (tag, appearance, female) = who(member);
     let (pose, _) = row_of(&install.0, &tag, appearance);
     let Some(a) = aim(root, &pose, &children, &named, &transforms).filter(|_| settled(root)) else {
-        // No head found, or its meshes have no materials: the figure is not built yet.
+        // No head found, or its meshes have no materials: the figure is not built yet. The others in the queue go first
+        // meanwhile, so one figure that is not built does not hold every portrait back.
+        if studio.queue.len() > 1 {
+            let waiting = studio.queue.remove(0);
+            studio.queue.push(waiting);
+        }
         return;
     };
     let Aim {
@@ -608,6 +654,7 @@ fn make(
         clip,
         image: handle,
         frames: 0,
+        quiet: 0,
         read: false,
     });
 }

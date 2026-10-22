@@ -11,7 +11,8 @@
 //! equipped changes its meshes).
 //!
 //! Inferred, not read: the framing (mode 0's camera constants were not read: the figure's whole height with a margin, from a
-//! 20 degree view) and the black backdrop (as the game's picture shows).
+//! 20 degree view) and the black backdrop (as the running game shows it, in the inventory and the character record alike,
+//! #166).
 
 use crate::gui::SharedTree;
 use crate::gui_portrait::{Pose, Rig, aim, copy_of, light};
@@ -127,13 +128,12 @@ fn paperdoll(
     movies: Query<(&crate::gui::MovieNode, &ImageNode, &GlobalZIndex)>,
     figures: Figures,
 ) {
-    let member = {
+    let (page, member) = {
         let tree = tree.0.lock().unwrap();
-        (tree.front_end == 2 && matches!(tree.screen, Screen::Inventory | Screen::CharacterRecord))
-            .then(|| tree.members.get(tree.selected).map(|m| m.id))
-            .flatten()
+        let page = tree.front_end == 2 && matches!(tree.screen, Screen::Inventory | Screen::CharacterRecord);
+        (page, tree.members.get(tree.selected).map(|m| m.id).filter(|_| page))
     };
-    let Some(member) = member else {
+    if !page {
         // No page with a paperdoll up: nothing is kept.
         if let Some(made) = view.made.take() {
             for e in [made.camera, made.light, made.node] {
@@ -144,7 +144,7 @@ fn paperdoll(
             commands.entity(c.entity).despawn();
         }
         return;
-    };
+    }
     let Ok(window) = windows.single() else { return };
     let Figures {
         objects,
@@ -253,8 +253,13 @@ fn paperdoll(
             WINDOW.3 / h,
         );
     }
-    // The figure of the member, and whether it is built (every mesh has its material).
-    let Some(root) = objects.iter().find(|(_, o)| o.0 == member).map(|(e, _)| e) else {
+    // The figure of the member, and whether it is built (every mesh has its material). With no member selected (nobody
+    // controlled) or no figure, the window is the camera's clear, not the green of the movie's picture (inferred: the
+    // engine's paperdoll target with nothing in it was not read).
+    let Some((member, root)) = member.and_then(|m| objects.iter().find(|(_, o)| o.0 == m).map(|(e, _)| (m, e))) else {
+        if let Some(c) = view.clone.take() {
+            commands.entity(c.entity).despawn();
+        }
         return;
     };
     let all: Vec<Entity> = children
