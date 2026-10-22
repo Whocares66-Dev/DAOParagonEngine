@@ -37,6 +37,8 @@ const LAST_NATIVE: i32 = 11;
 
 /// effects.gda's number among the m2da tables.
 const TABLE_EFFECTS: i32 = 136;
+/// apr_base, the appearances.
+const TABLE_APPEARANCE: i32 = 2;
 
 /// script.ldf's `EFFECT_FLAG_*`: what an effect disables in its holder (`GetEffectsFlags`; effects.gda's `Flags`).
 pub const FLAG_DISABLE_TALENTS: i32 = 8;
@@ -45,14 +47,22 @@ pub const FLAG_DISABLE_SKILLS: i32 = 32;
 pub const FLAG_DISABLE_ITEMS: i32 = 64;
 
 /// The flags of an object's valid effects together (the exe's 0x00A64740 over the effects holder, skipping the invalid
-/// ones): 0 for an area, the module or an object not there. A creature's base flags (inferred: apr_base's
-/// DefaultEffectFlags, 0x006A9000) are not added.
-pub fn effects_flags(world: &World, object: u32) -> i32 {
+/// ones) with, for a creature, its base flags (0x006A9000: its appearance record's row +0xA0 of the table at
+/// 0x00C0CB78, effect_access.md, "GetEffectsFlags"): 0 for an area, the module or an object not there. That the
+/// column is apr_base's `DefaultEffectFlags` is [I]: the value pattern (3, DISABLE_MOVEMENT | DISABLE_TURNING, for
+/// the Broodmother, the high dragon and the Archdemon, 1 for a tentacle) fits it; the read of the word is [C].
+pub fn effects_flags(world: &World, data: Option<&dyn crate::game::Data>, object: u32) -> i32 {
     world
         .get(object)
         .filter(|o| !matches!(o.kind, ObjectType::Area | ObjectType::Module))
         .map_or(0, |o| {
-            o.effects.iter().filter(|e| !e.invalid).fold(0, |f, e| f | e.flags)
+            let base = if o.kind == ObjectType::Creature {
+                data.and_then(|d| d.m2da_int(TABLE_APPEARANCE, "DefaultEffectFlags", o.appearance, ""))
+                    .unwrap_or(0)
+            } else {
+                0
+            };
+            o.effects.iter().filter(|e| !e.invalid).fold(base, |f, e| f | e.flags)
         })
 }
 
@@ -124,6 +134,9 @@ pub struct EffectData {
     pub duration_type: i32,
     pub duration: f32,
     pub flags: i32,
+    /// The effect's flag list (`CDataArrays::SetFlag`, 0x00A5B890; not the flags word): the spawned-dead mark is at
+    /// index 4.
+    pub marks: Vec<i32>,
     pub animation: i32,
     pub ints: Vec<i32>,
     pub floats: Vec<f32>,
@@ -187,8 +200,8 @@ fn prepare(e: &mut EffectData, duration_type: i32, duration: f32, creator: u32, 
 }
 
 /// An effect list's index as the exe's `CDataArrays::Set*` takes it (effect_access.md): -1 empties
-/// the list and loses the write; any other negative index asks for a resize past memory (inferred:
-/// a crash), and here changes nothing.
+/// the list and loses the write; any other negative index asks for a resize past memory (effect_access.md:92, 0x00C2A8D4
+/// the static dummy [C]; that it is a crash is [I]), and here changes nothing.
 fn put_at<T: Clone>(list: &mut Vec<T>, index: i32, zero: T, value: T) {
     match usize::try_from(index) {
         Ok(i) => put(list, i, zero, value),
@@ -304,9 +317,12 @@ fn put<T: Clone>(list: &mut Vec<T>, index: usize, zero: T, value: T) {
 pub const SPAWN_DEAD: &str = "CREATURE_SPAWN_DEAD";
 /// script.ldf's `EFFECT_TYPE_SIMULATE_DEATH`.
 pub const TYPE_SIMULATE_DEATH: i32 = 1045;
-/// The parameter flag the spawn's SimulateDeath carries (0x00A5B890(4, 1)), kept here as bit 4 of
-/// the effect's flags (inferred: the parameter flags and the script's effect flags taken as one).
-const SPAWNED_DEAD_FLAG: i32 = 1 << 4;
+/// The mark the spawn's SimulateDeath carries: `CDataArrays::SetFlag(4, 1)` (0x00A5B890), the DWORD at
+/// index 4 of the effect's flag list (`CDataArrays+0xC`), apart from the flags word `+0x3C` that
+/// GetEffectFlags and GetEffectsFlags read; the test is `HasSimulateDeath(flagOnly)` (0x0079FD80),
+/// matcher 0x0079F2E0 with value 4 (its body not read), DAOLib dev/script_commands/effect_access.md,
+/// "Read for DAOParagonEngine #169".
+const SPAWNED_DEAD_MARK: usize = 4;
 
 impl Functions<'_> {
     /// A creature placed dead, as the engine reads CREATURE_SPAWN_DEAD (0x006BF710, after the
@@ -343,11 +359,11 @@ impl Functions<'_> {
                 let has = c
                     .effects
                     .iter()
-                    .any(|e| e.kind == TYPE_SIMULATE_DEATH && !e.invalid && e.flags & SPAWNED_DEAD_FLAG != 0);
+                    .any(|e| e.kind == TYPE_SIMULATE_DEATH && !e.invalid && e.marks.get(SPAWNED_DEAD_MARK) == Some(&1));
                 if !has {
                     let mut e = self.new_effect(TYPE_SIMULATE_DEATH, o);
                     e.duration_type = DURATION_PERMANENT;
-                    e.flags |= SPAWNED_DEAD_FLAG;
+                    put(&mut e.marks, SPAWNED_DEAD_MARK, 0, 1);
                     self.hold_effect(o, e);
                 }
             }
@@ -489,7 +505,8 @@ impl Functions<'_> {
     /// priority above 0): an INSTANT one becomes TEMPORARY, its duration the animation's clip in the target's own tree (the
     /// script's is ignored), and is dropped as invalid when the target already holds an effect of its type. Returns false for
     /// the dropped. A TEMPORARY effect is lengthened by its clip too, unless the clip loops (the script's 0.5 s knockdown played
-    /// its get-up at 1.85 s in Eluvian: 0.5 + the human's 1.37; the engine's test, 0x00A5E940, is inferred to be a loop:
+    /// its get-up at 1.85 s in Eluvian: 0.5 + the human's 1.37; the engine's test is 0x00695390 (the creature's animation set, 0x00A5E940, or else table 0's Type & 1,
+    /// ANIMATION.md:356 [C], its meaning a loop [I], :1449); the port reads only the Type bit 0:
     /// anim_base's Type bit 0, so a stun's 'dazed' or a root adds nothing; DAOLib ANIMATION.md, #132). Where the host gives no
     /// clip lengths the clip is 0.
     /// Whether an animation row loops (anim_base's or anim_combat's `Type`, bit 0), as ANIMATION.md has a loop.
@@ -554,11 +571,12 @@ impl Functions<'_> {
         if o.kind == ObjectType::Placeable {
             o.state.insert("health", 0);
         }
-        // The death effect's apply removes the creature's innate visual effects, its crust (the
-        // exe's 0x007A12E0, lib-agent-2's reading; which of its three matchers it ANDs is
-        // inferred): the host plays their cessation as they go from the list.
+        // The death effect's apply removes the creature's innate visual effects, its crust: the
+        // effects that pass three ANDed matchers (0x007A137D-0x007A13D2, evaluator 0x00A64770),
+        // duration type 5, type 4 and not invalid (invalid word 0); an already invalid one stays.
+        // The host plays their cessation as they go from the list.
         o.effects
-            .retain(|e| !(e.kind == TYPE_VISUAL_EFFECT && e.duration_type == DURATION_INNATE));
+            .retain(|e| !(e.kind == TYPE_VISUAL_EFFECT && e.duration_type == DURATION_INNATE && !e.invalid));
         if o.current.as_ref().is_some_and(|c| c.kind == crate::commands::DEATHBLOW) {
             o.current = None;
         }
@@ -574,7 +592,9 @@ impl Functions<'_> {
             None
         };
         // A ghost (effect_death_h: HasAbility(ABILITY_TRAIT_GHOST)) is sent DEATH by the script;
-        // that the engine's death sub-action is skipped for it too is inferred from the scripts.
+        // the type-7 apply (0x007A12E0) has no ghost test and sub-action 51 (0x007AAC10) makes no ability query in
+        // the part read, so the exe queues the death command for a ghost too; skipping it is [I] on the scripts'
+        // evidence (the tail of sub-action 51 was not read; effect_access.md, "Read for DAOParagonEngine #169").
         let ghost = o.abilities.contains(&ABILITY_TRAIT_GHOST);
         let creature = o.kind == ObjectType::Creature;
         if let Some(done) = cut_short {
@@ -643,7 +663,8 @@ impl Functions<'_> {
     /// AddItemVisualEffect (0x0065D4A0, DAOLib dev/script_commands/effect_access.md): a
     /// permanent visual effect of the row, the item its own creator; on an equipped item applied
     /// at once (the exe's test is the item's owner +0x4A8, set when equipped), else kept on the
-    /// item's pending list (+0x158), which equipping is inferred to apply (not done here). Not an
+    /// item's pending list (+0x158), which equipping is [I] to apply (not done here; the reader of +0x158 on the equip path was not found,
+    /// effect_access.md:187, :246). Not an
     /// item: nothing. The row is not checked.
     pub(crate) fn add_item_visual_effect(&mut self, item: u32, vfx: i32) {
         let Some(owner) = self.world.get(item).and_then(|o| o.item.as_ref()).map(|i| i.owner) else {
@@ -687,9 +708,12 @@ impl Functions<'_> {
             return false;
         }
         let mut event = EventData::new(kind);
-        // The event's creator as the effect's: inferred, not read.
-        event.creator = effect.creator;
-        event.target = object;
+        // The exe's APPLY_EFFECT and REMOVE_EFFECT (0x0079FE90, 0x007A0840) are made by the CScriptEvent
+        // constructor (0x0069BAC0), whose creator and target are OBJECT_INVALID: the effect's creator is
+        // not copied (a script reads it with GetEffectCreator). Whether the runner (the target's vtable
+        // slot 0x28) fills the target before the script runs is not read [I]: `deliver` sets it to the object.
+        event.creator = OBJECT_INVALID;
+        event.target = OBJECT_INVALID;
         event.effects = vec![effect.clone()];
         let previous = self.world.effect_events.valid.replace(true);
         self.world.effect_events.depth += 1;
@@ -759,8 +783,9 @@ impl Functions<'_> {
             595 | 604 | 612 | 608 | 620 | 605 | 607 | 614 => {
                 // IsEffectValid (0x0065D290): a type and not marked invalid. The getters read the
                 // copy's fields (effect_access.md). Paragon's null handle is a type-0 effect, as
-                // the VM's RSADD makes one (inferred from NWN's CreateGameDefinedStructure), so
-                // the exe's answers for a null effect (-1 and kin) do not arise.
+                // the VM's RSADD makes one (RSADD, 0x00A30700 to 0x00A2D920, asks the game's structure handler; what it returns for an
+                // empty effect variable was not read [I], effect_access.md:35 and :284 disagree), so the exe's
+                // answers for a null effect (-1 and kin) do not arise.
                 let e = self.pop_effect(m)?;
                 m.push(match command {
                     595 => Value::Int((e.kind != 0 && !e.invalid).into()),
@@ -994,10 +1019,10 @@ impl Functions<'_> {
             }
             192 => {
                 // GetEffectsFlags (0x00668A20, effect_access.md): the flags of its valid effects
-                // together; 0 for an area or the module. A creature's base flags (inferred:
-                // apr_base's DefaultEffectFlags, 0x006A9000) are not added.
+                // together with a creature's base flags (0x006A9000, apr_base's DefaultEffectFlags [I]); 0 for an
+                // area or the module.
                 let object = m.pop_object()?;
-                m.push(Value::Int(effects_flags(self.world, object)));
+                m.push(Value::Int(effects_flags(self.world, self.data, object)));
             }
             635 => {
                 // ApplyEffectVisualEffect (0x0065D300, effect_access.md): a visual effect (type
@@ -1125,19 +1150,16 @@ impl Functions<'_> {
                 m.push(v);
             }
             634 => {
-                // EffectAreaOfEffect: its id in int 0, its script in string 0 (with ".ncs", as the
-                // exe appends it: inferred from ScriptCommand::EFFECTAREAOFEFFECT), its visual
+                // EffectAreaOfEffect (effect_access.md): its id in int 0, its script in string 0 with the
+                // first ".ncs" REMOVED (a first-occurrence replace of the constant 0x00B00A38 by
+                // 0x00ADEF14, the empty string; which is the pattern is [I]), its visual
                 // effect in int 2 where one is given. The area itself is not made yet.
                 let id = m.pop_int()?;
                 let script = m.pop_string()?;
                 let vfx = m.pop_int()?;
                 let mut e = EffectData {
                     ints: vec![id],
-                    strings: vec![if script.ends_with(".ncs") {
-                        script.to_string()
-                    } else {
-                        format!("{script}.ncs")
-                    }],
+                    strings: vec![script.replacen(".ncs", "", 1)],
                     ..self.new_effect(TYPE_AOE, m.caller)
                 };
                 if vfx > 0 {
@@ -1228,10 +1250,11 @@ impl Functions<'_> {
                 // OBJECT_SELF nBaseDelay + Random(150) milliseconds on, to run that script (the
                 // calling spell script, which reads the event back), not the object's own. Nothing
                 // is checked. An OBJECT_SELF not there: the exe's event goes nowhere; none queued.
-                // A negative delay wraps to a huge one in the exe (inferred): none queued.
+                // A negative delay wraps to a huge one in the exe (aoe.md:38, unsigned milliseconds [I]): none queued.
                 // Here the delivery is a DelayEvent's with a script, so the object's switched-off
                 // types and its listeners count, which the exe's AI event 0x1D does not consult
-                // (inferred from its handler storing the event and running the script).
+                // (its handler, 0x00698A50 case 0x1D, stores the event and runs the script and tests neither [C]; what the
+                // queue, 0x0064ACE0, or ProcessEvent, 0x0064A8C0, test before it was not read [I]).
                 let caster = m.pop_object()?;
                 let target = m.pop_object()?;
                 let ability = m.pop_int()?;
@@ -1264,9 +1287,10 @@ impl Functions<'_> {
     /// else a `CProjectile` with the fields the handler writes, its owner none (-1, never set),
     /// pushed by its id. Its flight is prj_base's row nType (ability.rs's `Flight`): it lands
     /// when it has flown from its source to the target point, or to the homing target where it
-    /// stands now (inferred: the exe's flight, its steering and the wide angle's arc are not read;
-    /// a straight flight, the target's later moves not followed). With no tables at hand it lands
-    /// at once. The area it is put in is not read: OBJECT_SELF's (inferred).
+    /// stands now (the exe homes: the destination is re-read each update, COMBAT.md:149-158, 0x007E7120;
+    /// the port flies straight, the target's later moves not followed: the arrow sweep's and the visuals' to
+    /// bring in, not this port step's; the wide angle's arc is [I], objects.md:163). With no tables at hand it lands
+    /// at once. The projectile's area is not read (objects.md:171): OBJECT_SELF's, [I].
     #[allow(clippy::too_many_arguments)]
     fn fire_projectile(
         &mut self,
@@ -1330,7 +1354,8 @@ pub struct Projectile {
 
 /// The projectiles whose flight has ended land (the impact, 0x007E89F0, objects.md): each at
 /// the homing target where that is still there, else at its target point, then is destroyed
-/// (inferred: what becomes of a landed projectile is not read). The event goes to the event
+/// at once; the exe keeps it `ImpactTimeout` seconds (0 on every spell row read) and plays its cessation
+/// (EFFECTS.md:482-528): left for the visuals, not this port step. The event goes to the event
 /// target, looked up with `GetObjectById`; with none (OBJECT_INVALID, the default, or an area,
 /// the module or the party) nothing is sent, since a script projectile has no owner to fall back
 /// on. A custom event of a type not 0 is sent in place of the default, its creator the
@@ -1338,7 +1363,8 @@ pub struct Projectile {
 /// creator the projectile, object 0 the event target, ints 0 to 2 the attack record's result and
 /// damage effect and the projectile's +0x4B0, location 0 where it is and location 1 an
 /// orientation. A script projectile hits nothing and has no attack record, so object 0 stands
-/// alone and the ints are 0 (inferred), int 2 being 0 for it, not nType; location 1's orientation
+/// alone and the ints are [0, -1, 0] (the record's born values, 0x00697254; [I] that FireProjectile's handler
+/// leaves the record alone), int 2 being 0 for it, not nType; location 1's orientation
 /// (0x007E6D80) is not read: none. A result of 0 (COMBAT_RESULT_INVALID) sends it to no one else.
 /// Both are queued due now, as `AIMaster::AddEventDeltaTime(0, 0, ...)` queues them.
 pub(crate) fn land_projectiles(world: &mut World) {
@@ -1371,7 +1397,10 @@ pub(crate) fn land_projectiles(world: &mut World) {
                     e.creator = id;
                     e.target = p.event_target;
                     e.objects = vec![p.event_target];
-                    e.ints = vec![0, 0, 0];
+                    // A script projectile writes none of the attack record, which is born {0, -1, -1}
+                    // (0x00697254-0x00697264): int 0 its [0], int 1 its [8] (-1), int 2 the
+                    // projectile's +0x4B0, 0 (0x007E8838-0x007E886C). [I] that 0x00661C70 touches none.
+                    e.ints = vec![0, -1, 0];
                     e.locations = vec![
                         crate::commands::Location {
                             area,
@@ -1549,7 +1578,7 @@ mod tests {
         );
         let aoe = effect(&world, &stack[2]);
         assert_eq!((aoe.kind, aoe.ints.as_slice()), (TYPE_AOE, &[11][..]));
-        assert_eq!(aoe.strings, ["aoe_test.ncs"]);
+        assert_eq!(aoe.strings, ["aoe_test"]);
         // The second pair's property is 0: it and the third are not taken.
         let hostile = effect(&world, &stack[3]);
         assert_eq!(hostile.kind, TYPE_DECREASE_PROPERTY);
@@ -2209,7 +2238,7 @@ mod tests {
                 .unwrap()
                 .effects
                 .iter()
-                .filter(|e| e.kind == TYPE_SIMULATE_DEATH && e.flags & SPAWNED_DEAD_FLAG != 0)
+                .filter(|e| e.kind == TYPE_SIMULATE_DEATH && e.marks.get(SPAWNED_DEAD_MARK) == Some(&1))
                 .count()
         };
         assert_eq!(simulated(&world), 1);
@@ -2290,7 +2319,7 @@ mod tests {
         assert_eq!((impact.kind, impact.creator, impact.target), (29, p, me));
         assert_eq!(
             (impact.objects.as_slice(), impact.ints.as_slice()),
-            (&[me][..], &[0, 0, 0][..])
+            (&[me][..], &[0, -1, 0][..])
         );
         assert_eq!(impact.locations[0].position, [0.0, 20.0, 0.0]);
         assert!(world.get(p).is_none());
@@ -2350,5 +2379,94 @@ mod tests {
             (q.event.strings.as_slice(), q.script.as_deref()),
             (&["test".to_owned()][..], Some("test"))
         );
+    }
+
+    /// Scripts by name, from a table.
+    struct ScriptTable(std::collections::HashMap<String, Arc<Script>>);
+
+    impl crate::events::Scripts for ScriptTable {
+        fn load(&mut self, name: &str) -> Option<Arc<Script>> {
+            self.0.get(name).cloned()
+        }
+    }
+
+    /// APPLY_EFFECT and REMOVE_EFFECT are made by the CScriptEvent constructor (0x0069BAC0): creator OBJECT_INVALID,
+    /// whoever the effect's creator is (0x0079FE90, 0x007A0840).
+    #[test]
+    fn the_apply_and_remove_events_carry_no_creator() {
+        let mut world = World::default();
+        let killer = creature(&mut world, "");
+        let c = creature(&mut world, "ev");
+        // PrintObject(GetEventCreator(GetCurrentEvent()), 0)
+        let ev = Script::assemble(
+            "ev",
+            vec![
+                Op::Const(Value::Int(0)),
+                Op::Action { command: 108, args: 0 },
+                Op::Action { command: 109, args: 1 },
+                Op::Action { command: 3, args: 2 },
+                Op::Retn,
+            ],
+        );
+        let mut scripts = ScriptTable([("ev".to_owned(), Arc::new(ev))].into_iter().collect());
+        let mut f = Functions::new(&mut world);
+        f.scripts = Some(&mut scripts);
+        let mut e = f.new_effect(TYPE_VISUAL_EFFECT, killer);
+        e.id = 9;
+        for kind in [EVENT_APPLY, EVENT_REMOVE] {
+            f.log.clear();
+            f.raise_effect_event(kind, c, &e);
+            assert_eq!(f.log, [format!("{OBJECT_INVALID:x}")], "event {kind}");
+        }
+    }
+
+    /// The death effect's apply removes the effects that are innate AND visual AND valid (0x00A64770 over the
+    /// matchers of 0x007A137D-0x007A13D2): an invalid one stays.
+    #[test]
+    fn the_deaths_removal_leaves_an_invalid_innate_visual_effect() {
+        let mut world = World::default();
+        let killer = creature(&mut world, "");
+        let c = creature(&mut world, "");
+        let mut stale = held(TYPE_VISUAL_EFFECT, DURATION_INNATE, 0, c, 2);
+        stale.invalid = true;
+        world.get_mut(c).unwrap().effects = vec![held(TYPE_VISUAL_EFFECT, DURATION_INNATE, 0, c, 1), stale];
+        Functions::new(&mut world).apply_death_natively(c, killer);
+        assert_eq!(
+            world.get(c).unwrap().effects.iter().map(|e| e.id).collect::<Vec<_>>(),
+            [2]
+        );
+    }
+
+    /// GetEffectsFlags adds the appearance's base flags (0x006A9000; the column is [I] DefaultEffectFlags), for a
+    /// creature only; the spawned-dead mark is not in the flags word.
+    #[test]
+    fn effects_flags_take_the_appearances_base_and_not_the_spawned_dead_mark() {
+        struct Base;
+        impl crate::game::Data for Base {
+            fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+                (table == 2 && column == "DefaultEffectFlags" && row == 10).then_some(3)
+            }
+            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+                None
+            }
+            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+                None
+            }
+        }
+        let mut world = World::default();
+        let c = creature(&mut world, "");
+        world.get_mut(c).unwrap().appearance = 10;
+        let mut stun = held(1014, 3, 0, c, 1);
+        stun.flags = FLAG_DISABLE_SPELLS;
+        world.get_mut(c).unwrap().effects = vec![stun];
+        assert_eq!(effects_flags(&world, None, c), FLAG_DISABLE_SPELLS);
+        assert_eq!(effects_flags(&world, Some(&Base), c), FLAG_DISABLE_SPELLS | 3);
+        // Placed dead (CREATURE_SPAWN_DEAD 2): its SimulateDeath has the mark at index 4 and flags 0.
+        let faker = creature(&mut world, "");
+        world.get_mut(faker).unwrap().locals.ints.insert(SPAWN_DEAD.into(), 2);
+        Functions::new(&mut world).spawn_dead(faker);
+        let e = &world.get(faker).unwrap().effects[0];
+        assert_eq!((e.kind, e.marks.get(4).copied()), (TYPE_SIMULATE_DEATH, Some(1)));
+        assert_eq!(effects_flags(&world, None, faker), 0);
     }
 }

@@ -1290,7 +1290,7 @@ const BODY_BAG: &str = "gen_ip_bodybag";
 const BODY_BAG_SCRIPT: &str = "placeable_core";
 
 /// A creature's body bag, where SpawnBodyBag left one that is still there.
-fn body_bag(world: &World, creature: u32) -> u32 {
+pub(crate) fn body_bag(world: &World, creature: u32) -> u32 {
     world
         .get(creature)
         .and_then(|o| o.state.get("body_bag"))
@@ -1302,7 +1302,7 @@ fn body_bag(world: &World, creature: u32) -> u32 {
 /// Whether a creature has anything to loot: money, or a droppable item carried or worn (the
 /// exe's `0x006A90D0`, which counts money and two item lists by a test; that the test is the
 /// droppable flag and the lists the backpack and the equipment is inferred).
-fn has_loot(world: &World, o: &crate::world::Object) -> bool {
+pub(crate) fn has_loot(world: &World, o: &crate::world::Object) -> bool {
     let purse = world.get(world.pack_of(o.id));
     purse.is_some_and(|p| p.state.get("money").is_some_and(|&m| m > 0))
         || world

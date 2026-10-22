@@ -196,6 +196,7 @@ fn effect_of(e: &SavedEffect, now: f64) -> EffectData {
         duration_type: e.duration_type,
         duration: e.duration,
         flags: e.flags,
+        marks: Vec::new(),
         animation: e.animation,
         ints: e.data.ints.clone(),
         floats: e.data.floats.clone(),

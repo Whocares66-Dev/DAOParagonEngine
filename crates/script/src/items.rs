@@ -29,6 +29,10 @@ pub const SLOT_RANGEDAMMO: i32 = 2;
 pub const SLOT_BITE: i32 = 13;
 pub const SLOT_INVALID: i32 = 255;
 
+/// A creature's state key for its weapon style: the exe's field, `creature+0xC60` (the combat data) `+0x5C`, which
+/// `GetWeaponStyle` (`0x006A3C30`) reads and `0x007C3600` writes; 0 from construction.
+const WEAPON_STYLE: &str = "weapon_style";
+
 /// The slots each weapon set has its own of (the rest are the creature's whatever the set).
 const WEAPON_SLOTS: [i32; 3] = [SLOT_MAIN, SLOT_OFFHAND, SLOT_RANGEDAMMO];
 
@@ -52,11 +56,10 @@ pub(crate) const EVENT_INVENTORY_REMOVED: i32 = 7;
 const EVENT_EQUIP: i32 = 11;
 pub(crate) const EVENT_UNEQUIP: i32 = 12;
 
-/// bitm_base's Type: a melee weapon, a shield, a staff, a bow or crossbow, ammunition.
+/// bitm_base's Type: a melee weapon, a shield, a staff, ammunition.
 const TYPE_MELEE: i32 = 2;
 const TYPE_SHIELD: i32 = 3;
 const TYPE_STAFF: i32 = 5;
-const TYPE_RANGED: i32 = 6;
 const TYPE_AMMO: i32 = 7;
 
 /// script.ldf's `GET_ITEMS_OPTION_*`.
@@ -554,15 +557,23 @@ impl Functions<'_> {
         })
     }
 
-    /// An item out of whoever holds it into a placeable's inventory, with no inventory event
-    /// (the exe moves under its global flag 0x100; that it silences the events is inferred);
-    /// UNEQUIP where it was equipped.
+    /// An item out of whoever holds it into a placeable's inventory, as `StorePartyInventory` and
+    /// `StoreFollowerInventory` (`0x00638D10`, `0x00638EB0`) move it: they set the global flag 0x100
+    /// alone (`0x00638E2E`, `0x00638FF3`), which only makes the CanAdd and CanRemove wrappers pass
+    /// (ITEMS.md); the inventory events are silenced by 0x2 alone, so INVENTORY_REMOVED (to the
+    /// holder) and INVENTORY_ADDED (to the placeable) are raised for each item, as a script's
+    /// MoveItem raises them. UNEQUIP only where the item was in the active set's slots (the
+    /// Equipment remove callback, `0x00797E20`, acts for the active set alone); an item of another
+    /// set is carried out with no UNEQUIP and no change of stats (DAOLib dev/ITEMS.md, "Read for
+    /// DAOParagonEngine #169 (items)").
     fn stow(&mut self, item: u32, placeable: u32) {
         let (from, slot) = self.detach(item);
         self.put_in(placeable, item);
         if let Some(slot) = slot {
             self.equip_event(EVENT_UNEQUIP, from, item, slot);
         }
+        self.inventory_event(EVENT_INVENTORY_REMOVED, from, item);
+        self.inventory_event(EVENT_INVENTORY_ADDED, placeable, item);
     }
 
     /// A bitm_base float of an item's base item.
@@ -755,6 +766,11 @@ impl Functions<'_> {
     /// int 1 the global flag bit (not read: 0). First, as the creature's item-equipped and
     /// -unequipped handlers do, its weapon condition and the passives on it (properties.rs).
     pub(crate) fn equip_event(&mut self, kind: i32, creature: u32, item: u32, slot: i32) {
+        // The weapon style is worked out again (`0x006B8D40`) by both handlers (`0x006C1808`, `0x006C1A8B`), but
+        // the on-unequip of a corpse being looted skips it (`0x006C1A6F`).
+        if kind != EVENT_UNEQUIP || !self.keeps_style_on_unequip(creature) {
+            self.recompute_weapon_style(creature);
+        }
         self.weapons_changed(creature);
         let mut e = EventData::new(kind);
         e.creator = creature;
@@ -791,15 +807,12 @@ impl Functions<'_> {
         }
     }
 
-    /// Whether an item is two-handed: a bow or crossbow, or a melee weapon or staff only the main
-    /// hand takes (inferred from bitm_base; the exe's test, 0x00A664C0, is not read).
+    /// Whether an item is two-handed: its bitm_base `EquippableSlots` is exactly 1, the main hand's
+    /// bit alone, with no test of `Type` (`0x00A664C0`: the column at `0x00A66440` against
+    /// `0x00A66470(0)`, DAOLib dev/ITEMS.md, "Read for DAOParagonEngine #169 (items)"). A bow,
+    /// crossbow, greatsword, maul and battleaxe are; a staff whose slots word is 3 is not.
     fn two_handed(&self, item: u32) -> bool {
-        let kind = self.base_column(item, "Type").unwrap_or(0);
-        let slots = self.base_column(item, "EquippableSlots").unwrap_or(0);
-        kind == TYPE_RANGED
-            || (matches!(kind, TYPE_MELEE | TYPE_STAFF)
-                && slots & (1 << SLOT_MAIN) != 0
-                && slots & (1 << SLOT_OFFHAND) == 0)
+        self.base_column(item, "EquippableSlots") == Some(1)
     }
 
     /// What a creature holds in its active set's main and off hands, by bitm_base's Type (0 for
@@ -813,7 +826,8 @@ impl Functions<'_> {
     }
 
     /// The hands' weapons as the exe reads them for a choice by weapon (the active set's main and
-    /// off hand, `0x007F4EA0`, set -1; inferred: the active one): each as its bitm_base `Type` and
+    /// off hand, `0x007F4EA0`, set -1, the active one: the lookup `0x00797AA0` replaces a set not
+    /// below the count by the active): each as its bitm_base `Type` and
     /// whether its `EquippableSlots` is 1, the main hand's bit alone (`0x00A664C0`); none for an
     /// empty hand.
     pub(crate) fn hands(&self, creature: u32) -> (Option<(i32, bool)>, Option<(i32, bool)>) {
@@ -839,33 +853,70 @@ impl Functions<'_> {
     /// - main Type 2 one-handed: off empty OW, 1; off a shield (3) WS, 1; off Type 2 DW, 2; any
     ///   other off hand the default, 0.
     ///
-    /// The exe stores it at spawn, equip and unequip (`0x006B8D40`); worked out on each call here,
-    /// the same but for a corpse's unequip, which the exe skips (`0x006AB100`, inferred) and here
-    /// changes the answer.
+    /// This reads the stored field (`0x006A3C30`: `creature+0xC60`, `+0x5C`); [`Self::recompute_weapon_style`]
+    /// writes it at the exe's three call points. A corpse's unequip does not recompute it when the creature is dead
+    /// and has a body bag (`+0x790`) with loot (`0x006A90D0`) or a non-empty inventory (`+0x678`) (`0x006AB100`,
+    /// `0x006C1A6F`).
     pub(crate) fn weapon_style(&self, creature: u32) -> i32 {
         let Some(o) = self.world.get(creature).filter(|o| o.kind == ObjectType::Creature) else {
             return 0;
+        };
+        o.state.get(WEAPON_STYLE).copied().unwrap_or(0)
+    }
+
+    /// `0x006B8D40`: the weapon style chosen again and stored (`0x007C3600`) when it differs. Its callers are three:
+    /// `0x006BE1F8` (the animation player's setup, `0x006BDC70`: spawn, load, appearance change), the on-equip
+    /// (`0x006C1808`) and the on-unequip (`0x006C1A8B`, not for a corpse being looted). A creature whose appearance
+    /// fails the gate keeps what it had.
+    pub(crate) fn recompute_weapon_style(&mut self, creature: u32) {
+        let Some(o) = self.world.get(creature).filter(|o| o.kind == ObjectType::Creature) else {
+            return;
         };
         let humanoid = self
             .data
             .and_then(|d| d.m2da_string(TABLE_APPEARANCE, "CombatModelTree", o.appearance, ""))
             .is_some_and(|tree| tree.contains("combat_humanoid"));
         if !humanoid {
-            return 0;
+            return;
         }
-        match self.hands(creature) {
+        let style = match self.hands(creature) {
             (Some((TYPE_MELEE, true)), _) => 3,
             (Some((TYPE_MELEE, false)), None | Some((TYPE_SHIELD, _))) => 1,
             (Some((TYPE_MELEE, false)), Some((TYPE_MELEE, _))) => 2,
             _ => 0,
+        };
+        if let Some(o) = self.world.get_mut(creature) {
+            o.state.insert(WEAPON_STYLE, style);
         }
+    }
+
+    /// `0x006AB100` (the corpse test of the on-unequip `0x006C19F0`, whose weapon-style recompute
+    /// `0x006B8D40` it skips): the creature is dead (vtable `+0x1D0`; the slot's meaning is inferred
+    /// from COMBAT.md, not read), its body bag (`+0x790`) is a placeable (the bag's vtable `+0x100`
+    /// answer is not read), and either the creature has loot (`0x006A90D0`; the droppable test of
+    /// its items is inferred, see `has_loot`) or the bag's inventory (`+0x678`) has items.
+    fn keeps_style_on_unequip(&self, creature: u32) -> bool {
+        if !self.world.creature_dead(creature) {
+            return false;
+        }
+        let bag = crate::combat::body_bag(self.world, creature);
+        let Some(b) = self.world.get(bag).filter(|b| b.kind == ObjectType::Placeable) else {
+            return false;
+        };
+        self.world
+            .get(creature)
+            .is_some_and(|o| crate::combat::has_loot(self.world, o))
+            || !b.inventory.is_empty()
     }
 
     /// `CCCreature::Equip`: an item into a slot of a weapon set (255 lets the item choose: its
     /// first EquippableSlots slot free, else its first; -1 the active set). What the slot held
     /// goes to the inventory; a two-hander clears the other hand; a melee weapon, shield or staff
     /// clears the set's ammunition. In the active set the item's stats go on and EQUIP runs at
-    /// once; in another set it waits there (inferred: its stats and event come with the switch).
+    /// once; in another set it waits there, with no stats and no EQUIP: the Equipment add callback
+    /// (`0x00797D10`) runs the creature's on-equip for the active set alone, and only stores the
+    /// item's location otherwise (DAOLib dev/ITEMS.md, "Read for DAOParagonEngine #169 (items)").
+    /// A set of -1 (or any not below the set count) is the active one (`0x00797AA0`).
     /// False where the creature or the item is not, or the slot does not take the item.
     pub(crate) fn equip(&mut self, creature: u32, item: u32, slot: i32, set: i32) -> bool {
         if self.world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) || self.item(item).is_none() {
@@ -988,9 +1039,14 @@ impl Functions<'_> {
         true
     }
 
-    /// Switches a creature's weapon set: the active set's weapons wait in their set, their stats
-    /// off, and the new set's take their slots, their stats on (the equip events the switch
-    /// raises are not raised yet).
+    /// Switches a creature's weapon set (`0x007977D0`, DAOLib dev/ITEMS.md, "Read for
+    /// DAOParagonEngine #169 (items)"). Phase 1 [read]: each slot of the old set, the active set
+    /// still, is taken out of its slot into the set's own storage, so the Equipment remove callback
+    /// runs the on-unequip for each item: its stats off and an UNEQUIP event. Phase 2: the new
+    /// set's items are equipped (`CCCreature::Equip`, `0x006BC7F0`) while the active set is still
+    /// the old one, so the add callback runs no on-equip there; how the new set's stats and EQUIP
+    /// arrive was not read [I]: they are given here, stats on and no EQUIP, as before, until that is
+    /// read (ITEMS.md:560's open half).
     pub(crate) fn switch_weapon_set(&mut self, creature: u32, next: i32) {
         let now = active_set(self.world, creature);
         if now == next || self.world.get(creature).is_none() {
@@ -1004,6 +1060,7 @@ impl Functions<'_> {
             if let Some(o) = self.world.get_mut(creature) {
                 o.weapon_sets.insert((now, slot), item);
             }
+            self.equip_event(EVENT_UNEQUIP, creature, item, slot);
         }
         if let Some(o) = self.world.get_mut(creature) {
             o.state.insert("weapon_set", next);
@@ -1021,8 +1078,9 @@ impl Functions<'_> {
             }
             self.add_stats(creature, item);
         }
-        // The switch's equips and unequips come through the creature's handlers (inferred,
-        // lib-agent-2-scalepass.md), which work out its weapon condition again.
+        // The new set's equips: their handlers' share is unread [I] (see above), so the style is worked out
+        // again here as their on-equip would, and the weapon condition.
+        self.recompute_weapon_style(creature);
         self.weapons_changed(creature);
     }
 
@@ -1111,8 +1169,9 @@ impl Functions<'_> {
             self.remove_and_destroy(item);
         }
         if replace {
-            // For a member of the party the creature's backpack is the party's (inferred: the exe
-            // clears the Inventory at creature+0xBF0, which for a member is the shared one).
+            // For a member of the party the creature's backpack is the party's: the exe destroys the
+            // list at creature+0xBF0, which for a pool member is the shared Inventory (DAOLib
+            // dev/ITEMS.md:14 with :124 and :222; "Read for DAOParagonEngine #169 (items)").
             let backpack = self.world.backpack(creature).to_vec();
             for item in backpack {
                 self.remove_and_destroy(item);
@@ -1326,8 +1385,10 @@ impl Functions<'_> {
         if self.world.get(to).is_none() {
             return;
         }
-        // Already in the inventory it goes to (the party's, for two members): nothing moves (inferred,
-        // as `move_into`'s check is the same).
+        // Already in the inventory it goes to (the party's, for two members): the exe's check is
+        // `item+0x4E8 == destination` (`0x00762990`), and then it moves the item within the
+        // location (its slot may change), raising no event that was read; "nothing observable" is
+        // [I] (the location's vtable +0x20 for a Backpack was not read).
         if self.item(item).is_some_and(|i| i.owner == self.world.pack_of(to)) {
             return;
         }
@@ -1624,7 +1685,8 @@ impl Functions<'_> {
                 // SetItemAbilityId (0x00752D80, items.md): the item's ability. The exe pops only the
                 // item and nAbilityId, leaving nPower on the stack (no shipped script calls it);
                 // here nPower is popped too, so the stack stays sound. An equipped item's ability
-                // is not given again (inferred).
+                // is not given again: the tail call, the item's vtable +0x64 (0x005BDCF0), is a bare
+                // ret (items.md).
                 let item = m.pop_object()?;
                 let ability = m.pop_int()?;
                 m.pop_int()?;
@@ -1657,7 +1719,9 @@ impl Functions<'_> {
             346 => {
                 // StoreFollowerInventory (0x00638EB0, inventory.md): a follower's equipment, every
                 // set's, into a placeable, each item noted with the follower, its slot and set; its
-                // backpack (the party's) is left. Unequipped as it goes (inferred).
+                // backpack (the party's) is left. UNEQUIP for the active set's items as they go, by the
+                // Equipment remove callback (0x00797E20); whether the move-all takes the inactive
+                // sets' stored items too was not read [I], so every set's are stowed here.
                 let follower = m.pop_object()?;
                 let chest = m.pop_object()?;
                 if !self.is_placeable(chest) || self.world.get(follower).is_none_or(|o| o.kind != ObjectType::Creature)
@@ -1718,7 +1782,8 @@ impl Functions<'_> {
                 }
             }
             350 => {
-                // MoveAllItems: the backpack's (inferred: what is equipped stays).
+                // MoveAllItems (0x00763570): the source's backpack only, the list at +0xBF0 (+0x678 for a
+                // placeable); what is equipped is a separate location (+0xBE0) and stays.
                 let from = m.pop_object()?;
                 let to = m.pop_object()?;
                 if from != to {
@@ -1948,6 +2013,9 @@ pub fn restore_item(f: &mut Functions<'_>, owner: u32, saved: &SavedItem, holdin
                     i.applied = applied;
                 }
             }
+            // A load's setup works the style out (the animation player's setup, `0x006BE1F8`; that it is
+            // what a loaded creature's style comes from is [I], and whether the style is saved was not read).
+            f.recompute_weapon_style(owner);
         }
     }
     Some(id)
@@ -2775,11 +2843,16 @@ mod tests {
         assert_eq!(projectile(&mut w), None);
         assert_eq!(range(&mut w), None);
         equip(&mut w, bow, 0);
-        // Not a combat_humanoid (a dragon's tree): none, whatever it holds.
+        // Not a combat_humanoid (a dragon's tree): the recompute's gate fails and the style stays what it was.
         equip(&mut w, great, 0);
         assert_eq!(style(&mut w), [I(3)]);
         w.get_mut(c).unwrap().appearance = 4;
-        assert_eq!(style(&mut w), [I(0)]);
+        equip(&mut w, sword, 0);
+        assert_eq!(style(&mut w), [I(3)]);
+        // A creature never given a style by the gate has 0 (construction).
+        let dragon = creature(&mut w);
+        w.get_mut(dragon).unwrap().appearance = 4;
+        assert_eq!(call(&mut w, &data, dragon, 354, &[O(dragon)]), [I(0)]);
     }
 
     #[test]
@@ -3174,5 +3247,166 @@ mod tests {
         ];
         expected.sort();
         assert_eq!(events, expected);
+    }
+
+    /// A creature, its script set (so an EQUIP or UNEQUIP it is sent is tried and, with no scripts here, logged:
+    /// `event <kind> of <id>`), and a maker of items by base item.
+    fn rigged(data: &Tables) -> (World, u32) {
+        let _ = data;
+        let mut w = World::default();
+        let c = creature(&mut w);
+        w.get_mut(c).unwrap().script = "creature_core".into();
+        (w, c)
+    }
+
+    fn made(w: &mut World, base: i32) -> u32 {
+        let id = w.add(ObjectType::Item, "i", "i", OBJECT_INVALID, [0.0; 3]);
+        let t = ItemTemplate {
+            base_item: base,
+            stack: 1,
+            ..ItemTemplate::default()
+        };
+        w.get_mut(id).unwrap().item = Some(ItemData::of(&t));
+        id
+    }
+
+    fn sent(log: &[String], kind: i32, c: u32) -> usize {
+        log.iter()
+            .filter(|l| l.starts_with(&format!("event {kind} of {c}:")))
+            .count()
+    }
+
+    #[test]
+    fn two_handed_is_equippable_slots_exactly_one() {
+        // 0x00A664C0: EquippableSlots == 1, no Type test.
+        let mut data = Tables::new();
+        for (base, slots, kind) in [(22, 3, 5), (23, 1, 3), (24, 8192, 2)] {
+            data.ints.insert((BITM_BASE, "equippableslots".into(), base), slots);
+            data.ints.insert((BITM_BASE, "type".into(), base), kind);
+        }
+        let (mut w, _) = rigged(&data);
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        // A greatsword (1, melee), a shortbow (1, ranged), a shield whose slots word is 1 (no Type test): two-handed.
+        // A longsword (3), a staff with slots 3 and a word of 8192: not, whatever the Type.
+        for (base, two) in [(5, true), (19, true), (23, true), (2, false), (22, false), (24, false)] {
+            let item = f.world.add(ObjectType::Item, "i", "i", OBJECT_INVALID, [0.0; 3]);
+            f.world.get_mut(item).unwrap().item = Some(ItemData::of(&ItemTemplate {
+                base_item: base,
+                stack: 1,
+                ..ItemTemplate::default()
+            }));
+            assert_eq!(f.two_handed(item), two, "base {base}");
+        }
+    }
+
+    #[test]
+    fn an_equip_into_another_set_has_no_stats_and_no_event_and_minus_one_is_the_active_set() {
+        // Equipment's add callback (0x00797D10) acts for the active set only; set -1 is the active one (0x00797AA0).
+        let data = Tables::new();
+        let (mut w, c) = rigged(&data);
+        let sword = made(&mut w, 2);
+        let other = made(&mut w, 2);
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        assert!(f.equip(c, sword, SLOT_MAIN, 1));
+        assert_eq!(sent(&f.log, 11, c), 0);
+        assert!(f.world.get(c).unwrap().equipped.is_empty());
+        assert_eq!(f.world.get(c).unwrap().weapon_sets.get(&(1, SLOT_MAIN)), Some(&sword));
+        assert!(f.item(sword).unwrap().applied.is_empty());
+        // Taken out again: no UNEQUIP either.
+        f.take_item(sword);
+        assert_eq!(sent(&f.log, 12, c), 0);
+        // -1: the active set, EQUIP at once.
+        assert!(f.equip(c, other, SLOT_MAIN, -1));
+        assert_eq!(f.world.get(c).unwrap().equipped.get(&SLOT_MAIN), Some(&other));
+        assert_eq!(sent(&f.log, 11, c), 1);
+    }
+
+    #[test]
+    fn a_stow_raises_removed_and_added_and_unequips_the_active_sets_items_only() {
+        // StoreFollowerInventory (0x00638EB0) sets flag 0x100 alone: REMOVED and ADDED are raised per item
+        // (silenced by 0x2 alone); UNEQUIP only for the active set (the remove callback, 0x00797E20).
+        let data = Tables::new();
+        let (mut w, c) = rigged(&data);
+        let chest = w.add(ObjectType::Placeable, "chest", "chest", w.module(), [0.0; 3]);
+        let active = made(&mut w, 2);
+        let waiting = made(&mut w, 6);
+        let carried = made(&mut w, 2);
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        assert!(f.equip(c, active, SLOT_MAIN, -1));
+        assert!(f.equip(c, waiting, SLOT_OFFHAND, 1));
+        f.put_in(c, carried);
+        f.log.clear();
+        let before = f.log.len();
+        assert_eq!(before, 0);
+        f.stow(active, chest);
+        assert_eq!(sent(&f.log, 12, c), 1);
+        f.stow(waiting, chest);
+        f.stow(carried, chest);
+        assert_eq!(sent(&f.log, 12, c), 1);
+        let mut kinds = Vec::new();
+        while let Some((to, q)) = f.world.next_due_to() {
+            kinds.push((q.event.kind, to));
+        }
+        assert_eq!(kinds.iter().filter(|k| k.0 == EVENT_INVENTORY_REMOVED).count(), 3);
+        assert_eq!(
+            kinds
+                .iter()
+                .filter(|k| k.0 == EVENT_INVENTORY_ADDED && k.1 == chest)
+                .count(),
+            3
+        );
+        assert_eq!(f.world.get(chest).unwrap().inventory.len(), 3);
+    }
+
+    #[test]
+    fn a_weapon_set_switch_unequips_each_old_item() {
+        // 0x007977D0 phase 1: the old set's items out of their slots, an UNEQUIP each (the new half is unread).
+        let data = Tables::new();
+        let (mut w, c) = rigged(&data);
+        let sword = made(&mut w, 2);
+        let shield = made(&mut w, 6);
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        assert!(f.equip(c, sword, SLOT_MAIN, -1));
+        assert!(f.equip(c, shield, SLOT_OFFHAND, -1));
+        f.log.clear();
+        f.switch_weapon_set(c, 1);
+        assert_eq!(sent(&f.log, 12, c), 2);
+        assert!(f.world.get(c).unwrap().equipped.is_empty());
+        assert_eq!(f.world.get(c).unwrap().weapon_sets.get(&(0, SLOT_MAIN)), Some(&sword));
+    }
+
+    #[test]
+    fn a_corpse_with_loot_in_its_bag_keeps_its_weapon_style_through_an_unequip() {
+        // 0x006AB100: dead and a body bag (+0x790) with loot or items skips the recompute (0x006C1A6F).
+        let data = Tables::new();
+        let (mut w, c) = rigged(&data);
+        let bag = w.add(ObjectType::Placeable, "bag", "bag", w.module(), [0.0; 3]);
+        let sword = made(&mut w, 2);
+        w.get_mut(sword).unwrap().item.as_mut().unwrap().droppable = false;
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        assert!(f.equip(c, sword, SLOT_MAIN, -1));
+        assert_eq!(f.weapon_style(c), 1);
+        // Dead, a bag with nothing in it and nothing to loot: it recomputes.
+        f.world.set_dead_for_test(c, true);
+        f.world.get_mut(c).unwrap().state.insert("body_bag", bag as i32);
+        assert!(f.unequip(sword));
+        assert_eq!(f.weapon_style(c), 0);
+        // With an item in the bag the style is kept until a recompute that is not skipped.
+        assert!(f.equip(c, sword, SLOT_MAIN, -1));
+        assert_eq!(f.weapon_style(c), 1);
+        let loot = made(f.world, 2);
+        f.put_in(bag, loot);
+        assert!(f.unequip(sword));
+        assert_eq!(f.weapon_style(c), 1);
+        // A living creature recomputes whatever the bag holds.
+        f.world.set_dead_for_test(c, false);
+        assert!(f.equip(c, sword, SLOT_MAIN, -1));
+        assert!(f.unequip(sword));
+        assert_eq!(f.weapon_style(c), 0);
     }
 }

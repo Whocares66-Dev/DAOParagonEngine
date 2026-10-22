@@ -315,7 +315,7 @@ pub fn check_use_why(
     // ability's type: talents, spells, skills and items each have a bit (the scripts' AI reads the same,
     // `_AI_IsCommandValid`; which mask the command carries in the exe is inferred from them). A paralysed, stunned or
     // slept creature uses none, whoever orders it.
-    if crate::effects::effects_flags(world, caster) & disabled_mask(row.ability_type) != 0 {
+    if crate::effects::effects_flags(world, data, caster) & disabled_mask(row.ability_type) != 0 {
         return Err(no(DISABLED, "an effect on the caster disables abilities of this type"));
     }
     let now = world.now;
