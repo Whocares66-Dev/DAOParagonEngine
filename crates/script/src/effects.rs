@@ -92,7 +92,7 @@ const VALUE_MODIFIER: i32 = 4;
 /// script.ldf's `EFFECT_DURATION_TYPE_PERMANENT`, `_EQUIPPED`, `_INNATE`: what the exe's Prepare
 /// makes an unknown duration type, and the kinds (with DEATH) the removals leave be.
 const DURATION_PERMANENT: i32 = 3;
-const DURATION_EQUIPPED: i32 = 4;
+pub(crate) const DURATION_EQUIPPED: i32 = 4;
 /// An effect of what the object is: a creature's crust effect, creature_core's on spawn.
 pub const DURATION_INNATE: i32 = 5;
 
@@ -421,7 +421,7 @@ impl Functions<'_> {
     /// alone (an area of effect too, when there are any), the rest dropped. Given its id; a
     /// scripted type's APPLY_EFFECT run on the target's script, and dropped if that marked it
     /// invalid; a native type handled here. An instant effect is then gone, the rest kept.
-    fn apply_effect(&mut self, target: u32, e: EffectData) {
+    pub(crate) fn apply_effect(&mut self, target: u32, e: EffectData) {
         let Some(o) = self.world.get(target) else { return };
         if !matches!(o.kind, ObjectType::Creature | ObjectType::Placeable | ObjectType::Item) {
             return;

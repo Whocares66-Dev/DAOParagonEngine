@@ -10,8 +10,8 @@
 //! backpack, plot items and purse are the party object's (`World::pack_of`), held once; equipment stays on
 //! each creature. A creature outside the pool, a placeable and a store keep their own.
 //!
-//! Not yet: an item's own properties (the `.uti`'s PropertiesList, AddItemProperty), item visual
-//! effects and heraldry; those take their arguments and do nothing.
+//! An item's own properties (the `.uti`'s PropertiesList, AddItemProperty) are item_props.rs's. Not yet: item
+//! heraldry, which takes its arguments and does nothing.
 
 use crate::attack::RANGED_CAP;
 use crate::events::{EventData, Queued};
@@ -86,6 +86,8 @@ pub struct ItemTemplate {
     pub script: String,
     /// Its VarTable.
     pub locals: Locals,
+    /// Its PropertiesList: (PropertyID, PropertyPower), a row of itemprps and its power.
+    pub properties: Vec<(i32, i32)>,
 }
 
 /// One of a creature template's items: its `.uti`, its slot (the entry's GFF3 struct ID, an
@@ -155,6 +157,14 @@ pub struct ItemProps {
 
 impl ItemData {
     pub fn of(t: &ItemTemplate) -> Self {
+        // INFERRED: the template's list goes through the same appender as AddItemProperty (0x00756800), which refuses an id
+        // the item has; ids and powers not above 0 are dropped as that command drops them.
+        let mut properties: Vec<(i32, i32)> = Vec::new();
+        for p in t.properties.iter().filter(|p| p.0 > 0 && p.1 > 0) {
+            if !properties.iter().any(|q| q.0 == p.0) {
+                properties.push(*p);
+            }
+        }
         Self {
             base_item: t.base_item,
             material: t.material,
@@ -174,7 +184,12 @@ impl ItemData {
             ability: t.ability,
             applied: Vec::new(),
             pending_effects: Vec::new(),
-            props: ItemProps::default(),
+            props: ItemProps {
+                property_effects: vec![-1; properties.len()],
+                properties: properties.iter().map(|p| p.0).collect(),
+                powers: properties.iter().map(|p| p.1).collect(),
+                ..ItemProps::default()
+            },
         }
     }
 }
@@ -280,8 +295,6 @@ const SETTERS: &[u16] = &[137, 301, 296, 375, 377, 645];
 
 /// Functions that take their arguments and do nothing yet, by number and argument count.
 const NOTHING_YET: &[(u16, u8)] = &[
-    (303, 3), // AddItemProperty: item properties are not kept yet
-    (304, 2), // RemoveItemProperty
     // AddItemVisualEffect, RemoveItemVisualEffect, RemoveAllItemVisualEffects: kept on the item
     // (effects.rs), not drawn yet; taken before this list in item_function.
     (780, 2),
@@ -705,10 +718,7 @@ impl Functions<'_> {
             o.inventory.retain(|i| *i != item);
         }
         if slot.is_some() {
-            let applied = self.item_mut(item).map(|i| std::mem::take(&mut i.applied));
-            for (p, v) in applied.unwrap_or_default() {
-                self.update_property(owner, p, MODIFIER, -v);
-            }
+            self.remove_stats(owner, item);
         }
         if let Some(i) = self.item_mut(item) {
             i.owner = OBJECT_INVALID;
@@ -734,6 +744,17 @@ impl Functions<'_> {
         if let Some(i) = self.item_mut(item) {
             i.applied = stats;
         }
+        self.apply_item_properties(creature, item);
+    }
+
+    /// Takes off what [`Self::add_stats`] put on: the stats from the wearer's property modifiers, and the item's own
+    /// properties' effects (item_props.rs).
+    fn remove_stats(&mut self, creature: u32, item: u32) {
+        let applied = self.item_mut(item).map(|i| std::mem::take(&mut i.applied));
+        for (p, v) in applied.unwrap_or_default() {
+            self.update_property(creature, p, MODIFIER, -v);
+        }
+        self.unapply_item_properties(creature, item);
     }
 
     /// EQUIP or UNEQUIP, delivered at once to the creature: object 0 the item, int 0 the slot,
@@ -985,10 +1006,7 @@ impl Functions<'_> {
             let Some(item) = self.world.get_mut(creature).and_then(|o| o.equipped.remove(&slot)) else {
                 continue;
             };
-            let applied = self.item_mut(item).map(|i| std::mem::take(&mut i.applied));
-            for (p, v) in applied.unwrap_or_default() {
-                self.update_property(creature, p, MODIFIER, -v);
-            }
+            self.remove_stats(creature, item);
             if let Some(o) = self.world.get_mut(creature) {
                 o.weapon_sets.insert((now, slot), item);
             }
@@ -1293,10 +1311,7 @@ impl Functions<'_> {
             .get(owner)
             .is_some_and(|o| o.equipped.values().any(|i| *i == item));
         if worn {
-            let applied = self.item_mut(item).map(|i| std::mem::take(&mut i.applied));
-            for (p, v) in applied.unwrap_or_default() {
-                self.update_property(owner, p, MODIFIER, -v);
-            }
+            self.remove_stats(owner, item);
         }
         if let Some(i) = self.item_mut(item) {
             i.material = material;
@@ -1313,6 +1328,9 @@ impl Functions<'_> {
                 let vfx = m.pop_int()?;
                 self.add_item_visual_effect(item, vfx);
                 return Ok(());
+            }
+            303 | 304 | 784 | 316 => {
+                return self.item_property_function(m, command);
             }
             782 | 783 => {
                 let item = m.pop_object()?;
@@ -1694,10 +1712,8 @@ impl Functions<'_> {
                     m.pop()?;
                 }
                 match command {
-                    // GetItemPropertyPower: item properties are not kept yet.
-                    784 => m.push(Value::Int(0)),
-                    // GetItemProperties, GetItemVisualEffectsIDs: an empty int[].
-                    316 | 781 => m.push(Value::Array(0x40, Vec::new())),
+                    // GetItemVisualEffectsIDs: an empty int[].
+                    781 => m.push(Value::Array(0x40, Vec::new())),
                     // GetItemSubItems: an empty object[], "no slots available to attach items"
                     // (runes are not kept yet).
                     821 => m.push(Value::Array(0x43, Vec::new())),
@@ -1744,6 +1760,8 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         349 => 3,       // MoveItem
         350 => 2,       // MoveAllItems
         784 => 3,
+        303 => 3, // AddItemProperty
+        304 => 2, // RemoveItemProperty
         386 => 2,
         675 | 380 => 2,       // GetItemPossessedBy, CountItemsByTag
         305 | 316 => 2,       // GetItemStat, GetItemProperties
@@ -1902,6 +1920,7 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
+    use crate::item_props::{EVENT_ITEM_ONHIT, landed_blow};
     use crate::machine::{Op, Script};
 
     #[test]
@@ -2062,6 +2081,16 @@ mod tests {
             // A shortbow's Range, and a melee weapon's (a greatsword, which does not make it ranged).
             float(BITM_BASE, "Range", 19, 45.0);
             float(BITM_BASE, "Range", 5, 90.0);
+            // itemprps: 1002 Increase Willpower (passive, modify property 3, 1 per power), 4001 +Fire damage (on hit).
+            for (row, ip, effect, int0, float0) in [(1002, 1, 1012, 3, 1.0), (4001, 2, 1013, 2, 1.0)] {
+                int(107, "IPType", row, ip);
+                int(107, "Effect", row, effect);
+                int(107, "Int0", row, int0);
+                float(107, "Float0", row, float0);
+            }
+            for row in [1002, 4001] {
+                t.strings.insert((107, "scalingvector".into(), row), "Float0".into());
+            }
             let item = |base, material, tag: &str| ItemTemplate {
                 base_item: base,
                 material,
@@ -2080,6 +2109,14 @@ mod tests {
             ] {
                 t.items.insert(resref.into(), item(base, material, resref));
             }
+            // A robe with +2 Willpower and a fire brand; a duplicate property and one with no power are dropped.
+            t.items.insert(
+                "wise_robe".into(),
+                ItemTemplate {
+                    properties: vec![(1002, 2), (4001, 1), (1002, 5), (1003, 0)],
+                    ..item(38, 82, "wise_robe")
+                },
+            );
             // Boots that scale (MaterialProgress 45), and a shortbow.
             let mut scaling = item(1, 60, "scaling_boots");
             scaling.material_progress = 45;
@@ -2984,5 +3021,119 @@ mod tests {
         call(&mut w2, &plain, c2, 392, &[O(c2), O(b2), I(6), I(-1)]);
         call(&mut w2, &plain, c2, 386, &[O(c2), I(1)]);
         assert_eq!(call(&mut w2, &plain, c2, 136, &[O(b2)]), [I(60)]);
+    }
+    fn willpower_effects(w: &World, c: u32) -> Vec<(i32, Vec<i32>, Vec<f32>)> {
+        w.get(c)
+            .unwrap()
+            .effects
+            .iter()
+            .filter(|e| e.kind == 1012)
+            .map(|e| (e.duration_type, e.ints.clone(), e.floats.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn an_items_properties_come_from_its_template_and_are_applied_while_it_is_worn() {
+        let data = Tables::new();
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let robe = call(
+            &mut w,
+            &data,
+            c,
+            212,
+            &[s("wise_robe.uti"), O(c), I(1), s(""), I(0), I(1)],
+        );
+        let [O(robe)] = robe[..] else { panic!("{robe:?}") };
+        // Kept as the template lists them: the second 1002 and the power-less 1003 are dropped.
+        assert_eq!(call(&mut w, &data, c, 784, &[O(robe), I(1002), I(0)]), [I(2)]);
+        assert_eq!(call(&mut w, &data, c, 784, &[O(robe), I(1003), I(0)]), [I(0)]);
+        let Value::Array(_, ids) = call(&mut w, &data, c, 316, &[O(robe), I(0)]).remove(0) else {
+            panic!()
+        };
+        assert_eq!(ids, [I(1002), I(4001)]);
+        // In the backpack: nothing on the wearer.
+        assert!(willpower_effects(&w, c).is_empty());
+        // Worn: the passive row's effect (an EQUIPPED modify property: 2 power of 1 per power on property 3), not
+        // the on-hit row's; its id kept on the item.
+        assert_eq!(call(&mut w, &data, c, 392, &[O(c), O(robe), I(255), I(-1)]), [I(1)]);
+        assert_eq!(willpower_effects(&w, c), [(4, vec![3, 0], vec![2.0, 0.0])]);
+        let kept = w
+            .get(robe)
+            .unwrap()
+            .item
+            .as_ref()
+            .unwrap()
+            .props
+            .property_effects
+            .clone();
+        assert_eq!(kept.len(), 2);
+        assert!(kept[0] > 0 && kept[1] == -1);
+        assert_eq!(w.get(c).unwrap().effects[0].id, kept[0]);
+        // Taken off: the effect off, the property still the item's.
+        assert_eq!(call(&mut w, &data, c, 393, &[O(c), O(robe)]), [I(1)]);
+        assert!(willpower_effects(&w, c).is_empty());
+        assert_eq!(call(&mut w, &data, c, 784, &[O(robe), I(1002), I(0)]), [I(2)]);
+        // AddItemProperty on a worn item applies it at once; an existing one keeps its power; RemoveItemProperty
+        // takes it off again.
+        call(&mut w, &data, c, 392, &[O(c), O(robe), I(255), I(-1)]);
+        call(&mut w, &data, c, 303, &[O(robe), I(1002), I(9)]);
+        assert_eq!(call(&mut w, &data, c, 784, &[O(robe), I(1002), I(0)]), [I(2)]);
+        call(&mut w, &data, c, 304, &[O(robe), I(1002)]);
+        assert!(willpower_effects(&w, c).is_empty());
+        assert_eq!(call(&mut w, &data, c, 784, &[O(robe), I(1002), I(0)]), [I(0)]);
+        call(&mut w, &data, c, 303, &[O(robe), I(1002), I(3)]);
+        assert_eq!(willpower_effects(&w, c), [(4, vec![3, 0], vec![3.0, 0.0])]);
+        // A power or id not above 0 adds nothing.
+        call(&mut w, &data, c, 303, &[O(robe), I(0), I(1)]);
+        call(&mut w, &data, c, 303, &[O(robe), I(1003), I(0)]);
+        assert_eq!(call(&mut w, &data, c, 784, &[O(robe), I(1003), I(0)]), [I(0)]);
+    }
+    #[test]
+    fn a_landed_blow_raises_the_on_hit_event_of_the_weapon_and_the_targets_chest() {
+        let data = Tables::new();
+        let mut w = World::default();
+        let (c, d) = (creature(&mut w), creature(&mut w));
+        let wear = |w: &mut World, who, resref: &str, slot| {
+            let item = call(w, &data, who, 212, &[s(resref), O(who), I(1), s(""), I(0), I(1)]);
+            let [O(item)] = item[..] else { panic!("{item:?}") };
+            call(w, &data, who, 392, &[O(who), O(item), I(slot), I(-1)]);
+            item
+        };
+        let sword = wear(&mut w, c, "sword.uti", 0);
+        let robe = wear(&mut w, d, "wise_robe.uti", 4);
+        // The sword has no on-hit property yet: AddItemProperty(sword, 4001, 3) gives it one (a worn item's passives
+        // are not touched).
+        call(&mut w, &data, c, 303, &[O(sword), I(4001), I(3)]);
+        let hand = |result| crate::attack::Hand {
+            result,
+            target: d,
+            effect: 1,
+        };
+        let swing = |hands: [crate::attack::Hand; 2]| crate::attack::Swing {
+            hands,
+            duration: None,
+            aim_loop: None,
+        };
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        // A miss raises nothing (the inventory events of the setup are drained first).
+        f.world.take_due_events_for_test();
+        landed_blow(&mut f, c, d, &swing([hand(3), hand(0)]), false);
+        assert_eq!(f.world.waiting(), 0);
+        // A hit: the sword's 4001 (power 3) for the attacker, the robe's 4001 (power 1) for the struck creature as
+        // both attacker and target.
+        landed_blow(&mut f, c, d, &swing([hand(1), hand(0)]), false);
+        let mut events = Vec::new();
+        for e in f.world.take_due_events_for_test() {
+            events.push((e.kind, e.creator, e.target, e.objects, e.ints));
+        }
+        events.sort();
+        let mut expected = vec![
+            (EVENT_ITEM_ONHIT, c, d, vec![c, sword], vec![4001, 3, 0]),
+            (EVENT_ITEM_ONHIT, d, d, vec![d, robe], vec![4001, 1, 0]),
+        ];
+        expected.sort();
+        assert_eq!(events, expected);
     }
 }

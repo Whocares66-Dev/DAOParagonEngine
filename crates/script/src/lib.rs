@@ -28,6 +28,7 @@ mod follow;
 mod functions;
 mod game;
 mod interface;
+mod item_props;
 mod items;
 mod levelup;
 mod loot;
@@ -82,6 +83,7 @@ pub use follow::{
 pub use functions::{Functions, arity_of};
 pub use game::{Data, ObjectTemplate};
 pub use interface::{Interface, SoundRequest};
+pub use item_props::landed_blow;
 pub use items::{
     Holding, ItemData, ItemProps, ItemTemplate, SavedItem, TemplateItem, TemplateItems, destroy_item, equip_item,
     give_placeable_items, give_template_items, make_ammo, restore_item, shot_fired, switch_weapon_set, unequip_item,

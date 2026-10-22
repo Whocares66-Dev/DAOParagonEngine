@@ -2237,6 +2237,13 @@ impl paragon_script::Data for InstallData<'_> {
             locals: crate::area::template_script(self.install, &name)
                 .map(|t| t.locals)
                 .unwrap_or_default(),
+            properties: (0..file.count("PropertiesList"))
+                .filter_map(|i| {
+                    let id = file.int(&format!("PropertiesList[{i}]/PropertyID"))? as i32;
+                    let power = file.int(&format!("PropertiesList[{i}]/PropertyPower")).unwrap_or(1) as i32;
+                    Some((id, power))
+                })
+                .collect(),
         })
     }
 
@@ -3821,6 +3828,11 @@ impl Attacking<'_> {
                     });
                 }
                 paragon_script::attack_impact(&mut self.world.0, object, target, &s.swing);
+                // The weapons' on-hit events of the landed blows (item_props.rs).
+                let data = InstallData::new(self.install, self.talks);
+                let mut functions = paragon_script::Functions::new(&mut self.world.0);
+                functions.data = Some(&data);
+                paragon_script::landed_blow(&mut functions, object, target, &s.swing, s.shot.is_some());
                 let results: Vec<i32> = s.swing.hands.iter().map(|h| h.result).collect();
                 self.say(format!("{now:.2} s: object {object} strikes {target}: {results:?}"));
             }

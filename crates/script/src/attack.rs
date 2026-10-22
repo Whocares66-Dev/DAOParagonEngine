@@ -265,7 +265,7 @@ pub fn attack_pending(f: &mut Functions<'_>, attacker: u32, target: u32, ranged:
 /// each hand that attacks, to the attacker's script: creator the attacker, object 0 the attacker
 /// and 1 the target, int 0 the hand's result and 1 its damage effect's id; its target field the
 /// target, as the engine's, and delivered to the attacker (`World::queue_to`). The weapons'
-/// on-hit events are not raised: Paragon has no items equipped yet.
+/// on-hit events are `item_props::landed_blow`'s.
 pub fn attack_impact(world: &mut World, attacker: u32, target: u32, swing: &Swing) {
     for hand in swing.hands.iter().filter(|h| h.result != 0) {
         let mut e = EventData::new(ATTACK_IMPACT);
