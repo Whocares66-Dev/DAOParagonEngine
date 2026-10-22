@@ -51,10 +51,11 @@ pub enum ProjectilePhase {
     Launched { from: Vec3, to: Vec3, seconds: f32 },
     /// Arrived at the target; `hit` when it struck it (a missed arrow flies past it and its impact is not the target's;
     /// a blocked one stops short). `stuck` is where it stopped in a wall or an object before the target (the arrow's sweep,
-    /// 0x007E8C10): the arrow stays there for 3 s, which drawing is not done yet.
+    /// 0x007E8C10; arrows.rs draws it there). The surface's own sound at a wall's stop (0x007E67F0, by SoundMatType) is not
+    /// played yet.
     Arrived {
         hit: bool,
-        #[allow(dead_code)] // read by the arrow's drawing, paragon-agent's
+        #[allow(dead_code)] // for the wall's impact sound, not played yet
         stuck: Option<paragon_script::ArrowStop>,
     },
 }

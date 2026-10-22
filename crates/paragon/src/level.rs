@@ -3414,6 +3414,81 @@ pub fn draw_made(
     }
 }
 
+/// A model drawn whole under its entity once it is added, lit as an object at `at` (the game's space): an arrow's
+/// (arrows.rs, prj_base's ModelName), whose mesh an effect's model (vfx.rs's ModelEffect: its emitters and lights)
+/// does not draw.
+#[derive(Component, Clone, Debug)]
+pub struct DrawModel {
+    pub model: String,
+    pub at: Vec3,
+}
+
+/// Each `DrawModel` added: its model's tree spawned under it, as a placeable's is.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_models(
+    mut commands: Commands,
+    install: Res<Install>,
+    definitions: Res<MaterialDefinitions>,
+    defaults: Res<DefaultTextures>,
+    light: Res<AreaLight>,
+    look: Res<AreaLook>,
+    level_lights: Option<Res<LevelLights>>,
+    mut assets: DrawAssets,
+    mut bindposes: ResMut<Assets<SkinnedMeshInverseBindposes>>,
+    added: Query<(Entity, &DrawModel), Added<DrawModel>>,
+) {
+    if added.is_empty() {
+        return;
+    }
+    let (lamps, _) = level_lights
+        .as_ref()
+        .map_or((Vec::new(), 0), |lights| lights.lamps_and_fills());
+    let mut loader = Loader {
+        install: &install.0,
+        shared: install.0.clone(),
+        definitions: &definitions.0,
+        meshes: &mut assets.meshes,
+        standard: &mut assets.standard,
+        statics: &mut assets.statics,
+        terrains: &mut assets.terrains,
+        skies: &mut assets.skies,
+        clouds: &mut assets.clouds,
+        waters: &mut assets.waters,
+        flows: &mut assets.flows,
+        lavas: &mut assets.lavas,
+        characters: &mut assets.characters,
+        images: &mut assets.images,
+        defaults: &defaults,
+        lamps,
+        probes: level_lights.as_ref().map(|l| l.probes.clone()).unwrap_or_default(),
+        look: *look,
+        cache: Cache::default(),
+        pending: Vec::new(),
+    };
+    for (entity, drawn) in &added {
+        let lighting = match level_lights.as_deref() {
+            Some(lights) => lights.for_object(drawn.at + Vec3::Z, 1.5, light.ambient),
+            None => ObjectLighting {
+                lamps: Vec::new(),
+                ambient: light.ambient,
+                probe: None,
+            },
+        };
+        let mut own = Assembly::default();
+        spawn_model_tree(
+            &mut loader,
+            &mut commands,
+            &mut bindposes,
+            entity,
+            &drawn.model,
+            &lighting,
+            None,
+            &mut own,
+            true,
+        );
+    }
+}
+
 /// A cutscene's figures (cutscene.rs's `Figure`: an actor with no creature of the area's) drawn into
 /// their own entities, each from its template assembled and animated as an area's creature is, or as
 /// its model alone; no object of the script world's.

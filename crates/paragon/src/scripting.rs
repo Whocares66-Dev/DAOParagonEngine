@@ -1836,7 +1836,7 @@ fn tutorial_option(tree: Option<Res<crate::gui::SharedTree>>, mut world: ResMut<
 
 /// A figure's mesh while its corpse fades (`fade_corpses`): its enhanced material made its own.
 #[derive(Component)]
-struct Fading;
+pub(crate) struct Fading;
 
 /// A decaying corpse's fade (decay.rs, the creature's alpha at +0x190, 1 to 0 over its last 2 s): drawn as the game's
 /// mml_fOpacityMultiplier over its character materials, which blend while it is below 1 (the corpse is destroyed when
@@ -1856,26 +1856,53 @@ fn fade_corpses(
             continue;
         };
         for part in children.iter_descendants(entity) {
-            let Ok((mut materials, fading)) = meshes.get_mut(part) else {
-                continue;
-            };
-            if let crate::render_path::Vanilla::Character(handle) = &materials.vanilla
-                && let Some(mut m) = characters.get_mut(handle)
-            {
-                m.params.misc.x = alpha;
-                m.alpha_mode = AlphaMode::Blend;
-            }
-            if !fading {
-                if let Some(own) = standard.get(&materials.enhanced).cloned() {
-                    materials.enhanced = standard.add(own);
-                }
-                commands.entity(part).insert(Fading);
-            }
-            if let Some(mut m) = standard.get_mut(&materials.enhanced) {
-                m.base_color.set_alpha(alpha);
-                m.alpha_mode = AlphaMode::Blend;
+            if let Ok((mut materials, fading)) = meshes.get_mut(part) {
+                fade_part(
+                    &mut commands,
+                    part,
+                    &mut materials,
+                    fading,
+                    alpha,
+                    &mut characters,
+                    &mut standard,
+                );
             }
         }
+    }
+}
+
+/// One mesh faded to `alpha`: mml_fOpacityMultiplier on its vanilla character material and the enhanced material's
+/// alpha, both blended. The first fade makes the materials its own (`Fading`), as the enhanced path's are shared by key,
+/// and a model drawn at run time (an arrow, arrows.rs) shares its vanilla ones with those drawn with it.
+pub(crate) fn fade_part(
+    commands: &mut Commands,
+    part: Entity,
+    materials: &mut crate::render_path::PathMaterials,
+    fading: bool,
+    alpha: f32,
+    characters: &mut Assets<crate::material::DaoCharacter>,
+    standard: &mut Assets<StandardMaterial>,
+) {
+    if !fading {
+        if let crate::render_path::Vanilla::Character(handle) = &materials.vanilla
+            && let Some(own) = characters.get(handle).cloned()
+        {
+            materials.vanilla = crate::render_path::Vanilla::Character(characters.add(own));
+        }
+        if let Some(own) = standard.get(&materials.enhanced).cloned() {
+            materials.enhanced = standard.add(own);
+        }
+        commands.entity(part).insert(Fading);
+    }
+    if let crate::render_path::Vanilla::Character(handle) = &materials.vanilla
+        && let Some(mut m) = characters.get_mut(handle)
+    {
+        m.params.misc.x = alpha;
+        m.alpha_mode = AlphaMode::Blend;
+    }
+    if let Some(mut m) = standard.get_mut(&materials.enhanced) {
+        m.base_color.set_alpha(alpha);
+        m.alpha_mode = AlphaMode::Blend;
     }
 }
 
@@ -2751,10 +2778,12 @@ pub(crate) fn carry_out(
     mut trace_lines: ResMut<ScriptTrace>,
     ground: Option<Res<crate::ground::Ground>>,
     mut projectile_sounds: MessageWriter<crate::creature_sound::ProjectileSound>,
+    mut arrows_seen: MessageWriter<crate::arrows::ArrowSeen>,
 ) {
     let now = time.elapsed_secs();
     let trace = std::env::var_os("PARAGON_SCRIPT_TRACE").is_some();
     let mut shots = Vec::new();
+    let mut arrows = Vec::new();
     for (object, mut performer, mut player, mut transitions, mut at, mut walker) in &mut creatures {
         // sf-creatures: the dead do nothing (their death is `die`'s); nor do a conversation's
         // participants (World.frozen), whose update the engine skips in dialogue mode.
@@ -2782,6 +2811,7 @@ pub(crate) fn carry_out(
                 trace: &mut trace_lines,
                 log: trace,
                 shots: &mut shots,
+                arrows: &mut arrows,
             };
             let mut body = Body {
                 performer: &mut performer,
@@ -3081,6 +3111,7 @@ pub(crate) fn carry_out(
                 trace: &mut trace_lines,
                 log: trace,
                 shots: &mut shots,
+                arrows: &mut arrows,
             };
             let mut body = Body {
                 performer: &mut performer,
@@ -3524,6 +3555,7 @@ pub(crate) fn carry_out(
         }
     }
     projectile_sounds.write_batch(shots);
+    arrows_seen.write_batch(arrows);
 }
 
 /// PARAGON_NEW_GAME="race,gender,class,background[,name]": the hero made as character creation
@@ -3847,6 +3879,17 @@ struct Shot {
     /// A miss's fixed destination (`paragon_script::miss_destination`, 0x007E76D0): the arrow flies straight at it, not at the
     /// target, and its impact comes where a wall stops it (DAOLib dev/COMBAT.md:177).
     miss: Option<[f32; 3]>,
+    /// When the arrow is made and held at the shooter's Prop01 (the shot's ProjectileLoad, 0x007E6F70), and whether it is:
+    /// drawn from then (arrows.rs).
+    load_at: Option<f32>,
+    held: bool,
+}
+
+impl Shot {
+    /// The arrow's own key among the shooter's (arrows.rs): its launch time.
+    fn key(&self) -> u32 {
+        self.launch_at.to_bits()
+    }
 }
 
 /// Stand-in where the shooter has no Prop01 node posed (`CreatureData::prop01` is the arrow's launch, 0x007E80E0): its
@@ -3908,6 +3951,8 @@ struct Attacking<'a> {
     log: bool,
     /// The projectiles' sounds of the frame, written once the creatures are done.
     shots: &'a mut Vec<crate::creature_sound::ProjectileSound>,
+    /// The arrows of the frame, for their drawing (arrows.rs).
+    arrows: &'a mut Vec<crate::arrows::ArrowSeen>,
 }
 
 impl Attacking<'_> {
@@ -3982,6 +4027,21 @@ impl Attacking<'_> {
                     body.performer.evade_for = Some(target);
                 }
             }
+            // Made at the shot's ProjectileLoad and held at the hand until it leaves (0x007E6F70; HideLaunch, the
+            // alpha 0 while held, is off for arrows and bolts).
+            if let Some(shot) = s.shot.as_mut()
+                && !shot.launched
+                && shot.load_at.is_some_and(|t| now >= t)
+                && now < shot.launch_at
+            {
+                shot.held = true;
+                self.arrows.push(crate::arrows::ArrowSeen {
+                    shooter: object,
+                    key: shot.key(),
+                    row: shot.row,
+                    phase: crate::arrows::ArrowPhase::Held,
+                });
+            }
             if let Some(shot) = s.shot.as_mut()
                 && !shot.launched
                 && now >= shot.launch_at
@@ -4055,6 +4115,7 @@ impl Attacking<'_> {
                 } else {
                     target
                 };
+                let before = Vec3::from_array(arrow.at);
                 let (stop, arrived) = match shot.flight.as_ref().filter(|_| !due) {
                     Some(flight) => arrow.fly(flight, dt, aim, shot.skip, object, ignored, ray),
                     // At the planned impact (or with no row read) the arrow finishes its path in one step.
@@ -4062,6 +4123,37 @@ impl Attacking<'_> {
                 };
                 shot.arrow = Some(arrow);
                 shot.arrived = arrived || due;
+                // Its drawing: turned along its flight (0x007E9170), the step's way, or toward its aim before it moves.
+                let at = Vec3::from_array(arrow.at);
+                let heading = (at - before)
+                    .try_normalize()
+                    .or_else(|| (Vec3::from_array(aim) - at).try_normalize())
+                    .unwrap_or(Vec3::Y);
+                let phase = if stop.is_some() || shot.arrived {
+                    // At the arrival (0x007E90B0) it sticks into the object it ends on when there is one (0x007E79D0): a
+                    // creature hit (the attack's target), or an object a stop struck, kept where it stopped (its result 5,
+                    // or a miss's 3). A wall leaves no object (the stop's id unwritten, a float's bits: no object); a
+                    // miss's flight has none (its target -1).
+                    let (target, kept) = match stop {
+                        Some(stop) => (stop.object, true),
+                        None if shot.miss.is_some() => (None, true),
+                        None => (Some(target), false),
+                    };
+                    crate::arrows::ArrowPhase::Arrived {
+                        at,
+                        heading,
+                        target,
+                        kept,
+                    }
+                } else {
+                    crate::arrows::ArrowPhase::Flying { at, heading }
+                };
+                self.arrows.push(crate::arrows::ArrowSeen {
+                    shooter: object,
+                    key: shot.key(),
+                    row: shot.row,
+                    phase,
+                });
                 if shot.miss.is_some() {
                     // The command goes on while the arrow flies; one past 1000 m is removed with no impact (0x007E9630).
                     s.until = s.until.max(now + 0.1);
@@ -4373,6 +4465,16 @@ impl Attacking<'_> {
             .get(&FIRE)
             .and_then(|e| e[2])
             .unwrap_or(fire_clip * IMPACT_AT);
+        // The arrow is made at the shot's ProjectileLoad event (9), Aim's (played at its speed) or else Fire's, and held
+        // at Prop01 until ProjectileFire (0x007E6F70; DAOLib dev/COMBAT.md, "An arrow's flight").
+        let load_at = match (
+            body.performer.cast_events.get(&AIM).and_then(|e| e[1]),
+            body.performer.cast_events.get(&FIRE).and_then(|e| e[1]),
+        ) {
+            (Some(t), _) if aim.is_some() => Some(now + t / aim_speed),
+            (_, Some(t)) => Some(fire_at + t),
+            _ => None,
+        };
         // The projectile's flight (prj_base's, the weapon's projectile) from the launch to the blow.
         let (flight, row, arrow_flight, arrow_skip) =
             with_functions(self.world, self.install, self.cache, self.talks, |f| {
@@ -4429,6 +4531,8 @@ impl Attacking<'_> {
                     arrived: false,
                     stuck: None,
                     miss: None,
+                    load_at,
+                    held: false,
                 }),
             });
         }
@@ -5426,23 +5530,10 @@ fn use_abilities(
             if drawn_as_model {
                 // It stays where it stopped and is removed as CProjectile's states 3 and 4 do
                 // (vfx.rs's Landed): prj_base's ImpactTimeout and AlphaFade.
-                let cell = |column: &str| {
-                    install
-                        .0
-                        .worksheet_cell(PROJECTILES, p.row, column)
-                        .ok()
-                        .and_then(|c| c.number())
-                        .unwrap_or(0.0)
-                };
                 commands
                     .entity(entity)
                     .remove::<Projectile>()
-                    .insert(crate::vfx::Landed {
-                        timeout: cell("ImpactTimeout") as f32,
-                        alpha_fade: cell("AlphaFade") != 0.0,
-                        t: 0.0,
-                        ceasing: None,
-                    });
+                    .insert(crate::vfx::Landed::of_row(&install.0, p.row));
             } else {
                 commands.entity(entity).despawn();
             }

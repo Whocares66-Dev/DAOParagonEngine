@@ -11,6 +11,7 @@ mod ambience;
 mod ambient;
 mod anim;
 mod area;
+mod arrows;
 mod audio;
 mod camera;
 mod capture;
@@ -371,6 +372,7 @@ fn main() -> AppExit {
         audio::SoundPlugin,
         gamesound::GameSoundPlugin(game.clone()),
         vfx::VfxPlugin,
+        arrows::ArrowsPlugin,
     ))
     .insert_resource(grade::AreaGradeSetting(area_grade))
     .insert_resource(Install(index))

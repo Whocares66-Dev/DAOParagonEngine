@@ -135,6 +135,35 @@ pub struct Landed {
     pub ceasing: Option<f32>,
 }
 
+impl Landed {
+    /// A projectile arrived as prj_base's row gives it: its ImpactTimeout and AlphaFade.
+    pub fn of_row(install: &daolib_sys::Index, row: i32) -> Self {
+        let cell = |column: &str| {
+            install
+                .worksheet_cell(PROJECTILES, row, column)
+                .ok()
+                .and_then(|c| c.number())
+                .unwrap_or(0.0)
+        };
+        Self {
+            timeout: cell("ImpactTimeout") as f32,
+            alpha_fade: cell("AlphaFade") != 0.0,
+            t: 0.0,
+            ceasing: None,
+        }
+    }
+
+    /// Its model's alpha while its removal fades it (state 4, 0x007E6CB0: the model's slot 0x20): as read, over the
+    /// whole length, not the 0.75 s. None before the fade.
+    pub fn alpha(&self) -> Option<f32> {
+        let length = self.ceasing?;
+        (self.alpha_fade && length - self.t <= ALPHA_FADE).then(|| (length - self.t.min(length)) / length.max(1e-6))
+    }
+}
+
+/// m2da_base's Projectiles, prj_base.
+const PROJECTILES: i32 = 1006;
+
 /// The fade a projectile's removal ends with (AlphaFade's 0.75 s, 0x00B23A50).
 const ALPHA_FADE: f32 = 0.75;
 
@@ -1636,9 +1665,7 @@ fn land_projectiles(
                 l.t = 0.0;
             }
             Some(length) => {
-                if l.alpha_fade && length - l.t <= ALPHA_FADE {
-                    // As read, over the whole length, not the 0.75 s.
-                    let alpha = (length - l.t.min(length)) / length.max(1e-6);
+                if let Some(alpha) = l.alpha() {
                     for (_, mut effect) in &mut effects {
                         if effect.owner == owner {
                             effect.opacity = alpha;
