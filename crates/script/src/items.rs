@@ -10,8 +10,8 @@
 //! backpack, plot items and purse are the party object's (`World::pack_of`), held once; equipment stays on
 //! each creature. A creature outside the pool, a placeable and a store keep their own.
 //!
-//! An item's own properties (the `.uti`'s PropertiesList, AddItemProperty) are item_props.rs's. Not yet: item
-//! heraldry, which takes its arguments and does nothing.
+//! An item's own properties (the `.uti`'s PropertiesList, AddItemProperty) are item_props.rs's. An item's heraldry is
+//! kept (SetItemHeraldry); the model it repaints is the host's.
 
 use crate::attack::RANGED_CAP;
 use crate::events::{EventData, Queued};
@@ -294,7 +294,7 @@ const GETTERS: &[u16] = &[
 
 /// The setters of an item's own values (an object and an int): material type, stack size,
 /// droppable, irremovable, indestructible, damaged.
-const SETTERS: &[u16] = &[137, 301, 296, 375, 377, 645];
+const SETTERS: &[u16] = &[137, 301, 296, 375, 377, 645, 172];
 
 /// Functions that take their arguments and do nothing yet, by number and argument count.
 const NOTHING_YET: &[(u16, u8)] = &[
@@ -303,7 +303,6 @@ const NOTHING_YET: &[(u16, u8)] = &[
     (780, 2),
     (782, 2),
     (783, 1),
-    (172, 2), // SetItemHeraldry
 ];
 
 /// An item's state keys for where `StorePartyInventory` and `StoreFollowerInventory` put it: the
@@ -767,7 +766,9 @@ impl Functions<'_> {
     /// -unequipped handlers do, its weapon condition and the passives on it (properties.rs).
     pub(crate) fn equip_event(&mut self, kind: i32, creature: u32, item: u32, slot: i32) {
         // The weapon style is worked out again (`0x006B8D40`) by both handlers (`0x006C1808`, `0x006C1A8B`), but
-        // the on-unequip of a corpse being looted skips it (`0x006C1A6F`).
+        // the on-unequip of a corpse being looted skips it (`0x006C1A6F`). An item with an appearance slot also
+        // reaches SetAppearance (the slot's `0x00748DA0`, then `0x006C1400` -> `0x006BDC70`; ITEMS.md:578), which
+        // is not skipped: the slot map `0x007480D0` is unread, so that second recompute is not told apart here [I].
         if kind != EVENT_UNEQUIP || !self.keeps_style_on_unequip(creature) {
             self.recompute_weapon_style(creature);
         }
@@ -864,10 +865,11 @@ impl Functions<'_> {
         o.state.get(WEAPON_STYLE).copied().unwrap_or(0)
     }
 
-    /// `0x006B8D40`: the weapon style chosen again and stored (`0x007C3600`) when it differs. Its callers are three:
-    /// `0x006BE1F8` (the animation player's setup, `0x006BDC70`: spawn, load, appearance change), the on-equip
-    /// (`0x006C1808`) and the on-unequip (`0x006C1A8B`, not for a corpse being looted). A creature whose appearance
-    /// fails the gate keeps what it had.
+    /// `0x006B8D40`: the weapon style chosen again and stored (`0x007C3600`) when it differs. Its callers are three
+    /// (DAOLib dev/ITEMS.md, "When it is recomputed"): `0x006BE1F8` (the animation player's setup, `0x006BDC70`, see
+    /// [`Self::appearance_changed`]), the on-equip (`0x006C1808`) and the on-unequip (`0x006C1A8B`, not for a corpse
+    /// being looted). A creature whose appearance fails the gate keeps what it had. There is no other writer and no
+    /// per-frame recompute.
     pub(crate) fn recompute_weapon_style(&mut self, creature: u32) {
         let Some(o) = self.world.get(creature).filter(|o| o.kind == ObjectType::Creature) else {
             return;
@@ -888,6 +890,15 @@ impl Functions<'_> {
         if let Some(o) = self.world.get_mut(creature) {
             o.state.insert(WEAPON_STYLE, style);
         }
+    }
+
+    /// Every change of a creature's appearance: `SetAppearanceType`, gender, race, heraldry, `SetItemMaterialType` and
+    /// `LoadAppearance` go through `CCCreature::SetAppearance` (`0x006C1400`), which sets up the animation player
+    /// again (`0x006BDC70`, at `0x006C16B8`), and that recomputes the style (`0x006BE1F8`, ITEMS.md:578). The setup's
+    /// other caller, `0x006C04C0` (at `0x006C056F`), is the model's load-finished callback (`0x006C13B0`, set at
+    /// `0x006BDD8E`): Paragon has no deferred model load, so it has no counterpart here. It is the one recompute.
+    pub(crate) fn appearance_changed(&mut self, creature: u32) {
+        self.recompute_weapon_style(creature);
     }
 
     /// `0x006AB100` (the corpse test of the on-unequip `0x006C19F0`, whose weapon-style recompute
@@ -1078,8 +1089,13 @@ impl Functions<'_> {
             }
             self.add_stats(creature, item);
         }
-        // The new set's equips: their handlers' share is unread [I] (see above), so the style is worked out
-        // again here as their on-equip would, and the weapon condition.
+        // The switch reaches no recompute in the code read (`0x006A8FA0` calls only `0x007977D0` and `0x006951A0`;
+        // the new set's items get no on-equip, ITEMS.md:582): by the read the style would stay what the last
+        // unequip made it. It is worked out here, at the end of the switch, as the new set's [I] (ITEMS.md:582):
+        // checked in vanilla (Eluvian, 2026-10-22, a rogue with sword and dagger in set 1 and a shortbow in set 0):
+        // GetWeaponStyle 2, then 0 right after SwitchWeaponSet(0), then 2 right after SwitchWeaponSet(1), so the
+        // new set's style shows at once (the last unequip alone would have left 0 on the way back). By what
+        // path the exe gets there was not read.
         self.recompute_weapon_style(creature);
         self.weapons_changed(creature);
     }
@@ -1416,6 +1432,9 @@ impl Functions<'_> {
         }
         if worn {
             self.add_stats(owner, item);
+            // 0x00756540 step 4: the model's part reloaded (`0x006C1400`) when the slot maps to an appearance slot
+            // (`0x007480D0`, unread: any worn item is taken as one).
+            self.appearance_changed(owner);
         }
     }
 
@@ -1493,6 +1512,20 @@ impl Functions<'_> {
                     if v <= 0 {
                         self.remove_and_destroy(item);
                     }
+                }
+            } else if command == 172 {
+                // SetItemHeraldry (DAOLib dev/script_commands/bio_appearance.md): the low byte stored (item +0x46C),
+                // then, for a worn item, the model's part reloaded (`0x006C1400`).
+                let owner = self.item(item).map_or(OBJECT_INVALID, |i| i.owner);
+                if let Some(i) = self.item_mut(item) {
+                    i.heraldry = v & 0xFF;
+                }
+                let worn = self
+                    .world
+                    .get(owner)
+                    .is_some_and(|o| o.equipped.values().any(|i| *i == item));
+                if worn {
+                    self.appearance_changed(owner);
                 }
             } else if let Some(i) = self.item_mut(item) {
                 match command {
@@ -2013,9 +2046,15 @@ pub fn restore_item(f: &mut Functions<'_>, owner: u32, saved: &SavedItem, holdin
                     i.applied = applied;
                 }
             }
-            // A load's setup works the style out (the animation player's setup, `0x006BE1F8`; that it is
-            // what a loaded creature's style comes from is [I], and whether the style is saved was not read).
-            f.recompute_weapon_style(owner);
+            // The style is not saved (the creature's writer 0x006B2470 writes none of the combat data, its restore
+            // 0x006BE980 calls neither 0x006B8D40 nor 0x006BDC70; DAOLib dev/ITEMS.md, "When it is recomputed",
+            // a9c9692): the Equipment loader (0x00797F70, vtable slot 27) sets the active set, then adds the items
+            // (0x007626C0), and each active-set item's add callback runs the on-equip, whose recompute (0x006C1808)
+            // is the style's. So it is worked out here as the on-equip of each item of the active set, after it
+            // is placed, not for a stowed set's. That the item add 0x007621E0 reaches the callback was not read [I].
+            if set == active || !WEAPON_SLOTS.contains(&slot) {
+                f.recompute_weapon_style(owner);
+            }
         }
     }
     Some(id)
@@ -3408,5 +3447,99 @@ mod tests {
         assert!(f.equip(c, sword, SLOT_MAIN, -1));
         assert!(f.unequip(sword));
         assert_eq!(f.weapon_style(c), 0);
+    }
+
+    #[test]
+    fn a_load_works_the_style_out_as_the_on_equip_of_the_active_sets_items() {
+        // 0x00797F70: the active set first, then the items; the style is not saved (ITEMS.md, a9c9692).
+        let data = Tables::new();
+        let (mut w, c) = rigged(&data);
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        let saved = |resref: &str| SavedItem {
+            resref: resref.into(),
+            stack: 1,
+            ..SavedItem::default()
+        };
+        // A stowed set's sword (set 1, the active set 0): no on-equip, no style.
+        restore_item(
+            &mut f,
+            c,
+            &saved("sword"),
+            Holding::Slot {
+                slot: SLOT_MAIN,
+                set: 1,
+            },
+        );
+        assert_eq!(f.weapon_style(c), 0);
+        // The active set's: its on-equip works it out.
+        restore_item(
+            &mut f,
+            c,
+            &saved("sword"),
+            Holding::Slot {
+                slot: SLOT_MAIN,
+                set: 0,
+            },
+        );
+        assert_eq!(f.weapon_style(c), 1);
+        restore_item(
+            &mut f,
+            c,
+            &saved("sword"),
+            Holding::Slot {
+                slot: SLOT_OFFHAND,
+                set: 0,
+            },
+        );
+        assert_eq!(f.weapon_style(c), 2);
+    }
+
+    #[test]
+    fn every_appearance_change_works_the_style_out_again() {
+        // SetAppearance 0x006C1400 -> 0x006BDC70 -> 0x006B8D40 (ITEMS.md:578): a creature whose appearance failed the
+        // gate while its sword was equipped has the sword's style once the appearance is a humanoid's.
+        let mut data = Tables::new();
+        data.strings.insert(
+            (TABLE_APPEARANCE, "combatmodeltree".into(), 1),
+            "combat_humanoid.anb".into(),
+        );
+        let (mut w, c) = rigged(&data);
+        w.get_mut(c).unwrap().appearance = 4;
+        let sword = made(&mut w, 2);
+        {
+            let mut f = Functions::new(&mut w);
+            f.data = Some(&data);
+            assert!(f.equip(c, sword, SLOT_MAIN, -1));
+            assert_eq!(f.weapon_style(c), 0);
+        }
+        let style = |w: &mut World| w.get(c).unwrap().state.get("weapon_style").copied().unwrap_or(0);
+        // SetAppearanceType (178) to a humanoid row.
+        call(&mut w, &data, c, 178, &[O(c), I(1), I(0)]);
+        assert_eq!(style(&mut w), 1);
+        // Gender (264) and race (270): nothing for the value it has, the recompute for another.
+        w.get_mut(c).unwrap().appearance = 4;
+        call(&mut w, &data, c, 264, &[O(c), I(1)]);
+        assert_eq!(style(&mut w), 1);
+        w.get_mut(c).unwrap().appearance = 0;
+        w.get_mut(c).unwrap().state.insert("weapon_style", 0);
+        call(&mut w, &data, c, 264, &[O(c), I(2)]);
+        assert_eq!(style(&mut w), 1);
+        w.get_mut(c).unwrap().state.insert("weapon_style", 0);
+        call(&mut w, &data, c, 270, &[O(c), I(3)]);
+        assert_eq!(style(&mut w), 1);
+        // SetItemMaterialType (137) and SetItemHeraldry (172) of a worn item.
+        w.get_mut(c).unwrap().state.insert("weapon_style", 0);
+        call(&mut w, &data, c, 172, &[O(sword), I(0x1_05)]);
+        assert_eq!(style(&mut w), 1);
+        assert_eq!(w.get(sword).unwrap().item.as_ref().unwrap().heraldry, 5);
+        w.get_mut(c).unwrap().state.insert("weapon_style", 0);
+        call(&mut w, &data, c, 137, &[O(sword), I(2)]);
+        assert_eq!(style(&mut w), 1);
+        // An unworn item's does not.
+        let spare = made(&mut w, 2);
+        w.get_mut(c).unwrap().state.insert("weapon_style", 0);
+        call(&mut w, &data, c, 172, &[O(spare), I(3)]);
+        assert_eq!(style(&mut w), 0);
     }
 }

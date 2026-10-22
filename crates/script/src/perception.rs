@@ -53,35 +53,63 @@ fn stealthed(world: &World, id: u32) -> bool {
 /// `STEALTH_CHECK_INTERVAL_MS`, globals.gda row 11 (`0x006A3690` arms the countdown with it).
 pub const STEALTH_CHECK_INTERVAL_MS: f32 = 6000.0;
 
-/// ranges.gda row 16, SurvivalMaxRng's PrimaryRange: the leader's range at Survival 4.
-const SURVIVAL_MAX_RANGE: f32 = 71.0;
-/// survival.gda by rank 1 to 4 (table 112, read through ghilana): Range (percent of the max), DetectLevel.
-const SURVIVAL_RANGE: [f32; 4] = [60.0, 72.0, 85.0, 100.0];
-const SURVIVAL_DETECT: [i32; 4] = [-2, 0, 2, 10_000];
+/// survival.gda (table 112, DetectLevel and Range by the party's best Survival rank, the row) and ranges.gda (table 134)
+/// row 16, SurvivalMaxRng's PrimaryRange (0x45BD822C): the tables `0x00631F30` reads.
+const TABLE_SURVIVAL: i32 = 112;
+const TABLE_RANGES: i32 = 134;
+const SURVIVAL_MAX_RANGE_ROW: i32 = 16;
 /// Abilities 100051 to 100054, the Survival ranks 1 to 4, and Sense Darkspawn (`ABILITY_SKILL_SENSE_DARKSPAWN`).
 const SURVIVAL_ABILITY: i32 = 100_050;
 const SENSE_DARKSPAWN: i32 = 4050;
 /// `RACE_DARKSPAWN`.
 const RACE_DARKSPAWN: i32 = 7;
 
-/// The party's tracking (party +0x414..0x430, recomputed by `0x00631F30`: DAOLib dev/COMBAT.md, "The party's
-/// tracking (Survival)"): derived from the active members' abilities and levels whenever perception runs, so it keeps
-/// no state of its own (the engine recomputes on a party or ability change, so a level-up there waits for the next
-/// such change: inferred, not copied).
+/// The party's tracking (party +0x414..0x430, as `0x00631F30` stores it: DAOLib dev/COMBAT.md, "Who is tracked", "The
+/// Survival table" and "When 0x00631F30 runs", 00b2d6e). It is stored, not derived: it is worked out again only
+/// where the exe works it out, by [`refresh_survival`] at the party's add and remove (0x006377AD, 0x00637990), at the
+/// death and revive of a creature that `IsInParty` (the health handler, 0x006BC533 and 0x006BC5C5), and at
+/// `AddAbility` and `RemoveAbility` (0x0071EB7F, 0x0071F002). No other call exists in .text: not a level-up's, so the
+/// level it holds (+0x428) is the one of that moment, and not an area change's nor the load's party placement.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Survival {
-    /// The best Survival rank, 0 to 4.
+    /// The best Survival rank (party +0x414), 0 to 4.
     pub rank: i32,
-    /// The Level a Trackable creature tracked has at most (+0x428); -1 with no Survival.
+    /// The Level a Trackable creature tracked has at most (+0x428: the best level plus survival.gda's `DetectLevel`);
+    /// -1 with no Survival.
     pub detect: i32,
-    /// The leader's perception range in metres (+0x42C); 0 for none.
+    /// The leader's perception range in metres (+0x42C: `Range` * PrimaryRange / 100); 0 for none.
     pub range: f32,
-    /// Sense Darkspawn (flag 0x20), and Survival 4's flag 0x10 (APPEAR every update).
+    /// Sense Darkspawn (flag 0x20), and Survival 4's flag 0x10 (APPEAR every update): survival.gda's `Stealth` column
+    /// (the five u8 columns are packed into +0x430, which column is which bit is [I], consistent with this one).
     pub darkspawn: bool,
     pub appear_every_update: bool,
 }
 
+impl Default for Survival {
+    /// A new party (the constructor's zeros): no rank, nothing tracked.
+    fn default() -> Self {
+        Self {
+            rank: 0,
+            detect: -1,
+            range: 0.0,
+            darkspawn: false,
+            appear_every_update: false,
+        }
+    }
+}
+
+/// The party's tracking as it was stored.
 pub fn survival(world: &World) -> Survival {
+    world.survival
+}
+
+/// `0x00631F30`: the party's tracking worked out again from its active members and stored (`World::survival`). The
+/// best rank is the highest of abilities 100051 to 100054 among the living members it keeps, the best level a
+/// maximum of their property 15 (`Attributes[15]`, truncated: 0x00632008-0x0063203E); the row of survival.gda is that
+/// rank, and row 1 with no rank where a member has Sense Darkspawn (0x00632128-0x00632141). Thresholds and range
+/// are the tables' (`bestLevel + DetectLevel`, 0x006321E2; `Range * PrimaryRange / 100`, 0x0063222C); with no tables
+/// at hand nothing is tracked.
+pub fn refresh_survival(world: &mut World, data: Option<&dyn crate::game::Data>) {
     let (mut rank, mut max_level, mut darkspawn) = (0, 0, false);
     for m in crate::party::members(world) {
         if world.creature_dead(m) {
@@ -94,28 +122,62 @@ pub fn survival(world: &World) -> Survival {
         max_level = max_level.max(crate::properties::property(world, m, 15, crate::properties::TOTAL) as i32);
         darkspawn |= o.abilities.contains(&SENSE_DARKSPAWN);
     }
-    let range = |row: usize| SURVIVAL_MAX_RANGE * SURVIVAL_RANGE[row] / 100.0;
-    match rank {
-        0 => Survival {
-            rank,
-            detect: -1,
-            range: if darkspawn { range(0) } else { 0.0 },
-            darkspawn,
-            appear_every_update: false,
+    // The tables are static: the rows are read where the host has them and kept for the callers that have none
+    // (the party's own joins from the host, a screen's).
+    if let Some(d) = data {
+        let row = |r: i32| {
+            Some((
+                d.m2da_int(TABLE_SURVIVAL, "Range", r, "")?,
+                d.m2da_int(TABLE_SURVIVAL, "DetectLevel", r, "")?,
+                d.m2da_int(TABLE_SURVIVAL, "Stealth", r, "").unwrap_or(0) != 0,
+            ))
+        };
+        let primary = d.m2da_float(TABLE_RANGES, "PrimaryRange", SURVIVAL_MAX_RANGE_ROW, "");
+        if let (Some(primary), Some(a), Some(b), Some(c), Some(e)) = (primary, row(1), row(2), row(3), row(4)) {
+            world.survival_tables = Some(SurvivalTables {
+                rows: [a, b, c, e],
+                primary,
+            });
+        }
+    }
+    let row = rank.max(i32::from(darkspawn));
+    let at = world
+        .survival_tables
+        .filter(|_| row > 0)
+        .map(|t| (t.rows[row as usize - 1], t.primary));
+    world.survival = Survival {
+        rank,
+        detect: match at {
+            Some(((_, detect, _), _)) if rank > 0 => detect.saturating_add(max_level),
+            _ => -1,
         },
-        _ => Survival {
-            rank,
-            detect: SURVIVAL_DETECT[rank as usize - 1] + max_level,
-            range: range(rank as usize - 1),
-            darkspawn,
-            appear_every_update: rank == 4,
-        },
+        range: at.map_or(0.0, |((percent, ..), primary)| percent as f32 * primary / 100.0),
+        darkspawn,
+        appear_every_update: rank > 0 && at.is_some_and(|((.., stealth), _)| stealth),
+    };
+}
+
+/// survival.gda's rows 1 to 4 (`Range`, `DetectLevel`, `Stealth`) and ranges.gda's row 16 `PrimaryRange`, as
+/// [`refresh_survival`] read them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SurvivalTables {
+    rows: [(i32, i32, bool); 4],
+    primary: f32,
+}
+
+impl crate::functions::Functions<'_> {
+    /// [`refresh_survival`] with the functions' tables.
+    pub fn refresh_survival(&mut self) {
+        let data = self.data;
+        refresh_survival(self.world, data);
     }
 }
 
-/// Whether the party's tracking has `o` (the newcomers loop of `0x006B8540`): a Trackable creature (+0xB94, default 1)
-/// whose Level is at most the threshold, or a darkspawn with Sense Darkspawn. The Level is property 15's total
-/// (the element's identity inferred), truncated.
+/// Whether the party's tracking has `o` (the newcomers loop of `0x006B8540`, 0x006B87A2-0x006B8820): a Trackable
+/// creature (+0xB94, default 1) whose Level, `Attributes[15]` (the float of element 15 of the vector at +0x534, read by
+/// 0x00478290 and truncated by `_ftol` 0x008E34F0), is at most the stored threshold (+0x428), or a darkspawn (race 7)
+/// with Sense Darkspawn (flag 0x20). That the float equals property 15's total, which is read here and truncated
+/// (`as i32` truncates), is [I]: the Attributes vector is the interface's mirror and its refresh was not read.
 fn tracked(world: &World, s: &Survival, o: u32) -> bool {
     let Some(x) = world.get(o) else { return false };
     let trackable = x.state.get("can_be_tracked").copied().unwrap_or(1) != 0;
@@ -144,7 +206,9 @@ fn arm(world: &mut World, perceiver: u32, other: u32, force: bool) {
 /// `AddEventDeltaTime` with no delay). Object 0 is `other`, int 0 whether it is hostile.
 ///
 /// As the engine's, the event has `other` in its target field and is delivered to the perceiver
-/// (`World::queue_to`). The creator, the perceiver, is inferred.
+/// (`World::queue_to`). The creator and the addressee are the perceiver: `AddEventDeltaTime` (0x0064ACE0) is called at
+/// 0x006B8BEA with the perceiver's id pushed twice for DISAPPEAR, and APPEAR (0x006AFCF0) queues the same way (DAOLib
+/// dev/COMBAT.md, "DISAPPEAR carries the perceiver as creator and target").
 fn send(world: &mut World, kind: i32, perceiver: u32, other: u32, ints: Vec<i32>) {
     let mut event = EventData::new(kind);
     event.creator = perceiver;
@@ -336,8 +400,11 @@ fn update(
     sight: &dyn Fn(&World, u32, u32) -> bool,
 ) {
     let Some(me) = world.get(perceiver) else { return };
-    // Nothing for a dead creature (read: slot 0x1D0), nor (inferred) for one inactive, nor for one
-    // in no area.
+    // Nothing for a dead creature (0x006B89B0 tests slot 0x1D0 first, 0x006B89F4), nor for one in no area (0x00695180
+    // null); the exe's third exit, a perceiver in no room (+0x41C, 0x006B8A11), is the rooms' part of the host's
+    // `view`, asked of newcomers only: a perceiver in no room still lets go of the lost here [I]. An inactive one
+    // does nothing at all: `CCCreature::Update` skips the whole update while its active byte +0x2C5 is 0
+    // (0x006BE4D9-0x006BE4E0), as the candidates' filter does.
     if world.creature_dead(perceiver) || !me.active || world.get(me.area).is_none() {
         return;
     }
@@ -361,21 +428,19 @@ fn update(
     };
     let mut stealth_seen = false;
 
-    // Who is lost (`0x006A8D60`): gone, in another area, dead, inactive, 60 m away or more; or a
-    // hostile in stealth (read: a flag, inferred stealth; that it ends only a hostile's perception
-    // is inferred, since a stealthed friend is perceived again at once).
-    // A creature the party tracks is kept out to the leader's range (inferred: otherwise each would be let go
-    // and taken again at every update).
+    // Who is lost (`0x006A8D60` with its second argument 1; DAOLib dev/COMBAT.md, "Staying perceived"): gone, in another
+    // area, dead, inactive (the other's slot 0x6C, +0x2C5 set and +0x421 clear), or 60 m away or more on the ground
+    // (the float at 0x00ADEF18 against the 2D distance, 0x006A8E4C-0x006A8E5E), or stealthed and hostile to the
+    // perceiver (`0x006A44D0`: the other's +0x7F0 and `IsObjectHostile`; a stealthed friend never ends it).
+    // There is no tracking exception: a creature the party tracks beyond 60 m is dropped here, and the newcomer scan
+    // below, run after this loop in the same call, may put it back silently (0x006B1120, no event).
     let lost = |o: u32| match world.get(o) {
         None => true,
         Some(x) => {
             x.area != area
                 || world.creature_dead(o)
                 || !x.active
-                || (ground_distance_squared(at, x.position) >= KEEP_RANGE * KEEP_RANGE
-                    && !(leader
-                        && ground_distance_squared(at, x.position) < party.range * party.range
-                        && tracked(world, party, o)))
+                || ground_distance_squared(at, x.position) >= KEEP_RANGE * KEEP_RANGE
                 || (stealthed(world, o) && hostile_to(world, perceiver, o))
         }
     };
@@ -399,7 +464,11 @@ fn update(
     }
 
     // (2) The lost: out of the list, then DISAPPEAR, int 0 hostile (as last announced for one
-    // destroyed).
+    // destroyed). The event is built only when the perceiver has not switched type 26 off (the gate 0x00698490(26),
+    // EnablevEvent) and it is not suppressed (0x006B8B3B-0x006B8B88): never for a lost creature ACTIVE in the party
+    // (`0x006A2CE0`), else when the perceiver's or the lost one's +0xBD4 is 1: the template's `Combatant` (0
+    // combatant, 1 non-combatant; the template load, slot 23 0x006C06F0: DAOLib dev/PROPERTIES.md:40,
+    // SCRIPT_COMMANDS.md:114), not saved, a load takes it from the template. Another writer is not ruled out [I].
     for o in gone {
         // A creature lost for its stealth arms the countdown at once (the DISAPPEAR pass of 0x006B89B0).
         if world.get(o).is_some() && stealthed(world, o) && hostile_to(world, perceiver, o) {
@@ -415,13 +484,23 @@ fn update(
         } else {
             announced.unwrap_or(false)
         };
-        send(world, DISAPPEAR, perceiver, o, vec![hostile.into()]);
+        let combatant = |id: u32| world.get(id).map(|x| x.state.get("combatant").copied().unwrap_or(0));
+        let suppressed = world.get(o).is_some()
+            && !crate::party::in_party(world, o)
+            && (combatant(perceiver) == Some(1) || combatant(o) == Some(1));
+        if !suppressed && !crate::events::gated(world, perceiver, DISAPPEAR) {
+            send(world, DISAPPEAR, perceiver, o, vec![hostile.into()]);
+        }
     }
 
     // (3) Newcomers (0x006B8540): within the query range, which is the Survival range for the party's leader, with
     // the perceiver's own range deciding "seen"; not itself nor already perceived. A hostile one is taken only in
     // sight, and one in stealth never (it only arms the countdown and raises APPEAR with bStealthed = 1 once it has
-    // run out). The party's tracking takes a creature silently past range and sight.
+    // run out). The party's tracking takes a creature silently past range and sight: 0x006B8825-0x006B8981 (DAOLib
+    // dev/COMBAT.md, "What the newcomer scan does with a tracked or in-range candidate"): a candidate neither in range
+    // nor tracked is skipped; a hostile one in range that fails the room walk or the ray is skipped unless tracked,
+    // when it goes on with "in range" off; then in range -> `0x006B3240` (APPEAR), tracked only -> `0x006B1120`, a
+    // plain insert with no event. That includes a tracked creature the lost loop dropped past 60 m in this same call.
     for &o in candidates {
         if o == perceiver || world.get(perceiver).is_some_and(|p| p.creature.perceived.contains(&o)) {
             continue;
@@ -900,11 +979,33 @@ mod tests {
         assert_eq!(w.get(me).unwrap().creature.stealth_countdown_ms, 0.0);
     }
 
+    /// survival.gda (112) rows 1 to 4 and ranges.gda (134) row 16, as ghilana reads them (COMBAT.md, "The Survival table").
+    struct Tables;
+
+    impl crate::game::Data for Tables {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            match (table, column, row) {
+                (112, "Range", 1..=4) => Some([60, 72, 85, 100][row as usize - 1]),
+                (112, "DetectLevel", 1..=4) => Some([-2, 0, 2, 10_000][row as usize - 1]),
+                (112, "Stealth", 1..=4) => Some(i32::from(row == 4)),
+                _ => None,
+            }
+        }
+        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+            ((table, column, row) == (134, "PrimaryRange", 16)).then_some(71.0)
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// The hero's level and abilities, and the party's tracking worked out as an AddAbility does.
     fn hero_has(w: &mut World, level: f32, abilities: &[i32]) {
         let hero = w.hero();
         let h = w.get_mut(hero).unwrap();
         h.properties.insert((15, crate::properties::BASE), level);
         h.abilities.extend(abilities.iter().copied());
+        refresh_survival(w, Some(&Tables));
     }
 
     /// A world with the hero (the party's leader) at the origin of an area, and a hostile creature `at`, of `level`.
@@ -932,10 +1033,12 @@ mod tests {
         assert!((s.range - 42.6).abs() < 0.01);
         let hero = w.hero();
         w.get_mut(hero).unwrap().abilities.extend([100_053, 100_052]);
+        refresh_survival(&mut w, Some(&Tables));
         let s = survival(&w);
         assert_eq!((s.rank, s.detect), (3, 12));
         assert!((s.range - 60.35).abs() < 0.01);
         w.get_mut(hero).unwrap().abilities.insert(100_054);
+        refresh_survival(&mut w, Some(&Tables));
         let s = survival(&w);
         assert!(s.appear_every_update && s.range == 71.0 && s.detect == 10_010);
     }
@@ -1007,5 +1110,105 @@ mod tests {
             .collect();
         assert_eq!(to_hero.len(), 2);
         assert_eq!(to_hero[0].3, vec![0, 1, 0, 1]);
+    }
+
+    #[test]
+    fn the_tracking_is_stored_and_worked_out_again_only_where_the_exe_does() {
+        // 0x00631F30's six callers (COMBAT.md, "When 0x00631F30 runs"); nothing else refreshes it, a level-up not.
+        let (mut w, hero, _) = tracking_world([40.0, 0.0, 0.0], 8.0);
+        hero_has(&mut w, 10.0, &[100_051]);
+        assert_eq!(survival(&w).detect, 8);
+        // A level-up is not a caller: the stored threshold stays what it was.
+        w.get_mut(hero)
+            .unwrap()
+            .properties
+            .insert((15, crate::properties::BASE), 12.0);
+        assert_eq!(survival(&w).detect, 8);
+        // AddAbility (253) is one: the level is read again.
+        {
+            let mut f = crate::functions::Functions::new(&mut w);
+            f.data = Some(&Tables);
+            let ops = vec![
+                Op::Const(I(0)),
+                Op::Const(I(100_052)),
+                Op::Const(O(hero)),
+                Op::Action { command: 253, args: 3 },
+                Op::Retn,
+            ];
+            let script = Arc::new(Script::assemble("t", ops));
+            let mut m = crate::machine::Machine::default();
+            m.caller = hero;
+            m.run(&script, &mut f).unwrap();
+        }
+        let s = survival(&w);
+        assert_eq!((s.rank, s.detect), (2, 12));
+        // The death of a member that is in the party, and its revive, are callers.
+        let set_health = |w: &mut World, health: f32| {
+            let mut f = crate::functions::Functions::new(w);
+            f.data = Some(&Tables);
+            f.set_property(hero, crate::combat::HEALTH, crate::combat::CURRENT, health);
+        };
+        set_health(&mut w, 0.0);
+        assert_eq!(survival(&w).rank, 0);
+        set_health(&mut w, 5.0);
+        assert_eq!(survival(&w).rank, 2);
+    }
+
+    #[test]
+    fn a_tracked_creature_past_60_m_is_dropped_and_put_back_silently_in_the_same_call() {
+        // 0x006A8D60 has no tracking exception (the float at 0x00ADEF18); the newcomer scan (0x006B8540) runs after
+        // the loop and inserts a tracked candidate with no event (0x006B1120). Rank 4's range is 71 m.
+        let (mut w, hero, foe) = tracking_world([40.0, 0.0, 0.0], 8.0);
+        hero_has(&mut w, 10.0, &[100_054]);
+        perceive(&mut w, BLIND);
+        assert!(perceives(&w, hero, foe));
+        events(&mut w);
+        w.get_mut(foe).unwrap().position = [65.0, 0.0, 0.0];
+        perceive(&mut w, BLIND);
+        // Dropped (DISAPPEAR to the hero), put back at once, with no APPEAR.
+        assert_eq!(
+            events(&mut w).into_iter().filter(|e| e.0 == hero).collect::<Vec<_>>(),
+            [(hero, DISAPPEAR, foe, vec![1])]
+        );
+        assert!(perceives(&w, hero, foe));
+        // Past the leader's range (71 m) it is let go and stays so.
+        w.get_mut(foe).unwrap().position = [75.0, 0.0, 0.0];
+        perceive(&mut w, BLIND);
+        assert!(!perceives(&w, hero, foe));
+    }
+
+    #[test]
+    fn disappear_is_suppressed_for_a_non_combatant_not_in_the_party_and_by_the_gate() {
+        // 0x006B8B3B-0x006B8B88: not built for a lost creature that is not ACTIVE in the party when the perceiver's or
+        // its own `Combatant` (+0xBD4) is 1, nor when the perceiver has type 26 switched off (0x00698490).
+        let lose = |change: &dyn Fn(&mut World, u32, u32)| {
+            let (mut w, _, me, foe) = setup(1, [10.0, 0.0, 0.0]);
+            perceive(&mut w, SEE);
+            events(&mut w);
+            change(&mut w, me, foe);
+            w.get_mut(foe).unwrap().position = [60.0, 0.0, 0.0];
+            perceive(&mut w, SEE);
+            let lost = !perceives(&w, me, foe);
+            (lost, events(&mut w).iter().any(|e| e.0 == me && e.1 == DISAPPEAR))
+        };
+        assert_eq!(lose(&|_, _, _| {}), (true, true));
+        assert_eq!(
+            lose(&|w, _, foe| {
+                w.get_mut(foe).unwrap().state.insert("combatant", 1);
+            }),
+            (true, false)
+        );
+        assert_eq!(
+            lose(&|w, me, _| {
+                w.get_mut(me).unwrap().state.insert("combatant", 1);
+            }),
+            (true, false)
+        );
+        assert_eq!(
+            lose(&|w, me, _| {
+                w.get_mut(me).unwrap().disabled_events.insert(DISAPPEAR);
+            }),
+            (true, false)
+        );
     }
 }

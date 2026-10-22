@@ -38,8 +38,10 @@ pub struct PartyData {
     /// its jumps stop while it is set, and the conversation's end places no one.
     pub hold: bool,
     /// #34: the party's run/walk toggle (+0x4A8, ToggleRunWalk 0x0062EC60): whether the player's
-    /// move orders run. Its first value is not read; on, as the game's party runs until told to
-    /// walk (inferred from play).
+    /// move orders run. A new party runs: the CCParty constructor (0x0063A3C0) writes 1 at 0x0063A8A6. A save
+    /// keeps it as field 16294 `SavegamePartyRunInDriveMode` (written at 0x006347EC-0x006347FB), read back at
+    /// 0x006380FD (`cmp al,1; sete cl`) and kept at the constructor's 1 where the field is absent (DAOLib
+    /// dev/PARTY.md, "The run/walk toggle ..." 4d425e0; savegame.rs and capture.rs carry it).
     pub run: bool,
     /// #34: the follow's clock and sides (follow.rs).
     pub follow: crate::follow::FollowState,
@@ -186,7 +188,9 @@ pub fn controlled(world: &World) -> u32 {
 /// 0x00637560), and into the empty active party the first member to join becomes the leader and
 /// the selection (0x006376A3, SetSelection 0x006376BB). Paragon's hero is in the party from its
 /// creation (`in_party`'s `o == hero`, not an ACTIVE follower state: the Fade makes the exe's hero
-/// UNAVAILABLE, which Paragon does not do yet, inferred), so the join is what is left of it.
+/// UNAVAILABLE, in `arl300pt_fade.nss`:87-229 after Morrigan and Wynne join, so that by 0x006377E0 the selection
+/// moves to the first active member: DAOLib dev/PARTY.md, "Q1 start of the selection" and 4d425e0. Paragon does not
+/// do that yet), so the join is what is left of it.
 pub fn join_new_game(world: &mut World) {
     let hero = world.hero();
     world.party_state.leader = hero;
@@ -276,11 +280,13 @@ fn selectable(world: &World, o: u32) -> bool {
 
 /// #34: a creature dead (the death's Deselect, 0x00639DB0, DAOLib dev/COMBAT.md): out of the
 /// selection where several are selected; the only one selected gives way to the next character
-/// (`select_next`), and with none such stays selected, the corpse controlled. The engine's gate, the
-/// creature's flag byte +0x504 (a party member's, inferred), is not tested: the selection holds
-/// only what the player could select.
+/// (`select_next`), and with none such stays selected, the corpse controlled. The engine's gate
+/// (0x007AB49D-0x007AB4C2) is the creature's `IsInParty` byte +0x504, set at 0x006BD51E-0x006BD52E to
+/// `CCParty::IsInParty(id)` (0x00631830) == 1, the follower state ACTIVE (DAOLib dev/PARTY.md, "The run/walk
+/// toggle, the creature flag byte +0x504 ..." 4d425e0): here [`in_party`] (the hero, ACTIVE and LOCKED_ACTIVE;
+/// that the exe's byte is also set for state 7 is not read [I]).
 pub fn on_death(world: &mut World, o: u32) {
-    if selection(world).contains(&o) {
+    if in_party(world, o) && selection(world).contains(&o) {
         deselect(world, o);
     }
 }
@@ -580,6 +586,11 @@ impl Functions<'_> {
         }
         if was_member && !in_party(self.world, o) {
             left_active_party(self.world, o, was_controlled);
+        }
+        // The party's tracking is worked out again by the add to the active party (0x006377AD, in 0x00637560) and by
+        // the removal (0x00637990, in 0x006377E0): the two of 0x00631F30's six callers that are here (perception.rs).
+        if was_member != in_party(self.world, o) {
+            self.refresh_survival();
         }
     }
 

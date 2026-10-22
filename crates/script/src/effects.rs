@@ -564,6 +564,7 @@ impl Functions<'_> {
     /// scripts send DEATH for themselves, so they are not handed on.
     fn apply_death_natively(&mut self, target: u32, killer: u32) {
         let now = self.world.now;
+        let was_dead = self.world.creature_dead(target);
         let Some(o) = self.world.get_mut(target) else { return };
         o.properties
             .insert((crate::combat::HEALTH, crate::combat::CURRENT), 0.0);
@@ -610,6 +611,8 @@ impl Functions<'_> {
         // control passes on where it was the only one.
         if creature {
             crate::party::on_death(self.world, target);
+            // The health handler's death branch (0x006BC51B-0x006BC533): the party's tracking again for a party member.
+            self.party_health_edge(target, was_dead);
         }
     }
 

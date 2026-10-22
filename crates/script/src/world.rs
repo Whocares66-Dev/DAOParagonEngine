@@ -306,6 +306,10 @@ pub struct World {
     pub chanter_board: Option<crate::chanters::ChanterBoard>,
     /// Who the player controls and who follows outside the party (party.rs).
     pub party_state: crate::party::PartyData,
+    /// The party's tracking as `0x00631F30` last stored it (party +0x414..0x430; perception.rs).
+    pub survival: crate::perception::Survival,
+    /// survival.gda's rows, kept by the first refresh that had the tables (perception.rs).
+    pub survival_tables: Option<crate::perception::SurvivalTables>,
     /// The effect events being run at once (effects.rs): the applied effect's validity, the
     /// effects being removed, how deep.
     pub(crate) effect_events: crate::effects::Running,
@@ -391,6 +395,8 @@ impl Default for World {
             journal: Default::default(),
             chanter_board: None,
             party_state: Default::default(),
+            survival: Default::default(),
+            survival_tables: None,
             effect_events: Default::default(),
             property_rows: None,
             dying: Vec::new(),

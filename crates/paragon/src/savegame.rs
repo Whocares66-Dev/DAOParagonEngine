@@ -613,6 +613,12 @@ pub fn world_from_save(game: &std::path::Path, install: &daolib_sys::Index, save
             hero
         };
         paragon_script::restore_selected(f.world, selected, leader);
+        // The party's tracking is not saved (party +0x414/+0x428/+0x42C): a load recomputes it through the restore's own
+        // path. Each creature's restore (0x006BE980) calls SetFollowerState at 0x006BEAA1, and states 1 and 7 reach
+        // 0x00637560, whose call at 0x006377AD recomputes; each ability is then re-added by AddAbility (0x0071EAC0),
+        // whose call at 0x0071EB7F recomputes (DAOLib dev/COMBAT.md, "When 0x00631F30 runs", COMBAT.md:114 on, f437faf). Paragon restores members
+        // and abilities directly, so the one refresh comes here, after both.
+        f.refresh_survival();
         restore_events(f.world, save);
         // Before the window's log is up (a load at start): said on the console.
         for line in f.log.drain(..) {

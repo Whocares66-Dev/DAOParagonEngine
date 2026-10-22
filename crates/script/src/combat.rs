@@ -370,6 +370,7 @@ impl Functions<'_> {
             crate::properties::set(&rows, x, p, kind, value);
         }
         self.revived(o, was_dead);
+        self.party_health_edge(o, was_dead);
     }
 
     /// Adds to an object's property as `UpdateCreatureProperty` does.
@@ -380,6 +381,16 @@ impl Functions<'_> {
             crate::properties::update(&rows, x, p, kind, delta);
         }
         self.revived(o, was_dead);
+        self.party_health_edge(o, was_dead);
+    }
+
+    /// The health-change handler's (`0x006BC4B0`) recompute of the party's tracking after a death (0x006BC533) and a
+    /// revive (0x006BC5C5), only for a creature whose `IsInParty` byte (+0x504) is set (DAOLib dev/PARTY.md, 4d425e0;
+    /// COMBAT.md, "When 0x00631F30 runs"): [`crate::party::in_party`].
+    pub(crate) fn party_health_edge(&mut self, o: u32, was_dead: bool) {
+        if was_dead != self.world.creature_dead(o) && crate::party::in_party(self.world, o) {
+            self.refresh_survival();
+        }
     }
 
     /// A creature whose health went from 0 or less to above 0 has its death effects taken off: the
@@ -1172,16 +1183,18 @@ impl Functions<'_> {
                     return Ok(());
                 }
                 let row = id & 0xFFFF;
-                if let Some(o) = self.world.get_mut(o).filter(|o| o.kind == ObjectType::Creature) {
-                    let original = o.creature.original_appearance.get_or_insert(o.appearance);
+                if let Some(c) = self.world.get_mut(o).filter(|o| o.kind == ObjectType::Creature) {
+                    let original = c.creature.original_appearance.get_or_insert(c.appearance);
                     if as_original && id > 0 {
                         *original = row;
                     }
                     let original = *original;
-                    if id > 0 && row == o.appearance {
+                    if id > 0 && row == c.appearance {
                         return Ok(());
                     }
-                    o.appearance = if id == -1 { original } else { row };
+                    c.appearance = if id == -1 { original } else { row };
+                    // 0x006C1400 sets the animation player up again, which works the weapon style out (items.rs).
+                    self.appearance_changed(o);
                 }
             }
             388 => {

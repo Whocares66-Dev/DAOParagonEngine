@@ -271,6 +271,13 @@ impl Functions<'_> {
             } else {
                 v
             };
+            // SetCreatureGender (0x0065A470) and SetCreatureRacialType (0x0065A600) act only for a different value,
+            // and then rebuild the model through SetAppearance (0x006C1400), which recomputes the weapon style.
+            let appearance = matches!(command, 264 | 270)
+                && self.world.get(o).is_some_and(|x| {
+                    x.kind == ObjectType::Creature
+                        && x.state.get(key).copied().unwrap_or(i32::from(command == 264)) != v
+                });
             if let Some(x) = self.world.get_mut(o).filter(|o| fits(o)) {
                 x.state.insert(key, v);
                 // Leaving combat puts the attack target back to none (0x006ABBF0, DAOLib dev/ANIMATION.md).
@@ -283,6 +290,9 @@ impl Functions<'_> {
                 if command == 218 && x.kind == ObjectType::Creature {
                     x.state.insert(HEALTH_NO_REGEN, v);
                 }
+            }
+            if appearance {
+                self.appearance_changed(o);
             }
             return Ok(());
         }
@@ -363,11 +373,15 @@ impl Functions<'_> {
                 let o = m.pop_object()?;
                 let ability = m.pop_int()?;
                 m.pop_int()?;
-                if let Some(c) = self.world.get_mut(o) {
-                    c.abilities.insert(ability);
-                }
+                let added = self.world.get_mut(o).is_some_and(|c| c.abilities.insert(ability));
                 // Its passive on the creature's properties (properties.rs).
                 self.sync_passives(o);
+                // The command native 0x00669AB0 calls AddAbility (0x0071EAC0, at 0x00669BCB), which works the party's
+                // tracking out again (0x0071EB7F); it returns early for an ability already held (type 4 excepted) [I],
+                // so only an ability newly given refreshes.
+                if added {
+                    self.refresh_survival();
+                }
             }
             254 => {
                 // RemoveAbility (0x00669AB0, case 254; DAOLib dev/script_commands/stats.md): on a
@@ -385,6 +399,8 @@ impl Functions<'_> {
                 {
                     c.abilities.remove(&ability);
                     self.sync_passives(o);
+                    // 0x00669AB0 calls RemoveAbility (0x0071EF00, at 0x00669BA2), which works it out again (0x0071F002).
+                    self.refresh_survival();
                 }
             }
             401 => {

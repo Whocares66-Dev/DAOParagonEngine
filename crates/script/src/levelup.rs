@@ -189,8 +189,12 @@ fn plan_checked(f: &mut Functions<'_>, creature: u32, spend: &Spending) -> Resul
         } else {
             left.talent -= 1.0;
         }
-        if let Some(o) = f.world.get_mut(creature) {
-            o.abilities.insert(ability);
+        let added = f.world.get_mut(creature).is_some_and(|o| o.abilities.insert(ability));
+        // A level-up's pick reaches the command native 0x00669AB0, which calls AddAbility (0x0071EAC0, at 0x00669BCB);
+        // its call at 0x0071EB7F works the party's tracking out again. AddAbility returns early for an ability already
+        // held (type 4 excepted) [I], so there is no refresh then (DAOLib dev/COMBAT.md, "When 0x00631F30 runs", COMBAT.md:113, f437faf: a level-up refreshes only through the abilities it adds or removes).
+        if added {
+            f.refresh_survival();
         }
         steps.push((CHARGEN_ASSIGN_ABILITIES, vec![ability, 0]));
     }
@@ -221,8 +225,12 @@ fn plan_checked(f: &mut Functions<'_>, creature: u32, spend: &Spending) -> Resul
             ));
         }
         left.specialization -= 1.0;
-        if let Some(o) = f.world.get_mut(creature) {
-            o.abilities.insert(ability);
+        let added = f.world.get_mut(creature).is_some_and(|o| o.abilities.insert(ability));
+        // A level-up's pick reaches the command native 0x00669AB0, which calls AddAbility (0x0071EAC0, at 0x00669BCB);
+        // its call at 0x0071EB7F works the party's tracking out again. AddAbility returns early for an ability already
+        // held (type 4 excepted) [I], so there is no refresh then (DAOLib dev/COMBAT.md, "When 0x00631F30 runs", COMBAT.md:113, f437faf: a level-up refreshes only through the abilities it adds or removes).
+        if added {
+            f.refresh_survival();
         }
         steps.push((CHARGEN_ASSIGN_ABILITIES, vec![ability, 1]));
     }
