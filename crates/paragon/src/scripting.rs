@@ -187,6 +187,10 @@ pub fn event_now(
     Ok(log)
 }
 
+// Used by the remote commands paragon-agent puts over these two functions.
+#[allow(dead_code)]
+pub mod spending;
+
 /// A character made as the character creation screen makes one (DAOLib dev/CHARGEN.md, lib-agent-2's
 /// reading of GUICharGen): each choice an event run at once on the module, the module its creator
 /// and the hero object 0, in the screen's order: start, gender, race, class, background, voice,
@@ -4159,6 +4163,8 @@ pub struct Casting {
     target: u32,
     /// The ground target's place (the command's vector), the game's coordinates.
     point: Vec3,
+    /// The item an item ability is used from (the command's object 1, or found by its string's tag), else OBJECT_INVALID.
+    item: u32,
     row: paragon_script::AbilityRow,
     /// The distance between centres it is used from; none for the caster itself.
     reach: Option<f32>,
@@ -4211,6 +4217,8 @@ enum CastPhase {
 pub struct Projectile {
     caster: u32,
     ability: i32,
+    /// The item of an item ability (a grenade): carried to the impact.
+    item: u32,
     /// Its prj_base row.
     row: i32,
     /// The caster's hook it is held at (abi_base's Crust_ID; 0 the node Prop01).
@@ -4330,12 +4338,26 @@ impl Abilities<'_> {
             .unwrap_or(paragon_script::OBJECT_INVALID);
         let float = |i: usize| command.floats.get(i).copied().unwrap_or(0.0);
         let point = Vec3::new(float(0), float(1), float(2));
+        // The item an item ability is used from: the command's object 1, else found by its string 0's tag (CommandUseAbility's
+        // sAbilitySourceItemTag; the UseAbility step, 0x00743F50).
+        let given = command
+            .objects
+            .get(1)
+            .copied()
+            .unwrap_or(paragon_script::OBJECT_INVALID);
+        let tag = command.strings.first().cloned().unwrap_or_default();
         self.say(format!(
-            "{now:.2} s: object {object} begins command {USE_ABILITY} {:?} {:?}: ability {ability} at {target}",
-            command.ints, command.floats
+            "{now:.2} s: object {object} begins command {USE_ABILITY} {:?} {:?}: ability {ability} at {target}{}",
+            command.ints,
+            command.floats,
+            if tag.is_empty() {
+                String::new()
+            } else {
+                format!(" with item {tag:?}")
+            }
         ));
         let checked = self.with(|f| {
-            let mut row = paragon_script::can_use(f, object, ability)?;
+            let (mut row, item) = paragon_script::can_use_item(f, object, ability, &tag, given)?;
             // An archer's shot (Flags bit 0) flies the weapon's projectile, any other its own (0x006B71B8).
             row.projectile = paragon_script::ability_projectile(f, object, &row);
             // The engine's target test (0x00742E00) for a target given: a neutral one is no hostile ability's, and the
@@ -4359,9 +4381,9 @@ impl Abilities<'_> {
                     paragon_script::Flight::read(d, row.projectile),
                 )
             });
-            Ok((row, reach, loops, loop_anim, flight))
+            Ok((row, item, reach, loops, loop_anim, flight))
         });
-        let (row, reach, loops, loop_anim, flight) = match checked {
+        let (row, item, reach, loops, loop_anim, flight) = match checked {
             Ok(c) => c,
             Err(status) => {
                 self.world.0.complete(object, status);
@@ -4379,6 +4401,7 @@ impl Abilities<'_> {
             ability,
             target,
             point,
+            item,
             row,
             reach,
             melee,
@@ -4671,7 +4694,7 @@ impl Abilities<'_> {
         body.stand();
         body.face(there);
         let mana = current_of(&self.world.0, object, 8);
-        let pending = self.with(|f| paragon_script::ability_pending(f, object, ability, target, point));
+        let pending = self.with(|f| paragon_script::ability_pending(f, object, ability, target, state.item, point));
         if let Err(status) = pending {
             self.say(format!(
                 "{now:.2} s: object {object}: COMMAND_PENDING refuses ability {ability}"
@@ -4740,7 +4763,7 @@ impl Abilities<'_> {
         let now = self.now;
         let (ability, target, point) = (state.ability, state.target, state.point.to_array());
         let mana = current_of(&self.world.0, object, 8);
-        if let Err(status) = self.with(|f| paragon_script::cast_start(f, object, ability, target, point)) {
+        if let Err(status) = self.with(|f| paragon_script::cast_start(f, object, ability, target, state.item, point)) {
             self.end(object, &state, status, body);
             return (None, None);
         }
@@ -4867,7 +4890,7 @@ impl Abilities<'_> {
                     // A weapon-path projectile (an archer's talent): its arrow is spent as an attack's is.
                     paragon_script::shot_fired(f, object);
                 }
-                paragon_script::projectile_launched(f, object, ability, target, point)
+                paragon_script::projectile_launched(f, object, ability, target, state.item, point)
             });
             let from = body.at.translation;
             let distance = from.truncate().distance(to.truncate());
@@ -4879,6 +4902,7 @@ impl Abilities<'_> {
             return Some(Projectile {
                 caster: object,
                 ability,
+                item: state.item,
                 row: state.row.projectile,
                 crust: state.row.crust,
                 start: from + Vec3::Z * PROJECTILE_HEIGHT,
@@ -4892,7 +4916,15 @@ impl Abilities<'_> {
             });
         }
         let health = current_of(&self.world.0, target, 7);
-        paragon_script::cast_impact(&mut self.world.0, object, ability, target, to.to_array(), &[]);
+        paragon_script::cast_impact(
+            &mut self.world.0,
+            object,
+            ability,
+            target,
+            state.item,
+            to.to_array(),
+            &[],
+        );
         self.say(format!(
             "{now:.2} s: object {object}: ABILITY_CAST_IMPACT {ability} queued at {target} (health {health:?})"
         ));
@@ -5016,6 +5048,7 @@ fn use_abilities(
                 p.caster,
                 p.ability,
                 p.target,
+                p.item,
                 p.to.to_array(),
                 &[],
             );

@@ -29,6 +29,7 @@ mod functions;
 mod game;
 mod interface;
 mod items;
+mod levelup;
 mod loot;
 mod machine;
 mod melee_ring;
@@ -43,9 +44,9 @@ mod world;
 mod worldmap;
 
 pub use ability::{
-    ABILITY_CAST_IMPACT, ABILITY_CAST_START, ABILITY_CORE, AbilityRow, DISABLED, Flight, MAX_RANGE,
-    PROJECTILE_LAUNCHED, RESULT_SUCCESS, ability_pending, can_use, cast_impact, cast_start, conjure_seconds,
-    projectile_launched, target_valid, usable,
+    ABILITY_CAST_IMPACT, ABILITY_CAST_START, ABILITY_CORE, AbilityRow, DISABLED, Flight, ITEM_TYPE, MAX_RANGE,
+    PROJECTILE_LAUNCHED, RESULT_SUCCESS, ability_pending, can_use, can_use_item, cast_impact, cast_start, check_use,
+    check_use_why, conjure_seconds, item_for_use, projectile_launched, target_valid, usable, use_item,
 };
 pub use attack::{
     ATTACK_IMPACT, AttackRecord, COMMAND_PENDING, DEFAULT_PER_SPACE, Hand, MELEE_REACH, RESULT_DEATHBLOW, RESULT_MISS,
@@ -84,6 +85,11 @@ pub use interface::{Interface, SoundRequest};
 pub use items::{
     Holding, ItemData, ItemProps, ItemTemplate, SavedItem, TemplateItem, TemplateItems, destroy_item, equip_item,
     give_placeable_items, give_template_items, make_ammo, restore_item, shot_fired, switch_weapon_set, unequip_item,
+};
+pub use levelup::{
+    ATTRIBUTE_POINTS, ATTRIBUTES, CHARGEN_ASSIGN_ABILITIES, CHARGEN_ASSIGN_ATTRIBUTES, CHARGEN_END, Points,
+    SKILL_POINTS, SPECIALIZATION_POINTS, Spending, Step, TALENT_POINTS, plan as plan_level_up,
+    points as level_up_points,
 };
 pub use loot::{
     BACKPACK_MAX, Loot, acquire_all_items, acquire_item, close_container, container_acquire_item, create_items_in,

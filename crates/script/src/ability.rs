@@ -208,6 +208,18 @@ pub fn can_use(f: &Functions<'_>, caster: u32, ability: i32) -> Result<AbilityRo
     usable(f.world, f.data, caster, ability)
 }
 
+/// `can_use` for a use that carries an item (`CommandUseAbility`'s string and object 1): the row and the item an item ability
+/// is used from (`OBJECT_INVALID` for any other type). See [`check_use`].
+pub fn can_use_item(
+    f: &Functions<'_>,
+    caster: u32,
+    ability: i32,
+    tag: &str,
+    given: u32,
+) -> Result<(AbilityRow, u32), i32> {
+    check_use(f.world, f.data, caster, ability, tag, given)
+}
+
 /// The `EFFECT_FLAG_DISABLE_*` bit that stops abilities of a type (1 talent, 2 spell, 3 skill, 4 item).
 fn disabled_mask(ability_type: i32) -> i32 {
     use crate::effects::{FLAG_DISABLE_ITEMS, FLAG_DISABLE_SKILLS, FLAG_DISABLE_SPELLS, FLAG_DISABLE_TALENTS};
@@ -220,46 +232,167 @@ fn disabled_mask(ability_type: i32) -> i32 {
     }
 }
 
+/// The item an item ability is used from (the UseAbility step, `0x00743F50`: "object 1, or found by the string 0's tag
+/// through `0x006A6400`", which looks in the user's inventory by ability and tag; DAOLib dev/ABILITIES.md and
+/// script_commands/inventory.md). `given` is the command's object 1 (an item that exists and is the caster's: in its
+/// pack, which a party member shares, or worn); else the first item of the caster's backpack and then its worn ones that
+/// carries `ability` and, where `tag` is not empty, that tag (case-blind, as tags compare).
+pub fn item_for_use(world: &World, caster: u32, ability: i32, tag: &str, given: u32) -> Option<u32> {
+    let of = |item: u32| world.get(item).and_then(|o| o.item.as_ref());
+    let mine = |item: u32| of(item).is_some_and(|i| i.owner == world.pack_of(caster) || i.owner == caster);
+    if given != OBJECT_INVALID {
+        return mine(given).then_some(given);
+    }
+    let worn = world.get(caster).into_iter().flat_map(|o| o.equipped.values().copied());
+    world.backpack(caster).iter().copied().chain(worn).find(|&item| {
+        of(item).is_some_and(|i| i.ability == ability)
+            && (tag.is_empty() || world.get(item).is_some_and(|o| o.tag.eq_ignore_ascii_case(tag)))
+    })
+}
+
 /// `can_use` over the world and the data tables alone: the one rule, asked by the command's checks and by the interface
-/// (the quickbar's disabled overlay) alike.
+/// (the quickbar's disabled overlay) alike. An item ability is asked as of the first item that carries it.
 pub fn usable(
     world: &World,
     data: Option<&dyn crate::game::Data>,
     caster: u32,
     ability: i32,
 ) -> Result<AbilityRow, i32> {
+    check_use(world, data, caster, ability, "", OBJECT_INVALID).map(|(row, _)| row)
+}
+
+/// The checks of one use, with the item it carries (`tag`, the command's string 0, and `given`, its object 1): the
+/// caster alive; the row read; for an item ability (type 4) an item found ([`item_for_use`]) with some of its stack left
+/// (`Ability_CostCheck` reads `GetItemStackSize(oItem) > 0`; the exe also checks the charges of a controlled member's
+/// item, `0x006A9600`), where any other type needs the ability had; the disabled flags; the cooldown (an item ability's
+/// is kept under the item's tag, `Ability_SetCooldown`); and the mana or stamina. Ok is the row and the item
+/// (`OBJECT_INVALID` where the ability is not an item's).
+pub fn check_use(
+    world: &World,
+    data: Option<&dyn crate::game::Data>,
+    caster: u32,
+    ability: i32,
+    tag: &str,
+    given: u32,
+) -> Result<(AbilityRow, u32), i32> {
+    check_use_why(world, data, caster, ability, tag, given).map_err(|(status, _)| status)
+}
+
+/// [`check_use`] with the reason of a refusal in words, for a caller that answers a person (the remote control).
+pub fn check_use_why(
+    world: &World,
+    data: Option<&dyn crate::game::Data>,
+    caster: u32,
+    ability: i32,
+    tag: &str,
+    given: u32,
+) -> Result<(AbilityRow, u32), (i32, String)> {
+    let no = |status: i32, why: &str| (status, why.to_owned());
     let o = world
         .get(caster)
         .filter(|_| !world.creature_dead(caster))
-        .ok_or(FAILED)?;
-    let row = data.and_then(|d| AbilityRow::read(d, ability)).ok_or(FAILED)?;
-    if !o.abilities.contains(&ability) {
-        return Err(FAILED);
+        .ok_or_else(|| no(FAILED, "the caster is gone or dead"))?;
+    let row = data
+        .and_then(|d| AbilityRow::read(d, ability))
+        .ok_or_else(|| no(FAILED, "the ability has no readable row in abi_base"))?;
+    let mut item = OBJECT_INVALID;
+    let mut item_tag = String::new();
+    if row.ability_type == ITEM_TYPE {
+        item = item_for_use(world, caster, ability, tag, given)
+            .ok_or_else(|| no(FAILED, "no item of that ability (and tag) in the caster's inventory"))?;
+        if world
+            .get(item)
+            .and_then(|o| o.item.as_ref())
+            .is_none_or(|i| i.stack < 1)
+        {
+            return Err(no(FAILED, "the item has no stack left"));
+        }
+        item_tag = world.get(item).map(|o| o.tag.to_ascii_lowercase()).unwrap_or_default();
+    } else if !o.abilities.contains(&ability) {
+        return Err(no(FAILED, "the caster does not have the ability"));
     }
     // The use's sub-action 7 fails -8 where the caster's disabled flags (`0x00A64740`, its effects' `Flags`) meet the
     // ability's type: talents, spells, skills and items each have a bit (the scripts' AI reads the same,
     // `_AI_IsCommandValid`; which mask the command carries in the exe is inferred from them). A paralysed, stunned or
     // slept creature uses none, whoever orders it.
     if crate::effects::effects_flags(world, caster) & disabled_mask(row.ability_type) != 0 {
-        return Err(DISABLED);
+        return Err(no(DISABLED, "an effect on the caster disables abilities of this type"));
     }
     let now = world.now;
-    let cooling = o
+    let left = o
         .creature
         .cooldowns
         .iter()
-        .any(|((a, _), end)| *a == ability && *end > now);
-    if cooling {
-        return Err(FAILED);
+        .filter(|((a, t), end)| *a == ability && **end > now && (item == OBJECT_INVALID || *t == item_tag))
+        .map(|(_, end)| end - now)
+        .fold(0.0, f64::max);
+    if left > 0.0 {
+        return Err((FAILED, format!("on cooldown, {left:.1} s left")));
     }
-    // Its mana or stamina as the engine answers it (properties.rs), with the rows read so far.
+    // Its mana or stamina as the engine answers it (properties.rs), with the rows read so far. An item ability costs
+    // none: the item is what is spent.
     let rows = world.property_rows.clone().unwrap_or_default();
     let mana = crate::properties::get(&rows, o, crate::combat::MANA_STAMINA, crate::combat::CURRENT);
-    if row.cost > mana {
-        return Err(FAILED);
+    if item == OBJECT_INVALID && row.cost > mana {
+        return Err((FAILED, format!("costs {} and the caster has {mana}", row.cost)));
     }
-    Ok(row)
+    Ok((row, item))
 }
+
+/// One use of an item, ordered as the quickbar's click or the remote control does: the item's ability (`ability`, or
+/// where `None` the item's own, `GetItemAbilityId`) on `target` (the caster itself where `None`), as a
+/// `CommandUseAbility` carrying the item (object 1 and its tag), put in place of what the caster was doing. Err is the
+/// reason in words when the use is refused at once (the item not the caster's, with no ability, no stack, a cooldown,
+/// a disabling effect, a target the ability does not take); the scripts' own refusals (COMMAND_PENDING) come later, as
+/// the command's status. Ok is the ability used.
+pub fn use_item(
+    world: &mut World,
+    data: Option<&dyn crate::game::Data>,
+    caster: u32,
+    item: u32,
+    target: Option<u32>,
+    ability: Option<i32>,
+) -> Result<i32, String> {
+    let tag = {
+        let o = world
+            .get(item)
+            .filter(|o| o.item.is_some())
+            .ok_or("that object is not an item")?;
+        o.tag.clone()
+    };
+    let own = world.get(item).and_then(|o| o.item.as_ref()).map_or(-1, |i| i.ability);
+    let ability = ability.unwrap_or(own);
+    if ability <= 0 {
+        return Err("the item has no ability".into());
+    }
+    if item_for_use(world, caster, ability, "", item).is_none() {
+        return Err("the item is not in the caster's inventory".into());
+    }
+    let (row, _) = check_use_why(world, data, caster, ability, &tag, item).map_err(|(_, why)| why)?;
+    let target = target.unwrap_or(caster);
+    if !target_valid(world, caster, target, row.target_type) {
+        return Err(format!(
+            "the target is not valid for the ability (its TargetType is {})",
+            row.target_type
+        ));
+    }
+    world.clear_all_commands(caster);
+    world.add_command(
+        caster,
+        crate::commands::CommandData {
+            kind: USE_ABILITY,
+            ints: vec![ability],
+            floats: vec![0.0, 0.0, 0.0, -1.0],
+            objects: vec![target, item],
+            strings: vec![tag],
+            ..crate::commands::CommandData::default()
+        },
+    );
+    Ok(ability)
+}
+
+/// abi_base's `AbilityType` of an item ability (`ABILITY_TYPE_ITEM`).
+pub const ITEM_TYPE: i32 = 4;
 
 /// An ability's `TargetType` bits (ABI_base; the scripts' `TARGET_TYPE_*`): the engine's target test reads them.
 pub const TARGET_SELF: i32 = 0x01;
@@ -318,7 +451,7 @@ fn location_of(world: &World, caster: u32, target: u32, point: [f32; 3]) -> Loca
 
 /// Sub-action 50 for an ability (`0x007A83F0`): `EVENT_TYPE_COMMAND_PENDING` run at once on the
 /// caster's own script, creator the caster; int 0 the command's type (25) and 1 the ability;
-/// objects the caster, the target and the item (Paragon's abilities have none: OBJECT_INVALID);
+/// objects the caster, the target and the item (OBJECT_INVALID for any ability but an item's);
 /// location 0 the target's position or the ground point. The answer `SetCommandResult` left is
 /// read back: anything but `COMMAND_RESULT_SUCCESS` (1) fails the command, with −1 (the engine's
 /// step returns −1 whatever the scripts' failure).
@@ -327,6 +460,7 @@ pub fn ability_pending(
     caster: u32,
     ability: i32,
     target: u32,
+    item: u32,
     point: [f32; 3],
 ) -> Result<(), i32> {
     let location = location_of(f.world, caster, target, point);
@@ -338,7 +472,7 @@ pub fn ability_pending(
     e.creator = caster;
     e.target = caster;
     e.ints = vec![USE_ABILITY, ability];
-    e.objects = vec![caster, target, OBJECT_INVALID];
+    e.objects = vec![caster, target, item];
     e.locations = vec![location];
     if let Err(error) = f.run_on_object(caster, e) {
         f.log
@@ -355,7 +489,14 @@ pub fn ability_pending(
 /// kept yet); else `EVENT_TYPE_ABILITY_CAST_START` run at once with the script `ability_core`,
 /// creator and object 0 the caster, object 1 the item (none), object 2 the target, int 0 the
 /// ability, location 0 the target's place or the point. `ability_core` takes the cost here.
-pub fn cast_start(f: &mut Functions<'_>, caster: u32, ability: i32, target: u32, point: [f32; 3]) -> Result<(), i32> {
+pub fn cast_start(
+    f: &mut Functions<'_>,
+    caster: u32,
+    ability: i32,
+    target: u32,
+    item: u32,
+    point: [f32; 3],
+) -> Result<(), i32> {
     if f.world.get(caster).is_none() || f.world.creature_dead(caster) {
         return Err(FAILED);
     }
@@ -371,7 +512,7 @@ pub fn cast_start(f: &mut Functions<'_>, caster: u32, ability: i32, target: u32,
     e.creator = caster;
     e.target = caster;
     e.ints = vec![ability];
-    e.objects = vec![caster, OBJECT_INVALID, target];
+    e.objects = vec![caster, item, target];
     e.locations = vec![location_of(f.world, caster, target, point)];
     if let Err(error) = f.handle_event(caster, e, ABILITY_CORE) {
         f.log
@@ -384,16 +525,15 @@ pub fn cast_start(f: &mut Functions<'_>, caster: u32, ability: i32, target: u32,
 /// LAUNCHED` run at once on the caster with `ability_core`, object 0 the caster, int 0 the ability,
 /// location 0 the projectile's target point (inferred). `ability_core` sets a projectile ability's
 /// cooldown here.
-pub fn projectile_launched(f: &mut Functions<'_>, caster: u32, ability: i32, target: u32, point: [f32; 3]) {
+pub fn projectile_launched(f: &mut Functions<'_>, caster: u32, ability: i32, target: u32, item: u32, point: [f32; 3]) {
     let mut e = EventData::new(PROJECTILE_LAUNCHED);
     e.creator = caster;
     e.target = caster;
     e.ints = vec![ability];
     // ability_core reads this event's object 1 as the target and object 2 as the item (its non-impact
-    // layout, ability_core.nss:50): an item here would be the cooldown's tag (`Ability_SetCooldown`),
-    // and a cooldown kept under the target's tag is one the AI's `GetRemainingCooldown(self, ability)`
-    // never sees. A spell has no item.
-    e.objects = vec![caster, target, OBJECT_INVALID];
+    // layout, ability_core.nss:50): the item is the cooldown's tag (`Ability_SetCooldown`) and a spell has none, so a
+    // cooldown is never kept under the target's tag, which the AI's `GetRemainingCooldown(self, ability)` never sees.
+    e.objects = vec![caster, target, item];
     e.locations = vec![location_of(f.world, caster, target, point)];
     if let Err(error) = f.handle_event(caster, e, ABILITY_CORE) {
         f.log
@@ -408,7 +548,15 @@ pub fn projectile_launched(f: &mut Functions<'_>, caster: u32, ability: i32, tar
 /// ability (also read as the legacy "resistance"), 1 the combat result (the cast record's +8, as
 /// `SetAbilityResult` set it), 2 the impact's count (0, the first), 3 the hand (0, the main);
 /// location 0 the impact's place (the projectile's position, or the target's, or the point).
-pub fn cast_impact(world: &mut World, caster: u32, ability: i32, target: u32, point: [f32; 3], more: &[u32]) {
+pub fn cast_impact(
+    world: &mut World,
+    caster: u32,
+    ability: i32,
+    target: u32,
+    item: u32,
+    point: [f32; 3],
+    more: &[u32],
+) {
     let mut e = EventData::new(ABILITY_CAST_IMPACT);
     e.creator = caster;
     e.target = target;
@@ -420,7 +568,7 @@ pub fn cast_impact(world: &mut World, caster: u32, ability: i32, target: u32, po
         .and_then(|o| o.creature.cast)
         .map_or(0, |c| c.resistance);
     e.ints = vec![ability, result, 0, 0];
-    e.objects = vec![caster, OBJECT_INVALID, target];
+    e.objects = vec![caster, item, target];
     e.objects.extend_from_slice(more);
     e.locations = vec![Location {
         area: world.get(caster).map_or(OBJECT_INVALID, |o| o.area),
@@ -707,7 +855,10 @@ mod tests {
         let mut f = Functions::new(&mut world);
         f.scripts = Some(&mut scripts);
         f.data = Some(&Rows);
-        assert_eq!(ability_pending(&mut f, caster, ARCANE_BOLT, target, [0.0; 3]), Ok(()));
+        assert_eq!(
+            ability_pending(&mut f, caster, ARCANE_BOLT, target, OBJECT_INVALID, [0.0; 3]),
+            Ok(())
+        );
         assert_eq!(ints(&world, caster)[..2], [USE_ABILITY, ARCANE_BOLT]);
         assert_eq!(objects(&world, caster), [caster, target, OBJECT_INVALID]);
         // A refusal (COMMAND_RESULT_FAILED_NO_RESOURCES, -5 say) fails the command with -1.
@@ -715,7 +866,7 @@ mod tests {
         let mut f = Functions::new(&mut world);
         f.scripts = Some(&mut scripts);
         assert_eq!(
-            ability_pending(&mut f, caster, ARCANE_BOLT, target, [0.0; 3]),
+            ability_pending(&mut f, caster, ARCANE_BOLT, target, OBJECT_INVALID, [0.0; 3]),
             Err(FAILED)
         );
     }
@@ -726,7 +877,10 @@ mod tests {
         let mut f = Functions::new(&mut world);
         f.scripts = Some(&mut scripts);
         f.data = Some(&Rows);
-        assert_eq!(cast_start(&mut f, caster, ARCANE_BOLT, target, [0.0; 3]), Ok(()));
+        assert_eq!(
+            cast_start(&mut f, caster, ARCANE_BOLT, target, OBJECT_INVALID, [0.0; 3]),
+            Ok(())
+        );
         // ability_core, not mage_core, ran it, as the caster: object 2 the target.
         assert_eq!(ints(&world, caster)[0], ARCANE_BOLT);
         assert_eq!(objects(&world, caster), [caster, OBJECT_INVALID, target]);
@@ -734,7 +888,7 @@ mod tests {
         f.scripts = Some(&mut scripts);
         f.data = Some(&Rows);
         f.world.get_mut(caster).unwrap().locals.ints.clear();
-        projectile_launched(&mut f, caster, ARCANE_BOLT, target, [0.0; 3]);
+        projectile_launched(&mut f, caster, ARCANE_BOLT, target, OBJECT_INVALID, [0.0; 3]);
         assert_eq!(ints(&world, caster)[0], ARCANE_BOLT);
         // Object 1 the target, object 2 (the item the cooldown is tagged with) none.
         assert_eq!(objects(&world, caster), [caster, target, OBJECT_INVALID]);
@@ -743,14 +897,25 @@ mod tests {
         let mut f = Functions::new(&mut world);
         f.scripts = Some(&mut scripts);
         f.data = Some(&Rows);
-        assert_eq!(cast_start(&mut f, caster, ARCANE_BOLT, target, [0.0; 3]), Err(FAILED));
+        assert_eq!(
+            cast_start(&mut f, caster, ARCANE_BOLT, target, OBJECT_INVALID, [0.0; 3]),
+            Err(FAILED)
+        );
     }
 
     #[test]
     fn impact_queued_to_the_caster_on_ability_core() {
         let (mut world, mut scripts, caster, target) = scene(RESULT_SUCCESS);
         world.now = 2.0;
-        cast_impact(&mut world, caster, ARCANE_BOLT, target, [10.0, 0.0, 0.0], &[]);
+        cast_impact(
+            &mut world,
+            caster,
+            ARCANE_BOLT,
+            target,
+            OBJECT_INVALID,
+            [10.0, 0.0, 0.0],
+            &[],
+        );
         let (to, q) = world.next_due_to().unwrap();
         assert_eq!(to, caster);
         assert_eq!(q.script.as_deref(), Some(ABILITY_CORE));
@@ -760,7 +925,15 @@ mod tests {
         assert_eq!(q.event.objects, [caster, OBJECT_INVALID, target]);
         assert_eq!(q.event.locations[0].position, [10.0, 0.0, 0.0]);
         // Delivered by the dispatcher to ability_core as the caster.
-        cast_impact(&mut world, caster, ARCANE_BOLT, target, [10.0, 0.0, 0.0], &[]);
+        cast_impact(
+            &mut world,
+            caster,
+            ARCANE_BOLT,
+            target,
+            OBJECT_INVALID,
+            [10.0, 0.0, 0.0],
+            &[],
+        );
         let done = crate::events::dispatch(&mut world, &mut scripts, Some(&Rows));
         assert_eq!(done.ran.len(), 1);
         assert_eq!(done.ran[0].0, ABILITY_CORE);
@@ -829,5 +1002,214 @@ mod target_tests {
         assert!(target_valid(&world, hero, corpse, TARGET_BODY));
         assert!(target_valid(&world, hero, plc, TARGET_PLACEABLE));
         assert!(!target_valid(&world, hero, plc, TARGET_HOSTILE));
+    }
+}
+
+#[cfg(test)]
+mod item_tests {
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::events::Scripts;
+    use crate::items::ItemData;
+    use crate::machine::{Op, Script};
+    use crate::value::Value;
+    use crate::world::ObjectType;
+
+    /// A health poultice's ability: any item ability's row will do.
+    const POULTICE: i32 = 300_001;
+
+    /// An item ability's row: type 4, targets itself or a friend, no range, and a cost that would stop a creature with
+    /// no mana were it charged (an item's is the item).
+    struct ItemRows;
+
+    impl Data for ItemRows {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            match (table, column, row) {
+                (TABLE_ABILITIES, "AbilityType", POULTICE) => Some(ITEM_TYPE),
+                (TABLE_ABILITIES, "TargetType", POULTICE) => Some(TARGET_SELF | TARGET_FRIENDLY),
+                (TABLE_ABILITIES, "Range", POULTICE) => Some(0),
+                _ => None,
+            }
+        }
+        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+            matches!((table, column, row), (TABLE_ABILITIES, "Cost", POULTICE)).then_some(99.0)
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    struct Table(HashMap<String, Arc<Script>>);
+
+    impl Scripts for Table {
+        fn load(&mut self, name: &str) -> Option<Arc<Script>> {
+            self.0.get(name).cloned()
+        }
+    }
+
+    /// A creature with `stack` poultices in its pack (an item tagged "gen_im_cns_pot_hlt_01"), and the item.
+    fn scene(stack: i32) -> (World, u32, u32) {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let hero = world.add(ObjectType::Creature, "hero", "hero", area, [0.0; 3]);
+        let item = world.add(
+            ObjectType::Item,
+            "gen_im_cns_pot_hlt_01",
+            "poultice",
+            OBJECT_INVALID,
+            [0.0; 3],
+        );
+        world.get_mut(item).unwrap().item = Some(ItemData {
+            base_item: 1,
+            material: 0,
+            material_progress: 0,
+            stack,
+            owner: hero,
+            droppable: true,
+            stealable: false,
+            indestructible: false,
+            irremovable: false,
+            plot: false,
+            unique: false,
+            damaged: false,
+            made: false,
+            heraldry: 0,
+            value: 0,
+            ability: POULTICE,
+            applied: Vec::new(),
+            pending_effects: Vec::new(),
+            props: Default::default(),
+        });
+        world.get_mut(hero).unwrap().inventory.push(item);
+        (world, hero, item)
+    }
+
+    #[test]
+    fn an_item_ability_is_used_from_the_item_found_by_tag_or_given() {
+        let (mut world, hero, item) = scene(3);
+        assert_eq!(item_for_use(&world, hero, POULTICE, "", OBJECT_INVALID), Some(item));
+        assert_eq!(
+            item_for_use(&world, hero, POULTICE, "GEN_IM_CNS_POT_HLT_01", OBJECT_INVALID),
+            Some(item)
+        );
+        assert_eq!(item_for_use(&world, hero, POULTICE, "other", OBJECT_INVALID), None);
+        assert_eq!(item_for_use(&world, hero, POULTICE + 1, "", OBJECT_INVALID), None);
+        assert_eq!(item_for_use(&world, hero, POULTICE, "", item), Some(item));
+        // Another creature's item is not the caster's.
+        let other = world.add(ObjectType::Creature, "other", "other", world.module(), [0.0; 3]);
+        assert_eq!(item_for_use(&world, other, POULTICE, "", item), None);
+        assert_eq!(item_for_use(&world, other, POULTICE, "", OBJECT_INVALID), None);
+    }
+
+    #[test]
+    fn an_item_ability_needs_its_item_and_a_stack_not_the_ability_nor_mana() {
+        let (mut world, hero, item) = scene(3);
+        // The creature does not have the ability, and has no mana for a cost of 99: the item is what it uses.
+        assert!(!world.get(hero).unwrap().abilities.contains(&POULTICE));
+        let (row, found) = check_use(&world, Some(&ItemRows), hero, POULTICE, "", OBJECT_INVALID).unwrap();
+        assert_eq!((row.ability_type, found), (ITEM_TYPE, item));
+        assert!(usable(&world, Some(&ItemRows), hero, POULTICE).is_ok());
+        // None left of the stack: refused.
+        world.get_mut(item).unwrap().item.as_mut().unwrap().stack = 0;
+        assert_eq!(usable(&world, Some(&ItemRows), hero, POULTICE), Err(FAILED));
+        // No item at all: refused, and said so.
+        world.get_mut(hero).unwrap().inventory.retain(|i| *i != item);
+        let why = check_use_why(&world, Some(&ItemRows), hero, POULTICE, "", OBJECT_INVALID).unwrap_err();
+        assert!(why.1.contains("no item"), "{}", why.1);
+    }
+
+    #[test]
+    fn an_item_abilitys_cooldown_is_the_items_tag() {
+        let (mut world, hero, _) = scene(2);
+        world.now = 10.0;
+        let o = world.get_mut(hero).unwrap();
+        // Cooling under another tag: this poultice is free. Under its own: not.
+        o.creature.cooldowns.insert((POULTICE, "other_potion".into()), 40.0);
+        assert!(check_use(&world, Some(&ItemRows), hero, POULTICE, "", OBJECT_INVALID).is_ok());
+        let o = world.get_mut(hero).unwrap();
+        o.creature
+            .cooldowns
+            .insert((POULTICE, "gen_im_cns_pot_hlt_01".into()), 40.0);
+        let why = check_use_why(&world, Some(&ItemRows), hero, POULTICE, "", OBJECT_INVALID).unwrap_err();
+        assert!(why.1.contains("cooldown"), "{}", why.1);
+        world.now = 41.0;
+        assert!(check_use(&world, Some(&ItemRows), hero, POULTICE, "", OBJECT_INVALID).is_ok());
+    }
+
+    /// ability_core as a recorder of the event objects (the layout it reads: 1 the item at the start and the impact, the
+    /// target 2; at the pending and the launch 1 the target and 2 the item).
+    #[test]
+    fn the_events_carry_the_item() {
+        let (mut world, hero, item) = scene(2);
+        let mut ops = Vec::new();
+        for i in 0..3 {
+            ops.push(Op::Const(Value::Int(i)));
+            ops.push(Op::Action { command: 108, args: 0 });
+            ops.push(Op::Action { command: 117, args: 2 });
+            ops.push(Op::Const(Value::String(format!("o{i}").into())));
+            ops.push(Op::Const(Value::Object(0)));
+            ops.push(Op::Action { command: 73, args: 3 });
+        }
+        ops.push(Op::Retn);
+        let mut scripts = Table(HashMap::from([(
+            ABILITY_CORE.to_owned(),
+            Arc::new(Script::assemble(ABILITY_CORE, ops)),
+        )]));
+        let objects = |world: &World| -> Vec<u32> {
+            (0..3)
+                .map(|i| {
+                    world
+                        .get(hero)
+                        .unwrap()
+                        .locals
+                        .objects
+                        .get(&format!("o{i}"))
+                        .copied()
+                        .unwrap_or(0)
+                })
+                .collect()
+        };
+        let mut f = Functions::new(&mut world);
+        f.scripts = Some(&mut scripts);
+        f.data = Some(&ItemRows);
+        assert_eq!(cast_start(&mut f, hero, POULTICE, hero, item, [0.0; 3]), Ok(()));
+        assert_eq!(objects(&world), [hero, item, hero]);
+        let mut f = Functions::new(&mut world);
+        f.scripts = Some(&mut scripts);
+        f.data = Some(&ItemRows);
+        projectile_launched(&mut f, hero, POULTICE, hero, item, [0.0; 3]);
+        assert_eq!(objects(&world), [hero, hero, item]);
+        world.now = 1.0;
+        cast_impact(&mut world, hero, POULTICE, hero, item, [0.0; 3], &[]);
+        let (_, q) = world.next_due_to().unwrap();
+        assert_eq!(q.event.objects, [hero, item, hero]);
+    }
+
+    #[test]
+    fn use_item_orders_the_use_or_says_why_not() {
+        let (mut world, hero, item) = scene(2);
+        // The ability is the item's, the target the user.
+        assert_eq!(
+            use_item(&mut world, Some(&ItemRows), hero, item, None, None),
+            Ok(POULTICE)
+        );
+        let cmd = world.get(hero).unwrap().commands.front().cloned().expect("a command");
+        assert_eq!(cmd.kind, USE_ABILITY);
+        assert_eq!(cmd.ints, [POULTICE]);
+        assert_eq!(cmd.objects, [hero, item]);
+        assert_eq!(cmd.strings, ["gen_im_cns_pot_hlt_01"]);
+        // Not an item; an item of nobody's here; an item with no ability.
+        let why = use_item(&mut world, Some(&ItemRows), hero, hero, None, None).unwrap_err();
+        assert!(why.contains("not an item"), "{why}");
+        let other = world.add(ObjectType::Creature, "other", "other", world.module(), [0.0; 3]);
+        let why = use_item(&mut world, Some(&ItemRows), other, item, None, None).unwrap_err();
+        assert!(why.contains("not in the caster's inventory"), "{why}");
+        world.get_mut(item).unwrap().item.as_mut().unwrap().ability = -1;
+        let why = use_item(&mut world, Some(&ItemRows), hero, item, None, None).unwrap_err();
+        assert!(why.contains("no ability"), "{why}");
+        // An ability given is checked as any.
+        assert!(use_item(&mut world, Some(&ItemRows), hero, item, None, Some(POULTICE)).is_ok());
     }
 }

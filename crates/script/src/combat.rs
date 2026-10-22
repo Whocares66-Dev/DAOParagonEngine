@@ -2046,7 +2046,7 @@ pub(crate) mod tests {
                 projectile_target: 1
             })
         );
-        crate::ability::cast_impact(&mut w, c, 10500, c, [0.0; 3], &[]);
+        crate::ability::cast_impact(&mut w, c, 10500, c, OBJECT_INVALID, [0.0; 3], &[]);
         let (_, q) = w.next_due_to().unwrap();
         assert_eq!(q.event.ints, [10500, 3, 0, 0]);
     }
