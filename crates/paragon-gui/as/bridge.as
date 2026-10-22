@@ -91,6 +91,19 @@ Mouse.LEFT = 0;
 Mouse.RIGHT = 1;
 Mouse.MIDDLE = 2;
 
+// Scaleform's text fields have no `restrict`: the exe's GFx names every other TextField property (maxChars, condenseWhite,
+// caretIndex, ...) and not that one, so a movie's `restrict = "^ /t"` (creation's name field, the popups' and the screenshots'
+// text) is a plain member there, and the engine's own filter (FilterKeyboardInput) is what refuses characters. Flash's, and
+// Ruffle's, refuses a lower-case t and puts the upper case in its place (a name typed "Tester" came out "TesTer", #165): the
+// property is made a plain member, as in the game.
+TextField.prototype.addProperty("restrict", function()
+{
+   return this.__daoRestrict;
+}, function(v)
+{
+   this.__daoRestrict = v;
+});
+
 // Whether a clip takes the mouse: it has a handler of its own.
 _global.daoHandles = function(mc)
 {

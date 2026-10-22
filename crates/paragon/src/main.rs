@@ -35,6 +35,8 @@ mod ground;
 #[cfg(feature = "gui")]
 mod gui;
 #[cfg(feature = "gui")]
+mod gui_appearance;
+#[cfg(feature = "gui")]
 mod gui_approval;
 #[cfg(feature = "gui")]
 mod gui_chanters;

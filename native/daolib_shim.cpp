@@ -34,6 +34,7 @@
 #include "dao/core/Gff3.h"
 #include "dao/core/M2da.h"
 #include "dao/core/Morph.h"
+#include "dao/core/MorphConfig.h"
 #include "dao/core/Ncs.h"
 #include "dao/core/Gff4.h"
 #include "dao/core/HeadPreset.h"
@@ -729,6 +730,11 @@ struct dl_morph
         std::vector<std::string> texture_names, textures, vector_names, float_names;
     };
     std::vector<Strings> strings;
+};
+
+struct dl_morph_config
+{
+    core::preset::Config config;
 };
 
 struct dl_image
@@ -4102,6 +4108,52 @@ extern "C"
     void dl_morph_free(dl_morph *morph)
     {
         delete morph;
+    }
+
+    dl_morph_config *dl_morph_config_parse(const uint8_t *data, size_t len)
+    {
+        return Guard([&]() -> dl_morph_config * {
+            auto out = std::make_unique<dl_morph_config>();
+            out->config = core::preset::ReadMorphConfig(std::string_view(reinterpret_cast<const char *>(data), len));
+            if (out->config.lists.empty())
+            {
+                Fail("no <morph_config> in the text");
+                return nullptr;
+            }
+            return out.release();
+        });
+    }
+
+    void dl_morph_config_free(dl_morph_config *config)
+    {
+        delete config;
+    }
+
+    int64_t dl_morph_config_entry(const dl_morph_config *config, const char *kind, int32_t race_gender, uint32_t at,
+                                  char *name, size_t capacity)
+    {
+        return Guard([&]() -> int64_t {
+            const std::string_view wanted(kind);
+            const auto *list = config->config.Find(wanted);
+            if (!list && race_gender >= 0 && race_gender <= 5)
+                list = config->config.Find(wanted, static_cast<core::preset::RaceGender>(race_gender));
+            if (!list)
+                return -1;
+            std::vector<std::string> names;
+            if (wanted == "hairs")
+                for (const auto &choice : core::preset::HairChoices(*list))
+                    names.push_back(choice.name);
+            else
+                for (const auto &resource : list->resources)
+                    names.push_back(resource.name);
+            if (at < names.size() && capacity)
+            {
+                const auto k = std::min(names[at].size(), capacity - 1);
+                std::memcpy(name, names[at].data(), k);
+                name[k] = '\0';
+            }
+            return static_cast<int64_t>(names.size());
+        });
     }
 
     uint32_t dl_morph_tint_count(const dl_morph *morph)

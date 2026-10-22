@@ -490,6 +490,8 @@ pub struct Tree {
     pub movie_playing: bool,
     /// The paperdoll of character creation (`Paperdoll.*`).
     pub paperdoll: PaperdollView,
+    /// Character creation's appearance page: its slider groups and sliders (`GUICharGen.AppearanceSlider*`).
+    pub appearance: crate::gui_appearance::AppearanceView,
     /// What character creation has chosen so far (`CharGenCreature.*`).
     pub chargen_race: i32,
     pub chargen_class: i32,
@@ -996,12 +998,21 @@ impl Tree {
                 ["CameraMode"] => Some(self.paperdoll.camera_mode.to_string()),
                 ["PaperCreature", "Portrait"] => self.paperdoll.portrait.clone(),
                 ["PaperCreature", "PortraitProperties", "PortraitTint"] => Some(self.paperdoll.tint.to_string()),
+                // Whether the head has a tattoo (the dwarf commoner's prompt, AppearanceSoundSetScene.as:540): the Tattoo
+                // slider's value, as the movie left it, 1 or more (inferred: the engine's getter is not read; the game
+                // answered 0 for a new hero).
+                ["HasTattoo"] => {
+                    let at = self.appearance.sliders.iter().position(|s| s.id == 0x22)?;
+                    let path = format!("GUICharGen.AppearanceSliders.{at}.Value");
+                    let value = self.written.get(&path).and_then(|v| v.parse::<f32>().ok());
+                    Some(u8::from(value.unwrap_or(self.appearance.sliders[at].value) >= 1.0).to_string())
+                }
                 _ => None,
             },
             "GUICharGen" => match rest {
                 ["ImportEnabled"] => Some("0".into()),
                 ["CharCreatorRunning"] => Some(u8::from(self.front_end == 1).to_string()),
-                _ => None,
+                _ => crate::gui_appearance::get(&self.appearance, rest),
             },
             // The start menu's buttons are shown at once (the movie waits on this; nothing else is loading under it), and its
             // module list (Other Campaigns) is empty: the add-ins' campaigns are not played.
@@ -1237,6 +1248,9 @@ impl Tree {
             return n;
         }
         if let Some(n) = crate::gui_chanters::count(self.chanters.as_ref(), path) {
+            return n;
+        }
+        if let Some(n) = crate::gui_appearance::count(&self.appearance, path) {
             return n;
         }
         if let Some(rest) = path.strip_prefix("Journal.") {

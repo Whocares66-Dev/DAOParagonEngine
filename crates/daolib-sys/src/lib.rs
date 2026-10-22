@@ -234,6 +234,7 @@ pub mod ffi {
         pub importance: i32,
     }
     pub type Morph = Opaque;
+    pub type MorphConfig = Opaque;
 
     #[repr(C)]
     #[derive(Clone, Copy, Debug)]
@@ -754,6 +755,16 @@ pub mod ffi {
         pub fn dl_head_compose(index: *const Index, data: *const u8, len: usize) -> *mut Morph;
         pub fn dl_morph_parse(data: *const u8, len: usize) -> *mut Morph;
         pub fn dl_morph_free(morph: *mut Morph);
+        pub fn dl_morph_config_parse(data: *const u8, len: usize) -> *mut MorphConfig;
+        pub fn dl_morph_config_free(config: *mut MorphConfig);
+        pub fn dl_morph_config_entry(
+            config: *const MorphConfig,
+            kind: *const c_char,
+            race_gender: i32,
+            at: u32,
+            name: *mut c_char,
+            capacity: usize,
+        ) -> i64;
         pub fn dl_morph_tint_count(morph: *const Morph) -> u32;
         pub fn dl_morph_tint(morph: *const Morph, at: u32) -> *const c_char;
         pub fn dl_morph_part_count(morph: *const Morph) -> u32;
@@ -3978,5 +3989,82 @@ impl Morph {
             bones,
             parameters,
         })
+    }
+}
+
+/// What character creation's appearance scene offers, as `chargenmorphcfg.xml` lists it (core's
+/// preset::ReadMorphConfig): the head presets, hairs, beards, colours, tattoos and skins, whose counts are
+/// the appearance sliders' ranges.
+#[derive(Clone, Debug, Default)]
+pub struct MorphConfig {
+    /// Each list's entries by its kind and its race and gender (core's RaceGender, 0 human male to 5
+    /// elf female; none for a list for all). The hairs are the Hair slider's choices (a hair once per
+    /// digit of its cut).
+    pub lists: Vec<(String, Option<u8>, Vec<String>)>,
+}
+
+impl MorphConfig {
+    /// The lists by race and gender (heads, hairs, beards) and the ones for all, as the engine numbers
+    /// them (DAOLib dev/CHARGEN.md, "chargenmorphcfg.xml as the engine reads it").
+    pub const BY_RACE: [&str; 3] = ["heads", "hairs", "beards"];
+    pub const FOR_ALL: [&str; 11] = [
+        "hair_colors",
+        "skin_colors",
+        "eyes_colors",
+        "eyes_makeup_colors",
+        "blush_makeup_colors",
+        "lip_makeup_colors",
+        "brow_stubble_colors",
+        "crew_cut_colors",
+        "tattoo_colors",
+        "tattoos",
+        "skins",
+    ];
+
+    pub fn parse(text: &[u8]) -> Result<Self> {
+        let raw = unsafe { ffi::dl_morph_config_parse(text.as_ptr(), text.len()) };
+        if raw.is_null() {
+            return Err(last_error());
+        }
+        let entries = |kind: &str, race_gender: i32| -> Option<Vec<String>> {
+            let k = c_text(kind).ok()?;
+            let mut buf = vec![0 as c_char; 256];
+            let n = unsafe { ffi::dl_morph_config_entry(raw, k.as_ptr(), race_gender, 0, buf.as_mut_ptr(), 0) };
+            (n >= 0).then(|| {
+                (0..n as u32)
+                    .map(|at| {
+                        unsafe {
+                            ffi::dl_morph_config_entry(raw, k.as_ptr(), race_gender, at, buf.as_mut_ptr(), buf.len())
+                        };
+                        unsafe { std::ffi::CStr::from_ptr(buf.as_ptr()) }
+                            .to_string_lossy()
+                            .into_owned()
+                    })
+                    .collect()
+            })
+        };
+        let mut lists = Vec::new();
+        for kind in Self::BY_RACE {
+            for race_gender in 0..6u8 {
+                if let Some(names) = entries(kind, i32::from(race_gender)) {
+                    lists.push((kind.to_owned(), Some(race_gender), names));
+                }
+            }
+        }
+        for kind in Self::FOR_ALL {
+            if let Some(names) = entries(kind, -1) {
+                lists.push((kind.to_owned(), None, names));
+            }
+        }
+        unsafe { ffi::dl_morph_config_free(raw) };
+        Ok(Self { lists })
+    }
+
+    /// A list's entries: by its race and gender for heads, hairs and beards, else the list for all.
+    pub fn list(&self, kind: &str, race_gender: u8) -> &[String] {
+        self.lists
+            .iter()
+            .find(|(k, g, _)| k == kind && g.is_none_or(|g| g == race_gender))
+            .map_or(&[], |(_, _, names)| names.as_slice())
     }
 }

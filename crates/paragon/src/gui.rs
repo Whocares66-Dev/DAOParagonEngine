@@ -1915,6 +1915,38 @@ struct CharGenState {
     sound_set: String,
     attributes: Vec<(i32, i32)>,
     abilities: Vec<i32>,
+    /// chargenmorphcfg.xml's lists (the appearance sliders' ranges), read once.
+    morph_config: Option<daolib_sys::MorphConfig>,
+}
+
+/// The appearance page's groups and sliders made again for the race and gender chosen (GUIPaperdoll builds them for the
+/// hero's, 0x0080ADA0), their first values the race and gender's first head preset's (gui_appearance.rs).
+fn appearance_sliders(state: &mut CharGenState, tree: &mut Tree, install: &daolib_sys::Index, talks: &Talks) {
+    if state.race == 0 {
+        return;
+    }
+    if state.morph_config.is_none() {
+        match install
+            .read("chargenmorphcfg.xml")
+            .and_then(|b| daolib_sys::MorphConfig::parse(&b))
+        {
+            Ok(c) => state.morph_config = Some(c),
+            Err(e) => {
+                warn!("character creation: chargenmorphcfg.xml: {e}");
+                return;
+            }
+        }
+    }
+    let Some(config) = &state.morph_config else { return };
+    let gender = if state.gender == 2 { 2 } else { 1 };
+    let preset = crate::gui_appearance::first_preset(config, state.race, gender)
+        .and_then(|name| install.read(&name.to_ascii_lowercase()).ok())
+        .and_then(|bytes| daolib_sys::Morph::compose(install, &bytes).ok());
+    let name = |id: u32| talks.string(id).unwrap_or_default();
+    tree.appearance = crate::gui_appearance::AppearanceView {
+        groups: crate::gui_appearance::groups(&name),
+        sliders: crate::gui_appearance::sliders(config, state.race, gender, preset.as_ref(), &name),
+    };
 }
 
 /// The party member a right click on a portrait is for: the portrait's rollover made it the cursor's target
@@ -1999,6 +2031,7 @@ fn chargen_message(
         }
         "GUICharGen.CharGenSelectGender" => {
             state.gender = chosen;
+            appearance_sliders(state, &mut tree, install, talks);
             drop(tree);
             chargen_event(
                 world,
@@ -2012,6 +2045,7 @@ fn chargen_message(
         "GUICharGen.CharGenSelectRace" => {
             state.race = chosen;
             tree.chargen_race = chosen;
+            appearance_sliders(state, &mut tree, install, talks);
             drop(tree);
             chargen_event(
                 world,
@@ -2049,6 +2083,14 @@ fn chargen_message(
             );
         }
         "GUI.SetSoundSet" => state.sound_set = args.trim().to_owned(),
+        // The page begun going forward (`CharGenStartAppearanceScene 1 <seeded>`): the head is reset (0x00739D20's
+        // 0x0074BA60), so the sliders the movie moved go back to the preset's values. Coming back from a later page
+        // (0) keeps them, as the movie's bHeadHasChanges does (inferred: whether 0x00739D20 tests its first argument
+        // before the reset is not read).
+        "GUICharGen.CharGenStartAppearanceScene" if tokens.first() == Some(&"1") => {
+            tree.written
+                .retain(|path, _| !path.starts_with("GUICharGen.AppearanceSliders."));
+        }
         "GUICharGen.CharGenAssignAttribute" => {
             if let (Some(a), Some(n)) = (
                 tokens.get(1).and_then(|t| t.parse::<i32>().ok()),

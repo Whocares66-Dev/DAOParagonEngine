@@ -99,6 +99,7 @@ extern "C"
         float real;
     } dl_ncs_instruction;
     typedef struct dl_morph dl_morph;
+    typedef struct dl_morph_config dl_morph_config;
 
     // The last failure on this thread, as a sentence.
     const char *dl_last_error(void);
@@ -822,6 +823,19 @@ extern "C"
     uint32_t dl_morph_node_float_count(const dl_morph *morph, uint32_t at);
     const char *dl_morph_node_float_name(const dl_morph *morph, uint32_t at, uint32_t i);
     float dl_morph_node_float(const dl_morph *morph, uint32_t at, uint32_t i);
+
+    // -- What character creation's appearance scene offers (chargenmorphcfg.xml, core's
+    // preset::ReadMorphConfig): the head presets, hairs, beards, colours, tattoos and skins, whose
+    // counts are the appearance sliders' ranges. A list by its kind ("heads", "hair_colors") and,
+    // for heads, hairs and beards, its race and gender (core's RaceGender: 0 human male, 1 human
+    // female, 2 dwarf male, 3 dwarf female, 4 elf male, 5 elf female; ignored for a list for all).
+    // "hairs" is the Hair slider's choices (core's HairChoices: a hair once per digit of its cut).
+    // dl_morph_config_entry writes the at-th entry's name (up to capacity) and returns the list's
+    // length; -1 for a list there is not.
+    dl_morph_config *dl_morph_config_parse(const uint8_t *data, size_t len);
+    void dl_morph_config_free(dl_morph_config *config);
+    int64_t dl_morph_config_entry(const dl_morph_config *config, const char *kind, int32_t race_gender, uint32_t at,
+                                  char *name, size_t capacity);
 
     // -- Any GFF4 file, generically (core's gff4::File): fields by numeric label
     // (DAOLib's dev/gff4_fields.csv), reached through a path of struct fields from the top. A
