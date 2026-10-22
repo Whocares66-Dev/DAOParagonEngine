@@ -137,6 +137,7 @@ impl Plugin for GuiPlugin {
                 (
                     screen_keys,
                     levelup_chains,
+                    crate::gui_popup::show,
                     actions,
                     portrait_talk,
                     screens,
@@ -2370,6 +2371,9 @@ fn actions(
             continue;
         }
         if crate::gui_map::message(&message, &tree, &mut world) {
+            continue;
+        }
+        if crate::gui_popup::message(&message, &tree, &mut world) {
             continue;
         }
         if crate::gui_journal::message(&message, &mut world, &tree) {

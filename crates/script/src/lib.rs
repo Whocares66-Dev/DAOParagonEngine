@@ -83,7 +83,7 @@ pub use follow::{
 };
 pub use functions::{Functions, arity_of};
 pub use game::{Data, ObjectTemplate};
-pub use interface::{Interface, SoundRequest};
+pub use interface::{Interface, Popup, SoundRequest};
 pub use item_props::landed_blow;
 pub use items::{
     Holding, ItemData, ItemProps, ItemTemplate, SavedItem, TemplateItem, TemplateItems, destroy_item, equip_item,

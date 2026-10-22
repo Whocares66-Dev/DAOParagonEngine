@@ -61,6 +61,19 @@ pub const SOUND_PLAYING: &str = "sound_playing";
 pub const MUSIC_VOLUME_TRIGGER: &str = "music_volume_trigger";
 pub const MUSIC_VOLUME_STATE: &str = "music_volume_state";
 
+/// A script's message box (ShowPopup, 0x00663810), for the host's popup layer: its text, its popups.gda row (whose
+/// Button1 to Button4 are its buttons' labels), its owner, and the input field. The host shows it and, on a press, sends
+/// the module EVENT_TYPE_POPUP_RESULT (76): object 0 the owner, int 0 the row, int 1 the button (1 to 4), string 0 the
+/// input field's text (module_core.nss and sp_module.nss read it so; module_core sends a row-1 result on to the owner).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Popup {
+    pub message: i32,
+    pub kind: i32,
+    pub owner: u32,
+    pub input: bool,
+    pub default_input: i32,
+}
+
 /// What the interface and the game's meta functions keep, in the world.
 #[derive(Clone, Debug)]
 pub struct Interface {
@@ -131,6 +144,9 @@ pub struct Interface {
     /// StartCharGen's creature and mode (0 creation, 1 level-up), for the host's screen: creation's is the creation screen
     /// over its stage, which the host opens and takes.
     pub start_chargen: Option<(u32, i32)>,
+    /// The message boxes scripts asked for (ShowPopup), in order, until the host shows them: one at a time, a box asked for
+    /// in a conversation held until it ends (DAOLib src/dao/Gui.cpp, seen in play).
+    pub popups: Vec<Popup>,
 }
 
 impl Default for Interface {
@@ -165,6 +181,7 @@ impl Default for Interface {
             load_hint: None,
             game_difficulty: 1,
             start_chargen: None,
+            popups: Vec::new(),
         }
     }
 }
@@ -637,14 +654,28 @@ impl Functions<'_> {
                 self.log.push(format!("status: {text}"));
             }
             323 => {
-                // ShowPopup: its message from the talk table; no popup answers, so its event
-                // never comes.
-                let id = m.pop_int()?;
-                for _ in 0..4 {
-                    m.pop()?;
-                }
-                let text = self.data.and_then(|d| d.string(id)).unwrap_or_else(|| id.to_string());
+                // ShowPopup(nMessageStrRef, nPopupType, oOwner, bShowInputField, nDefaultInputStrRef) (0x00663810,
+                // DAOLib dev/script_commands/inventory.md): type 0 shows nothing; any other is queued for the host's popup
+                // layer, which answers it with EVENT_TYPE_POPUP_RESULT on the module (`Popup`).
+                let message = m.pop_int()?;
+                let kind = m.pop_int()?;
+                let owner = m.pop_object()?;
+                let input = m.pop_int()? != 0;
+                let default_input = m.pop_int()?;
+                let text = self
+                    .data
+                    .and_then(|d| d.string(message))
+                    .unwrap_or_else(|| message.to_string());
                 self.log.push(format!("popup: {text}"));
+                if kind != 0 {
+                    ui.popups.push(Popup {
+                        message,
+                        kind,
+                        owner,
+                        input,
+                        default_input,
+                    });
+                }
             }
             704 => {
                 // DEBUG_ConsoleCommand: there is no console; logged, and nothing answers.

@@ -43,6 +43,8 @@ mod gui_options;
 #[cfg(feature = "gui")]
 mod gui_paperdoll;
 #[cfg(feature = "gui")]
+mod gui_popup;
+#[cfg(feature = "gui")]
 mod gui_portrait;
 #[cfg(feature = "gui")]
 mod gui_saves;
