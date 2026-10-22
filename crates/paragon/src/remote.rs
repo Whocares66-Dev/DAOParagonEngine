@@ -1410,7 +1410,9 @@ fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
                 "template": o.resref,
                 "name": o.strings.get("name"),
                 "position": { "x": o.position[0], "y": o.position[1], "z": o.position[2] },
-                "facingDegrees": o.facing,
+                // As Eluvian reads it, GetFacing's default (bMirrorYAxis TRUE): script facing, 180 minus the engine angle
+                // that Object::facing holds, in (-180, 180] (DAOLib dev/script_commands/posorient.md, GetFacing).
+                "facingDegrees": 180.0 - o.facing.rem_euclid(360.0),
                 // PROPERTY_DEPLETABLE_HEALTH 7 and PROPERTY_DEPLETABLE_MANA_STAMINA 8.
                 "health": depletable(o.id, 7),
                 "stamina": depletable(o.id, 8),
