@@ -1128,11 +1128,14 @@ fn start_effects(
     let mut wanted: Vec<(u32, i32, i64)> = Vec::new();
     for (&object, _) in &drawn {
         let Some(o) = world.0.get(object) else { continue };
-        // An inactive object is not in the area (SetObjectActive(0) takes it out of the area's lists; the
-        // placeable and creature are kept, drawn hidden here), so its effects play nowhere: the Fade's inactive
-        // wisps (3006 on spawn), demons and exit (1117) glowed at the start, where the game shows none
-        // (issue #92; Eluvian lists the same objects inactive). Inferred: the exe's rule is not read, the
-        // game's picture and its Active flags are the evidence.
+        // An inactive object draws none of its effects (issue #92: the Fade's inactive wisps' 3006, demons and
+        // exit's 1117 at the start). SetActive(false) (0x00698CD0) hides the object (slot +0x13C, 0x0069A950)
+        // and calls slot +0x8C, which through 0x0079EC20 takes every client effect whose owner (+0x450) or crust
+        // target (+0x454) it is off its owner at once (0x0079DF10: detached and pooled, no cessation); the
+        // hide's slot +0x108 (0x0069A950 out of explore and combat, 0x00695A90 at the fade's end) calls +0x8C
+        // again. The effect's placing (0x00697830) makes no picture unless the owner's graphics object (+0x154)
+        // is placed (0x00694FC0) or its slot +0x14 answers. The game effect itself is kept, so its picture is
+        // made again once the object is active: inferred (the activation's 0x006978F0 is not read through).
         if !o.active {
             continue;
         }
@@ -1148,8 +1151,13 @@ fn start_effects(
     for (entity, mut effect) in &mut playing {
         let Some(key) = effect.key else { continue };
         have.insert(key);
-        if !effect.stopping && !wanted.iter().any(|w| (w.0, w.1) == key) {
-            stop(&mut commands, entity, &mut effect);
+        if !wanted.iter().any(|w| (w.0, w.1) == key) {
+            // Its holder deactivated: ended at once (slot +0x8C, above), its cessation not played.
+            if world.0.get(key.0).is_some_and(|o| !o.active) {
+                end(&mut commands, entity, &effect);
+            } else if !effect.stopping {
+                stop(&mut commands, entity, &mut effect);
+            }
         }
     }
     let instants: Vec<(u32, i64)> = world
