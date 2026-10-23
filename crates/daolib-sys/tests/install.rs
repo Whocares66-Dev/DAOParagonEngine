@@ -324,8 +324,10 @@ fn a_merged_tables_rows_columns_and_hashed_cells() {
     let abilities = index.worksheet_rows(1).expect("abilities");
     let columns = index.worksheet_columns(1).expect("abilities' columns");
     println!("abilities: {} rows, {} columns", abilities.len(), columns.len());
-    // The core's 553 (no add-ins here: the game with its DLC counts 697, DAOLib's dev/LIBRARY.md), 51 columns.
-    assert!(abilities.len() >= 553 && columns.len() == 51);
+    // The core's abi_base 551 (no Documents here, so no offers.xml: an unlisted offer's files are left out, as the game
+    // leaves them, DAOLib #249); 553 with Documents listing the dao_prc_drk_o offer; 697 with the enciphered add-ins
+    // (DAOLib's dev/LIBRARY.md). 51 columns.
+    assert!(abilities.len() >= 551 && columns.len() == 51);
     assert_eq!(columns[0], 0x66FBC936);
     let label = daolib_sys::gda_column_hash("Label");
     assert_eq!(
