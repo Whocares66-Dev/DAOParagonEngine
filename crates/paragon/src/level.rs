@@ -1342,12 +1342,15 @@ impl Loader<'_> {
                     .map(|(_, t)| t.clone())
                     .or_else(|| object.texture(slot).map(str::to_owned))
             };
-            if let Some(packed) = own("mml_tpackedtexture").and_then(|t| self.image(&t, false)) {
-                decal = packed;
-            }
-            if let Some(n) = own("mml_ttintnoise").and_then(|t| self.image(&t, false)) {
-                noise = n;
-            }
+            // A slot the .mao leaves empty takes HairAlpha.mat's Default_Missing, flat grey (an L3 hair names
+            // neither; DAOLib dev/CHARACTERS.md, 9dfe1ce); that the engine falls back to the material's default is
+            // inferred.
+            decal = own("mml_tpackedtexture")
+                .and_then(|t| self.image(&t, false))
+                .unwrap_or_else(|| self.defaults.missing.clone());
+            noise = own("mml_ttintnoise")
+                .and_then(|t| self.image(&t, false))
+                .unwrap_or_else(|| self.defaults.missing.clone());
         }
         let character = self.characters.add(crate::material::DaoCharacter {
             params,

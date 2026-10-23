@@ -96,6 +96,9 @@ pub struct DefaultTextures {
     pub specular_mask: Handle<Image>,
     /// A cube of black, for an object with no probe's cube: no reflection.
     pub black_cube: Handle<Image>,
+    /// Default_Missing, flat grey 0x80 (DAOLib dev/CHARACTERS.md "A model's level of detail", 9dfe1ce): HairAlpha.mat's
+    /// default for a hair .mao that names no packed texture or tint noise, as uh_har_h01a_l3 does.
+    pub missing: Handle<Image>,
 }
 
 fn make_defaults(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
@@ -131,6 +134,7 @@ fn make_defaults(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     commands.insert_resource(DefaultTextures {
         black_cube,
         black: one([0, 0, 0, 0]),
+        missing: one([128, 128, 128, 128]),
         // x in alpha and y in green at the middle: the normal straight out.
         flat_normal: one([128, 128, 128, 128]),
         specular_mask: one([0, 0, 0, 12]),
