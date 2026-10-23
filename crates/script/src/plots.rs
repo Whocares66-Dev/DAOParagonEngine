@@ -187,7 +187,12 @@ impl Functions<'_> {
         }
         if self.world.interface.tutorials.show {
             let text = data.flag(flag).map_or(u32::MAX, |f| f.journal);
-            let mode = self.world.interface.game_mode;
+            // Under a full-screen screen the mode AddTutorial's pause test reads is GameModeGUI's (Interface::full_screen).
+            let mode = if self.world.interface.full_screen {
+                crate::tutorials::GM_GUI
+            } else {
+                self.world.interface.game_mode
+            };
             self.world.interface.tutorials.add(
                 crate::tutorials::Tutorial {
                     title: data.name,

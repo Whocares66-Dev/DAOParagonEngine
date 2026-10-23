@@ -17,7 +17,10 @@
 //! - `Tutorials.Enabled`, the control's +0x74 (`SetEnabled` 0x00692E60): 1 on entering explore (0x0070E820) or combat, 0 on leaving
 //!   explore (`GameModeExplore` slot 8, `0x00711480`: nothing when the mode left for is 3; when it is 9, nothing only if a controller
 //!   call, `(*(*(*(app+0x114)+0x58)+0x24))->vtable[0x34]`, answers 3, what that means [I]; else 0), on leaving the GUI mode
-//!   (0x007188C0) and at the main menu (0x0072E130).
+//!   (0x007188C0) and at the main menu (0x0072E130). The host does not switch the mode to the GUI mode for its full-screen
+//!   screens; it says when one is up (`World::set_full_screen`), and the first switch under it leaves the GUI mode (#200: the
+//!   world map's travel into the load turns the box off, so it is not over the conversation the new area starts; it comes
+//!   back in explore, as in the game, until Close).
 //!
 //! The host shows `entries` in its popup, calls `consume`, and puts the game's pause where `paused` says.
 
@@ -49,7 +52,7 @@ impl Consume {
 
 const GM_EXPLORE: i32 = 0;
 const GM_COMBAT: i32 = 1;
-const GM_GUI: i32 = 3;
+pub(crate) const GM_GUI: i32 = 3;
 const GM_LOADING: i32 = 9;
 
 #[derive(Clone, Debug)]
@@ -302,6 +305,45 @@ mod tests {
         // The main menu.
         world.set_game_mode(8, false);
         assert!(!enabled(&world));
+    }
+
+    /// A full-screen screen stands for the GUI mode (#200): the world map's travel leaves it for the load, so the box is off
+    /// through a conversation the new area starts at once, and on again in explore; a screen closed back to explore keeps it.
+    #[test]
+    fn the_world_maps_travel_leaves_the_gui_mode() {
+        let mut world = World::default();
+        let enabled = |w: &World| w.interface.tutorials.enabled;
+        world.set_game_mode(1, false);
+        world.set_game_mode(0, false);
+        world.set_full_screen(true);
+        assert!(enabled(&world));
+        // The travel's load, then the arrival's conversation, the map gone after the load, then explore.
+        world.set_game_mode(9, true);
+        assert!(!enabled(&world));
+        world.set_game_mode(4, true);
+        world.set_full_screen(false);
+        assert!(!enabled(&world));
+        world.set_game_mode(0, true);
+        assert!(enabled(&world));
+        // The map closed with no travel: the GUI mode left for explore.
+        world.set_full_screen(true);
+        world.set_full_screen(false);
+        assert!(enabled(&world));
+        // Closed into the pregame's mode: off.
+        world.set_full_screen(true);
+        world.interface.game_mode = 8;
+        world.set_full_screen(false);
+        assert!(!enabled(&world));
+    }
+
+    /// Under a full-screen screen the add's pause test reads the GUI mode: no pause.
+    #[test]
+    fn a_tutorial_added_under_a_full_screen_screen_does_not_pause() {
+        let mut world = World::default();
+        world.set_full_screen(true);
+        set(&mut world, "tut", 0);
+        assert_eq!(world.interface.tutorials.entries.len(), 3);
+        assert!(!world.interface.tutorials.paused);
     }
 
     /// Leaving explore into the GUI mode does nothing; into loading, nothing only if the controller call answers 3.

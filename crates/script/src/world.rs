@@ -807,7 +807,14 @@ impl World {
         // The controller keeps the mode it left (+0x88), which GetGameMode answers in FlyCam's
         // place (DAOLib dev/script_commands/game_modes.md).
         self.interface.previous_game_mode = old;
-        self.interface.tutorials.mode_changed(old, mode);
+        // Under a full-screen screen the engine's mode is GameModeGUI, and this switch leaves it (its leave, 0x007188C0,
+        // turns the tutorials off: the world map's travel into the load, #200).
+        let left = if std::mem::take(&mut self.interface.full_screen) {
+            crate::tutorials::GM_GUI
+        } else {
+            old
+        };
+        self.interface.tutorials.mode_changed(left, mode);
         if self.module == OBJECT_INVALID {
             return;
         }
@@ -822,6 +829,21 @@ impl World {
             event,
             script: None,
         });
+    }
+
+    /// The host's full-screen screen up or gone: its stand-in for entering and leaving `GameModeGUI` (`interface.full_screen`),
+    /// as the tutorials' control sees them. Entering is the leave of the mode under it into 3 (explore's, 0x00711480, does
+    /// nothing then; GameModeGUI's enter, 0x007187D0, does not touch `Tutorials.Enabled`). Leaving while still in it, back to
+    /// the mode `game_mode` says, is GameModeGUI's leave (0x007188C0: Enabled off) and that mode's enter (explore's,
+    /// 0x0070E820, or combat's: Enabled on). A switch of mode under the screen has left it already ([`Self::set_game_mode`]).
+    pub fn set_full_screen(&mut self, up: bool) {
+        let mode = self.interface.game_mode;
+        let tutorials = &mut self.interface.tutorials;
+        match (std::mem::replace(&mut self.interface.full_screen, up), up) {
+            (false, true) => tutorials.mode_changed(mode, crate::tutorials::GM_GUI),
+            (true, false) => tutorials.mode_changed(crate::tutorials::GM_GUI, mode),
+            _ => {}
+        }
     }
 
     /// The seconds played in this playthrough (GetPlayTime, the saves' `SavegamePlayerTimePlayed`).

@@ -163,6 +163,10 @@ pub struct Interface {
     pub approval_notices: Vec<(u32, i32)>,
     /// The tutorials' control (+0x498 of the module): the pages waiting, `Tutorials.Enabled`, the pause (tutorials.rs).
     pub tutorials: crate::tutorials::TutorialControl,
+    /// A full-screen screen is up and its mode not yet left: the host's stand-in for `GameModeGUI` (mode 3), which the
+    /// engine's `SetFullScreenGUIMessage` enters (DAOLib dev/GUI.md) and the host does not switch `game_mode` to. The first
+    /// switch of mode under it leaves the GUI mode, not the mode `game_mode` says (`World::set_game_mode`).
+    pub full_screen: bool,
 }
 
 impl Default for Interface {
@@ -204,6 +208,7 @@ impl Default for Interface {
             captured_on_death: false,
             approval_notices: Vec::new(),
             tutorials: Default::default(),
+            full_screen: false,
         }
     }
 }

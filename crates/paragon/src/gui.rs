@@ -2862,7 +2862,6 @@ fn screen_keys(keys: Res<ButtonInput<KeyCode>>, tree: Res<SharedTree>, messages:
     }
 }
 
-/// The game is paused while a full-screen screen is up (GameModeGUI's enter pauses, its leave unpauses unless it was paused).
 /// Exit Game (the Escape menu's): the application quits.
 fn quit_asked(tree: Res<SharedTree>, mut exit: MessageWriter<AppExit>) {
     if tree.0.lock().unwrap().quit {
@@ -2870,11 +2869,23 @@ fn quit_asked(tree: Res<SharedTree>, mut exit: MessageWriter<AppExit>) {
     }
 }
 
-fn screen_pause(tree: Res<SharedTree>, mut time: ResMut<Time<Virtual>>, mut ours: Local<bool>) {
+/// A full-screen screen up stands for GameModeGUI, which Paragon does not switch the mode to: the game is paused while it
+/// is up (the mode's enter, 0x007187D0, pauses; its leave, 0x007188C0, unpauses unless it was paused), and the script world
+/// is told of its coming and going (`World::set_full_screen`: the leave turns the tutorial box off, #200).
+fn screen_pause(
+    tree: Res<SharedTree>,
+    mut time: ResMut<Time<Virtual>>,
+    mut world: ResMut<ScriptWorld>,
+    mut ours: Local<bool>,
+    mut was_up: Local<bool>,
+) {
     let up = {
         let tree = tree.0.lock().unwrap();
         tree.front_end == 2 && (tree.any_screen() || tree.container.is_some())
     };
+    if std::mem::replace(&mut *was_up, up) != up {
+        world.0.set_full_screen(up);
+    }
     if up && !*ours && !time.is_paused() {
         time.pause();
         *ours = true;
