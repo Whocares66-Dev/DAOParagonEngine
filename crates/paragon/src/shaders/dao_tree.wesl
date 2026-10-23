@@ -26,7 +26,7 @@
 
 import bevy_pbr::render::mesh_functions::{get_world_from_local, get_tag, mesh_normal_local_to_world, mesh_tangent_local_to_world};
 import bevy_pbr::render::mesh_view_bindings::{view, lights};
-import bevy_pbr::render::shadows::fetch_directional_shadow;
+import paragon::shaders::dao_shadow::sun_shadow;
 
 struct DaoTree {
     color_multiplier: vec4<f32>, // g_vColorMultiplier
@@ -175,25 +175,6 @@ fn darkening(height: f32, sh: f32) -> f32 {
     return saturate(s * s * (3.0 - 2.0 * s) + (w * sh - 1.0) * 0.6 + 1.0);
 }
 
-// The sun's shadow, 1 where it reaches and 0 in a figure's shade (shadow.rs): the two maps
-// smpShadowPartition1 and 2 of the listing, here Bevy's two cascades of the shadow-only sun (the
-// engine's fit and filter are not read yet; shadow.rs says what stands in), the far one faded out
-// over the last quarter of its reach as g_vShadowData[7].w and [8] do. 1 where there is no sun.
-const SHADOW_REACH: f32 = 30.0;
-
-fn sun_shadow(p: vec3<f32>, normal: vec3<f32>, frag: vec2<f32>) -> f32 {
-    if (lights.n_directional_lights == 0u) {
-        return 1.0;
-    }
-    let world = vec4<f32>(p, 1.0);
-    let view_z = dot(
-        vec4<f32>(view.view_from_world[0].z, view.view_from_world[1].z, view.view_from_world[2].z, view.view_from_world[3].z),
-        world,
-    );
-    let lit = fetch_directional_shadow(0u, world, normal, view_z, frag);
-    return mix(1.0, lit, saturate((SHADOW_REACH + view_z) / (0.25 * SHADOW_REACH)));
-}
-
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let part = u32(material.variant.x);
@@ -250,7 +231,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let w = material.color_multiplier.w;
         // The shadow lerped toward lit by minus the geometric normal's N.L (lrp r1.x, -r0.z, 1, r0.x),
         // and what it takes from the darkening again, half of its lack (c21.w).
-        let shadow = sun_shadow(in.world_position, geometric, in.clip_position.xy);
+        let shadow = sun_shadow(in.world_position);
         let sh = -dot(geometric, l) + (1.0 + dot(geometric, l)) * shadow;
         let d = darkening(in.height, sh);
         let up_trunk = (in.height - 0.5) * 0.157142863 + 0.45;
@@ -260,7 +241,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         // spt_leafcards.psh per pixel, both on the geometric normal; the darkening alone.
         lit = material.color_multiplier.rgb + max(dot(geometric, l), 0.0) * sun;
         // The fronds' shadow is the maps' alone, and takes half its lack from the darkening again.
-        let sh = sun_shadow(in.world_position, geometric, in.clip_position.xy);
+        let sh = sun_shadow(in.world_position);
         kept = max(darkening(in.height, sh) - 0.5 * (1.0 - sh), 0.25);
     }
     var colour = saturate(decal.rgb * lit * kept);
