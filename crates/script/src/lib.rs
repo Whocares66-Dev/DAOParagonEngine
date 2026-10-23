@@ -50,9 +50,10 @@ mod world;
 mod worldmap;
 
 pub use ability::{
-    ABILITY_CAST_IMPACT, ABILITY_CAST_START, ABILITY_CORE, AbilityRow, DISABLED, Flight, ITEM_TYPE, MAX_RANGE,
-    PROJECTILE_LAUNCHED, RESULT_SUCCESS, ability_pending, can_use, can_use_item, cast_impact, cast_start, check_use,
-    check_use_why, conjure_seconds, item_for_use, projectile_launched, target_valid, usable, use_item,
+    ABILITY_CAST_IMPACT, ABILITY_CAST_START, ABILITY_CORE, AbilityRow, DISABLED, Flight, ITEM_TYPE, ItemFrom,
+    MAX_RANGE, PROJECTILE_LAUNCHED, REASON_CASTING, REASON_DISABLED, REASON_NO_ITEM, REASON_NO_MANA, REASON_NO_STAMINA,
+    RESULT_SUCCESS, Refusal, ability_pending, can_use, can_use_ability, can_use_item, cast_impact, cast_start,
+    check_use, check_use_why, conjure_seconds, item_for_use, projectile_launched, target_valid, usable, use_item,
 };
 pub use attack::{
     ARROW_MASK, ATTACK_IMPACT, Arrow, ArrowStop, AttackRecord, COMMAND_PENDING, DEFAULT_HEAD, DEFAULT_PER_SPACE, Hand,
@@ -65,6 +66,9 @@ pub use attack::{
 pub use chains::{ChainEntry, ability_chains};
 pub use chanters::{ChanterBoard, ChanterEntry};
 pub use combat::decay_threat;
+pub use combat::{
+    REASON_APPEARANCE_GROUP, REASON_DUAL, REASON_MELEE, REASON_MODE, REASON_RANGED, REASON_SHIELD, REASON_TWO_HANDED,
+};
 pub use combat::{Tactic, TacticsData, hostile_to, restore_tactics, tactics_of};
 pub use commands::{
     ATTACK, AnimationStep, CLEARED, COMMAND_COMPLETE, CommandData, DEATHBLOW, FLAG_PLAYER, FLAG_RUN, FLY, INTERACT,
@@ -92,7 +96,8 @@ pub use follow::{
 pub use functions::{Functions, arity_of};
 pub use game::{Data, ObjectTemplate};
 pub use interface::{
-    GUI_OPENED, Interface, Popup, QUICKBARS, QUICKSLOTS, Quickbar, SoundRequest, gui_closed, gui_opened, set_quickslot,
+    GUI_OPENED, Interface, Popup, QUICKBARS, QUICKSLOTS, Quickbar, SlotItem, SoundRequest, gui_closed, gui_opened,
+    quickslot_usable, set_quickslot,
 };
 pub use item_props::landed_blow;
 pub use items::{

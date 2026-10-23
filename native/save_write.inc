@@ -448,6 +448,39 @@ void PutStats(std::vector<sv::Stat> &stats, std::span<const dl_sv_stat> views)
     }
 }
 
+// The quick bars Paragon holds laid on a party member's stats (a CPS1): the five lists (SavegameQuickslots, then 1 to 4),
+// each slot with its ability, its item's tag and template (the slot's copies, kept when the item is gone) and its number,
+// which the writer 0x0062B1E0 always writes; the bar shown and the lock (DAOLib dev/GUI.md, "The quickbar"). Each list
+// keeps the file's elements by place. An element that is not a CPS1 has no quick bar lists: left, with a note.
+void PutQuickbars(WriteCtx &ctx, sv::Stats &s, const dl_sv_creature &v, const std::wstring &templ)
+{
+    if (!v.has_quickbar)
+        return;
+    if (!s.hasQuickbar)
+    {
+        ctx.notes.push_back("quick bars of " + Utf8(templ) + " not written: its stats element is not a party member's");
+        return;
+    }
+    std::array<std::vector<sv::Quickslot>, 5> bars;
+    for (const auto &q : Span(v.quickslots, v.quickslot_count))
+    {
+        if (q.bar < 0 || q.bar >= static_cast<int32_t>(bars.size()))
+            continue;
+        auto &to = bars[static_cast<std::size_t>(q.bar)];
+        const auto &old = s.quickslots[static_cast<std::size_t>(q.bar)];
+        sv::Quickslot slot;
+        slot.source = to.size() < old.size() ? old[to.size()].source : sv::kNoSource;
+        slot.ability = static_cast<uint32_t>(q.ability);
+        slot.itemTag = Wide(q.item_tag);
+        slot.templateResRef = Wide(q.template_resref);
+        slot.number = static_cast<int8_t>(q.number);
+        to.push_back(std::move(slot));
+    }
+    s.quickslots = std::move(bars);
+    s.currentQbar = static_cast<uint32_t>(v.current_quickbar);
+    s.lockQbar = static_cast<int8_t>(v.quickbar_locked != 0);
+}
+
 // The stat of that property in any creature's lists of the original, preferring a creature of that template: its
 // kind (SMPL, ATTR or DPLT) and the members only a real save has (the regenerations) are taken from it, and its
 // values changed (issue #145).
@@ -550,6 +583,7 @@ void BuildStats(WriteCtx &ctx, sv::Creature &c, const dl_sv_creature &v)
         if (known.insert(static_cast<uint32_t>(a)).second)
             s.skills.push_back(static_cast<uint32_t>(a));
     Assign(s.modalAbilities, v.modal_abilities, v.modal_ability_count);
+    PutQuickbars(ctx, s, v, templ);
     c.stats = std::move(s);
     ctx.notes.push_back("stats written in full for " + Utf8(templ) + " (" + std::to_string(v.stat_count) +
                         " properties of Paragon's, " +
@@ -648,6 +682,7 @@ void PutCreature(WriteCtx &ctx, sv::Creature &c, const dl_sv_creature &v, bool m
             if (known.insert(static_cast<uint32_t>(a)).second)
                 s.talents.push_back(static_cast<uint32_t>(a));
         Assign(s.modalAbilities, v.modal_abilities, v.modal_ability_count);
+        PutQuickbars(ctx, s, v, c.templateResRef.value_or(L""));
     }
     else if (!c.stats && v.has_stats && v.stat_count)
         BuildStats(ctx, c, v);

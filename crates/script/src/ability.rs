@@ -226,9 +226,7 @@ impl Flight {
 }
 
 /// The checks before anything is queued (`0x00743F50`): the caster alive, the ability's row read,
-/// and `CCCreatureStats::CanUseAbility`: the ability had, its cooldown run out, its `Cost` no more
-/// than the caster's mana or stamina (property 8's current; the engine's `× (1 + fatigue / 100)`
-/// is left out: fatigue is not kept yet). The target's validity for the `TargetType`
+/// and `CCCreatureStats::CanUseAbility` ([`can_use_ability`]). The target's validity for the `TargetType`
 /// (`0x00742E00`) is left to `ability_core`'s COMMAND_PENDING, which checks it again. Err is the
 /// command's status: −1 for any refusal (the engine queues nothing and the command ends).
 pub fn can_use(f: &Functions<'_>, caster: u32, ability: i32) -> Result<AbilityRow, i32> {
@@ -289,12 +287,10 @@ pub fn usable(
     check_use(world, data, caster, ability, "", OBJECT_INVALID).map(|(row, _)| row)
 }
 
-/// The checks of one use, with the item it carries (`tag`, the command's string 0, and `given`, its object 1): the
-/// caster alive; the row read; for an item ability (type 4) an item found ([`item_for_use`]) with some of its stack left
-/// (`Ability_CostCheck` reads `GetItemStackSize(oItem) > 0`; the exe also checks the charges of a controlled member's
-/// item, `0x006A9600`), where any other type needs the ability had; the disabled flags; the cooldown (an item ability's
-/// is kept under the item's tag, `Ability_SetCooldown`); and the mana or stamina. Ok is the row and the item
-/// (`OBJECT_INVALID` where the ability is not an item's).
+/// The checks of one use, with the item it carries (`tag`, the command's string 0, and `given`, its object 1):
+/// [`can_use_ability`] (for an item ability an item found by [`item_for_use`]; the exe also checks the charges of a
+/// controlled member's item, `0x006A9600`). Ok is the row and the item (`OBJECT_INVALID` where the ability is not an
+/// item's); Err the command's status.
 pub fn check_use(
     world: &World,
     data: Option<&dyn crate::game::Data>,
@@ -315,36 +311,143 @@ pub fn check_use_why(
     tag: &str,
     given: u32,
 ) -> Result<(AbilityRow, u32), (i32, String)> {
-    let no = |status: i32, why: &str| (status, why.to_owned());
+    // The builder's own test before CanUseAbility (0x00743F50): the caster alive.
+    if world.creature_dead(caster) {
+        return Err((FAILED, "the caster is gone or dead".into()));
+    }
+    can_use_ability(world, data, caster, ability, ItemFrom::Use { tag, given }, None).map_err(|r| (r.status, r.why))
+}
+
+/// `CanUseAbility`'s talk-table reasons (DAOLib dev/ABILITIES.md, "Why an ability is greyed"; `dao/Addresses.h`,
+/// kCCCreatureStats_CanUseAbility): an item ability whose item is gone, "You no longer have this item"; an effect
+/// disabling the ability's type; the cost, of mana or of stamina; conjuring this ability already, "Ability is being
+/// cast". The use conditions' are [`crate::combat::REASON_RANGED`] and the others by it.
+pub const REASON_NO_ITEM: i32 = 244_342;
+pub const REASON_DISABLED: i32 = 223_888;
+pub const REASON_NO_MANA: i32 = 376_267;
+pub const REASON_NO_STAMINA: i32 = 376_268;
+pub const REASON_CASTING: i32 = 395_779;
+
+/// Blood Magic, the modal ability whose being active excuses the cost (`dao/Addresses.h`, kCCCreatureStats_CanUseAbility).
+const BLOOD_MAGIC: i32 = 10_700;
+
+/// properties.gda's fatigue (41), raising the cost, and CurrentClass (27).
+const FATIGUE: i32 = 41;
+const CURRENT_CLASS: i32 = 27;
+
+/// A refusal of [`can_use_ability`]: the command's status (−1, or −8 for a disabling effect), the talk-table reason the
+/// exe gives (none for a refusal without text: a cooldown, the item's stack, CanUseItem's), and the reason in words.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Refusal {
+    pub status: i32,
+    pub reason: Option<i32>,
+    pub why: String,
+}
+
+/// Where an item ability's item comes from: a use's (the command's string 0 and object 1, [`item_for_use`]) or a
+/// quickbar slot's, by its object id only (`SourceItem` +0xB8, resolved by 0x005D5870; DAOLib dev/GUI.md, "The
+/// quickbar: ... a slot's item": nothing searches the inventory by tag or template on a refresh), `OBJECT_INVALID` for
+/// a slot whose item is gone.
+#[derive(Clone, Copy, Debug)]
+pub enum ItemFrom<'a> {
+    Use { tag: &'a str, given: u32 },
+    Slot(u32),
+}
+
+/// `CCCreatureStats::CanUseAbility` (`kCCCreatureStats_CanUseAbility`; DAOLib dev/ABILITIES.md, "Why an ability is
+/// greyed", and `dao/Addresses.h`): the one rule the use-ability command's builder (0x00744166), the player's order and
+/// the quickbar's grey (the refresh 0x0071D1B0) ask, in the exe's order:
+/// 1. an item ability needs its item still held (the has-item test 0x0062AA20, false where `SourceItem` is −1):
+///    [`REASON_NO_ITEM`]; then the item's stack (`Ability_CostCheck`'s `GetItemStackSize > 0`; CanUseItem 0x0062AA80 is
+///    tested after, with no text); any other type needs the ability had (no text);
+/// 2. an active modal ability (the +0xF8 set, 0x008663A0) is usable with no more said, so a sustained one can be
+///    turned off;
+/// 3. an effect disabling the ability's type: [`REASON_DISABLED`] (status −8, [`disabled_mask`]);
+/// 4. the cost, abi_base's `Cost` × (1 + fatigue (property 41) / 100) against property 8's current value, Blood Magic
+///    (10700) active excusing it, an item ability costing none (the item is what is spent): [`REASON_NO_MANA`] for a
+///    mage, [`REASON_NO_STAMINA`] for another [I: which of the two the exe gives is not read; by the class whose
+///    property 8 is mana];
+/// 5. the use conditions (`combat::conditions_refusal`, every bit asked);
+/// 6. the cooldown, no text (an item ability's is kept under the item's tag, `Ability_SetCooldown`);
+/// 7. conjuring this ability already: [`REASON_CASTING`]; `conjuring` is the ability the caster's use is conjuring (the
+///    host's), none for a command's own check (its builder runs once the use before it is over).
+///
+/// Before them, the caster there and the ability's row read (no text); whether it is alive is the command's own test. Ok is the row and the item the use carries
+/// (`OBJECT_INVALID` where the ability is not an item's).
+pub fn can_use_ability(
+    world: &World,
+    data: Option<&dyn crate::game::Data>,
+    caster: u32,
+    ability: i32,
+    from: ItemFrom<'_>,
+    conjuring: Option<i32>,
+) -> Result<(AbilityRow, u32), Refusal> {
+    let no = |status: i32, reason: Option<i32>, why: String| Refusal { status, reason, why };
     let o = world
         .get(caster)
-        .filter(|_| !world.creature_dead(caster))
-        .ok_or_else(|| no(FAILED, "the caster is gone or dead"))?;
+        .ok_or_else(|| no(FAILED, None, "the caster is gone".into()))?;
     let row = data
         .and_then(|d| AbilityRow::read(d, ability))
-        .ok_or_else(|| no(FAILED, "the ability has no readable row in abi_base"))?;
+        .ok_or_else(|| no(FAILED, None, "the ability has no readable row in abi_base".into()))?;
     let mut item = OBJECT_INVALID;
     let mut item_tag = String::new();
     if row.ability_type == ITEM_TYPE {
-        item = item_for_use(world, caster, ability, tag, given)
-            .ok_or_else(|| no(FAILED, "no item of that ability (and tag) in the caster's inventory"))?;
+        let found = match from {
+            ItemFrom::Use { tag, given } => item_for_use(world, caster, ability, tag, given),
+            ItemFrom::Slot(id) if id != OBJECT_INVALID => item_for_use(world, caster, ability, "", id),
+            ItemFrom::Slot(_) => None,
+        };
+        item = found.ok_or_else(|| {
+            no(
+                FAILED,
+                Some(REASON_NO_ITEM),
+                "no item of that ability (and tag) in the caster's inventory".into(),
+            )
+        })?;
         if world
             .get(item)
             .and_then(|o| o.item.as_ref())
             .is_none_or(|i| i.stack < 1)
         {
-            return Err(no(FAILED, "the item has no stack left"));
+            return Err(no(FAILED, None, "the item has no stack left".into()));
         }
         item_tag = world.get(item).map(|o| o.tag.to_ascii_lowercase()).unwrap_or_default();
     } else if !o.abilities.contains(&ability) {
-        return Err(no(FAILED, "the caster does not have the ability"));
+        return Err(no(FAILED, None, "the caster does not have the ability".into()));
+    }
+    if o.creature.modal.contains(&ability) {
+        return Ok((row, item));
     }
     // The use's sub-action 7 fails -8 where the caster's disabled flags (`0x00A64740`, its effects' `Flags`) meet the
     // command's mask: sub-action 50 carries int 2 = 4 << AbilityType (SHL at 0x007447F8; DAOLib dev/ABILITIES.md,
     // "Sub-action 50"), so talents, spells, skills and items each have a bit (the scripts' AI reads the same,
     // `_AI_IsCommandValid`). A paralysed, stunned or slept creature uses none, whoever orders it.
     if crate::effects::effects_flags(world, data, caster) & disabled_mask(row.ability_type) != 0 {
-        return Err(no(DISABLED, "an effect on the caster disables abilities of this type"));
+        return Err(no(
+            DISABLED,
+            Some(REASON_DISABLED),
+            "an effect on the caster disables abilities of this type".into(),
+        ));
+    }
+    // Its mana or stamina as the engine answers it (properties.rs), with the rows read so far.
+    let rows = world.property_rows.clone().unwrap_or_default();
+    let property = |p: i32, kind: i32| crate::properties::get(&rows, o, p, kind);
+    let mana = property(crate::combat::MANA_STAMINA, crate::combat::CURRENT);
+    let cost = row.cost * (1.0 + property(FATIGUE, crate::combat::TOTAL) / 100.0);
+    if item == OBJECT_INVALID && !o.creature.modal.contains(&BLOOD_MAGIC) && cost > mana {
+        let mage = property(CURRENT_CLASS, crate::combat::TOTAL) as i32 == 2;
+        return Err(no(
+            FAILED,
+            Some(if mage { REASON_NO_MANA } else { REASON_NO_STAMINA }),
+            format!("costs {cost} and the caster has {mana}"),
+        ));
+    }
+    if let Some(reason) = crate::combat::conditions_refusal(world, data, &rows, caster, ability, -1) {
+        return Err(no(
+            FAILED,
+            Some(reason),
+            format!("the ability's conditions are not met (reason {reason})"),
+        ));
     }
     let now = world.now;
     let left = o
@@ -355,14 +458,10 @@ pub fn check_use_why(
         .map(|(_, end)| end - now)
         .fold(0.0, f64::max);
     if left > 0.0 {
-        return Err((FAILED, format!("on cooldown, {left:.1} s left")));
+        return Err(no(FAILED, None, format!("on cooldown, {left:.1} s left")));
     }
-    // Its mana or stamina as the engine answers it (properties.rs), with the rows read so far. An item ability costs
-    // none: the item is what is spent.
-    let rows = world.property_rows.clone().unwrap_or_default();
-    let mana = crate::properties::get(&rows, o, crate::combat::MANA_STAMINA, crate::combat::CURRENT);
-    if item == OBJECT_INVALID && row.cost > mana {
-        return Err((FAILED, format!("costs {} and the caster has {mana}", row.cost)));
+    if conjuring == Some(ability) {
+        return Err(no(FAILED, Some(REASON_CASTING), "the ability is being cast".into()));
     }
     Ok((row, item))
 }
@@ -819,6 +918,132 @@ mod tests {
             .iter_mut()
             .for_each(|e| e.invalid = true);
         assert!(usable(&world, Some(&EffectRows), caster, ARCANE_BOLT).is_ok());
+    }
+
+    /// Arcane Bolt's rows, with Pinning Shot (803: a talent, Conditions 4, a ranged weapon) and a bow (bitm_base row 9,
+    /// Type 6) and a longsword (row 2, Type 2).
+    struct ReasonRows;
+
+    const PINNING_SHOT: i32 = 803;
+
+    impl Data for ReasonRows {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, file: &str) -> Option<i32> {
+            match (table, column, row) {
+                (TABLE_ABILITIES, "AbilityType", PINNING_SHOT) => Some(1),
+                (TABLE_ABILITIES, "TargetType", PINNING_SHOT) => Some(4),
+                (TABLE_ABILITIES, "Range", PINNING_SHOT) => Some(0),
+                (TABLE_ABILITIES, "Conditions", PINNING_SHOT) => Some(4),
+                (6, "Type", 9) => Some(6),
+                (6, "Type", 2) => Some(2),
+                _ => EffectRows.m2da_int(table, column, row, file),
+            }
+        }
+        fn m2da_float(&self, table: i32, column: &str, row: i32, file: &str) -> Option<f32> {
+            Rows.m2da_float(table, column, row, file)
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// CanUseAbility's reasons in the exe's order (DAOLib dev/ABILITIES.md, "Why an ability is greyed"): a disabling
+    /// effect (223888) before the cost (376267 mana for a mage, 376268 stamina), the cost before the conditions (Pinning
+    /// Shot without a bow: 222425), the conditions before the cooldown (no text), the cooldown before conjuring (395779);
+    /// an active modal ability is usable whatever follows, and Blood Magic excuses the cost.
+    #[test]
+    fn cant_use_reasons_come_in_the_exes_order() {
+        let (mut world, _, caster, _) = scene(RESULT_SUCCESS);
+        let reason = |w: &World, ability: i32, conjuring: Option<i32>| {
+            can_use_ability(
+                w,
+                Some(&ReasonRows),
+                caster,
+                ability,
+                ItemFrom::Use {
+                    tag: "",
+                    given: OBJECT_INVALID,
+                },
+                conjuring,
+            )
+            .map(|_| ())
+            .map_err(|r| r.reason)
+        };
+        let set = |w: &mut World, property: i32, kind: i32, v: f32| {
+            w.get_mut(caster).unwrap().properties.insert((property, kind), v);
+        };
+        set(&mut world, 27, crate::combat::BASE, 2.0);
+        set(&mut world, crate::combat::MANA_STAMINA, crate::combat::CURRENT, 10.0);
+        let paralysis = {
+            let mut f = Functions::new(&mut world);
+            f.data = Some(&EffectRows);
+            f.new_effect(8, caster)
+        };
+        world.get_mut(caster).unwrap().effects.push(paralysis);
+        assert_eq!(reason(&world, ARCANE_BOLT, None), Err(Some(REASON_DISABLED)));
+        // An active modal ability is usable with no more said (so it can be turned off).
+        world.get_mut(caster).unwrap().creature.modal.insert(ARCANE_BOLT);
+        assert_eq!(reason(&world, ARCANE_BOLT, None), Ok(()));
+        world.get_mut(caster).unwrap().creature.modal.clear();
+        world.get_mut(caster).unwrap().effects.clear();
+        assert_eq!(reason(&world, ARCANE_BOLT, None), Err(Some(REASON_NO_MANA)));
+        set(&mut world, 27, crate::combat::BASE, 1.0);
+        assert_eq!(reason(&world, ARCANE_BOLT, None), Err(Some(REASON_NO_STAMINA)));
+        // Blood Magic excuses the cost.
+        world.get_mut(caster).unwrap().creature.modal.insert(10_700);
+        assert_eq!(reason(&world, ARCANE_BOLT, None), Ok(()));
+        world.get_mut(caster).unwrap().creature.modal.clear();
+        // Fatigue raises it: 15 × 1.5 against 20.
+        set(&mut world, crate::combat::MANA_STAMINA, crate::combat::CURRENT, 20.0);
+        assert_eq!(reason(&world, ARCANE_BOLT, None), Ok(()));
+        set(&mut world, 41, crate::combat::BASE, 50.0);
+        assert_eq!(reason(&world, ARCANE_BOLT, None), Err(Some(REASON_NO_STAMINA)));
+        set(&mut world, 41, crate::combat::BASE, 0.0);
+        // Pinning Shot without a bow: its own row's condition, 222425; a sword in the main hand is no bow.
+        world.get_mut(caster).unwrap().abilities.insert(PINNING_SHOT);
+        assert_eq!(
+            reason(&world, PINNING_SHOT, None),
+            Err(Some(crate::combat::REASON_RANGED))
+        );
+        let weapon = |w: &mut World, base: i32| {
+            let item = w.add(ObjectType::Item, "w", "w", OBJECT_INVALID, [0.0; 3]);
+            w.get_mut(item).unwrap().item = Some(crate::items::ItemData::of(&crate::items::ItemTemplate {
+                base_item: base,
+                stack: 1,
+                ..Default::default()
+            }));
+            w.get_mut(caster)
+                .unwrap()
+                .equipped
+                .insert(crate::items::SLOT_MAIN, item);
+        };
+        weapon(&mut world, 2);
+        assert_eq!(
+            reason(&world, PINNING_SHOT, None),
+            Err(Some(crate::combat::REASON_RANGED))
+        );
+        // The conditions come before the cooldown, which has no text.
+        world.now = 1.0;
+        world
+            .get_mut(caster)
+            .unwrap()
+            .creature
+            .cooldowns
+            .insert((PINNING_SHOT, String::new()), 5.0);
+        assert_eq!(
+            reason(&world, PINNING_SHOT, None),
+            Err(Some(crate::combat::REASON_RANGED))
+        );
+        weapon(&mut world, 9);
+        assert_eq!(reason(&world, PINNING_SHOT, None), Err(None));
+        // The cooldown before conjuring; conjuring this ability already, 395779; another, nothing.
+        world.now = 6.0;
+        assert_eq!(
+            reason(&world, PINNING_SHOT, Some(PINNING_SHOT)),
+            Err(Some(REASON_CASTING))
+        );
+        assert_eq!(reason(&world, PINNING_SHOT, Some(ARCANE_BOLT)), Ok(()));
+        // The command's own check gives the same answer, without the conjure.
+        assert!(check_use(&world, Some(&ReasonRows), caster, PINNING_SHOT, "", OBJECT_INVALID).is_ok());
     }
 
     #[test]

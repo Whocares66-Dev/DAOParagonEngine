@@ -677,6 +677,7 @@ fn refresh_tree(
     held: Res<crate::dialogue::RepliesHeld>,
     cutscenes: Res<crate::cutscene::Cutscenes>,
     mut item_names: Local<std::collections::HashMap<String, (Option<u32>, String, Option<u32>)>>,
+    casts: Query<(&crate::scripting::ScriptObject, &crate::scripting::Casting)>,
     mut last_container: Local<Option<u32>>,
     time: Res<Time>,
     mut load_screen: ResMut<crate::loadscreen::LoadScreen>,
@@ -1013,9 +1014,19 @@ fn refresh_tree(
                 .entry(ability)
                 .or_insert_with(|| ability_slot(&install.0, &talks, ability))
                 .clone();
-            if let Some(view) = item_view(w, &install.0, &talks, &mut item_names, item) {
+            // A gone item's slot keeps its copies (0x0062D760 rewrites them only while the item exists): the template's
+            // icon and name, and a stack of 0, which the movie shows as a red "x0" (DAOLib dev/GUI.md:1714).
+            let view = item_view(w, &install.0, &talks, &mut item_names, item).or_else(|| {
+                let copy = bar.items.get(&(b, n))?;
+                Some(gone_item_view(&install.0, &talks, &mut item_names, item, copy))
+            });
+            if let Some(view) = view {
                 slot.icon = view.icon.clone();
-                slot.ref_template = w.get(item).map(|o| o.resref.clone()).unwrap_or_default();
+                slot.ref_template = w
+                    .get(item)
+                    .map(|o| o.resref.clone())
+                    .or_else(|| bar.items.get(&(b, n)).map(|c| c.template.clone()))
+                    .unwrap_or_default();
                 slot.source = Some(view);
             }
             slots[n as usize] = slot;
@@ -1039,14 +1050,21 @@ fn refresh_tree(
             (left as f32 / total.max(left as f32).max(0.001)).clamp(0.001, 1.0)
         }
     };
+    let conjuring = crate::scripting::conjuring_of(&casts, controlled);
     tree.slots = slots
         .into_iter()
-        .map(|mut slot| {
+        .enumerate()
+        .map(|(n, mut slot)| {
             slot.cooling = cooling(slot.ability, slot.columns.get("Cooldown").copied().unwrap_or(0.0));
-            // The engine's "can use now": the one rule the command's checks run (`ability::can_use`, over the world and the
-            // data tables).
-            slot.unusable =
-                slot.ability != 0 && paragon_script::usable(w, Some(&data), controlled, slot.ability).is_err();
+            // The engine's "can use now" for the slot: the one rule the commands' checks run (CanUseAbility in the exe's
+            // order, the slot's item first), with the reason it gives.
+            let usable = if slot.ability == 0 {
+                Ok(())
+            } else {
+                paragon_script::quickslot_usable(w, Some(&data), controlled, n as i32, conjuring)
+            };
+            slot.unusable = usable.is_err();
+            slot.error = usable.err().flatten().unwrap_or(0);
             slot
         })
         .collect();
@@ -1175,6 +1193,46 @@ fn item_view(
         store_flag: o.state.get(crate::store::TRADE).copied().unwrap_or(0),
         infinite: data.props.infinite,
     })
+}
+
+/// A quickbar slot's item that is gone, from the copies the slot keeps (its tag and template): the template's icon and
+/// name, a stack of 0.
+fn gone_item_view(
+    install: &daolib_sys::Index,
+    talks: &Talks,
+    cache: &mut std::collections::HashMap<String, (Option<u32>, String, Option<u32>)>,
+    id: u32,
+    copy: &paragon_script::SlotItem,
+) -> crate::gui_tree::ItemView {
+    let (name_ref, icon, _) = cache
+        .entry(copy.template.clone())
+        .or_insert_with(|| {
+            let file = install
+                .read(&format!("{}.uti", copy.template))
+                .ok()
+                .and_then(|b| Gff3::parse(&b).ok());
+            (
+                file.as_ref().and_then(|g| g.strref("LocalizedName")),
+                file.as_ref()
+                    .and_then(|g| g.text("Icon"))
+                    .map(|i| i.trim_end_matches(".dds").to_owned())
+                    .unwrap_or_default(),
+                file.as_ref()
+                    .and_then(|g| g.strref("LocalizedDescription").or_else(|| g.strref("Description"))),
+            )
+        })
+        .clone();
+    crate::gui_tree::ItemView {
+        id,
+        tag: copy.tag.clone(),
+        name: name_ref
+            .and_then(|r| talks.string(r))
+            .unwrap_or_else(|| copy.tag.clone()),
+        icon,
+        stack: 0,
+        ability: -1,
+        ..Default::default()
+    }
 }
 
 /// The engine's side of a movie.

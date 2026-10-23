@@ -76,6 +76,8 @@ impl Plugin for ParagonRemotePlugin {
             // An item equipped as the inventory screen equips it (equip_item), for a test or a driver.
             .with_method_main("paragon/equip", equip)
             .with_method_main("paragon/use_item", use_item)
+            // A creature's quick bars with each slot's item copies and its CanUseAbility answer (#196 gaps).
+            .with_method_main("paragon/quickbar", quickbar)
             .with_method_main("paragon/levelup", levelup);
         // The game's interface movies (the `gui` feature): a pointer, buttons and the wheel, for a test.
         #[cfg(feature = "gui")]
@@ -893,6 +895,72 @@ fn use_item(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         crate::scripting::spending::use_item(&mut script, &install, Some(&talks), caster, item, target, ability)
             .map(|ability| json!({ "object": caster, "item": item, "ability": ability }))
             .map_err(bad)
+    })
+}
+
+/// A creature's quick bars (`tag`, else the controlled creature): the bar shown, the lock, and each slot's bar, number,
+/// ability, item id (whether it still exists), its copies (tag and template), and on the bar shown whether it may be used
+/// now with CanUseAbility's reason and its text (`paragon_script::quickslot_usable`). `set` {slot, ability, tag} first puts
+/// a slot as SetQuickslot does (`paragon_script::set_quickslot`, on the bar shown).
+fn quickbar(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let o = match param(&params, "tag").and_then(Value::as_str) {
+        Some(t) => object_of(world, t)?,
+        None => paragon_script::controlled(&world.resource::<ScriptWorld>().0),
+    };
+    let conjuring = {
+        let mut casts = world.query::<(&ScriptObject, &crate::scripting::Casting)>();
+        casts
+            .iter(world)
+            .find(|(s, _)| s.0 == o)
+            .and_then(|(_, c)| c.conjuring())
+    };
+    let install = world.resource::<crate::level::Install>().0.clone();
+    world.resource_scope(|world, talks: Mut<Talks>| {
+        let data = crate::scripting::InstallData::new(&install, Some(&talks));
+        let mut script = world.resource_mut::<ScriptWorld>();
+        let w = &mut script.0;
+        if let Some(set) = param(&params, "set") {
+            let int = |k: &str| set.get(k).and_then(Value::as_i64).map(|v| v as i32);
+            let tag = set.get("tag").and_then(Value::as_str).unwrap_or("");
+            paragon_script::set_quickslot(
+                w,
+                Some(&data),
+                o,
+                int("slot").unwrap_or(-1),
+                int("ability").unwrap_or(0),
+                tag,
+            );
+        }
+        let Some(bar) = w.interface.quickbars.get(&o) else {
+            return Ok(json!({ "object": o, "bars": null }));
+        };
+        let mut keys: Vec<_> = bar.slots.keys().copied().collect();
+        keys.sort_unstable();
+        let slots: Vec<Value> = keys
+            .into_iter()
+            .map(|(b, n)| {
+                let (ability, item) = bar.slots[&(b, n)];
+                let copies = bar.items.get(&(b, n));
+                let mut v = json!({
+                    "bar": b,
+                    "slot": n,
+                    "ability": ability,
+                    "item": item,
+                    "item_exists": w.get(item).is_some(),
+                    "item_tag": copies.map(|c| c.tag.clone()),
+                    "template": copies.map(|c| c.template.clone()),
+                });
+                if b == bar.current {
+                    let usable = paragon_script::quickslot_usable(w, Some(&data), o, n, conjuring);
+                    let reason = usable.err().flatten();
+                    v["usable"] = json!(usable.is_ok());
+                    v["reason"] = json!(reason);
+                    v["reason_text"] = json!(reason.and_then(|r| talks.string(r as u32)));
+                }
+                v
+            })
+            .collect();
+        Ok(json!({ "object": o, "current": bar.current, "locked": bar.locked, "slots": slots }))
     })
 }
 

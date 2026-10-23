@@ -4746,6 +4746,19 @@ pub struct Casting {
     phase: CastPhase,
 }
 
+impl Casting {
+    /// The ability this use is conjuring, none before or past its conjure: what `CanUseAbility`'s last test asks
+    /// (395779, "Ability is being cast"; DAOLib dev/ABILITIES.md, "Why an ability is greyed").
+    pub fn conjuring(&self) -> Option<i32> {
+        matches!(self.phase, CastPhase::Conjure { .. }).then_some(self.ability)
+    }
+}
+
+/// The ability a creature's use is conjuring now ([`Casting::conjuring`]).
+pub fn conjuring_of(casts: &Query<(&ScriptObject, &Casting)>, o: u32) -> Option<i32> {
+    casts.iter().find(|(s, _)| s.0 == o).and_then(|(_, c)| c.conjuring())
+}
+
 #[derive(Clone, Copy)]
 enum CastPhase {
     Approach,

@@ -147,23 +147,34 @@ fn value(o: &paragon_script::Object, property: i32, kind: i32) -> Option<f32> {
     o.properties.get(&(property, kind)).copied()
 }
 
-/// One slot of the quickbar shown: its slot on the bar, the ability, its name, whether it targets its user, and the item it is
-/// used from (`OBJECT_INVALID` for none).
+/// One slot of the quickbar shown: its slot on the bar, the ability, its name, whether it targets its user, the item it is
+/// used from (`OBJECT_INVALID` for none; an id whose item is gone stays, its copies in the bar's `items`), and whether it
+/// may be used now with `CanUseAbility`'s reason where not (`paragon_script::quickslot_usable`: 244342 for a gone item;
+/// none for a refusal without text, such as a cooldown).
 pub struct QuickSlot {
     pub slot: i32,
     pub ability: i32,
     pub name: String,
     pub on_self: bool,
     pub item: u32,
+    pub usable: Result<(), Option<i32>>,
 }
 
 /// The controlled creature's quickbar: the slots of its current bar (the script world's quick bars, SetQuickslot's and the
-/// save's), in slot order. Nobody controlled, or a creature without the party's data: none.
-pub fn quickbar(install: &daolib_sys::Index, talks: &crate::dialogue::Talks, world: &ScriptWorld) -> Vec<QuickSlot> {
+/// save's), in slot order. Nobody controlled, or a creature without the party's data: none. `conjuring` is the ability the
+/// controlled creature's use is conjuring (`scripting::conjuring_of`).
+pub fn quickbar(
+    install: &daolib_sys::Index,
+    talks: &crate::dialogue::Talks,
+    world: &ScriptWorld,
+    conjuring: Option<i32>,
+) -> Vec<QuickSlot> {
     let w = &world.0;
-    let Some(bar) = w.interface.quickbars.get(&paragon_script::controlled(w)) else {
+    let controlled = paragon_script::controlled(w);
+    let Some(bar) = w.interface.quickbars.get(&controlled) else {
         return Vec::new();
     };
+    let data = crate::scripting::InstallData::new(install, Some(talks));
     let number = |id: i32, column: &str| {
         install
             .worksheet_cell(1, id, column)
@@ -183,6 +194,7 @@ pub fn quickbar(install: &daolib_sys::Index, talks: &crate::dialogue::Talks, wor
                 .unwrap_or_else(|| format!("ability {ability}")),
             on_self: number(ability, "TargetType") == Some(1),
             item,
+            usable: paragon_script::quickslot_usable(w, Some(&data), controlled, slot, conjuring),
         })
         .collect();
     slots.sort_unstable_by_key(|s| s.slot);
@@ -246,6 +258,7 @@ fn quickbar_keys(
     install: Res<crate::level::Install>,
     talks: Option<Res<crate::dialogue::Talks>>,
     selected: Res<Selected>,
+    casts: Query<(&ScriptObject, &crate::scripting::Casting)>,
     mut world: ResMut<ScriptWorld>,
 ) {
     if dialogue.is_playing() {
@@ -268,12 +281,22 @@ fn quickbar_keys(
     };
     let Some(talks) = talks else { return };
     // Key n is ActivateQuickslot<n>, the bar's slot n - 1 (DAOLib dev/GUI.md's key table).
-    let Some(s) = quickbar(&install.0, &talks, &world)
+    let conjuring = crate::scripting::conjuring_of(&casts, paragon_script::controlled(&world.0));
+    let Some(s) = quickbar(&install.0, &talks, &world, conjuring)
         .into_iter()
         .find(|s| s.slot == slot as i32)
     else {
         return;
     };
+    // The player's order asks CanUseAbility before it issues a command (GameModeExplore's PerformAbilityMessage handler,
+    // 0x00711C38; `dao/Addresses.h`, kCCCreatureStats_CanUseAbility): a greyed slot does nothing.
+    if let Err(reason) = s.usable {
+        let why = reason
+            .and_then(|r| talks.string(r as u32))
+            .unwrap_or_else(|| "not now".into());
+        info!("{}: {why}", s.name);
+        return;
+    }
     if s.item != paragon_script::OBJECT_INVALID {
         let caster = paragon_script::controlled(&world.0);
         let target = if s.on_self { None } else { selected.0 };
@@ -328,6 +351,7 @@ fn update(
     install: Res<crate::level::Install>,
     talks: Option<Res<crate::dialogue::Talks>>,
     selected: Res<Selected>,
+    casts: Query<(&ScriptObject, &crate::scripting::Casting)>,
     mut highest: Local<HashMap<(u32, i32), f32>>,
     mut texts: ParamSet<(
         Query<&mut Text, With<HudText>>,
@@ -360,7 +384,8 @@ fn update(
     if let Some(talks) = talks
         && let Ok(mut text) = texts.p1().single_mut()
     {
-        let shown = quickbar(&install.0, &talks, &world)
+        let conjuring = crate::scripting::conjuring_of(&casts, paragon_script::controlled(w));
+        let shown = quickbar(&install.0, &talks, &world, conjuring)
             .iter()
             .filter(|s| s.slot < 10)
             .map(|s| format!("{} {}", (s.slot + 1) % 10, s.name))

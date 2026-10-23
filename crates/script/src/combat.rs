@@ -347,6 +347,112 @@ pub(crate) fn property(o: &crate::world::Object, property: i32, kind: i32) -> f3
     crate::properties::get(&crate::properties::Rows::new(), o, property, kind)
 }
 
+/// The use conditions' talk-table reasons as 0x0071C310 writes them through its third argument (DAOLib
+/// dev/script_commands/abilities.md, CanUseConditionedAbility; dev/ABILITIES.md, "Why an ability is greyed").
+pub const REASON_RANGED: i32 = 222_425;
+pub const REASON_MELEE: i32 = 222_426;
+pub const REASON_SHIELD: i32 = 222_427;
+pub const REASON_DUAL: i32 = 315_522;
+pub const REASON_TWO_HANDED: i32 = 378_484;
+pub const REASON_APPEARANCE_GROUP: i32 = 383_166;
+pub const REASON_MODE: i32 = 311_941;
+
+/// Why a creature fails an ability's use conditions, as `ScriptBackend::ForScript_CanUseConditionedAbility` 0x0071C310
+/// tests them, for CanUseConditionedAbility (819) and for `CanUseAbility` (`kCCCreatureStats_CanUseAbility`, its fourth
+/// test; DAOLib dev/ABILITIES.md, "Why an ability is greyed"): those of abi_base's Conditions also in `asked`; none,
+/// passed (None). Some is the talk-table reason 0x0071C310 writes (abilities.md: 0x364D9 ranged 222425, 0x364DA melee,
+/// 0x364DB shield, 0x4D082 dual, 0x5C674 two-handed, 0x5D8BE group, 0x5D8BF to 0x5D8C1 class, 0x4BE85 mode).
+///
+/// The weapon bits (melee 0x1, shield 0x2, ranged 0x4, dual weapons 0x40, two-handed 0x80) by the active set's main and
+/// off hand items' class (bitm_base `Type`, +0x6E0, ITEMS.md:517: 2 melee, 3 shield, 6 ranged; two-handed is
+/// `EquippableSlots == 1`, 0x00A664C0): ranged a ranged main hand, deciding alone; melee a melee weapon in either hand or
+/// an empty main hand; shield one in the off hand; dual a melee weapon in each; two-handed a two-handed melee weapon,
+/// failing at once. The bits each overwrite one flag, so the last tested decides, with its reason (melee and shield give
+/// shield's answer, as read; the order is the bits', abilities.md:8). So Pinning Shot (803, Conditions 4) without a bow
+/// is refused by its own row, 222425. The appearance-group bit (0x100): Condition_AppGroup & the appearance row's group
+/// (`CCCreatureAppearance::GetRestrictionGroup` 0x0071A210, row +0x9C) must be non-zero (the columns are apr_base's
+/// AppearanceRestrictionGroup and abi_base's Condition_AppGroup by name [I: hash 0xC7E5BB24 and the row offset are not
+/// matched to them]). The class bits (warrior 0x800, mage 0x200, rogue 0x400), when any is asked, need CurrentClass's
+/// (property 27) bit, another class passing; the reason is 0x5D8BF, 0x5D8C0 or 0x5D8C1 [I: which class takes which is
+/// not read; given here in the bits' order, mage, rogue, warrior]. The mode bit (0x10): Condition_Mode, when non-zero,
+/// must be in the creature's active modal abilities (the +0xF8 vector, `CCCreatureStats::HasActiveModalAbility`
+/// 0x0066DD60 called at 0x0071C5F2). The tests in abilities.md's order: weapons, group (0x0071C4BA), class, mode
+/// (0x0071C5BC). Behind the target (0x8) the exe does not test (the scripts do).
+pub(crate) fn conditions_refusal(
+    world: &World,
+    data: Option<&dyn crate::game::Data>,
+    rows: &crate::properties::Rows,
+    o: u32,
+    ability: i32,
+    asked: i32,
+) -> Option<i32> {
+    let column = |c: &str| data.and_then(|d| d.m2da_int(1, c, ability, "")).unwrap_or(0);
+    let mask = column("Conditions") & asked;
+    if mask == 0 {
+        return None;
+    }
+    if mask & 0xC7 != 0 {
+        let (main, off, two_handed) = crate::items::hand_types(world, data, o);
+        let melee = |t: i32| t == 2;
+        let (ok, reason) = if mask & 0x4 != 0 {
+            (main == 6, REASON_RANGED)
+        } else {
+            let mut answer = (true, 0);
+            if mask & 0x1 != 0 {
+                answer = (melee(main) || melee(off) || main == 0, REASON_MELEE);
+            }
+            if mask & 0x2 != 0 {
+                answer = (off == 3, REASON_SHIELD);
+            }
+            if mask & 0x40 != 0 {
+                answer = (melee(main) && melee(off), REASON_DUAL);
+            }
+            if mask & 0x80 != 0 {
+                if !(melee(main) && two_handed) {
+                    return Some(REASON_TWO_HANDED);
+                }
+                answer = (true, 0);
+            }
+            answer
+        };
+        if !ok {
+            return Some(reason);
+        }
+    }
+    if mask & 0x100 != 0 {
+        let group = world
+            .get(o)
+            .and_then(|c| data.and_then(|d| d.m2da_int(2, "AppearanceRestrictionGroup", c.appearance, "")))
+            .unwrap_or(0);
+        if column("Condition_AppGroup") & group == 0 {
+            return Some(REASON_APPEARANCE_GROUP);
+        }
+    }
+    if mask & 0xE00 != 0 {
+        let class = world.get(o).map_or(0.0, |c| crate::properties::get(rows, c, 27, TOTAL)) as i32;
+        let needs = match class {
+            1 => 0x800,
+            2 => 0x200,
+            3 => 0x400,
+            _ => 0,
+        };
+        if needs != 0 && mask & needs == 0 {
+            return Some(match needs {
+                0x200 => 383_167,
+                0x400 => 383_168,
+                _ => 383_169,
+            });
+        }
+    }
+    if mask & 0x10 != 0 {
+        let mode = column("Condition_Mode");
+        if mode != 0 && !world.get(o).is_some_and(|c| c.creature.modal.contains(&mode)) {
+            return Some(REASON_MODE);
+        }
+    }
+    None
+}
+
 /// Whether `a` and `b` are hostile, as the exe's IsObjectHostile (0x0064B900, DAOLib
 /// dev/script_commands/reaction.md) answers it: never unless both are creatures; of different
 /// groups, where either has a reaction override (SetReactionOverride), hostile if either's is 1
@@ -505,86 +611,12 @@ impl Functions<'_> {
         true
     }
 
-    /// Whether a creature meets an ability's use conditions, as `ScriptBackend::ForScript_CanUseConditionedAbility` 0x0071C310 tests them for
-    /// CanUseConditionedAbility (DAOLib dev/script_commands/abilities.md): those of abi_base's Conditions also in `asked`;
-    /// none, TRUE. The weapon bits (melee 0x1, shield 0x2, ranged 0x4, dual weapons 0x40, two-handed 0x80) by the active
-    /// set's main and off hand items' class (bitm_base `Type`, +0x6E0, ITEMS.md:517: 2 melee, 3 shield, 6 ranged; two-handed
-    /// is `EquippableSlots == 1`, 0x00A664C0): ranged a ranged main hand, deciding alone; melee a melee weapon in either hand
-    /// or an empty main hand; shield one in the off hand; dual a melee weapon in each; two-handed a two-handed melee weapon,
-    /// failing at once. The bits each overwrite one flag, so the last tested decides (melee and shield give shield's answer,
-    /// as read; the order is the bits', abilities.md:8). The class bits (warrior 0x800, mage 0x200, rogue 0x400), when any
-    /// is asked, need CurrentClass's (property 27) bit, another class passing. The mode bit (0x10): Condition_Mode, when
-    /// non-zero, must be in the creature's active modal abilities (the +0xF8 vector, `CCCreatureStats::HasActiveModalAbility` 0x0066DD60 called at
-    /// 0x0071C5F2; reason 0x4BE85). The appearance-group bit (0x100): Condition_AppGroup & the appearance row's group
-    /// (`CCCreatureAppearance::GetRestrictionGroup` 0x0071A210, row +0x9C) must be non-zero, else reason 0x5D8BE; the columns are apr_base's AppearanceRestrictionGroup
-    /// and abi_base's Condition_AppGroup by name [I: hash 0xC7E5BB24 and the row offset are not matched to them]. Behind the
-    /// target (0x8) the exe does not test either (the scripts do).
+    /// Whether a creature meets an ability's use conditions, as `ScriptBackend::ForScript_CanUseConditionedAbility`
+    /// 0x0071C310 tests them for CanUseConditionedAbility (DAOLib dev/script_commands/abilities.md): [`conditions_refusal`]
+    /// passed.
     fn conditions_met(&mut self, o: u32, ability: i32, asked: i32) -> bool {
-        let column = |f: &Self, c: &str| f.data.and_then(|d| d.m2da_int(1, c, ability, "")).unwrap_or(0);
-        let mask = column(self, "Conditions") & asked;
-        if mask == 0 {
-            return true;
-        }
-        if mask & 0xC7 != 0 {
-            let (main, off, two_handed) = self.hand_types(o);
-            let melee = |t: i32| t == 2;
-            let ok = if mask & 0x4 != 0 {
-                main == 6
-            } else {
-                let mut ok = true;
-                if mask & 0x1 != 0 {
-                    ok = melee(main) || melee(off) || main == 0;
-                }
-                if mask & 0x2 != 0 {
-                    ok = off == 3;
-                }
-                if mask & 0x40 != 0 {
-                    ok = melee(main) && melee(off);
-                }
-                if mask & 0x80 != 0 {
-                    if !(melee(main) && two_handed) {
-                        return false;
-                    }
-                    ok = true;
-                }
-                ok
-            };
-            if !ok {
-                return false;
-            }
-        }
-        if mask & 0xE00 != 0 {
-            let class = self.property(o, 27, TOTAL).unwrap_or(0.0) as i32;
-            let needs = match class {
-                1 => 0x800,
-                2 => 0x200,
-                3 => 0x400,
-                _ => 0,
-            };
-            if needs != 0 && mask & needs == 0 {
-                return false;
-            }
-        }
-        if mask & 0x100 != 0 {
-            let group = self
-                .world
-                .get(o)
-                .and_then(|c| {
-                    self.data
-                        .and_then(|d| d.m2da_int(2, "AppearanceRestrictionGroup", c.appearance, ""))
-                })
-                .unwrap_or(0);
-            if column(self, "Condition_AppGroup") & group == 0 {
-                return false;
-            }
-        }
-        if mask & 0x10 != 0 {
-            let mode = column(self, "Condition_Mode");
-            if mode != 0 && !self.world.get(o).is_some_and(|c| c.creature.modal.contains(&mode)) {
-                return false;
-            }
-        }
-        true
+        let rows = self.property_rows();
+        conditions_refusal(self.world, self.data, &rows, o, ability, asked).is_none()
     }
 
     /// #34: whether a creature has a tactics object (creature +0xC00): only one in the party's

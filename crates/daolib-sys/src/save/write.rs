@@ -309,6 +309,23 @@ fn creature(a: &mut Arena, c: &SavedCreature) -> sys::dl_sv_creature {
     (o.modal_abilities, o.modal_ability_count) = a.v(c.modal_abilities.clone());
     (o.stats, o.stat_count) = stats(a, &c.stats);
     (o.heroic_stats, o.heroic_stat_count) = stats(a, &c.heroic_stats);
+    // The quick bars as the writer 0x0062B1E0 puts them (DAOLib dev/GUI.md, "The quickbar"): each slot with its bar and
+    // its number, always written; native/save_write.inc lays them on the CPS1.
+    let slots = c
+        .quickslots
+        .iter()
+        .map(|q| sys::dl_sv_quickslot {
+            ability: q.ability,
+            item_tag: a.s(&q.item_tag),
+            template_resref: a.s(&q.template),
+            number: q.number,
+            bar: q.bar,
+        })
+        .collect();
+    (o.quickslots, o.quickslot_count) = a.v(slots);
+    o.has_quickbar = u8::from(c.has_quickbar);
+    o.current_quickbar = c.current_quickbar;
+    o.quickbar_locked = u8::from(c.quickbar_locked);
     o.auto_level_up = u8::from(c.auto_level_up);
     o.morph_name = a.s(&c.appearance.morph_name);
     o.equipment_set = c.equipment_set;

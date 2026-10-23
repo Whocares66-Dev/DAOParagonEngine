@@ -245,6 +245,25 @@ fn in_slot(world: &World, creature: u32, slot: i32, set: i32) -> Option<u32> {
     }
 }
 
+/// What a creature holds in its active set's main and off hands, by bitm_base's Type (0 for an empty hand), and whether
+/// the main hand's is two-handed (`EquippableSlots == 1`, 0x00A664C0): the use conditions' read (combat.rs), over the world
+/// and the tables alone.
+pub(crate) fn hand_types(world: &World, data: Option<&dyn Data>, creature: u32) -> (i32, i32, bool) {
+    let set = active_set(world, creature);
+    let column = |i: u32, c: &str| {
+        let base = world.get(i)?.item.as_ref()?.base_item;
+        data?.m2da_int(BITM_BASE, c, base, "")
+    };
+    let main = in_slot(world, creature, SLOT_MAIN, set);
+    let off = in_slot(world, creature, SLOT_OFFHAND, set);
+    let kind = |i: Option<u32>| i.and_then(|i| column(i, "Type")).unwrap_or(0);
+    (
+        kind(main),
+        kind(off),
+        main.is_some_and(|m| column(m, "EquippableSlots") == Some(1)),
+    )
+}
+
 /// `GetItemStat`: itemstats at the base item's row, the stat's column (itemstatdefines' Label),
 /// times materialrules at the material's row (materialtypes' Material) and the same column; a
 /// multiplier of 0 or less, or none, counts as 1.
@@ -820,16 +839,6 @@ impl Functions<'_> {
     /// crossbow, greatsword, maul and battleaxe are; a staff whose slots word is 3 is not.
     fn two_handed(&self, item: u32) -> bool {
         self.base_column(item, "EquippableSlots") == Some(1)
-    }
-
-    /// What a creature holds in its active set's main and off hands, by bitm_base's Type (0 for
-    /// an empty hand), and whether the main hand's is two-handed (combat.rs's use conditions); [`Self::hands`] is the same read for the weapon style.
-    pub(crate) fn hand_types(&self, creature: u32) -> (i32, i32, bool) {
-        let set = active_set(self.world, creature);
-        let kind = |i: Option<u32>| i.and_then(|i| self.base_column(i, "Type")).unwrap_or(0);
-        let main = in_slot(self.world, creature, SLOT_MAIN, set);
-        let off = in_slot(self.world, creature, SLOT_OFFHAND, set);
-        (kind(main), kind(off), main.is_some_and(|m| self.two_handed(m)))
     }
 
     /// The hands' weapons as the exe reads them for a choice by weapon (the active set's main and

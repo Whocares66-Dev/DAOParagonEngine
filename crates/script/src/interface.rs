@@ -261,10 +261,64 @@ impl Default for Interface {
 /// the current bar (+0x1B0) and the lock (the party data's own attribute).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Quickbar {
-    /// (bar, slot) to (ability, item).
+    /// (bar, slot) to (ability, item): the item an item slot is used from by its object id (the GUI ability record's
+    /// `SourceItem` +0xB8), kept when the item is gone; `OBJECT_INVALID` for none, or for a loaded slot whose item was
+    /// not found.
     pub slots: HashMap<(i32, i32), (i32, u32)>,
+    /// An item slot's copies of its item, by the same key as `slots` (DAOLib dev/GUI.md, "The quickbar: ... a slot's
+    /// item": the record copies the item's tag +0xC8, template +0x118, icon +0x140 and name +0xF0; 0x0062D760 rewrites
+    /// them only while the item exists, so a gone item's stay). The icon and name are the template's (its .uti), read
+    /// by the interface from `template`. Changed only through [`Quickbar::put`] and [`Quickbar::empty`].
+    pub items: HashMap<(i32, i32), SlotItem>,
     pub current: i32,
     pub locked: bool,
+}
+
+/// An item slot's copies of its item: its tag and its template.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SlotItem {
+    pub tag: String,
+    pub template: String,
+}
+
+impl Quickbar {
+    /// A slot holds `ability`, used from `item` with its copies (none for an ability not an item's).
+    pub fn put(&mut self, key: (i32, i32), ability: i32, item: u32, copies: Option<SlotItem>) {
+        self.slots.insert(key, (ability, item));
+        match copies {
+            Some(c) => self.items.insert(key, c),
+            None => self.items.remove(&key),
+        };
+    }
+
+    /// A slot emptied.
+    pub fn empty(&mut self, key: (i32, i32)) {
+        self.slots.remove(&key);
+        self.items.remove(&key);
+    }
+}
+
+/// Whether the slot `slot` of `o`'s current bar may be used now, as the quickbar's refresh asks it (0x0071D1B0 for one
+/// record, stepped round-robin by 0x0071D4A0; DAOLib dev/GUI.md, "Which slots are usable"): `CanUseAbility` for the
+/// slot's ability with the slot's own item, by its object id only ([`crate::ability::can_use_ability`], whose order is
+/// the exe's). Err is the reason the record keeps at +0x64 (a talk-table id; none for a refusal without text, such as a
+/// cooldown); an empty slot, or a creature without bars, answers Err(None). `conjuring` is the ability the creature's use
+/// is conjuring (the host's).
+pub fn quickslot_usable(
+    world: &crate::world::World,
+    data: Option<&dyn crate::game::Data>,
+    o: u32,
+    slot: i32,
+    conjuring: Option<i32>,
+) -> Result<(), Option<i32>> {
+    let bar = world.interface.quickbars.get(&o).ok_or(None)?;
+    let &(ability, item) = bar.slots.get(&(bar.current, slot)).ok_or(None)?;
+    if ability == 0 {
+        return Err(None);
+    }
+    crate::ability::can_use_ability(world, data, o, ability, crate::ability::ItemFrom::Slot(item), conjuring)
+        .map(|_| ())
+        .map_err(|r| r.reason)
 }
 
 /// Whether a creature has the party's per-member data (`CCCreatureStats`+0x1B4: its quickbars, and what IsAbilityAvailable
@@ -303,11 +357,18 @@ pub fn set_quickslot(
     // abi_base's UseType 3 (passive) is refused; AbilityType 3 (a skill) is put from slot 9.
     let int = |c: &str| data.and_then(|d| d.m2da_int(1, c, ability, "")).unwrap_or(0);
     let (passive, skill) = (int("UseType") == 3, int("AbilityType") == 3);
+    let copies = (item != OBJECT_INVALID).then(|| {
+        let i = world.get(item);
+        SlotItem {
+            tag: i.map(|i| i.tag.clone()).unwrap_or_default(),
+            template: i.map(|i| i.resref.clone()).unwrap_or_default(),
+        }
+    });
     let Some(bar) = party_quickbar(world, o) else { return };
     let current = bar.current;
     if ability == 0 {
         // Ability 0 empties the slot (0x0062C0F0).
-        bar.slots.remove(&(current, slot));
+        bar.empty((current, slot));
         return;
     }
     if passive {
@@ -332,7 +393,7 @@ pub fn set_quickslot(
     } else {
         slot
     };
-    bar.slots.insert((current, slot), (ability, item));
+    bar.put((current, slot), ability, item, copies);
 }
 
 /// A creature's quickbars, where it has them (`has_party_data`).
@@ -1359,6 +1420,83 @@ mod tests {
         let _ = run(&mut world, vec![int(0), Op::Action { command: 362, args: 1 }, Op::Retn]);
         assert!(!world.interface.end_credits_music);
         assert_eq!(world.interface.pregame_scene, -1);
+    }
+
+    /// abi_base's row 500 as an item ability (AbilityType 4).
+    struct PotionRow;
+
+    impl crate::game::Data for PotionRow {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            (table == 1 && row == 500).then_some(if column == "AbilityType" { 4 } else { 0 })
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// An item slot holds its item by object id with copies of its tag and template (DAOLib dev/GUI.md, "The quickbar:
+    /// ... a slot's item"): the item gone, the slot stays with its copies, greyed with CanUseAbility's 244342; another item
+    /// of the same tag does not take its place (the item is resolved by id only); ability 0 empties the slot and its copies.
+    #[test]
+    fn an_item_slot_keeps_its_copies_when_the_item_is_gone() {
+        let mut world = World::default();
+        let hero = world.hero();
+        let potion = |w: &mut World| {
+            let item = w.add(
+                ObjectType::Item,
+                "gen_im_potion",
+                "gen_im_cns_pot",
+                OBJECT_INVALID,
+                [0.0; 3],
+            );
+            let mut data = crate::items::ItemData::of(&crate::items::ItemTemplate {
+                stack: 1,
+                ..Default::default()
+            });
+            data.ability = 500;
+            data.owner = w.pack_of(hero);
+            w.get_mut(item).unwrap().item = Some(data);
+            let pack = w.pack_of(hero);
+            w.get_mut(pack).unwrap().inventory.push(item);
+            item
+        };
+        let item = potion(&mut world);
+        set_quickslot(&mut world, Some(&PotionRow), hero, 7, 500, "GEN_IM_POTION");
+        let bar = &world.interface.quickbars[&hero];
+        assert_eq!(bar.slots[&(0, 7)], (500, item));
+        assert_eq!(
+            bar.items[&(0, 7)],
+            SlotItem {
+                tag: "gen_im_potion".into(),
+                template: "gen_im_cns_pot".into()
+            }
+        );
+        assert_eq!(quickslot_usable(&world, Some(&PotionRow), hero, 7, None), Ok(()));
+        world.destroy(item);
+        let bar = &world.interface.quickbars[&hero];
+        assert_eq!(bar.slots[&(0, 7)], (500, item), "the id stays");
+        assert_eq!(bar.items[&(0, 7)].tag, "gen_im_potion", "the copies stay");
+        assert_eq!(
+            quickslot_usable(&world, Some(&PotionRow), hero, 7, None),
+            Err(Some(crate::ability::REASON_NO_ITEM))
+        );
+        potion(&mut world);
+        assert_eq!(
+            quickslot_usable(&world, Some(&PotionRow), hero, 7, None),
+            Err(Some(crate::ability::REASON_NO_ITEM)),
+            "resolved by id only"
+        );
+        assert_eq!(
+            quickslot_usable(&world, Some(&PotionRow), hero, 8, None),
+            Err(None),
+            "an empty slot"
+        );
+        set_quickslot(&mut world, Some(&PotionRow), hero, 7, 0, "");
+        let bar = &world.interface.quickbars[&hero];
+        assert!(!bar.slots.contains_key(&(0, 7)) && !bar.items.contains_key(&(0, 7)));
     }
 
     /// The quickbars (inventory.md, 748 / 330 / 328 / 329): only a pool member has them; slot -1 takes the first free
