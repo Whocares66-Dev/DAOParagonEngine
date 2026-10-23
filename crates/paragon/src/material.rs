@@ -527,16 +527,34 @@ impl Material for DaoClouds {
         AlphaMode::Blend
     }
 
-    /// Clouds.sta: no culling, depth tested and not written.
+    /// Clouds.sta: no culling, depth tested and not written. Its blend has no separate alpha
+    /// (SEPARATEALPHABLENDENABLE 0 and the colour write mask 15 in elgara-agent's capture of the
+    /// draw in Redcliffe), so the frame's alpha, which the bloom's mask reads where da_dof ran, is
+    /// blended by the colour's factors: 1 - a + a^2 over the sky (DAOLib dev/FRAME_EFFECTS.md),
+    /// where Bevy's blend keeps 1.
     fn specialize(
         _pipeline: &bevy::pbr::MaterialPipeline,
         descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
         _layout: &bevy::mesh::MeshVertexBufferLayoutRef,
         _key: bevy::pbr::MaterialPipelineKey<Self>,
     ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
+        use bevy::render::render_resource::{BlendComponent, BlendFactor, BlendOperation, BlendState};
         descriptor.primitive.cull_mode = None;
         if let Some(depth) = descriptor.depth_stencil.as_mut() {
             depth.depth_write_enabled = Some(false);
+        }
+        let blend = BlendComponent {
+            src_factor: BlendFactor::SrcAlpha,
+            dst_factor: BlendFactor::OneMinusSrcAlpha,
+            operation: BlendOperation::Add,
+        };
+        if let Some(fragment) = descriptor.fragment.as_mut() {
+            for target in fragment.targets.iter_mut().flatten() {
+                target.blend = Some(BlendState {
+                    color: blend,
+                    alpha: blend,
+                });
+            }
         }
         Ok(())
     }

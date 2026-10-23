@@ -13,7 +13,15 @@
 // along a path bent down by the thickness (the cloud's depth), extinguished as exp(-(beta d)^2),
 // times the cloud's colour, and fogged toward the fog's colour by the angle above the horizon.
 // All in the game's gamma space, the colour written as it is (gamma.rs), blended SRCALPHA,
-// INVSRCALPHA, depth tested and not written (Clouds.sta).
+// INVSRCALPHA, colour and alpha alike, depth tested and not written (Clouds.sta).
+//
+// The time, m_fElapsedTime (usage ApplicationTime, 0x29 in
+// Graphics::MaterialInternalParamTemp::SetUsage, 0x00509870), is the game's clock in seconds,
+// stopped while the game is paused (inferred: its fill was not traced). Paragon gives Bevy's
+// virtual clock, which its pause stops, wrapped hourly. Seen in play (Redcliffe, 2026-10-23): under
+// photo cam's pause the game's clouds held still for 20 s; the game's a few seconds after a load
+// and Paragon's as long after its start are the same clouds (their detail correlates 0.75), and
+// over 20 s both change as much (a mean difference of 6.1 and 6.3 in 255).
 //
 // Departures, marked: the dome is drawn very large about the eye (as the sky dome is, sky.rs), so
 // the dome's own place (TEXCOORD1) is reckoned from the world's; the vertex shader's clip z of
