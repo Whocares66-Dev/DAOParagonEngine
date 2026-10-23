@@ -60,15 +60,20 @@ impl Plugin for FigureLightPlugin {
     }
 }
 
-/// Whether a light of `light_room` passes the room test for an object in `object_room` (0x0053D210).
-fn room_passes(lights: &LevelLights, light_room: Option<i32>, object_room: Option<i32>) -> bool {
+/// Whether a light of `light_room` passes the room test for an object in `object_room` (0x0053D210), by the rooms'
+/// light lists (`LevelLights::light_vis`).
+pub(crate) fn room_passes(
+    light_vis: &HashMap<i32, Vec<i32>>,
+    light_room: Option<i32>,
+    object_room: Option<i32>,
+) -> bool {
     let (Some(object), Some(light)) = (object_room, light_room) else {
         return true;
     };
     if object == light {
         return true;
     }
-    match lights.light_vis.get(&light).map(Vec::as_slice) {
+    match light_vis.get(&light).map(Vec::as_slice) {
         Some([-1]) => true,
         Some(list) => list.contains(&object),
         None => false,
@@ -84,7 +89,7 @@ fn scored_fills(lights: &LevelLights, at: Vec3, size: f32, room: Option<i32>) ->
         .filter_map(|(i, lamp)| {
             let reach = lamp.radius + size;
             let d2 = lamp.at.distance_squared(at);
-            if d2 > reach * reach || !room_passes(lights, lamp.room, room) {
+            if d2 > reach * reach || !room_passes(&lights.light_vis, lamp.room, room) {
                 return None;
             }
             let score = reach - d2.sqrt();
@@ -105,11 +110,22 @@ pub(crate) fn best_fills(lights: &LevelLights, at: Vec3, size: f32, room: Option
 
 /// The probe of the best score for a body there: the nearest that passes the room test.
 pub(crate) fn best_probe(lights: &LevelLights, at: Vec3, room: Option<i32>) -> Option<usize> {
-    lights
-        .probes
+    nearest_probe(&lights.probes, &lights.light_vis, at, room)
+}
+
+/// Of `probes`, the one of the best score (`ObjectNodeLightProbe::Score`, 0x0053D3E0: one over the distance, none
+/// failing the room test) for a body at `at` in `room`, as ChooseForMoving and ChooseForLevel (0x00464310) choose
+/// their probe group (+0x20) from the probes (+0x3C).
+pub(crate) fn nearest_probe(
+    probes: &[crate::level::LevelProbe],
+    light_vis: &HashMap<i32, Vec<i32>>,
+    at: Vec3,
+    room: Option<i32>,
+) -> Option<usize> {
+    probes
         .iter()
         .enumerate()
-        .filter(|(_, p)| room_passes(lights, p.room, room))
+        .filter(|(_, p)| room_passes(light_vis, p.room, room))
         .map(|(i, p)| (1.0 / p.at.distance(at).max(1e-5), i))
         .fold(None, |best: Option<(f32, usize)>, (s, i)| match best {
             Some((b, _)) if b >= s => best,

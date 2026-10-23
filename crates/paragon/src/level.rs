@@ -92,17 +92,15 @@ impl LevelLights {
     }
 
     /// What lights an object of that centre and radius (the game's space): the lamps that reach
-    /// it, as a level's prop is given them, the nearest probe, and the ambient.
+    /// it and the probe, as ChooseForLevel gives a level's prop them in the object's room, and the
+    /// ambient. INFERRED: the object's room (its slot +0x6C) is the room under its middle, as a
+    /// figure's is cast.
     fn for_object(&self, centre: Vec3, radius: f32, ambient: Vec3) -> ObjectLighting {
+        let room = crate::ground::current().and_then(|g| g.room_at(centre.to_array()));
         ObjectLighting {
-            lamps: lamps_for(&self.lamps, centre, radius),
+            lamps: lamps_for(&self.lamps, &self.light_vis, centre, radius, room),
             ambient,
-            probe: self
-                .probes
-                .iter()
-                .enumerate()
-                .min_by(|a, b| a.1.at.distance(centre).total_cmp(&b.1.at.distance(centre)))
-                .map(|(i, _)| i),
+            probe: crate::figure_light::nearest_probe(&self.probes, &self.light_vis, centre, room),
         }
     }
 }
@@ -1866,13 +1864,20 @@ fn bevy_space(p: Vec3) -> Vec3 {
 /// The lamps the engine gives an object whose bounds are a sphere: those that reach it, best scored
 /// first, three at most (the captured Static1 draws bind three, b1 to b3; [9] to [12] are the two
 /// dynamic lights, an effect's, switched by b0).
-fn lamps_for(lamps: &[LevelLamp], centre: Vec3, radius: f32) -> Vec<usize> {
+fn lamps_for(
+    lamps: &[LevelLamp],
+    light_vis: &HashMap<i32, Vec<i32>>,
+    centre: Vec3,
+    radius: f32,
+    room: Option<i32>,
+) -> Vec<usize> {
     // ChooseForLevel's static lamps (0x00464310; each scored by 0x0053D280, DAOLib dev/EFFECTS.md
     // ~:1046-1080, lib-agent-2's lvlpick note): reach = the lamp's radius + the chunk's
-    // MeshBoundsSphere radius (unscaled), none past it, else |intensity| x (reach - |lamp - centre|),
-    // a layout lamp's intensity being 1, so its colour plays no part; the best three kept, picked
-    // once at load. Not ported: the room test (0x0053D210); the visible-light table only filters
-    // CanBeOccluded lamps, which no vanilla layout lamp is.
+    // MeshBoundsSphere radius (unscaled), none past it or failing the room test (0x0053D210, of the
+    // object's room, its slot +0x6C, which ChooseForLevel hands LightList::ChooseFor as ChooseForMoving
+    // does: figure_light.rs), else |intensity| x (reach - |lamp - centre|), a layout lamp's intensity
+    // being 1, so its colour plays no part; the best three kept, picked once at load. The visible-light
+    // table only filters CanBeOccluded lamps, which no vanilla layout lamp is.
     let mut reaching: Vec<(f32, usize)> = lamps
         .iter()
         .enumerate()
@@ -1880,7 +1885,8 @@ fn lamps_for(lamps: &[LevelLamp], centre: Vec3, radius: f32) -> Vec<usize> {
             let reach = lamp.radius + radius;
             let d = lamp.at.distance(centre);
             let share = reach - d;
-            (d <= reach && share > 0.0).then_some((share, i))
+            (d <= reach && share > 0.0 && crate::figure_light::room_passes(light_vis, lamp.room, room))
+                .then_some((share, i))
         })
         .collect();
     reaching.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -2386,16 +2392,12 @@ pub fn spawn_level(
                     // box of the positions here gives the same sphere.
                     let centre = matrix.transform_point3((low + high) * 0.5);
                     let radius = (high - low).length() * 0.5;
+                    // The lamps and the probe in the chunk's room. INFERRED: a room's mesh is of the
+                    // room whose .rml placed it (its slot +0x6C), as its layout's lamps are.
                     let lighting = ObjectLighting {
-                        lamps: lamps_for(&loader.lamps, centre, radius),
+                        lamps: lamps_for(&loader.lamps, &light_vis, centre, radius, room_id),
                         ambient: room_ambient,
-                        // The nearest probe; how the engine picks one for an object is not read.
-                        probe: loader
-                            .probes
-                            .iter()
-                            .enumerate()
-                            .min_by(|a, b| a.1.at.distance(centre).total_cmp(&b.1.at.distance(centre)))
-                            .map(|(i, _)| i),
+                        probe: crate::figure_light::nearest_probe(&loader.probes, &light_vis, centre, room_id),
                     };
                     let part = lightmaps
                         .then(|| placed.parts.iter().find(|p| p.part.eq_ignore_ascii_case(&mesh.part)))

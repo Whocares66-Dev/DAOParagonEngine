@@ -89,7 +89,10 @@ fn face_heads(
 pub struct DefaultTextures {
     pub black: Handle<Image>,
     pub flat_normal: Handle<Image>,
-    /// What the engine's Default_SpecularMask holds is not read yet: black, no highlight, for now.
+    /// Default_SpecularMask: the engine binds the install's default_specularmask.dds for it (the unmodified
+    /// tower's frame captured by Eluvian's frame_capture, 2026-10-23: smpSpecularMask on the apprentice robe's
+    /// ArmourSkinTint draw, whose .mao names none, and on the rugs' Static1 draws), every texel of which is
+    /// (0, 0, 0, 12): no highlight colour of its own, and an exponent of 12/255 x 255 + 1 = 13.
     pub specular_mask: Handle<Image>,
     /// A cube of black, for an object with no probe's cube: no reflection.
     pub black_cube: Handle<Image>,
@@ -130,7 +133,7 @@ fn make_defaults(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
         black: one([0, 0, 0, 0]),
         // x in alpha and y in green at the middle: the normal straight out.
         flat_normal: one([128, 128, 128, 128]),
-        specular_mask: one([0, 0, 0, 0]),
+        specular_mask: one([0, 0, 0, 12]),
     });
 }
 
