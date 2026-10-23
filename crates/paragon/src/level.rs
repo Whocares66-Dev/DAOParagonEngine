@@ -2160,6 +2160,7 @@ pub fn spawn_level(
                 model: placed.file.clone(),
                 scale: placed.scale,
                 params: placed.user_params.clone(),
+                cut_away: placed.cut_away_override == 2,
             });
 
             let placed_matrix = room_matrix
@@ -2239,7 +2240,15 @@ pub fn spawn_level(
                     if let Some(id) = room_id {
                         entity.insert(crate::rooms::RoomMember(id));
                     }
-                    if node.mesh.as_ref().is_some_and(|m| m.cut_away) {
+                    // The room model's EnvModelCutAwayOverride overrides its meshes' MMHMeshCutAway: room model creation
+                    // (0x0053A510, 0x0053A737..0x0053A755) calls slot 0x148 (0x00546650) with false for 1 and true for
+                    // 2, which sets every mesh's cut-away byte (+0x1C9); 0 leaves each mesh its own (DAOLib dev/CAMERA.md).
+                    let cut_away = match placed.cut_away_override {
+                        1 => false,
+                        2 => true,
+                        _ => node.mesh.as_ref().is_some_and(|m| m.cut_away),
+                    };
+                    if cut_away {
                         entity.insert(crate::camera_fade::CutAway);
                     }
                     // Bevy's lightmap, for the stand-ins and the enhanced path; the ported shader

@@ -61,6 +61,7 @@ pub mod ffi {
         pub turn: [f32; 4],
         pub scale: f32,
         pub part_count: u32,
+        pub cut_away_override: u8,
     }
 
     #[repr(C)]
@@ -1469,6 +1470,9 @@ pub struct Placed {
     /// The values its emitters take by name (core's level::Placed::userParams, DAOLib #212), as
     /// "fire" = (1, 1, 1, 1), in the file's order; a name not given is (0, 0, 0, 1).
     pub user_params: Vec<(String, [f32; 4])>,
+    /// EnvModelCutAwayOverride (core's level::Placed::cutAwayOverride, DAOLib #241): 0 none, 1 none of its meshes cut
+    /// away, 2 all of them and its effects faded by the area's cutoff (DAOLib dev/CAMERA.md, "Object flag 8").
+    pub cut_away_override: u8,
 }
 
 /// A SpeedTree tree or grass placed in a room (core's level::PlacedTree, DAOLib #182), in the
@@ -1557,6 +1561,7 @@ impl Room {
                     scale: raw.scale,
                     parts,
                     user_params,
+                    cut_away_override: raw.cut_away_override,
                 }
             })
             .collect()

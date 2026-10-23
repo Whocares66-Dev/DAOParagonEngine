@@ -202,6 +202,9 @@ extern "C"
         float turn[4]; // x, y, z, w
         float scale;
         uint32_t part_count;
+        // EnvModelCutAwayOverride (core's level::Placed::cutAwayOverride, DAOLib #241): 0 none, 1 and 2 override its
+        // meshes' MMHMeshCutAway for the area's cutoff.
+        uint8_t cut_away_override;
     } dl_placed;
 
     dl_room *dl_room_parse(const uint8_t *data, size_t len);

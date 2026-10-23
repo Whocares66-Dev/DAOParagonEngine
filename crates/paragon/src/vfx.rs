@@ -59,7 +59,9 @@ impl Plugin for VfxPlugin {
             )
             .add_systems(
                 PostUpdate,
-                (simulate_emitters, light_meshes, effect_sounds).after(TransformSystems::Propagate),
+                (simulate_emitters, light_meshes, effect_sounds)
+                    .after(TransformSystems::Propagate)
+                    .after(crate::camera_fade::CameraFadeSystems),
             )
             .init_resource::<EffectSounds>();
     }
@@ -119,6 +121,9 @@ pub struct RoomEffect {
     /// The record's user params (EnvModelUserParamList): the emitters that name one take its value as their
     /// colour (lib-agent-2's flames note, 0x005413E0: mml_vUserColorMultiplier).
     pub params: Vec<(String, [f32; 4])>,
+    /// Its EnvModelCutAwayOverride is 2: the slot 0x148 call (0x00546650) set its owner's Object flag bit 8 (+0x260),
+    /// so the area's cutoff writes its emitters' opacity (+0x4E0; DAOLib dev/CAMERA.md, "Object flag 8").
+    pub cut_away: bool,
 }
 
 /// A projectile arrived (scripting.rs), as `CProjectile`'s states 3 and 4 run it (0x007E6C60,
@@ -931,6 +936,8 @@ pub struct VisualEffect {
     scale: f32,
     /// Its model's alpha (a projectile's removal fade), times every particle's.
     opacity: f32,
+    /// A room model whose owner has Object flag bit 8 (`RoomEffect::cut_away`): the area's cutoff is its emitters' opacity.
+    cut_away: bool,
     lights: Vec<LightSim>,
     /// The owner's shapes the emitters with an attachment are born on, bound once at the effect's start.
     shapes: Vec<BoundShape>,
@@ -1062,6 +1069,7 @@ fn start_effects(
         // The placement's scale is on the owner's transform, so the nodes' places follow it; the sprites' sizes
         // take it as the object's own (twice, as read).
         effect.scale = room.scale;
+        effect.cut_away = room.cut_away;
         for sim in &mut effect.emitters {
             let name = &effect.asset.effect.items[sim.item]
                 .emitter
@@ -1361,6 +1369,7 @@ fn spawn_effect(
         owner,
         scale,
         opacity: 1.0,
+        cut_away: false,
         lights,
         emitters,
         step: 0.0,
@@ -1924,6 +1933,7 @@ fn simulate_emitters(
     mut meshes: ResMut<Assets<Mesh>>,
     mut random: ResMut<Lcg>,
     real: Res<Time<Real>>,
+    cutoff: Res<crate::camera_fade::SceneCutoff>,
 ) {
     let (Ok(root), Ok(camera)) = (roots.single(), cameras.single()) else {
         return;
@@ -2015,14 +2025,18 @@ fn simulate_emitters(
                 -1.0
             };
             sim.fade = (sim.fade + toward * real_step.min(MOST_STEP)).clamp(0.0, 1.0);
+            // The cutoff's walk (0x004670C0) sets the emitter nodes' opacity (+0x4E0) to the area's cutoff for an owner with
+            // Object flag bit 8; at 0 they are drawn at 0 (DAOLib dev/CAMERA.md, "The cutoff").
+            let cut = if effect.cut_away { cutoff.0 } else { 1.0 };
             let shown = sim.fade > 0.0
+                && cut > 0.0
                 && fill(
                     sim,
                     emitter,
                     &eye,
                     at,
                     effect.scale,
-                    effect.opacity * sim.fade,
+                    effect.opacity * sim.fade * cut,
                     &mut meshes,
                 );
             if let Ok(mut v) = visibility.get_mut(sim.mesh_entity) {

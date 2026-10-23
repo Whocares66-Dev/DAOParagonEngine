@@ -1295,6 +1295,7 @@ extern "C"
         std::memcpy(out->turn, placed.turn.data(), sizeof(out->turn));
         out->scale = placed.scale;
         out->part_count = static_cast<uint32_t>(placed.parts.size());
+        out->cut_away_override = placed.cutAwayOverride;
         return 1;
     }
 
