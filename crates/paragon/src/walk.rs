@@ -392,7 +392,7 @@ fn turn_between(from: f32, to: f32) -> f32 {
 /// - its walk cycle plays at its speed over the speed the cycle covers at its own rate
 ///   (Game_WalkSpeed over Anim_WalkSpeed, 1 for the humanoids), and stops with it;
 /// - its z is the floor under it as its capsule controller finds it (0x006B6880, 0x006B2220:
-///   `Ground::walk_height`, a ray down from z + 0.5 m with mask 0x2011134), the grid's height only
+///   `Ground::walk_height`, its capsule's lower sphere swept down from z + 0.5 m with mask 0x2011134), the grid's height only
 ///   where the level has no collision; a creature standing with no move or turn is not moved, its z
 ///   kept (#177);
 /// - no creature moves while the world is held (a cutscene): the mover is the creature update's
@@ -412,11 +412,15 @@ fn walk(
         Without<crate::cutscene::Acting>,
     >,
     mut script: ResMut<crate::scripting::ScriptWorld>,
+    install: Option<Res<Install>>,
 ) {
     let Some(grid) = grid else { return };
     if script.0.world_held() {
         return;
     }
+    let data = install
+        .as_deref()
+        .map(|i| crate::scripting::InstallData::new(&i.0, None));
     let dt = time.delta_secs();
     let clock = crate::scripting::creature_clock(&script);
     for (mut at, mut walker, player, performer, object) in &mut walkers {
@@ -571,7 +575,16 @@ fn walk(
         }
         let (row, column) = grid.0.cell_of(next);
         let z = match &ground {
-            Some(g) => g.walk_height([here.x, here.y, at.translation.z], [next.x, next.y]),
+            Some(g) => {
+                // Its controller's capsule (0x006B1ED0, by its appearance and whether it is in the active party); a
+                // walker outside the script world (a level shown alone) takes the ray.
+                let capsule = object.map(|o| {
+                    let mut f = paragon_script::Functions::new(&mut script.bypass_change_detection().0);
+                    f.data = data.as_ref().map(|d| d as &dyn paragon_script::Data);
+                    f.controller_of(o.0)
+                });
+                g.walk_height([here.x, here.y, at.translation.z], [next.x, next.y], capsule)
+            }
             None => grid.0.height(row, column),
         };
         at.translation = next.extend(z);

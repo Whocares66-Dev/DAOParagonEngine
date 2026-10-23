@@ -16,13 +16,13 @@
 //! - **A walking creature's z** (0x006B6880 and 0x006B2220, lib-agent-2's reading, %TEMP%
 //!   lib-agent-2-ground-walk.md): a PhysX capsule controller moved by (the step's xy, -9.81) with
 //!   mask 0x2011134, stepOffset 0.5, skin 0.1, and z = the capsule's centre minus its offset, exactly,
-//!   each frame; the grid's height is never z. [`Ground::walk_height`] is the stand-in: a ray down
-//!   from the creature's z + 0.5 (the step) over the 9.81 m fall, mask 0x2011134, its first hit the
-//!   floor, the step cut into pieces of 0.25 m and each ray starting high enough for the climb a
-//!   capsule makes over a piece (0.5 m of step and the slope limit's tan 60 of rise a metre). It is a
-//!   ray at the creature's centre, not a capsule sweep: the capsule's radius (max(0.6 r, 0.1)) is not
-//!   applied, so a creature at an edge differs. Where nothing is met the z is kept (the airborne
-//!   case keeps z too).
+//!   each frame; the grid's height is never z. [`Ground::walk_height`] is the stand-in: the capsule's
+//!   lower sphere (radius max(0.6 r, 0.1), grown by the skin) swept down from the creature's z + 0.5
+//!   (the step) over the 9.81 m fall, mask 0x2011134, its first touch the floor, the step cut into
+//!   pieces of 0.25 m and each sweep starting high enough for the climb a capsule makes over a piece
+//!   (0.5 m of step and the slope limit's tan 60 of rise a metre). The controller's side pass (walls
+//!   stopping it) and its slope limit are not applied: the path's xy is taken as given. Where
+//!   nothing is met the z is kept (the airborne case keeps z too).
 //! - **The eye-to-eye ray** (0x0067C530, DAOLib dev/COLLISION.md): mask 0x24, z + 1.8 at both ends.
 //! - **A creature's room** (0x00695D70 over ChunkManager slot 2, 0x005D1E00, DAOLib dev/COLLISION.md
 //!   section 3): a ray from (x, y, z + 2.0) straight down, unbounded, mask 0x20 (static geometry), the
@@ -186,14 +186,29 @@ impl Ground {
             .min_by(|a, b| (a.point[2] - at[2]).abs().total_cmp(&(b.point[2] - at[2]).abs()))
     }
 
-    /// The floor under a walking creature at `at` (see the module): the first hit of a ray from 0.5 m
+    /// The floor under a walking creature at `from` (see the module): the first hit of a ray from 0.5 m
     /// above its z down 9.81 m + 0.5 m, mask 0x2011134; the z kept on a miss. The step from `from`
     /// (x, y, z) to `to` (x, y) is taken in pieces of at most [`SUBSTEP`], each ray starting the
     /// step offset plus the piece's length times tan 60 above the z so far: what a capsule sliding
     /// up a slope it may stand on, or stepping up 0.5 m, rises by. A ray from 0.5 m alone lost a
     /// floor that rose faster than that within one step, and the creature walked on under the
     /// ground for good (#72, Ostagar's tower ramp).
-    pub fn walk_height(&self, from: [f32; 3], to: [f32; 2]) -> f32 {
+    ///
+    /// With a creature's controller (0x006B1ED0's capsule, `paragon_script::Controller`):
+    /// each piece's ray becomes the capsule's lower sphere swept straight down, so the feet rest where it first touches,
+    /// as the controller's down pass leaves them (0x006B6880's `NxController::move`, then 0x006B2220's z = the centre
+    /// less its offset over the feet). The sphere's centre sits the controller's 0.1 m gap plus its radius over the feet
+    /// (0x006B20B7), and the sphere swept is the radius grown by the skin width 0.1 (0x006B2122). INFERRED (PhysX 2.8's
+    /// controller, not the exe): that it sweeps the capsule grown by its skin, which makes a flat floor's contact the
+    /// feet exactly; and that only the lower sphere decides the down pass (the cylinder cannot touch first moving
+    /// straight down). So a creature at a stair's edge rests on the upper step until its sphere rolls off it, one coming
+    /// to a step is lifted before its centre is over it, and on a slope the feet stand a little over the ground under
+    /// the centre, as the game's do. Where the sphere already touches something at its start (a wall within its
+    /// radius, a low ceiling), what the controller does is its side pass's, not followed here: that piece takes the
+    /// ray's floor (INFERRED, a stand-in).
+    pub fn walk_height(&self, from: [f32; 3], to: [f32; 2], capsule: Option<paragon_script::Controller>) -> f32 {
+        const SKIN: f32 = 0.1;
+        const GAP: f32 = 0.1;
         let Ok(c) = self.0.collision.read() else { return from[2] };
         let (dx, dy) = (to[0] - from[0], to[1] - from[1]);
         let length = dx.hypot(dy);
@@ -204,7 +219,16 @@ impl Ground {
             let t = i as f32 / pieces;
             let (x, y) = (from[0] + dx * t, from[1] + dy * t);
             let top = z + STEP_OFFSET + piece * SLOPE_TAN;
-            if let Some(hit) = c.cast([x, y, top], [x, y, z - FALL], WALK_MASK) {
+            let swept = capsule.and_then(|k| {
+                let lift = k.radius + GAP;
+                let start = [x, y, top + lift];
+                let centre = c.sweep_capsule(start, [x, y, z - FALL + lift], k.radius + SKIN, 0.0, WALK_MASK)?;
+                // A touch at the start is a wall or a ceiling beside it, not the floor under it.
+                (centre[2] < start[2] - 1e-3).then_some(centre[2] - lift)
+            });
+            if let Some(feet) = swept {
+                z = feet;
+            } else if let Some(hit) = c.cast([x, y, top], [x, y, z - FALL], WALK_MASK) {
                 z = hit.point[2];
             }
         }
@@ -580,15 +604,18 @@ mod tests {
         let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
         let ground = Ground::read(&install, "ost000a").expect("scene");
         let (start, end) = ([648.0f32, 278.0], [667.0f32, 238.2]);
-        let mut at = [start[0], start[1], ground.height([start[0], start[1], 9.1])];
-        let steps = 25;
-        for i in 1..=steps {
-            let t = i as f32 / steps as f32;
-            let next = [start[0] + (end[0] - start[0]) * t, start[1] + (end[1] - start[1]) * t];
-            let z = ground.walk_height(at, next);
-            at = [next[0], next[1], z];
+        // By the ray alone, and by a hero's capsule (1.7 m, PerSpace 0.5).
+        for capsule in [None, Some(paragon_script::Controller::new(1.7, 0.5))] {
+            let mut at = [start[0], start[1], ground.height([start[0], start[1], 9.1])];
+            let steps = 25;
+            for i in 1..=steps {
+                let t = i as f32 / steps as f32;
+                let next = [start[0] + (end[0] - start[0]) * t, start[1] + (end[1] - start[1]) * t];
+                let z = ground.walk_height(at, next, capsule);
+                at = [next[0], next[1], z];
+            }
+            assert!((at[2] - 15.8).abs() < 0.5, "ended at z {} ({capsule:?})", at[2]);
         }
-        assert!((at[2] - 15.8).abs() < 0.5, "ended at z {}", at[2]);
         // Put below the ramp, as the followers of paragon-agent-2's run were (z 0.8 under a surface at
         // 15.75 m), GroundHeight's second ray brings it back onto the ramp.
         let up = ground.height([668.8, 238.3, 0.8]);
@@ -596,5 +623,102 @@ mod tests {
         // Below every layer at (646, 275) (2.3 to 9.3 m), the nearest to the input z wins: 2.3.
         let low = ground.height([646.0, 275.0, 0.5]);
         assert!((low - 2.3).abs() < 0.2, "GroundHeight from below gave {low}");
+    }
+
+    /// The Circle tower's first floor stair (lak303d, bhm100ar_tower_level_1), walked up by an elf hero in the game
+    /// (Eluvian, 2026-10-23: an `order` move from (4, 3) to the landing, the position polled; every 12th sample here):
+    /// a hero's capsule over the same xy keeps to the game's z within centimetres (#72). The ray alone was 2.6 cm off on
+    /// average along this walk, the capsule 1.4.
+    #[test]
+    fn a_hero_climbs_the_tower_stair_as_the_game_has_it() {
+        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+        if !game.join("bin_ship").exists() {
+            return;
+        }
+        let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        let ground = Ground::read(&install, "lak303d").expect("scene");
+        let track: [[f32; 3]; 15] = [
+            [4.017, 3.053, 0.528],
+            [4.237, 3.350, 0.319],
+            [4.920, 4.224, 0.420],
+            [5.510, 4.920, 0.886],
+            [6.056, 5.565, 1.319],
+            [6.605, 6.214, 1.753],
+            [7.151, 6.859, 2.185],
+            [7.679, 7.452, 2.593],
+            [8.252, 8.067, 3.024],
+            [8.830, 8.687, 3.459],
+            [9.405, 9.305, 3.892],
+            [9.981, 9.923, 4.325],
+            [10.559, 10.543, 4.760],
+            [11.116, 11.116, 5.170],
+            [11.236, 11.236, 5.257],
+        ];
+        // An elf in the active party: apr_base Height 1.6, PerSpace 0.35.
+        let capsule = Some(paragon_script::Controller::new(1.6, 0.35));
+        let mut at = track[0];
+        let mut sum = 0.0;
+        for game in &track[1..] {
+            let z = ground.walk_height(at, [game[0], game[1]], capsule);
+            assert!((z - game[2]).abs() < 0.12, "at {game:?} the capsule gave {z}");
+            sum += (z - game[2]).abs();
+            at = [game[0], game[1], z];
+        }
+        let mean = sum / (track.len() - 1) as f32;
+        assert!(mean < 0.03, "mean |dz| {mean}");
+    }
+
+    /// A walk recorded in the game (Eluvian's `creature` position polled while an `order` move runs; a JSON list of
+    /// [seconds, x, y, z]) walked again here over the same xy from the same first z, by the ray and by a capsule, and the
+    /// z of each compared with the game's (#72). `PARAGON_TRACK` names the file, `PARAGON_TRACK_LEVEL` the level, and
+    /// `PARAGON_TRACK_CAPSULE` "height,personal space" the creature's (an active party member's floors applied by the
+    /// caller). Prints the worst and the mean differences.
+    #[test]
+    #[ignore = "a comparison with a recording of the game"]
+    fn a_recorded_walk_again() {
+        let (Ok(track), Ok(level)) = (std::env::var("PARAGON_TRACK"), std::env::var("PARAGON_TRACK_LEVEL")) else {
+            return;
+        };
+        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+        let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        let ground = Ground::read(&install, &level).expect("scene");
+        let samples: Vec<[f32; 4]> =
+            serde_json::from_str(&std::fs::read_to_string(&track).expect("track")).expect("json");
+        let (h, r) = std::env::var("PARAGON_TRACK_CAPSULE")
+            .ok()
+            .and_then(|s| {
+                s.split_once(',')
+                    .map(|(a, b)| (a.trim().parse().ok(), b.trim().parse().ok()))
+            })
+            .and_then(|(a, b)| a.zip(b))
+            .unwrap_or((1.7f32, 0.35f32));
+        for (name, capsule) in [("ray", None), ("capsule", Some(paragon_script::Controller::new(h, r)))] {
+            let mut at = [samples[0][1], samples[0][2], samples[0][3]];
+            let (mut worst, mut sum, mut n) = (0.0f32, 0.0f32, 0u32);
+            let mut worst_at = at;
+            for s in &samples[1..] {
+                let z = ground.walk_height(at, [s[1], s[2]], capsule);
+                at = [s[1], s[2], z];
+                let d = (z - s[3]).abs();
+                if d > worst {
+                    worst = d;
+                    worst_at = [s[1], s[2], s[3]];
+                }
+                sum += d;
+                n += 1;
+            }
+            println!(
+                "{name}: {n} samples, mean |dz| {:.3}, worst {worst:.3} at {worst_at:?}",
+                sum / n.max(1) as f32
+            );
+            if std::env::var_os("PARAGON_TRACK_ALL").is_some() {
+                let mut at = [samples[0][1], samples[0][2], samples[0][3]];
+                for s in &samples[1..] {
+                    let z = ground.walk_height(at, [s[1], s[2]], capsule);
+                    at = [s[1], s[2], z];
+                    println!("  {:8.3} {:8.3} game {:7.3} here {:7.3}", s[1], s[2], s[3], z);
+                }
+            }
+        }
     }
 }
