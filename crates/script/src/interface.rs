@@ -173,6 +173,31 @@ pub struct Interface {
     /// DoAutoSave (513) asked for an autosave: the engine's `SaveGameMessage` (slot -1, kind 1) sent to the save proxy, which the
     /// host answers once (the options' `AutoSave` setting is the host's: the handler tests it before sending).
     pub autosave_asked: bool,
+    /// The kind of the loading request the loading mode (GM_LOADING, 9) runs, which is also its state: 2 a saved game's
+    /// load, 3 saving, 7 an area transition or character creation's end, 8 a new game (`GameModeLoadingData`, DAOLib
+    /// dev/LOAD_EVENTS.md "A request's kind"); 0 for none. DoAutoSave's gate reads it ([`may_autosave`]).
+    pub loading_kind: i32,
+    /// ShowStartMenu's flag on the music object (`[soundmgr+0x120]`+0x94, written at 0x0066A61D): "end-of-game credits",
+    /// set to bShowCredits. The credits' start (0x005BBA20) then plays `music/_EndOfGameCredits`, and their end
+    /// (0x005BBB00) puts `music/_menu` back and clears it (DAOLib dev/script_commands/game_modes.md). The host's music
+    /// reads it.
+    pub end_credits_music: bool,
+    /// The GUI scene ShowStartMenu's `GameModePregameData` (+4) has the pregame mode push: 62 (the credits) with
+    /// bShowCredits, else -1 for none (0x005DD310). The host's pregame mode takes it.
+    pub pregame_scene: i32,
+}
+
+/// GM_LOADING, script.ldf's loading mode.
+const GM_LOADING: i32 = 9;
+
+/// Whether the game mode controller lets a save be made now (0x006CB740, DAOLib dev/script_commands/players.md "The slot
+/// and the gates"): not while a switch to loading (9) is queued (an area transition asked for and not yet begun), nor in
+/// the loading mode's state 2 (a saved game's load) or 3 (saving). Every other mode lets it, combat, a conversation, a
+/// cutscene and GM_DEAD included: the exe refuses none of them (the proxy's +0x5C, which GM_DEAD turns off, gates manual
+/// and quick saves only).
+pub fn may_autosave(world: &crate::world::World) -> bool {
+    world.area_transition.is_none()
+        && !(world.interface.game_mode == GM_LOADING && matches!(world.interface.loading_kind, 2 | 3))
 }
 
 impl Default for Interface {
@@ -217,6 +242,9 @@ impl Default for Interface {
             base_mode: 0,
             gui_was_paused: false,
             autosave_asked: false,
+            loading_kind: 0,
+            end_credits_music: false,
+            pregame_scene: -1,
         }
     }
 }
@@ -691,12 +719,19 @@ impl Functions<'_> {
             // read in dev/COMBAT.md "PHYSICS_DISABLED"): on a creature alone, its local PHYSICS_DISABLED (the engine's
             // well-known variable {0, 0xB}) set to !bEnable through ForScript_SetLocalInt (0x0066C046), then the
             // capsule controller (+0x770) built or destroyed: Paragon has no physics controller, so the variable is all.
+            // The write's create flag is 0 (effect_access.md "The create flag": the finder 0x00703BF0 adds a record
+            // only on a miss with create set, 0x00703C08), so 839 never creates PHYSICS_DISABLED: it writes it only
+            // where the creature already has it (the template loader 0x00704240 and the engine's 0x007BC4DB and
+            // 0x007F457A create it), and builds or removes the controller either way.
             let o = m.pop_object()?;
             let enable = m.pop_int()?;
-            if let Some(c) = self.world.get_mut(o).filter(|c| c.kind == ObjectType::Creature) {
-                c.locals
-                    .ints
-                    .insert(PHYSICS_DISABLED.to_owned(), i32::from(enable == 0));
+            if let Some(v) = self
+                .world
+                .get_mut(o)
+                .filter(|c| c.kind == ObjectType::Creature)
+                .and_then(|c| c.locals.ints.get_mut(PHYSICS_DISABLED))
+            {
+                *v = i32::from(enable == 0);
             }
             return Ok(());
         }
@@ -761,10 +796,16 @@ impl Functions<'_> {
         if command == 362 {
             // ShowStartMenu (0x0066A5A0, DAOLib dev/script_commands/game_modes.md): the game
             // unpaused (0x005DD310, SetPaused(false, false)), then SetGameMode(8) asked for, unforced; entering
-            // GameModePregame (0x0064CB50) tears the module down first (0x005D6A50). The main menu, the credits it shows first with bShowCredits (GUI scene
-            // 62), the music's flag, a pending module's load in its place and the telemetry are
-            // the host's, which has none of them: the request is named in the log.
+            // GameModePregame (0x0064CB50) tears the module down first (0x005D6A50). The music object's byte +0x94
+            // (0x0066A61D) is set to bShowCredits: "end-of-game credits", which the credits' start (0x005BBA20) plays
+            // `music/_EndOfGameCredits` for (`end_credits_music`). The pregame data's scene (+4) is 62, the credits, with
+            // bShowCredits, else -1 (`pregame_scene`). A pending module (g_eclipseGame+0xF0) would be loaded in
+            // PREGAME's place, but only `-autologin` or command.ini writes it (0x00404B10), so a normal game always
+            // takes the PREGAME path (game_modes.md "Byte and pending module"); the telemetry is not sent. The
+            // credits' scene and the main menu are the host's.
             let credits = m.pop_int()? != 0;
+            self.world.interface.end_credits_music = credits;
+            self.world.interface.pregame_scene = if credits { 62 } else { -1 };
             self.world.interface.paused = false;
             self.world.set_game_mode(8, false);
             self.log.push(if credits {
@@ -851,14 +892,21 @@ impl Functions<'_> {
         }
         if command == 513 {
             // DoAutoSave (0x00660B20, DAOLib dev/script_commands/players.md): nothing popped, 0 returned; with the options'
-            // AutoSave on a SaveGameMessage (slot -1, kind 1: autosave, empty name) goes to the save proxy, which writes
-            // later. The setting is the host's; it takes the request (`take_autosave`) and tests it.
-            self.world.interface.autosave_asked = true;
+            // AutoSave on a SaveGameMessage (slot -1, kind 1: autosave, empty name) goes straight to the save proxy
+            // (Messages::Send), which asks the mode controller at once (0x006CB740, `may_autosave`: refused only around
+            // loading) and writes later. The setting is the host's; it takes the request (`take_autosave`), tests it and
+            // picks the slot (players.md "The slot and the gates").
+            if may_autosave(self.world) {
+                self.world.interface.autosave_asked = true;
+            }
             return Ok(());
         }
         if command == 794 {
-            // ShowPartyPickerGUI: ShowPartyPickerMessage, which the explore and GUI modes take (0x007183A0) and the
-            // host's party picker answers (GameModePartyPicker); asked for here, opened there.
+            // ShowPartyPickerGUI (0x006635E0, DAOLib dev/script_commands/inventory.md "Which modes take it", corrected
+            // 2026-10-23): ShowPartyPickerMessage always goes to the mode at index 0 (explore), whatever the mode, whose
+            // handler (0x007183A0) only asks SetGameMode(12, 0, 0), with no test of the mode: taken at once from explore,
+            // combat or GUI, and under a conversation or a cutscene (not interruptible) it waits until they end [I].
+            // Asked for here; the host's party picker (GameModePartyPicker) opens it when it may, keeping the request.
             self.world.interface.party_picker_asked = true;
             self.log.push("gui: party picker".into());
             return Ok(());
@@ -1278,6 +1326,12 @@ mod tests {
         assert_eq!(log, ["gui: start menu, credits first"]);
         assert!(!world.interface.paused);
         assert_eq!(world.interface.game_mode, 8);
+        // The music object's +0x94 (end-of-game credits) and the pregame data's scene: 62 with credits, -1 without.
+        assert!(world.interface.end_credits_music);
+        assert_eq!(world.interface.pregame_scene, 62);
+        let _ = run(&mut world, vec![int(0), Op::Action { command: 362, args: 1 }, Op::Retn]);
+        assert!(!world.interface.end_credits_music);
+        assert_eq!(world.interface.pregame_scene, -1);
     }
 
     /// The quickbars (inventory.md, 748 / 330 / 328 / 329): only a pool member has them; slot -1 takes the first free
@@ -1320,9 +1374,18 @@ mod tests {
             get(stranger, 0),
             two(329, hero, 1),
             two(839, hero, 0),
+            two(839, stranger, 0),
             vec![Op::Retn],
         ]
         .concat();
+        // The hero has PHYSICS_DISABLED (as a template's load makes it); 839 writes it, and never makes it where there
+        // is none (create 0, effect_access.md "The create flag").
+        world
+            .get_mut(hero)
+            .unwrap()
+            .locals
+            .ints
+            .insert(PHYSICS_DISABLED.to_owned(), 0);
         let (_, stack) = run(&mut world, ops);
         let ints: Vec<i32> = stack
             .iter()
@@ -1332,17 +1395,51 @@ mod tests {
         assert!(world.interface.quickbars[&hero].locked);
         assert!(!world.interface.quickbars.contains_key(&stranger));
         assert_eq!(world.get(hero).unwrap().locals.ints.get(PHYSICS_DISABLED), Some(&1));
+        assert_eq!(world.get(stranger).unwrap().locals.ints.get(PHYSICS_DISABLED), None);
         let _ = run(&mut world, [two(329, hero, -1), vec![Op::Retn]].concat());
         assert!(!world.interface.quickbars[&hero].locked);
     }
 
-    /// DoAutoSave pops nothing and leaves its request for the host, once (players.md).
+    /// ShowPartyPickerGUI is asked whatever the mode (inventory.md "Which modes take it"): no test of the mode; the host
+    /// opens it when it may.
     #[test]
-    fn do_auto_save_asks_the_host_once() {
+    fn the_party_picker_is_asked_in_any_mode() {
         let mut world = World::default();
-        let (_, stack) = run(&mut world, vec![Op::Action { command: 513, args: 0 }, Op::Retn]);
+        for mode in [0, 1, 3, 4, 5] {
+            world.set_game_mode(mode, true);
+            world.interface.party_picker_asked = false;
+            let _ = run(&mut world, vec![Op::Action { command: 794, args: 0 }, Op::Retn]);
+            assert!(world.interface.party_picker_asked, "mode {mode}");
+        }
+    }
+
+    /// DoAutoSave pops nothing and leaves its request for the host, once (players.md); 0x006CB740 refuses it only around
+    /// loading: an area transition queued, or the loading mode in state 2 (a saved game's load) or 3 (saving). Combat,
+    /// a conversation, a cutscene, GM_DEAD and a transition's own loading (7) let it.
+    #[test]
+    fn do_auto_save_asks_the_host_once_and_only_away_from_a_load() {
+        let mut world = World::default();
+        let save = vec![Op::Action { command: 513, args: 0 }, Op::Retn];
+        let (_, stack) = run(&mut world, save.clone());
         assert!(stack.is_empty());
         assert!(crate::take_autosave(&mut world));
+        assert!(!crate::take_autosave(&mut world));
+        for mode in [1, 2, 4, 5] {
+            world.set_game_mode(mode, true);
+            let _ = run(&mut world, save.clone());
+            assert!(crate::take_autosave(&mut world), "mode {mode}");
+        }
+        world.begin_loading(7);
+        let _ = run(&mut world, save.clone());
+        assert!(crate::take_autosave(&mut world));
+        for kind in [2, 3] {
+            world.begin_loading(kind);
+            let _ = run(&mut world, save.clone());
+            assert!(!crate::take_autosave(&mut world), "loading state {kind}");
+        }
+        world.set_game_mode(0, true);
+        world.area_transition = Some(("a".into(), "w".into()));
+        let _ = run(&mut world, save);
         assert!(!crate::take_autosave(&mut world));
     }
 

@@ -106,7 +106,10 @@ impl Kind {
         })
     }
 
-    /// The value `RSADD` reserves: 0, 0.0, the empty string, no object, the null handle.
+    /// The value `RSADD` reserves: 0, 0.0, the empty string, no object, the null handle (id 0). For an effect and an
+    /// itemproperty the exe's structure factory returns null too (0x00A30700 → 0x00A2D920 → 0x00674AF0, 0 at
+    /// 0x00674C5B; DAOLib dev/script_commands/effect_access.md "The factory returns null"), which the effect functions
+    /// answer as a null effect, not as a type-0 one.
     pub fn default_value(self) -> Value {
         match self {
             Kind::Int => Value::Int(0),

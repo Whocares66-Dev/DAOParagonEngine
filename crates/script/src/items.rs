@@ -1860,14 +1860,32 @@ impl Functions<'_> {
                 let level = m.pop_int()?;
                 self.scale_equipped_items(creature, level);
             }
+            781 => {
+                // GetItemVisualEffectsIDs(oTarget) (0x00673BE0, DAOLib dev/script_commands/effect_access.md): for an item
+                // (0x005D5870), the ids (+0x20) of the type-4 effects in its pending record (+0x158, the list at +4), as
+                // an int[]: the ids RemoveItemVisualEffect (782) takes. Not an item, or no record: empty. Read-only. An
+                // equipped item's effect from 780 is on its holder (+0x70) instead, so it may not be listed [I].
+                let item = m.pop_object()?;
+                let ids = self
+                    .world
+                    .get(item)
+                    .and_then(|o| o.item.as_ref())
+                    .map(|i| {
+                        i.pending_effects
+                            .iter()
+                            .filter(|e| e.kind == crate::effects::TYPE_VISUAL_EFFECT)
+                            .map(|e| Value::Int(e.id))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                m.push(Value::Array(0x40, ids));
+            }
             _ => {
                 let args = arity(command).expect("listed");
                 for _ in 0..args {
                     m.pop()?;
                 }
                 match command {
-                    // GetItemVisualEffectsIDs: an empty int[].
-                    781 => m.push(Value::Array(0x40, Vec::new())),
                     // GetItemSubItems: an empty object[], "no slots available to attach items"
                     // (runes are not kept yet).
                     821 => m.push(Value::Array(0x43, Vec::new())),
@@ -2427,6 +2445,13 @@ mod tests {
         let o = w.get(boots).unwrap();
         assert!(o.effects.is_empty());
         assert_eq!(o.item.as_ref().unwrap().pending_effects[0].ints, [77]);
+        // GetItemVisualEffectsIDs: the pending record's type-4 ids (0x00673BE0); a creature's, none.
+        let pending = o.item.as_ref().unwrap().pending_effects[0].id;
+        assert_eq!(
+            call(&mut w, &data, c, 781, &[O(boots)]),
+            [Value::Array(0x40, vec![I(pending)])]
+        );
+        assert_eq!(call(&mut w, &data, c, 781, &[O(c)]), [Value::Array(0x40, vec![])]);
         // Equipped: on it at once, permanent, the item its creator and holder.
         call(&mut w, &data, c, 392, &[O(c), O(boots), I(255), I(-1)]);
         call(&mut w, &data, c, 780, &[O(boots), I(78)]);

@@ -689,11 +689,17 @@ pub fn read(path: &Path) -> Result<Save, String> {
 
 /// The running game as a save (the model), with the save it was loaded from if there was one.
 pub fn capture_game(world: &bevy::ecs::world::World) -> Result<(Save, Option<std::sync::Arc<Save>>), String> {
-    let script = world.resource::<crate::scripting::ScriptWorld>();
     // Saving is off while the party is dead (GameModeDead's enter turns it off, DAOLib dev/COMBAT.md "GM_DEAD").
-    if !paragon_script::screens::saving_allowed(&script.0) {
+    if !paragon_script::screens::saving_allowed(&world.resource::<crate::scripting::ScriptWorld>().0) {
         return Err("saving is off in GM_DEAD".into());
     }
+    capture_any(world)
+}
+
+/// The running game as a save, whatever the mode: an autosave is not gated by the proxy's +0x5C, which GM_DEAD turns off
+/// (DAOLib dev/script_commands/players.md "The slot and the gates").
+fn capture_any(world: &bevy::ecs::world::World) -> Result<(Save, Option<std::sync::Arc<Save>>), String> {
+    let script = world.resource::<crate::scripting::ScriptWorld>();
     let base = world.get_resource::<savegame::LoadedGame>().map(|l| l.save.clone());
     let triggers = world.get_resource::<crate::interact::Triggers>();
     let outline = |id: u32| -> Vec<f32> {
@@ -710,31 +716,65 @@ pub fn capture_game(world: &bevy::ecs::world::World) -> Result<(Save, Option<std
 /// The running game saved under `name` (a file of Paragon's saves folder); its path.
 pub fn save_game(world: &mut bevy::ecs::world::World, name: &str) -> Result<PathBuf, String> {
     let (save, _) = capture_game(world)?;
+    write_named(&save, name)
+}
+
+fn write_named(save: &Save, name: &str) -> Result<PathBuf, String> {
     let path = save_file(name);
-    write(&save, &path)?;
+    write(save, &path)?;
     remember_played(&format!("paragon:{name}"));
     Ok(path)
 }
 
-/// DoAutoSave's request (script command 513, DAOLib dev/script_commands/players.md): with the options' `AutoSave` on, the engine
-/// sends the save proxy a SaveGameMessage of slot -1 (the proxy chooses) and kind 1, an autosave with no name, and the proxy
-/// refuses what the game mode controller does not allow (0x006CB740; here, GM_DEAD). The proxy takes the autosave's slot from its
-/// own count (+0x7C, 1 to 4, DAOLib SAVES.md; the rule was not read): the slots go round 1 to 4 here, as `autosave_<n>` of
-/// Paragon's own saves, loaded with `paragon:autosave_<n>`. The option is read from the game's ini when asked for.
-pub fn autosave(world: &mut bevy::ecs::world::World, mut slot: bevy::ecs::system::Local<u32>) {
+/// The autosaves a character has: four slots (DAOLib dev/script_commands/players.md "The slot and the gates").
+pub const AUTOSAVE_SLOTS: u32 = 4;
+
+/// The name of a character's autosave slot `n` (1 to 4) among Paragon's own saves: `autosave_<character>_<n>`, the
+/// engine's `Characters\<char>\Saves\AutoSave_<n>` in Paragon's flat folder (the character's name cleaned as
+/// [`save_file`] cleans it).
+pub fn autosave_name(character: &str, n: u32) -> String {
+    format!("autosave_{character}_{n}")
+}
+
+/// The slot a character's next autosave takes, as the proxy computes it (0x006D1C60 → 0x006D15D0 → 0x006D1160 →
+/// 0x006D0A50, into +0x7C): the first free slot of 1 to 4, else the oldest autosave's (the list at +0x134 sorted newest
+/// first by the `.das` time; here the file's). `file` names a save's file ([`save_file`]).
+pub fn autosave_slot(character: &str, file: impl Fn(&str) -> PathBuf) -> u32 {
+    let mut oldest: Option<(std::time::SystemTime, u32)> = None;
+    for n in 1..=AUTOSAVE_SLOTS {
+        let Ok(time) = std::fs::metadata(file(&autosave_name(character, n))).and_then(|m| m.modified()) else {
+            return n;
+        };
+        if oldest.is_none_or(|(t, _)| time < t) {
+            oldest = Some((time, n));
+        }
+    }
+    oldest.map_or(1, |(_, n)| n)
+}
+
+/// DoAutoSave's request (script command 513, DAOLib dev/script_commands/players.md): with the options' `AutoSave` on, the
+/// engine sends the save proxy a SaveGameMessage of slot -1 (the proxy chooses) and kind 1, an autosave with no name. The
+/// mode controller's check (0x006CB740) is made as the script asks (`paragon_script::interface::may_autosave`: refused
+/// only around loading), and the proxy's +0x5C (GM_DEAD's) does not gate it. The slot is the character's first free of
+/// four, else its oldest ([`autosave_slot`]), loaded with `paragon:<name>`. The option is read from the game's ini when
+/// asked for.
+pub fn autosave(world: &mut bevy::ecs::world::World) {
     let asked = world
         .get_resource_mut::<crate::scripting::ScriptWorld>()
         .is_some_and(|mut w| paragon_script::take_autosave(&mut w.0));
     if !asked || crate::options::Options::load().number("GameOptions.AutoSave") == 0.0 {
         return;
     }
-    let next = *slot % 4 + 1;
-    match save_game(world, &format!("autosave_{next}")) {
-        Ok(path) => {
-            *slot = next;
-            bevy::log::info!("autosave: {}", path.display());
-        }
-        Err(e) => bevy::log::info!("autosave refused: {e}"),
+    let character = {
+        let w = &world.resource::<crate::scripting::ScriptWorld>().0;
+        w.get(w.hero())
+            .map(|h| h.strings.get("name").cloned().unwrap_or_else(|| h.tag.clone()))
+            .unwrap_or_default()
+    };
+    let name = autosave_name(&character, autosave_slot(&character, save_file));
+    match capture_any(world).and_then(|(save, _)| write_named(&save, &name)) {
+        Ok(path) => bevy::log::info!("autosave: {}", path.display()),
+        Err(e) => bevy::log::info!("autosave failed: {e}"),
     }
 }
 
@@ -760,6 +800,32 @@ pub fn remember_played(load: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A character's autosaves fill slots 1 to 4, then the oldest is taken (players.md "The slot and the gates"); another
+    /// character's are its own.
+    #[test]
+    fn autosaves_fill_four_slots_then_take_the_oldest() {
+        let dir = std::env::temp_dir().join(format!("paragon-autosave-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = |name: &str| dir.join(format!("{name}.json"));
+        let write = |n: u32, age: u64| {
+            let f = std::fs::File::create(file(&autosave_name("Hero", n))).unwrap();
+            f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(age))
+                .unwrap();
+        };
+        assert_eq!(autosave_slot("Hero", file), 1);
+        write(1, 400);
+        write(2, 300);
+        assert_eq!(autosave_slot("Hero", file), 3);
+        write(3, 200);
+        write(4, 100);
+        assert_eq!(autosave_slot("Hero", file), 1);
+        write(1, 0);
+        assert_eq!(autosave_slot("Hero", file), 2);
+        assert_eq!(autosave_slot("Other", file), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn the_decay_total_is_kept_when_set() {

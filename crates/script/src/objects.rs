@@ -561,7 +561,7 @@ impl Functions<'_> {
                 // bNoPermDeath): the object made from its template as an area's spawn makes a
                 // placed one (level.rs): its tag, script, VarTable, state, abilities, perception
                 // range and appearance (Data::object_template), a creature's items equipped and in
-                // its backpack, then a creature's EVENT_TYPE_SPAWN queued. The override script, where
+                // its backpack, then a creature's or placeable's EVENT_TYPE_SPAWN queued. The override script, where
                 // given, is its script in the template's place. Where the host has no such template
                 // the object is made bare, its tag the template's name.
                 // The exe's handler is 0x00669550 over CCArea::CreateObject 0x00687830 (objects.md, CreateObject): the
@@ -1262,19 +1262,12 @@ impl Functions<'_> {
                 {
                     crate::store::stock(self, id, &t);
                 }
-                if k == ObjectType::Creature {
-                    if self.data.is_some() {
-                        self.load_items_from_template(id, &name, true);
-                    }
-                    let mut spawn = crate::events::EventData::new(3);
-                    spawn.target = id;
-                    let at = self.world.now;
-                    self.world.queue(crate::events::Queued {
-                        at,
-                        event: spawn,
-                        script: None,
-                    });
+                if k == ObjectType::Creature && self.data.is_some() {
+                    self.load_items_from_template(id, &name, true);
                 }
+                // Added to the area (0x006861F0 → the class's add-to-area), which queues a creature's or a placeable's
+                // SPAWN on its first entry (DAOLib dev/LOAD_EVENTS.md "SPAWN at the first entry").
+                self.world.add_to_area(id);
                 id
             }
             _ => OBJECT_INVALID,
@@ -2042,6 +2035,39 @@ mod tests {
         let bare = create(&mut world, area, "nobody.utc", "", 1);
         let o = world.get(bare).unwrap();
         assert_eq!((o.tag.as_str(), o.script.as_str(), o.appearance), ("nobody", "", 0));
+    }
+
+    /// SPAWN on the first entry to an area (LOAD_EVENTS.md "SPAWN at the first entry"): a creature, placeable or trigger
+    /// added gets it once, creator and target itself; the flag is set even when SPAWN is switched off, and an object
+    /// restored from save data, or of another kind, gets none.
+    #[test]
+    fn spawn_on_the_first_entry_alone() {
+        let mut world = World::default();
+        let area = area_with(&mut world);
+        let c = world.add(ObjectType::Creature, "c", "c", area, [0.0; 3]);
+        let waiting = world.waiting();
+        world.add_to_area(c);
+        world.add_to_area(c);
+        assert_eq!(world.waiting(), waiting + 1);
+        let spawns: Vec<_> = world
+            .take_due_for_test()
+            .into_iter()
+            .filter(|(_, e)| e.kind == 3)
+            .collect();
+        assert_eq!(spawns.len(), 1);
+        assert_eq!((spawns[0].1.target, spawns[0].1.creator), (c, c));
+        let off = world.add(ObjectType::Placeable, "p", "p", area, [0.0; 3]);
+        world.get_mut(off).unwrap().disabled_events.insert(3);
+        world.add_to_area(off);
+        world.get_mut(off).unwrap().disabled_events.clear();
+        world.add_to_area(off);
+        let restored = world.add(ObjectType::Trigger, "t", "t", area, [0.0; 3]);
+        world.mark_spawned(restored);
+        world.add_to_area(restored);
+        let item = world.add(ObjectType::Item, "i", "i", area, [0.0; 3]);
+        world.add_to_area(item);
+        assert!(world.take_due_for_test().iter().all(|(_, e)| e.kind != 3));
+        assert_eq!(world.get(off).unwrap().state.get(crate::world::SPAWNED), Some(&1));
     }
 
     #[test]

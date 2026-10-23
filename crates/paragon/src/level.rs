@@ -2859,24 +2859,6 @@ struct Creature {
     face: Option<crate::face::FaceRig>,
 }
 
-/// A creature spawned under `parent`: a template (`<file>.utc`) assembled from its parts
-/// (character.rs: its skeleton, pieces, head morph with its tints, offsets and parameters, and its
-/// weapons sheathed), or any other name as one model. Its skeleton's nodes are driven by
-/// `animated_by`'s clips, where there is one.
-#[allow(clippy::too_many_arguments)]
-/// EVENT_TYPE_SPAWN (3) queued to an object, its creator itself, as an area's load sends each
-/// object it places once.
-fn spawn_event(world: &mut paragon_script::World, object: u32) {
-    let mut spawn = paragon_script::EventData::new(3);
-    spawn.target = object;
-    spawn.creator = object;
-    world.queue(paragon_script::Queued {
-        at: 0.0,
-        event: spawn,
-        script: None,
-    });
-}
-
 /// A weapon's holder and its two places: the node and push it hangs at sheathed, and drawn.
 #[derive(Clone, Copy, Debug)]
 pub struct Wielded {
@@ -4204,8 +4186,9 @@ pub fn spawn_area(
     world.0.enter(area_object);
     if module_loaded.from_save {
         crate::savegame::adopt_party(&mut world.0, area_object);
-        // The load runs in mode 9 (Loading) until the area's last load event has run (savegame::end_loading).
-        world.0.set_game_mode(crate::savegame::GM_LOADING, true);
+        // The load runs in mode 9 (Loading), state 2 (a saved game's load), until the area's last load event has run
+        // (savegame::end_loading).
+        world.0.begin_loading(2);
     }
     if !module_loaded.sent && !module_loaded.held {
         module_loaded.sent = true;
@@ -4223,9 +4206,11 @@ pub fn spawn_area(
             area_object,
             t.placed.at.to_array(),
         );
-        // An object restored from a save sends no SPAWN.
+        // An object restored from a save sends no SPAWN (its first-entry flag set: World::mark_spawned).
         if t.placed.saved.is_none() {
-            spawn_event(&mut world.0, id);
+            world.0.add_to_area(id);
+        } else {
+            world.0.mark_spawned(id);
         }
         let template = (t.kind < 0)
             .then(|| crate::area::template_script(&install.0, &format!("{}.utt", t.placed.template)))
@@ -4395,7 +4380,9 @@ pub fn spawn_area(
         // (exe 0x007503a0 calling 0x00761ec0); a restored one's inventory is the save's.
         if placed.saved.is_none() {
             crate::scripting::give_placeable_items(&mut world.0, &install.0, object, &placed.template);
-            spawn_event(&mut world.0, object);
+            world.0.add_to_area(object);
+        } else {
+            world.0.mark_spawned(object);
         }
         let template = {
             let _phase = daolib_sys::profile::phase("template_script utp");
@@ -4499,17 +4486,14 @@ pub fn spawn_area(
         if let Some(saved) = &placed.saved {
             // Restored from a save: its values as saved over its template's, and no SPAWN, no template items
             // (its equipment and backpack are the save's) and no CREATURE_SPAWN_DEAD.
+            world.0.mark_spawned(object);
             crate::scripting::with_install_data(&mut world.0, &install.0, |f| {
                 crate::savegame::apply_saved(f, object, saved)
             });
         } else {
-            let mut spawn = paragon_script::EventData::new(3);
-            spawn.target = object;
-            world.0.queue(paragon_script::Queued {
-                at: 0.0,
-                event: spawn,
-                script: None,
-            });
+            // Its first entry (add-to-area 0x006B6BC0: +0xC54 still 0, as an area's placed creatures keep it): SPAWN,
+            // creator and target itself (DAOLib dev/LOAD_EVENTS.md "SPAWN at the first entry").
+            world.0.add_to_area(object);
             {
                 let _phase = daolib_sys::profile::phase("give_template_items");
                 crate::scripting::give_template_items(&mut world.0, &install.0, object, &placed.template);

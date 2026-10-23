@@ -21,6 +21,10 @@ pub(crate) const MAX_SLOTS: &str = "max_inventory";
 
 pub const GAMEMODE_CHANGE: i32 = 60;
 
+/// An object's first-entry flag, in its `state`: 1 once it has been added to an area or restored from save data, after
+/// which no SPAWN is sent ([`World::add_to_area`]; a creature's +0xC54, a placeable's +0x6D0, a trigger's +0x500).
+pub const SPAWNED: &str = "spawned";
+
 /// An object's type, as `GetObjectType` answers it: script.ldf's `OBJECT_TYPE_*`, one bit each.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ObjectType {
@@ -655,6 +659,41 @@ impl World {
         crate::party::update_ai_level(self, object);
     }
 
+    /// An object added to its area (the class's add-to-area, vtable +0xF8: a creature's 0x006B6BC0, a placeable's
+    /// 0x00750B10, a trigger's 0x0079B6B0; DAOLib dev/LOAD_EVENTS.md "SPAWN at the first entry"): EVENT_TYPE_SPAWN (3)
+    /// queued, its creator and target the object itself and no ints, when its first-entry flag ([`SPAWNED`]: +0xC54,
+    /// +0x6D0, +0x500) is 0 and the event is not in its disabled set (0x00698490(3), +0x28C); the flag then set to 1 either
+    /// way (0x006B6C87), before the object's SetLocation. Any other kind gets none.
+    pub fn add_to_area(&mut self, object: u32) {
+        let Some(o) = self.objects.get_mut(&object) else { return };
+        if !matches!(
+            o.kind,
+            ObjectType::Creature | ObjectType::Placeable | ObjectType::Trigger
+        ) {
+            return;
+        }
+        let first = o.state.insert(SPAWNED, 1).unwrap_or(0) == 0;
+        if first && !o.disabled_events.contains(&3) {
+            let mut spawn = EventData::new(3);
+            spawn.target = object;
+            spawn.creator = object;
+            let at = self.now;
+            self.queue(Queued {
+                at,
+                event: spawn,
+                script: None,
+            });
+        }
+    }
+
+    /// An object restored from save data: its first-entry flag set (vtable +0x88 sets it to 1), so being added to its
+    /// area sends no SPAWN (DAOLib dev/LOAD_EVENTS.md "Never resent").
+    pub fn mark_spawned(&mut self, object: u32) {
+        if let Some(o) = self.objects.get_mut(&object) {
+            o.state.insert(SPAWNED, 1);
+        }
+    }
+
     pub fn party(&self) -> u32 {
         self.party
     }
@@ -826,6 +865,14 @@ impl World {
     /// request for the mode already set and not forced is dropped: no switch, no event. The engine
     /// delivers the event at once; here it is queued due now, run in the same frame's dispatch.
     /// `module_core` sets each party member's combat state from it (`SetCombatStateParty`).
+    /// The loading mode (GM_LOADING, 9) entered for a request of `kind` (2 a saved game's load, 7 an area transition, 8 a
+    /// new game: `GameModeLoadingData`, DAOLib dev/LOAD_EVENTS.md "A request's kind"), which is also the state the mode
+    /// runs in; forced, as the host's loads enter it.
+    pub fn begin_loading(&mut self, kind: i32) {
+        self.interface.loading_kind = kind;
+        self.set_game_mode(9, true);
+    }
+
     pub fn set_game_mode(&mut self, mode: i32, force: bool) {
         // A base mode is filed in the controller's base slot (+0x8C), where it stays as the standing base. Under
         // GameModeGUI (a stack mode, not finished, which a base request does not interrupt: slot 11 and 12, 0x00718730,

@@ -21,6 +21,11 @@ use crate::world::{EngineData, ObjectType, World};
 /// The type byte of an effect's handle (ENGINE_STRUCTURE_3, 0x10 up).
 pub const EFFECT: u8 = 0x13;
 
+/// The null effect handle, as RSADD reserves it for an `effect` variable (effect_access.md "The factory returns null").
+fn null_effect() -> Value {
+    Value::Engine(Engine { kind: EFFECT, id: 0 })
+}
+
 /// script.ldf's `EFFECT_DURATION_TYPE_INSTANT`, `_TEMPORARY` and `_DEATH`.
 const DURATION_INSTANT: i32 = 1;
 pub const DURATION_TEMPORARY: i32 = 2;
@@ -423,12 +428,22 @@ impl Functions<'_> {
         Value::Engine(Engine { kind: EFFECT, id })
     }
 
+    /// An effect popped; the null handle as a default (type-0) effect, for the functions that have not been read for it.
     fn pop_effect(&mut self, m: &mut Machine) -> Result<EffectData, String> {
+        Ok(self.pop_effect_or_null(m)?.unwrap_or_default())
+    }
+
+    /// An effect popped, or none for the null handle: what RSADD reserves for an `effect` variable (0x00A30700 →
+    /// 0x00A2D920(type − 0x10, 0) → the structure factory's slot 8, 0x00674AF0, which returns 0 for an effect with
+    /// argument 0, 0x00674C5B; DAOLib dev/script_commands/effect_access.md "The factory returns null"). Only `Effect()`
+    /// makes a type-0 object.
+    fn pop_effect_or_null(&mut self, m: &mut Machine) -> Result<Option<EffectData>, String> {
         match m.pop()? {
-            Value::Engine(Engine { kind: EFFECT, id }) => Ok(match self.world.engine(id) {
+            Value::Engine(Engine { kind: EFFECT, id: 0 }) => Ok(None),
+            Value::Engine(Engine { kind: EFFECT, id }) => Ok(Some(match self.world.engine(id) {
                 Some(EngineData::Effect(e)) => e.clone(),
                 _ => EffectData::default(),
-            }),
+            })),
             v => Err(format!("an effect wanted, {v:?} found")),
         }
     }
@@ -785,11 +800,18 @@ impl Functions<'_> {
             }
             595 | 604 | 612 | 608 | 620 | 605 | 607 | 614 => {
                 // IsEffectValid (0x0065D290): a type and not marked invalid. The getters read the
-                // copy's fields (effect_access.md). Paragon's null handle is a type-0 effect, as
-                // the VM's RSADD makes one (RSADD, 0x00A30700 to 0x00A2D920, asks the game's structure handler; what it returns for an
-                // empty effect variable was not read [I], effect_access.md:35 and :284 disagree), so the exe's
-                // answers for a null effect (-1 and kin) do not arise.
-                let e = self.pop_effect(m)?;
+                // copy's fields (effect_access.md). An empty effect variable is the null handle (RSADD
+                // pushes null, effect_access.md "The factory returns null"): IsEffectValid answers 0 and the
+                // getters (0x0065C270's `or eax,-1` default) -1, OBJECT_INVALID for the creator; a type-0
+                // effect from Effect() answers 0.
+                let Some(e) = self.pop_effect_or_null(m)? else {
+                    m.push(match command {
+                        595 => Value::Int(0),
+                        612 => Value::Object(OBJECT_INVALID),
+                        _ => Value::Int(-1),
+                    });
+                    return Ok(());
+                };
                 m.push(match command {
                     595 => Value::Int((e.kind != 0 && !e.invalid).into()),
                     604 => Value::Int(e.kind),
@@ -802,19 +824,42 @@ impl Functions<'_> {
                 });
             }
             613 | 621 | 609 | 611 => {
-                let mut e = self.pop_effect(m)?;
-                match command {
-                    613 => e.creator = m.pop_object()?,
-                    621 => e.ability = m.pop_int()?,
-                    609 => e.flags = m.pop_int()?,
-                    _ => e.animation = m.pop_int()?,
+                // The setters (0x0065C360): on a null effect the value is popped, nothing written and the null pushed
+                // back (effect_access.md, SetEffectCreator).
+                let e = self.pop_effect_or_null(m)?;
+                let value = if command == 613 {
+                    Value::Object(m.pop_object()?)
+                } else {
+                    Value::Int(m.pop_int()?)
+                };
+                let Some(mut e) = e else {
+                    m.push(null_effect());
+                    return Ok(());
+                };
+                match (command, value) {
+                    (613, Value::Object(o)) => e.creator = o,
+                    (621, Value::Int(v)) => e.ability = v,
+                    (609, Value::Int(v)) => e.flags = v,
+                    (_, Value::Int(v)) => e.animation = v,
+                    _ => unreachable!("popped as the command wants"),
                 }
                 let v = self.keep_effect(e);
                 m.push(v);
             }
             683 | 685 | 687 | 689 => {
-                let e = self.pop_effect(m)?;
+                // GetEffectInteger, Float, Object, String: a null effect gives -1, -1.0, OBJECT_INVALID and the empty
+                // string (effect_access.md).
+                let e = self.pop_effect_or_null(m)?;
                 let i = usize::try_from(m.pop_int()?).unwrap_or(usize::MAX);
+                let Some(e) = e else {
+                    m.push(match command {
+                        683 => Value::Int(-1),
+                        685 => Value::Float(-1.0),
+                        687 => Value::Object(OBJECT_INVALID),
+                        _ => Value::String("".into()),
+                    });
+                    return Ok(());
+                };
                 m.push(match command {
                     683 => Value::Int(e.ints.get(i).copied().unwrap_or(0)),
                     685 => Value::Float(e.floats.get(i).copied().unwrap_or(0.0)),
@@ -826,10 +871,16 @@ impl Functions<'_> {
                 // SetEffectInteger, Float, Object, String on the script's arguments;
                 // SetEffectEngineInteger, Float, Object on the engine's, apart (effect+0x54,
                 // effect_access.md). The list grows to the index; -1 empties it ([`put_at`]).
-                let mut e = self.pop_effect(m)?;
+                // A null effect: the index and value popped, nothing written, the null pushed back.
+                let e = self.pop_effect_or_null(m)?;
                 let i = m.pop_int()?;
+                let value = m.pop()?;
+                let Some(mut e) = e else {
+                    m.push(null_effect());
+                    return Ok(());
+                };
                 let g = &mut e.engine;
-                match (command, m.pop()?) {
+                match (command, value) {
                     (684, Value::Int(v)) => put_at(&mut e.ints, i, 0, v),
                     (686, Value::Float(v)) => put_at(&mut e.floats, i, 0.0, v),
                     (688, Value::Object(v)) => put_at(&mut e.objects, i, OBJECT_INVALID, v),
@@ -844,20 +895,26 @@ impl Functions<'_> {
             }
             727 => {
                 // SetEffectEngineVector: the engine's vector list (effect_access.md).
-                let mut e = self.pop_effect(m)?;
+                let e = self.pop_effect_or_null(m)?;
                 let i = m.pop_int()?;
                 let v = m.pop_vector()?;
+                let Some(mut e) = e else {
+                    m.push(null_effect());
+                    return Ok(());
+                };
                 put_at(&mut e.engine.vectors, i, [0.0; 3], v);
                 let v = self.keep_effect(e);
                 m.push(v);
             }
             597 => {
                 let duration_type = m.pop_int()?;
-                let mut e = self.pop_effect(m)?;
+                let e = self.pop_effect_or_null(m)?;
                 let target = m.pop_object()?;
                 let duration = m.pop_float()?;
                 let creator = m.pop_object()?;
                 let ability = m.pop_int()?;
+                // A null effect: nothing applied (effect_access.md).
+                let Some(mut e) = e else { return Ok(()) };
                 // A death effect on a creature immortal or in a deathblow (IsImmortal's answer)
                 // makes it mortal before Prepare (0x0065CA20: slot +0x168, then +0x16C(0); DAOLib
                 // dev/COMBAT.md and script_commands/objects.md), so it dies. That slot's write to
@@ -879,11 +936,13 @@ impl Functions<'_> {
                 // in it, else the effect is dropped. What a native type does there (an area of
                 // effect, a visual effect) is not played yet: it is kept on the area.
                 let duration_type = m.pop_int()?;
-                let mut e = self.pop_effect(m)?;
+                let e = self.pop_effect_or_null(m)?;
                 let l = self.pop_location(m)?;
                 let duration = m.pop_float()?;
                 let creator = m.pop_object()?;
                 let ability = m.pop_int()?;
+                // A null effect copy: nothing (effect_access.md).
+                let Some(mut e) = e else { return Ok(()) };
                 if self.world.get(l.area).is_none_or(|a| a.kind != ObjectType::Area) {
                     return Ok(());
                 }
@@ -902,8 +961,10 @@ impl Functions<'_> {
             }
             598 => {
                 let target = m.pop_object()?;
-                let e = self.pop_effect(m)?;
-                self.remove_effect(target, e.id);
+                // A null effect matches nothing [I].
+                if let Some(e) = self.pop_effect_or_null(m)? {
+                    self.remove_effect(target, e.id);
+                }
             }
             593 => {
                 // RemoveEffectsByParameters (0x00673940, effect_access.md): by type unless 0, by
@@ -1079,9 +1140,12 @@ impl Functions<'_> {
             }
             681 => {
                 // GetCurrentEffect: the running APPLY_EFFECT or REMOVE_EFFECT event's effect 0;
-                // in any other event, none.
-                let e = self.current_effect().cloned().unwrap_or_default();
-                let v = self.keep_effect(e);
+                // with no event, or in any other, the null effect (the `edi = 0` default pushed through structure 3;
+                // effect_access.md), which GetEffectType reads as -1 and IsEffectValid as 0.
+                let v = match self.current_effect().cloned() {
+                    Some(e) => self.keep_effect(e),
+                    None => null_effect(),
+                };
                 m.push(v);
             }
             682 => {
@@ -2102,7 +2166,7 @@ mod tests {
         let bare = creature(&mut world, "");
         assert!(apply(&mut world, keeper, bare, TYPE_DAMAGE, 3, 0.0).is_empty());
         assert_eq!(world.get(bare).unwrap().effects.len(), 1);
-        // GetCurrentEffect outside an effect's event: none.
+        // GetCurrentEffect outside an effect's event: the null effect, whose type reads -1.
         let log = run_with(
             &mut world,
             keeper,
@@ -2114,7 +2178,53 @@ mod tests {
                 Op::Retn,
             ],
         );
-        assert_eq!(log, ["0"]);
+        assert_eq!(log, ["-1"]);
+    }
+
+    /// An empty effect variable is the null handle (RSADD of an effect pushes null, effect_access.md "The factory returns
+    /// null"): IsEffectValid 0, GetEffectType, GetEffectID and GetEffectInteger -1, GetEffectCreator OBJECT_INVALID, a
+    /// setter gives the null back; Effect() makes a type-0 object, whose type reads 0.
+    #[test]
+    fn an_empty_effect_variable_is_null() {
+        let mut world = World::default();
+        let c = creature(&mut world, "");
+        let null = Op::RsAdd(crate::value::Kind::Engine(EFFECT));
+        let stack = run(
+            &mut world,
+            c,
+            vec![
+                null.clone(),
+                Op::Action { command: 595, args: 1 },
+                null.clone(),
+                Op::Action { command: 604, args: 1 },
+                null.clone(),
+                Op::Action { command: 614, args: 1 },
+                null.clone(),
+                Op::Action { command: 612, args: 1 },
+                Op::Const(Value::Int(0)),
+                null.clone(),
+                Op::Action { command: 683, args: 2 },
+                Op::Const(Value::Int(5)),
+                null,
+                Op::Action { command: 609, args: 2 },
+                Op::Const(Value::Int(0)),
+                Op::Action { command: 19, args: 1 },
+                Op::Action { command: 604, args: 1 },
+                Op::Retn,
+            ],
+        );
+        assert_eq!(
+            stack,
+            [
+                Value::Int(0),
+                Value::Int(-1),
+                Value::Int(-1),
+                Value::Object(OBJECT_INVALID),
+                Value::Int(-1),
+                null_effect(),
+                Value::Int(0),
+            ]
+        );
     }
 
     #[test]
@@ -2189,7 +2299,7 @@ mod tests {
         world.now = 2.9;
         assert!(expire(&mut world).is_empty());
         world.now = 3.0;
-        assert_eq!(expire(&mut world), ["4", "0", "0", "0", "1"]);
+        assert_eq!(expire(&mut world), ["4", "-1", "-1", "-1", "1"]);
         assert!(world.dying.is_empty());
         // A death whose animation the host plays (3.5 s from 4.0) is finished when it ends.
         let other = creature(&mut world, "keeper");
@@ -2199,7 +2309,7 @@ mod tests {
         world.now = 7.4;
         assert!(expire(&mut world).is_empty());
         world.now = 7.5;
-        assert_eq!(expire(&mut world), ["4", "0", "0", "0", "1"]);
+        assert_eq!(expire(&mut world), ["4", "-1", "-1", "-1", "1"]);
         // A death its script marks invalid kills no one.
         let spared = creature(&mut world, "rejecter");
         apply(&mut world, killer, spared, TYPE_DEATH, 3, 0.0);

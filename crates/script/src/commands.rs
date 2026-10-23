@@ -209,6 +209,8 @@ pub const FLAG_RUN: usize = 1;
 /// flags 1 and 10 only); the engine's party follow (follow.rs) leaves such a move alone, where it
 /// retargets its own or a script's (lib-agent-2's party-rules reading).
 pub const FLAG_PLAYER: usize = 6;
+/// script.ldf's `EVENT_TYPE_PLAYER_COMMAND_ADDED` (0x5E): a player's order queued (`World::add_command`).
+pub const PLAYER_COMMAND_ADDED: i32 = 94;
 /// CommandMoveToLocation's flag 10, bDeactivateAtEnd (0x0066F080, lib-agent-2's reading): popped only
 /// when the call passes more than 2 arguments, which a compiled call always does here (the
 /// machine checks each call's count against script.ldf's 3).
@@ -390,6 +392,21 @@ impl World {
     /// such object.
     pub fn add_command(&mut self, object: u32, mut command: CommandData) -> bool {
         command.id = self.next_command_id();
+        // CCObject::QueueCommand (0x0073CD10, 0x0073CD57..0x0073CDD1) raises EVENT_TYPE_PLAYER_COMMAND_ADDED (94) when the
+        // command is the player's (its +0x10, which QueuePlayerCommand 0x0073D060 sets: FLAG_PLAYER here): to the ordered
+        // creature, int 0 the command's type, before the add behaviour is applied (DAOLib dev/PARTY.md under
+        // ON_ORDER_RECEIVED). player_core:879-883 plays the ORDER_RECEIVED soundset line for it.
+        if command.flag(FLAG_PLAYER) && self.get(object).is_some() {
+            let mut event = crate::events::EventData::new(PLAYER_COMMAND_ADDED);
+            event.target = object;
+            event.ints = vec![command.kind];
+            let at = self.now;
+            self.queue(crate::events::Queued {
+                at,
+                event,
+                script: None,
+            });
+        }
         match self.get_mut(object) {
             Some(o) => {
                 o.commands.push_back(command);
@@ -741,9 +758,10 @@ impl Functions<'_> {
                 // SetLocation (0x0065B3B0, locations.md): at once, not a command; none is queued or
                 // cleared, the place not checked for walkable ground. The area changes only to an
                 // area: a location whose area is not one (OBJECT_INVALID, a creature's id) still
-                // places the object, at its position and facing, in the area it is in. A
-                // creature's first entry to an area queuing it EVENT_TYPE_SPAWN (0x006B6BC0, read
-                // in outline) is not made: the world's creatures are spawned where they are made.
+                // places the object, at its position and facing, in the area it is in. SPAWN is not
+                // SetLocation's: the add-to-area (0x006B6BC0) raises it before it calls SetLocation
+                // (0x006B6C9C), on the first entry alone (World::add_to_area; DAOLib
+                // dev/LOAD_EVENTS.md "SPAWN at the first entry").
                 let object = m.pop_object()?;
                 let l = self.pop_location(m)?;
                 let to_area = self.world.get(l.area).is_some_and(|a| a.kind == ObjectType::Area);
@@ -1513,6 +1531,36 @@ mod tests {
     /// AddCommand(o, c): at the back, not static, nothing cleared.
     fn add(w: &mut World, o: u32, c: &Value) {
         call(w, o, 533, &[O(o), c.clone(), I(0), I(0), I(0)]);
+    }
+
+    /// A player's order queued raises EVENT_TYPE_PLAYER_COMMAND_ADDED (94) to the ordered creature, int 0 the command's
+    /// type (0x0073CD10; DAOLib dev/PARTY.md under ON_ORDER_RECEIVED); a script's command does not.
+    #[test]
+    fn a_players_order_raises_player_command_added() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let _ = w.take_due_for_test();
+        w.add_command(
+            c,
+            CommandData {
+                kind: MOVE_TO_LOCATION,
+                ..CommandData::default()
+            },
+        );
+        assert!(w.take_due_for_test().is_empty());
+        let mut order = CommandData {
+            kind: ATTACK,
+            ..CommandData::default()
+        };
+        order.set_flag(FLAG_PLAYER, true);
+        w.add_command(c, order);
+        let raised = w.take_due_for_test();
+        assert_eq!(raised.len(), 1);
+        let (to, e) = &raised[0];
+        assert_eq!(
+            (*to, e.kind, e.target, e.ints.as_slice()),
+            (c, PLAYER_COMMAND_ADDED, c, &[ATTACK][..])
+        );
     }
 
     #[test]

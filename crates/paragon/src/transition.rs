@@ -126,11 +126,9 @@ fn change_area(world: &mut World) {
     };
     crate::savegame::leave_area(world);
     // The engine builds the area in mode 9 (Loading), the mode in which a placed creature is not snapped to the ground
-    // (0x006B5F76); it ends with the area's last load event (savegame::end_loading).
-    world
-        .resource_mut::<ScriptWorld>()
-        .0
-        .set_game_mode(crate::savegame::GM_LOADING, true);
+    // (0x006B5F76); it ends with the area's last load event (savegame::end_loading). A kind-7 request (DoAreaTransition,
+    // 0x00600B90; DAOLib dev/LOAD_EVENTS.md "A request's kind").
+    world.resource_mut::<ScriptWorld>().0.begin_loading(7);
     if let Some(saved) = world.resource::<crate::savegame::SaveTree>().area_for_entry(&area.tag) {
         crate::savegame::overlay_area(&mut area, &saved);
         info!("area {} built from the save tree", area.tag);
