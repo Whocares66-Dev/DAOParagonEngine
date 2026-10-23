@@ -42,6 +42,7 @@ impl Plugin for TreesPlugin {
             PostUpdate,
             tree_levels
                 .after(TransformSystems::Propagate)
+                .after(crate::camera_fade::CameraFadeSystems)
                 .before(VisibilitySystems::VisibilityPropagate),
         );
     }
@@ -66,7 +67,7 @@ const OPAQUE_ALPHA: f32 = 84.0 / 255.0;
 
 /// What the baker makes, by revision: a change to what it writes (the format, or the calls it makes
 /// before the DLL computes) makes new cache entries.
-const BAKE_REVISION: &[u8] = b"PTRE3";
+const BAKE_REVISION: &[u8] = b"PTRE4";
 
 /// A tree's cache key: its name and FNV-1a of its bytes and of the baker's revision, so a changed
 /// file or baker makes a new entry.
@@ -207,6 +208,8 @@ struct Baked {
     billboard: Option<Billboard>,
     /// What GetLodValues gives at L = (i + 1)/n, i < n.
     lods: Vec<LodValues>,
+    /// Its collision objects (GetNumCollisionObjects).
+    collision_objects: u32,
 }
 
 /// SpeedTree's SLodValues (DAOLib dev/TREES.md 3: ctor 0x10024030), as GetLodValues fills it: each
@@ -362,7 +365,7 @@ impl Reader<'_> {
 impl Baked {
     fn read(bytes: &[u8]) -> Result<Self, String> {
         let mut r = Reader { bytes, at: 0 };
-        if r.take(4)? != b"PTRE" || r.u32()? != 3 {
+        if r.take(4)? != b"PTRE" || r.u32()? != 4 {
             return Err("not a baked tree of this version".into());
         }
         r.floats::<3>(2)?; // the box
@@ -440,6 +443,7 @@ impl Baked {
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;
+        let collision_objects = r.u32()?;
         Ok(Self {
             size,
             bark,
@@ -452,6 +456,7 @@ impl Baked {
             cards,
             billboard,
             lods,
+            collision_objects,
         })
     }
 }
@@ -594,6 +599,10 @@ struct TreeLevels {
     fronds: Vec<Option<Handle<Mesh>>>,
     leaves: Vec<Option<Handle<Mesh>>>,
     billboard: Option<Handle<Mesh>>,
+    /// Whether the cutoff hides it: a tree with collision objects goes into the level's first forest (0x005CBDE0 at
+    /// 0x005CC00B, GetNumCollisionObjects > 0; the others into the second, built with +0x2C set), whose draw
+    /// (0x005333D0) skips its branches, fronds and leaves while the scene's cutoff value (0x00BF73FC) is below 1.
+    cut_away: bool,
 }
 
 impl TreeLevels {
@@ -646,12 +655,20 @@ pub struct TreeLod {
 /// or none, and gives the shader its alpha reference or fade by its MeshTag (dao_tree.wesl).
 fn tree_levels(
     cameras: Query<&GlobalTransform, With<PathCamera>>,
+    cutoff: Res<crate::camera_fade::SceneCutoff>,
     mut parts: Query<(&TreeLod, &GlobalTransform, &mut Mesh3d, &mut Visibility, &mut MeshTag)>,
 ) {
     let Some(eye) = cameras.iter().next().map(GlobalTransform::translation) else {
         return;
     };
+    // The first forest's draw (0x005333D0) skips its four kinds below 1; the billboards are the batch 0x00532A50
+    // writes for every tree after it (0x0052CE50), which the cutoff does not stop.
+    let cut = cutoff.0 < 1.0;
     for (lod, at, mut mesh, mut visibility, mut tag) in &mut parts {
+        if cut && lod.levels.cut_away && lod.slot != LodSlot::Billboard {
+            visibility.set_if_neq(Visibility::Hidden);
+            continue;
+        }
         let d2 = at.translation().distance_squared(eye);
         let level = 1.0 - ((d2 - lod.near2) / (lod.far2 - lod.near2)).clamp(0.0, 1.0);
         match lod.levels.part(lod.slot, level) {
@@ -749,6 +766,7 @@ pub fn spawn(
                 .collect(),
             leaves: (0..tree.leaves.len()).map(|l| add(leaf_mesh(tree, l))).collect(),
             billboard: add(tree.billboard.as_ref().map(billboard_mesh)),
+            cut_away: tree.collision_objects > 0,
         };
         let any = |meshes: &[Option<Handle<Mesh>>]| meshes.iter().any(Option::is_some);
         let mut slots = Vec::new();

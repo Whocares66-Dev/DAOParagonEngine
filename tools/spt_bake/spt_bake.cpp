@@ -52,7 +52,7 @@
 //     fronds' atlas, <level>_Diffuse.dds), [6] the billboards' (char*[8]).
 //
 // The file written (.ptree), little-endian, every field 4 bytes and every array padded to 4:
-//   "PTRE", u32 version (3)
+//   "PTRE", u32 version (4)
 //   f32[6] the tree's box (min x y z, max x y z), in the tree's space (Z up, the file's units)
 //   f32 the tree's size and its variance (GetTreeSize), which its levels of detail go by
 //   6 strings (u32 length, the bytes, padding): the branches' diffuse and normal maps, the
@@ -72,6 +72,8 @@
 //   the levels of detail: u32 samples s; for each L = (i + 1)/s, i < s, what GetLodValues gives at L
 //     (SLodValues, 0x24 bytes: i32 branch level, f32 its alpha, i32 frond level, f32 its alpha, i32[2] two
 //     leaf levels, f32[2] their alphas, f32 the billboard's fade), the alphas 84 (opaque) to 255
+//   u32 the tree's collision objects (GetNumCollisionObjects): the level's model puts a tree with any into the forest
+//     the roof fade hides (0x005CBDE0 at 0x005CC00B), and gives its model flag 0x40000000 (0x00533F0E)
 //
 // The levels of detail are the DLL's own: the engine asks GetLodValues each frame for each instance whose
 // level is above 0 (0x0052CD60, DAOLib dev/TREES.md 3), and the 64-bit Paragon cannot call it, so it is
@@ -99,6 +101,7 @@ using GetBank = void(__thiscall *)(const void *, void *);
 using SetStatic = void(__cdecl *)(bool);
 using CurrentError = const char *(__cdecl *)();
 using GetLodValues = void(__thiscall *)(void *, void *, float);
+using Count = int(__thiscall *)(void *);
 
 // The DLL's functions the engine calls, by their mangled names.
 struct SpeedTree
@@ -121,6 +124,7 @@ struct SpeedTree
     CurrentError error = nullptr;
     Construct constructLodValues = nullptr;
     GetLodValues lodValues = nullptr;
+    Count collisionObjects = nullptr;
 
     bool Bind(HMODULE dll, std::string &missing)
     {
@@ -151,6 +155,7 @@ struct SpeedTree
         get(error, "?GetCurrentError@CSpeedTreeRT@@SAPBDXZ");
         get(constructLodValues, "??0SLodValues@CSpeedTreeRT@@QAE@XZ");
         get(lodValues, "?GetLodValues@CSpeedTreeRT@@QAEXAAUSLodValues@1@M@Z");
+        get(collisionObjects, "?GetNumCollisionObjects@CSpeedTreeRT@@QAEHXZ");
         return missing.empty();
     }
 };
@@ -434,7 +439,7 @@ bool BakeInto(const SpeedTree &st, const std::vector<uint8_t> &spt, Out &out, st
     st.dropToBillboard(true);
 
     out.Raw("PTRE", 4);
-    out.U32(3);
+    out.U32(4);
     float box[6] = {};
     st.box(tree, box);
     out.Raw(box, sizeof box);
@@ -467,6 +472,7 @@ bool BakeInto(const SpeedTree &st, const std::vector<uint8_t> &spt, Out &out, st
     WriteBillboard(out, geometry(8));
     // After the geometry, as the engine asks it per frame of a tree already made.
     WriteLods(st, tree, out);
+    out.U32(static_cast<uint32_t>(st.collisionObjects(tree)));
     // The DLL's objects are left for the process's end: their destructors are not needed.
     return true;
 }

@@ -1180,6 +1180,7 @@ extern "C"
         out->trail_segment_length = n.trail ? n.trail->segmentLength : 0.0f;
         out->trail_duration = n.trail ? n.trail->duration : 0.0f;
         out->trail_use_variation_tint = n.trail && n.trail->useVariationTint ? 1 : 0;
+        out->cut_away = n.mesh && n.mesh->cutAway ? 1 : 0;
         return 1;
     }
 

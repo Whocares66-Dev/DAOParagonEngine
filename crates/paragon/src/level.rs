@@ -288,8 +288,6 @@ struct ObjectLighting {
 #[derive(Default)]
 struct Cache {
     models: HashMap<String, Option<Arc<Model>>>,
-    /// Each model's mesh nodes marked MMHMeshCutAway, by name in lower case (`cut_away_meshes`).
-    cut_away: HashMap<String, Arc<Vec<String>>>,
     meshes: HashMap<String, Option<Arc<daolib_sys::Mesh>>>,
     /// The probes' reflection cubes by file, as cube images.
     cubes: HashMap<String, Option<Handle<Image>>>,
@@ -436,28 +434,15 @@ impl Loader<'_> {
         if let Some(found) = self.cache.models.get(&key) {
             return found.clone();
         }
-        let bytes = self.install.read(&format!("{key}.mmh"));
-        if let Ok(bytes) = &bytes {
-            self.cache
-                .cut_away
-                .insert(key.clone(), Arc::new(cut_away_meshes(bytes)));
-        }
-        let model = bytes
+        let model = self
+            .install
+            .read(&format!("{key}.mmh"))
             .and_then(|bytes| Model::parse(&bytes))
             .map(Arc::new)
             .map_err(|e| self.cache.missing.push(format!("{key}.mmh: {e}")))
             .ok();
         self.cache.models.insert(key, model.clone());
         model
-    }
-
-    /// The model's mesh nodes marked MMHMeshCutAway (read with the model, `model`).
-    fn cut_away(&self, name: &str) -> Arc<Vec<String>> {
-        self.cache
-            .cut_away
-            .get(&name.to_ascii_lowercase())
-            .cloned()
-            .unwrap_or_default()
     }
 
     fn mesh_file(&mut self, name: &str) -> Option<Arc<daolib_sys::Mesh>> {
@@ -1691,33 +1676,6 @@ fn build_chunk(file: &daolib_sys::Mesh, chunk: u32, colours: bool) -> Option<(Me
 
 /// The level's rooms, by name: `<level>.rml` and `<level>_<room>.rml`, without a terrain tile's far
 /// detail (`<level>_<x>_<y>_1.rml`, drawn in its tile's stead from a distance).
-/// A model hierarchy's mesh nodes marked MMHMeshCutAway (6193), by MMHName (6000) in lower case: the roofs and upper
-/// floors the cutoff fades (camera_fade.rs; the engine keeps the flag at the mesh's +0x1A7, 0x00595034). Core's model
-/// reader does not give the flag yet, so the hierarchy is walked by MMHChildren (6999) here.
-fn cut_away_meshes(mmh: &[u8]) -> Vec<String> {
-    const NAME: u32 = 6000;
-    const CUT_AWAY: u32 = 6193;
-    const CHILDREN: u32 = 6999;
-    fn walk(node: daolib_sys::Gff4Node, out: &mut Vec<String>) {
-        if node.label() == "mshh"
-            && node.int(CUT_AWAY).is_some_and(|c| c != 0)
-            && let Some(name) = node.string(NAME)
-        {
-            out.push(name.to_ascii_lowercase());
-        }
-        for child in node.list(CHILDREN) {
-            walk(child, out);
-        }
-    }
-    let mut out = Vec::new();
-    if let Ok(file) = daolib_sys::Gff4::parse(mmh)
-        && let Some(root) = file.root()
-    {
-        walk(root, &mut out);
-    }
-    out
-}
-
 fn room_names(install: &Index, level: &str) -> Vec<String> {
     let level = level.to_ascii_lowercase();
     install
@@ -2184,7 +2142,6 @@ pub fn spawn_level(
             let Some(model) = loader.model(&placed.file) else {
                 continue;
             };
-            let cut_away = loader.cut_away(&placed.file);
             let placed_entity = commands
                 .spawn((
                     Name::new(placed.file.clone()),
@@ -2282,7 +2239,7 @@ pub fn spawn_level(
                     if let Some(id) = room_id {
                         entity.insert(crate::rooms::RoomMember(id));
                     }
-                    if cut_away.contains(&node.name.to_ascii_lowercase()) {
+                    if node.mesh.as_ref().is_some_and(|m| m.cut_away) {
                         entity.insert(crate::camera_fade::CutAway);
                     }
                     // Bevy's lightmap, for the stand-ins and the enhanced path; the ported shader
@@ -2492,7 +2449,6 @@ fn spawn_model_tree(
     let Some(model) = loader.model(file) else {
         return 0;
     };
-    let cut_away = loader.cut_away(file);
     let (mesh_file, nodes, bones) = {
         let _phase = daolib_sys::profile::phase("model nodes/bones (shim)");
         (model.mesh_file(), model.nodes(), model.bones())
@@ -2658,7 +2614,7 @@ fn spawn_model_tree(
         };
         let mut entity = commands.entity(entities[i]);
         entity.insert((Mesh3d(handle), materials));
-        if cut_away.contains(&node.name.to_ascii_lowercase()) {
+        if node.mesh.as_ref().is_some_and(|m| m.cut_away) {
             entity.insert(crate::camera_fade::CutAway);
         }
         if let Some(face_head) = face_head {

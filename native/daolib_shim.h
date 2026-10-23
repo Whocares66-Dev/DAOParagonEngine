@@ -172,6 +172,7 @@ extern "C"
         float trail_segment_length;       // MMHWeapontrailSegmentLength, in metres
         float trail_duration;             // MMHWeapontrailDuration, in seconds
         int32_t trail_use_variation_tint; // MMHUseVariationTint
+        int32_t cut_away;                 // a mesh node's MMHMeshCutAway (core's MeshRef::cutAway)
     } dl_node;
 
     dl_model *dl_model_parse(const uint8_t *data, size_t len);

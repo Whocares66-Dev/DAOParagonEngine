@@ -23,11 +23,24 @@
 //! system is on (its +0x4C; inferred: the level's EnvAreaCutoffSystemEnabled, 3134, read into ChunkManager +0x74 and
 //! defaulting to a level of rooms) and gives it to every mesh node of the scene the cut-away test passes
 //! (0x00466F40 -> 0x00466930): its material's opacity set to it (Graphics::SetMaterialOpacity; a material without the
-//! parameter is switched to a blended one), and the node hidden at 0. Inferred: the test is the mesh's MMHMeshCutAway
-//! (6193, kept at +0x1A7 by the mesh loader 0x00594D40; the cut-away meshes are named MshFade_), as the slot it calls
-//! (+0x8C) was not followed to the flag. A conversation or a cutscene shows the roofs while it lasts (0x006403F0).
-//! Not ported: the cutoff's lights and emitters (node kinds 6, 7, 0x13, 0x14, 0x16 with their flag 8) and its trees
-//! (0x00530C20, 0x005333D0).
+//! parameter is switched to a blended one), and the node hidden at 0. The test is the mesh's +0x1C9 (its slot +0x8C,
+//! 0x0055B460), which the mesh takes from its blueprint's +0x1A8 (slot 0xA8, 0x0055B972), where the mesh loader keeps
+//! MMHMeshCutAway (6193, 0x00595058-0x00595069; the cut-away meshes are named MshFade_), core's MeshRef::cutAway here.
+//! A conversation or a cutscene shows the roofs while it lasts (0x006403F0).
+//!
+//! The cutoff's value reaches more than the roofs. 0x004670C0 stores it in the global 0x00BF73FC before it looks at its
+//! own switch, so the SpeedTree draws see the roofs' fade in every level ([`SceneCutoff`]): below 1 the first forest's
+//! draw (0x005333D0) skips its trees' branches, fronds and leaves, a tree with collision objects being put in that
+//! forest (0x005CBDE0 at 0x005CC00B), so the tactical view in Lothering shows the tree's shadows and not the tree
+//! (trees.rs). Not ported: the trees it hides are collected (0x00536200, the list 0x00C316F8) and drawn by
+//! Renderer::SOSMRenderFadedSpeedTrees (0x0046F590 -> 0x00534CF0) with g_fAlphaMultiplier max(value, 0.12) and the
+//! render class transparent (0x0052CC60); inferred from the class's name, into the shadow map, which Paragon's trees
+//! (no sun shadows of their own yet) have no counterpart of. Nor the emitters: the visitor (0x00466F40) writes the
+//! value into the opacity (+0x4E0) of the emitter nodes (kinds 6 and 7 the sprite emitters, 0x13 the mesh emitter,
+//! 0x14 inferred another, 0x16 the emitter group, which gives it to each of its emitters, 0x0053D790) of an object
+//! whose flags have bit 8, which a room's placed model gets from its EnvModelCutAwayOverride (3109) of 2 (0x0053A510
+//! -> Object slot 0x148, 0x00546650, which also sets every mesh of it cut away; 1 clears them all): the candles,
+//! fires, torches and sun beams placed in rooms. Core's room reader does not give the field yet.
 
 use crate::material::{DaoCharacter, DaoStatic};
 use crate::render_path::{PathMaterials, Vanilla};
@@ -55,8 +68,30 @@ impl Plugin for CameraFadePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Cutoff>()
             .init_resource::<RoofFade>()
+            .init_resource::<SceneCutoff>()
             .init_resource::<NearFade>()
-            .add_systems(PostUpdate, (fade_near, fade_roofs).after(TransformSystems::Propagate));
+            .add_systems(
+                PostUpdate,
+                (fade_near, fade_roofs)
+                    .in_set(CameraFadeSystems)
+                    .after(TransformSystems::Propagate),
+            );
+    }
+}
+
+/// The fades' systems, which what reads [`SceneCutoff`] runs after.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct CameraFadeSystems;
+
+/// The value the cutoff was last given (0x004670C0 stores it in the global 0x00BF73FC before its own switch, +0x4C, is
+/// looked at): the roofs' fade whether or not the level's cutoff system is on, 1 in a conversation or a cutscene. The
+/// SpeedTree draws read it (trees.rs).
+#[derive(Resource)]
+pub struct SceneCutoff(pub f32);
+
+impl Default for SceneCutoff {
+    fn default() -> Self {
+        Self(1.0)
     }
 }
 
@@ -469,6 +504,7 @@ fn fade_roofs(
     cutoff: Res<Cutoff>,
     scene: Scene,
     mut fade: ResMut<RoofFade>,
+    mut scene_cutoff: ResMut<SceneCutoff>,
     mut meshes: Query<(Entity, &mut PathMaterials, Option<&CameraFaded>, &mut Visibility), With<CutAway>>,
     added: Query<(), Added<CutAway>>,
     mut assets: FadeAssets,
@@ -495,7 +531,11 @@ fn fade_roofs(
             }
         }
     }
-    let shown = if !cutoff.enabled || scene.on() { 1.0 } else { fade.value };
+    let given = if scene.on() { 1.0 } else { fade.value };
+    if scene_cutoff.0 != given {
+        scene_cutoff.0 = given;
+    }
+    let shown = if cutoff.enabled { given } else { 1.0 };
     if shown == fade.shown && added.is_empty() {
         return;
     }
