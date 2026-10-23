@@ -31,7 +31,8 @@
 //
 // Not yet: the effects'
 // light in [9]/[11] (g_bShaderControlBooleans[0]), gore (smpGore, nothing below its threshold),
-// the remote material decal (g_bShaderControlBooleans[4]), the depth for depth of field (oC1).
+// the remote material decal (g_bShaderControlBooleans[4]), the depth for depth of field (oC1); on the face, the age
+// normal map and the brow and stubble normal map that Face0.psh blends into its normal (lines 109 and 115-116).
 
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::view;
@@ -65,7 +66,8 @@ struct DaoCharacter {
     head: vec4<f32>,
     scatter: vec4<f32>,
     face: vec4<f32>,
-    emotions: array<vec4<f32>, 2>,
+    emotions: array<vec4<f32>, 2>,      // mml_fEmotionsMapWeight
+    specular_exponents: array<vec4<f32>, 3>, // g_vSpecularExponents
     // mml_vRMPSettings (the remote material, c22 and c23): (tint.rgb x the effect's tint.rgb, the effect's tint.w),
     // then (alpha, fresnel falloff, inverted fresnel 0 or 1, 1). Alpha 0 is none.
     rmp: array<vec4<f32>, 2>,
@@ -86,6 +88,12 @@ struct DaoCharacter {
 @group(constants::MATERIAL_BIND_GROUP) @binding(12) var reflection_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(13) var emissive_texture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(14) var emissive_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(15) var emotions_mask0_texture: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(16) var emotions_mask0_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(17) var emotions_mask1_texture: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(18) var emotions_mask1_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(19) var emotions_normal_texture: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(20) var emotions_normal_sampler: sampler;
 
 // n^T M n for one of the probe's matrices, rows at `first`; n = (normal, 1) in the game's space.
 fn irradiance(first: u32, n: vec4<f32>) -> f32 {
@@ -294,8 +302,20 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let t = normalize(in.world_tangent.xyz);
     let b = cross(geometric, t) * in.world_tangent.w;
     let nm = textureSample(normal_texture, normal_sampler, in.uv);
-    let nx = nm.a * 2.0 - 1.0;
-    let ny = nm.g * 2.0 - 1.0;
+    var raw = nm.ag;
+    // Face0.psh (variant 4; face0.psh.asm lines 110-114): the emotions' normal map, less a half, added to the
+    // face's own by the emotion weights against the two masks, before the pair is widened to -1 to 1.
+    let face = material.variant.x > 3.5 && material.variant.x < 4.5;
+    var mask0 = vec4<f32>(0.0);
+    var mask1 = vec4<f32>(0.0);
+    if (face) {
+        mask0 = textureSample(emotions_mask0_texture, emotions_mask0_sampler, in.uv);
+        mask1 = textureSample(emotions_mask1_texture, emotions_mask1_sampler, in.uv);
+        let crease = textureSample(emotions_normal_texture, emotions_normal_sampler, in.uv).ag - vec2<f32>(0.5);
+        raw += crease * (dot(mask0, material.emotions[0]) + dot(mask1, material.emotions[1]));
+    }
+    let nx = raw.x * 2.0 - 1.0;
+    let ny = raw.y * 2.0 - 1.0;
     let nz = sqrt(max(1.0 - nx * nx - ny * ny, 0.0));
     let n = normalize(nz * geometric + nx * t + ny * b);
 
@@ -379,12 +399,16 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let reflection = textureSampleLevel(reflection_texture, reflection_sampler, r_game, lod).rgb * material.misc.y;
     let total_specular = specular * 3.0 + reflection;
     var colour = (ambient + diffuse) * colour_of + total_specular * highlight_of * falloff;
-    if (material.variant.x > 3.5 && material.variant.x < 4.5) {
-        // Face0.psh: the diffuse's alpha is the highlight's strength.
-        // The roughness: sat((1 - sat(mask.r)) c35.y + mask.r c35.x), the emotion masks black, with
-        // g_vSpecularExponents[2] = (0.1, 0.15): the tint mask's red along 0.15 to 0.1.
-        let red = saturate(textureSample(tint_texture, tint_sampler, in.uv).r);
-        let f = face_lit(p, n, v, to_eye, decal.a * material.face.y, 0.15 - 0.05 * red);
+    if (face) {
+        // Face0.psh: the baked diffuse's alpha is the highlight's strength (convert.rs).
+        // The roughness (lines 154-163): each emotion mask's channel and the tint mask's red (the lips) give their
+        // region's g_vSpecularExponents, and what none covers the last: sat(e0 . m0 + e1 . m1 + red e2.x +
+        // (1 - sat(red + m0 . 1 + m1 . 1)) e2.y).
+        let red = textureSample(tint_texture, tint_sampler, in.uv).r;
+        let se = material.specular_exponents;
+        let rest = 1.0 - saturate(red + dot(mask0, vec4<f32>(1.0)) + dot(mask1, vec4<f32>(1.0)));
+        let roughness = saturate(dot(mask0, se[0]) + dot(mask1, se[1]) + red * se[2].x + rest * se[2].y);
+        let f = face_lit(p, n, v, to_eye, decal.a * material.face.y, roughness);
         colour = (ambient + f.diffuse) * colour_of + f.specular;
     }
 

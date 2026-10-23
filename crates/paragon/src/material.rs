@@ -717,9 +717,12 @@ pub struct DaoCharacterParams {
     pub scatter: Vec4,
     /// x g_fRimPower, y g_fBaseMultiplier.
     pub face: Vec4,
-    /// mml_fEmotionsMapWeight, the eight weights a face animation writes (face.rs); they weigh the emotion maps,
-    /// which the face port does not sample yet (its emotion masks are black), so they change nothing drawn.
+    /// mml_fEmotionsMapWeight, the eight weights a face animation writes (face.rs): against the two emotion masks
+    /// (variant 4), how much of the emotions' normal map, the face's creases, is added to its own.
     pub emotions: [Vec4; 2],
+    /// g_vSpecularExponents (variant 4): the face's roughness by region, the emotion masks' eight channels, then the
+    /// tint mask's red (the lips) and the rest.
+    pub specular_exponents: [Vec4; 3],
     /// mml_vRMPSettings, the remote material of an effect on the figure (vfx.rs): (tint x the effect's tint, the
     /// effect's tint.w), then (alpha, fresnel falloff, inverted fresnel, 1). Alpha 0 is none.
     pub rmp: [Vec4; 2],
@@ -754,6 +757,12 @@ impl Default for DaoCharacterParams {
             scatter: Vec4::new(1.0, 0.2, 0.2, 0.2),
             face: Vec4::new(2.22, 1.0, 0.0, 0.0),
             emotions: [Vec4::ZERO; 2],
+            // Face.mat's default (face.mat.xml, CommonFace).
+            specular_exponents: [
+                Vec4::new(0.17, 0.17, 0.15, 0.15),
+                Vec4::new(0.10, 0.10, 0.20, 0.10),
+                Vec4::new(0.10, 0.15, 0.0, 0.0),
+            ],
             // The provider's values with no remote material (0x004F8F50).
             rmp: [Vec4::ONE, Vec4::new(0.0, 1.0, 0.0, 1.0)],
         }
@@ -803,7 +812,36 @@ pub struct DaoCharacter {
     #[texture(13)]
     #[sampler(14)]
     pub emissive: Handle<Image>,
+    /// Face0.psh's smpEmotionsMask0 and smpEmotionsMask1 (s11, s14) and smpEmotionsNormalMap (s12): a face's
+    /// regions for the emotion weights and its creases (variant 4); black, black and flat for the rest.
+    #[texture(15)]
+    #[sampler(16)]
+    pub emotions_mask0: Handle<Image>,
+    #[texture(17)]
+    #[sampler(18)]
+    pub emotions_mask1: Handle<Image>,
+    #[texture(19)]
+    #[sampler(20)]
+    pub emotions_normal: Handle<Image>,
     pub alpha_mode: AlphaMode,
+}
+
+/// A face's emotion maps, as [`DaoCharacter`] binds them.
+pub struct EmotionMaps {
+    pub mask0: Handle<Image>,
+    pub mask1: Handle<Image>,
+    pub normal: Handle<Image>,
+}
+
+impl EmotionMaps {
+    /// Face.mat's defaults, for a surface with none of its own: no region, no crease.
+    pub fn none(defaults: &DefaultTextures) -> Self {
+        Self {
+            mask0: defaults.black.clone(),
+            mask1: defaults.black.clone(),
+            normal: defaults.flat_normal.clone(),
+        }
+    }
 }
 
 impl Material for DaoCharacter {

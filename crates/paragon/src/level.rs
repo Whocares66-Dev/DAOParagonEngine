@@ -324,6 +324,7 @@ enum Bake {
         mask: String,
         age: Option<String>,
         stubble: Option<String>,
+        emotions: [Option<String>; 2],
     },
 }
 
@@ -881,6 +882,7 @@ impl Loader<'_> {
         };
         let params = self.character_params(object, lighting);
         let reflection = self.probe_cube(lighting);
+        let emotions = crate::material::EmotionMaps::none(self.defaults);
         self.characters.add(crate::material::DaoCharacter {
             params,
             decal,
@@ -890,6 +892,9 @@ impl Loader<'_> {
             noise: self.defaults.black.clone(),
             reflection,
             emissive,
+            emotions_mask0: emotions.mask0,
+            emotions_mask1: emotions.mask1,
+            emotions_normal: emotions.normal,
             alpha_mode: if crate::material::character_blends(&object.pixel_shader) {
                 AlphaMode::Blend
             } else {
@@ -1029,6 +1034,7 @@ impl Loader<'_> {
                     mask: wanted("mml_ttintmask")?,
                     age: wanted("mml_tagediffusemap"),
                     stubble: wanted("mml_tbrowstubble"),
+                    emotions: [wanted("mml_temotionsmask0"), wanted("mml_temotionsmask1")],
                 },
                 AlphaMode::Opaque,
             ),
@@ -1049,14 +1055,20 @@ impl Loader<'_> {
                     mask,
                     age,
                     stubble,
+                    emotions,
                 } => {
-                    let age = age.and_then(|f| read(&f).ok());
-                    let stubble = stubble.and_then(|f| read(&f).ok());
+                    let optional = |f: Option<String>| f.and_then(|f| read(&f).ok());
+                    let (age, stubble) = (optional(age), optional(stubble));
+                    let emotions = emotions.map(optional);
+                    let (diffuse, mask) = (read(&diffuse)?, read(&mask)?);
                     convert::tinted_face(
-                        &read(&diffuse)?,
-                        age.as_deref(),
-                        &read(&mask)?,
-                        stubble.as_deref(),
+                        &convert::FaceTextures {
+                            diffuse: &diffuse,
+                            mask: &mask,
+                            age: age.as_deref(),
+                            stubble: stubble.as_deref(),
+                            emotions: [emotions[0].as_deref(), emotions[1].as_deref()],
+                        },
                         &owned,
                     )
                 }
@@ -1098,7 +1110,32 @@ impl Loader<'_> {
         let mut decal = stored;
         let mut noise = self.defaults.black.clone();
         let mut tint_mask = self.defaults.black.clone();
+        let mut emotions = crate::material::EmotionMaps::none(self.defaults);
         if object.definition == "face.mat" {
+            // Face0.psh's two emotion masks and the emotions' normal map, which the face animation's weights
+            // (mml_fEmotionsMapWeight) bring up as it plays; Face.mat's defaults black and flat.
+            let own = |slot: &str| {
+                textures
+                    .iter()
+                    .find(|(n, _)| n.eq_ignore_ascii_case(slot))
+                    .map(|(_, t)| t.clone())
+                    .or_else(|| object.texture(slot).map(str::to_owned))
+            };
+            for (slot, map) in [
+                ("mml_temotionsmask0", &mut emotions.mask0),
+                ("mml_temotionsmask1", &mut emotions.mask1),
+                ("mml_temotionsnormal", &mut emotions.normal),
+            ] {
+                if let Some(image) = own(slot).and_then(|t| self.image(&t, false)) {
+                    *map = image;
+                }
+            }
+            if let Some(exponents) = object.parameters.get("g_vspecularexponents") {
+                let values: Vec<f32> = exponents.split_whitespace().filter_map(|v| v.parse().ok()).collect();
+                if values.len() >= 12 {
+                    params.specular_exponents = std::array::from_fn(|i| Vec4::from_slice(&values[i * 4..]));
+                }
+            }
             // Face0.psh's smpBeckmann in the noise slot, and the tint mask (its red sets the roughness).
             if let Some(beckmann) = self.image(object.texture("mml_tbeckmann").unwrap_or("beckmann"), false) {
                 noise = beckmann;
@@ -1147,6 +1184,9 @@ impl Loader<'_> {
             noise,
             reflection: self.defaults.black_cube.clone(),
             emissive: self.defaults.black.clone(),
+            emotions_mask0: emotions.mask0,
+            emotions_mask1: emotions.mask1,
+            emotions_normal: emotions.normal,
             alpha_mode,
         });
         let standard = self.standard.add(StandardMaterial {
@@ -2582,12 +2622,16 @@ fn spawn_model_tree(
                     facial_hair_colour: vector("g_vFacialHairColour")
                         .and_then(|v| v.first())
                         .map_or(Vec3::ZERO, |v| Vec3::new(v[0], v[1], v[2])),
-                    facial_hair_weights: vector("g_vFacialHairWeights")
-                        .and_then(|v| v.get(1))
-                        .map_or(Vec4::ZERO, |v| Vec4::from_array(*v)),
-                    age: vector("mml_fAgeBlendWeight")
-                        .and_then(|v| v.get(2))
-                        .map_or(0.0, |v| v[3]),
+                    facial_hair_weights: std::array::from_fn(|i| {
+                        vector("g_vFacialHairWeights")
+                            .and_then(|v| v.get(i))
+                            .map_or(Vec4::ZERO, |v| Vec4::from_array(*v))
+                    }),
+                    age: std::array::from_fn(|i| {
+                        vector("mml_fAgeBlendWeight")
+                            .and_then(|v| v.get(i))
+                            .map_or(Vec4::ZERO, |v| Vec4::from_array(*v))
+                    }),
                 },
                 own.map_or(&[][..], |p| p.textures.as_slice()),
                 lighting,

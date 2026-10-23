@@ -200,14 +200,15 @@ pub fn tinted_eye(diffuse: &[u8], mask: &[u8], tint: &[Vec4; 10]) -> daolib_sys:
 }
 
 /// What Face's pixel shader colours a surface with besides its textures: the tint, and the morph's
-/// facial hair colour, facial hair weights (the second, the one taken with the emotion masks
-/// black) and age weight (mml_fAgeBlendWeight[2].w, likewise).
+/// facial hair colour, facial hair weights (g_vFacialHairWeights: the first where the second emotion
+/// mask's colour covers the surface, the brows, the second elsewhere) and the diffuse's age weights
+/// (mml_fAgeBlendWeight[0] and [1] against the two emotion masks, [2].w everywhere).
 #[derive(Clone, Debug)]
 pub struct FaceLook {
     pub tint: [Vec4; 10],
     pub facial_hair_colour: Vec3,
-    pub facial_hair_weights: Vec4,
-    pub age: f32,
+    pub facial_hair_weights: [Vec4; 2],
+    pub age: [Vec4; 3],
 }
 
 /// A picture's texel nearest a coordinate, 0 to 1, as a colour 0 to 1.
@@ -218,23 +219,32 @@ fn texel(picture: &Picture, u: f32, v: f32) -> Vec4 {
     Vec4::from_array(std::array::from_fn(|i| f32::from(picture.rgba[at + i]) / 255.0))
 }
 
-/// A Face-shader surface's colour (the head's skin, the scalp's hair) baked as Face's pixel
-/// shader (face0.psh) makes it before lighting, the emotion masks black and the tattoos none:
-/// the diffuse blended to the age diffuse by the age weight; times the skin's colour, 1 to C[8]
-/// by the tint mask's alpha; to the facial hair colour by the stubble texture's weight; and to
-/// the tint's colour, C[2], C[4] and C[6] weighed by the mask's red, green and blue times the
-/// diffuse opacity, by their sum. The alpha stays the diffuse's.
-pub fn tinted_face(
-    diffuse: &[u8],
-    age: Option<&[u8]>,
-    mask: &[u8],
-    stubble: Option<&[u8]>,
-    look: &FaceLook,
-) -> daolib_sys::Result<Image> {
-    let mut picture = Picture::decode(diffuse, false)?;
-    let mask = Picture::decode(mask, false)?;
-    let age = age.and_then(|b| Picture::decode(b, false).ok());
-    let stubble = stubble.and_then(|b| Picture::decode(b, false).ok());
+/// The textures a Face-shader surface is baked from, as their files' bytes: the diffuse and tint mask, and where the
+/// material has them the age diffuse, the brow and stubble texture and the two emotion masks (black where it has none,
+/// as Face.mat's defaults are).
+pub struct FaceTextures<'a> {
+    pub diffuse: &'a [u8],
+    pub mask: &'a [u8],
+    pub age: Option<&'a [u8]>,
+    pub stubble: Option<&'a [u8]>,
+    pub emotions: [Option<&'a [u8]>; 2],
+}
+
+/// A Face-shader surface's colour (the head's skin, the scalp's hair) baked as Face's pixel shader (face0.psh, lines
+/// 100-153 of its listing) makes it before lighting, the tattoos none: the diffuse blended to the age diffuse by the
+/// age weight, min(1, mask0 . age[0] + mask1 . age[1] + age[2].w); times the skin's colour, 1 to C[8] by the tint
+/// mask's alpha; to the facial hair colour by the stubble texture's weight, the brows' weights (the first) lerped to
+/// the beard's (the second) by one less the second emotion mask's colour; and to the tint's colour, C[2], C[4] and
+/// C[6] weighed by the mask's red, green and blue times the diffuse opacity, by their sum. The alpha is the highlight's
+/// strength: the age-blended diffuse's alpha less the facial hair's share (`mad r1.x, r4.x, -r2.w, r2.w`).
+pub fn tinted_face(textures: &FaceTextures, look: &FaceLook) -> daolib_sys::Result<Image> {
+    let mut picture = Picture::decode(textures.diffuse, false)?;
+    let mask = Picture::decode(textures.mask, false)?;
+    let age = textures.age.and_then(|b| Picture::decode(b, false).ok());
+    let stubble = textures.stubble.and_then(|b| Picture::decode(b, false).ok());
+    let emotions = textures
+        .emotions
+        .map(|e| e.and_then(|b| Picture::decode(b, false).ok()));
     let tint = &look.tint;
     let (width, height) = (picture.width as f32, picture.height as f32);
     for (i, px) in picture.rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
@@ -242,22 +252,32 @@ pub fn tinted_face(
             ((i as u32 % picture.width) as f32 + 0.5) / width,
             ((i as u32 / picture.width) as f32 + 0.5) / height,
         );
-        let decal = Vec3::new(f32::from(px[0]), f32::from(px[1]), f32::from(px[2])) / 255.0;
-        let base = age
-            .as_ref()
-            .map_or(decal, |a| decal.lerp(texel(a, u, v).truncate(), look.age.min(1.0)));
+        let [m0, m1] = [0, 1].map(|e| emotions[e].as_ref().map_or(Vec4::ZERO, |p| texel(p, u, v)));
+        let decal = Vec4::from_array(px.map(f32::from)) / 255.0;
+        let aged = (m0.dot(look.age[0]) + m1.dot(look.age[1]) + look.age[2].w).min(1.0);
+        let base = age.as_ref().map_or(decal, |a| decal.lerp(texel(a, u, v), aged));
         let m = texel(&mask, u, v);
         let skin = Vec3::ONE.lerp(tint[8].truncate(), m.w);
-        let mut colour = base * skin;
+        let mut colour = base.truncate() * skin;
+        let mut hair = 0.0;
         if let Some(s) = &stubble {
-            let weight = texel(s, u, v).dot(look.facial_hair_weights).clamp(0.0, 1.0);
-            colour = colour.lerp(look.facial_hair_colour, weight);
+            let s = texel(s, u, v);
+            let brows = m1.truncate().dot(Vec3::ONE).clamp(0.0, 1.0);
+            let [brow, beard] = look.facial_hair_weights.map(|w| s.dot(w));
+            hair = (beard + (brow - beard) * brows).clamp(0.0, 1.0);
+            colour = colour.lerp(look.facial_hair_colour, hair);
         }
         let w = m.truncate() * tint[0].truncate();
         let tinted = tint[2].truncate() * w.x + tint[4].truncate() * w.y + tint[6].truncate() * w.z;
         colour = colour.lerp(tinted, (w.x + w.y + w.z).clamp(0.0, 1.0));
         let out = colour.clamp(Vec3::ZERO, Vec3::ONE) * 255.0;
-        *px = [out.x.round() as u8, out.y.round() as u8, out.z.round() as u8, px[3]];
+        let strength = (base.w * (1.0 - hair)).clamp(0.0, 1.0) * 255.0;
+        *px = [
+            out.x.round() as u8,
+            out.y.round() as u8,
+            out.z.round() as u8,
+            strength.round() as u8,
+        ];
     }
     Ok(with_mips(&picture, TextureFormat::Rgba8UnormSrgb, |_| {}))
 }
