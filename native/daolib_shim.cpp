@@ -548,6 +548,28 @@ struct dl_collision
 namespace
 {
 // The nearest triangle of a collision scene a ray meets whose shape the mask meets, beyond `least`.
+// Whether a capsule overlaps a shape the mask meets: the level's and the enabled placeables', a sphere, box or capsule as a
+// solid, a mesh by its triangles (DAOLib #233).
+bool CapsuleMeets(const dl_collision &c, const core::Capsule &capsule, std::uint32_t mask)
+{
+    auto meets = [&](const MaskedTrees &trees, const std::vector<Solid> &solids) {
+        for (const auto &tree : trees.trees)
+            if (core::collision::Meets(tree.bits0, mask) && tree.tree->Overlaps(capsule))
+                return true;
+        for (const auto &s : solids)
+            if (core::collision::Meets(s.bits0, mask) &&
+                core::collision::Overlaps(capsule, s.kind, s.dimensions, s.radius, s.height, s.pose))
+                return true;
+        return false;
+    };
+    if (meets(c.level, c.solids))
+        return true;
+    for (const auto &prop : c.props)
+        if (prop.enabled && meets(prop.trees, prop.solids))
+            return true;
+    return false;
+}
+
 bool NearestHit(const dl_collision &c, const core::Point &from, const core::Point &dir, std::uint32_t mask, float least,
                 float most, dl_collision_hit &hit)
 {
@@ -5016,22 +5038,31 @@ extern "C"
         // shape the mask meets, a sphere, box or capsule as a solid, a mesh by its triangles (DAOLib #233).
         const auto capsule =
             core::collision::CreatureCapsule({feet[0], feet[1], feet[2]}, radius, height, centre_above);
-        auto meets = [&](const MaskedTrees &trees, const std::vector<Solid> &solids) {
-            for (const auto &tree : trees.trees)
-                if (core::collision::Meets(tree.bits0, mask) && tree.tree->Overlaps(capsule))
-                    return true;
-            for (const auto &s : solids)
-                if (core::collision::Meets(s.bits0, mask) &&
-                    core::collision::Overlaps(capsule, s.kind, s.dimensions, s.radius, s.height, s.pose))
-                    return true;
-            return false;
-        };
-        if (meets(c->level, c->solids))
-            return 1;
-        for (const auto &prop : c->props)
-            if (prop.enabled && meets(prop.trees, prop.solids))
-                return 1;
-        return 0;
+        return CapsuleMeets(*c, capsule, mask) ? 1 : 0;
+    }
+
+    int dl_collision_sweep_sphere(const dl_collision *c, const float from[3], const float to[3], float radius,
+                                  uint32_t mask, float centre[3])
+    {
+        // A sphere swept from `from` to `to` first touches what the capsule over the part swept so far overlaps; that
+        // grows with the part, so the touch is found by halving. A sphere that overlaps at `from` touches there.
+        const core::Point a{from[0], from[1], from[2]};
+        const core::Point d{to[0] - from[0], to[1] - from[1], to[2] - from[2]};
+        auto at = [&](float t) { return core::Point{a[0] + (d[0] * t), a[1] + (d[1] * t), a[2] + (d[2] * t)}; };
+        if (!CapsuleMeets(*c, core::Capsule{a, at(1), radius}, mask))
+            return 0;
+        float clear = 0;
+        float met = 1;
+        if (CapsuleMeets(*c, core::Capsule{a, a, radius}, mask))
+            met = 0;
+        for (int i = 0; i < 20 && met > 0; ++i)
+        {
+            const float t = (clear + met) * 0.5F;
+            (CapsuleMeets(*c, core::Capsule{a, at(t), radius}, mask) ? met : clear) = t;
+        }
+        const auto point = at(clear);
+        std::memcpy(centre, point.data(), sizeof(float) * 3);
+        return 1;
     }
 
     int32_t dl_collision_room_at(const dl_collision *c, const float at[3])

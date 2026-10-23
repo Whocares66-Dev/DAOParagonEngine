@@ -249,6 +249,17 @@ impl Ground {
         }
     }
 
+    /// A sphere swept from `from` to `to` under `mask` (0x006490B0, as the explore camera's pull-in casts it): its centre
+    /// where it first touches the level's shapes or the placeables' that are on, `from` where it overlaps there.
+    pub fn sweep_sphere(&self, from: [f32; 3], to: [f32; 3], radius: f32, mask: u32) -> Option<[f32; 3]> {
+        self.0.collision.read().ok()?.sweep_sphere(from, to, radius, mask)
+    }
+
+    /// Whether a ray between two points meets nothing under `mask` (0x00648DA0 with no radius).
+    pub fn ray_clear(&self, from: [f32; 3], to: [f32; 3], mask: u32) -> bool {
+        self.first_cast(from, to, mask).is_none()
+    }
+
     fn first_cast(&self, from: [f32; 3], to: [f32; 3], mask: u32) -> Option<daolib_sys::Hit> {
         self.0.collision.read().ok()?.cast(from, to, mask)
     }

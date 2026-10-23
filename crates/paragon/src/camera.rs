@@ -19,9 +19,24 @@
 //! Each area entered resets it behind the leader, the pitch lerp(45, 85, s), the pan none, the zoom
 //! kept. F gives the free camera back (the level viewer's), as does the remote control placing it.
 //!
-//! Not yet: the close view's collision (a 0.25 m sphere cast from the pivot, pulling the camera in;
-//! Paragon has no sphere cast yet) and its fading of what is near the camera, the middle-mouse pan,
-//! the screen-edge pan, and the leader turning to the camera's way when idle.
+//! The pull-in (#151; DAOLib dev/CAMERA.md, "Collision", and SceneCameraManager::Update 0x006C4C60
+//! read again for this): after the orbit, the camera is the orbit's place moved toward the pivot by
+//! the pull, kept from frame to frame. In the close view (the manager's mode 1) a 0.25 m sphere is
+//! swept from the pivot to the orbit's place under mask 0x1024 (0x006C3710 over 0x006490B0); where it
+//! touches, 0x006C32C0 takes want = min(|touch - place|, max(|pivot - place| - 0.25, 0)): unless the
+//! camera would move back against its look from where it was (then nothing changes), a want nearer
+//! the pivot than the pull is eased toward at 15 m/s while the ray from the eased place to the pivot
+//! is clear (0x00648DA0), and taken at once otherwise, as is a want further out; the release's speed
+//! is zeroed. Every frame after the camera is placed the release (0x006C35A0) lets the pull out by
+//! min(speed, 15) dt, held where a 0.25 m sphere swept from the camera to the new place touches
+//! (mode 1 only), the speed growing by 10 a second (300 in the band, mode 2). The tactical view
+//! (mode 3) casts nothing. The manager's step is at most 0.15 s. Inferred: a sphere that overlaps at
+//! the pivot touches there (PhysX 2.8's sweep from an overlap), the camera's look the way from the
+//! orbit's place to the pivot (the orientation +0x90 tested), and the trees' capsules (0x1000) not in
+//! Paragon's scene.
+//!
+//! Not yet: the fading of objects within 0.25 m of the camera (0x006C4130), the roof fade, the
+//! middle-mouse pan, the screen-edge pan, and the leader turning to the camera's way when idle.
 
 use bevy::camera_controller::free_camera::FreeCameraState;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
@@ -44,6 +59,16 @@ const ORBIT_GAIN: f32 = 60.0;
 const ORBIT_DAMP: f32 = 20.0;
 const MICKEY: f32 = 0.04 * 0.05;
 const SUBSTEP: f32 = 0.015;
+/// The pull-in's sphere (0x3E800000), its mask (level geometry, placeables, trees), its speed in
+/// (0x00C038E4), the release's top speed (0x00C038E0) and its gain a second (0x00C038D8; times
+/// 0x00C038DC in the band), and the manager's longest step (0x00C038F4).
+const PULL_RADIUS: f32 = 0.25;
+const PULL_MASK: u32 = 0x1024;
+const PULL_IN: f32 = 15.0;
+const RELEASE_MAX: f32 = 15.0;
+const RELEASE_GAIN: f32 = 10.0;
+const RELEASE_BAND: f32 = 30.0;
+const MANAGER_STEP: f32 = 0.15;
 
 /// The explore camera's state.
 #[derive(Resource)]
@@ -69,6 +94,11 @@ pub struct GameCamera {
     switched_from: Option<Vec3>,
     /// #34: the ease to the newly controlled creature: from where, how far through and how long.
     easing: Option<(Vec3, f32, f32)>,
+    /// #151: the pull-in, metres from the orbit's place toward the pivot (+0x34), the release's
+    /// speed (+0x38), and where the camera was last placed (+0x70).
+    pull: f32,
+    release: f32,
+    placed: Option<Vec3>,
 }
 
 impl Default for GameCamera {
@@ -91,6 +121,9 @@ impl Default for GameCamera {
             behind_of: None,
             switched_from: None,
             easing: None,
+            pull: 0.0,
+            release: 0.0,
+            placed: None,
         }
     }
 }
@@ -110,6 +143,63 @@ impl GameCamera {
     /// How far into the tactical blend: 0 in the close view, 1 at the tactical view.
     fn toward_tactical(&self) -> f32 {
         (1.0 - self.scene() / CLOSE_FROM).clamp(0.0, 1.0)
+    }
+
+    /// The camera for the orbit's place `raw` about `pivot` this frame (see the module): the pull-in
+    /// where the close view's sphere touches, the camera placed, then the release.
+    fn pull_in(&mut self, ground: Option<&crate::ground::Ground>, raw: Vec3, pivot: Vec3, dt: f32) -> Vec3 {
+        let dt = dt.min(MANAGER_STEP);
+        let close = self.scene() >= CLOSE_FROM;
+        let band = !close && self.scene() > 0.0;
+        let dir = (pivot - raw).normalize_or(Vec3::X);
+        if close
+            && let Some(ground) = ground
+            && let Some(touch) = ground.sweep_sphere(pivot.into(), raw.into(), PULL_RADIUS, PULL_MASK)
+        {
+            self.pulled(ground, Vec3::from(touch), raw, pivot, dir, dt);
+        }
+        let camera = raw + dir * self.pull;
+        self.placed = Some(camera);
+        // The release (0x006C35A0).
+        if self.pull > 1e-6 {
+            let out = (self.pull - self.release.min(RELEASE_MAX) * dt).max(0.0);
+            if close
+                && (out - self.pull).abs() > 1e-6
+                && let Some(ground) = ground
+                && ground
+                    .sweep_sphere(camera.into(), (raw + dir * out).into(), PULL_RADIUS, PULL_MASK)
+                    .is_some()
+            {
+                self.release = 0.0;
+                return camera;
+            }
+            self.pull = out;
+            self.release += RELEASE_GAIN * if band { RELEASE_BAND } else { 1.0 } * dt;
+        } else {
+            self.pull = 0.0;
+            self.release = 0.0;
+        }
+        camera
+    }
+
+    /// 0x006C32C0: the sphere from the pivot touched at `touch`.
+    fn pulled(&mut self, ground: &crate::ground::Ground, touch: Vec3, raw: Vec3, pivot: Vec3, dir: Vec3, dt: f32) {
+        let want = touch.distance(raw).min((pivot.distance(raw) - PULL_RADIUS).max(0.0));
+        if let Some(was) = self.placed {
+            let moved = raw + dir * want - was;
+            if moved.length_squared() > 1e-6 && moved.normalize().dot(dir) < 0.0 {
+                return;
+            }
+        }
+        if (want - self.pull).abs() > 1e-6 && self.pull < want {
+            self.pull = (self.pull + PULL_IN * dt).min(want);
+            if !ground.ray_clear((raw + dir * self.pull).into(), pivot.into(), PULL_MASK) {
+                self.pull = want;
+            }
+        } else {
+            self.pull = want;
+        }
+        self.release = 0.0;
     }
 }
 
@@ -390,6 +480,7 @@ pub(crate) fn place(
     time: Res<Time>,
     install: Res<crate::level::Install>,
     world: Res<crate::scripting::ScriptWorld>,
+    ground: Option<Res<crate::ground::Ground>>,
     mut game: ResMut<GameCamera>,
     walkers: Query<
         (Entity, &Transform, Option<&crate::scripting::ScriptObject>),
@@ -436,6 +527,10 @@ pub(crate) fn place(
         game.pan = Vec2::ZERO;
         game.height = tall;
         game.behind_of = Some(walker);
+        // The pull-in cleared (0x006C2350).
+        game.pull = 0.0;
+        game.release = 0.0;
+        game.placed = None;
     }
     let dt = time.delta_secs();
     let d = tall - game.height;
@@ -446,7 +541,8 @@ pub(crate) fn place(
     let pivot = at.translation + game.pan.extend(0.0) + Vec3::Z * height;
     let radius = s * CLOSE_RADIUS + (1.0 - s) * FAR_RADIUS;
     let pitch = game.pitch + (TACTICAL_PITCH.to_radians() - game.pitch) * t;
-    let eye = pivot + radius * Vec3::new(pitch.sin() * game.yaw.cos(), pitch.sin() * game.yaw.sin(), pitch.cos());
+    let raw = pivot + radius * Vec3::new(pitch.sin() * game.yaw.cos(), pitch.sin() * game.yaw.sin(), pitch.cos());
+    let eye = game.pull_in(ground.as_deref(), raw, pivot, dt);
     let fov = (FOV_CLOSE + (FOV_TACTICAL - FOV_CLOSE) * t).to_radians();
     // Bevy's (x, y, z) is the game's (x, z, -y).
     let bevy = |p: Vec3| Vec3::new(p.x, p.z, -p.y);

@@ -735,6 +735,29 @@ fn a_capsule_inside_the_scarecrow_overlaps_it() {
         !scene.overlaps_capsule(at, 0.02, 0.0, 0.5, 0x2),
         "a mask it does not meet"
     );
+    // The camera's sphere (#151) swept at it along y half a metre up stops its radius short of where a ray from the same
+    // place meets it; one that overlaps it where it starts touches there.
+    let middle = [at[0], at[1], at[2] + 0.5];
+    let start = [at[0], at[1] + 6.0, at[2] + 0.5];
+    let ray = scene.cast(start, middle, mask).expect("the ray meets it");
+    let centre = scene
+        .sweep_sphere(start, middle, 0.25, mask)
+        .expect("the sphere touches it");
+    assert!(
+        (centre[1] - ray.point[1] - 0.25).abs() < 1e-3 && centre[0] == start[0],
+        "{centre:?} against the ray's {:?}",
+        ray.point
+    );
+    assert_eq!(
+        scene.sweep_sphere(middle, start, 0.25, mask),
+        Some(middle),
+        "from an overlap"
+    );
+    assert_eq!(
+        scene.sweep_sphere(start, [start[0], start[1] + 1.0, start[2]], 0.25, mask),
+        None,
+        "away from it"
+    );
     scene.set_prop_enabled(prop, false);
     assert!(!scene.overlaps_capsule(at, 0.02, 0.0, 0.5, mask), "switched off");
 }
