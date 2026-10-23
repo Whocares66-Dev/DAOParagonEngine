@@ -1642,6 +1642,9 @@ fn show_subtitle(
     mut bars: Query<(&mut Visibility, &mut Node), With<Letterbox>>,
     mut shown: Local<Option<u32>>,
     real: Option<Res<crate::dialogue::RealConversation>>,
+    install: Res<crate::level::Install>,
+    world: Res<crate::scripting::ScriptWorld>,
+    mut tags: Local<Vec<(String, String)>>,
 ) {
     let script = cutscenes.playing.as_ref().filter(|p| p.line.is_none());
     // The conversation movie draws the bars and the subtitle itself (it reads `Cutscene.SubtitleText`).
@@ -1670,8 +1673,13 @@ fn show_subtitle(
     }
     *shown = wanted;
     let Ok(mut text) = text.single_mut() else { return };
+    if tags.is_empty() {
+        *tags = crate::dialogue::dialog_tags(&install.0);
+    }
+    // As the cutscene screen's text field shows it: the talk table's markup taken (dialogue.rs's plain_line).
     text.0 = wanted
         .and_then(|id| talks.as_ref().and_then(|t| t.string(id)))
+        .map(|line| crate::dialogue::plain_line(&tags, &world, &line))
         .unwrap_or_default();
 }
 

@@ -1953,21 +1953,7 @@ fn drive(
                     messages: messages.0.clone(),
                     sounds: sounds.clone(),
                     movie: movie.name.clone(),
-                    tags: index
-                        .worksheet_rows(143)
-                        .unwrap_or_default()
-                        .into_iter()
-                        .map(|row| {
-                            let cell = |c: &str| {
-                                index
-                                    .worksheet_cell(143, row, c)
-                                    .ok()
-                                    .and_then(|c| c.text().map(str::to_owned))
-                                    .unwrap_or_default()
-                            };
-                            (cell("DialogTag"), cell("MarkupTag"))
-                        })
-                        .collect(),
+                    tags: crate::dialogue::dialog_tags(&index),
                 };
                 // As the engine makes a view (lib-agent-2): the view is the window's, NoScale, centred; the movie is told its
                 // authored size (`_root.OriginalStageWidth`, from its header); the layouts are made against the window.

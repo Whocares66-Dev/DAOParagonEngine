@@ -112,6 +112,66 @@ impl Talks {
     }
 }
 
+/// The talk tables' markup (`dialog_tags`, table 143: DialogTag, MarkupTag, in row order).
+pub fn dialog_tags(install: &daolib_sys::Index) -> Vec<(String, String)> {
+    install
+        .worksheet_rows(143)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|row| {
+            let cell = |c: &str| {
+                install
+                    .worksheet_cell(143, row, c)
+                    .ok()
+                    .and_then(|c| c.text().map(str::to_owned))
+                    .unwrap_or_default()
+            };
+            (cell("DialogTag"), cell("MarkupTag"))
+        })
+        .collect()
+}
+
+/// A line as a text field shows it, for the text Paragon draws itself (a bark's floaty, the stand-ins without the
+/// interface): the engine's ReplaceDesignerTags (0x0051F110: `dialog_tags`' rows replaced in order, `<emp>` to `<b>`,
+/// `<desc>` to `<i>(`; then the hero's name tokens, 0x0051D620; DAOLib dev/GUI.md) and the movie's htmlText, which draws
+/// the markup as styles and drops a tag it does not know. Paragon's text has no styles: the tags go, the words and the
+/// brackets `<desc>` gives stay (inferred: the drawn text without the bold and italics). Key tokens, which only the
+/// tutorials carry, are the interface's (gui_tree.rs).
+pub fn plain_line(tags: &[(String, String)], world: &ScriptWorld, text: &str) -> String {
+    if !text.contains('<') {
+        return text.to_owned();
+    }
+    let mut text = text.to_owned();
+    for (from, to) in tags {
+        if !from.is_empty() {
+            text = text.replace(from.as_str(), to);
+        }
+    }
+    let full = world
+        .0
+        .get(world.0.hero())
+        .and_then(|h| h.strings.get("name").cloned())
+        .unwrap_or_default();
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text.as_str();
+    while let Some(open) = rest.find('<') {
+        out.push_str(&rest[..open]);
+        let Some(close) = rest[open..].find('>').map(|i| i + open) else {
+            rest = &rest[open..];
+            break;
+        };
+        match &rest[open..=close] {
+            "<FirstName/>" => out.push_str(full.split_whitespace().next().unwrap_or("")),
+            "<LastName/>" => out.push_str(&full.split_whitespace().skip(1).collect::<Vec<_>>().join(" ")),
+            "<FullName/>" => out.push_str(&full),
+            _ => {}
+        }
+        rest = &rest[close + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
 /// The conversation being played, if one is.
 #[derive(Resource, Default)]
 pub struct Dialogue(Option<Playing>);
@@ -673,7 +733,11 @@ fn start(
     mut open_at: ResMut<OpenAt>,
     mut rows: MessageWriter<crate::scripting::PlayRow>,
     mut waiting: Local<std::collections::VecDeque<StartConversation>>,
+    mut tags: Local<Vec<(String, String)>>,
 ) {
+    if tags.is_empty() {
+        *tags = dialog_tags(&install.0);
+    }
     // The game-mode queue (0x00641220 inserts at the front, 0x00640C60 takes the back): first in, first out, and a
     // dialogue request waits while one is pending or playing (0x00640C80); its start line is chosen when it is taken
     // (Conversation::Start, 0x007F2210), with none that passes, or an ambient one, it is dropped and the next is taken.
@@ -797,7 +861,7 @@ fn start(
                 until: time.elapsed_secs() + bark_seconds(voice.as_ref().map(|v| v.seconds)),
                 once,
             },
-            Text::new(talks.text(opening.text)),
+            Text::new(plain_line(&tags, &world, &talks.text(opening.text))),
             TextFont {
                 font_size: bevy::text::FontSize::Px(18.0),
                 ..default()
@@ -1085,9 +1149,14 @@ fn show(
     held: Res<RepliesHeld>,
     real: Option<Res<RealConversation>>,
     mut text: Query<(&mut Text, &mut BackgroundColor), With<DialogueText>>,
+    install: Res<crate::level::Install>,
+    mut tags: Local<Vec<(String, String)>>,
 ) {
     if real.is_some() {
         return;
+    }
+    if tags.is_empty() {
+        *tags = dialog_tags(&install.0);
     }
     let Ok((mut text, mut back)) = text.single_mut() else {
         return;
@@ -1108,7 +1177,7 @@ fn show(
         .0
         .get(speaker_of(&world, playing.owner, &npc))
         .map_or_else(|| playing.owner_tag.clone(), |o| o.tag.clone());
-    let words = talks.text(npc.text);
+    let words = plain_line(&tags, &world, &talks.text(npc.text));
     let mut shown = if words.is_empty() {
         String::new()
     } else {
@@ -1123,7 +1192,7 @@ fn show(
     }
     for (i, r) in playing.replies.iter().enumerate().filter(|_| offered) {
         let said = line(&playing.conversation, *r).map(|l| l.text).unwrap_or(u32::MAX);
-        let words = talks.text(said);
+        let words = plain_line(&tags, &world, &talks.text(said));
         let words = if words.is_empty() {
             "[Continue]".to_owned()
         } else {
@@ -1163,7 +1232,11 @@ fn bark_on(
     mut speak: MessageWriter<Speak>,
     mut barks: Query<(Entity, &mut Bark, &mut Text)>,
     mut rows: MessageWriter<crate::scripting::PlayRow>,
+    mut tags: Local<Vec<(String, String)>>,
 ) {
+    if tags.is_empty() {
+        *tags = dialog_tags(&install.0);
+    }
     let now = time.elapsed_secs();
     for (entity, mut bark, mut text) in &mut barks {
         if now < bark.until {
@@ -1216,7 +1289,7 @@ fn bark_on(
                         speaker: Some(bark.speaker),
                     });
                 }
-                text.0 = talks.text(l.text);
+                text.0 = plain_line(&tags, run.world, &talks.text(l.text));
                 bark_gesture(&mut rows, bark.speaker, &l);
             }
             None => {
@@ -1270,6 +1343,22 @@ fn bark_place(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_drawn_by_paragon_shows_the_markup_taken() {
+        let world = ScriptWorld(paragon_script::World::default());
+        let tags = vec![
+            ("<emp>".to_owned(), "<b>".to_owned()),
+            ("</emp>".to_owned(), "</b>".to_owned()),
+            ("<desc>".to_owned(), "<i>(".to_owned()),
+            ("</desc>".to_owned(), ")</i>".to_owned()),
+        ];
+        assert_eq!(
+            plain_line(&tags, &world, "<desc>sighs</desc> I <emp>told</emp> you. <"),
+            "(sighs) I told you. <"
+        );
+        assert_eq!(plain_line(&tags, &world, "no markup"), "no markup");
+    }
 
     #[test]
     fn a_line_shown_once_is_passed_over_after() {
