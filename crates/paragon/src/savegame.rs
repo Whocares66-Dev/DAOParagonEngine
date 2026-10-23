@@ -867,6 +867,10 @@ pub fn load_game(world: &mut bevy::ecs::world::World, name: &str) -> Result<Stri
     if let Err(e) = world.run_system_cached(crate::cutscene::let_go_line) {
         warn!("load: the line's cut: {e}");
     }
+    // A script's cutscene under way goes with the world it plays in, as the start menu lets it go (#195; that the engine's
+    // load ends it rather than resuming it is inferred: its actors are the world's objects, all replaced). Its movie ends
+    // with it (video.rs: a cutscene's movie is cut once no cutscene plays).
+    world.resource_mut::<crate::cutscene::Cutscenes>().playing = None;
     let roots: Vec<Entity> = world.query_filtered::<Entity, With<LevelRoot>>().iter(world).collect();
     for root in roots {
         world.despawn(root);
