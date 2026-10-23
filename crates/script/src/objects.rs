@@ -472,14 +472,21 @@ impl Functions<'_> {
                         }
                     }
                 }
-                if let Some(o) = self.world.get_mut(o) {
-                    o.active = active;
+                if let Some(x) = self.world.get_mut(o) {
+                    x.active = active;
                     // SetActive clears a deactivation pending either way (0x00698CD0, dev/PARTY.md).
-                    o.deactivating = false;
+                    x.deactivating = false;
                     if !active {
-                        o.commands.clear();
-                        o.current = None;
+                        x.commands.clear();
+                        x.current = None;
                     }
+                }
+                // Its ClearAllCommands(1, 1) ends a static command under way too (ClearCurrentCommand 0x0073C730), the
+                // death's ExecuteEffect among them: a death not yet finished raises no DEATH of the engine's. A creature in
+                // the active party is not deactivated (CCCreature 0x006B5D90 only clears +0x421 for it), so its death goes
+                // on and raises the engine's DEATH too.
+                if !active && !crate::party::in_party(self.world, o) {
+                    self.world.dying.retain(|d| d.0 != o);
                 }
             }
             808 => {
@@ -1328,6 +1335,43 @@ mod tests {
                 _ => None,
             }
         }
+    }
+
+    /// SetObjectActive (140) deactivating with no animation is SetActive(false) at once, whose ClearAllCommands(1, 1)
+    /// (0x0073C930 -> 0x0073C730) ends a static command under way: a death not yet finished (a ghost's, deactivated by its
+    /// own DEATH handler) raises no DEATH of the engine's; another creature's death is left, and so is the death of one in
+    /// the active party, which SetActive(false) does not deactivate (0x006B5D90).
+    #[test]
+    fn deactivating_ends_a_death_under_way() {
+        let mut world = World::default();
+        let area = area_with(&mut world);
+        let ghost = world.add(ObjectType::Creature, "ghost", "g", area, [0.0; 3]);
+        let other = world.add(ObjectType::Creature, "other", "o", area, [0.0; 3]);
+        world.dying.push((ghost, other, 0.0));
+        world.dying.push((other, ghost, 0.0));
+        let ops = vec![
+            int(0),
+            int(0),
+            int(0),
+            object(ghost),
+            Op::Action { command: 140, args: 4 },
+            Op::Retn,
+        ];
+        run(&mut world, ghost, ops);
+        assert!(!world.get(ghost).unwrap().active);
+        assert_eq!(world.dying, [(other, ghost, 0.0)]);
+        // In the active party: the death goes on.
+        world.get_mut(other).unwrap().state.insert("follower_state", 1);
+        let ops = vec![
+            int(0),
+            int(0),
+            int(0),
+            object(other),
+            Op::Action { command: 140, args: 4 },
+            Op::Retn,
+        ];
+        run(&mut world, other, ops);
+        assert_eq!(world.dying, [(other, ghost, 0.0)]);
     }
 
     /// SetObjectActive (140, 0x006618B0) activating a creature with an animation: the clip is handed to the host, a STATIC

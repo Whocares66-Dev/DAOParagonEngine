@@ -791,9 +791,9 @@ impl Functions<'_> {
     /// -unequipped handlers do, its weapon condition and the passives on it (properties.rs).
     pub(crate) fn equip_event(&mut self, kind: i32, creature: u32, item: u32, slot: i32) {
         // The weapon style is worked out again (`0x006B8D40`) by both handlers (`0x006C1808`, `0x006C1A8B`), but
-        // the on-unequip of a corpse being looted skips it (`0x006C1A6F`). An item with an appearance slot also
-        // reaches SetAppearance (the slot's `0x00748DA0`, then `0x006C1400` -> `0x006BDC70`; ITEMS.md:578), which
-        // is not skipped: the slot map `0x007480D0` is unread, so that second recompute is not told apart here [I].
+        // the on-unequip of a corpse being looted skips it (`0x006C1A6F`). The appearance's part (`0x007489C0`, the
+        // slot by `CAppearance::SlotOfInventorySlot` `0x007480D0`) and `CCCreature::SetAppearance`, the model rebuild's
+        // other way to the style, sit in the same skipped block of `0x006C19F0`, so nothing recomputes it there.
         if kind != EVENT_UNEQUIP || !self.keeps_style_on_unequip(creature) {
             self.recompute_weapon_style(creature);
         }
@@ -917,10 +917,13 @@ impl Functions<'_> {
     }
 
     /// `0x006AB100` (the corpse test of the on-unequip `0x006C19F0`, whose weapon-style recompute
-    /// `0x006B8D40` it skips): the creature is dead (vtable `+0x1D0`; the slot's meaning is inferred
-    /// from COMBAT.md, not read), its body bag (`+0x790`) is a placeable (the bag's vtable `+0x100`
-    /// answer is not read), and either the creature has loot (`0x006A90D0`; the droppable test of
-    /// its items is inferred, see `has_loot`) or the bag's inventory (`+0x678`) has items.
+    /// `0x006B8D40` it skips): the creature is dead (vtable `+0x1D0`, `IsDead` `0x006A3660`: health at
+    /// or below 0, DAOLib dev/COMBAT.md), its body bag (`+0x790`) is a placeable whose vtable `+0x100(0)`
+    /// answers non-zero, and either the creature has loot (`0x006A90D0`, whose item test `0x006A4440` is
+    /// the item's byte +0x4B0, bDroppable: see `has_loot`) or the bag's inventory (`+0x678`) has items.
+    /// The `+0x100` (`CCPlaceable` `0x0074C720`) is column 0 of the bag's state (+0x658) in its state
+    /// controller (+0x654, `0x00A3BAE0`), 0 with no controller, and 0 for a 4 when +0x2C4 is set; that a
+    /// body bag's answers non-zero is [I]: it is taken as so.
     fn keeps_style_on_unequip(&self, creature: u32) -> bool {
         if !self.world.creature_dead(creature) {
             return false;
@@ -1065,15 +1068,15 @@ impl Functions<'_> {
         true
     }
 
-    /// Switches a creature's weapon set (`0x007977D0`, DAOLib dev/ITEMS.md, "Read for
-    /// DAOParagonEngine #169 (items)"). Phase 1 [read]: each slot of the old set, the active set
-    /// still, is taken out of its slot into the set's own storage, so the Equipment remove callback
-    /// runs the on-unequip for each item: its stats off and an UNEQUIP event. Phase 2: the new
-    /// set's items are equipped (`CCCreature::Equip`, `0x006BC7F0`) while the active set is still
-    /// the old one, so the add callback runs no on-equip there. `Equipment::SwitchToSet` (`0x007977D0`) ends by
-    /// clearing its byte +0x54 and setting the active-set attribute (+0x10) through its vtable +0x54, an observed
-    /// attribute; what its observers run (the new set's stats and EQUIP) was not read [I]: they are given here, stats
-    /// on and no EQUIP, as before, until that is read (ITEMS.md:560's open half).
+    /// Switches a creature's weapon set (`Equipment::SwitchToSet` `0x007977D0`, DAOLib dev/ITEMS.md, "Read for
+    /// DAOParagonEngine #169 (items)"). Phase 1: each slot of the old set, the active set still, is taken out of its
+    /// slot into the set's own storage, so the Equipment remove callback runs the on-unequip for each item: its stats
+    /// off and an UNEQUIP event. Phase 2: each item stored in the new set is equipped (`CCCreature::Equip`
+    /// `0x006BC7F0`, `0x007979C5`-`0x007979E4`) with the set the storage's iterator gives, which is -1
+    /// (`SlotItemIteratorImpl` `0x007F4E70` writes the key `{0, 0, slot, -1, -1, -1}`), so the Equipment add callback
+    /// (`0x00797D10`) takes it for the active set, still the old one, and runs the on-equip (`0x006C16E0`): stats on,
+    /// the weapon style (`0x006B8D40`) and EQUIP. Only then is the active-set attribute set (`0x00797A6B`), so an EQUIP
+    /// handler still reads the old set as active.
     pub(crate) fn switch_weapon_set(&mut self, creature: u32, next: i32) {
         let now = active_set(self.world, creature);
         if now == next || self.world.get(creature).is_none() {
@@ -1089,9 +1092,6 @@ impl Functions<'_> {
             }
             self.equip_event(EVENT_UNEQUIP, creature, item, slot);
         }
-        if let Some(o) = self.world.get_mut(creature) {
-            o.state.insert("weapon_set", next);
-        }
         for slot in WEAPON_SLOTS {
             let Some(item) = self
                 .world
@@ -1104,15 +1104,11 @@ impl Functions<'_> {
                 o.equipped.insert(slot, item);
             }
             self.add_stats(creature, item);
+            self.equip_event(EVENT_EQUIP, creature, item, slot);
         }
-        // The switch reaches no recompute in the code read (`0x006A8FA0` calls only `0x007977D0` and `0x006951A0`;
-        // the new set's items get no on-equip, ITEMS.md:582): by the read the style would stay what the last
-        // unequip made it. It is worked out here, at the end of the switch, as the new set's [I] (ITEMS.md:582):
-        // checked in vanilla (Eluvian, 2026-10-22, a rogue with sword and dagger in set 1 and a shortbow in set 0):
-        // GetWeaponStyle 2, then 0 right after SwitchWeaponSet(0), then 2 right after SwitchWeaponSet(1), so the
-        // new set's style shows at once (the last unequip alone would have left 0 on the way back). By what
-        // path the exe gets there was not read.
-        self.recompute_weapon_style(creature);
+        if let Some(o) = self.world.get_mut(creature) {
+            o.state.insert("weapon_set", next);
+        }
         self.weapons_changed(creature);
     }
 
@@ -1429,9 +1425,10 @@ impl Functions<'_> {
             return;
         }
         // Already in the inventory it goes to (the party's, for two members): the exe's check is
-        // `item+0x4E8 == destination` (`0x00762990`), and then it moves the item within the
-        // location (its slot may change), raising no event that was read; "nothing observable" is
-        // [I] (the location's vtable +0x20 for a Backpack was not read).
+        // `item+0x4E8 == destination` (`0x00762990`), then the location's slot +0x20 with the item's key there
+        // (`0x00761340`: slot +0x50 of the item) and the key asked, which `MoveItem`'s `0x00762C40` made by the same
+        // `0x00761340`: a Backpack's +0x20 (`Inventory` `0x0073F5C0` forwarding to `ListItemLocation` `0x007CA5C0`)
+        // answers the keys' first words equal, so the move ends there (`0x00762A86`): no remove, no add, no event.
         if self.item(item).is_some_and(|i| i.owner == self.world.pack_of(to)) {
             return;
         }
@@ -1780,8 +1777,9 @@ impl Functions<'_> {
                 // StoreFollowerInventory (0x00638EB0, inventory.md): a follower's equipment, every
                 // set's, into a placeable, each item noted with the follower, its slot and set; its
                 // backpack (the party's) is left. UNEQUIP for the active set's items as they go, by the
-                // Equipment remove callback (0x00797E20); whether the move-all takes the inactive
-                // sets' stored items too was not read [I], so every set's are stowed here.
+                // Equipment remove callback (0x00797E20). The move-all (0x00762E90) gathers the items by
+                // the location's iterator, the Equipment's (0x00797740, EquipmentItemIteratorImpl 0x00797510):
+                // the live slots (+0x24), then set 0's and set 1's storage (+0x48, +0x68), so every set's go.
                 let follower = m.pop_object()?;
                 let chest = m.pop_object()?;
                 if !self.is_placeable(chest) || self.world.get(follower).is_none_or(|o| o.kind != ObjectType::Creature)
@@ -1874,7 +1872,8 @@ impl Functions<'_> {
                 // GetItemVisualEffectsIDs(oTarget) (0x00673BE0, DAOLib dev/script_commands/effect_access.md): for an item
                 // (0x005D5870), the ids (+0x20) of the type-4 effects in its pending record (+0x158, the list at +4), as
                 // an int[]: the ids RemoveItemVisualEffect (782) takes. Not an item, or no record: empty. Read-only. An
-                // equipped item's effect from 780 is on its holder (+0x70) instead, so it may not be listed [I].
+                // equipped item's effect from 780 is on its holder (+0x70) instead and not listed: ADDITEMVFX (0x0065D4A0)
+                // puts it either in the pending record (wearer +0x4A8 of -1, 0x00A64900) or on the holder (0x007A1A20).
                 let item = m.pop_object()?;
                 let ids = self
                     .world
@@ -2096,7 +2095,8 @@ pub fn restore_item(f: &mut Functions<'_>, owner: u32, saved: &SavedItem, holdin
             // a9c9692): the Equipment loader (0x00797F70, vtable slot 27) sets the active set, then adds the items
             // (0x007626C0), and each active-set item's add callback runs the on-equip, whose recompute (0x006C1808)
             // is the style's. So it is worked out here as the on-equip of each item of the active set, after it
-            // is placed, not for a stowed set's. That the item add 0x007621E0 reaches the callback was not read [I].
+            // is placed, not for a stowed set's. The loader adds each item through the location's slot +4
+            // (ItemLocation's add 0x00762240), whose every success joins at 0x00762558: item +0x4E8 set, then slot +0x54.
             if set == active || !WEAPON_SLOTS.contains(&slot) {
                 f.recompute_weapon_style(owner);
             }
@@ -2441,6 +2441,31 @@ mod tests {
         call(&mut w, &data, c, 214, &[O(boots), I(0)]);
         assert!(w.get(c).unwrap().equipped.is_empty());
         assert_eq!(armour(&w, c), 0.0);
+    }
+
+    /// AddItemVisualEffect (0x0065D4A0) asks the wearer +0x4A8, which only the active set's on-equip sets: an item in
+    /// the other weapon set keeps its effect pending, one in the active set has it on.
+    #[test]
+    fn an_item_visual_effect_waits_on_an_item_of_the_other_weapon_set() {
+        let data = Tables::new();
+        let (mut w, c) = rigged(&data);
+        let stored = made(&mut w, 2);
+        let worn = made(&mut w, 3);
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        assert!(f.equip(c, stored, SLOT_MAIN, 1));
+        assert!(f.equip(c, worn, SLOT_MAIN, -1));
+        f.add_item_visual_effect(stored, 77);
+        f.add_item_visual_effect(worn, 78);
+        let pending = |w: &World, i: u32| w.get(i).unwrap().item.as_ref().unwrap().pending_effects.len();
+        assert_eq!(
+            (pending(f.world, stored), f.world.get(stored).unwrap().effects.len()),
+            (1, 0)
+        );
+        assert_eq!(
+            (pending(f.world, worn), f.world.get(worn).unwrap().effects.len()),
+            (0, 1)
+        );
     }
 
     #[test]
@@ -3475,7 +3500,7 @@ mod tests {
 
     #[test]
     fn a_weapon_set_switch_unequips_each_old_item() {
-        // 0x007977D0 phase 1: the old set's items out of their slots, an UNEQUIP each (the new half is unread).
+        // 0x007977D0 phase 1: the old set's items out of their slots, an UNEQUIP each.
         let data = Tables::new();
         let (mut w, c) = rigged(&data);
         let sword = made(&mut w, 2);
@@ -3489,6 +3514,29 @@ mod tests {
         assert_eq!(sent(&f.log, 12, c), 2);
         assert!(f.world.get(c).unwrap().equipped.is_empty());
         assert_eq!(f.world.get(c).unwrap().weapon_sets.get(&(0, SLOT_MAIN)), Some(&sword));
+    }
+
+    #[test]
+    fn a_weapon_set_switch_equips_each_new_item_before_the_set_turns() {
+        // 0x007977D0 phase 2: the new set's items are equipped with set -1 (0x007F4E70's key), so the add callback
+        // 0x00797D10 runs the on-equip 0x006C16E0 for each (an EQUIP); the active set is set after (0x00797A6B).
+        let data = Tables::new();
+        let (mut w, c) = rigged(&data);
+        let sword = made(&mut w, 2);
+        let shield = made(&mut w, 6);
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        assert!(f.equip(c, sword, SLOT_MAIN, 1));
+        assert!(f.equip(c, shield, SLOT_OFFHAND, 1));
+        f.log.clear();
+        f.switch_weapon_set(c, 1);
+        assert_eq!(sent(&f.log, EVENT_EQUIP, c), 2);
+        assert_eq!(active_set(f.world, c), 1);
+        assert_eq!(f.world.get(c).unwrap().equipped.get(&SLOT_MAIN), Some(&sword));
+        f.log.clear();
+        f.switch_weapon_set(c, 0);
+        assert_eq!(sent(&f.log, EVENT_EQUIP, c), 0);
+        assert_eq!(sent(&f.log, EVENT_UNEQUIP, c), 2);
     }
 
     #[test]

@@ -78,9 +78,6 @@ const DEPTH: u32 = 32;
 /// events_h's `EVENT_TYPE_DEATH`.
 const EVENT_DEATH: i32 = 4;
 
-/// 2da_constants_h's `ABILITY_TRAIT_GHOST`.
-const ABILITY_TRAIT_GHOST: i32 = 150_004;
-
 /// How long a death left to the default takes, in seconds: a host that plays no death animation
 /// has its creatures' deaths finished this long after the death effect took them (a stand-in for
 /// the animation's length, not the game's).
@@ -576,8 +573,8 @@ impl Functions<'_> {
     /// (the exe's 0x007A12E0, read by lib-agent-2): the target's health 0 (the exe's IsDead is
     /// health at or below 0, which is all IsDead reads; there is no flag), a deathblow it was in ended, and,
     /// for a creature, its death handed to the host. What else the native side removes is not
-    /// read: the scripts remove the effects they choose. A placeable's death and a ghost's the
-    /// scripts send DEATH for themselves, so they are not handed on.
+    /// read: the scripts remove the effects they choose. A placeable's death the scripts send
+    /// DEATH for themselves, so it is not handed on; a ghost's is, and its deactivation ends it.
     fn apply_death_natively(&mut self, target: u32, killer: u32) {
         let now = self.world.now;
         let was_dead = self.world.creature_dead(target);
@@ -608,12 +605,15 @@ impl Functions<'_> {
         } else {
             None
         };
-        // A ghost (effect_death_h: HasAbility(ABILITY_TRAIT_GHOST)) is sent DEATH by the script;
-        // the type-7 apply (0x007A12E0) has no ghost test and sub-action 51 (0x007AAC10, read whole) makes no ability
-        // query, so the exe queues the death command for a ghost too. It raises EVENT_TYPE_DEATH (RunEventScript, type
-        // 4) in the branch where the event's +8 is 6 once the step's time (0x007A1AE0) is out; whether a ghost's death
-        // reaches that branch, so that it gets two DEATHs, was not settled: skipping it is [I] on the scripts' evidence.
-        let ghost = o.abilities.contains(&ABILITY_TRAIT_GHOST);
+        // A ghost too: the type-7 apply (0x007A12E0) has no ghost test, so its death command is queued as anyone's;
+        // sub-action 51 (0x007AAC10, read whole) makes no ability query and raises DEATH once its step's time is out.
+        // Its scripts send DEATH themselves (effect_death_h, ABILITY_TRAIT_GHOST), and creature_core's DEATH for a
+        // ghost deactivates it at once (SetObjectActive(self, 0, 0, 0): no animation, so slot +0x140(0) directly,
+        // 0x006618B0), whose ClearAllCommands(1, 1) (0x00698CD0 -> 0x0073C930 -> ClearCurrentCommand 0x0073C730, a
+        // static current command ended when its second flag is set) ends the death command before sub-action 51
+        // (0x007AAC10) raises its own DEATH: one DEATH (with creature_core's vfx 93095 at its place), as `World::dying`
+        // loses the entry on deactivation (objects.rs). A ghost in the active party is not deactivated (CCCreature
+        // 0x006B5D90 only clears +0x421), so it gets both DEATHs, the script's and the engine's.
         let creature = o.kind == ObjectType::Creature;
         if let Some(done) = cut_short {
             if let Some(o) = self.world.get_mut(target) {
@@ -621,7 +621,7 @@ impl Functions<'_> {
             }
             self.world.command_ended(target, &done, crate::commands::CLEARED, false);
         }
-        if creature && !ghost && !self.world.dying.iter().any(|d| d.0 == target) {
+        if creature && !self.world.dying.iter().any(|d| d.0 == target) {
             self.world.dying.push((target, killer, now));
         }
         // #34: a selected creature dying is deselected (0x00639DB0, DAOLib dev/PARTY.md), so
@@ -693,10 +693,14 @@ impl Functions<'_> {
         let mut e = self.new_effect(TYPE_VISUAL_EFFECT, item);
         e.duration_type = DURATION_PERMANENT;
         e.ints = vec![vfx];
+        // ADDITEMVFX (0x0065D4A0) makes a type-4 effect of duration type 3 and tests the item's +0x4A8, its owner
+        // (the CCItem virtual 0x00753E70 answers it): its only stores are the on-equip's creature id (0x006C17B0) and -1
+        // from the on-unequip (0x006C1A28) and the item's set-up (0x00752F5C, 0x00758B7F). The on-equip and on-unequip
+        // run for the active set alone, so an item stored in another weapon set has -1 and its effect is pending.
         let equipped = self
             .world
             .get(owner)
-            .is_some_and(|o| o.equipped.values().chain(o.weapon_sets.values()).any(|&x| x == item));
+            .is_some_and(|o| o.equipped.values().any(|&x| x == item));
         if equipped {
             self.hold_effect(item, e);
         } else if let Some(i) = self.world.get_mut(item).and_then(|o| o.item.as_mut()) {
@@ -730,8 +734,9 @@ impl Functions<'_> {
         let mut event = EventData::new(kind);
         // The exe's APPLY_EFFECT and REMOVE_EFFECT (0x0079FE90, 0x007A0840) are made by the CScriptEvent
         // constructor (0x0069BAC0), whose creator and target are OBJECT_INVALID: the effect's creator is
-        // not copied (a script reads it with GetEffectCreator). Whether the runner (the target's vtable
-        // slot 0x28) fills the target before the script runs is not read [I]: `deliver` sets it to the object.
+        // not copied (a script reads it with GetEffectCreator). The runner, slot 0x28 of the holder (the object's
+        // +0x70: 0x0069A130, a thunk to CCObject::RunEventScript 0x00698960), ends in 0x006985F0, which sets an
+        // OBJECT_INVALID target to the object before the script runs (events.md), as `deliver` does.
         event.creator = OBJECT_INVALID;
         event.target = OBJECT_INVALID;
         event.effects = vec![effect.clone()];
@@ -962,9 +967,14 @@ impl Functions<'_> {
                 self.hold_effect(l.area, e);
             }
             598 => {
+                // RemoveEffect (ScriptCommand::REMOVEEFFECT 0x00674590): a null effect does nothing, and one whose own
+                // duration type (+0x28) is 5 or 6, innate or death, is never removed (both skip to the free); else
+                // what matches its id (+0x20) goes.
                 let target = m.pop_object()?;
-                // A null effect matches nothing [I].
-                if let Some(e) = self.pop_effect_or_null(m)? {
+                if let Some(e) = self.pop_effect_or_null(m)?
+                    && e.duration_type != DURATION_INNATE
+                    && e.duration_type != DURATION_DEATH
+                {
                     self.remove_effect(target, e.id);
                 }
             }
@@ -1319,27 +1329,37 @@ impl Functions<'_> {
                 // OBJECT_SELF nBaseDelay + Random(150) milliseconds on, to run that script (the
                 // calling spell script, which reads the event back), not the object's own. Nothing
                 // is checked. An OBJECT_SELF not there: the exe's event goes nowhere; none queued.
-                // A negative delay wraps to a huge one in the exe (aoe.md:38, unsigned milliseconds [I]): none queued.
-                // Here the delivery is a DelayEvent's with a script, so the object's switched-off
-                // types and its listeners count, which the exe's AI event 0x1D does not consult
-                // (its handler, 0x00698A50 case 0x1D, stores the event and runs the script and tests neither [C]; what the
-                // queue, 0x0064ACE0, or ProcessEvent, 0x0064A8C0, test before it was not read [I]).
+                // The due time is the world timer plus the delay (AddEventDeltaTime 0x0064ACE0 -> EC::WorldTimer::AddTime
+                // 0x00A35B90): the delay compared SIGNED with a day's milliseconds (none queued at a day or more), added to
+                // the time of day, a day carried when the sum is not below a day UNSIGNED, its milliseconds then the sum less
+                // a day. So a negative delay whose sum stays at or above 0 is due already and goes on the next pass
+                // (AddEventLater, the delay being non-zero). One that takes the time of day below 0 takes the carry and keeps
+                // negative milliseconds: the compare 0x00A35BE0 answers -2 for it, so AddEventLater, which walks the queue
+                // from its end for an entry it answers -1 to, puts it last, and every event queued after goes before it;
+                // EventPending (0x0064A850) delivers it only once it is first, every other event delivered. With events
+                // always waiting in play that is never [I]: none queued here.
+                // Here the delivery is a DelayEvent's with a script, so the object's switched-off types and its listeners
+                // count, which the exe's AI event 0x1D does not consult [I: not modelled, see #169]: neither the queue
+                // (0x0064ACE0, 0x00A35B90) nor ProcessEvent (0x0064A8C0: the object by id, then its handler, slot 0xC8)
+                // tests the type, and the handler (0x00698A50 case 0x1D) stores the event and runs the script.
                 let caster = m.pop_object()?;
                 let target = m.pop_object()?;
                 let ability = m.pop_int()?;
                 let l = self.pop_location(m)?;
                 let delay = m.pop_int()?;
                 let me = m.caller;
-                let delay = delay.saturating_add(self.random(150));
-                if self.world.get(me).is_some() && delay >= 0 {
+                let delay = delay.wrapping_add(self.random(150));
+                let (_, time_of_day) = self.world.world_timer();
+                let due = i64::from(delay) < crate::world::DAY_MS && i64::from(time_of_day) + i64::from(delay) >= 0;
+                if self.world.get(me).is_some() && due {
                     let mut e = EventData::new(1066);
                     (e.creator, e.target) = (me, me);
                     e.ints = vec![ability];
                     e.objects = vec![caster, target, l.area];
                     e.floats = l.position.to_vec();
                     e.strings = vec![m.script.clone()];
-                    let at = self.world.now + f64::from(delay) / 1000.0;
-                    self.world.queue(crate::events::Queued {
+                    let at = self.world.now + f64::from(delay.max(0)) / 1000.0;
+                    self.world.queue_delayed(crate::events::Queued {
                         at,
                         event: e,
                         script: Some(m.script.clone()),
@@ -2266,6 +2286,36 @@ mod tests {
         assert!(world.get(keeper).unwrap().effects.is_empty());
     }
 
+    /// RemoveEffect (0x00674590) leaves an effect whose handle's duration type is innate (5) or death (6).
+    #[test]
+    fn remove_effect_skips_innate_and_death_handles() {
+        let mut world = World::default();
+        let keeper = creature(&mut world, "keeper");
+        apply(&mut world, keeper, keeper, TYPE_DAMAGE, 3, 0.0);
+        for duration_type in [DURATION_INNATE, DURATION_DEATH] {
+            let handle = Value::Engine(Engine {
+                kind: EFFECT,
+                id: world.keep(EngineData::Effect(EffectData {
+                    id: 1,
+                    duration_type,
+                    ..EffectData::default()
+                })),
+            });
+            let log = run_with(
+                &mut world,
+                keeper,
+                vec![
+                    Op::Const(handle),
+                    Op::Const(Value::Object(keeper)),
+                    Op::Action { command: 598, args: 2 },
+                    Op::Retn,
+                ],
+            );
+            assert!(log.is_empty());
+            assert_eq!(world.get(keeper).unwrap().effects.len(), 1);
+        }
+    }
+
     #[test]
     fn death_kills_and_hands_the_death_on() {
         let mut world = World::default();
@@ -2500,6 +2550,31 @@ mod tests {
             (q.event.strings.as_slice(), q.script.as_deref()),
             (&["test".to_owned()][..], Some("test"))
         );
+    }
+
+    /// 845's due time is the world timer plus the delay (0x00A35B90): a negative delay is due at once while the time of
+    /// day stays at or above 0, and carried into the next day (none here) when it does not.
+    #[test]
+    fn a_negative_individual_impact_delay_is_due_at_once_within_the_day() {
+        use crate::combat::tests::call;
+        use Value::{Int as I, Object as O};
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let me = world.add(ObjectType::Creature, "me", "me", area, [0.0; 3]);
+        let l = Functions::new(&mut world).keep_location(crate::commands::Location {
+            area,
+            position: [1.0, 2.0, 3.0],
+            facing: 0.0,
+            orientation: None,
+        });
+        let early = -2 * 150;
+        call(&mut world, me, 845, &[O(me), O(me), I(12), l.clone(), I(early)]);
+        assert_eq!(world.next_due().map(|q| q.event.kind), Some(1066));
+        let (day, _) = world.world_timer();
+        world.set_clocks(day, 0, 0.0);
+        call(&mut world, me, 845, &[O(me), O(me), I(12), l, I(early)]);
+        world.now += 1000.0;
+        assert!(world.next_due().is_none());
     }
 
     /// Scripts by name, from a table.

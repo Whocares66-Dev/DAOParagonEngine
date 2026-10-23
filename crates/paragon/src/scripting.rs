@@ -3219,6 +3219,7 @@ pub(crate) fn carry_out(
                 command: command.id,
                 target,
                 started: now,
+                timeout: approach_timeout(&command),
                 goal: None,
                 stall: Default::default(),
                 band: None,
@@ -3833,10 +3834,16 @@ const NO_SIGHT: i32 = -6;
 // place (its `MeleeRingOffset` 0.4 in the stand radius) lies outside InMeleeReach by design, and the swing's
 // InStrikingReach, a metre wider, lets the blow land from there (DAOLib dev/TURN_BASED.md).
 
-/// Whether the creature's combat state is set: the approach's standing limit is the one second only if the combat data's first
-/// dword and the byte at +0xCFC (`CCCreature::UpdateByte0xCFC` 14507, `0x006A42E0`) are both set, else doubled (`0x007A9130`).
-/// The combat data's first dword is the combat state (`CCCreature::SetCombatState` 0x006AE0A0 stores it there), which this
-/// reads; it also stands for the byte ([I]: the byte's inputs in 0x006A42E0, an object's flag bit 0x20, are not modelled).
+/// Whether the approach's standing limit is the one second (`Stall::stood`'s `quick`): the combat data's first dword, the
+/// combat state (`CCCreature::SetCombatState` 0x006AE0A0 stores it there), and the byte at +0xCFC both set, else doubled
+/// (`0x007A9130`, `0x007A9812`-`0x007A9830`). The byte (`CCCreature::UpdateByte0xCFC` `0x006A42E0`, read whole) is
+/// cleared; then, the creature's model object (`0x006958D0`: the `+0x70` holder's slot `0x60`, its `[+0x18]+4`) being
+/// non-null (else it stays clear and nothing more is asked), it is set when that object's flag word has bit 0x20 (slot
+/// `0xA4`, `0x0054F850` on GraphicsStructures::Object's +8 vtable: Object+0x260), or the `CAppearance` (`+0x7B0`) has
+/// apr_base row 14 (`+0x58`: Wisp), or the visual effect whose id is at `+0xA08` (the selection ring `0x006A5F90` places,
+/// `vfx_base` 30002 and up, from `0x006AAC50`) has that bit. The byte also lets the creature skip the update throttle
+/// (`0x006A5200`). That bit 0x20 is the model drawn (as an emitter's `UpdateOnlyWhenVisible` reads it, DAOLib
+/// dev/EFFECTS.md) is [I]; every creature here is taken as drawn, so the byte is set and the combat state decides.
 fn fighting(world: &paragon_script::World, object: u32) -> bool {
     world
         .get(object)
@@ -3947,9 +3954,13 @@ fn melee_place(
     })
     .map(Vec2::from_array)
 }
-/// How long an approach may take before it fails as `COMMAND_FAILED_TIMEOUT` (-10; the engine's
-/// limit is not read).
-const APPROACH_SECONDS: f32 = 30.0;
+/// An approach's timeout (`COMMAND_FAILED_TIMEOUT`, -10), only where the command carries one in its float 5 (DAOLib
+/// dev/TURN_BASED.md, "What ends an approach otherwise": `WR_AddCommand` gives the AI's commands 10 s, 5 s or 1 s and
+/// followers' none; counted from the approach's first run, the creature's +0xCEC). With none, nothing but the standing
+/// counter (-4) and the ring (-5) end it. Seen in play: the AI's attacks and abilities ending -10 after 1.00 s.
+fn approach_timeout(command: &CommandData) -> Option<f32> {
+    command.floats.get(5).copied().filter(|t| *t > 0.0)
+}
 const TIMEOUT: i32 = -10;
 
 /// A creature's attack command under way.
@@ -3958,6 +3969,8 @@ struct AttackState {
     command: u64,
     target: u32,
     started: f32,
+    /// The approach's timeout, the command's float 5 ([`approach_timeout`]).
+    timeout: Option<f32>,
     /// Where the approach is walking to (its place on the target's melee ring when the path was found).
     goal: Option<Vec2>,
     /// How long the walker has stood (the approach's counter, `paragon_script::Stall`).
@@ -4433,7 +4446,7 @@ impl Attacking<'_> {
             (arrived, place)
         };
         if !arrived {
-            if now - state.started > APPROACH_SECONDS {
+            if state.timeout.is_some_and(|t| now - state.started > t) {
                 self.end(object, TIMEOUT, body);
                 return;
             }
@@ -4789,6 +4802,8 @@ pub struct Casting {
     loop_anim: Option<i32>,
     flight: Option<paragon_script::Flight>,
     started: f32,
+    /// The approach's timeout, the command's float 5 ([`approach_timeout`]).
+    timeout: Option<f32>,
     goal: Option<Vec2>,
     /// A ranged approach's band, as an attack's (`AttackState::band`): the target's place stored at the first run and float 2.
     band: Option<(Vec2, f32)>,
@@ -5053,6 +5068,7 @@ impl Abilities<'_> {
             loop_anim,
             flight,
             started: now,
+            timeout: approach_timeout(command),
             goal: None,
             band: None,
             stall: Default::default(),
@@ -5311,7 +5327,7 @@ impl Abilities<'_> {
             (true, there.truncate())
         };
         if !arrived {
-            if now - state.started > APPROACH_SECONDS {
+            if state.timeout.is_some_and(|t| now - state.started > t) {
                 self.end(object, &state, TIMEOUT, body);
                 return (None, None);
             }

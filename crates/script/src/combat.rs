@@ -571,8 +571,9 @@ impl Functions<'_> {
     /// Whether a creature could take an ability, as `CCCreatureStats` 0x0071BEF0 answers IsAbilityAvailable (DAOLib
     /// dev/script_commands/stats.md, "What 0x0071BEF0 reads"). It reads the GUI ability record found by `GuiAbilityRecords::Find` 0x0062C730 (null:
     /// FALSE), not an abi_base row: +0x168 PrereqAbility (non-zero: the creature has it), +0x178 PrereqLevel (the level,
-    /// property 15, at least), +0x188 PrereqAttribute (non-zero: its total at least +0x198 PrereqAttValue); the columns
-    /// behind +0x178, +0x188 and +0x198 are by the load order [I]; +0x168 is PrereqAbility [C]. And the combat-training test
+    /// property 15, at least), +0x188 PrereqAttribute (non-zero: its total at least +0x198 PrereqAttValue): 0x0062C730
+    /// reads the columns (hashes 0x04D6C80A, 0xE17EF364, 0xB15C2B51, 0x7CFE85D1) into locals and stores them through
+    /// each attribute's slot +0x54 at 0x0062CAFE-0x0062CB54, in that order. And the combat-training test
     /// (0x0071BFA9-0x0071C057): when AbilityType (hash 0xE1A8F4EA) is 1 and the GUIType's guitypes row (table 111) has
     /// CombatTraining, the record's +0x1F8 must be at most the rank (skill 100103 gives 4, 100102 3, 100101 2, 100100 1, else
     /// 0). +0x1F8 is the PrereqAbility tree's depth [C] (DAOLib dev/CHARGEN.md "The trees": 0x0062DB40 writes it at

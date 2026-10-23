@@ -620,7 +620,7 @@ pub fn refresh_bodies(f: &mut Functions<'_>) {
 }
 
 /// How long an approach may stand before it fails, in ms (`0x00C0F6C8`), doubled unless the creature's
-/// combat data and its byte +0xCFC are both set (`fighting`).
+/// combat data and its byte +0xCFC are both set (`quick`).
 const STALL_MS: f32 = 1000.0;
 /// An update at least this long does not add to the count (300 ms), and a walker that moved this
 /// far (2 cm) starts it again.
@@ -629,12 +629,10 @@ const STALL_MOVED: f32 = 0.02;
 
 /// The approach's standing counter (the sub-action's integer 1; `0x007A9130`, DAOLib
 /// dev/TURN_BASED.md): an update shorter than 300 ms in which the walker moved under 2 cm adds the
-/// creature's own milliseconds; past 1,000 ms the command fails (-4), the limit doubled when the
-/// creature's combat data and its byte at +0xCFC (`CCCreature::UpdateByte0xCFC` 14507, `0x006A42E0`) are both set, else
-/// doubled (`0x007A9130`, DAOLib dev/TURN_BASED.md, "Melee ring: bodies"). The combat data's first dword is the combat
-/// state (`CCCreature::SetCombatState` 0x006AE0A0 stores it there, DAOLib dev/ANIMATION.md), which `fighting` is. The
-/// host's `fighting` also stands for the byte +0xCFC, written by 0x006A42E0 from bit 0x20 of an object's flag word, whose
-/// meaning is [I].
+/// creature's own milliseconds; past 1,000 ms the command fails (-4). The limit is 1,000 ms times 1 when the combat
+/// data's first dword (`[creature+0xC60]`, the combat state `CCCreature::SetCombatState` 0x006AE0A0 stores, DAOLib
+/// dev/ANIMATION.md) and the byte +0xCFC (`CCCreature::UpdateByte0xCFC` `0x006A42E0`) are both non-zero, else times 2
+/// (`0x007A9812`-`0x007A9830`): `quick` says both are set (the host's `fighting`), so a creature in combat gives up sooner.
 /// An update that moved 2 cm, and every new path, starts it again. Host adaptation: the 2 cm is
 /// measured from where the walker last moved that far, not from the last frame, so a slow walker
 /// on fast frames is not taken for standing.
@@ -652,7 +650,7 @@ impl Stall {
     }
 
     /// One update of `ms` milliseconds with the walker at `here`: whether it has stood too long.
-    pub fn stood(&mut self, here: [f32; 2], ms: f32, fighting: bool, ai_level: i32) -> bool {
+    pub fn stood(&mut self, here: [f32; 2], ms: f32, quick: bool, ai_level: i32) -> bool {
         // The counter is skipped at AI levels 0 and 1 (0x007A97DA, DAOLib dev/PARTY.md:525): such an approach
         // never fails for standing.
         if ai_level <= 1 {
@@ -667,7 +665,7 @@ impl Stall {
         } else if ms < STALL_UPDATE_MS {
             self.ms += ms;
         }
-        self.ms > STALL_MS * if fighting { 2.0 } else { 1.0 }
+        self.ms > STALL_MS * if quick { 1.0 } else { 2.0 }
     }
 }
 
@@ -971,34 +969,36 @@ mod tests {
         assert!(ring.body.iter().all(|b| *b == OBJECT_INVALID));
     }
 
-    /// The standing rule: 1,000 ms of updates under 300 ms in which the walker moved under 2 cm; a
-    /// move of 2 cm or a new path starts it again; combat state doubles it.
+    /// The standing rule (0x007A9130): 1,000 ms of updates under 300 ms in which the walker moved under 2 cm when the
+    /// combat state and the byte +0xCFC are both set, twice that otherwise (0x007A9812-0x007A9830); a move of 2 cm or a
+    /// new path starts it again.
     #[test]
     fn standing_fails_past_a_second() {
+        let limit = |quick: bool| {
+            let mut s = Stall::default();
+            assert!(!s.stood([0.0, 0.0], 16.0, quick, 3));
+            let mut ms = 0.0;
+            while !s.stood([0.005, 0.0], 100.0, quick, 3) {
+                ms += 100.0;
+                assert!(ms < 5000.0);
+            }
+            ms
+        };
+        let (quick, slow) = (limit(true), limit(false));
+        assert_eq!(slow, 2.0 * quick);
         let mut s = Stall::default();
-        assert!(!s.stood([0.0, 0.0], 16.0, false, 3));
-        let mut ms = 0.0;
-        while !s.stood([0.005, 0.0], 100.0, false, 3) {
-            ms += 100.0;
-            assert!(ms < 2000.0);
-        }
-        assert_eq!(ms, 1000.0);
         // Moving 2 cm starts it again; so does a new path.
-        assert!(!s.stood([0.03, 0.0], 100.0, false, 3));
+        assert!(!s.stood([0.03, 0.0], 100.0, true, 3));
         for _ in 0..9 {
-            assert!(!s.stood([0.03, 0.0], 100.0, false, 3));
+            assert!(!s.stood([0.03, 0.0], 100.0, true, 3));
         }
         s.restart([0.03, 0.0]);
         for _ in 0..10 {
-            assert!(!s.stood([0.03, 0.0], 100.0, false, 3));
+            assert!(!s.stood([0.03, 0.0], 100.0, true, 3));
         }
-        // An update of 300 ms or more adds nothing; fighting doubles the limit.
-        assert!(!s.stood([0.03, 0.0], 400.0, false, 3));
-        s.restart([0.0, 0.0]);
-        for _ in 0..20 {
-            assert!(!s.stood([0.0, 0.0], 100.0, true, 3));
-        }
-        assert!(s.stood([0.0, 0.0], 100.0, true, 3));
+        // An update of 300 ms or more adds nothing.
+        assert!(!s.stood([0.03, 0.0], 400.0, true, 3));
+        assert!(s.stood([0.03, 0.0], 100.0, true, 3));
     }
 
     /// 0x007A97DA: at AI levels 0 and 1 the counter is skipped, so such an approach never fails for standing.

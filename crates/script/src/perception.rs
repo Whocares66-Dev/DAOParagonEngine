@@ -492,7 +492,8 @@ fn update(
     // EnablevEvent) and it is not suppressed (0x006B8B3B-0x006B8B88): never for a lost creature ACTIVE in the party
     // (`0x006A2CE0`), else when the perceiver's or the lost one's +0xBD4 is 1: the template's `Combatant` (0
     // combatant, 1 non-combatant; the template load, slot 23 0x006C06F0: DAOLib dev/PROPERTIES.md:40,
-    // SCRIPT_COMMANDS.md:114), not saved, a load takes it from the template. Another writer is not ruled out [I].
+    // SCRIPT_COMMANDS.md:114), not saved, a load takes it from the template. It has no other writer: the only stores to
+    // the dword +0xBD4 in the exe are the template load's (0x006C08E7) and 0 at 0x006B44E4 (0x006B4070, which makes the combat data).
     for o in gone {
         // A creature lost for its stealth arms the countdown at once (the DISAPPEAR pass of 0x006B89B0).
         if world.get(o).is_some() && stealthed(world, o) && hostile_to(world, perceiver, o) {
