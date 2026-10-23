@@ -1210,6 +1210,26 @@ impl Tree {
             "PartySelectKey" => "ToggleFullPartySelect",
             "HoldPositionsKey" => "ToggleHoldParty",
             "SwapWeaponsKey" => "SwapWeaponSets",
+            // The rest of the switch's keys (0x0051D620; DAOLib dev/GUI.md, "Stage 2 token table"): ZoomOutMouse's case pushes
+            // "ZoomOut" (0x00AF5BBC, at 0x0051E103) before the binding lookup 0x00894710. A tutorial's "Zoom out
+            // (<ZoomOutMouse/>)" read "Zoom out ()" without them, the movie's htmlText dropping the tag it did not know.
+            "RunWalkKey" => "ToggleRunWalk",
+            "QuickSaveKey" => "QuickSave",
+            "QuickLoadKey" => "QuickLoad",
+            "ScreenshotKey" => "Screenshot",
+            "HighlightKey" => "HighlightObjects",
+            "MoveForwardKey" => "RunCharacterForward",
+            "MoveBackwardKey" => "RunCharacterBackward",
+            "MoveLeftKey" => "RunCharacterLeft",
+            "MoveRightKey" => "RunCharacterRight",
+            "CameraLeft" => "MoveCameraLeft",
+            "CameraRight" => "MoveCameraRight",
+            "ZoomInMouse" => "ZoomIn",
+            "ZoomOutMouse" => "ZoomOut",
+            "SelectChar1" => "SelectPartyMember1",
+            "SelectChar2" => "SelectPartyMember2",
+            "SelectChar3" => "SelectPartyMember3",
+            "SelectChar4" => "SelectPartyMember4",
             "LeftClickDefault" | "LeftClickingDefault" => return Some("left-clicking".into()),
             "RightClickDefault" | "RightClickingDefault" => return Some("right-clicking".into()),
             _ => return None,
@@ -1638,6 +1658,14 @@ mod tests {
         assert_eq!(
             t.replace_designer_tags("<InventoryKey/> and <Nope/> <", &rows),
             "I and <Nope/> <"
+        );
+        t.keys.insert(
+            "ZoomOut".to_owned(),
+            [key_text("Mouse::WheelDown"), key_text("Keyboard::Button_Prior")],
+        );
+        assert_eq!(
+            t.replace_designer_tags("Zoom out (<ZoomOutMouse/>) in combat", &rows),
+            "Zoom out (Scroll backward) in combat"
         );
     }
 
