@@ -2461,12 +2461,6 @@ fn spawn_model_tree(
     } else {
         Vec::new()
     };
-    // Its weapon trail nodes' fields (trails.rs), where it has any.
-    let trails = if nodes.iter().any(|n| n.kind == "wtrl") {
-        crate::trails::blueprints(loader.install, file)
-    } else {
-        Vec::new()
-    };
     let mut rest: Vec<Mat4> = Vec::with_capacity(nodes.len());
     let mut entities: Vec<Entity> = Vec::with_capacity(nodes.len());
     for node in &nodes {
@@ -2514,9 +2508,8 @@ fn spawn_model_tree(
         if let Some(Some(hook)) = hooks.get(entities.len()) {
             entity.insert(crate::vfx::CrustHook(*hook));
         }
-        if node.kind == "wtrl"
-            && let Some(trail) = trails.iter().find(|t| t.name.eq_ignore_ascii_case(&node.name))
-        {
+        // A weapon trail node's streak (trails.rs).
+        if let Some(trail) = &node.trail {
             entity.insert(crate::trails::WeaponTrail::new(trail, parent));
         }
         // A node a clip can drive: its target by its name in lower case, as the clips name nodes.

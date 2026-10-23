@@ -1,8 +1,9 @@
 //! Weapon trails (issue #181), as the engine's `ObjectNodeWeapontrail` makes and draws them (read in the GOG exe):
 //!
 //! - **The node**: a model's `wtrl` node (the arrow's `Cylinder01`, a sword's `Cylinder04`) with its material object,
-//!   `MMHWeapontrailSegmentLength` and `MMHWeapontrailDuration`. Its instance (the blueprint's maker 0x005B1A60) keeps
-//!   the length (+0x1AC) and round(Duration x 120) entries (+0x1BC), each the trail's two edge points at one time.
+//!   `MMHWeapontrailSegmentLength` and `MMHWeapontrailDuration`, as core's model reader gives them (its Node::trail).
+//!   Its instance (the blueprint's maker 0x005B1A60) keeps the length (+0x1AC) and round(Duration x 120) entries
+//!   (+0x1BC), each the trail's two edge points at one time.
 //! - **The ribbon**: one strip of twice that many vertices: the edge points in a dynamic stream (+0x1B4), and in a
 //!   static one (+0x1B8) each entry's colour white and its uv (i / (entries - 1), 0) and (i / (entries - 1), 1). The
 //!   head, entry 0, is u 0.
@@ -33,52 +34,9 @@ use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use bevy::transform::TransformSystems;
 
-/// The GFF4 labels of a model's nodes (DAOLib dev/gff4_fields.csv).
-const MMH_NAME: u32 = 6000;
-const MMH_MATERIAL_OBJECT: u32 = 6001;
-const MMH_SEGMENT_LENGTH: u32 = 6292;
-const MMH_DURATION: u32 = 6293;
-const MMH_CHILDREN: u32 = 6999;
-
 /// The entries a second of a trail's duration keeps, and the rate its history moves at (0x005B1C2F; the update's
 /// 120.0 at 0x00AFE6B8).
 const RATE: f32 = 120.0;
-
-/// A model's weapon trail node, as its file has it.
-#[derive(Clone, Debug)]
-pub struct TrailBlueprint {
-    pub name: String,
-    pub material: String,
-    pub length: f32,
-    pub duration: f32,
-}
-
-/// A model's weapon trail nodes, from its `.mmh` (core's model reader does not give a `wtrl` node's fields; read
-/// generically, as level.rs reads the crust hooks' ids through the effect reader).
-pub fn blueprints(install: &daolib_sys::Index, model: &str) -> Vec<TrailBlueprint> {
-    fn walk(node: daolib_sys::Gff4Node<'_>, out: &mut Vec<TrailBlueprint>) {
-        for child in node.list(MMH_CHILDREN) {
-            if child.label() == "wtrl" {
-                out.push(TrailBlueprint {
-                    name: child.string(MMH_NAME).unwrap_or_default(),
-                    material: child.string(MMH_MATERIAL_OBJECT).unwrap_or_default(),
-                    length: child.float(MMH_SEGMENT_LENGTH).unwrap_or(0.0),
-                    duration: child.float(MMH_DURATION).unwrap_or(0.0),
-                });
-            }
-            walk(child, out);
-        }
-    }
-    let mut out = Vec::new();
-    if let Ok(file) = install
-        .read(&format!("{}.mmh", model.to_ascii_lowercase()))
-        .and_then(|b| daolib_sys::Gff4::parse(&b))
-        && let Some(root) = file.root()
-    {
-        walk(root, &mut out);
-    }
-    out
-}
 
 /// A weapon trail node of a model drawn, and its state (the instance's +0x1AC to +0x1D4).
 #[derive(Component, Debug)]
@@ -102,11 +60,11 @@ pub struct WeaponTrail {
 }
 
 impl WeaponTrail {
-    pub fn new(blueprint: &TrailBlueprint, model: Entity) -> Self {
-        let count = (blueprint.duration * RATE).round().max(0.0) as usize;
+    pub fn new(node: &daolib_sys::WeaponTrail, model: Entity) -> Self {
+        let count = (node.duration * RATE).round().max(0.0) as usize;
         Self {
-            material: blueprint.material.clone(),
-            length: blueprint.length,
+            material: node.material.clone(),
+            length: node.segment_length,
             entries: vec![[Vec3::ZERO; 2]; count],
             model,
             on: false,
@@ -377,11 +335,11 @@ mod tests {
 
     fn trail(entries: usize) -> WeaponTrail {
         WeaponTrail::new(
-            &TrailBlueprint {
-                name: "Cylinder01".into(),
+            &daolib_sys::WeaponTrail {
                 material: "weapontrail_arrow".into(),
-                length: 0.03,
+                segment_length: 0.03,
                 duration: entries as f32 / RATE,
+                use_variation_tint: false,
             },
             Entity::PLACEHOLDER,
         )

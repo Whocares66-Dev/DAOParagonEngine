@@ -157,7 +157,8 @@ extern "C"
     // Writes the chunk's triangles as indices into its own vertices (index_count).
     int dl_mesh_chunk_indices(const dl_mesh *mesh, uint32_t chunk, uint32_t *out);
 
-    // -- A model hierarchy (.mmh): the node tree, bones and each mesh node's chunk and material.
+    // -- A model hierarchy (.mmh): the node tree, bones, each mesh node's chunk and material, and each weapon
+    // trail node's (wtrl) streak.
 
     typedef struct dl_node
     {
@@ -167,6 +168,10 @@ extern "C"
         float scale;       // 1 where the file has none
         int32_t bone;      // its index among the model's bones, or -1
         int32_t has_mesh;
+        int32_t has_trail;                // a wtrl node's weapon trail (core's Node::trail): the fields below
+        float trail_segment_length;       // MMHWeapontrailSegmentLength, in metres
+        float trail_duration;             // MMHWeapontrailDuration, in seconds
+        int32_t trail_use_variation_tint; // MMHUseVariationTint
     } dl_node;
 
     dl_model *dl_model_parse(const uint8_t *data, size_t len);
@@ -179,7 +184,8 @@ extern "C"
     const char *dl_model_node_name(const dl_model *model, uint32_t node);
     const char *dl_model_node_kind(const dl_model *model, uint32_t node); // "node", "mshh", ...
     const char *dl_model_node_chunk(const dl_model *model, uint32_t node);
-    const char *dl_model_node_material(const dl_model *model, uint32_t node); // the .mao, no extension
+    // A mesh node's or a weapon trail's material: the .mao, no extension.
+    const char *dl_model_node_material(const dl_model *model, uint32_t node);
     const char *dl_model_node_part(const dl_model *model, uint32_t node);
     // A mesh node's blend index → the model's bone index; returns the count.
     uint32_t dl_model_node_bones_used(const dl_model *model, uint32_t node, const int32_t **out);

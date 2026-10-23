@@ -47,6 +47,10 @@ pub mod ffi {
         pub scale: f32,
         pub bone: i32,
         pub has_mesh: i32,
+        pub has_trail: i32,
+        pub trail_segment_length: f32,
+        pub trail_duration: f32,
+        pub trail_use_variation_tint: i32,
     }
 
     #[repr(C)]
@@ -1340,6 +1344,21 @@ pub struct Node {
     pub scale: f32,
     pub bone: Option<u32>,
     pub mesh: Option<MeshRef>,
+    /// A weapon trail node's (wtrl) streak.
+    pub trail: Option<WeaponTrail>,
+}
+
+/// A weapon trail node's material and how long a streak it draws (core's model::WeaponTrail).
+#[derive(Clone, Debug, PartialEq)]
+pub struct WeaponTrail {
+    /// MMHMaterialObject, the .mao with no extension.
+    pub material: String,
+    /// MMHWeapontrailSegmentLength: the edge's length along the node's z, in metres.
+    pub segment_length: f32,
+    /// MMHWeapontrailDuration, in seconds.
+    pub duration: f32,
+    /// MMHUseVariationTint.
+    pub use_variation_tint: bool,
 }
 
 /// A mesh node's chunk, material and bones.
@@ -1392,6 +1411,12 @@ impl Model {
                         },
                     }
                 });
+                let trail = (raw.has_trail != 0).then(|| WeaponTrail {
+                    material: text(unsafe { ffi::dl_model_node_material(self.0, i) }),
+                    segment_length: raw.trail_segment_length,
+                    duration: raw.trail_duration,
+                    use_variation_tint: raw.trail_use_variation_tint != 0,
+                });
                 Node {
                     name: text(unsafe { ffi::dl_model_node_name(self.0, i) }),
                     kind: text(unsafe { ffi::dl_model_node_kind(self.0, i) }),
@@ -1401,6 +1426,7 @@ impl Model {
                     scale: raw.scale,
                     bone: u32::try_from(raw.bone).ok(),
                     mesh,
+                    trail,
                 }
             })
             .collect()

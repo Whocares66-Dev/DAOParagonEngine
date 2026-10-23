@@ -74,6 +74,24 @@ fn a_room_its_models_meshes_and_materials() {
 }
 
 #[test]
+fn a_swords_weapon_trail() {
+    let Some(game) = game() else { return };
+    let cache = std::env::temp_dir().join("paragon-index");
+    let index = Index::build(&game, None, Some(&cache)).expect("index");
+
+    // A longsword's wtrl node, Cylinder04 (DAOLib #236): its streak's material, 0.925 m long, kept 0.5 s.
+    let model = Model::parse(&index.read("w_lsw_ls01a_0.mmh").expect("mmh")).expect("parse mmh");
+    let nodes = model.nodes();
+    let node = nodes.iter().find(|n| n.kind == "wtrl").expect("a wtrl node");
+    assert_eq!(node.name, "Cylinder04");
+    let trail = node.trail.as_ref().expect("its trail");
+    assert_eq!(trail.material, "weapontrail_streaks");
+    assert!((trail.segment_length - 0.925).abs() < 1e-4, "{}", trail.segment_length);
+    assert!((trail.duration - 0.5).abs() < 1e-4, "{}", trail.duration);
+    assert!(nodes.iter().filter(|n| n.kind != "wtrl").all(|n| n.trail.is_none()));
+}
+
+#[test]
 fn a_material_objects_pass_and_defaults() {
     let Some(game) = game() else { return };
     let materials = daolib_sys::Materials::open(&game).expect("materials.erf");

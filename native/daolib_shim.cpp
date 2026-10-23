@@ -1135,6 +1135,10 @@ extern "C"
                     text.material = Utf8(node.mesh->material);
                     text.part = Utf8(node.mesh->part);
                 }
+                else if (node.trail)
+                {
+                    text.material = Utf8(node.trail->material);
+                }
                 out->text.push_back(std::move(text));
             }
             return out.release();
@@ -1172,6 +1176,10 @@ extern "C"
         out->scale = n.scale.value_or(1.0f);
         out->bone = n.bone.value_or(-1);
         out->has_mesh = n.mesh.has_value() ? 1 : 0;
+        out->has_trail = n.trail.has_value() ? 1 : 0;
+        out->trail_segment_length = n.trail ? n.trail->segmentLength : 0.0f;
+        out->trail_duration = n.trail ? n.trail->duration : 0.0f;
+        out->trail_use_variation_tint = n.trail && n.trail->useVariationTint ? 1 : 0;
         return 1;
     }
 
