@@ -580,7 +580,12 @@ impl Playing {
                 // again: the camera actor's own tracks, run each frame, take the pose back (seen in
                 // the game: bhm400_irving line 191's cut jumps to a camera for its first second,
                 // then the camera follows its tracks' pose, the speaker in profile, to the line's end).
-                if x.kind_type == JUMP_TO_CAMERA && t > x.stop + NEAR {
+                // A stage place jump is the same: an action is updated only while live (DAOLib
+                // dev/CUTSCENES.md, "The clock and the actions"), and the MoveSpline (category 0) sets
+                // the place absolutely each step, so once the jump has stopped the actor follows its
+                // track. 122059's Irving is put at irving1 until 3.15 s, then walks his track as Camera 3
+                // follows him; held at irving1, Camera 3 framed the empty chamber.
+                if matches!(x.kind_type, JUMP_TO_CAMERA | JUMP_TO_PLACE) && t > x.stop + NEAR {
                     continue;
                 }
                 // An action that has stopped was last stepped at its stop.
@@ -1791,6 +1796,36 @@ mod tests {
             places: vec![],
             cameras: vec![camera],
         });
+        playing.t = 0.5;
+        playing.pose_all();
+        assert_eq!(playing.actors[0].position, Some(Vec3::new(5.0, 0.0, 0.0)));
+        playing.t = 2.0;
+        playing.pose_all();
+        assert_eq!(playing.actors[0].position, Some(Vec3::ZERO));
+    }
+
+    #[test]
+    fn a_stage_place_jump_that_has_stopped_leaves_the_actor_to_its_tracks() {
+        // 122059's Irving: a JumpToPlace until 3.15 s, then his MoveSpline walks him (here the
+        // track's base, the origin; the place, with no stage file, the actor's FinalPos).
+        let action = |kind: u8, start: f32, stop: f32| CutsceneAction {
+            kind_type: kind,
+            start,
+            stop,
+            tag: "irving1".into(),
+            ..default()
+        };
+        let actor = CutsceneActor {
+            id: 1,
+            actions: vec![action(POSITION, 0.0, 9999.0), action(JUMP_TO_PLACE, 0.0, 1.0)],
+            final_position: [5.0, 0.0, 0.0],
+            ..default()
+        };
+        let cut = Cutscene {
+            actors: vec![actor],
+            ..default()
+        };
+        let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
         playing.t = 0.5;
         playing.pose_all();
         assert_eq!(playing.actors[0].position, Some(Vec3::new(5.0, 0.0, 0.0)));
