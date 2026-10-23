@@ -258,7 +258,8 @@ impl Lists<'_> {
     /// 0x007AED50: the creature's abilities whose UseType is 4 and ShowInTactics is set; with a base condition whose
     /// FilterAOE is set, only those with an AOE_Type. (The exe's target test, 0x007AEEBD, tests the target type's mask,
     /// 1, 2 or 4, against 7, which every target passes, so an ability's TargetType is not compared: read so in the
-    /// disassembly, to be checked against the game's lists.)
+    /// disassembly, and seen in play, 2026-10-23: the game offers Alistair Shield Bash, an enemy's ability, for a Self
+    /// row's Health condition, the same six abilities as here.)
     pub fn abilities(&self, creature: u32, _target: i32, base: i32) -> Vec<i32> {
         let filter = base != 0
             && self
