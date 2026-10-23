@@ -40,6 +40,7 @@ use bevy::render::render_asset::RenderAssets;
 use bevy::render::render_resource::{TextureFormat, TextureUsages};
 use bevy::render::renderer::{RenderDevice, RenderQueue};
 use bevy::render::texture::GpuImage;
+use bevy::render::view::Tonemapping;
 use bevy::render::{Render, RenderApp, RenderSystems};
 use paragon_gui::player::wgpu;
 use std::collections::HashMap;
@@ -119,8 +120,8 @@ impl FigureTarget {
     }
 }
 
-/// In the render world: the camera's image into the movies' texture, as stored (the image is sRGB, its bytes gamma as the
-/// movies' pictures are; the formats differ only by sRGB, which a copy allows).
+/// In the render world: the camera's image into the movies' texture, as stored (both Rgba8Unorm, the bytes gamma as the
+/// movies' pictures are).
 fn copy_figure(
     target: Res<FigureTarget>,
     images: Res<RenderAssets<GpuImage>>,
@@ -226,7 +227,9 @@ fn paperdoll(
     } = figures;
     // The camera and its light, made once; the camera's image is copied into the movies' texture (`copy_figure`).
     if view.made.is_none() {
-        let mut image = Image::new_target_texture(SIZE.0, SIZE.1, TextureFormat::Rgba8UnormSrgb, None);
+        // The game's shaders write gamma values, stored as they are (as the portraits' are, gui_portrait.rs): an 8-bit
+        // target that is not sRGB, and no tone map. An sRGB target encoded them a second time, the figure washed out (#211).
+        let mut image = Image::new_target_texture(SIZE.0, SIZE.1, TextureFormat::Rgba8Unorm, None);
         image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
         let handle = images.add(image);
         target.set_figure(Some(handle.id()));
@@ -239,6 +242,7 @@ fn paperdoll(
                     ..default()
                 },
                 RenderTarget::Image(handle.clone().into()),
+                Tonemapping::None,
                 Projection::Perspective(PerspectiveProjection {
                     fov: FOV.to_radians(),
                     near: 0.2,
