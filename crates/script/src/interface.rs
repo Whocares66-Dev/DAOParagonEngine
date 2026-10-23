@@ -137,8 +137,21 @@ pub struct Interface {
     /// opens it (crafting.rs).
     pub crafting: Option<i32>,
     /// The container OpenInventory last opened, for the host's loot panel (the inventory movie's container view); the host
-    /// closes it (the panel's Close).
+    /// closes it (the panel's Close). Any object with an inventory: a placeable, a creature or a store (0x0065FA40).
     pub open_container: Option<u32>,
+    /// The `canAdd` byte of OpenInventory's `GUI::ShowContainerGUIMessage` (bCanAddItems != 0), which the inventory scene
+    /// hands its container panel (0x0060C670 -> scene 8's +0x24C, vtable +0x54); read with `open_container`.
+    pub open_container_can_add: bool,
+    /// OpenItemUpgradeGUI asked for the full-screen GUI `ItemUpgrade` (scene 0x25, the runes), until the host opens it
+    /// (0x0065AC40). The item and creature shown are the screen's own choice.
+    pub item_upgrade_asked: bool,
+    /// OpenFadeMap asked for the full-screen GUI `FadeMap` (scene 0x1F), until the host opens it (0x00665010 ->
+    /// 0x007000A0). No script command closes it.
+    pub fade_map_asked: bool,
+    /// BeginSlideshow's conversation (its name cut at the first '.'), until the host plays it: a conversation with no
+    /// participants, built forced (0x0068CEE0(-1, -1, name, 1)), in game mode 4 even from an ambient line; one that
+    /// cannot be built (no such conversation) is dropped and nothing happens (0x0065DC30).
+    pub slideshow: Option<String>,
     /// SetPartyPickerStage's area (the party picker's stage, `.are` added) and table: the module's
     /// +0x350 and +0x36C, `char_stage` and `partypicker` at first.
     pub party_picker_area: String,
@@ -236,6 +249,10 @@ impl Default for Interface {
             store: None,
             crafting: None,
             open_container: None,
+            open_container_can_add: false,
+            item_upgrade_asked: false,
+            fade_map_asked: false,
+            slideshow: None,
             party_picker_area: "char_stage".into(),
             party_picker_table: "partypicker".into(),
             load_hint: None,
@@ -441,7 +458,6 @@ const NOTHING_YET: &[(u16, u8)] = &[
     // (sounds.md); music is the area's and its music-volume triggers'.
     (484, 1), // PlayMusic
     (332, 0), // RevealCurrentMap: no area map yet
-    (309, 0), // OpenFadeMap
     (364, 2), // ShowAsAllyOnMap
     (805, 2), // SetLookAtEnabled: heads do not track yet
     (803, 3), // FB_SetEffectResource: no post effects driven by scripts yet
@@ -921,20 +937,61 @@ impl Functions<'_> {
             return Ok(());
         }
         if command == 410 {
-            // OpenInventory (0x0065FA40, DAOLib dev/PLACEABLES.md, "Containers and the loot panel"):
-            // sets the container's +0x618 to !bCanAddItems and shows the panel (the host's, not here);
-            // the flag is what the emptied-container check reads (loot.rs).
+            // OpenInventory(oObject, oPlayer, bCanAddItems) (0x0065FA40, DAOLib dev/PLACEABLES.md, "Containers and the
+            // loot panel"; dev/script_commands/inventory.md): nothing unless oObject is an object (GetObjectById
+            // 0x005D5BE0), oPlayer a creature (GetCreatureById 0x005D58C0) and oObject has an inventory (its vtable +0x34,
+            // 0x00750EC0 = this+0x440 for a creature, a placeable or a store; null for the rest). A placeable (vtable
+            // +0x24) gets +0x618 = !bCanAddItems, what the emptied-container check reads (loot.rs). Then
+            // `GUI::ShowContainerGUIMessage(oObject, bCanAddItems != 0)` (0x0064DC00) to the GUI system: the inventory
+            // (scene 8) as the container's view (0x0060C670), the host's.
             let container = m.pop_object()?;
-            m.pop_object()?;
+            let player = m.pop_object()?;
             let can_add = m.pop_int()? != 0;
-            let known = self.world.get(container).is_some();
-            if let Some(o) = self.world.get_mut(container) {
-                o.state.insert(crate::loot::CANNOT_ADD, i32::from(!can_add));
-            }
-            if known {
+            let opener = self.world.get(player).is_some_and(|p| p.kind == ObjectType::Creature);
+            let kind = self.world.get(container).map(|o| o.kind);
+            let inventory = matches!(
+                kind,
+                Some(ObjectType::Creature | ObjectType::Placeable | ObjectType::Store)
+            );
+            if opener && inventory {
+                if kind == Some(ObjectType::Placeable)
+                    && let Some(o) = self.world.get_mut(container)
+                {
+                    o.state.insert(crate::loot::CANNOT_ADD, i32::from(!can_add));
+                }
                 self.world.interface.open_container = Some(container);
+                self.world.interface.open_container_can_add = can_add;
             }
             self.log.push("gui: inventory".to_owned());
+            return Ok(());
+        }
+        if command == 636 {
+            // OpenItemUpgradeGUI (0x0065AC40, DAOLib dev/script_commands/stores.md): no arguments, no conditions:
+            // `SetFullScreenGUIMessage("ItemUpgrade")` to the GUI system (0x0060B260: the scene by name, 0x25, GUI mode 3,
+            // the scene opened), the host's.
+            self.world.interface.item_upgrade_asked = true;
+            self.log.push("gui: item upgrade".to_owned());
+            return Ok(());
+        }
+        if command == 309 {
+            // OpenFadeMap (0x00665010, DAOLib dev/script_commands/arrays.md): only with a module (0x005D57E0), then
+            // `ForScript_OpenFadeMap` (0x007000A0): `SetFullScreenGUIMessage("FadeMap")` (scene 0x1F, GUI mode 3), the
+            // host's.
+            if self.world.get(self.world.module()).is_some() {
+                self.world.interface.fade_map_asked = true;
+            }
+            self.log.push("gui: fade map".to_owned());
+            return Ok(());
+        }
+        if command == 632 {
+            // BeginSlideshow(rConversation) (0x0065DC30, DAOLib dev/script_commands/dialog.md, dev/PLOTS.md): the name cut
+            // at the first '.', a conversation built from it with no participants and forced (0x0068CEE0(-1, -1, name,
+            // 1)) and game mode 4 asked for with it (0x006414A0); building it is the host's, which drops a conversation it
+            // cannot build (nothing happens, the script goes on).
+            let name = m.pop_string()?;
+            let stem = name.split('.').next().unwrap_or_default().to_owned();
+            self.log.push(format!("gui: slideshow {stem}"));
+            self.world.interface.slideshow = Some(stem);
             return Ok(());
         }
         if command == 173 {
@@ -1302,7 +1359,7 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         return Some(args);
     }
     Some(match command {
-        840 | 312 | 513 | 794 | 757 | 387 | 697 | 627 | 705 | 830 | 331 | 851 | 189 | 601 | 602 | 836 | 694 => 0,
+        840 | 312 | 513 | 794 | 757 | 309 | 387 | 697 | 627 | 705 | 830 | 331 | 851 | 189 | 601 | 602 | 836 | 694 => 0,
         // StartCharGen
         746 => 3,
         // OpenStore, StopSound, PlaySoundObject, StopSoundObject, SetMusicIntensity
@@ -2240,5 +2297,85 @@ mod tests {
             .run(&script, &mut Functions::new(&mut world))
             .unwrap_err();
         assert!(error.what.contains("-642"), "{error}");
+    }
+
+    /// OpenInventory(oObject, oPlayer, bCanAddItems), pushed last argument first.
+    fn open_inventory(world: &mut World, object: u32, player: u32, can_add: i32) {
+        let o = |o: u32| Op::Const(Value::Object(o));
+        run(
+            world,
+            vec![
+                int(can_add),
+                o(player),
+                o(object),
+                Op::Action { command: 410, args: 3 },
+                Op::Retn,
+            ],
+        );
+    }
+
+    #[test]
+    fn open_inventory_keeps_a_container_opened_by_a_creature_as_read() {
+        let mut world = World::default();
+        let hero = world.hero();
+        let chest = world.add(ObjectType::Placeable, "chest", "", OBJECT_INVALID, [0.0; 3]);
+        let store = world.add(ObjectType::Store, "store", "", OBJECT_INVALID, [0.0; 3]);
+        let waypoint = world.add(ObjectType::Waypoint, "wp", "", OBJECT_INVALID, [0.0; 3]);
+        // A placeable, by a creature, can add: kept, +0x618 = 0.
+        open_inventory(&mut world, chest, hero, 1);
+        assert_eq!(world.interface.open_container, Some(chest));
+        assert!(world.interface.open_container_can_add);
+        assert_eq!(world.get(chest).unwrap().state.get(crate::loot::CANNOT_ADD), Some(&0));
+        // Read-only: the flag set, the message's byte clear.
+        open_inventory(&mut world, chest, hero, 0);
+        assert!(!world.interface.open_container_can_add);
+        assert_eq!(world.get(chest).unwrap().state.get(crate::loot::CANNOT_ADD), Some(&1));
+        // A store and a creature have an inventory (vtable +0x34); the flag is a placeable's alone.
+        open_inventory(&mut world, store, hero, 0);
+        assert_eq!(world.interface.open_container, Some(store));
+        assert_eq!(world.get(store).unwrap().state.get(crate::loot::CANNOT_ADD), None);
+        open_inventory(&mut world, hero, hero, 1);
+        assert_eq!(world.interface.open_container, Some(hero));
+        // Refused: an object without an inventory, an opener that is not a creature, an unknown object.
+        world.interface.open_container = None;
+        open_inventory(&mut world, waypoint, hero, 1);
+        open_inventory(&mut world, chest, store, 1);
+        open_inventory(&mut world, 9999, hero, 1);
+        assert_eq!(world.interface.open_container, None);
+        assert_eq!(world.get(chest).unwrap().state.get(crate::loot::CANNOT_ADD), Some(&1));
+    }
+
+    #[test]
+    fn item_upgrade_and_fade_map_are_asked_of_the_host() {
+        let mut world = World::default();
+        let (log, stack) = run(
+            &mut world,
+            vec![
+                Op::Action { command: 636, args: 0 },
+                Op::Action { command: 309, args: 0 },
+                Op::Retn,
+            ],
+        );
+        assert!(stack.is_empty());
+        assert!(world.interface.item_upgrade_asked);
+        assert!(world.interface.fade_map_asked);
+        assert_eq!(log, ["gui: item upgrade", "gui: fade map"]);
+    }
+
+    #[test]
+    fn begin_slideshow_keeps_the_conversation_cut_at_the_first_dot() {
+        let mut world = World::default();
+        let r = |n: &str| Op::Const(Value::Resource(Arc::from(n)));
+        let (_, stack) = run(
+            &mut world,
+            vec![r("epi_slides.dlg.bak"), Op::Action { command: 632, args: 1 }, Op::Retn],
+        );
+        assert!(stack.is_empty());
+        assert_eq!(world.interface.slideshow.as_deref(), Some("epi_slides"));
+        run(
+            &mut world,
+            vec![r("cir_slides"), Op::Action { command: 632, args: 1 }, Op::Retn],
+        );
+        assert_eq!(world.interface.slideshow.as_deref(), Some("cir_slides"));
     }
 }
