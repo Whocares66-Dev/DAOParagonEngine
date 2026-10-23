@@ -72,17 +72,20 @@ fn list_name(talks: &Talks, kind: i32, slot: i32, save_name: &str, area: &str, f
 }
 
 /// An own save's slot and kind by its file's stem: `slot_<n>` a manual save (kind 0), `autosave_<character>_<n>` an
-/// autosave (kind 1, capture.rs's `autosave_name`); another a manual save past the slots.
+/// autosave (kind 1, capture.rs's `autosave_name`), `quicksave_<character>_<n>` the quicksave (kind 2, `quicksave_name`);
+/// another a manual save past the slots.
 fn own_slot(stem: &str) -> (i32, i32) {
     if let Some(n) = stem.strip_prefix("slot_").and_then(|n| n.parse::<i32>().ok()) {
         return (n, 0);
     }
-    if let Some(n) = stem
-        .strip_prefix("autosave_")
-        .and_then(|rest| rest.rsplit_once('_'))
-        .and_then(|(_, n)| n.parse::<i32>().ok())
-    {
-        return (n, 1);
+    for (prefix, kind) in [("autosave_", 1), ("quicksave_", 2)] {
+        if let Some(n) = stem
+            .strip_prefix(prefix)
+            .and_then(|rest| rest.rsplit_once('_'))
+            .and_then(|(_, n)| n.parse::<i32>().ok())
+        {
+            return (n, kind);
+        }
     }
     (9000, 0)
 }
@@ -386,6 +389,8 @@ pub fn message(
             refresh(tree, world, install, talks);
         }
         "SaveLoad.RefreshHeroes" => refresh(tree, world, install, talks),
+        // The Saving scene's frame 12 (savescreen.gfx): the proxy's wait starts again (0x006CB370; saving.rs).
+        "SaveLoad.SaveKeyFrame" => tree.0.lock().unwrap().saving_key_frame = true,
         "SaveLoad.SelectHero" => {
             {
                 let mut t = tree.0.lock().unwrap();
@@ -512,8 +517,9 @@ fn loadable(load: &str) -> bool {
     }
 }
 
-/// A save or load asked for, done. A load lets the screens go and loads (`savegame::load_game`); a save writes Paragon's own
-/// (capture.rs) with its sidecar and the picture taken when the menu opened.
+/// A save or load asked for, done. A load lets the screens go and loads (`savegame::load_game`); a save lets the screens go
+/// and is asked of the loading mode (saving.rs), which writes Paragon's own (capture.rs) with its sidecar and the picture
+/// taken when the menu opened.
 pub fn run_jobs(world: &mut World) {
     let back = std::mem::take(
         &mut world
@@ -546,19 +552,17 @@ pub fn run_jobs(world: &mut World) {
         refresh_world(world);
     }
     if let Some((slot, text)) = job.save {
-        let s = stem(slot);
-        match crate::capture::save_game(world, &s) {
-            Ok(path) => {
-                // A save with no name of its own lists as its area (`list_name`).
-                write_meta(world, &s, text.trim().to_owned());
-                if let Some(shot) = world.resource::<PendingShot>().0.clone() {
-                    let _ = std::fs::write(picture_path(&s), shot);
-                }
-                info!("saved slot {slot} ({text}) to {}", path.display());
-                close_screens(world);
-            }
-            Err(e) => error!("save screen: {e}"),
-        }
+        // A save with no name of its own lists as its area (`list_name`). The handler's own refusals (saving off in GM_DEAD)
+        // are made as it is written.
+        close_screens(world);
+        crate::saving::ask(
+            world,
+            crate::saving::SaveAsk {
+                kind: 0,
+                file: stem(slot),
+                name: text,
+            },
+        );
     }
     if let Some(name) = job.load {
         close_screens(world);
@@ -599,21 +603,26 @@ pub fn write_meta(world: &World, name: &str, save_name: String) {
     }
 }
 
-/// The picture of an own save named `name`, taken of the frame as the save is written (the engine asks for the slot's
-/// `screen.dds` right after `SaveGame::Write`, DAOLib dev/SAVES.md "A quicksave"): the old one removed at once, the new
-/// one written when the window's picture comes.
-pub fn take_picture(world: &mut World, name: &str) {
-    let path = picture_path(&file_stem(name));
-    let _ = std::fs::remove_file(&path);
+/// The window's picture of this frame, put into `into` when it comes (a save's, saving.rs: taken as the save begins).
+pub fn shot_into(world: &mut World, into: std::sync::Arc<std::sync::Mutex<Option<Vec<u8>>>>) {
     world
         .spawn(bevy::render::view::screenshot::Screenshot::primary_window())
         .observe(
             move |captured: On<bevy::render::view::screenshot::ScreenshotCaptured>| {
-                if let Some(dds) = dds_of(&captured.image) {
-                    let _ = std::fs::write(&path, dds);
-                }
+                *into.lock().unwrap() = dds_of(&captured.image);
             },
         );
+}
+
+/// The picture of an own save named `name`, written beside it after the save (the engine asks for the slot's `screen.dds`
+/// right after `SaveGame::Write`, DAOLib dev/SAVES.md "A quicksave"): the old one removed, the new one written where there
+/// is one.
+pub fn write_picture(name: &str, picture: Option<Vec<u8>>) {
+    let path = picture_path(&file_stem(name));
+    let _ = std::fs::remove_file(&path);
+    if let Some(dds) = picture {
+        let _ = std::fs::write(&path, dds);
+    }
 }
 
 fn refresh_world(world: &mut World) {

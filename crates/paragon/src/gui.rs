@@ -192,6 +192,7 @@ impl Plugin for GuiPlugin {
                     scene_events,
                     book_blur,
                     screen_pause,
+                    saving_scene,
                     quit_asked,
                     front_end,
                 )
@@ -228,6 +229,12 @@ impl Plugin for GuiPlugin {
         }
         if self.0.iter().any(|m| m == "conversation") {
             app.insert_resource(crate::dialogue::RealConversation);
+        }
+        if self.0.iter().any(|m| m == "savescreen") {
+            app.init_resource::<crate::saving::Saving>()
+                .world_mut()
+                .resource_mut::<crate::saving::Saving>()
+                .movie = true;
         }
         if let Some(render) = app.get_sub_app_mut(RenderApp) {
             render
@@ -437,6 +444,8 @@ fn screen_open(name: &str, tree: &Tree) -> bool {
         // The loading screen's scene, over the rest while the area is built (loadscreen.rs).
         "load_town" => tree.loading_up && !tree.loading_light && !tree.loading_map,
         "load_light" => tree.loading_up && tree.loading_light && !tree.loading_map,
+        // The Saving scene, from the save's mode's enter until its movie's outro has ended (saving.rs).
+        "savescreen" => tree.saving_up,
         // (The Escape menu has the world to itself: the game hides the HUD under it.)
         // (Nor in the party picker, whose own portraits are at the bottom.)
         // The alerts (an approval's change among them) are shown in a conversation too, where most approval changes are
@@ -603,9 +612,10 @@ struct Movie {
 
 /// Movies that are always up over the game: the wheel and the keys are the game's while only these are shown, the front
 /// movie's (the engine's: "the front movie only") when a screen is up.
-const HUD: [&str; 14] = [
+const HUD: [&str; 15] = [
     "load_town",
     "load_light",
+    "savescreen",
     "conversation",
     "bookback",
     "bookfront",
@@ -2093,6 +2103,19 @@ fn drive(
                 tree.0.lock().unwrap().loading_closed = true;
             }
         }
+        // The Saving scene's end likewise: its hide plays the Outro (its scene flags' bit 4, 0x00A55910), and the movie's frame
+        // 31 names the scene to close (saving.rs).
+        if movie.name == "savescreen" {
+            let outro = tree.0.lock().unwrap().saving_outro;
+            if outro && !movie.outro_played {
+                movie.outro_played = true;
+                gui.invoke("_root", "PlayScene", &[ExternalValue::String("Outro".into())]);
+            } else if movie.outro_played
+                && matches!(gui.get_variable("_root.WaitingToBeStopped"), ExternalValue::String(s) if !s.is_empty())
+            {
+                tree.0.lock().unwrap().saving_closed = true;
+            }
+        }
         if !movie.art_hidden
             && movie.elapsed > 0.5
             && let Some((_, clip)) = PAPERDOLL_ART.iter().find(|(m, _)| *m == movie.name)
@@ -3127,6 +3150,36 @@ fn screen_keys(keys: Res<ButtonInput<KeyCode>>, tree: Res<SharedTree>, messages:
             out.push("GUI.ToggleFullScreenGUI MainMenu".into());
         }
     }
+}
+
+/// The Saving scene's state between the save (saving.rs) and the tree the movie is shown by, and the quicksave key
+/// (keymap.gda's QuickSave, F5), taken where the screens' keys are: in the game, not in a conversation or a cutscene, with no
+/// screen or message box up (inferred: the contexts the key is bound in were not read).
+fn saving_scene(world: &mut World) {
+    let tree = world.resource::<SharedTree>().clone();
+    let quick = {
+        let t = tree.0.lock().unwrap();
+        world.resource::<ButtonInput<KeyCode>>().just_pressed(KeyCode::F5)
+            && t.front_end == 2
+            && !matches!(t.game_mode, 4 | 5 | crate::gui_death::DEAD)
+            && !t.popup
+            && !t.any_screen()
+            && t.container.is_none()
+    };
+    if quick {
+        crate::saving::quicksave(world);
+    }
+    let mut saving = world.resource_mut::<crate::saving::Saving>();
+    let mut t = tree.0.lock().unwrap();
+    if std::mem::take(&mut t.saving_key_frame) {
+        saving.key_frame = true;
+    }
+    if std::mem::take(&mut t.saving_closed) {
+        saving.scene_up = false;
+        saving.outro = false;
+    }
+    t.saving_up = saving.scene_up;
+    t.saving_outro = saving.outro;
 }
 
 /// Exit Game (the Escape menu's): the application quits.

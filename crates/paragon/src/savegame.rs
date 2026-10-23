@@ -1071,7 +1071,9 @@ pub const GM_LOADING: i32 = 9;
 /// leaves mode 9 (the engine's loading state ends when the area's POSTLOADEXIT has been handled).
 pub fn end_loading(mut world: ResMut<crate::scripting::ScriptWorld>) {
     let w = &mut world.0;
-    if w.interface.game_mode == GM_LOADING && !(38..=43).any(|kind| w.has_queued(kind)) {
+    // (A save's loading mode, kind 3, is left by the save itself: saving.rs.)
+    if w.interface.game_mode == GM_LOADING && w.interface.loading_kind != 3 && !(38..=43).any(|kind| w.has_queued(kind))
+    {
         w.set_game_mode(0, true);
         info!("load: the area's load events have run, game mode 9 left");
     }

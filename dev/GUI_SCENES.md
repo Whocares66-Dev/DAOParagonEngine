@@ -39,7 +39,7 @@ Normal play: met by a player of the campaign with no console, debug option or on
 | 0x21 | LightLoading | load_light | yes | GameModeLoading kind 5 | has (loadscreen.rs) |
 | 0x22 | FadeToBlackLoading | load_fade | no (never chosen: GUI.md, "Loading screen choice") | none found | none needed |
 | 0x23 | CustomLoading | load_custom (no movie) | no | never chosen | none needed |
-| 0x24 | Saving | savescreen | yes | a save (GameModeLoading kind 3) | **missing** (loadscreen.rs: the Saving screen is not made) |
+| 0x24 | Saving | savescreen | yes | a save (GameModeLoading kind 3: the mode's enter shows it, its leave plays its Outro) | has (saving.rs, gui.rs): manual, quick (F5) and auto saves in the loading mode under it, the HUD up |
 | 0x25 | ItemUpgrade | itemupgrade | yes (runes: Sandal, the camp; Bodahn) | OpenItemUpgradeGUI | **missing** (the script crate logs the command and keeps nothing for the host) |
 | 0x26 | Crafting | crafting | yes | ShowCraftingGUI (the crafting items, the camp) | has (gui_crafting.rs) |
 | 0x27 | Login | login | no (online) | the start menu's online buttons | none |

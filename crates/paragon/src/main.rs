@@ -100,6 +100,7 @@ mod rooms;
 mod savecommand;
 mod savegame;
 mod savewrite;
+mod saving;
 mod scripting;
 mod shadow;
 mod sky;
@@ -373,7 +374,11 @@ fn main() -> AppExit {
         #[cfg(feature = "remote")]
         remote::ParagonRemotePlugin,
     ))
-    .add_plugins((model_lod::ModelLodPlugin, vignette::VignettePlugin))
+    .add_plugins((
+        model_lod::ModelLodPlugin,
+        vignette::VignettePlugin,
+        saving::SavingPlugin,
+    ))
     .add_plugins((
         hud::HudPlugin,
         gamma::GammaPlugin,
@@ -491,6 +496,8 @@ fn main() -> AppExit {
                     "abilities",
                     "itemexamine",
                     "popuplayer",
+                    // The Saving scene, layer 8 over the popups' 7 (GUI.md's scene table).
+                    "savescreen",
                 ]
                 .map(str::to_owned)
                 .to_vec(),

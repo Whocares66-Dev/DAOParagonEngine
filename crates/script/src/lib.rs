@@ -99,7 +99,7 @@ pub use functions::{Functions, arity_of};
 pub use game::{Data, ObjectTemplate};
 pub use interface::{
     GUI_OPENED, Interface, Popup, QUICKBARS, QUICKSLOTS, QuickSlot, Quickbar, SoundRequest, gui_closed, gui_opened,
-    quickslot_usable, set_quickslot,
+    may_autosave, quickslot_usable, set_quickslot,
 };
 pub use item_props::landed_blow;
 pub use items::{

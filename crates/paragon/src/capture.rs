@@ -751,6 +751,12 @@ pub fn save_game(world: &mut bevy::ecs::world::World, name: &str) -> Result<Path
     write_named(&save, name)
 }
 
+/// The running game saved under `name` whatever the mode (an autosave: [`capture_any`]); its path.
+pub fn save_game_any(world: &mut bevy::ecs::world::World, name: &str) -> Result<PathBuf, String> {
+    let (save, _) = capture_any(world)?;
+    write_named(&save, name)
+}
+
 fn write_named(save: &Save, name: &str) -> Result<PathBuf, String> {
     let path = save_file(name);
     write(save, &path)?;
@@ -766,6 +772,12 @@ pub const AUTOSAVE_SLOTS: u32 = 4;
 /// [`save_file`] cleans it).
 pub fn autosave_name(character: &str, n: u32) -> String {
     format!("autosave_{character}_{n}")
+}
+
+/// The name of a character's quicksave among Paragon's own saves: `quicksave_<character>_1`, the engine's one slot
+/// `Characters\<char>\Saves\QuickSave_1` (the proxy's +0x8C must be 1, 0x006D1C60).
+pub fn quicksave_name(character: &str) -> String {
+    format!("quicksave_{character}_1")
 }
 
 /// The slot a character's next autosave takes, as the proxy computes it (0x006D1C60 → 0x006D15D0 → 0x006D1160 →
@@ -788,9 +800,10 @@ pub fn autosave_slot(character: &str, file: impl Fn(&str) -> PathBuf) -> u32 {
 /// engine sends the save proxy a SaveGameMessage of slot -1 (the proxy chooses) and kind 1, an autosave with no name. The
 /// mode controller's check (0x006CB740) is made as the script asks (`paragon_script::interface::may_autosave`: refused
 /// only around loading), and the proxy's +0x5C (GM_DEAD's) does not gate it. The slot is the character's first free of
-/// four, else its oldest ([`autosave_slot`]), loaded with `paragon:<name>`. The option is read from the game's ini when
-/// asked for. Beside it go the sidecar the load list reads (`gui_saves::write_meta`, with no name: the engine's autosave
-/// has none, so the list shows `Auto-save (<n>) - <area>`) and the frame's picture.
+/// four, else its oldest ([`autosave_slot`]), chosen as the message is handled, loaded with `paragon:<name>`. The option
+/// is read from the game's ini when asked for. The save itself is the loading mode's, under the Saving scene (saving.rs);
+/// beside it go the sidecar the load list reads (`gui_saves::write_meta`, with no name: the engine's autosave has none,
+/// so the list shows `Auto-save (<n>) - <area>`) and the picture.
 pub fn autosave(world: &mut bevy::ecs::world::World) {
     let asked = world
         .get_resource_mut::<crate::scripting::ScriptWorld>()
@@ -805,16 +818,15 @@ pub fn autosave(world: &mut bevy::ecs::world::World) {
             .unwrap_or_default()
     };
     let name = autosave_name(&character, autosave_slot(&character, save_file));
-    match capture_any(world).and_then(|(save, _)| write_named(&save, &name)) {
-        Ok(path) => {
-            #[cfg(feature = "gui")]
-            {
-                crate::gui_saves::write_meta(world, &name, String::new());
-                crate::gui_saves::take_picture(world, &name);
-            }
-            bevy::log::info!("autosave: {}", path.display());
-        }
-        Err(e) => bevy::log::info!("autosave failed: {e}"),
+    if world.get_resource::<crate::saving::Saving>().is_some() {
+        crate::saving::ask(
+            world,
+            crate::saving::SaveAsk {
+                kind: 1,
+                file: name,
+                name: String::new(),
+            },
+        );
     }
 }
 

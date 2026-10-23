@@ -189,6 +189,11 @@ fn load(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
 /// does not exist; else the next `Slot_<n>`), named `name` on the load screen. Never over a slot that exists. The
 /// result lists what the writer could not write and the ids it holds twice.
 fn save(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    // As the game saves, in the loading mode under the Saving scene (saving.rs): `quick` as the quicksave key does.
+    if param(&params, "kind").and_then(Value::as_str) == Some("quick") {
+        crate::saving::quicksave(world);
+        return Ok(json!({ "asked": "quick", "busy": world.resource::<crate::saving::Saving>().busy() }));
+    }
     let name = param(&params, "name")
         .and_then(Value::as_str)
         .ok_or_else(|| bad("save wants a name"))?

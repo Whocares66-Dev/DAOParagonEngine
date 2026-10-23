@@ -577,6 +577,12 @@ pub struct Tree {
     pub loading_map: bool,
     pub loading_outro: bool,
     pub loading_closed: bool,
+    /// The Saving scene (saving.rs): up, playing its Outro (the save's mode left), its movie has closed it (it set
+    /// `_root.WaitingToBeStopped`), and the movie sent its key frame (`SaveLoad.SaveKeyFrame`).
+    pub saving_up: bool,
+    pub saving_outro: bool,
+    pub saving_closed: bool,
+    pub saving_key_frame: bool,
     pub conversation: Option<ConversationView>,
     /// `Cutscene.SubtitleText`: what a script's cutscene says now.
     pub subtitle: String,

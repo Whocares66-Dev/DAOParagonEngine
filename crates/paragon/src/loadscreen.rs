@@ -171,7 +171,8 @@ fn run(
     mut last_sent: Local<bool>,
 ) {
     let mode = script.0.interface.game_mode;
-    let loading = mode == crate::savegame::GM_LOADING;
+    // A save's loading mode (kind 3) shows the Saving scene, not this one (saving.rs).
+    let loading = mode == crate::savegame::GM_LOADING && script.0.interface.loading_kind != 3;
     // Begun: the load mode is entered (a saved game, a transition), or the module's first area of a new game is made.
     if (loading && *last_mode != crate::savegame::GM_LOADING) || (module.sent && !*last_sent && !module.from_save) {
         screen.pending = true;
