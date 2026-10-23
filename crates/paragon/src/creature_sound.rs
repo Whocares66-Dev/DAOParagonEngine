@@ -50,14 +50,34 @@ pub enum ProjectilePhase {
     /// Launched from `from` toward `to` (the game's space), arriving after `seconds`.
     Launched { from: Vec3, to: Vec3, seconds: f32 },
     /// Arrived at the target; `hit` when it struck it (a missed arrow flies past it and its impact is not the target's;
-    /// a blocked one stops short). `stuck` is where it stopped in a wall or an object before the target (the arrow's sweep,
-    /// 0x007E8C10; arrows.rs draws it there). The surface's own sound at a wall's stop (0x007E67F0, by SoundMatType) is not
-    /// played yet.
-    Arrived {
-        hit: bool,
-        #[allow(dead_code)] // for the wall's impact sound, not played yet
-        stuck: Option<paragon_script::ArrowStop>,
-    },
+    /// a blocked one stops short).
+    Arrived { hit: bool },
+    /// Stopped by a wall at `at` (the arrow's sweep, 0x007E8C10, at its static hit 0x007E8CCE), whose surface is a row of
+    /// `sound_geometry_mat_types`: the sweep plays the surface's impact there and then (0x007E67F0, see [`wall_impact`]).
+    Wall { at: Vec3, surface: i32 },
+}
+
+/// The impact a projectile makes on a wall (0x007E67F0 → 0x005BCAB0): the row is the projectile's prj_base `SoundMatType`
+/// (none when its cell cannot be read), the column the surface's `sound_geometry_mat_types` `Label` (none when the row
+/// cannot be read; an empty label or "INVALID" is "Unknown"), trimmed of spaces and tabs (0x00ADEE0C), found in
+/// `sound_weapon_hits` by name (the GDA's column hash ignores case: "Hollow_wood" is "Hollow_Wood"). The event is played
+/// at the hit point (`ScriptBackend::ForScript_PlaySound` 0x005BC7F0 with the hit record, whose first vector is the point).
+fn wall_impact(install: &Index, material: Option<i32>, surface: i32) -> Option<String> {
+    let material = material.filter(|m| *m >= 0)?;
+    let label = match install
+        .table_cell("sound_geometry_mat_types.gda", surface, "Label")
+        .ok()?
+    {
+        daolib_sys::Cell::Text(t) => t,
+        _ => return None,
+    };
+    let label = label.trim_matches([' ', '\t']);
+    let column = if label.is_empty() || label == "INVALID" {
+        "Unknown"
+    } else {
+        label
+    };
+    cell_text(install, "sound_weapon_hits.gda", material, column)
 }
 
 /// A clip's sound events (`<stem>.evt`) put into the Bevy clip.
@@ -531,7 +551,18 @@ fn projectile_sounds(
                     voices,
                 });
             }
-            ProjectilePhase::Arrived { hit, .. } => {
+            ProjectilePhase::Wall { at, surface } => {
+                let material = install
+                    .worksheet_cell(PROJECTILES, ev.row, "SoundMatType")
+                    .ok()
+                    .and_then(|c| c.number())
+                    .map(|v| v as i32);
+                match wall_impact(install, material, surface) {
+                    Some(p) => play_event(&mut mixer, &listener, &p, at, true, &[], "projectile on a wall"),
+                    None => debug!("sound: projectile {} on surface {surface} has no impact event", ev.row),
+                }
+            }
+            ProjectilePhase::Arrived { hit } => {
                 let found = flights
                     .0
                     .iter()
@@ -630,5 +661,17 @@ mod tests {
         );
         // The click of the button row.
         assert!(text("sound_gui.gda", 1, "Click").is_some_and(|p| p.starts_with("glo_gui/gui/")));
+        // An arrow (prj_base SoundMatType 21) on a wall: surface 5 is Stone, 12 "Hollow_wood" (the column "Hollow_Wood"),
+        // a row past the table none; no SoundMatType none.
+        assert_eq!(
+            wall_impact(&install, Some(21), 5).as_deref(),
+            Some("glo_fly_wep/weapon_impacts/arrow/impact_materials/metal")
+        );
+        assert_eq!(
+            wall_impact(&install, Some(21), 12).as_deref(),
+            Some("glo_fly_wep/weapon_impacts/arrow/impact_materials/wood")
+        );
+        assert_eq!(wall_impact(&install, Some(21), 99), None);
+        assert_eq!(wall_impact(&install, None, 5), None);
     }
 }

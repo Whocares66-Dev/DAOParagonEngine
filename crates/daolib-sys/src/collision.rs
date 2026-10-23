@@ -16,6 +16,9 @@ pub struct Hit {
     pub room: Option<i32>,
     /// The unit normal of the triangle met, on its upper side (z >= 0).
     pub normal: [f32; 3],
+    /// The surface's sound (a `sound_geometry_mat_types` row): the fourth word of the level's actor record met, which the
+    /// engine reads at 0x0081C4F0 for a ray's hit (DAOLib dev/COLLISION.md's actor record); 0 for no record and placeables.
+    pub sound: i32,
 }
 
 impl From<ffi::dl_collision_hit> for Hit {
@@ -27,6 +30,7 @@ impl From<ffi::dl_collision_hit> for Hit {
             prop: u32::try_from(h.prop).ok(),
             room: (h.room != -1).then_some(h.room),
             normal: h.normal,
+            sound: h.sound,
         }
     }
 }

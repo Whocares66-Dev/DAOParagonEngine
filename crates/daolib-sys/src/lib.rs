@@ -938,6 +938,7 @@ pub mod ffi {
         pub prop: i32,
         pub room: i32,
         pub normal: [f32; 3],
+        pub sound: i32,
     }
 
     #[repr(C)]

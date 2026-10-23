@@ -67,6 +67,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace core = dao::core;
@@ -481,23 +482,25 @@ void CapsuleTriangles(std::vector<Tri> &out, float radius, float half)
         }
 }
 
-// A set of triangles in trees, one for each distinct (bits0, room): the room is the id of the .opf's actor record
-// that the shape's actor points at (-1 for a placeable's shapes and an actor without a record).
+// A set of triangles in trees, one for each distinct (bits0, room, sound): the room and the sound are the .opf's actor
+// record's that the shape's actor points at (-1 and 0 for a placeable's shapes and an actor without a record).
 struct MaskedTrees
 {
-    using Key = std::pair<std::uint32_t, std::int32_t>;
+    using Key = std::tuple<std::uint32_t, std::int32_t, std::int32_t>;
     std::map<Key, std::vector<Tri>> pending;
     struct Entry
     {
         std::uint32_t bits0;
         std::int32_t room;
+        std::int32_t sound;
         std::shared_ptr<const core::TriangleTree> tree;
     };
     std::vector<Entry> trees;
 
-    void Add(std::uint32_t bits0, std::int32_t room, const std::vector<Tri> &local, const Pose &pose)
+    void Add(std::uint32_t bits0, std::int32_t room, std::int32_t sound, const std::vector<Tri> &local,
+             const Pose &pose)
     {
-        auto &to = pending[{bits0, room}];
+        auto &to = pending[{bits0, room, sound}];
         for (const auto &t : local)
             to.push_back({core::collision::Apply(pose, t.a), core::collision::Apply(pose, t.b),
                           core::collision::Apply(pose, t.c)});
@@ -507,7 +510,8 @@ struct MaskedTrees
     {
         for (auto &[key, tris] : pending)
             if (!tris.empty())
-                trees.push_back({key.first, key.second, std::make_shared<const core::TriangleTree>(tris)});
+                trees.push_back({std::get<0>(key), std::get<1>(key), std::get<2>(key),
+                                 std::make_shared<const core::TriangleTree>(tris)});
         pending.clear();
     }
 };
@@ -576,7 +580,7 @@ bool NearestHit(const dl_collision &c, const core::Point &from, const core::Poin
     bool found = false;
     float best = most;
     auto tryTrees = [&](const MaskedTrees &set, int32_t prop) {
-        for (const auto &[bits0, room, tree] : set.trees)
+        for (const auto &[bits0, room, sound, tree] : set.trees)
         {
             if (!core::collision::Meets(bits0, mask))
                 continue;
@@ -586,6 +590,7 @@ bool NearestHit(const dl_collision &c, const core::Point &from, const core::Poin
                 hit.distance = h->distance;
                 hit.bits0 = bits0;
                 hit.room = room;
+                hit.sound = sound;
                 hit.prop = prop;
                 hit.point[0] = from[0] + dir[0] * h->distance;
                 hit.point[1] = from[1] + dir[1] * h->distance;
@@ -4994,7 +4999,12 @@ extern "C"
                     if (local.empty())
                         continue;
                     c->triangles += local.size();
-                    c->level.Add(shape.groupsMask[0], actor.room, local, pose);
+                    // The actor record's fourth word, the surface's sound row (0x0081C4F0 reads the record's +0xC).
+                    const std::int32_t sound =
+                        actor.record >= 0 && static_cast<size_t>(actor.record) < physics->actorRecords.size()
+                            ? physics->actorRecords[static_cast<size_t>(actor.record)].sound
+                            : 0;
+                    c->level.Add(shape.groupsMask[0], actor.room, sound, local, pose);
                     if (shape.kind != core::collision::Kind::Mesh)
                         c->solids.push_back(
                             {shape.groupsMask[0], shape.kind, shape.dimensions, shape.radius, shape.height, pose});
@@ -5068,7 +5078,7 @@ extern "C"
                 if (local.empty())
                     continue;
                 const auto pose = core::collision::Compose(placed, PoseOf(shape.rotation, shape.position));
-                prop.trees.Add(shape.mask, -1, local, pose);
+                prop.trees.Add(shape.mask, -1, 0, local, pose);
                 if (shape.kind != core::collision::Kind::Mesh)
                     prop.solids.push_back({shape.mask, shape.kind, shape.dimensions, shape.radius, shape.height, pose});
                 c->triangles += local.size();

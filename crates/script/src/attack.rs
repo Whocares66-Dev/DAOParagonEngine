@@ -52,19 +52,24 @@ pub const RESULT_BLOCKED: i32 = 5;
 pub const ARROW_MASK: u32 = 0x1024;
 
 /// What an arrow's ray met under [`ARROW_MASK`], as the classifier (0x00648B70) splits it: a wall (static geometry), or an
-/// object (a placeable shape with an actor id).
+/// object (a placeable shape with an actor id). A wall's `surface` is the row of `sound_geometry_mat_types` whose impact the
+/// sweep plays there (0x007E67F0, from 0x007E8CCE): the hit record's +0x28, which the world's ray (0x00648C60) copies from
+/// 0x0081C4F0 (the level actor record's fourth word); none when the shape's mask has 0x1000 (the record's +0x24, the
+/// shape's groups mask), which plays nothing.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Struck {
-    Wall,
+    Wall { surface: Option<i32> },
     Object(u32),
 }
 
 /// Where an arrow stopped, the game's coordinates, and what it stuck in: the host draws it there for `ImpactTimeout` (3 s).
-/// `object` is none for a wall: the engine's wall hit writes no id (a defect, see [`block_arrow`]).
+/// `object` is none for a wall: the engine's wall hit writes no id (a defect, see [`block_arrow`]). `surface` is the wall's
+/// sound row when it plays one ([`Struck::Wall`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ArrowStop {
     pub point: [f32; 3],
     pub object: Option<u32>,
+    pub surface: Option<i32>,
 }
 
 /// The seam for shields: whether a thing the ray met stops the arrow. The engine's rule (0x007E8CF9, 0x007E8D01): a wall
@@ -75,7 +80,7 @@ pub struct ArrowStop {
 /// Whatever the answer is, it lands here (the aim point) and in the host's classification of what the ray met.
 pub fn arrow_stopped_by(struck: Struck, shooter: u32, target: u32) -> bool {
     match struck {
-        Struck::Wall => true,
+        Struck::Wall { .. } => true,
         Struck::Object(id) => id != target && id != shooter,
     }
 }
@@ -153,8 +158,12 @@ impl Arrow {
                 Some(ArrowStop {
                     point,
                     object: match struck {
-                        Struck::Wall => None,
+                        Struck::Wall { .. } => None,
                         Struck::Object(id) => Some(id),
+                    },
+                    surface: match struck {
+                        Struck::Wall { surface } => surface,
+                        Struck::Object(_) => None,
                     },
                 }),
                 false,
@@ -949,9 +958,10 @@ mod tests {
         arrow.flown = 2.0;
         let (stop, _) = arrow.step([10.0, 0.0, 0.0], 5.0, arrow_sweep_skip(0.4), 1, 2, |_, _, mask| {
             assert_eq!(mask, 0x1024);
-            Some(([3.0, 0.0, 0.0], Struck::Wall))
+            Some(([3.0, 0.0, 0.0], Struck::Wall { surface: Some(5) }))
         });
-        assert_eq!(stop.unwrap().object, None);
+        // A wall writes no object; its surface's sound row rides the stop (0x007E67F0 plays it there).
+        assert_eq!((stop.unwrap().object, stop.unwrap().surface), (None, Some(5)));
         assert_eq!(arrow.at, [3.0, 0.0, 0.0]);
         let mut hit = swing_of(1);
         block_arrow(&mut hit);
@@ -981,7 +991,7 @@ mod tests {
         let (stop, _) = arrow.step([10.0, 0.0, 0.0], 1.0, 1.6, 1, 2, |_, _, _| {
             Some(([0.5; 3], Struck::Object(9)))
         });
-        assert_eq!(stop.unwrap().object, Some(9));
+        assert_eq!((stop.unwrap().object, stop.unwrap().surface), (Some(9), None));
         // Under the skip nothing is swept at all (the ray is never asked), and the distance flown grows.
         let mut arrow = Arrow::new([0.0; 3], 60.0);
         let (stop, arrived) = arrow.step([1.0, 0.0, 0.0], 5.0, 1.6, 1, 2, |_, _, _| panic!("swept"));
@@ -1018,7 +1028,9 @@ mod tests {
         // A wall behind the target stops it; the swing is not made BLOCKED by it (the host leaves a miss alone: result 3 stays).
         let mut arrow = Arrow::new(p, 60.0);
         arrow.flown = 5.0;
-        let (stop, _) = arrow.step(dest, 60.0, 1.6, 1, 2, |_, _, _| Some(([20.0, 0.0, 1.0], Struck::Wall)));
+        let (stop, _) = arrow.step(dest, 60.0, 1.6, 1, 2, |_, _, _| {
+            Some(([20.0, 0.0, 1.0], Struck::Wall { surface: Some(5) }))
+        });
         assert!(stop.is_some());
         let mut miss = swing_of(RESULT_MISS);
         // block_arrow is not applied to a miss by the host; and if it were, a miss stays a miss.

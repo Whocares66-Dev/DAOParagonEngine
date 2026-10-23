@@ -272,7 +272,9 @@ impl Ground {
     }
 
     /// An arrow's static ray (0x007E8C10): the closest shape under `mask` between two points, classified as the engine's
-    /// 0x00648B70 does: a placeable shape (bit 0x4, with its owner's id) is an object, any other a wall.
+    /// 0x00648B70 does: a placeable shape (bit 0x4, with its owner's id) is an object, any other a wall. A wall's surface is
+    /// the level actor record's sound (0x0081C4F0), none for a shape whose mask has 0x1000 (0x007E67F0 plays nothing there).
+    /// A placeable's wall shape takes its owner object's +0x2F0 (0x005429C0), which is not read: `inferred` Unknown (0).
     pub fn arrow_ray(&self, from: [f32; 3], to: [f32; 3], mask: u32) -> Option<([f32; 3], paragon_script::Struck)> {
         let hit = self.first_cast(from, to, mask)?;
         let owner = hit.prop.filter(|_| hit.bits0 & 0x4 != 0).and_then(|p| {
@@ -282,9 +284,10 @@ impl Ground {
                 .ok()
                 .and_then(|o| o.get(&p).map(|(owner, _)| *owner))
         });
+        let surface = (hit.bits0 & 0x1000 == 0).then_some(hit.sound);
         Some((
             hit.point,
-            owner.map_or(paragon_script::Struck::Wall, paragon_script::Struck::Object),
+            owner.map_or(paragon_script::Struck::Wall { surface }, paragon_script::Struck::Object),
         ))
     }
 

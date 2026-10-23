@@ -4253,6 +4253,18 @@ impl Attacking<'_> {
                 }
                 if let Some(stop) = stop {
                     shot.stuck = Some(stop);
+                    // A wall's surface sounds at the static hit, before the arrival (0x007E8CCE calls 0x007E67F0).
+                    if let Some(surface) = stop.surface {
+                        self.shots.push(crate::creature_sound::ProjectileSound {
+                            shooter: object,
+                            target,
+                            row: shot.row,
+                            phase: crate::creature_sound::ProjectilePhase::Wall {
+                                at: Vec3::from_array(stop.point),
+                                surface,
+                            },
+                        });
+                    }
                     // A miss stays a miss (only a non-3 becomes 5); a wall behind it is struck all the same.
                     if shot.miss.is_none() {
                         paragon_script::block_arrow(&mut s.swing);
@@ -4276,7 +4288,6 @@ impl Attacking<'_> {
                 let blow = s.impacts[i]
                     .hand
                     .map_or_else(|| s.swing.clone(), |h| s.swing.of_hand(h));
-                let stuck = s.shot.as_ref().and_then(|shot| shot.stuck);
                 if let Some(shot) = s.shot.as_ref() {
                     // The arrow's impact is the target's when it struck it (0x007E90B0; a miss flies past, a block stops short).
                     let hit = blow.hands.first().is_some_and(|h| !matches!(h.result, 0 | 3 | 5 | 8));
@@ -4284,7 +4295,7 @@ impl Attacking<'_> {
                         shooter: object,
                         target,
                         row: shot.row,
-                        phase: crate::creature_sound::ProjectilePhase::Arrived { hit, stuck },
+                        phase: crate::creature_sound::ProjectilePhase::Arrived { hit },
                     });
                 }
                 paragon_script::attack_impact(&mut self.world.0, object, target, &blow);
@@ -5664,7 +5675,7 @@ fn use_abilities(
                 shooter: p.caster,
                 target: p.target,
                 row: p.row,
-                phase: crate::creature_sound::ProjectilePhase::Arrived { hit: true, stuck: None },
+                phase: crate::creature_sound::ProjectilePhase::Arrived { hit: true },
             });
             if !drawn_as_model {
                 at.scale = Vec3::ZERO;
