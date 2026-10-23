@@ -39,6 +39,8 @@ mod ground;
 #[cfg(feature = "gui")]
 mod gui;
 #[cfg(feature = "gui")]
+mod gui_abilities;
+#[cfg(feature = "gui")]
 mod gui_appearance;
 #[cfg(feature = "gui")]
 mod gui_approval;
@@ -484,6 +486,7 @@ fn main() -> AppExit {
                     "chanters",
                     "tactics",
                     "crafting",
+                    "abilities",
                     "popuplayer",
                 ]
                 .map(str::to_owned)

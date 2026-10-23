@@ -418,6 +418,7 @@ fn screen_open(name: &str, tree: &Tree) -> bool {
         "chanters" => tree.front_end == 2 && tree.screen == Screen::Chanters,
         "tactics" => tree.front_end == 2 && tree.screen == Screen::Tactics,
         "crafting" => tree.front_end == 2 && tree.screen == Screen::Crafting,
+        "abilities" => tree.front_end == 2 && tree.abilities_up(),
         // Pushed over the start menu by the pregame mode's enter or the menu's Credits (gui_credits.rs).
         "credits" => tree.front_end == 0 && tree.up(Screen::Credits),
         // GameModeDead's scene, up while the mode lasts.
@@ -514,6 +515,7 @@ fn scenes_up(tree: &Tree) -> Vec<(i32, bool)> {
         Screen::PartyPicker => 27,
         Screen::Store => 32,
         Screen::LevelUp => 46,
+        Screen::Skills | Screen::SpellsTalents => crate::gui_abilities::scene_id(s),
     };
     let mut up: Vec<(i32, bool)> = std::iter::once(tree.screen)
         .chain(tree.pushed.iter().copied())
@@ -592,6 +594,9 @@ struct Movie {
     outro_played: bool,
     /// Where the pointer was when the movie was made, until it moves: the movie is not told of it before.
     pointer_held: Option<(f64, f64)>,
+    /// The screen the movie was made for, where two scenes share it (the skills' and the spells', `abilities`): the other's
+    /// show closes it and makes it again, as the engine's full-screen switch pops the one and shows the other.
+    shown_for: Screen,
 }
 
 /// Movies that are always up over the game: the wheel and the keys are the game's while only these are shown, the front
@@ -671,6 +676,7 @@ fn spawn_nodes(
             art_hidden: false,
             picture_bound: false,
             outro_played: false,
+            shown_for: Screen::None,
             pointer_held: None,
         });
     }
@@ -1649,19 +1655,19 @@ impl Host for Hook {
                 let parts: Vec<&str> = path.split('.').collect();
                 debug!("gui: GetAbilityAttributes {path}");
                 match parts.as_slice() {
-                    ["CharGenCreature", "Stats", list, n] => {
-                        tree.chain(list, n.parse().unwrap_or(usize::MAX))
-                            .map_or(ExternalValue::Undefined, |c| {
-                                ExternalValue::List(vec![
-                                    ExternalValue::Number(f64::from(c.entry.id)),
-                                    ExternalValue::Number(f64::from(c.entry.use_type)),
-                                    ExternalValue::String(c.entry.icon.clone()),
-                                    ExternalValue::Number(f64::from(c.entry.gui_type)),
-                                    ExternalValue::Number(f64::from(c.entry.prereq)),
-                                    ExternalValue::Number(f64::from(c.entry.state)),
-                                ])
-                            })
-                    }
+                    // The level-up's lists, and the skills' and the spells' (under the creature selected, gui_abilities.rs).
+                    ["CharGenCreature", "Stats", list, n] | ["GUI", "SelectedChar", "Stats", list, n] => tree
+                        .chain(list, n.parse().unwrap_or(usize::MAX))
+                        .map_or(ExternalValue::Undefined, |c| {
+                            ExternalValue::List(vec![
+                                ExternalValue::Number(f64::from(c.entry.id)),
+                                ExternalValue::Number(f64::from(c.entry.use_type)),
+                                ExternalValue::String(c.entry.icon.clone()),
+                                ExternalValue::Number(f64::from(c.entry.gui_type)),
+                                ExternalValue::Number(f64::from(c.entry.prereq)),
+                                ExternalValue::Number(f64::from(c.entry.state)),
+                            ])
+                        }),
                     _ => ExternalValue::Undefined,
                 }
             }
@@ -1721,6 +1727,7 @@ fn screen_of(movie: &str) -> Screen {
         Screen::Tactics,
         Screen::Crafting,
         Screen::Credits,
+        Screen::Skills,
     ]
     .into_iter()
     .find(|s| s.movie() == movie)
@@ -1885,7 +1892,12 @@ fn drive(
             }
         }
         // A screen the engine has closed is gone: its player is dropped, and made again when it is opened.
-        if !screen_open(&movie.name, &tree.0.lock().unwrap()) {
+        let (open, screen_now) = {
+            let t = tree.0.lock().unwrap();
+            (screen_open(&movie.name, &t), t.screen)
+        };
+        let switched = movie.name == "abilities" && movie.started && movie.shown_for != screen_now;
+        if !open || switched {
             if movie.gui.is_some() || movie.started {
                 movie.gui = None;
                 movie.started = false;
@@ -1898,8 +1910,11 @@ fn drive(
                 movie.outro_played = false;
                 shared.0.frames.lock().unwrap()[i] = None;
             }
-            continue;
+            if !switched {
+                continue;
+            }
         }
+        movie.shown_for = screen_now;
         if movie.gui.is_none() && !movie.started {
             let Some(device) = device.clone() else { return };
             let index = install.0.clone();
@@ -2077,7 +2092,15 @@ fn drive(
         // scene: here the book's movie is loaded into the inventory's own, under everything, so the blend finds it.
         if matches!(
             movie.name.as_str(),
-            "inventory" | "characterrecord" | "levelup" | "journal" | "map" | "worldmap" | "store" | "crafting"
+            "inventory"
+                | "characterrecord"
+                | "levelup"
+                | "journal"
+                | "map"
+                | "worldmap"
+                | "store"
+                | "crafting"
+                | "abilities"
         ) {
             if movie.book.is_none() {
                 movie.book = Some(movie.elapsed);
@@ -2658,7 +2681,8 @@ fn screen_message(
         // `ToggleFullScreenGUI <scene>`: hides the scene if it is the one up, else shows it (any other full-screen
         // GUI is hidden first).
         "ToggleFullScreenGUI" | "ToggleFullScreenGUIMessage" | "SetFullScreenGUIMessage" | "SetFullScreenGUI" => {
-            let mut tree = tree.0.lock().unwrap();
+            let shared = tree;
+            let mut tree = shared.0.lock().unwrap();
             // Not in a conversation or a cutscene (the key is not bound there, and the navbar is not shown).
             if matches!(tree.game_mode, 4 | 5) || tree.front_end != 2 {
                 return true;
@@ -2676,6 +2700,12 @@ fn screen_message(
                     tree.closing = false;
                     tree.finished = false;
                     world.0.interface.open_container = None;
+                    // The skills' and the spells' list is there before the movie's first read of it.
+                    let selected = tree.members.get(tree.selected).map(|m| m.id);
+                    drop(tree);
+                    if let Some(creature) = selected {
+                        abilities_chains(shared, world, install, cache, talks, creature);
+                    }
                 }
                 None => debug!("gui: no screen {args} yet"),
             }
@@ -2792,7 +2822,10 @@ fn screen_message(
                 } else {
                     members.len() - 1
                 };
-                paragon_script::select(&mut world.0, members[(at + step) % members.len()], false);
+                let next = members[(at + step) % members.len()];
+                paragon_script::select(&mut world.0, next, false);
+                // The skills' and the spells' screen reads the new creature's list as soon as it is told of it.
+                abilities_chains(tree, world, install, cache, talks, next);
             }
         }
         "SelectedChar.EquipItem" | "SelectedChar.UnequipItem" | "SelectedChar.DropItem" => {
@@ -2908,9 +2941,43 @@ fn make_chains(
     tree.0.lock().unwrap().chains.insert(kind, views);
 }
 
+/// The skills' or the spells' list for a creature, made now where that screen is up (gui_abilities.rs).
+fn abilities_chains(
+    tree: &SharedTree,
+    world: &mut ScriptWorld,
+    install: &daolib_sys::Index,
+    cache: &mut crate::scripting::ScriptCache,
+    talks: &Talks,
+    creature: u32,
+) {
+    let kind = {
+        let t = tree.0.lock().unwrap();
+        match t.screen {
+            Screen::Skills => 3,
+            Screen::SpellsTalents => match t.members.iter().find(|m| m.id == creature) {
+                Some(m) if m.class_has_mana => 2,
+                Some(_) => 1,
+                None => return,
+            },
+            _ => return,
+        }
+    };
+    make_chains(
+        tree,
+        world,
+        install,
+        cache,
+        talks,
+        creature,
+        kind,
+        crate::gui_abilities::SPELLBOOK,
+    );
+}
+
 /// While the level-up screen is up its three lists are kept for the creature (the engine answers `FindAbilityChains` as the
 /// message is sent, before the movie's next statement reads the list, which a message taken a frame later cannot do): made again
-/// when the creature's abilities, level or attributes change.
+/// when the creature's abilities, level or attributes change. The skills' and the spells' screen likewise, for the creature
+/// selected, in the book's mode (gui_abilities.rs).
 #[allow(clippy::too_many_arguments)]
 fn levelup_chains(
     tree: Res<SharedTree>,
@@ -2920,13 +2987,18 @@ fn levelup_chains(
     talks: Res<Talks>,
     mut last: Local<Option<(u32, u64)>>,
 ) {
-    let creature = {
+    let (creature, mode, kinds) = {
         let tree = tree.0.lock().unwrap();
-        if tree.screen != Screen::LevelUp {
+        if tree.screen == Screen::LevelUp {
+            (tree.levelup, 2, vec![1, 2, 3])
+        } else if let Some(kind) = crate::gui_abilities::kind(&tree)
+            && let Some(m) = tree.members.get(tree.selected)
+        {
+            (m.id, crate::gui_abilities::SPELLBOOK, vec![kind])
+        } else {
             *last = None;
             return;
         }
-        tree.levelup
     };
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -2943,13 +3015,15 @@ fn levelup_chains(
             .to_bits()
             .hash(&mut h);
     }
+    mode.hash(&mut h);
+    kinds.hash(&mut h);
     let now = (creature, h.finish());
     if *last == Some(now) {
         return;
     }
     *last = Some(now);
-    for kind in 1..=3 {
-        make_chains(&tree, &mut world, &install.0, &mut cache, &talks, creature, kind, 2);
+    for kind in kinds {
+        make_chains(&tree, &mut world, &install.0, &mut cache, &talks, creature, kind, mode);
     }
 }
 
@@ -3002,6 +3076,9 @@ fn screen_keys(keys: Res<ButtonInput<KeyCode>>, tree: Res<SharedTree>, messages:
         (KeyCode::KeyM, "Map"),
         // ToggleTactics, the backslash (keymap: Button_Backslash).
         (KeyCode::Backslash, "Tactics"),
+        // ToggleSkills K and ToggleSpellsTalents P (keymap.gda, DAOLib dev/GUI.md's table of bindings).
+        (KeyCode::KeyK, "Skills"),
+        (KeyCode::KeyP, "SpellsTalents"),
     ] {
         if keys.just_pressed(key) && !tree.popup && tree.screen != Screen::MainMenu && tree.pushed.is_empty() {
             out.push(format!("GUI.ToggleFullScreenGUI {scene}"));

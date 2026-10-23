@@ -74,6 +74,9 @@ pub enum Screen {
     Crafting,
     /// The credits (scene 62, 0x3E), over the start menu (gui_credits.rs).
     Credits,
+    /// The skills (scene 0xD) and the spells or talents (scene 0xA): two scenes on one movie, `abilities` (gui_abilities.rs).
+    Skills,
+    SpellsTalents,
 }
 
 impl Screen {
@@ -96,6 +99,8 @@ impl Screen {
             "Tactics" => Self::Tactics,
             "Crafting" => Self::Crafting,
             "Credits" => Self::Credits,
+            "Skills" => Self::Skills,
+            "SpellsTalents" => Self::SpellsTalents,
             _ => return None,
         })
     }
@@ -119,6 +124,8 @@ impl Screen {
             Self::Tactics => "tactics",
             Self::Crafting => "crafting",
             Self::Credits => "credits",
+            // GUISkills' and GUISpellsTalents' show (0x0072FBB0, 0x0072FF10) give the scene the file `abilities` there.
+            Self::Skills | Self::SpellsTalents => "abilities",
         }
     }
 
@@ -141,6 +148,7 @@ impl Screen {
             Self::Tactics => "Tactics",
             Self::Crafting => "Crafting",
             Self::Credits => "Credits",
+            Self::Skills | Self::SpellsTalents => "AbilityScene",
         }
     }
 
@@ -157,6 +165,8 @@ impl Screen {
                 | Self::Store
                 | Self::Tactics
                 | Self::Crafting
+                | Self::Skills
+                | Self::SpellsTalents
         )
     }
 }
@@ -236,7 +246,7 @@ pub struct ChainView {
 
 impl ChainView {
     /// A path below the member: `AbilityTemplate.*`, `DisplayState`.
-    fn field(&self, rest: &[&str]) -> Option<String> {
+    pub(crate) fn field(&self, rest: &[&str]) -> Option<String> {
         let column = |name: &str| self.columns.get(name).copied().map(number);
         match rest {
             ["AbilityTemplate", "Name"] => Some(self.name.clone()),
@@ -704,6 +714,11 @@ impl Tree {
         self.pushed.last().copied().unwrap_or(self.screen)
     }
 
+    /// Whether the skills' or the spells' screen is up (the `abilities` movie).
+    pub fn abilities_up(&self) -> bool {
+        matches!(self.screen, Screen::Skills | Screen::SpellsTalents)
+    }
+
     /// Whether any full-screen screen is up (not the loot panel's container).
     pub fn any_screen(&self) -> bool {
         self.screen != Screen::None || !self.pushed.is_empty()
@@ -727,6 +742,11 @@ impl Tree {
             // the engine's tutorial control (gui_tutorials.rs, #162).
             "Tutorials.TrainingStep" => return Some("0".into()),
             _ => {}
+        }
+        // The skills' and the spells' screen: which list it shows (`GUI.AbilityScene`), and the lists, under the creature
+        // selected (gui_abilities.rs).
+        if let Some(v) = crate::gui_abilities::get(self, path) {
+            return Some(v);
         }
         // The creature the level-up works on, as `CharGenCreature`.
         if self.screen == Screen::LevelUp
@@ -1396,6 +1416,9 @@ impl Tree {
             "CharGenCreature.Stats.TalentChains" => self.chains.get(&1).map_or(0, Vec::len),
             "CharGenCreature.Stats.SpellChains" => self.chains.get(&2).map_or(0, Vec::len),
             "CharGenCreature.Stats.SkillChains" => self.chains.get(&3).map_or(0, Vec::len),
+            "GUI.SelectedChar.Stats.TalentChains" if self.abilities_up() => self.chains.get(&1).map_or(0, Vec::len),
+            "GUI.SelectedChar.Stats.SpellChains" if self.abilities_up() => self.chains.get(&2).map_or(0, Vec::len),
+            "GUI.SelectedChar.Stats.SkillChains" if self.abilities_up() => self.chains.get(&3).map_or(0, Vec::len),
             "SaveLoad.SaveFileList" => self.saves.files.len(),
             "SaveLoad.HeroList" => self.saves.heroes.len(),
             "Conversation.Responses" => self.conversation.as_ref().map_or(0, |c| c.responses.len()),
