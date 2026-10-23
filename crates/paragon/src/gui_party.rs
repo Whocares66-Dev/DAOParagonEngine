@@ -83,8 +83,8 @@ fn mode_takes_picker(mode: i32) -> bool {
 
 /// ShowPartyPickerGUI's request (0x006635E0: `ShowPartyPickerMessage` to explore, whose handler 0x007183A0 only asks
 /// `SetGameMode(12, 0, 0)`; nothing else is tested), taken as the controller takes the mode ([`mode_takes_picker`]). From
-/// GameModeGUI the switch is that mode's leave first (0x007188C0): every full-screen screen popped (the GUI's slot 0x40,
-/// the byte +0x95 the enter sets being always set) and the game unpaused unless it was paused when the screens came
+/// GameModeGUI the switch is that mode's leave first (0x007188C0): every full-screen screen popped
+/// ([`crate::gui::pop_full_screens`]) and the game unpaused unless it was paused when the screens came
 /// (+0x94); then the picker's enter (0x0076CF40), which pauses nothing. The module's PARTYPICKER_INIT is run first, then
 /// the screen up over the party as it stands, in game mode 12.
 pub(crate) fn open(
@@ -103,14 +103,7 @@ pub(crate) fn open(
     }
     world.0.interface.party_picker_asked = false;
     if world.0.interface.game_mode == paragon_script::tutorials::GM_GUI {
-        let mut t = tree.0.lock().unwrap();
-        t.pushed.clear();
-        t.screen = Screen::None;
-        t.closing = false;
-        t.finished = false;
-        t.store = None;
-        t.chanters = None;
-        drop(t);
+        crate::gui::pop_full_screens(&mut tree.0.lock().unwrap());
         if !world.0.interface.gui_was_paused {
             time.unpause();
         }

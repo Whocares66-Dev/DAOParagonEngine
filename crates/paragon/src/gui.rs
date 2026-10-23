@@ -2929,18 +2929,31 @@ fn quit_asked(tree: Res<SharedTree>, mut exit: MessageWriter<AppExit>) {
     }
 }
 
+/// GameModeGUI's leave (0x007188C0) popping every full-screen screen (the GUI's slot 0x40), behind the mode's byte +0x95:
+/// the enter sets it (0x0071880C), and GameModeLoading clears it (0x006C60A8, in 0x006C6060) when the world map serves as
+/// the loading screen (loading kinds 4, 5 and 7), so a travel's map stays up (DAOLib dev/GUI.md, c9091d3).
+pub(crate) fn pop_full_screens(t: &mut Tree) {
+    t.pushed.clear();
+    t.screen = Screen::None;
+    t.closing = false;
+    t.finished = false;
+    t.store = None;
+    t.chanters = None;
+}
+
 /// A full-screen screen up runs GameModeGUI (3, #202): its coming enters the mode (`World::enter_gui_mode`, 0x007187D0,
 /// which pauses, recording whether the game was paused already) and its going leaves it for the standing base mode
 /// (`World::leave_gui_mode`, 0x007188C0: the tutorial box goes off, #200), unpausing unless the game was paused at the
-/// entry (0x007189A4). A mode that takes 3 away by itself (a conversation, a cutscene, a load) owns the pause from then on.
-/// Inferred (#169): the engine's leave pops every screen; Paragon leaves them up (the world map stays as the travel's
-/// load screen).
+/// entry (0x007189A4). A mode that takes 3 away by itself (a conversation, a cutscene, a load) is that leave too: the
+/// screens popped ([`pop_full_screens`]) and the pause let go, but for a load whose loading screen is the world map
+/// (kinds 4, 5, 7), which keeps the map up and the pause its own.
 fn screen_pause(
     tree: Res<SharedTree>,
     mut time: ResMut<Time<Virtual>>,
     mut world: ResMut<ScriptWorld>,
     mut ours: Local<bool>,
     mut was_up: Local<bool>,
+    mut entered: Local<bool>,
 ) {
     let up = {
         let tree = tree.0.lock().unwrap();
@@ -2948,21 +2961,34 @@ fn screen_pause(
         tree.front_end == 2 && tree.screen != Screen::PartyPicker && (tree.any_screen() || tree.container.is_some())
     };
     if std::mem::replace(&mut *was_up, up) == up {
-        if up && *ours && world.0.interface.game_mode != paragon_script::tutorials::GM_GUI {
+        let interface = &world.0.interface;
+        if up && *entered && interface.game_mode != paragon_script::tutorials::GM_GUI {
+            *entered = false;
+            let map_loading = interface.game_mode == 9 && matches!(interface.loading_kind, 4 | 5 | 7);
+            if !map_loading {
+                pop_full_screens(&mut tree.0.lock().unwrap());
+                if *ours && !interface.gui_was_paused {
+                    time.unpause();
+                }
+            }
             *ours = false;
         }
         return;
     }
     if up {
+        *entered = true;
         world.0.enter_gui_mode(time.is_paused());
         if !time.is_paused() {
             time.pause();
             *ours = true;
         }
-    } else if world.0.leave_gui_mode() && std::mem::take(&mut *ours) {
-        time.unpause();
     } else {
-        *ours = false;
+        *entered = false;
+        if world.0.leave_gui_mode() && std::mem::take(&mut *ours) {
+            time.unpause();
+        } else {
+            *ours = false;
+        }
     }
 }
 
