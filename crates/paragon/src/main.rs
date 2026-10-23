@@ -104,6 +104,7 @@ mod transition;
 mod trees;
 mod vfx;
 mod video;
+mod vignette;
 mod walk;
 mod walkgrid;
 mod walksmooth;
@@ -363,7 +364,7 @@ fn main() -> AppExit {
         #[cfg(feature = "remote")]
         remote::ParagonRemotePlugin,
     ))
-    .add_plugins(model_lod::ModelLodPlugin)
+    .add_plugins((model_lod::ModelLodPlugin, vignette::VignettePlugin))
     .add_plugins((
         hud::HudPlugin,
         gamma::GammaPlugin,
