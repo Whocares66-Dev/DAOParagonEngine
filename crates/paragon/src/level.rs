@@ -503,14 +503,32 @@ impl Loader<'_> {
         built
     }
 
-    /// A texture, decoded as sRGB for Bevy's own materials, or as stored for the game's shaders,
-    /// which work in gamma space.
+    /// A texture a material object names, decoded as sRGB for Bevy's own materials, or as stored for the game's
+    /// shaders, which work in gamma space. One the install has no copy of is the game's `default_missing.dds`, as
+    /// TextureManager::Load (GOG 0x00845D80, ID 22934) answers a name it does not find (0x008461AE-0x008461FB: it
+    /// loads again under "default_missing", the global 0x00C39DA0; DAOLib dev/GUI.md); a material object instance
+    /// takes its textures through it (the call at 0x004F5D30). dirtrocks.mao names ter_dirtrock_*.dds, which no
+    /// source of the install has: the game draws them so, a flat grey.
     fn image(&mut self, name: &str, srgb: bool) -> Option<Handle<Image>> {
-        let mut file = name.to_ascii_lowercase();
-        if !file.ends_with(".dds") {
-            file.push_str(".dds");
+        let file = Self::dds(name);
+        if let Some(found) = self.cache.images.get(&(file.clone(), srgb)) {
+            return found.clone();
         }
-        let key = (file, srgb);
+        if file != MISSING_TEXTURE && !self.install.has(&file) {
+            self.cache
+                .missing
+                .push(format!("{file}: no resource {file} (default_missing.dds drawn)"));
+            let fallback = self.image(MISSING_TEXTURE, srgb);
+            self.cache.images.insert((file, srgb), fallback.clone());
+            return fallback;
+        }
+        self.image_or_none(&file, srgb)
+    }
+
+    /// A texture, or none where the install has no copy of it: what Paragon names itself (a room's lightmap atlas),
+    /// whose absence it answers with its own default.
+    fn image_or_none(&mut self, name: &str, srgb: bool) -> Option<Handle<Image>> {
+        let key = (Self::dds(name), srgb);
         if let Some(found) = self.cache.images.get(&key) {
             return found.clone();
         }
@@ -531,6 +549,16 @@ impl Loader<'_> {
         let _phase = daolib_sys::profile::phase("material object");
         if let Some(found) = self.cache.objects.get(key) {
             return found.clone();
+        }
+        // A name the install has no .mao of is drawn as the game's Default_Miss01.mao (MISSING_OBJECT): the windmill
+        // lak109d's fvi_brickwall2.
+        if key != MISSING_OBJECT && !self.install.has(&format!("{key}.mao")) {
+            self.cache
+                .missing
+                .push(format!("{key}.mao: no resource {key}.mao ({MISSING_OBJECT}.mao drawn)"));
+            let fallback = self.object(MISSING_OBJECT);
+            self.cache.objects.insert(key.to_owned(), fallback.clone());
+            return fallback;
         }
         let bytes = self.install.read(&format!("{key}.mao"));
         let parsed = bytes
@@ -686,8 +714,7 @@ impl Loader<'_> {
         if let Some(found) = self.cache.normal_maps.get(&file) {
             return found.clone();
         }
-        let made = self.convertible(&file).then(|| {
-            let from = file.clone();
+        let made = self.present(&file).map(|from| {
             self.later(1, move |install| {
                 let _phase = daolib_sys::profile::phase("converted normal map (pool)");
                 let bytes = install.read(&from).map_err(|e| e.to_string())?;
@@ -705,8 +732,7 @@ impl Loader<'_> {
         if let Some(found) = self.cache.speculars.get(&file) {
             return found.clone();
         }
-        let made = self.convertible(&file).then(|| {
-            let from = file.clone();
+        let made = self.present(&file).map(|from| {
             let mut pair = self.later(2, move |install| {
                 let _phase = daolib_sys::profile::phase("converted specular mask (pool)");
                 let bytes = install.read(&from).map_err(|e| e.to_string())?;
@@ -730,13 +756,16 @@ impl Loader<'_> {
         file
     }
 
-    /// Whether the install has a copy of a file to convert; if not it is missing, as a read that failed was.
-    fn convertible(&mut self, file: &str) -> bool {
-        let has = self.install.has(file);
-        if !has {
-            self.cache.missing.push(format!("{file}: no resource {file}"));
+    /// The texture to convert for a name a material object gives: itself, or where the install has no copy of it
+    /// the game's `default_missing.dds`, as [`Self::image`] takes it.
+    fn present(&mut self, file: &str) -> Option<String> {
+        if self.install.has(file) {
+            return Some(file.to_owned());
         }
-        has
+        self.cache
+            .missing
+            .push(format!("{file}: no resource {file} (default_missing.dds drawn)"));
+        self.install.has(MISSING_TEXTURE).then(|| MISSING_TEXTURE.to_owned())
     }
 
     /// The enhanced path's material: Bevy's StandardMaterial over the game's diffuse texture, its
@@ -832,7 +861,7 @@ impl Loader<'_> {
         let lightmap = if atlas.is_empty() {
             None
         } else {
-            self.image(&atlas, false)
+            self.image_or_none(&atlas, false)
         }
         .unwrap_or_else(|| self.defaults.black.clone());
 
@@ -1404,7 +1433,7 @@ impl Loader<'_> {
         let lightmap = if atlas.is_empty() {
             None
         } else {
-            self.image(&atlas, false)
+            self.image_or_none(&atlas, false)
         }
         .unwrap_or_else(|| self.defaults.black.clone());
         let parameter = |name: &str| object.parameters.get(name).map(String::as_str);
@@ -1727,6 +1756,14 @@ impl Loader<'_> {
 }
 
 /// Unsigned normalised D3DDECLTYPEs, which the core gives in [0, 1]: D3DCOLOR, UBYTE4N, USHORT2N, USHORT4N.
+/// The texture the game draws for a name it does not find (TextureManager::Load, GOG 0x00845D80).
+const MISSING_TEXTURE: &str = "default_missing.dds";
+
+/// The material object the game takes for a name it does not find: the global 0x00C30918, set to
+/// "Default_Miss01.mao" (0x00AF2B98) by the static init at 0x00ACF000, which the load at 0x004F78E0 asks again for
+/// (0x004F6F30 gives it) when the name's own is not found by 0x004F72D0.
+const MISSING_OBJECT: &str = "default_miss01";
+
 /// A texture of the game's (`<name>.dds`), decoded as sRGB for Bevy's own materials, or as stored
 /// for the game's shaders, which work in gamma space; tiling.
 pub fn read_image(install: &Index, file: &str, srgb: bool) -> Result<Image, String> {
@@ -2489,7 +2526,7 @@ pub fn spawn_level(
                     // reads its own.
                     let _phase = daolib_sys::profile::phase("mesh node lightmap");
                     if let Some(part) = part
-                        && let Some(atlas) = loader.image(&part.atlas, true)
+                        && let Some(atlas) = loader.image_or_none(&part.atlas, true)
                     {
                         let [u, v, su, sv] = part.offset_scale;
                         entity.insert(Lightmap {
