@@ -79,6 +79,7 @@ mod loadscreen;
 mod lookat;
 mod material;
 mod mixer;
+mod model_lod;
 mod music;
 mod options;
 mod plots;
@@ -362,6 +363,7 @@ fn main() -> AppExit {
         #[cfg(feature = "remote")]
         remote::ParagonRemotePlugin,
     ))
+    .add_plugins(model_lod::ModelLodPlugin)
     .add_plugins((
         hud::HudPlugin,
         gamma::GammaPlugin,

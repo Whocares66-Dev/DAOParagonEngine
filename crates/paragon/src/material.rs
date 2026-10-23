@@ -755,6 +755,9 @@ pub struct DaoCharacterParams {
     /// mml_fAgeBlendWeight[3] to [5] (variant 4): the age normal map's weight, [3] and [4] against the two emotion
     /// masks and [5].w everywhere.
     pub age_normal: [Vec4; 3],
+    /// x 1 for the Ch2 family (Char2.vsh with a Ch2 pixel shader, Character.mat's L2 and L3 semantics): lit by the
+    /// vertex's normal, no normal map.
+    pub family: Vec4,
 }
 
 impl Default for DaoCharacterParams {
@@ -799,6 +802,7 @@ impl Default for DaoCharacterParams {
             // Face.mat's defaults: none.
             facial_hair: [Vec4::ZERO; 2],
             age_normal: [Vec4::ZERO; 3],
+            family: Vec4::ZERO,
         }
     }
 }
@@ -950,9 +954,13 @@ pub const EYELASH_VARIANT: u8 = 7;
 
 /// Which of the game's character shaders draws a pixel shader (in lower case): 0 Ch1ArmTnt,
 /// 1 Ch1NoTnt, 5 Ch1 (LerpedTint: helmets, weapons), each also as its Ch1Alph twin, which differs only in taking the decal's alpha
-/// times the opacity as its alpha (Ch1AlphArmTnt.psh against Ch1ArmTnt.psh), blended.
+/// times the opacity as its alpha (Ch1AlphArmTnt.psh against Ch1ArmTnt.psh), blended. Each Ch2 shader is its Ch1 one's
+/// (`character_ch2`).
 pub fn character_variant(pixel_shader: &str) -> Option<u8> {
-    match pixel_shader {
+    let pixel_shader = pixel_shader
+        .strip_prefix("ch2")
+        .map_or(pixel_shader.to_owned(), |rest| format!("ch1{rest}"));
+    match pixel_shader.as_str() {
         "ch1armtnt.psh" | "ch1alpharmtnt.psh" | "ch1emarmtnt.psh" => Some(0),
         "ch1notnt.psh" | "ch1alphnotnt.psh" | "ch1emnotnt.psh" => Some(1),
         // Weapon1 (Weapon.mat) is Ch1 with a heraldry texture under the albedo (lerped to it by its alpha, the
@@ -964,14 +972,24 @@ pub fn character_variant(pixel_shader: &str) -> Option<u8> {
 }
 
 /// Whether a character pixel shader reads the emissive mask (smpEmissiveMask, s4) and adds it to the lit colour as light:
-/// the `em` variants of Ch1 and Weapon1 (DAOElgaraShaders' survey of Character.mat: `D * albedo + emissive`, then the highlights).
+/// the `em` variants of Ch1, Ch2 and Weapon1 (DAOElgaraShaders' survey of Character.mat: `D * albedo + emissive`, then the
+/// highlights).
 pub fn character_emissive(pixel_shader: &str) -> bool {
-    pixel_shader.starts_with("ch1em") || pixel_shader == "weapon1.psh"
+    pixel_shader.starts_with("ch1em") || pixel_shader.starts_with("ch2em") || pixel_shader == "weapon1.psh"
 }
 
-/// Whether a character pixel shader blends by the decal's alpha (a Ch1Alph one).
+/// Whether a character pixel shader blends by the decal's alpha (a Ch1Alph or Ch2Alph one).
 pub fn character_blends(pixel_shader: &str) -> bool {
-    pixel_shader.starts_with("ch1alph")
+    pixel_shader.starts_with("ch1alph") || pixel_shader.starts_with("ch2alph")
+}
+
+/// Whether a character pixel shader is of the Ch2 family, which Char2.vsh feeds (Character.mat's L2 and L3 semantics, a
+/// part's lower models: model_lod.rs). Each is its Ch1 twin with the normal map's lines taken out and the vertex's
+/// normal, normalised, in their place (DAOElgaraShaders build/scratch/materials/listings: ch2armtnt.psh.asm against
+/// ch1armtnt.psh.asm, and every other pair of the sixteen, differ in nothing else once the registers are set aside;
+/// read 2026-10-23).
+pub fn character_ch2(pixel_shader: &str) -> bool {
+    pixel_shader.starts_with("ch2")
 }
 
 /// Reads a material object's "x y z w" vector parameter.

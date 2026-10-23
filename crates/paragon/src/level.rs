@@ -225,6 +225,8 @@ pub struct LevelBounds {
 /// by their names in lower case, each parameter the object's own or else the pass's default.
 struct MaterialObject {
     definition: String,
+    /// The vertex shader of the same pass, in lower case ("char2.vsh").
+    vertex_shader: String,
     pixel_shader: String,
     /// Its pass's render state's file, in lower case ("eyelashpnch.sta").
     state: String,
@@ -317,6 +319,8 @@ struct Cache {
     waters: HashMap<String, Handle<crate::material::DaoWater>>,
     flows: HashMap<String, Handle<crate::material::DaoFlowingWater>>,
     lavas: HashMap<String, Handle<crate::material::DaoLava>>,
+    /// A skinned chunk's mesh with its weights as Char2.vsh takes them (`Loader::two_bone`), by the mesh it is made from.
+    two_bone: HashMap<AssetId<Mesh>, Handle<Mesh>>,
     images: HashMap<(String, bool), Option<Handle<Image>>>,
     /// The enhanced path's: a material per material object, and the textures made for it.
     enhanced: HashMap<String, Handle<StandardMaterial>>,
@@ -557,6 +561,9 @@ impl Loader<'_> {
                     .as_ref()
                     .map_or(String::new(), |p| p.pixel_shader.to_ascii_lowercase());
                 *self.cache.pixel_shaders.entry(pixel_shader.clone()).or_default() += 1;
+                let vertex_shader = pass
+                    .as_ref()
+                    .map_or(String::new(), |p| p.vertex_shader.to_ascii_lowercase());
                 let state = pass.as_ref().map_or(String::new(), |p| p.state.to_ascii_lowercase());
                 // The pass's defaults, then what the object overrides.
                 let mut parameters: HashMap<String, String> = pass
@@ -572,6 +579,7 @@ impl Loader<'_> {
                 );
                 Some(Arc::new(MaterialObject {
                     definition,
+                    vertex_shader,
                     pixel_shader,
                     state,
                     textures: mao
@@ -589,6 +597,39 @@ impl Loader<'_> {
         };
         self.cache.objects.insert(key.to_owned(), object.clone());
         object
+    }
+
+    /// Whether a material object is drawn by Char2.vsh, which skins by two bones (`two_bone`).
+    fn skins_two_bones(&mut self, name: &str) -> bool {
+        let lower = name.to_ascii_lowercase();
+        let key = lower.strip_suffix(".mao").unwrap_or(&lower).to_owned();
+        self.object(&key).is_some_and(|o| o.vertex_shader == "char2.vsh")
+    }
+
+    /// A skinned mesh as Char2.vsh skins it: each vertex by its first two bones, their weights over their sum (the
+    /// last two dropped), once per mesh.
+    fn two_bone(&mut self, mesh: &Handle<Mesh>) -> Handle<Mesh> {
+        if let Some(made) = self.cache.two_bone.get(&mesh.id()) {
+            return made.clone();
+        }
+        let Some(mut copy) = self.meshes.get(mesh).cloned() else {
+            return mesh.clone();
+        };
+        if let Some(bevy::mesh::VertexAttributeValues::Float32x4(weights)) =
+            copy.attribute_mut(Mesh::ATTRIBUTE_JOINT_WEIGHT)
+        {
+            for w in weights.iter_mut() {
+                let sum = w[0] + w[1];
+                *w = if sum > 0.0 {
+                    [w[0] / sum, w[1] / sum, 0.0, 0.0]
+                } else {
+                    [1.0, 0.0, 0.0, 0.0]
+                };
+            }
+        }
+        let made = self.meshes.add(copy);
+        self.cache.two_bone.insert(mesh.id(), made.clone());
+        made
     }
 
     /// Whether a material object is one whose shader reads the mesh's COLOR0: Water.mat's and
@@ -1073,6 +1114,7 @@ impl Loader<'_> {
         } else {
             0.0
         };
+        params.family.x = f32::from(u8::from(crate::material::character_ch2(&object.pixel_shader)));
         if let Some((direction, colour)) = self.look.sun_char {
             params.sun_direction = bevy_space(direction).normalize_or_zero().extend(1.0);
             params.sun_color = colour.extend(1.0);
@@ -2618,6 +2660,9 @@ struct Assembly {
     /// The head parts' own nodes by name in lower case (a jaw, the lips and lids the body does not have):
     /// the bones the face's animation moves (face.rs).
     face_bones: HashMap<String, Entity>,
+    /// The mesh nodes drawn so far (those shown: not a neck's stump), for the level of detail's choice of which are
+    /// (model_lod.rs).
+    meshes: Vec<Entity>,
 }
 
 /// A model's node tree spawned under `parent`, skinned where its mesh nodes use bones: each such
@@ -2749,7 +2794,16 @@ fn spawn_model_tree(
             );
             handle = loader.meshes.add(morphed);
         }
+        // Char2.vsh (the Ch2 family, Character.mat's L2 and L3 semantics) skins by the first two of a vertex's four
+        // bones only, their weights over their own sum (char2.vsh.asm lines 47-60: `mad r0.xyz, v3.x, r2, r1` over v3.y's bone,
+        // then `rcp` of v3.x + v3.y); Char1.vsh takes all four.
+        if !mesh.bones_used.is_empty() && loader.skins_two_bones(&mesh.material) {
+            handle = loader.two_bone(&handle);
+        }
         drawn += 1;
+        if !is_stump(&node.name) {
+            assembly.meshes.push(entities[i]);
+        }
         let mut materials = loader.materials(&mesh.material, None, lighting);
         // A part's tint, on its face- and hair-shader surfaces: their colour baked into a texture
         // for the stand-in material both paths draw them with, until those families are ported.
@@ -2840,6 +2894,57 @@ fn spawn_model_tree(
         });
     }
     drawn
+}
+
+/// Whether a part's file at a level of detail can be drawn as the game draws it: each of its meshes' materials drawn by
+/// a family the vanilla path has. A head's at levels 2 and 3 (Face2.psh, Hair2.psh) is not ported yet: such a part is
+/// drawn with its level 0 file at every distance.
+fn lod_drawable(loader: &mut Loader, file: &str) -> bool {
+    let Some(model) = loader.model(file) else {
+        return false;
+    };
+    model.nodes().iter().filter_map(|n| n.mesh.as_ref()).all(|mesh| {
+        let lower = mesh.material.to_ascii_lowercase();
+        let key = lower.strip_suffix(".mao").unwrap_or(&lower).to_owned();
+        loader.object(&key).is_none_or(|o| {
+            !matches!(o.vertex_shader.as_str(), "char2.vsh" | "hair2.vsh")
+                || crate::material::character_variant(&o.pixel_shader).is_some()
+        })
+    })
+}
+
+/// Each mesh of a part's files with the levels of detail it is drawn at: a level's own file where it was spawned
+/// (`files`, level 0's first), else level 0's.
+fn lod_masks(install: &Index, model: &str, files: Vec<(String, Vec<Entity>)>) -> Vec<(Entity, u8)> {
+    let chosen: Vec<(usize, usize)> = [0, 2, 3]
+        .into_iter()
+        .map(|lod| {
+            let file = crate::character::lod_file(install, model, lod);
+            (lod, files.iter().position(|(f, _)| *f == file).unwrap_or(0))
+        })
+        .collect();
+    files
+        .into_iter()
+        .enumerate()
+        .flat_map(|(at, (_, meshes))| {
+            let levels = chosen
+                .iter()
+                .filter(|(_, c)| *c == at)
+                .fold(0u8, |m, (lod, _)| m | crate::model_lod::level_bit(*lod));
+            meshes.into_iter().map(move |mesh| (mesh, levels))
+        })
+        .collect()
+}
+
+/// A creature's size as its appearance object keeps it (CAppearance +0x68, 0x007484A0 and 0x007484E0): the diagonal
+/// sqrt((2 r)^2 + h^2) of its apr_base row's PerSpace r and Height h, Height_F for a woman (0x00748A40: the columns by
+/// their names' hashes: CRC-32 of the UTF-16 names; the female column where the appearance's byte +0x50 is 2, taken to
+/// be its gender [I]); 0 where the row has neither.
+pub fn appearance_size(install: &Index, appearance: i32, gender: i32) -> f32 {
+    let number = |column: &str| install.table_number("apr_base.gda", appearance, column).unwrap_or(0.0) as f32;
+    let radius = number("PerSpace");
+    let height = number(if gender == 2 { "Height_F" } else { "Height" });
+    ((2.0 * radius).powi(2) + height.powi(2)).sqrt()
 }
 
 /// What a creature was drawn with.
@@ -3972,6 +4077,8 @@ fn spawn_creature(
         ))
         .id();
     let mut drawn = 0;
+    // Each mesh drawn and the levels of detail it is drawn at (model_lod.rs).
+    let mut lods: Vec<(Entity, u8)> = Vec::new();
     for (i, model) in models.iter().enumerate() {
         // Its physics file, for the effects whose particles are born on the creature (vfx.rs).
         commands.spawn((
@@ -3995,6 +4102,40 @@ fn spawn_creature(
             &mut assembly,
             i == 0,
         );
+        let meshes = std::mem::take(&mut assembly.meshes);
+        if i >= body {
+            // The head's parts at every distance: what the engine draws for a morphed head further off is not read.
+            lods.extend(meshes.into_iter().map(|m| (m, crate::model_lod::ALL)));
+            continue;
+        }
+        // The part's files at levels 2 and 3, each spawned as a part over the skeleton's bones, its meshes drawn at
+        // the levels it serves.
+        let mut files = vec![(model.clone(), meshes)];
+        for lod in [2, 3] {
+            let file = crate::character::lod_file(install, model, lod);
+            if files.iter().any(|(f, _)| *f == file) || !lod_drawable(loader, &file) {
+                continue;
+            }
+            for tints in [&mut assembly.item_tints, &mut assembly.tints] {
+                if let Some(tint) = tints.get(&model.to_ascii_lowercase()).copied() {
+                    tints.insert(file.to_ascii_lowercase(), tint);
+                }
+            }
+            assembly.head_part = false;
+            drawn += spawn_model_tree(
+                loader,
+                commands,
+                bindposes,
+                body_node,
+                &file,
+                lighting,
+                animated_by,
+                &mut assembly,
+                false,
+            );
+            files.push((file, std::mem::take(&mut assembly.meshes)));
+        }
+        lods.extend(lod_masks(install, model, files));
     }
     // Weapons, sheathed: each model's tree under the body's prop node it hangs from.
     // Each weapon held by a holder under its sheathed node, and moved to its drawn node in combat
@@ -4043,6 +4184,29 @@ fn spawn_creature(
             &mut own,
             true,
         );
+        // A weapon's model is changed with the body's (AnimBaseWield's slot 0x44, 0x00A669C0: the body's, then its two
+        // held items').
+        let mut files = vec![(weapon.model.clone(), std::mem::take(&mut own.meshes))];
+        for lod in [2, 3] {
+            let file = crate::character::lod_file(install, &weapon.model, lod);
+            if files.iter().any(|(f, _)| *f == file) || !lod_drawable(loader, &file) {
+                continue;
+            }
+            let mut variant = Assembly::default();
+            drawn += spawn_model_tree(
+                loader,
+                commands,
+                bindposes,
+                holder,
+                &file,
+                lighting,
+                None,
+                &mut variant,
+                true,
+            );
+            files.push((file, variant.meshes));
+        }
+        lods.extend(lod_masks(install, &weapon.model, files));
         let drawn_at = assembly
             .bones
             .get(&weapon.drawn)
@@ -4066,6 +4230,13 @@ fn spawn_creature(
     if !wielded.is_empty() {
         commands.entity(parent).insert(Weapons(wielded));
     }
+    // Drawn at level 0 until the first choice; the other levels' meshes hidden.
+    for &(mesh, levels) in &lods {
+        if levels & crate::model_lod::level_bit(0) == 0 {
+            commands.entity(mesh).insert(Visibility::Hidden);
+        }
+    }
+    commands.entity(parent).insert(crate::model_lod::ModelLods::new(lods));
     let face = {
         let mut all = assembly.bones.clone();
         all.extend(assembly.face_bones.iter().map(|(k, v)| (k.clone(), *v)));

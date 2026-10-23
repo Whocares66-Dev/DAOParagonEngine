@@ -1817,15 +1817,30 @@ impl Plugin for ScriptPlugin {
 
 /// The LodManager's band pass (0x006184E0, tick 0x00619060; DAOLib dev/PARTY.md:529 on), every 1/3 s of game time
 /// (0x00B03C10): each creature's 3-D distance from the camera's point to its model (another area or no model counts
-/// 1000; x1.2 for a dead creature that is not the party's; the small and big creatures' x1.5 and x0.5 from the apr's
-/// size are not applied, the host holding no such size [I]), the band of it (`paragon_script::band_of`: 10 and 29 m,
-/// a cutscene 19 and 39), stored on the creature; a change runs UpdateAILevel at once (`set_band`).
+/// 1000; 0x006170F0), the point the area's layout keeps (`[area +0x658]+0x550`, 0x006170B0): a cutscene's camera
+/// (0x0068D787, DAOLib dev/CUTSCENES.md), and in play the explore camera's focus, not its eye (seen in play,
+/// 2026-10-23, Eluvian's frame capture in the camp: in the tactical view Bodahn, 2 m from the hero and 19 m from the
+/// eye, kept his level 0 models, and Shale, 13 m from the panned focus and 6 m from the hero, had his level 2 head;
+/// the writer in explore is not read [I]), the band of it (`paragon_script::band_of`: 10 and 29 m, a cutscene 19 and 39), stored on the
+/// creature; a change runs UpdateAILevel at once (`set_band`), and the band is the level of detail its models are drawn
+/// at (model_lod.rs). The distance (0x006170F0, read 2026-10-23) is x1.5 for a creature under 0.7 of a man's size and
+/// x0.5 over 2, the size sqrt((2 PerSpace)^2 + Height^2) of its apr_base row (Height_F for a woman: CAppearance
+/// 0x00748A40 and 0x007484A0, by the columns' hashes) over 1.8848; x1.2 for a dead creature that is not the party's.
+/// In explore (game mode 0) a creature of LOD class 0, a party member (CCObject +0x240: 2 at construction, 0 when added
+/// to the party, 0x00637560, or made a non-party follower, ForScript_AddNonPartyFollower 0x006342E0; 1 when removed,
+/// 0x006377E0, or its appearance set, CCCreature::SetAppearance; the active party taken for the class 0 here, a
+/// non-party follower not yet [I]), within
+/// band 2's outer edge is band 0 whatever its distance (0x00618A90). Not modelled: the x0.5 for an object whose slot
+/// 0x24 gives +0x638 = 1 [I for its meaning]; the bands' cost cap.
 fn lod_bands(
     time: Res<Time>,
     mut world: ResMut<ScriptWorld>,
+    install: Res<crate::level::Install>,
+    game_camera: Option<Res<crate::camera::GameCamera>>,
     cameras: Query<&Transform, With<crate::render_path::PathCamera>>,
-    figures: Query<&ScriptObject>,
+    figures: Query<(&ScriptObject, Option<&crate::level::ClipTree>)>,
     mut since: Local<f32>,
+    mut sizes: Local<HashMap<(i32, i32), f32>>,
 ) {
     *since += time.delta_secs();
     if *since < paragon_script::BAND_PERIOD {
@@ -1833,10 +1848,18 @@ fn lod_bands(
     }
     *since = 0.0;
     let Ok(camera) = cameras.single() else { return };
-    let eye = crate::mixer::to_game(camera.translation);
     let cutscene = world.0.interface.game_mode == 5;
+    let eye = match game_camera.as_ref().and_then(|c| c.eye_and_focus()) {
+        Some((_, focus)) if !cutscene => focus,
+        _ => crate::mixer::to_game(camera.translation),
+    };
+    let explore = world.0.interface.game_mode == 0;
     let area = world.0.get(paragon_script::controlled(&world.0)).map(|c| c.area);
-    let shown: std::collections::HashSet<u32> = figures.iter().map(|o| o.0).collect();
+    let shown: HashMap<u32, Option<(i32, i32)>> = figures
+        .iter()
+        .map(|(o, tree)| (o.0, tree.map(|t| (t.appearance, t.gender))))
+        .collect();
+    let party = paragon_script::party_members(&world.0);
     for id in world.0.ids() {
         let Some(o) = world
             .0
@@ -1845,16 +1868,43 @@ fn lod_bands(
         else {
             continue;
         };
-        let mut distance = if Some(o.area) == area && shown.contains(&id) {
-            eye.distance(Vec3::from_array(o.position))
-        } else {
-            1000.0
+        let mut distance = match shown.get(&id) {
+            Some(look) if Some(o.area) == area => {
+                let d = eye.distance(Vec3::from_array(o.position));
+                let size = look.map_or(0.0, |(appearance, gender)| {
+                    *sizes
+                        .entry((appearance, gender))
+                        .or_insert_with(|| crate::level::appearance_size(&install.0, appearance, gender))
+                });
+                d * size_factor(size)
+            }
+            _ => 1000.0,
         };
         if world.0.creature_dead(id) && !paragon_script::party_pool(&world.0).contains(&id) && id != world.0.hero() {
             distance *= 1.2;
         }
-        let band = paragon_script::band_of(distance, paragon_script::band(&world.0, id), cutscene);
+        let band = if explore && party.contains(&id) && distance <= 29.5 {
+            0
+        } else {
+            paragon_script::band_of(distance, paragon_script::band(&world.0, id), cutscene)
+        };
         paragon_script::set_band(&mut world.0, id, Some(band));
+    }
+}
+
+/// The band distance's factor for a creature's size over a man's (0x006170F0: [0x00C33B10] = 1.8848, DAOLib dev/
+/// PARTY.md): x1.5 under 0.7, x0.5 over 2, none for no size.
+fn size_factor(size: f32) -> f32 {
+    if size <= 1e-6 {
+        return 1.0;
+    }
+    let ratio = size / 1.8848;
+    if ratio < 0.7 {
+        1.5
+    } else if ratio > 2.0 {
+        0.5
+    } else {
+        1.0
     }
 }
 

@@ -24,6 +24,13 @@
 // and the mask as they are. Then diffuse x colour + (highlight x 3 + reflection) x its colour x
 // the rim, the tint colour's divide (mml_vTintColor), the fog, and the opacity as alpha.
 //
+// The Ch2 family (`family.x` 1), Character.mat's L2 and L3 semantics, the lower models a creature is drawn with further
+// off (model_lod.rs): Char2.vsh with Ch2.psh, Ch2ArmTnt.psh, Ch2NoTnt.psh and their Alph and Em twins (the same listings,
+// char2.vsh.asm and ch2*.psh.asm, read 2026-10-23). Char2.vsh is Char1.vsh with no tangent or binormal in or out (its
+// ambient, rim falloff and fog the same lines) and skinned by two bones, their weights over their sum (the mesh's,
+// level.rs `Loader::two_bone`); each Ch2 pixel shader is its Ch1 twin with the normal map's eight lines out and
+// `nrm` of the vertex's normal in their place, every other line the same.
+//
 // Hair (variant 3), the face (variant 4, Face0.psh: face_light below), the eyeball (variant 6, Eye0.psh: `eye`)
 // and the lashes (variant 7, Eyelash0.psh: `eyelash`) have their own. A figure's flat ambient colour
 // (g_vLightParams[4]) is 0 in the game's draws (elgara-agent's capture on the character-creation stage,
@@ -73,6 +80,7 @@ struct DaoCharacter {
     eye: vec4<f32>,                     // mml_vEyeSpecularParameters (variant 6)
     facial_hair: array<vec4<f32>, 2>,   // g_vFacialHairWeights (variant 4)
     age_normal: array<vec4<f32>, 3>,    // mml_fAgeBlendWeight[3] to [5] (variant 4)
+    family: vec4<f32>,                  // x 1 for Ch2: the vertex's normal, no normal map
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> material: DaoCharacter;
@@ -427,7 +435,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let nx = raw.x * 2.0 - 1.0;
     let ny = raw.y * 2.0 - 1.0;
     let nz = sqrt(max(1.0 - nx * nx - ny * ny, 0.0));
-    let n = normalize(nz * geometric + nx * t + ny * b);
+    // Ch2 (ch2armtnt.psh.asm line 69, `nrm r1.xyz, v2`): the vertex's normal.
+    let n = select(normalize(nz * geometric + nx * t + ny * b), geometric, material.family.x > 0.5);
 
     let mask = textureSample(specular_texture, specular_sampler, in.uv);
     let exponent = mask.a * 255.0 + 1.0;

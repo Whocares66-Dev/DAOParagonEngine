@@ -67,6 +67,21 @@ fn model_file(install: &Index, name: &str) -> Option<String> {
     }
 }
 
+/// The model file a part is drawn with at a level of detail (0 to 3), from the file it is drawn with at 0 (as
+/// [`model_file`] found it): the engine's 0x00A67BE0 (read 2026-10-23), which tries `<name>_<k>.mmh` for each k of
+/// the level's fallback order (g_modelLodOrder, 0x00B03B98: 0 1 2 3; 1 0 2 3; 2 1 0 3; 3 2 1 0) and takes the first
+/// there, else `<name>.mmh`, else `<name>_0.mmh`. A part with no file of its own at that level (a sword's
+/// `w_lsw_ls03a` has `_0` alone) is drawn with the one it has.
+pub fn lod_file(install: &Index, at_lod0: &str, lod: usize) -> String {
+    const ORDER: [[usize; 4]; 4] = [[0, 1, 2, 3], [1, 0, 2, 3], [2, 1, 0, 3], [3, 2, 1, 0]];
+    let name = at_lod0.strip_suffix("_0").unwrap_or(at_lod0);
+    ORDER[lod.min(3)]
+        .iter()
+        .map(|k| format!("{name}_{k}"))
+        .find(|file| install.has(&format!("{file}.mmh")))
+        .unwrap_or_else(|| at_lod0.to_owned())
+}
+
 /// The models a creature's template (`.utc`, no extension) is drawn with.
 pub fn assemble(install: &Index, utc: &str) -> Result<CharacterParts, String> {
     let bytes = install

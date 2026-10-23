@@ -343,24 +343,31 @@ const BAND_HYSTERESIS: f32 = 0.5;
 /// The band pass runs every 1/3 s (0x00B03C10).
 pub const BAND_PERIOD: f32 = 1.0 / 3.0;
 
-/// The band a distance falls in (the LodManager's pass 0x006184E0): 0 under the first edge, 2 under the second, 3
-/// beyond; a creature moving outward keeps its band until it is 0.5 m past that band's outer edge (hysteresis on the outer
-/// edge only, coming in has none) [I: read as that]. The cost cap of 10 objects a band (0x00618370) is not modelled [I
-/// for its effect].
+/// The band a distance falls in, by the LodManager's bands' edges (each band's edge e and e + 0.5, set per game mode by
+/// 0x00616FF0: 10 and 29 m for bands 0 and 2, band 1's 0, a cutscene's 19 and 39) and the band the creature has
+/// (read 2026-10-23): beyond band 2's outer edge, 3 at once (0x00618A90); else the first band i whose edge the distance
+/// is under (0x00618B60), or whose [e, e + 0.5) it is in, where a creature already in i or i + 1 keeps its band and any
+/// other takes i. So 0 to 10.5 m is band 0 coming in and going out (band 1 never kept: no creature has it), and band 3
+/// is kept down to 29 m. The cost cap of 10 objects a band (0x006184E0, 0x00618370) is not modelled [I for its effect];
+/// the band compared with is the model's (object +0x70's slot 25, taken to give the stored band [I]).
 pub fn band_of(distance: f32, previous: Option<i32>, cutscene: bool) -> i32 {
     let (near, mid) = band_edges(cutscene);
-    let fresh = if distance < near {
-        0
-    } else if distance < mid {
-        2
-    } else {
-        3
-    };
-    match previous {
-        Some(0) if fresh > 0 && distance < near + BAND_HYSTERESIS => 0,
-        Some(0 | 2) if fresh == 3 && distance < mid + BAND_HYSTERESIS => 2,
-        _ => fresh,
+    if distance > mid + BAND_HYSTERESIS {
+        return 3;
     }
+    for (i, edge) in [near, 0.0, mid].into_iter().enumerate() {
+        let i = i as i32;
+        if distance < edge {
+            return i;
+        }
+        if distance < edge + BAND_HYSTERESIS {
+            return match previous {
+                Some(p) if p == i || p == i + 1 => p,
+                _ => i,
+            };
+        }
+    }
+    3
 }
 
 /// A band handed to a creature (object slot 81, 0x0069F180 -> the model holder's 0x00695E00): stored at +0x150, and
@@ -1195,18 +1202,22 @@ mod tests {
     #[test]
     fn the_band_thresholds_and_hysteresis() {
         assert_eq!(band_of(9.9, None, false), 0);
-        assert_eq!(band_of(10.0, None, false), 2);
+        assert_eq!(band_of(10.0, None, false), 0);
+        assert_eq!(band_of(10.5, None, false), 2);
         assert_eq!(band_of(28.9, None, false), 2);
-        assert_eq!(band_of(29.0, None, false), 3);
+        assert_eq!(band_of(29.0, None, false), 2);
+        assert_eq!(band_of(29.5, None, false), 3);
         assert_eq!(band_of(1000.0, None, false), 3);
         assert_eq!(band_of(18.0, None, true), 0);
         assert_eq!(band_of(38.0, None, true), 2);
-        assert_eq!(band_of(39.0, None, true), 3);
-        // Outward past an edge stays until 0.5 m beyond; inward changes at the edge.
+        assert_eq!(band_of(39.5, None, true), 3);
+        // Band 0 to 10.5 m whichever way; band 3 kept down to 29 m.
         assert_eq!(band_of(10.4, Some(0), false), 0);
+        assert_eq!(band_of(10.2, Some(2), false), 0);
         assert_eq!(band_of(10.5, Some(0), false), 2);
         assert_eq!(band_of(29.4, Some(2), false), 2);
         assert_eq!(band_of(29.5, Some(2), false), 3);
+        assert_eq!(band_of(29.2, Some(3), false), 3);
         assert_eq!(band_of(9.9, Some(2), false), 0);
         assert_eq!(band_of(28.9, Some(3), false), 2);
         assert_eq!(band_of(29.2, Some(0), false), 2);
