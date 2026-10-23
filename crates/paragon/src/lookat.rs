@@ -2,22 +2,34 @@
 //! (lib-agent-2, animlayer section 3 and face-eyes: `CCCreature::GetLookAt` 0x0069E9D0, the
 //! `look_at` table 229, `PartLookAtController::Update` 0x007F53E0).
 //!
-//! Each of the Head and the Eyes takes the direction to the target relative to the creature's
-//! facing, limited to what it may turn (the head 45 degrees of yaw and 10 of pitch, the eyes 20 and
+//! The Head takes the direction to the target relative to the creature's facing, and the Eyes what
+//! the head's turn leaves of it, each limited to what it may turn (the head 45 degrees of yaw and 10 of pitch, the eyes 20 and
 //! 10), and turns toward it at its own speed (the eyes 360 degrees a second, the head 20 to 200 by
 //! how far there is to go, both times a multiplier). The yaw is played as the time in a 6 s
 //! additive clip (-45 to +45 degrees across it), the pitch as the weights of the centre, up and down
 //! clips (`mh_o.headmid`, `headhigh`, `headlow`, and `eyemid`, `eyehigh`, `eyelow`).
 //!
 //! Where the engine adds those clips to the pose, this reads their keys and adds them itself, to the
-//! bones after the animation has been written (they are deltas about the bones' own frames), the
-//! clips' play nodes not being in the creature's graph.
+//! bones after the animation has been written, the clips' play nodes not being in the creature's
+//! graph. An additive clip's key is a turn in the bone's parent's frame, put on as `delta * pose`
+//! (the sampler 0x00545020 through 0x008111E0, dev/ANIMATION.md "Additive and override clips"): on
+//! the eyes, whose rest is a 120 degree turn, a delta on the other side turns them about another axis
+//! (the eyes rolled up and aside, much white showing).
 //!
-//! Targets (automatic mode): the creature glances at the hero when it is within 5 m, from a decision
-//! made every 1.5 to 4 s (70 % to look at the hero when it was not looking, half to keep looking when
-//! it was); the player-controlled creature has none. A conversation's partner and a script's target
-//! are not given yet.
+//! Targets (automatic mode, 0x006CAD80), its slots tried in order, the first that is in front of the
+//! creature and near enough: slot 1, a conversation's (no limit): at a line with no cut the speaker and
+//! the controlled creature look at each other (ShowLine 0x0068E250, `SetLookAtTarget` 0x0069EAA0) until
+//! the conversation ends; slot 3, a glance at the controlled creature within 5 m, from a decision made
+//! every 1.5 to 4 s (70 % to look at it when not looking, half to keep looking when it was), which the
+//! controlled creature makes none of. The attack target (slot 0) and slot 2 are not given yet.
+//!
+//! A creature a cut binds has its look-at put back to neutral and switched off (0x007F2460: 0x006CAB90,
+//! `+0x16C = 0`), and on again, from neutral at a multiplier of 1, when it is let go (0x007F2800); in a
+//! conversation that is at its end. Meanwhile only the cut's head tracking (action 28) turns it, toward
+//! the eyes of the actor it names, and it holds where it was left between.
 
+use crate::cutscene::{Acting, Cutscenes};
+use crate::dialogue::Dialogue;
 use crate::scripting::{ScriptObject, ScriptWorld};
 use bevy::app::AnimationSystems;
 use bevy::platform::collections::HashMap;
@@ -79,6 +91,12 @@ const HEAD: Limits = Limits {
 };
 /// The clips' sweep and the pitch that gives a clip full weight (table 229's animation range).
 const ANIMATION_RANGE: f32 = 45.0;
+/// The height of a creature's eyes over its feet, where the engine takes the midpoint of its eye bones
+/// (0x006A1BF0).
+const EYE_HEIGHT: f32 = 1.6;
+/// A cut's head tracking's multiplier: CutsceneActionHeadtrackSpeed (5621), which core does not read yet,
+/// at the field's default (0x007DA820).
+const HEADTRACK_SPEED: f32 = 1.0;
 
 /// A creature's look-at: its clips' keys, where it looks, and its glances.
 #[derive(Component)]
@@ -87,9 +105,17 @@ pub struct LookAt {
     eyes: Clips,
     head_part: Part,
     eyes_part: Part,
-    /// The object it looks at, and the milliseconds to its next decision.
+    /// The object a conversation has it look at (slot 1), the one it glances at (slot 3), and the
+    /// milliseconds to its next glance decision.
+    talk: Option<u32>,
     target: Option<u32>,
     next: f32,
+    /// Whether a cut has bound it, its look-at off until it is let go, and the start of the cut's head
+    /// tracking it follows.
+    bound: bool,
+    track: Option<f32>,
+    /// Whether it had a target last frame, for the multiplier drawn as one is acquired or lost.
+    had: bool,
     /// The multiplier on its turn speeds (0.75 to 1 on acquiring a target, 0.4 to 0.6 on losing one).
     multiplier: f32,
     rng: u32,
@@ -149,8 +175,12 @@ pub fn make(
             speed: -1.0,
             ..Part::default()
         },
+        talk: None,
         target: None,
         next: 0.0,
+        bound: false,
+        track: None,
+        had: false,
         multiplier: 1.0,
         rng: seed | 1,
         written: HashMap::default(),
@@ -178,6 +208,11 @@ fn sample(keys: &[(f32, Quat)], t: f32) -> Quat {
             a.1.slerp(b.1, ((t - a.0) / span).clamp(0.0, 1.0))
         }
     }
+}
+
+/// A yaw and a pitch as one turn, yaw about z then pitch about x (0x004EE200).
+fn turn_of((yaw, pitch): (f32, f32)) -> Quat {
+    Quat::from_euler(EulerRot::ZXY, yaw, pitch, 0.0)
 }
 
 /// A part turned toward a target (yaw, pitch) as `PartLookAtController::Update` does: the target
@@ -226,62 +261,154 @@ fn deltas(clips: &Clips, part: &Part) -> Vec<(Entity, Quat)> {
             continue;
         }
         for (bone, keys) in set {
+            // Each clip's delta on the left of what is there (0x008111E0: Q = slerp(I, q, w) * Q).
             let delta = Quat::IDENTITY.slerp(sample(keys, time), weight);
             let entry = out.entry(*bone).or_insert(Quat::IDENTITY);
-            *entry *= delta;
+            *entry = delta * *entry;
         }
     }
     out.into_iter().collect()
+}
+
+/// The conversation's pair at a line with no cut: its speaker and the controlled creature, each the
+/// other's slot 1 (ShowLine 0x0068E60A-0x0068E6EB; the controlled creature is 0x0068D270's).
+fn talk_pair(dialogue: Option<&Dialogue>, world: &ScriptWorld, player: u32) -> Option<(u32, u32)> {
+    let dialogue = dialogue?;
+    let (_, _, line, _) = dialogue.current_line()?;
+    if line.cutscene {
+        return None;
+    }
+    Some((dialogue.speaker(world)?, player))
 }
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn look_at(
     time: Res<Time>,
     world: Res<ScriptWorld>,
-    mut creatures: Query<(&ScriptObject, &Transform, &mut LookAt)>,
+    dialogue: Option<Res<Dialogue>>,
+    cutscenes: Option<Res<Cutscenes>>,
+    mut creatures: Query<(Entity, Option<&ScriptObject>, &Transform, &mut LookAt, Has<Acting>)>,
     controlled: Query<&ScriptObject, With<crate::follow::Controlled>>,
     mut bones: Query<&mut Transform, Without<LookAt>>,
 ) {
     let dt = time.delta_secs().min(0.1);
-    let hero = world.0.hero();
     let leader = controlled.iter().next().map(|o| o.0);
-    for (object, at, mut look) in &mut creatures {
-        let Some(me) = world.0.get(object.0) else { continue };
-        let dead = world.0.creature_dead(object.0);
-        let eye = Vec3::from_array(me.position) + Vec3::Z * 1.6;
+    // The creature the glances go to: the controlled one (0x005D5CA0), the hero where none is.
+    let player = leader.unwrap_or_else(|| world.0.hero());
+    let talking = dialogue.as_ref().is_some_and(|d| d.is_playing());
+    let pair = talk_pair(dialogue.as_deref(), &world, player);
+    // A cut's head tracking, by the entity that tracks: its start and where the actor it looks at has its eyes.
+    let tracks: HashMap<Entity, (f32, Option<Vec3>)> = cutscenes
+        .as_ref()
+        .and_then(|c| c.playing.as_ref())
+        .map(|p| p.headtracks())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(entity, start, target)| {
+            let eyes = target.and_then(|t| {
+                creatures
+                    .get(t)
+                    .map(|c| c.2.translation)
+                    .or_else(|_| bones.get(t).map(|b| b.translation))
+                    .ok()
+            });
+            (entity, (start, eyes.map(|p| p + Vec3::Z * EYE_HEIGHT)))
+        })
+        .collect();
+    for (entity, object, at, mut look, acting) in &mut creatures {
+        let object = object.map(|o| o.0);
+        let dead = object.is_some_and(|o| world.0.creature_dead(o));
+        let eye = at.translation + Vec3::Z * EYE_HEIGHT;
         let facing = at.rotation.to_euler(EulerRot::ZXY).0;
-        // The decision (0x006CAD80): every 1.5 to 4 s, 70 % to look at the hero when not looking, and
-        // half to go on looking when looking; a candidate that is not within 5 m is none.
-        look.next -= dt * 1000.0;
-        if look.next <= 0.0 {
-            let roll = look.random() * 100.0;
-            let looking = look.target == Some(hero);
-            let want = if looking { roll < 35.0 } else { roll < 70.0 };
-            let before = look.target;
-            look.target = want.then_some(hero);
-            if look.target != before {
-                let r = look.random();
-                look.multiplier = if look.target.is_some() {
-                    0.75 + r * 0.25
-                } else {
-                    0.4 + r * 0.2
-                };
-            }
-            look.next = 1500.0 + look.random() * 2500.0;
+        // Slot 1: set at each line with no cut, cleared for every participant at the conversation's end
+        // (0x007F108A).
+        match (pair, object) {
+            (Some((speaker, other)), Some(me)) if me == speaker && other != speaker => look.talk = Some(other),
+            (Some((speaker, other)), Some(me)) if me == other && other != speaker => look.talk = Some(speaker),
+            _ if !talking => look.talk = None,
+            _ => {}
         }
-        let aim = if leader == Some(object.0) || dead || object.0 == hero {
-            None
-        } else {
-            look.target
-                .and_then(|t| world.0.get(t))
-                .map(|t| Vec3::from_array(t.position) + Vec3::Z * 1.6)
-                .filter(|p| p.distance(eye) <= 5.0)
-        };
-        let target = aim.map_or((0.0, 0.0), |p| {
+        // Bound by a cut: back to neutral at once and off (0x007F2460, once in a conversation); let go (the cut
+        // over, and its conversation): on again from neutral at a multiplier of 1 (0x007F2800).
+        if acting && !look.bound {
+            look.bound = true;
+            look.track = None;
+            look.eyes_part = Part {
+                speed: -1.0,
+                ..Part::default()
+            };
+            look.head_part = look.eyes_part;
+        } else if look.bound && !acting && !talking {
+            look.bound = false;
+            look.track = None;
+            look.multiplier = 1.0;
+            look.had = false;
+            look.eyes_part = Part {
+                speed: -1.0,
+                ..Part::default()
+            };
+            look.head_part = look.eyes_part;
+        }
+        // The yaw from the creature's facing and the pitch to a point.
+        let angles = |p: Vec3| {
             let d = p - eye;
             let yaw = (f32::atan2(-d.x, d.y) - facing + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
                 - std::f32::consts::PI;
-            let pitch = f32::atan2(d.z, d.truncate().length());
+            (yaw, f32::atan2(d.z, d.truncate().length()))
+        };
+        let mut hold = false;
+        let aim = if look.bound {
+            // A cut's head tracking (0x007D0D00): from its start the look-at is on again (Resume) at the action's
+            // speed as its multiplier, toward the target actor's eyes with no test of distance or side; with no
+            // target, toward neutral. With none live it holds where it is, the creature's own update being off.
+            match acting.then(|| tracks.get(&entity)).flatten() {
+                Some(&(start, eyes)) => {
+                    if look.track != Some(start) {
+                        look.track = Some(start);
+                        look.multiplier = HEADTRACK_SPEED;
+                    }
+                    eyes.map(angles)
+                }
+                None => {
+                    hold = true;
+                    None
+                }
+            }
+        } else if dead {
+            None
+        } else {
+            // The glance decision: every 1.5 to 4 s, 70 % to look at the player when not looking, and half to go
+            // on looking when looking; the controlled creature has none.
+            look.next -= dt * 1000.0;
+            if leader.is_some() && leader == object {
+                look.target = None;
+            } else if look.next <= 0.0 {
+                let roll = look.random() * 100.0;
+                let looking = look.target == Some(player);
+                let want = if looking { roll < 35.0 } else { roll < 70.0 };
+                look.target = want.then_some(player);
+                look.next = 1500.0 + look.random() * 2500.0;
+            }
+            // The slots in order, the first whose object is near enough (slot 1 with no limit, slot 3 within 5 m)
+            // and in front of the creature (a positive dot with its forward axis, 0x008D8B60).
+            let aim = [(look.talk, f32::INFINITY), (look.target, 5.0)]
+                .into_iter()
+                .filter_map(|(id, limit)| {
+                    let t = world.0.get(id.filter(|&t| Some(t) != object)?)?;
+                    let p = Vec3::from_array(t.position) + Vec3::Z * EYE_HEIGHT;
+                    (p.distance(eye) <= limit).then(|| angles(p))
+                })
+                .find(|(yaw, _)| yaw.abs() < std::f32::consts::FRAC_PI_2);
+            // The multiplier on the turn speeds, drawn as a target is acquired (0.75 to 1) or lost (0.4 to 0.6,
+            // globals rows 3 to 6).
+            if aim.is_some() != look.had {
+                let r = look.random();
+                look.multiplier = if aim.is_some() { 0.75 + r * 0.25 } else { 0.4 + r * 0.2 };
+            }
+            look.had = aim.is_some();
+            aim
+        };
+        let target = aim.map_or((0.0, 0.0), |(yaw, pitch)| {
             (
                 yaw.clamp(-std::f32::consts::FRAC_PI_2, std::f32::consts::FRAC_PI_2),
                 pitch.clamp(-std::f32::consts::FRAC_PI_2, std::f32::consts::FRAC_PI_2),
@@ -289,8 +416,15 @@ pub(crate) fn look_at(
         });
         let multiplier = look.multiplier;
         let look = &mut *look;
-        turn(&mut look.eyes_part, target, &EYES, multiplier, dt);
-        turn(&mut look.head_part, target, &HEAD, multiplier, dt);
+        if !hold {
+            // The parts in the engine's order, the head before the eyes (0x006CA990), each handed what the one
+            // before left: the target times the conjugate of where that part now is (0x006CA150), so the eyes
+            // turn only by what the head does not.
+            turn(&mut look.head_part, target, &HEAD, multiplier, dt);
+            let rest = turn_of(target) * turn_of((look.head_part.yaw, look.head_part.pitch)).conjugate();
+            let (yaw, pitch, _) = rest.to_euler(EulerRot::ZXY);
+            turn(&mut look.eyes_part, (yaw, pitch), &EYES, multiplier, dt);
+        }
         let mut deltas_now = deltas(&look.head, &look.head_part);
         deltas_now.extend(deltas(&look.eyes, &look.eyes_part));
         for (bone, delta) in deltas_now {
@@ -300,10 +434,10 @@ pub(crate) fn look_at(
             // The animation wrote the bone anew, or did not: where it still holds what was written
             // last, the delta that was is taken off first.
             let base = match look.written.get(&bone) {
-                Some((out, last)) if transform.rotation == *out => *out * last.inverse(),
+                Some((out, last)) if transform.rotation == *out => last.inverse() * *out,
                 _ => transform.rotation,
             };
-            let out = base * delta;
+            let out = delta * base;
             transform.rotation = out;
             look.written.insert(bone, (out, delta));
         }

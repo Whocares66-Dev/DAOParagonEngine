@@ -93,6 +93,8 @@ const JUMP_TO_CAMERA: u8 = 24;
 const SKIP_MARKER: u8 = 47;
 const PLAY_MOVIE: u8 = 42;
 const FRAME_BUFFER_EFFECT: u8 = 19;
+/// ActionHeadtracking (`ACHT`, ctor 0x007DA820, update 0x007D0D00): the actor's look-at turned toward another actor.
+const HEADTRACKING: u8 = 28;
 /// EVENT_TYPE_CREATURE_ENTERS_DIALOGUE, sent to the module for each creature bound.
 const ENTERS_DIALOGUE: i32 = 86;
 
@@ -439,6 +441,33 @@ impl Playing {
 
     pub fn is_line_cut(&self) -> bool {
         self.line.is_some()
+    }
+
+    /// The head tracking live at t, by the entity that draws each actor that has one (the latest begun): its start, and
+    /// the entity of the actor it looks at (none for an id of none, of its own, or of an actor not drawn: neutral).
+    /// The action's own turn speed (CutsceneActionHeadtrackSpeed, 5621) is not read by core yet, so it is the field's
+    /// default, 1 (0x007DA820).
+    pub fn headtracks(&self) -> Vec<(Entity, f32, Option<Entity>)> {
+        let t = self.t;
+        self.cut
+            .actors
+            .iter()
+            .zip(&self.actors)
+            .filter_map(|(actor, acted)| {
+                let entity = acted.entity?;
+                let x = actor
+                    .actions
+                    .iter()
+                    .filter(|x| x.kind_type == HEADTRACKING && live(x, t))
+                    .max_by(|a, b| a.start.total_cmp(&b.start))?;
+                let target = u32::try_from(x.actor)
+                    .ok()
+                    .filter(|&id| id != actor.id)
+                    .and_then(|id| self.cut.actors.iter().position(|a| a.id == id))
+                    .and_then(|i| self.actors[i].entity);
+                Some((entity, x.start, target))
+            })
+            .collect()
     }
 
     /// Each actor as of t, for looking at (the remote control): its name, the object it drives,
