@@ -279,6 +279,10 @@ pub struct Hush(pub VoiceSlot);
 #[derive(Component)]
 pub struct Speaking(pub VoiceSlot);
 
+/// The clip a voice plays (`<bank>/<strref>_m.wav`), whose event's `#duck:` orders duck while it sounds (ducking.rs).
+#[derive(Component, Clone, Debug)]
+pub struct SpokenClip(pub String);
+
 pub struct SoundPlugin;
 
 impl Plugin for SoundPlugin {
@@ -319,6 +323,7 @@ fn speak(
         debug!("voice {} ({:.2} s)", s.clip.name, s.clip.seconds);
         let mut entity = commands.spawn((
             Speaking(s.slot),
+            SpokenClip(s.clip.name.clone()),
             PlaybackSettings::DESPAWN.with_volume(bevy::audio::Volume::Linear(dialog)),
         ));
         match &s.clip.sound {

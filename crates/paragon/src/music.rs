@@ -36,6 +36,9 @@ pub enum MusicCommand {
     /// `MusicController::SetTheme` (0x005BB510) by name, as the area's preset is set: `music/_menu`.
     #[cfg_attr(not(feature = "gui"), allow(dead_code))] // the menu's and the credits' (gui_credits.rs)
     Theme(String),
+    /// `SetMusicVolumeStateByTag` (488, 0x0065D1B0): the music region of the tag gets the state as its EnterState and,
+    /// with the party inside it, applies it at once with its EnterStateDelay (DAOLib dev/AUDIO.md, "Music" section 5).
+    RegionState { tag: String, state: i32 },
     /// A track by name (a voice line's `#music:`), handing back to `main` when it ends if asked.
     Track {
         name: String,
@@ -45,6 +48,7 @@ pub enum MusicCommand {
 }
 
 struct Region {
+    tag: String,
     outline: Vec<Vec2>,
     music: daolib_sys::MusicRegion,
 }
@@ -88,6 +92,10 @@ pub struct Music {
 
 pub struct MusicPlugin;
 
+/// The music's systems, which the ducking follows.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct MusicSystems;
+
 impl Plugin for MusicPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Music>().add_message::<MusicCommand>().add_systems(
@@ -101,7 +109,8 @@ impl Plugin for MusicPlugin {
                 state_change,
                 follow_state,
             )
-                .chain(),
+                .chain()
+                .in_set(MusicSystems),
         );
     }
 }
@@ -127,6 +136,7 @@ fn area_theme(shown: Res<crate::level::AreaToShow>, mut music: ResMut<Music>, mu
         .iter()
         .filter(|t| t.kind == 5 && t.outline.len() >= 3)
         .map(|t| Region {
+            tag: t.placed.tag.clone(),
             outline: t.outline.clone(),
             music: t.music,
         })
@@ -161,6 +171,19 @@ fn commands(mut reader: MessageReader<MusicCommand>, mut music: ResMut<Music>, m
             MusicCommand::State(n) => {
                 info!("music: state {n} asked");
                 music.state_change = Some((0.0, *n));
+            }
+            MusicCommand::RegionState { tag, state } => {
+                let music = &mut *music;
+                for (i, r) in music.regions.iter_mut().enumerate() {
+                    if !r.tag.eq_ignore_ascii_case(tag) {
+                        continue;
+                    }
+                    r.music.enter_state = *state;
+                    info!("music: region {i} ({tag}) enters at state {state}");
+                    if music.inside.contains(&i) {
+                        music.state_change = Some((r.music.enter_delay_ms as f32 / 1000.0, *state));
+                    }
+                }
             }
             MusicCommand::Track {
                 name,
@@ -292,6 +315,12 @@ fn state_change(time: Res<Time>, mut music: ResMut<Music>) {
 }
 
 impl Music {
+    /// The track sounding (its name, `main`, `combat`), for the music's ducking events (0x005BCCD0).
+    pub fn sounding_track(&self, mixer: &Mixer) -> Option<&str> {
+        let p = self.playing.as_ref()?;
+        p.voice.filter(|&v| mixer.alive(v)).map(|_| p.name.as_str())
+    }
+
     /// A new theme (section 2): the old track fades out over its own fade, and the mode's track is applied again at the
     /// next update (+0x54 = -1).
     fn set_theme(&mut self, name: String, project: String, group: String, mixer: &mut Mixer) {
@@ -319,7 +348,12 @@ impl Music {
 }
 
 /// Starts the track wanted and keeps the voice to the state: the piece laid at the state's value.
-fn follow_state(mut music: ResMut<Music>, mut mixer: ResMut<Mixer>, time: Res<Time>) {
+fn follow_state(
+    mut music: ResMut<Music>,
+    mut mixer: ResMut<Mixer>,
+    mut ducking: ResMut<crate::ducking::DuckingVoices>,
+    time: Res<Time>,
+) {
     let _phase = daolib_sys::profile::phase("sys music::follow_state");
     let now = time.elapsed_secs();
     if music.theme.is_none() {
@@ -330,7 +364,10 @@ fn follow_state(mut music: ResMut<Music>, mut mixer: ResMut<Mixer>, time: Res<Ti
     if let Some((name, back)) = music.wanted.take() {
         let path = format!("{}/{}/{}", music.project, music.group, name);
         match mixer.bank.event(&path) {
-            None => warn!("music: the theme has no track {name} ({path})"),
+            // The game's switch fails as well and the track playing plays on (0x005C2D00: no preloaded `combat`, or
+            // no event of the name): the Redcliffe night's theme has no `combat`, its `main` at music_state 1 being
+            // the battle's music (da_m_arl_village_c).
+            None => info!("music: the theme has no track {name} ({path}); the track playing plays on"),
             Some(event) => {
                 let old = music.playing.take();
                 let old_voice = old.as_ref().and_then(|o| o.voice);
@@ -364,7 +401,10 @@ fn follow_state(mut music: ResMut<Music>, mut mixer: ResMut<Mixer>, time: Res<Ti
                             let mut spec =
                                 VoiceSpec::new(format!("{sp} [{}]", p.entries[i].2), p.entries[i].0.clone(), p.gain);
                             spec.music = true;
-                            music.stinger = Some(mixer.play(spec));
+                            spec.category = ev.event().category.to_ascii_lowercase();
+                            let v = mixer.play(spec);
+                            music.stinger = Some(v);
+                            ducking.push(&[v], &ev);
                         }
                     }
                 }
@@ -442,6 +482,7 @@ fn follow_state(mut music: ResMut<Music>, mut mixer: ResMut<Mixer>, time: Res<Ti
     let (wave, _, file) = &part.entries[i];
     let mut spec = VoiceSpec::new(format!("music {} [{file}]", p.event.path()), wave.clone(), part.gain);
     spec.music = true;
+    spec.category = p.event.event().category.to_ascii_lowercase();
     spec.looping = part.repeat == Repeat::Loop;
     spec.fade_in = p.event.event().fade_in_ms as f32 / 1000.0;
     spec.pitch = part.pitch;

@@ -107,6 +107,23 @@ impl Ambience {
     pub fn playing(&self) -> usize {
         self.objects.iter().filter(|o| o.playing()).count()
     }
+
+    /// The scripts' PlaySoundObject, StopSoundObject and ActivateSoundByTag (the script crate's `StartObject` and
+    /// `StopObject`): the objects of the tag sound (while the listener is in range) or not. A rough pass: the engine
+    /// starts or stops the object's event and keeps its Active flag apart (DAOLib dev/script_commands/sounds.md); here
+    /// both are the one flag (inferred).
+    pub fn set_active(&mut self, tag: &str, active: bool) -> usize {
+        let mut n = 0;
+        for o in self
+            .objects
+            .iter_mut()
+            .filter(|o| o.sound.tag.eq_ignore_ascii_case(tag))
+        {
+            o.sound.active = active;
+            n += 1;
+        }
+        n
+    }
 }
 
 pub struct AmbiencePlugin;
@@ -259,6 +276,7 @@ fn play_sounds(time: Res<Time>, listener: Res<Listener>, mut ambience: ResMut<Am
             }
             let mut spec = VoiceSpec::new(format!("ambient {} [{file}]", event.path()), wave.clone(), gain);
             spec.pitch = pitch;
+            spec.category = event.event().category.to_ascii_lowercase();
             spec.looping = r.part.repeat == Repeat::Loop;
             spec.fade_in = fade_in;
             spec.spatial = Some(Spatial {

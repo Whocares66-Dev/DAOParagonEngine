@@ -92,6 +92,8 @@ const JUMP_TO_PLACE: u8 = 25;
 const JUMP_TO_CAMERA: u8 = 24;
 const SKIP_MARKER: u8 = 47;
 const PLAY_MOVIE: u8 = 42;
+/// ActionSound (`ACSP`, vtable 0x00B231F0; ctor 0x007DA670, update 0x007D3100, dtor 0x007D91A0): an FMOD event by its path.
+const SOUND: u8 = 31;
 const FRAME_BUFFER_EFFECT: u8 = 19;
 /// ActionHeadtracking (`ACHT`, ctor 0x007DA820, update 0x007D0D00): the actor's look-at turned toward another actor.
 const HEADTRACKING: u8 = 28;
@@ -103,6 +105,7 @@ pub struct CutscenePlugin;
 impl Plugin for CutscenePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Cutscenes>()
+            .add_message::<CutsceneSound>()
             .add_systems(Startup, setup_subtitle)
             .add_systems(
                 Update,
@@ -129,6 +132,17 @@ impl Plugin for CutscenePlugin {
                 ),
             );
     }
+}
+
+/// A cutscene's sound action (ACSP) started, or the cut's sounds stopped by a skip to its end (gamesound.rs plays them).
+#[derive(Message, Clone, Debug)]
+pub enum CutsceneSound {
+    /// The event's path and its actor's place (the game's), if the actor has one.
+    Play {
+        path: String,
+        at: Option<Vec3>,
+    },
+    StopAll,
 }
 
 /// The cutscene playing, if one is; and a skip asked for from outside (the remote control).
@@ -194,6 +208,8 @@ pub struct Playing {
     started: std::collections::HashSet<(usize, usize)>,
     movie_requests: Vec<crate::video::Request>,
     voice_requests: Vec<(String, u32, Option<u32>)>,
+    /// The sound actions (ACSP) started since the host took them: the event's path and its actor's place (the game's).
+    sound_requests: Vec<(String, Option<Vec3>)>,
 }
 
 /// An actor as played: what draws it, and its place as of t.
@@ -399,25 +415,40 @@ impl Playing {
             started: Default::default(),
             movie_requests: Vec::new(),
             voice_requests: Vec::new(),
+            sound_requests: Vec::new(),
         }
     }
 
-    /// The movies and spoken lines whose start the time shown has reached, once each. A script's cutscene only: a
-    /// line's cut has its voice from the conversation. What a skip passed over, to its stop, is not started.
+    /// The movies, spoken lines and sounds whose start the time shown has reached, once each. Movies and lines in a
+    /// script's cutscene only: a line's cut has its voice from the conversation. What a skip passed over, to its stop,
+    /// is not started.
+    ///
+    /// A sound (ACSP) is started by its action's update (0x007D3100) once while the action is live and not yet
+    /// started, and again only when the cut's clock goes back to its start; it is not stopped at the action's stop but
+    /// lives with the action, to the cut's end, where the destructor (0x007D91A0) lets it play out (0x005BAF30, the
+    /// project pinned until it ends) unless the cut's +0x1B4 byte is set, which stops it (taken to be the skip:
+    /// inferred). Its curves set the event's parameters ((value + 100) / 100, clamped to the range): not done.
     fn start_actions(&mut self) {
-        if self.line.is_some() {
-            return;
-        }
         let t = self.t;
+        let line = self.line.is_some();
         for (a, actor) in self.cut.actors.iter().enumerate() {
             for (n, x) in actor.actions.iter().enumerate() {
-                if !matches!(x.kind_type, PLAY_MOVIE | SPEAK_LINE) || x.start - NEAR > t || x.stop < t - NEAR {
+                let kinds: &[u8] = if line {
+                    &[SOUND]
+                } else {
+                    &[PLAY_MOVIE, SPEAK_LINE, SOUND]
+                };
+                if !kinds.contains(&x.kind_type) || x.start - NEAR > t || x.stop < t - NEAR {
                     continue;
                 }
                 if !self.started.insert((a, n)) {
                     continue;
                 }
-                if x.kind_type == PLAY_MOVIE {
+                if x.kind_type == SOUND {
+                    if !x.sound.is_empty() {
+                        self.sound_requests.push((x.sound.clone(), self.actors[a].position));
+                    }
+                } else if x.kind_type == PLAY_MOVIE {
                     if !x.movie.is_empty() {
                         // ".bik" appended to a name with no "." (0x007DCF20).
                         let name = if x.movie.contains('.') {
@@ -1398,6 +1429,7 @@ fn skip(
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut input: ResMut<crate::dialogue::DialogueInput>,
     mut cutscenes: ResMut<Cutscenes>,
+    mut sounds: MessageWriter<CutsceneSound>,
 ) {
     let asked = std::mem::take(&mut cutscenes.skip);
     let Some(playing) = cutscenes.playing.as_mut() else {
@@ -1420,6 +1452,7 @@ fn skip(
         playing.replies_offered = true;
     } else {
         playing.ended = true;
+        sounds.write(CutsceneSound::StopAll);
         info!("cutscene {} skipped to its end", playing.name);
     }
 }
@@ -1439,6 +1472,7 @@ fn advance(
     mut movies: ResMut<crate::video::Movies>,
     voices: Res<crate::audio::Voices>,
     mut speak: MessageWriter<crate::audio::Speak>,
+    mut sounds: MessageWriter<CutsceneSound>,
     faces: Query<&crate::face::FacePlay>,
 ) {
     let Some(playing) = cutscenes.playing.as_mut() else {
@@ -1453,6 +1487,10 @@ fn advance(
             playing.name, request.name, playing.t
         );
         movies.push(request);
+    }
+    for (path, at) in playing.sound_requests.drain(..) {
+        info!("cutscene {}: sound {path} at {:.2} s", playing.name, playing.t);
+        sounds.write(CutsceneSound::Play { path, at });
     }
     let female = crate::dialogue::hero_female(&world);
     for (bank, text, speaker) in playing.voice_requests.drain(..) {

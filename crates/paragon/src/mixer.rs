@@ -194,6 +194,8 @@ pub struct VoiceSpec {
     pub sync: Option<VoiceId>,
     /// A music voice: the music volume's, not the effects'.
     pub music: bool,
+    /// The FMOD category of its event, lower case (`music`, `ambient`, `footsteps`), whose duck it takes.
+    pub category: String,
 }
 
 impl VoiceSpec {
@@ -210,6 +212,7 @@ impl VoiceSpec {
             spatial: None,
             sync: None,
             music: false,
+            category: String::new(),
         }
     }
 }
@@ -255,6 +258,8 @@ pub struct Mixer {
     voices: BTreeMap<VoiceId, Entry>,
     /// PARAGON_SOUND=off: nothing is played.
     pub off: bool,
+    /// The ducks on the categories now (ducking.rs), by lower-case name: the gain a category's voices are given.
+    pub ducks: std::collections::HashMap<String, f32>,
 }
 
 impl Mixer {
@@ -265,6 +270,7 @@ impl Mixer {
             next: 1,
             voices: BTreeMap::new(),
             off,
+            ducks: Default::default(),
         }
     }
 
@@ -466,6 +472,7 @@ fn drive(
         })
         .collect();
     let ids: Vec<VoiceId> = mixer.voices.keys().copied().collect();
+    let ducks = mixer.ducks.clone();
     for id in ids {
         let Some(entry) = mixer.voices.get_mut(&id) else {
             continue;
@@ -550,7 +557,8 @@ fn drive(
             (live.fade - live.rate * dt).max(live.target)
         };
         let spec = &entry.spec;
-        let category = if spec.music { volumes.music } else { volumes.effects };
+        let category = if spec.music { volumes.music } else { volumes.effects }
+            * ducks.get(&spec.category).copied().unwrap_or(1.0);
         let (mut left, mut right) = (spec.gain * live.fade * category, spec.gain * live.fade * category);
         if let Some(s) = &spec.spatial {
             let (l, r, _) = spatial_gains(&listener, s);

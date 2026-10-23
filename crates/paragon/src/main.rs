@@ -27,6 +27,7 @@ mod doors;
 mod face;
 mod figure_light;
 // The explored grid is kept and saved without the interface too; its mask and counts are the map movie's.
+mod ducking;
 #[cfg_attr(not(feature = "gui"), allow(dead_code))]
 mod fog;
 mod follow;

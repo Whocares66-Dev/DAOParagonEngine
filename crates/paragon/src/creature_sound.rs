@@ -249,6 +249,7 @@ pub fn start_event(
         let (wave, _, file) = &part.entries[i];
         let mut spec = VoiceSpec::new(format!("{what} {path} [{file}]"), wave.clone(), part.gain);
         spec.pitch = part.pitch;
+        spec.category = event.event().category.to_ascii_lowercase();
         spec.looping = keep && part.repeat == crate::soundbank::Repeat::Loop;
         spec.spatial = attenuated.then(|| Spatial {
             at,

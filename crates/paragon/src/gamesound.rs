@@ -30,8 +30,17 @@ impl Plugin for GameSoundPlugin {
             info!("sound: PARAGON_SOUND=off");
             return;
         }
-        app.add_plugins((MusicPlugin, AmbiencePlugin, crate::creature_sound::CreatureSoundPlugin))
-            .add_systems(Update, (script_requests, voice_music, interface_sounds));
+        app.add_plugins((
+            MusicPlugin,
+            crate::ducking::DuckingPlugin,
+            AmbiencePlugin,
+            crate::creature_sound::CreatureSoundPlugin,
+        ))
+        .init_resource::<CutsceneVoices>()
+        .add_systems(
+            Update,
+            (script_requests, voice_music, cutscene_sounds, interface_sounds),
+        );
     }
 }
 
@@ -81,16 +90,14 @@ fn interface_sounds(
 /// backend does (DAOLib dev/AUDIO.md Q10, lib-agent-2's reading of 0x006B5740): the chance is the
 /// override or `ss_types`' Probability; `sst_<set>` says how many lines the entry has and
 /// `sse_<set>` row entry * 100 + i the talk-table string of line i; the voice is `<set>/VO/<strref>_m`.
-/// The shuffle bag the engine draws from is a random pick here.
+/// The shuffle bag the engine draws from is a random pick here. Answers the set and the line's string reference.
 fn sound_set_line(
     install: &daolib_sys::Index,
-    voices: &crate::audio::Voices,
     world: &paragon_script::World,
     creature: u32,
     entry: i32,
     probability: f32,
-    female: bool,
-) -> Option<crate::audio::VoiceClip> {
+) -> Option<(String, u32)> {
     let o = world.get(creature)?;
     let utc = daolib_sys::Gff3::parse(&install.read(&format!("{}.utc", o.resref)).ok()?).ok()?;
     let set = utc.text("SoundSet")?.trim().to_ascii_lowercase();
@@ -116,16 +123,40 @@ fn sound_set_line(
     let strref = install
         .table_number(&format!("sse_{set}.gda"), entry * 100 + pick, "StrID")
         .ok()? as u32;
-    voices.voice(&set, strref, female)
+    Some((set, strref))
 }
 
 /// The events a script started, by their paths, for StopSound.
 #[derive(Resource, Default)]
 struct Started(Vec<(String, VoiceId)>);
 
+/// The `#music:` orders of an event's parameters (DAOLib dev/AUDIO.md, "Music" section 6; 0x005B9750 parses them as the
+/// instance is made, 0x005BAC80 gives the track to the controller's PlayTrack, 0x005B70C0, as it starts):
+/// `#music:<track>[,<n>[,<ms>]]`, spaces removed, n above 0 handing back to `main` when the track ends (unless the track
+/// is `main` or `combat`), ms the delay before the switch.
+fn music_orders(event: &crate::soundbank::EventRef) -> Vec<MusicCommand> {
+    let mut out = Vec::new();
+    for p in &event.event().parameters {
+        let Some(order) = p.name.strip_prefix("#music:") else {
+            continue;
+        };
+        let order: String = order.chars().filter(|c| *c != ' ').collect();
+        let fields: Vec<&str> = order.split(',').collect();
+        let track = fields[0].to_owned();
+        let n: i32 = fields.get(1).and_then(|f| f.parse().ok()).unwrap_or(0);
+        let ms: f32 = fields.get(2).and_then(|f| f.parse().ok()).unwrap_or(0.0);
+        let plain = track.eq_ignore_ascii_case("main") || track.eq_ignore_ascii_case("combat");
+        out.push(MusicCommand::Track {
+            name: track,
+            return_to_main: n > 0 && !plain,
+            delay: ms / 1000.0,
+        });
+    }
+    out
+}
+
 /// A line's voice that holds a `#music:` order in its event's parameters changes the music when it
-/// starts (DAOLib dev/AUDIO.md, "Music" section 6): `#music:<track>[,<n>[,<ms>]]`, n above 0
-/// handing back to `main` when the track ends (unless the track is `main` or `combat`), ms the delay.
+/// starts.
 fn voice_music(mut speaks: MessageReader<Speak>, mixer: Res<Mixer>, mut music: MessageWriter<MusicCommand>) {
     let _phase = daolib_sys::profile::phase("sys gamesound::voice_music");
     for s in speaks.read() {
@@ -136,21 +167,77 @@ fn voice_music(mut speaks: MessageReader<Speak>, mixer: Res<Mixer>, mut music: M
         let Some(event) = mixer.bank.event(&format!("{bank}/VO/{line}")) else {
             continue;
         };
-        for p in &event.event().parameters {
-            let Some(order) = p.name.strip_prefix("#music:") else {
-                continue;
-            };
-            let fields: Vec<&str> = order.split(',').map(str::trim).collect();
-            let track = fields[0].to_owned();
-            let n: i32 = fields.get(1).and_then(|f| f.parse().ok()).unwrap_or(0);
-            let ms: f32 = fields.get(2).and_then(|f| f.parse().ok()).unwrap_or(0.0);
-            let plain = track.eq_ignore_ascii_case("main") || track.eq_ignore_ascii_case("combat");
-            info!("music: line {name} orders the track {track}");
-            music.write(MusicCommand::Track {
-                name: track,
-                return_to_main: n > 0 && !plain,
-                delay: ms / 1000.0,
-            });
+        for order in music_orders(&event) {
+            info!("music: line {name} orders {order:?}");
+            music.write(order);
+        }
+    }
+}
+
+/// The voices of the cutscenes' sound actions still sounding, and whether each loops: a skip to a cut's end stops
+/// them all, the cut's end the loops.
+#[derive(Resource, Default)]
+struct CutsceneVoices(Vec<(VoiceId, bool)>);
+
+/// A cutscene's sound actions (cutscene.rs, ACSP): the event played as the cut started it (0x005BAC80 with the
+/// cutscene's scale 1), 3-D at its actor where the event is 3-D, its `#music:` order given to the music (the cuts'
+/// switch events, `music/cutscene/arl220_connor_intro_swt`, have no sound of their own), played out to its end; a loop
+/// is let go with its cut (inferred: what 0x005BAF30's pin does to a looping event was not read). Not
+/// done: the action's curves on the event's parameters, the `cutscene` parameter at 1, `sound_settings` row 14's
+/// widening of the custom rolloff (x1.8), and pausing with the cut (0x007CD2F0).
+fn cutscene_sounds(
+    mut asked: MessageReader<crate::cutscene::CutsceneSound>,
+    mut mixer: ResMut<Mixer>,
+    listener: Res<crate::mixer::Listener>,
+    mut music: MessageWriter<MusicCommand>,
+    mut kept: ResMut<CutsceneVoices>,
+    mut ducking: ResMut<crate::ducking::DuckingVoices>,
+    cutscenes: Res<crate::cutscene::Cutscenes>,
+) {
+    let _phase = daolib_sys::profile::phase("sys gamesound::cutscene_sounds");
+    kept.0.retain(|(v, _)| mixer.alive(*v));
+    if cutscenes.playing.is_none() {
+        kept.0.retain(|&(v, looping)| {
+            if looping {
+                mixer.fade_out(v, 0.5);
+            }
+            !looping
+        });
+    }
+    for a in asked.read() {
+        match a {
+            crate::cutscene::CutsceneSound::Play { path, at } => {
+                let mut looping = false;
+                let event = mixer.bank.event(path);
+                if let Some(event) = &event {
+                    for order in music_orders(event) {
+                        info!("music: cutscene sound {path} orders {order:?}");
+                        music.write(order);
+                    }
+                    looping = parts(event, &[]).iter().any(|p| p.repeat == Repeat::Loop);
+                }
+                // An actor with no place yet is heard at the listener (inferred).
+                let at = at.unwrap_or(listener.at);
+                let voices = crate::creature_sound::start_event(
+                    &mut mixer,
+                    &listener,
+                    path,
+                    at,
+                    at != listener.at,
+                    true,
+                    &[],
+                    "cutscene",
+                );
+                if let Some(event) = &event {
+                    ducking.push(&voices, event);
+                }
+                kept.0.extend(voices.into_iter().map(|v| (v, looping)));
+            }
+            crate::cutscene::CutsceneSound::StopAll => {
+                for (v, _) in kept.0.drain(..) {
+                    mixer.fade_out(v, 0.1);
+                }
+            }
         }
     }
 }
@@ -168,6 +255,8 @@ fn script_requests(
     mut speak: MessageWriter<Speak>,
     creatures: Query<(Entity, &crate::scripting::ScriptObject, &GlobalTransform)>,
     barking: Query<&crate::audio::Speaking>,
+    mut ambience: ResMut<crate::ambience::Ambience>,
+    mut ducking: ResMut<crate::ducking::DuckingVoices>,
 ) {
     let _phase = daolib_sys::profile::phase("sys gamesound::script_requests");
     started.0.retain(|(_, v)| mixer.alive(*v));
@@ -182,11 +271,13 @@ fn script_requests(
                     continue;
                 };
                 let max = e.event().max_distance;
+                let mut ids = Vec::new();
                 for part in parts(&e, &[]) {
                     let Some(i) = part.pick(None) else { continue };
                     let (wave, _, file) = &part.entries[i];
                     let mut spec = VoiceSpec::new(format!("script {event} [{file}]"), wave.clone(), part.gain);
                     spec.pitch = part.pitch;
+                    spec.category = e.event().category.to_ascii_lowercase();
                     spec.looping = part.repeat == Repeat::Loop;
                     spec.spatial = Some(Spatial {
                         at: Vec3::from_array(position),
@@ -196,7 +287,9 @@ fn script_requests(
                     });
                     let id = mixer.play(spec);
                     started.0.push((event.clone(), id));
+                    ids.push(id);
                 }
+                ducking.push(&ids, &e);
             }
             SoundRequest::Stop { event } => {
                 for (path, v) in &started.0 {
@@ -208,8 +301,14 @@ fn script_requests(
             SoundRequest::MusicIntensity(n) => {
                 music.write(MusicCommand::State(n as i32));
             }
-            // The sound objects the scripts start and stop, and the music region states they set
-            // by tag, are not tied to the area's objects yet.
+            SoundRequest::MusicVolumeState { trigger, state } => {
+                if let Some(o) = world.0.get(trigger) {
+                    music.write(MusicCommand::RegionState {
+                        tag: o.tag.clone(),
+                        state,
+                    });
+                }
+            }
             SoundRequest::SoundSet {
                 creature,
                 entry,
@@ -232,19 +331,44 @@ fn script_requests(
                     continue;
                 }
                 let female = world.0.get(creature).and_then(|o| o.state.get("gender")).copied() == Some(2);
-                if let Some(clip) = sound_set_line(&install.0, &voices, &world.0, creature, entry, probability, female)
-                {
+                let Some((set, strref)) = sound_set_line(&install.0, &world.0, creature, entry, probability) else {
+                    debug!("sound set: object {creature} entry {entry}: no line");
+                    continue;
+                };
+                if let Some(clip) = voices.voice(&set, strref, female) {
                     info!("sound set: {creature} entry {entry}: {}", clip.name);
                     speak.write(Speak {
                         slot: crate::audio::VoiceSlot::Bark(entity),
                         clip,
                         speaker: Some(creature),
                     });
+                    continue;
+                }
+                // A creature's set of cries (`ss_shambling_corpse`, the monsters'): the line is an event of its own,
+                // `<set>/VO/<strref>_m`, whose definition draws one of several waves (corpse_attack_01..05), not a
+                // wave of the line's name; played as the event at the creature (PlayVO's event path, 0x0069FE50).
+                let path = [format!("{set}/VO/{strref}_f"), format!("{set}/VO/{strref}_m")]
+                    .into_iter()
+                    .skip(usize::from(!female))
+                    .find(|p| mixer.bank.event(p).is_some());
+                if let Some(path) = path {
+                    info!("sound set: {creature} entry {entry}: event {path}");
+                    let at = crate::mixer::to_game(at.translation());
+                    crate::creature_sound::play_event(&mut mixer, &listener, &path, at, true, &[], "sound set");
                 } else {
-                    debug!("sound set: object {creature} entry {entry}: no line");
+                    debug!("sound set: object {creature} entry {entry}: no voice for {set} {strref}");
                 }
             }
-            SoundRequest::MusicVolumeState { .. } | SoundRequest::StartObject(_) | SoundRequest::StopObject(_) => {}
+            SoundRequest::StartObject(o) | SoundRequest::StopObject(o) => {
+                let active = matches!(request, SoundRequest::StartObject(_));
+                if let Some(tag) = world.0.get(o).map(|x| x.tag.clone()) {
+                    let n = ambience.set_active(&tag, active);
+                    info!(
+                        "sound object {tag}: {} ({n} objects)",
+                        if active { "started" } else { "stopped" }
+                    );
+                }
+            }
         }
     }
 }
