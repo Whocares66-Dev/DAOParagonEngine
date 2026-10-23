@@ -419,6 +419,7 @@ fn screen_open(name: &str, tree: &Tree) -> bool {
         "tactics" => tree.front_end == 2 && tree.screen == Screen::Tactics,
         "crafting" => tree.front_end == 2 && tree.screen == Screen::Crafting,
         "abilities" => tree.front_end == 2 && tree.abilities_up(),
+        "itemexamine" => tree.front_end == 2 && tree.up(Screen::ItemExamine),
         // Pushed over the start menu by the pregame mode's enter or the menu's Credits (gui_credits.rs).
         "credits" => tree.front_end == 0 && tree.up(Screen::Credits),
         // GameModeDead's scene, up while the mode lasts.
@@ -516,6 +517,7 @@ fn scenes_up(tree: &Tree) -> Vec<(i32, bool)> {
         Screen::Store => 32,
         Screen::LevelUp => 46,
         Screen::Skills | Screen::SpellsTalents => crate::gui_abilities::scene_id(s),
+        Screen::ItemExamine => crate::gui_examine::SCENE,
     };
     let mut up: Vec<(i32, bool)> = std::iter::once(tree.screen)
         .chain(tree.pushed.iter().copied())
@@ -1728,6 +1730,7 @@ fn screen_of(movie: &str) -> Screen {
         Screen::Crafting,
         Screen::Credits,
         Screen::Skills,
+        Screen::ItemExamine,
     ]
     .into_iter()
     .find(|s| s.movie() == movie)
@@ -2726,7 +2729,8 @@ fn screen_message(
                 None => warn!("gui: no screen {args} to push"),
             }
         }
-        "GameModeController.HideGUIScreen" | "HideGuiScene" => {
+        // (The item examined's Close sends `GUI.HideGUIScreen ItemExamine`, ItemExamine.as.)
+        "GameModeController.HideGUIScreen" | "HideGuiScene" | "HideGUIScreen" => {
             let mut tree = tree.0.lock().unwrap();
             if let Some(screen) = Screen::named(args) {
                 if tree.top() == screen {
@@ -2872,6 +2876,7 @@ fn screen_message(
         }
         // The tutorial box's Next or Close (popuplayer's `Tutorials.ConsumeTutorial`, 0 the head, else all).
         "Tutorials.ConsumeTutorial" => crate::gui_tutorials::consume(world, n.first().copied().unwrap_or(0)),
+        "GUIItemExamine.ShowItemExamine" => crate::gui_examine::show(&mut tree.0.lock().unwrap(), args),
         "GUIInventory.SetItemListFilter" => tree.0.lock().unwrap().category = n.first().copied().unwrap_or(0),
         "GUIInventory.SetBackpackSort" => tree.0.lock().unwrap().sort = n.first().copied().unwrap_or(0),
         "GUIInventory.ClearNewlyAcquiredFlag" => {}

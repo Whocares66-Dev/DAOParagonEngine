@@ -53,6 +53,8 @@ mod gui_credits;
 #[cfg(feature = "gui")]
 mod gui_death;
 #[cfg(feature = "gui")]
+mod gui_examine;
+#[cfg(feature = "gui")]
 mod gui_journal;
 #[cfg(feature = "gui")]
 mod gui_map;
@@ -487,6 +489,7 @@ fn main() -> AppExit {
                     "tactics",
                     "crafting",
                     "abilities",
+                    "itemexamine",
                     "popuplayer",
                 ]
                 .map(str::to_owned)

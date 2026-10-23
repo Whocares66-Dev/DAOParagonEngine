@@ -77,6 +77,9 @@ pub enum Screen {
     /// The skills (scene 0xD) and the spells or talents (scene 0xA): two scenes on one movie, `abilities` (gui_abilities.rs).
     Skills,
     SpellsTalents,
+    /// The item examined (scene 0x3A, layer 4, modal), pushed over the inventory, the store or the item upgrade by their
+    /// radial menu's Inspect (gui_examine.rs).
+    ItemExamine,
 }
 
 impl Screen {
@@ -101,6 +104,7 @@ impl Screen {
             "Credits" => Self::Credits,
             "Skills" => Self::Skills,
             "SpellsTalents" => Self::SpellsTalents,
+            "ItemExamine" => Self::ItemExamine,
             _ => return None,
         })
     }
@@ -126,6 +130,7 @@ impl Screen {
             Self::Credits => "credits",
             // GUISkills' and GUISpellsTalents' show (0x0072FBB0, 0x0072FF10) give the scene the file `abilities` there.
             Self::Skills | Self::SpellsTalents => "abilities",
+            Self::ItemExamine => "itemexamine",
         }
     }
 
@@ -149,6 +154,7 @@ impl Screen {
             Self::Crafting => "Crafting",
             Self::Credits => "Credits",
             Self::Skills | Self::SpellsTalents => "AbilityScene",
+            Self::ItemExamine => "ItemExamine",
         }
     }
 
