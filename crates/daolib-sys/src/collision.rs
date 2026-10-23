@@ -99,8 +99,9 @@ impl Collision {
     }
 
     /// A capsule of `radius` from `from` to `from` + (0, 0, `height`) swept along `to` - `from` against the shapes `mask`
-    /// meets, as `overlaps_capsule` takes them (SweepCapsule 0x0082F600): the point of its segment that touched first,
-    /// where it touches (`from` where it overlaps there), none where it touches nothing.
+    /// meets, as `overlaps_capsule` takes them (SweepCapsule 0x0082F600, core's sweep): the explore camera's pick of the
+    /// hits (0x006490B0), the one nearest `from`, as its point plus its normal times the radius; none where it touches
+    /// nothing.
     pub fn sweep_capsule(&self, from: [f32; 3], to: [f32; 3], radius: f32, height: f32, mask: u32) -> Option<[f32; 3]> {
         let mut centre = [0.0f32; 3];
         let met = unsafe {

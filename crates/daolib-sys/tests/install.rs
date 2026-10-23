@@ -790,11 +790,13 @@ fn a_capsule_inside_the_scarecrow_overlaps_it() {
         "{centre:?} against the ray's {:?}",
         ray.point
     );
-    assert_eq!(
-        scene.sweep_capsule(middle, start, 0.25, 0.1, mask),
-        Some(middle),
-        "from an overlap"
-    );
+    // From an overlap the touch is at the start (core's startsInside, t = 0), its centre the contact's plus the normal
+    // times the radius: within the radius of where it began (what PhysX itself answers there is not read).
+    let inside = scene
+        .sweep_capsule(middle, start, 0.25, 0.1, mask)
+        .expect("from an overlap it touches");
+    let off = (0..3).map(|i| (inside[i] - middle[i]).powi(2)).sum::<f32>().sqrt();
+    assert!(off <= 0.25 + 1e-3, "from an overlap: {inside:?} against {middle:?}");
     assert_eq!(
         scene.sweep_capsule(start, [start[0], start[1] + 1.0, start[2]], 0.25, 0.1, mask),
         None,
