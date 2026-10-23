@@ -1384,7 +1384,9 @@ impl WalkGrid {
             // The commit stops `cut` cells short of the leg's end where the corner is sharp (V[cut] of the engine's
             // goal-first path is the next leg's start; V[cut + 1] and on are committed).
             let mut cut = 0;
-            if reached && index + 2 < n {
+            // 0x00A4D4A5 to 0x00A4D4B0 and 0x00A4D58A: the route has an element after the leg's (P+0x2C + 1 < count), which
+            // may be the goal's own node: a leg to the last entrance before the goal commits by the corner too.
+            if reached && index + 1 < n {
                 cut = self.corner_cut(&path, self.node_cell(nodes[index + 1]));
             }
             let committed = path.len().saturating_sub(1 + cut);
