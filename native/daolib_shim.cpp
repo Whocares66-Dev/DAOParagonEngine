@@ -5988,7 +5988,8 @@ dl_sv_creature Creature(Arena &a, const sv::Creature &c)
         std::vector<dl_sv_quickslot> slots;
         for (std::size_t bar = 0; bar < s.quickslots.size(); ++bar)
             for (const auto &q : s.quickslots[bar])
-                slots.push_back({static_cast<int32_t>(q.ability), a.Str(q.itemTag), a.Str(q.templateResRef), q.number,
+                slots.push_back({static_cast<int32_t>(q.ability), a.Str(q.itemTag), a.Str(q.templateResRef),
+                                 static_cast<int32_t>(q.number.value_or(0)), static_cast<uint8_t>(q.number.has_value()),
                                  static_cast<int32_t>(bar)});
         a.Set(o.quickslots, o.quickslot_count, std::move(slots));
         o.has_quickbar = s.hasQuickbar;

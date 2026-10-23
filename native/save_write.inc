@@ -473,7 +473,9 @@ void PutQuickbars(WriteCtx &ctx, sv::Stats &s, const dl_sv_creature &v, const st
         slot.ability = static_cast<uint32_t>(q.ability);
         slot.itemTag = Wide(q.item_tag);
         slot.templateResRef = Wide(q.template_resref);
-        slot.number = static_cast<int8_t>(q.number);
+        // A slot without a number stays without one (the file's; DAOLib #248); Paragon's own always have one.
+        if (q.has_number)
+            slot.number = static_cast<int8_t>(q.number);
         to.push_back(std::move(slot));
     }
     s.quickslots = std::move(bars);

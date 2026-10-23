@@ -255,29 +255,31 @@ fn restore_quickbars(world: &mut World, id: u32, c: &SavedCreature) {
         return;
     }
     let mut bar = paragon_script::Quickbar::default();
+    // A slot without a number is keyed by its index in its bar's list (0x0062C3D0; DAOLib #248, dev/GUI.md:1714).
+    let mut index = [0; paragon_script::QUICKBARS as usize];
     for q in &c.quickslots {
         if !(0..paragon_script::QUICKBARS).contains(&q.bar) {
             continue;
         }
-        let key = (q.bar, q.number);
+        let place = &mut index[q.bar as usize];
+        let key = (q.bar, q.number.unwrap_or(*place));
+        *place += 1;
         if bar.slots.contains_key(&key) {
             continue;
         }
-        let (item, copies) = if q.item_tag.is_empty() {
-            (paragon_script::OBJECT_INVALID, None)
-        } else {
+        let mut slot = paragon_script::QuickSlot::ability(q.ability);
+        slot.numbered = q.number.is_some();
+        if !q.item_tag.is_empty() {
             let found = world
                 .backpack(id)
                 .iter()
                 .copied()
                 .find(|&i| world.get(i).is_some_and(|o| o.tag.eq_ignore_ascii_case(&q.item_tag)));
-            let copies = paragon_script::SlotItem {
-                tag: q.item_tag.clone(),
-                template: q.template.clone(),
-            };
-            (found.unwrap_or(paragon_script::OBJECT_INVALID), Some(copies))
-        };
-        bar.put(key, q.ability, item, copies);
+            slot.item = found.unwrap_or(paragon_script::OBJECT_INVALID);
+            slot.tag = q.item_tag.clone();
+            slot.template = q.template.clone();
+        }
+        bar.slots.insert(key, slot);
     }
     // SavegameCurentQbar is taken where below 5 (a signed test, as SetQuickslotBar's).
     if c.current_quickbar < paragon_script::QUICKBARS {
@@ -1178,7 +1180,7 @@ mod tests {
             ability,
             item_tag: tag.into(),
             template: String::new(),
-            number,
+            number: Some(number),
             bar,
         };
         let saved = SavedCreature {
@@ -1198,19 +1200,20 @@ mod tests {
         let bar = &world.interface.quickbars[&hero];
         assert_eq!(bar.current, 1);
         assert!(bar.locked);
+        let of = |k| bar.slots.get(&k).map(|s| (s.ability, s.item));
         assert_eq!(
-            bar.slots.get(&(0, 4)),
-            Some(&(11, paragon_script::OBJECT_INVALID)),
+            of((0, 4)),
+            Some((11, paragon_script::OBJECT_INVALID)),
             "the first of a key is kept"
         );
-        assert_eq!(bar.slots.get(&(1, 9)).map(|s| s.0), Some(100071));
+        assert_eq!(of((1, 9)).map(|s| s.0), Some(100071));
         assert_eq!(
-            bar.slots.get(&(0, 6)),
-            Some(&(200203, paragon_script::OBJECT_INVALID)),
+            of((0, 6)),
+            Some((200203, paragon_script::OBJECT_INVALID)),
             "an item not held: kept"
         );
-        assert_eq!(bar.items[&(0, 6)].tag, "gen_im_missing", "with its copies");
-        assert!(!bar.items.contains_key(&(0, 4)), "an ability's slot has no copies");
+        assert_eq!(bar.slots[&(0, 6)].tag, "gen_im_missing", "with its copies");
+        assert!(!bar.slots[&(0, 4)].is_item(), "an ability's slot has no copies");
         // Greyed on the current bar (1): the has-item test, first of CanUseAbility's, whatever the tables.
         assert_eq!(
             paragon_script::quickslot_usable(&world, Some(&ItemAbility), hero, 7, None),
@@ -1218,7 +1221,7 @@ mod tests {
         );
         // Written back with its copies (the writer 0x0062B1E0), the slot number always.
         let written = crate::capture::quickslots_of(&world, hero);
-        let gone = written.iter().find(|q| (q.bar, q.number) == (0, 6)).unwrap();
+        let gone = written.iter().find(|q| (q.bar, q.number) == (0, Some(6))).unwrap();
         assert_eq!((gone.ability, gone.item_tag.as_str()), (200203, "gen_im_missing"));
         assert!(
             !bar.slots.contains_key(&(0, 0)),
@@ -1234,6 +1237,45 @@ mod tests {
         );
         restore_quickbars(&mut world, other, &SavedCreature::default());
         assert!(!world.interface.quickbars.contains_key(&other));
+    }
+
+    /// A slot saved without a number (DAOLib #248) is keyed by its index in its bar's list, as the load 0x0062C3D0 keys
+    /// it, the first of two equal keys kept; it is written back without one, and a slot made after has its number.
+    #[test]
+    fn a_quick_slot_without_a_number_takes_its_place_in_the_list() {
+        let mut world = World::default();
+        let hero = world.hero();
+        let slot = |number, ability| daolib_sys::save::Quickslot {
+            ability,
+            number,
+            bar: 2,
+            ..Default::default()
+        };
+        let saved = SavedCreature {
+            has_quickbar: true,
+            current_quickbar: 2,
+            quickslots: vec![slot(None, 5), slot(Some(0), 6), slot(None, 7), slot(Some(9), 8)],
+            ..Default::default()
+        };
+        restore_quickbars(&mut world, hero, &saved);
+        let bar = &world.interface.quickbars[&hero];
+        let of = |n| bar.slots.get(&(2, n)).map(|s| (s.ability, s.numbered));
+        assert_eq!(of(0), Some((5, false)), "the first of a key is kept");
+        assert_eq!(of(2), Some((7, false)), "its index in the list, numbered or not");
+        assert_eq!(of(9), Some((8, true)));
+        assert_eq!(bar.slots.len(), 3);
+        world
+            .interface
+            .quickbars
+            .get_mut(&hero)
+            .unwrap()
+            .slots
+            .insert((2, 4), paragon_script::QuickSlot::ability(10));
+        let written: Vec<_> = crate::capture::quickslots_of(&world, hero)
+            .into_iter()
+            .map(|q| (q.ability, q.number))
+            .collect();
+        assert_eq!(written, [(5, None), (7, None), (10, Some(4)), (8, Some(9))]);
     }
 
     /// The saved queue comes due from the loading world's clock, as far on as it was from the save's

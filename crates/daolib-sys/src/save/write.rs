@@ -310,7 +310,8 @@ fn creature(a: &mut Arena, c: &SavedCreature) -> sys::dl_sv_creature {
     (o.stats, o.stat_count) = stats(a, &c.stats);
     (o.heroic_stats, o.heroic_stat_count) = stats(a, &c.heroic_stats);
     // The quick bars as the writer 0x0062B1E0 puts them (DAOLib dev/GUI.md, "The quickbar"): each slot with its bar and
-    // its number, always written; native/save_write.inc lays them on the CPS1.
+    // its number (always written for Paragon's own; a slot read without one stays without, DAOLib #248);
+    // native/save_write.inc lays them on the CPS1.
     let slots = c
         .quickslots
         .iter()
@@ -318,7 +319,8 @@ fn creature(a: &mut Arena, c: &SavedCreature) -> sys::dl_sv_creature {
             ability: q.ability,
             item_tag: a.s(&q.item_tag),
             template_resref: a.s(&q.template),
-            number: q.number,
+            number: q.number.unwrap_or(0),
+            has_number: u8::from(q.number.is_some()),
             bar: q.bar,
         })
         .collect();

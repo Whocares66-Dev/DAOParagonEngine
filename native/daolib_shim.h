@@ -1099,7 +1099,8 @@ extern "C"
         int32_t ability;
         const char *item_tag;
         const char *template_resref;
-        int32_t number;
+        int32_t number;     // SavegameQuickslotNumber (16331), when has_number
+        uint8_t has_number; // 0 for a slot without one, which the load 0x0062C3D0 keys by its index in its list (DAOLib #248)
         int32_t bar; // 0 to 4: SavegameQuickslots, SavegameQuickslots1 to SavegameQuickslots4 (0x0062C3D0)
     } dl_sv_quickslot;
 

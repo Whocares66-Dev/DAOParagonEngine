@@ -1012,7 +1012,8 @@ fn refresh_tree(
     // own icon in place of the ability's).
     let mut slots = vec![Slot::default(); paragon_script::QUICKSLOTS as usize];
     if let Some(bar) = w.interface.quickbars.get(&controlled) {
-        for (&(b, n), &(ability, item)) in &bar.slots {
+        for (&(b, n), record) in &bar.slots {
+            let (ability, item) = (record.ability, record.item);
             if b != bar.current || !(0..paragon_script::QUICKSLOTS).contains(&n) || ability == 0 {
                 continue;
             }
@@ -1023,7 +1024,7 @@ fn refresh_tree(
             // A gone item's slot keeps its copies (0x0062D760 rewrites them only while the item exists): the template's
             // icon and name, and a stack of 0, which the movie shows as a red "x0" (DAOLib dev/GUI.md:1714).
             let view = item_view(w, &install.0, &talks, &mut item_names, item).or_else(|| {
-                let copy = bar.items.get(&(b, n))?;
+                let copy = record.is_item().then_some(record)?;
                 Some(gone_item_view(&install.0, &talks, &mut item_names, item, copy))
             });
             if let Some(view) = view {
@@ -1031,7 +1032,7 @@ fn refresh_tree(
                 slot.ref_template = w
                     .get(item)
                     .map(|o| o.resref.clone())
-                    .or_else(|| bar.items.get(&(b, n)).map(|c| c.template.clone()))
+                    .or_else(|| record.is_item().then(|| record.template.clone()))
                     .unwrap_or_default();
                 slot.source = Some(view);
             }
@@ -1208,7 +1209,7 @@ fn gone_item_view(
     talks: &Talks,
     cache: &mut std::collections::HashMap<String, (Option<u32>, String, Option<u32>)>,
     id: u32,
-    copy: &paragon_script::SlotItem,
+    copy: &paragon_script::QuickSlot,
 ) -> crate::gui_tree::ItemView {
     let (name_ref, icon, _) = cache
         .entry(copy.template.clone())

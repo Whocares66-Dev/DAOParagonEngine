@@ -163,6 +163,7 @@ mod sys {
         pub item_tag: *const c_char,
         pub template_resref: *const c_char,
         pub number: i32,
+        pub has_number: u8,
         pub bar: i32,
     }
 
@@ -770,14 +771,16 @@ pub struct Stat {
 }
 
 /// A quickbar slot (`CQS1`): its ability, the item it is used from (by tag and template, empty for none), its slot
-/// (`SavegameQuickslotNumber`, the bar's map key) and its bar (0 to 4: the list it was in, SavegameQuickslots and
+/// (`SavegameQuickslotNumber`, the bar's map key; none for a slot without one, which the load 0x0062C3D0 keys by its
+/// index in its list, DAOLib #248; the game's writer 0x0062B1E0 always writes one) and its bar (0 to 4: the list it was in, SavegameQuickslots and
 /// SavegameQuickslots1 to 4; the load 0x0062C3D0).
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Quickslot {
     pub ability: i32,
     pub item_tag: String,
     pub template: String,
-    pub number: i32,
+    #[serde(default)]
+    pub number: Option<i32>,
     #[serde(default)]
     pub bar: i32,
 }
@@ -1348,7 +1351,7 @@ fn creature(c: &sys::dl_sv_creature) -> SavedCreature {
                 ability: q.ability,
                 item_tag: cs(q.item_tag),
                 template: cs(q.template_resref),
-                number: q.number,
+                number: (q.has_number != 0).then_some(q.number),
                 bar: q.bar,
             })
             .collect(),

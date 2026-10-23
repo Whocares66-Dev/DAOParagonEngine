@@ -940,14 +940,14 @@ fn quickbar(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         let slots: Vec<Value> = keys
             .into_iter()
             .map(|(b, n)| {
-                let (ability, item) = bar.slots[&(b, n)];
-                let copies = bar.items.get(&(b, n));
+                let s = &bar.slots[&(b, n)];
+                let copies = s.is_item().then_some(s);
                 let mut v = json!({
                     "bar": b,
                     "slot": n,
-                    "ability": ability,
-                    "item": item,
-                    "item_exists": w.get(item).is_some(),
+                    "ability": s.ability,
+                    "item": s.item,
+                    "item_exists": w.get(s.item).is_some(),
                     "item_tag": copies.map(|c| c.tag.clone()),
                     "template": copies.map(|c| c.template.clone()),
                 });

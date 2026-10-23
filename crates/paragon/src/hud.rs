@@ -185,17 +185,19 @@ pub fn quickbar(
     let mut slots: Vec<QuickSlot> = bar
         .slots
         .iter()
-        .filter(|((b, _), (ability, _))| *b == bar.current && *ability != 0)
-        .map(|(&(_, slot), &(ability, item))| QuickSlot {
-            slot,
-            ability,
-            name: number(ability, "NameStrRef")
-                .and_then(|n| talks.string(n as u32))
-                .unwrap_or_else(|| format!("ability {ability}")),
-            on_self: number(ability, "TargetType") == Some(1),
-            item,
-            usable: paragon_script::quickslot_usable(w, Some(&data), controlled, slot, conjuring),
-        })
+        .filter(|((b, _), s)| *b == bar.current && s.ability != 0)
+        .map(
+            |(&(_, slot), &paragon_script::QuickSlot { ability, item, .. })| QuickSlot {
+                slot,
+                ability,
+                name: number(ability, "NameStrRef")
+                    .and_then(|n| talks.string(n as u32))
+                    .unwrap_or_else(|| format!("ability {ability}")),
+                on_self: number(ability, "TargetType") == Some(1),
+                item,
+                usable: paragon_script::quickslot_usable(w, Some(&data), controlled, slot, conjuring),
+            },
+        )
         .collect();
     slots.sort_unstable_by_key(|s| s.slot);
     slots

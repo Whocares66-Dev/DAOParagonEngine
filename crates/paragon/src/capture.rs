@@ -204,7 +204,8 @@ fn stats_of(o: &Object) -> Vec<Stat> {
 
 /// A creature's quick bars as the writer 0x0062B1E0 puts them: per bar its list (SavegameQuickslots, then 1 to 4), each slot its
 /// ability, its item's tag and template (an item used from: the slot's copies, kept when the item is gone; DAOLib
-/// dev/GUI.md, "The quickbar: ... a slot's item"), and its slot number (the bar's map key, always written), in slot order.
+/// dev/GUI.md, "The quickbar: ... a slot's item"), and its slot number (the bar's map key, always written but for a slot
+/// loaded without one, DAOLib #248), in slot order.
 pub(crate) fn quickslots_of(world: &World, id: u32) -> Vec<Quickslot> {
     let Some(bars) = world.interface.quickbars.get(&id) else {
         return Vec::new();
@@ -213,18 +214,14 @@ pub(crate) fn quickslots_of(world: &World, id: u32) -> Vec<Quickslot> {
     slots.sort_unstable_by_key(|(key, _)| **key);
     slots
         .into_iter()
-        .map(|(&(bar, number), &(ability, item))| {
+        .map(|(&(bar, number), s)| {
             // The copies, rewritten from the item while it exists (0x0062D760).
-            let copies = bars.items.get(&(bar, number));
-            let live = copies.and_then(|_| world.get(item));
+            let live = s.is_item().then(|| world.get(s.item)).flatten();
             Quickslot {
-                ability,
-                item_tag: live.map_or_else(|| copies.map(|c| c.tag.clone()).unwrap_or_default(), |i| i.tag.clone()),
-                template: live.map_or_else(
-                    || copies.map(|c| c.template.clone()).unwrap_or_default(),
-                    |i| i.resref.clone(),
-                ),
-                number,
+                ability: s.ability,
+                item_tag: live.map_or_else(|| s.tag.clone(), |i| i.tag.clone()),
+                template: live.map_or_else(|| s.template.clone(), |i| i.resref.clone()),
+                number: s.numbered.then_some(number),
                 bar,
             }
         })
