@@ -127,17 +127,19 @@ pub fn crafted_now(tree: &mut crate::gui_tree::Tree, message: &str) {
         return;
     };
     let Some(view) = tree.crafting.as_mut() else { return };
-    for r in view.recipes.iter_mut().filter(|r| r.id == id && r.have_all()) {
-        // Every recipe that shares an ingredient sees it go, as the counts are the backpack's.
-        let used: Vec<(String, i32)> = r.ingredients.iter().map(|i| (i.tag.clone(), i.need)).collect();
-        for r in &mut view.recipes {
-            for i in &mut r.ingredients {
-                if let Some((_, n)) = used.iter().find(|(t, _)| t.eq_ignore_ascii_case(&i.tag)) {
-                    i.have = (i.have - n).max(0);
-                }
-            }
+    let Some(used) = view.recipes.iter().find(|r| r.id == id && r.have_all()).map(|r| {
+        r.ingredients
+            .iter()
+            .map(|i| (i.tag.clone(), i.need))
+            .collect::<Vec<_>>()
+    }) else {
+        return;
+    };
+    // Every recipe that shares an ingredient sees it go, as the counts are the backpack's.
+    for i in view.recipes.iter_mut().flat_map(|r| r.ingredients.iter_mut()) {
+        if let Some((_, n)) = used.iter().find(|(t, _)| t.eq_ignore_ascii_case(&i.tag)) {
+            i.have = (i.have - n).max(0);
         }
-        break;
     }
 }
 
