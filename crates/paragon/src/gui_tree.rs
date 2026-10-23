@@ -793,7 +793,11 @@ impl Tree {
                     ["GUIStatus"] => Some("2".into()),
                     ["GUITravelStatus"] => Some(w.travel_status.to_string()),
                     ["LastClickedPinIndex"] => Some("-1".into()),
-                    ["SecondaryMap"] => Some("0".into()),
+                    // A `MapObject*` attribute (WorldMap+0x78, 0x00702175). Unset it reads 0, which disables the movie's
+                    // toggle button (`ToggleMapButton_mc_init`); set it is a node with no number of its own (as Eluvian
+                    // reads it in Denerim), null to the movie. `inferred`: the pointer attribute's getter is not read.
+                    ["SecondaryMap"] => w.other.is_none().then(|| "0".into()),
+                    ["SecondaryMap", "Type"] => w.other.map(|k| k.to_string()),
                     ["PrimaryMap", tail @ ..] => match tail {
                         ["Type"] => Some(w.kind.to_string()),
                         ["ResourceName"] => Some(w.resource.clone()),
@@ -1506,6 +1510,19 @@ mod tests {
         // A member that is not there answers nothing, so the interface hides it.
         assert_eq!(t.get("Party.Members.1"), None);
         assert_eq!(t.count("Party.Members"), 1);
+    }
+
+    #[test]
+    fn the_secondary_map_enables_the_toggle_and_names_its_type() {
+        // No secondary: 0, which disables worldmap.gfx's toggle button; a secondary: no value of its own, and its Type.
+        let mut t = tree();
+        t.worldmap.kind = 2;
+        assert_eq!(t.get("WorldMap.SecondaryMap").as_deref(), Some("0"));
+        assert_eq!(t.get("WorldMap.SecondaryMap.Type"), None);
+        t.worldmap.other = Some(1);
+        assert_eq!(t.get("WorldMap.SecondaryMap"), None);
+        assert_eq!(t.get("WorldMap.SecondaryMap.Type").as_deref(), Some("1"));
+        assert_eq!(t.get("WorldMap.PrimaryMap.Type").as_deref(), Some("2"));
     }
 
     #[test]

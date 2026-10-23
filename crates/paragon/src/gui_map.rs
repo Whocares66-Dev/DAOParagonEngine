@@ -129,6 +129,9 @@ pub struct WorldMapView {
     pub map_tag: String,
     /// The row of worldmaps (table 171): 1 the wide open world, 2 Denerim.
     pub kind: i32,
+    /// The secondary map's row of worldmaps (`SetWorldMapSecondary`), none without one: the map the movie's toggle button
+    /// swaps to (`GetOtherMap() + ".Type"` names it in the button's tooltip).
+    pub other: Option<i32>,
     pub resource: String,
     pub pins: Vec<PinView>,
     /// The area the party is in, which the player's marker is at.
@@ -465,6 +468,7 @@ pub fn map_view(
         let view = WorldMapView {
             map_tag: m.tag.clone(),
             kind: m.kind,
+            other: wm.maps.get(&wm.secondary).map(|s| s.kind),
             resource,
             player_area: area_tag,
             travel_status: wm.travel.state,
@@ -664,7 +668,17 @@ pub fn message(message: &str, tree: &SharedTree, world: &mut ScriptWorld) -> boo
                 t.map_notified = false;
             }
         }
-        "WorldMap.WorldMapSwapMaps" | "Area.OnMinimapScaleChanged" => {}
+        // The toggle button (worldmap.gfx `ToggleMapButton_mc`, enabled while `WorldMap.SecondaryMap` is not 0): the engine
+        // swaps the two maps (0x00701240 → 0x00700E00, SetPrimary then SetSecondary with their refresh, which notifies the
+        // attribute). The movie's observer of `WorldMap.PrimaryMap.Type` then loads the other picture and lays out its name,
+        // the button's tooltip and the pins (`DetectPrimaryMapChanged` → `UpdateWorldMapImage` → `UpdateWorldMap`), the view
+        // being made again from the new primary.
+        "WorldMap.WorldMapSwapMaps" => {
+            if world.0.world_map_swap_maps() {
+                info!("world map: the primary and secondary maps swapped");
+            }
+        }
+        "Area.OnMinimapScaleChanged" => {}
         _ => return false,
     }
     true
