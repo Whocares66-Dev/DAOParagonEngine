@@ -325,6 +325,10 @@ extern "C"
     uint32_t dl_level_room_count(const dl_level *level);
     int32_t dl_level_room_id(const dl_level *level, uint32_t at);
     int dl_level_chunked(const dl_level *level); // 1 for a chunked (terrain) area: EnvAreaChunkIsChunk (3122)
+    // The cutoff system's fields: EnvAreaCutoffHeight (3129), an index into the explore camera's heights, and
+    // EnvAreaCutoffSystemEnabled (3134); each 1 with its value written where the file has it, else 0.
+    int dl_level_cutoff_height(const dl_level *level, int32_t *out);
+    int dl_level_cutoff_enabled(const dl_level *level, int32_t *out);
     const char *dl_level_room_file(const dl_level *level, uint32_t at);
     const char *dl_level_sky_dome(const dl_level *level); // a model: sb_day; "" for none
     // The sun: the way its light travels and its colour (rgba), all 0 where the level has none.
@@ -1650,6 +1654,7 @@ extern "C"
         float radius, height;
         int32_t allow_emitter_spawn;
         float volume;
+        uint32_t mask; // bits0, built from the MMHShapeCollisionMask* flags as the engine builds it (0x00589DB0)
     } dl_shape;
 
     // Null for bytes that are no .phy.

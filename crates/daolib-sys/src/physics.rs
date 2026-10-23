@@ -30,6 +30,9 @@ pub struct PhysicsShape {
     pub allow_emitter_spawn: bool,
     /// MMHShapeVolume: its weight among the shapes an emitter is born on.
     pub volume: f32,
+    /// bits0, as the engine builds it from the MMHShapeCollisionMask* flags (0x00589DB0; DAOLib dev/COLLISION.md
+    /// section 1): a creature's body capsules are Creatures | Nonwalkable (0x2 | 0x01000000).
+    pub mask: u32,
 }
 
 /// The shapes of a .phy's bytes, in the file's order; none for bytes that are no .phy.
@@ -56,6 +59,7 @@ pub fn physics_shapes(phy: &[u8]) -> Vec<PhysicsShape> {
                 height: s.height,
                 allow_emitter_spawn: s.allow_emitter_spawn != 0,
                 volume: s.volume,
+                mask: s.mask,
             })
         })
         .collect();

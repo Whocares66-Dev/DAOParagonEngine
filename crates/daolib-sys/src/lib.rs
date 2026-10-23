@@ -385,6 +385,8 @@ pub mod ffi {
         pub fn dl_level_parse(data: *const u8, len: usize) -> *mut Level;
         pub fn dl_level_room_count(level: *const Level) -> u32;
         pub fn dl_level_chunked(level: *const Level) -> i32;
+        pub fn dl_level_cutoff_height(level: *const Level, out: *mut i32) -> i32;
+        pub fn dl_level_cutoff_enabled(level: *const Level, out: *mut i32) -> i32;
         pub fn dl_level_room_id(level: *const Level, at: u32) -> i32;
         pub fn dl_level_room_file(level: *const Level, at: u32) -> *const c_char;
         pub fn dl_level_free(level: *mut Level);
@@ -916,6 +918,7 @@ pub mod ffi {
         pub height: f32,
         pub allow_emitter_spawn: i32,
         pub volume: f32,
+        pub mask: u32,
     }
 
     #[repr(C)]
@@ -1924,6 +1927,10 @@ pub struct LevelLayout {
     /// A chunked (terrain) area: EnvAreaChunkIsChunk (3122), the engine's ChunkManager +0x7C, which
     /// chooses GroundHeight's mask (lib-agent-2).
     pub chunked: bool,
+    /// The cutoff system's: EnvAreaCutoffHeight (3129), which of the explore camera's heights the roofs fade
+    /// above, and EnvAreaCutoffSystemEnabled (3134), where the file gives them.
+    pub cutoff_height: Option<i32>,
+    pub cutoff_enabled: Option<bool>,
 }
 
 impl LevelLayout {
@@ -1975,6 +1982,14 @@ impl LevelLayout {
         let layout = Self {
             rooms,
             chunked: unsafe { ffi::dl_level_chunked(raw) } != 0,
+            cutoff_height: {
+                let mut h = 0i32;
+                (unsafe { ffi::dl_level_cutoff_height(raw, &mut h) } != 0).then_some(h)
+            },
+            cutoff_enabled: {
+                let mut e = 0i32;
+                (unsafe { ffi::dl_level_cutoff_enabled(raw, &mut e) } != 0).then_some(e != 0)
+            },
             sky_dome: text(unsafe { ffi::dl_level_sky_dome(raw) }),
             sun_direction,
             sun_colour,

@@ -41,8 +41,9 @@
 //! orbit's place to the pivot (the orientation +0x90 tested), and the trees' capsules (0x1000) not in
 //! Paragon's scene.
 //!
-//! Not yet: the fading of objects within 0.25 m of the camera (0x006C4130), the roof fade, the
-//! middle-mouse pan, the screen-edge pan, and the leader turning to the camera's way when idle.
+//! The fades of what is within 0.25 m of the camera and of the roofs above it are camera_fade.rs's.
+//!
+//! Not yet: the middle-mouse pan, the screen-edge pan, and the leader turning to the camera's way when idle.
 
 use bevy::camera_controller::free_camera::FreeCameraState;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll};
@@ -105,6 +106,11 @@ pub struct GameCamera {
     pull: f32,
     release: f32,
     placed: Option<Vec3>,
+    /// The orbit's focus this frame, the followed creature's place and the pan (inferred: the controller's +0x70;
+    /// the roof fade's test, camera_fade.rs).
+    focus: Option<Vec3>,
+    /// The view was reset behind a creature this frame: the roof fade is set at once (0x00770FF0).
+    pub(crate) reset: bool,
 }
 
 impl Default for GameCamera {
@@ -130,11 +136,18 @@ impl Default for GameCamera {
             pull: 0.0,
             release: 0.0,
             placed: None,
+            focus: None,
+            reset: false,
         }
     }
 }
 
 impl GameCamera {
+    /// Where the camera was placed and the orbit's focus, in the game's space, while the explore camera is on.
+    pub(crate) fn eye_and_focus(&self) -> Option<(Vec3, Vec3)> {
+        self.on.then_some(self.placed.zip(self.focus)).flatten()
+    }
+
     /// The scene's zoom s, 0 tactical to 1 close.
     fn scene(&self) -> f32 {
         (self.zoom + 1.0) / 2.0
@@ -537,6 +550,7 @@ pub(crate) fn place(
         game.pull = 0.0;
         game.release = 0.0;
         game.placed = None;
+        game.reset = true;
     }
     let dt = time.delta_secs();
     let d = tall - game.height;
@@ -544,6 +558,7 @@ pub(crate) fn place(
     let t = game.toward_tactical();
     let s = game.scene();
     let height = game.height + (TACTICAL_HEIGHT - game.height) * t;
+    game.focus = Some(at.translation + game.pan.extend(0.0));
     let pivot = at.translation + game.pan.extend(0.0) + Vec3::Z * height;
     let radius = s * CLOSE_RADIUS + (1.0 - s) * FAR_RADIUS;
     let pitch = game.pitch + (TACTICAL_PITCH.to_radians() - game.pitch) * t;

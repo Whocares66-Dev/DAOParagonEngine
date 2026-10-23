@@ -1747,6 +1747,22 @@ extern "C"
         return level->layout.chunks ? 1 : 0;
     }
 
+    int dl_level_cutoff_height(const dl_level *level, int32_t *out)
+    {
+        if (!level->layout.cutoffHeight)
+            return 0;
+        *out = *level->layout.cutoffHeight;
+        return 1;
+    }
+
+    int dl_level_cutoff_enabled(const dl_level *level, int32_t *out)
+    {
+        if (!level->layout.cutoffEnabled)
+            return 0;
+        *out = *level->layout.cutoffEnabled ? 1 : 0;
+        return 1;
+    }
+
     int32_t dl_level_room_id(const dl_level *level, uint32_t at)
     {
         return at < level->layout.rooms.size() ? level->layout.rooms[at].id : -1;
@@ -4970,6 +4986,7 @@ extern "C"
         out->height = s.height;
         out->allow_emitter_spawn = s.allowEmitterSpawn ? 1 : 0;
         out->volume = s.volume;
+        out->mask = s.mask;
         return 1;
     }
 

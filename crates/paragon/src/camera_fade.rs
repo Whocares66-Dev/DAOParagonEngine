@@ -1,0 +1,514 @@
+//! The explore camera's two fades (#151), read in the exe (GOG 1.05) for this.
+//!
+//! What touches the camera fades (SceneCameraManager's 0x006C4130, each update after the camera is placed): every
+//! object it has faded is first given a target of 1 (0x006C3C80(1, -1)); then, unless the game mode is a
+//! conversation, a cutscene or the fly camera (4, 5, 6), the scene's OverlapSphere (0x00648C00 over PhysicsScene slot
+//! 12, 0x0082E980) is asked for the shapes within 0.25 m of the camera's place (+0x70) under mask 2, the .phy's
+//! Creatures flag a creature's body capsules carry (DAOLib dev/COLLISION.md section 1, dev/COMBAT.md), and each
+//! shape's object is given a target of 0.05 (0x00C038E8). Each object's alpha (its +0x194, the last given its model)
+//! then moves toward its target at 5 a second (0x00C038EC) and is written to the object (+0x190, 0x00695060), whose
+//! model takes it as its opacity (0x00695080 -> the model's slot 8); an object back at 1 leaves the list. Inferred: the
+//! step is the manager's (at most 0.15 s, as the pull-in's), and only creatures are met (a placeable's .phy shapes
+//! carry the Placeables flag, not Creatures). Drawn as the corpse's fade is (scripting.rs's `fade_part`):
+//! mml_fOpacityMultiplier on the character materials, blended.
+//!
+//! The roofs (the cutoff system; DAOLib dev/CAMERA.md called it the roof fade): the explore controller's update
+//! (0x0076F5A0) asks whether the camera is more than the area's cutoff height above the orbit's focus (slot 15,
+//! 0x0076F6E0: the scene camera's z less the focus's), the height being 3, 4 or 5.5 m (0x00B1D91C) by the level's
+//! EnvAreaCutoffHeight (3129, the ChunkManager's +0x78) in a level of rooms (ChunkManager +0x7C = 2, the controller's
+//! +0x9D, 0x0067B860), else 5.5 m (0x0076FD30). As the answer changes, the game-mode controller's fade (0x00640250,
+//! +0xB0) runs to 0 (above) or 1 over 0.2 s (0x00C0E040), at once when the view is reset behind the leader
+//! (0x00770FF0), its value start + (end - start)(1 + sin(pi t - pi/2)) / 2 (0x005CC4D0, 0x005CBC90). The area's
+//! update (0x0068AF30) hands it to its world's cutoff (0x00538060 -> 0x004670C0), which holds it at 1 unless the
+//! system is on (its +0x4C; inferred: the level's EnvAreaCutoffSystemEnabled, 3134, read into ChunkManager +0x74 and
+//! defaulting to a level of rooms) and gives it to every mesh node of the scene the cut-away test passes
+//! (0x00466F40 -> 0x00466930): its material's opacity set to it (Graphics::SetMaterialOpacity; a material without the
+//! parameter is switched to a blended one), and the node hidden at 0. Inferred: the test is the mesh's MMHMeshCutAway
+//! (6193, kept at +0x1A7 by the mesh loader 0x00594D40; the cut-away meshes are named MshFade_), as the slot it calls
+//! (+0x8C) was not followed to the flag. A conversation or a cutscene shows the roofs while it lasts (0x006403F0).
+//! Not ported: the cutoff's lights and emitters (node kinds 6, 7, 0x13, 0x14, 0x16 with their flag 8) and its trees
+//! (0x00530C20, 0x005333D0).
+
+use crate::material::{DaoCharacter, DaoStatic};
+use crate::render_path::{PathMaterials, Vanilla};
+use bevy::math::Affine3A;
+use bevy::platform::collections::HashMap;
+use bevy::prelude::*;
+use std::sync::Arc;
+
+/// The near fade's sphere about the camera, its mask, its alpha and its speed a second.
+const NEAR_RADIUS: f32 = 0.25;
+const NEAR_MASK: u32 = 0x2;
+const NEAR_ALPHA: f32 = 0.05;
+const NEAR_SPEED: f32 = 5.0;
+/// The scene camera manager's longest step (0x00C038F4).
+const MANAGER_STEP: f32 = 0.15;
+/// The cutoff heights by EnvAreaCutoffHeight (0x00B1D91C), the height otherwise (0x00B1D924), and the roofs' fade's
+/// length (0x00C0E040).
+const CUTOFF_HEIGHTS: [f32; 3] = [3.0, 4.0, 5.5];
+const CUTOFF_DEFAULT: f32 = 5.5;
+const ROOF_FADE: f32 = 0.2;
+
+pub struct CameraFadePlugin;
+
+impl Plugin for CameraFadePlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<Cutoff>()
+            .init_resource::<RoofFade>()
+            .init_resource::<NearFade>()
+            .add_systems(PostUpdate, (fade_near, fade_roofs).after(TransformSystems::Propagate));
+    }
+}
+
+/// A mesh node marked MMHMeshCutAway (level.rs): a roof or upper floor the cutoff fades.
+#[derive(Component)]
+pub struct CutAway;
+
+/// The area's cutoff: whether the system is on, and the height above the focus past which the roofs fade.
+#[derive(Resource, Default)]
+pub struct Cutoff {
+    enabled: bool,
+    height: f32,
+}
+
+impl Cutoff {
+    /// The level's, from its layout (none: off).
+    pub fn of(layout: Option<&daolib_sys::LevelLayout>) -> Self {
+        let Some(layout) = layout else { return Self::default() };
+        let rooms = !layout.chunked;
+        let height = layout
+            .cutoff_height
+            .and_then(|h| usize::try_from(h).ok())
+            .and_then(|h| CUTOFF_HEIGHTS.get(h))
+            .filter(|_| rooms)
+            .copied()
+            .unwrap_or(CUTOFF_DEFAULT);
+        Self {
+            enabled: layout.cutoff_enabled.unwrap_or(rooms),
+            height,
+        }
+    }
+}
+
+/// The game-mode controller's fade (+0xB0) and the controller's state of it (+0x9C), and the value last given the
+/// cut-away meshes.
+#[derive(Resource)]
+struct RoofFade {
+    above: bool,
+    value: f32,
+    from: f32,
+    to: f32,
+    length: f32,
+    time: f32,
+    shown: f32,
+}
+
+impl Default for RoofFade {
+    fn default() -> Self {
+        Self {
+            above: false,
+            value: 1.0,
+            from: 1.0,
+            to: 1.0,
+            length: 0.0,
+            time: 0.0,
+            shown: 1.0,
+        }
+    }
+}
+
+impl RoofFade {
+    /// 0x00640250: toward 0 (`above`) or 1 over `length`, at once for none.
+    fn start(&mut self, above: bool, length: f32) {
+        self.from = self.value;
+        self.to = if above { 0.0 } else { 1.0 };
+        self.length = length;
+        self.time = 0.0;
+        if length <= 0.0 {
+            self.value = self.to;
+        }
+    }
+
+    /// 0x005CC4D0: the step, eased by 0x005CBC90.
+    fn step(&mut self, dt: f32) {
+        if self.length > 0.0 && self.time < self.length {
+            self.time = (self.time + dt).min(self.length);
+            let t = self.time / self.length;
+            let s = (std::f32::consts::PI * t - std::f32::consts::FRAC_PI_2).sin();
+            self.value = self.from + (self.to - self.from) * (s + 1.0) * 0.5;
+        }
+    }
+}
+
+/// The objects the near fade holds: each creature's alpha and target, by its entity.
+#[derive(Resource, Default)]
+struct NearFade {
+    alphas: HashMap<Entity, (f32, f32)>,
+}
+
+/// A creature's body shapes (its parts' .phy shapes under mask 2) bound to its nodes.
+#[derive(Component)]
+struct BodyShapes(Vec<(Entity, Affine3A, daolib_sys::PhysicsShape)>);
+
+/// A mesh faded by the camera: the materials it had and its own copies, which the fade writes.
+#[derive(Component)]
+struct CameraFaded {
+    original: PathMaterials,
+    own: PathMaterials,
+}
+
+#[derive(bevy::ecs::system::SystemParam)]
+struct FadeAssets<'w> {
+    statics: ResMut<'w, Assets<DaoStatic>>,
+    characters: ResMut<'w, Assets<DaoCharacter>>,
+    standard: ResMut<'w, Assets<StandardMaterial>>,
+}
+
+impl FadeAssets<'_> {
+    /// One mesh at `alpha`: its own copies made at the first fade, the opacity and the enhanced alpha the original's
+    /// times `alpha`, blended; at 1 its materials given back (or, where something else has since given it others,
+    /// those set back to the original's opacity and blending).
+    fn set(
+        &mut self,
+        commands: &mut Commands,
+        entity: Entity,
+        materials: &mut PathMaterials,
+        faded: Option<&CameraFaded>,
+        alpha: f32,
+    ) {
+        if alpha >= 1.0 {
+            let Some(faded) = faded else { return };
+            if same(materials, &faded.own) {
+                *materials = faded.original.clone();
+            } else {
+                self.write(materials, &faded.original, 1.0);
+            }
+            commands.entity(entity).try_remove::<CameraFaded>();
+            return;
+        }
+        let original = match faded {
+            Some(f) => f.original.clone(),
+            None => {
+                let original = materials.clone();
+                let own = PathMaterials {
+                    vanilla: match &original.vanilla {
+                        Vanilla::Static(h) => self
+                            .statics
+                            .get(h)
+                            .cloned()
+                            .map_or(original.vanilla.clone(), |m| Vanilla::Static(self.statics.add(m))),
+                        Vanilla::Character(h) => self
+                            .characters
+                            .get(h)
+                            .cloned()
+                            .map_or(original.vanilla.clone(), |m| Vanilla::Character(self.characters.add(m))),
+                        other => other.clone(),
+                    },
+                    enhanced: self
+                        .standard
+                        .get(&original.enhanced)
+                        .cloned()
+                        .map_or(original.enhanced.clone(), |m| self.standard.add(m)),
+                };
+                *materials = own.clone();
+                commands.entity(entity).try_insert(CameraFaded {
+                    original: original.clone(),
+                    own,
+                });
+                original
+            }
+        };
+        self.write(materials, &original, alpha);
+    }
+
+    /// `alpha` times the original's opacity on `materials`, blended below 1, the original's blending at 1.
+    fn write(&mut self, materials: &PathMaterials, original: &PathMaterials, alpha: f32) {
+        match (&materials.vanilla, &original.vanilla) {
+            (Vanilla::Static(h), Vanilla::Static(o)) => {
+                let Some((opacity, mode)) = self.statics.get(o).map(|m| (m.params.misc.x, m.alpha_mode)) else {
+                    return;
+                };
+                if let Some(mut m) = self.statics.get_mut(h) {
+                    m.params.misc.x = opacity * alpha;
+                    m.alpha_mode = if alpha < 1.0 { AlphaMode::Blend } else { mode };
+                }
+            }
+            (Vanilla::Character(h), Vanilla::Character(o)) => {
+                let Some((opacity, mode)) = self.characters.get(o).map(|m| (m.params.misc.x, m.alpha_mode)) else {
+                    return;
+                };
+                if let Some(mut m) = self.characters.get_mut(h) {
+                    m.params.misc.x = opacity * alpha;
+                    m.alpha_mode = if alpha < 1.0 { AlphaMode::Blend } else { mode };
+                }
+            }
+            _ => {}
+        }
+        let Some((base, mode)) = self
+            .standard
+            .get(&original.enhanced)
+            .map(|m| (m.base_color.alpha(), m.alpha_mode))
+        else {
+            return;
+        };
+        if let Some(mut m) = self.standard.get_mut(&materials.enhanced) {
+            m.base_color.set_alpha(base * alpha);
+            m.alpha_mode = if alpha < 1.0 { AlphaMode::Blend } else { mode };
+        }
+    }
+}
+
+/// Whether two meshes' materials are the same handles.
+fn same(a: &PathMaterials, b: &PathMaterials) -> bool {
+    let vanilla = match (&a.vanilla, &b.vanilla) {
+        (Vanilla::Static(x), Vanilla::Static(y)) => x == y,
+        (Vanilla::Character(x), Vanilla::Character(y)) => x == y,
+        _ => true,
+    };
+    vanilla && a.enhanced == b.enhanced
+}
+
+/// The script world and what says whether a conversation or a cutscene is on.
+#[derive(bevy::ecs::system::SystemParam)]
+struct Scene<'w> {
+    world: Res<'w, crate::scripting::ScriptWorld>,
+    dialogue: Res<'w, crate::dialogue::Dialogue>,
+    cutscenes: Res<'w, crate::cutscene::Cutscenes>,
+}
+
+impl Scene<'_> {
+    /// Whether the game is in a mode the near fade skips or the roofs show in: a conversation or a cutscene.
+    fn on(&self) -> bool {
+        self.cutscenes.playing.is_some() || self.dialogue.speaker(&self.world).is_some()
+    }
+}
+
+/// The shapes of a creature's parts under mask 2, bound to its nodes as the vfx's are (vfx.rs `bind_shapes`: a later
+/// part's shapes under a bone take the place of an earlier part's).
+fn body_shapes(
+    install: &daolib_sys::Index,
+    read: &mut HashMap<String, Arc<Vec<daolib_sys::PhysicsShape>>>,
+    owner: Entity,
+    children: &Query<&Children>,
+    parts: &Query<&crate::vfx::PhysicsPart>,
+    names: &Query<&Name>,
+) -> Option<Vec<(Entity, Affine3A, daolib_sys::PhysicsShape)>> {
+    let mut found: Vec<&crate::vfx::PhysicsPart> = children
+        .iter_descendants(owner)
+        .filter_map(|e| parts.get(e).ok())
+        .filter(|p| !p.item)
+        .collect();
+    if found.is_empty() {
+        return None;
+    }
+    found.sort_by_key(|p| p.order);
+    let mut by_node: HashMap<String, Vec<(Entity, Affine3A, daolib_sys::PhysicsShape)>> = HashMap::new();
+    for part in found {
+        let model = part.model.to_ascii_lowercase();
+        let shapes = read
+            .entry(model.clone())
+            .or_insert_with(|| {
+                Arc::new(
+                    install
+                        .read(&format!("{model}.phy"))
+                        .map(|b| daolib_sys::physics_shapes(&b))
+                        .unwrap_or_default(),
+                )
+            })
+            .clone();
+        if shapes.is_empty() {
+            continue;
+        }
+        let mut nodes: HashMap<String, Entity> = HashMap::new();
+        for e in children.iter_descendants(part.scope) {
+            if let Ok(name) = names.get(e) {
+                nodes.entry(name.as_str().to_ascii_lowercase()).or_insert(e);
+            }
+        }
+        let mut own: HashMap<String, Vec<_>> = HashMap::new();
+        for shape in shapes.iter() {
+            let key = shape.node.to_ascii_lowercase();
+            let Some(&node) = nodes.get(&key) else { continue };
+            let list = own.entry(key).or_default();
+            if shape.mask & NEAR_MASK != 0 && shape.kind != daolib_sys::ShapeKind::Other {
+                let q = shape.rotation;
+                let local = Affine3A::from_rotation_translation(
+                    Quat::from_xyzw(q[0], q[1], q[2], q[3]).normalize(),
+                    Vec3::from_array(shape.position),
+                );
+                list.push((node, local, shape.clone()));
+            }
+        }
+        by_node.extend(own);
+    }
+    Some(by_node.into_values().flatten().collect())
+}
+
+/// Whether a shape placed at `at` (the level's space) is within `reach` of `point`: a capsule along its y.
+fn within(shape: &daolib_sys::PhysicsShape, at: Affine3A, point: Vec3, reach: f32) -> bool {
+    let scale = at.matrix3.y_axis.length();
+    match shape.kind {
+        daolib_sys::ShapeKind::Capsule => {
+            let a = at.transform_point3(Vec3::new(0.0, -shape.height * 0.5, 0.0));
+            let b = at.transform_point3(Vec3::new(0.0, shape.height * 0.5, 0.0));
+            let ab = b - a;
+            let t = if ab.length_squared() > 1e-12 {
+                ((point - a).dot(ab) / ab.length_squared()).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            point.distance(a + ab * t) <= shape.radius * scale + reach
+        }
+        daolib_sys::ShapeKind::Sphere => point.distance(Vec3::from(at.translation)) <= shape.radius * scale + reach,
+        daolib_sys::ShapeKind::Box => {
+            let local = at.inverse().transform_point3(point);
+            let half = Vec3::from_array(shape.dimensions);
+            let nearest = at.transform_point3(local.clamp(-half, half));
+            point.distance(nearest) <= reach
+        }
+        daolib_sys::ShapeKind::Other => false,
+    }
+}
+
+/// 0x006C4130: the creatures within 0.25 m of the camera faded to 0.05, the rest back to 1, at 5 a second.
+#[allow(clippy::too_many_arguments)]
+fn fade_near(
+    mut commands: Commands,
+    time: Res<Time>,
+    game: Res<crate::camera::GameCamera>,
+    install: Res<crate::level::Install>,
+    scene: Scene,
+    mut near: ResMut<NearFade>,
+    mut read: Local<HashMap<String, Arc<Vec<daolib_sys::PhysicsShape>>>>,
+    creatures: Query<(Entity, &crate::scripting::ScriptObject, Option<&BodyShapes>)>,
+    roots: Query<&GlobalTransform, With<crate::level::LevelRoot>>,
+    globals: Query<&GlobalTransform>,
+    children: Query<&Children>,
+    parts: Query<&crate::vfx::PhysicsPart>,
+    names: Query<&Name>,
+    mut meshes: Query<(&mut PathMaterials, Option<&CameraFaded>)>,
+    mut assets: FadeAssets,
+) {
+    for target in near.alphas.values_mut() {
+        target.1 = 1.0;
+    }
+    let eye = game.eye_and_focus().map(|(eye, _)| eye);
+    if let Some(eye) = eye
+        && !scene.on()
+        && let Ok(root) = roots.single()
+    {
+        let to_level = root.affine().inverse();
+        for (entity, _, shapes) in &creatures {
+            let Some(shapes) = shapes else {
+                // An object with no parts (a placeable) is given none, so it is not looked at again.
+                let bound = body_shapes(&install.0, &mut read, entity, &children, &parts, &names).unwrap_or_default();
+                commands.entity(entity).try_insert(BodyShapes(bound));
+                continue;
+            };
+            // A redrawn creature's nodes are new: its shapes bound again.
+            if shapes.0.iter().any(|(node, _, _)| globals.get(*node).is_err()) {
+                commands.entity(entity).try_remove::<BodyShapes>();
+                continue;
+            }
+            let touched = shapes.0.iter().any(|(node, local, shape)| {
+                globals
+                    .get(*node)
+                    .is_ok_and(|g| within(shape, to_level * g.affine() * *local, eye, NEAR_RADIUS))
+            });
+            if touched {
+                near.alphas.entry(entity).or_insert((1.0, 1.0)).1 = NEAR_ALPHA;
+            }
+        }
+    }
+    let step = NEAR_SPEED * time.delta_secs().min(MANAGER_STEP);
+    let mut done = Vec::new();
+    for (&entity, (alpha, target)) in near.alphas.iter_mut() {
+        // A corpse's own fade (scripting.rs's `fade_corpses`) takes its materials: the camera's lets go of them.
+        let decaying = creatures
+            .get(entity)
+            .ok()
+            .and_then(|(_, o, _)| scene.world.0.get(o.0))
+            .is_none_or(|o| o.creature.decay.fade.is_some());
+        if decaying {
+            for part in children.iter_descendants(entity) {
+                if meshes.get(part).is_ok_and(|(_, f)| f.is_some()) {
+                    commands.entity(part).try_remove::<CameraFaded>();
+                }
+            }
+            done.push(entity);
+            continue;
+        }
+        let was = *alpha;
+        *alpha = if *alpha < *target {
+            (*alpha + step).min(*target)
+        } else {
+            (*alpha - step).max(*target)
+        };
+        if *alpha != was || *alpha >= 1.0 {
+            for part in children.iter_descendants(entity) {
+                if let Ok((mut materials, faded)) = meshes.get_mut(part) {
+                    assets.set(&mut commands, part, &mut materials, faded, *alpha);
+                }
+            }
+        }
+        if *alpha >= 1.0 {
+            done.push(entity);
+        }
+    }
+    for entity in done {
+        near.alphas.remove(&entity);
+    }
+}
+
+/// The cutoff: the explore controller's test and the game-mode controller's fade, given to the cut-away meshes.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn fade_roofs(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut game: ResMut<crate::camera::GameCamera>,
+    cutoff: Res<Cutoff>,
+    scene: Scene,
+    mut fade: ResMut<RoofFade>,
+    mut meshes: Query<(Entity, &mut PathMaterials, Option<&CameraFaded>, &mut Visibility), With<CutAway>>,
+    added: Query<(), Added<CutAway>>,
+    mut assets: FadeAssets,
+) {
+    let reset = std::mem::take(&mut game.reset);
+    match game.eye_and_focus() {
+        Some((eye, focus)) => {
+            // 0x0076F5A0: the fade started as the test's answer changes, at once on a reset.
+            let above = eye.z - focus.z > cutoff.height;
+            if above && (!fade.above || reset) {
+                fade.start(true, if reset { 0.0 } else { ROOF_FADE });
+                fade.above = true;
+            } else if !above && (fade.above || reset) {
+                fade.start(false, if reset { 0.0 } else { ROOF_FADE });
+                fade.above = false;
+            }
+            fade.step(time.delta_secs());
+        }
+        // Another camera: the fade let go, the meshes shown again below.
+        None => {
+            *fade = RoofFade {
+                shown: fade.shown,
+                ..default()
+            }
+        }
+    }
+    let shown = if !cutoff.enabled || scene.on() { 1.0 } else { fade.value };
+    if shown == fade.shown && added.is_empty() {
+        return;
+    }
+    fade.shown = shown;
+    for (entity, mut materials, faded, mut visibility) in &mut meshes {
+        assets.set(&mut commands, entity, &mut materials, faded, shown);
+        let wanted = if shown <= 0.0 {
+            Visibility::Hidden
+        } else {
+            Visibility::Inherited
+        };
+        if *visibility != wanted {
+            *visibility = wanted;
+        }
+    }
+}

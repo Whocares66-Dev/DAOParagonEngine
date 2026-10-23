@@ -14,6 +14,7 @@ mod area;
 mod arrows;
 mod audio;
 mod camera;
+mod camera_fade;
 mod capture;
 mod character;
 use paragon_convert as convert;
@@ -375,7 +376,7 @@ fn main() -> AppExit {
         vfx::VfxPlugin,
         arrows::ArrowsPlugin,
     ))
-    .add_plugins((trails::TrailsPlugin, trees::TreesPlugin))
+    .add_plugins((trails::TrailsPlugin, trees::TreesPlugin, camera_fade::CameraFadePlugin))
     .insert_resource(grade::AreaGradeSetting(area_grade))
     .insert_resource(Install(index))
     .insert_resource(level::WarmUp(std::sync::Mutex::new(Some(warm))))
