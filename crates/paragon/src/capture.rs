@@ -789,7 +789,8 @@ pub fn autosave_slot(character: &str, file: impl Fn(&str) -> PathBuf) -> u32 {
 /// mode controller's check (0x006CB740) is made as the script asks (`paragon_script::interface::may_autosave`: refused
 /// only around loading), and the proxy's +0x5C (GM_DEAD's) does not gate it. The slot is the character's first free of
 /// four, else its oldest ([`autosave_slot`]), loaded with `paragon:<name>`. The option is read from the game's ini when
-/// asked for.
+/// asked for. Beside it go the sidecar the load list reads (`gui_saves::write_meta`, with no name: the engine's autosave
+/// has none, so the list shows `Auto-save (<n>) - <area>`) and the frame's picture.
 pub fn autosave(world: &mut bevy::ecs::world::World) {
     let asked = world
         .get_resource_mut::<crate::scripting::ScriptWorld>()
@@ -805,7 +806,14 @@ pub fn autosave(world: &mut bevy::ecs::world::World) {
     };
     let name = autosave_name(&character, autosave_slot(&character, save_file));
     match capture_any(world).and_then(|(save, _)| write_named(&save, &name)) {
-        Ok(path) => bevy::log::info!("autosave: {}", path.display()),
+        Ok(path) => {
+            #[cfg(feature = "gui")]
+            {
+                crate::gui_saves::write_meta(world, &name, String::new());
+                crate::gui_saves::take_picture(world, &name);
+            }
+            bevy::log::info!("autosave: {}", path.display());
+        }
         Err(e) => bevy::log::info!("autosave failed: {e}"),
     }
 }

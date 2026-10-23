@@ -37,6 +37,56 @@ fn meta_path(stem: &str) -> PathBuf {
     crate::capture::saves_dir().join(format!("{stem}.meta.json"))
 }
 
+/// The stem of an own save's file by its name, cleaned as `capture::save_file` cleans it: the sidecar and the picture sit
+/// beside the file under the same stem.
+fn file_stem(name: &str) -> String {
+    crate::capture::save_file(name)
+        .file_stem()
+        .map_or_else(|| name.to_owned(), |s| s.to_string_lossy().into_owned())
+}
+
+/// A save's name in the list (the record's `Name`), as the proxy makes it (0x006CF550, its `%ls%ls%ls` at 0x006CF8BB): the
+/// kind's word, strref 399579 "Auto-save" for an autosave (1), 336243 "Quick Save" for the quicksave (2), 395082
+/// "Post-Campaign Save" (3), none for a manual save (0); with a word, ` (<slot>) - ` after it (0x00B10F74); then the save's
+/// own name (the metadata's 16808), else the area's (16800), else `fallback`. So an autosave lists as
+/// `Auto-save (2) - Redcliffe`, a manual save with no name as its area. `fallback` is the proxy's string argument, taken
+/// here for the save's folder or file (inferred: what 0x006D0A50 passes was not followed).
+fn list_name(talks: &Talks, kind: i32, slot: i32, save_name: &str, area: &str, fallback: &str) -> String {
+    let word = match kind {
+        1 => talks.string(399_579),
+        2 => talks.string(336_243),
+        3 => talks.string(395_082),
+        _ => None,
+    }
+    .unwrap_or_default();
+    let middle = if word.is_empty() {
+        String::new()
+    } else {
+        format!(" ({slot}) - ")
+    };
+    let rest = [save_name, area]
+        .into_iter()
+        .find(|s| !s.is_empty())
+        .unwrap_or(fallback);
+    format!("{word}{middle}{rest}")
+}
+
+/// An own save's slot and kind by its file's stem: `slot_<n>` a manual save (kind 0), `autosave_<character>_<n>` an
+/// autosave (kind 1, capture.rs's `autosave_name`); another a manual save past the slots.
+fn own_slot(stem: &str) -> (i32, i32) {
+    if let Some(n) = stem.strip_prefix("slot_").and_then(|n| n.parse::<i32>().ok()) {
+        return (n, 0);
+    }
+    if let Some(n) = stem
+        .strip_prefix("autosave_")
+        .and_then(|rest| rest.rsplit_once('_'))
+        .and_then(|(_, n)| n.parse::<i32>().ok())
+    {
+        return (n, 1);
+    }
+    (9000, 0)
+}
+
 /// The picture of an own save, beside it.
 pub fn picture_path(stem: &str) -> PathBuf {
     crate::capture::saves_dir().join(format!("{stem}.dds"))
@@ -70,7 +120,7 @@ fn unix_of(time: std::time::SystemTime) -> u64 {
 }
 
 /// The own saves, newest first.
-pub fn own_saves() -> Vec<SaveEntry> {
+pub fn own_saves(talks: &Talks) -> Vec<SaveEntry> {
     let Ok(dir) = std::fs::read_dir(crate::capture::saves_dir()) else {
         return Vec::new();
     };
@@ -83,21 +133,20 @@ pub fn own_saves() -> Vec<SaveEntry> {
         let Some(stem) = file.strip_suffix(".json").filter(|s| !s.ends_with(".meta")) else {
             continue;
         };
-        let slot = stem.strip_prefix("slot_").and_then(|n| n.parse::<i32>().ok());
+        let (slot, kind) = own_slot(stem);
         let modified = entry.metadata().and_then(|m| m.modified()).map_or(0, unix_of);
         let meta: OwnMeta = std::fs::read(meta_path(stem))
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_else(|| OwnMeta {
-                name: stem.to_owned(),
                 saved_at: modified,
                 ..Default::default()
             });
         let picture = picture_path(stem);
         out.push(SaveEntry {
-            name: meta.name,
-            slot: slot.unwrap_or(9000),
-            kind: 0,
+            name: list_name(talks, kind, slot, &meta.name, &meta.area, stem),
+            slot,
+            kind,
             area: meta.area,
             time_played: hms(i64::from(meta.seconds)),
             last_played: when(meta.saved_at),
@@ -119,8 +168,9 @@ pub fn own_saves() -> Vec<SaveEntry> {
     out
 }
 
-/// A character's saves of the original game, in the player's profile.
-fn original_saves(hero: &str) -> Vec<SaveEntry> {
+/// A character's saves of the original game, in the player's profile: the four kinds' folders the proxy lists (0x006D1160
+/// → 0x006D0A50 for kinds 0 to 3), each with a kind of 10 more than the engine's.
+fn original_saves(hero: &str, talks: &Talks) -> Vec<SaveEntry> {
     let mut out = Vec::new();
     for characters in daolib_sys::save::characters_dirs() {
         let Ok(dir) = std::fs::read_dir(characters.join(hero).join("Saves")) else {
@@ -128,10 +178,14 @@ fn original_saves(hero: &str) -> Vec<SaveEntry> {
         };
         for folder in dir.filter_map(Result::ok) {
             let name = folder.file_name().to_string_lossy().into_owned();
-            let Some((kind, number)) = [("Slot_", 10), ("AutoSave_", 11), ("QuickSave_", 12)]
-                .into_iter()
-                .find_map(|(prefix, kind)| Some((kind, name.strip_prefix(prefix)?.parse::<i32>().ok()?)))
-            else {
+            let Some((kind, number)) = [
+                ("Slot_", 10),
+                ("AutoSave_", 11),
+                ("QuickSave_", 12),
+                ("PostCampaign_", 13),
+            ]
+            .into_iter()
+            .find_map(|(prefix, kind)| Some((kind, name.strip_prefix(prefix)?.parse::<i32>().ok()?))) else {
                 continue;
             };
             let Some(das) = daolib_sys::save::slot_file(&folder.path()) else {
@@ -146,13 +200,7 @@ fn original_saves(hero: &str) -> Vec<SaveEntry> {
             };
             let modified = std::fs::metadata(&met).and_then(|m| m.modified()).map_or(0, unix_of);
             let picture = folder.path().join("screen.dds");
-            // The engine's autosaves and quicksaves carry no name of their own.
-            let label = match (kind, meta.name.trim().is_empty()) {
-                (11, true) => format!("Autosave {number}"),
-                (12, true) => "Quicksave".to_owned(),
-                (_, true) => meta.area.clone(),
-                _ => meta.name,
-            };
+            let label = list_name(talks, kind - 10, number, &meta.name, &meta.area, &name);
             out.push(SaveEntry {
                 name: label,
                 slot: number,
@@ -189,13 +237,13 @@ fn heroes(install: &daolib_sys::Index, talks: &Talks) -> Vec<HeroEntry> {
             }
         }
     }
-    names.extend(own_saves().into_iter().map(|e| e.hero).filter(|h| !h.is_empty()));
+    names.extend(own_saves(talks).into_iter().map(|e| e.hero).filter(|h| !h.is_empty()));
     names.sort_by_key(|n| n.to_lowercase());
     names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
     names
         .into_iter()
         .map(|name| {
-            let newest = saves_of(&name, true).into_iter().next();
+            let newest = saves_of(&name, true, talks).into_iter().next();
             let row_name = |table: i32, row: i32| -> String {
                 ["Name", "NameStrRef", "NameStrID"]
                     .into_iter()
@@ -232,15 +280,16 @@ fn heroes(install: &daolib_sys::Index, talks: &Talks) -> Vec<HeroEntry> {
         .collect()
 }
 
-/// A character's saves, own and original, newest first (`all`: of every kind; the save screen lists the own ones alone, which
-/// are the only ones it can write over).
-fn saves_of(hero: &str, all: bool) -> Vec<SaveEntry> {
-    let mut out: Vec<SaveEntry> = own_saves()
+/// A character's saves, own and original, newest first (`all`: of every kind, as the load screens list them; the save
+/// screen lists the manual saves alone, kind 0, 0x006D1160, and of those the own ones, the only ones it can write over).
+fn saves_of(hero: &str, all: bool, talks: &Talks) -> Vec<SaveEntry> {
+    let mut out: Vec<SaveEntry> = own_saves(talks)
         .into_iter()
         .filter(|e| e.hero.is_empty() || e.hero.eq_ignore_ascii_case(hero))
+        .filter(|e| all || e.kind == 0)
         .collect();
     if all {
-        out.extend(original_saves(hero));
+        out.extend(original_saves(hero, talks));
         out.sort_by_key(|e| std::cmp::Reverse(e.at));
     }
     out
@@ -268,13 +317,13 @@ pub fn refresh(tree: &crate::gui::SharedTree, world: &ScriptWorld, install: &dao
             .saves
             .heroes
             .iter()
-            .max_by_key(|h| saves_of(&h.name, true).first().map_or(0, |e| e.at))
+            .max_by_key(|h| saves_of(&h.name, true, talks).first().map_or(0, |e| e.at))
             .map(|h| h.name.clone())
             .unwrap_or_default();
     }
     let hero = t.saves.hero.clone();
     let mode = t.saves.mode;
-    let mut files = saves_of(&hero, mode != 1);
+    let mut files = saves_of(&hero, mode != 1, talks);
     if mode == 1 {
         let used: Vec<i32> = files.iter().map(|e| e.slot).collect();
         let next = (1..=500).find(|n| !used.contains(n)).unwrap_or(0);
@@ -306,7 +355,8 @@ pub fn refresh(tree: &crate::gui::SharedTree, world: &ScriptWorld, install: &dao
 pub struct SaveJob {
     load: Option<String>,
     save: Option<(i32, String)>,
-    delete: Option<i32>,
+    /// An own save's stem.
+    delete: Option<String>,
 }
 
 /// The save screens' messages. True where it was one.
@@ -385,8 +435,17 @@ pub fn message(
         }
         "SaveLoad.DeleteSaveGame" => {
             let (slot, kind) = (n.first().copied().unwrap_or(-1), n.get(1).copied().unwrap_or(0));
-            if kind == 0 && slot > 0 {
-                job.delete = Some(slot);
+            let own = tree
+                .0
+                .lock()
+                .unwrap()
+                .saves
+                .files
+                .iter()
+                .find(|e| e.own && e.slot == slot && e.kind == kind && slot > 0)
+                .and_then(|e| e.load.strip_prefix("paragon:").map(str::to_owned));
+            if let Some(stem) = own {
+                job.delete = Some(stem);
             } else {
                 warn!("save screen: the original game's saves are not deleted (slot {slot} kind {kind})");
             }
@@ -406,11 +465,11 @@ pub fn message(
             } else {
                 heroes
                     .iter()
-                    .filter_map(|h| saves_of(h, true).into_iter().next().map(|e| (e.at, h.clone())))
+                    .filter_map(|h| saves_of(h, true, talks).into_iter().next().map(|e| (e.at, h.clone())))
                     .max_by_key(|(at, _)| *at)
                     .map(|(_, h)| h)
             };
-            let saves = hero.as_deref().map(|h| saves_of(h, true)).unwrap_or_default();
+            let saves = hero.as_deref().map(|h| saves_of(h, true, talks)).unwrap_or_default();
             match saves.first() {
                 Some(newest) => {
                     let load = last_played()
@@ -480,8 +539,7 @@ pub fn run_jobs(world: &mut World) {
         }
     }
     let job = std::mem::take(&mut *world.resource_mut::<SaveJob>());
-    if let Some(slot) = job.delete {
-        let s = stem(slot);
+    if let Some(s) = job.delete {
         for path in [crate::capture::save_file(&s), meta_path(&s), picture_path(&s)] {
             let _ = std::fs::remove_file(path);
         }
@@ -491,40 +549,12 @@ pub fn run_jobs(world: &mut World) {
         let s = stem(slot);
         match crate::capture::save_game(world, &s) {
             Ok(path) => {
-                let (hero, area, class_id, level, seconds) = {
-                    let script = world.resource::<ScriptWorld>();
-                    let w = &script.0;
-                    let h = w.hero();
-                    (
-                        hero_name(script),
-                        world
-                            .resource::<crate::gui::SharedTree>()
-                            .0
-                            .lock()
-                            .unwrap()
-                            .area
-                            .clone(),
-                        paragon_script::property(w, h, 27, 1) as i32,
-                        paragon_script::property(w, h, 15, 1) as i32,
-                        w.play_time() as i32,
-                    )
-                };
-                let meta = OwnMeta {
-                    name: if text.trim().is_empty() { s.clone() } else { text },
-                    hero,
-                    area,
-                    seconds,
-                    saved_at: unix_of(std::time::SystemTime::now()),
-                    class_id,
-                    level,
-                };
-                if let Ok(json) = serde_json::to_vec(&meta) {
-                    let _ = std::fs::write(meta_path(&s), json);
-                }
+                // A save with no name of its own lists as its area (`list_name`).
+                write_meta(world, &s, text.trim().to_owned());
                 if let Some(shot) = world.resource::<PendingShot>().0.clone() {
                     let _ = std::fs::write(picture_path(&s), shot);
                 }
-                info!("saved slot {slot} ({}) to {}", meta.name, path.display());
+                info!("saved slot {slot} ({text}) to {}", path.display());
                 close_screens(world);
             }
             Err(e) => error!("save screen: {e}"),
@@ -540,6 +570,50 @@ pub fn run_jobs(world: &mut World) {
             Err(e) => error!("save screen: loading {name}: {e}"),
         }
     }
+}
+
+/// An own save's sidecar written, for the save named `name` (the file's stem as `capture::save_file` makes it): what the
+/// load list shows of it, as the engine's `.das.met` holds it (0x00648110: the character 16807, the save's name 16808, the
+/// area 16800, the time played, the level and the class), the area's name being the one the screens show.
+pub fn write_meta(world: &World, name: &str, save_name: String) {
+    let Some(script) = world.get_resource::<ScriptWorld>() else {
+        return;
+    };
+    let w = &script.0;
+    let h = w.hero();
+    let area = world
+        .get_resource::<crate::gui::SharedTree>()
+        .map(|t| t.0.lock().unwrap().area.clone())
+        .unwrap_or_default();
+    let meta = OwnMeta {
+        name: save_name,
+        hero: hero_name(script),
+        area,
+        seconds: w.play_time() as i32,
+        saved_at: unix_of(std::time::SystemTime::now()),
+        class_id: paragon_script::property(w, h, 27, 1) as i32,
+        level: paragon_script::property(w, h, 15, 1) as i32,
+    };
+    if let Ok(json) = serde_json::to_vec(&meta) {
+        let _ = std::fs::write(meta_path(&file_stem(name)), json);
+    }
+}
+
+/// The picture of an own save named `name`, taken of the frame as the save is written (the engine asks for the slot's
+/// `screen.dds` right after `SaveGame::Write`, DAOLib dev/SAVES.md "A quicksave"): the old one removed at once, the new
+/// one written when the window's picture comes.
+pub fn take_picture(world: &mut World, name: &str) {
+    let path = picture_path(&file_stem(name));
+    let _ = std::fs::remove_file(&path);
+    world
+        .spawn(bevy::render::view::screenshot::Screenshot::primary_window())
+        .observe(
+            move |captured: On<bevy::render::view::screenshot::ScreenshotCaptured>| {
+                if let Some(dds) = dds_of(&captured.image) {
+                    let _ = std::fs::write(&path, dds);
+                }
+            },
+        );
 }
 
 fn refresh_world(world: &mut World) {
@@ -642,4 +716,32 @@ fn dds_of(image: &Image) -> Option<Vec<u8>> {
         }
     }
     Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An own save's file names its slot and kind: a manual slot, a character's autosave (a name with `_` in it too).
+    #[test]
+    fn own_saves_slot_and_kind_by_file() {
+        assert_eq!(own_slot("slot_7"), (7, 0));
+        assert_eq!(own_slot("autosave_Tester_3"), (3, 1));
+        assert_eq!(own_slot("autosave_Two_Names_2"), (2, 1));
+        assert_eq!(own_slot("lot_camp1"), (9000, 0));
+    }
+
+    /// The list's name as 0x006CF550 makes it: no word for a manual save, which shows its own name, else its area, else
+    /// the fallback; a kind's word would come before ` (<slot>) - ` (here the talk tables are empty, so none).
+    #[test]
+    fn list_names_as_the_proxy_makes_them() {
+        let talks = Talks::default();
+        assert_eq!(
+            list_name(&talks, 0, 3, "Before the tower", "The Fade", "slot_3"),
+            "Before the tower"
+        );
+        assert_eq!(list_name(&talks, 0, 3, "", "The Fade", "slot_3"), "The Fade");
+        assert_eq!(list_name(&talks, 0, 3, "", "", "slot_3"), "slot_3");
+        assert_eq!(list_name(&talks, 1, 2, "", "The Fade", "x"), "The Fade");
+    }
 }
