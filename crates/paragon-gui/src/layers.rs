@@ -44,7 +44,8 @@ struct Inner {
     picture: Option<wgpu::Texture>,
     /// This frame's command buffers, by the movie's place in the order (main world), with the player's id.
     recorded: Vec<Option<(u64, wgpu::CommandBuffer)>>,
-    /// The last frame's, taken at extraction: the picture, whether it starts black, the buffers in the movies' order.
+    /// The last frame's, taken at extraction: the picture, whether it starts black, the buffers in the movies' order
+    /// with their places.
     extracted: Option<Extracted>,
     /// The players' frames handed on, extracted, not yet submitted or dropped.
     in_flight: Vec<u64>,
@@ -55,15 +56,15 @@ struct Inner {
 struct Extracted {
     picture: Option<wgpu::Texture>,
     blank: bool,
-    buffers: Vec<wgpu::CommandBuffer>,
+    buffers: Vec<(usize, wgpu::CommandBuffer)>,
 }
 
 /// What the render world draws after a frame: the picture, whether it starts black (else as the frame), and the movies'
-/// command buffers in order.
+/// command buffers in order, each with its movie's place (for what the engine draws between two movies).
 pub struct Over {
     pub picture: wgpu::Texture,
     pub blank: bool,
-    pub buffers: Vec<wgpu::CommandBuffer>,
+    pub buffers: Vec<(usize, wgpu::CommandBuffer)>,
 }
 
 impl Layers {
@@ -134,9 +135,14 @@ impl Layers {
         let mut inner = self.0.lock().unwrap();
         let mut buffers = Vec::new();
         let mut players = Vec::new();
-        for (player, buffer) in inner.recorded.iter_mut().filter_map(Option::take) {
+        for (place, (player, buffer)) in inner
+            .recorded
+            .iter_mut()
+            .enumerate()
+            .filter_map(|(place, recorded)| recorded.take().map(|r| (place, r)))
+        {
             players.push(player);
-            buffers.push(buffer);
+            buffers.push((place, buffer));
         }
         inner.in_flight.extend(players);
         let (picture, blank) = (inner.picture.clone().filter(|_| inner.on), inner.blank && inner.on);

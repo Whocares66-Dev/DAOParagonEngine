@@ -50,15 +50,11 @@ struct SharedInner {
     frames: Mutex<Vec<Option<(paragon_gui::player::wgpu::Texture, AssetId<Image>)>>>,
     /// The movies drawn over the game's frame (#179).
     layers: Layers,
-    /// The image the frame with the movies over it is copied to, for what reads the interface's picture (the paperdoll).
-    composite: Mutex<Option<AssetId<Image>>>,
 }
 
-/// The frame with the movies drawn over it, while they are (the vanilla path, #179): the movies' own nodes then show
-/// nothing, and what reads a movie's picture reads this.
-#[derive(Resource)]
+/// Whether the movies are drawn over the frame (the vanilla path, #179): the movies' own nodes then show nothing.
+#[derive(Resource, Default)]
 pub(crate) struct InterfaceFrame {
-    pub(crate) image: Handle<Image>,
     pub(crate) on: bool,
 }
 
@@ -251,7 +247,14 @@ impl Plugin for GuiPlugin {
 }
 
 #[derive(Resource)]
-struct MovieNames(Vec<String>);
+pub(crate) struct MovieNames(Vec<String>);
+
+impl MovieNames {
+    /// A movie's place in the order the movies are drawn.
+    pub(crate) fn place(&self, name: &str) -> Option<usize> {
+        self.0.iter().position(|n| n == name)
+    }
+}
 
 /// In the render world: Bevy's GPU handles, once, for the main world's players.
 fn share_device(
@@ -318,7 +321,6 @@ fn over_frame(
     windows: Query<&Window, With<PrimaryWindow>>,
     load: Option<ResMut<crate::loadscreen::LoadScreen>>,
     mut frame: ResMut<InterfaceFrame>,
-    mut images: ResMut<Assets<Image>>,
     mut nodes: Query<&mut ImageNode, With<MovieNode>>,
 ) {
     let Some(device) = shared.0.device.lock().unwrap().clone() else {
@@ -340,24 +342,20 @@ fn over_frame(
             node.color = if on { Color::NONE } else { Color::WHITE };
         }
     }
-    if on
-        && images
-            .get(&frame.image)
-            .is_some_and(|image| (image.width(), image.height()) != size)
-        && let Some(mut image) = images.get_mut(&frame.image)
-    {
-        *image = blank_image(size);
-    }
 }
 
 /// In the vanilla view, after its frame effects and grade: the movies drawn over the frame, in their order, as the
 /// engine's GUI pass draws each movie's view into the back buffer (paragon-gui's layers.rs). The frame is copied into the
 /// movies' picture (black while a loading screen keeps the world from being drawn), their command buffers follow, and the
-/// picture is copied back into the frame, which Bevy's last blit then takes to the window as it is.
+/// picture is copied back into the frame, which Bevy's last blit then takes to the window as it is. The paperdoll's figure,
+/// a picture of the page's movie in the engine, is drawn right after that movie (gui_paperdoll.rs, #189).
 fn interface_over_frame(
     view: ViewQuery<&ViewTarget, With<crate::frame::GameFrameEffects>>,
     shared: Res<Shared>,
     images: Res<RenderAssets<GpuImage>>,
+    queue: Res<RenderQueue>,
+    paperdoll: Option<Res<crate::gui_paperdoll::FigureWindow>>,
+    mut pass: Local<Option<crate::gui_paperdoll::FigurePass>>,
     mut ctx: RenderContext,
 ) {
     use paragon_gui::player::wgpu;
@@ -387,17 +385,26 @@ fn interface_over_frame(
     } else {
         encoder.copy_texture_to_texture(frame.as_image_copy(), over.picture.as_image_copy(), size);
     }
-    for buffer in over.buffers {
+    let figure = paperdoll
+        .as_deref()
+        .and_then(|window| images.get(window.figure).map(|image| (window, image)));
+    for (place, buffer) in over.buffers {
         ctx.add_command_buffer(buffer);
+        if let Some((window, image)) = figure.filter(|(window, _)| window.place == place) {
+            let device = ctx.render_device().wgpu_device().clone();
+            let pass = pass.get_or_insert_with(|| crate::gui_paperdoll::FigurePass::new(&device));
+            pass.draw(
+                &device,
+                &queue,
+                ctx.command_encoder(),
+                &over.picture,
+                &image.texture_view,
+                window.rect,
+            );
+        }
     }
     let encoder = ctx.command_encoder();
     encoder.copy_texture_to_texture(over.picture.as_image_copy(), frame.as_image_copy(), size);
-    if let Some(id) = *shared.0.composite.lock().unwrap()
-        && let Some(image) = images.get(id)
-        && image.texture.size() == size
-    {
-        encoder.copy_texture_to_texture(over.picture.as_image_copy(), image.texture.as_image_copy(), size);
-    }
 }
 
 fn blank_image(size: (u32, u32)) -> Image {
@@ -639,19 +646,13 @@ fn spawn_nodes(
     mut commands: Commands,
     mut images: ResMut<Assets<Image>>,
     names: Res<MovieNames>,
-    shared: Res<Shared>,
     mut movies: NonSendMut<Movies>,
     windows: Query<&Window, With<PrimaryWindow>>,
 ) {
     let size = windows
         .single()
         .map_or((1024, 768), |w| (w.physical_width(), w.physical_height()));
-    let composite = images.add(blank_image(size));
-    *shared.0.composite.lock().unwrap() = Some(composite.id());
-    commands.insert_resource(InterfaceFrame {
-        image: composite,
-        on: false,
-    });
+    commands.init_resource::<InterfaceFrame>();
     for (i, name) in names.0.iter().enumerate() {
         let handle = images.add(blank_image(size));
         commands.spawn((
