@@ -1505,7 +1505,11 @@ impl Loader<'_> {
     }
 
     /// A water plane (Water0.psh and Water0NoSpec.psh, `shaders/dao_water.wesl`): the object's
-    /// water parameters, the area's sun, fog and sky, the nearest probe's cube.
+    /// water parameters, the area's sun, fog and sky, the nearest probe's cube. No ambient light,
+    /// here or for flowing water: their shaders' constant tables stop at g_vLightParams[3] (Water0.vsh
+    /// c16-c18, Water0.psh and WaterFlowing0.psh c0-c3, only c2 and c3 read), and the game's draws set
+    /// no more (frame captures at Redcliffe's lake and waterfall, 2026-10-23, #25); the colour at the
+    /// same camera matches the game's to the level over the lake.
     fn water_material(
         &mut self,
         key: &str,
