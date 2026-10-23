@@ -908,6 +908,7 @@ fn refresh_tree(
         (string(94, c.kind, "StrRef"), text(94, c.kind, "Icon"))
     };
     let ids = paragon_script::members_in_order(w);
+    let data = crate::scripting::InstallData::new(&install.0, Some(&talks));
     tree.members = ids
         .iter()
         .filter_map(|&id| {
@@ -988,7 +989,10 @@ fn refresh_tree(
                     .entry(o.tag.clone())
                     .or_insert_with_key(|tag| crate::gui_portrait::tint_of(&install.0, tag)),
                 attributes,
-                class_has_mana: o.properties.contains_key(&(8, 3)),
+                // `Stats.ClassHasMana`: the stats' attribute +0x6C, which CCCreatureStats::SetClassHasMana (0x0071A070)
+                // sets to cla_ (table 3) BUsesMana != 0 at the class's row whenever the class is set: the script crate's
+                // rule (CanUseAbility's mana or stamina), the class being property 27's base.
+                class_has_mana: paragon_script::uses_mana(Some(&data), paragon_script::property(w, id, 27, 2) as i32),
                 // `Stats.ClassName`: the class's name, cla_ (table 3) NameStrRef of the class (property 27, its total) in the
                 // talk table, set by CCCreatureStats's producer (0x0071E300) when the class changes (0x00719FC0).
                 class_name: class_names
@@ -1044,7 +1048,6 @@ fn refresh_tree(
         }
     }
     // How much of its cooldown each ability has left (0 ready, (0,1] cooling), against the row's Cooldown seconds.
-    let data = crate::scripting::InstallData::new(&install.0, Some(&talks));
     let now = w.now;
     let cooling = |ability: i32, total: f32| -> f32 {
         let left = w.get(controlled).map_or(0.0, |o| {

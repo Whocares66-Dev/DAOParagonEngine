@@ -54,6 +54,7 @@ pub use ability::{
     MAX_RANGE, PROJECTILE_LAUNCHED, REASON_CASTING, REASON_DISABLED, REASON_NO_ITEM, REASON_NO_MANA, REASON_NO_STAMINA,
     RESULT_SUCCESS, Refusal, ability_pending, can_use, can_use_ability, can_use_item, cast_impact, cast_start,
     check_use, check_use_why, conjure_seconds, item_for_use, projectile_launched, target_valid, usable, use_item,
+    uses_mana,
 };
 pub use attack::{
     ARROW_MASK, ATTACK_IMPACT, Arrow, ArrowStop, AttackRecord, COMMAND_PENDING, DEFAULT_HEAD, DEFAULT_PER_SPACE, Hand,
