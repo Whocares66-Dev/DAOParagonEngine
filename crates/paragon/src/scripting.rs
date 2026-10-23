@@ -3835,7 +3835,8 @@ const NO_SIGHT: i32 = -6;
 
 /// Whether the creature's combat state is set: the approach's standing limit is the one second only if the combat data's first
 /// dword and the byte at +0xCFC (`CCCreature::UpdateByte0xCFC` 14507, `0x006A42E0`) are both set, else doubled (`0x007A9130`).
-/// The combat state stands for both here ([I]: the byte's inputs, the object's flag bit 0x20, are not modelled).
+/// The combat data's first dword is the combat state (`CCCreature::SetCombatState` 0x006AE0A0 stores it there), which this
+/// reads; it also stands for the byte ([I]: the byte's inputs in 0x006A42E0, an object's flag bit 0x20, are not modelled).
 fn fighting(world: &paragon_script::World, object: u32) -> bool {
     world
         .get(object)

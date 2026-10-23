@@ -362,13 +362,16 @@ pub enum ItemFrom<'a> {
 ///    tested after, with no text); any other type needs the ability had (no text);
 /// 2. an active modal ability (the +0xF8 set, 0x008663A0) is usable with no more said, so a sustained one can be
 ///    turned off;
-/// 3. an effect disabling the ability's type: [`REASON_DISABLED`] (status −8, [`disabled_mask`]);
-/// 4. the cost, abi_base's `Cost` × (1 + fatigue (property 41) / 100) against property 8's current value, Blood Magic
-///    (10700) active excusing it, an item ability costing none (the item is what is spent): [`REASON_NO_MANA`] for a
-///    mage, [`REASON_NO_STAMINA`] for another [I: which of the two the exe gives is not read; by the class whose
-///    property 8 is mana];
-/// 5. the use conditions (`combat::conditions_refusal`, every bit asked);
-/// 6. the cooldown, no text (an item ability's is kept under the item's tag, `Ability_SetCooldown`);
+/// 3. an effect disabling the ability's type or the input (0x80): [`REASON_DISABLED`] (status −8, [`disabled_mask`]);
+/// 4. the cost, abi_base's `Cost` × (1 + fatigue (property 41)'s MODIFIER / 100: the property's slot 6, +0x18, in
+///    CanUseAbility 0x0071CE90) against property 8's current value, Blood Magic (10700) in the modal set excusing it; every type
+///    is asked, an item ability's `Cost` being 0 in every row: [`REASON_NO_MANA`] where the stats' bool +0x6C is set,
+///    else [`REASON_NO_STAMINA`] (`0x5BDCC - flag`; the flag read by 0x0071A060, written by 0x0071A070 from
+///    the class's row of `cla_data`'s `BUsesMana`, column hash 0x34E302CF, the class being property 27's BASE);
+/// 5. the use conditions (`combat::conditions_refusal`, every bit asked: `ForScript_CanUseConditionedAbility`,
+///    0x0071C310, with 0x7FFFFFFF);
+/// 6. the cooldown, no text (`ForScript_GetRemainingCooldown` (0x0071CE60) above 0 leaves the reason unset; an item
+///    ability's is kept under the item's tag, `Ability_SetCooldown`);
 /// 7. conjuring this ability already: [`REASON_CASTING`]; `conjuring` is the ability the caster's use is conjuring (the
 ///    host's), none for a command's own check (its builder runs once the use before it is over).
 ///
@@ -422,7 +425,10 @@ pub fn can_use_ability(
     // command's mask: sub-action 50 carries int 2 = 4 << AbilityType (SHL at 0x007447F8; DAOLib dev/ABILITIES.md,
     // "Sub-action 50"), so talents, spells, skills and items each have a bit (the scripts' AI reads the same,
     // `_AI_IsCommandValid`). A paralysed, stunned or slept creature uses none, whoever orders it.
-    if crate::effects::effects_flags(world, data, caster) & disabled_mask(row.ability_type) != 0 {
+    // CanUseAbility's own test (0x0071CE90) adds 0x80, EFFECT_FLAG_DISABLE_INPUT, to the type's bit: `(4 << type | 0x80)
+    // & 0x00A64740()`, reason 223888.
+    let mask = disabled_mask(row.ability_type) | crate::effects::FLAG_DISABLE_INPUT;
+    if crate::effects::effects_flags(world, data, caster) & mask != 0 {
         return Err(no(
             DISABLED,
             Some(REASON_DISABLED),
@@ -433,12 +439,12 @@ pub fn can_use_ability(
     let rows = world.property_rows.clone().unwrap_or_default();
     let property = |p: i32, kind: i32| crate::properties::get(&rows, o, p, kind);
     let mana = property(crate::combat::MANA_STAMINA, crate::combat::CURRENT);
-    let cost = row.cost * (1.0 + property(FATIGUE, crate::combat::TOTAL) / 100.0);
-    if item == OBJECT_INVALID && !o.creature.modal.contains(&BLOOD_MAGIC) && cost > mana {
-        let mage = property(CURRENT_CLASS, crate::combat::TOTAL) as i32 == 2;
+    let cost = row.cost * (1.0 + property(FATIGUE, crate::properties::MODIFIER) / 100.0);
+    if !o.creature.modal.contains(&BLOOD_MAGIC) && cost > mana {
+        let uses_mana = uses_mana(data, property(CURRENT_CLASS, crate::combat::BASE) as i32);
         return Err(no(
             FAILED,
-            Some(if mage { REASON_NO_MANA } else { REASON_NO_STAMINA }),
+            Some(if uses_mana { REASON_NO_MANA } else { REASON_NO_STAMINA }),
             format!("costs {cost} and the caster has {mana}"),
         ));
     }
@@ -464,6 +470,13 @@ pub fn can_use_ability(
         return Err(no(FAILED, Some(REASON_CASTING), "the ability is being cast".into()));
     }
     Ok((row, item))
+}
+
+/// Whether a creature of `class` has mana rather than stamina: the stats' bool +0x6C (false when made, the stats'
+/// constructor 0x0071E940), set by 0x0071A070 to `cla_data` (table 3) `BUsesMana` (hash 0x34E302CF) != 0 at the class's
+/// row, each time the class (property 27) is set (0x0071B0D3, 0x0071E3FC). Wizard and its specialisations 1, the rest 0.
+pub(crate) fn uses_mana(data: Option<&dyn crate::game::Data>, class: i32) -> bool {
+    data.and_then(|d| d.m2da_int(3, "BUsesMana", class, "")).unwrap_or(0) != 0
 }
 
 /// One use of an item, ordered as the quickbar's click or the remote control does: the item's ability (`ability`, or
@@ -935,6 +948,8 @@ mod tests {
                 (TABLE_ABILITIES, "Conditions", PINNING_SHOT) => Some(4),
                 (6, "Type", 9) => Some(6),
                 (6, "Type", 2) => Some(2),
+                (3, "BUsesMana", 2) => Some(1),
+                (3, "BUsesMana", _) => Some(0),
                 _ => EffectRows.m2da_int(table, column, row, file),
             }
         }
@@ -984,6 +999,11 @@ mod tests {
         world.get_mut(caster).unwrap().creature.modal.insert(ARCANE_BOLT);
         assert_eq!(reason(&world, ARCANE_BOLT, None), Ok(()));
         world.get_mut(caster).unwrap().creature.modal.clear();
+        // EFFECT_FLAG_DISABLE_INPUT alone disables every type (CanUseAbility's 0x80).
+        let mut input = world.get(caster).unwrap().effects[0].clone();
+        input.flags = crate::effects::FLAG_DISABLE_INPUT;
+        world.get_mut(caster).unwrap().effects = vec![input];
+        assert_eq!(reason(&world, ARCANE_BOLT, None), Err(Some(REASON_DISABLED)));
         world.get_mut(caster).unwrap().effects.clear();
         assert_eq!(reason(&world, ARCANE_BOLT, None), Err(Some(REASON_NO_MANA)));
         set(&mut world, 27, crate::combat::BASE, 1.0);
@@ -995,8 +1015,12 @@ mod tests {
         // Fatigue raises it: 15 × 1.5 against 20.
         set(&mut world, crate::combat::MANA_STAMINA, crate::combat::CURRENT, 20.0);
         assert_eq!(reason(&world, ARCANE_BOLT, None), Ok(()));
+        // The fatigue's base does not count, only its modifier (slot 6).
         set(&mut world, 41, crate::combat::BASE, 50.0);
+        assert_eq!(reason(&world, ARCANE_BOLT, None), Ok(()));
+        set(&mut world, 41, crate::properties::MODIFIER, 50.0);
         assert_eq!(reason(&world, ARCANE_BOLT, None), Err(Some(REASON_NO_STAMINA)));
+        set(&mut world, 41, crate::properties::MODIFIER, 0.0);
         set(&mut world, 41, crate::combat::BASE, 0.0);
         // Pinning Shot without a bow: its own row's condition, 222425; a sword in the main hand is no bow.
         world.get_mut(caster).unwrap().abilities.insert(PINNING_SHOT);
@@ -1297,7 +1321,8 @@ mod item_tests {
             }
         }
         fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-            matches!((table, column, row), (TABLE_ABILITIES, "Cost", POULTICE)).then_some(99.0)
+            // Every item ability's `Cost` is 0 in abi_base; CanUseAbility asks the cost of every type (0x0071CE90).
+            matches!((table, column, row), (TABLE_ABILITIES, "Cost", POULTICE)).then_some(0.0)
         }
         fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
             None
@@ -1369,7 +1394,7 @@ mod item_tests {
     #[test]
     fn an_item_ability_needs_its_item_and_a_stack_not_the_ability_nor_mana() {
         let (mut world, hero, item) = scene(3);
-        // The creature does not have the ability, and has no mana for a cost of 99: the item is what it uses.
+        // The creature does not have the ability: the item is what it uses.
         assert!(!world.get(hero).unwrap().abilities.contains(&POULTICE));
         let (row, found) = check_use(&world, Some(&ItemRows), hero, POULTICE, "", OBJECT_INVALID).unwrap();
         assert_eq!((row.ability_type, found), (ITEM_TYPE, item));

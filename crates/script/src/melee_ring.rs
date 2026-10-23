@@ -451,8 +451,9 @@ fn claim_in_ring(
         }
         let angle = (c as f32 * STEP + STEP / 2.0).to_radians();
         let at = |r: f32| [centre[0] + angle.sin() * r, centre[1] + angle.cos() * r];
-        // The point at the stand radius; if it does not fit and the attacker is inside the radius (the byte
-        // argument `nearOK`, taken as that: [I]), the radius steps inward by max(0.1 * (den - dist), 0.01), a floor
+        // The point at the stand radius; if it does not fit and the attacker is inside the radius (the byte argument
+        // `nearOK`, which the only caller `0x007CC2B0` passes as dist < den, its `bVar` from `_CIsqrt` of the attacker
+        // to the ring's centre), the radius steps inward by max(0.1 * (den - dist), 0.01), a floor
         // (`MeleeRing::StandPoint` `0x007CBA90`, `0x007CBB30` to `0x007CBB59`), giving up when r <= dist.
         let mut point = Some(at(den)).filter(|p| fits(*p));
         if point.is_none() && den > dist {
@@ -502,9 +503,13 @@ fn segment_distance(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
 /// The places a body covers (`MeleeRing::PlacesCoveredBy` `0x007CC730`): none unless its centre is, in x and y, strictly
 /// within the ring's stored radius plus `width` (its PersonalSpace) of the ring's centre (`0x004EB340`); inside the radius
 /// it is put ON the radius; then the place under its bearing and the ones up and down from it, each way until a place
-/// is turned away by `0x007CB700` (the place's middle direction against the direction to the point: a negative dot
-/// product) or by `0x007CB790` (the body's circle meets none of the place's triangle's three edges). The two helpers'
-/// geometry is [I]; the near-only byte is not kept. The places in order, the lowest-going first.
+/// is turned away by `0x007CB700` (normalize(the place's middle, `0x007CB620`: the mean of its two vertices) against
+/// normalize(the point less the ring's centre): a negative dot product) or by `0x007CB790` (not covered: the body's circle,
+/// `width` about the point, meets none of the edges of the triangle of the ring's centre and the place's two vertices,
+/// `0x004EB240`: an end strictly inside the circle or the nearest point within the segment at most `width` away, and the
+/// point is not inside that triangle, `0x004EB070`; the point being on or beyond the radius, it is never inside the
+/// triangle, whose far edge is a chord, so that test is not repeated here). The near-only byte is not kept. The places
+/// in order, the lowest-going first.
 fn body_places(centre: [f32; 2], radius: f32, at: [f32; 2], width: f32) -> Vec<usize> {
     let (dx, dy) = (at[0] - centre[0], at[1] - centre[1]);
     let d = dx.hypot(dy);
@@ -626,8 +631,10 @@ const STALL_MOVED: f32 = 0.02;
 /// dev/TURN_BASED.md): an update shorter than 300 ms in which the walker moved under 2 cm adds the
 /// creature's own milliseconds; past 1,000 ms the command fails (-4), the limit doubled when the
 /// creature's combat data and its byte at +0xCFC (`CCCreature::UpdateByte0xCFC` 14507, `0x006A42E0`) are both set, else
-/// doubled (`0x007A9130`, DAOLib dev/TURN_BASED.md, "Melee ring: bodies"). The host's `fighting` stands for both: the
-/// combat data's first dword (`*(creature+0xC60)`) and what the byte's flag bit 0x20 means are [I].
+/// doubled (`0x007A9130`, DAOLib dev/TURN_BASED.md, "Melee ring: bodies"). The combat data's first dword is the combat
+/// state (`CCCreature::SetCombatState` 0x006AE0A0 stores it there, DAOLib dev/ANIMATION.md), which `fighting` is. The
+/// host's `fighting` also stands for the byte +0xCFC, written by 0x006A42E0 from bit 0x20 of an object's flag word, whose
+/// meaning is [I].
 /// An update that moved 2 cm, and every new path, starts it again. Host adaptation: the 2 cm is
 /// measured from where the walker last moved that far, not from the last frame, so a slow walker
 /// on fast frames is not taken for standing.

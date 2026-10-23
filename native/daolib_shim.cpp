@@ -6036,6 +6036,8 @@ dl_sv_creature Creature(Arena &a, const sv::Creature &c)
     // The engine reads the table only when SavegameTacticsHasTable is not 0 (0x006BECBF).
     if (c.tactics && c.tacticsHasTable.value_or(0) != 0)
         o.tactics = TacticsView(a, *c.tactics);
+    // ItemsScaled (+0xCC4): saved 0x006B2825, loaded 0x006BEDE5, 0 in the creature's constructor (DAOLib dev/ITEMS.md).
+    o.items_scaled = c.itemsScaled.value_or(0);
     return o;
 }
 

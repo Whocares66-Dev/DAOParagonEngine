@@ -272,6 +272,7 @@ fn creature_of(world: &World, id: u32, hero: bool) -> Option<SavedCreature> {
         time_since_death: o.creature.decay.dead_ms as i32,
         body_bag_id: state("body_bag").map(|b| b as u32),
         stealth: state("stealth").unwrap_or(0),
+        items_scaled: o.creature.items_scaled,
         can_level_up: 0,
         controllable: true,
         interactive: state("interactive").unwrap_or(1) != 0,

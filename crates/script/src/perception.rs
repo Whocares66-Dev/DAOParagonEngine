@@ -79,8 +79,10 @@ pub struct Survival {
     pub detect: i32,
     /// The leader's perception range in metres (+0x42C: `Range` * PrimaryRange / 100); 0 for none.
     pub range: f32,
-    /// Sense Darkspawn (flag 0x20), and Survival 4's flag 0x10 (APPEAR every update): survival.gda's `Stealth` column
-    /// (the five u8 columns are packed into +0x430, which column is which bit is [I], consistent with this one).
+    /// Sense Darkspawn (flag 0x20, kept by the packing's `and 0xE0`), and Survival 4's flag 0x10 (APPEAR every update):
+    /// survival.gda's `Stealth` column. 0x00631F30 packs the five u8 columns into +0x430 (0x006321F4-0x00632226):
+    /// Stealth 0x10, Level 0x08, SubType 0x04, Race 0x02, Hostility 0x01 (the hashes 0x7D392386, 0xA891EF11, 0x59CC31ED,
+    /// 0x79E65274, 0x0E855E11).
     pub darkspawn: bool,
     pub appear_every_update: bool,
 }
@@ -418,11 +420,16 @@ fn update(
 ) {
     let Some(me) = world.get(perceiver) else { return };
     // Nothing for a dead creature (0x006B89B0 tests slot 0x1D0 first, 0x006B89F4), nor for one in no area (0x00695180
-    // null); the exe's third exit, a perceiver in no room (+0x41C, 0x006B8A11), is the rooms' part of the host's
-    // `view`, asked of newcomers only: a perceiver in no room still lets go of the lost here [I]. An inactive one
-    // does nothing at all: `CCCreature::Update` skips the whole update while its active byte +0x2C5 is 0
-    // (0x006BE4D9-0x006BE4E0), as the candidates' filter does.
-    if world.creature_dead(perceiver) || !me.active || world.get(me.area).is_none() {
+    // null), nor for one in no room (+0x41C null, 0x006B8A11): the three exits all jump to the function's end
+    // (0x006B8D08) before the countdown (+0xC38), the hostility pass, the lost and the newcomers, so a perceiver in no
+    // room keeps its list as it is. Its room is the host's `view` of itself (true for any creature in a room, its own
+    // room being in view). An inactive one does nothing at all: `CCCreature::Update` skips the whole update while its
+    // active byte +0x2C5 is 0 (0x006BE4D9-0x006BE4E0), as the candidates' filter does.
+    if world.creature_dead(perceiver)
+        || !me.active
+        || world.get(me.area).is_none()
+        || !view(world, perceiver, perceiver)
+    {
         return;
     }
     let (area, at) = (me.area, me.position);
@@ -925,6 +932,22 @@ mod tests {
         assert!(!perceives(&w, me, friend));
         perceive_with(&mut w, &|_, _, _| true, BLIND);
         assert!(perceives(&w, me, friend));
+    }
+
+    /// A perceiver in no room (+0x41C null) leaves its update at once (0x006B8A11 to 0x006B8D08): those it perceives
+    /// stay perceived however far they go, until it stands in a room again.
+    #[test]
+    fn a_perceiver_in_no_room_keeps_its_list() {
+        let (mut w, _, me, friend) = setup(0, [10.0, 0.0, 0.0]);
+        perceive_with(&mut w, &|_, _, _| true, BLIND);
+        assert!(perceives(&w, me, friend));
+        events(&mut w);
+        w.get_mut(friend).unwrap().position = [500.0, 0.0, 0.0];
+        let roomless = move |_: &World, a: u32, _: u32| a != me;
+        perceive_with(&mut w, &roomless, BLIND);
+        assert!(perceives(&w, me, friend));
+        perceive_with(&mut w, &|_, _, _| true, BLIND);
+        assert!(!perceives(&w, me, friend));
     }
 
     /// A door's rows as statecnt_door has them: closed (0) blocks, open (2) does not.

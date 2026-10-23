@@ -426,8 +426,9 @@ fn selectable(world: &World, o: u32) -> bool {
 /// (`select_next`), and with none such stays selected, the corpse controlled. The engine's gate
 /// (0x007AB49D-0x007AB4C2) is the creature's `IsInParty` byte +0x504, set at 0x006BD51E-0x006BD52E to
 /// `CCParty::IsInParty(id)` (0x00631830) == 1, the follower state ACTIVE (DAOLib dev/PARTY.md, "The run/walk
-/// toggle, the creature flag byte +0x504 ..." 4d425e0): here [`in_party`] (the hero, ACTIVE and LOCKED_ACTIVE;
-/// that the exe's byte is also set for state 7 is not read [I]).
+/// toggle, the creature flag byte +0x504 ..." 4d425e0): here [`in_party`] (the hero, ACTIVE and LOCKED_ACTIVE:
+/// `IsInParty` is only "the active party's list +0x234 holds the id" (0x00631835-0x0063183B), and SetFollowerState
+/// 0x0063B9A0 puts states 1 and 7 alike into that list, 0x00637560; DAOLib dev/PARTY.md, the follower states).
 pub fn on_death(world: &mut World, o: u32) {
     if in_party(world, o) && selection(world).contains(&o) {
         deselect(world, o);

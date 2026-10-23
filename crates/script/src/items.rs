@@ -1070,9 +1070,10 @@ impl Functions<'_> {
     /// still, is taken out of its slot into the set's own storage, so the Equipment remove callback
     /// runs the on-unequip for each item: its stats off and an UNEQUIP event. Phase 2: the new
     /// set's items are equipped (`CCCreature::Equip`, `0x006BC7F0`) while the active set is still
-    /// the old one, so the add callback runs no on-equip there; how the new set's stats and EQUIP
-    /// arrive was not read [I]: they are given here, stats on and no EQUIP, as before, until that is
-    /// read (ITEMS.md:560's open half).
+    /// the old one, so the add callback runs no on-equip there. `Equipment::SwitchToSet` (`0x007977D0`) ends by
+    /// clearing its byte +0x54 and setting the active-set attribute (+0x10) through its vtable +0x54, an observed
+    /// attribute; what its observers run (the new set's stats and EQUIP) was not read [I]: they are given here, stats
+    /// on and no EQUIP, as before, until that is read (ITEMS.md:560's open half).
     pub(crate) fn switch_weapon_set(&mut self, creature: u32, next: i32) {
         let now = active_set(self.world, creature);
         if now == next || self.world.get(creature).is_none() {

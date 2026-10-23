@@ -1182,6 +1182,7 @@ extern "C"
         uint32_t subaction_count;
         int32_t has_action_queue; // the save has a CAQ1 (its list may be empty)
         const dl_sv_tactics *tactics; // null where the save has no table (SavegameTacticsHasTable is 0 or absent)
+        uint8_t items_scaled; // SavegameCreatureItemsScaled (16474), the creature's ItemsScaled byte +0xCC4; 0 where absent
     } dl_sv_creature;
 
     typedef struct dl_sv_placeable

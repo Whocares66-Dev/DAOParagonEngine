@@ -448,8 +448,8 @@ pub fn in_striking_reach(f: &Functions<'_>, attacker: u32, target: u32) -> bool 
     d <= reach(f, attacker, target) + STRIKING_EXTRA
 }
 
-/// The bit of `GetEffectsFlags` (`0x00A64740`) that the swing's first run tests on the attacker (`& 4`, 0x007A8832). Which
-/// `EFFECT_FLAG_*` it is is not read [I].
+/// The bit of `GetEffectsFlags` (`0x00A64740`) that the swing's first run tests on the attacker (`& 4`, 0x007A8832):
+/// script.ldf's `EFFECT_FLAG_DISABLE_COMBAT` (4).
 pub const FLAG_SWING_DISABLED: i32 = 4;
 
 /// The most elevation, in degrees, between attacker and target a swing strikes across (the double 60.0 at `0x00B03BF8`,
@@ -516,9 +516,11 @@ pub const DEFAULT_HEAD: f32 = 1.75;
 
 /// The ends of the attack's sight ray at a creature target (`Combat::LineOfSight`, 0x0067C750; DAOLib dev/COMBAT.md, the attack's
 /// sight test; read by lib-agent-2): not perception's feet + 1.8 m both ends. The start is the attacker's place moved sideways
-/// along normalize(dir x up) (its right, up being +z [I]) by 0.35 m for a bow or crossbow (bitm `Type` 6) or 0.5 m for a staff
-/// (5), the offset of 0x007C3680, which only a combat-record state (the gate 0x007C34C0) allows: here assumed to hold, as an
-/// attack happens in combat [I]. Each end is raised by its creature's head height (`CreatureData::head`, 1.75 m without).
+/// along normalize(normalize(dir) x up), up the constant (0, 0, 1) of 0x0057C4F0 (0x0067C7B7-0x0067C827: so its right, a
+/// horizontal unit vector whatever the height between them), by 0.35 m for a bow or crossbow (bitm `Type` 6) or 0.5 m for a
+/// staff (5), the offset of 0x007C3680 on the attacker's combat block (`[+0xC60]`, 0x0067C82C), which is 0 unless its
+/// weapons are drawn (the gate 0x007C34C0, GetWeaponsUnsheathedStatus's: the `weapons_unsheathed` state). Each end is raised
+/// by its creature's head height (`CreatureData::head`, 1.75 m without).
 /// The end is the target's place plus its head height. None for a target that is not a creature (the placeable branch's).
 pub fn attack_sight_ends(f: &Functions<'_>, attacker: u32, target: u32) -> Option<([f32; 3], [f32; 3])> {
     let (a, t) = (f.world.get(attacker)?, f.world.get(target)?);
@@ -526,16 +528,17 @@ pub fn attack_sight_ends(f: &Functions<'_>, attacker: u32, target: u32) -> Optio
         return None;
     }
     let d: [f32; 3] = std::array::from_fn(|i| t.position[i] - a.position[i]);
-    // dir x up = (dy, -dx, 0), normalized with dir.
-    let length = d.iter().map(|v| v * v).sum::<f32>().sqrt();
+    // normalize(dir) x (0, 0, 1) = (dy, -dx, 0) / |dir|, normalized again: (dy, -dx) / hypot(dx, dy).
+    let length = d[0].hypot(d[1]);
     let right = if length > 0.0 {
         [d[1] / length, -d[0] / length]
     } else {
         [0.0, 0.0]
     };
+    let drawn = a.state.get("weapons_unsheathed").is_some_and(|&v| v != 0);
     let shift = match f.main_hand_type(attacker) {
-        Some(6) => 0.35,
-        Some(5) => 0.5,
+        Some(6) if drawn => 0.35,
+        Some(5) if drawn => 0.5,
         _ => 0.0,
     };
     let head = |o: &crate::world::Object| o.creature.head.unwrap_or(DEFAULT_HEAD);
@@ -549,9 +552,17 @@ pub fn attack_sight_ends(f: &Functions<'_>, attacker: u32, target: u32) -> Optio
     ))
 }
 
-/// The swing's first-run tests after the target is found: striking reach, then the elevation (at most 60 degrees from the
-/// attacker's position to the target's slot 29 point; the angle's arithmetic is [I]), then the line of sight eye to eye
-/// (`Data::line_of_sight`, `CCArea::LineOfSight` 0x0067C3F0; seen where the host has no collision).
+/// `Vector::Elevation` (0x004EE5A0) of `to - from`, in degrees: atan2(z, hypot(x, y)), signed.
+fn elevation(from: [f32; 3], to: [f32; 3]) -> f32 {
+    let d: [f32; 3] = std::array::from_fn(|i| to[i] - from[i]);
+    d[2].atan2(d[0].hypot(d[1])).to_degrees()
+}
+
+/// The swing's first-run tests after the target is found: striking reach, then the elevation, then the line of sight eye
+/// to eye (`Data::line_of_sight`, `CCArea::LineOfSight` 0x0067C3F0; seen where the host has no collision). The elevation
+/// (0x007A88AF-0x007A88FE) is of the target's position less the attacker's (both +0x120, not the striking point),
+/// normalized (0x00451A30): `Vector::Elevation` (0x004EE5A0) is atan2(z, hypot(x, y)) × 57.2957795 (the double at
+/// 0x00AF0E50), its FABS compared with 60; more fails.
 fn swing_may_strike(f: &Functions<'_>, attacker: u32, target: u32) -> bool {
     if !in_striking_reach(f, attacker, target) {
         return false;
@@ -559,13 +570,7 @@ fn swing_may_strike(f: &Functions<'_>, attacker: u32, target: u32) -> bool {
     let (Some(a), Some(t)) = (f.world.get(attacker), f.world.get(target)) else {
         return false;
     };
-    let point = if t.kind == crate::world::ObjectType::Creature {
-        crate::melee_ring::striking_point(f, target, a.position)
-    } else {
-        t.position
-    };
-    let flat = (point[0] - a.position[0]).hypot(point[1] - a.position[1]);
-    if (point[2] - a.position[2]).abs().atan2(flat).to_degrees() > MOST_ELEVATION {
+    if elevation(a.position, t.position).abs() > MOST_ELEVATION {
         return false;
     }
     // The attack's own sight test (0x0067C750), not perception's eye-to-eye ray: for a creature target its ends and rule
@@ -1268,6 +1273,57 @@ mod tests {
         world.set_dead_for_test(target, false);
         world.set_dead_for_test(attacker, true);
         assert_eq!(run(&mut world, &mut scripts, true, attacker, target), Err(FAILED));
+    }
+
+    /// The swing's elevation is of the target's position, not of its striking point (0x007A88AF): signed by the
+    /// height, compared by its size.
+    #[test]
+    fn the_swings_elevation_is_position_to_position() {
+        assert!((elevation([0.0; 3], [1.0, 0.0, 1.0]) - 45.0).abs() < 1e-4);
+        assert!((elevation([0.0; 3], [1.0, 0.0, -1.0]) + 45.0).abs() < 1e-4);
+        assert!((elevation([1.0, 1.0, 0.0], [1.0, 1.0, 2.0]) - 90.0).abs() < 1e-4);
+    }
+
+    /// The attack's sight ray starts 0.35 m to a bow's right only with its weapons drawn (0x007C34C0 on the combat
+    /// block), and the right is horizontal and of unit length whatever the target's height (0x0067C7B7-0x0067C827).
+    #[test]
+    fn the_sight_offset_needs_drawn_weapons_and_is_horizontal() {
+        struct Bow;
+        impl crate::game::Data for Bow {
+            fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+                (table == 6 && column == "Type" && row == 9).then_some(6)
+            }
+            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+                None
+            }
+            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+                None
+            }
+        }
+        let (mut world, _, attacker, target) = fight(1, 0);
+        world.get_mut(target).unwrap().position = [3.0, 0.0, 4.0];
+        let bow = world.add(ObjectType::Item, "bow", "bow", OBJECT_INVALID, [0.0; 3]);
+        world.get_mut(bow).unwrap().item = Some(crate::items::ItemData::of(&crate::items::ItemTemplate {
+            base_item: 9,
+            stack: 1,
+            ..Default::default()
+        }));
+        world
+            .get_mut(attacker)
+            .unwrap()
+            .equipped
+            .insert(crate::items::SLOT_MAIN, bow);
+        let start = |world: &mut World| {
+            let mut f = Functions::new(world);
+            f.data = Some(&Bow);
+            attack_sight_ends(&f, attacker, target).unwrap().0
+        };
+        let sheathed = start(&mut world);
+        assert_eq!([sheathed[0], sheathed[1]], [0.0, 0.0]);
+        world.get_mut(attacker).unwrap().state.insert("weapons_unsheathed", 1);
+        let drawn = start(&mut world);
+        // Along +x the right is -y, a whole 0.35 m though the target is 4 m up.
+        assert!(drawn[0].abs() < 1e-6 && (drawn[1] + 0.35).abs() < 1e-6, "{drawn:?}");
     }
 
     #[test]

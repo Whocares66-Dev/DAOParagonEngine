@@ -654,6 +654,8 @@ void PutCreature(WriteCtx &ctx, sv::Creature &c, const dl_sv_creature &v, bool m
     Put(c.race, static_cast<uint8_t>(v.race), make);
     Put(c.rank, static_cast<uint32_t>(v.rank), make);
     Put(c.stealth, static_cast<uint8_t>(v.stealth), make);
+    // ItemsScaled (+0xCC4, 16474), written by the engine's creature save 0x006B2825 (DAOLib dev/SAVE_WRITER.md).
+    Put(c.itemsScaled, v.items_scaled, make);
     Put(c.interactive, v.interactive, make);
     Put(c.trackable, v.trackable, make);
     Put(c.roamRadius, v.roam_radius, false);

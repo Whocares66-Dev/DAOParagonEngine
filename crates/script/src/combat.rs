@@ -324,8 +324,8 @@ pub struct CreatureData {
     pub passives: BTreeMap<i32, Vec<(i32, f32)>>,
     /// The weapon condition its conditional passives were last applied for (the stats' +0x1B8:
     /// 1 one weapon, 2 weapon and shield, 4 two-handed, 8 dual melee, 16 ranged or staff, 0xFF
-    /// none; properties.rs, `passive_condition`); none before the first equip or unequip (its
-    /// initial value is not read: taken as 0xFF, none).
+    /// none; properties.rs, `passive_condition`); `None` before the first equip or unequip stands
+    /// for the 0xFF the stats' constructor stores (0x0071E940, `mov [esi+0x1b8],0xff` at 0x0071EA8F).
     pub passive_condition: Option<i32>,
     /// Whether `ScaleEquippedItems` has scaled its items (the exe's ItemsScaled, +0xCC4, saved as
     /// SavegameCreatureItemsScaled): a later call with level 0 does nothing (items.rs).
@@ -428,20 +428,13 @@ pub(crate) fn conditions_refusal(
             return Some(REASON_APPEARANCE_GROUP);
         }
     }
+    // The class bits (0x0071C310's 0xE00 block): the class is property 27's BASE (0x0071B010, slot 5); a warrior
+    // (1) without 0x800 is refused 383167 (0x5D8BF), a mage (2) without 0x200 383168 (0x5D8C0), a rogue (3) without
+    // 0x400 383169 (0x5D8C1); any other class passes.
     if mask & 0xE00 != 0 {
-        let class = world.get(o).map_or(0.0, |c| crate::properties::get(rows, c, 27, TOTAL)) as i32;
-        let needs = match class {
-            1 => 0x800,
-            2 => 0x200,
-            3 => 0x400,
-            _ => 0,
-        };
-        if needs != 0 && mask & needs == 0 {
-            return Some(match needs {
-                0x200 => 383_167,
-                0x400 => 383_168,
-                _ => 383_169,
-            });
+        let class = world.get(o).map_or(0.0, |c| crate::properties::get(rows, c, 27, BASE)) as i32;
+        if let Some(reason) = class_refusal(class, mask) {
+            return Some(reason);
         }
     }
     if mask & 0x10 != 0 {
@@ -451,6 +444,17 @@ pub(crate) fn conditions_refusal(
         }
     }
     None
+}
+
+/// The class condition's refusal (`ForScript_CanUseConditionedAbility` 0x0071C310): the warrior's bit is 0x800, the
+/// mage's 0x200, the rogue's 0x400, each refused with its own string; another class is never refused.
+fn class_refusal(class: i32, mask: i32) -> Option<i32> {
+    match class {
+        1 if mask & 0x800 == 0 => Some(383_167),
+        2 if mask & 0x200 == 0 => Some(383_168),
+        3 if mask & 0x400 == 0 => Some(383_169),
+        _ => None,
+    }
 }
 
 /// Whether `a` and `b` are hostile, as the exe's IsObjectHostile (0x0064B900, DAOLib
@@ -1619,6 +1623,18 @@ pub(crate) mod tests {
         f.data = Some(&AbilityRows);
         machine.run(&script, &mut f).unwrap();
         machine.stack().to_vec()
+    }
+
+    /// The class condition as 0x0071C310 reads: each class's own bit, its own string, and only the three classes.
+    #[test]
+    fn class_condition_refuses_each_class_by_its_own_bit() {
+        assert_eq!(class_refusal(1, 0x200), Some(383_167));
+        assert_eq!(class_refusal(2, 0x800), Some(383_168));
+        assert_eq!(class_refusal(3, 0x200), Some(383_169));
+        assert_eq!(class_refusal(1, 0x800), None);
+        assert_eq!(class_refusal(2, 0x200), None);
+        assert_eq!(class_refusal(3, 0x400), None);
+        assert_eq!(class_refusal(4, 0x200), None);
     }
 
     #[test]

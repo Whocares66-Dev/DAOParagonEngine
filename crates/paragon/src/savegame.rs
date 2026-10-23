@@ -319,6 +319,8 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
             o.state.insert("body_bag", bag as i32);
         }
         o.creature.decay.dead_ms = f64::from(c.time_since_death.max(0));
+        // ItemsScaled (+0xCC4), as the creature's load 0x006BEDE5 restores it (DAOLib dev/ITEMS.md).
+        o.creature.items_scaled = c.items_scaled;
         if let Some(gender) = c.appearance.gender {
             o.state.insert("gender", gender);
         }
@@ -1165,6 +1167,22 @@ mod tests {
     /// number, the bar shown and the lock; an item slot whose item is not held is kept with its copies and no item, greyed
     /// with 244342 (DAOLib dev/GUI.md, "The quickbar: ... a slot's item"), and written back with them; a creature saved
     /// without the party's data has none.
+    /// ItemsScaled (+0xCC4) comes back with the creature, as the engine's load 0x006BEDE5 restores it, so a later
+    /// ScaleEquippedItems at level 0 leaves its items alone.
+    #[test]
+    fn items_scaled_comes_back() {
+        let mut world = World::default();
+        let id = world.add(ObjectType::Creature, "c", "c", paragon_script::OBJECT_INVALID, [0.0; 3]);
+        for scaled in [true, false] {
+            let saved = SavedCreature {
+                items_scaled: scaled,
+                ..Default::default()
+            };
+            apply_creature(&mut Functions::new(&mut world), id, &saved);
+            assert_eq!(world.get(id).unwrap().creature.items_scaled, scaled);
+        }
+    }
+
     #[test]
     fn the_quick_bars_come_back_by_bar_and_number() {
         let mut world = World::default();

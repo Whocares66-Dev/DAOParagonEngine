@@ -50,12 +50,13 @@ pub const FLAG_DISABLE_TALENTS: i32 = 8;
 pub const FLAG_DISABLE_SPELLS: i32 = 16;
 pub const FLAG_DISABLE_SKILLS: i32 = 32;
 pub const FLAG_DISABLE_ITEMS: i32 = 64;
+pub const FLAG_DISABLE_INPUT: i32 = 128;
 
 /// The flags of an object's valid effects together (the exe's 0x00A64740 over the effects holder, skipping the invalid
 /// ones) with, for a creature, its base flags (0x006A9000: its appearance record's row +0xA0 of the table at
-/// 0x00C0CB78, effect_access.md, "GetEffectsFlags"): 0 for an area, the module or an object not there. That the
-/// column is apr_base's `DefaultEffectFlags` is [I]: the value pattern (3, DISABLE_MOVEMENT | DISABLE_TURNING, for
-/// the Broodmother, the high dragon and the Archdemon, 1 for a tentacle) fits it; the read of the word is [C].
+/// 0x00C0CB78, effect_access.md, "GetEffectsFlags"): 0 for an area, the module or an object not there. The word is
+/// apr_base's `DefaultEffectFlags`: the appearance entry's loader (`AppearanceCache::AppearanceEntry` vfunction2) reads
+/// the column hash 0x88D2A3E7 into +0xA0 at 0x0074842D-0x0074843C.
 pub fn effects_flags(world: &World, data: Option<&dyn crate::game::Data>, object: u32) -> i32 {
     world
         .get(object)
@@ -608,9 +609,10 @@ impl Functions<'_> {
             None
         };
         // A ghost (effect_death_h: HasAbility(ABILITY_TRAIT_GHOST)) is sent DEATH by the script;
-        // the type-7 apply (0x007A12E0) has no ghost test and sub-action 51 (0x007AAC10) makes no ability query in
-        // the part read, so the exe queues the death command for a ghost too; skipping it is [I] on the scripts'
-        // evidence (the tail of sub-action 51 was not read; effect_access.md, "Read for DAOParagonEngine #169").
+        // the type-7 apply (0x007A12E0) has no ghost test and sub-action 51 (0x007AAC10, read whole) makes no ability
+        // query, so the exe queues the death command for a ghost too. It raises EVENT_TYPE_DEATH (RunEventScript, type
+        // 4) in the branch where the event's +8 is 6 once the step's time (0x007A1AE0) is out; whether a ghost's death
+        // reaches that branch, so that it gets two DEATHs, was not settled: skipping it is [I] on the scripts' evidence.
         let ghost = o.abilities.contains(&ABILITY_TRAIT_GHOST);
         let creature = o.kind == ObjectType::Creature;
         if let Some(done) = cut_short {
@@ -1083,7 +1085,7 @@ impl Functions<'_> {
             }
             192 => {
                 // GetEffectsFlags (0x00668A20, effect_access.md): the flags of its valid effects
-                // together with a creature's base flags (0x006A9000, apr_base's DefaultEffectFlags [I]); 0 for an
+                // together with a creature's base flags (0x006A9000, apr_base's DefaultEffectFlags, 0x00748434); 0 for an
                 // area or the module.
                 let object = m.pop_object()?;
                 m.push(Value::Int(effects_flags(self.world, self.data, object)));
@@ -1218,8 +1220,8 @@ impl Functions<'_> {
             }
             634 => {
                 // EffectAreaOfEffect (effect_access.md): its id in int 0, its script in string 0 with the
-                // first ".ncs" REMOVED (a first-occurrence replace of the constant 0x00B00A38 by
-                // 0x00ADEF14, the empty string; which is the pattern is [I]), its visual
+                // first ".ncs" REMOVED (0x00662765 calls the replace 0x004C2FC0 on the script with the pattern
+                // 0x00B00A38 ".ncs" first, its length taken for the cut, and 0x00ADEF14, "", second), its visual
                 // effect in int 2 where one is given. The area itself is not made yet.
                 let id = m.pop_int()?;
                 let script = m.pop_string()?;
@@ -2556,7 +2558,7 @@ mod tests {
         );
     }
 
-    /// GetEffectsFlags adds the appearance's base flags (0x006A9000; the column is [I] DefaultEffectFlags), for a
+    /// GetEffectsFlags adds the appearance's base flags (0x006A9000; the column DefaultEffectFlags, 0x00748434), for a
     /// creature only; the spawned-dead mark is not in the flags word.
     #[test]
     fn effects_flags_take_the_appearances_base_and_not_the_spawned_dead_mark() {

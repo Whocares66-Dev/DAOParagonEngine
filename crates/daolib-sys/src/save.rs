@@ -257,6 +257,7 @@ mod sys {
         pub subaction_count: u32,
         pub has_action_queue: i32,
         pub tactics: *const dl_sv_tactics,
+        pub items_scaled: u8,
     }
 
     #[repr(C)]
@@ -842,6 +843,10 @@ pub struct SavedCreature {
     #[serde(default)]
     pub body_bag_id: Option<u32>,
     pub stealth: i32,
+    /// SavegameCreatureItemsScaled (16474): the creature's ItemsScaled byte (+0xCC4), which makes a later
+    /// `ScaleEquippedItems` at level 0 do nothing (DAOLib dev/ITEMS.md; saved 0x006B2825, loaded 0x006BEDE5).
+    #[serde(default)]
+    pub items_scaled: bool,
     pub can_level_up: i32,
     pub controllable: bool,
     pub interactive: bool,
@@ -1327,6 +1332,7 @@ fn creature(c: &sys::dl_sv_creature) -> SavedCreature {
         time_since_death: c.time_since_death,
         body_bag_id: u32::try_from(c.body_bag_id).ok(),
         stealth: c.stealth,
+        items_scaled: c.items_scaled != 0,
         can_level_up: c.can_level_up,
         controllable: c.controllable != 0,
         interactive: c.interactive != 0,
