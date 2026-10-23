@@ -164,6 +164,8 @@ impl Plugin for GuiPlugin {
                     crate::gui_map::script_open,
                     crate::gui_map::travel,
                     crate::gui_options::apply,
+                    crate::gui_credits::pregame,
+                    crate::gui_credits::show,
                 )
                     .chain(),
             )
@@ -412,6 +414,8 @@ fn screen_open(name: &str, tree: &Tree) -> bool {
         "store" => tree.front_end == 2 && tree.screen == Screen::Store,
         "partypicker" => tree.front_end == 2 && tree.screen == Screen::PartyPicker,
         "chanters" => tree.front_end == 2 && tree.screen == Screen::Chanters,
+        // Pushed over the start menu by the pregame mode's enter or the menu's Credits (gui_credits.rs).
+        "credits" => tree.front_end == 0 && tree.up(Screen::Credits),
         // GameModeDead's scene, up while the mode lasts.
         "deathscreen" => tree.front_end == 2 && tree.game_mode == crate::gui_death::DEAD,
         // The start menu pushes the load screen and the options over itself (StartMenu.as's LoadGame and Options).
@@ -500,6 +504,7 @@ fn scenes_up(tree: &Tree) -> Vec<(i32, bool)> {
         Screen::MainMenu => 20,
         Screen::SaveLoad => 21,
         Screen::Chanters => 22,
+        Screen::Credits => crate::gui_credits::CREDITS_SCENE,
         Screen::PartyPicker => 27,
         Screen::Store => 32,
         Screen::LevelUp => 46,
@@ -1599,6 +1604,7 @@ fn screen_of(movie: &str) -> Screen {
         Screen::Store,
         Screen::PartyPicker,
         Screen::Chanters,
+        Screen::Credits,
     ]
     .into_iter()
     .find(|s| s.movie() == movie)
@@ -3047,6 +3053,9 @@ fn actions(
             continue;
         }
         if crate::gui_party::message(&message, &tree, &mut world) {
+            continue;
+        }
+        if crate::gui_credits::message(&message, &tree) {
             continue;
         }
         if crate::gui_chanters::message(&message, &tree, &mut world, &install.0, &mut cache, &talks) {

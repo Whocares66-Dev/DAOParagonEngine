@@ -63,6 +63,8 @@ pub enum Screen {
     PartyPicker,
     /// The Chanter's board (scene 0x16), which ShowChantersGUI opens (#153).
     Chanters,
+    /// The credits (scene 62, 0x3E), over the start menu (gui_credits.rs).
+    Credits,
 }
 
 impl Screen {
@@ -82,6 +84,7 @@ impl Screen {
             "Store" => Self::Store,
             "PartyPicker" => Self::PartyPicker,
             "Chanters" => Self::Chanters,
+            "Credits" => Self::Credits,
             _ => return None,
         })
     }
@@ -102,6 +105,7 @@ impl Screen {
             Self::Store => "store",
             Self::PartyPicker => "partypicker",
             Self::Chanters => "chanters",
+            Self::Credits => "credits",
         }
     }
 
@@ -121,6 +125,7 @@ impl Screen {
             Self::Store => "Store",
             Self::PartyPicker => "PartyPicker",
             Self::Chanters => "Chanters",
+            Self::Credits => "Credits",
         }
     }
 
@@ -501,6 +506,17 @@ pub struct Tree {
     pub module_asked: bool,
     /// Back to the start menu was asked (the Escape menu's Quit, creation's exit): gui_saves::run_jobs takes it.
     pub to_start_menu: bool,
+    /// The scene ShowStartMenu's pregame data has the pregame mode push (62, the credits; -1 or 0 none), kept over the
+    /// start over (gui_credits.rs).
+    pub pregame_scene: i32,
+    /// The music object's +0x94, "end-of-game credits" (ShowStartMenu's bShowCredits), and +0x95, the start menu's
+    /// credits entry other than the first (gui_credits.rs).
+    pub end_credits: bool,
+    pub credits_chargen: bool,
+    /// The credits' name (`dao`), and their text and CR LF pairs while they are up (`GUICredits.CreditsText`,
+    /// `CreditsNewlines`).
+    pub credits_name: String,
+    pub credits_text: Option<(String, usize)>,
     /// A pre-rendered movie plays or waits to (video.rs): the start menu waits on the start-up list.
     pub movie_playing: bool,
     /// The paperdoll of character creation (`Paperdoll.*`).
@@ -1044,6 +1060,11 @@ impl Tree {
             // The start menu's buttons are shown at once (the movie waits on this; nothing else is loading under it), and its
             // module list (Other Campaigns) is empty: the add-ins' campaigns are not played.
             "GameMode" if rest == ["ShowStartMenuContents"] => Some("1".into()),
+            "GUICredits" => match rest {
+                ["CreditsText"] => self.credits_text.as_ref().map(|c| c.0.clone()),
+                ["CreditsNewlines"] => self.credits_text.as_ref().map(|c| c.1.to_string()),
+                _ => None,
+            },
             "Client" if rest == ["VersionString"] => Some(String::new()),
             "CharGenCreature" => match rest {
                 ["ID"] => Some("1".into()),

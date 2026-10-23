@@ -13,8 +13,11 @@
 //! `combat` the new track starts at the old one's position and 400 ms on, snapped to the next
 //! marker (a sync point of the wave) within 15 s, behind a stinger (section 4).
 //!
-//! Not done: `#music:` tracks of voice lines and cutscenes (section 6), the credits' and menu
-//! themes, the ducking events, pausing with the game.
+//! The menu's and the credits' themes are set by name (`MusicCommand::Theme`): the pregame mode's enter sets
+//! `music/_menu` (0x0064CB50), the credits' start `music/_EndOfGameCredits` at the game's end and their end `music/_menu`
+//! again (0x005BBA20, 0x005BBB00; gui_credits.rs).
+//!
+//! Not done: `#music:` tracks of voice lines and cutscenes (section 6), the ducking events, pausing with the game.
 
 use crate::mixer::{Listener, Mixer, VoiceId, VoiceSpec};
 use crate::scripting::ScriptWorld;
@@ -30,6 +33,9 @@ const COMBAT_DELAY: f32 = 6.0;
 pub enum MusicCommand {
     /// `SetMusicIntensity`: the `music_state` now.
     State(i32),
+    /// `MusicController::SetTheme` (0x005BB510) by name, as the area's preset is set: `music/_menu`.
+    #[cfg_attr(not(feature = "gui"), allow(dead_code))] // the menu's and the credits' (gui_credits.rs)
+    Theme(String),
     /// A track by name (a voice line's `#music:`), handing back to `main` when it ends if asked.
     Track {
         name: String,
@@ -135,22 +141,23 @@ fn area_theme(shown: Res<crate::level::AreaToShow>, mut music: ResMut<Music>, mu
         return;
     }
     info!("music: area {} sets the theme {name}", area.tag);
-    if let Some(p) = music.playing.take()
-        && let Some(v) = p.voice
-    {
-        mixer.fade_out(v, p.event.event().fade_out_ms as f32 / 1000.0);
-    }
-    music.pending = None;
-    music.theme = Some(name);
-    music.project = project;
-    music.group = group;
-    // The mode's track is applied again at the next update.
-    music.mode_seen = -1;
+    music.set_theme(name, project, group, &mut mixer);
 }
 
-fn commands(mut reader: MessageReader<MusicCommand>, mut music: ResMut<Music>) {
+fn commands(mut reader: MessageReader<MusicCommand>, mut music: ResMut<Music>, mut mixer: ResMut<Mixer>) {
     for c in reader.read() {
         match c {
+            // The same name as the theme playing changes nothing (0x004C0DE0's exact compare); a name with no `/` is
+            // refused (0x005C0E20).
+            MusicCommand::Theme(preset) => {
+                let Some((name, project, group)) = normalise(preset) else {
+                    continue;
+                };
+                if music.theme.as_deref() != Some(name.as_str()) {
+                    info!("music: the theme {name} asked");
+                    music.set_theme(name, project, group, &mut mixer);
+                }
+            }
             MusicCommand::State(n) => {
                 info!("music: state {n} asked");
                 music.state_change = Some((0.0, *n));
@@ -285,6 +292,21 @@ fn state_change(time: Res<Time>, mut music: ResMut<Music>) {
 }
 
 impl Music {
+    /// A new theme (section 2): the old track fades out over its own fade, and the mode's track is applied again at the
+    /// next update (+0x54 = -1).
+    fn set_theme(&mut self, name: String, project: String, group: String, mixer: &mut Mixer) {
+        if let Some(p) = self.playing.take()
+            && let Some(v) = p.voice
+        {
+            mixer.fade_out(v, p.event.event().fade_out_ms as f32 / 1000.0);
+        }
+        self.pending = None;
+        self.theme = Some(name);
+        self.project = project;
+        self.group = group;
+        self.mode_seen = -1;
+    }
+
     /// Switches to a track of the theme (section 4): the old fades out over its own fade, a stinger
     /// plays on a change between `main` and `combat`, and the new starts where the old was.
     fn set_track(&mut self, name: &str, return_to_main: bool) {

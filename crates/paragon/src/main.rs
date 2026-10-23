@@ -44,6 +44,8 @@ mod gui_approval;
 #[cfg(feature = "gui")]
 mod gui_chanters;
 #[cfg(feature = "gui")]
+mod gui_credits;
+#[cfg(feature = "gui")]
 mod gui_death;
 #[cfg(feature = "gui")]
 mod gui_journal;
@@ -435,8 +437,14 @@ fn main() -> AppExit {
     // others, the start menu and creation before it when the game starts at the menu; PARAGON_GUI=off leaves them out
     // for Paragon's stand-ins.
     #[cfg(feature = "gui")]
-    if let movie = gui_named.unwrap_or_else(|| if start_menu { "startmenu2,chargen,hud" } else { "hud" }.to_owned())
-        && movie.trim() != "off"
+    if let movie = gui_named.unwrap_or_else(|| {
+        if start_menu {
+            "startmenu2,credits,chargen,hud"
+        } else {
+            "hud"
+        }
+        .to_owned()
+    }) && movie.trim() != "off"
     {
         // "hud" is the game's HUD: the quickbar, the portraits and the minimap.
         let movies = movie
