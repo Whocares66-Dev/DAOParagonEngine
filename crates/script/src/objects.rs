@@ -332,6 +332,7 @@ impl Functions<'_> {
                     area,
                     position: sum.map(|c| c / n),
                     facing: 0.0,
+                    orientation: None,
                 }
             }
             _ => none,
@@ -699,9 +700,11 @@ impl Functions<'_> {
                 self.world.place(o);
             }
             464 => {
+                // GetOrientationFromLocation (0x0065B7B0, locations.md): the orientation vector, raw; a default location's
+                // is (0, 0, 0), a normalized one's keeps its z.
                 let l = self.pop_location(m)?;
                 let [x, y] = direction(l.facing);
-                m.push_vector([x, y, 0.0]);
+                m.push_vector(l.orientation.unwrap_or([x, y, 0.0]));
             }
             161 => {
                 // The angle from A's facing to B, counterclockwise: 0 ahead, 90 left, 180
@@ -760,6 +763,7 @@ impl Functions<'_> {
                 let mut l = self.pop_location(m)?;
                 // SetLocationFacing: the orientation from a script facing (locations.md), kept as the engine angle.
                 l.facing = crate::commands::mirror_facing(m.pop_float()?);
+                l.orientation = None; // (-sin a, -cos a, 0): z is lost
                 let v = self.keep_location(l);
                 m.push(v);
             }
@@ -773,13 +777,19 @@ impl Functions<'_> {
                 // SetLocationOrientation (0x0065B860, DAOLib dev/script_commands/locations.md): the
                 // vector stored normalized, and an empty or tiny one (|v|² ≤ 1e-6) as (1, 0, 0),
                 // a facing of -90. A location keeps a facing here, the facing along the vector on
-                // the ground (a vertical one -180, as the exe reads (0, 0, 1) back); its z and
-                // length are not kept (GetOrientationFromLocation gives the flat direction).
+                // the ground (a vertical one -180, as the exe reads (0, 0, 1) back); a z is kept in
+                // `orientation` (the vector normalized), the length is not.
                 let mut l = self.pop_location(m)?;
                 let [x, y, z] = m.pop_vector()?;
+                let length = (x * x + y * y + z * z).sqrt();
+                l.orientation = None;
                 l.facing = if x * x + y * y + z * z <= 1e-6 {
                     -90.0
                 } else {
+                    // The vector normalized with its z kept, where it has one (locations.md).
+                    if z != 0.0 {
+                        l.orientation = Some([x / length, y / length, z / length]);
+                    }
                     facing_along(x, y)
                 };
                 let v = self.keep_location(l);
@@ -851,11 +861,13 @@ impl Functions<'_> {
                         area: holder,
                         position: e.vectors.first().copied().unwrap_or_default(),
                         facing: e.vectors.get(1).map_or(0.0, |v| v[0]),
+                        orientation: None,
                     },
                     Some(o) if o.area != 0 && o.area != OBJECT_INVALID => Location {
                         area: o.area,
                         position: o.position,
                         facing: o.facing,
+                        orientation: None,
                     },
                     _ => none,
                 };

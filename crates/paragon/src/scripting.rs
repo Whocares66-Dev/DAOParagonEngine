@@ -1787,6 +1787,7 @@ impl Plugin for ScriptPlugin {
                     crate::creature_stamps::sync,
                     crate::savegame::end_loading,
                     validate_attack_targets,
+                    crate::capture::autosave,
                 )
                     .chain(),
             )
@@ -5813,6 +5814,7 @@ fn test_move(mut world: ResMut<ScriptWorld>, time: Res<Time>, mut done: Local<bo
                 area,
                 position: [x, y, 0.0],
                 facing: 0.0,
+                orientation: None,
             }),
             ..CommandData::default()
         },

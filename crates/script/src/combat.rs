@@ -950,10 +950,13 @@ impl Functions<'_> {
                 m.push(Value::Array(INTS, found.into_iter().map(Value::Int).collect()));
             }
             610 => {
-                // IsAbilityAvailable (0x0065A690 over 0x0071BEF0, stats.md).
+                // IsAbilityAvailable (0x0065A690 over 0x0071BEF0, stats.md): 0 for a creature without the party's
+                // per-member data (stats+0x1B4, made by 0x0071CCD0 as it joins the pool; the getter 0x0069FE20).
                 let o = m.pop_object()?;
                 let ability = m.pop_int()?;
-                let yes = self.is_creature(o) && self.ability_available(o, ability);
+                let yes = self.is_creature(o)
+                    && crate::interface::has_party_data(self.world, o)
+                    && self.ability_available(o, ability);
                 m.push(Value::Int(yes.into()));
             }
             615 => {
@@ -1590,12 +1593,21 @@ pub(crate) mod tests {
     fn abilities_available_counted_removed_and_conditioned() {
         let mut w = World::default();
         let c = creature(&mut w);
+        // The party's per-member data, which a pool member has and IsAbilityAvailable asks for.
+        w.interface.quickbars.insert(c, Default::default());
         // IsAbilityAvailable: level 3 and STR 12 for 100; 100 had for 101; a row needed.
         assert_eq!(call_abi(&mut w, 610, &[O(c), I(100)]), [I(0)]);
         call(&mut w, c, 740, &[O(c), I(15), F(3.0), I(BASE)]);
         assert_eq!(call_abi(&mut w, 610, &[O(c), I(100)]), [I(0)]);
         call(&mut w, c, 740, &[O(c), I(1), F(12.0), I(BASE)]);
         assert_eq!(call_abi(&mut w, 610, &[O(c), I(100)]), [I(1)]);
+        let kept = w.interface.quickbars.remove(&c).unwrap();
+        assert_eq!(
+            call_abi(&mut w, 610, &[O(c), I(100)]),
+            [I(0)],
+            "no party data (0x0069FE20)"
+        );
+        w.interface.quickbars.insert(c, kept);
         assert_eq!(call_abi(&mut w, 610, &[O(c), I(101)]), [I(0)]);
         w.get_mut(c).unwrap().abilities.extend([100, 101, 102, 103]);
         assert_eq!(call_abi(&mut w, 610, &[O(c), I(101)]), [I(1)]);
@@ -1626,6 +1638,7 @@ pub(crate) mod tests {
         // The combat-training rank: skills 100100 to 100103 give 1 to 4; a talent of depth d (a root 1) needs a rank of at least d.
         let mut w2 = World::default();
         let t = creature(&mut w2);
+        w2.interface.quickbars.insert(t, Default::default());
         let avail = |w: &mut World, ability| call_abi(w, 610, &[O(t), I(ability)]);
         assert_eq!(avail(&mut w2, 110), [I(0)], "a root is depth 1: rank 0 is too low");
         assert_eq!(avail(&mut w2, 113), [I(0)], "its prerequisite 110 is not had");

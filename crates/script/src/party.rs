@@ -620,6 +620,11 @@ pub fn restore_approval(world: &mut World, records: &[(i32, i32, Option<u32>)]) 
     }
 }
 
+/// DoAutoSave's request (513), taken: whether a script asked for an autosave since the host last looked.
+pub fn take_autosave(world: &mut World) -> bool {
+    std::mem::take(&mut world.interface.autosave_asked)
+}
+
 /// The approval notices waiting for the interface (the floating "approval changed" text), taken: follower and amount.
 pub fn take_approval_notices(world: &mut World) -> Vec<(u32, i32)> {
     std::mem::take(&mut world.interface.approval_notices)
@@ -1037,6 +1042,7 @@ impl Functions<'_> {
                         area: l.area,
                         position: spot,
                         facing: l.facing,
+                        orientation: None,
                     },
                     _ => Location {
                         area: OBJECT_INVALID,

@@ -48,6 +48,7 @@ pub fn command_from_saved(c: &SavedCommand, area: u32, facing: f32) -> CommandDa
         area,
         position,
         facing: toward.map_or(facing, |v| paragon_script::mirror_facing(facing_of_direction(*v))),
+        orientation: None,
     };
     let mut out = CommandData {
         kind: i32::from(c.kind),
@@ -113,6 +114,7 @@ pub fn command_from_saved(c: &SavedCommand, area: u32, facing: f32) -> CommandDa
                     area,
                     position: *p,
                     facing: 0.0,
+                    orientation: None,
                 })
                 .collect();
         }
@@ -317,6 +319,7 @@ mod tests {
             area: AREA,
             position,
             facing,
+            orientation: None,
         }
     }
 

@@ -118,7 +118,7 @@ pub use party::{
     restore_selected, select, select_all, select_next, selection, set_ai_level, set_band, set_follower_state,
     set_party_ai, set_selection, update_ai_level, update_all_ai_levels, updated as ai_updated,
 };
-pub use party::{approval_records, gift_item, restore_approval, take_approval_notices};
+pub use party::{approval_records, gift_item, restore_approval, take_approval_notices, take_autosave};
 pub use perception::{APPEAR, DEFAULT_RANGE, DISAPPEAR, EYE_HEIGHT, HERO_RANGE, KEEP_RANGE, perceive};
 pub use perception::{Survival, SurvivalTables, blocks_sight, perceive_with, refresh_survival, survival};
 pub use placement::{Controller, Placed, SafeProbe};

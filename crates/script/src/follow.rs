@@ -395,6 +395,7 @@ pub fn follow_update(f: &mut Functions<'_>, ground: Option<Ground>) {
                 area,
                 position: spot,
                 facing: 0.0,
+                orientation: None,
             };
             issue_move(f.world, follower, at, true, false, 0);
             continue;
@@ -418,6 +419,7 @@ pub fn follow_update(f: &mut Functions<'_>, ground: Option<Ground>) {
                     area,
                     position: spot,
                     facing,
+                    orientation: None,
                 }),
                 ..CommandData::default()
             },
@@ -493,6 +495,7 @@ pub fn group_move(world: &mut World, point: [f32; 3], run: bool, ground: Option<
         area,
         position,
         facing: 0.0,
+        orientation: None,
     };
     issue_move(world, leader, at(point), run, true, 0);
     let swapped = world.party_state.follow.swapped;

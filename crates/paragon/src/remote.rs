@@ -242,6 +242,7 @@ fn spawn(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
                     area,
                     position: at,
                     facing,
+                    orientation: None,
                 };
                 f.create_object(kind, &template, l, "", true)
             })
@@ -482,6 +483,7 @@ fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
             area,
             position: p,
             facing: 0.0,
+            orientation: None,
         })
     };
     let c = match kind {

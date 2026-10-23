@@ -1341,9 +1341,10 @@ impl Functions<'_> {
 
     /// Takes `n` of an item from its holder and destroys what was taken (`RemoveItem`, 0x0066C400
     /// and the take 0x00762100: DAOLib dev/script_commands/inventory.md): 0 < n < its stack splits
-    /// that many off; any other n (-1, 0, -2, its stack or more) takes the whole item, which
-    /// leaves its holder (INVENTORY_REMOVED queued) and is destroyed. Nothing for an item being
-    /// destroyed. Answers how many were removed.
+    /// that many off as a copy (`split_off`, 0x00759740), which is taken (its holder's owner told: INVENTORY_REMOVED of the
+    /// copy, as for a whole item, the common "taking" of inventory.md) and destroyed; any other n (-1, 0, -2, its stack or
+    /// more) takes the whole item, which leaves its holder (INVENTORY_REMOVED queued) and is destroyed. Nothing for an
+    /// item being destroyed. Answers how many were removed.
     fn remove_item(&mut self, item: u32, n: i32) -> i32 {
         let Some(stack) = self.item(item).map(|i| i.stack) else {
             return 0;
@@ -1352,8 +1353,10 @@ impl Functions<'_> {
             return 0;
         }
         if n > 0 && n < stack {
-            if let Some(i) = self.item_mut(item) {
-                i.stack -= n;
+            let owner = self.item(item).map_or(OBJECT_INVALID, |i| i.owner);
+            if let Some(copy) = self.split_off(item, n) {
+                self.remove_and_destroy(copy);
+                self.inventory_event(EVENT_INVENTORY_REMOVED, owner, copy);
             }
             return n;
         }
@@ -2553,6 +2556,14 @@ mod tests {
         // RemoveItem with 0 takes the whole stack, with 10 of 30 splits.
         call(&mut w, &data, c, 403, &[O(arrows), I(10)]);
         assert_eq!(call(&mut w, &data, c, 300, &[O(arrows)]), [I(20)]);
+        // The split's copy is taken and its holder told: INVENTORY_REMOVED of the copy, not of the stack.
+        let removed: Vec<u32> = w
+            .pending_events()
+            .into_iter()
+            .filter(|(to, q)| *to == c && q.event.kind == EVENT_INVENTORY_REMOVED)
+            .map(|(_, q)| q.event.objects[0])
+            .collect();
+        assert!(matches!(removed[..], [copy] if copy != arrows && w.get(copy).is_none_or(|o| o.destroy_at.is_some())));
         call(&mut w, &data, c, 403, &[O(arrows), I(0)]);
         assert!(w.get(arrows).is_none());
         // Two swords tagged "x", one worn: counted 1 each; GetItemPossessedBy finds the
@@ -2804,6 +2815,7 @@ mod tests {
             area,
             position: [0.0; 3],
             facing: 0.0,
+            orientation: None,
         };
         let c = f.create_object(32, "mage.utc", l, "", true);
         let o = w.get(c).unwrap();

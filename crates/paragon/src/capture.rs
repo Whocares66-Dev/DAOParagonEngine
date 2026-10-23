@@ -716,6 +716,28 @@ pub fn save_game(world: &mut bevy::ecs::world::World, name: &str) -> Result<Path
     Ok(path)
 }
 
+/// DoAutoSave's request (script command 513, DAOLib dev/script_commands/players.md): with the options' `AutoSave` on, the engine
+/// sends the save proxy a SaveGameMessage of slot -1 (the proxy chooses) and kind 1, an autosave with no name, and the proxy
+/// refuses what the game mode controller does not allow (0x006CB740; here, GM_DEAD). The proxy takes the autosave's slot from its
+/// own count (+0x7C, 1 to 4, DAOLib SAVES.md; the rule was not read): the slots go round 1 to 4 here, as `autosave_<n>` of
+/// Paragon's own saves, loaded with `paragon:autosave_<n>`. The option is read from the game's ini when asked for.
+pub fn autosave(world: &mut bevy::ecs::world::World, mut slot: bevy::ecs::system::Local<u32>) {
+    let asked = world
+        .get_resource_mut::<crate::scripting::ScriptWorld>()
+        .is_some_and(|mut w| paragon_script::take_autosave(&mut w.0));
+    if !asked || crate::options::Options::load().number("GameOptions.AutoSave") == 0.0 {
+        return;
+    }
+    let next = *slot % 4 + 1;
+    match save_game(world, &format!("autosave_{next}")) {
+        Ok(path) => {
+            *slot = next;
+            bevy::log::info!("autosave: {}", path.display());
+        }
+        Err(e) => bevy::log::info!("autosave refused: {e}"),
+    }
+}
+
 /// Where the last game saved or loaded is kept: the engine's client option LastPlayedGame (DragonAge.ini's GameOptions, set on
 /// every save and every load, 0x00646622, 0x00645799; DAOLib SAVES.md:247), whatever asked for it (a screen, a script, the
 /// remote control). The game's ini is never written, so Paragon's is a file of its own beside its saves (a test's
@@ -863,6 +885,7 @@ mod tests {
                 area,
                 position: [3.0, 4.0, 0.0],
                 facing: 90.0,
+                orientation: None,
             }),
             ..CommandData::default()
         };

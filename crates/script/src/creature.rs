@@ -31,7 +31,9 @@ const STATES: &[(u16, u16, &str, i32)] = &[
     (363, 0, "humanoid", 0),
     // In stealth.
     (759, 758, "stealth", 0),
-    // Weapons drawn: nothing draws them yet (combat is not played).
+    // GetWeaponsUnsheathedStatus (0x00668A20 case 0, 0x007C34C0; DAOLib dev/script_commands/inventory.md): the combat
+    // block's drawn bytes, the main hand's (+0x08) for weapon styles -1, 0 and 2, both hands' for 1 and 3. Paragon draws
+    // and sheathes both hands together (the host's Sheathing command writes it), so one state answers for both.
     (160, 0, "weapons_unsheathed", 0),
     // The template's TreasureCategory, where the host gives it.
     (315, 0, "treasure_category", 0),

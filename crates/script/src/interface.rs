@@ -108,8 +108,9 @@ pub struct Interface {
     pub explored: HashMap<String, Vec<u8>>,
     /// The pairs of area tags `LinkAreaMiniMaps` joined: their explored ground is shared when either is loaded.
     pub minimap_links: Vec<(String, String)>,
-    /// The abilities in each creature's quickslots (`SetQuickslot`), by creature and slot.
-    pub quickslots: HashMap<(u32, i32), i32>,
+    /// Each creature's quickbars (the stats' party data, `CCCreatureStats`+0x1B4, made when the creature joins the pool),
+    /// by creature.
+    pub quickbars: HashMap<u32, Quickbar>,
     /// The world map: its maps and pins, GUI status and travel (worldmap.rs).
     pub world_map: crate::worldmap::WorldMap,
     /// Achievements unlocked, by id and by name, and the counts scripts added to.
@@ -169,6 +170,9 @@ pub struct Interface {
     /// Whether the game was already paused when `GameModeGUI` was entered (the mode's +0x94, 0x00718870): its leave unpauses
     /// only if it was not (0x007189A4).
     pub gui_was_paused: bool,
+    /// DoAutoSave (513) asked for an autosave: the engine's `SaveGameMessage` (slot -1, kind 1) sent to the save proxy, which the
+    /// host answers once (the options' `AutoSave` setting is the host's: the handler tests it before sending).
+    pub autosave_asked: bool,
 }
 
 impl Default for Interface {
@@ -187,7 +191,7 @@ impl Default for Interface {
             plot_destinations: Vec::new(),
             explored: HashMap::new(),
             minimap_links: Vec::new(),
-            quickslots: HashMap::new(),
+            quickbars: HashMap::new(),
             world_map: crate::worldmap::WorldMap::default(),
             achievements: HashSet::new(),
             achievement_names: HashSet::new(),
@@ -212,18 +216,45 @@ impl Default for Interface {
             tutorials: Default::default(),
             base_mode: 0,
             gui_was_paused: false,
+            autosave_asked: false,
         }
     }
 }
 
 /// Functions of systems Paragon does not have, by number and argument count: their arguments
 /// taken, nothing done, nothing returned.
+/// A creature's quickbars as its stats' party data keeps them (DAOLib dev/script_commands/inventory.md, SetQuickslot 748 to
+/// LockQuickslotBar 329): five bars of 50 slots, each an ability and the item it is used from (OBJECT_INVALID for none),
+/// the current bar (+0x1B0) and the lock (the party data's own attribute).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Quickbar {
+    /// (bar, slot) to (ability, item).
+    pub slots: HashMap<(i32, i32), (i32, u32)>,
+    pub current: i32,
+    pub locked: bool,
+}
+
+/// Whether a creature has the party's per-member data (`CCCreatureStats`+0x1B4: its quickbars, and what IsAbilityAvailable
+/// asks for): made when it joins the pool (0x0071CCD0 from `CCParty` 0x0063A020, DAOLib dev/script_commands/inventory.md
+/// and stats.md), and kept after, as its quickbars here (whether leaving the pool deletes it was not read).
+pub(crate) fn has_party_data(world: &crate::world::World, o: u32) -> bool {
+    world.get(o).is_some_and(|c| c.kind == ObjectType::Creature)
+        && (world.interface.quickbars.contains_key(&o) || crate::party::in_pool(world, o))
+}
+
+/// The bars and the slots in each (party data +0x14C + 20 x bar, `jge 5`; a slot above 49 refused).
+pub const QUICKBARS: i32 = 5;
+pub const QUICKSLOTS: i32 = 50;
+
+/// The creature local SetPhysicsController writes: the engine's well-known script variable 11, key {0, 0xB} (DAOLib
+/// dev/COMBAT.md, "CREATURE_SPAWN_DEAD and PHYSICS_DISABLED in the engine").
+pub const PHYSICS_DISABLED: &str = "PHYSICS_DISABLED";
+
 const NOTHING_YET: &[(u16, u8)] = &[
     (599, 5), // TakeScreenshot: the achievement screenshots
     (820, 3), // Screenshot
     (837, 1), // LogStoryEvent: the game's telemetry
     (174, 1), // SendToRunDatabase: the game's telemetry
-    (513, 0), // DoAutoSave: no saves yet
     (832, 0), // SaveGamePostCampaign
     (322, 2), // SetLoadHint: kept in `load_hint` (the arguments are popped there, before this list)
     (182, 2), // SetSoundSet
@@ -233,8 +264,6 @@ const NOTHING_YET: &[(u16, u8)] = &[
     (332, 0), // RevealCurrentMap: no area map yet
     (309, 0), // OpenFadeMap
     (364, 2), // ShowAsAllyOnMap
-    (839, 2), // SetPhysicsController: no physics yet
-    (328, 2), // SetQuickslotBar: no quickbar
     (805, 2), // SetLookAtEnabled: heads do not track yet
     (803, 3), // FB_SetEffectResource: no post effects driven by scripts yet
     (804, 2), // FB_SetEffectEnabled
@@ -247,7 +276,6 @@ const NOTHING_YET: &[(u16, u8)] = &[
     (843, 3), // BeginTrainingStep: no tutorial GUI
     (848, 2), // HighlightGuiElement
     (849, 1), // SetZoomLevel: the camera is Paragon's own
-    (329, 2), // LockQuickslotBar: no quickbar
     (485, 1), // StopMusic
     (361, 1), // SetLoadImage: no loading screen
     (619, 0), // ShowAllCodexEntries: no codex yet
@@ -475,6 +503,106 @@ impl Functions<'_> {
     }
 
     /// An interface, sound or meta function by its number (one `arity` lists).
+    /// A creature's quickbars, where it has them (`has_party_data`).
+    fn quickbar(&mut self, o: u32) -> Option<&mut Quickbar> {
+        if !has_party_data(self.world, o) {
+            return None;
+        }
+        Some(self.world.interface.quickbars.entry(o).or_default())
+    }
+
+    /// SetQuickslot (748), GetQuickslot (330), SetQuickslotBar (328) and LockQuickslotBar (329), as DAOLib
+    /// dev/script_commands/inventory.md reads them; a creature that never joined the pool (no party data) is ignored.
+    fn quickslot_command(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+        match command {
+            748 => {
+                // SetQuickslot (0x0066B690 to CCCreatureStats 0x0071F230): object, slot, ability, the item's tag.
+                let o = m.pop_object()?;
+                let slot = m.pop_int()?;
+                let ability = m.pop_int()?;
+                let tag = m.pop_string()?;
+                // A tag finds the item in the creature's backpack (0x006A6400, by ability and tag); none, nothing.
+                let item = if tag.is_empty() {
+                    OBJECT_INVALID
+                } else {
+                    let found = self.world.backpack(o).iter().copied().find(|&i| {
+                        self.world.get(i).is_some_and(|i| {
+                            i.tag.eq_ignore_ascii_case(&tag) && i.item.as_ref().is_some_and(|d| d.ability == ability)
+                        })
+                    });
+                    match found {
+                        Some(i) => i,
+                        None => return Ok(()),
+                    }
+                };
+                // abi_base's UseType 3 (passive) is refused; AbilityType 3 (a skill) is put from slot 9.
+                let int = |c: &str| self.data.and_then(|d| d.m2da_int(1, c, ability, "")).unwrap_or(0);
+                let (passive, skill) = (int("UseType") == 3, int("AbilityType") == 3);
+                let Some(bar) = self.quickbar(o) else { return Ok(()) };
+                let current = bar.current;
+                if ability == 0 {
+                    // Ability 0 empties the slot (0x0062C0F0).
+                    bar.slots.remove(&(current, slot));
+                    return Ok(());
+                }
+                if passive {
+                    return Ok(());
+                }
+                let slot = if slot == -1 {
+                    // Nothing if the ability (and item) is on the bar already, else the first free slot.
+                    if bar
+                        .slots
+                        .iter()
+                        .any(|(&(b, _), &v)| b == current && v == (ability, item))
+                    {
+                        return Ok(());
+                    }
+                    let from = if skill { 9 } else { 0 };
+                    match (from..QUICKSLOTS).find(|s| !bar.slots.contains_key(&(current, *s))) {
+                        Some(s) => s,
+                        None => return Ok(()),
+                    }
+                } else if slot as u32 >= QUICKSLOTS as u32 {
+                    return Ok(());
+                } else {
+                    slot
+                };
+                bar.slots.insert((current, slot), (ability, item));
+            }
+            330 => {
+                // GetQuickslot (0x0066B800, ForScript_GetQuickslot 0x0071C620): the current bar's ability, 0 if none.
+                let o = m.pop_object()?;
+                let slot = m.pop_int()?;
+                let ability = self
+                    .quickbar(o)
+                    .and_then(|b| b.slots.get(&(b.current, slot)).map(|v| v.0))
+                    .unwrap_or(0);
+                m.push(Value::Int(ability));
+            }
+            328 => {
+                // SetQuickslotBar (0x0066BE50 case 0x148, 0x00719AE0): the current bar, when it differs and is below 5
+                // (a signed test: a negative bar is stored).
+                let o = m.pop_object()?;
+                let n = m.pop_int()?;
+                if let Some(b) = self.quickbar(o)
+                    && n != b.current
+                    && n < QUICKBARS
+                {
+                    b.current = n;
+                }
+            }
+            _ => {
+                // LockQuickslotBar (0x0066BE50 case 0x149, 0x00719AC0): locked when bLock > 0.
+                let o = m.pop_object()?;
+                let lock = m.pop_int()?;
+                if let Some(b) = self.quickbar(o) {
+                    b.locked = lock > 0;
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn interface_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         if command == 801 {
             // SetAtmosphereRGB (0x00664D60, DAOLib dev/script_commands/Party.md): the sun's (20),
@@ -552,6 +680,23 @@ impl Functions<'_> {
             let on = m.pop_int()?;
             if let Some(c) = self.world.get_mut(o).filter(|c| c.kind == ObjectType::Creature) {
                 c.creature.weapon_trail = on != 0;
+            }
+            return Ok(());
+        }
+        if matches!(command, 748 | 330 | 328 | 329) {
+            return self.quickslot_command(m, command);
+        }
+        if command == 839 {
+            // SetPhysicsController (0x0066BE50, case at 0x0066C01D; DAOLib dev/script_commands/effect_access.md, the key
+            // read in dev/COMBAT.md "PHYSICS_DISABLED"): on a creature alone, its local PHYSICS_DISABLED (the engine's
+            // well-known variable {0, 0xB}) set to !bEnable through ForScript_SetLocalInt (0x0066C046), then the
+            // capsule controller (+0x770) built or destroyed: Paragon has no physics controller, so the variable is all.
+            let o = m.pop_object()?;
+            let enable = m.pop_int()?;
+            if let Some(c) = self.world.get_mut(o).filter(|c| c.kind == ObjectType::Creature) {
+                c.locals
+                    .ints
+                    .insert(PHYSICS_DISABLED.to_owned(), i32::from(enable == 0));
             }
             return Ok(());
         }
@@ -702,6 +847,13 @@ impl Functions<'_> {
             self.world.set_game_mode(2, false);
             self.log
                 .push(format!("gui: death screen{}", if captured { ", captured" } else { "" }));
+            return Ok(());
+        }
+        if command == 513 {
+            // DoAutoSave (0x00660B20, DAOLib dev/script_commands/players.md): nothing popped, 0 returned; with the options'
+            // AutoSave on a SaveGameMessage (slot -1, kind 1: autosave, empty name) goes to the save proxy, which writes
+            // later. The setting is the host's; it takes the request (`take_autosave`) and tests it.
+            self.world.interface.autosave_asked = true;
             return Ok(());
         }
         if command == 794 {
@@ -927,20 +1079,6 @@ impl Functions<'_> {
                 let id = m.pop_int()?;
                 self.log.push(format!("tutorial: {id}"));
             }
-            748 => {
-                // SetQuickslot (oCreature, nSlot, nAbilityID, sItemTag): kept for GetQuickslot; the
-                // item's tag is not.
-                let o = m.pop_object()?;
-                let slot = m.pop_int()?;
-                let ability = m.pop_int()?;
-                m.pop_string()?;
-                ui.quickslots.insert((o, slot), ability);
-            }
-            330 => {
-                let o = m.pop_object()?;
-                let slot = m.pop_int()?;
-                m.push(Value::Int(ui.quickslots.get(&(o, slot)).copied().unwrap_or(0)));
-            }
             // SetMapPatchState, GetMapPatchState: the exe registers a null function for 649 and
             // 650 (as COMMAND_SETAREAPROPERTIES and COMMAND_SETMAXITEMSTACKSIZE), so its
             // ExecuteCommand (0x0064DD60) answers -642 before popping anything and the calling
@@ -1001,7 +1139,7 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         return Some(args);
     }
     Some(match command {
-        840 | 312 | 794 | 757 | 387 | 697 | 627 | 705 | 830 | 331 | 851 | 189 | 601 | 602 | 836 | 694 => 0,
+        840 | 312 | 513 | 794 | 757 | 387 | 697 | 627 | 705 | 830 | 331 | 851 | 189 | 601 | 602 | 836 | 694 => 0,
         // StartCharGen
         746 => 3,
         // OpenStore, StopSound, PlaySoundObject, StopSoundObject, SetMusicIntensity
@@ -1011,7 +1149,8 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         479 => 3, // PlaySoundSet
         179 | 704 | 530 | 842 | 750 | 633 | 384 | 311 | 653 | 755 | 756 | 752 | 616 | 603 | 638 | 629 | 844 | 188
         | 828 | 310 | 650 | 618 | 831 => 1,
-        185 | 809 | 747 | 760 | 385 | 652 | 754 | 617 | 307 | 487 | 357 | 213 | 330 | 649 | 600 | 640 | 857 => 2,
+        185 | 809 | 747 | 760 | 385 | 652 | 754 | 617 | 307 | 487 | 357 | 213 | 330 | 649 | 600 | 640 | 857 | 328
+        | 329 | 839 => 2,
         770 | 753 | 651 | 654 | 696 => 3,
         748 => 4,
         744 | 323 => 5,
@@ -1141,6 +1280,72 @@ mod tests {
         assert_eq!(world.interface.game_mode, 8);
     }
 
+    /// The quickbars (inventory.md, 748 / 330 / 328 / 329): only a pool member has them; slot -1 takes the first free
+    /// slot and nothing for an ability already there, a slot above 49 is refused, ability 0 empties, the getter reads the
+    /// current bar, a bar of 5 is not taken, a negative lock unlocks; SetPhysicsController writes PHYSICS_DISABLED.
+    #[test]
+    fn quickbars_are_the_party_datas() {
+        let mut world = World::default();
+        let hero = world.hero();
+        let stranger = world.add(ObjectType::Creature, "x", "x", world.module(), [0.0; 3]);
+        let o = |o: u32| Op::Const(Value::Object(o));
+        let set = |c: u32, slot: i32, ability: i32| {
+            vec![
+                s(""),
+                int(ability),
+                int(slot),
+                o(c),
+                Op::Action { command: 748, args: 4 },
+            ]
+        };
+        let get = |c: u32, slot: i32| vec![int(slot), o(c), Op::Action { command: 330, args: 2 }];
+        let two = |command: u16, c: u32, n: i32| vec![int(n), o(c), Op::Action { command, args: 2 }];
+        let ops: Vec<Op> = [
+            set(hero, -1, 200),
+            set(hero, -1, 201),
+            set(hero, -1, 200),
+            set(hero, 50, 300),
+            get(hero, 0),
+            get(hero, 1),
+            get(hero, 2),
+            two(328, hero, 5),
+            get(hero, 0),
+            two(328, hero, 2),
+            get(hero, 0),
+            two(328, hero, 0),
+            set(hero, 0, 0),
+            get(hero, 0),
+            get(hero, 1),
+            set(stranger, 0, 7),
+            get(stranger, 0),
+            two(329, hero, 1),
+            two(839, hero, 0),
+            vec![Op::Retn],
+        ]
+        .concat();
+        let (_, stack) = run(&mut world, ops);
+        let ints: Vec<i32> = stack
+            .iter()
+            .map(|v| if let Value::Int(i) = v { *i } else { -99 })
+            .collect();
+        assert_eq!(ints, [200, 201, 0, 200, 0, 0, 201, 0]);
+        assert!(world.interface.quickbars[&hero].locked);
+        assert!(!world.interface.quickbars.contains_key(&stranger));
+        assert_eq!(world.get(hero).unwrap().locals.ints.get(PHYSICS_DISABLED), Some(&1));
+        let _ = run(&mut world, [two(329, hero, -1), vec![Op::Retn]].concat());
+        assert!(!world.interface.quickbars[&hero].locked);
+    }
+
+    /// DoAutoSave pops nothing and leaves its request for the host, once (players.md).
+    #[test]
+    fn do_auto_save_asks_the_host_once() {
+        let mut world = World::default();
+        let (_, stack) = run(&mut world, vec![Op::Action { command: 513, args: 0 }, Op::Retn]);
+        assert!(stack.is_empty());
+        assert!(crate::take_autosave(&mut world));
+        assert!(!crate::take_autosave(&mut world));
+    }
+
     #[test]
     fn popups_pickers_and_death_are_asked_of_the_host() {
         let mut world = World::default();
@@ -1183,6 +1388,7 @@ mod tests {
             }]
         );
         assert!(ui.party_picker_asked);
+        assert!(!ui.autosave_asked);
         assert_eq!(ui.death_hint, Some((3, 272)));
         assert!(ui.captured_on_death);
         assert_eq!(ui.game_mode, 2);

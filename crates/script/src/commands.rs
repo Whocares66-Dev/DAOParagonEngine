@@ -56,6 +56,24 @@ pub struct Location {
     pub area: u32,
     pub position: [f32; 3],
     pub facing: f32,
+    /// The orientation vector where it is not the flat unit direction of `facing`, which is all a place made from a facing has
+    /// (the exe's `CScriptLocation` holds a vector, DAOLib dev/script_commands/locations.md): `Some` for the default location's
+    /// empty vector (0, 0, 0: `IsLocationValid` reads it, `GetOrientationFromLocation` gives it) and for a normalized one with a
+    /// z (`SetLocationOrientation`). Every writer of `facing` clears it.
+    pub orientation: Option<[f32; 3]>,
+}
+
+impl Location {
+    /// The exe's default `CScriptLocation` (0x007ABD00): both vectors zero and the area OBJECT_INVALID; its empty orientation
+    /// reads back as the facing -90 (the zero vector normalized is (1, 0, 0), locations.md).
+    pub fn empty() -> Self {
+        Self {
+            area: OBJECT_INVALID,
+            position: [0.0; 3],
+            facing: -90.0,
+            orientation: Some([0.0; 3]),
+        }
+    }
 }
 
 /// A sub-action of the command under way as a save keeps it (`SAC1`; the exe's sub-action record, 0x00744FC0): its type,
@@ -615,10 +633,7 @@ impl Functions<'_> {
         match m.pop()? {
             Value::Engine(Engine { kind: LOCATION, id }) => Ok(match self.world.engine(id) {
                 Some(EngineData::Location(l)) => *l,
-                _ => Location {
-                    area: OBJECT_INVALID,
-                    ..Location::default()
-                },
+                _ => Location::empty(),
             }),
             v => Err(format!("a location wanted, {v:?} found")),
         }
@@ -690,17 +705,19 @@ impl Functions<'_> {
                     area,
                     position,
                     facing: mirror_facing(facing),
+                    orientation: None,
                 });
                 m.push(v);
             }
             455 => {
                 // IsLocationValid (0x0065AE20, DAOLib dev/script_commands/locations.md): its area
                 // must be an area (GetAreaById), and a location at (0, 0, 0) with an empty
-                // orientation is not valid either. A facing here always has a direction, so the
-                // second test never fails (a location whose orientation the exe has empty: a
-                // default one, GetEventLocation's).
+                // orientation (magnitude exactly 0) is not valid either: only a location whose orientation is held empty
+                // (`Location::empty`, a default one, GetEventLocation's) has that, and a nonzero position or any facing
+                // does not.
                 let l = self.pop_location(m)?;
-                let valid = self.world.get(l.area).is_some_and(|a| a.kind == ObjectType::Area);
+                let empty = l.position == [0.0; 3] && l.orientation == Some([0.0; 3]);
+                let valid = !empty && self.world.get(l.area).is_some_and(|a| a.kind == ObjectType::Area);
                 m.push(Value::Int(valid.into()));
             }
             457 => {
@@ -714,6 +731,7 @@ impl Functions<'_> {
                         area: o.area,
                         position: o.position,
                         facing: o.facing,
+                        orientation: None,
                     },
                 );
                 let v = self.keep_location(l);
@@ -1262,6 +1280,7 @@ impl Functions<'_> {
                         area,
                         position,
                         facing: 0.0,
+                        orientation: None,
                     });
                     m.push(v);
                 } else {
@@ -1286,6 +1305,7 @@ impl Functions<'_> {
                         area: OBJECT_INVALID,
                         position: l.position,
                         facing: 0.0,
+                        orientation: None,
                     };
                     if let Some(i) = i {
                         put(
@@ -1670,6 +1690,7 @@ mod tests {
             area,
             position: [1.0, 2.0, 0.0],
             facing,
+            orientation: None,
         };
         // Valid only in an area: a creature's id is not one.
         let good = keep(&mut w, at(area, 0.0));
@@ -1691,6 +1712,43 @@ mod tests {
         call(&mut w, c, 458, &[O(other), moved]);
         let o = w.get(other).unwrap();
         assert_eq!((o.area, o.position, o.facing), (area, [1.0, 2.0, 0.0], 90.0));
+    }
+
+    /// The orientation as a vector (locations.md): a default location's is empty (invalid at the origin, a facing of -90), a
+    /// set one is normalized with its z kept, SetLocationFacing drops the z.
+    #[test]
+    fn a_locations_orientation_is_a_vector() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let area = w.get(c).unwrap().area;
+        let empty = Functions::new(&mut w).keep_location(Location::empty());
+        assert_eq!(
+            call(&mut w, c, 464, std::slice::from_ref(&empty)),
+            [F(0.0), F(0.0), F(0.0)]
+        );
+        assert_eq!(call(&mut w, c, 463, std::slice::from_ref(&empty)), [F(-90.0)]);
+        // At the origin in a real area, the empty orientation makes it invalid; any orientation makes it valid.
+        let set = call(&mut w, c, 462, &[empty, O(area)]);
+        assert_eq!(call(&mut w, c, 455, &[set[0].clone()]), [I(0)]);
+        let ops = vec![
+            crate::machine::Op::Const(F(0.0)),
+            crate::machine::Op::Const(F(3.0)),
+            crate::machine::Op::Const(F(4.0)),
+            crate::machine::Op::Const(set[0].clone()),
+            crate::machine::Op::Action { command: 465, args: 2 },
+            crate::machine::Op::Retn,
+        ];
+        let script = std::sync::Arc::new(crate::machine::Script::assemble("test", ops));
+        let mut machine = crate::machine::Machine::default();
+        machine.caller = c;
+        machine.run(&script, &mut Functions::new(&mut w)).unwrap();
+        let up = machine.stack().to_vec();
+        assert_eq!(call(&mut w, c, 464, &[up[0].clone()]), [F(0.0), F(0.6), F(0.8)]);
+        assert_eq!(call(&mut w, c, 455, &[up[0].clone()]), [I(1)]);
+        let flat = call(&mut w, c, 658, &[up[0].clone(), F(0.0)]);
+        let v = call(&mut w, c, 464, &[flat[0].clone()]);
+        // Script facing 0 is (-sin 0, -cos 0, 0): south, with no z.
+        assert!(matches!(v[..], [F(x), F(y), F(z)] if x.abs() < 1e-5 && (y + 1.0).abs() < 1e-5 && z == 0.0));
     }
 
     /// GetFacing and SetFacing (posorient.md): the script facing is 180 minus the engine angle the object keeps, only
@@ -1730,6 +1788,7 @@ mod tests {
             area,
             position: [1.0, 2.0, 0.0],
             facing: 180.0,
+            orientation: None,
         });
         assert_eq!(call(&mut w, c, 463, &[l]), [F(0.0)]);
     }
@@ -1747,6 +1806,7 @@ mod tests {
             area: elsewhere,
             position: [3.0, 4.0, 5.0],
             facing: 45.0,
+            orientation: None,
         });
         let mut e = EventData::new(1001);
         e.creator = c;

@@ -882,17 +882,6 @@ impl World {
         !self.interface.gui_was_paused
     }
 
-    /// The host's screens up or gone, for a caller that does not know the pause: [`Self::enter_gui_mode`] with the game not
-    /// paused, or [`Self::leave_gui_mode`] (whose answer is dropped). `gui.rs`'s `screen_pause` calls it; it can call the two
-    /// directly, with the pause it knows.
-    pub fn set_full_screen(&mut self, up: bool) {
-        if up {
-            self.enter_gui_mode(false);
-        } else {
-            self.leave_gui_mode();
-        }
-    }
-
     /// The seconds played in this playthrough (GetPlayTime, the saves' `SavegamePlayerTimePlayed`).
     pub fn play_time(&self) -> f64 {
         self.now - self.play_zero

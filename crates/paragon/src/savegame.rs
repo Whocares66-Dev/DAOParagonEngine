@@ -295,6 +295,7 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
                 area: 0,
                 position: c.roam_center,
                 facing: 0.0,
+                orientation: None,
             });
         }
         if !c.event_script.is_empty() {

@@ -1409,6 +1409,7 @@ pub(crate) fn land_projectiles(world: &mut World) {
                             area,
                             position: at,
                             facing: 0.0,
+                            orientation: None,
                         },
                         crate::commands::Location {
                             area,
@@ -1836,6 +1837,7 @@ mod tests {
                 area,
                 position: [1.0, 2.0, 3.0],
                 facing: 90.0,
+                orientation: None,
             };
             Functions::new(w).keep_location(l)
         };
@@ -2373,6 +2375,7 @@ mod tests {
             area,
             position: [1.0, 2.0, 3.0],
             facing: 0.0,
+            orientation: None,
         });
         call(&mut world, me, 845, &[O(me), O(them), I(12), l, I(0)]);
         world.now = 0.15;

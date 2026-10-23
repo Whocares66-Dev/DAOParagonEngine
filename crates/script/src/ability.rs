@@ -474,6 +474,7 @@ fn location_of(world: &World, caster: u32, target: u32, point: [f32; 3]) -> Loca
         area: world.get(caster).map_or(OBJECT_INVALID, |o| o.area),
         position: world.get(target).map_or(point, |o| o.position),
         facing: 0.0,
+        orientation: None,
     }
 }
 
@@ -603,6 +604,7 @@ pub fn cast_impact(
         area: world.get(caster).map_or(OBJECT_INVALID, |o| o.area),
         position: point,
         facing: 0.0,
+        orientation: None,
     }];
     let at = world.now;
     world.queue_to(
