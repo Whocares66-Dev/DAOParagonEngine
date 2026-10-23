@@ -74,8 +74,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let cos_sun = dot(sun, dir);
     let gamma = acos(clamp(cos_sun, -1.0, 1.0));
     let theta = saturate(cos_sun);
-    let atan_arg = (1.0 - (world.x * world.x + world.y * world.y)) * 1.0e-7;
-    let cos_phi = 1.0 / sqrt(1.0 + atan_arg * atan_arg);
+    // a = (1e7 - (x^2 + y^2)) 1e-7 (c25.w, c26.x), and the cosine is of twice atan(a): the listing
+    // reduces the angle for sincos as frac(angle / pi + 0.5) 2 pi - pi (c31), as Sky.psh does
+    // (#25), so cos(2 atan a) = (1 - a^2) / (1 + a^2).
+    let atan_arg = 1.0 - (world.x * world.x + world.y * world.y) * 1.0e-7;
+    let cos_phi = (1.0 - atan_arg * atan_arg) / (1.0 + atan_arg * atan_arg);
     let path = 170000.0 * (0.39 + 0.09 * cos_phi + 1.0 / (1.0 + 25.0 * gamma * gamma));
     let beta = c13.xyz;
     let extinction = exp(-(path * path) * beta * beta);

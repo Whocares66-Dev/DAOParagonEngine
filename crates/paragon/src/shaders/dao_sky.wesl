@@ -41,14 +41,17 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let p = vec3<f32>(rel.x, -rel.z, rel.y);
     let d = normalize(p);
 
-    // The path's length: 170000 (0.39 + 0.09 cos(phi) + 1 / (1 + 25 gamma^2)), phi = atan(z^2 /
-    // (x^2 + y^2)) as written, gamma the angle to the sun.
+    // The path's length: 170000 (0.39 + 0.09 cos(2 phi) + 1 / (1 + 25 gamma^2)), phi = atan(z^2 /
+    // (x^2 + y^2)) as written, gamma the angle to the sun. The cosine is of twice phi: the listing
+    // reduces phi for sincos as frac(phi / pi + 0.5) 2 pi - pi (c18 = 1/pi, 0.5, 2 pi, -pi), which
+    // is 2 phi on [0, pi/2]. So the path is shortest at the zenith (0.30 against 0.48 at the
+    // horizon) and the sky there darker and bluer (#25; read as cos(phi) before, which left it beige).
     let flat = max(p.x * p.x + p.y * p.y, 1e-6);
     let phi = atan(p.z * p.z / flat);
     let to_sun = -material.sun_direction.xyz;
     let cos_sun = dot(d, to_sun);
     let gamma = acos(clamp(cos_sun, -1.0, 1.0));
-    let path = 170000.0 * (0.39 + 0.09 * cos(phi) + 1.0 / (1.0 + 25.0 * gamma * gamma));
+    let path = 170000.0 * (0.39 + 0.09 * cos(2.0 * phi) + 1.0 / (1.0 + 25.0 * gamma * gamma));
 
     let c0 = material.params[0];
     let c1 = material.params[1];
