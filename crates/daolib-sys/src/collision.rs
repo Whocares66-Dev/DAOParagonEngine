@@ -98,12 +98,21 @@ impl Collision {
         unsafe { ffi::dl_collision_overlap_capsule(self.0, feet.as_ptr(), radius, height, centre_above, mask) != 0 }
     }
 
-    /// A sphere of `radius` swept from `from` to `to` against the shapes `mask` meets, as `overlaps_capsule` takes them:
-    /// the sphere's centre where it first touches (`from` where it overlaps there), none where it touches nothing.
-    pub fn sweep_sphere(&self, from: [f32; 3], to: [f32; 3], radius: f32, mask: u32) -> Option<[f32; 3]> {
+    /// A capsule of `radius` from `from` to `from` + (0, 0, `height`) swept along `to` - `from` against the shapes `mask`
+    /// meets, as `overlaps_capsule` takes them (SweepCapsule 0x0082F600): the point of its segment that touched first,
+    /// where it touches (`from` where it overlaps there), none where it touches nothing.
+    pub fn sweep_capsule(&self, from: [f32; 3], to: [f32; 3], radius: f32, height: f32, mask: u32) -> Option<[f32; 3]> {
         let mut centre = [0.0f32; 3];
         let met = unsafe {
-            ffi::dl_collision_sweep_sphere(self.0, from.as_ptr(), to.as_ptr(), radius, mask, centre.as_mut_ptr())
+            ffi::dl_collision_sweep_capsule(
+                self.0,
+                from.as_ptr(),
+                to.as_ptr(),
+                radius,
+                height,
+                mask,
+                centre.as_mut_ptr(),
+            )
         };
         (met != 0).then_some(centre)
     }

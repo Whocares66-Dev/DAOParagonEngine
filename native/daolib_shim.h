@@ -1678,11 +1678,13 @@ extern "C"
     // while it is enabled. 1 for an overlap, else 0.
     int dl_collision_overlap_capsule(const dl_collision *collision, const float feet[3], float radius, float height,
                                      float centre_above, uint32_t mask);
-    // A sphere of `radius` swept from `from` to `to` against the shapes the mask meets (Physics' sphere sweep as the explore
-    // camera's pull-in casts it, 0x006490B0): 1 with `centre` the sphere's centre where it first touches (to within a
-    // millionth of the sweep), `from` itself where it overlaps there, else 0. Shapes as dl_collision_overlap_capsule's.
-    int dl_collision_sweep_sphere(const dl_collision *collision, const float from[3], const float to[3], float radius,
-                                  uint32_t mask, float centre[3]);
+    // A capsule of `radius` from `from` to `from` + (0, 0, `height`) swept along `to` - `from` against the shapes the mask
+    // meets (Physics::PhysicsScene::SweepCapsule 0x0082F600, as the explore camera casts it through 0x006490B0 with a
+    // height of 0.1 m; DAOLib dev/COLLISION.md section 6): 1 with `centre` the swept segment's point that touched first,
+    // where it touches (to within a millionth of the sweep), `from` itself where it overlaps there, else 0. Shapes as
+    // dl_collision_overlap_capsule's.
+    int dl_collision_sweep_capsule(const dl_collision *collision, const float from[3], const float to[3], float radius,
+                                   float height, uint32_t mask, float centre[3]);
     // The room of a point as the engine finds a creature's (0x005D1E00): a ray down from 2 m above `at` under the
     // static geometry's mask, the first hit whose actor has a room id; -1 when there is none.
     int32_t dl_collision_room_at(const dl_collision *collision, const float at[3]);

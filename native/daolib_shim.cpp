@@ -5041,26 +5041,45 @@ extern "C"
         return CapsuleMeets(*c, capsule, mask) ? 1 : 0;
     }
 
-    int dl_collision_sweep_sphere(const dl_collision *c, const float from[3], const float to[3], float radius,
-                                  uint32_t mask, float centre[3])
+    int dl_collision_sweep_capsule(const dl_collision *c, const float from[3], const float to[3], float radius,
+                                   float height, uint32_t mask, float centre[3])
     {
-        // A sphere swept from `from` to `to` first touches what the capsule over the part swept so far overlaps; that
-        // grows with the part, so the touch is found by halving. A sphere that overlaps at `from` touches there.
+        // SweepCapsule (0x0082F600, DAOLib dev/COLLISION.md section 6): a capsule from `from` to `from` + (0, 0, height)
+        // moved along `to` - `from`. Its swept volume is taken as that of spheres along its segment no further apart
+        // than a fifth of the radius (within half a percent of the radius of the capsule's), each swept as a capsule;
+        // what the union overlaps grows with the part swept, so the first touch is found by halving. A capsule that
+        // overlaps at `from` touches there.
         const core::Point a{from[0], from[1], from[2]};
         const core::Point d{to[0] - from[0], to[1] - from[1], to[2] - from[2]};
-        auto at = [&](float t) { return core::Point{a[0] + (d[0] * t), a[1] + (d[1] * t), a[2] + (d[2] * t)}; };
-        if (!CapsuleMeets(*c, core::Capsule{a, at(1), radius}, mask))
+        const int spheres = height > 0 ? 1 + static_cast<int>(std::ceil(height / (radius * 0.2F))) : 1;
+        auto at = [&](float t, int k) {
+            const float up = spheres > 1 ? height * static_cast<float>(k) / static_cast<float>(spheres - 1) : 0.0F;
+            return core::Point{a[0] + (d[0] * t), a[1] + (d[1] * t), a[2] + (d[2] * t) + up};
+        };
+        auto swept = [&](float t, int k) { return CapsuleMeets(*c, core::Capsule{at(0, k), at(t, k), radius}, mask); };
+        auto meets = [&](float t) {
+            for (int k = 0; k < spheres; ++k)
+                if (swept(t, k))
+                    return true;
+            return false;
+        };
+        if (!meets(1))
             return 0;
         float clear = 0;
         float met = 1;
-        if (CapsuleMeets(*c, core::Capsule{a, a, radius}, mask))
+        if (meets(0))
             met = 0;
         for (int i = 0; i < 20 && met > 0; ++i)
         {
             const float t = (clear + met) * 0.5F;
-            (CapsuleMeets(*c, core::Capsule{a, at(t), radius}, mask) ? met : clear) = t;
+            (meets(t) ? met : clear) = t;
         }
-        const auto point = at(clear);
+        // The point the engine's caller makes of the hit (0x006490B0: the contact plus the normal times the radius) is
+        // the centre of the part of the segment that touched: here the sphere that touched first.
+        int first = 0;
+        while (first + 1 < spheres && !swept(met, first))
+            ++first;
+        const auto point = at(clear, first);
         std::memcpy(centre, point.data(), sizeof(float) * 3);
         return 1;
     }

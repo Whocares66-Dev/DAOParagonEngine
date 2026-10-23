@@ -1109,11 +1109,12 @@ pub mod ffi {
             centre_above: f32,
             mask: u32,
         ) -> i32;
-        pub fn dl_collision_sweep_sphere(
+        pub fn dl_collision_sweep_capsule(
             collision: *const Collision,
             from: *const f32,
             to: *const f32,
             radius: f32,
+            height: f32,
             mask: u32,
             centre: *mut f32,
         ) -> i32;

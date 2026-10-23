@@ -249,10 +249,17 @@ impl Ground {
         }
     }
 
-    /// A sphere swept from `from` to `to` under `mask` (0x006490B0, as the explore camera's pull-in casts it): its centre
-    /// where it first touches the level's shapes or the placeables' that are on, `from` where it overlaps there.
-    pub fn sweep_sphere(&self, from: [f32; 3], to: [f32; 3], radius: f32, mask: u32) -> Option<[f32; 3]> {
-        self.0.collision.read().ok()?.sweep_sphere(from, to, radius, mask)
+    /// The explore camera's sweep (0x006490B0 over SweepCapsule 0x0082F600, DAOLib dev/COLLISION.md section 6): a capsule of
+    /// `radius` 0.1 m tall in z moved from `from` to `to` under `mask`; where it first touches the level's shapes or the
+    /// placeables' that are on, the point the engine makes of the hit (contact plus normal times the radius: the centre of
+    /// the part of the capsule that touched), `from` where it overlaps there.
+    pub fn camera_sweep(&self, from: [f32; 3], to: [f32; 3], radius: f32, mask: u32) -> Option<[f32; 3]> {
+        const HEIGHT: f32 = 0.1;
+        self.0
+            .collision
+            .read()
+            .ok()?
+            .sweep_capsule(from, to, radius, HEIGHT, mask)
     }
 
     /// Whether a ray between two points meets nothing under `mask` (0x00648DA0 with no radius).
