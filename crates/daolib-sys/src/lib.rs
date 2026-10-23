@@ -195,6 +195,9 @@ pub mod ffi {
         pub movie: *const c_char,
         pub stage_camera_default: u8,
         pub stage_camera_henchman: u8,
+        pub look_speed: f32,
+        pub realign_start: u8,
+        pub realign_continue: u8,
     }
 
     pub type Ldf = Opaque;
@@ -2979,6 +2982,11 @@ pub struct CutsceneAction {
     pub stage_camera_default: bool,
     /// AJSC: the camera is the default camera of the henchman's first place (5571; first).
     pub stage_camera_henchman: bool,
+    /// ACHT (ActionHeadtracking; DAOLib #245): the look-at multiplier set on its first frame (5621).
+    pub look_speed: f32,
+    /// ACHT: the creature's facing refreshed on its first frame (5628), and on each step while it runs (5629).
+    pub realign_start: bool,
+    pub realign_continue: bool,
     /// AFBE: the effect's parameters, each with the curve that moves it.
     pub parameters: Vec<EffectParameter>,
 }
@@ -3147,6 +3155,9 @@ fn cutscene_action(raw: *const ffi::Cutscene, actor: u32, at: u32) -> Option<Cut
         movie: text(g.movie),
         stage_camera_default: g.stage_camera_default != 0,
         stage_camera_henchman: g.stage_camera_henchman != 0,
+        look_speed: g.look_speed,
+        realign_start: g.realign_start != 0,
+        realign_continue: g.realign_continue != 0,
         parameters: (0..unsafe { ffi::dl_cutscene_action_parameter_count(raw, actor, at) })
             .filter_map(|p| {
                 let (mut value, mut curve, mut vector) = (0.0, -1, -1);

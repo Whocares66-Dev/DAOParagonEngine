@@ -3397,6 +3397,9 @@ extern "C"
         out->movie = text.movie.c_str();
         out->stage_camera_default = a->stageCameraDefault ? 1 : 0;
         out->stage_camera_henchman = a->stageCameraHenchman ? 1 : 0;
+        out->look_speed = a->lookSpeed;
+        out->realign_start = a->realignStart ? 1 : 0;
+        out->realign_continue = a->realignContinue ? 1 : 0;
         return 1;
     }
 

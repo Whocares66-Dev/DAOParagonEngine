@@ -710,6 +710,10 @@ extern "C"
         // AJSC: how its tag finds the stage camera (0x007DC450; DAOLib #203): the place of that tag's
         // default camera (5570), the henchman's place's default camera (5571, first), else the tag.
         uint8_t stage_camera_default, stage_camera_henchman;
+        // ACHT (ActionHeadtracking; DAOLib #245): the look-at multiplier set on its first frame (5621), the creature's
+        // facing refreshed on its first frame (5628) and on each step while it runs (5629).
+        float look_speed;
+        uint8_t realign_start, realign_continue;
     } dl_cutscene_action;
     int dl_cutscene_action_at(const dl_cutscene *cutscene, uint32_t actor, uint32_t at, dl_cutscene_action *out);
     // An AFBE action's effect parameters (core's EffectParameter): name, its own value, and the action's curve

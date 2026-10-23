@@ -94,9 +94,6 @@ const ANIMATION_RANGE: f32 = 45.0;
 /// The height of a creature's eyes over its feet, where the engine takes the midpoint of its eye bones
 /// (0x006A1BF0).
 const EYE_HEIGHT: f32 = 1.6;
-/// A cut's head tracking's multiplier: CutsceneActionHeadtrackSpeed (5621), which core does not read yet,
-/// at the field's default (0x007DA820).
-const HEADTRACK_SPEED: f32 = 1.0;
 
 /// A creature's look-at: its clips' keys, where it looks, and its glances.
 #[derive(Component)]
@@ -114,6 +111,9 @@ pub struct LookAt {
     /// tracking it follows.
     bound: bool,
     track: Option<f32>,
+    /// While bound, the facing its look-at turns from (radians): taken as it is bound, and again only where the cut's
+    /// head tracking realigns it (0x007D0850: on the action's first frame under 5628, each step under 5629).
+    facing: Option<f32>,
     /// Whether it had a target last frame, for the multiplier drawn as one is acquired or lost.
     had: bool,
     /// The multiplier on its turn speeds (0.75 to 1 on acquiring a target, 0.4 to 0.6 on losing one).
@@ -180,6 +180,7 @@ pub fn make(
         next: 0.0,
         bound: false,
         track: None,
+        facing: None,
         had: false,
         multiplier: 1.0,
         rng: seed | 1,
@@ -297,14 +298,14 @@ pub(crate) fn look_at(
     let player = leader.unwrap_or_else(|| world.0.hero());
     let talking = dialogue.as_ref().is_some_and(|d| d.is_playing());
     let pair = talk_pair(dialogue.as_deref(), &world, player);
-    // A cut's head tracking, by the entity that tracks: its start and where the actor it looks at has its eyes.
-    let tracks: HashMap<Entity, (f32, Option<Vec3>)> = cutscenes
+    // A cut's head tracking, by the entity that tracks: the action and where the actor it looks at has its eyes.
+    let tracks: HashMap<Entity, (crate::cutscene::Headtrack, Option<Vec3>)> = cutscenes
         .as_ref()
         .and_then(|c| c.playing.as_ref())
         .map(|p| p.headtracks())
         .unwrap_or_default()
         .into_iter()
-        .map(|(entity, start, target)| {
+        .map(|(entity, track, target)| {
             let eyes = target.and_then(|t| {
                 creatures
                     .get(t)
@@ -312,14 +313,14 @@ pub(crate) fn look_at(
                     .or_else(|_| bones.get(t).map(|b| b.translation))
                     .ok()
             });
-            (entity, (start, eyes.map(|p| p + Vec3::Z * EYE_HEIGHT)))
+            (entity, (track, eyes.map(|p| p + Vec3::Z * EYE_HEIGHT)))
         })
         .collect();
     for (entity, object, at, mut look, acting) in &mut creatures {
         let object = object.map(|o| o.0);
         let dead = object.is_some_and(|o| world.0.creature_dead(o));
         let eye = at.translation + Vec3::Z * EYE_HEIGHT;
-        let facing = at.rotation.to_euler(EulerRot::ZXY).0;
+        let facing_now = at.rotation.to_euler(EulerRot::ZXY).0;
         // Slot 1: set at each line with no cut, cleared for every participant at the conversation's end
         // (0x007F108A).
         match (pair, object) {
@@ -333,6 +334,7 @@ pub(crate) fn look_at(
         if acting && !look.bound {
             look.bound = true;
             look.track = None;
+            look.facing = Some(facing_now);
             look.eyes_part = Part {
                 speed: -1.0,
                 ..Part::default()
@@ -341,6 +343,7 @@ pub(crate) fn look_at(
         } else if look.bound && !acting && !talking {
             look.bound = false;
             look.track = None;
+            look.facing = None;
             look.multiplier = 1.0;
             look.had = false;
             look.eyes_part = Part {
@@ -349,6 +352,15 @@ pub(crate) fn look_at(
             };
             look.head_part = look.eyes_part;
         }
+        // A cut's head tracking refreshes the facing it turns from only on its first frame under realignStart and on
+        // each step under realignContinue (0x007D0850, 0x007D8610, 0x007D0A50); otherwise it keeps the last.
+        if look.bound
+            && let Some((track, _)) = acting.then(|| tracks.get(&entity)).flatten()
+            && ((look.track != Some(track.start) && track.realign_start) || track.realign_continue)
+        {
+            look.facing = Some(facing_now);
+        }
+        let facing = look.facing.filter(|_| look.bound).unwrap_or(facing_now);
         // The yaw from the creature's facing and the pitch to a point.
         let angles = |p: Vec3| {
             let d = p - eye;
@@ -362,10 +374,10 @@ pub(crate) fn look_at(
             // speed as its multiplier, toward the target actor's eyes with no test of distance or side; with no
             // target, toward neutral. With none live it holds where it is, the creature's own update being off.
             match acting.then(|| tracks.get(&entity)).flatten() {
-                Some(&(start, eyes)) => {
-                    if look.track != Some(start) {
-                        look.track = Some(start);
-                        look.multiplier = HEADTRACK_SPEED;
+                Some(&(track, eyes)) => {
+                    if look.track != Some(track.start) {
+                        look.track = Some(track.start);
+                        look.multiplier = track.speed;
                     }
                     eyes.map(angles)
                 }
