@@ -12,23 +12,40 @@
 //! turn of its own, turned about Z alone by the heading of node ⊗ room, scaled evenly, tinted.
 //! Every instance of a tree shares its mesh (the seed is fixed, 1), so Bevy batches them.
 //!
-//! Drawn: the branches, the fronds and the leaf cards of the first level of detail, and past them
-//! the 360° billboard, by the game's SpeedTree shaders on the vanilla path (material.rs's DaoTree)
-//! and by StandardMaterial on the enhanced (the cards and billboards there stand still: a
-//! stand-in). Each instance's near and far are the engine's (0x0052E260), its draw distance's step
-//! included; Bevy's visibility range crossfades the geometry to the billboard. Not yet: the wind,
-//! the geometry's coarser levels between near and far, leaf meshes, the sun's shadows.
+//! Drawn: the branches, the fronds and the leaf cards, and the 360° billboard, by the game's
+//! SpeedTree shaders on the vanilla path (material.rs's DaoTree) and by StandardMaterial on the
+//! enhanced (the cards and billboards there stand still, and nothing fades: a stand-in). Each
+//! instance's level of detail is the engine's ([`tree_levels`]): its near and far (0x0052E260), its
+//! level from the eye's distance (0x00536010), and what SpeedTree's GetLodValues gives at that level
+//! (0x0052CD60), which the baker asked the DLL for: the geometry's level per part, the fronds' and
+//! leaves' alpha reference and the billboard's fade. Not yet: the wind, leaf meshes, the sun's
+//! shadows.
 
 use crate::material::{BILLBOARD_IMAGES, DaoTree, DaoTreeParams, TreePart};
-use crate::render_path::{AreaLook, PathMaterials, Vanilla};
+use crate::render_path::{AreaLook, PathCamera, PathMaterials, Vanilla};
 use bevy::asset::RenderAssetUsages;
-use bevy::camera::visibility::VisibilityRange;
-use bevy::mesh::{Indices, PrimitiveTopology};
+use bevy::camera::visibility::VisibilitySystems;
+use bevy::mesh::{Indices, MeshTag, PrimitiveTopology};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use daolib_sys::{Index, LevelLayout, Room};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
+
+/// Each tree's level of detail kept as the eye moves.
+pub struct TreesPlugin;
+
+impl Plugin for TreesPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(
+            PostUpdate,
+            tree_levels
+                .after(TransformSystems::Propagate)
+                .before(VisibilitySystems::VisibilityPropagate),
+        );
+    }
+}
 
 /// The baker this crate's build made, unless PARAGON_SPT_BAKE names another; empty where the build
 /// had no x86 compiler.
@@ -43,12 +60,13 @@ fn cache_dir() -> PathBuf {
 }
 
 /// The alpha reference of a tree's fronds and leaves at full detail, 84 of 255 (the model's +0x4C, set in
-/// the SpeedTree model's constructor); it rises toward 1 as the tree goes to its billboard.
+/// the SpeedTree model's constructor), and the billboards' (SPT_Billboards.sta). The vanilla path takes each
+/// instance's own as GetLodValues gives it ([`tree_levels`]); the enhanced path cuts by this one.
 const OPAQUE_ALPHA: f32 = 84.0 / 255.0;
 
 /// What the baker makes, by revision: a change to what it writes (the format, or the calls it makes
 /// before the DLL computes) makes new cache entries.
-const BAKE_REVISION: &[u8] = b"PTRE2";
+const BAKE_REVISION: &[u8] = b"PTRE3";
 
 /// A tree's cache key: its name and FNV-1a of its bytes and of the baker's revision, so a changed
 /// file or baker makes a new entry.
@@ -187,15 +205,65 @@ struct Baked {
     leaves: Vec<Leaves>,
     cards: Vec<Card>,
     billboard: Option<Billboard>,
+    /// What GetLodValues gives at L = (i + 1)/n, i < n.
+    lods: Vec<LodValues>,
 }
 
-/// The tree's 360° billboard: its quad's size and each image's corners in the atlas (right top,
-/// left top, left bottom, right bottom).
+/// SpeedTree's SLodValues (DAOLib dev/TREES.md 3: ctor 0x10024030), as GetLodValues fills it: each
+/// part's level of detail (-1 none) and its alpha reference, from 84 (opaque) to 255 (gone), and the
+/// billboard's fade, 0 to 1.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct LodValues {
+    branch: i32,
+    branch_alpha: f32,
+    frond: i32,
+    frond_alpha: f32,
+    leaves: [i32; 2],
+    leaf_alphas: [f32; 2],
+    billboard_fade: f32,
+}
+
+impl LodValues {
+    fn levels(&self) -> [i32; 4] {
+        [self.branch, self.frond, self.leaves[0], self.leaves[1]]
+    }
+
+    /// GetLodValues at `lod`, above 0, from the baker's samples: between two samples of the same
+    /// levels their alphas and fade go linearly; across a change of level, the nearer sample's.
+    fn at(samples: &[LodValues], lod: f32) -> LodValues {
+        let Some(last) = samples.len().checked_sub(1) else {
+            return LodValues::default();
+        };
+        let s = (lod * samples.len() as f32 - 1.0).clamp(0.0, last as f32);
+        let lo = s.floor() as usize;
+        let hi = (lo + 1).min(last);
+        let (a, b, t) = (samples[lo], samples[hi], s - lo as f32);
+        if a.levels() != b.levels() {
+            return if t < 0.5 { a } else { b };
+        }
+        let mix = |x: f32, y: f32| x + (y - x) * t;
+        LodValues {
+            branch_alpha: mix(a.branch_alpha, b.branch_alpha),
+            frond_alpha: mix(a.frond_alpha, b.frond_alpha),
+            leaf_alphas: [
+                mix(a.leaf_alphas[0], b.leaf_alphas[0]),
+                mix(a.leaf_alphas[1], b.leaf_alphas[1]),
+            ],
+            billboard_fade: mix(a.billboard_fade, b.billboard_fade),
+            ..a
+        }
+    }
+}
+
+/// The tree's 360° billboard: its quad's size, each image's corners in the atlas (right top, left
+/// top, left bottom, right bottom) and how far from its own angle an image stays whole (token
+/// 75005, the images' cross-fade).
 #[derive(Clone)]
 struct Billboard {
     width: f32,
     height: f32,
     images: Vec<[f32; 8]>,
+    transition: f32,
 }
 
 /// A little-endian reader over the baker's file.
@@ -294,7 +362,7 @@ impl Reader<'_> {
 impl Baked {
     fn read(bytes: &[u8]) -> Result<Self, String> {
         let mut r = Reader { bytes, at: 0 };
-        if r.take(4)? != b"PTRE" || r.u32()? != 2 {
+        if r.take(4)? != b"PTRE" || r.u32()? != 3 {
             return Err("not a baked tree of this version".into());
         }
         r.floats::<3>(2)?; // the box
@@ -347,7 +415,31 @@ impl Baked {
         let (width, height) = (r.f32()?, r.f32()?);
         let images = r.count()?;
         let images = r.floats::<8>(images)?;
-        let billboard = (!images.is_empty()).then_some(Billboard { width, height, images });
+        let transition = r.f32()?;
+        let billboard = (!images.is_empty()).then_some(Billboard {
+            width,
+            height,
+            images,
+            transition,
+        });
+        let samples = r.count()?;
+        let lods = (0..samples)
+            .map(|_| {
+                let (branch, branch_alpha) = (r.u32()? as i32, r.f32()?);
+                let (frond, frond_alpha) = (r.u32()? as i32, r.f32()?);
+                let leaves = [r.u32()? as i32, r.u32()? as i32];
+                let leaf_alphas = [r.f32()?, r.f32()?];
+                Ok(LodValues {
+                    branch,
+                    branch_alpha,
+                    frond,
+                    frond_alpha,
+                    leaves,
+                    leaf_alphas,
+                    billboard_fade: r.f32()?,
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
         Ok(Self {
             size,
             bark,
@@ -359,14 +451,15 @@ impl Baked {
             leaves,
             cards,
             billboard,
+            lods,
         })
     }
 }
 
-/// A branch or frond set's first level of detail as a Bevy mesh; none where it has no triangles.
-/// Bevy keeps the binormal as the tangent's w, the side of cross(normal, tangent) it lies on.
-fn indexed_mesh(set: &Indexed) -> Option<Mesh> {
-    let triangles = set.lods.first().filter(|t| !t.is_empty())?;
+/// A branch or frond set's level of detail as a Bevy mesh; none where it has no triangles. Bevy
+/// keeps the binormal as the tangent's w, the side of cross(normal, tangent) it lies on.
+fn indexed_mesh(set: &Indexed, level: usize) -> Option<Mesh> {
+    let triangles = set.lods.get(level).filter(|t| !t.is_empty())?;
     let tangents: Vec<[f32; 4]> = (0..set.positions.len())
         .map(|i| {
             let (n, t, b) = (
@@ -400,11 +493,11 @@ fn card_right(normal: Vec3) -> Vec3 {
     }
 }
 
-/// The first level of detail's leaf cards as a mesh: four corners each, placed still about the
-/// leaf's centre (for the enhanced path), with the corner's right and up in UV_1 for the vanilla
-/// path's shader to turn to the eye.
-fn leaf_mesh(baked: &Baked) -> Option<Mesh> {
-    let leaves = baked.leaves.first().filter(|l| !l.centres.is_empty())?;
+/// A level of detail's leaf cards as a mesh: four corners each, placed still about the leaf's
+/// centre (for the enhanced path), with the corner's right and up in UV_1 for the vanilla path's
+/// shader to turn to the eye.
+fn leaf_mesh(baked: &Baked, level: usize) -> Option<Mesh> {
+    let leaves = baked.leaves.get(level).filter(|l| !l.centres.is_empty())?;
     let n = leaves.centres.len();
     let (mut positions, mut normals, mut uv, mut corners, mut tangents) = (
         Vec::with_capacity(n * 4),
@@ -483,9 +576,105 @@ fn billboard_mesh(billboard: &Billboard) -> Mesh {
         .with_inserted_indices(Indices::U32(indices))
 }
 
-/// A tree's parts as meshes, with what each is drawn from.
+/// Which of an instance's parts an entity draws: the branches, the fronds, one of GetLodValues' two
+/// leaf levels, or the billboard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LodSlot {
+    Branch,
+    Frond,
+    Leaf(usize),
+    Billboard,
+}
+
+/// A tree's meshes by level of detail, and what GetLodValues gives over its levels, which each of
+/// its instances' parts go by.
+struct TreeLevels {
+    lods: Vec<LodValues>,
+    branches: Vec<Option<Handle<Mesh>>>,
+    fronds: Vec<Option<Handle<Mesh>>>,
+    leaves: Vec<Option<Handle<Mesh>>>,
+    billboard: Option<Handle<Mesh>>,
+}
+
+impl TreeLevels {
+    /// What a part draws at an instance's level of detail, and with what: the fronds' and leaves'
+    /// alpha reference (0 to 1), or the billboard's fade; none where it is not drawn.
+    fn part(&self, slot: LodSlot, level: f32) -> Option<(&Handle<Mesh>, f32)> {
+        if slot == LodSlot::Billboard {
+            // 0x0052CD60: at 0 or below, the billboard alone, wholly in; above, GetLodValues' fade.
+            let fade = if level <= 0.0 {
+                1.0
+            } else {
+                LodValues::at(&self.lods, level).billboard_fade
+            };
+            return (fade > 0.0).then_some((self.billboard.as_ref()?, fade));
+        }
+        // 0x00536010 draws the geometry only where the level is 0.001 or more.
+        if level < 0.001 {
+            return None;
+        }
+        let values = LodValues::at(&self.lods, level);
+        let (meshes, level, alpha) = match slot {
+            LodSlot::Branch => (&self.branches, values.branch, values.branch_alpha),
+            // 0x0052CD60 keeps the fronds' level one less than GetLodValues gives, 0 at least.
+            LodSlot::Frond => (&self.fronds, (values.frond - 1).max(0), values.frond_alpha),
+            LodSlot::Leaf(k) => (&self.leaves, values.leaves[k], values.leaf_alphas[k]),
+            LodSlot::Billboard => return None,
+        };
+        // 0x00530C20 and 0x0052DE10: a level past the last is the last, one below 0 is not drawn.
+        let level = usize::try_from(level).ok()?.min(meshes.len().checked_sub(1)?);
+        // The alpha reference as the renderer is given it, a byte (alpha / 255 × 255, rounded).
+        Some((meshes[level].as_ref()?, alpha.round() / 255.0))
+    }
+}
+
+/// A tree's part of an instance, kept at the instance's level of detail by [`tree_levels`]: its
+/// near and far squared (0x0052E260) and its tree's levels.
+#[derive(Component)]
+pub struct TreeLod {
+    near2: f32,
+    far2: f32,
+    slot: LodSlot,
+    levels: Arc<TreeLevels>,
+}
+
+/// Each instance's level of detail as the engine takes it each frame (0x00536010): 1 within near,
+/// 0 past far, between them 1 - (d² - near²)/(far² - near²), d the eye's distance from the tree's
+/// foot. The scale the engine gives near² and far² (0x00BF73F8) is 1 in play, a camera mode aside
+/// (0x0052E8F0; that the mode is not play's is inferred). Each part then shows the mesh of its level,
+/// or none, and gives the shader its alpha reference or fade by its MeshTag (dao_tree.wesl).
+fn tree_levels(
+    cameras: Query<&GlobalTransform, With<PathCamera>>,
+    mut parts: Query<(&TreeLod, &GlobalTransform, &mut Mesh3d, &mut Visibility, &mut MeshTag)>,
+) {
+    let Some(eye) = cameras.iter().next().map(GlobalTransform::translation) else {
+        return;
+    };
+    for (lod, at, mut mesh, mut visibility, mut tag) in &mut parts {
+        let d2 = at.translation().distance_squared(eye);
+        let level = 1.0 - ((d2 - lod.near2) / (lod.far2 - lod.near2)).clamp(0.0, 1.0);
+        match lod.levels.part(lod.slot, level) {
+            Some((handle, value)) => {
+                if mesh.0 != *handle {
+                    mesh.0 = handle.clone();
+                }
+                visibility.set_if_neq(Visibility::Inherited);
+                if tag.value != value.to_bits() {
+                    tag.value = value.to_bits();
+                }
+            }
+            None => {
+                visibility.set_if_neq(Visibility::Hidden);
+            }
+        }
+    }
+}
+
+/// A tree's parts, with what each is drawn from.
 struct Parts {
-    meshes: Vec<(TreePart, Handle<Mesh>, f32)>,
+    /// The parts each instance has: the material's part, the slot and the alpha cut (0 none).
+    slots: Vec<(TreePart, LodSlot, f32)>,
+    levels: Arc<TreeLevels>,
     size: f32,
     bark: String,
     bark_normal: String,
@@ -494,18 +683,19 @@ struct Parts {
     billboard: Option<Billboard>,
 }
 
-/// An instance's near and far, where its geometry fades to its billboard (0x0052E260,
-/// 0x0052CD60, lib-agent-2's reading): its size by its scale, between 2 and 30, takes near from
-/// 15 to 20 m and far from 35 to 120 m, each times its draw distance's factor (0x00BF73E0).
+/// An instance's near and far, between which its level of detail goes from 1 to 0 (0x0052E260):
+/// its size by its scale, between 2 and 30, takes near from 15 to 20 m and far from 35 to 120 m,
+/// each times its draw distance's factor (near 0x00AF6E50: 1, 1.5, 2, 0.001; far 0x00AF6E60: 1,
+/// 1.5, 2, 0.004).
 fn lod_distances(size: f32, scale: f32, draw_distance: i32) -> (f32, f32) {
-    let factor = match draw_distance {
-        1 => 1.5,
-        2 => 2.0,
-        3 => 0.001,
-        _ => 1.0,
+    let (near_factor, far_factor) = match draw_distance {
+        1 => (1.5, 1.5),
+        2 => (2.0, 2.0),
+        3 => (0.001, 0.004),
+        _ => (1.0, 1.0),
     };
     let t = ((size * scale).clamp(2.0, 30.0) - 2.0) / 28.0;
-    ((15.0 + 5.0 * t) * factor, (35.0 + 85.0 * t) * factor)
+    ((15.0 + 5.0 * t) * near_factor, (35.0 + 85.0 * t) * far_factor)
 }
 
 /// Places the level's trees and grass under `root` (the level's root, in the game's space).
@@ -546,27 +736,44 @@ pub fn spawn(
 
     let mut parts: HashMap<String, Parts> = HashMap::default();
     for (name, tree) in &baked {
-        let mut meshes = Vec::new();
-        if let Some(mesh) = indexed_mesh(&tree.branches) {
-            meshes.push((TreePart::Branch, assets.meshes.add(mesh), 0.0));
+        let meshes = &mut *assets.meshes;
+        let mut add = |mesh: Option<Mesh>| mesh.map(|m| meshes.add(m));
+        let levels = TreeLevels {
+            lods: tree.lods.clone(),
+            branches: (0..tree.branches.lods.len())
+                .map(|l| add(indexed_mesh(&tree.branches, l)))
+                .collect(),
+            fronds: (0..tree.fronds.lods.len())
+                .map(|l| add(indexed_mesh(&tree.fronds, l)))
+                .collect(),
+            leaves: (0..tree.leaves.len()).map(|l| add(leaf_mesh(tree, l))).collect(),
+            billboard: add(tree.billboard.as_ref().map(billboard_mesh)),
+        };
+        let any = |meshes: &[Option<Handle<Mesh>>]| meshes.iter().any(Option::is_some);
+        let mut slots = Vec::new();
+        if any(&levels.branches) {
+            slots.push((TreePart::Branch, LodSlot::Branch, 0.0));
         }
-        if let Some(mesh) = indexed_mesh(&tree.fronds) {
-            // The alpha reference the engine sets at full detail: the model's opaque alpha, 84 of 255
-            // (GetLodValues, DAOLib dev/TREES.md), not the DLL's own alpha test value (0.2 for the
-            // Fade's grass): SPT_Fronds.sta's "alpha ref ... changing this dynamically in code".
-            meshes.push((TreePart::Frond, assets.meshes.add(mesh), OPAQUE_ALPHA));
+        if any(&levels.fronds) {
+            // Cut by the alpha reference GetLodValues gives each instance, 84 of 255 at full detail (the
+            // model's opaque alpha), not the DLL's own alpha test value (0.2 for the Fade's grass):
+            // SPT_Fronds.sta's "alpha ref ... changing this dynamically in code".
+            slots.push((TreePart::Frond, LodSlot::Frond, OPAQUE_ALPHA));
         }
-        if let Some(mesh) = leaf_mesh(tree) {
-            meshes.push((TreePart::Leaf, assets.meshes.add(mesh), OPAQUE_ALPHA));
+        if any(&levels.leaves) {
+            // The two leaf levels GetLodValues gives, each drawn with its own alpha reference (0x0052DE10).
+            slots.push((TreePart::Leaf, LodSlot::Leaf(0), OPAQUE_ALPHA));
+            slots.push((TreePart::Leaf, LodSlot::Leaf(1), OPAQUE_ALPHA));
         }
-        if let Some(billboard) = &tree.billboard {
-            // The alpha test's floor as the billboards fade in (84 of 255, the vsh's c149.x).
-            meshes.push((TreePart::Billboard, assets.meshes.add(billboard_mesh(billboard)), 0.33));
+        if levels.billboard.is_some() {
+            // SPT_Billboards.sta: the alpha test passes above 84 of 255.
+            slots.push((TreePart::Billboard, LodSlot::Billboard, OPAQUE_ALPHA));
         }
         parts.insert(
             name.clone(),
             Parts {
-                meshes,
+                slots,
+                levels: Arc::new(levels),
                 size: tree.size,
                 bark: tree.bark.clone(),
                 bark_normal: tree.bark_normal.clone(),
@@ -602,7 +809,15 @@ pub fn spawn(
         // read into the controller list and never reaches the draw.
         let tint = Vec4::from_array(tree.tint);
         let (near, far) = lod_distances(tree_parts.size, tree.scale, tree.draw_distance);
-        for (part, mesh, cut) in &tree_parts.meshes {
+        let levels = &tree_parts.levels;
+        for (part, slot, cut) in &tree_parts.slots {
+            let first = match slot {
+                LodSlot::Branch => levels.branches.iter().flatten().next(),
+                LodSlot::Frond => levels.fronds.iter().flatten().next(),
+                LodSlot::Leaf(_) => levels.leaves.iter().flatten().next(),
+                LodSlot::Billboard => levels.billboard.as_ref(),
+            };
+            let Some(first) = first else { continue };
             let key = (name.clone(), *part, tint.to_array().map(f32::to_bits));
             let materials = materials
                 .entry(key)
@@ -616,35 +831,20 @@ pub fn spawn(
                     tree_materials(*part, *cut, &diffuse, &normal, tint, billboard, look, &mut assets)
                 })
                 .clone();
-            // The engine's level of detail runs from 1 at near to 0 at far, by the distance
-            // squared, its geometry coarser as it falls and the billboard alone at 0. The coarser
-            // levels are not drawn yet: the geometry is whole until it crossfades to the billboard
-            // over the last 0.15 of the range. The engine's billboard fade is SpeedTree's
-            // GetLodValues m_fBillboardFadeOut, kept by 0x52CD60, and the 0.15 (token 75005) is the
-            // images' own cross-fade (DAOLib dev/TREES.md, 3); GetLodValues is not ported, so where
-            // the billboard comes in is still inferred (#169).
-            // A tree without a billboard (the grass) is gone past far, as in the game.
-            let fade = (far * far - 0.15 * (far * far - near * near)).sqrt();
-            let range = match part {
-                TreePart::Billboard => VisibilityRange {
-                    start_margin: fade..far,
-                    end_margin: f32::MAX / 2.0..f32::MAX / 2.0,
-                    use_aabb: false,
-                },
-                // Seen from the eye on: a start of -1..0, not 0..0, whose zero width Bevy's dither
-                // (mesh_functions' get_visibility_range_dither_level) would divide by.
-                _ => VisibilityRange {
-                    start_margin: -1.0..0.0,
-                    end_margin: fade..far,
-                    use_aabb: false,
-                },
-            };
+            // Hidden until tree_levels gives it its level, in this frame's PostUpdate.
             commands.spawn((
                 Name::new(format!("tree {name}")),
                 transform,
-                Mesh3d(mesh.clone()),
+                Mesh3d(first.clone()),
                 materials,
-                range,
+                Visibility::Hidden,
+                MeshTag::with_type::<TreeLod>(0),
+                TreeLod {
+                    near2: near * near,
+                    far2: far * far,
+                    slot: *slot,
+                    levels: levels.clone(),
+                },
                 ChildOf(root),
             ));
             drawn += 1;
@@ -693,7 +893,7 @@ fn tree_materials(
     }
     if let Some(billboard) = billboard {
         let images = billboard.images.len().min(BILLBOARD_IMAGES);
-        params.billboard_size = Vec4::new(billboard.width, billboard.height, images as f32, 0.0);
+        params.billboard_size = Vec4::new(billboard.width, billboard.height, images as f32, billboard.transition);
         for (i, image) in billboard.images.iter().take(images).enumerate() {
             params.billboard[i * 2] = Vec4::new(image[0], image[1], image[2], image[3]);
             params.billboard[i * 2 + 1] = Vec4::new(image[4], image[5], image[6], image[7]);
@@ -728,5 +928,42 @@ fn tree_materials(
     PathMaterials {
         vanilla: Vanilla::Tree(vanilla),
         enhanced,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::LodValues;
+
+    fn sample(branch: i32, alpha: f32, fade: f32) -> LodValues {
+        LodValues {
+            branch,
+            branch_alpha: alpha,
+            billboard_fade: fade,
+            ..LodValues::default()
+        }
+    }
+
+    #[test]
+    fn levels_between_samples() {
+        // Samples at L = 0.25, 0.5, 0.75 and 1.
+        let samples = [
+            sample(1, 200.0, 0.5),
+            sample(1, 100.0, 0.0),
+            sample(0, 84.0, 0.0),
+            sample(0, 84.0, 0.0),
+        ];
+        // Below the first sample, the first.
+        assert_eq!(LodValues::at(&samples, 0.1), samples[0]);
+        // Between two of one level, the alphas and fade linearly.
+        let between = LodValues::at(&samples, 0.375);
+        assert_eq!(between.branch, 1);
+        assert!((between.branch_alpha - 150.0).abs() < 1e-3);
+        assert!((between.billboard_fade - 0.25).abs() < 1e-3);
+        // Across a change of level, the nearer sample.
+        assert_eq!(LodValues::at(&samples, 0.55), samples[1]);
+        assert_eq!(LodValues::at(&samples, 0.7), samples[2]);
+        assert_eq!(LodValues::at(&samples, 1.0), samples[3]);
+        assert_eq!(LodValues::at(&[], 0.5), LodValues::default());
     }
 }

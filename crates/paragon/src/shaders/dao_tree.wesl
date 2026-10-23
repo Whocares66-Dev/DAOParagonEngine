@@ -13,15 +13,18 @@
 // is, gamma.rs): the sun by N.L over g_vColorMultiplier's colour, times a darkening toward the
 // ground by height that g_vColorMultiplier's w scales, times the texture; then the fog.
 //
-// The level of detail is Bevy's visibility range (trees.rs gives each part the engine's near and
-// far), dithered across where the game fades: the geometry out, the billboard in.
+// The level of detail is the engine's, kept per instance by trees.rs's tree_levels: the mesh of the
+// part's level, and in the instance's MeshTag (a float's bits) the fronds' and leaves' alpha
+// reference (the renderer's state 9, set per draw by 0x00530C20 and 0x0052DE10) or the billboard's
+// fade (its vertex's v1.w, 0x0052CE50). The alpha tests pass where the alpha, as a byte, is above
+// the reference (SPT_Billboards.sta's CMP_GREATER; the fronds' and leaves' states name no function,
+// so theirs is inferred the same).
 //
 // Not yet: the wind (g_amWindMatrices, the vertex's two matrices and weights, and the leaves'
-// rocking, g_vLeafAngles), the branches' fade near the eye
-// (oC0.w), the depth for depth of field (oC1), the billboards' alpha test raised as they fade (o1.z)
-// and their own normals per image (g_amBBNormals), the geometry's coarser levels.
+// rocking, g_vLeafAngles), the branches' fade near the eye (oC0.w), the depth for depth of field
+// (oC1), the billboards' own normals per image (g_amBBNormals).
 
-import bevy_pbr::render::mesh_functions::{get_world_from_local, get_local_from_world, mesh_normal_local_to_world, mesh_tangent_local_to_world};
+import bevy_pbr::render::mesh_functions::{get_world_from_local, get_tag, mesh_normal_local_to_world, mesh_tangent_local_to_world};
 import bevy_pbr::render::mesh_view_bindings::{view, lights};
 import bevy_pbr::render::shadows::fetch_directional_shadow;
 
@@ -31,12 +34,14 @@ struct DaoTree {
     sun_color: vec4<f32>,        // g_vLightDiffuse
     fog_colour: vec4<f32>,       // mml_vFogParams[0]: rgb, and w the intensity squared
     fog: vec4<f32>,              // x one less the cap; y 1 where the level has fog
-    variant: vec4<f32>,          // x 0 branch, 1 frond, 2 leaf card, 3 billboard; y the alpha cut, 0 none
-    billboard_size: vec4<f32>,   // the billboard's width, height and number of images
+    variant: vec4<f32>,          // x 0 branch, 1 frond, 2 leaf card, 3 billboard; y > 0 alpha tested
+    billboard_size: vec4<f32>,   // the billboard's width, height, number of images and their cross-fade
     billboard: array<vec4<f32>, 32>, // g_v360TexCoords: per image right top, left top; left bottom, right bottom
 };
 
 const TAU: f32 = 6.28318548;
+// The billboards' alpha reference, 84 of 255 (SPT_Billboards.sta's DS_ALPHAREF).
+const BILLBOARD_ALPHA: f32 = 0.329411775;
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> material: DaoTree;
 @group(constants::MATERIAL_BIND_GROUP) @binding(1) var diffuse_texture: texture_2d<f32>;
@@ -65,11 +70,32 @@ struct VertexOutput {
     // The height above the tree's foot, in metres: the vsh's z after g_fTreeScale (spt_branch's
     // o1.w, spt_fronds' o1.z, spt_leafcards' o1.z), which the darkening goes by.
     @location(4) height: f32,
-    // A billboard's image (spt_billboards0.vsh's a0.x).
-    @location(5) @interpolate(flat) image: u32,
-    @if(VISIBILITY_RANGE_DITHER)
-    @location(6) @interpolate(flat) visibility_range_dither: i32,
+    // A billboard's two images: spt_billboards0.vsh's (x) and spt_billboards1.vsh's (y) a0.x.
+    @location(5) @interpolate(flat) images: vec2<u32>,
+    // The fronds' and leaves' alpha reference, 0 to 1; a billboard's two images' fade terms (o1.z of
+    // each vsh).
+    @location(6) @interpolate(flat) alpha: vec2<f32>,
 };
+
+// The alpha test of the SpeedTree states: the alpha written, as a byte, above the reference.
+fn alpha_passes(alpha: f32, reference: f32) -> bool {
+    return round(saturate(alpha) * 255.0) > round(reference * 255.0);
+}
+
+// A billboard's image's fade term (spt_billboards0.vsh and 1, o1.z): whole while the eye's angle is
+// within the cross-fade t of the image's own (w is the distance in images), then gone by
+// ((w - t)/(1 - t))^1.7, all scaled by the instance's fade.
+fn billboard_fade(w: f32, t: f32, fade: f32) -> f32 {
+    let p = pow((max(w, t) - t) / (1.0 - t), 1.7);
+    return fade * (1.0 - p);
+}
+
+// A point of a billboard's quad (u left to right, v bottom to top) in an image's atlas rectangle.
+fn billboard_uv(image: u32, uv: vec2<f32>) -> vec2<f32> {
+    let top = mix(material.billboard[image * 2u].zw, material.billboard[image * 2u].xy, uv.x);
+    let bottom = mix(material.billboard[image * 2u + 1u].xy, material.billboard[image * 2u + 1u].zw, uv.x);
+    return mix(bottom, top, uv.y);
+}
 
 // The side a card's corners lie along where it stands still (the mesh's own positions, which the
 // enhanced path draws): level, and across the leaf's normal. trees.rs places them by the same rule.
@@ -85,22 +111,35 @@ fn vertex(in: Vertex) -> VertexOutput {
     let scale = length(world_from_local[0].xyz); // g_fTreeScale: an instance scales evenly
     var world: vec4<f32>;
     out.uv = in.uv;
-    out.image = 0u;
+    out.images = vec2<u32>(0u);
+    // The instance's alpha reference or billboard fade (trees.rs's tree_levels).
+    let lod = bitcast<f32>(get_tag(in.instance_index));
+    out.alpha = vec2<f32>(lod);
     let part = u32(material.variant.x);
     if (part == 3u) {
-        // spt_billboards0.vsh: the quad turned about the tree's Z to face the eye's azimuth
-        // (g_vCameraAngles.x), its image the eye's bearing from the tree in the tree's own turn
-        // (the vsh's atan of eye - tree, plus the instance's rotation, v2.w) in steps of a turn
-        // over the images, rounded. Its texture coordinates are the image's corners.
+        // spt_billboards0.vsh and spt_billboards1.vsh: the quad turned about the tree's Z to the
+        // eye's azimuth (g_vCameraAngles.x, the same for every billboard: the eye's right, level),
+        // and two images drawn on it by the bearing theta, the game's atan2 of tree - eye in its xy
+        // plane plus the instance's yaw (v2.w, the heading its mesh is turned by): s = theta N / 2pi,
+        // i = floor(s), f = s - i; billboards1 draws image i, f from it, and billboards0 image i + 1,
+        // 1 - f from it, each fading by its distance (billboard_fade). That v2.w is the mesh's own
+        // heading, with that sign, is inferred, and borne out against the game's picture of
+        // Lothering. Its texture coordinates are each image's corners.
         let foot = world_from_local * vec4<f32>(0.0, 0.0, 0.0, 1.0);
         let up = normalize(world_from_local[2].xyz);
-        let to_eye = view.world_position - foot.xyz;
-        let right = normalize(cross(up, to_eye - up * dot(to_eye, up)));
+        let eye_right = view.world_from_view[0].xyz;
+        let right = normalize(eye_right - up * dot(eye_right, up));
         world = vec4<f32>(foot.xyz + (right * in.corner.x + up * in.corner.y) * scale, 1.0);
-        let eye_local = (get_local_from_world(in.instance_index) * vec4<f32>(view.world_position, 1.0)).xyz;
         let images = max(material.billboard_size.z, 1.0);
-        let azimuth = fract(atan2(eye_local.y, eye_local.x) / TAU + 1.0);
-        out.image = u32(floor(azimuth * images + 0.5)) % u32(images);
+        // The game's (x, y) is Bevy's (x, -z); the heading is that of the mesh's own x axis.
+        let to_tree = foot.xyz - view.world_position;
+        let x_axis = world_from_local[0].xyz;
+        let s = fract((atan2(-to_tree.z, to_tree.x) + atan2(-x_axis.z, x_axis.x)) / TAU) * images;
+        let f = fract(s);
+        let i = u32(floor(s)) % u32(images);
+        out.images = vec2<u32>((i + 1u) % u32(images), i);
+        let t = material.billboard_size.w;
+        out.alpha = vec2<f32>(billboard_fade(1.0 - f, t, lod), billboard_fade(f, t, lod));
         // Left to right and bottom to top across the quad.
         out.uv = vec2<f32>(in.corner.x / material.billboard_size.x + 0.5, in.corner.y / material.billboard_size.y);
         out.height = in.corner.y * scale;
@@ -124,11 +163,6 @@ fn vertex(in: Vertex) -> VertexOutput {
     if (part != 3u) {
         out.world_normal = mesh_normal_local_to_world(in.normal, in.instance_index);
         out.world_tangent = mesh_tangent_local_to_world(world_from_local, in.tangent, in.instance_index);
-    }
-    @if(VISIBILITY_RANGE_DITHER)
-    {
-        out.visibility_range_dither = bevy_pbr::render::mesh_functions::get_visibility_range_dither_level(
-            in.instance_index, world_from_local[3]);
     }
     return out;
 }
@@ -162,20 +196,30 @@ fn sun_shadow(p: vec3<f32>, normal: vec3<f32>, frag: vec2<f32>) -> f32 {
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
-    @if(VISIBILITY_RANGE_DITHER)
-    {
-        bevy_pbr::render::pbr_functions::visibility_range_dither(in.clip_position, in.visibility_range_dither);
-    }
     let part = u32(material.variant.x);
     var uv = in.uv;
+    var decal: vec4<f32>;
     if (part == 3u) {
-        let top = mix(material.billboard[in.image * 2u].zw, material.billboard[in.image * 2u].xy, in.uv.x);
-        let bottom = mix(material.billboard[in.image * 2u + 1u].xy, material.billboard[in.image * 2u + 1u].zw, in.uv.x);
-        uv = mix(bottom, top, in.uv.y);
-    }
-    let decal = textureSample(diffuse_texture, diffuse_sampler, uv);
-    if (material.variant.y > 0.0 && decal.a < material.variant.y) {
-        discard;
+        // Both images, each alpha tested as its own draw, alpha = texture alpha x fade term
+        // (spt_billboards0.psh's oC0.w) above 84 (SPT_Billboards.sta). Where both pass, the later
+        // draw's, billboards1, is kept (the order of the two draws is inferred).
+        let uv0 = billboard_uv(in.images.x, in.uv);
+        let uv1 = billboard_uv(in.images.y, in.uv);
+        let decal0 = textureSample(diffuse_texture, diffuse_sampler, uv0);
+        let decal1 = textureSample(diffuse_texture, diffuse_sampler, uv1);
+        let pass0 = alpha_passes(decal0.a * in.alpha.x, BILLBOARD_ALPHA);
+        let pass1 = alpha_passes(decal1.a * in.alpha.y, BILLBOARD_ALPHA);
+        if (!pass0 && !pass1) {
+            discard;
+        }
+        uv = select(uv0, uv1, pass1);
+        decal = select(decal0, decal1, pass1);
+    } else {
+        decal = textureSample(diffuse_texture, diffuse_sampler, uv);
+        // The fronds and leaves by the instance's alpha reference; the branch writes 1 and is not cut.
+        if (material.variant.y > 0.0 && !alpha_passes(decal.a, in.alpha.x)) {
+            discard;
+        }
     }
     let sun = select(vec3<f32>(0.0), material.sun_color.rgb, material.sun_direction.w > 0.0);
     let l = -material.sun_direction.xyz;                                       // g_vLightDir

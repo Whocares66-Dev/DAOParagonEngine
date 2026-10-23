@@ -1132,9 +1132,11 @@ pub struct DaoTreeParams {
     pub sun_color: Vec4,
     pub fog_colour: Vec4,
     pub fog: Vec4,
-    /// x the part, as [`TreePart`]; y the alpha below which a pixel is cut, 0 for none.
+    /// x the part, as [`TreePart`]; y above 0 where the part is cut by the alpha test (its reference is each
+    /// instance's, by its MeshTag: trees.rs's tree_levels).
     pub variant: Vec4,
-    /// The 360° billboard's width and height (the tree's units) and its number of images.
+    /// The 360° billboard's width and height (the tree's units), its number of images and their cross-fade
+    /// (token 75005, spt_billboards0.vsh's v2.x).
     pub billboard_size: Vec4,
     /// Each image's corners in the billboard atlas (g_v360TexCoords): right top and left top,
     /// then left bottom and right bottom, (u, v) each; [`BILLBOARD_IMAGES`] at most.

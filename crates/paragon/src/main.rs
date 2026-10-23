@@ -375,7 +375,7 @@ fn main() -> AppExit {
         vfx::VfxPlugin,
         arrows::ArrowsPlugin,
     ))
-    .add_plugins(trails::TrailsPlugin)
+    .add_plugins((trails::TrailsPlugin, trees::TreesPlugin))
     .insert_resource(grade::AreaGradeSetting(area_grade))
     .insert_resource(Install(index))
     .insert_resource(level::WarmUp(std::sync::Mutex::new(Some(warm))))

@@ -27,7 +27,8 @@
 //     levels of detail, [49] SLeaf* (one per level, 0x48 bytes each), [50..] the 360° billboard:
 //     [50] width, [51] height, [52] its number of images, [53] their texture coordinates (8 floats
 //     each, the .spt's token 10003: the corners right top, left top, left bottom, right bottom,
-//     u v each, v negated by the flip); the rest (the horizontal billboard) not read.
+//     u v each, v negated by the flip), [62] the images' cross-fade (S360Billboard +0x30, DAOLib
+//     dev/TREES.md 3); the rest (the horizontal billboard) not read.
 //   SIndexed: [0] levels of detail, [1] int[lod] strips, [2] int*[lod] strip lengths,
 //     [3] int**[lod] strips (indices), [4] vertices, [5] colours (static lighting only),
 //     [6] normals, [7] binormals, [8] tangents, [9] coordinates (3 floats each), [10] [11] wind
@@ -51,7 +52,7 @@
 //     fronds' atlas, <level>_Diffuse.dds), [6] the billboards' (char*[8]).
 //
 // The file written (.ptree), little-endian, every field 4 bytes and every array padded to 4:
-//   "PTRE", u32 version (2)
+//   "PTRE", u32 version (3)
 //   f32[6] the tree's box (min x y z, max x y z), in the tree's space (Z up, the file's units)
 //   f32 the tree's size and its variance (GetTreeSize), which its levels of detail go by
 //   6 strings (u32 length, the bytes, padding): the branches' diffuse and normal maps, the
@@ -67,7 +68,14 @@
 //   the cards: u32 count; each f32 width, height, pivot[2], angles[2], uv[8], corners[12]
 //     (x y z of each), u32 mesh vertices m (0 for a card), and where m > 0 f32 position[3m],
 //     normal[3m], uv[2m], u32 index count, u32 indices
-//   the billboard: f32 width, height; u32 images k; f32 uv[8k]
+//   the billboard: f32 width, height; u32 images k; f32 uv[8k]; f32 its images' cross-fade (token 75005)
+//   the levels of detail: u32 samples s; for each L = (i + 1)/s, i < s, what GetLodValues gives at L
+//     (SLodValues, 0x24 bytes: i32 branch level, f32 its alpha, i32 frond level, f32 its alpha, i32[2] two
+//     leaf levels, f32[2] their alphas, f32 the billboard's fade), the alphas 84 (opaque) to 255
+//
+// The levels of detail are the DLL's own: the engine asks GetLodValues each frame for each instance whose
+// level is above 0 (0x0052CD60, DAOLib dev/TREES.md 3), and the 64-bit Paragon cannot call it, so it is
+// asked here over the range, once.
 #include <windows.h>
 
 #include <cstdint>
@@ -90,6 +98,7 @@ using GetSize = void(__thiscall *)(const void *, float &, float &);
 using GetBank = void(__thiscall *)(const void *, void *);
 using SetStatic = void(__cdecl *)(bool);
 using CurrentError = const char *(__cdecl *)();
+using GetLodValues = void(__thiscall *)(void *, void *, float);
 
 // The DLL's functions the engine calls, by their mangled names.
 struct SpeedTree
@@ -110,6 +119,8 @@ struct SpeedTree
     GetSize size = nullptr;
     GetBank bank = nullptr;
     CurrentError error = nullptr;
+    Construct constructLodValues = nullptr;
+    GetLodValues lodValues = nullptr;
 
     bool Bind(HMODULE dll, std::string &missing)
     {
@@ -138,6 +149,8 @@ struct SpeedTree
         get(size, "?GetTreeSize@CSpeedTreeRT@@QBEXAAM0@Z");
         get(bank, "?GetMapBank@CSpeedTreeRT@@QBEXAAUSMapBank@1@@Z");
         get(error, "?GetCurrentError@CSpeedTreeRT@@SAPBDXZ");
+        get(constructLodValues, "??0SLodValues@CSpeedTreeRT@@QAE@XZ");
+        get(lodValues, "?GetLodValues@CSpeedTreeRT@@QAEXAAUSLodValues@1@M@Z");
         return missing.empty();
     }
 };
@@ -362,6 +375,24 @@ void WriteBillboard(Out &out, Words geometry)
     out.F32(images ? FloatAt(geometry, 51) : 0.0F);
     out.U32(images);
     out.Floats(uv, images, 8);
+    // S360Billboard +0x30: the tree's token 75005, the images' own cross-fade ("billboard transition / 2").
+    out.F32(images ? FloatAt(geometry, 62) : 0.0F);
+}
+
+// The samples of the level of detail written: L from 1/kLodSamples to 1. The exe asks only above 0
+// (0x0052CD60 shows the billboard alone at 0 or below).
+constexpr uint32_t kLodSamples = 1024;
+
+void WriteLods(const SpeedTree &st, void *tree, Out &out)
+{
+    out.U32(kLodSamples);
+    for (uint32_t i = 0; i < kLodSamples; ++i)
+    {
+        uint32_t values[9] = {};
+        st.constructLodValues(values);
+        st.lodValues(tree, values, static_cast<float>(i + 1) / static_cast<float>(kLodSamples));
+        out.Raw(values, sizeof values);
+    }
 }
 
 // One map's name from the bank's char*[8] at word i, layer `layer`; "" where none.
@@ -403,7 +434,7 @@ bool BakeInto(const SpeedTree &st, const std::vector<uint8_t> &spt, Out &out, st
     st.dropToBillboard(true);
 
     out.Raw("PTRE", 4);
-    out.U32(2);
+    out.U32(3);
     float box[6] = {};
     st.box(tree, box);
     out.Raw(box, sizeof box);
@@ -434,6 +465,8 @@ bool BakeInto(const SpeedTree &st, const std::vector<uint8_t> &spt, Out &out, st
     WriteIndexed(out, geometry(2) + 24);
     WriteLeaves(out, geometry(4));
     WriteBillboard(out, geometry(8));
+    // After the geometry, as the engine asks it per frame of a tree already made.
+    WriteLods(st, tree, out);
     // The DLL's objects are left for the process's end: their destructors are not needed.
     return true;
 }
