@@ -143,6 +143,7 @@ impl Plugin for GuiPlugin {
                 (
                     crate::gui_approval::refresh,
                     crate::gui_tutorials::refresh,
+                    crate::gui_tactics::sync,
                     refresh_tree,
                     over_frame,
                     drive.before(crate::hud::pick),
@@ -414,6 +415,7 @@ fn screen_open(name: &str, tree: &Tree) -> bool {
         "store" => tree.front_end == 2 && tree.screen == Screen::Store,
         "partypicker" => tree.front_end == 2 && tree.screen == Screen::PartyPicker,
         "chanters" => tree.front_end == 2 && tree.screen == Screen::Chanters,
+        "tactics" => tree.front_end == 2 && tree.screen == Screen::Tactics,
         // Pushed over the start menu by the pregame mode's enter or the menu's Credits (gui_credits.rs).
         "credits" => tree.front_end == 0 && tree.up(Screen::Credits),
         // GameModeDead's scene, up while the mode lasts.
@@ -488,7 +490,7 @@ fn screens(tree: Res<SharedTree>, mut nodes: Query<(&MovieNode, &mut Visibility)
 
 /// The scenes up in the game, by script.ldf's `GUI_*` id, each with whether it is the inventory as a container's view: the
 /// full-screen screens, the loot panel (the inventory's scene, 8), the death screen (19) and the conversation (4). (The
-/// HUD's scenes and the loading screens are not counted; Paragon has no tactics screen, 23.)
+/// HUD's scenes and the loading screens are not counted.)
 fn scenes_up(tree: &Tree) -> Vec<(i32, bool)> {
     if tree.front_end != 2 {
         return Vec::new();
@@ -504,6 +506,7 @@ fn scenes_up(tree: &Tree) -> Vec<(i32, bool)> {
         Screen::MainMenu => 20,
         Screen::SaveLoad => 21,
         Screen::Chanters => 22,
+        Screen::Tactics => 23,
         Screen::Credits => crate::gui_credits::CREDITS_SCENE,
         Screen::PartyPicker => 27,
         Screen::Store => 32,
@@ -668,6 +671,32 @@ fn spawn_nodes(
             pointer_held: None,
         });
     }
+}
+
+/// A creature's name: the scripts' (SetName), else its template's (.utc LocName, a string reference), as GetName gives it
+/// (a follower hired by script, Ostagar's recruits, has no name of its own), else its tag; the templates' kept by resref.
+fn creature_name(
+    o: &paragon_script::Object,
+    install: &daolib_sys::Index,
+    talks: &Talks,
+    names: &mut std::collections::HashMap<String, Option<String>>,
+) -> String {
+    o.strings
+        .get("name")
+        .cloned()
+        .or_else(|| {
+            names
+                .entry(o.resref.to_ascii_lowercase())
+                .or_insert_with(|| {
+                    let g = install
+                        .read(&format!("{}.utc", o.resref))
+                        .ok()
+                        .and_then(|b| Gff3::parse(&b).ok())?;
+                    talks.string(g.strref("LocName")?)
+                })
+                .clone()
+        })
+        .unwrap_or_else(|| o.tag.clone())
 }
 
 /// The party as the script world holds it, as the interface's tree.
@@ -961,28 +990,10 @@ fn refresh_tree(
                 equipment,
                 weapon_set: o.state.get("weapon_set").copied().unwrap_or(0),
                 abilities: o.abilities.clone(),
+                tactics: paragon_script::tactics_of(w, id),
                 quickbar_locked: w.interface.quickbars.get(&id).is_some_and(|b| b.locked),
                 id,
-                // The scripts' name (SetName), else its template's (.utc LocName, a string reference), as GetName gives
-                // it: a follower hired by script (Ostagar's recruits) has no name of its own.
-                name: o
-                    .strings
-                    .get("name")
-                    .cloned()
-                    .or_else(|| {
-                        creature_names
-                            .entry(o.resref.to_ascii_lowercase())
-                            .or_insert_with(|| {
-                                let g = install
-                                    .0
-                                    .read(&format!("{}.utc", o.resref))
-                                    .ok()
-                                    .and_then(|b| Gff3::parse(&b).ok())?;
-                                talks.string(g.strref("LocName")?)
-                            })
-                            .clone()
-                    })
-                    .unwrap_or_else(|| o.tag.clone()),
+                name: creature_name(o, &install.0, &talks, creature_names),
                 tag: o.tag.clone(),
                 portrait: portraits.0.get(&id).cloned(),
                 portrait_tint: *tints
@@ -1009,6 +1020,11 @@ fn refresh_tree(
                     .clone(),
             })
         })
+        .collect();
+    // The party's pool (+0x244), the tactics screen's per-follower targets and conditions, with their names.
+    tree.pool = paragon_script::party_pool(w)
+        .into_iter()
+        .filter_map(|id| Some((id, creature_name(w.get(id)?, &install.0, &talks, creature_names))))
         .collect();
     let controlled = paragon_script::controlled(w);
     // Nobody controlled: no member is the selected one.
@@ -1261,6 +1277,8 @@ struct Hook {
     movie: String,
     /// `dialog_tags` (table 143): DialogTag, MarkupTag, in row order.
     tags: Vec<(String, String)>,
+    /// The tactics tables the tactics screen's lists are made from, read on its first ask.
+    tactics: crate::gui_tactics::Tables,
 }
 
 impl Hook {
@@ -1447,6 +1465,57 @@ impl Host for Hook {
                     .is_some_and(|m| m.abilities.contains(&(*ability as i32)));
                 Some(ExternalValue::Bool(has).into())
             }
+            // The tactics screen's lists (gui_tactics.rs): `_root.fsc_retval`, and for targets and conditions `fsc_retval2`.
+            "ListTacticTargets"
+            | "ListTacticBaseConditions"
+            | "ListTacticConditions"
+            | "ListTacticActions"
+            | "ListTacticAbilities"
+            | "ListTacticModalAbilities"
+            | "ListTacticItems" => {
+                self.tactics.make(&self.install);
+                let n: Vec<i64> = args
+                    .split_whitespace()
+                    .filter_map(|a| a.parse::<f64>().ok().map(|v| v as i64))
+                    .collect();
+                let at = |i: usize| n.get(i).copied().unwrap_or(0);
+                let tree = self.tree.lock().unwrap();
+                let lists = crate::gui_tactics::Lists {
+                    install: &self.install,
+                    tables: &self.tactics,
+                    members: &tree.members,
+                    pool: &tree.pool,
+                    hero: tree.hero,
+                };
+                let creature = at(0) as u32;
+                let (a, b) = match name {
+                    "ListTacticTargets" => {
+                        let (t, ids) = lists.targets(creature);
+                        (t, Some(ids))
+                    }
+                    "ListTacticBaseConditions" => (lists.base_conditions(at(0) as i32), None),
+                    "ListTacticConditions" => {
+                        let (c, ids) = lists.conditions(at(0) as i32, at(1) as i32);
+                        (c, Some(ids))
+                    }
+                    "ListTacticActions" => (lists.actions(creature, at(1) as i32, at(2) as i32), None),
+                    "ListTacticAbilities" => (lists.abilities(creature, at(1) as i32, at(2) as i32), None),
+                    "ListTacticModalAbilities" => (lists.modal_abilities(creature), None),
+                    _ => (lists.items(at(0) as i32), None),
+                };
+                drop(tree);
+                self.log(format!("{name} {args} -> {a:?} {b:?}"));
+                let list = |v: Vec<i32>| {
+                    ExternalValue::List(v.into_iter().map(|x| ExternalValue::Number(f64::from(x))).collect())
+                };
+                Some(Reply(list(a), b.map(list)))
+            }
+            // "<id>": an object's name (the per-follower targets' and conditions').
+            "GetObjectNameByID" => {
+                let id = args.trim().parse::<f64>().map_or(-1, |v| v as i64);
+                let name = crate::gui_tactics::name_of(&self.tree.lock().unwrap().pool, id);
+                Some(ExternalValue::String(name).into())
+            }
             "GetNumMembers" => Some(ExternalValue::Number(self.tree.lock().unwrap().count(args.trim()) as f64).into()),
             "SetValue" | "SetValueUnicode" => {
                 if let Some((path, value)) = args.split_once(' ') {
@@ -1454,6 +1523,18 @@ impl Host for Hook {
                     // A number attribute takes NaN (a layout not yet made) as 0.
                     let value = if value == "NaN" { "0" } else { value };
                     let mut tree = self.tree.lock().unwrap();
+                    // The tactics screen's rows are the creature's own (gui_tactics.rs), written through.
+                    if let Some(rest) = path.strip_prefix("GUI.SelectedChar.Tactics.") {
+                        let rest: Vec<&str> = rest.split('.').collect();
+                        let selected = tree.selected;
+                        let id = tree.members.get(selected).map(|m| m.id);
+                        if let Some(t) = tree.members.get_mut(selected).and_then(|m| m.tactics.as_mut())
+                            && crate::gui_tactics::set(t, &rest, value)
+                        {
+                            tree.tactics_written = id;
+                            return None;
+                        }
+                    }
                     if !crate::gui_approval::set(&mut tree.alerts, path, value) {
                         tree.written.insert(path.to_owned(), value.to_owned());
                     }
@@ -1475,6 +1556,16 @@ impl Host for Hook {
             "SendMessage" => {
                 info!("gui {}: SendMessage {args}", self.movie);
                 crate::gui_chanters::accepted_now(&mut self.tree.lock().unwrap(), args);
+                // The tactics screen's own messages, taken as they are sent: the movie reads the rows straight after.
+                self.tactics.make(&self.install);
+                if crate::gui_tactics::hook_message(
+                    &mut self.tree.lock().unwrap(),
+                    &self.tactics,
+                    Some(&self.install),
+                    args,
+                ) {
+                    return None;
+                }
                 self.messages.lock().unwrap().push(args.to_owned());
                 None
             }
@@ -1612,6 +1703,7 @@ fn screen_of(movie: &str) -> Screen {
         Screen::Store,
         Screen::PartyPicker,
         Screen::Chanters,
+        Screen::Tactics,
         Screen::Credits,
     ]
     .into_iter()
@@ -1837,6 +1929,7 @@ fn drive(
                         .map(|(s, _)| s)
                 });
                 let hook = Hook {
+                    tactics: Default::default(),
                     install: index.clone(),
                     talks: talks.clone(),
                     tree: tree.0.clone(),
@@ -2905,6 +2998,8 @@ fn screen_keys(keys: Res<ButtonInput<KeyCode>>, tree: Res<SharedTree>, messages:
         (KeyCode::KeyC, "CharacterRecord"),
         (KeyCode::KeyJ, "Journal"),
         (KeyCode::KeyM, "Map"),
+        // ToggleTactics, the backslash (keymap: Button_Backslash).
+        (KeyCode::Backslash, "Tactics"),
     ] {
         if keys.just_pressed(key) && !tree.popup && tree.screen != Screen::MainMenu && tree.pushed.is_empty() {
             out.push(format!("GUI.ToggleFullScreenGUI {scene}"));
@@ -3093,6 +3188,9 @@ fn actions(
             continue;
         }
         if crate::gui_chanters::message(&message, &tree, &mut world, &install.0, &mut cache, &talks) {
+            continue;
+        }
+        if crate::gui_tactics::message(&message, &tree, &mut world, &install.0, &mut cache, &talks) {
             continue;
         }
         if crate::gui_death::message(&message, &mut world) {

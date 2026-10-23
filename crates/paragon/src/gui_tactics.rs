@@ -1,0 +1,720 @@
+//! The tactics screen: the game's tactics.gfx (the full-screen GUI `Tactics`, scene 0x17, layer 3, the book), opened by
+//! the navbar's button and the key (`ToggleFullScreenGUI Tactics`), over the creature the interface has selected
+//! (`GUI.SelectedChar`). The tactics themselves are paragon-script's model (combat.rs's `TacticsData`, the exe's
+//! `PartyTactics`); this file is the screen: the paths the movie reads and writes, its messages, and the lists it is
+//! offered (`ListTactic*`).
+//!
+//! What was taken from where:
+//! - The movie (tactics.gfx's ActionScript, decompiled under DAOLib's `build\gfx\tactics_as`; classes `Tactics`,
+//!   `TacticRow`, `ConditionPicker`, `ActionPicker`, `PresetPicker`, `BehaviourPicker`): the paths under
+//!   `GUI.SelectedChar.Tactics` (`Enabled`, `Dirty`, `PresetType`, `PresetIndex`, `PresetIdList`, `NumCustomSlots`,
+//!   `TacticsList.<n>.Enabled/Target/TargetID/Condition/ConditionID/Command/CommandParam/CommandItem/ItemName/ItemIcon`),
+//!   the behaviour as `GUI.SelectedChar.Attributes.18.Total`; the rows written by `SetValue` and read back at once.
+//! - The engine (DAOLib dev/PARTY.md, "Tactics: the engine's share" and "The tactics screen's messages"; dev/GUI.md,
+//!   "The tactics screen" and section 5): the rows are the creature's `PartyTactics` attributes, written straight by the
+//!   movie's SetValue, so they write through at once (seen in play, GUI.md); `DirtyPreset` 0x007AD100, `SavePreset`
+//!   0x007AE780, `LoadPreset` 0x007AE4B0, `SetBehaviour` 0x007AD120, `RefreshTacticsData` 0x007AD170, `ValidateAction`
+//!   0x007B0170 (read again here: it checks the row with `ForScript_SetTacticEntry` 0x007B0040 and, refused, sets
+//!   Command 0, CommandParam 0 and CommandItem -1).
+//! - The lists (read here in the exe, GOG addresses): `ListTacticTargets` 0x00714860 over 0x007B0A80,
+//!   `ListTacticBaseConditions` 0x00714A00 over 0x007AF570, `ListTacticConditions` 0x00714AF0 over 0x007AEB50,
+//!   `ListTacticActions` 0x00714E20 over 0x007AFE80, `ListTacticAbilities` 0x00714FD0 over 0x007AED50,
+//!   `ListTacticModalAbilities` 0x00714D30 over 0x007AEF50, `ListTacticItems` 0x00714770 over 0x007AF6C0 (the target
+//!   type's ability mask 0x007AC000: Self 1, Enemy 4, any other 2). The column hashes resolved with DAOLib's
+//!   tools/gda.py CRC.
+//!
+//! Not done (each an issue): the items (`ListTacticItems` answers none: the items' abilities are not offered, and so no
+//! Use Item action), `ItemName`/`ItemIcon`, the save-preset dialog's custom names, the tutorial highlight.
+
+use crate::gui_tree::{Member, Tree};
+use paragon_script::{Tactic, TacticsData};
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+/// The data tree's root of the screen's creature's tactics.
+pub const TOKEN: &str = "GUI.SelectedChar.Tactics";
+
+/// One row of a tactics table, the columns the builders read (absent read 0).
+#[derive(Clone, Copy, Debug, Default)]
+struct Row {
+    id: i32,
+    follower_ai: i32,
+    /// 140 Type, 139 and 141 ValidForTarget.
+    mask: i32,
+    per_follower: bool,
+    /// 137 ConditionBase, ShowOnSelf.
+    base: i32,
+    show_on_self: bool,
+    /// 141 UseType and UseItem; 139 FilterAOE.
+    use_type: i32,
+    use_item: bool,
+    filter_aoe: i32,
+}
+
+/// The four tactics tables (137 conditions, 139 base conditions, 140 target types, 141 command types) in row order, and
+/// the abilities' columns as asked; made once, on the movie's first ask.
+#[derive(Default)]
+pub struct Tables {
+    made: bool,
+    conditions: Vec<Row>,
+    bases: Vec<Row>,
+    targets: Vec<Row>,
+    commands: Vec<Row>,
+    /// ABI_base (table 1): UseType, TargetType, AOE_Type, ShowInTactics, by ability.
+    abilities: RefCell<HashMap<i32, (i32, i32, i32, i32)>>,
+}
+
+impl Tables {
+    pub fn make(&mut self, install: &daolib_sys::Index) {
+        if self.made {
+            return;
+        }
+        self.made = true;
+        let n = |t: i32, row: i32, c: &str| {
+            install
+                .worksheet_cell(t, row, c)
+                .ok()
+                .and_then(|c| c.number())
+                .unwrap_or(0.0) as i32
+        };
+        let rows = |t: i32| install.worksheet_rows(t).unwrap_or_default();
+        self.conditions = rows(137)
+            .into_iter()
+            .map(|id| Row {
+                id,
+                follower_ai: n(137, id, "FollowerAI"),
+                base: n(137, id, "ConditionBase"),
+                per_follower: n(137, id, "GeneratePerFollower") != 0,
+                show_on_self: n(137, id, "ShowOnSelf") == 1,
+                ..Row::default()
+            })
+            .collect();
+        self.bases = rows(139)
+            .into_iter()
+            .map(|id| Row {
+                id,
+                follower_ai: n(139, id, "FollowerAI"),
+                mask: n(139, id, "ValidForTarget"),
+                filter_aoe: n(139, id, "FilterAOE"),
+                ..Row::default()
+            })
+            .collect();
+        self.targets = rows(140)
+            .into_iter()
+            .map(|id| Row {
+                id,
+                follower_ai: n(140, id, "FollowerAI"),
+                mask: n(140, id, "Type"),
+                per_follower: n(140, id, "GeneratePerFollower") != 0,
+                ..Row::default()
+            })
+            .collect();
+        self.commands = rows(141)
+            .into_iter()
+            .map(|id| Row {
+                id,
+                follower_ai: n(141, id, "FollowerAI"),
+                mask: n(141, id, "ValidForTarget"),
+                use_type: n(141, id, "UseType"),
+                use_item: n(141, id, "UseItem") != 0,
+                ..Row::default()
+            })
+            .collect();
+    }
+
+    fn target_type(&self, target: i32) -> i32 {
+        self.targets.iter().find(|r| r.id == target).map_or(0, |r| r.mask)
+    }
+
+    fn ability(&self, install: &daolib_sys::Index, a: i32) -> (i32, i32, i32, i32) {
+        *self.abilities.borrow_mut().entry(a).or_insert_with(|| {
+            let n = |c: &str| {
+                install
+                    .worksheet_cell(1, a, c)
+                    .ok()
+                    .and_then(|c| c.number())
+                    .unwrap_or(0.0) as i32
+            };
+            (n("UseType"), n("TargetType"), n("AOE_Type"), n("ShowInTactics"))
+        })
+    }
+}
+
+/// The lists the screen is offered, for a creature of the party (the engine's builders, the module's head says which).
+pub struct Lists<'a> {
+    pub install: &'a daolib_sys::Index,
+    pub tables: &'a Tables,
+    pub members: &'a [Member],
+    /// The party's pool, with names.
+    pub pool: &'a [(u32, String)],
+    pub hero: u32,
+}
+
+impl Lists<'_> {
+    /// The creatures the per-follower rows are made for: the party's list at +0x244 (counted by 0x0062F9B0), the pool,
+    /// every follower hired (seen in play: the game offers them all, in camp too, where the party is the hero alone).
+    fn party(&self) -> impl Iterator<Item = u32> + '_ {
+        self.pool.iter().map(|(id, _)| *id)
+    }
+
+    fn abilities_of(&self, creature: u32) -> Vec<i32> {
+        // The creature's three ability lists (0x007199D0 for 1, 2 and 3) in turn; Paragon keeps one set, taken in id
+        // order (inferred: the lists' own order is not kept).
+        let mut a: Vec<i32> = self
+            .members
+            .iter()
+            .find(|m| m.id == creature)
+            .map(|m| m.abilities.iter().copied().collect())
+            .unwrap_or_default();
+        a.sort_unstable();
+        a
+    }
+
+    /// 0x007B0A80: each target type the follower AI may use (140 FollowerAI) that has an action (0x007AFE80 with no base
+    /// condition); a per-follower one once for each member of the party but the hero and the creature, with its id, the
+    /// others with -1. The hero is not offered the Hero target (5).
+    pub fn targets(&self, creature: u32) -> (Vec<i32>, Vec<i32>) {
+        let (mut types, mut ids) = (Vec::new(), Vec::new());
+        for r in &self.tables.targets {
+            if r.follower_ai == 0 {
+                continue;
+            }
+            if !r.per_follower {
+                if (creature != self.hero || r.id != 5) && !self.actions(creature, r.id, 0).is_empty() {
+                    types.push(r.id);
+                    ids.push(-1);
+                }
+            } else {
+                for m in self.party() {
+                    if m != self.hero && m != creature && !self.actions(creature, r.id, 0).is_empty() {
+                        types.push(r.id);
+                        ids.push(m as i32);
+                    }
+                }
+            }
+        }
+        (types, ids)
+    }
+
+    /// 0x007AF570: each base condition (139) the follower AI may use, valid for the target's type (ValidForTarget & 140
+    /// Type) and with at least one condition (0x007AEB50).
+    pub fn base_conditions(&self, target: i32) -> Vec<i32> {
+        let mask = self.tables.target_type(target);
+        if mask == 0 {
+            return Vec::new();
+        }
+        self.tables
+            .bases
+            .iter()
+            .filter(|r| r.follower_ai != 0 && r.mask & mask != 0 && !self.conditions(r.id, target).0.is_empty())
+            .map(|r| r.id)
+            .collect()
+    }
+
+    /// 0x007AEB50: each condition (137) of the base the follower AI may use, on Self only those ShowOnSelf is 1 of; a
+    /// per-follower one once for each member of the party but the hero, with its id, the others with -1.
+    pub fn conditions(&self, base: i32, target: i32) -> (Vec<i32>, Vec<i32>) {
+        let (mut list, mut ids) = (Vec::new(), Vec::new());
+        for r in &self.tables.conditions {
+            if r.follower_ai == 0 || r.base != base || (target == 1 && !r.show_on_self) {
+                continue;
+            }
+            if !r.per_follower {
+                list.push(r.id);
+                ids.push(-1);
+            } else {
+                for m in self.party().filter(|m| *m != self.hero) {
+                    list.push(r.id);
+                    ids.push(m as i32);
+                }
+            }
+        }
+        (list, ids)
+    }
+
+    /// 0x007AFE80: each command type (141) the follower AI may use, valid for the target's type; one that uses something
+    /// only if there is something: UseType 4 an ability (0x007AED50) or with UseItem an item (0x007AF6C0), 2 a mode
+    /// (0x007AEF50); any other UseType but 0 never.
+    pub fn actions(&self, creature: u32, target: i32, base: i32) -> Vec<i32> {
+        let mask = self.tables.target_type(target);
+        if mask == 0 {
+            return Vec::new();
+        }
+        self.tables
+            .commands
+            .iter()
+            .filter(|r| r.follower_ai != 0 && r.mask & mask != 0)
+            .filter(|r| match r.use_type {
+                0 => true,
+                4 if r.use_item => !self.items(target).is_empty(),
+                4 => !self.abilities(creature, target, base).is_empty(),
+                2 => !self.modal_abilities(creature).is_empty(),
+                _ => false,
+            })
+            .map(|r| r.id)
+            .collect()
+    }
+
+    /// 0x007AED50: the creature's abilities whose UseType is 4 and ShowInTactics is set; with a base condition whose
+    /// FilterAOE is set, only those with an AOE_Type. (The exe's target test, 0x007AEEBD, tests the target type's mask,
+    /// 1, 2 or 4, against 7, which every target passes, so an ability's TargetType is not compared: read so in the
+    /// disassembly, to be checked against the game's lists.)
+    pub fn abilities(&self, creature: u32, _target: i32, base: i32) -> Vec<i32> {
+        let filter = base != 0
+            && self
+                .tables
+                .bases
+                .iter()
+                .find(|r| r.id == base)
+                .is_some_and(|r| r.filter_aoe != 0);
+        self.abilities_of(creature)
+            .into_iter()
+            .filter(|&a| {
+                let (use_type, _, aoe, show) = self.tables.ability(self.install, a);
+                use_type == 4 && show != 0 && (!filter || aoe != 0)
+            })
+            .collect()
+    }
+
+    /// 0x007AEF50: the creature's abilities whose UseType is 2 (a mode) and ShowInTactics is set.
+    pub fn modal_abilities(&self, creature: u32) -> Vec<i32> {
+        self.abilities_of(creature)
+            .into_iter()
+            .filter(|&a| {
+                let (use_type, _, _, show) = self.tables.ability(self.install, a);
+                use_type == 2 && show != 0
+            })
+            .collect()
+    }
+
+    /// 0x007AF6C0: the party's items whose ability fits the target's mask and shows in tactics. Not done: none.
+    pub fn items(&self, _target: i32) -> Vec<i32> {
+        Vec::new()
+    }
+
+    /// `ForScript_SetTacticEntry` (0x007B0040), as ValidateAction asks it: the command is among the actions; else Use
+    /// Ability (4) with its ability among the abilities, or Use Item (7) with an item among the items.
+    pub fn valid(&self, creature: u32, t: &Tactic, item: i32) -> bool {
+        let base = self
+            .tables
+            .conditions
+            .iter()
+            .find(|r| r.id == t.condition)
+            .map_or(0, |r| r.base);
+        if self.actions(creature, t.target_type, base).contains(&t.command) {
+            return true;
+        }
+        match t.command {
+            4 => self.abilities(creature, t.target_type, base).contains(&t.param),
+            7 if item != -1 => self.items(t.target_type).contains(&item),
+            _ => false,
+        }
+    }
+}
+
+/// The value of a list token as the movie observes it (`GUI.SelectedChar.Tactics.TacticsList`): its rows in one string,
+/// so a change of any row or of the creature tells the observer (inferred: the engine's list attribute's value was not
+/// read; the movie's observer only rebuilds the list).
+fn digest(id: u32, t: &TacticsData) -> String {
+    let mut s = format!("{id}:{}", t.entries.len());
+    for e in &t.entries {
+        s += &format!(
+            ";{}{},{},{},{},{:?},{:?}",
+            u8::from(e.enabled),
+            e.target_type,
+            e.condition,
+            e.command,
+            e.param,
+            e.target_object,
+            e.condition_object
+        );
+    }
+    s
+}
+
+/// An object id as a row's TargetID or ConditionID gives it: -1 for none.
+fn object(o: Option<u32>) -> String {
+    o.map_or_else(|| "-1".into(), |o| o.to_string())
+}
+
+/// A path below `GUI.SelectedChar.Tactics`, for the creature `id`.
+pub fn get(id: u32, t: &TacticsData, rest: &[&str]) -> Option<String> {
+    Some(match rest {
+        [] => digest(id, t),
+        ["Enabled"] => u8::from(t.enabled).to_string(),
+        ["Dirty"] => u8::from(t.dirty).to_string(),
+        ["PresetType"] => t.preset_type.to_string(),
+        ["PresetIndex"] => t.preset_index.to_string(),
+        ["NumCustomSlots"] => t.custom.len().to_string(),
+        ["PresetIdList"] => t.presets.len().to_string(),
+        ["PresetIdList", n] => t.presets.get(n.parse::<usize>().ok()?)?.to_string(),
+        ["TacticsList"] => digest(id, t),
+        ["TacticsList", n, field] => {
+            let e = t.entries.get(n.parse::<usize>().ok()?)?;
+            match *field {
+                "Enabled" => u8::from(e.enabled).to_string(),
+                "Target" => e.target_type.to_string(),
+                "TargetID" => object(e.target_object),
+                "Condition" => e.condition.to_string(),
+                "ConditionID" => object(e.condition_object),
+                "Command" => e.command.to_string(),
+                "CommandParam" => e.param.to_string(),
+                // The item's object id: the rows keep its tag and template, not an object (not done).
+                "CommandItem" => String::new(),
+                "ItemName" | "ItemIcon" => String::new(),
+                _ => return None,
+            }
+        }
+        _ => return None,
+    })
+}
+
+/// How many members a list of the screen has (`GetNumMembers`), none for another path.
+pub fn count(t: Option<&TacticsData>, path: &str) -> Option<usize> {
+    let rest = path.strip_prefix(TOKEN)?.strip_prefix('.')?;
+    match rest {
+        "TacticsList" => Some(t.map_or(0, |t| t.entries.len())),
+        "PresetIdList" => Some(t.map_or(0, |t| t.presets.len())),
+        _ => None,
+    }
+}
+
+/// The movie's `SetValue` of a path below `GUI.SelectedChar.Tactics`: written into the rows at once, as the engine's
+/// SmartData attributes are (no engine code between, PARTY.md). True where the path was one of them.
+pub fn set(t: &mut TacticsData, rest: &[&str], value: &str) -> bool {
+    let int = || value.trim().parse::<f64>().map_or(0, |v| v as i32);
+    let id = || {
+        value
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|v| *v >= 0.0 && *v != f64::from(i32::MAX))
+            .map(|v| v as u32)
+    };
+    match rest {
+        ["Enabled"] => t.enabled = int() != 0,
+        ["TacticsList", n, field] => {
+            let Some(e) = n.parse::<usize>().ok().and_then(|n| t.entries.get_mut(n)) else {
+                return true;
+            };
+            match *field {
+                "Enabled" => e.enabled = int() != 0,
+                "Target" => e.target_type = int(),
+                "TargetID" => e.target_object = id(),
+                "Condition" => e.condition = int(),
+                "ConditionID" => e.condition_object = id(),
+                "Command" => e.command = int(),
+                "CommandParam" => e.param = int(),
+                // An item's object id, or "" for none: the rows keep a tag, which is not looked up (not done).
+                "CommandItem" => {}
+                _ => return false,
+            }
+        }
+        _ => return false,
+    }
+    true
+}
+
+/// The screen's messages that touch only the rows, taken as the movie sends them (it reads the rows straight after:
+/// ValidateAction's Command, LoadPreset's rows): `DirtyPreset`, `ValidateAction <row>`, `SavePreset <slot>`,
+/// `RefreshTacticsData`, and `LoadPreset <index> <type>` of types 0 and 1. True where it was one; `pending` is set where
+/// the rows changed. A predefined preset (type 2) and `SetBehaviour` need the world: `message`.
+pub fn hook_message(
+    tree: &mut Tree,
+    lists_tables: &Tables,
+    install: Option<&daolib_sys::Index>,
+    message: &str,
+) -> bool {
+    let Some(rest) = message.strip_prefix(TOKEN).and_then(|r| r.strip_prefix('.')) else {
+        return false;
+    };
+    let (name, args) = rest.split_once(' ').unwrap_or((rest, ""));
+    let n: Vec<i32> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();
+    let Some(at) = tree.members.get(tree.selected).map(|m| m.id) else {
+        return true;
+    };
+    match name {
+        // 0x007AD100.
+        "DirtyPreset" => {
+            if let Some(t) = tree.members[tree.selected].tactics.as_mut() {
+                t.dirty = true;
+            }
+        }
+        // 0x007AD170: the item refresh of every row; the rows keep no item object (not done).
+        "RefreshTacticsData" => return true,
+        // 0x007B0170: the row checked as SetTacticEntry would take it; refused, its command is cleared.
+        "ValidateAction" => {
+            let (Some(row), Some(install)) = (n.first().and_then(|r| usize::try_from(*r).ok()), install) else {
+                return true;
+            };
+            let Some(e) = tree.members[tree.selected]
+                .tactics
+                .as_ref()
+                .and_then(|t| t.entries.get(row))
+                .cloned()
+            else {
+                return true;
+            };
+            let lists = Lists {
+                install,
+                tables: lists_tables,
+                members: &tree.members,
+                pool: &tree.pool,
+                hero: tree.hero,
+            };
+            if !lists.valid(at, &e, -1) {
+                let e = &mut tree.members[tree.selected]
+                    .tactics
+                    .as_mut()
+                    .expect("read above")
+                    .entries[row];
+                e.command = 0;
+                e.param = 0;
+                e.item_tag.clear();
+                e.item_resref.clear();
+            }
+        }
+        // 0x007AE780: the rows copied into the custom slot, which becomes the preset.
+        "SavePreset" => {
+            let Some(slot) = n.first().and_then(|s| usize::try_from(*s).ok()) else {
+                return true;
+            };
+            let Some(t) = tree.members[tree.selected].tactics.as_mut() else {
+                return true;
+            };
+            if slot < t.custom.len() {
+                t.custom[slot] = t.entries.clone();
+                t.preset_index = slot as u8;
+                t.preset_type = 1;
+                t.dirty = false;
+            }
+        }
+        // 0x007AE4B0, types 0 and 1: Dirty 0; Off: disabled, no preset, every row reset (0x007ABEC0: enabled, the rest 0);
+        // custom: enabled, the rows the slot's.
+        "LoadPreset" if n.get(1).is_some_and(|ty| *ty != 2) => {
+            let (Some(&index), Some(&kind)) = (n.first(), n.get(1)) else {
+                return true;
+            };
+            let Some(t) = tree.members[tree.selected].tactics.as_mut() else {
+                return true;
+            };
+            t.dirty = false;
+            if kind == 0 {
+                t.enabled = false;
+                t.preset_index = 0;
+                t.preset_type = 0;
+                for e in &mut t.entries {
+                    *e = Tactic {
+                        enabled: true,
+                        ..Tactic::default()
+                    };
+                }
+            } else if let Some(rows) = usize::try_from(index).ok().and_then(|i| t.custom.get(i)).cloned() {
+                t.enabled = true;
+                // The slot's rows over the list's, which keeps its length (SetNumTactics resizes both).
+                for (i, e) in t.entries.iter_mut().enumerate() {
+                    *e = rows.get(i).cloned().unwrap_or_default();
+                }
+                t.preset_index = index as u8;
+                t.preset_type = 1;
+            }
+        }
+        _ => return false,
+    }
+    tree.tactics_written = Some(at);
+    true
+}
+
+/// The rows the interface changed put into the script world (the screen's writes are the creature's own attributes, so
+/// they are the world's at once; Paragon's tree is a copy, so they are put back before the world is read again).
+pub fn apply_pending(tree: &mut Tree, world: &mut paragon_script::World) {
+    let Some(id) = tree.tactics_written.take() else { return };
+    if let Some(t) = tree.members.iter().find(|m| m.id == id).and_then(|m| m.tactics.clone()) {
+        paragon_script::restore_tactics(world, id, t);
+    }
+}
+
+/// Each frame before the tree is made again: the screen's writes into the world.
+pub(crate) fn sync(
+    tree: bevy::prelude::Res<crate::gui::SharedTree>,
+    mut world: bevy::prelude::ResMut<crate::scripting::ScriptWorld>,
+) {
+    let mut t = tree.0.lock().unwrap();
+    if t.tactics_written.is_some() {
+        apply_pending(&mut t, &mut world.0);
+    }
+}
+
+/// The messages that need the world: `LoadPreset <index> 2` (a predefined preset: Enabled 1, Dirty 0, then
+/// SetTacticPresetID of PresetIdList[index], whose event 83 has the scripts fill the rows) and `SetBehaviour <b>`
+/// (property 18, PROPERTY_SIMPLE_AI_BEHAVIOR, set). True where it was one.
+pub(crate) fn message(
+    message: &str,
+    tree: &crate::gui::SharedTree,
+    world: &mut crate::scripting::ScriptWorld,
+    install: &daolib_sys::Index,
+    cache: &mut crate::scripting::ScriptCache,
+    talks: &crate::dialogue::Talks,
+) -> bool {
+    use paragon_script::{Host as _, Machine, Value};
+    let Some(rest) = message.strip_prefix(TOKEN).and_then(|r| r.strip_prefix('.')) else {
+        return false;
+    };
+    let (name, args) = rest.split_once(' ').unwrap_or((rest, ""));
+    let n: Vec<i32> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();
+    if !matches!(name, "LoadPreset" | "SetBehaviour") {
+        return false;
+    }
+    let who = {
+        let mut t = tree.0.lock().unwrap();
+        apply_pending(&mut t, &mut world.0);
+        t.members.get(t.selected).map(|m| m.id)
+    };
+    let Some(who) = who else { return true };
+    match name {
+        "LoadPreset" => {
+            let (Some(&index), Some(2)) = (n.first(), n.get(1).copied()) else {
+                return true;
+            };
+            let Some(mut t) = paragon_script::tactics_of(&world.0, who) else {
+                return true;
+            };
+            let Some(&preset) = usize::try_from(index).ok().and_then(|i| t.presets.get(i)) else {
+                return true;
+            };
+            t.dirty = false;
+            t.enabled = true;
+            paragon_script::restore_tactics(&mut world.0, who, t);
+            crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
+                let mut m = Machine::default();
+                m.push(Value::Int(preset));
+                m.push(Value::Object(who));
+                if let Err(e) = f.call(&mut m, 366, 2) {
+                    bevy::log::warn!("gui: tactics preset {preset}: {e}");
+                }
+            });
+            bevy::log::info!("gui: tactics of {who}: preset {preset} loaded");
+        }
+        _ => {
+            let Some(&behaviour) = n.first() else { return true };
+            crate::scripting::with_functions(world, install, cache, Some(talks), |f| {
+                let mut m = Machine::default();
+                m.push(Value::Int(1));
+                m.push(Value::Float(behaviour as f32));
+                m.push(Value::Int(18));
+                m.push(Value::Object(who));
+                if let Err(e) = f.call(&mut m, 740, 4) {
+                    bevy::log::warn!("gui: tactics behaviour {behaviour}: {e}");
+                }
+            });
+            bevy::log::info!("gui: tactics of {who}: behaviour {behaviour}");
+        }
+    }
+    true
+}
+
+/// A creature's name by its id (`GetObjectNameByID`, the per-follower targets' and conditions' names): one of the pool's,
+/// else blank (inferred: any object's name in the engine).
+pub fn name_of(pool: &[(u32, String)], id: i64) -> String {
+    pool.iter()
+        .find(|(m, _)| i64::from(*m) == id)
+        .map_or_else(String::new, |(_, name)| name.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn data() -> TacticsData {
+        TacticsData {
+            enabled: true,
+            preset_type: 1,
+            entries: vec![
+                Tactic {
+                    enabled: true,
+                    target_type: 3,
+                    condition: 5,
+                    command: 2,
+                    ..Tactic::default()
+                },
+                Tactic::default(),
+            ],
+            presets: vec![2001, 2004],
+            custom: vec![Vec::new(); 3],
+            ..TacticsData::default()
+        }
+    }
+
+    #[test]
+    fn the_movie_reads_and_writes_the_rows() {
+        let mut t = data();
+        assert_eq!(get(7, &t, &["TacticsList", "0", "Target"]).as_deref(), Some("3"));
+        assert_eq!(get(7, &t, &["TacticsList", "0", "TargetID"]).as_deref(), Some("-1"));
+        assert_eq!(get(7, &t, &["TacticsList", "1", "Enabled"]).as_deref(), Some("0"));
+        assert_eq!(get(7, &t, &["PresetIdList", "1"]).as_deref(), Some("2004"));
+        assert_eq!(get(7, &t, &["NumCustomSlots"]).as_deref(), Some("3"));
+        assert_eq!(get(7, &t, &["TacticsList", "2", "Target"]), None);
+        assert_eq!(count(Some(&t), "GUI.SelectedChar.Tactics.TacticsList"), Some(2));
+        assert_eq!(count(Some(&t), "GUI.SelectedChar.Tactics.PresetIdList"), Some(2));
+        assert_eq!(count(None, "GUI.SelectedChar.Tactics.TacticsList"), Some(0));
+        assert_eq!(count(Some(&t), "Party.Members"), None);
+        let before = get(7, &t, &["TacticsList"]);
+        assert!(set(&mut t, &["TacticsList", "1", "Condition"], "12"));
+        assert!(set(&mut t, &["TacticsList", "1", "TargetID"], "-1"));
+        assert!(set(&mut t, &["TacticsList", "1", "ConditionID"], "2147483647"));
+        assert!(set(&mut t, &["TacticsList", "1", "Enabled"], "1"));
+        assert!(set(&mut t, &["Enabled"], "0"));
+        assert!(!set(&mut t, &["Dirty"], "1"));
+        assert_eq!(t.entries[1].condition, 12);
+        assert!(t.entries[1].enabled && !t.enabled);
+        assert_eq!(t.entries[1].condition_object, None);
+        assert_ne!(get(7, &t, &["TacticsList"]), before);
+    }
+
+    #[test]
+    fn presets_save_and_load_and_a_dirty_mark() {
+        let mut tree = Tree {
+            members: vec![Member {
+                id: 7,
+                tactics: Some(data()),
+                ..Member::default()
+            }],
+            selected: 0,
+            ..Tree::default()
+        };
+        let tables = Tables::default();
+        let t = |tree: &Tree| tree.members[0].tactics.clone().unwrap();
+        for (m, check) in [
+            ("GUI.SelectedChar.Tactics.SavePreset 2", 0),
+            ("GUI.SelectedChar.Tactics.DirtyPreset", 1),
+            ("GUI.SelectedChar.Tactics.LoadPreset 0 0", 2),
+            ("GUI.SelectedChar.Tactics.LoadPreset 2 1", 3),
+        ] {
+            assert!(hook_message_rows(&mut tree, &tables, m));
+            assert_eq!(tree.tactics_written, Some(7));
+            tree.tactics_written = None;
+            let d = t(&tree);
+            match check {
+                0 => {
+                    assert_eq!(d.custom[2], d.entries);
+                    assert_eq!((d.preset_type, d.preset_index, d.dirty), (1, 2, false));
+                }
+                1 => assert!(d.dirty),
+                2 => {
+                    assert!(!d.enabled && !d.dirty && d.preset_type == 0);
+                    assert!(d.entries.iter().all(|e| e.enabled && e.command == 0));
+                }
+                _ => {
+                    assert!(d.enabled);
+                    assert_eq!(d.entries[0].command, 2);
+                }
+            }
+        }
+        assert!(!hook_message_rows(&mut tree, &tables, "GUI.SelectedChar.EquipItem 3"));
+    }
+
+    /// `hook_message` for the messages that read no table (ValidateAction's does, and is not tested here).
+    fn hook_message_rows(tree: &mut Tree, tables: &Tables, message: &str) -> bool {
+        hook_message(tree, tables, None, message)
+    }
+}

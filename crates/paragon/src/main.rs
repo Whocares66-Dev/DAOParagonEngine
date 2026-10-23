@@ -68,6 +68,8 @@ mod gui_stage;
 #[cfg(feature = "gui")]
 mod gui_store;
 #[cfg(feature = "gui")]
+mod gui_tactics;
+#[cfg(feature = "gui")]
 mod gui_tree;
 #[cfg(feature = "gui")]
 mod gui_tutorials;
@@ -477,6 +479,7 @@ fn main() -> AppExit {
                     "store",
                     "partypicker",
                     "chanters",
+                    "tactics",
                     "popuplayer",
                 ]
                 .map(str::to_owned)

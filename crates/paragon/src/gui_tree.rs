@@ -42,6 +42,8 @@ pub struct Member {
     /// `CurrentActionIcon`, `PendingAction`, `PendingActionIcon`), blank for none.
     pub action: (String, String),
     pub pending: (String, String),
+    /// Its tactics (`Tactics`, the tactics screen's), as the script world keeps them; none outside the party's pool.
+    pub tactics: Option<paragon_script::TacticsData>,
 }
 
 /// Which full-screen screen the engine has up (`GameModeGUI`'s full-screen id): the book's scenes.
@@ -66,6 +68,8 @@ pub enum Screen {
     PartyPicker,
     /// The Chanter's board (scene 0x16), which ShowChantersGUI opens (#153).
     Chanters,
+    /// The tactics screen (scene 0x17, the book's), the navbar's and the key's (gui_tactics.rs).
+    Tactics,
     /// The credits (scene 62, 0x3E), over the start menu (gui_credits.rs).
     Credits,
 }
@@ -87,6 +91,7 @@ impl Screen {
             "Store" => Self::Store,
             "PartyPicker" => Self::PartyPicker,
             "Chanters" => Self::Chanters,
+            "Tactics" => Self::Tactics,
             "Credits" => Self::Credits,
             _ => return None,
         })
@@ -108,6 +113,7 @@ impl Screen {
             Self::Store => "store",
             Self::PartyPicker => "partypicker",
             Self::Chanters => "chanters",
+            Self::Tactics => "tactics",
             Self::Credits => "credits",
         }
     }
@@ -128,6 +134,7 @@ impl Screen {
             Self::Store => "Store",
             Self::PartyPicker => "PartyPicker",
             Self::Chanters => "Chanters",
+            Self::Tactics => "Tactics",
             Self::Credits => "Credits",
         }
     }
@@ -143,6 +150,7 @@ impl Screen {
                 | Self::Map
                 | Self::WorldMap
                 | Self::Store
+                | Self::Tactics
         )
     }
 }
@@ -566,6 +574,10 @@ pub struct Tree {
     /// The engine's tutorial control as the popup layer reads it (gui_tutorials.rs).
     pub tutorials: crate::gui_tutorials::View,
     pub alerts: Vec<crate::gui_approval::AlertView>,
+    /// The creature whose tactics the interface has written since the world was last read (gui_tactics.rs).
+    pub tactics_written: Option<u32>,
+    /// The party's pool (the hero first, then every follower with a state) and their names.
+    pub pool: Vec<(u32, String)>,
 }
 
 /// An action's name in words (`ToggleFullPartySelect`: "Toggle Full Party Select").
@@ -1301,6 +1313,11 @@ impl Tree {
         if let Some(n) = crate::gui_chanters::count(self.chanters.as_ref(), path) {
             return n;
         }
+        if let Some(n) =
+            crate::gui_tactics::count(self.members.get(self.selected).and_then(|m| m.tactics.as_ref()), path)
+        {
+            return n;
+        }
         if let Some(n) = crate::gui_appearance::count(&self.appearance, path) {
             return n;
         }
@@ -1388,6 +1405,7 @@ impl Tree {
         match rest {
             [] | ["ID"] => Some(m.id.to_string()),
             ["Name"] => Some(m.name.clone()),
+            ["Tactics", rest @ ..] => crate::gui_tactics::get(m.id, m.tactics.as_ref()?, rest),
             ["Portrait"] => m.portrait.clone(),
             ["PortraitProperties", "PortraitTint"] => Some(m.portrait_tint.to_string()),
             ["UserSelected"] => Some(u8::from(self.selection.contains(&m.id)).to_string()),

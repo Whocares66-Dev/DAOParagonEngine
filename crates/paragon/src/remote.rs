@@ -66,6 +66,8 @@ impl Plugin for ParagonRemotePlugin {
             // #34: the party's selection, control, hold and follow, and the player's move order.
             .with_method_main("paragon/party", party)
             .with_method_main("paragon/follower", follower)
+            // The tactics screen's rows as the script world keeps them (paragon_script::tactics_of), for a test.
+            .with_method_main("paragon/tactics", tactics)
             // Issue #20: a saved game of the original loaded: character, kind and number as the game lists them.
             .with_method_main("paragon/load", load)
             .with_method_main("paragon/save", save)
@@ -747,6 +749,36 @@ fn follower(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let state = param(&params, "state").and_then(Value::as_i64).unwrap_or(1) as i32;
     paragon_script::set_follower_state(&mut world.resource_mut::<ScriptWorld>().0, id, state);
     Ok(json!({ "object": id, "state": state }))
+}
+
+/// A party member's tactics (`tag` or `id`) as the script world keeps them, the store its GetTactic* read: the switch,
+/// the preset and each row (counted from 1, as the scripts count them).
+fn tactics(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let id = match (
+        param(&params, "id").and_then(Value::as_u64),
+        param(&params, "tag").and_then(Value::as_str),
+    ) {
+        (Some(id), _) => id as u32,
+        (None, Some(tag)) => object_of(world, tag)?,
+        (None, None) => return Err(bad("tactics wants a tag or an id")),
+    };
+    let Some(t) = paragon_script::tactics_of(&world.resource::<ScriptWorld>().0, id) else {
+        return Ok(json!({ "object": id, "tactics": null }));
+    };
+    let rows: Vec<Value> = t
+        .entries
+        .iter()
+        .enumerate()
+        .map(|(i, e)| {
+            json!({ "index": i + 1, "enabled": e.enabled, "target": e.target_type, "condition": e.condition,
+                "command": e.command, "param": e.param, "targetObject": e.target_object,
+                "conditionObject": e.condition_object, "itemTag": e.item_tag })
+        })
+        .collect();
+    Ok(
+        json!({ "object": id, "enabled": t.enabled, "dirty": t.dirty, "presetType": t.preset_type,
+        "presetIndex": t.preset_index, "presets": t.presets, "rows": rows }),
+    )
 }
 
 /// Gives the item `item` (an id from the party's backpack) to the follower `tag` (or `id`), as the gift screen does
