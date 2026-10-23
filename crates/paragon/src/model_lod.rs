@@ -17,11 +17,15 @@
 //! Here every level's files are spawned with the creature (level.rs `spawn_creature`) and the meshes of the level
 //! drawn shown, the others hidden, rather than the model loaded again.
 //!
+//! - **A head's parts** change level with the body (AnimBaseHead, the same slot): a face's and a hair's `_2` and `_3`
+//!   files, whose Face.mat and HairAlpha.mat LOD2 and LOD3 semantics are Char2.vsh with Face2.psh and Hair2.vsh with
+//!   Hair2.psh (shaders/dao_character.wesl). A morph is put on a lower head by node name: its material parameters at
+//!   every level, its vertices only where their count is the mesh's (0x005696E0, 0x0057D430; level.rs
+//!   `spawn_creature`), so a head further off has its base model's shape. The eyes and lashes have no lower files
+//!   (hf_uem_basa, hf_ulm_basa) and are drawn at level 0 throughout, as `lod_file` falls back.
+//!
 //! Not read: who else sets holder +0x15C (the portrait's clone sets 14, levels 1 to 3 unavailable: DAOLib dev/GUI.md;
-//! a creature in the world is taken to have none, inferred). Not ported: a head further off, which the game draws with
-//! its parts' level 2 and 3 models by Char2.vsh with Face2.psh and Hair2.vsh with Hair2.psh (seen in Eluvian's frame
-//! capture in the camp, 2026-10-23: Morrigan at 11.6 m, her robe pf_rob_mora_0dl2 by Ch2, her head of 1025 triangles
-//! by Face2.psh); here a head is drawn at level 0 at every distance (level.rs `lod_drawable`).
+//! a creature in the world is taken to have none, inferred).
 
 use crate::scripting::{ScriptObject, ScriptWorld};
 use bevy::prelude::*;
@@ -41,9 +45,6 @@ impl Plugin for ModelLodPlugin {
 pub const fn level_bit(lod: usize) -> u8 {
     1 << lod
 }
-
-/// A mesh drawn at every level (a head's part).
-pub const ALL: u8 = 0b1111;
 
 /// A creature's meshes, each with the levels of detail it is drawn at, and the level drawn now.
 #[derive(Component)]

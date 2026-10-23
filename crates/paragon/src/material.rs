@@ -718,8 +718,8 @@ pub struct DaoCharacterParams {
     pub light_color: [Vec4; 4],
     /// x: 0 Ch1ArmTnt, 1 Ch1NoTnt, 2 a colour baked and lit as Ch1NoTnt; 3 HairAlpha's hair cards (Hair0.psh); 4
     /// Face.mat's skin, its colour baked and lit by Face0.psh; 5 Ch1 (LerpedTint), its four mask channels lerping to
-    /// their tints; 6 Eye.mat's eyeball (Eye0.psh); 7 Eye.mat's lashes (Eyelash0.psh). y 1 where cut out below half
-    /// the texture's alpha.
+    /// their tints; 6 Eye.mat's eyeball (Eye0.psh); 7 Eye.mat's lashes (Eyelash0.psh); 8 HairAlpha.mat's lower hair
+    /// (Hair2.psh). y 1 where cut out below half the texture's alpha.
     pub variant: Vec4,
     pub irradiance: [Vec4; 12],
     /// mml_vTintMaskColours: the opacities, then a diffuse and a specular colour per mask channel.
@@ -755,8 +755,8 @@ pub struct DaoCharacterParams {
     /// mml_fAgeBlendWeight[3] to [5] (variant 4): the age normal map's weight, [3] and [4] against the two emotion
     /// masks and [5].w everywhere.
     pub age_normal: [Vec4; 3],
-    /// x 1 for the Ch2 family (Char2.vsh with a Ch2 pixel shader, Character.mat's L2 and L3 semantics): lit by the
-    /// vertex's normal, no normal map.
+    /// x 1 for the Ch2 family (Char2.vsh with a Ch2 pixel shader, Character.mat's L2 and L3 semantics) and for Face2.psh
+    /// (Face.mat's LOD2 and LOD3, variant 4): lit by the vertex's normal, no normal map.
     pub family: Vec4,
 }
 
@@ -951,6 +951,10 @@ impl From<&DaoCharacter> for DaoCharacterKey {
 /// [`DaoCharacterParams::variant`]'s x for Eye.mat's eyeball (Eye0.psh) and its lashes (Eyelash0.psh).
 pub const EYE_VARIANT: u8 = 6;
 pub const EYELASH_VARIANT: u8 = 7;
+
+/// [`DaoCharacterParams::variant`]'s x for HairAlpha.mat's LOD2 and LOD3 semantics (Hair2.vsh with Hair2.psh,
+/// Character.sta: opaque), a head's lower hair (model_lod.rs).
+pub const HAIR2_VARIANT: u8 = 8;
 
 /// Which of the game's character shaders draws a pixel shader (in lower case): 0 Ch1ArmTnt,
 /// 1 Ch1NoTnt, 5 Ch1 (LerpedTint: helmets, weapons), each also as its Ch1Alph twin, which differs only in taking the decal's alpha

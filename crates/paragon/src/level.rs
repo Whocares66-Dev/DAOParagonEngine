@@ -599,11 +599,13 @@ impl Loader<'_> {
         object
     }
 
-    /// Whether a material object is drawn by Char2.vsh, which skins by two bones (`two_bone`).
+    /// Whether a material object is drawn by Char2.vsh or Hair2.vsh, which skin by two bones (`two_bone`; hair2.vsh.asm
+    /// lines 46-59 skin as char2.vsh.asm's 48-61 do).
     fn skins_two_bones(&mut self, name: &str) -> bool {
         let lower = name.to_ascii_lowercase();
         let key = lower.strip_suffix(".mao").unwrap_or(&lower).to_owned();
-        self.object(&key).is_some_and(|o| o.vertex_shader == "char2.vsh")
+        self.object(&key)
+            .is_some_and(|o| matches!(o.vertex_shader.as_str(), "char2.vsh" | "hair2.vsh"))
     }
 
     /// A skinned mesh as Char2.vsh skins it: each vertex by its first two bones, their weights over their sum (the
@@ -1243,8 +1245,12 @@ impl Loader<'_> {
             .and_then(|t| self.image(t, false))
             .unwrap_or_else(|| self.defaults.flat_normal.clone());
         let mut params = self.character_params(&object, lighting);
-        // Face.mat's skin is drawn by Face0.psh's lighting (variant 4); the rest as a figure.
+        // Face.mat's skin is drawn by Face0.psh's lighting (variant 4), and a lower head's by Face2.psh's, which is
+        // Face0's with the vertex's normal (`family.x` 1: shaders/dao_character.wesl); the rest as a figure.
         params.variant.x = if object.definition == "face.mat" { 4.0 } else { 2.0 };
+        if object.pixel_shader == "face2.psh" {
+            params.family.x = 1.0;
+        }
         if let Some(scatter) = object.parameters.get("g_vscatterdata").and_then(|v| vector(v)) {
             params.scatter = scatter;
         }
@@ -1320,6 +1326,11 @@ impl Loader<'_> {
             params.variant.x = 3.0;
             params.variant.y = 0.0;
             alpha_mode = AlphaMode::Mask(0.4);
+            if object.pixel_shader == "hair2.psh" {
+                // HairAlpha.mat's LOD2 and LOD3: Hair2.psh in one pass by Character.sta, opaque and untested.
+                params.variant.x = f32::from(crate::material::HAIR2_VARIANT);
+                alpha_mode = AlphaMode::Opaque;
+            }
             params.tint_mask = look.tint;
             if let Some(hair) = object.parameters.get("mml_vhairparameters").and_then(|v| vector(v)) {
                 params.hair = hair;
@@ -2666,6 +2677,9 @@ struct Assembly {
     /// The mesh nodes drawn so far (those shown: not a neck's stump), for the level of detail's choice of which are
     /// (model_lod.rs).
     meshes: Vec<Entity>,
+    /// Whether the model being spawned is a head part's lower level (model_lod.rs), whose face bones are the level 0
+    /// head's (`face_bones`), so that the face's animation moves them alike.
+    lower_head: bool,
 }
 
 /// A model's node tree spawned under `parent`, skinned where its mesh nodes use bones: each such
@@ -2728,6 +2742,13 @@ fn spawn_model_tree(
             ..local
         };
         rest.push(node.parent.map_or(Mat4::IDENTITY, |p| rest[p]) * bound.to_matrix());
+        if assembly.lower_head
+            && node.bone.is_some()
+            && let Some(&shared) = assembly.face_bones.get(&key)
+        {
+            entities.push(shared);
+            continue;
+        }
         if !skeleton
             && node.bone.is_some()
             && let Some(&shared) = assembly.bones.get(&key)
@@ -2862,8 +2883,14 @@ fn spawn_model_tree(
             tinted.params.tint_mask = tint;
             materials.vanilla = Vanilla::Character(loader.characters.add(tinted));
         }
+        // Face0.psh's self-shadow about the head bone; Face2.psh (`family.x` 1) has none.
         let face_head = match &materials.vanilla {
-            Vanilla::Character(h) if loader.characters.get(h).is_some_and(|m| m.params.variant.x == 4.0) => {
+            Vanilla::Character(h)
+                if loader
+                    .characters
+                    .get(h)
+                    .is_some_and(|m| m.params.variant.x == 4.0 && m.params.family.x == 0.0) =>
+            {
                 assembly.bones.get("head").map(|&head| crate::material::FaceHead {
                     head,
                     material: h.clone(),
@@ -2900,8 +2927,8 @@ fn spawn_model_tree(
 }
 
 /// Whether a part's file at a level of detail can be drawn as the game draws it: each of its meshes' materials drawn by
-/// a family the vanilla path has. A head's at levels 2 and 3 (Face2.psh, Hair2.psh) is not ported yet: such a part is
-/// drawn with its level 0 file at every distance.
+/// a family the vanilla path has (the Ch2 family, Face2.psh, Hair2.psh); a part with one that is not is drawn with its
+/// level 0 file at every distance.
 fn lod_drawable(loader: &mut Loader, file: &str) -> bool {
     let Some(model) = loader.model(file) else {
         return false;
@@ -2912,6 +2939,7 @@ fn lod_drawable(loader: &mut Loader, file: &str) -> bool {
         loader.object(&key).is_none_or(|o| {
             !matches!(o.vertex_shader.as_str(), "char2.vsh" | "hair2.vsh")
                 || crate::material::character_variant(&o.pixel_shader).is_some()
+                || matches!(o.pixel_shader.as_str(), "face2.psh" | "hair2.psh")
         })
     })
 }
@@ -4106,13 +4134,15 @@ fn spawn_creature(
             i == 0,
         );
         let meshes = std::mem::take(&mut assembly.meshes);
-        if i >= body {
-            // The head's parts at every distance: what the engine draws for a morphed head further off is not read.
-            lods.extend(meshes.into_iter().map(|m| (m, crate::model_lod::ALL)));
-            continue;
-        }
         // The part's files at levels 2 and 3, each spawned as a part over the skeleton's bones, its meshes drawn at
-        // the levels it serves.
+        // the levels it serves. A head part's lower files take the morph as its level 0 file does, by mesh node name
+        // (`Assembly::parameters`, `places`): in the engine a morph node's material parameters are set on the node at
+        // every level (0x005696E0, from ObjectNodeMesh's slot 20, 0x0055B540), but its vertices only where their count
+        // is the mesh's (0x0057D430: the node's count against the chunk's +0x4C), which a lower head's never is
+        // (Morrigan's FaceM1: 2280 in hf_genfl_morrigan.mor, 594 in hf_uhm_basa_2), so a head further off has its
+        // model's own shape and the morph's textures, tints and bone offsets. The lower file's face bones are the
+        // level 0 head's: the engine loads the lower head anew with its own rest, taken here to be the level 0 head's
+        // (inferred, #169).
         let mut files = vec![(model.clone(), meshes)];
         for lod in [2, 3] {
             let file = crate::character::lod_file(install, model, lod);
@@ -4125,6 +4155,7 @@ fn spawn_creature(
                 }
             }
             assembly.head_part = false;
+            assembly.lower_head = i >= body;
             drawn += spawn_model_tree(
                 loader,
                 commands,
@@ -4136,6 +4167,7 @@ fn spawn_creature(
                 &mut assembly,
                 false,
             );
+            assembly.lower_head = false;
             files.push((file, std::mem::take(&mut assembly.meshes)));
         }
         lods.extend(lod_masks(install, model, files));

@@ -32,7 +32,18 @@
 // `nrm` of the vertex's normal in their place, every other line the same.
 //
 // Hair (variant 3), the face (variant 4, Face0.psh: face_light below), the eyeball (variant 6, Eye0.psh: `eye`)
-// and the lashes (variant 7, Eyelash0.psh: `eyelash`) have their own. A figure's flat ambient colour
+// and the lashes (variant 7, Eyelash0.psh: `eyelash`) have their own, and so do a head's lower models (model_lod.rs):
+// Face.mat's LOD2 and LOD3 semantics, Char2.vsh with Face2.psh (variant 4 with `family.x` 1: face2.psh.asm against
+// face0.psh.asm, read 2026-10-23), and HairAlpha.mat's, Hair2.vsh with Hair2.psh (variant 8, `hair2`).
+//
+// Face2.psh is Face0.psh with the four normal maps' lines out (the face's, the age's, the emotions' and the brow and
+// stubble's: no s2, s4, s9 or s12), the vertex's normal in their place, used as it comes (Char2.vsh's TEXCOORD1, no
+// `nrm` in the pixel shader); no self-shadow about the head bone (Face1.vsh's TEXCOORD.z is not there: the shadow is
+// 1); and the rim's view factor from Char2.vsh's TEXCOORD0.w, which is 0 (`mul o3, c233.yyzz, v2.xyxx`), so
+// max(0, 0.01) x sat(1.5 - distance): both what `face_lit` does with no head bone given. The colour (the diffuse lerped
+// to the age's, the skin, tattoo, facial hair and tint) is Face0's line for line, the brow and stubble texture read
+// at its own mip (`texld`, not `texldb` at -1); the highlight, the gore, the remote material, the tint's divide and
+// the fog are Face0's. A figure's flat ambient colour
 // (g_vLightParams[4]) is 0 in the game's draws (elgara-agent's capture on the character-creation stage,
 // 2026-10-19); only the probe lights it.
 //
@@ -383,8 +394,51 @@ fn eyelash(in: VertexOutput) -> vec4<f32> {
     return vec4<f32>(remote(decal.rgb * probe_ambient(geometric), geometric, v), alpha);
 }
 
+// HairAlpha.mat's LOD2 and LOD3 semantics (variant 8): Hair2.vsh with Hair2.psh (hair2.vsh.asm, hair2.psh.asm, read
+// 2026-10-23), drawn in one pass by Character.sta (opaque: no blending, no alpha test, depth written; "the low-LOD hair
+// only renders the opaque bits", the .mat says), where Hair0's are four. No highlight: the three point lights ([0]/[1],
+// [5]/[6], [7]/[8]; no effect's light), each cos^2 of a quarter turn over its reach by max(N.L x 0.75 + 0.25, 0), and
+// the sun the same with no fall-off, plus Hair2.vsh's COLOR (the probe's irradiance and g_vLightParams[4], no rim
+// raise), times the colour Hair0 takes: C2 x green + C4 x noise + C6 x (1 - green) of the packed texture and the tint
+// noise at the coordinates times mml_vHairParameters.w. Then the remote material, the tint's divide and the fog; the
+// alpha (the packed texture's blue times mml_fOpacityMultiplier) is written and not used.
+fn hair2(in: VertexOutput) -> vec4<f32> {
+    let p = in.world_position.xyz;
+    let to_eye = view.world_position - p;
+    let v = normalize(to_eye);
+    let n = normalize(in.world_normal);
+    let packed = textureSample(decal_texture, decal_sampler, in.uv);
+    var lit = vec3<f32>(0.0);
+    let count = min(u32(material.misc.z), 3u);
+    for (var i = 0u; i < count; i++) {
+        let to_light = material.light_position_reach[i].xyz - p;
+        let d = max(length(to_light), 0.001);
+        let f = cos(saturate(d / material.light_position_reach[i].w) * PI * 0.5);
+        lit += f * f * max(dot(n, to_light / d) * 0.75 + 0.25, 0.0) * material.light_color[i].rgb;
+    }
+    if (material.sun_direction.w > 0.0) {
+        lit += max(dot(n, -material.sun_direction.xyz) * 0.75 + 0.25, 0.0) * material.sun_color.rgb;
+    }
+    let tm = material.tint_mask;
+    let noise = textureSample(noise_texture, noise_sampler, in.uv * material.hair.w).r;
+    let green = packed.g;
+    let colour_of = tm[2].rgb * green + tm[4].rgb * noise + tm[6].rgb * (1.0 - green);
+    var colour = colour_of * (lit + probe_ambient(n));
+    colour = saturate(colour / (vec3<f32>(1.0) - material.tint.rgb)) * (1.0 - material.tint.a);
+    colour = remote(colour, n, v);
+    if (material.fog.y > 0.0) {
+        let d2 = dot(to_eye, to_eye);
+        let kept = max(min(exp(-d2 * material.fog_colour.w), 1.0), material.fog.x);
+        colour = material.fog_colour.rgb + kept * (colour - material.fog_colour.rgb);
+    }
+    return vec4<f32>(colour, packed.b * material.misc.x);
+}
+
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
+    if (material.variant.x > 7.5) {
+        return hair2(in);
+    }
     if (material.variant.x > 5.5 && material.variant.x < 6.5) {
         return eye(in);
     }
@@ -435,8 +489,10 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let nx = raw.x * 2.0 - 1.0;
     let ny = raw.y * 2.0 - 1.0;
     let nz = sqrt(max(1.0 - nx * nx - ny * ny, 0.0));
-    // Ch2 (ch2armtnt.psh.asm line 69, `nrm r1.xyz, v2`): the vertex's normal.
-    let n = select(normalize(nz * geometric + nx * t + ny * b), geometric, material.family.x > 0.5);
+    // Ch2 (ch2armtnt.psh.asm line 69, `nrm r1.xyz, v2`): the vertex's normal. Face2 (face2.psh.asm: `dp3 r2.w, v2, r5`)
+    // takes it as it was interpolated.
+    let lower = select(geometric, in.world_normal, face);
+    let n = select(normalize(nz * geometric + nx * t + ny * b), lower, material.family.x > 0.5);
 
     let mask = textureSample(specular_texture, specular_sampler, in.uv);
     let exponent = mask.a * 255.0 + 1.0;
