@@ -479,11 +479,48 @@ impl EffectLibrary {
         if !emitter.mesh_particle_model.is_empty() {
             return None;
         }
-        let object = emitter.material.to_ascii_lowercase();
-        let key = format!(
-            "{object}/{}x{}/{tint:?}",
-            emitter.flipbook_columns, emitter.flipbook_rows
-        );
+        self.material_object(
+            install,
+            definitions,
+            assets,
+            look,
+            &emitter.material,
+            (emitter.flipbook_columns, emitter.flipbook_rows),
+            tint,
+        )
+    }
+
+    /// A weapon trail's material (trails.rs): its node's material object, drawn by its first pass, of the sprite
+    /// families (Weapontrail.mat's Pass 0: VFX0.vsh and VFX0.psh under DAEmtNorm2SC.sta, SRCALPHA and INVSRCALPHA);
+    /// none where that pass is not one of them.
+    pub(crate) fn trail_material(
+        &mut self,
+        install: &daolib_sys::Index,
+        definitions: &daolib_sys::Materials,
+        assets: &mut VfxAssets,
+        look: &AreaLook,
+        object: &str,
+    ) -> Option<Handle<DaoVfx>> {
+        match self.material_object(install, definitions, assets, look, object, (1, 1), None)? {
+            VfxMaterial::Sprite(handle) => Some(handle),
+            VfxMaterial::Distortion(_) => None,
+        }
+    }
+
+    /// A material object's material, for a sheet of `columns` by `rows` frames (an emitter's; a trail's is 1 by 1).
+    #[allow(clippy::too_many_arguments)]
+    fn material_object(
+        &mut self,
+        install: &daolib_sys::Index,
+        definitions: &daolib_sys::Materials,
+        assets: &mut VfxAssets,
+        look: &AreaLook,
+        object: &str,
+        (flipbook_columns, flipbook_rows): (u32, u32),
+        tint: Option<Vec4>,
+    ) -> Option<VfxMaterial> {
+        let object = object.to_ascii_lowercase();
+        let key = format!("{object}/{flipbook_columns}x{flipbook_rows}/{tint:?}");
         if let Some(found) = self.materials.get(&key) {
             return found.clone();
         }
@@ -516,10 +553,7 @@ impl EffectLibrary {
                     .find(|t| t.slot.eq_ignore_ascii_case(slot))
                     .map(|t| t.resource)
             };
-            let (columns, rows) = (
-                emitter.flipbook_columns.max(1) as f32,
-                emitter.flipbook_rows.max(1) as f32,
-            );
+            let (columns, rows) = (flipbook_columns.max(1) as f32, flipbook_rows.max(1) as f32);
             if pixel == "distortiongeom.psh" {
                 // DADistortionMask.mat's Particle (DistortionVFX.vsh) and Particle_CS
                 // (DistortionVFX_CS.vsh).
@@ -962,11 +996,11 @@ fn bind_shapes(
 }
 
 #[derive(bevy::ecs::system::SystemParam)]
-struct VfxAssets<'w> {
+pub(crate) struct VfxAssets<'w> {
     materials: ResMut<'w, Assets<DaoVfx>>,
     distortions: ResMut<'w, Assets<DaoDistortion>>,
     images: ResMut<'w, Assets<Image>>,
-    meshes: ResMut<'w, Assets<Mesh>>,
+    pub(crate) meshes: ResMut<'w, Assets<Mesh>>,
 }
 
 /// A new area's fog in every VFX material read.

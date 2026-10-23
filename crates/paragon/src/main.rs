@@ -94,6 +94,7 @@ mod soundbank;
 #[cfg_attr(not(feature = "gui"), allow(dead_code, unused_imports))]
 mod store;
 mod tilt;
+mod trails;
 mod transition;
 mod trees;
 mod vfx;
@@ -374,6 +375,7 @@ fn main() -> AppExit {
         vfx::VfxPlugin,
         arrows::ArrowsPlugin,
     ))
+    .add_plugins(trails::TrailsPlugin)
     .insert_resource(grade::AreaGradeSetting(area_grade))
     .insert_resource(Install(index))
     .insert_resource(level::WarmUp(std::sync::Mutex::new(Some(warm))))

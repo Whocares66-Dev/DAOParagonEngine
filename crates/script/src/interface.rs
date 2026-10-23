@@ -236,7 +236,6 @@ const NOTHING_YET: &[(u16, u8)] = &[
     (390, 0), // PreloadCharGen: no character generation yet
     (320, 2), // CharGen_ClearAbilityList: done in interface_function
     (846, 1), // CloseQuestGroup: no journal yet
-    (185, 2), // EnableWeaponTrail: no trails yet
     (843, 3), // BeginTrainingStep: no tutorial GUI
     (848, 2), // HighlightGuiElement
     (849, 1), // SetZoomLevel: the camera is Paragon's own
@@ -535,6 +534,16 @@ impl Functions<'_> {
             let type_of = |a: i32| data.and_then(|d| d.m2da_int(1, "AbilityType", a, ""));
             if let Some(c) = self.world.get_mut(o).filter(|c| c.kind == ObjectType::Creature) {
                 c.abilities.retain(|&a| !type_of(a).is_some_and(|t| types.contains(&t)));
+            }
+            return Ok(());
+        }
+        if command == 185 {
+            // EnableWeaponTrail (0x006A01B0): the flag kept on a creature with a model; the host switches its weapons'
+            // trails by it.
+            let o = m.pop_object()?;
+            let on = m.pop_int()?;
+            if let Some(c) = self.world.get_mut(o).filter(|c| c.kind == ObjectType::Creature) {
+                c.creature.weapon_trail = on != 0;
             }
             return Ok(());
         }
@@ -994,7 +1003,7 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         479 => 3, // PlaySoundSet
         179 | 704 | 530 | 842 | 750 | 633 | 384 | 311 | 653 | 755 | 756 | 752 | 616 | 603 | 638 | 629 | 844 | 188
         | 828 | 310 | 650 | 618 | 831 => 1,
-        809 | 747 | 760 | 385 | 652 | 754 | 617 | 307 | 487 | 357 | 213 | 330 | 649 | 600 | 640 | 857 => 2,
+        185 | 809 | 747 | 760 | 385 | 652 | 754 | 617 | 307 | 487 | 357 | 213 | 330 | 649 | 600 | 640 | 857 => 2,
         770 | 753 | 651 | 654 | 696 => 3,
         748 => 4,
         744 | 323 => 5,

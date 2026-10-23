@@ -308,6 +308,9 @@ pub struct CreatureData {
     pub class_ranks: HashMap<i32, i32>,
     /// Its attack's record: the swing's results, times and damage effects (attack.rs).
     pub attack: crate::attack::AttackRecord,
+    /// Its weapons' trails as `EnableWeaponTrail` last set them (0x006A01B0 keeps the flag at +0xB6D and switches the
+    /// trails of its main and off hand weapons, 0x00A676F0); the host draws them (trails.rs).
+    pub weapon_trail: bool,
     /// The milliseconds counted toward its next regeneration step (properties.rs).
     pub regenerate_ms: f32,
     /// Its cast record, as `SetAbilityResult` last filled it.

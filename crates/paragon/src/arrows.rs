@@ -70,6 +70,7 @@ impl Plugin for ArrowsPlugin {
                 draw_arrows.after(crate::scripting::carry_out),
                 crate::level::draw_models.after(draw_arrows),
                 fade_arrows,
+                arrow_trails.after(crate::level::draw_models),
             ),
         );
     }
@@ -82,8 +83,7 @@ fn along(heading: Vec3) -> Quat {
 }
 
 /// What the launch starts on the model (0x007E80E0): its tree's anim 501, vfxduration, which plays its emitters and lights
-/// (vfx.rs's ModelEffect; a staff's bolt is emitters alone, an arrow has none). Its weapon trail (the arrow's
-/// `Cylinder01`, 0x007E7FC0) is not drawn: Paragon draws no weapon trails yet.
+/// (vfx.rs's ModelEffect; a staff's bolt is emitters alone, an arrow has none). Its weapon trail is [`arrow_trails`]'.
 fn launched(install: &daolib_sys::Index, row: i32) -> crate::vfx::ModelEffect {
     let model = install
         .worksheet_cell(PROJECTILES, row, "ModelName")
@@ -302,6 +302,19 @@ fn draw_arrows(
         } else {
             commands.entity(entity).despawn();
         }
+    }
+}
+
+/// An arrow's weapon trails (the arrow's `Cylinder01`; trails.rs): on from its load in the hand (0x007E6F70 calls
+/// 0x007E7FC0(1); the launch's call finds them on), off at its arrival (0x007E90B0 step 2, as the arrow has no attached
+/// effect) to fade out. Each frame, as the model's nodes are made after the arrow.
+fn arrow_trails(
+    arrows: Query<(Entity, &Drawn)>,
+    children: Query<&Children>,
+    mut trails: Query<&mut crate::trails::WeaponTrail>,
+) {
+    for (entity, d) in &arrows {
+        crate::trails::switch_model(entity, !d.landed, false, &children, &mut trails);
     }
 }
 
