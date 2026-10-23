@@ -37,6 +37,7 @@ impl Plugin for ParagonRemotePlugin {
             .with_method_main("paragon/creatures", creatures)
             .with_method_main("paragon/command", command)
             .with_method_main("paragon/event", event)
+            .with_method_main("paragon/run", run)
             .with_method_main("paragon/talk", talk)
             .with_method_main("paragon/dialogue", dialogue)
             .with_method_main("paragon/choose", choose)
@@ -1025,6 +1026,30 @@ fn levelup(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
 }
 
 /// Sends an object an event of a type (its ints and objects as given), delivered this frame.
+/// Runs a script of the install at once (`scripting::run_now`, as RunScript runs one), for a test of what a script command
+/// asks of the host: `{script, tag?}`, the caller the object of that tag (`#module` by default).
+fn run(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let name = param(&params, "script")
+        .and_then(Value::as_str)
+        .ok_or_else(|| bad("run wants a script"))?
+        .to_owned();
+    let caller = object_of(
+        world,
+        param(&params, "tag").and_then(Value::as_str).unwrap_or("#module"),
+    )?;
+    let install = world.resource::<crate::level::Install>().0.clone();
+    let result = world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {
+        world.resource_scope(|world, talks: Mut<Talks>| {
+            let mut script = world.resource_mut::<ScriptWorld>();
+            crate::scripting::run_now(&mut script, &install, &mut cache, Some(&talks), &name, caller)
+        })
+    });
+    match result {
+        Ok(value) => Ok(json!({ "script": name, "caller": caller, "result": value })),
+        Err(e) => Err(bad(e)),
+    }
+}
+
 fn event(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let tag = param(&params, "tag")
         .and_then(Value::as_str)

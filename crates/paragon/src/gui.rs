@@ -179,6 +179,7 @@ impl Plugin for GuiPlugin {
                     crate::gui_chanters::open,
                     crate::gui_party::open,
                     crate::gui_party::keys,
+                    crate::gui_party::hold,
                     crate::gui_death::tell,
                     actions,
                     appearance_head,
@@ -2937,7 +2938,8 @@ fn screen_pause(
 ) {
     let up = {
         let tree = tree.0.lock().unwrap();
-        tree.front_end == 2 && (tree.any_screen() || tree.container.is_some())
+        // The party picker is its own mode (12, gui_party.rs), not GameModeGUI.
+        tree.front_end == 2 && tree.screen != Screen::PartyPicker && (tree.any_screen() || tree.container.is_some())
     };
     if std::mem::replace(&mut *was_up, up) == up {
         if up && *ours && world.0.interface.game_mode != paragon_script::tutorials::GM_GUI {

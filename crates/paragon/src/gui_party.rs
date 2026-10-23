@@ -42,8 +42,6 @@ pub struct PickerView {
     pub over: Option<(u32, String, String)>,
     /// Each follower's name, tag, portrait token and portrait tint, for the movie's paths.
     pub names: std::collections::HashMap<u32, (String, String, Option<String>, i32)>,
-    /// The mode the game was in when the picker opened, given back when it closes.
-    pub mode_before: i32,
     /// The `partypicker` 2DA's tags in its ID order: the entries' order (paragon-script's `picker_offered`).
     pub order: Vec<String>,
 }
@@ -74,27 +72,49 @@ impl PickerView {
     }
 }
 
-/// ShowPartyPickerGUI's request, taken when nothing else is up and no conversation or cutscene runs: the module's
-/// PARTYPICKER_INIT run first, then the screen up over the party as it stands, in game mode 12.
+/// Whether the mode controller takes a request for the picker's mode now (0x00640C60, DAOLib dev/CUTSCENES.md "Who takes
+/// it"): the current mode is a base mode (slot 10: explore, combat, dead, fixed, fly-cam), or GameModeGUI, which is
+/// interruptible while a full-screen screen is up (slot 12, 0x00718740) and finished once it is closed (slot 11). Under
+/// any other (a conversation, a cutscene, loading, a movie, character creation) the request waits (inferred, as DAOLib
+/// dev/script_commands/inventory.md has it, "ShowPartyPickerGUI").
+fn mode_takes_picker(mode: i32) -> bool {
+    matches!(mode, 0 | 1 | 2 | 3 | 6 | 7)
+}
+
+/// ShowPartyPickerGUI's request (0x006635E0: `ShowPartyPickerMessage` to explore, whose handler 0x007183A0 only asks
+/// `SetGameMode(12, 0, 0)`; nothing else is tested), taken as the controller takes the mode ([`mode_takes_picker`]). From
+/// GameModeGUI the switch is that mode's leave first (0x007188C0): every full-screen screen popped (the GUI's slot 0x40,
+/// the byte +0x95 the enter sets being always set) and the game unpaused unless it was paused when the screens came
+/// (+0x94); then the picker's enter (0x0076CF40), which pauses nothing. The module's PARTYPICKER_INIT is run first, then
+/// the screen up over the party as it stands, in game mode 12.
 pub(crate) fn open(
     tree: Res<SharedTree>,
     mut world: ResMut<ScriptWorld>,
     install: Res<Install>,
     mut cache: ResMut<crate::scripting::ScriptCache>,
     talks: Res<crate::dialogue::Talks>,
+    mut time: ResMut<Time<Virtual>>,
 ) {
+    if !world.0.interface.party_picker_asked
+        || tree.0.lock().unwrap().front_end != 2
+        || !mode_takes_picker(world.0.interface.game_mode)
     {
-        let t = tree.0.lock().unwrap();
-        if !world.0.interface.party_picker_asked
-            || t.front_end != 2
-            || t.popup
-            || t.any_screen()
-            || matches!(t.game_mode, 4 | 5)
-        {
-            return;
-        }
+        return;
     }
     world.0.interface.party_picker_asked = false;
+    if world.0.interface.game_mode == paragon_script::tutorials::GM_GUI {
+        let mut t = tree.0.lock().unwrap();
+        t.pushed.clear();
+        t.screen = Screen::None;
+        t.closing = false;
+        t.finished = false;
+        t.store = None;
+        t.chanters = None;
+        drop(t);
+        if !world.0.interface.gui_was_paused {
+            time.unpause();
+        }
+    }
     let module = world.0.module();
     let mut e = paragon_script::EventData::new(PARTYPICKER_INIT);
     e.creator = module;
@@ -105,7 +125,6 @@ pub(crate) fn open(
     let w = &world.0;
     let (chosen, locked) = paragon_script::screens::picker_start(w);
     let order = picker_order(&install.0);
-    let mode_before = w.interface.game_mode;
     info!(
         "party picker: open (status {}), chosen {chosen:?}, locked {locked:?}, offered {:?}",
         w.interface.party_picker,
@@ -120,7 +139,6 @@ pub(crate) fn open(
     t.picker = Some(PickerView {
         chosen,
         locked,
-        mode_before,
         order,
         ..PickerView::default()
     });
@@ -258,24 +276,41 @@ pub(crate) fn message(message: &str, tree: &SharedTree, world: &mut ScriptWorld)
             // The states and events (DROPPED, ADDED, CLOSED, queued in the engine's order), then the mode left.
             let offered = paragon_script::screens::picker_offered(&world.0, &picker.order);
             paragon_script::screens::picker_submit(&mut world.0, &offered, &picker.chosen);
-            close(world, picker.mode_before);
+            close(world);
         }
         "ExitPartyPickerMessage" => {
-            let picker = t.picker.take().unwrap();
+            t.picker = None;
             t.screen = Screen::None;
             drop(t);
             // Escape raises no event at all (DAOLib PARTY.md:403).
-            close(world, picker.mode_before);
+            close(world);
         }
         _ => return false,
     }
     true
 }
 
-fn close(world: &mut ScriptWorld, mode_before: i32) {
+/// The picker's mode finished: the controller, its stack empty, takes the base slot (+0x8C), the standing explore or combat
+/// (DAOLib dev/CUTSCENES.md "Who takes it": the base slot is not cleared when taken, so a finished stack mode falls back to
+/// it), whatever mode the picker was asked from.
+fn close(world: &mut ScriptWorld) {
     let w = &mut world.0;
-    w.set_game_mode(if mode_before == MODE { 0 } else { mode_before }, false);
+    let base = w.interface.base_mode;
+    w.set_game_mode(base, false);
     info!("party picker: closed, the party {:?}", paragon_script::party_members(w));
+}
+
+/// GameModePartyPicker has no world pass (its slot 18 is the false stub 0x005C5E80, where explore's and GUI's answer true),
+/// so the area stands while it is up; here the virtual clock is held for it, and given back at its close unless it was
+/// held already (inferred: the world pass's effect taken for the clock's hold).
+pub(crate) fn hold(tree: Res<SharedTree>, mut time: ResMut<Time<Virtual>>, mut ours: Local<bool>) {
+    let up = tree.0.lock().unwrap().picker.is_some();
+    if up && !*ours && !time.is_paused() {
+        time.pause();
+        *ours = true;
+    } else if !up && std::mem::take(&mut *ours) {
+        time.unpause();
+    }
 }
 
 /// Escape: ExitPartyPickerMessage (the picker's own binding), the picker closed with the party unchanged.
