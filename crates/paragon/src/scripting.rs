@@ -3480,8 +3480,11 @@ pub(crate) fn carry_out(
                     _ => target,
                 };
                 let reach = if command.kind == JUMP_TO_LOCATION { 20.0 } else { 5.0 };
+                // Both executors call GetSafeLocation with creatureCheck 1 (0x007A4100 and JumpToObject's, DAOLib
+                // dev/PATHFINDING.md section 8B): the spot is clear of the other creatures' discs, so a party sent to
+                // one waypoint stands apart, not stacked.
                 let probe = with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
-                    f.safe_probe(object.0, false)
+                    f.safe_probe(object.0, true)
                 });
                 let target = match grid.as_ref() {
                     Some(g) => match crate::walk::safe_spot(&g.0, target.to_array(), reach, true, None, &probe) {
@@ -3500,6 +3503,11 @@ pub(crate) fn carry_out(
                 });
                 let target = Vec3::from_array(target);
                 at.translation = target;
+                // SetPositionBase stores the place at once: the next creature's jump this frame (a party sent to one
+                // waypoint) reads it among the creatures' discs.
+                if let Some(o) = world.0.get_mut(object.0) {
+                    o.position = target.to_array();
+                }
                 walker.path.clear();
                 walker.next = 0;
                 world.0.complete(object.0, SUCCESSFUL);
