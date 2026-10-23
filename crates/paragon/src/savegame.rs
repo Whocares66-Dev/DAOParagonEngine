@@ -242,6 +242,46 @@ fn item_of(i: &SavedItem) -> paragon_script::SavedItem {
     }
 }
 
+/// A party member's quick bars as the stats' load puts them (0x0062C3D0, read for #196): each of the five lists
+/// (SavegameQuickslots, SavegameQuickslots1 to 4) is its bar, each slot keyed by its SavegameQuickslotNumber (the writer
+/// 0x0062B1E0 always writes it; the load takes the list index where it is absent, which core's reader gives as 0) and kept the
+/// first where two share a key (the map's insert); the bar shown (SavegameCurentQbar) where below 5, and the lock. A slot used
+/// from an item names the item by tag and template; the slot is the item of that tag in the backpack. A creature saved without
+/// the party's data (no CPS1) has none.
+fn restore_quickbars(world: &mut World, id: u32, c: &SavedCreature) {
+    if !c.has_quickbar {
+        return;
+    }
+    let mut bar = paragon_script::Quickbar::default();
+    for q in &c.quickslots {
+        if !(0..paragon_script::QUICKBARS).contains(&q.bar) {
+            continue;
+        }
+        let item = if q.item_tag.is_empty() {
+            paragon_script::OBJECT_INVALID
+        } else {
+            // inferred (#169): the engine keeps the slot's tag and finds its item as the bar is drawn (0x0062AF90, not
+            // read); the world's slot holds an item, so one not in the backpack leaves the slot out.
+            match world
+                .backpack(id)
+                .iter()
+                .copied()
+                .find(|&i| world.get(i).is_some_and(|o| o.tag.eq_ignore_ascii_case(&q.item_tag)))
+            {
+                Some(i) => i,
+                None => continue,
+            }
+        };
+        bar.slots.entry((q.bar, q.number)).or_insert((q.ability, item));
+    }
+    // SavegameCurentQbar is taken where below 5 (a signed test, as SetQuickslotBar's).
+    if c.current_quickbar < paragon_script::QUICKBARS {
+        bar.current = c.current_quickbar;
+    }
+    bar.locked = c.quickbar_locked;
+    world.interface.quickbars.insert(id, bar);
+}
+
 /// A creature's saved state put on its object in the script world: where it is, its states, its
 /// variables, abilities, properties, effects and what it wears and carries. No event is raised
 /// (the engine's restore of a saved object sends none: the events queued meanwhile are dropped).
@@ -556,6 +596,7 @@ pub fn world_from_save(game: &std::path::Path, install: &daolib_sys::Index, save
             o.state.insert("parts_built", 1);
         }
         // The pool: each member where it was, in the party or out of it.
+        let mut barred = vec![(hero, h)];
         for m in &save.party.pool {
             let id = f.world.add_as(
                 Some(m.id),
@@ -581,6 +622,7 @@ pub fn world_from_save(game: &std::path::Path, install: &daolib_sys::Index, save
             let state = if m.follower_state == 0 { 2 } else { m.follower_state };
             paragon_script::restore_follower_state(f.world, id, state);
             apply_creature(f, id, m);
+            barred.push((id, m));
             if let Some(o) = f.world.get_mut(id) {
                 o.state.insert("humanoid", 1);
                 o.state.insert("parts_built", 1);
@@ -598,6 +640,10 @@ pub fn world_from_save(game: &std::path::Path, install: &daolib_sys::Index, save
         }
         for item in save.party.backpack.iter().chain(&save.party.plot_items) {
             paragon_script::restore_item(f, party, &item_of(item), Holding::Pack);
+        }
+        // The quick bars, once the backpack their items are used from is back.
+        for (id, c) in barred {
+            restore_quickbars(f.world, id, c);
         }
         // The approvals (PRTY's APRV list), after the pool is placed: the follower's state in the world is the one copy.
         let approvals: Vec<(i32, i32, Option<u32>)> = save
@@ -1089,6 +1135,66 @@ pub fn apply_area_state(a: &mut paragon_script::Object, vars: &[Var], effects: &
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The quick bars come back as the stats' load puts them (0x0062C3D0, #196): each list its bar, each slot at its
+    /// number, the bar shown and the lock; an item slot whose item is not held is left out (inferred), and a creature saved
+    /// without the party's data has none.
+    #[test]
+    fn the_quick_bars_come_back_by_bar_and_number() {
+        let mut world = World::default();
+        let hero = world.add_as(
+            Some(7),
+            ObjectType::Creature,
+            "player",
+            "player",
+            paragon_script::OBJECT_INVALID,
+            [0.0; 3],
+        );
+        let slot = |bar, number, ability, tag: &str| daolib_sys::save::Quickslot {
+            ability,
+            item_tag: tag.into(),
+            template: String::new(),
+            number,
+            bar,
+        };
+        let saved = SavedCreature {
+            has_quickbar: true,
+            current_quickbar: 1,
+            quickbar_locked: true,
+            quickslots: vec![
+                slot(0, 4, 11, ""),
+                slot(0, 4, 12, ""),
+                slot(1, 9, 100071, ""),
+                slot(0, 6, 200203, "gen_im_missing"),
+            ],
+            ..Default::default()
+        };
+        restore_quickbars(&mut world, hero, &saved);
+        let bar = &world.interface.quickbars[&hero];
+        assert_eq!(bar.current, 1);
+        assert!(bar.locked);
+        assert_eq!(
+            bar.slots.get(&(0, 4)),
+            Some(&(11, paragon_script::OBJECT_INVALID)),
+            "the first of a key is kept"
+        );
+        assert_eq!(bar.slots.get(&(1, 9)).map(|s| s.0), Some(100071));
+        assert!(!bar.slots.contains_key(&(0, 6)), "an item not held");
+        assert!(
+            !bar.slots.contains_key(&(0, 0)),
+            "slots keep their numbers, not their order"
+        );
+        let other = world.add_as(
+            Some(8),
+            ObjectType::Creature,
+            "c",
+            "c",
+            paragon_script::OBJECT_INVALID,
+            [0.0; 3],
+        );
+        restore_quickbars(&mut world, other, &SavedCreature::default());
+        assert!(!world.interface.quickbars.contains_key(&other));
+    }
 
     /// The saved queue comes due from the loading world's clock, as far on as it was from the save's
     /// world timer; a script event keeps its data and script, a bare engine event is left out.

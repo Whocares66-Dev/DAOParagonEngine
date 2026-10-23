@@ -1096,6 +1096,7 @@ extern "C"
         const char *item_tag;
         const char *template_resref;
         int32_t number;
+        int32_t bar; // 0 to 4: SavegameQuickslots, SavegameQuickslots1 to SavegameQuickslots4 (0x0062C3D0)
     } dl_sv_quickslot;
 
     typedef struct dl_sv_creature
@@ -1138,8 +1139,11 @@ extern "C"
         uint32_t stat_count;
         const dl_sv_stat *heroic_stats;
         uint32_t heroic_stat_count;
-        const dl_sv_quickslot *quickslots; // the first two quick bars
+        const dl_sv_quickslot *quickslots; // the five quick bars' slots, each with its bar
         uint32_t quickslot_count;
+        uint8_t has_quickbar;      // a CPS1: the party's per-member data, with the quick bars
+        int32_t current_quickbar;  // SavegameCurentQbar (16317), 0 where absent
+        uint8_t quickbar_locked;   // SavegameLockQbar (16318)
         uint8_t auto_level_up;
         int32_t has_appearance_type, appearance_type;
         int32_t has_appearance_gender, appearance_gender;

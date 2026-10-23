@@ -202,6 +202,29 @@ fn stats_of(o: &Object) -> Vec<Stat> {
         .collect()
 }
 
+/// A creature's quick bars as the writer 0x0062B1E0 puts them: per bar its list (SavegameQuickslots, then 1 to 4), each slot its
+/// ability, its item's tag and template (an item used from), and its slot number (the bar's map key), in slot order.
+fn quickslots_of(world: &World, id: u32) -> Vec<Quickslot> {
+    let Some(bars) = world.interface.quickbars.get(&id) else {
+        return Vec::new();
+    };
+    let mut slots: Vec<_> = bars.slots.iter().collect();
+    slots.sort_unstable_by_key(|(key, _)| **key);
+    slots
+        .into_iter()
+        .map(|(&(bar, number), &(ability, item))| {
+            let item = world.get(item);
+            Quickslot {
+                ability,
+                item_tag: item.map(|i| i.tag.clone()).unwrap_or_default(),
+                template: item.map(|i| i.resref.clone()).unwrap_or_default(),
+                number,
+                bar,
+            }
+        })
+        .collect()
+}
+
 fn creature_of(world: &World, id: u32, hero: bool) -> Option<SavedCreature> {
     let o = world.get(id)?;
     let state = |k: &str| o.state.get(k).copied();
@@ -273,7 +296,10 @@ fn creature_of(world: &World, id: u32, hero: bool) -> Option<SavedCreature> {
                 current: None,
             })
             .collect(),
-        quickslots: Vec::<Quickslot>::new(),
+        quickslots: quickslots_of(world, id),
+        has_quickbar: world.interface.quickbars.contains_key(&id),
+        current_quickbar: world.interface.quickbars.get(&id).map_or(0, |b| b.current),
+        quickbar_locked: world.interface.quickbars.get(&id).is_some_and(|b| b.locked),
         auto_level_up: false,
         appearance: SavedAppearance {
             kind: (o.appearance > 0).then_some(o.appearance),

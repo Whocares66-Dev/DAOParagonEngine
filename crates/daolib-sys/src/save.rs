@@ -163,6 +163,7 @@ mod sys {
         pub item_tag: *const c_char,
         pub template_resref: *const c_char,
         pub number: i32,
+        pub bar: i32,
     }
 
     #[repr(C)]
@@ -216,6 +217,9 @@ mod sys {
         pub heroic_stat_count: u32,
         pub quickslots: *const dl_sv_quickslot,
         pub quickslot_count: u32,
+        pub has_quickbar: u8,
+        pub current_quickbar: i32,
+        pub quickbar_locked: u8,
         pub auto_level_up: u8,
         pub has_appearance_type: i32,
         pub appearance_type: i32,
@@ -765,13 +769,17 @@ pub struct Stat {
     pub current: Option<f32>,
 }
 
-/// A quickbar slot (`CQS1`).
+/// A quickbar slot (`CQS1`): its ability, the item it is used from (by tag and template, empty for none), its slot
+/// (`SavegameQuickslotNumber`, the bar's map key) and its bar (0 to 4: the list it was in, SavegameQuickslots and
+/// SavegameQuickslots1 to 4; the load 0x0062C3D0).
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Quickslot {
     pub ability: i32,
     pub item_tag: String,
     pub template: String,
     pub number: i32,
+    #[serde(default)]
+    pub bar: i32,
 }
 
 /// A follower state, or a bool as Paragon's first saves wrote it (true ACTIVE).
@@ -851,6 +859,14 @@ pub struct SavedCreature {
     pub stats: Vec<Stat>,
     pub heroic_stats: Vec<Stat>,
     pub quickslots: Vec<Quickslot>,
+    /// Whether it has the quick bars (a `CPS1`: the party's per-member data), the bar shown (SavegameCurentQbar) and the
+    /// bar's lock (SavegameLockQbar).
+    #[serde(default)]
+    pub has_quickbar: bool,
+    #[serde(default)]
+    pub current_quickbar: i32,
+    #[serde(default)]
+    pub quickbar_locked: bool,
     pub auto_level_up: bool,
     pub appearance: SavedAppearance,
     pub equipment_set: i32,
@@ -1333,8 +1349,12 @@ fn creature(c: &sys::dl_sv_creature) -> SavedCreature {
                 item_tag: cs(q.item_tag),
                 template: cs(q.template_resref),
                 number: q.number,
+                bar: q.bar,
             })
             .collect(),
+        has_quickbar: c.has_quickbar != 0,
+        current_quickbar: c.current_quickbar,
+        quickbar_locked: c.quickbar_locked != 0,
         auto_level_up: c.auto_level_up != 0,
         appearance: SavedAppearance {
             kind: (c.has_appearance_type != 0).then_some(c.appearance_type),

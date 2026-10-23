@@ -270,6 +270,74 @@ pub(crate) fn has_party_data(world: &crate::world::World, o: u32) -> bool {
         && (world.interface.quickbars.contains_key(&o) || crate::party::in_pool(world, o))
 }
 
+/// SetQuickslot's rule (CCCreatureStats 0x0071F230), the script command's (748, 0x0066B690) and the interface's
+/// (`GUI.SelectedChar.SetQuickslot`, CCCreature::HandleMessage(SetQuickslotMessage) 0x006A74B0) alike: on the creature's
+/// current bar, `slot` (-1 the first free) holds `ability`, used from the item of `tag` in its backpack (empty: none).
+pub fn set_quickslot(
+    world: &mut crate::world::World,
+    data: Option<&dyn crate::game::Data>,
+    o: u32,
+    slot: i32,
+    ability: i32,
+    tag: &str,
+) {
+    // A tag finds the item in the creature's backpack (0x006A6400, by ability and tag); none, nothing.
+    let item = if tag.is_empty() {
+        OBJECT_INVALID
+    } else {
+        let found = world.backpack(o).iter().copied().find(|&i| {
+            world.get(i).is_some_and(|i| {
+                i.tag.eq_ignore_ascii_case(tag) && i.item.as_ref().is_some_and(|d| d.ability == ability)
+            })
+        });
+        match found {
+            Some(i) => i,
+            None => return,
+        }
+    };
+    // abi_base's UseType 3 (passive) is refused; AbilityType 3 (a skill) is put from slot 9.
+    let int = |c: &str| data.and_then(|d| d.m2da_int(1, c, ability, "")).unwrap_or(0);
+    let (passive, skill) = (int("UseType") == 3, int("AbilityType") == 3);
+    let Some(bar) = party_quickbar(world, o) else { return };
+    let current = bar.current;
+    if ability == 0 {
+        // Ability 0 empties the slot (0x0062C0F0).
+        bar.slots.remove(&(current, slot));
+        return;
+    }
+    if passive {
+        return;
+    }
+    let slot = if slot == -1 {
+        // Nothing if the ability (and item) is on the bar already, else the first free slot.
+        if bar
+            .slots
+            .iter()
+            .any(|(&(b, _), &v)| b == current && v == (ability, item))
+        {
+            return;
+        }
+        let from = if skill { 9 } else { 0 };
+        match (from..QUICKSLOTS).find(|s| !bar.slots.contains_key(&(current, *s))) {
+            Some(s) => s,
+            None => return,
+        }
+    } else if slot as u32 >= QUICKSLOTS as u32 {
+        return;
+    } else {
+        slot
+    };
+    bar.slots.insert((current, slot), (ability, item));
+}
+
+/// A creature's quickbars, where it has them (`has_party_data`).
+fn party_quickbar(world: &mut crate::world::World, o: u32) -> Option<&mut Quickbar> {
+    if !has_party_data(world, o) {
+        return None;
+    }
+    Some(world.interface.quickbars.entry(o).or_default())
+}
+
 /// The bars and the slots in each (party data +0x14C + 20 x bar, `jge 5`; a slot above 49 refused).
 pub const QUICKBARS: i32 = 5;
 pub const QUICKSLOTS: i32 = 50;
@@ -549,53 +617,7 @@ impl Functions<'_> {
                 let slot = m.pop_int()?;
                 let ability = m.pop_int()?;
                 let tag = m.pop_string()?;
-                // A tag finds the item in the creature's backpack (0x006A6400, by ability and tag); none, nothing.
-                let item = if tag.is_empty() {
-                    OBJECT_INVALID
-                } else {
-                    let found = self.world.backpack(o).iter().copied().find(|&i| {
-                        self.world.get(i).is_some_and(|i| {
-                            i.tag.eq_ignore_ascii_case(&tag) && i.item.as_ref().is_some_and(|d| d.ability == ability)
-                        })
-                    });
-                    match found {
-                        Some(i) => i,
-                        None => return Ok(()),
-                    }
-                };
-                // abi_base's UseType 3 (passive) is refused; AbilityType 3 (a skill) is put from slot 9.
-                let int = |c: &str| self.data.and_then(|d| d.m2da_int(1, c, ability, "")).unwrap_or(0);
-                let (passive, skill) = (int("UseType") == 3, int("AbilityType") == 3);
-                let Some(bar) = self.quickbar(o) else { return Ok(()) };
-                let current = bar.current;
-                if ability == 0 {
-                    // Ability 0 empties the slot (0x0062C0F0).
-                    bar.slots.remove(&(current, slot));
-                    return Ok(());
-                }
-                if passive {
-                    return Ok(());
-                }
-                let slot = if slot == -1 {
-                    // Nothing if the ability (and item) is on the bar already, else the first free slot.
-                    if bar
-                        .slots
-                        .iter()
-                        .any(|(&(b, _), &v)| b == current && v == (ability, item))
-                    {
-                        return Ok(());
-                    }
-                    let from = if skill { 9 } else { 0 };
-                    match (from..QUICKSLOTS).find(|s| !bar.slots.contains_key(&(current, *s))) {
-                        Some(s) => s,
-                        None => return Ok(()),
-                    }
-                } else if slot as u32 >= QUICKSLOTS as u32 {
-                    return Ok(());
-                } else {
-                    slot
-                };
-                bar.slots.insert((current, slot), (ability, item));
+                set_quickslot(self.world, self.data, o, slot, ability, &tag);
             }
             330 => {
                 // GetQuickslot (0x0066B800, ForScript_GetQuickslot 0x0071C620): the current bar's ability, 0 if none.

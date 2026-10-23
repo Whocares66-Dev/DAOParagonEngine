@@ -132,7 +132,6 @@ impl Plugin for GuiPlugin {
             .init_resource::<Messages>()
             .init_resource::<crate::gamesound::InterfaceSounds>()
             .init_resource::<GuiInput>()
-            .init_resource::<QuickLayout>()
             .init_resource::<SharedTree>()
             // drive's Shares and the movies' names read the portraits' registry whatever movies are played; the
             // portrait plugin, added only with the portraits movie, fills them (PARAGON_GUI=mainmenu alone panicked).
@@ -672,7 +671,6 @@ fn refresh_tree(
     install: Res<Install>,
     talks: Res<Talks>,
     mut cache: Local<std::collections::HashMap<i32, Slot>>,
-    mut layout: ResMut<QuickLayout>,
     mut area_names: Local<(String, String)>,
     portraits: Res<crate::gui_portrait::PortraitNames>,
     dialogue: Res<crate::dialogue::Dialogue>,
@@ -954,6 +952,7 @@ fn refresh_tree(
                 equipment,
                 weapon_set: o.state.get("weapon_set").copied().unwrap_or(0),
                 abilities: o.abilities.clone(),
+                quickbar_locked: w.interface.quickbars.get(&id).is_some_and(|b| b.locked),
                 id,
                 // The scripts' name (SetName), else its template's (.utc LocName, a string reference), as GetName gives
                 // it: a follower hired by script (Ostagar's recruits) has no name of its own.
@@ -1000,63 +999,26 @@ fn refresh_tree(
     // Nobody controlled: no member is the selected one.
     tree.selected = ids.iter().position(|&i| i == controlled).unwrap_or(usize::MAX);
     tree.selection = paragon_script::selection(w);
-    // The controlled creature's quickbar: the abilities it has, in the slots the player has put them in (`QuickLayout`;
-    // a new ability goes in the first empty slot), the rows' columns read once.
-    let bar = crate::hud::quickbar(&install.0, &talks, &world);
-    for (id, name, _) in &bar {
-        if !cache.contains_key(id) {
-            let number = |column: &str| {
-                install
-                    .0
-                    .worksheet_cell(1, *id, column)
-                    .ok()
-                    .and_then(|c| c.number())
-                    .map(|n| n as f32)
-            };
-            let mut columns = std::collections::HashMap::new();
-            for column in [
-                "UseType",
-                "AbilityType",
-                "NameStrRef",
-                "DescStrRef",
-                "TooltipStrRef",
-                "Cost",
-                "CostUpkeep",
-                "Cooldown",
-            ] {
-                if let Some(n) = number(column) {
-                    columns.insert(column, n);
-                }
+    // The controlled creature's quickbar: its current bar's slots, as the party data's QuickSlots list is rebuilt from the
+    // bar (0x0062E680: entry n of the list is the current bar's slot n, none for an empty one; read for #196), each slot's
+    // ability row read once. An item slot shows its item (0x0062D760: SourceItem, its tag, name and template, and the item's
+    // own icon in place of the ability's).
+    let mut slots = vec![Slot::default(); paragon_script::QUICKSLOTS as usize];
+    if let Some(bar) = w.interface.quickbars.get(&controlled) {
+        for (&(b, n), &(ability, item)) in &bar.slots {
+            if b != bar.current || !(0..paragon_script::QUICKSLOTS).contains(&n) || ability == 0 {
+                continue;
             }
-            let icon = install
-                .0
-                .worksheet_cell(1, *id, "Icon")
-                .ok()
-                .and_then(|c| c.text().map(str::to_owned))
-                .unwrap_or_default();
-            cache.insert(
-                *id,
-                Slot {
-                    ability: *id,
-                    name: name.clone(),
-                    icon,
-                    columns,
-                    cooling: 0.0,
-                    unusable: false,
-                },
-            );
-        }
-        if !layout.0.contains(id) {
-            match layout.0.iter().position(|a| *a == 0) {
-                Some(slot) => layout.0[slot] = *id,
-                None => layout.0.push(*id),
+            let mut slot = cache
+                .entry(ability)
+                .or_insert_with(|| ability_slot(&install.0, &talks, ability))
+                .clone();
+            if let Some(view) = item_view(w, &install.0, &talks, &mut item_names, item) {
+                slot.icon = view.icon.clone();
+                slot.ref_template = w.get(item).map(|o| o.resref.clone()).unwrap_or_default();
+                slot.source = Some(view);
             }
-        }
-    }
-    // An ability the creature no longer has leaves its slot.
-    for slot in &mut layout.0 {
-        if *slot != 0 && !bar.iter().any(|(id, _, _)| id == slot) {
-            *slot = 0;
+            slots[n as usize] = slot;
         }
     }
     // How much of its cooldown each ability has left (0 ready, (0,1] cooling), against the row's Cooldown seconds.
@@ -1077,11 +1039,9 @@ fn refresh_tree(
             (left as f32 / total.max(left as f32).max(0.001)).clamp(0.001, 1.0)
         }
     };
-    tree.slots = layout
-        .0
-        .iter()
-        .map(|id| {
-            let mut slot = cache.get(id).cloned().unwrap_or_default();
+    tree.slots = slots
+        .into_iter()
+        .map(|mut slot| {
             slot.cooling = cooling(slot.ability, slot.columns.get("Cooldown").copied().unwrap_or(0.0));
             // The engine's "can use now": the one rule the command's checks run (`ability::can_use`, over the world and the
             // data tables).
@@ -1090,6 +1050,45 @@ fn refresh_tree(
             slot
         })
         .collect();
+}
+
+/// A quickbar slot of an ability: its abi_base row's name, icon and the columns the movie reads.
+fn ability_slot(install: &daolib_sys::Index, talks: &Talks, ability: i32) -> Slot {
+    let number = |column: &str| {
+        install
+            .worksheet_cell(1, ability, column)
+            .ok()
+            .and_then(|c| c.number())
+            .map(|n| n as f32)
+    };
+    let mut columns = std::collections::HashMap::new();
+    for column in [
+        "UseType",
+        "AbilityType",
+        "NameStrRef",
+        "DescStrRef",
+        "TooltipStrRef",
+        "Cost",
+        "CostUpkeep",
+        "Cooldown",
+    ] {
+        if let Some(n) = number(column) {
+            columns.insert(column, n);
+        }
+    }
+    Slot {
+        ability,
+        name: number("NameStrRef")
+            .and_then(|n| talks.string(n as u32))
+            .unwrap_or_default(),
+        icon: install
+            .worksheet_cell(1, ability, "Icon")
+            .ok()
+            .and_then(|c| c.text().map(str::to_owned))
+            .unwrap_or_default(),
+        columns,
+        ..Slot::default()
+    }
 }
 
 /// Whether an item shows under a list's filter (`SetItemListFilter`'s value), as the engine's FilteredGroupedItemView keeps it
@@ -1177,10 +1176,6 @@ fn item_view(
         infinite: data.props.infinite,
     })
 }
-
-/// Which ability is in which slot of the controlled creature's quickbar (0 for none), as the player arranged them.
-#[derive(Resource, Default)]
-struct QuickLayout(Vec<i32>);
 
 /// The engine's side of a movie.
 struct Hook {
@@ -2962,7 +2957,6 @@ fn actions(
     messages: Res<Messages>,
     install: Res<Install>,
     selected: Res<crate::hud::Selected>,
-    mut layout: ResMut<QuickLayout>,
     mut world: ResMut<ScriptWorld>,
     mut input: ResMut<crate::dialogue::DialogueInput>,
     dialogue: Res<crate::dialogue::Dialogue>,
@@ -3030,7 +3024,30 @@ fn actions(
                 .ok()
                 .and_then(|c| c.number())
                 == Some(1.0);
-            crate::hud::use_ability(&mut world, ability, &format!("ability {ability}"), on_self, selected.0);
+            // An item slot's click carries its SourceItem.ID (-1 for an ability's): the item is used, as the remote
+            // control's use_item does it.
+            let item = args
+                .split_whitespace()
+                .nth(2)
+                .and_then(|a| a.parse::<u32>().ok())
+                .filter(|i| world.0.get(*i).is_some_and(|o| o.item.is_some()));
+            if let Some(item) = item {
+                let caster = paragon_script::controlled(&world.0);
+                let target = if on_self { None } else { selected.0 };
+                if let Err(e) = crate::scripting::spending::use_item(
+                    &mut world,
+                    &install.0,
+                    Some(&talks),
+                    caster,
+                    item,
+                    target,
+                    Some(ability),
+                ) {
+                    info!("item {item}: {e}");
+                }
+            } else {
+                crate::hud::use_ability(&mut world, ability, &format!("ability {ability}"), on_self, selected.0);
+            }
         } else if let Some(n) = message
             .strip_prefix("Conversation.SelectResponse ")
             .and_then(|n| n.trim().parse::<usize>().ok())
@@ -3078,16 +3095,17 @@ fn actions(
                 tree.closing = true;
             }
         } else if let Some(args) = message.strip_prefix("GUI.SelectedChar.SetQuickslot ") {
-            // "<creature> <slot> <ability> [<item tag> <template>]": the slot now holds the ability (0 empties it).
-            let n: Vec<i32> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();
-            if let [_, slot, ability, ..] = n.as_slice()
-                && *slot >= 0
-            {
-                let slot = *slot as usize;
-                if layout.0.len() <= slot {
-                    layout.0.resize(slot + 1, 0);
-                }
-                layout.0[slot] = *ability;
+            // "<creature> <slot> <ability> [<item tag> <template>]" (QuickBarIconSlot.as's SetQuickslot): the creature's
+            // SetQuickslotMessage, whose handler (0x006A74B0) runs SetQuickslot's rule (0x0071F230: ability 0 empties the
+            // slot, the item found by its tag) and rebuilds the bar shown (0x00719AB0).
+            let mut p = args.split_whitespace();
+            let creature = p.next().and_then(|a| a.parse::<u32>().ok());
+            let slot = p.next().and_then(|a| a.parse::<i32>().ok());
+            let ability = p.next().and_then(|a| a.parse::<i32>().ok());
+            let tag = p.next().unwrap_or_default();
+            if let (Some(creature), Some(slot), Some(ability)) = (creature, slot, ability) {
+                let data = crate::scripting::InstallData::new(&install.0, Some(&talks));
+                paragon_script::set_quickslot(&mut world.0, Some(&data), creature, slot, ability, tag);
             }
         } else {
             debug!("gui: unhandled message {message}");

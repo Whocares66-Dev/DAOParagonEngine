@@ -1,9 +1,8 @@
 //! The interface's first pieces (issue #19), in Bevy UI on the interface's camera: the hero's
-//! health and mana or stamina bars, a quickbar of the hero's abilities (abi_base's talents and
-//! spells it has, UseType 4, the active ones, by NameStrRef), the creature selected (a left click
-//! on it) with its health, and a ring under it.
+//! health and mana or stamina bars, the controlled creature's quickbar (its current bar's slots, by
+//! NameStrRef), the creature selected (a left click on it) with its health, and a ring under it.
 //!
-//! 1 to 0 use the quickbar's abilities at the creature selected, or at the hero for one that
+//! 1 to 0 use the quickbar's slots 1 to 10 at the creature selected, or at the hero for one that
 //! targets its user (TargetType 1), as a click on the quickbar does in the game: what the hero was
 //! doing cleared, then USE_ABILITY. Not the game's look (its Scaleform movies, #19), nor yet its
 //! icons, tooltips, cooldowns shown or the party's portraits.
@@ -148,18 +147,23 @@ fn value(o: &paragon_script::Object, property: i32, kind: i32) -> Option<f32> {
     o.properties.get(&(property, kind)).copied()
 }
 
-/// The controlled creature's active talents and spells, in its order: each ability's id, its name, and whether it
-/// targets its user. Nobody controlled: none.
-pub fn quickbar(
-    install: &daolib_sys::Index,
-    talks: &crate::dialogue::Talks,
-    world: &ScriptWorld,
-) -> Vec<(i32, String, bool)> {
-    let Some(hero) = world.0.get(paragon_script::controlled(&world.0)) else {
+/// One slot of the quickbar shown: its slot on the bar, the ability, its name, whether it targets its user, and the item it is
+/// used from (`OBJECT_INVALID` for none).
+pub struct QuickSlot {
+    pub slot: i32,
+    pub ability: i32,
+    pub name: String,
+    pub on_self: bool,
+    pub item: u32,
+}
+
+/// The controlled creature's quickbar: the slots of its current bar (the script world's quick bars, SetQuickslot's and the
+/// save's), in slot order. Nobody controlled, or a creature without the party's data: none.
+pub fn quickbar(install: &daolib_sys::Index, talks: &crate::dialogue::Talks, world: &ScriptWorld) -> Vec<QuickSlot> {
+    let w = &world.0;
+    let Some(bar) = w.interface.quickbars.get(&paragon_script::controlled(w)) else {
         return Vec::new();
     };
-    let mut abilities: Vec<i32> = hero.abilities.iter().copied().collect();
-    abilities.sort_unstable();
     let number = |id: i32, column: &str| {
         install
             .worksheet_cell(1, id, column)
@@ -167,15 +171,22 @@ pub fn quickbar(
             .and_then(|c| c.number())
             .map(|n| n as i32)
     };
-    abilities
-        .into_iter()
-        .filter(|&id| number(id, "UseType") == Some(4) && matches!(number(id, "AbilityType"), Some(1 | 2)))
-        .filter_map(|id| {
-            let name = talks.string(number(id, "NameStrRef")? as u32)?;
-            Some((id, name, number(id, "TargetType") == Some(1)))
+    let mut slots: Vec<QuickSlot> = bar
+        .slots
+        .iter()
+        .filter(|((b, _), (ability, _))| *b == bar.current && *ability != 0)
+        .map(|(&(_, slot), &(ability, item))| QuickSlot {
+            slot,
+            ability,
+            name: number(ability, "NameStrRef")
+                .and_then(|n| talks.string(n as u32))
+                .unwrap_or_else(|| format!("ability {ability}")),
+            on_self: number(ability, "TargetType") == Some(1),
+            item,
         })
-        .take(10)
-        .collect()
+        .collect();
+    slots.sort_unstable_by_key(|s| s.slot);
+    slots
 }
 
 /// A left click on a creature selects it (the nearest to the ray within 0.8 m of its middle).
@@ -256,11 +267,30 @@ fn quickbar_keys(
         return;
     };
     let Some(talks) = talks else { return };
-    let bar = quickbar(&install.0, &talks, &world);
-    let Some((ability, name, on_self)) = bar.get(slot).cloned() else {
+    // Key n is ActivateQuickslot<n>, the bar's slot n - 1 (DAOLib dev/GUI.md's key table).
+    let Some(s) = quickbar(&install.0, &talks, &world)
+        .into_iter()
+        .find(|s| s.slot == slot as i32)
+    else {
         return;
     };
-    use_ability(&mut world, ability, &name, on_self, selected.0);
+    if s.item != paragon_script::OBJECT_INVALID {
+        let caster = paragon_script::controlled(&world.0);
+        let target = if s.on_self { None } else { selected.0 };
+        if let Err(e) = crate::scripting::spending::use_item(
+            &mut world,
+            &install.0,
+            Some(&talks),
+            caster,
+            s.item,
+            target,
+            Some(s.ability),
+        ) {
+            info!("{}: {e}", s.name);
+        }
+    } else {
+        use_ability(&mut world, s.ability, &s.name, s.on_self, selected.0);
+    }
 }
 
 /// The controlled creature uses an ability, on itself or on the creature selected, as a click on the quickbar does in the
@@ -332,8 +362,8 @@ fn update(
     {
         let shown = quickbar(&install.0, &talks, &world)
             .iter()
-            .enumerate()
-            .map(|(i, (_, name, _))| format!("{} {name}", (i + 1) % 10))
+            .filter(|s| s.slot < 10)
+            .map(|s| format!("{} {}", (s.slot + 1) % 10, s.name))
             .collect::<Vec<_>>()
             .join("    ");
         if text.0 != shown {

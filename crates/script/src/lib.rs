@@ -91,7 +91,9 @@ pub use follow::{
 };
 pub use functions::{Functions, arity_of};
 pub use game::{Data, ObjectTemplate};
-pub use interface::{GUI_OPENED, Interface, Popup, SoundRequest, gui_closed, gui_opened};
+pub use interface::{
+    GUI_OPENED, Interface, Popup, QUICKBARS, QUICKSLOTS, Quickbar, SoundRequest, gui_closed, gui_opened, set_quickslot,
+};
 pub use item_props::landed_blow;
 pub use items::{
     Holding, ItemData, ItemProps, ItemTemplate, SavedItem, TemplateItem, TemplateItems, destroy_item, equip_item,

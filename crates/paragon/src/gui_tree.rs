@@ -33,6 +33,8 @@ pub struct Member {
     pub weapon_set: i32,
     /// The abilities it has (`HasAbility`).
     pub abilities: std::collections::HashSet<i32>,
+    /// Its quick bar's lock (LockQuickslotBar).
+    pub quickbar_locked: bool,
     /// What the party bar says of the command under way and of the one waiting: its text and its icon (`CurrentAction`,
     /// `CurrentActionIcon`, `PendingAction`, `PendingActionIcon`), blank for none.
     pub action: (String, String),
@@ -150,6 +152,10 @@ pub struct Slot {
     pub cooling: f32,
     /// The engine's "cannot use now" (the disabled overlay): its cooldown running or its cost past what the creature has.
     pub unusable: bool,
+    /// The item an item slot is used from (`SourceItem`, the AbilityInstance's +0xB8; -1 where none) and its template
+    /// (`RefTemplate`, item +0x1CC), as 0x0062D760 fills them (DAOLib dev/GUI.md gui4a).
+    pub source: Option<ItemView>,
+    pub ref_template: String,
 }
 
 /// The conversation shown, as the movie reads it (`Conversation.*`): the NPC line, the replies with their icons, whether the
@@ -1385,7 +1391,8 @@ impl Tree {
             ["HeroicStats", _, "Total"] | ["HeroicPartyStats", _, "Total"] => Some("0".into()),
             ["Stats", "ClassHasMana"] => Some(u8::from(m.class_has_mana).to_string()),
             ["Stats", "ClassName"] => Some(m.class_name.clone()),
-            ["Stats", "QuickbarLocked"] => Some("0".into()),
+            // The member's own bar lock (its party data's +0, LockQuickslotBar's flag; 0x0071AB10 registers it).
+            ["Stats", "QuickbarLocked"] => Some(u8::from(m.quickbar_locked).to_string()),
             ["Stats", "QuickSlots", n] => {
                 let s = self.slots.get(n.parse::<usize>().ok()?).filter(|_| i == self.selected);
                 Some(s.map_or(0, |s| s.ability).to_string())
@@ -1416,7 +1423,11 @@ impl Tree {
             ["IsError"] => Some(u8::from(s.unusable).to_string()),
             ["CooldownPercentage"] => Some(number(s.cooling)),
             ["ItemIcon"] => Some(s.icon.clone()),
-            ["SourceItem"] => Some("-1".into()),
+            ["SourceItem"] => Some(s.source.as_ref().map_or(-1, |i| i64::from(i.id)).to_string()),
+            ["SourceItem", field @ ..] => s.source.as_ref()?.field(field),
+            ["SourceItemTag"] => Some(s.source.as_ref().map(|i| i.tag.clone()).unwrap_or_default()),
+            ["SourceItemName"] => Some(s.source.as_ref().map(|i| i.name.clone()).unwrap_or_default()),
+            ["RefTemplate"] => Some(s.ref_template.clone()),
             _ => None,
         }
     }

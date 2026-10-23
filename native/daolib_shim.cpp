@@ -5983,10 +5983,14 @@ dl_sv_creature Creature(Arena &a, const sv::Creature &c)
         Stats(a, s.stats, o.stats, o.stat_count);
         Stats(a, s.heroicStats, o.heroic_stats, o.heroic_stat_count);
         std::vector<dl_sv_quickslot> slots;
-        for (std::size_t bar = 0; bar < 2; ++bar)
+        for (std::size_t bar = 0; bar < s.quickslots.size(); ++bar)
             for (const auto &q : s.quickslots[bar])
-                slots.push_back({static_cast<int32_t>(q.ability), a.Str(q.itemTag), a.Str(q.templateResRef), q.number});
+                slots.push_back({static_cast<int32_t>(q.ability), a.Str(q.itemTag), a.Str(q.templateResRef), q.number,
+                                 static_cast<int32_t>(bar)});
         a.Set(o.quickslots, o.quickslot_count, std::move(slots));
+        o.has_quickbar = s.hasQuickbar;
+        o.current_quickbar = static_cast<int32_t>(s.currentQbar.value_or(0));
+        o.quickbar_locked = s.lockQbar.value_or(0) != 0;
         o.auto_level_up = s.autoLevelUp.value_or(0) != 0;
     }
     o.morph_name = "";
