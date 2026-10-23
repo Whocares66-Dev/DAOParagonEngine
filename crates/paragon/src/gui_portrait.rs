@@ -291,43 +291,45 @@ fn ask(
     world: Res<crate::scripting::ScriptWorld>,
     mut studio: ResMut<Studio>,
     mut names: ResMut<PortraitNames>,
-    cutscenes: Res<crate::cutscene::Cutscenes>,
-    dialogue: Res<crate::dialogue::Dialogue>,
-    mut busy: Local<bool>,
     objects: Query<(Entity, &ScriptObject)>,
     paper: Query<(Entity, &Paperdoll)>,
+    models: Query<&crate::model_lod::ModelLods>,
     children: Query<&Children>,
     meshes: Query<(), With<Mesh3d>>,
-    mut figures: Local<HashMap<u32, (Entity, usize)>>,
+    mut figures: Local<HashMap<u32, (Entity, Option<Entity>, usize)>>,
 ) {
-    // A model rebuilt (the figure made again, its meshes made again: an appearance or equipment change) is photographed
-    // again, as the engine does at the end of a model rebuild.
+    // A model rebuilt (the figure made again, its meshes made again: an appearance or equipment change, a new area's
+    // figure) is photographed again, as the engine's model rebuild (0x006BDC70) ends in Render(1, 1, 1) where the creature
+    // has a renderer (0x006BE2A0-0x006BE2C0; DAOLib dev/GUI.md, "Triggers"). The model is known by its own meshes
+    // (ModelLods, made with it): what else hangs under the creature (an effect's meshes, an arrow stuck in it, a weapon's
+    // trail) comes and goes without a rebuild. Nothing else re-renders a portrait: no timer, and not a cutscene's or a
+    // conversation's end (the picture is of the renderer's own clone, which neither poses).
     let subjects = objects
         .iter()
         .map(|(e, o)| (e, o.0))
         .chain(paper.iter().map(|(e, _)| (e, PAPERDOLL)));
     for (entity, object) in subjects {
-        let count = children
-            .iter_descendants(entity)
-            .filter(|d| meshes.get(*d).is_ok())
-            .count();
-        if count == 0 {
+        // A figure with no model of its own yet (or none: the paperdoll's) by the count of its meshes.
+        let model = models
+            .get(entity)
+            .ok()
+            .and_then(crate::model_lod::ModelLods::first_mesh);
+        let count = if model.is_some() {
+            0
+        } else {
+            children
+                .iter_descendants(entity)
+                .filter(|d| meshes.get(*d).is_ok())
+                .count()
+        };
+        if model.is_none() && count == 0 {
             continue;
         }
-        match figures.insert(object, (entity, count)) {
-            Some(before) if before != (entity, count) => {
-                studio.asked.remove(&object);
-            }
-            _ => {}
+        let now = (entity, model, count);
+        if figures.insert(object, now).is_some_and(|before| before != now) {
+            studio.asked.remove(&object);
         }
     }
-    // A cutscene or a conversation poses the figure (its head turned to the speaker): when it ends the pictures are made
-    // again, as the engine does when a model is rebuilt.
-    let now = cutscenes.playing.is_some() || dialogue.is_playing();
-    if *busy && !now {
-        studio.asked.clear();
-    }
-    *busy = now;
     let mut members: Vec<(u32, String)> = {
         let tree: std::sync::MutexGuard<Tree> = tree.0.lock().unwrap();
         let mut subjects: Vec<(u32, String)> = tree.members.iter().map(|m| (m.id, m.tag.clone())).collect();

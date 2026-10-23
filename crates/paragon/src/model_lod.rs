@@ -57,6 +57,12 @@ impl ModelLods {
     pub fn new(meshes: Vec<(Entity, u8)>) -> Self {
         Self { meshes, lod: 0 }
     }
+
+    /// The model's first mesh: another each time the model is built (its meshes are made again).
+    #[cfg_attr(not(feature = "gui"), allow(dead_code))]
+    pub fn first_mesh(&self) -> Option<Entity> {
+        self.meshes.first().map(|&(mesh, _)| mesh)
+    }
 }
 
 /// The level of detail a band draws (AnimBase slot 0x44, 0x00A5D5D0): its row of g_modelLodOrder, the first level not
