@@ -297,7 +297,7 @@ fn creature_of(world: &World, id: u32, hero: bool) -> Option<SavedCreature> {
         effects: effects_of(&o.effects, world.now),
         vars: vars_of(&o.locals),
         morph: if hero {
-            crate::character::embedded_morph_bytes()
+            crate::character::hero_morph_bytes()
         } else {
             Vec::new()
         },

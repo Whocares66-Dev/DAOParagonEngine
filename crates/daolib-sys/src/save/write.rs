@@ -318,6 +318,7 @@ fn creature(a: &mut Arena, c: &SavedCreature) -> sys::dl_sv_creature {
     o.money = c.money;
     (o.effects, o.effect_count) = effects(a, &c.effects);
     (o.vars, o.var_count) = vars(a, &c.vars);
+    (o.morph, o.morph_size) = a.v(c.morph.clone());
     o.sound_set = a.s(&c.sound_set);
     let q = queue(a, &c.commands, &c.current_command, &c.current_subactions);
     o.commands = q.commands.0;

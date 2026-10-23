@@ -309,28 +309,37 @@ pub fn embed_morph(bytes: Vec<u8>) {
     }
 }
 
-/// The head character creation's sliders made last (gui_appearance.rs), under its name: the engine's editor registers each
-/// head it makes as an in-memory morph resource `Head_Morph<n>`, n a running count (0x00802E60, DAOLib dev/CHARGEN.md), and
-/// the paperdoll's figure is given it by that name.
-static MADE_HEAD: std::sync::Mutex<Option<(String, Morph)>> = std::sync::Mutex::new(None);
+/// The head character creation's sliders made last (gui_appearance.rs), under its name, with its morph file: the engine's
+/// editor registers each head it makes as an in-memory morph resource `Head_Morph<n>`, n a running count (0x00802E60,
+/// DAOLib dev/CHARGEN.md), the paperdoll's figure is given it by that name, and the head is written as a morph file into
+/// the hero (0x00803000), which a save keeps.
+static MADE_HEAD: std::sync::Mutex<Option<(String, Morph, Vec<u8>)>> = std::sync::Mutex::new(None);
 
-/// Keeps the head the sliders made, under a new name; none lets it go (a new game, a loaded save).
-pub fn make_head(morph: Option<Morph>) {
+/// Keeps the head the sliders made and its morph file, under a new name; none lets it go (a new game, a loaded save).
+pub fn make_head(head: Option<(Morph, Vec<u8>)>) {
     static COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     if let Ok(mut m) = MADE_HEAD.lock() {
-        *m = morph.map(|morph| {
+        *m = head.map(|(morph, file)| {
             let n = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            (format!("head_morph{n}"), morph)
+            (format!("head_morph{n}"), morph, file)
         });
     }
 }
 
 fn made_head() -> Option<String> {
-    MADE_HEAD.lock().ok()?.as_ref().map(|(n, _)| n.clone())
+    MADE_HEAD.lock().ok()?.as_ref().map(|(n, _, _)| n.clone())
 }
 
-/// The saved hero's embedded morph file, to be saved again; empty where there is none.
-pub fn embedded_morph_bytes() -> Vec<u8> {
+/// The hero's morph file, to be saved (SavegamePlayerMorph, 16950): the head character creation made, else the one the
+/// loaded save held; empty where there is none.
+pub fn hero_morph_bytes() -> Vec<u8> {
+    if let Some(file) = MADE_HEAD
+        .lock()
+        .ok()
+        .and_then(|m| m.as_ref().map(|(_, _, f)| f.clone()))
+    {
+        return file;
+    }
     EMBEDDED_MORPH
         .lock()
         .ok()
@@ -360,8 +369,8 @@ fn head_morph(install: &Index, resolved: &Resolved, parts: &mut CharacterParts) 
         // (core's ComposeHead).
         let made = MADE_HEAD.lock().ok().and_then(|m| {
             m.as_ref()
-                .filter(|(n, _)| *n == resolved.head_morph)
-                .map(|(_, m)| m.clone())
+                .filter(|(n, _, _)| *n == resolved.head_morph)
+                .map(|(_, m, _)| m.clone())
         });
         let preset = resolved.head_morph.to_ascii_lowercase().ends_with(".mop");
         let read = match made {

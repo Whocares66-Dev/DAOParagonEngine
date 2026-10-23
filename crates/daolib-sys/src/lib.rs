@@ -785,6 +785,7 @@ pub mod ffi {
         );
         pub fn dl_head_preset_compose(index: *const Index, preset: *const HeadPreset) -> *mut Morph;
         pub fn dl_morph_parse(data: *const u8, len: usize) -> *mut Morph;
+        pub fn dl_morph_write(morph: *const Morph, name: *const c_char, base: *const u8, len: usize) -> *mut Bytes;
         pub fn dl_morph_free(morph: *mut Morph);
         pub fn dl_morph_config_parse(data: *const u8, len: usize) -> *mut MorphConfig;
         pub fn dl_morph_config_free(config: *mut MorphConfig);
@@ -4158,6 +4159,28 @@ impl HeadPreset {
     pub fn compose(&self, index: &Index) -> Result<Morph> {
         let _phase = profile::phase("core preset::ComposeHead");
         Morph::of(unsafe { ffi::dl_head_preset_compose(index.0, self.0) })
+    }
+
+    /// The head it makes, and that head as a morph file (`.mor`) named `name`: a copy of `base`, any of the game's .mor
+    /// files, with the head in it (core's morph::Write), which [`Morph::parse`] reads back as the head.
+    pub fn compose_file(&self, index: &Index, base: &[u8], name: &str) -> Result<(Morph, Vec<u8>)> {
+        let _phase = profile::phase("core preset::ComposeHead");
+        let raw = unsafe { ffi::dl_head_preset_compose(index.0, self.0) };
+        if raw.is_null() {
+            return Err(last_error());
+        }
+        let file = c_text(name).and_then(|name| {
+            let written = unsafe { ffi::dl_morph_write(raw, name.as_ptr(), base.as_ptr(), base.len()) };
+            if written.is_null() {
+                return Err(last_error());
+            }
+            let bytes =
+                unsafe { std::slice::from_raw_parts(ffi::dl_bytes_data(written), ffi::dl_bytes_len(written)) }.to_vec();
+            unsafe { ffi::dl_bytes_free(written) };
+            Ok(bytes)
+        });
+        let morph = Morph::of(raw)?;
+        Ok((morph, file?))
     }
 }
 

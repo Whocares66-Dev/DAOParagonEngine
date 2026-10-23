@@ -4316,6 +4316,24 @@ extern "C"
         });
     }
 
+    dl_bytes *dl_morph_write(const dl_morph *morph, const char *name, const uint8_t *base, size_t len)
+    {
+        return Guard([&]() -> dl_bytes * {
+            Parsed parsed;
+            if (!parsed.Parse(base, len, "morph"))
+                return nullptr;
+            core::morph::Morph named = morph->morph;
+            named.name = Wide(name);
+            auto bytes = core::morph::Write(*parsed.file, named);
+            if (!bytes)
+            {
+                Fail("not a morph to write over");
+                return nullptr;
+            }
+            return new dl_bytes{std::move(*bytes)};
+        });
+    }
+
     void dl_morph_free(dl_morph *morph)
     {
         delete morph;

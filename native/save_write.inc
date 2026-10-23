@@ -651,6 +651,11 @@ void PutCreature(WriteCtx &ctx, sv::Creature &c, const dl_sv_creature &v, bool m
     }
     else if (!c.stats && v.has_stats && v.stat_count)
         BuildStats(ctx, c, v);
+    // The hero's head, a morph file (SavegamePlayerMorph, 16950): the engine writes the head character creation made into
+    // the player character as one (0x00803000) and the model builder reads it back on a load (BuildAppearanceModel,
+    // 0x006C0DE0); the appearance's MorphName (16328) is left as the file has it (empty in the game's own saves).
+    if (v.morph_size)
+        Assign(c.playerMorph, v.morph, v.morph_size);
     Put(c.activeSet, static_cast<uint32_t>(v.equipment_set), make);
     SyncItems(ctx, c.equipment, Span(v.equipment, v.equipment_count), true, make);
     SyncItems(ctx, c.backpack, Span(v.backpack, v.backpack_count), false, false);

@@ -74,6 +74,30 @@ fn a_room_its_models_meshes_and_materials() {
 }
 
 #[test]
+fn a_made_head_written_as_a_morph_file_reads_back_the_same() {
+    let Some(game) = game() else { return };
+    let cache = std::env::temp_dir().join("paragon-index");
+    let index = Index::build(&game, None, Some(&cache)).expect("index");
+
+    // A preset with a jaw target moved far, written over character creation's base head (DAOLib #237's morph::Write).
+    let mut preset = daolib_sys::HeadPreset::parse(&index.read("hm_cps_p01.mop").expect("mop")).expect("preset");
+    preset.set_model("UH_JAW_06a_0", 1.0);
+    let base = index.read("hm_pcc_b01.mor").expect("base mor");
+    let (made, file) = preset.compose_file(&index, &base, "Head_Morph").expect("written");
+    assert!(file.starts_with(b"GFF V4.0PC  MORPV0.1"));
+    let read = daolib_sys::Morph::parse(&file).expect("read back");
+    assert_eq!(read.parts, made.parts);
+    assert_eq!(read.tints, made.tints);
+    assert_eq!(read.meshes, made.meshes);
+    assert_eq!(read.parameters.len(), made.parameters.len());
+    assert!(
+        made.meshes
+            .iter()
+            .any(|(n, places)| n == "FaceM1" && !places.is_empty())
+    );
+}
+
+#[test]
 fn a_swords_weapon_trail() {
     let Some(game) = game() else { return };
     let cache = std::env::temp_dir().join("paragon-index");

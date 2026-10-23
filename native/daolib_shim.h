@@ -815,6 +815,10 @@ extern "C"
     // The head a preset (.mop) makes (core's preset::ComposeHead): its parts, tints and the face's,
     // eyes' and lashes' vertices blended from its morph targets, read from the install; no bones.
     dl_morph *dl_head_compose(const dl_index *index, const uint8_t *data, size_t len);
+    // A morph file (.mor) holding `morph` under `name` (core's morph::Write): a copy of `base`, any of the game's .mor
+    // files, with its name, parts, tints and nodes replaced; dl_morph_parse reads it back as given. Null for a base that
+    // is no morph.
+    dl_bytes *dl_morph_write(const dl_morph *morph, const char *name, const uint8_t *base, size_t len);
     void dl_morph_free(dl_morph *morph);
 
     // -- A head preset (.mop, core's preset::PresetOf) as the appearance scene's editor changes it before it is composed

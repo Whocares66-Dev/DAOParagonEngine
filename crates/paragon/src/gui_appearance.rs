@@ -733,8 +733,19 @@ pub fn bearded(head: &HeadOf) -> bool {
     beard.is_some_and(|b| !entry_of(head.config, "beards", rg, b).is_empty())
 }
 
-/// The head the editor makes (CommandCreateMorph's copy of it, 0x00809980), composed by core.
-pub fn compose(install: &Index, head: &HeadOf) -> Result<Morph, String> {
+/// The .mor the made head is written over (core's morph::Write takes any of the game's: they share one set of
+/// templates): character creation's own base head, face.erf's.
+const HEAD_FILE_BASE: &str = "hm_pcc_b01.mor";
+
+/// The name the engine gives the hero's head when it writes it as a morph file into the hero (0x00803000: the paper
+/// creature's head written by GraphicsStructures::Morph, 0x0056FA20, as "Head_Morph", its bytes put in the player
+/// character's SavegamePlayerMorph, 16950; which of creation's steps calls it is not read), as a save of the original
+/// holds it.
+const HERO_MORPH_NAME: &str = "Head_Morph";
+
+/// The head the editor makes (CommandCreateMorph's copy of it, 0x00809980), composed by core, and the same head as the
+/// morph file the engine keeps in the hero and its saves.
+pub fn compose(install: &Index, head: &HeadOf) -> Result<(Morph, Vec<u8>), String> {
     let rg = race_gender(head.race, head.gender);
     let male = head.gender != 2;
     let config = head.config;
@@ -890,7 +901,11 @@ pub fn compose(install: &Index, head: &HeadOf) -> Result<Morph, String> {
             p.set_value(face, hair_weights, 4 + b, 0.0);
         }
     }
-    p.compose(install).map_err(|e| e.to_string())
+    let base = install
+        .read(HEAD_FILE_BASE)
+        .map_err(|e| format!("{HEAD_FILE_BASE}: {e}"))?;
+    p.compose_file(install, &base, HERO_MORPH_NAME)
+        .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
