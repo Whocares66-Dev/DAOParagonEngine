@@ -337,6 +337,8 @@ fn creature_of(world: &World, id: u32, hero: bool) -> Option<SavedCreature> {
         current_command,
         current_subactions: None,
         tactics: crate::savecommand::tactics_of(world, id),
+        // Not laid over the file's (save_write.inc): the hero's portrait camera rides along as the save had it.
+        portrait: None,
     })
 }
 

@@ -7,19 +7,27 @@
 //! picture is there when the movie asks. A creature whose appearance has an `Override` in the portraits table (table 7:
 //! a bear, a wolf, a golem) has a static texture instead (`portrait_09`) and no render.
 //!
-//! Here: a second camera, on a render layer that only the creature is also on, looks at the creature's `head` node
-//! (the table's Tag row, else the Default row) into a 146 by 146 image, which is read back once the frame has drawn and
-//! kept as a picture the movie's `img://` finds by that name. The camera: 10 degrees of view, three times the row's
-//! distance from the head, turned by the row's rotation and pitch from the way the creature faces, the Z and X adjusts
-//! moving camera and aim together in metres, near 0.15 and far 40. The figure is drawn in the game's own character
-//! materials (the area's lighting in them replaced for the picture by a key light and an ambient of ours; the engine's
-//! portrait light rig, and the table's light columns, are not reproduced). PlaceCamera reads only the head node's place
-//! and turns the clone by the rotation (lib-agent-2), so the face is as the body faces. It is made again when a cutscene or a conversation ends (they turn the head), as the engine
-//! does when a model is rebuilt.
+//! Here, as PortraitRenderer does it (DAOLib dev/GUI.md, "gui3d: portraits" and the readings after it, lib-agent-2): a
+//! figure of its own (the engine's clone, renderer +0x20) is drawn from the creature's looks with its main and off-hand
+//! weapons and its helmet taken off (0x007F4440 sets the appearance's slots 3, 4 and 5 to none, 0x00747D10 and
+//! 0x00747D50, so the hair a helmet hides is there), in a scene of its own: a root of the studio's, the game's axes, the
+//! figure at its origin turned by the row's rotation (`SetOrientation` with (sin(-rot), cos(-rot), 0), 0x007F35CD), held in
+//! the portrait expression clip at the row's Expression (anim_base 677 or 678, 0x007F4440's SetTime), nothing else moving
+//! it. The camera is PlaceCamera's (0x007F3130): from the figure's `head` node, (0, 3 d, 0) turned by the pitch about X,
+//! the X and Z adjusts along the camera's own right and up, looking back along the pitched line; 10 degrees of view, near
+//! 0.15 and far 40. The lights are the rig's (el_lr_new_day2.mmh's three figure lights) at the row's LightX/Y/Z in the
+//! scene's frame, no ambient, no sun, no fog. The hero and the paperdoll are framed by the creature's own record (Render
+//! 0x007F4950-0x007F4A14): the save's SavegamePlayerPortrait* where the game was loaded from one, else the Default row's
+//! as character creation copies it (0x00739D20), X given the other way; the lights are the row's. Another creature takes
+//! its Tag's row, else the row of its appearance (but appearance 15), else the Default row (PlaceCamera's table forcing,
+//! 0x007F3175-0x007F31D1). The picture is written as the game's shaders write it, gamma values stored as they are (the
+//! game's target is 8-bit, its shaders apply no tone map; the movie reads the pixels as stored).
 //!
-//! Inferred, not read: the clear (transparent), the light, which way a positive rotation turns the camera and a pitch's
-//! sign. Not done: a creature with no head node (a row from the root), DAOTurnBased's per-kind framing table, and
-//! which of the X and Z adjusts is which (unsettled against the game).
+//! Inferred, not read (#169): the clear (transparent), the target's format (the 3 given 0x00846460 is not decoded) and
+//! its sampling (Bevy's multisampling), the figure's level of detail (its level 0: the clone's mode 14, 0x00695220, was
+//! not read for it), and the record of a hero whose appearance changed since the record (PlaceCamera then takes the
+//! appearance's row) or of a save without the fields. Not done: the light's place for a creature with no head node (the
+//! engine aims at the scene's origin; here no picture is made).
 
 use crate::gui_tree::Tree;
 use crate::level::{Install, Paperdoll};
@@ -31,6 +39,7 @@ use bevy::prelude::*;
 use bevy::render::gpu_readback::{ReadbackComplete, ReadbackOnce};
 use bevy::render::render_resource::PipelineCache;
 use bevy::render::render_resource::{TextureFormat, TextureUsages};
+use bevy::render::view::Tonemapping;
 use bevy::render::{Render, RenderApp, RenderSystems};
 use daolib_sys::Clip;
 use paragon_gui::gfx::Image as Picture;
@@ -87,20 +96,20 @@ fn count_compiling(cache: Res<PipelineCache>, compiling: Res<Compiling>) {
 struct Current {
     member: u32,
     camera: Entity,
-    /// The creature's own figure (in the scene), and the copy of it that is photographed: posed as the engine's clone is
-    /// (the portrait expression clip at the row's Expression time), on the portrait layer alone, in materials of its own
-    /// lit by the portrait's rig, so nothing that moves or lights the creature in the scene reaches the picture, and the
-    /// picture does not change the creature.
-    source: Entity,
-    clone: Entity,
+    /// The portrait's own scene (a root in the game's axes) and the figure in it, drawn from the creature's looks
+    /// (level.rs's `Sitter`): posed as the engine's clone is (the portrait expression clip at the row's Expression), on the
+    /// portrait layer alone, in materials of its own lit by the portrait's rig, so nothing that moves or lights the
+    /// creature in the scene reaches the picture.
+    scene: Entity,
+    sitter: Entity,
     pose: Pose,
     light: Entity,
-    /// The copy's bones by name (lower case), once it is built.
+    /// The figure's bones by name (lower case), once it is drawn.
     bones: HashMap<String, Entity>,
-    /// The copy's own character materials, which the rig lights.
+    /// The figure's own character materials, which the rig lights.
     materials: Vec<Handle<DaoCharacter>>,
     dressed: bool,
-    /// The pose clip, and the creature's rest translations for its translation keys.
+    /// The pose clip.
     clip: Option<Clip>,
     image: Handle<Image>,
     frames: u32,
@@ -118,7 +127,7 @@ impl Plugin for PortraitPlugin {
             .init_resource::<PortraitNames>()
             .init_resource::<Studio>()
             .insert_resource(compiling.clone())
-            .add_systems(Update, (ask, make));
+            .add_systems(Update, (read_rig, ask, make).chain());
         if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
             render_app
                 .insert_resource(compiling)
@@ -145,7 +154,7 @@ pub(crate) struct Pose {
 
 /// The backdrop tint of a creature's row (the Default row's, 1, for the paperdoll: CharGenStartAppearanceScene copies it).
 pub fn tint_of(install: &daolib_sys::Index, tag: &str) -> i32 {
-    row_of(install, tag, 0).0.tint
+    row_of(install, tag, 0, None).0.tint
 }
 
 impl Pose {
@@ -161,8 +170,15 @@ impl Pose {
     };
 }
 
-/// The table's row for a creature: its tag's, else the default's; the override texture for its appearance.
-fn row_of(install: &daolib_sys::Index, tag: &str, appearance: i32) -> (Pose, Option<String>) {
+/// The table's row for a creature: its tag's, else its appearance's (but for appearance 15), else the default's, as
+/// PlaceCamera forces it (0x007F3175-0x007F31D1); the override texture for its appearance. The hero and the paperdoll take
+/// their camera from `record` (the save's), else the Default row's as character creation copies it, and the row's lights.
+fn row_of(
+    install: &daolib_sys::Index,
+    tag: &str,
+    appearance: i32,
+    record: Option<daolib_sys::save::SavedPortrait>,
+) -> (Pose, Option<String>) {
     const TABLE: i32 = 7;
     let rows = install.worksheet_rows(TABLE).unwrap_or_default();
     let text = |row: i32, column: &str| {
@@ -187,29 +203,61 @@ fn row_of(install: &daolib_sys::Index, tag: &str, appearance: i32) -> (Pose, Opt
         .iter()
         .copied()
         .find(|&r| text(r, "Tag").is_some_and(|t| t.eq_ignore_ascii_case(tag)));
-    let row = by_tag.or_else(|| {
+    let own = tag.eq_ignore_ascii_case("player") || tag.eq_ignore_ascii_case("paperdoll");
+    let by_appearance = || {
+        (!own && appearance != 0 && appearance != 15)
+            .then(|| {
+                rows.iter()
+                    .copied()
+                    .find(|&r| number(r, "Appearance").is_some_and(|a| a as i32 == appearance))
+            })
+            .flatten()
+    };
+    let default = || {
         rows.iter()
             .copied()
             .find(|&r| text(r, "Tag").is_some_and(|t| t == "default"))
-    });
+    };
+    let row = by_tag.or_else(by_appearance).or_else(default);
+    let first = default();
     let pick = |column: &str, fallback: f32| {
         row.and_then(|r| number(r, column))
             .filter(|n| *n < 60000.0)
             .unwrap_or(fallback)
     };
     let d = Pose::DEFAULT;
-    // The hero and the paperdoll are framed by the creature's own record (Render 0x007F46E0, lib-agent-2), not the table's
-    // row: it starts as the Default row's values, with X given the other way (the record's H, times -1); the lights stay the
-    // row's. A save keeps its own (SavegamePlayerPortrait*), which is not read yet (#20).
-    let own = tag.eq_ignore_ascii_case("player") || tag.eq_ignore_ascii_case("paperdoll");
-    let sign = if own { -1.0 } else { 1.0 };
+    let from_default = |column: &str, fallback: f32| {
+        first
+            .and_then(|r| number(r, column))
+            .filter(|n| *n < 60000.0)
+            .unwrap_or(fallback)
+    };
+    // The hero and the paperdoll: the record's camera, X given the other way (Render pushes the record's H times -1.0, the
+    // double at 0x00AF0E48).
+    let (pitch, rotation, distance, z, x) = match (own, record) {
+        (true, Some(r)) => (r.pitch, r.yaw, r.distance, r.position_v, -r.position_h),
+        (true, None) => (
+            from_default("CameraPitch", d.pitch),
+            from_default("CameraRotation", d.rotation),
+            from_default("CameraDistance", d.distance),
+            from_default("CameraZAdjust", d.z),
+            -from_default("CameraXAdjust", d.x),
+        ),
+        (false, _) => (
+            pick("CameraPitch", d.pitch),
+            pick("CameraRotation", d.rotation),
+            pick("CameraDistance", d.distance),
+            pick("CameraZAdjust", d.z),
+            pick("CameraXAdjust", d.x),
+        ),
+    };
     (
         Pose {
-            pitch: pick("CameraPitch", d.pitch),
-            rotation: pick("CameraRotation", d.rotation),
-            distance: pick("CameraDistance", d.distance),
-            z: pick("CameraZAdjust", d.z),
-            x: sign * pick("CameraXAdjust", d.x),
+            pitch,
+            rotation,
+            distance,
+            z,
+            x,
             light: Vec3::new(
                 pick("LightXAdjust", d.light.x),
                 pick("LightYAdjust", d.light.y),
@@ -295,7 +343,7 @@ fn ask(
             .find(|_| id == PAPERDOLL)
             .map_or_else(|| world.0.get(id).map_or(0, |o| o.appearance), |(_, p)| p.appearance);
         // A static portrait needs no render.
-        if let (_, Some(name)) = row_of(&install.0, &tag, appearance) {
+        if let (_, Some(name)) = row_of(&install.0, &tag, appearance, None) {
             names.0.insert(id, name.to_ascii_lowercase());
         } else if names.0.contains_key(&id) {
             studio.queue.push(id);
@@ -323,17 +371,16 @@ struct Figures<'w, 's> {
     named: Query<'w, 's, (&'static Name, &'static GlobalTransform)>,
     transforms: Query<'w, 's, &'static GlobalTransform>,
     meshes: Query<'w, 's, (), With<Mesh3d>>,
-    layered: Query<'w, 's, &'static RenderLayers>,
-    visible: Query<'w, 's, &'static bevy::camera::visibility::VisibleEntities>,
     characters: ResMut<'w, Assets<DaoCharacter>>,
     locals: Query<'w, 's, &'static mut Transform, Without<Rig>>,
     rests: Query<'w, 's, &'static crate::level::ClipRest>,
     materials: Query<'w, 's, &'static MeshMaterial3d<DaoCharacter>>,
-    skins: Query<'w, 's, &'static bevy::mesh::skinning::SkinnedMesh>,
     standards: Query<'w, 's, (), With<MeshMaterial3d<StandardMaterial>>>,
+    loaded: Option<Res<'w, crate::savegame::LoadedGame>>,
+    rig: Option<Res<'w, PortraitRig>>,
 }
 
-/// The studio: one portrait at a time, a camera until the copy is drawn, then the readback.
+/// The studio: one portrait at a time, a camera until the figure is drawn, then the readback.
 #[allow(clippy::too_many_arguments)]
 fn make(
     mut commands: Commands,
@@ -349,12 +396,13 @@ fn make(
     mut rigs: Query<&mut Transform, With<Rig>>,
     compiling: Res<Compiling>,
 ) {
-    // The entity that is a subject's figure, and what it is called by, its appearance and its gender.
-    let figure_of = |member: u32| -> Option<Entity> {
+    // Whether a subject has a figure in the scene (one not drawn yet, or not in the area, has no portrait yet), and what
+    // it is called by, its appearance and its gender.
+    let in_scene = |member: u32| -> bool {
         if member == PAPERDOLL {
-            paper.iter().next().map(|(e, _)| e)
+            paper.iter().next().is_some()
         } else {
-            objects.iter().find(|(_, o)| o.0 == member).map(|(e, _)| e)
+            objects.iter().any(|(_, o)| o.0 == member)
         }
     };
     let who = |member: u32| -> (String, i32, bool) {
@@ -375,17 +423,18 @@ fn make(
         named,
         transforms,
         meshes,
-        layered,
-        visible,
         mut characters,
         mut locals,
         rests,
         materials,
-        skins,
         standards,
+        loaded,
+        rig,
     } = figures;
-    // A figure is ready to copy when it has meshes and every one has its material (a figure just built has none yet, and
-    // the render path gives them after).
+    let Some(rig) = rig.as_deref() else {
+        return;
+    };
+    // A figure is drawn when it has meshes and every one has its material (the render path gives them after).
     let settled = |root: Entity| {
         let all: Vec<Entity> = children
             .iter_descendants(root)
@@ -428,88 +477,62 @@ fn make(
         if let Some(c) = studio.current.take() {
             commands.entity(c.camera).despawn();
             commands.entity(c.light).despawn();
-            commands.entity(c.clone).despawn();
+            commands.entity(c.scene).despawn();
         }
     }
-    // The one under way: the frames it needs to draw (the pipelines may still be compiling), then the readback.
+    // The one under way: the figure drawn and dressed, the frames it needs to draw (the pipelines may still be
+    // compiling), then the readback.
     let studio = &mut *studio;
     if let Some(current) = studio.current.as_mut() {
-        // A figure rebuilt meanwhile (the entity made again, its meshes made again) is copied again, the frames counted from
-        // there.
-        if let Some(root) = figure_of(current.member)
-            && root != current.source
-            && settled(root)
-        {
-            commands.entity(current.clone).despawn();
-            current.clone = copy_of(&mut commands, root, &locals);
-            current.source = root;
-            current.bones.clear();
-            current.materials.clear();
-            current.dressed = false;
-            current.frames = 0;
-            current.quiet = 0;
+        if !current.dressed && settled(current.sitter) {
+            current.dressed = true;
+            current.bones = children
+                .iter_descendants(current.sitter)
+                .filter_map(|d| named.get(d).ok().map(|(n, _)| (n.as_str().to_ascii_lowercase(), d)))
+                .collect();
+            // On the portrait layer alone, and each character material its own, which the rig lights.
+            for d in children.iter_descendants(current.sitter) {
+                if meshes.get(d).is_err() {
+                    continue;
+                }
+                let mut entity = commands.entity(d);
+                entity.insert(RenderLayers::layer(LAYER));
+                if let Ok(MeshMaterial3d(handle)) = materials.get(d)
+                    && let Some(material) = characters.get(handle).cloned()
+                {
+                    let own = characters.add(material);
+                    entity.insert(MeshMaterial3d(own.clone()));
+                    current.materials.push(own);
+                }
+            }
         }
-        if let Some(a) = aim(current.clone, &current.pose, &children, &named, &transforms) {
-            if let Ok(mut t) = rigs.get_mut(current.camera) {
-                *t = Transform::from_translation(a.target + a.direction * a.distance).looking_at(a.target, a.up);
-            }
-            if let Ok(mut t) = rigs.get_mut(current.light) {
-                *t = Transform::from_translation(a.target + a.direction * 2.0 + a.up).looking_at(a.target, a.up);
-            }
-            if current.bones.is_empty() {
-                current.bones = children
-                    .iter_descendants(current.clone)
-                    .filter_map(|d| named.get(d).ok().map(|(n, _)| (n.as_str().to_ascii_lowercase(), d)))
-                    .collect();
-            }
-            if !current.dressed {
-                current.dressed = true;
-                // On the portrait layer alone, and each character material its own.
-                commands.entity(current.clone).insert(RenderLayers::layer(LAYER));
-                // The copy's skins name the joints of the creature, not of the copy (the cloner does not map them): by the
-                // two trees' common shape, each joint's counterpart.
-                let of: HashMap<Entity, Entity> = children
-                    .iter_descendants(current.source)
-                    .zip(children.iter_descendants(current.clone))
-                    .collect();
-                for d in children.iter_descendants(current.clone) {
-                    if let Ok(skin) = skins.get(d) {
-                        let mut skin = skin.clone();
-                        for joint in &mut skin.joints {
-                            if let Some(&own) = of.get(joint) {
-                                *joint = own;
-                            }
-                        }
-                        commands.entity(d).insert(skin);
-                    }
-                }
-                for d in children.iter_descendants(current.clone) {
-                    if meshes.get(d).is_err() {
-                        continue;
-                    }
-                    let mut entity = commands.entity(d);
-                    entity.insert(RenderLayers::layer(LAYER));
-                    if let Ok(MeshMaterial3d(handle)) = materials.get(d)
-                        && let Some(material) = characters.get(handle).cloned()
-                    {
-                        let own = characters.add(material);
-                        entity.insert(MeshMaterial3d(own.clone()));
-                        current.materials.push(own);
-                    }
-                }
-            }
-            for handle in &current.materials {
-                if let Some(mut material) = characters.get_mut(handle) {
-                    light(&mut material.params, &a);
-                }
-            }
+        if current.dressed {
             if let Some(clip) = &current.clip {
-                let rest = rests.get(current.source).ok();
+                let rest = rests.get(current.sitter).ok();
                 pose(clip, current.pose.expression, rest, &current.bones, &mut locals);
             }
-        }
-        // Counted once the copy is dressed: its pipelines compile from then.
-        if current.dressed {
+            let head = children.iter_descendants(current.sitter).find_map(|d| {
+                named
+                    .get(d)
+                    .ok()
+                    .filter(|(n, _)| n.as_str().eq_ignore_ascii_case("head"))
+                    .map(|(_, t)| t.translation())
+            });
+            if let (Some(head), Ok(scene)) = (head, transforms.get(current.scene)) {
+                let shot = place_camera(scene, head, &current.pose, rig);
+                if let Ok(mut t) = rigs.get_mut(current.camera) {
+                    *t = shot.camera;
+                }
+                if let Ok(mut t) = rigs.get_mut(current.light) {
+                    *t = shot.camera;
+                }
+                for handle in &current.materials {
+                    if let Some(mut material) = characters.get_mut(handle) {
+                        light(&mut material.params, &shot.lights);
+                    }
+                }
+            }
+            // Counted once the figure is dressed: its pipelines compile from then.
             current.frames += 1;
             current.quiet = if compiling.0.load(Ordering::Relaxed) == 0 {
                 current.quiet + 1
@@ -519,41 +542,11 @@ fn make(
         }
         let ready = current.frames >= FRAMES || (current.frames >= SETTLE && current.quiet >= QUIET);
         if ready && !current.read {
-            let total = children
-                .iter_descendants(current.clone)
-                .filter(|d| meshes.get(*d).is_ok())
-                .count();
-            let on_layer = children
-                .iter_descendants(current.clone)
-                .filter(|d| layered.get(*d).is_ok())
-                .count();
             debug!(
-                "portrait: the figure has {total} meshes, {on_layer} on the layer, {} character materials lit",
+                "portrait: read after {} frames, {} character materials lit",
+                current.frames,
                 current.materials.len()
             );
-            {
-                let inside: HashSet<Entity> = children.iter_descendants(current.clone).collect();
-                let (mut own, mut foreign) = (0, 0);
-                for d in children.iter_descendants(current.clone) {
-                    if let Ok(skin) = skins.get(d) {
-                        for j in &skin.joints {
-                            if inside.contains(j) {
-                                own += 1;
-                            } else {
-                                foreign += 1;
-                            }
-                        }
-                    }
-                }
-                debug!("portrait: the copy's skins have {own} joints in the copy and {foreign} outside it");
-            }
-            debug!(
-                "portrait: the camera sees {} meshes",
-                visible
-                    .get(current.camera)
-                    .map_or(0, |v| v.len(std::any::TypeId::of::<Mesh3d>()))
-            );
-            debug!("portrait: read after {} frames", current.frames);
             current.read = true;
             let (member, done) = (current.member, studio.done.clone());
             commands
@@ -567,35 +560,48 @@ fn make(
     let Some(member) = studio.queue.first().copied() else {
         return;
     };
-    // Its figure: the entity of the object, its head node.
-    let Some(root) = figure_of(member) else {
-        // Not in the scene (yet): ask again later.
-        studio.queue.remove(0);
+    studio.queue.remove(0);
+    if !in_scene(member) {
+        // Not in the scene (yet): asked again later.
         studio.asked.remove(&member);
         return;
-    };
+    }
     let (tag, appearance, female) = who(member);
-    let (pose, _) = row_of(&install.0, &tag, appearance);
-    let Some(a) = aim(root, &pose, &children, &named, &transforms).filter(|_| settled(root)) else {
-        // No head found, or its meshes have no materials: the figure is not built yet. The others in the queue go first
-        // meanwhile, so one figure that is not built does not hold every portrait back.
-        if studio.queue.len() > 1 {
-            let waiting = studio.queue.remove(0);
-            studio.queue.push(waiting);
-        }
-        return;
-    };
-    let Aim {
-        target,
-        direction,
-        up,
-        distance,
-        ..
-    } = a;
-    studio.queue.remove(0);
-    // The copy that is photographed, and the clip it is posed by (anim_base 677 male, 678 female, the portrait expression;
-    // for the appearance as it stands, the clip behind it by the name pattern if the table's row has no file).
-    let clone = copy_of(&mut commands, root, &locals);
+    let record = loaded.as_ref().and_then(|l| l.save.hero.portrait);
+    let (pose, _) = row_of(&install.0, &tag, appearance, record);
+    // The figure's looks, without the weapons and the helmet (0x007F4440: the appearance's slots 3, 4 and 5, which the
+    // inventory's MAIN, OFFHAND, RANGEDAMMO and HEAD fill).
+    let (file, look) = sitter_look(&install.0, &world.0, member, paper.iter().next().map(|(_, p)| p));
+    let look = look.map(|mut look| {
+        look.equipment.retain(|(slot, _)| !matches!(slot, 0 | 1 | 2 | 5));
+        look
+    });
+    // The portrait's scene: the game's axes (Z up), far under the level, the figure at its origin turned by the rotation.
+    let scene = commands
+        .spawn((
+            Name::new(format!("portrait scene {tag}")),
+            Transform::from_translation(Vec3::new(0.0, -2000.0, 0.0))
+                .with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)),
+            Visibility::default(),
+        ))
+        .id();
+    let sitter = commands
+        .spawn((
+            Name::new(format!("portrait figure {tag}")),
+            Transform::from_rotation(Quat::from_rotation_z(pose.rotation.to_radians())),
+            Visibility::default(),
+            RenderLayers::layer(LAYER),
+            crate::level::Sitter {
+                file,
+                look,
+                cube: rig.cube.clone(),
+                drawn: false,
+            },
+            ChildOf(scene),
+        ))
+        .id();
+    // The clip it is posed by (anim_base 677 male, 678 female, the portrait expression; for the appearance as it stands,
+    // the clip behind it by the name pattern if the table's row has no file).
     let clip = install
         .0
         .anim_clip(appearance, if female { 2 } else { 1 }, if female { 678 } else { 677 })
@@ -603,9 +609,9 @@ fn make(
         .and_then(|file| install.0.read(&file).ok())
         .and_then(|b| Clip::parse(&b).ok());
     if clip.is_none() {
-        warn!("portrait: no expression clip for {tag}: the copy keeps the pose it was copied in");
+        warn!("portrait: no expression clip for {tag}: the figure keeps its bind pose");
     }
-    // A light from the camera's side, above, on the camera's layer alone.
+    // For the enhanced path's materials, which Bevy lights: a light from the camera, on the camera's layer alone.
     let light = commands
         .spawn((
             DirectionalLight {
@@ -613,12 +619,13 @@ fn make(
                 shadow_maps_enabled: false,
                 ..default()
             },
-            Transform::from_translation(target + direction * 2.0 + up).looking_at(target, up),
+            Transform::default(),
             RenderLayers::layer(LAYER),
             Rig,
         ))
         .id();
-    let mut image = Image::new_target_texture(SIZE, SIZE, TextureFormat::Rgba8UnormSrgb, None);
+    // The game's shaders write gamma values, stored as they are: an 8-bit target that is not sRGB, and no tone map.
+    let mut image = Image::new_target_texture(SIZE, SIZE, TextureFormat::Rgba8Unorm, None);
     image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
     let handle = images.add(image);
     let camera = commands
@@ -630,13 +637,14 @@ fn make(
                 ..default()
             },
             RenderTarget::Image(handle.clone().into()),
+            Tonemapping::None,
             Projection::Perspective(PerspectiveProjection {
-                fov: env_f32("PARAGON_PORTRAIT_FOV", 10.0).to_radians(),
+                fov: 10f32.to_radians(),
                 near: 0.15,
                 far: 40.0,
                 ..default()
             }),
-            Transform::from_translation(target + direction * distance).looking_at(target, up),
+            Transform::default(),
             RenderLayers::layer(LAYER),
             Rig,
         ))
@@ -644,8 +652,8 @@ fn make(
     studio.current = Some(Current {
         member,
         camera,
-        source: root,
-        clone,
+        scene,
+        sitter,
         pose,
         light,
         bones: HashMap::new(),
@@ -659,13 +667,74 @@ fn make(
     });
 }
 
-/// A number from the environment, for trying the camera.
-fn env_f32(name: &str, default: f32) -> f32 {
-    std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
+/// What a subject's figure is drawn from: its template or model, and its looks (the hero's as the scripts have them, the
+/// paperdoll's own, another's as the world draws it, else its template's in what it wears).
+fn sitter_look(
+    install: &daolib_sys::Index,
+    world: &paragon_script::World,
+    member: u32,
+    paper: Option<&Paperdoll>,
+) -> (String, Option<daolib_sys::Look>) {
+    if member == PAPERDOLL {
+        return match paper.and_then(|p| p.look.clone()) {
+            Some(look) => ("paperdoll".into(), Some(look)),
+            None => (
+                "default_player".into(),
+                crate::character::template_look(install, "default_player", Vec::new()),
+            ),
+        };
+    }
+    let resref = world.get(member).map_or_else(String::new, |o| o.resref.clone());
+    let look = if member == world.hero() {
+        crate::character::hero_look(world)
+    } else {
+        crate::level::creature_look(install, world, member)
+    }
+    .or_else(|| {
+        let o = world.get(member)?;
+        let equipment = o
+            .equipped
+            .iter()
+            .filter_map(|(slot, item)| world.get(*item).map(|i| (*slot, i.resref.clone())))
+            .collect();
+        crate::character::template_look(install, &o.resref, equipment)
+    });
+    (resref, look)
 }
 
-/// A copy of a figure for the picture: its meshes, bones and materials, none of what moves it (no animation player, no
-/// look-at, no script object), put 1000 m aside, shown, on the portrait layer.
+/// Where PlaceCamera (0x007F3130) puts the camera and the rig for a figure whose `head` node is at `head` (Bevy's space),
+/// in a scene whose root is `scene` (the game's axes, the figure at its origin).
+struct Shot {
+    camera: Transform,
+    /// The rig's figure lights: place (Bevy's space), radius, colour.
+    lights: [(Vec3, f32, Vec3); 3],
+}
+
+fn place_camera(scene: &GlobalTransform, head: Vec3, pose: &Pose, rig: &PortraitRig) -> Shot {
+    let (_, turn, _) = scene.to_scale_rotation_translation();
+    let to_scene = scene.affine().inverse();
+    let head = to_scene.transform_point3(head);
+    // D = (distance + 0) * 30 / 10; R = Qx(pitch) (0, D, 0); the camera looks along -R, its axes those of
+    // Qz(heading(-R)) Qx(-pitch) (0x004EE200: Qz(a1) Qx(a2) Qy(a3), degrees); the adjusts along its right (X) and up (Z).
+    let back = Quat::from_rotation_x(pose.pitch.to_radians()) * Vec3::new(0.0, 3.0 * pose.distance, 0.0);
+    let look = -back;
+    let heading = (-look.x).atan2(look.y);
+    let axes = Quat::from_rotation_z(heading) * Quat::from_rotation_x(-pose.pitch.to_radians());
+    let (right, up) = (axes * Vec3::X, axes * Vec3::Z);
+    let eye = head + back + right * pose.x + up * pose.z;
+    let at = scene.transform_point(eye);
+    // The rig at (LightX, LightY, LightZ) in the scene's frame, each figure light at its own place from it.
+    let lights = rig
+        .lights
+        .map(|(colour, radius, local)| (scene.transform_point(pose.light + local), radius, colour));
+    Shot {
+        camera: Transform::from_translation(at).looking_to(turn * look, turn * up),
+        lights,
+    }
+}
+
+/// A copy of a figure for the book's paperdoll (gui_paperdoll.rs): its meshes, bones and materials, none of what moves it
+/// (no animation player, no look-at, no script object), put 1000 m aside, shown, on the portrait layer.
 pub(crate) fn copy_of(commands: &mut Commands, root: Entity, locals: &Query<&mut Transform, Without<Rig>>) -> Entity {
     let clone = commands
         .entity(root)
@@ -739,34 +808,64 @@ fn pose(
 /// The portrait's lights on a character material, as the engine has them (lib-agent-2, the rig el_lr_new_day2.mmh and the
 /// row's LightX/Y/Z as the rig's place in the portrait scene): three static point lights in the material's three slots, no
 /// ambient (the probe el_lp_outside_day has none), no sun, no lamps of the room.
-pub(crate) fn light(params: &mut DaoCharacterParams, aim: &Aim) {
+pub(crate) fn light(params: &mut DaoCharacterParams, lights: &[(Vec3, f32, Vec3); 3]) {
     params.ambient = Vec4::new(0.0, 0.0, 0.0, params.ambient.w);
     params.sun_color = Vec4::ZERO;
     params.irradiance = [Vec4::ZERO; 12];
     params.light_position_reach = [Vec4::ZERO; 4];
     params.light_color = [Vec4::ZERO; 4];
-    for (i, (at, radius, colour)) in aim.lights.iter().enumerate() {
+    for (i, (at, radius, colour)) in lights.iter().enumerate() {
         params.light_position_reach[i] = at.extend(*radius);
         params.light_color[i] = colour.extend(1.0);
     }
-    params.misc.z = aim.lights.len() as f32;
+    params.misc.z = lights.len() as f32;
+    // No fog in the portrait's scene (inferred, #169: Setup gives the scene none that was found).
+    params.fog.y = 0.0;
     params.dynamic_light[1].w = 0.0;
 }
 
-/// The rig's figure lights (domain 1) in its own frame, from its place: colour, radius and place (el_lr_new_day2.mmh).
-const RIG: [(Vec3, f32, Vec3); 3] = [
-    (Vec3::new(1.25, 1.10, 1.00), 200.0, Vec3::new(-0.3, -2.5, 3.5)),
-    (Vec3::new(0.52, 0.54, 0.84), 197.0, Vec3::new(1.8, 2.4, 1.45)),
-    (Vec3::new(0.60, 0.40, 0.30), 195.0, Vec3::new(-2.2, 2.0, 0.0)),
-];
+/// The portrait scene's rig and probe, read from the files its Setup (0x007F3E20) loads them from: `portrait_lightrig`
+/// from el_lr_new_day2.mmh, whose figure lights (affect domain 1, three) light the figure, each at its place in the
+/// rig's frame (colour, radius, place); `portrait_lightprobe` from el_lp_outside_day.mmh, whose reflection cube gives the
+/// specular (its irradiance is zero: no ambient).
+#[derive(Resource, Clone, Default)]
+pub(crate) struct PortraitRig {
+    pub(crate) lights: [(Vec3, f32, Vec3); 3],
+    pub(crate) cube: String,
+}
 
-/// Where the camera and its light go for a figure: the target (its head, offset), the direction from the target to the
-/// camera, up, and the distance.
+/// The rig read once the install is there.
+pub(crate) fn read_rig(mut commands: Commands, install: Option<Res<Install>>, rig: Option<Res<PortraitRig>>) {
+    let (None, Some(install)) = (rig, install) else {
+        return;
+    };
+    let layout = |file: &str| {
+        install
+            .0
+            .read(file)
+            .and_then(|b| daolib_sys::Layout::parse(&b))
+            .map_err(|e| warn!("portrait: {file}: {e}"))
+            .ok()
+    };
+    let mut lights = [(Vec3::ZERO, 0.0, Vec3::ZERO); 3];
+    if let Some(rig) = layout("el_lr_new_day2.mmh") {
+        for (slot, lamp) in lights.iter_mut().zip(rig.lamps.iter().filter(|l| l.affect_domain == 1)) {
+            *slot = (Vec3::from_array(lamp.colour), lamp.radius, Vec3::from_array(lamp.at));
+        }
+    }
+    let cube = layout("el_lp_outside_day.mmh")
+        .and_then(|probe| probe.probes.first().map(|p| p.cube.clone()))
+        .unwrap_or_default();
+    info!("portrait: the rig's figure lights {lights:?}, the probe's cube {cube:?}");
+    commands.insert_resource(PortraitRig { lights, cube });
+}
+
+/// Where the paperdoll's camera and its light go for a figure (gui_paperdoll.rs, which frames it from it): the target (its
+/// head, offset), the direction from the target to the camera, and up.
 pub(crate) struct Aim {
     pub(crate) target: Vec3,
     pub(crate) direction: Vec3,
     pub(crate) up: Vec3,
-    pub(crate) distance: f32,
     /// The portrait's lights: place (Bevy's space), radius, colour.
     pub(crate) lights: [(Vec3, f32, Vec3); 3],
 }
@@ -774,6 +873,7 @@ pub(crate) struct Aim {
 pub(crate) fn aim(
     root: Entity,
     pose: &Pose,
+    rig: &PortraitRig,
     children: &Query<&Children>,
     named: &Query<(&Name, &GlobalTransform)>,
     transforms: &Query<&GlobalTransform>,
@@ -816,19 +916,17 @@ pub(crate) fn aim(
     // table's distance from the head node; the clone is turned by the rotation (the camera goes round it the other way)
     // and the camera pitched; the Z and X adjusts move the camera and its aim together, in metres, up and right.
     let origin = transforms.get(root).map_or(Vec3::ZERO, GlobalTransform::translation);
-    let turn = Quat::from_axis_angle(up, env_f32("PARAGON_PORTRAIT_ROTATION", pose.rotation).to_radians());
-    let direction =
-        turn * Quat::from_axis_angle(right, env_f32("PARAGON_PORTRAIT_PITCH", pose.pitch).to_radians()) * face;
+    let turn = Quat::from_axis_angle(up, pose.rotation.to_radians());
+    let direction = turn * Quat::from_axis_angle(right, pose.pitch.to_radians()) * face;
     let camera_right = direction.cross(up).normalize_or_zero();
     let camera_up = camera_right.cross(direction).normalize_or_zero();
     Some(Aim {
-        target: head.translation() + camera_up * env_f32("PARAGON_PORTRAIT_Z", pose.z) - camera_right * pose.x,
+        target: head.translation() + camera_up * pose.z - camera_right * pose.x,
         direction,
         up,
-        distance: env_f32("PARAGON_PORTRAIT_DISTANCE", pose.distance * 3.0),
         // The scene's frame has +Y the way the clone faces and the camera sits, X to the clone's right, Z up, its origin
         // where the clone stands; the camera goes round the figure here instead of the figure round, so the lights go with it.
-        lights: RIG.map(|(colour, radius, at)| {
+        lights: rig.lights.map(|(colour, radius, at)| {
             let scene = pose.light + at;
             (
                 origin + turn * (face * scene.y + right * scene.x + up * scene.z),

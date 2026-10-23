@@ -6038,6 +6038,14 @@ dl_sv_creature Creature(Arena &a, const sv::Creature &c)
         o.tactics = TacticsView(a, *c.tactics);
     // ItemsScaled (+0xCC4): saved 0x006B2825, loaded 0x006BEDE5, 0 in the creature's constructor (DAOLib dev/ITEMS.md).
     o.items_scaled = c.itemsScaled.value_or(0);
+    if (c.portrait && c.portrait->distance)
+    {
+        const auto &p = *c.portrait;
+        o.has_portrait = 1;
+        const sv::Opt<float> *fields[7] = {&p.pitch, &p.yaw, &p.tint, &p.expression, &p.distance, &p.positionH, &p.positionV};
+        for (int i = 0; i < 7; ++i)
+            o.portrait[i] = fields[i]->value_or(0.0f);
+    }
     return o;
 }
 

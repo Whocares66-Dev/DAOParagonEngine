@@ -64,7 +64,7 @@ impl Plugin for PaperdollPlugin {
         let target = FigureTarget::default();
         app.insert_resource(target.clone())
             .init_resource::<View>()
-            .add_systems(Update, paperdoll);
+            .add_systems(Update, (crate::gui_portrait::read_rig, paperdoll).chain());
         if let Some(render) = app.get_sub_app_mut(RenderApp) {
             render.insert_resource(target).add_systems(
                 Render,
@@ -179,6 +179,7 @@ struct Figures<'w, 's> {
     skins: Query<'w, 's, &'static SkinnedMesh>,
     locals: Query<'w, 's, &'static mut Transform, Without<Rig>>,
     rigs: Query<'w, 's, &'static mut Transform, With<Rig>>,
+    rig: Option<Res<'w, crate::gui_portrait::PortraitRig>>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -221,6 +222,7 @@ fn paperdoll(
         skins,
         locals,
         mut rigs,
+        rig,
     } = figures;
     // The camera and its light, made once; the camera's image is copied into the movies' texture (`copy_figure`).
     if view.made.is_none() {
@@ -358,7 +360,8 @@ fn paperdoll(
         expression: 0.0,
         tint: 1,
     };
-    let Some(a) = aim(copy.entity, &pose, &children, &named, &transforms) else {
+    let Some(rig) = rig.as_deref() else { return };
+    let Some(a) = aim(copy.entity, &pose, rig, &children, &named, &transforms) else {
         if !copy.aimed {
             debug!("paperdoll: no head to aim at yet");
         }
@@ -385,7 +388,7 @@ fn paperdoll(
     }
     for handle in &copy.materials {
         if let Some(mut material) = characters.get_mut(handle) {
-            light(&mut material.params, &a);
+            light(&mut material.params, &a.lights);
         }
     }
 }

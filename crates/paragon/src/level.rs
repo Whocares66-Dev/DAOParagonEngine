@@ -3562,6 +3562,48 @@ impl Drawing<'_, '_, '_, '_> {
     }
 }
 
+/// The looks a creature is drawn from where they are not its template's alone: its appearance as the scripts set it, where
+/// that is not its template's (a shape taken), else, for a member of the party pool, its template in what it wears now.
+pub fn creature_look(install: &Index, world: &paragon_script::World, id: u32) -> Option<daolib_sys::Look> {
+    // Its appearance as the scripts set it, where that is not its template's (a shape
+    // taken): drawn from it alone.
+    let look = world.get(id).filter(|o| o.appearance > 0).and_then(|o| {
+        let template = install
+            .read(&format!("{}.utc", o.resref))
+            .and_then(|b| daolib_sys::Resolved::resolve(install, &b))
+            .ok()
+            .map(|r| r.appearance);
+        (template != Some(o.appearance)).then(|| daolib_sys::Look {
+            appearance: o.appearance,
+            gender: o.state.get("gender").copied().unwrap_or(1),
+            head_morph: String::new(),
+            hair_color: 0,
+            skin_tint: 0,
+            eyes_color: 0,
+            body_tint: 0,
+            body_tint_mask: 0,
+            tattoo_tint: 0,
+            tattoo: 0,
+            head_rows: [0xFF; 6],
+            equipment: Vec::new(),
+        })
+    });
+    // A member of the party pool is drawn in what it wears now (a loaded game's), not its template's items.
+    look.or_else(|| {
+        let o = world.get(id)?;
+        (paragon_script::in_pool(world, id) && !o.equipped.is_empty())
+            .then(|| {
+                let equipment = o
+                    .equipped
+                    .iter()
+                    .filter_map(|(slot, item)| world.get(*item).map(|i| (*slot, i.resref.clone())))
+                    .collect();
+                crate::character::template_look(install, &o.resref, equipment)
+            })
+            .flatten()
+    })
+}
+
 /// The creatures and placeables the scripts made in the area shown after its load (CreateObject,
 /// a body bag): each drawn where the script world has it, with its clips, once.
 #[allow(clippy::too_many_arguments)]
@@ -3683,44 +3725,7 @@ pub fn draw_made(
     };
     for (id, placed, creature) in made {
         let entity = if creature {
-            // Its appearance as the scripts set it, where that is not its template's (a shape
-            // taken): drawn from it alone.
-            let look = world.0.get(id).filter(|o| o.appearance > 0).and_then(|o| {
-                let template = install
-                    .0
-                    .read(&format!("{}.utc", o.resref))
-                    .and_then(|b| daolib_sys::Resolved::resolve(&install.0, &b))
-                    .ok()
-                    .map(|r| r.appearance);
-                (template != Some(o.appearance)).then(|| daolib_sys::Look {
-                    appearance: o.appearance,
-                    gender: o.state.get("gender").copied().unwrap_or(1),
-                    head_morph: String::new(),
-                    hair_color: 0,
-                    skin_tint: 0,
-                    eyes_color: 0,
-                    body_tint: 0,
-                    body_tint_mask: 0,
-                    tattoo_tint: 0,
-                    tattoo: 0,
-                    head_rows: [0xFF; 6],
-                    equipment: Vec::new(),
-                })
-            });
-            // A member of the party pool is drawn in what it wears now (a loaded game's), not its template's items.
-            let look = look.or_else(|| {
-                let o = world.0.get(id)?;
-                (paragon_script::in_pool(&world.0, id) && !o.equipped.is_empty())
-                    .then(|| {
-                        let equipment = o
-                            .equipped
-                            .iter()
-                            .filter_map(|(slot, item)| world.0.get(*item).map(|i| (*slot, i.resref.clone())))
-                            .collect();
-                        crate::character::template_look(&install.0, &o.resref, equipment)
-                    })
-                    .flatten()
-            });
+            let look = creature_look(&install.0, &world.0, id);
             let (entity, built) = d.draw_creature(&placed, look.as_ref());
             d.animate_creature(entity, &placed, &built);
             // sf-objects: its conversation, as CreateObject read it from its template.
@@ -3969,6 +3974,91 @@ pub struct Paperdoll {
     pub at: Vec3,
     pub turn: Quat,
     pub drawn: bool,
+}
+
+/// The figure a portrait photographs (gui_portrait.rs): drawn by `draw_sitters` into its entity from the looks given, a
+/// creature of its own that nothing moves or lights (no clips, no walker, no look-at, no level of detail chosen: its
+/// level 0 meshes alone, inferred, #169), on the parent the studio puts it under.
+#[derive(Component)]
+pub struct Sitter {
+    /// The template or model named where there are no looks.
+    pub file: String,
+    pub look: Option<daolib_sys::Look>,
+    /// The portrait probe's reflection cube, its only probe (whose irradiance is zero).
+    pub cube: String,
+    pub drawn: bool,
+}
+
+/// Each sitter not yet drawn: its figure under it, lit by no lamp and its probe's cube alone (the studio sets its
+/// materials' lights), its rest translations kept for the pose the studio gives its bones.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_sitters(
+    mut commands: Commands,
+    install: Res<Install>,
+    definitions: Res<MaterialDefinitions>,
+    defaults: Res<DefaultTextures>,
+    look: Res<AreaLook>,
+    mut assets: DrawAssets,
+    mut bindposes: ResMut<Assets<SkinnedMeshInverseBindposes>>,
+    mut sitters: Query<(Entity, &mut Sitter)>,
+) {
+    if sitters.iter().all(|(_, s)| s.drawn) {
+        return;
+    }
+    let mut loader = Loader {
+        install: &install.0,
+        shared: install.0.clone(),
+        definitions: &definitions.0,
+        meshes: &mut assets.meshes,
+        standard: &mut assets.standard,
+        statics: &mut assets.statics,
+        terrains: &mut assets.terrains,
+        skies: &mut assets.skies,
+        clouds: &mut assets.clouds,
+        waters: &mut assets.waters,
+        flows: &mut assets.flows,
+        lavas: &mut assets.lavas,
+        characters: &mut assets.characters,
+        images: &mut assets.images,
+        defaults: &defaults,
+        lamps: Vec::new(),
+        probes: Vec::new(),
+        look: *look,
+        cache: Cache::default(),
+        pending: Vec::new(),
+    };
+    for (entity, mut sitter) in &mut sitters {
+        if sitter.drawn {
+            continue;
+        }
+        sitter.drawn = true;
+        loader.probes = vec![LevelProbe {
+            at: Vec3::ZERO,
+            irradiance: [0.0; 48],
+            cube: sitter.cube.clone(),
+            room: None,
+        }];
+        let lighting = ObjectLighting {
+            lamps: Vec::new(),
+            ambient: Vec3::ZERO,
+            probe: Some(0),
+        };
+        let built = spawn_creature(
+            &mut loader,
+            &mut commands,
+            &mut bindposes,
+            entity,
+            &sitter.file,
+            sitter.look.as_ref(),
+            &lighting,
+            None,
+        );
+        commands
+            .entity(entity)
+            .remove::<crate::model_lod::ModelLods>()
+            .insert(ClipRest(built.rest.clone()));
+        info!("portrait sitter {}: {} meshes", sitter.file, built.drawn);
+    }
 }
 
 /// Whether a mesh node is the neck piece's: apr_base's Neck_Model (HED_DCPa, the decapitation

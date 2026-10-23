@@ -47,6 +47,11 @@ fn the_typed_reader_gives_the_rest_of_the_save() {
         "a depletable's current value"
     );
     assert!(save.party.pool.iter().all(|m| m.id != 0));
+    // The hero's portrait camera (SavegamePlayerPortrait*): a distance in the range of creation's slider, 0.5 to 0.72,
+    // and only the hero's.
+    let portrait = save.hero.portrait.expect("the hero's portrait camera");
+    assert!((0.5..=0.72).contains(&portrait.distance), "{portrait:?}");
+    assert!(save.party.pool.iter().all(|m| m.portrait.is_none()));
     assert!(save.last_object_id > 0);
     assert!(save.next_effect_id > 0);
     let tag = save.campaign.entry_area.to_ascii_uppercase();
@@ -159,6 +164,7 @@ fn a_save_written_unchanged_reads_the_same() {
     assert_eq!(again.campaign.entry_area, save.campaign.entry_area);
     assert_eq!(again.hero.id, save.hero.id);
     assert_eq!(again.hero.position, save.hero.position);
+    assert_eq!(again.hero.portrait, save.hero.portrait);
     assert_eq!(again.party.pool.len(), save.party.pool.len());
     assert_eq!(again.area_tags, save.area_tags);
     assert_eq!(written.created, 0);

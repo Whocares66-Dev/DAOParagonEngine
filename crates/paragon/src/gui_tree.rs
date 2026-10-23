@@ -14,6 +14,9 @@ pub struct Member {
     pub tag: String,
     /// The `Portrait` token: the name of its picture, once there is one.
     pub portrait: Option<String>,
+    /// `PortraitProperties.PortraitTint`: the backdrop the ring shows behind the picture, its portraits row's (the hero's
+    /// record takes it from the table when its renderer is made, 0x007F3740).
+    pub portrait_tint: i32,
     /// Property (the attribute's number) to (current, total); the depletable ones have a current, the others read -1.
     pub attributes: HashMap<i32, (f32, f32)>,
     /// Property to (base, modifier): what `Attributes.N.Base` and `.Modifier` read.
@@ -1386,6 +1389,7 @@ impl Tree {
             [] | ["ID"] => Some(m.id.to_string()),
             ["Name"] => Some(m.name.clone()),
             ["Portrait"] => m.portrait.clone(),
+            ["PortraitProperties", "PortraitTint"] => Some(m.portrait_tint.to_string()),
             ["UserSelected"] => Some(u8::from(self.selection.contains(&m.id)).to_string()),
             ["CurrentAction"] => Some(m.action.0.clone()),
             ["CurrentActionIcon"] => Some(m.action.1.clone()),

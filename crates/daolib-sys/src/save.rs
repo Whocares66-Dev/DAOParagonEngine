@@ -258,6 +258,8 @@ mod sys {
         pub has_action_queue: i32,
         pub tactics: *const dl_sv_tactics,
         pub items_scaled: u8,
+        pub has_portrait: i32,
+        pub portrait: [f32; 7],
     }
 
     #[repr(C)]
@@ -900,6 +902,22 @@ pub struct SavedCreature {
     /// Its tactics, where the save has a table (SavegameTacticsHasTable).
     #[serde(default)]
     pub tactics: Option<SavedTactics>,
+    /// The hero's portrait camera (SavegamePlayerPortrait*): none where the save has none, and for every other creature.
+    #[serde(default)]
+    pub portrait: Option<SavedPortrait>,
+}
+
+/// The hero's portrait camera as the save keeps it (SavegamePlayerPortraitPitch to PositionV, 16332 to 16338), the
+/// creature's +0x598 record PortraitRenderer::Render (0x007F46E0) frames the hero by.
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SavedPortrait {
+    pub pitch: f32,
+    pub yaw: f32,
+    pub tint: f32,
+    pub expression: f32,
+    pub distance: f32,
+    pub position_h: f32,
+    pub position_v: f32,
 }
 
 /// A creature's appearance (`APP1`, `APL1`, `APC1`): its row of apr_base, gender, gore.
@@ -1396,6 +1414,18 @@ fn creature(c: &sys::dl_sv_creature) -> SavedCreature {
         current_command: current_command(c.current_command),
         current_subactions: subactions(c.subactions, c.subaction_count, c.has_action_queue),
         tactics: tactics(c.tactics),
+        portrait: (c.has_portrait != 0).then(|| {
+            let [pitch, yaw, tint, expression, distance, position_h, position_v] = c.portrait;
+            SavedPortrait {
+                pitch,
+                yaw,
+                tint,
+                expression,
+                distance,
+                position_h,
+                position_v,
+            }
+        }),
     }
 }
 

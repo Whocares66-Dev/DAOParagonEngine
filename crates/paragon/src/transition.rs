@@ -28,6 +28,7 @@ impl Plugin for TransitionPlugin {
                     crate::level::redraw_changed,
                     crate::level::draw_made,
                     crate::level::draw_figures,
+                    crate::level::draw_sitters,
                     crate::level::redraw_hero,
                 )
                     .chain(),

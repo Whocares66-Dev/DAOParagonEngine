@@ -690,9 +690,10 @@ fn refresh_tree(
     mut names: Local<(
         std::collections::HashMap<String, Option<String>>,
         std::collections::HashMap<i32, String>,
+        std::collections::HashMap<String, i32>,
     )>,
 ) {
-    let (creature_names, class_names) = &mut *names;
+    let (creature_names, class_names, tints) = &mut *names;
     let w = &world.0;
     let mut tree = tree.0.lock().unwrap();
     tree.hero = w.hero();
@@ -983,6 +984,9 @@ fn refresh_tree(
                     .unwrap_or_else(|| o.tag.clone()),
                 tag: o.tag.clone(),
                 portrait: portraits.0.get(&id).cloned(),
+                portrait_tint: *tints
+                    .entry(o.tag.clone())
+                    .or_insert_with_key(|tag| crate::gui_portrait::tint_of(&install.0, tag)),
                 attributes,
                 class_has_mana: o.properties.contains_key(&(8, 3)),
                 // `Stats.ClassName`: the class's name, cla_ (table 3) NameStrRef of the class (property 27, its total) in the

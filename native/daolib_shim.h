@@ -1183,6 +1183,10 @@ extern "C"
         int32_t has_action_queue; // the save has a CAQ1 (its list may be empty)
         const dl_sv_tactics *tactics; // null where the save has no table (SavegameTacticsHasTable is 0 or absent)
         uint8_t items_scaled; // SavegameCreatureItemsScaled (16474), the creature's ItemsScaled byte +0xCC4; 0 where absent
+        // The hero's portrait camera (CRP1's SavegamePlayerPortrait*, 16332 to 16338): pitch, yaw, tint, expression,
+        // distance, position H, position V; has_portrait 0 where the save has no distance.
+        int32_t has_portrait;
+        float portrait[7];
     } dl_sv_creature;
 
     typedef struct dl_sv_placeable
