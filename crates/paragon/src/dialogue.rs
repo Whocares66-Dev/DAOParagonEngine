@@ -377,7 +377,14 @@ fn finish(world: &mut ScriptWorld, playing: &Playing) {
     // The controller falls back to its standing base mode, explore or combat, never to the stack mode it was asked
     // from (a cutscene, a screen, a movie, DAOLib CUTSCENES.md "The request"/"Who takes it": the base slot isn't
     // cleared when a request is taken). The mode it came from, when that was a cutscene that has gone, is not
-    // returned to (#141: mode 5 kept after the opening conversation).
+    // returned to (#141: mode 5 kept after the opening conversation). A cutscene a reply loaded (LoadCutscene, which
+    // makes the mode 5 at once here) is a stack request in the engine, waiting until the conversation is over and taken
+    // before the base mode (CUTSCENES.md "Who takes it": the stack first): the conversation ends into it, and the HUD
+    // stays down while it plays (the Joining's, #187; the game lists none of the HUD's scenes in GM_CUTSCENE).
+    if world.0.interface.game_mode == 5 {
+        end(world, playing.owner);
+        return;
+    }
     let back = if playing.before == 1 { 1 } else { 0 };
     world.0.set_game_mode(back, true);
     end(world, playing.owner);

@@ -330,6 +330,9 @@ impl Gui {
             .lock()
             .unwrap()
             .set_background_color(Some(ruffle_core::Color::TRANSPARENT));
+        // A new movie has no pointer until it is told of one (`mouse_move`, `mouse_button`): Ruffle's would be at the
+        // stage's corner, and what the movie's frames make there would be rolled over.
+        player.lock().unwrap().set_mouse_in_stage(false);
         Ok(Self {
             player,
             executor,
@@ -443,15 +446,15 @@ impl Gui {
     }
 
     pub fn mouse_move(&mut self, x: f64, y: f64) {
-        self.player
-            .lock()
-            .unwrap()
-            .handle_event(PlayerEvent::MouseMove { x, y });
+        let mut player = self.player.lock().unwrap();
+        player.set_mouse_in_stage(true);
+        player.handle_event(PlayerEvent::MouseMove { x, y });
     }
 
     /// A button (0 left, 1 right, 2 middle, as the engine numbers them) pressed or released.
     pub fn mouse_button(&mut self, x: f64, y: f64, button: u8, down: bool) -> bool {
         let mut player = self.player.lock().unwrap();
+        player.set_mouse_in_stage(true);
         let button = match button {
             0 => MouseButton::Left,
             1 => MouseButton::Right,

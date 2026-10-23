@@ -596,6 +596,8 @@ struct Movie {
     art_hidden: bool,
     /// The loading screen's Outro has been played.
     outro_played: bool,
+    /// Where the pointer was when the movie was made, until it moves: the movie is not told of it before.
+    pointer_held: Option<(f64, f64)>,
 }
 
 /// Movies that are always up over the game: the wheel and the keys are the game's while only these are shown, the front
@@ -679,6 +681,7 @@ fn spawn_nodes(
             book_begun: false,
             art_hidden: false,
             outro_played: false,
+            pointer_held: None,
         });
     }
 }
@@ -885,6 +888,36 @@ fn refresh_tree(
             .insert("GUI.TooltipText".into(), text.replace("\\r", "\r").replace("\\n", "\n"));
     }
     let screen_up = tree.any_screen() || tree.container.is_some();
+    // What the party bar says a command is (`Party.Members.<n>.CurrentAction` and `CurrentActionIcon`, the portraits'
+    // party action beside each portrait in combat, Portrait.as `UpdateCurrentCommand`), as the game answers them (read
+    // in play through Eluvian, #182): an ability's use its name and its icon ("Flurry", tlt_ico_flurry); another command
+    // whose commands.gda row has DisplayInGUI its StrRef and Icon ("Attacking", ic_attack); none, or any other command,
+    // blank. (Blank, not missing: a path that is not there reads undefined, and the movie loaded that as the icon, a black
+    // square beside each portrait.) Where the engine makes them was not read; an item's use is taken as its row's
+    // (inferred).
+    let shown = |command: Option<&paragon_script::CommandData>| -> (String, String) {
+        let Some(c) = command else { return Default::default() };
+        let cell = |table: i32, row: i32, column: &str| install.0.worksheet_cell(table, row, column).ok();
+        let text = |table: i32, row: i32, column: &str| {
+            cell(table, row, column)
+                .and_then(|c| c.text().map(str::to_owned))
+                .unwrap_or_default()
+        };
+        let string = |table: i32, row: i32, column: &str| {
+            cell(table, row, column)
+                .and_then(|c| c.number())
+                .and_then(|n| talks.string(n as u32))
+                .unwrap_or_default()
+        };
+        if c.kind == paragon_script::USE_ABILITY {
+            let ability = c.ints.first().copied().unwrap_or(0);
+            return (string(1, ability, "NameStrRef"), text(1, ability, "Icon"));
+        }
+        if cell(94, c.kind, "DisplayInGUI").and_then(|c| c.number()) != Some(1.0) {
+            return Default::default();
+        }
+        (string(94, c.kind, "StrRef"), text(94, c.kind, "Icon"))
+    };
     let ids = paragon_script::members_in_order(w);
     tree.members = ids
         .iter()
@@ -927,6 +960,10 @@ fn refresh_tree(
                 .sum();
             Some(Member {
                 bases,
+                // The command under way, and the first that waits (`PendingAction`: the game's showed an ability ordered
+                // while the creature was knocked down; that it is the queue's first is inferred).
+                action: shown(o.current.as_ref()),
+                pending: shown(o.commands.front()),
                 race: o.state.get("race").copied().unwrap_or(0),
                 in_combat: false,
                 auto_level: o.state.get("auto_level").copied().unwrap_or(0) != 0,
@@ -1785,6 +1822,7 @@ fn drive(
                     movie.gui = Some(gui);
                     movie.size = size;
                     movie.own = movie_size;
+                    movie.pointer_held = cursor;
                 }
                 Err(e) => {
                     error!("gui {}: {e}", movie.name);
@@ -1957,8 +1995,15 @@ fn drive(
         for (_, object, method) in calls {
             gui.invoke(&object, &method, &[]);
         }
-        // A message box is modal: the other movies get no pointer.
-        if let Some((x, y)) = cursor.filter(|_| !popup || movie.name == "popuplayer") {
+        // A message box is modal: the other movies get no pointer. A movie made under a pointer that has not moved since is
+        // told of it at its first move, press or turn of the wheel, as GFx is told of the mouse by the engine's events
+        // (inferred: no mouse event is sent where the engine makes a movie, CreateMovieView 0x00514940). Told at once, a
+        // quickbar made again under the pointer (after a conversation or a cutscene) rolled over a slot's icon before the
+        // slot's token said it was empty and hid it, and the error tooltip of an ability of none stayed up (#184).
+        if let Some((x, y)) = cursor.filter(|_| !popup || movie.name == "popuplayer")
+            && (movie.pointer_held != Some((x, y)) || !button_events.is_empty() || notches != 0.0)
+        {
+            movie.pointer_held = None;
             gui.mouse_move(x, y);
             for &(id, down) in &button_events {
                 let slot = usize::from(id);

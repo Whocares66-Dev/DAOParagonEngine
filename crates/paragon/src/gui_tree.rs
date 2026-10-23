@@ -31,6 +31,10 @@ pub struct Member {
     pub weapon_set: i32,
     /// The abilities it has (`HasAbility`).
     pub abilities: std::collections::HashSet<i32>,
+    /// What the party bar says of the command under way and of the one waiting: its text and its icon (`CurrentAction`,
+    /// `CurrentActionIcon`, `PendingAction`, `PendingActionIcon`), blank for none.
+    pub action: (String, String),
+    pub pending: (String, String),
 }
 
 /// Which full-screen screen the engine has up (`GameModeGUI`'s full-screen id): the book's scenes.
@@ -1342,6 +1346,10 @@ impl Tree {
             ["Name"] => Some(m.name.clone()),
             ["Portrait"] => m.portrait.clone(),
             ["UserSelected"] => Some(u8::from(self.selection.contains(&m.id)).to_string()),
+            ["CurrentAction"] => Some(m.action.0.clone()),
+            ["CurrentActionIcon"] => Some(m.action.1.clone()),
+            ["PendingAction"] => Some(m.pending.0.clone()),
+            ["PendingActionIcon"] => Some(m.pending.1.clone()),
             ["Attributes", n, which] => {
                 // An attribute the creature does not have reads 0.
                 let p = n.parse::<i32>().ok()?;
@@ -1490,6 +1498,17 @@ mod tests {
         // A member that is not there answers nothing, so the interface hides it.
         assert_eq!(t.get("Party.Members.1"), None);
         assert_eq!(t.count("Party.Members"), 1);
+    }
+
+    #[test]
+    fn a_members_action_is_blank_not_missing() {
+        // The portraits movie loads the icon it reads: a missing one was undefined, a black square (#182).
+        let mut t = tree();
+        assert_eq!(t.get("Party.Members.0.CurrentActionIcon").as_deref(), Some(""));
+        assert_eq!(t.get("Party.Members.0.PendingAction").as_deref(), Some(""));
+        t.members[0].action = ("Attacking".into(), "ic_attack".into());
+        assert_eq!(t.get("Party.Members.0.CurrentAction").as_deref(), Some("Attacking"));
+        assert_eq!(t.get("Party.Members.0.CurrentActionIcon").as_deref(), Some("ic_attack"));
     }
 
     #[test]
