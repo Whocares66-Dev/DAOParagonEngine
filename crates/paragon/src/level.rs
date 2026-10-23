@@ -658,7 +658,7 @@ impl Loader<'_> {
                 Vanilla::Character(self.eye_material(object, &[], None, lighting))
             }
             Some(object) if object.pixel_shader == "terrain1.psh" => {
-                Vanilla::Terrain(self.terrain_material(&key, object, part, lighting))
+                Vanilla::Terrain(self.terrain_material(&key, object, part))
             }
             Some(object) if object.pixel_shader == "sky.psh" => Vanilla::Sky(self.sky_material(&key, object)),
             Some(object) if matches!(object.pixel_shader.as_str(), "water0.psh" | "water0nospec.psh") => {
@@ -1360,13 +1360,12 @@ impl Loader<'_> {
 
     /// A terrain tile's ground (Terrain1, `shaders/dao_terrain.wesl`): the level's palette and
     /// normal palette, the tile's masks and lightmap, the palette's layout and the layers' tiling
-    /// from the object, the area's sun, ambient and fog.
+    /// from the object, the area's sun and fog.
     fn terrain_material(
         &mut self,
         key: &str,
         object: &MaterialObject,
         part: Option<&LightmapPart>,
-        lighting: &ObjectLighting,
     ) -> Handle<crate::material::DaoTerrain> {
         let (atlas, place) = match part {
             Some(part) => (part.atlas.to_ascii_lowercase(), part.offset_scale),
@@ -1412,7 +1411,11 @@ impl Loader<'_> {
         let tint_add = four(&numbers("mml_vtintaddvalue"), 0);
         let mut params = crate::material::DaoTerrainParams {
             lightmap_offset_scale: Vec4::from_array(place),
-            ambient: (lighting.ambient + tint_add.truncate()).extend(1.0),
+            // No ambient light: the ambient (g_vLightParams[4], Terrain1.vsh's c4 added to mml_vTintAddValue) is chosen
+            // only for an object whose owner's flags hold 0x10000 (ChooseLightsOf 0x004654E0 passes it to ChooseForLevel
+            // 0x00464310, which chooses the ambient group only then), and every terrain draw of the unmodified game has
+            // it 0 (the Fade's, frame_capture 2026-10-23, #206: the room layouts' (0.24, 0.29, 0.18) on its props alone).
+            ambient: tint_add.truncate().extend(1.0),
             palette_dimensions: four(&numbers("mml_vpalette_dimensions"), 0),
             palette_parameters: four(&numbers("mml_vpalette_parameters"), 0),
             uv_scale: [four(&scales, 0), four(&scales, 4)],

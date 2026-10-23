@@ -1,7 +1,7 @@
-//! The game's frame effects before its grade, for the vanilla path (#32): da_dof, da_bloom and da_fade as
+//! The game's frame effects before its grade, for the vanilla path (#32): da_dof, da_fade and da_bloom as
 //! the engine runs them at the frame's end (lib-agent-2's reading, DAOLib dev/FRAME_EFFECTS.md),
-//! in their layers' order: da_dof (5, dof.rs, only where a cutscene switches it on), da_bloom and da_fade (10, the tie
-//! in the .arl's order), then the grade (da_hsvmatrix, 20; grade.rs). Each reads the frame as the one before left it, as the game's
+//! in their layers' order: da_dof (5, dof.rs, only where a cutscene switches it on), da_fade and da_bloom (10: the tie
+//! as the game's frame draws it, #206), da_blurdesaturate (15), then the grade (da_hsvmatrix, 20; grade.rs). Each reads the frame as the one before left it, as the game's
 //! copy to BackBufferCopy after every effect gives it.
 //!
 //! - da_bloom: the frame's light mask into a half-size target, blurred along x into a second and
@@ -93,7 +93,8 @@ pub struct GameFrameEffects {
     pub dof_b: Vec4,
     pub dof_c: Vec4,
     /// Debug (PARAGON_FRAME_STAGE): x 0 the effects as the game runs them, 1 without da_bloom, 2 the LightMask after
-    /// the mask pass shown in place of the frame, 3 the LightMask after the second blur, 4 the bloom's added term.
+    /// the mask pass shown in place of the frame, 3 the LightMask after the second blur, 4 the bloom's added term, 5 none of
+    /// the effects (with PARAGON_NO_GRADE, the scene as drawn).
     pub debug: Vec4,
 }
 
@@ -394,8 +395,25 @@ fn frame_effects(
     }
 
     let stage = effects.debug.x as i32;
+    // da_fade, then da_bloom: the two share layer 10, and the game's frame draws RadialBlur and FadeDistortion before
+    // the bloom's passes (frame_capture in the Fade, 2026-10-23, #206), against the .arl's order (da_bloom first).
+    if effects.fade.z > 0.0
+        && stage != 5
+        && let (Some(r), Some(d), Some(saturate), Some(ripple)) = (
+            pipeline("fade_radial", frame),
+            pipeline("fade_distort", frame),
+            mask(masks.as_deref().map(|m| &m.saturate)),
+            mask(masks.as_deref().map(|m| &m.effect)),
+        )
+    {
+        let write = target.post_process_write();
+        run(&mut ctx, r, write.source, &saturate, write.destination);
+        let write = target.post_process_write();
+        run(&mut ctx, d, write.source, &ripple, write.destination);
+    }
     if effects.bloom.w > 0.0
         && stage != 1
+        && stage != 5
         && let (Some(m), Some(h), Some(v), Some(c)) = (
             pipeline("bloom_mask", HALF),
             pipeline("bloom_hblur", HALF),
@@ -440,18 +458,5 @@ fn frame_effects(
         run(&mut ctx, v, down, down, light);
         let write = target.post_process_write();
         run(&mut ctx, c, write.source, light, write.destination);
-    }
-    if effects.fade.z > 0.0
-        && let (Some(r), Some(d), Some(saturate), Some(ripple)) = (
-            pipeline("fade_radial", frame),
-            pipeline("fade_distort", frame),
-            mask(masks.as_deref().map(|m| &m.saturate)),
-            mask(masks.as_deref().map(|m| &m.effect)),
-        )
-    {
-        let write = target.post_process_write();
-        run(&mut ctx, r, write.source, &saturate, write.destination);
-        let write = target.post_process_write();
-        run(&mut ctx, d, write.source, &ripple, write.destination);
     }
 }

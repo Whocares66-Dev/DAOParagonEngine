@@ -17,9 +17,9 @@
 //
 // Departures, marked: the game samples its second and third layers without the slopes (texld, the
 // wrap's seams taking the smallest mipmap); here all three take their own. MaskV is read as its
-// texels are (textureLoad): a filtered layer number between two would name no layer. Terrain1.vsh's
-// tangent frame (its tangent and binormal inputs) is made here from the slopes of the place and
-// the texture coordinates.
+// texels are (textureLoad): a filtered layer number between two would name no layer. The binormal
+// is the tile's tangent crossed with its normal on the side the file's binormal lies (Bevy keeps a
+// tangent's w, not a binormal), so a file binormal off the right angle is squared to it.
 //
 // The sun's shadow maps (smpShadowPartition1 and 2) are read as the game reads them (dao_shadow.wesl),
 // drawn from the figures alone and fitted to them as the game's are (shadow.rs). Not yet: the depth for depth of field (oC1). The specular the listing reckons (per-layer colours, mml_vSpecularColor, the
@@ -132,19 +132,15 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     w = w / max(w.x + w.y + w.z, 0.0001);              // rcp of their sum
     let albedo = a.colour * w.x + b.colour * w.y + c.colour * w.z; // r0
 
-    // The normal in the tile's frame, then the world's (the frame from the slopes here).
+    // The normal in the tile's frame, then the world's: the tile's own tangent (v5, x) and binormal (v4, y), each
+    // normalised, as Terrain1.psh takes them (the binormal kept as the tangent's w, the side it lies on: level.rs).
     let nm = (a.normal * w.x + b.normal * w.y + c.normal * w.z) * 2.0 - 1.0;
     let geometric = normalize(in.world_normal);        // v3
     let p = in.world_position.xyz;
-    let dp_dx = dpdx(p);
-    let dp_dy = dpdy(p);
-    let across = cross(dp_dy, geometric);
-    let up = cross(geometric, dp_dx);
-    let tangent = across * ddx_uv.x + up * ddy_uv.x;   // v5's way: along u
-    let binormal = across * ddx_uv.y + up * ddy_uv.y;  // v4's way: along v
-    let frame = inverseSqrt(max(max(dot(tangent, tangent), dot(binormal, binormal)), 1e-12));
+    let tangent = normalize(in.world_tangent.xyz);
+    let binormal = normalize(cross(geometric, tangent)) * in.world_tangent.w;
     let nz = sqrt(max(1.0 - dot(nm, nm), 0.0));
-    let n = normalize(nz * geometric + nm.x * tangent * frame + nm.y * binormal * frame);
+    let n = normalize(nz * geometric + nm.x * tangent + nm.y * binormal);
 
     // The sun and the ambient, by the lightmap's alpha squared (the shadow taken as 1), and the
     // lightmap's colour.
