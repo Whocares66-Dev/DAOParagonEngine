@@ -152,7 +152,8 @@ pub(crate) struct Pose {
     pub(crate) tint: i32,
 }
 
-/// The backdrop tint of a creature's row (the Default row's, 1, for the paperdoll: CharGenStartAppearanceScene copies it).
+/// The backdrop tint of a creature's row (the Default row's, 1, for the paperdoll: CharGenStartAppearanceScene copies it;
+/// 1 for the hero, 0x007F3740).
 pub fn tint_of(install: &daolib_sys::Index, tag: &str) -> i32 {
     row_of(install, tag, 0, None).0.tint
 }
@@ -199,11 +200,19 @@ fn row_of(
         .iter()
         .filter(|&&r| number(r, "Appearance").is_some_and(|a| a as i32 == appearance && appearance != 0))
         .find_map(|&r| text(r, "Override").filter(|o| !o.is_empty()));
-    let by_tag = rows
-        .iter()
-        .copied()
-        .find(|&r| text(r, "Tag").is_some_and(|t| t.eq_ignore_ascii_case(tag)));
-    let own = tag.eq_ignore_ascii_case("player") || tag.eq_ignore_ascii_case("paperdoll");
+    // The renderer's row (+0xD48), found when it is made (0x007F3740, from PortraitRenderer's constructor 0x007F3D80):
+    // the first row whose Tag is the creature's, else row 1, the Default row; the hero's (tag `player`, the global
+    // 0x00C39060 0x00AD3570 makes from 0x00AECCB0) is never looked up, so it keeps the Default row whatever the table
+    // has (Darkspawn Chronicles' portraits_drk has a `player` row, PortraitTint 20, #210).
+    let hero = tag.eq_ignore_ascii_case("player");
+    let by_tag = (!hero)
+        .then(|| {
+            rows.iter()
+                .copied()
+                .find(|&r| text(r, "Tag").is_some_and(|t| t.eq_ignore_ascii_case(tag)))
+        })
+        .flatten();
+    let own = hero || tag.eq_ignore_ascii_case("paperdoll");
     let by_appearance = || {
         (!own && appearance != 0 && appearance != 15)
             .then(|| {
@@ -264,7 +273,12 @@ fn row_of(
                 pick("LightZAdjust", d.light.z),
             ),
             expression: pick("Expression", d.expression),
-            tint: pick("PortraitTint", d.tint as f32) as i32,
+            // The record's PortraitTint (+0x6C), set by 0x007F3740 from the row's, but 1 for the hero, whose row is not read.
+            tint: if hero {
+                d.tint
+            } else {
+                pick("PortraitTint", d.tint as f32) as i32
+            },
         },
         overridden,
     )

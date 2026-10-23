@@ -14,8 +14,8 @@ pub struct Member {
     pub tag: String,
     /// The `Portrait` token: the name of its picture, once there is one.
     pub portrait: Option<String>,
-    /// `PortraitProperties.PortraitTint`: the backdrop the ring shows behind the picture, its portraits row's (the hero's
-    /// record takes it from the table when its renderer is made, 0x007F3740).
+    /// `PortraitProperties.PortraitTint`: the backdrop the ring shows behind the picture, its portraits row's, which the
+    /// record takes from the table when its renderer is made (0x007F3740); the hero's is 1, its row not read.
     pub portrait_tint: i32,
     /// Property (the attribute's number) to (current, total); the depletable ones have a current, the others read -1.
     pub attributes: HashMap<i32, (f32, f32)>,
