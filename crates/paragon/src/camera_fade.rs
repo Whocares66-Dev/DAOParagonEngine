@@ -13,7 +13,7 @@
 //! mml_fOpacityMultiplier on the character materials, blended.
 //!
 //! The roofs (the cutoff system; DAOLib dev/CAMERA.md called it the roof fade): the explore controller's update
-//! (0x0076F5A0) asks whether the camera is more than the area's cutoff height above the orbit's focus (slot 15,
+//! (0x0076F5A0) asks whether the camera is more than the area's cutoff height above the orbit's focus (slot 14, +0x38,
 //! 0x0076F6E0: the scene camera's z less the focus's), the height being 3, 4 or 5.5 m (0x00B1D91C) by the level's
 //! EnvAreaCutoffHeight (3129, the ChunkManager's +0x78) in a level of rooms (ChunkManager +0x7C = 2, the controller's
 //! +0x9D, 0x0067B860), else 5.5 m (0x0076FD30). As the answer changes, the game-mode controller's fade (0x00640250,
