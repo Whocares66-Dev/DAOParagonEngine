@@ -161,6 +161,9 @@ pub struct WalkGrid {
     bytes: Vec<u8>,
     /// AreaGridSoundData, a byte a cell: the footstep surface (low nibble) and the vegetation (high).
     sounds: Arc<Vec<i8>>,
+    /// AreaGridLightSubsetData8, a byte a cell (255 for none): the layout's light subset of the cell, which
+    /// the renderer dims a figure's sun by (figure_light.rs). Empty where the file has none.
+    light_subsets: Arc<Vec<u8>>,
     heights: Arc<Vec<i16>>,
     height_unit: f32,
     /// The pathfinder's coarse levels, for matching the engine's searches.
@@ -184,6 +187,7 @@ impl WalkGrid {
             base: Vec2::new(grid.base[0], grid.base[1]),
             bytes: grid.cells,
             sounds: Arc::new(grid.sounds),
+            light_subsets: Arc::new(grid.light_subsets),
             heights: Arc::new(grid.heights),
             height_unit: grid.height_unit,
             levels: Arc::new(grid.levels),
@@ -205,6 +209,20 @@ impl WalkGrid {
             .and_then(|i| self.sounds.get(i).copied())
             .filter(|b| *b >= 0)
             .map_or(0, |b| b as u8)
+    }
+
+    /// The light subset of the cell a point is in (0x00A49010, which turns 255 into -1): none off the grid, for
+    /// 255, or where the file has no subsets. The engine also takes a list coarser than the grid by a power of
+    /// two (0x00A48FB0); every file's has one a cell, the only form read here.
+    pub fn light_subset(&self, p: Vec2) -> Option<usize> {
+        let (row, column) = self.cell_of(p);
+        if self.light_subsets.len() != (self.rows.max(0) * self.columns.max(0)) as usize {
+            return None;
+        }
+        self.index(row, column)
+            .and_then(|i| self.light_subsets.get(i).copied())
+            .filter(|s| *s != 0xFF)
+            .map(usize::from)
     }
 
     /// A cell's kind: its byte's low four bits, 9 off the grid (0x00A49070).
@@ -1851,6 +1869,7 @@ mod tests {
             base: Vec2::ZERO,
             bytes,
             sounds: Arc::new(Vec::new()),
+            light_subsets: Arc::new(Vec::new()),
             heights: Arc::new(vec![0; count]),
             height_unit: 0.0,
             levels: Arc::new(Vec::new()),

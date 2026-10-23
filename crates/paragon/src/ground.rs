@@ -316,6 +316,12 @@ impl Ground {
         room
     }
 
+    /// The room of a point (as [`Ground::room_of`] casts it for a creature), uncached: for a figure with no script
+    /// object.
+    pub fn room_at(&self, at: [f32; 3]) -> Option<i32> {
+        self.0.collision.read().ok()?.room_at(at)
+    }
+
     /// Each room's `sees` and `connects` (rooms.rs).
     pub fn room_lists(&self) -> (&HashMap<i32, Vec<i32>>, &HashMap<i32, Vec<i32>>) {
         (&self.0.sees, &self.0.connects)

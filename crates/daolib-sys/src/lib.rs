@@ -395,6 +395,9 @@ pub mod ffi {
         pub fn dl_level_sky_dome(level: *const Level) -> *const c_char;
         pub fn dl_level_sun(level: *const Level, direction: *mut f32, colour: *mut f32);
         pub fn dl_level_sun_char(level: *const Level, colour: *mut f32) -> i32;
+        pub fn dl_level_sun_occluded_char(level: *const Level, out: *mut i32) -> i32;
+        pub fn dl_level_light_subset_count(level: *const Level) -> u32;
+        pub fn dl_level_light_subset(level: *const Level, at: u32, out: *mut *const u32) -> u32;
         pub fn dl_level_effect_count(level: *const Level) -> u32;
         pub fn dl_level_effect_name(level: *const Level, effect: u32) -> *const c_char;
         pub fn dl_level_effect_parameter_count(level: *const Level, effect: u32) -> u32;
@@ -413,6 +416,7 @@ pub mod ffi {
         pub fn dl_grid_cells(grid: *const Grid) -> *const u8;
         pub fn dl_grid_heights(grid: *const Grid) -> *const i16;
         pub fn dl_grid_sounds(grid: *const Grid) -> *const i8;
+        pub fn dl_grid_light_subsets(grid: *const Grid, out: *mut *const u8) -> u32;
         pub fn dl_grid_collision(grid: *const Grid, len: *mut usize) -> *const u8;
         pub fn dl_grid_level_count(grid: *const Grid) -> u32;
         pub fn dl_grid_level(grid: *const Grid, level: u32, block_cells: *mut i32, columns: *mut i32, rows: *mut i32);
@@ -1941,6 +1945,12 @@ pub struct LevelLayout {
     /// above, and EnvAreaCutoffSystemEnabled (3134), where the file gives them.
     pub cutoff_height: Option<i32>,
     pub cutoff_enabled: Option<bool>,
+    /// EnvAreaSunlightCanBeOccludedChar (3148), where the file gives it: whether a figure's share of the sun
+    /// follows the light subset of the cell it stands on.
+    pub sun_occluded_char: Option<bool>,
+    /// LvlLightSubsetList (3800): each subset's entries as written, which the walk grid's
+    /// [`Grid::light_subsets`] index.
+    pub light_subsets: Vec<Vec<u32>>,
 }
 
 impl LevelLayout {
@@ -2007,6 +2017,21 @@ impl LevelLayout {
                 let mut c = [0f32; 4];
                 (unsafe { ffi::dl_level_sun_char(raw, c.as_mut_ptr()) } != 0).then_some(c)
             },
+            sun_occluded_char: {
+                let mut o = 0i32;
+                (unsafe { ffi::dl_level_sun_occluded_char(raw, &mut o) } != 0).then_some(o != 0)
+            },
+            light_subsets: (0..unsafe { ffi::dl_level_light_subset_count(raw) })
+                .map(|i| {
+                    let mut p: *const u32 = std::ptr::null();
+                    let n = unsafe { ffi::dl_level_light_subset(raw, i, &mut p) };
+                    if n == 0 || p.is_null() {
+                        Vec::new()
+                    } else {
+                        unsafe { std::slice::from_raw_parts(p, n as usize) }.to_vec()
+                    }
+                })
+                .collect(),
             effects,
             atmosphere,
             trees,
@@ -2321,6 +2346,9 @@ pub struct Grid {
     /// AreaGridSoundData, a byte a cell (-1 at the edges): the low nibble the footstep surface's
     /// row, the high the vegetation's (DAOLib #187: not a room, as xoreos had it).
     pub sounds: Vec<i8>,
+    /// AreaGridLightSubsetData8, a byte a cell, 255 for none: an index into the layout's
+    /// [`LevelLayout::light_subsets`]. Empty where the file has none.
+    pub light_subsets: Vec<u8>,
     /// EnvStatPhysData as written: the level's static physics, the same collection as its `.opf`
     /// (NXU's binary form; DAOLib #197), for [`Collision::add_level`]. Empty where it has none.
     pub collision: Vec<u8>,
@@ -2356,6 +2384,15 @@ impl Grid {
             Vec::new()
         } else {
             unsafe { std::slice::from_raw_parts(ffi::dl_grid_sounds(raw), count) }.to_vec()
+        };
+        let light_subsets = {
+            let mut p: *const u8 = std::ptr::null();
+            let n = unsafe { ffi::dl_grid_light_subsets(raw, &mut p) };
+            if n == 0 || p.is_null() {
+                Vec::new()
+            } else {
+                unsafe { std::slice::from_raw_parts(p, n as usize) }.to_vec()
+            }
         };
         let levels = (0..unsafe { ffi::dl_grid_level_count(raw) })
             .map(|l| {
@@ -2402,6 +2439,7 @@ impl Grid {
             heights,
             height_unit: unsafe { ffi::dl_grid_height_unit() },
             sounds,
+            light_subsets,
             collision: {
                 let mut len = 0usize;
                 let p = unsafe { ffi::dl_grid_collision(raw, &mut len) };

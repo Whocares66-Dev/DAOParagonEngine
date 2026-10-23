@@ -25,6 +25,7 @@ mod dialogue;
 mod dof;
 mod doors;
 mod face;
+mod figure_light;
 // The explored grid is kept and saved without the interface too; its mask and counts are the map movie's.
 #[cfg_attr(not(feature = "gui"), allow(dead_code))]
 mod fog;
@@ -376,7 +377,12 @@ fn main() -> AppExit {
         vfx::VfxPlugin,
         arrows::ArrowsPlugin,
     ))
-    .add_plugins((trails::TrailsPlugin, trees::TreesPlugin, camera_fade::CameraFadePlugin))
+    .add_plugins((
+        trails::TrailsPlugin,
+        trees::TreesPlugin,
+        camera_fade::CameraFadePlugin,
+        figure_light::FigureLightPlugin,
+    ))
     .insert_resource(grade::AreaGradeSetting(area_grade))
     .insert_resource(Install(index))
     .insert_resource(level::WarmUp(std::sync::Mutex::new(Some(warm))))

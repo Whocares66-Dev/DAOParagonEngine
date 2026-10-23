@@ -1829,6 +1829,31 @@ extern "C"
         return 1;
     }
 
+    int dl_level_sun_occluded_char(const dl_level *level, int32_t *out)
+    {
+        if (!level->layout.sunOccludedOnCharacters)
+            return 0;
+        *out = *level->layout.sunOccludedOnCharacters ? 1 : 0;
+        return 1;
+    }
+
+    uint32_t dl_level_light_subset_count(const dl_level *level)
+    {
+        return static_cast<uint32_t>(level->layout.lightSubsets.size());
+    }
+
+    uint32_t dl_level_light_subset(const dl_level *level, uint32_t at, const uint32_t **out)
+    {
+        if (at >= level->layout.lightSubsets.size())
+        {
+            *out = nullptr;
+            return 0;
+        }
+        const auto &subset = level->layout.lightSubsets[at];
+        *out = subset.data();
+        return static_cast<uint32_t>(subset.size());
+    }
+
     uint32_t dl_level_effect_count(const dl_level *level)
     {
         return static_cast<uint32_t>(level->effects.size());
@@ -2251,6 +2276,12 @@ extern "C"
     const int8_t *dl_grid_sounds(const dl_grid *grid)
     {
         return grid->grid.sounds.data();
+    }
+
+    uint32_t dl_grid_light_subsets(const dl_grid *grid, const uint8_t **out)
+    {
+        *out = grid->grid.lightSubsets.data();
+        return static_cast<uint32_t>(grid->grid.lightSubsets.size());
     }
 
     const uint8_t *dl_grid_collision(const dl_grid *grid, size_t *len)

@@ -338,6 +338,12 @@ extern "C"
     // The sun: the way its light travels and its colour (rgba), all 0 where the level has none.
     void dl_level_sun(const dl_level *level, float direction[3], float colour[4]);
     int dl_level_sun_char(const dl_level *level, float colour[4]); // SunlightColorChar; 0 if the file has none
+    // EnvAreaSunlightCanBeOccludedChar (3148): 1 with its value written where the file has it, else 0.
+    int dl_level_sun_occluded_char(const dl_level *level, int32_t *out);
+    // LvlLightSubsetList (3800): how many subsets, and of one its entries as written (the walk grid's
+    // AreaGridLightSubsetData8 indexes them; DAOLib's Grid.h).
+    uint32_t dl_level_light_subset_count(const dl_level *level);
+    uint32_t dl_level_light_subset(const dl_level *level, uint32_t at, const uint32_t **out);
     uint32_t dl_level_effect_count(const dl_level *level);
     const char *dl_level_effect_name(const dl_level *level, uint32_t effect); // "da_bloom"
     uint32_t dl_level_effect_parameter_count(const dl_level *level, uint32_t effect);
@@ -366,6 +372,9 @@ extern "C"
     // AreaGridSoundData, a byte a cell (core's Grid::sounds, not a room: DAOLib #187), -1 at the
     // edges: the low nibble the footstep surface's row, the high the vegetation's.
     const int8_t *dl_grid_sounds(const dl_grid *grid);
+    // AreaGridLightSubsetData8 (core's Grid::lightSubsets), a byte a cell, 255 for none: an index into the
+    // layout's light subsets (dl_level_light_subset). Its length, which is 0 where the file has none.
+    uint32_t dl_grid_light_subsets(const dl_grid *grid, const uint8_t **out);
     // EnvStatPhysData as written (the level's static physics, for dl_collision_add_level); *len 0 if none.
     const uint8_t *dl_grid_collision(const dl_grid *grid, size_t *len);
     // The coarse levels: how many, and of one its block size in cells and its blocks across and down.

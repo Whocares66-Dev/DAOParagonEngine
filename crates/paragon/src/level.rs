@@ -48,9 +48,20 @@ pub struct LevelName(pub String);
 #[derive(Resource)]
 pub struct LevelLights {
     lamps: Vec<LevelLamp>,
-    probes: Vec<LevelProbe>,
+    pub(crate) probes: Vec<LevelProbe>,
     /// The area's figure lights (its rooms' _lc layouts, affect domain 1): what lights a figure.
-    fills: Vec<LevelLamp>,
+    pub(crate) fills: Vec<LevelLamp>,
+    /// Each room's EnvRoomLightVisList (3164), which CRoom::vfunction4 (0x005D3C73) reads into the room's +0xC0:
+    /// the rooms its lights reach besides its own (the room test, 0x0053D210).
+    pub(crate) light_vis: HashMap<i32, Vec<u32>>,
+    /// Whether the figures' sun follows the cell's light subset (EnvAreaSunlightCanBeOccludedChar, 3148), and
+    /// of each subset (LvlLightSubsetList, 3800) whether it lets the sun in: its first entry -1 (0x00462470).
+    pub(crate) sun_occluded_char: bool,
+    pub(crate) sun_subsets: Vec<bool>,
+    /// The sun's colour on figures (EnvAreaSunlightColorChar), which their share of it scales; none in a room level.
+    pub(crate) sun_char: Option<Vec3>,
+    /// Each probe's reflection cube, as the loader made it; the black cube for one with none.
+    pub(crate) probe_cubes: Vec<Handle<Image>>,
 }
 
 impl LevelLights {
@@ -62,20 +73,21 @@ impl LevelLights {
         (all, from)
     }
 
-    /// What lights a figure at a place (the game's space): the area's fills, the first three (the
-    /// figure shaders' flagged lights; the level's lamps never light figures, elgara-agent's
-    /// notes), their indices from `fills_from` in the loader's lamps; its nearest probe; the
-    /// ambient.
+    /// What lights a figure at a place (the game's space) as it is first drawn: the fills and the probe
+    /// ChooseForMoving would give a body of a metre and a half there in its room (figure_light.rs, which
+    /// chooses them again each frame as it moves), their indices from `fills_from` in the loader's lamps;
+    /// the ambient.
     fn for_figure(&self, at: Vec3, ambient: Vec3, fills_from: usize) -> ObjectLighting {
+        let room = crate::ground::current().and_then(|g| g.room_at(at.to_array()));
+        let mut lamps: Vec<usize> = crate::figure_light::best_fills(self, at, 1.5, room)
+            .into_iter()
+            .map(|i| fills_from + i)
+            .collect();
+        lamps.sort_unstable();
         ObjectLighting {
-            lamps: (fills_from..fills_from + self.fills.len().min(3)).collect(),
+            lamps,
             ambient,
-            probe: self
-                .probes
-                .iter()
-                .enumerate()
-                .min_by(|a, b| a.1.at.distance(at).total_cmp(&b.1.at.distance(at)))
-                .map(|(i, _)| i),
+            probe: crate::figure_light::best_probe(self, at, room),
         }
     }
 
@@ -258,22 +270,25 @@ struct StaticKey {
     probe: Option<usize>,
 }
 
-/// A lamp of the level, from a room's layout, in the level's space (the game's, Z up).
+/// A lamp of the level, from a room's layout, in the level's space (the game's, Z up); the room whose layout
+/// placed it, where the layout's room list names that room.
 #[derive(Clone)]
-struct LevelLamp {
-    name: String,
-    at: Vec3,
-    colour: Vec3,
-    radius: f32,
+pub(crate) struct LevelLamp {
+    pub(crate) name: String,
+    pub(crate) at: Vec3,
+    pub(crate) colour: Vec3,
+    pub(crate) radius: f32,
+    pub(crate) room: Option<i32>,
 }
 
-/// A light probe of the level, from a room's layout, in the level's space.
+/// A light probe of the level, from a room's layout, in the level's space, and the room whose layout placed it.
 #[derive(Clone)]
-struct LevelProbe {
-    at: Vec3,
-    irradiance: [f32; 48],
+pub(crate) struct LevelProbe {
+    pub(crate) at: Vec3,
+    pub(crate) irradiance: [f32; 48],
     /// Its reflection cube's file.
     cube: String,
+    pub(crate) room: Option<i32>,
 }
 
 /// The light the engine gives one object: up to four lamps of the level's, its room's ambient, and
@@ -1780,6 +1795,7 @@ fn lamps_for(lamps: &[LevelLamp], centre: Vec3, radius: f32) -> Vec<usize> {
 fn room_lights(
     install: &Index,
     room: &Room,
+    room_id: Option<i32>,
     lamps: &mut Vec<LevelLamp>,
     fills: &mut Vec<LevelLamp>,
     probes: &mut Vec<LevelProbe>,
@@ -1819,6 +1835,7 @@ fn room_lights(
                 at,
                 colour: Vec3::from_array(lamp.colour),
                 radius: lamp.radius,
+                room: room_id,
             });
         }
         for probe in layout.probes.iter().filter(|p| p.irradiance.iter().any(|v| *v != 0.0)) {
@@ -1826,11 +1843,33 @@ fn room_lights(
                 at: matrix.transform_point3(Vec3::from_array(probe.at)),
                 irradiance: probe.irradiance,
                 cube: probe.cube.clone(),
+                room: room_id,
             });
         }
         ambient = ambient.or(layout.ambient.map(Vec3::from_array));
     }
     ambient
+}
+
+/// A room definition's EnvRoomLightVisList (3164): the rooms its lights reach besides its own, read into CRoom
+/// +0xC0 by CRoom::vfunction4 (0x005D3C73); empty where the file has none. Read through core's generic GFF4 until
+/// core's room reader has the field.
+fn room_light_vis(rml: &[u8]) -> Vec<u32> {
+    let Ok(file) = daolib_sys::Gff4::parse(rml) else {
+        return Vec::new();
+    };
+    [daolib_sys::Element::U32, daolib_sys::Element::S32]
+        .into_iter()
+        .find_map(|element| file.list_bytes(&[], 3164, element))
+        .map(|bytes| {
+            bytes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|b| u32::from_le_bytes(*b))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// What a level's layout says of its look: its sun (where its colour is not black), its fog (the
@@ -2076,17 +2115,25 @@ pub fn spawn_level(
         })
         .unwrap_or_default();
     let rooms_phase = daolib_sys::profile::phase("rooms read");
+    let mut light_vis: HashMap<i32, Vec<u32>> = HashMap::default();
     let rooms: Vec<(String, Room)> = room_names(&install.0, &level.0)
         .into_iter()
-        .filter_map(
-            |name| match install.0.read(&name).and_then(|bytes| Room::parse(&bytes)) {
+        .filter_map(|name| {
+            let bytes = install.0.read(&name);
+            if let (Ok(bytes), Some(&id)) = (
+                &bytes,
+                room_ids.get(&name.strip_suffix(".rml").unwrap_or(&name).to_ascii_lowercase()),
+            ) {
+                light_vis.insert(id, room_light_vis(bytes));
+            }
+            match bytes.and_then(|bytes| Room::parse(&bytes)) {
                 Ok(room) => Some((name, room)),
                 Err(e) => {
                     warn!("{name}: {e}");
                     None
                 }
-            },
-        )
+            }
+        })
         .collect();
 
     drop(rooms_phase);
@@ -2095,10 +2142,13 @@ pub fn spawn_level(
     let mut fills = Vec::new();
     let ambients: Vec<Option<Vec3>> = rooms
         .iter()
-        .map(|(_, room)| room_lights(&install.0, room, &mut loader.lamps, &mut fills, &mut loader.probes))
+        .map(|(name, room)| {
+            let id = room_ids
+                .get(&name.strip_suffix(".rml").unwrap_or(name).to_ascii_lowercase())
+                .copied();
+            room_lights(&install.0, room, id, &mut loader.lamps, &mut fills, &mut loader.probes)
+        })
         .collect();
-    // A fill is the area's, the same in every room that has the layout: kept once.
-    fills.dedup_by(|a, b| a.name == b.name && a.at.distance(b.at) < 0.01);
     let mut counted: HashMap<[u32; 3], (usize, Vec3)> = HashMap::default();
     for ambient in ambients.iter().flatten() {
         counted
@@ -2397,10 +2447,28 @@ pub fn spawn_level(
             },
         ));
     }
+    let probe_cubes = (0..loader.probes.len())
+        .map(|i| {
+            loader.probe_cube(&ObjectLighting {
+                lamps: Vec::new(),
+                ambient: Vec3::ZERO,
+                probe: Some(i),
+            })
+        })
+        .collect();
     commands.insert_resource(LevelLights {
         lamps: loader.lamps.clone(),
         probes: loader.probes.clone(),
         fills: fills.clone(),
+        light_vis,
+        sun_occluded_char: level_layout
+            .as_ref()
+            .is_some_and(|l| l.chunked && l.sun_occluded_char == Some(true)),
+        sun_subsets: level_layout.as_ref().map_or_else(Vec::new, |l| {
+            l.light_subsets.iter().map(|s| s.first() == Some(&u32::MAX)).collect()
+        }),
+        sun_char: loader.look.sun_char.map(|(_, colour)| colour),
+        probe_cubes,
     });
     let cache = &loader.cache;
     info!(
