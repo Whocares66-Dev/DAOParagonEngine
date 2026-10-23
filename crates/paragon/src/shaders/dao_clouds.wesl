@@ -16,9 +16,13 @@
 // INVSRCALPHA, colour and alpha alike, depth tested and not written (Clouds.sta).
 //
 // The time, m_fElapsedTime (usage ApplicationTime, 0x29 in
-// Graphics::MaterialInternalParamTemp::SetUsage, 0x00509870), is the game's clock in seconds,
-// stopped while the game is paused (inferred: its fill was not traced). Paragon gives Bevy's
-// virtual clock, which its pause stops, wrapped hourly. Seen in play (Redcliffe, 2026-10-23): under
+// Graphics::MaterialInternalParamTemp::SetUsage, 0x00509870), is the double at g_graphics
+// (0x00C31650) +0x40, handed over as a float (0x004F88C0): IGraphicsInternal slot 25 (0x0052AE80)
+// adds each frame's real seconds to it, from 0 at the renderer's construction (the game's start, not
+// an area's load), and SetPaused freezes it through slot 27 (0x005D5540); a cutscene's enter
+// (0x00692980) pauses the app but unfreezes this clock again (0x00692B5B), so it runs through a cut
+// (DAOLib dev/FRAME_EFFECTS.md, 01aac15). Paragon gives Bevy's virtual clock from the app's start,
+// which its pause stops and a cutscene does not, wrapped hourly. Seen in play (Redcliffe, 2026-10-23): under
 // photo cam's pause the game's clouds held still for 20 s; the game's a few seconds after a load
 // and Paragon's as long after its start are the same clouds (their detail correlates 0.75), and
 // over 20 s both change as much (a mean difference of 6.1 and 6.3 in 255).
