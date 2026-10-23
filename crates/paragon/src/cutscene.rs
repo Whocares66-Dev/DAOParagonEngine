@@ -830,6 +830,13 @@ fn camera_lift(
 /// speaker to the hero (0x007CD030, 0x007CD040); else, where the cut names a stage, the area's
 /// StageList entry of the line's ConversationStageName nearest the hero, its heading's yaw alone
 /// (0x007D2AA0); else none.
+///
+/// A stage the area does not have is none as well: 0x007D2AA0 (ID 20798) returns 0 before it sets the stage, which
+/// keeps the player's constructor's identity (0x007E27A7), and its caller in ID 13898 (0x0068E584) does not test
+/// the result and plays the cut all the same, so its actors and camera are put in the world's own frame (DAOLib
+/// dev/CUTSCENES.md, "The stage"). The exterior's `pre210_flemeth` opened inside Flemeth's hut is such a cut: its
+/// stage `pre210st_flemeth` is the exterior's, and the scene plays at the world's origin, some 58 m from the hut's
+/// level, in the cleared black frame (#199).
 fn line_stage(
     cut: &Cutscene,
     line: &ConversationLine,
