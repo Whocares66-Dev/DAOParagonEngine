@@ -289,10 +289,13 @@ impl Drop for Gui {
     /// The actions the movie has queued (a call's from the engine that has not been ticked since, such as character
     /// creation's FinishSceneFromGame) run while the player can still be reached: Ruffle's own drop of the player runs
     /// them in its last update, where a script that loads a clip (MovieClipLoader.loadClip) asks for the player's handle and
-    /// panics, the player being gone.
+    /// panics, the player being gone (#193: a clip event's handler, queued by the last update, loading a clip as the
+    /// movie was closed). What that update queues after its actions (the clip and button events of its mouse step) is
+    /// dropped unrun, so the player's own drop has nothing of the movie's to run.
     fn drop(&mut self) {
         if let Ok(mut player) = self.player.lock() {
             player.update(|_| ());
+            player.mutate_with_update_context(|context| while context.action_queue.pop_action().is_some() {});
         }
     }
 }
