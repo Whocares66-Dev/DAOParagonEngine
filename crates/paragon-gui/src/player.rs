@@ -414,6 +414,21 @@ impl Gui {
         }
     }
 
+    /// Gives the movie's picture exported as `name` the texture `texture` (Rgba8Unorm, on the movie's device) in place of
+    /// its own, as the engine gives a movie's image resource a render target of its own (0x0051A5D0): the movie's shapes
+    /// draw whatever is drawn into the texture, stretched over the picture's own size. Once the movie is loaded
+    /// (`is_ready`) and before its first frame is drawn: false when the movie has no such picture or has drawn it.
+    pub fn bind_bitmap(&mut self, name: &str, texture: wgpu::Texture) -> bool {
+        self.with_player(|player| {
+            let renderer: &mut dyn std::any::Any = player.renderer_mut();
+            let Some(backend) = renderer.downcast_mut::<WgpuRenderBackend<MovieTarget>>() else {
+                return false;
+            };
+            let handle = backend.register_texture(texture);
+            player.set_bitmap_handle(name, handle)
+        })
+    }
+
     /// The engine's side, after the player is made.
     pub fn set_host(&mut self, host: Box<dyn Host>) {
         *self.shared.host.borrow_mut() = Some(host);

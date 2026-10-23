@@ -249,13 +249,6 @@ impl Plugin for GuiPlugin {
 #[derive(Resource)]
 pub(crate) struct MovieNames(Vec<String>);
 
-impl MovieNames {
-    /// A movie's place in the order the movies are drawn.
-    pub(crate) fn place(&self, name: &str) -> Option<usize> {
-        self.0.iter().position(|n| n == name)
-    }
-}
-
 /// In the render world: Bevy's GPU handles, once, for the main world's players.
 fn share_device(
     shared: Res<Shared>,
@@ -347,15 +340,10 @@ fn over_frame(
 /// In the vanilla view, after its frame effects and grade: the movies drawn over the frame, in their order, as the
 /// engine's GUI pass draws each movie's view into the back buffer (paragon-gui's layers.rs). The frame is copied into the
 /// movies' picture (black while a loading screen keeps the world from being drawn), their command buffers follow, and the
-/// picture is copied back into the frame, which Bevy's last blit then takes to the window as it is. The paperdoll's figure,
-/// a picture of the page's movie in the engine, is drawn right after that movie (gui_paperdoll.rs, #189).
+/// picture is copied back into the frame, which Bevy's last blit then takes to the window as it is.
 fn interface_over_frame(
     view: ViewQuery<&ViewTarget, With<crate::frame::GameFrameEffects>>,
     shared: Res<Shared>,
-    images: Res<RenderAssets<GpuImage>>,
-    queue: Res<RenderQueue>,
-    paperdoll: Option<Res<crate::gui_paperdoll::FigureWindow>>,
-    mut pass: Local<Option<crate::gui_paperdoll::FigurePass>>,
     mut ctx: RenderContext,
 ) {
     use paragon_gui::player::wgpu;
@@ -385,23 +373,8 @@ fn interface_over_frame(
     } else {
         encoder.copy_texture_to_texture(frame.as_image_copy(), over.picture.as_image_copy(), size);
     }
-    let figure = paperdoll
-        .as_deref()
-        .and_then(|window| images.get(window.figure).map(|image| (window, image)));
-    for (place, buffer) in over.buffers {
+    for (_, buffer) in over.buffers {
         ctx.add_command_buffer(buffer);
-        if let Some((window, image)) = figure.filter(|(window, _)| window.place == place) {
-            let device = ctx.render_device().wgpu_device().clone();
-            let pass = pass.get_or_insert_with(|| crate::gui_paperdoll::FigurePass::new(&device));
-            pass.draw(
-                &device,
-                &queue,
-                ctx.command_encoder(),
-                &over.picture,
-                &image.texture_view,
-                window.rect,
-            );
-        }
     }
     let encoder = ctx.command_encoder();
     encoder.copy_texture_to_texture(over.picture.as_image_copy(), frame.as_image_copy(), size);
@@ -601,6 +574,8 @@ struct Movie {
     book_begun: bool,
     /// The paperdoll's frame art has been hidden (see `PAPERDOLL_ART`).
     art_hidden: bool,
+    /// The movie's picture the engine renders into has been given its target (the paperdoll's, gui_paperdoll.rs).
+    picture_bound: bool,
     /// The loading screen's Outro has been played.
     outro_played: bool,
     /// Where the pointer was when the movie was made, until it moves: the movie is not told of it before.
@@ -628,8 +603,9 @@ const HUD: [&str; 14] = [
 
 /// The clip over each page movie's paperdoll window that holds the window's frame art (365 by 485 round the 270 by 459 window;
 /// the movies name no clip, so by the instance names Ruffle gives them, which are the file's). The game's picture shows the figure
-/// on black between the page's own frame, the art being no part of what is drawn there (the figure's window is the green of
-/// `paperdoll.dds`, which gui_paperdoll.rs fills), so it is hidden.
+/// on black between the page's own frame, the art being no part of what is drawn there (the figure's window is the movie's
+/// picture `paperdoll`, given the figure's render target, gui_paperdoll.rs), so it is hidden. These are also the movies whose
+/// picture `paperdoll` is that target.
 const PAPERDOLL_ART: [(&str, &str); 2] = [
     ("inventory", "_root.instance29"),
     ("characterrecord", "_root.instance37"),
@@ -681,6 +657,7 @@ fn spawn_nodes(
             book: None,
             book_begun: false,
             art_hidden: false,
+            picture_bound: false,
             outro_played: false,
             pointer_held: None,
         });
@@ -704,8 +681,12 @@ fn refresh_tree(
     mut last_container: Local<Option<u32>>,
     time: Res<Time>,
     mut load_screen: ResMut<crate::loadscreen::LoadScreen>,
-    mut creature_names: Local<std::collections::HashMap<String, Option<String>>>,
+    mut names: Local<(
+        std::collections::HashMap<String, Option<String>>,
+        std::collections::HashMap<i32, String>,
+    )>,
 ) {
+    let (creature_names, class_names) = &mut *names;
     let w = &world.0;
     let mut tree = tree.0.lock().unwrap();
     tree.hero = w.hero();
@@ -997,6 +978,20 @@ fn refresh_tree(
                 portrait: portraits.0.get(&id).cloned(),
                 attributes,
                 class_has_mana: o.properties.contains_key(&(8, 3)),
+                // `Stats.ClassName`: the class's name, cla_ (table 3) NameStrRef of the class (property 27, its total) in the
+                // talk table, set by CCCreatureStats's producer (0x0071E300) when the class changes (0x00719FC0).
+                class_name: class_names
+                    .entry(paragon_script::property(w, id, 27, 1) as i32)
+                    .or_insert_with_key(|class| {
+                        install
+                            .0
+                            .worksheet_cell(3, *class, "NameStrRef")
+                            .ok()
+                            .and_then(|c| c.number())
+                            .and_then(|n| talks.string(n as u32))
+                            .unwrap_or_default()
+                    })
+                    .clone(),
             })
         })
         .collect();
@@ -1568,6 +1563,7 @@ struct Shares<'w> {
     sounds: Res<'w, crate::gamesound::InterfaceSounds>,
     registered: Res<'w, crate::gui_portrait::Registered>,
     world: ResMut<'w, ScriptWorld>,
+    paperdoll: Option<Res<'w, crate::gui_paperdoll::FigureTarget>>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1595,6 +1591,7 @@ fn drive(
         sounds,
         registered,
         mut world,
+        paperdoll,
     } = shares;
     // The party member whose portrait a left click landed on: the portrait's rollover wrote its id to
     // `GameModeExplore.GUITargetedPlayer` (Portrait.as:69-82), which the engine reads as the cursor's target; the click
@@ -1720,6 +1717,7 @@ fn drive(
                 movie.book = None;
                 movie.book_begun = false;
                 movie.art_hidden = false;
+                movie.picture_bound = false;
                 movie.outro_played = false;
                 shared.0.frames.lock().unwrap()[i] = None;
             }
@@ -1840,6 +1838,23 @@ fn drive(
         gui.tick(f64::from(dt) * 1000.0);
         if !gui.is_ready() {
             continue;
+        }
+        // The page's paperdoll, given its movie as the engine gives it (0x007BC600 -> 0x0051A5D0): the movie's picture
+        // `paperdoll` is the figure's render target, before the movie's first frame is drawn (gui_paperdoll.rs).
+        if !movie.picture_bound {
+            movie.picture_bound = true;
+            if let Some(target) = paperdoll
+                .as_deref()
+                .filter(|_| PAPERDOLL_ART.iter().any(|(m, _)| *m == movie.name))
+                && let Some(device) = device.as_ref()
+                && !gui.bind_bitmap(crate::gui_paperdoll::PICTURE, target.texture(&device.device))
+            {
+                warn!(
+                    "gui {}: no picture {} for the paperdoll",
+                    movie.name,
+                    crate::gui_paperdoll::PICTURE
+                );
+            }
         }
         // The window changed: the view is the new size and the movie is laid out again, as the engine does.
         if movie.size != size {

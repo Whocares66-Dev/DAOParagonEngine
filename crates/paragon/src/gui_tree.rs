@@ -19,6 +19,8 @@ pub struct Member {
     /// Property to (base, modifier): what `Attributes.N.Base` and `.Modifier` read.
     pub bases: HashMap<i32, (f32, f32)>,
     pub class_has_mana: bool,
+    /// `Stats.ClassName`: the class's name in the talk table.
+    pub class_name: String,
     /// The race (`Stats.Race`) and the hero's background, the ranks of the record's icons.
     pub race: i32,
     /// Whether the creature is in combat (`InCombat`), and its auto level-up switch (`Stats.AutoLevelUp`).
@@ -1373,6 +1375,7 @@ impl Tree {
             ["Stats", "Race"] => Some(m.race.to_string()),
             ["HeroicStats", _, "Total"] | ["HeroicPartyStats", _, "Total"] => Some("0".into()),
             ["Stats", "ClassHasMana"] => Some(u8::from(m.class_has_mana).to_string()),
+            ["Stats", "ClassName"] => Some(m.class_name.clone()),
             ["Stats", "QuickbarLocked"] => Some("0".into()),
             ["Stats", "QuickSlots", n] => {
                 let s = self.slots.get(n.parse::<usize>().ok()?).filter(|_| i == self.selected);
