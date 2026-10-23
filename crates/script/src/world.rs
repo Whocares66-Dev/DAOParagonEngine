@@ -10,6 +10,11 @@ use crate::effects::EffectData;
 use crate::events::{EventData, Queued};
 use crate::value::OBJECT_INVALID;
 
+/// The base modes (slot 10 of the mode's vftable answers true: Explore, Combat, Dead, FlyCam, Fixed); the others are stacked.
+fn is_base_mode(mode: i32) -> bool {
+    matches!(mode, 0 | 1 | 2 | 6 | 7)
+}
+
 /// script.ldf's `EVENT_TYPE_GAMEMODE_CHANGE`, raised to the module when the game mode changes.
 /// An inventory owner's state key: its backpack's most slots (`SetMaxInventorySize`, 0x007CA4F0).
 pub(crate) const MAX_SLOTS: &str = "max_inventory";
@@ -806,6 +811,20 @@ impl World {
     /// delivers the event at once; here it is queued due now, run in the same frame's dispatch.
     /// `module_core` sets each party member's combat state from it (`SetCombatStateParty`).
     pub fn set_game_mode(&mut self, mode: i32, force: bool) {
+        // A base mode is filed in the controller's base slot (+0x8C), where it stays as the standing base. Under
+        // GameModeGUI (a stack mode, not finished, which a base request does not interrupt: slot 11 and 12, 0x00718730,
+        // 0x00718740) it waits there until the screen is closed (`Self::leave_gui_mode`); a stack mode (dialogue, a
+        // cutscene, loading) takes the mode at once and the GUI mode's leave is the first step of that switch.
+        if is_base_mode(mode) {
+            self.interface.base_mode = mode;
+            if self.interface.game_mode == crate::tutorials::GM_GUI {
+                return;
+            }
+        }
+        self.switch_game_mode(mode, force);
+    }
+
+    fn switch_game_mode(&mut self, mode: i32, force: bool) {
         let old = std::mem::replace(&mut self.interface.game_mode, mode);
         if old == mode && !force {
             return;
@@ -813,14 +832,7 @@ impl World {
         // The controller keeps the mode it left (+0x88), which GetGameMode answers in FlyCam's
         // place (DAOLib dev/script_commands/game_modes.md).
         self.interface.previous_game_mode = old;
-        // Under a full-screen screen the engine's mode is GameModeGUI, and this switch leaves it (its leave, 0x007188C0,
-        // turns the tutorials off: the world map's travel into the load, #200).
-        let left = if std::mem::take(&mut self.interface.full_screen) {
-            crate::tutorials::GM_GUI
-        } else {
-            old
-        };
-        self.interface.tutorials.mode_changed(left, mode);
+        self.interface.tutorials.mode_changed(old, mode);
         if self.module == OBJECT_INVALID {
             return;
         }
@@ -837,18 +849,47 @@ impl World {
         });
     }
 
-    /// The host's full-screen screen up or gone: its stand-in for entering and leaving `GameModeGUI` (`interface.full_screen`),
-    /// as the tutorials' control sees them. Entering is the leave of the mode under it into 3 (explore's, 0x00711480, does
-    /// nothing then; GameModeGUI's enter, 0x007187D0, does not touch `Tutorials.Enabled`). Leaving while still in it, back to
-    /// the mode `game_mode` says, is GameModeGUI's leave (0x007188C0: Enabled off) and that mode's enter (explore's,
-    /// 0x0070E820, or combat's: Enabled on). A switch of mode under the screen has left it already ([`Self::set_game_mode`]).
+    /// A full-screen screen is opened: the engine's `SetFullScreenGUIMessage` (0x0060B260) asks `SetGameMode(3,0,0)`, and the
+    /// controller switches to `GameModeGUI` (enter 0x007187D0; DAOLib dev/GUI.md): `GetGameMode` answers 3 and
+    /// `EVENT_TYPE_GAMEMODE_CHANGE` goes to the module (ints 3 and the mode left). A second screen while the mode is 3 is no
+    /// switch and no event (a request for the current mode, unforced, is dropped). `paused` is whether the game is already
+    /// paused, which the mode keeps (+0x94) for its leave. The mode left, when it is a base mode, is the standing base the
+    /// leave returns to. Entering does not touch `Tutorials.Enabled`.
+    ///
+    /// The host's: the pause itself (the engine's enter calls `SetPaused(1,0)`) and showing the screen.
+    pub fn enter_gui_mode(&mut self, paused: bool) {
+        if self.interface.game_mode == crate::tutorials::GM_GUI {
+            return;
+        }
+        if is_base_mode(self.interface.game_mode) {
+            self.interface.base_mode = self.interface.game_mode;
+        }
+        self.interface.gui_was_paused = paused;
+        self.switch_game_mode(crate::tutorials::GM_GUI, false);
+    }
+
+    /// The last full-screen screen is closed (`HideFullScreenGUIMessage`'s clean-up marks the mode finished, 0x00717BA0), so the
+    /// controller leaves `GameModeGUI` (0x007188C0) for the standing base mode, the last Explore or Combat asked (the base
+    /// slot, +0x8C): `Tutorials.Enabled` goes off and then on again with explore's or combat's enter, and
+    /// `EVENT_TYPE_GAMEMODE_CHANGE` carries the base and 3. A no-op when the mode is no longer 3 (a conversation, a cutscene or
+    /// a load took it from the screen: that leave has been made, `Self::set_game_mode`). Answers whether the host should
+    /// unpause: the leave unpauses only if the game was not paused when the mode was entered (0x007189A4).
+    pub fn leave_gui_mode(&mut self) -> bool {
+        if self.interface.game_mode != crate::tutorials::GM_GUI {
+            return false;
+        }
+        self.switch_game_mode(self.interface.base_mode, true);
+        !self.interface.gui_was_paused
+    }
+
+    /// The host's screens up or gone, for a caller that does not know the pause: [`Self::enter_gui_mode`] with the game not
+    /// paused, or [`Self::leave_gui_mode`] (whose answer is dropped). `gui.rs`'s `screen_pause` calls it; it can call the two
+    /// directly, with the pause it knows.
     pub fn set_full_screen(&mut self, up: bool) {
-        let mode = self.interface.game_mode;
-        let tutorials = &mut self.interface.tutorials;
-        match (std::mem::replace(&mut self.interface.full_screen, up), up) {
-            (false, true) => tutorials.mode_changed(mode, crate::tutorials::GM_GUI),
-            (true, false) => tutorials.mode_changed(crate::tutorials::GM_GUI, mode),
-            _ => {}
+        if up {
+            self.enter_gui_mode(false);
+        } else {
+            self.leave_gui_mode();
         }
     }
 

@@ -163,10 +163,12 @@ pub struct Interface {
     pub approval_notices: Vec<(u32, i32)>,
     /// The tutorials' control (+0x498 of the module): the pages waiting, `Tutorials.Enabled`, the pause (tutorials.rs).
     pub tutorials: crate::tutorials::TutorialControl,
-    /// A full-screen screen is up and its mode not yet left: the host's stand-in for `GameModeGUI` (mode 3), which the
-    /// engine's `SetFullScreenGUIMessage` enters (DAOLib dev/GUI.md) and the host does not switch `game_mode` to. The first
-    /// switch of mode under it leaves the GUI mode, not the mode `game_mode` says (`World::set_game_mode`).
-    pub full_screen: bool,
+    /// The standing base mode: the last request for Explore, Combat, Dead, FlyCam or Fixed, which the controller's base slot
+    /// (+0x8C) keeps and does not clear when taken (DAOLib dev/TURN_BASED.md). `GameModeGUI`'s leave goes back to it.
+    pub base_mode: i32,
+    /// Whether the game was already paused when `GameModeGUI` was entered (the mode's +0x94, 0x00718870): its leave unpauses
+    /// only if it was not (0x007189A4).
+    pub gui_was_paused: bool,
 }
 
 impl Default for Interface {
@@ -208,7 +210,8 @@ impl Default for Interface {
             captured_on_death: false,
             approval_notices: Vec::new(),
             tutorials: Default::default(),
-            full_screen: false,
+            base_mode: 0,
+            gui_was_paused: false,
         }
     }
 }
@@ -1266,6 +1269,60 @@ mod tests {
         let change = crate::world::GAMEMODE_CHANGE;
         assert_eq!(told, [(module, change, vec![1, 0]), (module, change, vec![0, 1])]);
         assert_eq!(world.interface.game_mode, 0);
+    }
+
+    fn told(world: &mut World) -> Vec<(i32, i32, Vec<i32>)> {
+        let module = world.module();
+        let mut told = Vec::new();
+        while let Some((to, q)) = world.next_due_to() {
+            assert_eq!(to, module);
+            told.push((q.event.kind, q.event.ints[0], q.event.ints[1]));
+        }
+        told.into_iter().map(|(k, a, b)| (k, a, vec![b])).collect()
+    }
+
+    /// A full-screen screen is GameModeGUI (#202): GetGameMode answers 3, the event goes to the module on enter and on leave
+    /// (new, old), the standing base mode comes back, a second screen is no switch and the pause is given back only if the
+    /// mode took it (0x007189A4).
+    #[test]
+    fn a_full_screen_screen_is_the_gui_mode() {
+        let mut world = World::default();
+        let change = crate::world::GAMEMODE_CHANGE;
+        world.set_game_mode(1, false);
+        told(&mut world);
+        world.enter_gui_mode(false);
+        let ask = vec![Op::Action { command: 529, args: 0 }, Op::Retn];
+        assert_eq!(run(&mut world, ask.clone()).1, [Value::Int(3)]);
+        world.enter_gui_mode(false);
+        assert_eq!(told(&mut world), [(change, 3, vec![1])]);
+        assert_eq!(world.interface.previous_game_mode, 1);
+        // A script's request for explore waits under the screen: it is the standing base the leave goes to.
+        world.set_game_mode(0, false);
+        assert_eq!(world.interface.game_mode, 3);
+        assert!(told(&mut world).is_empty());
+        assert!(world.leave_gui_mode());
+        assert_eq!(world.interface.game_mode, 0);
+        assert_eq!(world.interface.previous_game_mode, 3);
+        assert_eq!(told(&mut world), [(change, 0, vec![3])]);
+        // Leaving again is nothing; a game paused before the screen stays paused.
+        assert!(!world.leave_gui_mode());
+        world.enter_gui_mode(true);
+        assert!(!world.leave_gui_mode());
+    }
+
+    /// A conversation (a stacked mode) takes the mode from the screen at once; the host's later close is nothing.
+    #[test]
+    fn a_conversation_interrupts_the_gui_mode() {
+        let mut world = World::default();
+        let change = crate::world::GAMEMODE_CHANGE;
+        world.enter_gui_mode(false);
+        told(&mut world);
+        world.set_game_mode(4, true);
+        assert_eq!(told(&mut world), [(change, 4, vec![3])]);
+        assert!(!world.leave_gui_mode());
+        assert_eq!(world.interface.game_mode, 4);
+        world.set_game_mode(0, true);
+        assert_eq!(told(&mut world), [(change, 0, vec![4])]);
     }
 
     #[test]

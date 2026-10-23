@@ -2869,9 +2869,12 @@ fn quit_asked(tree: Res<SharedTree>, mut exit: MessageWriter<AppExit>) {
     }
 }
 
-/// A full-screen screen up stands for GameModeGUI, which Paragon does not switch the mode to: the game is paused while it
-/// is up (the mode's enter, 0x007187D0, pauses; its leave, 0x007188C0, unpauses unless it was paused), and the script world
-/// is told of its coming and going (`World::set_full_screen`: the leave turns the tutorial box off, #200).
+/// A full-screen screen up runs GameModeGUI (3, #202): its coming enters the mode (`World::enter_gui_mode`, 0x007187D0,
+/// which pauses, recording whether the game was paused already) and its going leaves it for the standing base mode
+/// (`World::leave_gui_mode`, 0x007188C0: the tutorial box goes off, #200), unpausing unless the game was paused at the
+/// entry (0x007189A4). A mode that takes 3 away by itself (a conversation, a cutscene, a load) owns the pause from then on.
+/// Inferred (#169): the engine's leave pops every screen; Paragon leaves them up (the world map stays as the travel's
+/// load screen).
 fn screen_pause(
     tree: Res<SharedTree>,
     mut time: ResMut<Time<Virtual>>,
@@ -2883,14 +2886,21 @@ fn screen_pause(
         let tree = tree.0.lock().unwrap();
         tree.front_end == 2 && (tree.any_screen() || tree.container.is_some())
     };
-    if std::mem::replace(&mut *was_up, up) != up {
-        world.0.set_full_screen(up);
+    if std::mem::replace(&mut *was_up, up) == up {
+        if up && *ours && world.0.interface.game_mode != paragon_script::tutorials::GM_GUI {
+            *ours = false;
+        }
+        return;
     }
-    if up && !*ours && !time.is_paused() {
-        time.pause();
-        *ours = true;
-    } else if !up && *ours {
+    if up {
+        world.0.enter_gui_mode(time.is_paused());
+        if !time.is_paused() {
+            time.pause();
+            *ours = true;
+        }
+    } else if world.0.leave_gui_mode() && std::mem::take(&mut *ours) {
         time.unpause();
+    } else {
         *ours = false;
     }
 }
