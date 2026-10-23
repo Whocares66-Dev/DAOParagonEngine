@@ -69,8 +69,8 @@ fn room_passes(lights: &LevelLights, light_room: Option<i32>, object_room: Optio
         return true;
     }
     match lights.light_vis.get(&light).map(Vec::as_slice) {
-        Some([u32::MAX]) => true,
-        Some(list) => list.contains(&(object as u32)),
+        Some([-1]) => true,
+        Some(list) => list.contains(&object),
         None => false,
     }
 }

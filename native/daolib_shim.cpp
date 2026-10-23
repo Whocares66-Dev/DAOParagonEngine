@@ -1281,6 +1281,12 @@ extern "C"
         return static_cast<uint32_t>(room->room.connects.size());
     }
 
+    uint32_t dl_room_light_vis(const dl_room *room, const int32_t **out)
+    {
+        *out = room->room.lightVis.data();
+        return static_cast<uint32_t>(room->room.lightVis.size());
+    }
+
     uint32_t dl_room_model_count(const dl_room *room)
     {
         return static_cast<uint32_t>(room->room.models.size());

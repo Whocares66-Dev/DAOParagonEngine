@@ -53,7 +53,7 @@ pub struct LevelLights {
     pub(crate) fills: Vec<LevelLamp>,
     /// Each room's EnvRoomLightVisList (3164), which CRoom::vfunction4 (0x005D3C73) reads into the room's +0xC0:
     /// the rooms its lights reach besides its own (the room test, 0x0053D210).
-    pub(crate) light_vis: HashMap<i32, Vec<u32>>,
+    pub(crate) light_vis: HashMap<i32, Vec<i32>>,
     /// Whether the figures' sun follows the cell's light subset (EnvAreaSunlightCanBeOccludedChar, 3148), and
     /// of each subset (LvlLightSubsetList, 3800) whether it lets the sun in: its first entry -1 (0x00462470).
     pub(crate) sun_occluded_char: bool,
@@ -1851,27 +1851,6 @@ fn room_lights(
     ambient
 }
 
-/// A room definition's EnvRoomLightVisList (3164): the rooms its lights reach besides its own, read into CRoom
-/// +0xC0 by CRoom::vfunction4 (0x005D3C73); empty where the file has none. Read through core's generic GFF4 until
-/// core's room reader has the field.
-fn room_light_vis(rml: &[u8]) -> Vec<u32> {
-    let Ok(file) = daolib_sys::Gff4::parse(rml) else {
-        return Vec::new();
-    };
-    [daolib_sys::Element::U32, daolib_sys::Element::S32]
-        .into_iter()
-        .find_map(|element| file.list_bytes(&[], 3164, element))
-        .map(|bytes| {
-            bytes
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|b| u32::from_le_bytes(*b))
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
 /// What a level's layout says of its look: its sun (where its colour is not black), its fog (the
 /// atmosphere's AtmoFogColor, AtmoFogIntensity and AtmoFogCap, where the intensity is not 0), its
 /// glow (da_bloom's GlowIntensity) and its frame effects.
@@ -2115,25 +2094,23 @@ pub fn spawn_level(
         })
         .unwrap_or_default();
     let rooms_phase = daolib_sys::profile::phase("rooms read");
-    let mut light_vis: HashMap<i32, Vec<u32>> = HashMap::default();
+    let mut light_vis: HashMap<i32, Vec<i32>> = HashMap::default();
     let rooms: Vec<(String, Room)> = room_names(&install.0, &level.0)
         .into_iter()
-        .filter_map(|name| {
-            let bytes = install.0.read(&name);
-            if let (Ok(bytes), Some(&id)) = (
-                &bytes,
-                room_ids.get(&name.strip_suffix(".rml").unwrap_or(&name).to_ascii_lowercase()),
-            ) {
-                light_vis.insert(id, room_light_vis(bytes));
-            }
-            match bytes.and_then(|bytes| Room::parse(&bytes)) {
-                Ok(room) => Some((name, room)),
+        .filter_map(
+            |name| match install.0.read(&name).and_then(|bytes| Room::parse(&bytes)) {
+                Ok(room) => {
+                    if let Some(&id) = room_ids.get(&name.strip_suffix(".rml").unwrap_or(&name).to_ascii_lowercase()) {
+                        light_vis.insert(id, room.light_vis());
+                    }
+                    Some((name, room))
+                }
                 Err(e) => {
                     warn!("{name}: {e}");
                     None
                 }
-            }
-        })
+            },
+        )
         .collect();
 
     drop(rooms_phase);

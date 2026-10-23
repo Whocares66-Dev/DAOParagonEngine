@@ -327,6 +327,7 @@ pub mod ffi {
         pub fn dl_room_transform(room: *const Room, at: *mut f32, turn: *mut f32);
         pub fn dl_room_sees(room: *const Room, out: *mut *const u32) -> u32;
         pub fn dl_room_connects(room: *const Room, out: *mut *const u32) -> u32;
+        pub fn dl_room_light_vis(room: *const Room, out: *mut *const i32) -> u32;
         pub fn dl_room_model_count(room: *const Room) -> u32;
         pub fn dl_room_model(room: *const Room, model: u32, out: *mut dl_placed) -> i32;
         pub fn dl_room_model_file(room: *const Room, model: u32) -> *const c_char;
@@ -1527,6 +1528,18 @@ impl Room {
     pub fn connects(&self) -> Vec<u32> {
         let mut p: *const u32 = std::ptr::null();
         let n = unsafe { ffi::dl_room_connects(self.0, &mut p) };
+        if n == 0 {
+            Vec::new()
+        } else {
+            unsafe { std::slice::from_raw_parts(p, n as usize) }.to_vec()
+        }
+    }
+
+    /// EnvRoomLightVisList (3164, core's level::Room::lightVis, DAOLib #243): the rooms its lights reach besides its
+    /// own; a single -1 reaches all. Empty where the file has none.
+    pub fn light_vis(&self) -> Vec<i32> {
+        let mut p: *const i32 = std::ptr::null();
+        let n = unsafe { ffi::dl_room_light_vis(self.0, &mut p) };
         if n == 0 {
             Vec::new()
         } else {

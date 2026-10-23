@@ -213,6 +213,9 @@ extern "C"
     uint32_t dl_room_sees(const dl_room *room, const uint32_t **out);
     // EnvRoomConnectivityList (3099): the rooms it opens onto; empty in most levels (outdoors always).
     uint32_t dl_room_connects(const dl_room *room, const uint32_t **out);
+    // EnvRoomLightVisList (3164, core's level::Room::lightVis, DAOLib #243): the rooms its lights reach besides its own;
+    // a single -1 reaches all. Empty where the file has none.
+    uint32_t dl_room_light_vis(const dl_room *room, const int32_t **out);
     uint32_t dl_room_model_count(const dl_room *room);
     int dl_room_model(const dl_room *room, uint32_t model, dl_placed *out);
     const char *dl_room_model_file(const dl_room *room, uint32_t model); // no extension
