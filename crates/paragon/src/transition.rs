@@ -290,6 +290,8 @@ fn change_area(world: &mut World) {
                     script.0.placed.push(member);
                 }
             }
+            // The area changed under the party: UpdateAILevel for every creature (the show/hide pass, 0x006AA890).
+            paragon_script::update_all_ai_levels(&mut script.0);
         }
     }
     // The camera behind and above where the party arrives (Bevy's (x, y, z) is the game's

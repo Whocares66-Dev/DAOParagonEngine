@@ -843,6 +843,7 @@ pub fn adopt_party(world: &mut World, area: u32) {
             o.area = area;
         }
     }
+    paragon_script::update_all_ai_levels(world);
 }
 
 /// A saved game loaded into the running game (the remote control's `paragon/load`): what is shown is

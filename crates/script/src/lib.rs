@@ -113,9 +113,10 @@ pub use melee_ring::{
 };
 pub use objects::{PLACEABLE_ACTION, PLACEABLE_STATE, PLACEABLE_STATE_BEFORE};
 pub use party::{
-    GIFT_ITEM, ON_SELECT, controlled, deselect, in_pool, join_new_game, leader, members as party_members,
-    members_in_order, on_death, party_ai, pool as party_pool, restore_follower_state, restore_selected, select,
-    select_all, select_next, selection, set_follower_state, set_party_ai, set_selection,
+    BAND_PERIOD, GIFT_ITEM, ON_SELECT, ai_level, band, band_of, controlled, deselect, in_pool, join_new_game, leader,
+    members as party_members, members_in_order, on_death, party_ai, pool as party_pool, restore_follower_state,
+    restore_selected, select, select_all, select_next, selection, set_ai_level, set_band, set_follower_state,
+    set_party_ai, set_selection, update_ai_level, update_all_ai_levels, updated as ai_updated,
 };
 pub use party::{approval_records, gift_item, restore_approval, take_approval_notices};
 pub use perception::{APPEAR, DEFAULT_RANGE, DISAPPEAR, EYE_HEIGHT, HERO_RANGE, KEEP_RANGE, perceive};

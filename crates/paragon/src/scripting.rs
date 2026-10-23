@@ -1803,10 +1803,54 @@ impl Plugin for ScriptPlugin {
                     trace_clips.run_if(|| std::env::var_os("PARAGON_ANIM_TRACE").is_some()),
                     fade_corpses,
                     tutorial_pause,
+                    lod_bands,
                     #[cfg(feature = "gui")]
                     tutorial_option,
                 ),
             );
+    }
+}
+
+/// The LodManager's band pass (0x006184E0, tick 0x00619060; DAOLib dev/PARTY.md:529 on), every 1/3 s of game time
+/// (0x00B03C10): each creature's 3-D distance from the camera's point to its model (another area or no model counts
+/// 1000; x1.2 for a dead creature that is not the party's; the small and big creatures' x1.5 and x0.5 from the apr's
+/// size are not applied, the host holding no such size [I]), the band of it (`paragon_script::band_of`: 10 and 29 m,
+/// a cutscene 19 and 39), stored on the creature; a change runs UpdateAILevel at once (`set_band`).
+fn lod_bands(
+    time: Res<Time>,
+    mut world: ResMut<ScriptWorld>,
+    cameras: Query<&Transform, With<crate::render_path::PathCamera>>,
+    figures: Query<&ScriptObject>,
+    mut since: Local<f32>,
+) {
+    *since += time.delta_secs();
+    if *since < paragon_script::BAND_PERIOD {
+        return;
+    }
+    *since = 0.0;
+    let Ok(camera) = cameras.single() else { return };
+    let eye = crate::mixer::to_game(camera.translation);
+    let cutscene = world.0.interface.game_mode == 5;
+    let area = world.0.get(paragon_script::controlled(&world.0)).map(|c| c.area);
+    let shown: std::collections::HashSet<u32> = figures.iter().map(|o| o.0).collect();
+    for id in world.0.ids() {
+        let Some(o) = world
+            .0
+            .get(id)
+            .filter(|o| o.kind == paragon_script::ObjectType::Creature)
+        else {
+            continue;
+        };
+        let mut distance = if Some(o.area) == area && shown.contains(&id) {
+            eye.distance(Vec3::from_array(o.position))
+        } else {
+            1000.0
+        };
+        if world.0.creature_dead(id) && !paragon_script::party_pool(&world.0).contains(&id) && id != world.0.hero() {
+            distance *= 1.2;
+        }
+        let band = paragon_script::band_of(distance, paragon_script::band(&world.0, id), cutscene);
+        paragon_script::set_band(&mut world.0, id, Some(band));
     }
 }
 
@@ -4358,10 +4402,12 @@ impl Attacking<'_> {
                 }
             }
             // Standing too long fails the approach (0x007A9130): -4 as no path does.
-            if state
-                .stall
-                .stood(here.truncate().to_array(), self.ms, fighting(&self.world.0, object))
-            {
+            if state.stall.stood(
+                here.truncate().to_array(),
+                self.ms,
+                fighting(&self.world.0, object),
+                paragon_script::ai_level(&self.world.0, object),
+            ) {
                 self.end(object, -4, body);
             }
             return;
@@ -5214,10 +5260,12 @@ impl Abilities<'_> {
                 }
             }
             // Standing too long fails the approach (0x007A9130): -4 as no path does.
-            if state
-                .stall
-                .stood(here.truncate().to_array(), self.ms, fighting(&self.world.0, object))
-            {
+            if state.stall.stood(
+                here.truncate().to_array(),
+                self.ms,
+                fighting(&self.world.0, object),
+                paragon_script::ai_level(&self.world.0, object),
+            ) {
                 self.end(object, &state, -4, body);
                 return (None, None);
             }

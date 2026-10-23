@@ -159,10 +159,8 @@ pub const ON_SELECT: i32 = 89;
 /// The party's group id (party+0x1E4, what a creature added to the active party takes): GROUP_PC,
 /// 0, from CCParty's constructor (0x0063A3C0), never changed.
 const PARTY_GROUP: i32 = 0;
-/// `CSERVERAIMASTER_AI_LEVEL_*` given on a switch: very high for the controlled, high in a fight,
-/// normal for a party member.
+/// `CSERVERAIMASTER_AI_LEVEL_*` of the chooser: very high for the controlled, normal for a party member.
 const AI_CONTROLLED: i32 = 4;
-const AI_FIGHTING: i32 = 2;
 const AI_MEMBER: i32 = 3;
 
 /// The selection as it stands: the selected creatures that still exist, in the order selected;
@@ -230,25 +228,163 @@ pub fn members_in_order(world: &World) -> Vec<u32> {
     m
 }
 
-/// A creature's AI level as `UpdateAILevel` (0x006A53E0) gives it: 4 controlled, 2 fighting, 3 a
-/// party member; others left be.
-fn update_ai_level(world: &mut World, o: u32) {
-    let level = if o == controlled(world) {
-        AI_CONTROLLED
-    } else if world
-        .get(o)
-        .and_then(|c| c.state.get("combat_state"))
-        .is_some_and(|s| *s != 0)
-    {
-        AI_FIGHTING
-    } else if in_party(world, o) {
-        AI_MEMBER
+/// The state key of `SetAILevel`'s lock (creature +0x2B4, DAOLib dev/PARTY.md:525 and
+/// dev/script_commands/objects.md): any level but -1 pins the one set until a -1.
+pub(crate) const AI_LOCK: &str = "ai_level_lock";
+/// The state key of the camera-distance band the model holder stores at +0x150 (lib-agent-2's band reading,
+/// dev/PARTY.md): absent for none, else 0, 2 or 3 (1 is never stored: 0x00A5D5D0).
+pub(crate) const AI_BAND: &str = "ai_band";
+
+/// What the band adds to the chooser's base (0x007C49B0, [C]): band 0 +2, band 2 +1, the others 0.
+fn band_bonus(band: Option<i32>) -> i32 {
+    match band {
+        Some(0) => 2,
+        Some(2) => 1,
+        _ => 0,
+    }
+}
+
+/// 0x007C49B0(creature, base): a dead creature gets `base - 1` with no band read; any other the base and the band's
+/// bonus; clamped to 0..4.
+fn banded(world: &World, o: u32, base: i32) -> i32 {
+    let band = world.get(o).and_then(|c| c.state.get(AI_BAND).copied());
+    let n = if world.creature_dead(o) {
+        base - 1
     } else {
-        return;
+        base + band_bonus(band)
     };
+    n.clamp(0, 4)
+}
+
+/// The level `UpdateAILevel` (0x006A53E0, DAOLib dev/PARTY.md:519, lib-agent-2's note of 2026-10-23) chooses, its tests
+/// in this order [C 0x006A53EB..0x006A5481]: the controlled creature 4; a creature in combat 0x007C49B0(self, 2), 2..4
+/// (before the party and area tests: a member or a creature of another area in combat is not 3 or -1); an active
+/// party member 3; a creature in the controlled creature's area 0x007C49B0(self, 1), 1..3; else -1 (in no list: never
+/// updated). With nobody controlled the area test fails.
+pub fn chosen_ai_level(world: &World, o: u32) -> i32 {
+    let Some(c) = world.get(o) else { return -1 };
+    if o == controlled(world) {
+        return AI_CONTROLLED;
+    }
+    if c.state.get("combat_state").is_some_and(|s| *s != 0) {
+        return banded(world, o, 2);
+    }
+    if in_party(world, o) {
+        return AI_MEMBER;
+    }
+    if world.get(controlled(world)).is_some_and(|there| there.area == c.area) {
+        return banded(world, o, 1);
+    }
+    -1
+}
+
+/// A creature's AI level as the exe keeps it (+0x2B0): what `UpdateAILevel` last stored, or what a script pinned; -1
+/// where none has (the constructor's).
+pub fn ai_level(world: &World, o: u32) -> i32 {
+    world
+        .get(o)
+        .and_then(|c| c.state.get("ai_level").copied())
+        .unwrap_or(-1)
+}
+
+/// Whether the engine updates a creature at all: not at level -1 (no commands, no perception;
+/// PARTY.md:525).
+pub fn updated(world: &World, o: u32) -> bool {
+    ai_level(world, o) >= 0
+}
+
+/// `UpdateAILevel` run (CCCreature slot 85) for a creature, from where the engine runs it: SetLocation (0x00696F90:
+/// `World::place`), SetCombatState (0x006AE0A0), a change of control (0x0069D540) and the party code (0x006378F8), a
+/// band change (0x0069F180) [I: the callers are not exhaustive]. The chosen level is stored, but not over a script's pin
+/// (AIMaster::SetAILevel 0x0064B480 is blocked by +0x2B4). Not a creature: nothing.
+pub fn update_ai_level(world: &mut World, o: u32) {
+    if !is_creature(world, o)
+        || world
+            .get(o)
+            .is_some_and(|c| c.state.get(AI_LOCK).is_some_and(|l| *l != 0))
+    {
+        return;
+    }
+    let level = chosen_ai_level(world, o);
     if let Some(c) = world.get_mut(o) {
         c.state.insert("ai_level", level);
     }
+}
+
+/// `UpdateAILevel` for every creature: an area load or a change of the controlled creature's area (the exe's show/hide
+/// pass 0x006AA890 and the full band pass of an area load, which run it).
+pub fn update_all_ai_levels(world: &mut World) {
+    for o in world.ids() {
+        update_ai_level(world, o);
+    }
+}
+
+/// `SetAILevel` (0x00659E40): -1 clears the lock and chooses again; any other value is stored and
+/// pins the level.
+pub fn set_ai_level(world: &mut World, o: u32, level: i32) {
+    let Some(c) = world.get_mut(o) else { return };
+    if level == -1 {
+        c.state.insert(AI_LOCK, 0);
+        update_ai_level(world, o);
+    } else {
+        c.state.insert("ai_level", level);
+        c.state.insert(AI_LOCK, 1);
+    }
+}
+
+/// The band's thresholds for a game mode (slot 26 of each GameMode, 0x00616FF0): explore, combat, loading and the base
+/// mode 10 and 29 m (0x00AE72F8, 0x00B0EB3C), a cutscene 19 and 39 m (0x00B0E6B4, 0x00B0E6B0).
+fn band_edges(cutscene: bool) -> (f32, f32) {
+    if cutscene { (19.0, 39.0) } else { (10.0, 29.0) }
+}
+
+/// The hysteresis of the band's outer edge (0x00618B60): 0.5 m.
+const BAND_HYSTERESIS: f32 = 0.5;
+/// The band pass runs every 1/3 s (0x00B03C10).
+pub const BAND_PERIOD: f32 = 1.0 / 3.0;
+
+/// The band a distance falls in (the LodManager's pass 0x006184E0): 0 under the first edge, 2 under the second, 3
+/// beyond; a creature moving outward keeps its band until it is 0.5 m past that band's outer edge (hysteresis on the outer
+/// edge only, coming in has none) [I: read as that]. The cost cap of 10 objects a band (0x00618370) is not modelled [I
+/// for its effect].
+pub fn band_of(distance: f32, previous: Option<i32>, cutscene: bool) -> i32 {
+    let (near, mid) = band_edges(cutscene);
+    let fresh = if distance < near {
+        0
+    } else if distance < mid {
+        2
+    } else {
+        3
+    };
+    match previous {
+        Some(0) if fresh > 0 && distance < near + BAND_HYSTERESIS => 0,
+        Some(0 | 2) if fresh == 3 && distance < mid + BAND_HYSTERESIS => 2,
+        _ => fresh,
+    }
+}
+
+/// A band handed to a creature (object slot 81, 0x0069F180 -> the model holder's 0x00695E00): stored at +0x150, and
+/// where it changed `UpdateAILevel` at once. None for no band (no model).
+pub fn set_band(world: &mut World, o: u32, band: Option<i32>) {
+    if !is_creature(world, o) {
+        return;
+    }
+    let old = world.get(o).and_then(|c| c.state.get(AI_BAND).copied());
+    if old == band {
+        return;
+    }
+    if let Some(c) = world.get_mut(o) {
+        match band {
+            Some(b) => c.state.insert(AI_BAND, b),
+            None => c.state.remove(AI_BAND),
+        };
+    }
+    update_ai_level(world, o);
+}
+
+/// A creature's stored band.
+pub fn band(world: &World, o: u32) -> Option<i32> {
+    world.get(o).and_then(|c| c.state.get(AI_BAND).copied())
 }
 
 /// The selection made one creature (CCParty::SetSelection 0x006368F0): false where it already is
@@ -592,6 +728,8 @@ impl Functions<'_> {
         if was_member != in_party(self.world, o) {
             self.refresh_survival();
         }
+        // The party code runs UpdateAILevel (0x006378F8, 0x006342E0, 0x00631E00).
+        update_ai_level(self.world, o);
     }
 
     /// A creature's own backpack and money into the party's (see `set_follower_state`), as the pool
@@ -990,6 +1128,84 @@ mod tests {
         assert!(take_approval_notices(&mut w).is_empty());
     }
 
+    /// The levels in the exe's order (0x006A53E0, PARTY.md:519-526): controlled 4, combat 2 + band before the party and
+    /// the area, a member 3, the area 1 + band, else -1; SetAILevel pins until a -1.
+    #[test]
+    fn ai_levels_in_the_exes_order() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let here = w.get(hero).unwrap().area;
+        let near = w.add(ObjectType::Creature, "n", "", here, [0.0; 3]);
+        let far = w.add(ObjectType::Creature, "f", "", here + 1000, [0.0; 3]);
+        let member = w.add(ObjectType::Creature, "m", "", here, [0.0; 3]);
+        call(&mut w, hero, 706, &[O(member), I(ACTIVE)]);
+        assert_eq!(ai_level(&w, hero), 4);
+        assert_eq!(ai_level(&w, near), 1);
+        assert_eq!(ai_level(&w, far), -1);
+        assert_eq!(ai_level(&w, member), 3);
+        assert!(updated(&w, near) && !updated(&w, far));
+        // The band adds 2 (0) or 1 (2) and is handed at once to the level.
+        set_band(&mut w, near, Some(0));
+        assert_eq!(ai_level(&w, near), 3);
+        set_band(&mut w, near, Some(2));
+        assert_eq!(ai_level(&w, near), 2);
+        set_band(&mut w, near, Some(3));
+        assert_eq!(ai_level(&w, near), 1);
+        // Combat comes before the party and the area tests: a member 2..4, a creature of another area not -1.
+        call(&mut w, hero, 525, &[O(member), I(1)]);
+        assert_eq!(ai_level(&w, member), 2);
+        set_band(&mut w, member, Some(0));
+        assert_eq!(ai_level(&w, member), 4);
+        call(&mut w, hero, 525, &[O(far), I(1)]);
+        assert_eq!(ai_level(&w, far), 2);
+        // Out of combat again, band 0: 1 + 2.
+        call(&mut w, hero, 525, &[O(near), I(0)]);
+        set_band(&mut w, near, Some(0));
+        assert_eq!(call(&mut w, hero, 221, &[O(near)]), [I(3)]);
+        // A pin holds against the events, -1 chooses again.
+        call(&mut w, hero, 222, &[O(near), I(0)]);
+        set_band(&mut w, near, Some(2));
+        assert_eq!(ai_level(&w, near), 0);
+        call(&mut w, hero, 222, &[O(near), I(-1)]);
+        assert_eq!(ai_level(&w, near), 2);
+    }
+
+    /// The level is stored and changes only where the engine runs UpdateAILevel: a state written behind its back is not
+    /// seen until one of them.
+    #[test]
+    fn the_stored_level_changes_at_the_events() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let here = w.get(hero).unwrap().area;
+        let c = w.add(ObjectType::Creature, "c", "", here, [0.0; 3]);
+        assert_eq!(ai_level(&w, c), 1);
+        w.get_mut(c).unwrap().area = here + 1;
+        assert_eq!(ai_level(&w, c), 1);
+        update_ai_level(&mut w, c);
+        assert_eq!(ai_level(&w, c), -1);
+    }
+
+    /// The band's thresholds (explore 10 and 29 m, a cutscene 19 and 39 m) and the 0.5 m hysteresis on the outer edge.
+    #[test]
+    fn the_band_thresholds_and_hysteresis() {
+        assert_eq!(band_of(9.9, None, false), 0);
+        assert_eq!(band_of(10.0, None, false), 2);
+        assert_eq!(band_of(28.9, None, false), 2);
+        assert_eq!(band_of(29.0, None, false), 3);
+        assert_eq!(band_of(1000.0, None, false), 3);
+        assert_eq!(band_of(18.0, None, true), 0);
+        assert_eq!(band_of(38.0, None, true), 2);
+        assert_eq!(band_of(39.0, None, true), 3);
+        // Outward past an edge stays until 0.5 m beyond; inward changes at the edge.
+        assert_eq!(band_of(10.4, Some(0), false), 0);
+        assert_eq!(band_of(10.5, Some(0), false), 2);
+        assert_eq!(band_of(29.4, Some(2), false), 2);
+        assert_eq!(band_of(29.5, Some(2), false), 3);
+        assert_eq!(band_of(9.9, Some(2), false), 0);
+        assert_eq!(band_of(28.9, Some(3), false), 2);
+        assert_eq!(band_of(29.2, Some(0), false), 2);
+    }
+
     /// A save's approval records are the creatures with approval enabled and their approval, and a load makes them again.
     #[test]
     fn approval_records_round_trip() {
@@ -1292,8 +1508,9 @@ mod tests {
     fn selection_control_and_the_leader() {
         let mut w = World::default();
         let hero = w.hero();
-        let a = w.add(ObjectType::Creature, "a", "", w.module(), [0.0; 3]);
-        let b = w.add(ObjectType::Creature, "b", "", w.module(), [0.0; 3]);
+        let here = w.get(hero).unwrap().area;
+        let a = w.add(ObjectType::Creature, "a", "", here, [0.0; 3]);
+        let b = w.add(ObjectType::Creature, "b", "", here, [0.0; 3]);
         call(&mut w, hero, 706, &[O(a), I(ACTIVE)]);
         call(&mut w, hero, 706, &[O(b), I(ACTIVE)]);
         assert_eq!(selection(&w), [hero]);

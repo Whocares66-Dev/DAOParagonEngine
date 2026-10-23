@@ -534,6 +534,10 @@ impl World {
                 store: (kind == ObjectType::Store).then(Default::default),
             },
         );
+        // A creature entering an area is placed (SetLocation 0x00696F90 runs UpdateAILevel).
+        if kind == ObjectType::Creature {
+            crate::party::update_ai_level(self, id);
+        }
         id
     }
 
@@ -626,6 +630,8 @@ impl World {
         if self.objects.contains_key(&object) && !self.placed.contains(&object) {
             self.placed.push(object);
         }
+        // CCObject::SetLocation (0x00696F90) runs UpdateAILevel.
+        crate::party::update_ai_level(self, object);
     }
 
     pub fn party(&self) -> u32 {

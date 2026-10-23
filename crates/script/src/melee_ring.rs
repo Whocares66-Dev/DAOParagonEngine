@@ -645,7 +645,12 @@ impl Stall {
     }
 
     /// One update of `ms` milliseconds with the walker at `here`: whether it has stood too long.
-    pub fn stood(&mut self, here: [f32; 2], ms: f32, fighting: bool) -> bool {
+    pub fn stood(&mut self, here: [f32; 2], ms: f32, fighting: bool, ai_level: i32) -> bool {
+        // The counter is skipped at AI levels 0 and 1 (0x007A97DA, DAOLib dev/PARTY.md:525): such an approach
+        // never fails for standing.
+        if ai_level <= 1 {
+            return false;
+        }
         let moved = self
             .from
             .is_none_or(|p| (here[0] - p[0]).hypot(here[1] - p[1]) >= STALL_MOVED);
@@ -964,29 +969,46 @@ mod tests {
     #[test]
     fn standing_fails_past_a_second() {
         let mut s = Stall::default();
-        assert!(!s.stood([0.0, 0.0], 16.0, false));
+        assert!(!s.stood([0.0, 0.0], 16.0, false, 3));
         let mut ms = 0.0;
-        while !s.stood([0.005, 0.0], 100.0, false) {
+        while !s.stood([0.005, 0.0], 100.0, false, 3) {
             ms += 100.0;
             assert!(ms < 2000.0);
         }
         assert_eq!(ms, 1000.0);
         // Moving 2 cm starts it again; so does a new path.
-        assert!(!s.stood([0.03, 0.0], 100.0, false));
+        assert!(!s.stood([0.03, 0.0], 100.0, false, 3));
         for _ in 0..9 {
-            assert!(!s.stood([0.03, 0.0], 100.0, false));
+            assert!(!s.stood([0.03, 0.0], 100.0, false, 3));
         }
         s.restart([0.03, 0.0]);
         for _ in 0..10 {
-            assert!(!s.stood([0.03, 0.0], 100.0, false));
+            assert!(!s.stood([0.03, 0.0], 100.0, false, 3));
         }
         // An update of 300 ms or more adds nothing; fighting doubles the limit.
-        assert!(!s.stood([0.03, 0.0], 400.0, false));
+        assert!(!s.stood([0.03, 0.0], 400.0, false, 3));
         s.restart([0.0, 0.0]);
         for _ in 0..20 {
-            assert!(!s.stood([0.0, 0.0], 100.0, true));
+            assert!(!s.stood([0.0, 0.0], 100.0, true, 3));
         }
-        assert!(s.stood([0.0, 0.0], 100.0, true));
+        assert!(s.stood([0.0, 0.0], 100.0, true, 3));
+    }
+
+    /// 0x007A97DA: at AI levels 0 and 1 the counter is skipped, so such an approach never fails for standing.
+    #[test]
+    fn standing_is_not_counted_at_levels_0_and_1() {
+        for level in [0, 1] {
+            let mut s = Stall::default();
+            for _ in 0..100 {
+                assert!(!s.stood([0.0, 0.0], 100.0, false, level));
+            }
+        }
+        let mut s = Stall::default();
+        let mut failed = false;
+        for _ in 0..100 {
+            failed |= s.stood([0.0, 0.0], 100.0, false, 2);
+        }
+        assert!(failed);
     }
 
     /// The sweep lets go of a holder that no longer attacks the ring's owner, or is dead.

@@ -233,6 +233,26 @@ impl Functions<'_> {
             m.push(Value::Int(v));
             return Ok(());
         }
+        // GetAILevel (0x00659DE0) and SetAILevel (0x00659E40), DAOLib dev/PARTY.md:519, :525: the level as
+        // the engine chooses it (or the one a script pinned), -1 unlocking.
+        if command == 221 {
+            let o = m.pop_object()?;
+            let v = if self.world.get(o).is_some_and(fits) {
+                crate::party::ai_level(self.world, o)
+            } else {
+                0
+            };
+            m.push(Value::Int(v));
+            return Ok(());
+        }
+        if command == 222 {
+            let o = m.pop_object()?;
+            let v = m.pop_int()?;
+            if self.world.get(o).is_some_and(fits) {
+                crate::party::set_ai_level(self.world, o, v);
+            }
+            return Ok(());
+        }
         if let Some(&(_, _, key, default)) = STATES.iter().find(|s| s.0 == command) {
             let o = m.pop_object()?;
             let v = match self.world.get(o) {
@@ -290,6 +310,10 @@ impl Functions<'_> {
                 if command == 218 && x.kind == ObjectType::Creature {
                     x.state.insert(HEALTH_NO_REGEN, v);
                 }
+            }
+            // SetCombatState (0x006AE0A0) runs UpdateAILevel.
+            if command == 525 {
+                crate::party::update_ai_level(self.world, o);
             }
             if appearance {
                 self.appearance_changed(o);
