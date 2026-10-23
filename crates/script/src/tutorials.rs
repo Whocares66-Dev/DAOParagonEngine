@@ -297,8 +297,9 @@ mod tests {
         assert!(enabled(&world));
         world.set_game_mode(5, false);
         assert!(!enabled(&world));
-        // Explore, then the GUI mode, then back to explore: on throughout.
-        world.set_game_mode(0, false);
+        // The cut's end (the host's forced request: a cut takes no other), then the GUI mode, then back to explore: on
+        // throughout.
+        world.set_game_mode(0, true);
         world.set_game_mode(3, false);
         world.set_game_mode(0, false);
         assert!(enabled(&world));

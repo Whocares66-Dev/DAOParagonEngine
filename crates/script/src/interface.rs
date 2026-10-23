@@ -167,6 +167,10 @@ pub struct Interface {
     /// The standing base mode: the last request for Explore, Combat, Dead, FlyCam or Fixed, which the controller's base slot
     /// (+0x8C) keeps and does not clear when taken (DAOLib dev/TURN_BASED.md). `GameModeGUI`'s leave goes back to it.
     pub base_mode: i32,
+    /// The controller's stack of requests (+0x9C), first in first out (0x00641220 inserts at the front, the take reads the
+    /// back, 0x00640AB0/0x00640D0F): a stack mode's request and its force, waiting while the current mode takes none (a
+    /// script's cutscene: `World::set_game_mode`). Taken before the base slot when the mode is left.
+    pub mode_requests: std::collections::VecDeque<(i32, bool)>,
     /// Whether the game was already paused when `GameModeGUI` was entered (the mode's +0x94, 0x00718870): its leave unpauses
     /// only if it was not (0x007189A4).
     pub gui_was_paused: bool,
@@ -240,6 +244,7 @@ impl Default for Interface {
             approval_notices: Vec::new(),
             tutorials: Default::default(),
             base_mode: 0,
+            mode_requests: Default::default(),
             gui_was_paused: false,
             autosave_asked: false,
             loading_kind: 0,
@@ -1648,6 +1653,43 @@ mod tests {
         assert_eq!(world.interface.game_mode, 4);
         world.set_game_mode(0, true);
         assert_eq!(told(&mut world), [(change, 0, vec![4])]);
+    }
+
+    /// A script's cutscene takes no request while it plays (GameModeCutscene's slots 10 and 12 false, 11 only once ended:
+    /// DAOLib dev/CUTSCENES.md "Who takes it"): a conversation asked during it waits on the stack, the world stays held, and
+    /// the cut's end takes it before the base slot, cutscene to dialogue with no explore between (event 60: 4, 5). A base
+    /// request is filed and waits; with nothing on the stack the end takes the standing base.
+    #[test]
+    fn a_request_made_in_a_cutscene_waits_for_its_end() {
+        let mut world = World::default();
+        let change = crate::world::GAMEMODE_CHANGE;
+        world.set_game_mode(0, true);
+        world.set_game_mode(crate::world::GM_CUTSCENE, true);
+        told(&mut world);
+        assert!(world.mode_request_waits(4) && !world.mode_request_waits(crate::world::GM_CUTSCENE));
+        world.set_game_mode(4, true);
+        world.set_game_mode(1, false);
+        assert_eq!(world.interface.game_mode, crate::world::GM_CUTSCENE);
+        assert!(world.world_held(), "the hold stands");
+        assert!(told(&mut world).is_empty());
+        // The cut's end (the host's).
+        world.set_game_mode(0, true);
+        assert_eq!(world.interface.game_mode, 4);
+        assert!(!world.world_held());
+        assert_eq!(told(&mut world), [(change, 4, vec![crate::world::GM_CUTSCENE])]);
+        assert!(!world.mode_request_waits(4));
+        // A cut with only a base request filed: its end goes to the base asked meanwhile (combat).
+        world.set_game_mode(crate::world::GM_CUTSCENE, true);
+        world.set_game_mode(1, false);
+        told(&mut world);
+        world.set_game_mode(0, true);
+        assert_eq!(told(&mut world), [(change, 1, vec![crate::world::GM_CUTSCENE])]);
+        // A host's load is made at once, and what waited goes with it.
+        world.set_game_mode(crate::world::GM_CUTSCENE, true);
+        world.set_game_mode(4, true);
+        world.begin_loading(7);
+        assert_eq!(world.interface.game_mode, 9);
+        assert!(world.interface.mode_requests.is_empty() && !world.world_held());
     }
 
     #[test]

@@ -417,6 +417,17 @@ pub(crate) fn with_functions<T>(
     answer
 }
 
+/// The creatures' own clock, in seconds: the world's (`World::now`), which stands while the world is held (a script's cutscene).
+/// A command's sub-actions advance by the creature's Update dt, its `ObjectTimer` (+0x2B8) refreshed once per Update
+/// (0x006FA1D0 at 0x006BE58D): the world-clock milliseconds since that creature's last Update (DAOLib dev/TURN_BASED.md, "How
+/// often a creature's command runs"). In a cut the world timer holds and no creature is updated (0x005D5540(1); the AIMaster
+/// pass 0x0064B010 not run: dev/CUTSCENES.md, "What 0x005D5540 does and what a cut holds"), so a command's waits, its clip
+/// ends, the approach's timeout and the stall counter stand, and go on after the cut from where they stood. Every Performer
+/// timer is on this one clock; the animation players play on the frame's.
+pub(crate) fn creature_clock(world: &ScriptWorld) -> f32 {
+    world.0.now as f32
+}
+
 /// The object an entity is in the script world.
 #[derive(Component, Clone, Copy)]
 pub struct ScriptObject(pub u32);
@@ -652,11 +663,11 @@ fn sheathing(
 /// The weapons of a draw or sheathing clip under way moved at its events: each hand's to its drawn
 /// node at its Equip, to its sheathed node at its Unequip (HandleEquipAnimationEvent).
 fn move_weapons(
-    time: Res<Time>,
+    world: Res<ScriptWorld>,
     mut commands: Commands,
     mut creatures: Query<(&mut Performer, Option<&crate::level::Weapons>)>,
 ) {
-    let now = time.elapsed_secs();
+    let now = creature_clock(&world);
     for (mut performer, weapons) in &mut creatures {
         let Some((began, row, mut fired)) = performer.drawing else {
             continue;
@@ -718,11 +729,10 @@ const UPPER_FALL: f32 = 0.35;
 /// face bones it moves): played once on a node of its own (the transitions leave it be), weighed in
 /// and out over the base clips.
 fn additive_animations(
-    time: Res<Time>,
     mut world: ResMut<ScriptWorld>,
     mut creatures: Query<(&ScriptObject, &mut Performer, &mut AnimationPlayer)>,
 ) {
-    let now = time.elapsed_secs();
+    let now = creature_clock(&world);
     let asked = std::mem::take(&mut world.0.additive_animations);
     for (object, mut performer, mut player) in &mut creatures {
         for (_, row) in asked.iter().filter(|(o, _)| *o == object.0) {
@@ -777,12 +787,8 @@ fn additive_animations(
 /// The target must face the attacker within 30 degrees. Then Evade v1 (181) or v2 (176) by the parity of rand(): the engine adds a
 /// PlayAnimation command in front with override 2 (`0x0073D150`: flags 1, 0, 2 call `ClearAllCommands(1, 0)` first), so the target's
 /// whole queue is cleared (its own swing cancelled, -2) and the evade is its one command.
-fn evade(
-    time: Res<Time>,
-    mut world: ResMut<ScriptWorld>,
-    mut creatures: Query<(&ScriptObject, &mut Performer, &crate::level::Walker)>,
-) {
-    let now = time.elapsed_secs();
+fn evade(mut world: ResMut<ScriptWorld>, mut creatures: Query<(&ScriptObject, &mut Performer, &crate::level::Walker)>) {
+    let now = creature_clock(&world);
     let asked: Vec<(u32, u32)> = creatures
         .iter_mut()
         .filter_map(|(object, mut performer, ..)| performer.evade_for.take().map(|t| (object.0, t)))
@@ -881,7 +887,6 @@ fn event_time(install: &daolib_sys::Index, file: &str, id: u32) -> Option<f32> {
 /// TransitionTo loop. Not done: the large creatures' own spots (tables 118 to 122) and the slow motion.
 #[allow(clippy::type_complexity)]
 fn deathblow(
-    time: Res<Time>,
     install: Res<crate::level::Install>,
     mut world: ResMut<ScriptWorld>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
@@ -899,7 +904,7 @@ fn deathblow(
     )>,
 ) {
     use paragon_script::Data;
-    let now = time.elapsed_secs();
+    let now = creature_clock(&world);
     let data = InstallData::new(&install.0, None);
     // The deathblows begun this frame: attacker, its command and the target.
     let starts: Vec<(u32, u64, u32, i32)> = creatures
@@ -1211,7 +1216,6 @@ fn top_effect(world: &paragon_script::World, object: u32, data: &impl paragon_sc
 /// move or an attack begins again after it); the effects' rules are not touched. A creature whose trees lack the row shows nothing.
 #[allow(clippy::type_complexity)]
 fn effect_poses(
-    time: Res<Time>,
     install: Res<crate::level::Install>,
     mut world: ResMut<ScriptWorld>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
@@ -1228,7 +1232,7 @@ fn effect_poses(
     )>,
 ) {
     use paragon_script::Data;
-    let now = time.elapsed_secs();
+    let now = creature_clock(&world);
     let data = InstallData::new(&install.0, None);
     let asked: std::collections::HashSet<u32> = std::mem::take(&mut world.0.effect_poses)
         .into_iter()
@@ -1454,7 +1458,6 @@ pub const TWITCHES: [i32; 5] = [640, 641, 642, 643, 644];
 /// 6 s more, others' 10 s and up to half again), and the pause comes back over the last 0.4 s of the
 /// clip. Not yet: a hostile's 6 s.
 fn idle_twitch(
-    time: Res<Time>,
     world: Res<ScriptWorld>,
     mut creatures: Query<(
         &ScriptObject,
@@ -1464,7 +1467,7 @@ fn idle_twitch(
         &mut crate::level::Walker,
     )>,
 ) {
-    let now = time.elapsed_secs();
+    let now = creature_clock(&world);
     let party = paragon_script::members_in_order(&world.0);
     for (object, mut performer, mut player, mut transitions, mut walker) in &mut creatures {
         // A run's start clip over: the cycle takes up (a move cancelled meanwhile has its pause
@@ -2622,7 +2625,6 @@ pub(crate) struct Dying(bool);
 
 #[allow(clippy::type_complexity)]
 fn die(
-    time: Res<Time>,
     mut world: ResMut<ScriptWorld>,
     mut commands: Commands,
     mut creatures: Query<(
@@ -2635,7 +2637,7 @@ fn die(
         Option<&mut Dying>,
     )>,
 ) {
-    let now = time.elapsed_secs();
+    let now = creature_clock(&world);
     for (entity, object, mut performer, mut player, mut transitions, mut walker, dying) in &mut creatures {
         let dead = world.0.creature_dead(object.0);
         let die = performer.clips.get(&DIE).copied();
@@ -2686,7 +2688,6 @@ fn die(
 /// the new idle at once; one under way keeps its clip until its command ends. The hero's walk cycle
 /// and pause are walk.rs's (its Walker's), swapped the same way.
 fn stance(
-    time: Res<Time>,
     mut commands: Commands,
     mut world: ResMut<ScriptWorld>,
     mut creatures: Query<(
@@ -2698,7 +2699,7 @@ fn stance(
         Option<&crate::level::Weapons>,
     )>,
 ) {
-    let now = time.elapsed_secs();
+    let now = creature_clock(&world);
     for (object, mut performer, mut walker, mut player, mut transitions, weapons) in &mut creatures {
         // Its weapons where its drawn state says (Sheathing, sub-action 48: commands.md), at once, as
         // a change the scripts make without the command moves them (the draw and the sheathing
@@ -2853,7 +2854,7 @@ pub(crate) fn carry_out(
     mut projectile_sounds: MessageWriter<crate::creature_sound::ProjectileSound>,
     mut arrows_seen: MessageWriter<crate::arrows::ArrowSeen>,
 ) {
-    let now = time.elapsed_secs();
+    let now = creature_clock(&world);
     let trace = std::env::var_os("PARAGON_SCRIPT_TRACE").is_some();
     let mut shots = Vec::new();
     let mut arrows = Vec::new();
@@ -5610,7 +5611,7 @@ fn use_abilities(
     let to_level = roots
         .single()
         .map_or(bevy::math::Affine3A::IDENTITY, |r| r.affine().inverse());
-    let now = time.elapsed_secs();
+    let now = creature_clock(&world);
     let mut abilities = Abilities {
         ground: ground.as_deref(),
         now,
@@ -6821,5 +6822,33 @@ mod item_value_tests {
         assert_eq!(value_of(0, 1.0, &[(4000, 1)], true), 1320);
         assert_eq!(value_of(1, 1.0, &[], true), 1);
         assert_eq!(value_of(0, 1.0, &[], true), 0);
+    }
+}
+
+#[cfg(test)]
+mod clock_tests {
+    use super::{ScriptWorld, creature_clock};
+
+    /// A creature's command timers run on the world's clock, which stands while a script's cutscene holds the world (the
+    /// creature's Update dt is world time, DAOLib dev/TURN_BASED.md; a cut holds the world timer and every Update, dev/CUTSCENES.md):
+    /// a wait due 2 s after it began, 1 s before a 5 s cut, is still 1 s off after it, not done at once.
+    #[test]
+    fn a_commands_wait_stands_through_a_cutscene() {
+        let mut world = ScriptWorld(paragon_script::World::default());
+        world.0.tick(10.0);
+        let until = creature_clock(&world) + 2.0;
+        world.0.tick(11.0);
+        world.0.set_game_mode(paragon_script::GM_CUTSCENE, true);
+        world.0.tick(13.0);
+        world.0.tick(16.0);
+        assert_eq!(creature_clock(&world), 11.0, "the clock stands in the cut");
+        world.0.set_game_mode(0, true);
+        world.0.tick(16.5);
+        assert!(
+            creature_clock(&world) < until,
+            "half a second after the cut, the wait goes on"
+        );
+        world.0.tick(17.0);
+        assert!(creature_clock(&world) >= until, "and ends 1 s after it");
     }
 }

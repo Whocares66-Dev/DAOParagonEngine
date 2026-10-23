@@ -684,7 +684,10 @@ fn start(
         tag: s.tag.clone(),
         file: s.file.clone(),
     }));
-    while dialogue.0.is_none() {
+    // A script's cutscene takes no request until it ends (GameModeCutscene's slots 10 and 12 false, 11 only once the cut is
+    // over: DAOLib dev/CUTSCENES.md "Who takes it"), so a conversation asked during it waits, and is started (its line chosen)
+    // when the cut is left (World::mode_request_waits).
+    while dialogue.0.is_none() && !world.0.mode_request_waits(4) {
         let Some(s) = waiting.pop_front() else { break };
         let mut run = Runner {
             world: &mut world,

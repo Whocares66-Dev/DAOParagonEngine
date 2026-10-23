@@ -418,6 +418,7 @@ fn walk(
         return;
     }
     let dt = time.delta_secs();
+    let clock = crate::scripting::creature_clock(&script);
     for (mut at, mut walker, player, performer, object) in &mut walkers {
         let moving = walker.next < walker.path.len();
         // The capsule is moved only while the movement controller has a state (#177): the creature
@@ -505,8 +506,9 @@ fn walk(
         // The walk and run cycles (animmove, the engine's movement tree): both play at one rate
         // from the speed, and weigh in by it: the run as speed over Game_RunSpeed once the speed is
         // past the walk speed, the walk as the rest, so a creature accelerating passes through the
-        // two. The pause stops while they play; a start clip holds them back for its length.
-        if let Some(mut player) = player.filter(|_| time.elapsed_secs() >= walker.hold_until) {
+        // two. The pause stops while they play; a start clip holds them back for its length, timed on the creatures'
+        // clock (`Performer::begin_move` sets `hold_until` from it: `scripting::creature_clock`).
+        if let Some(mut player) = player.filter(|_| clock >= walker.hold_until) {
             let walking = walker.speed > 0.01 && cycle.is_some();
             let rate = move_rate(
                 walker.speed,
