@@ -179,7 +179,7 @@ pub fn decay_threat(f: &mut Functions<'_>, ms: f32) {
     let rows = f.property_rows();
     let world = &mut *f.world;
     for id in world.ids() {
-        if world.frozen.contains(&id) || world.creature_dead(id) {
+        if world.update_held(id) || world.creature_dead(id) {
             continue;
         }
         let Some(o) = world.get(id) else { continue };

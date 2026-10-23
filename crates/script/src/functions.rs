@@ -474,17 +474,24 @@ impl Host for Functions<'_> {
                 }
             }
             105 => {
-                // Queued for now; bProcessImmediate's running it inside the call is not done yet.
+                // Queued for now; bProcessImmediate's running it inside the call is not done yet. With it the engine
+                // delivers at once (`DeliverNow`, 0x0064AD80, at 0x00657EFC); without, through AddEventDeltaTime(0, 0)
+                // (0x00657EDE), which waits while the world is held (`World::queue_delayed`).
                 let object = m.pop_object()?;
                 let mut e = self.pop_event(m)?;
-                m.pop_int()?;
+                let immediate = m.pop_int()? != 0;
                 e.target = object;
                 let at = self.world.now;
-                self.world.queue(Queued {
+                let queued = Queued {
                     at,
                     event: e,
                     script: None,
-                });
+                };
+                if immediate {
+                    self.world.queue(queued);
+                } else {
+                    self.world.queue_delayed(queued);
+                }
             }
             106 => {
                 let kind = m.pop_int()?;
@@ -577,7 +584,8 @@ impl Host for Functions<'_> {
                 e.target = object;
                 let at = self.world.now + f64::from(seconds.max(0.0));
                 let script = (!script.is_empty()).then(|| script.to_string());
-                self.world.queue(Queued { at, event: e, script });
+                // AddEventDeltaTime even at 0 s: delivered by AIMaster::Update alone, held with the world.
+                self.world.queue_delayed(Queued { at, event: e, script });
             }
             _ => unreachable!("arity() lists only these"),
         }

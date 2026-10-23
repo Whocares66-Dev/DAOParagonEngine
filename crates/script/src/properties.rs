@@ -450,10 +450,12 @@ const TABLE_PASSIVES: i32 = 117;
 /// depletable's current the total of its regeneration property (properties.gda's NonCombatEffect
 /// or CombatEffect) within its limits. Needs properties.gda's rows (the functions' data tables):
 /// with none, nothing regenerates. The host calls it each frame with the frame's seconds; it also
-/// holds a frozen object's effects (`World.frozen`) still for those seconds.
+/// holds a frozen object's effects (`World.frozen`) still for those seconds. In a held world (a cutscene) nothing
+/// regenerates and no effect ages: the creatures' update is not run and the clock the effects end by stands
+/// (`World::update_held`, `World::tick`).
 pub fn regenerate(f: &mut Functions<'_>, seconds: f32) {
     let rows = f.property_rows();
-    if rows.is_empty() {
+    if rows.is_empty() || f.world.world_held() {
         return;
     }
     let world = &mut *f.world;
@@ -697,6 +699,34 @@ mod tests {
         assert_eq!(get(&rows, o, 7, CURRENT), 10.0);
         assert_eq!(o.effects[0].ends, Some(11.0));
         w.frozen.clear();
+        super::regenerate(&mut Functions::new(&mut w), 3.0);
+        assert_eq!(get(&rows, w.get(c).unwrap(), 7, CURRENT), 14.0);
+    }
+
+    /// In a cutscene (the world held, `World::update_held`) no creature regenerates and no effect's end moves: the
+    /// creature update does not run and the clock the effect ends by stands. After it, regeneration goes on.
+    #[test]
+    fn no_creature_regenerates_in_a_cutscene() {
+        let mut w = World::default();
+        w.property_rows = Some(Arc::new(rows()));
+        let rows = rows();
+        let c = creature(&mut w);
+        {
+            let o = w.get_mut(c).unwrap();
+            set(&rows, o, 7, BASE, 50.0);
+            set(&rows, o, 7, CURRENT, 10.0);
+            set(&rows, o, 14, BASE, 4.0);
+            o.effects.push(crate::effects::EffectData {
+                ends: Some(5.0),
+                ..Default::default()
+            });
+        }
+        w.set_game_mode(crate::world::GM_CUTSCENE, true);
+        super::regenerate(&mut Functions::new(&mut w), 6.0);
+        let o = w.get(c).unwrap();
+        assert_eq!(get(&rows, o, 7, CURRENT), 10.0);
+        assert_eq!(o.effects[0].ends, Some(5.0));
+        w.set_game_mode(0, true);
         super::regenerate(&mut Functions::new(&mut w), 3.0);
         assert_eq!(get(&rows, w.get(c).unwrap(), 7, CURRENT), 14.0);
     }

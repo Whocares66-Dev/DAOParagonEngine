@@ -130,7 +130,7 @@ pub fn decay_corpses(f: &mut Functions<'_>, seconds: f32) {
         .collect();
     ids.sort_unstable();
     for id in ids {
-        if f.world.frozen.contains(&id) {
+        if f.world.update_held(id) {
             continue;
         }
         if !f.world.creature_dead(id) {

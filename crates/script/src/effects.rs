@@ -250,7 +250,7 @@ pub fn expire_effects(functions: &mut Functions<'_>) {
     let now = functions.world.now;
     let mut due = Vec::new();
     for holder in functions.world.ids() {
-        if functions.world.frozen.contains(&holder) {
+        if functions.world.update_held(holder) {
             continue;
         }
         if let Some(o) = functions.world.get(holder) {

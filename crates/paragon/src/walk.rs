@@ -394,7 +394,9 @@ fn turn_between(from: f32, to: f32) -> f32 {
 /// - its z is the floor under it as its capsule controller finds it (0x006B6880, 0x006B2220:
 ///   `Ground::walk_height`, a ray down from z + 0.5 m with mask 0x2011134), the grid's height only
 ///   where the level has no collision; a creature standing with no move or turn is not moved, its z
-///   kept (#177).
+///   kept (#177);
+/// - no creature moves while the world is held (a cutscene): the mover is the creature update's
+///   (0x006BB9CA), which the held world does not run (`World::update_held`); a cut's actors move by its tracks.
 fn walk(
     time: Res<Time>,
     grid: Option<Res<Grid>>,
@@ -412,6 +414,9 @@ fn walk(
     mut script: ResMut<crate::scripting::ScriptWorld>,
 ) {
     let Some(grid) = grid else { return };
+    if script.0.world_held() {
+        return;
+    }
     let dt = time.delta_secs();
     for (mut at, mut walker, player, performer, object) in &mut walkers {
         let moving = walker.next < walker.path.len();

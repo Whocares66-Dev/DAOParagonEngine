@@ -796,7 +796,7 @@ fn evade(
             .get(attacker)
             .map_or(0, |o| o.commands.len() + usize::from(o.current.is_some()));
         for (object, mut performer, walker) in &mut creatures {
-            if object.0 != target || world.0.creature_dead(target) || world.0.frozen.contains(&target) {
+            if object.0 != target || world.0.creature_dead(target) || world.0.update_held(target) {
                 continue;
             }
             let Some(o) = world.0.get(target) else { continue };
@@ -1501,7 +1501,7 @@ fn idle_twitch(
         let standing = !world.0.creature_dead(object.0)
             && o.current.is_none()
             && o.commands.is_empty()
-            && !world.0.frozen.contains(&object.0)
+            && !world.0.update_held(object.0)
             && !performer.moving
             && performer.until.is_none()
             && performer.attack.is_none()
@@ -2492,6 +2492,10 @@ fn ambient_continue(
     let Some(party) = world.0.get(hero).map(|h| h.position) else {
         return;
     };
+    // The check is CCCreature::Update's, which a held world does not run (a cutscene: World::update_held).
+    if world.0.world_held() {
+        return;
+    }
     let dt = time.delta_secs() * 1000.0;
     for (object, mut clock) in &mut creatures {
         clock.0 += dt;
@@ -2518,7 +2522,7 @@ fn ambient_continue(
     }
 }
 
-/// The world's clock to the game's, and every event due delivered.
+/// The world's clock to the game's (held in a cutscene: `World::tick`), and every event due delivered.
 fn run_scripts(
     time: Res<Time>,
     install: Res<crate::level::Install>,
@@ -2528,7 +2532,7 @@ fn run_scripts(
     talks: Option<Res<crate::dialogue::Talks>>,
     ground: Option<Res<crate::ground::Ground>>,
 ) {
-    world.0.now = time.elapsed_secs_f64();
+    world.0.tick(time.elapsed_secs_f64());
     // CREATURE_SPAWN_DEAD for the creatures placed or let go since the last frame (Functions::spawn_dead).
     for object in std::mem::take(&mut world.0.spawn_dead_pending) {
         with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
@@ -2855,8 +2859,9 @@ pub(crate) fn carry_out(
     let mut arrows = Vec::new();
     for (object, mut performer, mut player, mut transitions, mut at, mut walker) in &mut creatures {
         // sf-creatures: the dead do nothing (their death is `die`'s); nor do a conversation's
-        // participants (World.frozen), whose update the engine skips in dialogue mode.
-        if world.0.creature_dead(object.0) || world.0.frozen.contains(&object.0) {
+        // participants (World.frozen), whose update the engine skips in dialogue mode, nor anyone in a
+        // held world (a cutscene: World::update_held).
+        if world.0.creature_dead(object.0) || world.0.update_held(object.0) {
             continue;
         }
         // In a synchronized death's clip (a deathblow's React, or its Cast): nothing else is done until it ends.
@@ -5684,7 +5689,7 @@ fn use_abilities(
     }
     for (entity, object, at, mut walker, performer, player, transitions, casting, parent) in &mut casters {
         let object = object.0;
-        if abilities.world.0.frozen.contains(&object) {
+        if abilities.world.0.update_held(object) {
             continue;
         }
         let state = match casting {

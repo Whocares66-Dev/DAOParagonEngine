@@ -227,6 +227,9 @@ pub const DAY_MS: i64 = 7_200_000;
 /// reads as day 450,381 and 3,296,000 ms.
 const NEW_GAME_TIMER_MS: f64 = (450_381 * DAY_MS + 3_296_000) as f64;
 
+/// script.ldf's `GM_CUTSCENE`: a script's cutscene (`GameModeCutscene`), the one mode that holds the world.
+pub const GM_CUTSCENE: i32 = 5;
+
 #[derive(Debug)]
 pub struct World {
     objects: HashMap<u32, Object>,
@@ -245,8 +248,19 @@ pub struct World {
     /// The scripts' random numbers' state (`Random`, `RandomFloat`; xorshift), which the host may
     /// seed; carried from one script run to the next.
     pub random: u64,
-    /// The events waiting: the order queued, the object each is delivered to, the event.
-    queue: Vec<(u64, u32, Queued)>,
+    /// The events waiting: the order queued, the object each is delivered to, the event, and whether it is a delayed one
+    /// (`World::queue_to`).
+    queue: Vec<(u64, u32, Queued, bool)>,
+    /// The world held: a script's cutscene (game mode 5) is playing. Its enter (0x00692980) calls 0x005D5540(1) at
+    /// 0x00692B17, which pauses the world timer (app+0xD4) and sets app+0x100, then unpauses the animation manager and
+    /// the renderer again (0x00692B29, 0x00692B5B); its leave (0x00692450) calls 0x005D5540(0) at 0x006925F5,
+    /// unconditionally, after the end script (DAOLib dev/CUTSCENES.md, "What 0x005D5540 does and what a cut holds" and
+    /// "The leave"; FRAME_EFFECTS.md). While held: `now` and the world timer stand ([`Self::tick`]), the delayed events
+    /// wait ([`Self::next_due_to`]) and no creature is updated ([`Self::update_held`]). A conversation (mode 4), a line's
+    /// cut included, holds nothing (DAOLib dev/CUTSCENES.md, a line's cut in dialogue mode).
+    held: bool,
+    /// How far `now` is behind the host's clock: the seconds the world has been held so far ([`Self::tick`]).
+    held_for: f64,
     queued: u64,
     // Handles are never freed yet: a script's stack, a saved action or a local may hold one, and
     // what holds them is not tracked. Bounded by what the scripts make; to be collected later.
@@ -383,6 +397,8 @@ impl Default for World {
             random: 0x9E37_79B9_7F4A_7C15,
             queue: Vec::new(),
             queued: 0,
+            held: false,
+            held_for: 0.0,
             engines: HashMap::new(),
             next_engine: 1,
             next_command: 1,
@@ -832,6 +848,9 @@ impl World {
         // The controller keeps the mode it left (+0x88), which GetGameMode answers in FlyCam's
         // place (DAOLib dev/script_commands/game_modes.md).
         self.interface.previous_game_mode = old;
+        // The cutscene mode's enter holds the world (0x005D5540(1), 0x00692B17) and its leave lets it go
+        // (0x005D5540(0), 0x006925F5), whatever it was before: `held`. No other mode touches it.
+        self.held = mode == GM_CUTSCENE;
         self.interface.tutorials.mode_changed(old, mode);
         if self.module == OBJECT_INVALID {
             return;
@@ -887,6 +906,34 @@ impl World {
         self.now - self.play_zero
     }
 
+    /// The world's clock moved to the host's (`elapsed`, its seconds): `now` follows it, less the time the world has been
+    /// held. While held `now` (and so the world timer, the day clock, the effects' ends and the events' due times) stands,
+    /// as the world timer's +0x58 hold freezes its time (0x00A35DE0, read through 0x00A35AF0); the frame goes on, and
+    /// with it the play time, which GetPlayTime reads off the frame's clock (`g_eclipseGame`+0xB4, DAOLib
+    /// dev/script_commands/item_prop.md, GetPlayTime), not the world timer. Let go, `now` goes on from where it stood.
+    pub fn tick(&mut self, elapsed: f64) {
+        if self.held {
+            let behind = elapsed - self.now;
+            self.play_zero -= behind - self.held_for;
+            self.held_for = behind;
+        } else {
+            self.now = elapsed - self.held_for;
+        }
+    }
+
+    /// Whether the world is held: a script's cutscene plays (`held`).
+    pub fn world_held(&self) -> bool {
+        self.held
+    }
+
+    /// Whether a creature's update is skipped this frame: the world is held (a cutscene: the AIMaster pass 0x0064B010 does
+    /// not run, mode 5's slot 18 being false and the pass testing app+0x100 at 0x0064B01C; DAOLib dev/CUTSCENES.md), or the
+    /// creature is frozen by a conversation (`frozen`). Its commands, movement, perception, effects' ageing, regeneration,
+    /// threat and decay all stand.
+    pub fn update_held(&self, id: u32) -> bool {
+        self.held || self.frozen.contains(&id)
+    }
+
     /// Puts the clocks to a save's, as of `now`: the world timer at its day and milliseconds (`WorldTimer::Load`,
     /// 0x00A36010: 16701, 16702, then `SetTime`), the play time at the seconds played.
     pub fn set_clocks(&mut self, day: i32, time_ms: i32, played: f64) {
@@ -911,19 +958,19 @@ impl World {
     pub fn pending_events(&self) -> Vec<(u32, &Queued)> {
         let mut all: Vec<_> = self.queue.iter().collect();
         all.sort_by_key(|(a, ..)| *a);
-        all.into_iter().map(|(_, to, q)| (*to, q)).collect()
+        all.into_iter().map(|(_, to, q, _)| (*to, q)).collect()
     }
 
     /// The events waiting, taken, for a test.
     #[cfg(test)]
     pub(crate) fn take_due_events_for_test(&mut self) -> Vec<crate::events::EventData> {
-        self.queue.drain(..).map(|(_, _, q)| q.event).collect()
+        self.queue.drain(..).map(|(_, _, q, _)| q.event).collect()
     }
 
     /// The events waiting, taken with the object each is to be delivered to, for a test.
     #[cfg(test)]
     pub(crate) fn take_due_for_test(&mut self) -> Vec<(u32, crate::events::EventData)> {
-        self.queue.drain(..).map(|(_, to, q)| (to, q.event)).collect()
+        self.queue.drain(..).map(|(_, to, q, _)| (to, q.event)).collect()
     }
 
     /// Queues an event for its time, delivered to its target.
@@ -934,10 +981,26 @@ impl World {
 
     /// Queues an event for its time, delivered to `to` whatever its target field holds, as the
     /// engine's `AIMaster::AddEventDeltaTime` takes the object to run it apart from the event
-    /// (PERCEPTION_APPEAR and ATTACK_IMPACT name another object as their target).
+    /// (PERCEPTION_APPEAR and ATTACK_IMPACT name another object as their target). One due now stands for the engine's
+    /// delivery at once (`AIMaster::DeliverNow`, 0x0064AD80), which a held world still makes; one due later is a delayed
+    /// one, which waits while the world is held.
     pub fn queue_to(&mut self, to: u32, queued: Queued) {
+        let delayed = queued.at > self.now;
+        self.push_queued(to, queued, delayed);
+    }
+
+    /// Queues an event through `AIMaster::AddEventDeltaTime` (0x0064ACE0) even when it is due now: `DelayEvent`, and
+    /// `SignalEvent` without bProcessImmediate (AddEventDeltaTime(0, 0, ...) at 0x00657EDE). Only `AIMaster::Update`
+    /// (0x0064AF00, the due loop 0x0064AE30 at 0x0064AF3C) delivers such an event, so it waits while the world is held
+    /// (DAOLib dev/CUTSCENES.md, "What holds and what runs during a cut").
+    pub fn queue_delayed(&mut self, queued: Queued) {
+        let to = queued.event.target;
+        self.push_queued(to, queued, true);
+    }
+
+    fn push_queued(&mut self, to: u32, queued: Queued, delayed: bool) {
         self.queued += 1;
-        self.queue.push((self.queued, to, queued));
+        self.queue.push((self.queued, to, queued, delayed));
     }
 
     /// An area's objects let go (the party left it; the host wrote them to the save tree first): destroyed with what they
@@ -968,7 +1031,7 @@ impl World {
 
     /// Whether an event of this kind waits in the queue (a load ends its game mode when its last event has run).
     pub fn has_queued(&self, kind: i32) -> bool {
-        self.queue.iter().any(|(_, _, q)| q.event.kind == kind)
+        self.queue.iter().any(|(_, _, q, _)| q.event.kind == kind)
     }
 
     /// How many events wait.
@@ -1038,7 +1101,7 @@ impl World {
     }
 
     /// Takes the next event due by now: the earliest, and of those the first queued. The
-    /// objects due to be destroyed go first.
+    /// objects due to be destroyed go first. While the world is held only those delivered at once are (`held`).
     pub fn next_due(&mut self) -> Option<Queued> {
         self.next_due_to().map(|(_, q)| q)
     }
@@ -1051,9 +1114,11 @@ impl World {
             .queue
             .iter()
             .enumerate()
-            .filter(|(_, (_, _, q))| q.at <= self.now && !self.world_map_holds(q.event.kind))
-            .min_by(|(_, (a, _, qa)), (_, (b, _, qb))| qa.at.total_cmp(&qb.at).then(a.cmp(b)))?;
-        let (_, to, queued) = self.queue.remove(at);
+            .filter(|(_, (_, _, q, delayed))| {
+                q.at <= self.now && !(self.held && *delayed) && !self.world_map_holds(q.event.kind)
+            })
+            .min_by(|(_, (a, _, qa, _)), (_, (b, _, qb, _))| qa.at.total_cmp(&qb.at).then(a.cmp(b)))?;
+        let (_, to, queued, _) = self.queue.remove(at);
         Some((to, queued))
     }
 
@@ -1236,5 +1301,112 @@ mod clock_tests {
             pending.iter().map(|(to, q)| (*to, q.event.kind)).collect::<Vec<_>>(),
             [(7, 1), (8, 2)]
         );
+    }
+
+    fn event(kind: i32, at: f64) -> Queued {
+        Queued {
+            at,
+            event: crate::events::EventData::new(kind),
+            script: None,
+        }
+    }
+
+    /// The kinds of the events due now, taken in order.
+    fn due(w: &mut World) -> Vec<i32> {
+        std::iter::from_fn(|| w.next_due_to())
+            .map(|(_, q)| q.event.kind)
+            .collect()
+    }
+
+    /// A script's cutscene (mode 5) holds the world as 0x005D5540(1) does at its enter (0x00692B17): `now`, the world
+    /// timer and so the day clock stand while the host's clock goes on, and the play time, read off the frame's clock,
+    /// goes on. Its leave (0x005D5540(0), 0x006925F5) lets it go and `now` goes on from where it stood.
+    #[test]
+    fn a_cutscene_holds_the_worlds_clock_and_not_the_play_time() {
+        let mut w = World::default();
+        w.tick(10.0);
+        assert_eq!(w.now, 10.0);
+        let timer = w.world_timer();
+        w.set_game_mode(GM_CUTSCENE, true);
+        assert!(w.world_held());
+        w.tick(10.5);
+        w.tick(14.0);
+        assert_eq!(w.now, 10.0, "the world's time stands");
+        assert_eq!(w.world_timer(), timer, "and the day clock with it");
+        assert_eq!(w.play_time(), 14.0, "the play time goes on");
+        w.set_game_mode(0, true);
+        assert!(!w.world_held(), "the leave lets go unconditionally");
+        w.tick(15.0);
+        assert_eq!(w.now, 11.0, "on from where it stood, less the 4 s held");
+        assert_eq!(w.play_time(), 15.0);
+    }
+
+    /// In a held world the delayed events (DelayEvent, SignalEvent without bProcessImmediate: AddEventDeltaTime) wait,
+    /// even one due now, since only AIMaster::Update (0x0064AF00) delivers them; one delivered at once (DeliverNow,
+    /// 0x0064AD80: GAMEMODE_CHANGE, an immediate SignalEvent) is. A delay queued in the cut is timed from the frozen
+    /// time, so after the leave it falls due by its whole delay.
+    #[test]
+    fn a_cutscene_holds_the_delayed_events_and_delivers_the_immediate() {
+        let mut w = World::default();
+        w.tick(10.0);
+        // Before the cut: one due at 11 s, one queued through AddEventDeltaTime for now.
+        w.queue_to(7, event(1, 11.0));
+        w.set_game_mode(GM_CUTSCENE, true);
+        w.queue_delayed(event(2, w.now));
+        w.queue(event(3, w.now));
+        let delay = w.now + 2.0;
+        w.queue_delayed(event(4, delay));
+        w.tick(20.0);
+        assert_eq!(
+            due(&mut w),
+            [60, 3],
+            "GAMEMODE_CHANGE and the immediate one, nothing delayed"
+        );
+        w.queue(event(5, w.now));
+        assert_eq!(due(&mut w), [5], "an immediate one is delivered in the cut");
+        // The leave: the frame after it the delayed events due by the world's time come in their order.
+        w.set_game_mode(0, true);
+        w.tick(20.5);
+        assert_eq!(w.now, 10.5);
+        let mut after = due(&mut w);
+        after.sort_unstable();
+        assert_eq!(
+            after,
+            [2, 60],
+            "the one due at the frozen time, and the leave's GAMEMODE_CHANGE"
+        );
+        w.tick(21.0);
+        assert_eq!(due(&mut w), [1], "the one due at 11 s");
+        w.tick(21.9);
+        assert!(
+            due(&mut w).is_empty(),
+            "the cut's 2 s delay counts from the frozen time"
+        );
+        w.tick(22.0);
+        assert_eq!(due(&mut w), [4]);
+    }
+
+    /// A conversation (mode 4), where a line's cut plays, holds nothing (it never calls 0x005D5540): the clock goes
+    /// on, delayed events come due and only its frozen participants are not updated.
+    #[test]
+    fn a_conversation_holds_nothing() {
+        let mut w = World::default();
+        let c = w.add(ObjectType::Creature, "c", "c", OBJECT_INVALID, [0.0; 3]);
+        let other = w.add(ObjectType::Creature, "o", "o", OBJECT_INVALID, [0.0; 3]);
+        w.tick(10.0);
+        w.set_game_mode(4, true);
+        w.frozen.insert(c);
+        assert!(!w.world_held());
+        w.queue_delayed(event(2, w.now + 1.0));
+        w.tick(11.0);
+        assert_eq!(w.now, 11.0);
+        assert_eq!(due(&mut w), [60, 2]);
+        assert!(w.update_held(c) && !w.update_held(other), "only the participants stand");
+        // A cut: every creature stands; after it, the frozen set alone again.
+        w.frozen.clear();
+        w.set_game_mode(GM_CUTSCENE, true);
+        assert!(w.update_held(c) && w.update_held(other));
+        w.set_game_mode(0, true);
+        assert!(!w.update_held(c) && !w.update_held(other));
     }
 }
