@@ -1167,6 +1167,7 @@ fn chargen(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
             .map(|a| a.iter().filter_map(Value::as_i64).map(|v| v as i32).collect())
             .unwrap_or_default(),
         name: param(&params, "name").and_then(Value::as_str).unwrap_or("").to_owned(),
+        exit: None,
     };
     let log = world.resource_scope(|world, mut script_world: Mut<ScriptWorld>| {
         world.resource_scope(|world, mut cache: Mut<crate::scripting::ScriptCache>| {

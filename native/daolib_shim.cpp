@@ -92,6 +92,18 @@ std::string Utf8(std::wstring_view wide)
     return out;
 }
 
+std::wstring Wide(const char *utf8)
+{
+    if (!utf8 || !*utf8)
+        return {};
+    const int size = MultiByteToWideChar(CP_UTF8, 0, utf8, -1, nullptr, 0);
+    if (size <= 1)
+        return {};
+    std::wstring out(static_cast<std::size_t>(size - 1), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, utf8, -1, out.data(), size);
+    return out;
+}
+
 std::filesystem::path PathOf(const char *utf8)
 {
     if (!utf8 || !*utf8)
@@ -751,6 +763,62 @@ struct dl_morph_config
 {
     core::preset::Config config;
 };
+
+struct dl_head_preset
+{
+    core::preset::Preset preset;
+    std::vector<std::string> models; // the model weights' names in UTF-8, as dl_head_preset_model gives them
+};
+
+namespace
+{
+
+// A model's one mesh chunk as a head's composition reads it, from the install: its hierarchy (.mmh) names its mesh
+// (.msh).
+std::optional<core::preset::MeshVertices> HeadMeshOf(const dl_index *index, std::wstring_view model)
+{
+    // A resource's bytes by its name in lower case, the copy the game takes.
+    const auto read = [&](std::string name) -> std::optional<std::vector<std::byte>> {
+        for (auto &c : name)
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        const auto *copies = index->index->Find(name);
+        if (!copies)
+            return std::nullopt;
+        for (const auto &copy : *copies)
+            if (index->index->Readable(copy))
+                if (auto bytes = index->index->Read(copy))
+                    return bytes;
+        return std::nullopt;
+    };
+    const auto mmh = read(Utf8(model) + ".mmh");
+    const auto hierarchyFile = mmh ? core::gff4::File::Parse(*mmh) : std::nullopt;
+    const auto hierarchy = hierarchyFile ? core::model::HierarchyOf(*hierarchyFile) : std::nullopt;
+    if (!hierarchy)
+        return std::nullopt;
+    auto meshName = Utf8(hierarchy->meshFile);
+    if (meshName.find('.') == std::string::npos)
+        meshName += ".msh";
+    const auto msh = read(meshName);
+    const auto meshFile = msh ? core::gff4::File::Parse(*msh) : std::nullopt;
+    const auto mesh = meshFile ? core::model::MeshOf(*meshFile) : std::nullopt;
+    if (!mesh || mesh->chunks.empty())
+        return std::nullopt;
+    const auto &chunk = mesh->chunks.front();
+    const auto *positions = chunk.Find(core::model::Usage::Position);
+    const auto *uvs = chunk.Find(core::model::Usage::TexCoord);
+    if (!positions || !uvs)
+        return std::nullopt;
+    core::preset::MeshVertices out;
+    for (const auto &p : core::model::Floats(chunk, *positions))
+        out.positions.push_back({p[0], p[1], p[2]});
+    for (const auto &t : core::model::Floats(chunk, *uvs))
+        out.uvs.push_back({t[0], t[1]});
+    if (out.uvs.size() != out.positions.size())
+        return std::nullopt;
+    return out;
+}
+
+} // namespace
 
 struct dl_image
 {
@@ -4092,50 +4160,113 @@ extern "C"
                 Fail("not a head preset");
                 return nullptr;
             }
-            // A resource's bytes by its name in lower case, the copy the game takes.
-            const auto read = [&](std::string name) -> std::optional<std::vector<std::byte>> {
-                for (auto &c : name)
-                    c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-                const auto *copies = index->index->Find(name);
-                if (!copies)
-                    return std::nullopt;
-                for (const auto &copy : *copies)
-                    if (index->index->Readable(copy))
-                        if (auto bytes = index->index->Read(copy))
-                            return bytes;
-                return std::nullopt;
-            };
-            // A model's one mesh chunk: its hierarchy (.mmh) names its mesh (.msh).
-            const core::preset::MeshOfModel meshOf =
-                [&](std::wstring_view model) -> std::optional<core::preset::MeshVertices> {
-                const auto mmh = read(Utf8(model) + ".mmh");
-                const auto hierarchyFile = mmh ? core::gff4::File::Parse(*mmh) : std::nullopt;
-                const auto hierarchy = hierarchyFile ? core::model::HierarchyOf(*hierarchyFile) : std::nullopt;
-                if (!hierarchy)
-                    return std::nullopt;
-                auto meshName = Utf8(hierarchy->meshFile);
-                if (meshName.find('.') == std::string::npos)
-                    meshName += ".msh";
-                const auto msh = read(meshName);
-                const auto meshFile = msh ? core::gff4::File::Parse(*msh) : std::nullopt;
-                const auto mesh = meshFile ? core::model::MeshOf(*meshFile) : std::nullopt;
-                if (!mesh || mesh->chunks.empty())
-                    return std::nullopt;
-                const auto &chunk = mesh->chunks.front();
-                const auto *positions = chunk.Find(core::model::Usage::Position);
-                const auto *uvs = chunk.Find(core::model::Usage::TexCoord);
-                if (!positions || !uvs)
-                    return std::nullopt;
-                core::preset::MeshVertices out;
-                for (const auto &p : core::model::Floats(chunk, *positions))
-                    out.positions.push_back({p[0], p[1], p[2]});
-                for (const auto &t : core::model::Floats(chunk, *uvs))
-                    out.uvs.push_back({t[0], t[1]});
-                if (out.uvs.size() != out.positions.size())
-                    return std::nullopt;
-                return out;
-            };
+            const core::preset::MeshOfModel meshOf = [&](std::wstring_view model) { return HeadMeshOf(index, model); };
             return MorphOut(core::preset::ComposeHead(*preset, meshOf));
+        });
+    }
+
+    dl_head_preset *dl_head_preset_parse(const uint8_t *data, size_t len)
+    {
+        return Guard([&]() -> dl_head_preset * {
+            Parsed parsed;
+            if (!parsed.Parse(data, len, "head preset"))
+                return nullptr;
+            auto preset = core::preset::PresetOf(*parsed.file);
+            if (!preset)
+            {
+                Fail("not a head preset");
+                return nullptr;
+            }
+            auto out = std::make_unique<dl_head_preset>();
+            out->preset = std::move(*preset);
+            return out.release();
+        });
+    }
+
+    void dl_head_preset_free(dl_head_preset *preset)
+    {
+        delete preset;
+    }
+
+    uint32_t dl_head_preset_model_count(const dl_head_preset *preset)
+    {
+        return static_cast<uint32_t>(preset->preset.models.size());
+    }
+
+    const char *dl_head_preset_model(dl_head_preset *preset, uint32_t at, float *weight)
+    {
+        if (at >= preset->preset.models.size())
+            return "";
+        if (weight)
+            *weight = preset->preset.models[at].weight;
+        preset->models.resize(preset->preset.models.size());
+        preset->models[at] = Utf8(preset->preset.models[at].model);
+        return preset->models[at].c_str();
+    }
+
+    void dl_head_preset_set_model(dl_head_preset *preset, const char *model, float weight)
+    {
+        const std::wstring name = Wide(model);
+        auto &models = preset->preset.models;
+        const auto same = [&](const core::preset::ModelWeight &m) {
+            return m.model.size() == name.size() && std::equal(m.model.begin(), m.model.end(), name.begin(),
+                                                               [](wchar_t a, wchar_t b) {
+                                                                   return std::towlower(a) == std::towlower(b);
+                                                               });
+        };
+        std::erase_if(models, same);
+        if (std::abs(weight) > 0.001f)
+            models.push_back({.model = name, .weight = weight});
+    }
+
+    void dl_head_preset_set_part(dl_head_preset *preset, uint32_t slot, const char *model)
+    {
+        auto &parts = preset->preset.parts;
+        if (parts.size() <= slot)
+            parts.resize(slot + 1);
+        parts[slot] = Wide(model);
+    }
+
+    void dl_head_preset_set_tint(dl_head_preset *preset, uint32_t slot, const char *tint)
+    {
+        auto &tints = preset->preset.tints;
+        if (tints.size() <= slot)
+            tints.resize(slot + 1);
+        tints[slot] = Wide(tint);
+    }
+
+    void dl_head_preset_set_value(dl_head_preset *preset, const char *node, const char *parameter, int32_t index,
+                                  float value)
+    {
+        const std::wstring n = Wide(node), p = Wide(parameter);
+        auto &values = preset->preset.values;
+        const auto found = std::ranges::find_if(values, [&](const core::preset::MaterialValue &v) {
+            return v.node == n && v.parameter == p && v.index == index;
+        });
+        if (found != values.end())
+            found->value = value;
+        else
+            values.push_back({.node = n, .parameter = p, .index = index, .value = value});
+    }
+
+    void dl_head_preset_set_texture(dl_head_preset *preset, const char *node, const char *parameter,
+                                    const char *texture)
+    {
+        const std::wstring n = Wide(node), p = Wide(parameter);
+        auto &textures = preset->preset.textures;
+        const auto found = std::ranges::find_if(
+            textures, [&](const core::preset::Texture &t) { return t.node == n && t.parameter == p; });
+        if (found != textures.end())
+            found->texture = Wide(texture);
+        else
+            textures.push_back({.node = n, .parameter = p, .texture = Wide(texture)});
+    }
+
+    dl_morph *dl_head_preset_compose(const dl_index *index, const dl_head_preset *preset)
+    {
+        return Guard([&]() -> dl_morph * {
+            const core::preset::MeshOfModel meshOf = [&](std::wstring_view model) { return HeadMeshOf(index, model); };
+            return MorphOut(core::preset::ComposeHead(preset->preset, meshOf));
         });
     }
 
@@ -4167,14 +4298,19 @@ extern "C"
                                   char *name, size_t capacity)
     {
         return Guard([&]() -> int64_t {
-            const std::string_view wanted(kind);
+            // "hair_cuts" is the Hair slider's choices' cuts, "0" to "4", in the order "hairs" gives them.
+            const bool cuts = std::string_view(kind) == "hair_cuts";
+            const std::string_view wanted = cuts ? std::string_view("hairs") : std::string_view(kind);
             const auto *list = config->config.Find(wanted);
             if (!list && race_gender >= 0 && race_gender <= 5)
                 list = config->config.Find(wanted, static_cast<core::preset::RaceGender>(race_gender));
             if (!list)
                 return -1;
             std::vector<std::string> names;
-            if (wanted == "hairs")
+            if (cuts)
+                for (const auto &choice : core::preset::HairChoices(*list))
+                    names.push_back(std::to_string(choice.cut));
+            else if (wanted == "hairs")
                 for (const auto &choice : core::preset::HairChoices(*list))
                     names.push_back(choice.name);
             else
@@ -5988,18 +6124,6 @@ dl_sv_party PartyView(Arena &a, const sv::Party &p)
     a.Set(o.plots, o.plot_count, std::move(plots));
     a.Set(o.seen_lines, o.seen_line_count, std::vector<std::uint32_t>(p.seenLines));
     return o;
-}
-
-std::wstring Wide(const char *utf8)
-{
-    if (!utf8 || !*utf8)
-        return {};
-    const int size = MultiByteToWideChar(CP_UTF8, 0, utf8, -1, nullptr, 0);
-    if (size <= 1)
-        return {};
-    std::wstring out(static_cast<std::size_t>(size - 1), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, utf8, -1, out.data(), size);
-    return out;
 }
 
 } // namespace

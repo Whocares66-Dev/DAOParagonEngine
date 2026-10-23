@@ -285,6 +285,18 @@ pub struct Gui {
     preloaded: bool,
 }
 
+impl Drop for Gui {
+    /// The actions the movie has queued (a call's from the engine that has not been ticked since, such as character
+    /// creation's FinishSceneFromGame) run while the player can still be reached: Ruffle's own drop of the player runs
+    /// them in its last update, where a script that loads a clip (MovieClipLoader.loadClip) asks for the player's handle and
+    /// panics, the player being gone.
+    fn drop(&mut self) {
+        if let Ok(mut player) = self.player.lock() {
+            player.update(|_| ());
+        }
+    }
+}
+
 impl Gui {
     /// Plays `swf` (a movie made by `gfx::to_swf`) into `renderer`, `size` pixels. `files` serves its other movies.
     pub fn new(

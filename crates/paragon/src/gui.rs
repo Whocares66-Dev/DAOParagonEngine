@@ -182,6 +182,7 @@ impl Plugin for GuiPlugin {
                     crate::gui_party::keys,
                     crate::gui_death::tell,
                     actions,
+                    appearance_head,
                     portrait_talk,
                     screens,
                     scene_events,
@@ -2146,10 +2147,17 @@ struct CharGenState {
     abilities: Vec<i32>,
     /// chargenmorphcfg.xml's lists (the appearance sliders' ranges), read once.
     morph_config: Option<daolib_sys::MorphConfig>,
+    /// The head preset the sliders stand on: its place in the race and gender's `heads` (the Preset slider's value) and its
+    /// file.
+    preset_at: usize,
+    preset: Vec<u8>,
+    /// What the head was last made from (the preset and the sliders moved), so that it is made again only on a change.
+    head_made: Option<(usize, Vec<(u8, f32)>)>,
 }
 
 /// The appearance page's groups and sliders made again for the race and gender chosen (GUIPaperdoll builds them for the
-/// hero's, 0x0080ADA0), their first values the race and gender's first head preset's (gui_appearance.rs).
+/// hero's, 0x0080ADA0), their first values read back from the head preset at `state.preset_at` (0x0080AC50,
+/// gui_appearance.rs). The movie's values written for the old ones are let go.
 fn appearance_sliders(state: &mut CharGenState, tree: &mut Tree, install: &daolib_sys::Index, talks: &Talks) {
     if state.race == 0 {
         return;
@@ -2168,14 +2176,98 @@ fn appearance_sliders(state: &mut CharGenState, tree: &mut Tree, install: &daoli
     }
     let Some(config) = &state.morph_config else { return };
     let gender = if state.gender == 2 { 2 } else { 1 };
-    let preset = crate::gui_appearance::first_preset(config, state.race, gender)
+    state.preset = crate::gui_appearance::preset(config, state.race, gender, state.preset_at)
         .and_then(|name| install.read(&name.to_ascii_lowercase()).ok())
-        .and_then(|bytes| daolib_sys::Morph::compose(install, &bytes).ok());
+        .unwrap_or_default();
+    let preset = daolib_sys::Morph::compose(install, &state.preset).ok();
+    let models = daolib_sys::HeadPreset::parse(&state.preset)
+        .map(|mut p| p.models())
+        .unwrap_or_default();
     let name = |id: u32| talks.string(id).unwrap_or_default();
     tree.appearance = crate::gui_appearance::AppearanceView {
         groups: crate::gui_appearance::groups(&name),
-        sliders: crate::gui_appearance::sliders(config, state.race, gender, preset.as_ref(), &name),
+        sliders: crate::gui_appearance::sliders(
+            config,
+            state.race,
+            gender,
+            preset.as_ref(),
+            &models,
+            state.preset_at,
+            &name,
+        ),
+        beard: false,
     };
+    tree.written
+        .retain(|path, _| !path.starts_with("GUICharGen.AppearanceSliders."));
+    state.head_made = None;
+}
+
+/// The head the appearance sliders make, made again when the movie moves one (GUIPaperdoll's setters queue
+/// CommandCreateMorph, 0x00802BF0) and given to the paperdoll's figure (character::make_head). A new place of the Preset
+/// slider loads that preset and reads the sliders back from it (0x0080AC50).
+fn appearance_head(tree: Res<SharedTree>, install: Res<Install>, talks: Res<Talks>, mut state: ResMut<CharGenState>) {
+    let mut t = tree.0.lock().unwrap();
+    if t.front_end != 1 || state.race == 0 || t.appearance.sliders.is_empty() {
+        return;
+    }
+    // The sliders the movie has moved, with their values.
+    let moved = |t: &Tree| -> Vec<(u8, f32)> {
+        t.appearance
+            .sliders
+            .iter()
+            .enumerate()
+            .filter_map(|(at, s)| {
+                let v = t
+                    .written
+                    .get(&format!("GUICharGen.AppearanceSliders.{at}.Value"))?
+                    .parse::<f32>()
+                    .ok()?;
+                ((v - s.value).abs() > 1e-4).then_some((s.id, v))
+            })
+            .collect()
+    };
+    let mut now = moved(&t);
+    if let Some(&(_, at)) = now.iter().find(|(id, _)| *id == 0x28) {
+        state.preset_at = at.round().max(0.0) as usize;
+        appearance_sliders(&mut state, &mut t, &install.0, &talks);
+        now = moved(&t);
+    }
+    let key = (state.preset_at, now);
+    if state.head_made.as_ref() == Some(&key) {
+        return;
+    }
+    let Some(config) = &state.morph_config else { return };
+    let gender = if state.gender == 2 { 2 } else { 1 };
+    let head = crate::gui_appearance::HeadOf {
+        config,
+        race: state.race,
+        gender,
+        preset: &state.preset,
+        sliders: &t.appearance.sliders,
+        moved: &key.1,
+    };
+    let beard = crate::gui_appearance::bearded(&head);
+    match crate::gui_appearance::compose(&install.0, &head) {
+        Ok(morph) => crate::character::make_head(Some(morph)),
+        Err(e) => warn!("character creation: the head: {e}"),
+    }
+    t.appearance.beard = beard;
+    state.head_made = Some(key);
+    // A beard sets the mouth's, the cheeks', the chin's and the jaw's sliders to 0 in the editor (0x00809980's setters),
+    // which the movie is shown (seen in the game: they stay 0 when the beard is taken off again).
+    if beard {
+        let rg = crate::gui_appearance::race_gender(state.race, gender);
+        let Tree {
+            appearance, written, ..
+        } = &mut *t;
+        for (at, s) in appearance.sliders.iter_mut().enumerate() {
+            if crate::gui_appearance::BEARD_ZEROED.contains(&s.id) {
+                s.stored = crate::gui_appearance::weight(rg, s.id, 0.0);
+                s.value = 0.0;
+                written.remove(&format!("GUICharGen.AppearanceSliders.{at}.Value"));
+            }
+        }
+    }
 }
 
 /// The party member a right click on a portrait is for: the portrait's rollover made it the cursor's target
@@ -2260,6 +2352,7 @@ fn chargen_message(
         }
         "GUICharGen.CharGenSelectGender" => {
             state.gender = chosen;
+            state.preset_at = 0;
             appearance_sliders(state, &mut tree, install, talks);
             drop(tree);
             chargen_event(
@@ -2274,6 +2367,7 @@ fn chargen_message(
         "GUICharGen.CharGenSelectRace" => {
             state.race = chosen;
             tree.chargen_race = chosen;
+            state.preset_at = 0;
             appearance_sliders(state, &mut tree, install, talks);
             drop(tree);
             chargen_event(
@@ -2313,12 +2407,12 @@ fn chargen_message(
         }
         "GUI.SetSoundSet" => state.sound_set = args.trim().to_owned(),
         // The page begun going forward (`CharGenStartAppearanceScene 1 <seeded>`): the head is reset (0x00739D20's
-        // 0x0074BA60), so the sliders the movie moved go back to the preset's values. Coming back from a later page
-        // (0) keeps them, as the movie's bHeadHasChanges does (inferred: whether 0x00739D20 tests its first argument
-        // before the reset is not read).
+        // 0x0074BA60), so the sliders go back to the first preset's values. Coming back from a later page (0) keeps
+        // them, as the movie's bHeadHasChanges does (inferred: whether 0x00739D20 tests its first argument before the
+        // reset is not read).
         "GUICharGen.CharGenStartAppearanceScene" if tokens.first() == Some(&"1") => {
-            tree.written
-                .retain(|path, _| !path.starts_with("GUICharGen.AppearanceSliders."));
+            state.preset_at = 0;
+            appearance_sliders(state, &mut tree, install, talks);
         }
         "GUICharGen.CharGenAssignAttribute" => {
             if let (Some(a), Some(n)) = (
@@ -2340,8 +2434,17 @@ fn chargen_message(
                 }
             }
         }
-        // The review page's Exit is the end of creation: the screen is hidden, which the engine takes as CHARGEN_END.
-        "GUICharGen.CharGenEnd" | "GUI.HideFullScreenGUI" if tree.front_end == 1 => {
+        // Creation's screen hidden (Quick Play's or Play's difficulty asked, CharGen.PromptDifficulty, or the review's Play):
+        // the engine closes the movie, which is told so (`FinishSceneFromGame`, SceneManager.EndMovie), and the movie's
+        // FinishScene sends CharGenEnd with its exit point when the player ended it (CharGen.bUserExit; DAOLib
+        // dev/CHARGEN.md, "CharGenEnd's int 1").
+        "GUI.HideFullScreenGUI" if tree.front_end == 1 => {
+            tree.invokes
+                .push(("chargen".into(), "_root".into(), "FinishSceneFromGame".into()));
+        }
+        // `CharGenEnd <creature> 0 <exit point>` (CharGenEndMessage, 0x007FCA90): the end of creation, CHARGEN_END in
+        // create mode with the movie's exit point (1 Quick Play, 2 every page).
+        "GUICharGen.CharGenEnd" if tree.front_end == 1 => {
             let name = tree.written.get("GUICharGen.TempCharName").cloned().unwrap_or_default();
             let c = crate::scripting::Chargen {
                 race: state.race,
@@ -2352,6 +2455,7 @@ fn chargen_message(
                 attributes: state.attributes.clone(),
                 abilities: state.abilities.clone(),
                 name,
+                exit: tokens.get(2).and_then(|t| t.parse::<i32>().ok()),
             };
             tree.front_end = 2;
             drop(tree);
@@ -2809,6 +2913,7 @@ fn front_end(
             Some((_, 0)) if t.front_end == 3 => {
                 t.front_end = 1;
                 *state = CharGenState::default();
+                crate::character::make_head(None);
                 state.gender = 1;
                 info!("front end: character creation");
             }

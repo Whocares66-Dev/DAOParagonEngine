@@ -1020,7 +1020,12 @@ impl Tree {
             },
             "GUICharGen" => match rest {
                 ["ImportEnabled"] => Some("0".into()),
-                ["CharCreatorRunning"] => Some(u8::from(self.front_end == 1).to_string()),
+                // GUICharGen's CharCreatorRunning (the bool attribute at +0xD8, registered at 0x0073B67F): made false by the
+                // constructor (0x0073B50B) and written nowhere in GUICharGen's code, so false in the game, as the running
+                // game answers in a new game (inferred: it is the stand-alone character creator's, which the debug option
+                // CharCreatorCharGen, 0x006F9304, stands for). The movie then offers Quick Play and Play, which ask the
+                // difficulty and end creation (CharGen.PromptDifficulty), where true gave Done and Exit.
+                ["CharCreatorRunning"] => Some("0".into()),
                 _ => crate::gui_appearance::get(&self.appearance, rest),
             },
             // The start menu's buttons are shown at once (the movie waits on this; nothing else is loading under it), and its

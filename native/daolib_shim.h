@@ -806,6 +806,29 @@ extern "C"
     // eyes' and lashes' vertices blended from its morph targets, read from the install; no bones.
     dl_morph *dl_head_compose(const dl_index *index, const uint8_t *data, size_t len);
     void dl_morph_free(dl_morph *morph);
+
+    // -- A head preset (.mop, core's preset::PresetOf) as the appearance scene's editor changes it before it is composed
+    // (core's preset::ComposeHead: "change the preset's model weights first for a head the sliders moved"): its morph
+    // targets' weights, its parts, tint files, material values and textures.
+    typedef struct dl_head_preset dl_head_preset;
+    dl_head_preset *dl_head_preset_parse(const uint8_t *data, size_t len);
+    void dl_head_preset_free(dl_head_preset *preset);
+    uint32_t dl_head_preset_model_count(const dl_head_preset *preset);
+    // The at-th morph target's model name, and its weight into *weight.
+    const char *dl_head_preset_model(dl_head_preset *preset, uint32_t at, float *weight);
+    // A target's weight by its model's name (no case): replaced, or added; a weight within 0.001 of 0 leaves it out, as
+    // the engine's editor drops one (0x00807AE0).
+    void dl_head_preset_set_model(dl_head_preset *preset, const char *model, float weight);
+    // A part's model by its slot (0 face, 1 eyes, 2 hair, 3 beard, 4 neck, 5 lashes; "" for none), a tint file by its.
+    void dl_head_preset_set_part(dl_head_preset *preset, uint32_t slot, const char *model);
+    void dl_head_preset_set_tint(dl_head_preset *preset, uint32_t slot, const char *tint);
+    // A material value (a component of a parameter's vectors, index / 4 the vector), a texture, by node and parameter:
+    // replaced, or added.
+    void dl_head_preset_set_value(dl_head_preset *preset, const char *node, const char *parameter, int32_t index,
+                                  float value);
+    void dl_head_preset_set_texture(dl_head_preset *preset, const char *node, const char *parameter, const char *texture);
+    // The head it makes, as dl_head_compose's.
+    dl_morph *dl_head_preset_compose(const dl_index *index, const dl_head_preset *preset);
     // Its tint files by slot (core's Morph::tints): [0] skin, [2] eyes, [3] hair, [10] and [11]
     // stubble, as lib-agent read the names; "" for an empty slot.
     uint32_t dl_morph_tint_count(const dl_morph *morph);
@@ -835,7 +858,8 @@ extern "C"
     // counts are the appearance sliders' ranges. A list by its kind ("heads", "hair_colors") and,
     // for heads, hairs and beards, its race and gender (core's RaceGender: 0 human male, 1 human
     // female, 2 dwarf male, 3 dwarf female, 4 elf male, 5 elf female; ignored for a list for all).
-    // "hairs" is the Hair slider's choices (core's HairChoices: a hair once per digit of its cut).
+    // "hairs" is the Hair slider's choices (core's HairChoices: a hair once per digit of its cut), "hair_cuts" their cuts
+    // ("0" to "4").
     // dl_morph_config_entry writes the at-th entry's name (up to capacity) and returns the list's
     // length; -1 for a list there is not.
     dl_morph_config *dl_morph_config_parse(const uint8_t *data, size_t len);

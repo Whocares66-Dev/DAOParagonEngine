@@ -213,6 +213,8 @@ pub struct Chargen {
     /// Abilities taken (talents, spells, skills).
     pub abilities: Vec<i32>,
     pub name: String,
+    /// The movie's exit point, as its CharGenEnd gives it; none where no movie ended creation.
+    pub exit: Option<i32>,
 }
 
 impl Chargen {
@@ -221,7 +223,9 @@ impl Chargen {
     /// ADVANCED, every page, where the player has spent them and nothing is levelled for him. A character with nothing
     /// spent by its maker is a Quick Play's.
     pub fn exit_point(&self) -> i32 {
-        if self.attributes.is_empty() && self.abilities.is_empty() {
+        if let Some(exit) = self.exit {
+            exit
+        } else if self.attributes.is_empty() && self.abilities.is_empty() {
             1
         } else {
             2
@@ -3624,6 +3628,7 @@ fn new_game(
         attributes: Vec::new(),
         abilities: Vec::new(),
         name: parts.get(4).map_or(String::new(), |n| (*n).to_owned()),
+        exit: None,
     };
     match make_character(&mut world, &install.0, &mut cache, talks.as_deref(), &c) {
         Ok(_) => info!(
@@ -6637,6 +6642,7 @@ mod chargen_tests {
             attributes: attributes.to_vec(),
             abilities: abilities.to_vec(),
             name: "Tester".into(),
+            exit: None,
         }
     }
 }

@@ -235,6 +235,7 @@ pub mod ffi {
     }
     pub type Morph = Opaque;
     pub type MorphConfig = Opaque;
+    pub type HeadPreset = Opaque;
 
     #[repr(C)]
     #[derive(Clone, Copy, Debug)]
@@ -756,6 +757,27 @@ pub mod ffi {
             capacity: usize,
         ) -> i32;
         pub fn dl_head_compose(index: *const Index, data: *const u8, len: usize) -> *mut Morph;
+        pub fn dl_head_preset_parse(data: *const u8, len: usize) -> *mut HeadPreset;
+        pub fn dl_head_preset_free(preset: *mut HeadPreset);
+        pub fn dl_head_preset_model_count(preset: *const HeadPreset) -> u32;
+        pub fn dl_head_preset_model(preset: *mut HeadPreset, at: u32, weight: *mut f32) -> *const c_char;
+        pub fn dl_head_preset_set_model(preset: *mut HeadPreset, model: *const c_char, weight: f32);
+        pub fn dl_head_preset_set_part(preset: *mut HeadPreset, slot: u32, model: *const c_char);
+        pub fn dl_head_preset_set_tint(preset: *mut HeadPreset, slot: u32, tint: *const c_char);
+        pub fn dl_head_preset_set_value(
+            preset: *mut HeadPreset,
+            node: *const c_char,
+            parameter: *const c_char,
+            index: i32,
+            value: f32,
+        );
+        pub fn dl_head_preset_set_texture(
+            preset: *mut HeadPreset,
+            node: *const c_char,
+            parameter: *const c_char,
+            texture: *const c_char,
+        );
+        pub fn dl_head_preset_compose(index: *const Index, preset: *const HeadPreset) -> *mut Morph;
         pub fn dl_morph_parse(data: *const u8, len: usize) -> *mut Morph;
         pub fn dl_morph_free(morph: *mut Morph);
         pub fn dl_morph_config_parse(data: *const u8, len: usize) -> *mut MorphConfig;
@@ -4015,6 +4037,80 @@ impl Morph {
     }
 }
 
+/// A head preset (`.mop`, core's preset::PresetOf) as the appearance scene's editor changes it, then composed into the head
+/// it makes (core's preset::ComposeHead).
+pub struct HeadPreset(*mut ffi::HeadPreset);
+// The handle is owned and changed through `&mut self` alone.
+unsafe impl Send for HeadPreset {}
+
+impl Drop for HeadPreset {
+    fn drop(&mut self) {
+        unsafe { ffi::dl_head_preset_free(self.0) }
+    }
+}
+
+impl HeadPreset {
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
+        let raw = unsafe { ffi::dl_head_preset_parse(bytes.as_ptr(), bytes.len()) };
+        if raw.is_null() {
+            return Err(last_error());
+        }
+        Ok(Self(raw))
+    }
+
+    /// Its morph targets: each model's name, as written, and its weight.
+    pub fn models(&mut self) -> Vec<(String, f32)> {
+        (0..unsafe { ffi::dl_head_preset_model_count(self.0) })
+            .map(|at| {
+                let mut weight = 0.0f32;
+                let name = text(unsafe { ffi::dl_head_preset_model(self.0, at, &mut weight) });
+                (name, weight)
+            })
+            .collect()
+    }
+
+    /// A target's weight by its model's name (no case), replaced or added; one within 0.001 of 0 is left out.
+    pub fn set_model(&mut self, model: &str, weight: f32) {
+        if let Ok(m) = c_text(model) {
+            unsafe { ffi::dl_head_preset_set_model(self.0, m.as_ptr(), weight) };
+        }
+    }
+
+    /// A part's model by its slot (0 face, 1 eyes, 2 hair, 3 beard, 4 neck, 5 lashes; "" for none).
+    pub fn set_part(&mut self, slot: u32, model: &str) {
+        if let Ok(m) = c_text(model) {
+            unsafe { ffi::dl_head_preset_set_part(self.0, slot, m.as_ptr()) };
+        }
+    }
+
+    /// A tint file by its slot ("" for none).
+    pub fn set_tint(&mut self, slot: u32, tint: &str) {
+        if let Ok(t) = c_text(tint) {
+            unsafe { ffi::dl_head_preset_set_tint(self.0, slot, t.as_ptr()) };
+        }
+    }
+
+    /// A material value, a component of a node's parameter's vectors (`index / 4` the vector).
+    pub fn set_value(&mut self, node: &str, parameter: &str, index: i32, value: f32) {
+        if let (Ok(n), Ok(p)) = (c_text(node), c_text(parameter)) {
+            unsafe { ffi::dl_head_preset_set_value(self.0, n.as_ptr(), p.as_ptr(), index, value) };
+        }
+    }
+
+    /// A texture a node's material takes in place of its own.
+    pub fn set_texture(&mut self, node: &str, parameter: &str, texture: &str) {
+        if let (Ok(n), Ok(p), Ok(t)) = (c_text(node), c_text(parameter), c_text(texture)) {
+            unsafe { ffi::dl_head_preset_set_texture(self.0, n.as_ptr(), p.as_ptr(), t.as_ptr()) };
+        }
+    }
+
+    /// The head it makes, as [`Morph::compose`]'s.
+    pub fn compose(&self, index: &Index) -> Result<Morph> {
+        let _phase = profile::phase("core preset::ComposeHead");
+        Morph::of(unsafe { ffi::dl_head_preset_compose(index.0, self.0) })
+    }
+}
+
 /// What character creation's appearance scene offers, as `chargenmorphcfg.xml` lists it (core's
 /// preset::ReadMorphConfig): the head presets, hairs, beards, colours, tattoos and skins, whose counts are
 /// the appearance sliders' ranges.
@@ -4027,9 +4123,9 @@ pub struct MorphConfig {
 }
 
 impl MorphConfig {
-    /// The lists by race and gender (heads, hairs, beards) and the ones for all, as the engine numbers
-    /// them (DAOLib dev/CHARGEN.md, "chargenmorphcfg.xml as the engine reads it").
-    pub const BY_RACE: [&str; 3] = ["heads", "hairs", "beards"];
+    /// The lists by race and gender (heads, hairs, beards; "hair_cuts" each Hair choice's cut, "0" to "4") and the ones
+    /// for all, as the engine numbers them (DAOLib dev/CHARGEN.md, "chargenmorphcfg.xml as the engine reads it").
+    pub const BY_RACE: [&str; 4] = ["heads", "hairs", "hair_cuts", "beards"];
     pub const FOR_ALL: [&str; 11] = [
         "hair_colors",
         "skin_colors",

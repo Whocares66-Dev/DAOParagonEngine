@@ -84,16 +84,17 @@ pub fn assemble_look(install: &Index, look: &Look) -> Result<CharacterParts, Str
 }
 
 /// The hero's looks as the script world has them: its appearance (the race's, Chargen_SelectRace)
-/// and gender, the head the appearance scene offers first, its race and gender's first preset in
-/// chargenmorphcfg.xml (`<race><gender>_cps_p01.mop`, composed; DAOLib dev/CHARGEN.md), as the
-/// scene is not offered yet, and what it has equipped (each slot's item's template); none before a
+/// and gender, its head (the one character creation's sliders made, else a loaded save's, else its
+/// race and gender's first preset in chargenmorphcfg.xml, `<race><gender>_cps_p01.mop`, composed;
+/// DAOLib dev/CHARGEN.md), and what it has equipped (each slot's item's template); none before a
 /// race is chosen.
 pub fn hero_look(world: &paragon_script::World) -> Option<Look> {
     let hero = world.get(world.hero())?;
     (hero.appearance > 0).then(|| Look {
         appearance: hero.appearance,
         gender: hero.state.get("gender").copied().unwrap_or(1),
-        head_morph: embedded_morph()
+        head_morph: made_head()
+            .or_else(embedded_morph)
             .unwrap_or_else(|| hero_preset(hero.state.get("race").copied(), hero.state.get("gender").copied())),
         hair_color: 0,
         skin_tint: 0,
@@ -302,9 +303,30 @@ pub const EMBEDDED_MORPH_NAME: &str = "savegame_hero.mor";
 
 /// Keeps a morph file the save held for the hero, drawn as the game's morph resource of that name.
 pub fn embed_morph(bytes: Vec<u8>) {
+    make_head(None);
     if let Ok(mut m) = EMBEDDED_MORPH.lock() {
         *m = (!bytes.is_empty()).then(|| (EMBEDDED_MORPH_NAME.to_owned(), bytes));
     }
+}
+
+/// The head character creation's sliders made last (gui_appearance.rs), under its name: the engine's editor registers each
+/// head it makes as an in-memory morph resource `Head_Morph<n>`, n a running count (0x00802E60, DAOLib dev/CHARGEN.md), and
+/// the paperdoll's figure is given it by that name.
+static MADE_HEAD: std::sync::Mutex<Option<(String, Morph)>> = std::sync::Mutex::new(None);
+
+/// Keeps the head the sliders made, under a new name; none lets it go (a new game, a loaded save).
+pub fn make_head(morph: Option<Morph>) {
+    static COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    if let Ok(mut m) = MADE_HEAD.lock() {
+        *m = morph.map(|morph| {
+            let n = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            (format!("head_morph{n}"), morph)
+        });
+    }
+}
+
+fn made_head() -> Option<String> {
+    MADE_HEAD.lock().ok()?.as_ref().map(|(n, _)| n.clone())
 }
 
 /// The saved hero's embedded morph file, to be saved again; empty where there is none.
@@ -334,15 +356,24 @@ fn morph_bytes(install: &Index, name: &str) -> Result<Vec<u8>, daolib_sys::Error
 /// The head's morph: its parts' models (those the helmet leaves) and vertices.
 fn head_morph(install: &Index, resolved: &Resolved, parts: &mut CharacterParts) {
     if !resolved.head_morph.is_empty() {
-        // A head preset (.mop, the hero's) is composed into its morph (core's ComposeHead).
-        let preset = resolved.head_morph.to_ascii_lowercase().ends_with(".mop");
-        let read = morph_bytes(install, &resolved.head_morph).and_then(|b| {
-            if preset {
-                Morph::compose(install, &b)
-            } else {
-                Morph::parse(&b)
-            }
+        // The head character creation made, by its name; a head preset (.mop, the hero's) is composed into its morph
+        // (core's ComposeHead).
+        let made = MADE_HEAD.lock().ok().and_then(|m| {
+            m.as_ref()
+                .filter(|(n, _)| *n == resolved.head_morph)
+                .map(|(_, m)| m.clone())
         });
+        let preset = resolved.head_morph.to_ascii_lowercase().ends_with(".mop");
+        let read = match made {
+            Some(made) => Ok(made),
+            None => morph_bytes(install, &resolved.head_morph).and_then(|b| {
+                if preset {
+                    Morph::compose(install, &b)
+                } else {
+                    Morph::parse(&b)
+                }
+            }),
+        };
         match read {
             Ok(mut morph) => {
                 // What the helmet leaves, by the morph's part slots: 0 the face, 1 the eyes, 2 the
