@@ -33,11 +33,32 @@
 //! the route is drawn (DAOLib `dev/script_commands/arrays.md`, "A journey as the engine runs it"). The engine holds in step 7 of its
 //! area load (0x006C91A0..0x006C9238), before POSTLOADEXIT, polling the movie's `GetTravelling` and `GetAnimating` with the game
 //! paused: here the screen says so with `World::set_world_map_animating`, and the area's POSTLOADEXIT (39, 43) waits while it is
-//! set (`world_map_holds`, from `next_due_to`). `EVENT_TYPE_WORLDMAP_POSTTRANSITION` (103) has one raiser, 0x007008D0, called from
+//! set and the world map is the load's screen and up (`set_world_map_load_screen`; `world_map_holds`, from `next_due_to`). `EVENT_TYPE_WORLDMAP_POSTTRANSITION` (103) has one raiser, 0x007008D0, called from
 //! step 2 of the area-load machine (0x006C8EF0) on EVERY area load while `WorldMap` +0x100 is set (`world_map_area_load`): the
 //! PreTransition handler sets it (`travelling`) and only `WorldMapClosed` clears it. `WorldMapSwapMapsMessage` (`world_map_swap_maps`)
 //! swaps only when both maps are set. A pin's "activated once" flag is the save's field 16792. Not read: whether the movie's message
 //! reaches the engine in the same frame.
+//!
+//! **Leaving a random encounter** (read here in the GOG exe, 2026-10-23; DAOLib `dev/script_commands/arrays.md`, "Leaving a random
+//! encounter", d61f9ab): the encounter leg itself goes to the engine's own stored area and waypoint (+0xC8, +0xE4: state 1's
+//! pre-transition, `travel.area` and `travel.waypoint` here), and the leg after it to the scripts' (state 2's event 92). The
+//! encounter area's exit, reached by its collision and the transition popup (`Placeable_PromptAreaTransition`, not in combat or
+//! a screen) (`wmt_rand_encounter_exit`,
+//! `PLC_AT_DEST_AREA_TAG` "world_map", `PLC_AT_DEST_TAG` "rand") is the scripts' alone: `UT_DoAreaTransition` signals
+//! `EVENT_TYPE_TRANSITION_TO_WORLD_MAP` (1005) to the module, an ordinary script event (no engine code was found reading it, [I]), and
+//! `sp_module_travel` answers "rand" with `WorldMapCompleteRandomEncounter` (697, 0x00700A60): the travel state 2, notified, and
+//! `OpenPrimaryWorldMap` (0x006FFF40), whose `SetFullScreenGUIMessage` opens scene 0x10 unless the GUI status is 0. The movie,
+//! seeing the state change, draws the route before the encounter as travelled and sends the pre-transition, which in state 2
+//! raises `EVENT_TYPE_WORLDMAP_PRETRANSITION` (92); `sp_module_travel` then transitions to the area and waypoint it stored at
+//! `BEGIN_TRAVEL` (`WM_STORED_AREA`, `WM_STORED_WP`). The encounter area is left by that ordinary `DoAreaTransition`, under the
+//! world map as the load's screen (0x006C6060: scene up and +0xA8 non-zero). **Every take-down of the world map's scene closes
+//! it**: its `b` mask is 8 (0x0072ECE0 → `GUIScene` 0x00A55AC0, the mask at +0xA0), so `GUIWorldMap::Close` (0x0072EF40, slot 6, calling
+//! `GUIScene`'s Close 0x00A55910) takes the CloseScreen branch (GUI system slot 0x48) and the movie is finished
+//! (`FinishSceneFromGame`), whose `FinishScene` sends `WorldMapClosed`; that is so for a hide by message (0x0060FAF0), by the
+//! load mode's leave (0x006C5A00 closes its scene +0x14C) and by `GameModeGUI`'s leave popping every full-screen scene
+//! (0x007188C0 → GUI slot 0x40, 0x0060F240 → 0x0060F1E0 → `DragonAgeGUISystem::CloseScene` 0x00606650, which closes a scene
+//! that is up). So the travel's state and +0x100 never outlive the
+//! screen. The module hears 103 on each load made while travelling (above) and 75 at each close, delivered at once.
 //!
 //! **The route** the movie draws (read here in the GOG exe, 0x007C7720 and 0x007C70B0): `WorldMapStartTravelling` finds the
 //! shortest way along the map file's trails from the party's pin to the destination and splits it at the random encounter
@@ -162,8 +183,12 @@ pub struct WorldMap {
     /// is set every area load raises POSTTRANSITION (103).
     pub travelling: bool,
     /// The screen's movie is travelling its route (`GetTravelling`, asked by 0x0072EDC0): the area's load holds before its
-    /// POSTLOADEXIT while it is set (the engine's load step 7). Set and cleared by the screen; never set with no screen.
+    /// POSTLOADEXIT while it is set and the world map is the load's screen (`load_screen`). Set and cleared by the screen.
     pub animating: bool,
+    /// The world map is the area load's screen and is up: `GameModeLoading` +0x14C is 0x10 and `GUIWorldMap` +0xBC is set, the
+    /// two tests load step 7 makes before it asks the movie (0x006C91F2 and 0x006C9206). Told by the host's load screen each
+    /// frame; never kept in a save.
+    pub load_screen: bool,
 }
 
 impl Default for WorldMap {
@@ -184,6 +209,7 @@ impl Default for WorldMap {
             },
             travelling: false,
             animating: false,
+            load_screen: false,
         }
     }
 }
@@ -406,7 +432,15 @@ impl World {
     /// The area transition message's two arguments (`0x00700CA0`, see the head): the source's area-tag string and the destination's
     /// pin index. The module is sent `EVENT_TYPE_BEGIN_TRAVEL` (see the head); false where there is no primary map or no pin at the
     /// index, and then nothing is sent. No status is checked.
+    ///
+    /// Only `GameModeGUI` takes the message: its one handler, 0x007180E0, is registered for that mode alone (0x00718A60, the only
+    /// registration of the message's type 0x00C0859C), and the controller (0x00640080) offers a game message to the GUI system,
+    /// which has none for it, and then to the current mode (+0x74). In any other mode (no full-screen screen up: explore, combat,
+    /// a load, a cutscene) the message is dropped: no travel begins and nothing is set. False then.
     pub fn world_map_travel(&mut self, source_area: &str, index: usize) -> bool {
+        if self.interface.game_mode != crate::tutorials::GM_GUI {
+            return false;
+        }
         let wm = &self.interface.world_map;
         let Some(map) = wm.maps.get(&wm.primary) else {
             return false;
@@ -432,6 +466,8 @@ impl World {
             wm.maps.get(&dest.map).map_or(0, |m| m.kind),
         ];
         event.objects = vec![source.map_or(OBJECT_INVALID, |(id, _)| id)];
+        // +0xB8, `WorldMap.LastClickedPinIndex`: the movie sets it (`MapPinIcon.PinClicked`'s SetValue) just before it sends the
+        // message, and 0x007006F0 writes nothing into the WorldMap; the host's click carries the index, so it is set with it.
         self.interface.world_map.travel.destination = dest_id;
         let at = self.now;
         self.queue(Queued {
@@ -516,10 +552,20 @@ impl World {
         self.interface.world_map.animating = animating;
     }
 
-    /// Whether the area load holds this event: the area's POSTLOADEXIT (39, or 43 from a save) waits in step 7 while the world map's
-    /// movie animates.
+    /// Whether the world map is the area load's screen and is up (`GameModeLoading` +0x14C is 0x10, `GUIWorldMap` +0xBC set), as the
+    /// host's load screen says.
+    pub fn set_world_map_load_screen(&mut self, up: bool) {
+        self.interface.world_map.load_screen = up;
+    }
+
+    /// Whether the area load holds this event: the area's POSTLOADEXIT (39, or 43 from a save) waits in step 7 (0x006C91F2..
+    /// 0x006C9233) only while the load's screen is the world map (+0x14C == 0x10), its scene is up (`GUIWorldMap` +0xBC) and its
+    /// movie answers that it is travelling (0x0072EDC0; no movie found answers done). The movie's answer is asked at every poll,
+    /// never kept: here the last answer (`animating`) counts only while the first two hold, so a travel the screen never drew
+    /// (or a screen gone) holds no load.
     pub(crate) fn world_map_holds(&self, kind: i32) -> bool {
-        self.interface.world_map.animating && matches!(kind, 39 | 43)
+        let wm = &self.interface.world_map;
+        wm.load_screen && wm.animating && matches!(kind, 39 | 43)
     }
 
     /// Whether an area's load has come to its step 7 (0x006C91A0..0x006C9238), where the engine asks the movie and tells it the
@@ -825,6 +871,7 @@ mod tests {
     #[test]
     fn a_click_names_the_source_by_area_string_and_the_destination_by_index() {
         let (mut w, map, camp, lothering) = world();
+        w.interface.game_mode = crate::tutorials::GM_GUI;
         w.interface.world_map.primary = map;
         // The player's pin is not the source: the string names it (here the pin of the other area).
         w.interface.world_map.maps.get_mut(&map).unwrap().player = lothering;
@@ -851,6 +898,54 @@ mod tests {
         // An index past the end sends nothing.
         assert!(!w.world_map_travel("camp", 99));
         assert!(w.take_due_events_for_test().iter().all(|e| e.kind != BEGIN_TRAVEL));
+    }
+
+    #[test]
+    fn the_travel_message_is_dropped_outside_the_gui_mode() {
+        let (mut w, map, _, lothering) = world();
+        w.interface.world_map.primary = map;
+        let index = w.interface.world_map.maps[&map]
+            .pins
+            .iter()
+            .position(|p| *p == lothering)
+            .unwrap();
+        // Explore (no screen up): GameModeGUI alone has a handler; nothing begins, nothing is set.
+        w.interface.game_mode = 0;
+        assert!(!w.world_map_travel("camp", index));
+        assert!(w.take_due_events_for_test().iter().all(|e| e.kind != BEGIN_TRAVEL));
+        assert_eq!(w.interface.world_map.travel.destination, OBJECT_INVALID);
+        // A load (9): the same.
+        w.interface.game_mode = 9;
+        assert!(!w.world_map_travel("camp", index));
+        assert!(w.take_due_events_for_test().iter().all(|e| e.kind != BEGIN_TRAVEL));
+        w.interface.game_mode = crate::tutorials::GM_GUI;
+        assert!(w.world_map_travel("camp", index));
+        assert!(w.take_due_events_for_test().iter().any(|e| e.kind == BEGIN_TRAVEL));
+    }
+
+    #[test]
+    fn leaving_an_encounter_opens_the_map_to_travel_on() {
+        let (mut w, ..) = world();
+        // To the encounter: 696 with both strings, the pre-transition asks for the area; the load closes the screen.
+        let script = vec![
+            Op::Const(Value::Object(OBJECT_INVALID)),
+            Op::Const(Value::String("start".into())),
+            Op::Const(Value::String("ran270ar".into())),
+            Op::Action { command: 696, args: 3 },
+            Op::Retn,
+        ];
+        run(&mut w, script);
+        assert!(w.world_map_pre_transition());
+        w.world_map_closed(1);
+        w.take_due_events_for_test();
+        assert!(!w.interface.world_map.open && w.interface.world_map.travel.state == 0);
+        // The exit (sp_module_travel's answer to "rand"): state 2 and the map opened, the pre-transition then raises 92.
+        run(&mut w, vec![Op::Action { command: 697, args: 0 }, Op::Retn]);
+        assert_eq!(w.interface.world_map.travel.state, 2);
+        assert!(w.interface.world_map.open);
+        assert!(w.world_map_pre_transition());
+        assert!(w.interface.world_map.travelling);
+        assert!(w.take_due_events_for_test().iter().any(|e| e.kind == PRE_TRANSITION));
     }
 
     #[test]
@@ -945,14 +1040,23 @@ mod tests {
         }
         // No screen: nothing holds.
         assert!(!w.world_map_holds(39));
+        // The movie's last answer was "travelling", but the world map is not the load's screen (a travel no screen drew, or a
+        // screen gone): step 7 does not ask the movie, and nothing holds.
         w.set_world_map_animating(true);
+        assert!(!w.world_map_holds(39));
+        assert!(!w.world_map_holds(43));
+        // The world map the load's screen, up.
+        w.set_world_map_load_screen(true);
+        assert!(w.world_map_holds(39));
         assert!(!w.world_map_load_waits(), "PRELOADEXIT still to run");
         assert_eq!(w.next_due().map(|q| q.event.kind), Some(38), "PRELOADEXIT is not held");
         assert!(w.world_map_load_waits(), "step 7");
         assert!(w.next_due().is_none(), "POSTLOADEXIT waits");
         assert!(w.has_queued(39));
-        w.set_world_map_animating(false);
+        // The screen goes (the load's screen no longer the map): the load goes on whatever the last answer was.
+        w.set_world_map_load_screen(false);
         assert_eq!(w.next_due().map(|q| q.event.kind), Some(39));
+        assert!(w.interface.world_map.animating);
     }
 
     #[test]

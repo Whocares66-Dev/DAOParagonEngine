@@ -1876,6 +1876,12 @@ fn drive(
         out
     })
     .collect();
+    // A popped screen whose movie is not played has nothing to tell.
+    tree.0
+        .lock()
+        .unwrap()
+        .finishing
+        .retain(|s| names_have(&movie_names, s.movie()));
     for (i, movie) in movies.0.iter_mut().enumerate() {
         // A screen being closed is told so first (its `FinishScene`: a level-up sends its end there, an abort its refunds).
         {
@@ -1891,6 +1897,20 @@ fn drive(
                 } else if !names_have(&movie_names, top.movie()) {
                     // The screen's movie is not among those played: nothing to tell.
                     t.finished = true;
+                }
+            }
+        }
+        // A screen a mode's leave popped is told so as it goes (its `FinishScene`, as a hide by message tells it): the world
+        // map's sends `WorldMapClosed` there, which ends the travel (0x00700610).
+        {
+            let mut t = tree.0.lock().unwrap();
+            if let Some(at) = t.finishing.iter().position(|s| s.movie() == movie.name) {
+                let screen = t.finishing.remove(at);
+                if !screen_open(&movie.name, &t) {
+                    drop(t);
+                    if let Some(gui) = movie.gui.as_mut() {
+                        gui.invoke(screen.class(), "FinishScene", &[]);
+                    }
                 }
             }
         }
@@ -3119,7 +3139,24 @@ fn quit_asked(tree: Res<SharedTree>, mut exit: MessageWriter<AppExit>) {
 /// GameModeGUI's leave (0x007188C0) popping every full-screen screen (the GUI's slot 0x40), behind the mode's byte +0x95:
 /// the enter sets it (0x0071880C), and GameModeLoading clears it (0x006C60A8, in 0x006C6060) when the world map serves as
 /// the loading screen (loading kinds 4, 5 and 7), so a travel's map stays up (DAOLib dev/GUI.md, c9091d3).
+///
+/// Each is closed (0x0060F240 pops the stack top first, 0x0060F1E0 → the GUI's slot 14, `DragonAgeGUISystem::CloseScene`
+/// 0x00606650 → the scene's slot 6, Close): `GUIScene`'s Close (0x00A55910) drops a scene whose mask has no outro bit through
+/// `GUISystem::CloseScreen`, and so its movie is finished (`FinishSceneFromGame` → its `FinishScene`). The world map's
+/// Close is `GUIWorldMap::Close` (0x0072EF40), the base's and more; its mask is 8 (0x0072ECE0), and its
+/// `FinishScene` sends `WorldMapClosed`, which ends the travel (0x00700610). The screens are taken away here at once; each
+/// is told by its movie before the movie is dropped (`finishing`). A screen already being told (`closing`) is not told again.
 pub(crate) fn pop_full_screens(t: &mut Tree) {
+    let told = (t.closing && t.finished).then(|| t.top());
+    let popped: Vec<Screen> = t
+        .pushed
+        .iter()
+        .rev()
+        .copied()
+        .chain(std::iter::once(t.screen))
+        .filter(|s| *s != Screen::None && Some(*s) != told)
+        .collect();
+    t.finishing.extend(popped);
     t.pushed.clear();
     t.screen = Screen::None;
     t.closing = false;
@@ -3468,4 +3505,46 @@ pub fn probe(world: &mut World) -> Vec<(String, String, String)> {
             Some((m.name.clone(), gui.top_entity(true), gui.top_entity(false)))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mode_leave_pops_every_screen_and_tells_each_to_finish() {
+        let mut t = Tree {
+            front_end: 2,
+            screen: Screen::WorldMap,
+            pushed: vec![Screen::MainMenu],
+            ..Tree::default()
+        };
+        pop_full_screens(&mut t);
+        assert_eq!((t.screen, t.pushed.len()), (Screen::None, 0));
+        // The stack's top first, as 0x0060F240 pops it.
+        assert_eq!(t.finishing, [Screen::MainMenu, Screen::WorldMap]);
+    }
+
+    #[test]
+    fn a_screen_already_told_is_not_told_again() {
+        let mut t = Tree {
+            front_end: 2,
+            screen: Screen::WorldMap,
+            closing: true,
+            finished: true,
+            ..Tree::default()
+        };
+        pop_full_screens(&mut t);
+        assert!(t.finishing.is_empty());
+        // Being closed but not yet told: told by the pop.
+        let mut t = Tree {
+            front_end: 2,
+            screen: Screen::Store,
+            closing: true,
+            ..Tree::default()
+        };
+        pop_full_screens(&mut t);
+        assert_eq!(t.finishing, [Screen::Store]);
+        assert!(!t.closing);
+    }
 }

@@ -505,6 +505,9 @@ pub struct Tree {
     pub chains: HashMap<i32, Vec<ChainView>>,
     /// The screen has been told (`FinishScene`) and its messages are to be taken before it is gone.
     pub finished: bool,
+    /// Screens a mode's leave popped at once ([`crate::gui::pop_full_screens`]), each still to be told its `FinishScene` by its
+    /// movie before the movie is dropped, as every hide of a scene does (the scene's Close, `GUIScene` slot 6 0x00A55910 → `GUISystem::CloseScreen`).
+    pub finishing: Vec<Screen>,
     /// `GUIInventory.SetItemListFilter`: the category tab (0 all) and `Party.BackpackSort` (0 type, 1 name, 2 newest).
     pub category: i32,
     pub sort: i32,
