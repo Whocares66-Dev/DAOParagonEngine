@@ -11,6 +11,17 @@ use bevy::shader::ShaderRef;
 
 pub struct DaoMaterialPlugin;
 
+/// The game draws its blended passes in the groups of `dadefaultsub.sub.xml` (packages/core/data/subqueuefiles.erf; DAOLib
+/// dev/EFFECTS.md, "The draw order"): the sky dome (`SkyDome`, the clouds' draw among it), then after the opaque ones the
+/// water (`WaterPlanes`: "render water planes before everything else transparent"; a distortion water in
+/// `DistortionDiffuse_Water`, also ahead), and only then `TransparentGeometry`, the emitters and the transparent class
+/// sorted farthest first. Bevy sorts its one transparent phase by each mesh's view depth plus the material's bias, so the
+/// dome and the water are given biases past any depth a level has: a water plane's middle can lie behind the camera
+/// (the Fade's, 1000 m square, put it after the anvil's fire and over the flames, #212).
+pub const SKY_FIRST: f32 = -2.0e6;
+/// See [`SKY_FIRST`].
+pub const WATER_FIRST: f32 = -1.0e6;
+
 impl Plugin for DaoMaterialPlugin {
     fn build(&self, app: &mut App) {
         embedded_asset!(app, "shaders/dao_static.wesl");
@@ -534,6 +545,11 @@ impl Material for DaoClouds {
         AlphaMode::Blend
     }
 
+    /// The dome's draws are the `SkyDome` group's, before every other blended one ([`SKY_FIRST`]).
+    fn depth_bias(&self) -> f32 {
+        SKY_FIRST
+    }
+
     /// Clouds.sta: no culling, depth tested and not written. Its blend has no separate alpha
     /// (SEPARATEALPHABLENDENABLE 0 and the colour write mask 15 in elgara-agent's capture of the
     /// draw in Redcliffe), so the frame's alpha, which the bloom's mask reads where da_dof ran, is
@@ -613,6 +629,11 @@ impl Material for DaoWater {
     fn alpha_mode(&self) -> AlphaMode {
         AlphaMode::Blend
     }
+
+    /// `WaterPlanes`, before the transparent geometry and the emitters ([`WATER_FIRST`]).
+    fn depth_bias(&self) -> f32 {
+        WATER_FIRST
+    }
 }
 
 /// The uniform block of [`DaoFlowingWater`], laid out as `shaders/dao_flowing_water.wesl`'s.
@@ -668,6 +689,12 @@ impl Material for DaoFlowingWater {
 
     fn alpha_mode(&self) -> AlphaMode {
         AlphaMode::Blend
+    }
+
+    /// `WaterPlanes` or, with the distortion class, `DistortionDiffuse_Water`: either way before the transparent geometry
+    /// and the emitters ([`WATER_FIRST`]).
+    fn depth_bias(&self) -> f32 {
+        WATER_FIRST
     }
 }
 
