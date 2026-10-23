@@ -1,0 +1,299 @@
+//! Crafting (herbalism, poison-making, trap-making): the recipes the party knows, what the crafting screen lists of them,
+//! and making one, as the engine's `GUICrafting` and the party's `Inventory` do it. The host's screen (crafting.gfx, the
+//! full-screen GUI `Crafting`, scene 0x26) shows what is here and sends the movie's CraftItem to [`craft_item`].
+//!
+//! Read in the GOG exe (DAOrigins.exe 1.05) for this file:
+//!
+//! - ShowCraftingGUI(nCraftingSkillID) (`ScriptCommand::SHOWCRAFTINGGUI` 0x00663AB0): a skill of 0 does nothing; any other
+//!   sends ShowCraftingGUIMessage(skill), whose handler (`DragonAgeGUISystem::HandleMessage_ShowCraftingGUIMessage`
+//!   0x0060B300) sets scene 0x26's `Skill` (+0xC0) and, unless the scene is shown (+0xBC), opens the full-screen GUI
+//!   `Crafting` (DAOLib dev/script_commands/inventory.md). The skills' own script is skill_crafting.ncs (abi_base's
+//!   SpellScript of TRAP_MAKING, HERBALISM and POISON_MAKING).
+//! - The known recipes are the party `Inventory`'s list at +0x38 (saved as 16227, SAVE_WRITER.md). An item of base item
+//!   0x6C (108, a recipe) added to an `Inventory` is not placed: `Inventory::Add` (0x00740950, 0x00740A5E) hands its
+//!   ItemCraftingRecipeID (+0x670) to 0x007408B0, which appends the id unless the list has it (0x00768B80 the find), and
+//!   deletes the item. (That branch is not ported here: see the module's hand-back.)
+//! - The screen's list (`GUICrafting`'s show, 0x007276E0): nothing when the list is empty (0x00640330); else for each known
+//!   id in order, crafting_recipes (table 144, columns by their hashes: StrRef 0x406341BE, Label 0xB49CA166, Type
+//!   0x12A02374, Skill 0xE436D882, Ingredient1-4, Count1-4, ItemCreated 0x781EA8E1) gives a `Recipe` when ItemCreated
+//!   is not empty: ID, Type, Skill, Name (the StrRef's text, or for a StrRef of 0 the literal "?" at 0xAEC7B4 put before
+//!   the Label, `0x004C35F0`), ProductResRef (ItemCreated) and, from that template (0x007532E0), ProductName
+//!   (LocalizedName), ProductIcon (its Icon, else bitm_base's), ProductDescription and ProductAbilityID (AbilityID); one
+//!   `Ingredient` (0x007273C0, ctor 0x00725E70) per CountN above 0: its tag, Name and Icon from the template of that name,
+//!   Need the count. Then `CountIngredientsMessage` (0x007262D0): each ingredient's Have is the backpack's count of it,
+//!   and HaveAllIngredients is 1 unless some Have is below its Need.
+//! - The count (0x007615F0): over the party backpack's items (the `Inventory`'s +8; not its plot items), those whose tag
+//!   (+0xB8) equals the name (0x004C0DE0) add their stack (+0x5F0) where they stack (0x00753C60), else 1.
+//! - CraftItemMessage(recipe, character) (`GUICrafting::HandleMessage_CraftItemMessage` 0x00726430): nothing without the
+//!   party's `Inventory`; else the craft (0x0073FE00, below), then EVENT_TYPE_CRAFT_ITEM (102) with object 0 the character,
+//!   creator and target the module, delivered at once (`AIMaster::DeliverNow`), then the counts again (0x007262D0). The
+//!   handler checks no skill: the movie's Create button is enabled only while HaveAllIngredients holds and the selected
+//!   character has the recipe's Skill (Crafting.as, SelectedCharMeetsRequirements).
+//! - The craft (0x0073FE00, on the party's `Inventory`): nothing for a recipe not known (0x0073FD60); nothing if any
+//!   ingredient with a count above 0 is short (the count above); the product is made from ItemCreated (a new item,
+//!   vtable +0x1C4 the template load), nothing if it cannot be; then for each ingredient the first backpack item of its
+//!   tag (0x007613A0) is taken, again and again until the count is met: one that stacks loses min(left, its stack), one
+//!   that does not goes whole and counts 1 (the backpack's remove, slot +8); then the product is added to the backpack
+//!   (0x00761940).
+//!
+//! Inferred: the tag comparison's case (0x00414170 with 0, not read: compared without case here, as the scripts' tag
+//! functions are); that the backpack add of the product (0x00761940, the add with the global flag 8 set) merges onto a
+//! stack and raises INVENTORY_ADDED as a take does (`add_item` here).
+
+use crate::events::EventData;
+use crate::functions::Functions;
+use crate::game::Data;
+use crate::world::World;
+
+/// crafting_recipes (m2da_base's id, the movie's `_2DA.TABLE_CRAFTING_RECIPES`).
+pub const TABLE_RECIPES: i32 = 144;
+/// crafting_recipe_types, the screen's group headers.
+pub const TABLE_RECIPE_TYPES: i32 = 145;
+/// script.ldf's EVENT_TYPE_CRAFT_ITEM.
+pub const EVENT_CRAFT_ITEM: i32 = 102;
+/// bitm_base's row of a crafting recipe item.
+pub const BASE_ITEM_RECIPE: i32 = 108;
+
+/// A row of crafting_recipes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RecipeRow {
+    pub id: i32,
+    pub label: String,
+    pub strref: i32,
+    /// Its group on the screen, a row of crafting_recipe_types.
+    pub kind: i32,
+    /// The ability its maker needs: a rank of a crafting skill.
+    pub skill: i32,
+    /// Its ingredients with a count above 0, in column order: (tag, count).
+    pub ingredients: Vec<(String, i32)>,
+    /// ItemCreated: the product's template (".uti" kept as the table has it).
+    pub product: String,
+}
+
+/// Row `id` of crafting_recipes; none where the table has no such row.
+pub fn recipe_row(data: &dyn Data, id: i32) -> Option<RecipeRow> {
+    let int = |column: &str| data.m2da_int(TABLE_RECIPES, column, id, "");
+    let text = |column: &str| data.m2da_string(TABLE_RECIPES, column, id, "").unwrap_or_default();
+    let skill = int("Skill")?;
+    let ingredients = (1..=4)
+        .map(|n| (text(&format!("Ingredient{n}")), int(&format!("Count{n}")).unwrap_or(0)))
+        .filter(|(_, count)| *count > 0)
+        .collect();
+    Some(RecipeRow {
+        id,
+        label: text("Label"),
+        strref: int("StrRef").unwrap_or(0),
+        kind: int("Type").unwrap_or(0),
+        skill,
+        ingredients,
+        product: text("ItemCreated"),
+    })
+}
+
+/// The recipe's Name as the screen shows it: the StrRef's text, or "?" and the Label for a StrRef of 0.
+pub fn recipe_name(data: &dyn Data, row: &RecipeRow) -> String {
+    if row.strref != 0
+        && let Some(text) = data.string(row.strref)
+    {
+        return text;
+    }
+    format!("?{}", row.label)
+}
+
+/// The rows the screen lists: each known recipe's, in the order known, that has a product (0x007276E0).
+pub fn listed(data: &dyn Data, world: &World) -> Vec<RecipeRow> {
+    world
+        .recipes
+        .iter()
+        .filter_map(|&id| recipe_row(data, id))
+        .filter(|r| !r.product.is_empty())
+        .collect()
+}
+
+/// The party backpack's items (not its plot items), in order.
+fn backpack(world: &World) -> Vec<u32> {
+    world
+        .get(world.party())
+        .map(|p| p.inventory.clone())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|&i| world.get(i).and_then(|o| o.item.as_ref()).is_some_and(|d| !d.plot))
+        .collect()
+}
+
+impl Functions<'_> {
+    /// How many of a tag the party's backpack holds (0x007615F0): a stack's size where it stacks, else 1 each.
+    pub fn backpack_count(&self, tag: &str) -> i32 {
+        backpack(self.world)
+            .into_iter()
+            .filter(|&i| self.world.get(i).is_some_and(|o| o.tag.eq_ignore_ascii_case(tag)))
+            .map(|i| {
+                if self.stacks(i) {
+                    self.item(i).map_or(0, |d| d.stack)
+                } else {
+                    1
+                }
+            })
+            .sum()
+    }
+
+    /// The craft (0x0073FE00): the ingredients out of the party's backpack and the product into it. False where nothing
+    /// was made: a recipe not known or not in the table, an ingredient short, a product that cannot be made.
+    fn craft(&mut self, id: i32) -> bool {
+        if !self.world.recipes.contains(&id) {
+            return false;
+        }
+        let Some(row) = self.data.and_then(|d| recipe_row(d, id)) else {
+            return false;
+        };
+        if row
+            .ingredients
+            .iter()
+            .any(|(tag, need)| self.backpack_count(tag) < *need)
+        {
+            return false;
+        }
+        let Some(product) = self.make_item(&row.product) else {
+            return false;
+        };
+        for (tag, need) in &row.ingredients {
+            let mut left = *need;
+            while left > 0 {
+                let Some(item) = backpack(self.world)
+                    .into_iter()
+                    .find(|&i| self.world.get(i).is_some_and(|o| o.tag.eq_ignore_ascii_case(tag)))
+                else {
+                    break;
+                };
+                if self.stacks(item) {
+                    let n = left.min(self.item(item).map_or(0, |d| d.stack));
+                    left -= n;
+                    self.remove_item(item, n);
+                } else {
+                    left -= 1;
+                    self.remove_item(item, -1);
+                }
+            }
+        }
+        let party = self.world.party();
+        self.add_item(product, party, false);
+        true
+    }
+}
+
+/// The screen's CraftItem (`GUICrafting.CraftItem <recipe> <character>`, 0x00726430): the craft, then
+/// EVENT_TYPE_CRAFT_ITEM to the module with the character as object 0. Whether an item was made (the event is raised
+/// either way, as the handler raises it).
+pub fn craft_item(f: &mut Functions<'_>, recipe: i32, character: u32) -> bool {
+    if f.world.get(f.world.party()).is_none() {
+        return false;
+    }
+    let made = f.craft(recipe);
+    let module = f.world.module();
+    let mut e = EventData::new(EVENT_CRAFT_ITEM);
+    e.creator = module;
+    e.target = module;
+    e.objects = vec![character];
+    if let Err(error) = f.run_on_object(module, e) {
+        f.log.push(format!("CRAFT_ITEM {recipe}: {error}"));
+    }
+    made
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::items::ItemTemplate;
+    use crate::world::ObjectType;
+
+    /// Recipe 1 (herbalism 1): 1 elfroot and 2 flasks make a poultice; recipe 2 has no product. Elfroot and flasks stack
+    /// (base 30, StackSize 99); a trap trigger (base 31) does not.
+    struct Tables;
+
+    impl Data for Tables {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            if table == 6 {
+                return column
+                    .eq_ignore_ascii_case("StackSize")
+                    .then_some(if row == 30 { 99 } else { 1 });
+            }
+            if table != TABLE_RECIPES || !(1..=2).contains(&row) {
+                return None;
+            }
+            Some(match column {
+                "Skill" => 100061,
+                "Type" => 3,
+                "Count1" => 1,
+                "Count2" => 2,
+                "Count3" => i32::from(row == 1),
+                _ => 0,
+            })
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, table: i32, column: &str, row: i32, _: &str) -> Option<String> {
+            if table != TABLE_RECIPES || !(1..=2).contains(&row) {
+                return None;
+            }
+            Some(
+                match (column, row) {
+                    ("Label", _) => "Poultice",
+                    ("Ingredient1", _) => "elfroot",
+                    ("Ingredient2", _) => "flask",
+                    ("Ingredient3", _) => "trigger",
+                    ("ItemCreated", 1) => "poultice.uti",
+                    _ => "",
+                }
+                .into(),
+            )
+        }
+        fn item_template(&self, resref: &str) -> Option<ItemTemplate> {
+            let base = match resref {
+                "elfroot" | "flask" | "poultice" => 30,
+                "trigger" => 31,
+                _ => return None,
+            };
+            Some(ItemTemplate {
+                base_item: base,
+                stack: 1,
+                tag: resref.into(),
+                ability: -1,
+                ..Default::default()
+            })
+        }
+    }
+
+    fn give(f: &mut Functions<'_>, resref: &str, stack: i32) -> u32 {
+        let item = f.make_item(resref).unwrap();
+        f.item_mut(item).unwrap().stack = stack;
+        let party = f.world.party();
+        f.put_in(party, item);
+        item
+    }
+
+    #[test]
+    fn a_recipe_takes_its_ingredients_and_gives_its_product() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let hero = world.add(ObjectType::Creature, "hero", "hero", area, [0.0; 3]);
+        world.recipes = vec![1, 2];
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&Tables);
+        give(&mut f, "elfroot", 3);
+        give(&mut f, "flask", 1);
+        give(&mut f, "flask", 1);
+        give(&mut f, "trigger", 1);
+        let listed = listed(&Tables, f.world);
+        assert_eq!(listed.len(), 1, "recipe 2 has no product");
+        assert_eq!(recipe_name(&Tables, &listed[0]), "?Poultice");
+        assert_eq!(f.backpack_count("FLASK"), 2);
+        assert!(craft_item(&mut f, 1, hero));
+        assert!(!craft_item(&mut f, 1, hero), "the flasks and the trigger are used up");
+        assert!(!craft_item(&mut f, 7, hero), "not known");
+        assert_eq!(f.backpack_count("elfroot"), 2);
+        assert_eq!(f.backpack_count("flask"), 0);
+        assert_eq!(f.backpack_count("trigger"), 0);
+        assert_eq!(f.backpack_count("poultice"), 1);
+    }
+}

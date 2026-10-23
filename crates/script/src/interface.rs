@@ -133,6 +133,9 @@ pub struct Interface {
     pub sounds: Vec<SoundRequest>,
     /// The store OpenStore last opened, for the host's store GUI (the full-screen GUI `Store`).
     pub store: Option<u32>,
+    /// The crafting skill ShowCraftingGUI asked the crafting screen for (the scene's `Skill`, +0xC0), until the host
+    /// opens it (crafting.rs).
+    pub crafting: Option<i32>,
     /// The container OpenInventory last opened, for the host's loot panel (the inventory movie's container view); the host
     /// closes it (the panel's Close).
     pub open_container: Option<u32>,
@@ -231,6 +234,7 @@ impl Default for Interface {
             paused: false,
             sounds: Vec::new(),
             store: None,
+            crafting: None,
             open_container: None,
             party_picker_area: "char_stage".into(),
             party_picker_table: "partypicker".into(),
@@ -947,6 +951,16 @@ impl Functions<'_> {
                 self.world.set_game_mode(10, false);
             }
             self.log.push(format!("gui: movie {name}"));
+            return Ok(());
+        }
+        if command == 355 {
+            // ShowCraftingGUI(nCraftingSkillID) (0x00663AB0, crafting.rs): a skill of 0 does nothing; any other is the
+            // crafting scene's Skill, and the screen is opened unless it is up already (the host's).
+            let skill = m.pop_int()?;
+            if skill != 0 {
+                self.world.interface.crafting = Some(skill);
+            }
+            self.log.push(format!("gui: crafting {skill}"));
             return Ok(());
         }
         if command == 779 {

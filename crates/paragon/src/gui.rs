@@ -180,6 +180,7 @@ impl Plugin for GuiPlugin {
                     crate::gui_popup::show,
                     crate::gui_store::open,
                     crate::gui_chanters::open,
+                    crate::gui_crafting::open,
                     crate::gui_party::open,
                     crate::gui_party::keys,
                     crate::gui_party::hold,
@@ -416,6 +417,7 @@ fn screen_open(name: &str, tree: &Tree) -> bool {
         "partypicker" => tree.front_end == 2 && tree.screen == Screen::PartyPicker,
         "chanters" => tree.front_end == 2 && tree.screen == Screen::Chanters,
         "tactics" => tree.front_end == 2 && tree.screen == Screen::Tactics,
+        "crafting" => tree.front_end == 2 && tree.screen == Screen::Crafting,
         // Pushed over the start menu by the pregame mode's enter or the menu's Credits (gui_credits.rs).
         "credits" => tree.front_end == 0 && tree.up(Screen::Credits),
         // GameModeDead's scene, up while the mode lasts.
@@ -507,6 +509,7 @@ fn scenes_up(tree: &Tree) -> Vec<(i32, bool)> {
         Screen::SaveLoad => 21,
         Screen::Chanters => 22,
         Screen::Tactics => 23,
+        Screen::Crafting => 38,
         Screen::Credits => crate::gui_credits::CREDITS_SCENE,
         Screen::PartyPicker => 27,
         Screen::Store => 32,
@@ -1454,6 +1457,17 @@ impl Host for Hook {
                 }
                 Some(ExternalValue::String(out).into())
             }
+            // "<ability>": whether abi_base has the row (the crafting screen hides its runes' tab without Awakening's
+            // RUNECRAFTING, 410000). Inferred: the engine's handler is not read; a row of the merged table is taken as
+            // the ability existing.
+            "AbilityExists" => Some(
+                ExternalValue::Bool(
+                    args.trim()
+                        .parse::<i32>()
+                        .is_ok_and(|id| self.install.worksheet_cell(1, id, "Label").is_ok()),
+                )
+                .into(),
+            ),
             "HasAbility" => {
                 let n: Vec<i64> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();
                 let [creature, ability] = n.as_slice() else { return None };
@@ -1556,6 +1570,7 @@ impl Host for Hook {
             "SendMessage" => {
                 info!("gui {}: SendMessage {args}", self.movie);
                 crate::gui_chanters::accepted_now(&mut self.tree.lock().unwrap(), args);
+                crate::gui_crafting::crafted_now(&mut self.tree.lock().unwrap(), args);
                 // The tactics screen's own messages, taken as they are sent: the movie reads the rows straight after.
                 self.tactics.make(&self.install);
                 if crate::gui_tactics::hook_message(
@@ -1704,6 +1719,7 @@ fn screen_of(movie: &str) -> Screen {
         Screen::PartyPicker,
         Screen::Chanters,
         Screen::Tactics,
+        Screen::Crafting,
         Screen::Credits,
     ]
     .into_iter()
@@ -2075,7 +2091,7 @@ fn drive(
         // scene: here the book's movie is loaded into the inventory's own, under everything, so the blend finds it.
         if matches!(
             movie.name.as_str(),
-            "inventory" | "characterrecord" | "levelup" | "journal" | "map" | "worldmap" | "store"
+            "inventory" | "characterrecord" | "levelup" | "journal" | "map" | "worldmap" | "store" | "crafting"
         ) {
             if movie.book.is_none() {
                 movie.book = Some(movie.elapsed);
@@ -3042,6 +3058,7 @@ pub(crate) fn pop_full_screens(t: &mut Tree) {
     t.finished = false;
     t.store = None;
     t.chanters = None;
+    t.crafting = None;
 }
 
 /// A full-screen screen up runs GameModeGUI (3, #202): its coming enters the mode (`World::enter_gui_mode`, 0x007187D0,
@@ -3191,6 +3208,9 @@ fn actions(
             continue;
         }
         if crate::gui_tactics::message(&message, &tree, &mut world, &install.0, &mut cache, &talks) {
+            continue;
+        }
+        if crate::gui_crafting::message(&message, &tree, &mut world, &install.0, &mut cache, &talks) {
             continue;
         }
         if crate::gui_death::message(&message, &mut world) {

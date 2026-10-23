@@ -1351,7 +1351,7 @@ impl Functions<'_> {
     /// copy, as for a whole item, the common "taking" of inventory.md) and destroyed; any other n (-1, 0, -2, its stack or
     /// more) takes the whole item, which leaves its holder (INVENTORY_REMOVED queued) and is destroyed. Nothing for an
     /// item being destroyed. Answers how many were removed.
-    fn remove_item(&mut self, item: u32, n: i32) -> i32 {
+    pub(crate) fn remove_item(&mut self, item: u32, n: i32) -> i32 {
         let Some(stack) = self.item(item).map(|i| i.stack) else {
             return 0;
         };

@@ -484,7 +484,7 @@ pub(crate) fn area_of(world: &World, area: u32, outlines: &dyn Fn(u32) -> Vec<f3
 
 /// The game as it is, written as a save: the area the party is in from the script world, every other area the
 /// save tree holds (those left, those of the save loaded) as the tree has it. `base` is the save it was loaded
-/// from, whose recipes are copied (not yet in the script world).
+/// from.
 pub fn capture(
     world: &World,
     base: Option<&Save>,
@@ -622,7 +622,7 @@ pub fn capture(
             .copied()
             .unwrap_or(0),
         max_items: world.max_slots(hero),
-        recipes: base.map(|b| b.party.recipes.clone()).unwrap_or_default(),
+        recipes: world.recipes.clone(),
         selected: paragon_script::selection(world).first().copied().unwrap_or(hero),
         leader: paragon_script::leader(world),
         approval: approvals.iter().map(|r| (r.0, r.1)).collect(),

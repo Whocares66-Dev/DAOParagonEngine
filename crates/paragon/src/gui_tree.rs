@@ -70,6 +70,8 @@ pub enum Screen {
     Chanters,
     /// The tactics screen (scene 0x17, the book's), the navbar's and the key's (gui_tactics.rs).
     Tactics,
+    /// The crafting screen (scene 0x26), which ShowCraftingGUI opens (gui_crafting.rs).
+    Crafting,
     /// The credits (scene 62, 0x3E), over the start menu (gui_credits.rs).
     Credits,
 }
@@ -92,6 +94,7 @@ impl Screen {
             "PartyPicker" => Self::PartyPicker,
             "Chanters" => Self::Chanters,
             "Tactics" => Self::Tactics,
+            "Crafting" => Self::Crafting,
             "Credits" => Self::Credits,
             _ => return None,
         })
@@ -114,6 +117,7 @@ impl Screen {
             Self::PartyPicker => "partypicker",
             Self::Chanters => "chanters",
             Self::Tactics => "tactics",
+            Self::Crafting => "crafting",
             Self::Credits => "credits",
         }
     }
@@ -135,6 +139,7 @@ impl Screen {
             Self::PartyPicker => "PartyPicker",
             Self::Chanters => "Chanters",
             Self::Tactics => "Tactics",
+            Self::Crafting => "Crafting",
             Self::Credits => "Credits",
         }
     }
@@ -151,6 +156,7 @@ impl Screen {
                 | Self::WorldMap
                 | Self::Store
                 | Self::Tactics
+                | Self::Crafting
         )
     }
 }
@@ -495,6 +501,8 @@ pub struct Tree {
     pub picker_status: i32,
     /// The Chanter's board while its screen is up (`Journal.ChanterBoard`), the world's as ShowChantersGUI built it.
     pub chanters: Option<paragon_script::ChanterBoard>,
+    /// The crafting screen's `GUICrafting` while it is up (gui_crafting.rs).
+    pub crafting: Option<crate::gui_crafting::CraftingView>,
     /// The death screen's hint (`GUIDeath.DeathHint`) and the party's CapturedOnDeath.
     pub death_hint: String,
     pub captured: bool,
@@ -768,6 +776,7 @@ impl Tree {
             },
             // An empty hint is the engine's value, which the movie ignores; its own `SetText("")` leaves Ruffle's field showing
             // "null", so a blank is given instead (the movie then writes it over, and fades it in, as it does a hint).
+            "GUICrafting" => crate::gui_crafting::get(self.crafting.as_ref()?, rest),
             "Journal" if rest.first() == Some(&"ChanterBoard") => {
                 crate::gui_chanters::get(self.chanters.as_ref()?, &rest[1..])
             }
@@ -1316,6 +1325,9 @@ impl Tree {
         if let Some(n) =
             crate::gui_tactics::count(self.members.get(self.selected).and_then(|m| m.tactics.as_ref()), path)
         {
+            return n;
+        }
+        if let Some(n) = crate::gui_crafting::count(self.crafting.as_ref(), path) {
             return n;
         }
         if let Some(n) = crate::gui_appearance::count(&self.appearance, path) {

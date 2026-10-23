@@ -647,6 +647,8 @@ pub fn world_from_save(game: &std::path::Path, install: &daolib_sys::Index, save
                 p.state.insert("max_inventory", save.party.max_items);
             }
         }
+        // The recipes the party knows (the Inventory's +0x38, read by Inventory::Load 0x00740790 with the backpack).
+        f.world.recipes.clone_from(&save.party.recipes);
         for item in save.party.backpack.iter().chain(&save.party.plot_items) {
             paragon_script::restore_item(f, party, &item_of(item), Holding::Pack);
         }

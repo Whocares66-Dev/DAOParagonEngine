@@ -19,6 +19,7 @@ mod chains;
 pub mod chanters;
 mod combat;
 mod commands;
+pub mod crafting;
 mod creature;
 mod decay;
 mod decode;

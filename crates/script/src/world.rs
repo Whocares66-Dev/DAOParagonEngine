@@ -327,6 +327,9 @@ pub struct World {
     pub journal: Journal,
     /// The Chanter's board ShowChantersGUI built, for the screen (chanters.rs); none until then and after it is cleared.
     pub chanter_board: Option<crate::chanters::ChanterBoard>,
+    /// The recipes the party knows (its `Inventory`+0x38, saved as SavegameCraftingRecipeList 16227), in the order learnt
+    /// (crafting.rs).
+    pub recipes: Vec<i32>,
     /// Who the player controls and who follows outside the party (party.rs).
     pub party_state: crate::party::PartyData,
     /// The party's tracking as `0x00631F30` last stored it (party +0x414..0x430; perception.rs).
@@ -427,6 +430,7 @@ impl Default for World {
             plot_actions: Default::default(),
             journal: Default::default(),
             chanter_board: None,
+            recipes: Vec::new(),
             party_state: Default::default(),
             survival: Default::default(),
             survival_tables: None,

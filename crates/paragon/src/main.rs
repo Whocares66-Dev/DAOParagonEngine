@@ -44,6 +44,8 @@ mod gui_approval;
 #[cfg(feature = "gui")]
 mod gui_chanters;
 #[cfg(feature = "gui")]
+mod gui_crafting;
+#[cfg(feature = "gui")]
 mod gui_credits;
 #[cfg(feature = "gui")]
 mod gui_death;
@@ -480,6 +482,7 @@ fn main() -> AppExit {
                     "partypicker",
                     "chanters",
                     "tactics",
+                    "crafting",
                     "popuplayer",
                 ]
                 .map(str::to_owned)
