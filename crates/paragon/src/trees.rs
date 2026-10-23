@@ -623,8 +623,9 @@ impl TreeLevels {
         };
         // 0x00530C20 and 0x0052DE10: a level past the last is the last, one below 0 is not drawn.
         let level = usize::try_from(level).ok()?.min(meshes.len().checked_sub(1)?);
-        // The alpha reference as the renderer is given it, a byte (alpha / 255 × 255, rounded).
-        Some((meshes[level].as_ref()?, alpha.round() / 255.0))
+        // The alpha reference as the renderer is given it, a byte: alpha / 255 × 255 (0xAF6EA8) truncated, the x87 control
+        // word set to truncate there (DAOLib dev/TREES.md, 875fa34), so 126.5 is 126.
+        Some((meshes[level].as_ref()?, alpha.trunc() / 255.0))
     }
 }
 
