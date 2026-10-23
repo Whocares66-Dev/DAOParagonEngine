@@ -60,12 +60,15 @@ fn animation_of(install: &daolib_sys::Index, controller: &str, from: i32, to: i3
     (id > 0).then_some(id)
 }
 
-/// A placeable's clip for an animation, as Bevy's against its nodes' rest.
+/// A placeable's clip for an animation, as Bevy's against its nodes' rest; with `sounds`, its PlaceableSound events (a
+/// transition's: the state's idle loops, and a door's `open` idle names ClosedToOpened at 0 s as its `closetoopen` does, so
+/// only the change sounds; inferred).
 fn clip_of(
     install: &daolib_sys::Index,
     tree: &str,
     animation: i32,
     rest: &HashMap<String, Vec3>,
+    sounds: bool,
 ) -> Option<AnimationClip> {
     let tree = if tree.ends_with(".anb") {
         tree.to_owned()
@@ -74,7 +77,11 @@ fn clip_of(
     };
     let file = install.anim_clip_in_tree(&tree, animation)?;
     let clip = crate::anim::read_clip(install, &file).ok()?;
-    Some(crate::anim::bevy_clip(&clip, rest).0)
+    let mut made = crate::anim::bevy_clip(&clip, rest).0;
+    if sounds {
+        crate::creature_sound::add_placeable_events(install, &file, &mut made);
+    }
+    Some(made)
 }
 
 /// Each drawn placeable shown in its state: the state's idle at once when drawn, the transition then
@@ -121,18 +128,18 @@ fn placeable_looks(
         };
         let before = o.state.get(paragon_script::PLACEABLE_STATE_BEFORE).copied();
         let mut graph = AnimationGraph::new();
-        let mut add = |animation: Option<i32>| {
+        let mut add = |animation: Option<i32>, sounds: bool| {
             animation
-                .and_then(|a| clip_of(&install.0, &tree, a, &rest.0))
+                .and_then(|a| clip_of(&install.0, &tree, a, &rest.0, sounds))
                 .map(|clip| graph.add_clip(clips.add(clip), 1.0, graph.root))
         };
-        let idle = add(animation_of(&install.0, &controller, state, state));
+        let idle = add(animation_of(&install.0, &controller, state, state), false);
         // A change seen (not the first look, which shows the state's idle at once): the transition
         // from the state it left.
         let first = !seen || before.is_none();
         let transition = before
             .filter(|b| *b != state)
-            .and_then(|b| add(animation_of(&install.0, &controller, b, state)));
+            .and_then(|b| add(animation_of(&install.0, &controller, b, state), true));
         let mut player = AnimationPlayer::default();
         match (transition, idle) {
             (Some(t), _) if !first => _ = player.play(t),

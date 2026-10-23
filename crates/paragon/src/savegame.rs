@@ -779,6 +779,7 @@ pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea) {
             floats: Vec::new(),
             texts: Vec::new(),
             team: None,
+            weapons_drawn: false,
             state: 0,
             useable: true,
             rooms: (-1, -1),
@@ -803,6 +804,7 @@ pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea) {
             floats: Vec::new(),
             texts: Vec::new(),
             team: None,
+            weapons_drawn: false,
             state: p.state.max(0),
             useable: p.useable,
             // The area file's placeable of the template nearest it (a save keeps no RoomIDs).
@@ -848,6 +850,7 @@ pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea) {
                     floats: Vec::new(),
                     texts: Vec::new(),
                     team: None,
+                    weapons_drawn: false,
                     state: 0,
                     useable: true,
                     rooms: (-1, -1),

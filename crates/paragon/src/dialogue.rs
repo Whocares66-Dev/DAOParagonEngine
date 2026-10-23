@@ -671,6 +671,7 @@ fn start(
     mut dialogue: ResMut<Dialogue>,
     barks: Query<(Entity, &Bark)>,
     mut open_at: ResMut<OpenAt>,
+    mut rows: MessageWriter<crate::scripting::PlayRow>,
     mut waiting: Local<std::collections::VecDeque<StartConversation>>,
 ) {
     // The game-mode queue (0x00641220 inserts at the front, 0x00640C60 takes the back): first in, first out, and a
@@ -782,6 +783,7 @@ fn start(
             spoken(run.world, &mut once, bark_line, &opening);
         }
         info!("bark {file} by {}", s.tag);
+        bark_gesture(&mut rows, speaker, &opening);
         let voice = near_hero(run.world, speaker)
             .then(|| voice_of(&voices, run.world, &conversation, &opening))
             .flatten();
@@ -1017,11 +1019,17 @@ fn voice_line(
     mut dialogue: ResMut<Dialogue>,
     mut speak: MessageWriter<Speak>,
     mut hush: MessageWriter<Hush>,
+    mut rows: MessageWriter<crate::scripting::PlayRow>,
     mut was_playing: Local<bool>,
+    mut revert: Local<Option<u32>>,
 ) {
     let Some(playing) = dialogue.0.as_mut() else {
         if std::mem::take(&mut *was_playing) {
             hush.write(Hush(VoiceSlot::Conversation));
+        }
+        // The conversation's last reply taken (inferred: that its end goes through the reply taken, 0x0068D8F0).
+        if let Some(object) = revert.take() {
+            rows.write(crate::scripting::PlayRow { object, row: 1 });
         }
         return;
     };
@@ -1030,6 +1038,24 @@ fn voice_line(
         return;
     }
     playing.voiced = Some(playing.line);
+    // The body's gestures (crate::scripting::PlayRow): the reply taken after a line with no cut marked RevertAnim puts its
+    // speaker back in its pause (0x0068D8F0, at 0x0068D98C), then a line with no cut plays its Animation on its speaker
+    // (ShowLine 0x0068E250, at 0x0068E973). A line's cut has its own actions.
+    if let Some(object) = revert.take() {
+        rows.write(crate::scripting::PlayRow { object, row: 1 });
+    }
+    if let Some(l) = line(&playing.conversation, playing.line).filter(|l| !l.cutscene) {
+        let speaker = speaker_of(&world, playing.owner, l);
+        if let Some(row) = l.animation {
+            rows.write(crate::scripting::PlayRow {
+                object: speaker,
+                row: row as i32,
+            });
+        }
+        if l.revert_animation {
+            *revert = Some(speaker);
+        }
+    }
     let voice =
         line(&playing.conversation, playing.line).and_then(|l| voice_of(&voices, &world, &playing.conversation, l));
     let now = time.elapsed_secs();
@@ -1111,6 +1137,19 @@ fn show(
     }
 }
 
+/// A bark's line plays its Animation on its speaker as a conversation's does (the ambient manager's line, 0x006FE4A0: the
+/// speaker's slot 44 with speed 1.0 and blend -2.0), whether or not the hero is near. Its RevertAnim, kept at +0x24, puts
+/// the speaker back in its pause the same way when the line's timer runs out, before the bark goes on (the manager's
+/// update, 0x006FF570, then Conversation::Advance).
+fn bark_gesture(rows: &mut MessageWriter<crate::scripting::PlayRow>, speaker: u32, l: &ConversationLine) {
+    if let Some(row) = l.animation {
+        rows.write(crate::scripting::PlayRow {
+            object: speaker,
+            row: row as i32,
+        });
+    }
+}
+
 /// A bark's line at its end: the first player child that holds taken by itself, answered by its
 /// first NPC child that holds, while that is ambient; else the bark ends.
 fn bark_on(
@@ -1123,6 +1162,7 @@ fn bark_on(
     voices: Res<Voices>,
     mut speak: MessageWriter<Speak>,
     mut barks: Query<(Entity, &mut Bark, &mut Text)>,
+    mut rows: MessageWriter<crate::scripting::PlayRow>,
 ) {
     let now = time.elapsed_secs();
     for (entity, mut bark, mut text) in &mut barks {
@@ -1137,6 +1177,12 @@ fn bark_on(
             talks: &talks,
             owner,
         };
+        if line(&bark.conversation, bark.line).is_some_and(|l| l.revert_animation) {
+            rows.write(crate::scripting::PlayRow {
+                object: bark.speaker,
+                row: 1,
+            });
+        }
         let children = line(&bark.conversation, bark.line)
             .map(|l| l.children.clone())
             .unwrap_or_default();
@@ -1171,6 +1217,7 @@ fn bark_on(
                     });
                 }
                 text.0 = talks.text(l.text);
+                bark_gesture(&mut rows, bark.speaker, &l);
             }
             None => {
                 commands.entity(entity).despawn();

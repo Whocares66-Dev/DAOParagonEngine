@@ -518,6 +518,9 @@ pub struct Performer {
     pose: Option<Pose>,
     /// A synchronized death it takes: its React clip playing, held from its commands until it ends.
     hold: Option<Hold>,
+    /// A one-shot row played on it outside its commands (`PlayRow`, a conversation line's gesture): when it ends, its node,
+    /// and the row its TransitionTo goes on to (`play_rows`).
+    gesture: Option<(f32, AnimationNodeIndex, i32)>,
 }
 
 /// A deathblow under way, on the attacker (CommandDeathBlow, sub-action 0x007A7290: lib-agent-2, anim2hit 1).
@@ -1448,6 +1451,100 @@ fn appear_clips(
     }
 }
 
+/// A row of the animation tables played on a creature outside its commands, through its slot 44 (0x006AA7E0, then
+/// 0x0069B3D0) as a conversation's line with no cut asks it: ShowLine (0x0068E250, at 0x0068E973) plays the line's
+/// ConversationLineAnimation at speed 1.0 with the blend code -2.0, a fade over a fifth of the clip's length, and the reply
+/// taken after a line marked RevertAnim (0x0068D8F0, at 0x0068D98C) plays row 1, the pause, the same way (lib-agent-2,
+/// DAOLib dev/ANIMATION.md, "Conversation gestures on a line with no cut"). No command is queued: nothing ends it but
+/// the next clip. The same clip again does nothing.
+#[derive(Message, Clone, Copy, Debug)]
+pub struct PlayRow {
+    pub object: u32,
+    pub row: i32,
+}
+
+/// The animation tables' Type of a one-shot row (anim_base: the gestures 808 to 814, 823 to 843; the talk loops are 5).
+const ROW_TYPE_ONE_SHOT: i32 = 4;
+
+/// The rows asked by `PlayRow` played, and a one-shot of them, done, handed to its TransitionTo as the animation set's Done
+/// does (0x00696C50, at 3.0: `TRANSITION_BLEND`): a gesture back to the pause, an enter clip on to its loop (800 to 802).
+/// A row of Type 4 is a one-shot, any other loops (inferred from the rows: the talk loops are 5, and the trees' nodes'
+/// Flags agree, lib-agent-2).
+#[allow(clippy::type_complexity)]
+fn play_rows(
+    install: Res<crate::level::Install>,
+    world: Res<ScriptWorld>,
+    mut asked: MessageReader<PlayRow>,
+    mut graphs: ResMut<Assets<AnimationGraph>>,
+    mut clip_assets: ResMut<Assets<AnimationClip>>,
+    mut creatures: Query<(
+        &ScriptObject,
+        &mut Performer,
+        &mut AnimationPlayer,
+        &mut AnimationTransitions,
+        &AnimationGraphHandle,
+        &crate::level::ClipRest,
+        &crate::level::ClipTree,
+    )>,
+) {
+    use paragon_script::Data;
+    let asked: Vec<PlayRow> = asked.read().copied().collect();
+    let now = creature_clock(&world);
+    let data = InstallData::new(&install.0, None);
+    for (object, mut performer, mut player, mut transitions, graph, rest, tree) in &mut creatures {
+        let (row, blend) = match asked.iter().rev().find(|a| a.object == object.0) {
+            Some(a) => (a.row, None),
+            None => match performer.gesture {
+                Some((end, node, next)) if now >= end => {
+                    performer.gesture = None;
+                    if transitions.get_main_animation() != Some(node) || world.0.creature_dead(object.0) {
+                        continue;
+                    }
+                    (next, Some(TRANSITION_BLEND))
+                }
+                _ => continue,
+            },
+        };
+        let (node, length) = if row == 1 {
+            let length = install
+                .0
+                .anim_clip(tree.appearance, tree.gender, 1)
+                .and_then(|f| crate::anim::read_clip(&install.0, &f).ok())
+                .map_or(0.0, |c| c.length);
+            (performer.pause, length)
+        } else {
+            match load_row(
+                &install.0,
+                &mut graphs,
+                &mut clip_assets,
+                graph,
+                rest,
+                tree,
+                &mut performer,
+                row,
+            ) {
+                Some(found) => found,
+                None => continue,
+            }
+        };
+        if transitions.get_main_animation() == Some(node) {
+            continue;
+        }
+        let blend = blend.unwrap_or(Duration::from_secs_f32(0.2 * length));
+        let one_shot = row != 1 && data.m2da_int(TABLE_ANIMATIONS, "Type", row, "") == Some(ROW_TYPE_ONE_SHOT);
+        let playing = transitions.play(&mut player, node, blend);
+        if one_shot {
+            let next = data.m2da_int(TABLE_ANIMATIONS, "TransitionTo", row, "").unwrap_or(1);
+            performer.gesture = Some((now + length, node, if next > 0 { next } else { 1 }));
+        } else {
+            playing.repeat();
+            performer.gesture = None;
+        }
+        performer.stopping = None;
+        debug!("object {} plays row {row} ({length:.2} s)", object.0);
+    }
+}
+
 /// The pause's twitches, anim_base rows 640 to 644 (pausetwitch_v1 to v5): one-shot clips the engine
 /// picks among at random, not the trees.
 pub const TWITCHES: [i32; 5] = [640, 641, 642, 643, 644];
@@ -1457,8 +1554,13 @@ pub const TWITCHES: [i32; 5] = [640, 641, 642, 643, 644];
 /// one of the twitches, row 640 + rand() % 5, when a countdown ends (a party member's 12 s and up to
 /// 6 s more, others' 10 s and up to half again), and the pause comes back over the last 0.4 s of the
 /// clip. Not yet: a hostile's 6 s.
+///
+/// The same countdown's end first brings the weapons back to the creature's WeaponsDrawn, the area instance's (0x006A8580(0,
+/// 0), read 2026-10-23 in Ghidra): drawn otherwise, a Sheathing is queued at the back, a draw (int 0 = 1) where WeaponsDrawn says so,
+/// else the toggle (2), with no delay, and no twitch is played; so a sheathe lost after a fight (the queue cleared, a click)
+/// comes once the creature stands idle. Only a sheathed creature twitches (0x007C34C0).
 fn idle_twitch(
-    world: Res<ScriptWorld>,
+    mut world: ResMut<ScriptWorld>,
     mut creatures: Query<(
         &ScriptObject,
         &mut Performer,
@@ -1510,8 +1612,9 @@ fn idle_twitch(
             && performer.attack.is_none()
             && performer.animation.is_none()
             && !performer.in_combat
-            && !performer.drawn
             && performer.start_at.is_none();
+        let drawn = o.state.get("weapons_unsheathed").copied().unwrap_or(0) != 0;
+        let template_drawn = o.state.get("weapons_drawn").copied().unwrap_or(0) != 0;
         if !standing {
             performer.twitching = None;
             performer.twitch_next = 0.0;
@@ -1546,6 +1649,20 @@ fn idle_twitch(
             continue;
         }
         performer.twitch_next = 0.0;
+        if drawn != template_drawn {
+            world.0.add_command(
+                object.0,
+                CommandData {
+                    kind: SHEATHING,
+                    ints: vec![if template_drawn { 1 } else { 2 }, 0],
+                    ..CommandData::default()
+                },
+            );
+            continue;
+        }
+        if drawn {
+            continue;
+        }
         let row = TWITCHES[(performer.random() % 5) as usize];
         if let Some(&(node, seconds)) = performer.clips.get(&row) {
             transitions.play(&mut player, node, BLEND);
@@ -1618,6 +1735,7 @@ impl Performer {
             pose: None,
             blow: None,
             hold: None,
+            gesture: None,
         }
     }
 
@@ -1773,6 +1891,7 @@ impl Plugin for ScriptPlugin {
             .init_resource::<ScriptCache>()
             .init_resource::<ScriptTrace>()
             .add_message::<crate::creature_sound::ProjectileSound>()
+            .add_message::<PlayRow>()
             .add_systems(
                 Update,
                 (
@@ -1784,6 +1903,7 @@ impl Plugin for ScriptPlugin {
                     evade,
                     effect_poses,
                     appear_clips,
+                    play_rows,
                     deathblow,
                     die,
                     places_to_world,

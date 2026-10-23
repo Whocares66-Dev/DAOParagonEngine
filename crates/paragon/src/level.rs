@@ -3664,6 +3664,7 @@ pub fn draw_made(
                         floats: Vec::new(),
                         texts: Vec::new(),
                         team: None,
+                        weapons_drawn: false,
                         state: 0,
                         useable: true,
                         rooms: (-1, -1),
@@ -3911,6 +3912,7 @@ pub fn draw_figures(
             floats: Vec::new(),
             texts: Vec::new(),
             team: None,
+            weapons_drawn: false,
             state: 0,
             useable: true,
             rooms: (-1, -1),
@@ -3943,6 +3945,7 @@ pub fn draw_figures(
             floats: Vec::new(),
             texts: Vec::new(),
             team: None,
+            weapons_drawn: false,
             state: 0,
             useable: true,
             rooms: (-1, -1),
@@ -4786,6 +4789,12 @@ pub fn spawn_area(
             if let Some((team, rank)) = placed.team {
                 o.state.insert("team", team);
                 o.state.insert("rank", rank);
+            }
+            // Its WeaponsDrawn (the instance's, combat data +0xA): read at its load (0x006C04C0), which then draws its
+            // weapons at once with no clip (0x006A8580(1, 0)); kept for the idle re-check (`scripting::idle_twitch`).
+            if placed.weapons_drawn {
+                o.state.insert("weapons_drawn", 1);
+                o.state.insert("weapons_unsheathed", 1);
             }
         }
         if let Some(saved) = &placed.saved {

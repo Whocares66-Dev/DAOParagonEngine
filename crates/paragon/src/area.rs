@@ -28,6 +28,9 @@ pub struct Placed {
     /// (the plots find a team by GetTeam: the Fade's spirit wolves are team 4 here, -1 in their
     /// template).
     pub team: Option<(i32, i32)>,
+    /// A creature's WeaponsDrawn as the area places it: the state its idle re-check brings it back to
+    /// (scripting.rs's `idle_twitch`). No template has the field.
+    pub weapons_drawn: bool,
     /// A placeable's InitialState: its state controller's row (PLC_STATE_*); 0 for the others.
     pub state: i32,
     /// A placeable's Useable, the engine's interactive flag (SetObjectInteractive) from the area's instance
@@ -128,6 +131,7 @@ impl From<&daolib_sys::AreaObject> for Placed {
             floats: o.floats.clone(),
             texts: o.texts.clone(),
             team: o.team,
+            weapons_drawn: o.weapons_drawn,
             state: o.state,
             useable: o.useable,
             rooms: o.rooms,

@@ -360,6 +360,33 @@ fn gait_and_vegetation(
     }
 }
 
+/// The clip event a placeable's own sound is (events.gda 27, PlaceableSound: a door's ClosedToOpened).
+const PLACEABLE_SOUND: u32 = 27;
+
+/// A placeable's clip's sound events put into the Bevy clip: its PlaceableSound, whose text names a column of
+/// placeable_types that its row gives the event of (CCPlaceable's handler 0x0074C360: `ClosedToOpened` is
+/// `glo_fly_plc/da_doors/door_open/small_open`; DAOLib dev/AUDIO.md 8.8). Played at the placeable, attenuated (inferred:
+/// the play after the lookup is not followed).
+pub fn add_placeable_events(install: &Index, file: &str, clip: &mut AnimationClip) {
+    let stem = file.strip_suffix(".ani").unwrap_or(file);
+    let events = install
+        .read(&format!("{stem}.evt"))
+        .ok()
+        .and_then(|b| daolib_sys::clip_events(&b).ok())
+        .unwrap_or_default();
+    for e in events.into_iter().filter(|e| e.id == PLACEABLE_SOUND) {
+        let text = e.text;
+        clip.add_event_fn(e.time as f32, move |commands, entity, _time, weight| {
+            commands.write_message(ClipSound {
+                entity,
+                id: PLACEABLE_SOUND,
+                text: text.clone(),
+                weight,
+            });
+        });
+    }
+}
+
 /// The creature's sounds for each sound event its clips raised (0x006B6290).
 #[allow(clippy::too_many_arguments)]
 fn clip_sounds(
@@ -393,6 +420,16 @@ fn clip_sounds(
             continue;
         };
         let w = &world.0;
+        if ev.id == PLACEABLE_SOUND {
+            let path = w
+                .get(so.0)
+                .and_then(|o| cell_text(install, "placeable_types.gda", o.appearance, ev.text.trim()));
+            match path {
+                Some(path) => play_event(&mut mixer, &listener, &path, game_at(g), true, &[], "placeable"),
+                None => debug!("sound: placeable {} has no {:?}", so.0, ev.text),
+            }
+            continue;
+        }
         let Some(m) = materials(install, w, so.0) else { continue };
         let ground = game_at(g);
         let controlled = so.0 == w.hero();

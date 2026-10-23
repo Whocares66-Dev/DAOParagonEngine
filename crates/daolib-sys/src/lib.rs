@@ -738,6 +738,7 @@ pub mod ffi {
             enabled: *mut i32,
         ) -> i32;
         pub fn dl_area_object_team(area: *const Area, kind: u32, at: u32, team: *mut i32, rank: *mut i32) -> i32;
+        pub fn dl_area_creature_weapons_drawn(area: *const Area, at: u32) -> i32;
         pub fn dl_gff3_float(gff: *const Gff3, path: *const c_char, out: *mut f64) -> i32;
         pub fn dl_gff3_struct_id(gff: *const Gff3, path: *const c_char, out: *mut u32) -> i32;
         pub fn dl_table_cell(
@@ -3769,6 +3770,8 @@ pub struct AreaObject {
     /// A creature's or placeable's own TeamId and Rank, which the area sets over its template's;
     /// None for the other kinds.
     pub team: Option<(i32, i32)>,
+    /// A creature's WeaponsDrawn as the area places it (core's area::Creature::weaponsDrawn); false for the other kinds.
+    pub weapons_drawn: bool,
     /// A waypoint's map note (HasMapNote, MapNoteEnabled, MapNoteType, the note's string reference); none for the other
     /// kinds and for a waypoint with no note.
     pub map_note: Option<MapNote>,
@@ -3900,6 +3903,7 @@ impl Area {
                             useable: useable != 0,
                             rooms: (rooms[0], rooms[1]),
                             team,
+                            weapons_drawn: kind == 0 && unsafe { ffi::dl_area_creature_weapons_drawn(raw, i) } == 1,
                             map_note: (kind == 2)
                                 .then(|| {
                                     let (mut has, mut text, mut note, mut enabled) = (0i32, u32::MAX, 0i32, 0i32);

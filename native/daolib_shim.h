@@ -487,6 +487,8 @@ extern "C"
     int dl_area_waypoint_note(const dl_area *area, uint32_t at, int32_t *has, uint32_t *text, int32_t *type,
                               int32_t *enabled);
     int dl_area_object_team(const dl_area *area, uint32_t kind, uint32_t at, int32_t *team, int32_t *rank);
+    /* A creature's WeaponsDrawn as the area places it: 1 drawn, 0 not, -1 for no such creature. */
+    int dl_area_creature_weapons_drawn(const dl_area *area, uint32_t at);
     // A trigger's kind (3 reverb, 4 sounds, 5 script; -1 for one placed from a template), its
     // region's script, and its outline's corners (from its place, not turned).
     int dl_area_trigger(const dl_area *area, uint32_t at, int32_t *kind, const char **script);

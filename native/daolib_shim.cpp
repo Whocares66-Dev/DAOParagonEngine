@@ -2809,6 +2809,15 @@ extern "C"
         return 0;
     }
 
+    int dl_area_creature_weapons_drawn(const dl_area *area, uint32_t at)
+    {
+        if (at < area->area.creatures.size())
+        {
+            return area->area.creatures[at].weaponsDrawn ? 1 : 0;
+        }
+        return -1;
+    }
+
     dl_gff3 *dl_gff3_parse(const uint8_t *data, size_t len)
     {
         return Guard([&]() -> dl_gff3 * {
