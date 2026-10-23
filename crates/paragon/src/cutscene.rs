@@ -58,7 +58,12 @@
 //! Not yet: a stage camera's LookingFrom and LookingAt targets; frame-buffer effects (19:
 //! da_dof, da_colorfade), shakes (20), head tracking, links to another actor, visibility (32), drawn
 //! weapons (41), sounds, faces; effects' models (fxm_, fxa_: #28); the clips' events;
-//! the cutscene screen itself (bars over the top and bottom stand in for it).
+//! the subtitles option (a voiced line's subtitle is hidden with it off, 0x00691FF0).
+//!
+//! The screen over a script's cutscene is the Conversation scene (conversation.gfx: its two bars and its NPC line, which
+//! observes `Cutscene.SubtitleText`), not the Cutscene scene (0x05, cutscene.gfx): GameModeCutscene's enter shows scene 4
+//! (the GUI's slot 0x88, 0x00610860) and its leave hides it (slot 0x8C, 0x00610870); seen in play. gui.rs plays it in
+//! modes 4 and 5; without that movie, bars and a text of Paragon's own stand in for it here.
 
 use crate::scripting::{ScriptCache, ScriptObject, ScriptWorld};
 use bevy::animation::transition::AnimationTransitions;

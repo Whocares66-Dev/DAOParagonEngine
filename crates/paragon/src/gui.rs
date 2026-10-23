@@ -439,7 +439,11 @@ fn screen_open(name: &str, tree: &Tree) -> bool {
         "startmenu2" => tree.front_end == 0 && !tree.movie_playing,
         "chargen" => tree.front_end == 1,
         // The conversation's scene is up in the conversation and cutscene modes alone (GM_CONVERSATION 4, GM_CUTSCENE 5),
-        // and the HUD's scenes are not shown then.
+        // and the HUD's scenes are not shown then. A script's cutscene shows the Conversation scene, not the Cutscene one
+        // (0x05, cutscene.gfx): GameModeCutscene's enter calls the GUI's slot 0x88 (0x00692BE7), which is
+        // `ShowScene(4)` (0x00610860), and its leave slot 0x8C, `HideScene(4)` (0x00610870); seen in play (Eluvian's `gui`
+        // in a script's cutscene lists Conversation, id 4, and no Cutscene). The movie's subtitle is the cut's line
+        // (`Cutscene.SubtitleText`, Conversation.as's observer).
         "conversation" => matches!(tree.game_mode, 4 | 5),
         // The loading screen's scene, over the rest while the area is built (loadscreen.rs).
         "load_town" => tree.loading_up && !tree.loading_light && !tree.loading_map,

@@ -10,7 +10,7 @@ Normal play: met by a player of the campaign with no console, debug option or on
 | 0x01 | CharGen | chargen | yes | StartCharGen (mode 11), the start menu's New Game | has (gui.rs, gui_appearance.rs) |
 | 0x03 | ContextMenu | (no movie in the install) | no | GameModeExplore's set-up only | none needed |
 | 0x04 | Conversation | conversation | yes | the dialogue and cutscene modes | has (gui.rs, dialogue.rs) |
-| 0x05 | Cutscene | cutscene | yes | LoadCutscene (mode 5); its subtitles are the conversation's scene | no movie played (cutscene.rs draws none); its own movie not read |
+| 0x05 | Cutscene | cutscene | no (none found) | nothing found: a script's cutscene shows the Conversation scene (GameModeCutscene's enter, GUI slot 0x88 = `ShowScene(4)` 0x00610860; seen in play, #222); the movie itself is two 16:9 bars and a top subtitle box on `Cutscene.SubtitleText`, no skip prompt | none needed (the conversation movie is played in mode 5, gui.rs) |
 | 0x06 | Debug | debug | no | debug key | none |
 | 0x07 | Main | MainUI (no movie) | no | not used in play (the HUD is split) | none needed |
 | 0x08 | Inventory | inventory | yes | I, the navbar; OpenInventory; a container's use (the loot panel, `GUIInventory.ShowContainer`) | has (gui.rs; loot panel, radial menu's equip, gift, take, put, use, destroy) |
