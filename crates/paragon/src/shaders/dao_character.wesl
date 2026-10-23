@@ -24,15 +24,14 @@
 // and the mask as they are. Then diffuse x colour + (highlight x 3 + reflection) x its colour x
 // the rim, the tint colour's divide (mml_vTintColor), the fog, and the opacity as alpha.
 //
-// Hair (variant 3) and the face (variant 4, Face0.psh: face_light below) have their own lighting; the eye
-// still draws with this shader (variant 2): its colour baked as its own shader makes it (convert.rs),
-// lit as a figure is. A figure's flat ambient colour (g_vLightParams[4]) is 0 in the game's draws
-// (elgara-agent's capture on the character-creation stage, 2026-10-19); only the probe lights it.
+// Hair (variant 3), the face (variant 4, Face0.psh: face_light below), the eyeball (variant 6, Eye0.psh: `eye`)
+// and the lashes (variant 7, Eyelash0.psh: `eyelash`) have their own. A figure's flat ambient colour
+// (g_vLightParams[4]) is 0 in the game's draws (elgara-agent's capture on the character-creation stage,
+// 2026-10-19); only the probe lights it.
 //
 // Not yet: the effects'
 // light in [9]/[11] (g_bShaderControlBooleans[0]), gore (smpGore, nothing below its threshold),
-// the remote material decal (g_bShaderControlBooleans[4]), the depth for depth of field (oC1); on the face, the age
-// normal map and the brow and stubble normal map that Face0.psh blends into its normal (lines 109 and 115-116).
+// the remote material decal (g_bShaderControlBooleans[4]), the depth for depth of field (oC1).
 
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::view;
@@ -71,6 +70,9 @@ struct DaoCharacter {
     // mml_vRMPSettings (the remote material, c22 and c23): (tint.rgb x the effect's tint.rgb, the effect's tint.w),
     // then (alpha, fresnel falloff, inverted fresnel 0 or 1, 1). Alpha 0 is none.
     rmp: array<vec4<f32>, 2>,
+    eye: vec4<f32>,                     // mml_vEyeSpecularParameters (variant 6)
+    facial_hair: array<vec4<f32>, 2>,   // g_vFacialHairWeights (variant 4)
+    age_normal: array<vec4<f32>, 3>,    // mml_fAgeBlendWeight[3] to [5] (variant 4)
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> material: DaoCharacter;
@@ -94,6 +96,12 @@ struct DaoCharacter {
 @group(constants::MATERIAL_BIND_GROUP) @binding(18) var emotions_mask1_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(19) var emotions_normal_texture: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(20) var emotions_normal_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(21) var age_normal_texture: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(22) var age_normal_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(23) var brow_stubble_texture: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(24) var brow_stubble_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(25) var brow_stubble_normal_texture: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(26) var brow_stubble_normal_sampler: sampler;
 
 // n^T M n for one of the probe's matrices, rows at `first`; n = (normal, 1) in the game's space.
 fn irradiance(first: u32, n: vec4<f32>) -> f32 {
@@ -282,8 +290,99 @@ fn hair(in: VertexOutput) -> vec4<f32> {
     return vec4<f32>(colour, 1.0);
 }
 
+// The remote material's lerp (Ch1.psh's block under g_bShaderControlBooleans[4]; Eye0.psh's and Eyelash0.psh's are
+// the same, by the vertex normal): the lit colour toward the decal times the tint by a fresnel weight. The decal is
+// White.dds in every model that has one, so (1, 1, 1, 1).
+fn remote(colour: vec3<f32>, n: vec3<f32>, v: vec3<f32>) -> vec3<f32> {
+    if (material.rmp[1].x <= 0.0) {
+        return colour;
+    }
+    let falloff = material.rmp[1].y;
+    let invert = material.rmp[1].z;
+    let x = saturate(abs(dot(n, v) / falloff) - invert);
+    let w = abs((1.0 - invert) - x) * material.rmp[1].x * material.rmp[0].w;
+    return mix(colour, material.rmp[0].rgb, w);
+}
+
+// The probe's irradiance (Eye0.vsh's COLOR, as Char1.vsh's but with no rim raise) on the vertex's normal, in the
+// game's space, plus the area's ambient (g_vLightParams[4]).
+fn probe_ambient(geometric: vec3<f32>) -> vec3<f32> {
+    let g = vec4<f32>(geometric.x, -geometric.z, geometric.y, 1.0);
+    return vec3<f32>(irradiance(0u, g), irradiance(4u, g), irradiance(8u, g)) + material.ambient.rgb;
+}
+
+// Eye.mat's Default semantic (variant 6): Eye0.vsh with Eye0.psh (DAOElgaraShaders listings, eye0.vsh.asm and
+// eye0.psh.asm, read 2026-10-23), in the game's gamma space. Two normals from two maps (x in alpha, y in green),
+// the iris's and sclera's (smpNormalMap) and the cornea's (smpCorneaNormalMap, bound in the specular mask's slot).
+// The diffuse: the three point lights ([0]/[1], [5]/[6], [7]/[8]; the shader has no fourth and no effect's light),
+// each cos^2 of a quarter turn over its reach by max(N.L, 0) with the iris's normal, and the sun the same, plus the
+// probe's ambient; the colour: the diffuse texture lerped to the tint's C2, C4, C6 by the tint mask's channels
+// times C0 (unclamped, `lrp_pp`). The highlight is white and needs no light: (N.V)^z x (1 - a) x w for the sclera
+// and (N_cornea.V)^x x a x y for the cornea, mml_vEyeSpecularParameters (x, y, z, w) and a the diffuse's alpha,
+// faded by Eye0.vsh's TEXCOORD0.z, 1 - min(|camera - P| / 4, 1)^4. No fog, no mml_vTintColor; the alpha is
+// mml_fOpacityMultiplier (Eye0.vsh's COLOR.w).
+fn eye(in: VertexOutput) -> vec4<f32> {
+    let p = in.world_position.xyz;
+    let to_eye = view.world_position - p;
+    let v = normalize(to_eye);
+    let geometric = normalize(in.world_normal);
+    let t = normalize(in.world_tangent.xyz);
+    let b = cross(geometric, t) * in.world_tangent.w;
+    let nm = textureSample(normal_texture, normal_sampler, in.uv).ag * 2.0 - 1.0;
+    let n = normalize(nm.x * t + nm.y * b + sqrt(max(1.0 - dot(nm, nm), 0.0)) * geometric);
+    let cm = textureSample(specular_texture, specular_sampler, in.uv).ag * 2.0 - 1.0;
+    let cornea = normalize(cm.x * t + cm.y * b + sqrt(max(1.0 - dot(cm, cm), 0.0)) * geometric);
+
+    var diffuse = vec3<f32>(0.0);
+    let count = min(u32(material.misc.z), 3u);
+    for (var i = 0u; i < count; i++) {
+        let to_light = material.light_position_reach[i].xyz - p;
+        let d = max(length(to_light), 0.001);
+        let f = cos(saturate(d / material.light_position_reach[i].w) * PI * 0.5);
+        diffuse += f * f * max(dot(n, to_light / d), 0.0) * material.light_color[i].rgb;
+    }
+    if (material.sun_direction.w > 0.0) {
+        diffuse += max(dot(n, -material.sun_direction.xyz), 0.0) * material.sun_color.rgb;
+    }
+
+    let decal = textureSample(decal_texture, decal_sampler, in.uv);
+    let tm = material.tint_mask;
+    let w = textureSample(tint_texture, tint_sampler, in.uv).rgb * tm[0].rgb;
+    let iris = tm[2].rgb * w.r + tm[4].rgb * w.g + tm[6].rgb * w.b;
+    let colour_of = mix(decal.rgb, iris, w.r + w.g + w.b);
+
+    let e = material.eye;
+    let near = min(length(to_eye) * 0.25, 1.0);
+    let fade = 1.0 - near * near * near * near;
+    let sclera = pow(max(dot(n, v), 0.0), e.z) * (1.0 - decal.a) * e.w;
+    let shine = pow(max(dot(cornea, v), 0.0), e.x) * decal.a * e.y;
+    let colour = colour_of * (diffuse + probe_ambient(geometric)) + (sclera + shine) * fade;
+    return vec4<f32>(remote(colour, geometric, v), material.misc.x);
+}
+
+// Eye.mat's Eyelash semantic (variant 7): Eye0.vsh with Eyelash0.psh (eyelash0.psh.asm, read 2026-10-23): the diffuse
+// read a mip and a half sharper (`texldb` at -2.5) times the probe's ambient alone, no light, no highlight, no fog; the
+// alpha the diffuse's times mml_fOpacityMultiplier. EyelashPnch.sta blends it (source alpha, one less it), keeps what is
+// over 20 of 255 (DS_ALPHAREF 20, CMP_GREATER), writes depth and culls nothing.
+fn eyelash(in: VertexOutput) -> vec4<f32> {
+    let decal = textureSampleBias(decal_texture, decal_sampler, in.uv, -2.5);
+    let alpha = decal.a * material.misc.x;
+    if (alpha * 255.0 <= 20.0) {
+        discard;
+    }
+    let geometric = normalize(in.world_normal);
+    let v = normalize(view.world_position - in.world_position.xyz);
+    return vec4<f32>(remote(decal.rgb * probe_ambient(geometric), geometric, v), alpha);
+}
+
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
+    if (material.variant.x > 5.5 && material.variant.x < 6.5) {
+        return eye(in);
+    }
+    if (material.variant.x > 6.5) {
+        return eyelash(in);
+    }
     if (material.variant.x > 2.5 && material.variant.x < 3.5) {
         // A hair card's cover is its packed texture's blue (Hair0_Pass1's alpha), kept in four bits:
         // the strands are at 7 and 8 of 15 (0.47, 0.53), so the cut is below the lower.
@@ -303,16 +402,27 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let b = cross(geometric, t) * in.world_tangent.w;
     let nm = textureSample(normal_texture, normal_sampler, in.uv);
     var raw = nm.ag;
-    // Face0.psh (variant 4; face0.psh.asm lines 110-114): the emotions' normal map, less a half, added to the
-    // face's own by the emotion weights against the two masks, before the pair is widened to -1 to 1.
+    // Face0.psh (variant 4; face0.psh.asm lines 103-116), before the pair is widened to -1 to 1: the face's own
+    // lerped to the age normal map by min(mask0 . age[3] + mask1 . age[4] + age[5].w, 1) (mml_fAgeBlendWeight); the
+    // emotions' normal map, less a half, added by the emotion weights against the two masks; the brow and stubble
+    // normal map, less a half, added by the facial hair's weight: the brow and stubble texture (read a mip sharper,
+    // `texldb` at -1) by g_vFacialHairWeights[0] where the second mask's colour covers (the brows), by [1] elsewhere.
     let face = material.variant.x > 3.5 && material.variant.x < 4.5;
     var mask0 = vec4<f32>(0.0);
     var mask1 = vec4<f32>(0.0);
     if (face) {
         mask0 = textureSample(emotions_mask0_texture, emotions_mask0_sampler, in.uv);
         mask1 = textureSample(emotions_mask1_texture, emotions_mask1_sampler, in.uv);
+        let an = material.age_normal;
+        let aged = min(dot(mask0, an[0]) + dot(mask1, an[1]) + an[2].w, 1.0);
+        raw = mix(raw, textureSample(age_normal_texture, age_normal_sampler, in.uv).ag, aged);
         let crease = textureSample(emotions_normal_texture, emotions_normal_sampler, in.uv).ag - vec2<f32>(0.5);
         raw += crease * (dot(mask0, material.emotions[0]) + dot(mask1, material.emotions[1]));
+        let stubble = textureSampleBias(brow_stubble_texture, brow_stubble_sampler, in.uv, -1.0);
+        let brows = saturate(dot(mask1.rgb, vec3<f32>(1.0)));
+        let hair = saturate(mix(dot(stubble, material.facial_hair[1]), dot(stubble, material.facial_hair[0]), brows));
+        let bristle = textureSample(brow_stubble_normal_texture, brow_stubble_normal_sampler, in.uv).ag - vec2<f32>(0.5);
+        raw += bristle * hair;
     }
     let nx = raw.x * 2.0 - 1.0;
     let ny = raw.y * 2.0 - 1.0;
@@ -419,15 +529,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     // The remote material (Ch1.psh's block under g_bShaderControlBooleans[4], lib-agent-2's ghost-remote note from
-    // ch1.asm lines 245-262): the lit colour lerped toward the decal times the tint by a fresnel weight, the rim
-    // for an inversion of 0. The decal is White.dds in every model that has one, so (1, 1, 1, 1).
-    if (material.rmp[1].x > 0.0) {
-        let falloff = material.rmp[1].y;
-        let invert = material.rmp[1].z;
-        let x = saturate(abs(dot(n, v) / falloff) - invert);
-        let w = abs((1.0 - invert) - x) * material.rmp[1].x * material.rmp[0].w;
-        colour = mix(colour, material.rmp[0].rgb, w);
-    }
+    // ch1.asm lines 245-262), the rim for an inversion of 0.
+    colour = remote(colour, n, v);
 
     colour = saturate(colour / (vec3<f32>(1.0) - material.tint.rgb)) * (1.0 - material.tint.a);
     if (material.fog.y > 0.0) {

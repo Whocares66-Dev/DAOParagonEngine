@@ -695,10 +695,10 @@ pub struct DaoCharacterParams {
     pub misc: Vec4,
     pub light_position_reach: [Vec4; 4],
     pub light_color: [Vec4; 4],
-    /// x: 0 Ch1ArmTnt, 1 Ch1NoTnt, 2 a colour baked in its own family's way (an eye's: convert.rs),
-    /// lit as Ch1NoTnt; 3 HairAlpha's hair cards (Hair0.psh); 4 Face.mat's skin, its colour baked
-    /// and lit by Face0.psh; 5 Ch1 (LerpedTint), its four mask channels lerping to their tints; y 1 where cut out below half the
-    /// texture's alpha.
+    /// x: 0 Ch1ArmTnt, 1 Ch1NoTnt, 2 a colour baked and lit as Ch1NoTnt; 3 HairAlpha's hair cards (Hair0.psh); 4
+    /// Face.mat's skin, its colour baked and lit by Face0.psh; 5 Ch1 (LerpedTint), its four mask channels lerping to
+    /// their tints; 6 Eye.mat's eyeball (Eye0.psh); 7 Eye.mat's lashes (Eyelash0.psh). y 1 where cut out below half
+    /// the texture's alpha.
     pub variant: Vec4,
     pub irradiance: [Vec4; 12],
     /// mml_vTintMaskColours: the opacities, then a diffuse and a specular colour per mask channel.
@@ -726,6 +726,14 @@ pub struct DaoCharacterParams {
     /// mml_vRMPSettings, the remote material of an effect on the figure (vfx.rs): (tint x the effect's tint, the
     /// effect's tint.w), then (alpha, fresnel falloff, inverted fresnel, 1). Alpha 0 is none.
     pub rmp: [Vec4; 2],
+    /// mml_vEyeSpecularParameters (variant 6): the cornea's power and mask, the sclera's power and mask.
+    pub eye: Vec4,
+    /// g_vFacialHairWeights (variant 4): against the brow and stubble texture, the brows' weights (where the second
+    /// emotion mask covers) and the stubble's (elsewhere); how much of the brow and stubble normal map is added.
+    pub facial_hair: [Vec4; 2],
+    /// mml_fAgeBlendWeight[3] to [5] (variant 4): the age normal map's weight, [3] and [4] against the two emotion
+    /// masks and [5].w everywhere.
+    pub age_normal: [Vec4; 3],
 }
 
 impl Default for DaoCharacterParams {
@@ -765,6 +773,11 @@ impl Default for DaoCharacterParams {
             ],
             // The provider's values with no remote material (0x004F8F50).
             rmp: [Vec4::ONE, Vec4::new(0.0, 1.0, 0.0, 1.0)],
+            // Eye.mat's default.
+            eye: Vec4::new(30.0, 0.75, 75.0, 0.75),
+            // Face.mat's defaults: none.
+            facial_hair: [Vec4::ZERO; 2],
+            age_normal: [Vec4::ZERO; 3],
         }
     }
 }
@@ -784,6 +797,7 @@ impl DaoCharacterParams {
 /// Character.mat's ArmourSkinTint and NoTint semantics: Char1.vsh with Ch1ArmTnt.psh or
 /// Ch1NoTnt.psh (`shaders/dao_character.wesl`), on a skinned mesh, in the game's gamma space.
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+#[bind_group_data(DaoCharacterKey)]
 pub struct DaoCharacter {
     #[uniform(0)]
     pub params: DaoCharacterParams,
@@ -798,6 +812,7 @@ pub struct DaoCharacter {
     pub normal_map: Handle<Image>,
     #[texture(7)]
     #[sampler(8)]
+    /// (An eye's cornea normal map, Eye0.psh's smpCorneaNormalMap, s6: an eye has no specular mask.)
     pub specular_mask: Handle<Image>,
     /// A hair card's noise texture (mml_tTintNoise); unused by the other variants.
     #[texture(9)]
@@ -823,23 +838,41 @@ pub struct DaoCharacter {
     #[texture(19)]
     #[sampler(20)]
     pub emotions_normal: Handle<Image>,
+    /// Face0.psh's smpAgeNormalMap (s9), smpBrowStubble (s3) and smpBrowStubbleNormalMap (s4): the age's normal map,
+    /// the brows' and stubble's cover and their normal map (variant 4); flat, black and flat for the rest.
+    #[texture(21)]
+    #[sampler(22)]
+    pub age_normal: Handle<Image>,
+    #[texture(23)]
+    #[sampler(24)]
+    pub brow_stubble: Handle<Image>,
+    #[texture(25)]
+    #[sampler(26)]
+    pub brow_stubble_normal: Handle<Image>,
     pub alpha_mode: AlphaMode,
 }
 
-/// A face's emotion maps, as [`DaoCharacter`] binds them.
-pub struct EmotionMaps {
+/// A face's own maps, as [`DaoCharacter`] binds them: the emotions' two masks and normal map, the age's normal map,
+/// the brows' and stubble's cover and normal map.
+pub struct FaceMaps {
     pub mask0: Handle<Image>,
     pub mask1: Handle<Image>,
     pub normal: Handle<Image>,
+    pub age_normal: Handle<Image>,
+    pub brow_stubble: Handle<Image>,
+    pub brow_stubble_normal: Handle<Image>,
 }
 
-impl EmotionMaps {
-    /// Face.mat's defaults, for a surface with none of its own: no region, no crease.
+impl FaceMaps {
+    /// Face.mat's defaults, for a surface with none of its own: no region, no crease, no age, no facial hair.
     pub fn none(defaults: &DefaultTextures) -> Self {
         Self {
             mask0: defaults.black.clone(),
             mask1: defaults.black.clone(),
             normal: defaults.flat_normal.clone(),
+            age_normal: defaults.flat_normal.clone(),
+            brow_stubble: defaults.black.clone(),
+            brow_stubble_normal: defaults.flat_normal.clone(),
         }
     }
 }
@@ -854,7 +887,8 @@ impl Material for DaoCharacter {
     }
 
     /// A blended part writes depth as it blends (Character_alpha.sta: DS_ZWRITEENABLE with
-    /// DS_ALPHABLENDENABLE), so a robe's folds hide one another as they do opaque.
+    /// DS_ALPHABLENDENABLE), so a robe's folds hide one another as they do opaque; so do the lashes
+    /// (EyelashPnch.sta), which are not culled (DS_CULLMODE CULL_NONE).
     fn specialize(
         _pipeline: &bevy::pbr::MaterialPipeline,
         descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
@@ -867,9 +901,31 @@ impl Material for DaoCharacter {
         {
             depth.depth_write_enabled = Some(true);
         }
+        if key.bind_group_data.two_sided {
+            descriptor.primitive.cull_mode = None;
+        }
         Ok(())
     }
 }
+
+/// What [`DaoCharacter`]'s pipeline is keyed by: whether its part is drawn from both sides (the lashes).
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(C)]
+pub struct DaoCharacterKey {
+    two_sided: bool,
+}
+
+impl From<&DaoCharacter> for DaoCharacterKey {
+    fn from(material: &DaoCharacter) -> Self {
+        Self {
+            two_sided: material.params.variant.x == f32::from(EYELASH_VARIANT),
+        }
+    }
+}
+
+/// [`DaoCharacterParams::variant`]'s x for Eye.mat's eyeball (Eye0.psh) and its lashes (Eyelash0.psh).
+pub const EYE_VARIANT: u8 = 6;
+pub const EYELASH_VARIANT: u8 = 7;
 
 /// Which of the game's character shaders draws a pixel shader (in lower case): 0 Ch1ArmTnt,
 /// 1 Ch1NoTnt, 5 Ch1 (LerpedTint: helmets, weapons), each also as its Ch1Alph twin, which differs only in taking the decal's alpha

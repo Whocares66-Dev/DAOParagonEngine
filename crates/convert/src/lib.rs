@@ -177,7 +177,8 @@ pub fn tinted_hair(packed: &[u8], tint: &[Vec4; 10]) -> daolib_sys::Result<Image
 /// An eye's colour baked as Eye0.psh makes it before lighting (elgara-agent's decompilation): the
 /// tint mask's red, green and blue times the diffuse opacity weigh C[2], C[4] and C[6], and their
 /// sum is how far the diffuse texture goes to that colour (the iris). The alpha stays the
-/// texture's (the cornea's highlight is scaled by it in the game).
+/// texture's (the cornea's highlight is scaled by it in the game). The enhanced path's stand-in: the vanilla path
+/// draws Eye0.psh's own port (`dao_character.wesl`'s `eye`).
 pub fn tinted_eye(diffuse: &[u8], mask: &[u8], tint: &[Vec4; 10]) -> daolib_sys::Result<Image> {
     let mut picture = Picture::decode(diffuse, false)?;
     let mask = Picture::decode(mask, false)?;
@@ -202,13 +203,14 @@ pub fn tinted_eye(diffuse: &[u8], mask: &[u8], tint: &[Vec4; 10]) -> daolib_sys:
 /// What Face's pixel shader colours a surface with besides its textures: the tint, and the morph's
 /// facial hair colour, facial hair weights (g_vFacialHairWeights: the first where the second emotion
 /// mask's colour covers the surface, the brows, the second elsewhere) and the diffuse's age weights
-/// (mml_fAgeBlendWeight[0] and [1] against the two emotion masks, [2].w everywhere).
+/// (mml_fAgeBlendWeight[0] and [1] against the two emotion masks, [2].w everywhere; [3] to [5] the same for the
+/// age normal map, which the character shader blends).
 #[derive(Clone, Debug)]
 pub struct FaceLook {
     pub tint: [Vec4; 10],
     pub facial_hair_colour: Vec3,
     pub facial_hair_weights: [Vec4; 2],
-    pub age: [Vec4; 3],
+    pub age: [Vec4; 6],
 }
 
 /// A picture's texel nearest a coordinate, 0 to 1, as a colour 0 to 1.

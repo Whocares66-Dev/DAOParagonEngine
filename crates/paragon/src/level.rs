@@ -615,6 +615,9 @@ impl Loader<'_> {
             Some(object) if crate::material::character_variant(&object.pixel_shader).is_some() => {
                 Vanilla::Character(self.character_material(object, lighting))
             }
+            Some(object) if matches!(object.pixel_shader.as_str(), "eye0.psh" | "eyelash0.psh") => {
+                Vanilla::Character(self.eye_material(object, &[], None, lighting))
+            }
             Some(object) if object.pixel_shader == "terrain1.psh" => {
                 Vanilla::Terrain(self.terrain_material(&key, object, part, lighting))
             }
@@ -897,7 +900,7 @@ impl Loader<'_> {
         };
         let params = self.character_params(object, lighting);
         let reflection = self.probe_cube(lighting);
-        let emotions = crate::material::EmotionMaps::none(self.defaults);
+        let face = crate::material::FaceMaps::none(self.defaults);
         self.characters.add(crate::material::DaoCharacter {
             params,
             decal,
@@ -907,14 +910,96 @@ impl Loader<'_> {
             noise: self.defaults.black.clone(),
             reflection,
             emissive,
-            emotions_mask0: emotions.mask0,
-            emotions_mask1: emotions.mask1,
-            emotions_normal: emotions.normal,
+            emotions_mask0: face.mask0,
+            emotions_mask1: face.mask1,
+            emotions_normal: face.normal,
+            age_normal: face.age_normal,
+            brow_stubble: face.brow_stubble,
+            brow_stubble_normal: face.brow_stubble_normal,
             alpha_mode: if crate::material::character_blends(&object.pixel_shader) {
                 AlphaMode::Blend
             } else {
                 AlphaMode::Opaque
             },
+        })
+    }
+
+    /// Eye.mat's two semantics (`shaders/dao_character.wesl`'s `eye` and `eyelash`): the eyeball (Default: Eye0.psh,
+    /// Character.sta, opaque) with its diffuse, tint mask, normal map and cornea normal map as stored, the tint's
+    /// colours (a morph's `tint`, else the object's mml_vTintMaskColours) and mml_vEyeSpecularParameters; the lashes
+    /// (Eyelash: Eyelash0.psh, EyelashPnch.sta, blended, tested and not culled) with their diffuse alone. Both are lit
+    /// by the figure's probe (and the eyeball by its lights); neither fogs nor takes mml_vTintColor (their listings
+    /// name neither). A morph's `textures` (parameter name, texture) come before the object's.
+    fn eye_material(
+        &mut self,
+        object: &MaterialObject,
+        textures: &[(String, String)],
+        tint: Option<[Vec4; 10]>,
+        lighting: &ObjectLighting,
+    ) -> Handle<crate::material::DaoCharacter> {
+        let lashes = object.pixel_shader == "eyelash0.psh";
+        let mut params = self.character_params(object, lighting);
+        let variant = if lashes {
+            crate::material::EYELASH_VARIANT
+        } else {
+            crate::material::EYE_VARIANT
+        };
+        params.variant = Vec4::new(f32::from(variant), 0.0, f32::from(u8::from(lashes)), 0.0);
+        if let Some(eye) = object
+            .parameters
+            .get("mml_veyespecularparameters")
+            .and_then(|v| vector(v))
+        {
+            params.eye = eye;
+        }
+        let given = object.parameters.get("mml_vtintmaskcolours").and_then(|v| {
+            let values: Vec<f32> = v.split_whitespace().filter_map(|n| n.parse().ok()).collect();
+            (values.len() >= 40).then(|| std::array::from_fn(|i| Vec4::from_slice(&values[i * 4..])))
+        });
+        if let Some(tint) = tint.or(given) {
+            params.tint_mask = tint;
+        }
+        let defaults = self.defaults;
+        let mut texture = |slot: &str, fallback: &Handle<Image>| {
+            textures
+                .iter()
+                .find(|(n, _)| n.eq_ignore_ascii_case(slot))
+                .map(|(_, t)| t.as_str())
+                .or_else(|| object.texture(slot))
+                .and_then(|name| self.image(name, false))
+                .unwrap_or_else(|| fallback.clone())
+        };
+        let decal = texture("mml_tdiffuse", &defaults.black);
+        let (tint_mask, normal_map, cornea) = if lashes {
+            (
+                defaults.black.clone(),
+                defaults.flat_normal.clone(),
+                defaults.flat_normal.clone(),
+            )
+        } else {
+            (
+                texture("mml_ttintmask", &defaults.black),
+                texture("mml_tnormalmap", &defaults.flat_normal),
+                texture("mml_tcorneanormalmap", &defaults.flat_normal),
+            )
+        };
+        let face = crate::material::FaceMaps::none(defaults);
+        self.characters.add(crate::material::DaoCharacter {
+            params,
+            decal,
+            tint_mask,
+            normal_map,
+            specular_mask: cornea,
+            noise: defaults.black.clone(),
+            reflection: defaults.black_cube.clone(),
+            emissive: defaults.black.clone(),
+            emotions_mask0: face.mask0,
+            emotions_mask1: face.mask1,
+            emotions_normal: face.normal,
+            age_normal: face.age_normal,
+            brow_stubble: face.brow_stubble,
+            brow_stubble_normal: face.brow_stubble_normal,
+            alpha_mode: if lashes { AlphaMode::Blend } else { AlphaMode::Opaque },
         })
     }
 
@@ -1094,6 +1179,22 @@ impl Loader<'_> {
             Ok(vec![image, stored])
         });
         let (stored, image) = (baked.remove(1), baked.remove(0));
+        let stand_in = |standard: &mut Assets<StandardMaterial>, alpha_mode| {
+            standard.add(StandardMaterial {
+                base_color_texture: Some(image.clone()),
+                perceptual_roughness: 0.7,
+                reflectance: 0.2,
+                alpha_mode,
+                double_sided: true,
+                cull_mode: None,
+                ..default()
+            })
+        };
+        if object.definition == "eye.mat" {
+            // The eyeball by Eye0.psh's own port, its textures as stored; the bake is the enhanced path's.
+            let character = self.eye_material(&object, textures, Some(look.tint), lighting);
+            return Some((stand_in(self.standard, alpha_mode), character));
+        }
         let normal_map = textures
             .iter()
             .find(|(n, _)| n.eq_ignore_ascii_case("mml_tnormalmap"))
@@ -1102,7 +1203,7 @@ impl Loader<'_> {
             .and_then(|t| self.image(t, false))
             .unwrap_or_else(|| self.defaults.flat_normal.clone());
         let mut params = self.character_params(&object, lighting);
-        // Face.mat's skin is drawn by Face0.psh's lighting (variant 4); an eye or the rest as a figure.
+        // Face.mat's skin is drawn by Face0.psh's lighting (variant 4); the rest as a figure.
         params.variant.x = if object.definition == "face.mat" { 4.0 } else { 2.0 };
         if let Some(scatter) = object.parameters.get("g_vscatterdata").and_then(|v| vector(v)) {
             params.scatter = scatter;
@@ -1125,10 +1226,12 @@ impl Loader<'_> {
         let mut decal = stored;
         let mut noise = self.defaults.black.clone();
         let mut tint_mask = self.defaults.black.clone();
-        let mut emotions = crate::material::EmotionMaps::none(self.defaults);
+        let mut maps = crate::material::FaceMaps::none(self.defaults);
         if object.definition == "face.mat" {
             // Face0.psh's two emotion masks and the emotions' normal map, which the face animation's weights
-            // (mml_fEmotionsMapWeight) bring up as it plays; Face.mat's defaults black and flat.
+            // (mml_fEmotionsMapWeight) bring up as it plays; the age normal map, and the brow and stubble texture
+            // and its normal map, which the age and facial hair weights blend into the normal (face0.psh.asm lines
+            // 103-109 and 115-116); Face.mat's defaults black and flat.
             let own = |slot: &str| {
                 textures
                     .iter()
@@ -1137,14 +1240,19 @@ impl Loader<'_> {
                     .or_else(|| object.texture(slot).map(str::to_owned))
             };
             for (slot, map) in [
-                ("mml_temotionsmask0", &mut emotions.mask0),
-                ("mml_temotionsmask1", &mut emotions.mask1),
-                ("mml_temotionsnormal", &mut emotions.normal),
+                ("mml_temotionsmask0", &mut maps.mask0),
+                ("mml_temotionsmask1", &mut maps.mask1),
+                ("mml_temotionsnormal", &mut maps.normal),
+                ("mml_tagenormalmap", &mut maps.age_normal),
+                ("mml_tbrowstubble", &mut maps.brow_stubble),
+                ("mml_tbrowstubblenormal", &mut maps.brow_stubble_normal),
             ] {
                 if let Some(image) = own(slot).and_then(|t| self.image(&t, false)) {
                     *map = image;
                 }
             }
+            params.facial_hair = look.facial_hair_weights;
+            params.age_normal = [look.age[3], look.age[4], look.age[5]];
             if let Some(exponents) = object.parameters.get("g_vspecularexponents") {
                 let values: Vec<f32> = exponents.split_whitespace().filter_map(|v| v.parse().ok()).collect();
                 if values.len() >= 12 {
@@ -1199,21 +1307,15 @@ impl Loader<'_> {
             noise,
             reflection: self.defaults.black_cube.clone(),
             emissive: self.defaults.black.clone(),
-            emotions_mask0: emotions.mask0,
-            emotions_mask1: emotions.mask1,
-            emotions_normal: emotions.normal,
+            emotions_mask0: maps.mask0,
+            emotions_mask1: maps.mask1,
+            emotions_normal: maps.normal,
+            age_normal: maps.age_normal,
+            brow_stubble: maps.brow_stubble,
+            brow_stubble_normal: maps.brow_stubble_normal,
             alpha_mode,
         });
-        let standard = self.standard.add(StandardMaterial {
-            base_color_texture: Some(image),
-            perceptual_roughness: 0.7,
-            reflectance: 0.2,
-            alpha_mode,
-            double_sided: true,
-            cull_mode: None,
-            ..default()
-        });
-        Some((standard, character))
+        Some((stand_in(self.standard, alpha_mode), character))
     }
 
     /// A terrain tile's ground (Terrain1, `shaders/dao_terrain.wesl`): the level's palette and
