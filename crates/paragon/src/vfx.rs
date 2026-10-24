@@ -1428,10 +1428,17 @@ fn start_effects(
         let Some((asset, scale)) = library.effect(&install.0, &definitions.0, &mut assets, &look, row, size) else {
             continue;
         };
-        // An effect the area holds is made at its location, an anchor of its own under the level's root. A crust row
-        // there (the cones' 90139 and 90161, laid at the caster's place turned to the target) is drawn with its hooks'
-        // subtrees at the anchor: the game draws them so (seen 2026-10-23); how the maker (0x0079E8A0, the area's
-        // slot 0x10C as the crust target) attaches them is not read, inferred.
+        // A crust row applied at a location draws nothing (DAOLib EFFECTS.md, "A crust row at a location draws
+        // nothing", #225): the area's holder (0x0067C070) makes the area the owner with a crust target of 0, the maker
+        // (0x0079E8A0) finds no owner (GetObjectById casts an area to null, CCArea's slot 6 0x004137B0), so never asks
+        // its slot 0x10C for a target; the model load (0x007EA550) fails a CrustEffect row with no target
+        // (0x007EA853) and the effect is removed at once (0x0079D9F0). The cones' visible crust is their
+        // EffectConeCasting's on the caster ([`visual_of`]).
+        if at_location && asset.row.crust {
+            continue;
+        }
+        // Any other row the area holds is made at its location, an anchor of its own under the level's root, in world
+        // space (0x0079D410: under the area's scene, the location's position and orientation; no hook).
         let anchor = at_location.then(|| {
             let (at, facing) = place.unwrap_or_default();
             commands
@@ -1456,7 +1463,7 @@ fn start_effects(
         // one with no crust map): on any other, nothing draws. An item without one (the kite shield) keeps its
         // remote material (the rim), which the manager lays on the item's own object (0x0079ECA0), and no particles.
         let is_item = items.contains(&object);
-        if asset.row.crust && owner_hooks.is_empty() && !is_item && !at_location {
+        if asset.row.crust && owner_hooks.is_empty() && !is_item {
             continue;
         }
         let crust = asset.row.crust;
@@ -1470,7 +1477,7 @@ fn start_effects(
             id.map(|id| (object, id)),
             scale,
         );
-        if crust && owner_hooks.is_empty() && !at_location {
+        if crust && owner_hooks.is_empty() {
             for sim in effect.emitters.drain(..) {
                 commands.entity(sim.mesh_entity).despawn();
             }
@@ -1593,9 +1600,14 @@ const EFFECT_TYPE_AOE: i32 = 5;
 /// EffectAreaOfEffect is given one): the area of effect's apply (0x007A0230) has 0x0079FC10 make that row's effect
 /// through its holder's slot 0x40 at the area's place (the location's vector 0, or its object's position), keeping
 /// its handle on the effect (+0x74). That it is stopped with the area of effect's removal (0x007A0520, not read) is
-/// inferred. Any other held effect that carries a visual (its engine int 2: a DOT's fire, a cone's casting crust) draws
-/// that row too: EffectsHolder::RaiseApplyEffect (0x0079FE90) has 0x0079FC10 make the visual of any scripted effect from
-/// its engine int 2, kept while the effect is held (`EffectData::visual_row`, DAOLib dev/COMBAT.md).
+/// inferred.
+///
+/// Any other held effect that carries a visual is drawn from its engine int 2 (`EFFECT_INTEGER_VFX`;
+/// `EffectData::visual_row`): the effects manager's apply (0x007A1920 -> 0x007A0E30) sends a type with no native
+/// handler to EffectsHolder::RaiseApplyEffect (0x0079FE90), which raises its APPLY_EFFECT and then calls 0x0079FC10, which
+/// reads that int (effect +0x54, `GetInteger(2)` at 0x0079FC44) and, above 0 on an effect still valid, makes that row on
+/// the holder (its slot +0x40), keeping the handle at +0x74. So the cones' EffectConeCasting (1030, its vfx the ability's
+/// VFX_Impact0) is drawn on the caster, its crust row at the caster's hooks (#225), and a DOT's fire on its target.
 fn visual_of(e: &paragon_script::EffectData) -> Option<i64> {
     match e.kind {
         paragon_script::TYPE_VISUAL_EFFECT => e.ints.first().map(|&r| i64::from(r)),
