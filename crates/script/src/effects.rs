@@ -166,12 +166,15 @@ impl EffectData {
     /// without an apply handler, the scripted types 1000 and up (0x007A0E30 → `EffectsHolder::RaiseApplyEffect`
     /// 0x0079FE90 → 0x0079FC10): a damage over time's crust (fire's 10, `_EffectDOT`), a cone's (`EffectConeCasting`,
     /// type 1030); and by the handlers of types 5 (0x007A0348) and 8, paralysis (0x007A05D7; spell_cone's
-    /// CONE_OF_COLD_FROZEN_VFX); type 4's start writes its row there itself (0x007A00A0). Types 2, 6, 7, 9, 10 and 11
-    /// never reach it (so a movement rate's, type 9, spell_cone's SLOW_VFX, shows nothing); type 1's handler is not
+    /// CONE_OF_COLD_FROZEN_VFX); type 4's start writes its row there itself (0x007A00A0); and by type 7's, the death
+    /// (0x007A12E0 calls RaiseApplyEffect 0x0079FE90 at 0x007A1371 for any non-null effect, and 0x0079FE90 always ends in
+    /// 0x0079FC10 at 0x007A0078; its only callers are 0x007A110F, no handler, and 0x007A1371; lib-agent-2), though a death
+    /// draws nothing unless a script set its engine int 2 [I], as EffectDeath() and a deathblow's death set only script
+    /// ints. Types 2, 6, 9, 10 and 11 never reach it (so a movement rate's, type 9, spell_cone's SLOW_VFX, shows nothing); type 1's handler is not
     /// read and shows none here. 0x007C4A60's refusal (an INSTANT effect on a
     /// target whose slot 0x64 answers above 2) is not modelled, as for type 4.
     pub fn visual_row(&self) -> Option<i32> {
-        let shows = matches!(self.kind, TYPE_VISUAL_EFFECT | 5 | 8) || self.kind > LAST_NATIVE;
+        let shows = matches!(self.kind, TYPE_VISUAL_EFFECT | 5 | 8 | TYPE_DEATH) || self.kind > LAST_NATIVE;
         self.engine
             .ints
             .get(2)
@@ -330,6 +333,41 @@ pub fn finish_death(functions: &mut Functions<'_>, creature: u32) {
     }
 }
 
+/// The death animation tables: 103 `UnsyncDeathAnimations`, 102 `SyncDeathAnimations` (`React` the dying creature's row).
+const TABLE_UNSYNC_DEATH: i32 = 103;
+/// anim_base's Die, the death's animation where its table has no row (0x005CA740's fallback).
+const DIE_ANIMATION: i32 = 250;
+
+/// A death effect's animation (+0x34), as the type-7 apply handler (0x007A12E0) has it from 0x005CA740(row, unsync): the `React`
+/// of table 103 (unsync) or 102 (sync, a deathblow's) at the row, 250 where there is none (DAOLib dev/COMBAT.md, "The
+/// animation: Die, then Dead held").
+fn death_animation(data: Option<&dyn crate::game::Data>, row: i32, unsync: bool) -> i32 {
+    let table = if unsync {
+        TABLE_UNSYNC_DEATH
+    } else {
+        crate::attack::TABLE_SYNC_DEATH
+    };
+    data.and_then(|d| d.m2da_int(table, "React", row, ""))
+        .filter(|&a| a > 0)
+        .unwrap_or(DIE_ANIMATION)
+}
+
+/// A creature's death effect as sub-action 51 (0x007AAC10) plays it: its animation (+0x34) and whether it is a sync death (a
+/// deathblow's, played through 0x007A7290), from the first valid death effect it holds. The sub-action reads engine int 3, which
+/// the type-7 handler sets to 1 exactly when script int 1 is 0; both are read, so a death effect kept from before the handler
+/// set it (a save made by an older Paragon) is still told apart.
+pub fn death_shown(world: &World, creature: u32) -> Option<(i32, bool)> {
+    world
+        .get(creature)?
+        .effects
+        .iter()
+        .find(|e| e.kind == TYPE_DEATH && !e.invalid)
+        .map(|e| {
+            let unsync = e.engine.ints.get(3) == Some(&1) || e.ints.get(1).copied().unwrap_or(0) == 0;
+            (e.animation, !unsync)
+        })
+}
+
 fn put<T: Clone>(list: &mut Vec<T>, index: usize, zero: T, value: T) {
     if list.len() <= index {
         list.resize(index + 1, zero);
@@ -395,6 +433,25 @@ impl Functions<'_> {
             -1 => self.remove_effects_where(o, |e| e.kind == TYPE_SIMULATE_DEATH),
             _ => {}
         }
+    }
+
+    /// A deathblow's kill, as CommandDeathBlow's start (0x00745E10) makes it when the attacker's command 38 begins
+    /// (0x007461A6-0x00746234; DAOLib dev/ANIMATION.md, "The deathblow"): a death effect (type 7, `0xA652A0(7)` at
+    /// 0x007461C3), duration type 6, the attacker its creator, its ints the table-102 row and 1 (a sync death), or 1 and 0
+    /// where there is no row (a plain death, table 103's row 1), added to the target through 0x007A1A20 (at 0x00746234).
+    /// That add goes to 0x007A1920, which passes over a type-7 effect when the target holds a death effect already
+    /// (0x007A1983-0x007A19A3), and else to the native handler 0x007A12E0: APPLY_EFFECT on the target's script, then
+    /// ExecuteEffect (command 32), whose sub-action plays the death's animation (here the host's, from [`death_shown`]).
+    /// Not ApplyEffectOnObject (0x0065CA20), so the immortal flag is neither read nor cleared. No scripted damage is dealt.
+    pub fn deathblow_death(&mut self, attacker: u32, target: u32, row: i32) {
+        let Some(o) = self.world.get(target) else { return };
+        if o.effects.iter().any(|e| e.kind == TYPE_DEATH && !e.invalid) {
+            return;
+        }
+        let mut death = self.new_effect(TYPE_DEATH, attacker);
+        death.duration_type = DURATION_DEATH;
+        death.ints = if row > 0 { vec![row, 1] } else { vec![1, 0] };
+        self.hold_effect(target, death);
     }
 
     /// A new effect of a type, its id the next of the game's (0 for type 0).
@@ -492,6 +549,15 @@ impl Functions<'_> {
             // The exe's native death handler (0x007A12E0) makes it a death effect first, then
             // raises its APPLY_EFFECT itself, so the scripts' Effects_HandleApplyEffectDeath runs.
             e.duration_type = DURATION_DEATH;
+            // Its step 2 (DAOLib dev/COMBAT.md, "The type-7 apply handler"): the death's animation (+0x34) from
+            // 0x005CA740(int 0, int 1 == 0); an unsync death (int 1 is 0) has its engine int 3 (the +0x54 array) set to
+            // 1, which sub-action 51 (0x007AAC10) reads to tell it from a deathblow's sync death.
+            let row = e.ints.first().copied().unwrap_or(0);
+            let unsync = e.ints.get(1).copied().unwrap_or(0) == 0;
+            e.animation = death_animation(self.data, row, unsync);
+            if unsync {
+                put(&mut e.engine.ints, 3, 0, 1);
+            }
         }
         if e.kind == TYPE_VISUAL_EFFECT {
             // The native visual effect's start (0x007A00A0, effect_access.md): its row (int 0)
@@ -598,7 +664,7 @@ impl Functions<'_> {
 
     /// The engine's own work for a death effect (EFFECT_TYPE_DEATH, 7) its script left valid
     /// (the exe's 0x007A12E0, read by lib-agent-2): the target's health 0 (the exe's IsDead is
-    /// health at or below 0, which is all IsDead reads; there is no flag), a deathblow it was in ended, and,
+    /// health at or below 0, which is all IsDead reads; there is no flag) and,
     /// for a creature, its death handed to the host. What else the native side removes is not
     /// read: the scripts remove the effects they choose. A placeable's death the scripts send
     /// DEATH for themselves, so it is not handed on; a ghost's is, and its deactivation ends it.
@@ -618,9 +684,6 @@ impl Functions<'_> {
         // The host plays their cessation as they go from the list.
         o.effects
             .retain(|e| !(e.kind == TYPE_VISUAL_EFFECT && e.duration_type == DURATION_INNATE && !e.invalid));
-        if o.current.as_ref().is_some_and(|c| c.kind == crate::commands::DEATHBLOW) {
-            o.current = None;
-        }
         // The handler's last step queues the death command (ExecuteEffect, static, at the front),
         // which clears the queue (commands.gda's override 2, lib-agent-2's reading): what was
         // queued is dropped with no COMMAND_COMPLETE, and the command under way ends as cleared,
@@ -1636,7 +1699,8 @@ mod tests {
             None
         );
         assert_eq!(with(2, 10).visual_row(), None);
-        assert_eq!(with(7, 10).visual_row(), None);
+        // A death's (type 7: its handler raises APPLY_EFFECT, 0x007A1371) with an engine int 2 shows it.
+        assert_eq!(with(TYPE_DEATH, 10).visual_row(), Some(10));
         // A movement rate's (type 9: spell_cone's SLOW_VFX) never reaches 0x0079FC10.
         assert_eq!(with(9, 90163).visual_row(), None);
         // Paralysis' handler (type 8) and type 5's draw theirs too.
@@ -2434,6 +2498,8 @@ mod tests {
         // Made a death effect, and kept.
         assert_eq!((o.effects.len(), o.effects[0].duration_type), (1, DURATION_DEATH));
         assert_eq!(world.dying, [(victim, killer, 1.0)]);
+        // An unsync death (int 1 is 0): Die, 0x005CA740's fallback with no table.
+        assert_eq!(death_shown(&world, victim), Some((250, false)));
         // Left to the default: DEATH runs on the creature's script after DEATH_DELAY, the killer
         // its creator; no effect is current in it.
         world.now = 2.9;
@@ -2455,6 +2521,72 @@ mod tests {
         apply(&mut world, killer, spared, TYPE_DEATH, 3, 0.0);
         let o = world.get(spared).unwrap();
         assert!(!world.is_dead(spared) && o.effects.is_empty() && world.dying.is_empty());
+    }
+
+    /// Table 102's row 3 (React 321) and table 103's row 1 (React 250): the death animations 0x005CA740 reads.
+    struct DeathRows;
+
+    impl crate::game::Data for DeathRows {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            match (table, column, row) {
+                (102, "React", 3) => Some(321),
+                (103, "React", 1) => Some(250),
+                _ => None,
+            }
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// A deathblow's kill (0x00745E10 at 0x007461C3-0x00746234): a death effect on the target at the blow's start, its
+    /// creator the attacker, its ints the row and 1, its animation the row's React and a sync death; the APPLY_EFFECT run
+    /// and the target dead, its death handed on with the attacker its killer. A second is passed over (0x007A1920); with
+    /// no row, ints 1 and 0, Die and an unsync death (engine int 3 set).
+    #[test]
+    fn a_deathblow_kills_at_its_start_with_a_sync_death_effect() {
+        let mut world = World::default();
+        let attacker = creature(&mut world, "");
+        let target = creature(&mut world, "keeper");
+        let plain = creature(&mut world, "keeper");
+        world.now = 5.0;
+        let mut scripts = table();
+        let mut f = Functions::new(&mut world);
+        f.scripts = Some(&mut scripts);
+        f.data = Some(&DeathRows);
+        f.deathblow_death(attacker, target, 3);
+        assert_eq!(f.log.first().map(String::as_str), Some("33"));
+        f.deathblow_death(attacker, target, 3);
+        f.deathblow_death(attacker, plain, 0);
+        let o = world.get(target).unwrap();
+        assert!(world.is_dead(target));
+        assert_eq!(o.effects.len(), 1);
+        let e = &o.effects[0];
+        assert_eq!(
+            (e.kind, e.duration_type, e.creator, e.ints.clone(), e.animation),
+            (TYPE_DEATH, DURATION_DEATH, attacker, vec![3, 1], 321)
+        );
+        assert_eq!(death_shown(&world, target), Some((321, true)));
+        assert_eq!(world.dying[0], (target, attacker, 5.0));
+        let e = &world.get(plain).unwrap().effects[0];
+        assert_eq!(
+            (e.ints.clone(), e.animation, e.engine.ints.get(3)),
+            (vec![1, 0], 250, Some(&1))
+        );
+        assert_eq!(death_shown(&world, plain), Some((250, false)));
+        assert!(world.is_dead(plain));
+        // A death effect kept from before the handler set engine int 3 (an older save): unsync by its int 1.
+        let kept = creature(&mut world, "keeper");
+        world.get_mut(kept).unwrap().effects.push(EffectData {
+            kind: TYPE_DEATH,
+            ints: vec![1],
+            animation: 250,
+            ..EffectData::default()
+        });
+        assert_eq!(death_shown(&world, kept), Some((250, false)));
     }
 
     /// SetIndividualImpactAOEEvent queues 1066 to OBJECT_SELF, to run the calling script within

@@ -611,21 +611,6 @@ pub fn attack_impact(world: &mut World, attacker: u32, target: u32, swing: &Swin
     }
 }
 
-/// A deathblow's kill (DeathblowDamage, event 30 of the target's React clip: lib-agent-2, anim2hit 1): the impact of the
-/// attacker's record as `SetAttackResult` left it (result 4), as a swing's impact is. Nothing when the record has no hand.
-pub fn deathblow_impact(world: &mut World, attacker: u32, target: u32) {
-    let Some(record) = world.get(attacker).map(|o| &o.creature.attack) else {
-        return;
-    };
-    let swing = Swing {
-        hands: record.hands,
-        duration: record.duration,
-        aim_loop: record.aim_loop,
-        left: false,
-    };
-    attack_impact(world, attacker, target, &swing);
-}
-
 /// syncdeathanimations (table 102) and its rows 1 to 23; the unsynchronized deaths (table 103).
 pub const TABLE_SYNC_DEATH: i32 = 102;
 const SYNC_DEATH_ROWS: i32 = 23;

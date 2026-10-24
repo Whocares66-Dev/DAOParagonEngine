@@ -541,31 +541,18 @@ pub struct Performer {
     blow: Option<Blow>,
     /// The pose of an effect it stands under (`effect_poses`).
     pose: Option<Pose>,
-    /// A synchronized death it takes: its React clip playing, held from its commands until it ends.
-    hold: Option<Hold>,
     /// A one-shot row played on it outside its commands (`PlayRow`, a conversation line's gesture): when it ends, its node,
     /// and the row its TransitionTo goes on to (`play_rows`).
     gesture: Option<(f32, AnimationNodeIndex, i32)>,
 }
 
-/// A deathblow under way, on the attacker (CommandDeathBlow, sub-action 0x007A7290: lib-agent-2, anim2hit 1).
+/// A deathblow under way, on the attacker (CommandDeathBlow, its start 0x00745E10 and sub-action 37: lib-agent-2).
 struct Blow {
     command: u64,
-    target: u32,
-    /// When the kill lands (the target's React clip's event 30), whether it has, and when the attacker's clip ends.
-    impact_at: f32,
-    impacted: bool,
+    /// When the attacker's clip ends.
     until: f32,
     /// The slide to its place (sub-action 37's placement record, 0.15 s): from, to and when it began.
     slide: Option<(Vec2, Vec2, f32)>,
-}
-
-/// A creature in the sync partner's clip: until it ends, and the loop it goes on to when it has died.
-struct Hold {
-    until: f32,
-    /// The loop's animation row, found in the figure's clips when it plays (rows, not graph nodes, so a figure drawn
-    /// again keeps it).
-    then: Option<i32>,
 }
 
 /// The movement tree's transition clips (movement.anb's Transition node; lib-agent-2, animmove and
@@ -885,38 +872,28 @@ fn evade(mut world: ResMut<ScriptWorld>, mut creatures: Query<(&ScriptObject, &m
 
 /// The deathblow's rows: table 102 `syncdeathanimations`, whose rows give the attacker's clip (CastAnim) and the target's (React).
 const TABLE_SYNC_DEATH: i32 = 102;
-/// The clip event that lands the kill, in the target's React clip (events.gda 30, DeathblowDamage).
-const DEATHBLOW_DAMAGE: u32 = 30;
-/// A deathblow's partner carries a DEATHBLOW command whose first int is this, so that it is not begun as one.
-const PARTNER: i32 = -1;
-/// The attacker's animation where no row of table 102 fits (anim_base 107, Attack v1), and the unsynchronized deaths, table 103.
+/// The attacker's animation where no row of table 102 fits (anim_base 107, Attack v1).
 const DEATHBLOW_DEFAULT_CAST: i32 = 107;
-const TABLE_UNSYNC_DEATH: i32 = 103;
 /// How long the attacker takes to slide to its place (0x0074639D: 0.15).
 const DEATHBLOW_SLIDE: f32 = 0.15;
 
-/// The first time of an event in a clip's .evt, seconds.
-fn event_time(install: &daolib_sys::Index, file: &str, id: u32) -> Option<f32> {
-    let stem = file.strip_suffix(".ani").unwrap_or(file);
-    let events = install
-        .read(&format!("{stem}.evt"))
-        .ok()
-        .and_then(|b| daolib_sys::clip_events(&b).ok())?;
-    events.iter().find(|e| e.id == id).map(|e| e.time as f32)
-}
-
-/// CommandDeathBlow (type 38; the scripts queue it at the front after SetAttackResult 4: combat_h.nss; lib-agent-2, anim2hit 1 and
-/// cbt-db, the start handler 0x00745E10 and sub-action 0x007A7290): a row of table 102 syncdeathanimations by
-/// `paragon_script::deathblow_row` (the exact match, `rand() % n` among several), the attacker playing its CastAnim and the target
-/// its React, the target held from its commands (the engine puts a type-7 command on it, and a deathblow command, which is why
-/// IsImmortal answers true of it) and neither moved nor turned; the attacker slides to its place on their line over 0.15 s
-/// (`paragon_script::deathblow_spot`). The kill lands at the React clip's event 30 as an attack's impact does, the record's result 4.
-/// No row: the attacker plays 107 and the target dies the table-103 row 1 death. The death's clip is the React, going on to its row's
-/// TransitionTo loop. Not done: the large creatures' own spots (tables 118 to 122) and the slow motion.
+/// CommandDeathBlow (type 38, on the attacker alone: the scripts queue it at the front after SetAttackResult 4, combat_h.nss:957),
+/// its start handler 0x00745E10 (DAOLib dev/ANIMATION.md, "The deathblow", and the Deathblow entry above it; lib-agent-2,
+/// 2026-10-23): a row of table 102 syncdeathanimations by `paragon_script::deathblow_row` (the exact match, `rand() % n` among
+/// several), the plain death (no row) for a target already in ExecuteEffect (the guard 0x0073C5F0 at 0x00745F54-0x00745F68).
+/// The kill lands here, at the start: a type-7 death effect on the target, the attacker its creator, its ints the row and 1
+/// (`Functions::deathblow_death`, 0x007461C3-0x00746234 through 0x007A1A20), whose handler 0x007A12E0 raises APPLY_EFFECT and
+/// queues the target's ExecuteEffect (32), which plays the row's React (`die`, from the effect's animation). No animation
+/// event and no scripted damage: event 30 only paints a visual effect (0x006A62F0). The target is given no command and is
+/// neither moved nor turned; the attacker plays the row's CastAnim (sub-action 37, 0x007A5FC0) and slides to its place on
+/// their line over 0.15 s (`paragon_script::deathblow_spot`). No row: the attacker plays 107 and the target dies table 103's
+/// row 1. Not done: the large creatures' own spots (tables 118 to 122) and the slow motion (0x00745DF0).
 #[allow(clippy::type_complexity)]
 fn deathblow(
     install: Res<crate::level::Install>,
     mut world: ResMut<ScriptWorld>,
+    mut cache: ResMut<ScriptCache>,
+    talks: Option<Res<crate::dialogue::Talks>>,
     mut graphs: ResMut<Assets<AnimationGraph>>,
     mut clip_assets: ResMut<Assets<AnimationClip>>,
     mut creatures: Query<(
@@ -939,16 +916,14 @@ fn deathblow(
         .iter()
         .filter_map(|(object, performer, ..)| {
             let c = world.0.get(object.0)?.current.as_ref()?;
-            (c.kind == paragon_script::DEATHBLOW && c.ints.first() != Some(&PARTNER) && performer.blow.is_none()).then(
-                || {
-                    (
-                        object.0,
-                        c.id,
-                        c.objects.first().copied().unwrap_or(paragon_script::OBJECT_INVALID),
-                        c.ints.first().copied().unwrap_or(0),
-                    )
-                },
-            )
+            (c.kind == paragon_script::DEATHBLOW && performer.blow.is_none()).then(|| {
+                (
+                    object.0,
+                    c.id,
+                    c.objects.first().copied().unwrap_or(paragon_script::OBJECT_INVALID),
+                    c.ints.first().copied().unwrap_or(0),
+                )
+            })
         })
         .collect();
     for (attacker, command, target, kind) in starts {
@@ -966,6 +941,12 @@ fn deathblow(
         // template's items, level.rs give_template_items and objects.rs create_object) is taken as wielding a blade in the
         // style its model was built in, where the engine would find no row for an empty hand.
         let look = creatures.iter().find(|c| c.0.0 == target).map(|c| c.7.appearance);
+        // The guard 0x0073C5F0 (0x00745F54): a target already in ExecuteEffect (command 32) gets the plain death. Paragon's
+        // ExecuteEffect of a living creature is the pose of the effect it stands under (`effect_poses`, sub-action 51).
+        let executing = creatures
+            .iter()
+            .find(|c| c.0.0 == target)
+            .is_some_and(|c| c.1.pose.is_some());
         let standin = world
             .0
             .get(attacker)
@@ -983,117 +964,49 @@ fn deathblow(
             };
             let mut functions = paragon_script::Functions::new(&mut world.0);
             functions.data = Some(&data);
-            let (row, why) = if target_ok {
-                paragon_script::deathblow_row(&functions, attacker, target, kind, true, standin, look, &mut rand)
-            } else {
+            let (row, why) = if !target_ok {
                 (0, "no target".into())
+            } else if executing {
+                (0, "the target in ExecuteEffect".into())
+            } else {
+                paragon_script::deathblow_row(&functions, attacker, target, kind, true, standin, look, &mut rand)
             };
             info!("{now:.2} s: object {attacker}'s deathblow row {row} ({why})");
             (row, paragon_script::deathblow_spot(&functions, attacker, target))
         };
-        let (cast, react) = if row > 0 {
-            (
-                data.m2da_int(TABLE_SYNC_DEATH, "CastAnim", row, "").unwrap_or(0),
-                data.m2da_int(TABLE_SYNC_DEATH, "React", row, "").unwrap_or(0),
-            )
-        } else {
-            (
-                DEATHBLOW_DEFAULT_CAST,
-                data.m2da_int(TABLE_UNSYNC_DEATH, "React", 1, "").unwrap_or(250),
-            )
-        };
-        let mut chosen = None;
         if target_ok {
-            let a = creatures
+            // The kill, at the start (0x007461C3-0x00746234): the target's death effect, its APPLY_EFFECT run on its script.
+            with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
+                f.deathblow_death(attacker, target, row)
+            });
+        }
+        let cast = if row > 0 {
+            data.m2da_int(TABLE_SYNC_DEATH, "CastAnim", row, "").unwrap_or(0)
+        } else {
+            DEATHBLOW_DEFAULT_CAST
+        };
+        if target_ok {
+            world.0.melee.release(target, None);
+        }
+        let to = creatures
+            .iter()
+            .find(|c| c.0.0 == target)
+            .map_or(from, |c| c.8.translation.truncate());
+        let chosen = if target_ok {
+            creatures
                 .iter_mut()
                 .find(|c| c.0.0 == attacker)
-                .and_then(|mut c| load_row(&install.0, &mut graphs, &mut clip_assets, c.5, c.6, c.7, &mut c.1, cast));
-            let t = creatures.iter_mut().find(|c| c.0.0 == target).and_then(|mut c| {
-                load_row(
-                    &install.0,
-                    &mut graphs,
-                    &mut clip_assets,
-                    c.5,
-                    c.6,
-                    c.7,
-                    &mut c.1,
-                    react,
-                )
-            });
-            if let (Some(a), Some(t)) = (a, t) {
-                chosen = Some((cast, react, a, t));
-            }
-        }
-        let Some((cast, react, (cast_node, cast_len), (react_node, react_len))) = chosen else {
-            // No clips to play: the kill at once, the command done.
-            if target_ok {
-                paragon_script::deathblow_impact(&mut world.0, attacker, target);
-            }
+                .and_then(|mut c| load_row(&install.0, &mut graphs, &mut clip_assets, c.5, c.6, c.7, &mut c.1, cast))
+        } else {
+            None
+        };
+        let Some((cast_node, cast_len)) = chosen else {
+            // No clip to play: the command done.
             world.0.complete(attacker, if target_ok { SUCCESSFUL } else { FAILED });
-            info!("{now:.2} s: object {attacker}'s deathblow on {target} has no clips (row {row})");
+            info!("{now:.2} s: object {attacker}'s deathblow on {target} has no clip (row {row}, cast {cast})");
             continue;
         };
-        // The target's loop after its React (the row's TransitionTo), and where the kill lands.
-        let after = data.m2da_int(TABLE_ANIMATIONS, "TransitionTo", react, "").unwrap_or(0);
-        let mut land = react_len * 0.5;
-        let mut to = Vec2::ZERO;
-        if let Some(mut c) = creatures.iter_mut().find(|c| c.0.0 == target) {
-            let file = install.0.anim_clip(c.7.appearance, c.7.gender, react);
-            if let Some(t) = file.as_ref().and_then(|f| event_time(&install.0, f, DEATHBLOW_DAMAGE)) {
-                land = t;
-            }
-            let then = if after != 0 {
-                load_row(
-                    &install.0,
-                    &mut graphs,
-                    &mut clip_assets,
-                    c.5,
-                    c.6,
-                    c.7,
-                    &mut c.1,
-                    after,
-                )
-                .map(|_| after)
-            } else {
-                None
-            };
-            let p = &mut *c.1;
-            p.attack = None;
-            p.until = None;
-            p.moving = false;
-            p.animation = None;
-            p.hold = Some(Hold {
-                until: now + react_len,
-                then,
-            });
-            c.4.path.clear();
-            c.4.next = 0;
-            c.4.speed = 0.0;
-            c.4.running = false;
-            c.3.play(&mut c.2, react_node, BLEND);
-            // The target is neither moved nor turned (cbt-db, "Placement").
-            to = c.8.translation.truncate();
-        }
-        world.0.melee.release(target, None);
-        if let Some(o) = world.0.get_mut(target) {
-            o.commands.clear();
-            o.current = Some(CommandData {
-                kind: paragon_script::DEATHBLOW,
-                ints: vec![PARTNER],
-                objects: vec![attacker],
-                ..CommandData::default()
-            });
-        }
         if let Some(mut c) = creatures.iter_mut().find(|c| c.0.0 == attacker) {
-            // A plain death (no row) has no event 30: the kill lands at the attacker's blow, its clip's event 1.
-            if row == 0
-                && let Some(t) = install
-                    .0
-                    .anim_clip(c.7.appearance, c.7.gender, cast)
-                    .and_then(|f| event_time(&install.0, &f, 1))
-            {
-                land = t;
-            }
             let p = &mut *c.1;
             p.attack = None;
             p.until = None;
@@ -1101,9 +1014,6 @@ fn deathblow(
             p.blow = Some(Blow {
                 slide: spot.map(|s| (from, Vec2::from_array(s), now)),
                 command,
-                target,
-                impact_at: now + land,
-                impacted: false,
                 until: now + cast_len,
             });
             c.4.path.clear();
@@ -1116,10 +1026,10 @@ fn deathblow(
             c.4.facing = f32::atan2(-(to.x - at.x), to.y - at.y);
         }
         info!(
-            "{now:.2} s: object {attacker} deathblows {target}: rows {cast} and {react}, the kill at {land:.2} s of {react_len:.2} s"
+            "{now:.2} s: object {attacker} deathblows {target}: row {row}, cast {cast} ({cast_len:.2} s), the kill at its start"
         );
     }
-    // The blows under way: the kill, then the end.
+    // The blows under way: the slide, then the end.
     for (object, mut performer, mut player, mut transitions, _, _, _, _, mut at) in &mut creatures {
         if let Some(blow) = performer.blow.as_mut() {
             if let Some((from, to, began)) = blow.slide {
@@ -1131,10 +1041,6 @@ fn deathblow(
                     blow.slide = None;
                 }
             }
-            if !blow.impacted && now >= blow.impact_at {
-                blow.impacted = true;
-                paragon_script::deathblow_impact(&mut world.0, object.0, blow.target);
-            }
             if now >= blow.until {
                 let command = blow.command;
                 performer.blow = None;
@@ -1144,34 +1050,6 @@ fn deathblow(
                 let pause = performer.pause;
                 transitions.play(&mut player, pause, BLEND).repeat();
             }
-        }
-    }
-    // The partners' clips ending: the dead go on to their loop, the living back to their pause.
-    for (object, mut performer, mut player, mut transitions, ..) in &mut creatures {
-        let Some(hold) = performer.hold.as_ref() else { continue };
-        if now < hold.until {
-            continue;
-        }
-        let then = hold.then;
-        performer.hold = None;
-        if world.0.creature_dead(object.0) {
-            let node = then
-                .and_then(|row| performer.clips.get(&row))
-                .or_else(|| performer.clips.get(&DEAD))
-                .map(|c| c.0);
-            if let Some(node) = node {
-                transitions.play(&mut player, node, BLEND).repeat();
-            }
-        } else {
-            if let Some(o) = world.0.get_mut(object.0)
-                && o.current
-                    .as_ref()
-                    .is_some_and(|c| c.kind == paragon_script::DEATHBLOW && c.ints.first() == Some(&PARTNER))
-            {
-                o.current = None;
-            }
-            let pause = performer.pause;
-            transitions.play(&mut player, pause, BLEND).repeat();
         }
     }
 }
@@ -1759,13 +1637,12 @@ impl Performer {
             wield: 1,
             pose: None,
             blow: None,
-            hold: None,
             gesture: None,
         }
     }
 
     /// A figure drawn again (the hero's shape changed, `level::redraw_hero`): the new figure's clips, cycles, stances and
-    /// their events taken, everything the creature is doing kept (its commands' state, its pose, its draw, its hold), which
+    /// their events taken, everything the creature is doing kept (its commands' state, its pose, its draw), which
     /// names animations by row. The clips playing on the old graph (the flinch, the upper body's, a stop handing back to the pause) are dropped with it.
     pub fn refigure(&mut self, figure: Performer) {
         self.pause = figure.pause;
@@ -2829,26 +2706,36 @@ fn run_scripts(
     }
 }
 
-// sf-creatures: a creature's death played. The death effect (paragon-script's effects.rs) puts
-// it in `World::dying`; here what it was doing is dropped and anim_base's Die (250) is played,
-// then its Dead loop (3, Die's TransitionTo) held; the death is finished (EVENT_TYPE_DEATH on
-// its script) when Die ends, by `play_death`. The exe's death sub-action plays animation 3
-// blended (DAOLib dev/COMBAT.md); that it enters by Die is the table's TransitionTo, inferred.
-// With neither clip, the death is left to paragon-script's DEATH_DELAY. A creature raised again
-// (its health above 0 again: IsDead is derived from health) stands.
+// sf-creatures: a creature's death played, as ExecuteEffect's sub-action 51 (0x007AAC10) plays its death effect. The death
+// effect (paragon-script's effects.rs) puts it in `World::dying`; here what it was doing is dropped and the effect's animation
+// (+0x34, `paragon_script::death_shown`: anim_base's Die 250 for an ordinary death, a deathblow's React) is played, then the
+// loop it goes on to (the row's TransitionTo: Die's is Dead, 3) held; the death is finished (EVENT_TYPE_DEATH on its script)
+// when the animation's step ends, by `play_death`. An unsync death plays `(anim, 1.0, 2.5, 0)`, its timer the clip's
+// length (0x007AB1D4-0x007AB24C); a sync death (a deathblow's) goes through 0x007A7290 to 0x007A4D50, which plays the React
+// at blend 3.0 (its record's +0x24 is 1.0) and sets the timer to the React's AnimationStepLength (read 2026-10-23). The
+// exe's sub-action then plays Dead (3) held each tick (DAOLib dev/COMBAT.md); that the creature enters it by its clip's
+// TransitionTo once the clip ends is inferred. With no clip, the death is left to paragon-script's DEATH_DELAY. A creature
+// raised again (its health above 0 again: IsDead is derived from health) stands.
 
 /// anim_base's Die and Dead (the loop it ends in).
 pub const DEATHS: [i32; 2] = [DIE, DEAD];
 const DIE: i32 = 250;
 const DEAD: i32 = 3;
 
-/// A creature whose death is being played: whether its Dead loop has begun.
+/// A creature whose death is being played: whether its loop has begun, the death's clip and the loop it goes on to.
 #[derive(Component)]
-pub(crate) struct Dying(bool);
+pub(crate) struct Dying {
+    looped: bool,
+    clip: Option<AnimationNodeIndex>,
+    then: Option<AnimationNodeIndex>,
+}
 
 #[allow(clippy::type_complexity)]
 fn die(
+    install: Res<crate::level::Install>,
     mut world: ResMut<ScriptWorld>,
+    mut graphs: ResMut<Assets<AnimationGraph>>,
+    mut clip_assets: ResMut<Assets<AnimationClip>>,
     mut commands: Commands,
     mut creatures: Query<(
         Entity,
@@ -2858,13 +2745,14 @@ fn die(
         &mut AnimationTransitions,
         &mut crate::level::Walker,
         Option<&mut Dying>,
+        Option<(&AnimationGraphHandle, &crate::level::ClipRest, &crate::level::ClipTree)>,
     )>,
 ) {
+    use paragon_script::Data;
     let now = creature_clock(&world);
-    for (entity, object, mut performer, mut player, mut transitions, mut walker, dying) in &mut creatures {
+    let data = InstallData::new(&install.0, None);
+    for (entity, object, mut performer, mut player, mut transitions, mut walker, dying, figure) in &mut creatures {
         let dead = world.0.creature_dead(object.0);
-        let die = performer.clips.get(&DIE).copied();
-        let dead_loop = performer.clips.get(&DEAD).copied();
         match (dying, dead) {
             (None, false) => {}
             (Some(_), false) => {
@@ -2872,34 +2760,65 @@ fn die(
                 let pause = performer.pause;
                 transitions.play(&mut player, pause, BLEND).repeat();
             }
-            // Die played out: the Dead loop held.
-            (Some(mut looped), true) => {
-                if let (false, Some((die, _)), Some((dead_loop, _))) = (looped.0, die, dead_loop)
-                    && player.animation(die).is_none_or(|a| a.is_finished())
+            // The death's clip played out: its loop held.
+            (Some(mut dying), true) => {
+                if let (false, Some(clip), Some(then)) = (dying.looped, dying.clip, dying.then)
+                    && player.animation(clip).is_none_or(|a| a.is_finished())
                 {
-                    transitions.play(&mut player, dead_loop, BLEND).repeat();
-                    looped.0 = true;
+                    transitions.play(&mut player, then, BLEND).repeat();
+                    dying.looped = true;
                 }
             }
             (None, true) => {
-                commands.entity(entity).insert(Dying(false)).remove::<Casting>();
+                commands.entity(entity).remove::<Casting>();
                 performer.until = None;
                 performer.moving = false;
                 performer.attack = None;
                 walker.path.clear();
                 walker.next = 0;
                 walker.speed = 0.0;
-                if let Some(hold) = performer.hold.as_ref().filter(|h| h.until > now) {
-                    // A sync death: its React clip plays, and the death is done when it ends (`deathblow` goes on to the loop).
-                    paragon_script::play_death(&mut world.0, object.0, hold.until - now);
-                    commands.entity(entity).insert(Dying(true));
-                } else if let Some((node, seconds)) = die {
-                    transitions.play(&mut player, node, BLEND);
+                // The death effect's animation and whether it is a sync death; a creature dead with none (its health
+                // set to 0 alone) plays Die.
+                let (row, sync) = paragon_script::death_shown(&world.0, object.0).unwrap_or((DIE, false));
+                let mut clip_of = |row: i32| match figure {
+                    Some((graph, rest, tree)) => load_row(
+                        &install.0,
+                        &mut graphs,
+                        &mut clip_assets,
+                        graph,
+                        rest,
+                        tree,
+                        &mut performer,
+                        row,
+                    ),
+                    None => performer.clips.get(&row).copied(),
+                };
+                let (shown, clip) = match clip_of(row) {
+                    Some(c) => (row, Some(c)),
+                    None => (DIE, clip_of(DIE)),
+                };
+                let after = data.m2da_int(TABLE_ANIMATIONS, "TransitionTo", shown, "").unwrap_or(0);
+                let then = (after != 0)
+                    .then(|| clip_of(after))
+                    .flatten()
+                    .or_else(|| clip_of(DEAD))
+                    .map(|c| c.0);
+                if let Some((node, seconds)) = clip {
+                    transitions.play(&mut player, node, if sync { TRANSITION_BLEND } else { BLEND });
                     paragon_script::play_death(&mut world.0, object.0, seconds);
-                    info!("{now:.2} s: object {} dies ({seconds:.2} s)", object.0);
-                } else if let Some((node, _)) = dead_loop {
+                    info!(
+                        "{now:.2} s: object {} dies: animation {shown}{} ({seconds:.2} s)",
+                        object.0,
+                        if sync { ", a sync death" } else { "" }
+                    );
+                } else if let Some(node) = then {
                     transitions.play(&mut player, node, BLEND).repeat();
                 }
+                commands.entity(entity).insert(Dying {
+                    looped: clip.is_none(),
+                    clip: clip.map(|c| c.0),
+                    then,
+                });
             }
         }
     }
@@ -3088,11 +3007,8 @@ pub(crate) fn carry_out(
         if world.0.creature_dead(object.0) || world.0.update_held(object.0) {
             continue;
         }
-        // In a synchronized death's clip (a deathblow's React, or its Cast): nothing else is done until it ends.
-        if performer.hold.as_ref().is_some_and(|h| now < h.until)
-            || performer.blow.is_some()
-            || performer.pose.is_some()
-        {
+        // In a deathblow's Cast, or an effect's pose: nothing else is done until it ends.
+        if performer.blow.is_some() || performer.pose.is_some() {
             continue;
         }
         // S5: an attack under way goes on.
