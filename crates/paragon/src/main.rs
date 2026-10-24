@@ -99,6 +99,8 @@ mod plots;
 mod pool;
 #[cfg(feature = "remote")]
 mod remote;
+#[cfg(feature = "remote")]
+mod remote_input;
 mod render_path;
 mod rooms;
 mod savecommand;

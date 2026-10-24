@@ -220,6 +220,25 @@ TOOLS = {
         "Read the camera; with position and target ([x, y, z], the game's coordinates, z up) place it.",
         {"position": "array", "target": "array"},
     ),
+    "paragon_input": (
+        forward("paragon/input"),
+        "The player's hands, through the window's own input (what the camera, walk, quickbar and interface read): "
+        "cursor [x, y] (window pixels from the top left); key or keys (KeyCode names: KeyW, Space, Digit1, F5, "
+        "ArrowUp, ShiftLeft) held for seconds (0 or absent: a tap), or action press|release to hold or let go; "
+        "button Left|Right|Middle the same way; motion [dx, dy] of the mouse spread over frames; wheel notches "
+        "(positive in toward the close view).",
+        {
+            "cursor": "array",
+            "key": "string",
+            "keys": "array",
+            "seconds": "number",
+            "action": "string",
+            "button": "string",
+            "motion": "array",
+            "frames": "number",
+            "wheel": "number",
+        },
+    ),
     "paragon_creatures": (
         forward("paragon/creatures"),
         "The area's creatures: id, tag, place (game coordinates), facing, the command under way and how "

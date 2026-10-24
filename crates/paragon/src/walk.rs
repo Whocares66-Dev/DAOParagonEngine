@@ -260,7 +260,9 @@ pub(crate) fn click_route(
     mouse: Res<ButtonInput<MouseButton>>,
     grid: Option<Res<Grid>>,
     window: Query<&Window, With<PrimaryWindow>>,
-    camera: Query<(&Camera, &GlobalTransform)>,
+    // The game's camera only: the portraits' and the paperdoll's cameras (gui_portrait.rs, gui_paperdoll.rs) render
+    // to images, and with them `single` found several and no click walked.
+    camera: Query<(&Camera, &GlobalTransform), With<crate::render_path::PathCamera>>,
     mut route: ResMut<Route>,
     // #34: the controlled creature (follow.rs), the hero unless control was switched.
     mut walkers: Query<
@@ -275,7 +277,7 @@ pub(crate) fn click_route(
     if !mouse.just_pressed(MouseButton::Left) || taken.0 {
         return;
     }
-    let (Ok(window), Ok((camera, eye))) = (window.single(), camera.single()) else {
+    let (Ok(window), Some((camera, eye))) = (window.single(), camera.iter().find(|(c, _)| c.is_active)) else {
         return;
     };
     let Some(cursor) = window.cursor_position() else { return };

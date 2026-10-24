@@ -81,12 +81,16 @@ impl Plugin for ParagonRemotePlugin {
             .with_method_main("paragon/use_item", use_item)
             // A creature's quick bars with each slot's item copies and its CanUseAbility answer (#196 gaps).
             .with_method_main("paragon/quickbar", quickbar)
-            .with_method_main("paragon/levelup", levelup);
+            .with_method_main("paragon/levelup", levelup)
+            // The player's keys, mouse and wheel, through the window's own input (remote_input.rs).
+            .with_method_main("paragon/input", crate::remote_input::input);
         // The game's interface movies (the `gui` feature): a pointer, buttons and the wheel, for a test.
         #[cfg(feature = "gui")]
         let remote = remote.with_method_main("paragon/gui", gui);
         app.add_plugins((remote, RemoteHttpPlugin::default().with_port(port)))
             .init_resource::<Recording>()
+            .init_resource::<crate::remote_input::PendingInput>()
+            .add_systems(First, crate::remote_input::drain_input)
             .add_systems(Last, record_frames);
     }
 }
