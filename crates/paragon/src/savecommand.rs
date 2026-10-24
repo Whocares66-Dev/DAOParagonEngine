@@ -244,6 +244,8 @@ fn tactic_from_saved(e: &SavedTacticEntry) -> Tactic {
         param: e.command_param,
         target_object: object(e.target_object),
         condition_object: object(e.condition_object),
+        // CommandItem (+0xC8) is not in PTE1: a loaded row has none (the ctor's -1) until the screen picks one.
+        command_item: paragon_script::OBJECT_INVALID,
         item_tag: e.item_tag.clone(),
         item_resref: e.item_resref.clone(),
     }

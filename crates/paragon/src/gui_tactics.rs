@@ -23,13 +23,30 @@
 //!   type's ability mask 0x007AC000: Self 1, Enemy 4, any other 2). The column hashes resolved with DAOLib's
 //!   tools/gda.py CRC.
 //!
+//! - A row's item (#215): `CommandItem` is the row's `command_item` (`PartyTacticEntry` +0xC8), written by the movie's
+//!   PickAction; `RefreshTacticsData` runs the engine's item refresh (`paragon_script::refresh_tactic_items`, 0x007ACDF0)
+//!   at the next sync with the world, which gives the row the item's tag, resref and ability; `ItemName` and `ItemIcon`
+//!   are the item's (its template's name and icon, else its base item's), or, the item gone, the saved resref's
+//!   (0x007532E0, with the message's flag). The movie sees them when the list token changes (`digest`).
+//! - The abilities offered: the creature's talents, spells and skills, each in the order given
+//!   (`paragon_script::Abilities::talents_spells_skills`, as 0x007AED50 walks 0x007199D0's vectors).
+//!
 //! Not done (each an issue): the items (`ListTacticItems` answers none: the items' abilities are not offered, and so no
-//! Use Item action), `ItemName`/`ItemIcon`, the save-preset dialog's custom names, the tutorial highlight.
+//! Use Item action), the save-preset dialog's custom names, the tutorial highlight.
 
 use crate::gui_tree::{Member, Tree};
-use paragon_script::{Tactic, TacticsData};
+use paragon_script::{OBJECT_INVALID, TACTIC_USE_ITEM, Tactic, TacticsData};
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::sync::Mutex;
+
+/// The creatures whose `RefreshTacticsData` came (with its flag), run against the world at the next sync: the movie's
+/// message reaches the tree, the items are the world's.
+static REFRESH: Mutex<Vec<(u32, bool)>> = Mutex::new(Vec::new());
+
+/// What the item refresh gave each item a row uses (`ItemName` +0xD8, `ItemIcon` +0x100), by its resref: the screen's to
+/// show (the scripts read neither).
+static SHOWN: Mutex<Option<HashMap<String, (String, String)>>> = Mutex::new(None);
 
 /// The data tree's root of the screen's creature's tactics.
 pub const TOKEN: &str = "GUI.SelectedChar.Tactics";
@@ -60,8 +77,8 @@ pub struct Tables {
     bases: Vec<Row>,
     targets: Vec<Row>,
     commands: Vec<Row>,
-    /// ABI_base (table 1): UseType, TargetType, AOE_Type, ShowInTactics, by ability.
-    abilities: RefCell<HashMap<i32, (i32, i32, i32, i32)>>,
+    /// ABI_base (table 1): UseType, TargetType, AOE_Type, ShowInTactics, AbilityType, by ability.
+    abilities: RefCell<HashMap<i32, (i32, i32, i32, i32, i32)>>,
 }
 
 impl Tables {
@@ -126,7 +143,7 @@ impl Tables {
         self.targets.iter().find(|r| r.id == target).map_or(0, |r| r.mask)
     }
 
-    fn ability(&self, install: &daolib_sys::Index, a: i32) -> (i32, i32, i32, i32) {
+    fn ability(&self, install: &daolib_sys::Index, a: i32) -> (i32, i32, i32, i32, i32) {
         *self.abilities.borrow_mut().entry(a).or_insert_with(|| {
             let n = |c: &str| {
                 install
@@ -135,7 +152,13 @@ impl Tables {
                     .and_then(|c| c.number())
                     .unwrap_or(0.0) as i32
             };
-            (n("UseType"), n("TargetType"), n("AOE_Type"), n("ShowInTactics"))
+            (
+                n("UseType"),
+                n("TargetType"),
+                n("AOE_Type"),
+                n("ShowInTactics"),
+                n("AbilityType"),
+            )
         })
     }
 }
@@ -158,16 +181,15 @@ impl Lists<'_> {
     }
 
     fn abilities_of(&self, creature: u32) -> Vec<i32> {
-        // The creature's three ability lists (0x007199D0 for 1, 2 and 3) in turn; Paragon keeps one set, taken in id
-        // order (inferred: the lists' own order is not kept).
-        let mut a: Vec<i32> = self
-            .members
+        // The creature's three ability vectors (0x007199D0 for 1, 2 and 3) in turn, each in the order its abilities were
+        // given (0x007AED50; the script crate's abilities.rs).
+        self.members
             .iter()
             .find(|m| m.id == creature)
-            .map(|m| m.abilities.iter().copied().collect())
-            .unwrap_or_default();
-        a.sort_unstable();
-        a
+            .map_or_else(Vec::new, |m| {
+                m.abilities
+                    .talents_spells_skills(|a| Some(self.tables.ability(self.install, a).4))
+            })
     }
 
     /// 0x007B0A80: each target type the follower AI may use (140 FollowerAI) that has an action (0x007AFE80 with no base
@@ -271,7 +293,7 @@ impl Lists<'_> {
         self.abilities_of(creature)
             .into_iter()
             .filter(|&a| {
-                let (use_type, _, aoe, show) = self.tables.ability(self.install, a);
+                let (use_type, _, aoe, show, _) = self.tables.ability(self.install, a);
                 use_type == 4 && show != 0 && (!filter || aoe != 0)
             })
             .collect()
@@ -282,7 +304,7 @@ impl Lists<'_> {
         self.abilities_of(creature)
             .into_iter()
             .filter(|&a| {
-                let (use_type, _, _, show) = self.tables.ability(self.install, a);
+                let (use_type, _, _, show, _) = self.tables.ability(self.install, a);
                 use_type == 2 && show != 0
             })
             .collect()
@@ -320,14 +342,16 @@ fn digest(id: u32, t: &TacticsData) -> String {
     let mut s = format!("{id}:{}", t.entries.len());
     for e in &t.entries {
         s += &format!(
-            ";{}{},{},{},{},{:?},{:?}",
+            ";{}{},{},{},{},{:?},{:?},{},{}",
             u8::from(e.enabled),
             e.target_type,
             e.condition,
             e.command,
             e.param,
             e.target_object,
-            e.condition_object
+            e.condition_object,
+            e.command_item,
+            e.item_tag
         );
     }
     s
@@ -360,9 +384,9 @@ pub fn get(id: u32, t: &TacticsData, rest: &[&str]) -> Option<String> {
                 "ConditionID" => object(e.condition_object),
                 "Command" => e.command.to_string(),
                 "CommandParam" => e.param.to_string(),
-                // The item's object id: the rows keep its tag and template, not an object (not done).
-                "CommandItem" => String::new(),
-                "ItemName" | "ItemIcon" => String::new(),
+                // The item's object id, -1 for none (the attribute's 0xFFFFFFFF; its text as the movie reads it is [I]).
+                "CommandItem" => object((e.command_item != OBJECT_INVALID).then_some(e.command_item)),
+                "ItemName" | "ItemIcon" => shown(e, *field == "ItemName"),
                 _ => return None,
             }
         }
@@ -406,8 +430,8 @@ pub fn set(t: &mut TacticsData, rest: &[&str], value: &str) -> bool {
                 "ConditionID" => e.condition_object = id(),
                 "Command" => e.command = int(),
                 "CommandParam" => e.param = int(),
-                // An item's object id, or "" for none: the rows keep a tag, which is not looked up (not done).
-                "CommandItem" => {}
+                // An item's object id, or "" for none (Tactics.as PickAction): +0xC8; the refresh follows (RefreshList).
+                "CommandItem" => e.command_item = id().unwrap_or(OBJECT_INVALID),
                 _ => return false,
             }
         }
@@ -441,9 +465,13 @@ pub fn hook_message(
                 t.dirty = true;
             }
         }
-        // 0x007AD170: the item refresh of every row; the rows keep no item object (not done).
-        "RefreshTacticsData" => return true,
-        // 0x007B0170: the row checked as SetTacticEntry would take it; refused, its command is cleared.
+        // 0x007AD170: the item refresh of every row (0x007AD070), run with the world at the next sync (`apply_pending`).
+        "RefreshTacticsData" => {
+            let flag = n.first().is_some_and(|f| *f != 0);
+            REFRESH.lock().unwrap().push((at, flag));
+        }
+        // 0x007B0170: the row checked as SetTacticEntry would take it; refused, Command 0, CommandParam 0 and CommandItem
+        // -1 (the item's strings are not written: the next refresh clears them).
         "ValidateAction" => {
             let (Some(row), Some(install)) = (n.first().and_then(|r| usize::try_from(*r).ok()), install) else {
                 return true;
@@ -471,8 +499,7 @@ pub fn hook_message(
                     .entries[row];
                 e.command = 0;
                 e.param = 0;
-                e.item_tag.clear();
-                e.item_resref.clear();
+                e.command_item = OBJECT_INVALID;
             }
         }
         // 0x007AE780: the rows copied into the custom slot, which becomes the preset.
@@ -490,8 +517,8 @@ pub fn hook_message(
                 t.dirty = false;
             }
         }
-        // 0x007AE4B0, types 0 and 1: Dirty 0; Off: disabled, no preset, every row reset (0x007ABEC0: enabled, the rest 0);
-        // custom: enabled, the rows the slot's.
+        // 0x007AE4B0, types 0 and 1: Dirty 0; Off: disabled, no preset, every row reset (0x007ABEC0: enabled, the rest 0,
+        // no item, TargetID and ConditionID kept); custom: enabled, the rows the slot's.
         "LoadPreset" if n.get(1).is_some_and(|ty| *ty != 2) => {
             let (Some(&index), Some(&kind)) = (n.first(), n.get(1)) else {
                 return true;
@@ -504,12 +531,7 @@ pub fn hook_message(
                 t.enabled = false;
                 t.preset_index = 0;
                 t.preset_type = 0;
-                for e in &mut t.entries {
-                    *e = Tactic {
-                        enabled: true,
-                        ..Tactic::default()
-                    };
-                }
+                t.entries.iter_mut().for_each(Tactic::reset);
             } else if let Some(rows) = usize::try_from(index).ok().and_then(|i| t.custom.get(i)).cloned() {
                 t.enabled = true;
                 // The slot's rows over the list's, which keeps its length (SetNumTactics resizes both).
@@ -527,22 +549,103 @@ pub fn hook_message(
 }
 
 /// The rows the interface changed put into the script world (the screen's writes are the creature's own attributes, so
-/// they are the world's at once; Paragon's tree is a copy, so they are put back before the world is read again).
-pub fn apply_pending(tree: &mut Tree, world: &mut paragon_script::World) {
+/// they are the world's at once; Paragon's tree is a copy, so they are put back before the world is read again). Then a
+/// `RefreshTacticsData` that came runs the item refresh on the world's rows (`refresh_tactic_items`, 0x007ACDF0), the
+/// items' names and icons are found (`shown_items`, with the install and the talk tables), and the rows go back into the
+/// tree.
+pub fn apply_pending(
+    tree: &mut Tree,
+    world: &mut paragon_script::World,
+    look: Option<(&daolib_sys::Index, &crate::dialogue::Talks)>,
+) {
     let Some(id) = tree.tactics_written.take() else { return };
     if let Some(t) = tree.members.iter().find(|m| m.id == id).and_then(|m| m.tactics.clone()) {
         paragon_script::restore_tactics(world, id, t);
     }
+    let asked: Vec<(u32, bool)> = std::mem::take(&mut *REFRESH.lock().unwrap());
+    for (who, flag) in asked {
+        if !paragon_script::refresh_tactic_items(world, who) {
+            continue;
+        }
+        let rows = paragon_script::tactics_of(world, who);
+        if let (Some((install, talks)), Some(rows)) = (look, rows.as_ref()) {
+            shown_items(world, install, talks, rows, flag);
+        }
+        if let Some(m) = tree.members.iter_mut().find(|m| m.id == who) {
+            m.tactics = rows;
+        }
+    }
+}
+
+/// The item refresh's `ItemName` and `ItemIcon` of each Use Item row (0x007ACDF0): of a live item, its template's
+/// LocalizedName and Icon, else its base item's NameStrRef and DefaultIcon (as the inventory's items are named); of a
+/// gone one, with the message's flag, the saved resref's template (0x007532E0). Kept by resref.
+fn shown_items(
+    world: &paragon_script::World,
+    install: &daolib_sys::Index,
+    talks: &crate::dialogue::Talks,
+    rows: &TacticsData,
+    flag: bool,
+) {
+    let mut shown = SHOWN.lock().unwrap();
+    let shown = shown.get_or_insert_with(HashMap::new);
+    for e in rows
+        .entries
+        .iter()
+        .filter(|e| e.command == TACTIC_USE_ITEM && !e.item_resref.is_empty())
+    {
+        let live = world.get(e.command_item).filter(|o| o.item.is_some());
+        if live.is_none() && !flag {
+            continue;
+        }
+        let file = install
+            .read(&format!("{}.uti", e.item_resref))
+            .ok()
+            .and_then(|b| daolib_sys::Gff3::parse(&b).ok());
+        let base_item = live.and_then(|o| o.item.as_ref()).map(|i| i.base_item);
+        let base = |column: &str| base_item.and_then(|b| install.worksheet_cell(6, b, column).ok());
+        let name = file
+            .as_ref()
+            .and_then(|g| g.strref("LocalizedName"))
+            .or_else(|| base("NameStrRef").and_then(|c| c.number()).map(|n| n as u32))
+            .and_then(|r| talks.string(r))
+            .unwrap_or_else(|| e.item_tag.clone());
+        let icon = file
+            .as_ref()
+            .and_then(|g| g.text("Icon"))
+            .map(|i| i.trim_end_matches(".dds").to_owned())
+            .filter(|i| !i.is_empty())
+            .or_else(|| base("DefaultIcon").and_then(|c| c.text().map(str::to_owned)))
+            .unwrap_or_default();
+        shown.insert(e.item_resref.to_ascii_lowercase(), (name, icon));
+    }
+}
+
+/// A row's `ItemName` (or `ItemIcon`) as the refresh last set it: blank but for a Use Item row with an item's resref.
+fn shown(e: &Tactic, name: bool) -> String {
+    if e.command != TACTIC_USE_ITEM || e.item_resref.is_empty() {
+        return String::new();
+    }
+    SHOWN
+        .lock()
+        .unwrap()
+        .as_ref()
+        .and_then(|s| s.get(&e.item_resref.to_ascii_lowercase()))
+        .map(|(n, i)| if name { n.clone() } else { i.clone() })
+        .unwrap_or_default()
 }
 
 /// Each frame before the tree is made again: the screen's writes into the world.
 pub(crate) fn sync(
     tree: bevy::prelude::Res<crate::gui::SharedTree>,
     mut world: bevy::prelude::ResMut<crate::scripting::ScriptWorld>,
+    install: Option<bevy::prelude::Res<crate::level::Install>>,
+    talks: Option<bevy::prelude::Res<crate::dialogue::Talks>>,
 ) {
     let mut t = tree.0.lock().unwrap();
     if t.tactics_written.is_some() {
-        apply_pending(&mut t, &mut world.0);
+        let look = install.as_ref().map(|i| &*i.0).zip(talks.as_deref());
+        apply_pending(&mut t, &mut world.0, look);
     }
 }
 
@@ -568,7 +671,7 @@ pub(crate) fn message(
     }
     let who = {
         let mut t = tree.0.lock().unwrap();
-        apply_pending(&mut t, &mut world.0);
+        apply_pending(&mut t, &mut world.0, Some((install, talks)));
         t.members.get(t.selected).map(|m| m.id)
     };
     let Some(who) = who else { return true };
@@ -651,7 +754,8 @@ mod tests {
         let mut t = data();
         assert_eq!(get(7, &t, &["TacticsList", "0", "Target"]).as_deref(), Some("3"));
         assert_eq!(get(7, &t, &["TacticsList", "0", "TargetID"]).as_deref(), Some("-1"));
-        assert_eq!(get(7, &t, &["TacticsList", "1", "Enabled"]).as_deref(), Some("0"));
+        // A new row is on: PartyTacticEntry's ctor (0x007AD310) writes Enabled 1 last.
+        assert_eq!(get(7, &t, &["TacticsList", "1", "Enabled"]).as_deref(), Some("1"));
         assert_eq!(get(7, &t, &["PresetIdList", "1"]).as_deref(), Some("2004"));
         assert_eq!(get(7, &t, &["NumCustomSlots"]).as_deref(), Some("3"));
         assert_eq!(get(7, &t, &["TacticsList", "2", "Target"]), None);
@@ -712,6 +816,77 @@ mod tests {
             }
         }
         assert!(!hook_message_rows(&mut tree, &tables, "GUI.SelectedChar.EquipItem 3"));
+    }
+
+    /// #215: the movie's item pick writes the row's `command_item`; RefreshTacticsData runs the engine's item refresh on
+    /// the world at the next sync and the rows come back; "Off" keeps the rows' per-follower objects.
+    #[test]
+    fn an_item_pick_is_the_rows_item_and_the_refresh_reaches_the_world() {
+        let mut world = paragon_script::World::default();
+        let area = world.add(paragon_script::ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let c = world.add(paragon_script::ObjectType::Creature, "c", "c", area, [0.0; 3]);
+        world.get_mut(c).unwrap().state.insert("follower_state", 2);
+        let mut rows = data();
+        rows.entries[0].command = TACTIC_USE_ITEM;
+        rows.entries[0].item_tag = "gen_im_potion".into();
+        rows.entries[0].item_resref = "gen_im_hlth_pot".into();
+        rows.entries[1].command = 4;
+        rows.entries[1].item_tag = "stale".into();
+        rows.entries[1].target_object = Some(c);
+        assert!(paragon_script::restore_tactics(&mut world, c, rows.clone()));
+        let mut tree = Tree {
+            members: vec![Member {
+                id: c,
+                tactics: Some(rows),
+                ..Member::default()
+            }],
+            selected: 0,
+            ..Tree::default()
+        };
+        // PickAction: CommandItem the item's id (one not in the world: it was used up), then RefreshList's message.
+        let t = tree.members[0].tactics.as_mut().unwrap();
+        assert!(set(t, &["TacticsList", "0", "CommandItem"], "9999"));
+        assert_eq!(t.entries[0].command_item, 9999);
+        assert_eq!(get(c, t, &["TacticsList", "0", "CommandItem"]).as_deref(), Some("9999"));
+        assert!(set(t, &["TacticsList", "1", "CommandItem"], ""));
+        assert_eq!(t.entries[1].command_item, OBJECT_INVALID);
+        let before = get(c, t, &["TacticsList"]);
+        let tables = Tables::default();
+        assert!(hook_message(
+            &mut tree,
+            &tables,
+            None,
+            "GUI.SelectedChar.Tactics.RefreshTacticsData 1"
+        ));
+        apply_pending(&mut tree, &mut world, None);
+        let t = tree.members[0].tactics.as_ref().unwrap();
+        // The item gone: no id, its tag and resref kept; a row of another command loses its strings.
+        assert_eq!(
+            (t.entries[0].command_item, t.entries[0].item_tag.as_str()),
+            (OBJECT_INVALID, "gen_im_potion")
+        );
+        assert_eq!(get(c, t, &["TacticsList", "0", "CommandItem"]).as_deref(), Some("-1"));
+        assert!(t.entries[1].item_tag.is_empty());
+        assert_ne!(
+            get(c, t, &["TacticsList"]),
+            before,
+            "the token changes, so the movie reads the rows again"
+        );
+        assert_eq!(paragon_script::tactics_of(&world, c).as_ref(), Some(t));
+        // Off: each row reset, its objects kept.
+        assert!(hook_message(
+            &mut tree,
+            &tables,
+            None,
+            "GUI.SelectedChar.Tactics.LoadPreset 0 0"
+        ));
+        let t = tree.members[0].tactics.as_ref().unwrap();
+        assert_eq!(t.entries[1].target_object, Some(c));
+        assert!(
+            t.entries
+                .iter()
+                .all(|e| e.enabled && e.command == 0 && e.command_item == OBJECT_INVALID)
+        );
     }
 
     /// `hook_message` for the messages that read no table (ValidateAction's does, and is not tested here).

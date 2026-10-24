@@ -1,11 +1,15 @@
 //! The game's world maps as files: each `.map` read once (DAOLib dev/gff4_fields.csv, 24000 to 24020: the pins and the trails), and given to the script
-//! world, which makes the map and pin objects of them (the script crate's worldmap.rs).
+//! world, which makes the map and pin objects of them (the script crate's worldmap.rs), an add-in's map merged into the one its
+//! `MapMapParentResRef` names (`merge_loaded_maps`, 0x00701550).
 
 use daolib_sys::Gff4;
 
 /// One `.map` file.
 #[derive(Clone, Debug, Default)]
 pub struct MapFile {
+    /// The resource's name (`wide_open_world.map`) and its `MapMapParentResRef` (24012): the map it adds its pins to.
+    pub name: String,
+    pub parent: String,
     pub tag: String,
     pub kind: i32,
     pub pins: Vec<PinFile>,
@@ -45,6 +49,8 @@ pub fn map_files(install: &daolib_sys::Index) -> &'static [MapFile] {
                 let root = file.root()?;
                 let tag = root.string(24000)?;
                 Some(MapFile {
+                    name: n.clone(),
+                    parent: root.string(24012).unwrap_or_default(),
                     kind: root.int(24001).unwrap_or(0) as i32,
                     pins: root
                         .list(24002)
@@ -87,6 +93,8 @@ pub fn map_defs(install: &daolib_sys::Index) -> Vec<paragon_script::MapDef> {
     map_files(install)
         .iter()
         .map(|m| paragon_script::MapDef {
+            name: m.name.clone(),
+            parent: m.parent.clone(),
             tag: m.tag.clone(),
             kind: m.kind,
             pins: m
@@ -115,4 +123,40 @@ pub fn map_defs(install: &daolib_sys::Index) -> Vec<paragon_script::MapDef> {
                 .collect(),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    /// #223: with the player's copies of the add-ins (PARAGON_ADDINS), Warden's Keep's `gwb_wide_open_world.map` (parent
+    /// `wide_open_world`) gives its pins to the campaign's world map, which the add-in's list script then sets.
+    #[test]
+    fn an_add_ins_pins_are_on_the_campaigns_world_map() {
+        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+        let Some(copies) = std::env::var_os("PARAGON_ADDINS").map(std::path::PathBuf::from) else {
+            return;
+        };
+        if !game.join("bin_ship").exists() {
+            return;
+        }
+        let documents = daolib_sys::documents_folder().map(|d| d.join("BioWare").join("Dragon Age"));
+        let cache = std::env::temp_dir().join("paragon-index");
+        let install = daolib_sys::Index::build_with_copies(&game, documents.as_deref(), Some(&cache), Some(&copies))
+            .expect("index");
+        let defs = super::map_defs(&install);
+        let Some(child) = defs.iter().find(|m| m.name == "gwb_wide_open_world.map") else {
+            eprintln!("Warden's Keep's map is not listed (the add-in not enabled here)");
+            return;
+        };
+        assert_eq!(child.parent, "wide_open_world");
+        let merged = paragon_script::merge_loaded_maps(defs);
+        assert!(merged.iter().all(|m| m.name != "gwb_wide_open_world.map"));
+        let world = merged
+            .iter()
+            .find(|m| m.name == "wide_open_world.map")
+            .expect("the campaign's map");
+        assert!(
+            world.pins.iter().any(|p| p.tag == "wml_wow_base"),
+            "the add-in's pin on the campaign's map"
+        );
+    }
 }

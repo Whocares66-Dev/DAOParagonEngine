@@ -167,8 +167,8 @@ pub struct Object {
     pub roam_radius: f32,
     /// How bloodied it is (`SetCreatureGoreLevel`), 0 to 1.
     pub gore: f32,
-    /// The abilities it has.
-    pub abilities: std::collections::HashSet<i32>,
+    /// The abilities it has, in the order given (abilities.rs: the exe's per-type vectors).
+    pub abilities: crate::abilities::Abilities,
     /// The event types its script is not sent (EnablevEvent).
     pub disabled_events: std::collections::HashSet<i32>,
     /// The effects on it (their ids the game's, effects.rs).

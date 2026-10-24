@@ -34,8 +34,8 @@ pub struct Member {
     /// The slot to item map of what it wears in its active weapon set, and which set that is.
     pub equipment: HashMap<i32, ItemView>,
     pub weapon_set: i32,
-    /// The abilities it has (`HasAbility`).
-    pub abilities: std::collections::HashSet<i32>,
+    /// The abilities it has (`HasAbility`), in the script world's order (its per-type lists: `Abilities::of_type`).
+    pub abilities: paragon_script::Abilities,
     /// Its quick bar's lock (LockQuickslotBar).
     pub quickbar_locked: bool,
     /// What the party bar says of the command under way and of the one waiting: its text and its icon (`CurrentAction`,

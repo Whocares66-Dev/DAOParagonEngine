@@ -1,0 +1,157 @@
+//! A creature's abilities as the exe's stats keep them (#215): four vectors, one per abi_base `AbilityType`, at stats
+//! +0x150 (1, talents), +0x160 (2, spells), +0x170 (3, skills) and +0x180 (4, item abilities); 0x007199D0 gives a
+//! type's vector, and a type outside 1 to 4 the talents'. `AddAbility` (0x0071EAC0) appends to its type's vector when the
+//! ability is not in it (0x0076B540: find, else push_back 0x006F1340), and `RemoveAbility` (0x0071EF00) erases it with
+//! `std::remove` (0x004E9640), keeping the others' order. So each type's vector is the order its abilities were given in,
+//! and one list in the order given, filtered by type, is every vector at once: that list is what is kept here, with no
+//! second copy per type.
+
+/// An abi_base `AbilityType` the vectors are kept for (script.ldf's `ABILITY_TYPE_*`).
+pub const TALENT: i32 = 1;
+pub const SPELL: i32 = 2;
+pub const SKILL: i32 = 3;
+pub const ITEM: i32 = 4;
+
+/// The vector an ability of abi_base `AbilityType` `kind` is kept in (0x007199D0: 1 to 4 their own, any other the
+/// talents'). `None` (no row, or type 0) is kept in none: `AddAbility` returns before the add for it (0x0071EAC0's test of
+/// 0x00719990's answer).
+pub fn list_of(kind: Option<i32>) -> Option<i32> {
+    match kind? {
+        0 => None,
+        k @ TALENT..=ITEM => Some(k),
+        _ => Some(TALENT),
+    }
+}
+
+/// The abilities a creature has, in the order given (see the module's head).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Abilities(Vec<i32>);
+
+impl Abilities {
+    /// `AddAbility`'s add (0x0071EAC0 through 0x0076B540): appended when not held; whether it was new.
+    pub fn insert(&mut self, ability: i32) -> bool {
+        if self.0.contains(&ability) {
+            return false;
+        }
+        self.0.push(ability);
+        true
+    }
+
+    /// `RemoveAbility`'s erase (0x004E9640, `std::remove`): the rest keep their order; whether it was held.
+    pub fn remove(&mut self, ability: &i32) -> bool {
+        let before = self.0.len();
+        self.0.retain(|a| a != ability);
+        self.0.len() != before
+    }
+
+    pub fn contains(&self, ability: &i32) -> bool {
+        self.0.contains(ability)
+    }
+
+    /// Every ability held, in the order given (the four vectors interleaved as they were given).
+    pub fn iter(&self) -> std::slice::Iter<'_, i32> {
+        self.0.iter()
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Those kept, in order (`CharGen_ClearAbilityList`'s clear of a type is such a filter).
+    pub fn retain(&mut self, keep: impl FnMut(&i32) -> bool) {
+        self.0.retain(keep)
+    }
+
+    /// One type's vector in its order (0x007199D0's), `type_of` being abi_base's `AbilityType` of an ability.
+    pub fn of_type(&self, kind: i32, type_of: impl Fn(i32) -> Option<i32>) -> Vec<i32> {
+        self.0
+            .iter()
+            .copied()
+            .filter(|&a| list_of(type_of(a)) == Some(kind))
+            .collect()
+    }
+
+    /// Talents, then spells, then skills, each in its order: how the engine walks them (types 1 to 3: the tactics'
+    /// ability list 0x007AED50, `GetAbilityList`'s type 0 in 0x0071D920).
+    pub fn talents_spells_skills(&self, type_of: impl Fn(i32) -> Option<i32>) -> Vec<i32> {
+        [TALENT, SPELL, SKILL]
+            .into_iter()
+            .flat_map(|k| self.of_type(k, &type_of))
+            .collect()
+    }
+}
+
+impl Extend<i32> for Abilities {
+    fn extend<I: IntoIterator<Item = i32>>(&mut self, abilities: I) {
+        for a in abilities {
+            self.insert(a);
+        }
+    }
+}
+
+impl<'a> Extend<&'a i32> for Abilities {
+    fn extend<I: IntoIterator<Item = &'a i32>>(&mut self, abilities: I) {
+        self.extend(abilities.into_iter().copied())
+    }
+}
+
+impl FromIterator<i32> for Abilities {
+    fn from_iter<I: IntoIterator<Item = i32>>(abilities: I) -> Self {
+        let mut a = Abilities::default();
+        a.extend(abilities);
+        a
+    }
+}
+
+impl<'a> IntoIterator for &'a Abilities {
+    type Item = &'a i32;
+    type IntoIter = std::slice::Iter<'a, i32>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// abi_base's AbilityType of the abilities the tests use: hundreds talents, thousands spells, 7 a type 9.
+    fn type_of(a: i32) -> Option<i32> {
+        match a {
+            7 => Some(9),
+            0 => None,
+            a if a >= 1000 => Some(SPELL),
+            a if a >= 500 => Some(SKILL),
+            _ => Some(TALENT),
+        }
+    }
+
+    #[test]
+    fn each_type_keeps_the_order_given() {
+        let mut a = Abilities::default();
+        for x in [300, 2000, 100, 600, 1000, 200, 7] {
+            assert!(a.insert(x));
+        }
+        assert!(!a.insert(100), "held: not appended again");
+        assert_eq!(
+            a.of_type(TALENT, type_of),
+            [300, 100, 200, 7],
+            "a type past 4 is with the talents"
+        );
+        assert_eq!(a.of_type(SPELL, type_of), [2000, 1000]);
+        assert_eq!(a.talents_spells_skills(type_of), [300, 100, 200, 7, 2000, 1000, 600]);
+        // RemoveAbility's std::remove keeps the rest in order.
+        assert!(a.remove(&100) && !a.remove(&100));
+        assert_eq!(a.of_type(TALENT, type_of), [300, 200, 7]);
+        // Given again, it goes last.
+        a.insert(100);
+        assert_eq!(a.of_type(TALENT, type_of), [300, 200, 7, 100]);
+        assert_eq!(list_of(None), None);
+        assert_eq!(list_of(Some(0)), None);
+    }
+}

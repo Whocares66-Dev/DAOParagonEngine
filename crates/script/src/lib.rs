@@ -13,6 +13,7 @@
 //! The instructions come from core's decoder through the shim; [`Script::assemble`] lays out
 //! instructions by hand, for tests.
 
+mod abilities;
 mod ability;
 mod attack;
 mod chains;
@@ -52,6 +53,7 @@ mod value;
 mod world;
 mod worldmap;
 
+pub use abilities::Abilities;
 pub use ability::{
     ABILITY_CAST_IMPACT, ABILITY_CAST_START, ABILITY_CORE, AbilityRow, DISABLED, Flight, ITEM_TYPE, ItemFrom,
     MAX_RANGE, PROJECTILE_LAUNCHED, REASON_CASTING, REASON_DISABLED, REASON_NO_ITEM, REASON_NO_MANA, REASON_NO_STAMINA,
@@ -73,7 +75,7 @@ pub use combat::decay_threat;
 pub use combat::{
     REASON_APPEARANCE_GROUP, REASON_DUAL, REASON_MELEE, REASON_MODE, REASON_RANGED, REASON_SHIELD, REASON_TWO_HANDED,
 };
-pub use combat::{Tactic, TacticsData, hostile_to, restore_tactics, tactics_of};
+pub use combat::{TACTIC_USE_ITEM, Tactic, TacticsData, hostile_to, refresh_tactic_items, restore_tactics, tactics_of};
 pub use commands::{
     ATTACK, AnimationStep, CLEARED, COMMAND_COMPLETE, CommandData, DEATHBLOW, FLAG_PLAYER, FLAG_RUN, FLY, INTERACT,
     INVALID_DATA, JUMP_TO_LOCATION, JUMP_TO_OBJECT, LOOPING, Location, MOVE_AWAY_FROM_OBJECT, MOVE_TO_LOCATION,
@@ -142,4 +144,4 @@ pub use properties::{health_of, property, property_kind, regenerate, restore_dea
 pub use store::{Refused, StoreData, StoreStock, StoreTemplate};
 pub use value::{Engine, Kind, OBJECT_INVALID, Value};
 pub use world::{DAY_MS, GM_CUTSCENE, Journal, JournalEntry, Locals, Object, ObjectType, World};
-pub use worldmap::{LOCATION_ACTIVE, LOCATION_NOT_ACTIVE, MapDef, PinDef, TrailDef, WorldMap};
+pub use worldmap::{LOCATION_ACTIVE, LOCATION_NOT_ACTIVE, MapDef, PinDef, TrailDef, WorldMap, merge_loaded_maps};

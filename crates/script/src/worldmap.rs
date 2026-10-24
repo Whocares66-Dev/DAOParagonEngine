@@ -90,6 +90,10 @@ pub const NO_STRING: u32 = u32::MAX;
 /// A map as the host reads it from its file.
 #[derive(Clone, Debug, Default)]
 pub struct MapDef {
+    /// Its resource's name, as the resource manager lists it (`wide_open_world.map`; the map's +0x150).
+    pub name: String,
+    /// `MapMapParentResRef` (24012): the map whose pins and trails it adds to (`merge_loaded_maps`), empty for none.
+    pub parent: String,
     pub tag: String,
     /// The world map number (`WM_*`, the row of `worldmaps`).
     pub kind: i32,
@@ -320,11 +324,44 @@ fn route(map: &Map, pins: &BTreeMap<u32, Pin>, start: u32, dest: u32) -> Option<
     Some(points)
 }
 
+/// `WorldMap::MergeLoadedMaps` (0x00701550) over the maps as loaded (0x00701990, in the order listed): each map whose
+/// parent (`MapMapParentResRef`, 24012, with ".map" put after it when not empty: 0x007C8E40) names a loaded map (0x00700F50:
+/// the first whose resource name, +0x150, is that) is taken out of the list; when that map has no parent of its own (its
+/// +0x148, the parent string's length, 0), the child's pins are first appended to the parent's, each given the parent's map
+/// (0x007C9440: pin +0x70 from the parent's +4), and its trails added (0x007C87E0). A map whose parent is not loaded stays a map
+/// of its own. A child whose parent has a parent of its own is taken out all the same, its pins lost. One pass, in order.
+/// So an add-in's `gwb_wide_open_world.map` (parent `wide_open_world`) puts its pins on the campaign's world map. The parent
+/// lookup ignores ASCII case (0x004C0A50 → 0x004C0350). DAOLib dev/script_commands/arrays.md, "How the maps load and
+/// merge" (8cd8624).
+pub fn merge_loaded_maps(mut maps: Vec<MapDef>) -> Vec<MapDef> {
+    let named = |maps: &[MapDef], name: &str| maps.iter().position(|m| m.name.eq_ignore_ascii_case(name));
+    let mut i = 0;
+    while i < maps.len() {
+        let parent = &maps[i].parent;
+        let Some(j) = (!parent.is_empty())
+            .then(|| named(&maps, &format!("{parent}.map")))
+            .flatten()
+        else {
+            i += 1;
+            continue;
+        };
+        if maps[j].parent.is_empty() {
+            let child = std::mem::take(&mut maps[i]);
+            let to = &mut maps[j];
+            to.pins.extend(child.pins);
+            to.trails.extend(child.trails);
+        }
+        maps.remove(i);
+    }
+    maps
+}
+
 impl World {
-    /// Makes the maps and their pins as objects (the module's, so `GetObjectByTag` finds them), each pin at its file's status.
+    /// Makes the maps and their pins as objects (the module's, so `GetObjectByTag` finds them), each pin at its file's status,
+    /// once the loaded maps are merged into their parents ([`merge_loaded_maps`]).
     pub fn add_world_maps(&mut self, defs: Vec<MapDef>) {
         let module = self.module();
-        for def in defs {
+        for def in merge_loaded_maps(defs) {
             let map = self.add(ObjectType::Map, &def.tag, &def.tag, module, [0.0; 3]);
             let mut pins = Vec::new();
             for p in def.pins {
@@ -718,6 +755,8 @@ mod tests {
             y: 0,
         };
         vec![MapDef {
+            name: "wide_open_world.map".into(),
+            parent: String::new(),
             tag: "wm_wow".into(),
             kind: 1,
             pins: vec![
@@ -742,6 +781,70 @@ mod tests {
                 },
             ],
         }]
+    }
+
+    /// #223: an add-in's map whose parent is loaded gives it its pins and trails and is no map of its own (0x00701550); one
+    /// whose parent is a child itself is dropped with nothing given; one whose parent is not loaded stays its own.
+    #[test]
+    fn an_add_ins_map_merges_into_its_parent() {
+        let mut maps = def();
+        let pin = |tag: &str| PinDef {
+            tag: tag.into(),
+            ..maps[0].pins[0].clone()
+        };
+        let child = |name: &str, parent: &str, pins: Vec<PinDef>| MapDef {
+            name: name.into(),
+            parent: parent.into(),
+            tag: name.trim_end_matches(".map").into(),
+            kind: 1,
+            pins,
+            trails: vec![TrailDef {
+                pins: ("a".into(), "b".into()),
+                points: Vec::new(),
+            }],
+        };
+        let keep = child(
+            "gwb_wide_open_world.map",
+            // The parent lookup ignores ASCII case (0x004C0350).
+            "Wide_Open_World",
+            vec![pin("wml_wow_base"), pin("wml_wow_base2")],
+        );
+        let grandchild = child("deeper.map", "gwb_wide_open_world", vec![pin("wml_lost")]);
+        let orphan = child("orphan.map", "not_loaded", vec![pin("wml_orphan")]);
+        // The child listed before its parent merges all the same: the parent is looked for over the whole list. The
+        // grandchild, first, finds its parent still listed and is dropped; listed after it, it would find it gone (merged
+        // and taken out) and stay a map of its own, as the exe's one pass in order does.
+        let mut after = maps.clone();
+        maps.insert(0, keep.clone());
+        maps.insert(0, grandchild.clone());
+        maps.push(orphan);
+        after.insert(0, keep);
+        after.push(grandchild);
+        let tags = |m: &[MapDef]| m.iter().map(|m| m.tag.clone()).collect::<Vec<_>>();
+        assert_eq!(tags(&merge_loaded_maps(after)), ["wm_wow", "deeper"]);
+        let merged = merge_loaded_maps(maps);
+        let tags: Vec<_> = merged.iter().map(|m| m.tag.as_str()).collect();
+        assert_eq!(tags, ["wm_wow", "orphan"]);
+        let pins: Vec<_> = merged[0].pins.iter().map(|p| p.tag.as_str()).collect();
+        assert_eq!(
+            pins,
+            [
+                "wml_wow_camp",
+                "wml_wow_lothering",
+                "wml_wow_redcliffe",
+                "wml_wow_base",
+                "wml_wow_base2"
+            ]
+        );
+        assert_eq!(merged[0].trails.len(), 4);
+        // In the world, the add-in's pins are the primary map's, found by tag.
+        let mut w = World::default();
+        w.add_world_maps(merged);
+        let map = w.interface.world_map.map_tagged("wm_wow").unwrap();
+        let base = w.by_tag("wml_wow_base", 0).unwrap();
+        assert_eq!(w.interface.world_map.pins[&base].map, map);
+        assert!(w.interface.world_map.maps[&map].pins.contains(&base));
+        assert!(w.by_tag("wml_lost", 0).is_none());
     }
 
     #[test]

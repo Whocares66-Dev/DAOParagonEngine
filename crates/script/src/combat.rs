@@ -26,20 +26,97 @@ const VISUAL_RADIUS: f32 = 60.0;
 const INTS: u8 = 0x40;
 const OBJECTS: u8 = 0x43;
 
-/// One of a creature's tactics, as `SetTacticEntry` sets it (a `PartyTacticEntry`, saved as a PTE1).
-#[derive(Clone, Debug, Default, PartialEq)]
+/// One of a creature's tactics: a `PartyTacticEntry` (0x160 bytes, ctor 0x007AD310; DAOLib dev/PARTY.md), saved as a
+/// PTE1. `SetTacticEntry` writes the first five; the screen writes those, the objects and `command_item`; the item
+/// refresh ([`refresh_tactic_items`], 0x007ACDF0) copies the item's tag and resref from `command_item`.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Tactic {
+    /// `Enabled` +0x58, `Target` +0x68, `Condition` +0x88, `Command` +0xA8, `CommandParam` +0xB8.
     pub enabled: bool,
     pub target_type: i32,
     pub condition: i32,
     pub command: i32,
     pub param: i32,
-    /// The objects a per-follower tactic names and the item its command uses: set by a save's load alone
-    /// (`SetTacticEntry` sets none: GetTacticTargetObject, GetTacticConditionObject, GetTacticCommandItemTag).
+    /// `TargetID` +0x78 and `ConditionID` +0x98, the objects a per-follower tactic names: written by the screen and a
+    /// save's load (`SetTacticEntry` sets neither: GetTacticTargetObject, GetTacticConditionObject).
     pub target_object: Option<u32>,
     pub condition_object: Option<u32>,
+    /// `CommandItem` +0xC8: the id of the item a Use Item (7) row uses, OBJECT_INVALID for none (the ctor's -1). The
+    /// screen writes it; a save does not keep it (PTE1 has no field), so a loaded row has none until the screen picks one.
+    pub command_item: u32,
+    /// The item's tag (+0x128, `GetTacticCommandItemTag`) and resref (+0x144), saved (16837, 16838): copied from
+    /// `command_item` by the refresh, kept when the item is gone.
     pub item_tag: String,
     pub item_resref: String,
+}
+
+impl Default for Tactic {
+    /// A new entry (0x007AD310): on (its last write, `Enabled` 1), the rest 0, `CommandItem` -1, the strings empty.
+    fn default() -> Self {
+        Tactic {
+            enabled: true,
+            target_type: 0,
+            condition: 0,
+            command: 0,
+            param: 0,
+            target_object: None,
+            condition_object: None,
+            command_item: OBJECT_INVALID,
+            item_tag: String::new(),
+            item_resref: String::new(),
+        }
+    }
+}
+
+/// Table 141's Use Item command.
+pub const TACTIC_USE_ITEM: i32 = 7;
+
+impl Tactic {
+    /// An entry's reset (0x007ABEC0, from `SetTacticPresetID` and `LoadPreset` "Off"): `Enabled` 1, `Target`,
+    /// `Condition`, `Command` and `CommandParam` 0, `CommandItem` -1, `ItemName`, `ItemIcon` and the item's tag (+0x128)
+    /// and resref (+0x144) emptied. `TargetID` and `ConditionID` are not written.
+    pub fn reset(&mut self) {
+        *self = Tactic {
+            target_object: self.target_object,
+            condition_object: self.condition_object,
+            ..Tactic::default()
+        };
+    }
+}
+
+/// `RefreshTacticsData` (0x007AD170): the item refresh 0x007ACDF0 of each of a creature's rows (0x007AD070). A Use Item
+/// row with an item: the item found by its id (0x005D5870) gives the row its tag (item +0xB8), its resref (+0x1CC) and,
+/// as `CommandParam`, its ability (+0x660); the item gone, `CommandItem` becomes -1 and the tag and resref stay. A Use
+/// Item row with no item keeps its strings (with the message's flag the exe looks its name and icon up by the resref,
+/// 0x007532E0: the screen's to show). Any other row: `CommandItem` -1 and the strings emptied. The name and the icon
+/// (+0xD8, +0x100) are the screen's, from the item or the resref. False for a creature with no tactics object.
+pub fn refresh_tactic_items(world: &mut World, o: u32) -> bool {
+    if !crate::party::in_pool(world, o) {
+        return false;
+    }
+    let Some(mut rows) = world.get(o).map(|c| c.creature.tactics.clone()) else {
+        return false;
+    };
+    for t in rows.values_mut() {
+        if t.command != TACTIC_USE_ITEM {
+            t.command_item = OBJECT_INVALID;
+            t.item_tag.clear();
+            t.item_resref.clear();
+        } else if t.command_item != OBJECT_INVALID {
+            match world.get(t.command_item).filter(|i| i.kind == ObjectType::Item) {
+                Some(i) => {
+                    t.item_tag = i.tag.clone();
+                    t.item_resref = i.resref.clone();
+                    t.param = i.item.as_ref().map_or(0, |d| d.ability);
+                }
+                None => t.command_item = OBJECT_INVALID,
+            }
+        }
+    }
+    if let Some(c) = world.get_mut(o) {
+        c.creature.tactics = rows;
+    }
+    true
 }
 
 /// A creature's tactics as the exe's `PartyTactics` keeps them and a save writes them (PTT1; DAOLib dev/PARTY.md,
@@ -959,31 +1036,43 @@ impl Functions<'_> {
 
             // Abilities.
             859 => {
-                // GetAbilityList (oCreature, nAbilityType, bOnCooldownOnly), registered by the exe
-                // and not declared in script.ldf (lib-agent-2's reading, the names theirs): the
-                // creature's abilities of an ABILITY_TYPE_* (0 for talents, spells and skills
-                // together; items or another type none), by abi_base's AbilityType; with the
-                // third, only those still cooling down. The exe first asks the creature
-                // ForScript_IsAbilityAvailable, which is not read; it is taken to pass.
+                // GetAbilityList (oCreature, nAbilityType, bOnCooldownOnly; ScriptCommand::GETABILITYLIST
+                // 0x00673080 over 0x0071D920, not declared in script.ldf): a creature's (GetStats) type vectors
+                // (abilities.rs), for type 0 talents, spells and skills appended in turn (0x0071D410 for 0x007199D0's
+                // 1, 2, 3), for 1 to 3 that one, for 4 or another none. With the third, the list is walked from its
+                // end and an ability whose ForScript_GetRemainingCooldown(ability, "") is not above 0 is taken out by
+                // moving the last into its place (0x0071D580), so the order left is the exe's swap-removal's.
                 let o = m.pop_object()?;
                 let kind = m.pop_int()?;
                 let cooling = m.pop_int()? != 0;
                 let data = self.data;
                 let type_of = |a: i32| data.and_then(|d| d.m2da_int(1, "AbilityType", a, ""));
                 let now = self.world.now;
-                let mut found: Vec<i32> = self.world.get(o).map_or(Vec::new(), |c| {
-                    c.abilities
-                        .iter()
-                        .copied()
-                        .filter(|&a| match kind {
-                            0 => matches!(type_of(a), Some(1..=3)),
-                            1..=3 => type_of(a) == Some(kind),
-                            _ => false,
-                        })
-                        .filter(|&a| !cooling || c.creature.cooldowns.iter().any(|((b, _), &end)| *b == a && end > now))
-                        .collect()
-                });
-                found.sort_unstable();
+                let found: Vec<i32> =
+                    self.world
+                        .get(o)
+                        .filter(|c| c.kind == ObjectType::Creature)
+                        .map_or(Vec::new(), |c| {
+                            let mut found = match kind {
+                                0 => c.abilities.talents_spells_skills(type_of),
+                                1..=3 => c.abilities.of_type(kind, type_of),
+                                _ => Vec::new(),
+                            };
+                            if cooling {
+                                let left = |a: i32| {
+                                    c.creature
+                                        .cooldowns
+                                        .get(&(a, String::new()))
+                                        .map_or(0.0, |&end| end - now)
+                                };
+                                for i in (0..found.len()).rev() {
+                                    if left(found[i]) <= 0.0 {
+                                        found.swap_remove(i);
+                                    }
+                                }
+                            }
+                            found
+                        });
                 m.push(Value::Array(INTS, found.into_iter().map(Value::Int).collect()));
             }
             610 => {
@@ -1106,14 +1195,9 @@ impl Functions<'_> {
                 let Some(c) = self.tactics_mut(o).filter(|c| c.tactic_presets.contains(&preset)) else {
                     return Ok(());
                 };
+                // 0x007ABEC0 on each row: the per-follower objects kept.
                 for i in 1..=c.num_tactics {
-                    c.tactics.insert(
-                        i,
-                        Tactic {
-                            enabled: true,
-                            ..Tactic::default()
-                        },
-                    );
+                    c.tactics.entry(i).or_default().reset();
                 }
                 let mut e = crate::events::EventData::new(LOAD_TACTICS_PRESET);
                 e.creator = o;
@@ -1146,16 +1230,16 @@ impl Functions<'_> {
             }
             372 | 373 => {
                 // GetTacticTargetObject, GetTacticConditionObject (Party.md): the objects a
-                // per-follower tactic names, which SetTacticEntry sets none of (an entry's first
-                // value, from its constructor, is not read: none). Out of range, or not a creature,
-                // the target's handler answers object 0, not OBJECT_INVALID (`xor esi,esi`); the
-                // condition's OBJECT_INVALID.
+                // per-follower tactic names, which SetTacticEntry sets none of: a row none was given
+                // answers its constructor's 0 (0x007AD310 makes TargetID and ConditionID 0). Out of
+                // range, or not a creature, the target's handler answers object 0 too (`xor esi,esi`);
+                // the condition's OBJECT_INVALID.
                 let o = m.pop_object()?;
                 let index = m.pop_int()?;
-                let none = if command == 372 && !self.has_tactic(o, index) {
-                    0
-                } else {
+                let none = if command == 373 && !self.has_tactic(o, index) {
                     OBJECT_INVALID
+                } else {
+                    0
                 };
                 let t = self.tactic(o, index);
                 m.push(Value::Object(
@@ -1168,7 +1252,8 @@ impl Functions<'_> {
                 ));
             }
             374 => {
-                // GetTacticCommandItemTag: the item's tag, which SetTacticEntry does not set (a save's load does).
+                // GetTacticCommandItemTag (0x006614F0): +0x128, the item's tag, which SetTacticEntry does not
+                // set (a save's load and the item refresh, refresh_tactic_items, do).
                 let o = m.pop_object()?;
                 let index = m.pop_int()?;
                 m.push(Value::String(self.tactic(o, index).item_tag.as_str().into()));
@@ -1176,7 +1261,8 @@ impl Functions<'_> {
             319 => {
                 // SetTacticEntry (0x006615F0, Party.md): the index counted from 1, within the
                 // creature's number of tactics; a tactic its tables refuse (tactic_allowed) is
-                // silently not set. The preset is not marked changed.
+                // silently not set. The preset is not marked changed. Only +0x58, +0x68, +0x88, +0xA8
+                // and +0xB8 are written: the row's objects, its item and the item's strings stay.
                 let o = m.pop_object()?;
                 let index = m.pop_int()?;
                 let t = Tactic {
@@ -1191,7 +1277,9 @@ impl Functions<'_> {
                     && self.tactic_allowed(&t)
                     && let Some(c) = self.tactics_mut(o)
                 {
-                    c.tactics.insert(index, t);
+                    let e = c.tactics.entry(index).or_default();
+                    (e.enabled, e.target_type, e.condition, e.command, e.param) =
+                        (t.enabled, t.target_type, t.condition, t.command, t.param);
                 }
             }
 
@@ -2074,14 +2162,14 @@ pub(crate) mod tests {
         }
     }
 
-    /// abi_base's AbilityType alone: ability 10 a talent (1), 20 a spell (2), 30 an item's (4).
+    /// abi_base's AbilityType alone: abilities 10 to 12 talents (1), 20 and 21 spells (2), 30 an item's (4).
     struct Abilities;
 
     impl crate::game::Data for Abilities {
         fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
             let kind = match row {
-                10 => 1,
-                20 => 2,
+                10..=12 => 1,
+                20 | 21 => 2,
                 30 => 4,
                 _ => return None,
             };
@@ -2125,6 +2213,137 @@ pub(crate) mod tests {
         assert_eq!(list(&mut w, 0, 1), [Value::Array(INTS, vec![I(10)])]);
         w.now = 5.0;
         assert_eq!(list(&mut w, 0, 1), [Value::Array(INTS, vec![])]);
+    }
+
+    /// #215: GetAbilityList (0x0071D920) gives each type's vector in the order its abilities were given, talents, then
+    /// spells, then skills; the cooldown filter's swap-removal from the end (0x0071D580) leaves its own order.
+    #[test]
+    fn ability_list_keeps_each_types_order() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        w.get_mut(c).unwrap().abilities.extend([21, 12, 20, 10, 11]);
+        let list = |w: &mut World, kind: i32, cooling: i32| {
+            let script = Arc::new(Script::assemble(
+                "test",
+                vec![
+                    Op::Const(I(cooling)),
+                    Op::Const(I(kind)),
+                    Op::Const(O(c)),
+                    Op::Action { command: 859, args: 3 },
+                    Op::Retn,
+                ],
+            ));
+            let mut machine = Machine::default();
+            let mut f = Functions::new(w);
+            f.data = Some(&Abilities);
+            machine.run(&script, &mut f).unwrap();
+            machine.stack().to_vec()
+        };
+        let ints = |v: &[i32]| [Value::Array(INTS, v.iter().copied().map(I).collect())];
+        assert_eq!(list(&mut w, 0, 0), ints(&[12, 10, 11, 21, 20]));
+        assert_eq!(list(&mut w, 1, 0), ints(&[12, 10, 11]));
+        // RemoveAbility keeps the rest in order; given again, it is last.
+        call(&mut w, c, 254, &[O(c), I(12)]);
+        call(&mut w, c, 253, &[O(c), I(12), I(0)]);
+        assert_eq!(list(&mut w, 1, 0), ints(&[10, 11, 12]));
+        // 10 and 21 cooling: from [10, 11, 12, 21, 20] the walk from the end takes 20 off, keeps 21, puts 21 in 12's
+        // place, then in 11's, keeps 10.
+        for a in [10, 21] {
+            call(&mut w, c, 194, &[O(c), I(a), F(5.0), Value::String("".into())]);
+        }
+        assert_eq!(list(&mut w, 0, 1), ints(&[10, 21]));
+        // A cooldown under an item's tag is not the empty tag's the exe asks for.
+        call(&mut w, c, 194, &[O(c), I(11), F(5.0), Value::String("potion".into())]);
+        assert_eq!(list(&mut w, 1, 1), ints(&[10]));
+    }
+
+    /// #215: a tactic's item (`CommandItem`, +0xC8) beside its tag and resref: SetTacticEntry keeps it, the refresh
+    /// (0x007ACDF0) copies the item's tag, resref and ability, and drops a gone item's id but not its strings; another
+    /// command clears them; SetTacticPresetID's reset (0x007ABEC0) clears the item and keeps the row's objects.
+    #[test]
+    fn a_tactics_item_is_kept_by_id() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        w.get_mut(c).unwrap().state.insert("follower_state", 2);
+        call(&mut w, c, 773, &[O(c), I(2), I(0)]);
+        let potion = item(&mut w, c, true);
+        {
+            let o = w.get_mut(potion).unwrap();
+            o.tag = "gen_im_potion_health".into();
+            o.resref = "gen_im_hlth_pot".into();
+            o.item.as_mut().unwrap().ability = 200_202;
+        }
+        // A new row: on, no item.
+        assert_eq!(tactics_of(&w, c).unwrap().entries[0], Tactic::default());
+        assert_eq!(Tactic::default().command_item, OBJECT_INVALID);
+        // The screen picks the potion for row 1 (a Use Item row), and a per-follower target.
+        call(
+            &mut w,
+            c,
+            319,
+            &[O(c), I(1), I(1), I(1), I(1), I(TACTIC_USE_ITEM), I(-1)],
+        );
+        {
+            let row = w.get_mut(c).unwrap().creature.tactics.get_mut(&1).unwrap();
+            row.command_item = potion;
+            row.target_object = Some(c);
+        }
+        assert!(refresh_tactic_items(&mut w, c));
+        let row = &tactics_of(&w, c).unwrap().entries[0];
+        assert_eq!((row.command_item, row.param), (potion, 200_202));
+        assert_eq!(
+            (row.item_tag.as_str(), row.item_resref.as_str()),
+            ("gen_im_potion_health", "gen_im_hlth_pot")
+        );
+        assert_eq!(
+            call(&mut w, c, 374, &[O(c), I(1)]),
+            [Value::String("gen_im_potion_health".into())]
+        );
+        // SetTacticEntry writes its five alone.
+        call(
+            &mut w,
+            c,
+            319,
+            &[O(c), I(1), I(0), I(1), I(1), I(TACTIC_USE_ITEM), I(200_202)],
+        );
+        let row = &tactics_of(&w, c).unwrap().entries[0];
+        assert!(!row.enabled);
+        assert_eq!((row.command_item, row.target_object), (potion, Some(c)));
+        // The potion gone: no id, the strings kept.
+        w.destroy(potion);
+        refresh_tactic_items(&mut w, c);
+        let row = &tactics_of(&w, c).unwrap().entries[0];
+        assert_eq!(
+            (row.command_item, row.item_tag.as_str()),
+            (OBJECT_INVALID, "gen_im_potion_health")
+        );
+        // Another command: cleared.
+        w.get_mut(c).unwrap().creature.tactics.get_mut(&1).unwrap().command = 4;
+        refresh_tactic_items(&mut w, c);
+        let row = &tactics_of(&w, c).unwrap().entries[0];
+        assert!(row.item_tag.is_empty() && row.item_resref.is_empty());
+        // The reset: the item and the strings gone, the objects kept, on.
+        let mut t = Tactic {
+            enabled: false,
+            command: TACTIC_USE_ITEM,
+            command_item: 7,
+            item_tag: "x".into(),
+            target_object: Some(3),
+            condition_object: Some(4),
+            ..Tactic::default()
+        };
+        t.reset();
+        assert_eq!(
+            t,
+            Tactic {
+                target_object: Some(3),
+                condition_object: Some(4),
+                ..Tactic::default()
+            }
+        );
+        // Outside the pool: no tactics to refresh.
+        let other = creature(&mut w);
+        assert!(!refresh_tactic_items(&mut w, other));
     }
 
     fn item(world: &mut World, holder: u32, droppable: bool) -> u32 {
@@ -2280,7 +2499,9 @@ pub(crate) mod tests {
         }
         let conditions: Vec<_> = (0..=3).map(|i| call(&mut w, c, 776, &[O(c), I(i)])).collect();
         assert_eq!(conditions, [[I(0)], [I(3)], [I(3)], [I(0)]]);
-        assert_eq!(call(&mut w, c, 372, &[O(c), I(1)]), [O(OBJECT_INVALID)]);
+        // A row given no object answers its constructor's 0 (0x007AD310), both getters.
+        assert_eq!(call(&mut w, c, 372, &[O(c), I(1)]), [O(0)]);
+        assert_eq!(call(&mut w, c, 373, &[O(c), I(1)]), [O(0)]);
         // Shrunk, the second is gone; a negative count changes nothing.
         call(&mut w, c, 773, &[O(c), I(1), I(0)]);
         call(&mut w, c, 773, &[O(c), I(-1), I(0)]);
@@ -2362,6 +2583,7 @@ pub(crate) mod tests {
             param: 5,
             target_object: Some(40),
             condition_object: None,
+            command_item: OBJECT_INVALID,
             item_tag: "potion".into(),
             item_resref: "gen_im_potion".into(),
         };
@@ -2380,7 +2602,7 @@ pub(crate) mod tests {
         assert_eq!(call(&mut w, c, 365, &[O(c)]), [I(9)], "PresetIdList[PresetIndex]");
         assert_eq!(call(&mut w, c, 777, &[O(c), I(2)]), [I(8)]);
         assert_eq!(call(&mut w, c, 372, &[O(c), I(1)]), [O(40)]);
-        assert_eq!(call(&mut w, c, 373, &[O(c), I(1)]), [O(OBJECT_INVALID)]);
+        assert_eq!(call(&mut w, c, 373, &[O(c), I(1)]), [O(0)]);
         assert_eq!(call(&mut w, c, 374, &[O(c), I(1)]), [Value::String("potion".into())]);
         // A dirty preset answers 0; Enabled off is the party AI off, and GetNumTactics 0 with it.
         let dirty = TacticsData {
