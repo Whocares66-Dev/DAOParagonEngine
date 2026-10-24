@@ -339,9 +339,18 @@ struct Cache {
     /// How many material objects of the level each of the game's pixel shaders draws.
     pixel_shaders: HashMap<String, usize>,
     missing: Vec<String>,
+    /// A face's, hair's or eye's bake (its sRGB picture and the one as stored) by what it is baked from and its look: the
+    /// figures of an area that share a head and its colours share their bakes (issue #93).
+    bakes: HashMap<String, (Handle<Image>, Handle<Image>)>,
 }
 
+/// PARAGON_PROFILE: each bake reused, as often as it was (issue #93). The load's picture hash counts a reused picture as
+/// many times as it is asked for, so that it stays the hash of the pictures the figures are drawn with, as before the
+/// bakes were shared.
+pub static REUSED_BAKES: std::sync::Mutex<Vec<AssetId<Image>>> = std::sync::Mutex::new(Vec::new());
+
 /// What a figure's face or hair is baked from: the files of its textures.
+#[derive(Debug)]
 enum Bake {
     Hair(String),
     Eye(String, String),
@@ -1202,6 +1211,48 @@ impl Loader<'_> {
         params
     }
 
+    /// A tinted bake made on the pool: its sRGB picture and the same pixels as stored.
+    fn bake(&mut self, kind: Bake, look: &convert::FaceLook) -> (Handle<Image>, Handle<Image>) {
+        let owned = look.clone();
+        let tint = look.tint;
+        let mut baked = self.later(2, move |install| {
+            let _phase = daolib_sys::profile::phase("tinted bake (pool)");
+            let read = |file: &str| install.read(file).map_err(|e| e.to_string());
+            let image = match kind {
+                Bake::Hair(packed) => convert::tinted_hair(&read(&packed)?, &tint),
+                Bake::Eye(diffuse, mask) => convert::tinted_eye(&read(&diffuse)?, &read(&mask)?, &tint),
+                Bake::Face {
+                    diffuse,
+                    mask,
+                    age,
+                    stubble,
+                    emotions,
+                } => {
+                    let optional = |f: Option<String>| f.and_then(|f| read(&f).ok());
+                    let (age, stubble) = (optional(age), optional(stubble));
+                    let emotions = emotions.map(optional);
+                    let (diffuse, mask) = (read(&diffuse)?, read(&mask)?);
+                    convert::tinted_face(
+                        &convert::FaceTextures {
+                            diffuse: &diffuse,
+                            mask: &mask,
+                            age: age.as_deref(),
+                            stubble: stubble.as_deref(),
+                            emotions: [emotions[0].as_deref(), emotions[1].as_deref()],
+                        },
+                        &owned,
+                    )
+                }
+            }
+            .map_err(|e| e.to_string())?;
+            let mut stored = image.clone();
+            stored.texture_descriptor.format = bevy::render::render_resource::TextureFormat::Rgba8Unorm;
+            Ok(vec![image, stored])
+        });
+        let (stored, image) = (baked.remove(1), baked.remove(0));
+        (image, stored)
+    }
+
     /// A material tinted as its family colours it, baked (convert.rs): HairAlpha.mat's hair cards
     /// from their packed texture, Face.mat's surfaces from their diffuse, age, tint mask and stubble
     /// textures, a morph's `textures` (parameter name, texture) in place of the .mao's. None for
@@ -1251,45 +1302,22 @@ impl Loader<'_> {
             ),
             _ => return None,
         };
-        // Baked on the pool: the colour in sRGB for the stand-in material, and as stored for the character shader (the
-        // shader works in the game's gamma space).
-        let owned = look.clone();
-        let tint = look.tint;
-        let mut baked = self.later(2, move |install| {
-            let _phase = daolib_sys::profile::phase("tinted bake (pool)");
-            let read = |file: &str| install.read(file).map_err(|e| e.to_string());
-            let image = match kind {
-                Bake::Hair(packed) => convert::tinted_hair(&read(&packed)?, &tint),
-                Bake::Eye(diffuse, mask) => convert::tinted_eye(&read(&diffuse)?, &read(&mask)?, &tint),
-                Bake::Face {
-                    diffuse,
-                    mask,
-                    age,
-                    stubble,
-                    emotions,
-                } => {
-                    let optional = |f: Option<String>| f.and_then(|f| read(&f).ok());
-                    let (age, stubble) = (optional(age), optional(stubble));
-                    let emotions = emotions.map(optional);
-                    let (diffuse, mask) = (read(&diffuse)?, read(&mask)?);
-                    convert::tinted_face(
-                        &convert::FaceTextures {
-                            diffuse: &diffuse,
-                            mask: &mask,
-                            age: age.as_deref(),
-                            stubble: stubble.as_deref(),
-                            emotions: [emotions[0].as_deref(), emotions[1].as_deref()],
-                        },
-                        &owned,
-                    )
+        // Baked once for the figures alike (issue #93), on the pool: the colour in sRGB for the stand-in material, and as
+        // stored for the character shader (the shader works in the game's gamma space).
+        let key = format!("{kind:?} {look:?}");
+        let (image, stored) = match self.cache.bakes.get(&key) {
+            Some(made) => {
+                if daolib_sys::profile::enabled() {
+                    REUSED_BAKES.lock().unwrap().extend([made.0.id(), made.1.id()]);
                 }
+                made.clone()
             }
-            .map_err(|e| e.to_string())?;
-            let mut stored = image.clone();
-            stored.texture_descriptor.format = bevy::render::render_resource::TextureFormat::Rgba8Unorm;
-            Ok(vec![image, stored])
-        });
-        let (stored, image) = (baked.remove(1), baked.remove(0));
+            None => {
+                let made = self.bake(kind, look);
+                self.cache.bakes.insert(key, made.clone());
+                made
+            }
+        };
         let stand_in = |standard: &mut Assets<StandardMaterial>, alpha_mode| {
             standard.add(StandardMaterial {
                 base_color_texture: Some(image.clone()),

@@ -152,10 +152,10 @@ fn load_report(mut frames: Local<u32>, time: Res<Time<Real>>, images: Res<Assets
 {}",
             daolib_sys::profile::take_report()
         );
-        // What the load made, as one number: every picture's size, format and bytes, in no order.
+        // What the load made, as one number: every picture's size, format and bytes, in no order; a figure's bake shared
+        // with another figure's counted as often as it was asked for (level::REUSED_BAKES).
         use std::hash::{Hash, Hasher};
-        let mut sum = 0u64;
-        for (_, image) in images.iter() {
+        let hash = |image: &Image| {
             let mut hasher = std::hash::DefaultHasher::new();
             (
                 image.texture_descriptor.size,
@@ -164,9 +164,22 @@ fn load_report(mut frames: Local<u32>, time: Res<Time<Real>>, images: Res<Assets
             )
                 .hash(&mut hasher);
             image.data.hash(&mut hasher);
-            sum = sum.wrapping_add(hasher.finish());
-        }
-        info!("{} pictures, hash {sum:016x}", images.iter().count());
+            hasher.finish()
+        };
+        let reused: Vec<&Image> = std::mem::take(&mut *level::REUSED_BAKES.lock().unwrap())
+            .into_iter()
+            .filter_map(|id| images.get(id))
+            .collect();
+        let sum = images
+            .iter()
+            .map(|(_, image)| image)
+            .chain(reused.iter().copied())
+            .fold(0u64, |sum, image| sum.wrapping_add(hash(image)));
+        info!(
+            "{} pictures ({} of them shared bakes asked again), hash {sum:016x}",
+            images.len() + reused.len(),
+            reused.len()
+        );
     } else if time.delta_secs() > 0.25 && at < 120.0 {
         info!("frame {} took {:.2} s (at {at:.1} s)", *frames, time.delta_secs());
         info!("{}", daolib_sys::profile::take_report());
