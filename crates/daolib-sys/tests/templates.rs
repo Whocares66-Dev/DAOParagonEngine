@@ -526,6 +526,22 @@ fn store_templates_read_the_same_both_ways() {
         for path in ["StoreGold", "MaxBuyPrice"] {
             diff.check(path, name, g.int(path), None);
         }
+        // What a store's template load asked of any template (a creature's or placeable's fields): in no store.
+        for path in [
+            "Appearance",
+            "GroupId",
+            "TeamId",
+            "Rank",
+            "Plot",
+            "Health",
+            "AutoRemoveKey",
+            "PickLock",
+        ] {
+            diff.check(path, name, g.int(path), None);
+        }
+        for path in ["Conversation", "DialogResRef", "SoundSet", "KeyName"] {
+            diff.check(path, name, g.text(path), None);
+        }
     }
     texts.print(".utm names");
     diff.assert_none(".utm", checked);

@@ -4191,8 +4191,9 @@ impl Area {
     }
 }
 
-/// A template (`.utc`, `.uti`), its fields by a path of labels ("Appearance Data/HeadMorph",
-/// "Equip_ItemList[1]/TemplateResRef"). A stopgap until core resolves a character's parts.
+/// A GFF3 file, its fields by a path of labels ("Appearance Data/HeadMorph", "Equip_ItemList[1]/TemplateResRef"). The
+/// templates with a typed view in core (`Creature`, `Item`, `Placeable`, `Store`) are read through it; this is the
+/// trigger template's (`.utt`) and the tests' comparison.
 impl Gff3 {
     pub fn parse(bytes: &[u8]) -> Result<Self> {
         let _phase = profile::phase("core Gff3::parse");

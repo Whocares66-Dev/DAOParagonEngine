@@ -446,9 +446,9 @@ extern "C"
     int dl_face_evaluate(const dl_face_actor *actor, const dl_face_set *set, uint32_t anim, float time,
                          dl_face_bone *bones, float *emotions);
 
-    // -- A template (.utc, .uti: GFF3, core's gff3::File), its fields by a path of labels:
-    // "Appearance Data/HeadMorph", "Equip_ItemList[1]/TemplateResRef". The generic access;
-    // creatures' and items' templates have typed views (dl_template_*), placeables' and stores' not yet (DAOLib #258).
+    // -- A GFF3 file, its fields by a path of labels: "Appearance Data/HeadMorph", "Equip_ItemList[1]/TemplateResRef".
+    // The generic access; creatures', items', placeables' and stores' templates have typed views (dl_template_*), a
+    // trigger's (.utt) has none in core, and the comparison tests read both ways.
 
     // -- An area (.are; core's area::AreaOf): its level, its AREA_ID, and what it places, by kind
     // (0 creatures, 1 placeables, 2 waypoints, 3 stores, 4 stages, 5 triggers), each object's template, tag,
@@ -829,8 +829,8 @@ extern "C"
     // -- A creature (.utc) or item (.uti) template through core's typed views (templates::utc::Creature,
     // templates::uti::Item; dao/core/generated/Gff3Schema.h, DAOLib #106): the fields Paragon reads, by
     // the ids below. A field the file lacks, or has as another type than the schema's, reads as none (0
-    // returned), so these are strict where dl_gff3_* is lenient. Placeable and store templates have no
-    // typed view yet (DAOLib #258): they stay on dl_gff3_*.
+    // returned), so these are strict where dl_gff3_* is lenient. A placeable's (templates::utp::Placeable) and a
+    // store's (templates::utm::Store; DAOLib #258) are among them; a trigger's has no view and stays on dl_gff3_*.
     typedef struct dl_template dl_template;
     enum
     {
