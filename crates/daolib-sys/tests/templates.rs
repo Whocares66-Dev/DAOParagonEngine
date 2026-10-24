@@ -181,6 +181,18 @@ fn creature_templates_read_the_same_both_ways() {
             diff.check(list, name, generic, typed);
         }
         diff.check("VarTable", name, generic_vars(&g), t.vars());
+        // Fields the generic callers asked of any template that a creature's has none of (a placeable's, a store's):
+        // in no creature template.
+        for path in [
+            "Appearance",
+            "KeyName",
+            "AutoRemoveKey",
+            "KeyRequired",
+            "PickLock",
+            "Appearance_Type",
+        ] {
+            diff.check(path, name, g.int(path).or_else(|| g.text(path).map(|_| 1)), None);
+        }
         let abilities: Vec<i64> = [
             ("TalentList", "TalentNumber"),
             ("SpellList", "SpellNumber"),
@@ -246,6 +258,22 @@ fn item_templates_read_the_same_both_ways() {
         );
         // Fields the generic callers read that the schema has no field for: none in any template of the sample.
         diff.check("StackSize", name, g.int("StackSize"), None);
+        // What an item's template script world read of a creature's or a placeable's: in no item template.
+        for path in [
+            "GroupId",
+            "TeamId",
+            "Rank",
+            "Health",
+            "Race",
+            "Package",
+            "PerceptionClass",
+            "Appearance",
+        ] {
+            diff.check(path, name, g.int(path), None);
+        }
+        for path in ["EventScript", "DialogResRef", "Conversation", "SoundSet", "KeyName"] {
+            diff.check(path, name, g.text(path), None);
+        }
         diff.check("LocalizedDescription", name, g.strref("LocalizedDescription"), None);
         let properties: Vec<_> = (0..g.count("PropertiesList"))
             .map(|i| {

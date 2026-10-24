@@ -7,7 +7,7 @@
 //! of the same until core read it. The head's own models are its morph's (the template's
 //! HeadMorph), filtered here by what the helmet leaves.
 
-use daolib_sys::{Index, Look, Morph, Resolved};
+use daolib_sys::{CreatureInt, CreatureText, Index, Look, Morph, Resolved};
 
 /// What a character is drawn with.
 #[derive(Debug, Default)]
@@ -131,39 +131,33 @@ pub fn hero_look(world: &paragon_script::World) -> Option<Look> {
 /// rows by the part list's struct ids), with `equipment` in place of its own: a party member drawn in what the
 /// script world has it wearing (a saved game's, issue #20), not what its template starts it in.
 pub fn template_look(install: &Index, utc: &str, equipment: Vec<(i32, String)>) -> Option<Look> {
-    let file = daolib_sys::Gff3::parse(&install.read(&format!("{utc}.utc")).ok()?).ok()?;
-    let whole = |field: &str| file.int(&format!("Appearance Data/{field}")).unwrap_or(0) as i32;
+    let file = daolib_sys::Creature::parse(&install.read(&format!("{utc}.utc")).ok()?).ok()?;
+    let whole = |field: CreatureInt| file.int(field).unwrap_or(0) as i32;
     let mut head_rows = [0xFFu8; 6];
-    for i in 0..file.count("Appearance Data/PartList") {
-        let path = format!("Appearance Data/PartList[{i}]");
-        let part = file.struct_id(&path)? as usize;
-        if part < head_rows.len() {
-            head_rows[part] = file.int(&format!("{path}/PartVariation")).unwrap_or(0) as u8;
+    for (part, variation) in file.parts() {
+        if let Some(row) = head_rows.get_mut(part as usize) {
+            *row = variation.unwrap_or(0) as u8;
         }
     }
     Some(Look {
-        appearance: whole("Appearance_Type"),
-        gender: whole("Gender"),
-        head_morph: file.text("Appearance Data/HeadMorph").unwrap_or_default(),
-        hair_color: whole("HairColor"),
-        skin_tint: whole("SkinTint"),
-        eyes_color: whole("EyesColor"),
-        body_tint: whole("BodyTint"),
-        body_tint_mask: whole("BodyTintMask"),
-        tattoo_tint: whole("TattooTint"),
-        tattoo: whole("Tattoo"),
+        appearance: whole(CreatureInt::AppearanceType),
+        gender: whole(CreatureInt::Gender),
+        head_morph: file.text(CreatureText::HeadMorph).unwrap_or_default(),
+        hair_color: whole(CreatureInt::HairColor),
+        skin_tint: whole(CreatureInt::SkinTint),
+        eyes_color: whole(CreatureInt::EyesColor),
+        body_tint: whole(CreatureInt::BodyTint),
+        body_tint_mask: whole(CreatureInt::BodyTintMask),
+        tattoo_tint: whole(CreatureInt::TattooTint),
+        tattoo: whole(CreatureInt::Tattoo),
         head_rows,
         equipment: {
             // What it wears now where the install can read the item (an add-in's items are enciphered), else
             // what its template starts it in, slot by slot.
-            let mut worn: std::collections::BTreeMap<i32, String> = (0..file.count("Equip_ItemList"))
-                .filter_map(|i| {
-                    let path = format!("Equip_ItemList[{i}]");
-                    Some((
-                        file.struct_id(&path)? as i32,
-                        file.text(&format!("{path}/TemplateResRef"))?,
-                    ))
-                })
+            let mut worn: std::collections::BTreeMap<i32, String> = file
+                .equipped()
+                .into_iter()
+                .filter_map(|e| Some((e.id as i32, e.template?)))
                 .collect();
             for (slot, item) in equipment {
                 if install.read(&format!("{item}.uti")).is_ok() {

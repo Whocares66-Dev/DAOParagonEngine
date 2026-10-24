@@ -3234,9 +3234,9 @@ pub fn weapon_style(install: &Index, appearance: Option<i32>, equipment: &[(i32,
         let (_, item) = equipment.iter().find(|(s, _)| *s == slot)?;
         let file = install
             .read(&format!("{}.uti", item.to_ascii_lowercase()))
-            .and_then(|b| daolib_sys::Gff3::parse(&b))
+            .and_then(|b| daolib_sys::Item::parse(&b))
             .ok()?;
-        file.int("BaseItem").map(|v| v as i32)
+        file.int(daolib_sys::ItemInt::BaseItem).map(|v| v as i32)
     };
     let number = |row: i32, column: &str| {
         install
@@ -3272,24 +3272,20 @@ pub fn weapon_style(install: &Index, appearance: Option<i32>, equipment: &[(i32,
 fn template_equipment(install: &Index, utc: &str) -> Vec<(i32, String)> {
     let Some(file) = install
         .read(&format!("{utc}.utc"))
-        .and_then(|b| daolib_sys::Gff3::parse(&b))
+        .and_then(|b| daolib_sys::Creature::parse(&b))
         .ok()
     else {
         return Vec::new();
     };
-    (0..file.count("Equip_ItemList"))
-        .filter_map(|i| {
-            let at = format!("Equip_ItemList[{i}]");
-            let set = file.int(&format!("{at}/SetNumber")).map_or(-1, |v| v as i32);
+    file.equipped()
+        .into_iter()
+        .filter_map(|e| {
+            let set = e.set_number.map_or(-1, |v| v as i32);
             if set > 0 {
                 return None;
             }
-            let item = file
-                .text(&format!("{at}/TemplateResRef"))
-                .filter(|r| !r.is_empty())
-                .or_else(|| file.text(&format!("{at}/InventoryRes")))
-                .filter(|r| !r.is_empty())?;
-            Some((file.struct_id(&at).map_or(255, |id| id as i32), item))
+            let item = e.template.filter(|r| !r.is_empty())?;
+            Some((e.id as i32, item))
         })
         .collect()
 }

@@ -5,7 +5,7 @@
 //! still read here over the generic access, until core's resolver reads templates.
 
 use bevy::prelude::*;
-use daolib_sys::{Gff3, Index};
+use daolib_sys::{Creature, CreatureInt, CreatureText, Gff3, Index, Item, TemplateVar};
 
 /// Something an area places: its template (or a waypoint's tag), where, and turned how, in the
 /// game's space.
@@ -218,6 +218,85 @@ pub struct TemplateScript {
 /// template); its GroupId, TeamId, Rank, Plot, Immortal, Combatant, gender, race and packages;
 /// its abilities.
 pub fn template_script(install: &Index, template: &str) -> Option<TemplateScript> {
+    let kind = template.rsplit('.').next().unwrap_or_default().to_ascii_lowercase();
+    match kind.as_str() {
+        "utc" => {
+            let file = install.read(template).and_then(|b| Creature::parse(&b)).ok()?;
+            Some(creature_script(&file))
+        }
+        "uti" => {
+            // An item's template carries a VarTable and nothing else of what the script world takes.
+            let file = install.read(template).and_then(|b| Item::parse(&b)).ok()?;
+            Some(TemplateScript {
+                script: String::new(),
+                locals: locals_of(file.vars()),
+                state: Vec::new(),
+                strings: Vec::new(),
+                dialog: String::new(),
+                sound_set: String::new(),
+                perception_class: None,
+                appearance: None,
+                abilities: Vec::new(),
+            })
+        }
+        // .utp/.utt/.utm: generic until DAOLib #258
+        _ => generic_template_script(install, template),
+    }
+}
+
+fn locals_of(vars: Vec<(String, TemplateVar)>) -> paragon_script::Locals {
+    let mut locals = paragon_script::Locals::default();
+    for (name, value) in vars {
+        match value {
+            TemplateVar::Int(v) => _ = locals.ints.insert(name, v),
+            TemplateVar::Float(v) => _ = locals.floats.insert(name, v),
+            TemplateVar::String(v) => _ = locals.strings.insert(name, v),
+            // A resource is GetLocalResource's, not GetLocalString's: a talk trigger's
+            // TRIG_TALK_DIALOG_OVERRIDE (sf-creatures, the basement's first door).
+            TemplateVar::Resource(v) => _ = locals.resources.insert(name, v),
+        }
+    }
+    locals
+}
+
+/// A creature template's script, VarTable, state and abilities, through core's typed view.
+fn creature_script(file: &Creature) -> TemplateScript {
+    let state = [
+        ("group", CreatureInt::GroupId),
+        ("team", CreatureInt::TeamId),
+        ("rank", CreatureInt::Rank),
+        // The treasure scripts roll its loot by it (GetCreatureProperty 315).
+        ("treasure_category", CreatureInt::TreasureCategory),
+        ("plot", CreatureInt::Plot),
+        // SetPlotGiver's flag from the template (exe +0x25A), which the area map points to.
+        ("plot_giver", CreatureInt::IsPlotGiver),
+        ("health", CreatureInt::Health),
+        ("max_health", CreatureInt::MaxHealth),
+        ("immortal", CreatureInt::Immortal),
+        ("combatant", CreatureInt::Combatant),
+        ("gender", CreatureInt::Gender),
+        ("race", CreatureInt::Race),
+        ("package", CreatureInt::Package),
+        ("package_ai", CreatureInt::PackageAI),
+    ]
+    .into_iter()
+    .filter_map(|(key, field)| file.int(field).map(|v| (key, v as i32)))
+    .collect();
+    TemplateScript {
+        script: file.text(CreatureText::EventScript).unwrap_or_default(),
+        locals: locals_of(file.vars()),
+        state,
+        strings: Vec::new(),
+        dialog: file.text(CreatureText::DialogResRef).unwrap_or_default(),
+        sound_set: file.text(CreatureText::SoundSet).unwrap_or_default(),
+        perception_class: file.int(CreatureInt::PerceptionClass).map(|v| v as i32),
+        appearance: None,
+        abilities: file.abilities().into_iter().map(|v| v as i32).collect(),
+    }
+}
+
+/// A placeable's, trigger's or store's template, by the generic path access (.utp/.utm: generic until DAOLib #258).
+fn generic_template_script(install: &Index, template: &str) -> Option<TemplateScript> {
     let file = install.read(template).and_then(|b| Gff3::parse(&b)).ok()?;
     let mut locals = paragon_script::Locals::default();
     for i in 0..file.count("VarTable") {
@@ -303,6 +382,7 @@ pub fn template_script(install: &Index, template: &str) -> Option<TemplateScript
 /// WillNotBuy and WillOnlyBuy lists, and the items of its StoreList's panels, each (InventoryRes, StackSize, Infinite).
 pub fn store_template(install: &Index, template: &str) -> Option<paragon_script::StoreTemplate> {
     let file = install
+        // .utp/.utm: generic until DAOLib #258
         .read(&format!("{template}.utm"))
         .and_then(|b| Gff3::parse(&b))
         .ok()?;
@@ -343,6 +423,7 @@ pub fn store_template(install: &Index, template: &str) -> Option<paragon_script:
 /// A placeable's model: its template's Appearance, a row of placeable_types.gda, its ModelName.
 pub fn placeable_model(install: &Index, template: &str) -> Option<String> {
     let file = install
+        // .utp/.utm: generic until DAOLib #258
         .read(&format!("{template}.utp"))
         .and_then(|b| Gff3::parse(&b))
         .ok()?;

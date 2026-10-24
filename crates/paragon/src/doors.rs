@@ -295,6 +295,7 @@ pub fn use_spot(
     retry: bool,
 ) -> Option<Vec2> {
     let template = install
+        // .utp/.utm: generic until DAOLib #258
         .read(&format!("{}.utp", target.resref))
         .ok()
         .and_then(|b| daolib_sys::Gff3::parse(&b).ok());
@@ -379,6 +380,7 @@ mod tests {
         let mut doors = Vec::new();
         for (id, p) in area.placeables.iter().enumerate() {
             let Some(file) = install
+                // .utp/.utm: generic until DAOLib #258
                 .read(&format!("{}.utp", p.template))
                 .ok()
                 .and_then(|b| daolib_sys::Gff3::parse(&b).ok())
@@ -442,6 +444,7 @@ mod tests {
         let mut grid = WalkGrid::read(&install.read(&format!("{}.arl", area.layout)).expect("arl")).expect("grid");
         for (id, p) in area.placeables.iter().enumerate() {
             let Some(appearance) = install
+                // .utp/.utm: generic until DAOLib #258
                 .read(&format!("{}.utp", p.template))
                 .ok()
                 .and_then(|b| daolib_sys::Gff3::parse(&b).ok())
@@ -474,8 +477,8 @@ mod tests {
                 let appearance = install
                     .read(&format!("{}.utc", c.template))
                     .ok()
-                    .and_then(|b| daolib_sys::Gff3::parse(&b).ok())
-                    .and_then(|f| f.int("Appearance_Type"))
+                    .and_then(|b| daolib_sys::Creature::parse(&b).ok())
+                    .and_then(|f| f.int(daolib_sys::CreatureInt::AppearanceType))
                     .map_or(0, |a| a as i32);
                 grid.place_creature(
                     1_000_000 + id as u32,
@@ -515,6 +518,7 @@ mod tests {
             .find(|(_, p)| (p.at.x + 20.4).abs() < 0.1 && (p.at.y - 35.3).abs() < 0.1)
             .expect("the door");
         let appearance = install
+            // .utp/.utm: generic until DAOLib #258
             .read(&format!("{}.utp", p.template))
             .ok()
             .and_then(|b| daolib_sys::Gff3::parse(&b).ok())
@@ -728,6 +732,7 @@ mod tests {
             );
             let object = world.get_mut(id).expect("object");
             object.appearance = install
+                // .utp/.utm: generic until DAOLib #258
                 .read(&format!("{}.utp", p.template))
                 .ok()
                 .and_then(|b| daolib_sys::Gff3::parse(&b).ok())
@@ -863,6 +868,7 @@ mod tests {
         let mut door = None;
         for p in &area.placeables {
             let Some(appearance) = install
+                // .utp/.utm: generic until DAOLib #258
                 .read(&format!("{}.utp", p.template))
                 .ok()
                 .and_then(|b| daolib_sys::Gff3::parse(&b).ok())
