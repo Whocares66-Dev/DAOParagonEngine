@@ -211,12 +211,15 @@ pub fn pick(
     window: Query<&Window, With<PrimaryWindow>>,
     cameras: Query<(&Camera, &GlobalTransform), With<crate::render_path::PathCamera>>,
     creatures: Query<(&ScriptObject, &GlobalTransform, &Visibility)>,
-    world: Res<ScriptWorld>,
+    mut world: ResMut<ScriptWorld>,
     mut selected: ResMut<Selected>,
     mut taken: ResMut<ClickTaken>,
+    buttons: Res<crate::controls::MouseButtons>,
+    keys: Res<ButtonInput<KeyCode>>,
 ) {
     taken.0 = gui.0;
-    if gui.0 || !mouse.just_pressed(MouseButton::Left) {
+    // The select button's release (controls.rs; SelectPartyMemberUnderCursorMessage and SelectHostileUnderCursor).
+    if gui.0 || !mouse.just_released(buttons.select) {
         return;
     }
     let (Ok(window), Some((camera, eye))) = (window.single(), cameras.iter().find(|(c, _)| c.is_active)) else {
@@ -247,6 +250,12 @@ pub fn pick(
         .filter(|(_, d)| *d < 0.8)
         .min_by(|a, b| a.1.total_cmp(&b.1));
     if let Some((object, _)) = hit {
+        // A party member is selected (Party::Select, Shift adding); any other creature is marked.
+        let add = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
+        if paragon_script::select(&mut world.0, object, add) {
+            taken.0 = true;
+            return;
+        }
         selected.0 = Some(object);
         taken.0 = true;
         info!("selected {}", world.0.get(object).map_or("?", |o| o.tag.as_str()));

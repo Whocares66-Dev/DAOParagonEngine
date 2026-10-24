@@ -9,7 +9,6 @@ use crate::walkgrid::WalkGrid;
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
-use bevy::window::PrimaryWindow;
 use std::sync::{Arc, RwLock};
 
 pub struct WalkPlugin;
@@ -257,9 +256,8 @@ fn ground_hit(grid: &WalkGrid, ray: Ray3d) -> Option<Vec2> {
 }
 
 pub(crate) fn click_route(
-    mouse: Res<ButtonInput<MouseButton>>,
+    ground_click: Res<crate::controls::GroundClick>,
     grid: Option<Res<Grid>>,
-    window: Query<&Window, With<PrimaryWindow>>,
     // The game's camera only: the portraits' and the paperdoll's cameras (gui_portrait.rs, gui_paperdoll.rs) render
     // to images, and with them `single` found several and no click walked.
     camera: Query<(&Camera, &GlobalTransform), With<crate::render_path::PathCamera>>,
@@ -273,14 +271,12 @@ pub(crate) fn click_route(
     taken: Res<crate::hud::ClickTaken>,
 ) {
     let Some(grid) = grid else { return };
-    // A click on a creature selects it (hud.rs), and is not a walk.
-    if !mouse.just_pressed(MouseButton::Left) || taken.0 {
-        return;
-    }
-    let (Ok(window), Some((camera, eye))) = (window.single(), camera.iter().find(|(c, _)| c.is_active)) else {
+    // The act button's release on no object (controls.rs): the ground walked to.
+    let Some(cursor) = ground_click.0 else { return };
+    let _ = &taken;
+    let Some((camera, eye)) = camera.iter().find(|(c, _)| c.is_active) else {
         return;
     };
-    let Some(cursor) = window.cursor_position() else { return };
     let Ok(ray) = camera.viewport_to_world(eye, cursor) else {
         return;
     };

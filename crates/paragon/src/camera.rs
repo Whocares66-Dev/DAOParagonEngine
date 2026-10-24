@@ -253,7 +253,7 @@ fn lag(speed: &mut f32, rate: f32, dt: f32) -> f32 {
 fn controls(
     time: Res<Time>,
     keys: Res<ButtonInput<KeyCode>>,
-    mouse: Res<ButtonInput<MouseButton>>,
+    orbit: Res<crate::controls::Orbit>,
     motion: Res<AccumulatedMouseMotion>,
     scroll: Res<AccumulatedMouseScroll>,
     dialogue: Res<crate::dialogue::Dialogue>,
@@ -298,8 +298,9 @@ fn controls(
     if tactical_before && game.scene() >= CLOSE_FROM {
         game.pitch = RESET_PITCH.to_radians() * 0.75 + TACTICAL_PITCH.to_radians() * 0.25;
     }
-    // The orbit: the right mouse held, and A and D ramping to a turn.
-    let held = mouse.pressed(MouseButton::Right);
+    // The orbit: the act button held past its latch (controls.rs: 30 mickeys, the motion before it dropped), and A and
+    // D ramping to a turn.
+    let held = orbit.latched;
     let rate_x = if held {
         (motion.delta.x * MICKEY / dt).clamp(-20.0, 20.0)
     } else {

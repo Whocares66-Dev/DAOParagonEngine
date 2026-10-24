@@ -17,6 +17,7 @@ mod camera;
 mod camera_fade;
 mod capture;
 mod character;
+mod controls;
 use paragon_convert as convert;
 mod creature_sound;
 mod creature_stamps;
@@ -409,7 +410,7 @@ fn main() -> AppExit {
         sky::SkyPlugin,
         doors::DoorsPlugin,
         rooms::RoomsPlugin,
-        camera::GameCameraPlugin,
+        (camera::GameCameraPlugin, controls::ControlsPlugin),
         audio::SoundPlugin,
         gamesound::GameSoundPlugin(game.clone()),
         vfx::VfxPlugin,
