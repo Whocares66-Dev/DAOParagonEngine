@@ -158,6 +158,28 @@ pub struct EffectData {
     pub ends: Option<f64>,
 }
 
+impl EffectData {
+    /// The visual effects table's row this effect shows while it is held, if any: its engine int 2
+    /// (`EFFECT_INTEGER_VFX`), made a visual by 0x0079FC10 when above 0 on a valid effect (+0x48 clear): the row, scale
+    /// and tint read by 0x0079F540, the visual made through the holder's slot 0x40, its handle kept at +0x74; otherwise
+    /// engine int 2 is set to 0 (DAOLib dev/COMBAT.md, "Which effects reach it", 8cc56dc). It is reached by every type
+    /// without an apply handler, the scripted types 1000 and up (0x007A0E30 → `EffectsHolder::RaiseApplyEffect`
+    /// 0x0079FE90 → 0x0079FC10): a damage over time's crust (fire's 10, `_EffectDOT`), a cone's (`EffectConeCasting`,
+    /// type 1030); and by the handlers of types 5 (0x007A0348) and 8, paralysis (0x007A05D7; spell_cone's
+    /// CONE_OF_COLD_FROZEN_VFX); type 4's start writes its row there itself (0x007A00A0). Types 2, 6, 7, 9, 10 and 11
+    /// never reach it (so a movement rate's, type 9, spell_cone's SLOW_VFX, shows nothing); type 1's handler is not
+    /// read and shows none here. 0x007C4A60's refusal (an INSTANT effect on a
+    /// target whose slot 0x64 answers above 2) is not modelled, as for type 4.
+    pub fn visual_row(&self) -> Option<i32> {
+        let shows = matches!(self.kind, TYPE_VISUAL_EFFECT | 5 | 8) || self.kind > LAST_NATIVE;
+        self.engine
+            .ints
+            .get(2)
+            .copied()
+            .filter(|&row| shows && row > 0 && !self.invalid)
+    }
+}
+
 /// The effect events being run at once, kept on the world because each runs in its own nested
 /// `Functions` (and through `HandleEvent`, which hands a copy of the event on to rules_core), so
 /// nothing on the script's own `Functions` or event reaches back to the code that raised it.
@@ -501,9 +523,14 @@ impl Functions<'_> {
             }
             return;
         }
-        if e.kind == TYPE_VISUAL_EFFECT
-            && let Some(&row) = e.ints.first()
-        {
+        // A visual effect's own row (its int 0), else the row any held effect carries in its engine int 2
+        // (EffectsHolder::RaiseApplyEffect 0x0079FE90, `EffectData::visual_row`).
+        let row = if e.kind == TYPE_VISUAL_EFFECT {
+            e.ints.first().copied()
+        } else {
+            e.visual_row()
+        };
+        if let Some(row) = row {
             self.world.applied_visuals.push((target, e.id, row));
         }
         if let Some(o) = self.world.get_mut(target) {
@@ -1570,6 +1597,67 @@ mod tests {
             },
             other => panic!("{other:?}"),
         }
+    }
+
+    /// The row an effect shows (0x0079FC10): engine int 2, valid and above 0, of a visual effect, a scripted type, or
+    /// type 5 or 8; none of another native type's.
+    #[test]
+    fn an_effects_visual_is_its_engine_int_2() {
+        const TYPE_DOT: i32 = 1017;
+        const TYPE_CONECASTING: i32 = 1030;
+        let with = |kind: i32, row: i32| EffectData {
+            kind,
+            engine: EngineArguments {
+                ints: vec![0, 0, row],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        // _EffectDOT's fire crust, EffectConeCasting's cone, a visual effect's row.
+        assert_eq!(with(TYPE_DOT, 10).visual_row(), Some(10));
+        assert_eq!(with(TYPE_CONECASTING, 90139).visual_row(), Some(90139));
+        assert_eq!(with(TYPE_VISUAL_EFFECT, 3006).visual_row(), Some(3006));
+        // Below the detail level's cut (no SetEffectEngineInteger), invalid, or a native type's: none.
+        assert_eq!(with(TYPE_DOT, 0).visual_row(), None);
+        assert_eq!(
+            EffectData {
+                kind: TYPE_DOT,
+                ..Default::default()
+            }
+            .visual_row(),
+            None
+        );
+        assert_eq!(
+            EffectData {
+                invalid: true,
+                ..with(TYPE_DOT, 10)
+            }
+            .visual_row(),
+            None
+        );
+        assert_eq!(with(2, 10).visual_row(), None);
+        assert_eq!(with(7, 10).visual_row(), None);
+        // A movement rate's (type 9: spell_cone's SLOW_VFX) never reaches 0x0079FC10.
+        assert_eq!(with(9, 90163).visual_row(), None);
+        // Paralysis' handler (type 8) and type 5's draw theirs too.
+        assert_eq!(with(8, 90162).visual_row(), Some(90162));
+        assert_eq!(with(5, 10).visual_row(), Some(10));
+    }
+
+    /// GetGraphicsDetailLevel (851) answers the host's option, 3 until it sets one; _EffectDOT gives its crust above 0.
+    #[test]
+    fn the_graphics_detail_level_is_the_options() {
+        let mut world = World::default();
+        let me = world.module();
+        assert_eq!(
+            run(&mut world, me, vec![Op::Action { command: 851, args: 0 }, Op::Retn]),
+            [Value::Int(3)]
+        );
+        world.interface.graphics_detail_level = 0;
+        assert_eq!(
+            run(&mut world, me, vec![Op::Action { command: 851, args: 0 }, Op::Retn]),
+            [Value::Int(0)]
+        );
     }
 
     #[test]

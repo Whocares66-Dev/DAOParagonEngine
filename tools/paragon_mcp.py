@@ -231,7 +231,8 @@ TOOLS = {
         "Give a creature (tag) a command: kind move|jump with to [x, y]; turn with facing (degrees); play "
         "with animation (a row of the animation tables) and loops; wait with seconds; attack with target "
         "(the tag of the creature to swing at once, as CommandAttack); ability with ability (an abi_base ID, "
-        "e.g. 200254 Arcane Bolt) and target (a tag) or to [x, y] (a ground target), as CommandUseAbility. "
+        "e.g. 200254 Arcane Bolt) and target (a tag) or to [x, y] (a ground target): a selected creature's is the "
+        "player's order (the quickbar's, at the back of the queue), any other's a script's CommandUseAbility. "
         "clear: empty its queue first. A move of the creature the player controls is the player's order (run as the "
         "party's run/walk toggle says, on by default); another creature's is a script's walk; run and player "
         "(booleans) say otherwise.",

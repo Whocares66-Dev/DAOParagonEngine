@@ -162,6 +162,11 @@ pub struct Interface {
     /// The game's difficulty option (`GameOptions.DifficultyLevel`, 0 casual to 3 nightmare), which the host sets from its options;
     /// `GetGameDifficulty` answers it.
     pub game_difficulty: i32,
+    /// The graphics detail option (`VideoOptions.GraphicsDetailLevel`, the ClientOptions attribute at +0x4F0 that
+    /// `GetGraphicsDetailLevel`, 0x00654CE0, answers; DAOLib dev/script_commands/actionsys.md), which the host sets from its
+    /// options. `_EffectDOT` (effect_dot2_h.nss:154) puts a damage over time's crust (fire's 10) in its EFFECT_INTEGER_VFX
+    /// only above 0. Until the host sets it, 3, the game's highest ([I]: CClientOptions' own default is not read).
+    pub graphics_detail_level: i32,
     /// StartCharGen's creature and mode (0 creation, 1 level-up), for the host's screen: creation's is the creation screen
     /// over its stage, which the host opens and takes.
     pub start_chargen: Option<(u32, i32)>,
@@ -262,6 +267,7 @@ impl Default for Interface {
             party_picker_table: "partypicker".into(),
             load_hint: None,
             game_difficulty: 1,
+            graphics_detail_level: 3,
             start_chargen: None,
             popups: Vec::new(),
             party_picker_asked: false,
@@ -1346,10 +1352,11 @@ impl Functions<'_> {
                 m.pop_int()?;
                 m.push(Value::Int(0));
             }
-            // The options, not kept: debug helpers off, the lowest graphics detail (the scripts'
-            // effects' VFX are not played), auto-pause off, special move floaties not shown, plot assist off
+            // GetGraphicsDetailLevel: the host's option.
+            851 => m.push(Value::Int(self.world.interface.graphics_detail_level)),
+            // The options, not kept: debug helpers off, auto-pause off, special move floaties not shown, plot assist off
             // (GAME_PLOT_ASSIST_OFF); no DLC store (IsPRCAvailable).
-            331 | 851 | 189 | 601 | 602 | 836 => m.push(Value::Int(0)),
+            331 | 189 | 601 | 602 | 836 => m.push(Value::Int(0)),
             _ => unreachable!("arity() lists only these"),
         }
         Ok(())

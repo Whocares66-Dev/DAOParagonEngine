@@ -396,7 +396,7 @@ pub fn ranged_spaces(f: &Functions<'_>, attacker: u32, target: u32) -> f32 {
 
 /// An object's slot 39 as `CCObject::PersonalSpaces` (`0x00695320`) sums it: a creature's `PerSpace`, 0.0 for any other object
 /// (`CCObject` slot 39 = `0x0083A430`, `fldz`, which items, triggers and placeables inherit; DAOLib dev/TURN_BASED.md).
-fn space_of_target(f: &Functions<'_>, object: u32) -> f32 {
+pub(crate) fn space_of_target(f: &Functions<'_>, object: u32) -> f32 {
     match f.world.get(object) {
         Some(o) if o.kind == crate::world::ObjectType::Creature => per_space(f, object),
         _ => 0.0,

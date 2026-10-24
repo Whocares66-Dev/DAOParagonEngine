@@ -93,6 +93,16 @@ pub fn world_of_campaign(game: &std::path::Path, install: &daolib_sys::Index) ->
     world
 }
 
+/// The graphics detail option into the script world (`GetGraphicsDetailLevel`, 0x00654CE0): the player's DragonAge.ini
+/// with Paragon's kept changes over it (options.rs), read once; set again whenever the world is a new one (a load).
+fn graphics_detail(mut world: ResMut<ScriptWorld>, mut level: Local<Option<i32>>) {
+    let level =
+        *level.get_or_insert_with(|| crate::options::Options::load().number("VideoOptions.GraphicsDetailLevel") as i32);
+    if world.0.interface.graphics_detail_level != level {
+        world.0.interface.graphics_detail_level = level;
+    }
+}
+
 /// What the scripts did lately, numbered from 1: events delivered and commands begun and ended,
 /// the last thousand kept (for the remote control's `paragon/trace`).
 #[derive(Resource, Default)]
@@ -1910,6 +1920,7 @@ impl Plugin for ScriptPlugin {
             .add_systems(
                 Update,
                 (
+                    graphics_detail,
                     ambient_continue,
                     run_scripts,
                     use_abilities,

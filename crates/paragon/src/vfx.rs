@@ -1593,13 +1593,16 @@ const EFFECT_TYPE_AOE: i32 = 5;
 /// EffectAreaOfEffect is given one): the area of effect's apply (0x007A0230) has 0x0079FC10 make that row's effect
 /// through its holder's slot 0x40 at the area's place (the location's vector 0, or its object's position), keeping
 /// its handle on the effect (+0x74). That it is stopped with the area of effect's removal (0x007A0520, not read) is
-/// inferred.
+/// inferred. Any other held effect that carries a visual (its engine int 2: a DOT's fire, a cone's casting crust) draws
+/// that row too: EffectsHolder::RaiseApplyEffect (0x0079FE90) has 0x0079FC10 make the visual of any scripted effect from
+/// its engine int 2, kept while the effect is held (`EffectData::visual_row`, DAOLib dev/COMBAT.md).
 fn visual_of(e: &paragon_script::EffectData) -> Option<i64> {
     match e.kind {
         paragon_script::TYPE_VISUAL_EFFECT => e.ints.first().map(|&r| i64::from(r)),
         EFFECT_TYPE_AOE => e.ints.get(2).filter(|&&r| r > 0).map(|&r| i64::from(r)),
         _ => None,
     }
+    .or_else(|| e.visual_row().map(i64::from))
 }
 
 /// An effect's nodes spawned on its owner: the whole at the owner's root (its GOB: a crust row's

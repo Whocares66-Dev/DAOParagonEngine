@@ -597,7 +597,15 @@ fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
             if target.is_none() && float3(param(&params, "to")).is_none() {
                 return Err(bad("ability wants a target (a tag) or `to`: [x, y]"));
             }
-            CommandData {
+            // A selected creature's is the player's order, as the quickbar's (`Orders::UseAbility` 0x007F6690 →
+            // `CCObject::QueuePlayerCommand` 0x0073D060: QueueNewCommand(25, ..., front 0, static 0, player issued 1,
+            // override -1), at the back of the queue (that nothing is cleared is [I]: QueueNewCommand not re-read; DAOLib
+            // dev/PARTY.md, 8cc56dc), which raises PLAYER_COMMAND_ADDED (94) and its order
+            // line; any other creature's is a script's CommandUseAbility. `player` says otherwise.
+            let player = param(&params, "player")
+                .and_then(Value::as_bool)
+                .unwrap_or_else(|| paragon_script::selection(script).contains(&object));
+            let mut c = CommandData {
                 kind: paragon_script::USE_ABILITY,
                 ints: vec![ability],
                 floats: vec![-1.0],
@@ -608,7 +616,9 @@ fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
                 objects: vec![target.unwrap_or(paragon_script::OBJECT_INVALID)],
                 strings: vec![String::new()],
                 ..CommandData::default()
-            }
+            };
+            c.set_flag(paragon_script::FLAG_PLAYER, player);
+            c
         }
         other => {
             return Err(bad(format!(
@@ -1427,6 +1437,8 @@ fn object_json(world: &World, id: u32) -> Value {
                 "durationType": e.duration_type,
                 "duration": e.duration,
                 "remaining": e.ends.map(|t| (t - script.now).max(0.0)),
+                // The visual effects row it shows while held (its EFFECT_INTEGER_VFX, 0x0079FC10), if any.
+                "vfx": e.visual_row(),
             }))
             .collect::<Vec<_>>(),
         // Items (paragon-script's items.rs): equipped by slot, the backpack, each by id and

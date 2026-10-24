@@ -142,29 +142,69 @@ fn facing_along(x: f32, y: f32) -> f32 {
     (-x).atan2(y).to_degrees()
 }
 
-/// Whether a point is in a shape at a location: a sphere of radius `a`, or a cone along the
-/// location's facing `a` degrees wide and `b` long.
-fn in_shape(at: [f32; 3], shape: i32, l: &Location, a: f32, b: f32) -> bool {
-    let d = [at[0] - l.position[0], at[1] - l.position[1], at[2] - l.position[2]];
-    let length = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+/// Whether an object at `at` with personal space `space` is in a shape at a location (`FilterOrGetObjectsInShape`,
+/// 0x00670EB0, its test at 0x00671101; DAOLib dev/script_commands/get_nearest.md, 8cc56dc): a sphere (0x004EB340, the
+/// object's slot 39 its space) or a cone (0x004EB3B0); any other shape holds nothing. Measured on the ground alone: z
+/// is not read. Whether the object is active, of the type and (with bExcludeDead) living is the caller's.
+fn in_shape(at: [f32; 3], space: f32, shape: i32, l: &Location, a: f32, b: f32) -> bool {
     match shape {
-        SHAPE_SPHERE => length <= a,
-        SHAPE_CONE => {
-            if length > b {
-                return false;
-            }
-            let flat = (d[0] * d[0] + d[1] * d[1]).sqrt();
-            if flat < 1e-4 {
-                return true;
-            }
-            let f = direction(l.facing);
-            let cos = (f[0] * d[0] + f[1] * d[1]) / flat;
-            cos >= (a * 0.5).to_radians().cos()
-        }
-        // SHAPE_INVALID, and the cylinder FilterObjectsInShape's comment names but script.ldf
-        // gives no number for: nothing is in them.
+        SHAPE_SPHERE => within(at, space, l.position, a),
+        SHAPE_CONE => in_cone(at, space, l, a, b),
         _ => false,
     }
+}
+
+/// 0x004EB340: the ground distance between centres squared at most (`space` + `reach`) squared.
+fn within(at: [f32; 3], space: f32, centre: [f32; 3], reach: f32) -> bool {
+    let (dx, dy) = (at[0] - centre[0], at[1] - centre[1]);
+    let reach = space + reach;
+    dy * dy + dx * dx <= reach * reach
+}
+
+/// The cone (0x004EB3B0): `angle` its whole width in degrees, refused outside 0 to 180 (the float 180 at 0x00AF14D0),
+/// `length` its reach from the location's position, along the location's orientation (`Vector::ToAngle`, 0x004EE570).
+/// The object is in when it is within `length` plus its space of the apex (0x004EB340) and either its centre lies
+/// strictly between the two edges, or its space touches an edge (0x004EB240): the edges run `length` from the apex at
+/// the orientation's angle plus and minus half the width (`Vector::FromAngle`, 0x004EAE30; the half by the double 0.5
+/// at 0x00AE70F8).
+fn in_cone(q: [f32; 3], space: f32, l: &Location, angle: f32, length: f32) -> bool {
+    if !(0.0..=180.0).contains(&angle) || !within(q, space, l.position, length) {
+        return false;
+    }
+    let p = l.position;
+    let heading = match l.orientation {
+        Some(o) => facing_along(o[0], o[1]),
+        None => l.facing,
+    };
+    let half = angle * 0.5;
+    let edge = |a: f32| {
+        let d = direction(a);
+        [p[0] + length * d[0], p[1] + length * d[1]]
+    };
+    // The edges by get_nearest.md's names: Lft at the angle plus the half, Rgt minus.
+    let (left, right) = (edge(heading + half), edge(heading - half));
+    if (p[1] - right[1]) * (q[0] - right[0]) - (p[0] - right[0]) * (q[1] - right[1]) > 0.0
+        && (left[1] - p[1]) * (q[0] - p[0]) - (left[0] - p[0]) * (q[1] - p[1]) > 0.0
+    {
+        return true;
+    }
+    touches_edge(p, left, q, space) || touches_edge(p, right, q, space)
+}
+
+/// 0x004EB240: whether a circle of `radius` at `q` touches the segment from `p` to `end`: either end strictly inside it,
+/// or the foot of `q` on the segment (0x004EAF10: its share of the way from 0 to the whole, both ends kept) at most
+/// `radius` from it. On the ground (the segment's z is the apex's, so the dot product's z term is nothing).
+fn touches_edge(p: [f32; 3], end: [f32; 2], q: [f32; 3], radius: f32) -> bool {
+    let r2 = radius * radius;
+    let (wx, wy) = (q[0] - p[0], q[1] - p[1]);
+    let (dx, dy) = (end[0] - p[0], end[1] - p[1]);
+    if wx * wx + wy * wy < r2 || (end[0] - q[0]).powi(2) + (end[1] - q[1]).powi(2) < r2 {
+        return true;
+    }
+    let whole = dx * dx + dy * dy;
+    let along = wx * dx + wy * dy;
+    let (fx, fy) = ((along / whole) * dx - wx, (along / whole) * dy - wy);
+    along >= 0.0 && along <= whole && fx * fx + fy * fy <= r2
 }
 
 /// An object type's `OBJECT_TYPE_*` bit back to its kind, for `CreateObject`.
@@ -190,6 +230,9 @@ impl Functions<'_> {
         b: f32,
         exclude_dead: bool,
     ) -> Vec<Value> {
+        // GetObjectsInShape walks the location's area's objects (area +0x690); FilterObjectsInShape the array given,
+        // whatever area each is in (0x00670EB0: GetAreaById is asked only without an array).
+        let any_area = among.is_some();
         let mut ids = among.unwrap_or_else(|| {
             let mut ids = self.world.ids();
             ids.sort_unstable();
@@ -197,11 +240,11 @@ impl Functions<'_> {
         });
         ids.retain(|&id| {
             self.world.get(id).is_some_and(|o| {
-                o.area == l.area
+                (any_area || o.area == l.area)
                     && o.active
                     && o.kind.bit() & kind != 0
                     && !(exclude_dead && self.world.creature_dead(id))
-                    && in_shape(o.position, shape, l, a, b)
+                    && in_shape(o.position, crate::attack::space_of_target(self, id), shape, l, a, b)
             })
         });
         ids.into_iter().map(Value::Object).collect()
@@ -1753,6 +1796,44 @@ mod tests {
         );
         assert_eq!(world.get(b).unwrap().position, [1.0, 2.0, 3.0]);
         assert_eq!(world.placed, [a, b]);
+    }
+
+    /// The exe's shape tests (0x004EB340, 0x004EB3B0, 0x004EB240): on the ground, the object's personal space added; a
+    /// cone's centre strictly between its edges, or its space touching one.
+    #[test]
+    fn the_shapes_as_the_exe_measures_them() {
+        let l = Location {
+            area: 1,
+            position: [0.0; 3],
+            facing: 0.0,
+            orientation: None,
+        };
+        // A sphere: z is not read, the space is added, the bound kept.
+        assert!(in_shape([0.0, 5.0, 40.0], 0.0, SHAPE_SPHERE, &l, 5.0, 0.0));
+        assert!(in_shape([0.0, 5.3, 0.0], 0.35, SHAPE_SPHERE, &l, 5.0, 0.0));
+        assert!(!in_shape([0.0, 5.4, 0.0], 0.35, SHAPE_SPHERE, &l, 5.0, 0.0));
+        // A cone along facing 0 (+y), 60 degrees wide, 10 long.
+        assert!(in_shape([0.0, 10.3, 0.0], 0.35, SHAPE_CONE, &l, 60.0, 10.0));
+        assert!(!in_shape([0.0, -1.0, 0.0], 0.35, SHAPE_CONE, &l, 60.0, 10.0));
+        // Just outside the 30-degree edge, at 5 m: in by its space, out without one.
+        let (s, c) = 32.0f32.to_radians().sin_cos();
+        let beside = [5.0 * s, 5.0 * c, 0.0];
+        assert!(in_shape(beside, 0.35, SHAPE_CONE, &l, 60.0, 10.0));
+        assert!(!in_shape(beside, 0.0, SHAPE_CONE, &l, 60.0, 10.0));
+        // At the apex: in, with a space or without (the foot on an edge is the point itself, 0 from it).
+        assert!(in_shape([0.0; 3], 0.35, SHAPE_CONE, &l, 60.0, 10.0));
+        assert!(in_shape([0.0; 3], 0.0, SHAPE_CONE, &l, 60.0, 10.0));
+        // Behind the apex, by more than a space: out.
+        assert!(!in_shape([0.0, -0.5, 0.0], 0.35, SHAPE_CONE, &l, 60.0, 10.0));
+        // Wider than 180 holds nothing; the location's orientation vector turns it (along +x is the angle -90).
+        assert!(!in_shape([0.0, 5.0, 0.0], 0.35, SHAPE_CONE, &l, 200.0, 10.0));
+        let east = Location {
+            orientation: Some([1.0, 0.0, 0.0]),
+            ..l
+        };
+        assert!(in_shape([5.0, 0.0, 0.0], 0.0, SHAPE_CONE, &east, 60.0, 10.0));
+        assert!(!in_shape([0.0, 5.0, 0.0], 0.0, SHAPE_CONE, &east, 60.0, 10.0));
+        assert!(!in_shape([0.0, 5.0, 0.0], 0.0, 3, &l, 60.0, 10.0));
     }
 
     #[test]

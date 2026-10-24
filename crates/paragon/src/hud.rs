@@ -333,18 +333,19 @@ pub fn use_ability(world: &mut ScriptWorld, ability: i32, name: &str, on_self: b
         return;
     };
     info!("use {name} at {}", world.0.get(target).map_or("?", |o| o.tag.as_str()));
-    world.0.clear_all_commands(hero);
-    world.0.add_command(
-        hero,
-        paragon_script::CommandData {
-            kind: paragon_script::USE_ABILITY,
-            ints: vec![ability],
-            floats: vec![-1.0],
-            objects: vec![target],
-            strings: vec![String::new()],
-            ..paragon_script::CommandData::default()
-        },
-    );
+    // The player's order goes to the back of the queue and clears nothing (Orders::UseAbility 0x007F6690 to
+    // QueuePlayerCommand 0x0073D060, which marks it the player's: FLAG_PLAYER); the AI holds off while the queue is not
+    // empty.
+    let mut order = paragon_script::CommandData {
+        kind: paragon_script::USE_ABILITY,
+        ints: vec![ability],
+        floats: vec![-1.0],
+        objects: vec![target],
+        strings: vec![String::new()],
+        ..paragon_script::CommandData::default()
+    };
+    order.set_flag(paragon_script::FLAG_PLAYER, true);
+    world.0.add_command(hero, order);
 }
 
 #[allow(clippy::type_complexity)]
