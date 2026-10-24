@@ -23,7 +23,7 @@ pub struct InteractPlugin;
 impl Plugin for InteractPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Triggers>()
-            .add_systems(Update, (use_key, cross_triggers));
+            .add_systems(Update, cross_triggers);
     }
 }
 
@@ -79,54 +79,6 @@ fn cross_triggers(
                 script: None,
             });
         }
-    }
-}
-
-/// E: the nearest placeable within 2.5 m is used.
-fn use_key(
-    keys: Res<ButtonInput<KeyCode>>,
-    install: Res<crate::level::Install>,
-    mut world: ResMut<ScriptWorld>,
-    usable: Query<&ScriptObject, With<Usable>>,
-    cameras: Query<&GlobalTransform, With<crate::render_path::PathCamera>>,
-) {
-    if !keys.just_pressed(KeyCode::KeyE) {
-        return;
-    }
-    // #34: the controlled creature, as the game's use goes to the first selected (0x00712830 case 8, `Orders::UseObject`
-    // 0x007F6550), not the hero once control is switched; the hero where nobody is (a level without scripts).
-    let hero = match paragon_script::controlled(&world.0) {
-        paragon_script::OBJECT_INVALID => world.0.hero(),
-        c => c,
-    };
-    // The creature walked, else the camera (Bevy's (x, y, z) is the game's (x, -z, y)).
-    let from = world
-        .0
-        .get(hero)
-        .map(|h| Vec2::new(h.position[0], h.position[1]))
-        .or_else(|| {
-            cameras
-                .iter()
-                .next()
-                .map(|c| Vec2::new(c.translation().x, -c.translation().z))
-        });
-    let Some(from) = from else { return };
-    let nearest = usable
-        .iter()
-        .filter_map(|o| {
-            world
-                .0
-                .get(o.0)
-                // sf-objects: an inactive placeable (made hidden, level.rs) is not used, nor a
-                // non-interactive one (still drawn).
-                .filter(|p| p.active && interactive(p))
-                .map(|p| (o.0, Vec2::new(p.position[0], p.position[1]).distance(from)))
-        })
-        .filter(|(_, d)| *d < 2.5)
-        .min_by(|a, b| a.1.total_cmp(&b.1));
-    match nearest {
-        Some((object, _)) => use_object(&mut world, &install.0, object, hero),
-        None => info!("nothing to use within 2.5 m"),
     }
 }
 
