@@ -2868,6 +2868,19 @@ fn spawn_model_tree(
         if !mesh.bones_used.is_empty() && loader.skins_two_bones(&mesh.material) {
             handle = loader.two_bone(&handle);
         }
+        // A skinned mesh's bounds by its bones as they are posed (DynamicSkinnedMeshBounds, below), not its rest's: with
+        // the rest's, a figure lying down (a corpse, the hero abed in a cut) lost its head to the frustum's culling, the
+        // head's box standing 1.6 m over the creature's place while the clip had laid it on the floor (#224).
+        if !mesh.bones_used.is_empty()
+            && loader
+                .meshes
+                .get(&handle)
+                .is_some_and(|m| m.skinned_mesh_bounds().is_none())
+            && let Some(mut skinned) = loader.meshes.get_mut(&handle)
+            && let Err(e) = skinned.generate_skinned_mesh_bounds()
+        {
+            warn!("{file} {}: no skinned bounds: {e}", node.name);
+        }
         drawn += 1;
         if !is_stump(&node.name) {
             assembly.meshes.push(entities[i]);
@@ -2962,10 +2975,13 @@ fn spawn_model_tree(
             joints.push(entities[joint]);
             inverse.push(rest[joint].inverse() * rest[i]);
         }
-        entity.insert(SkinnedMesh {
-            inverse_bindposes: bindposes.add(SkinnedMeshInverseBindposes::from(inverse)),
-            joints,
-        });
+        entity.insert((
+            SkinnedMesh {
+                inverse_bindposes: bindposes.add(SkinnedMeshInverseBindposes::from(inverse)),
+                joints,
+            },
+            bevy::camera::visibility::DynamicSkinnedMeshBounds,
+        ));
     }
     drawn
 }
