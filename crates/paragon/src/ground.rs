@@ -542,19 +542,22 @@ pub(crate) fn placeable_shapes(
             continue;
         }
         let state = o.state.get(paragon_script::PLACEABLE_STATE).copied().unwrap_or(0);
-        let is_door = *doors.entry(o.appearance).or_insert_with(|| {
-            (0..8).any(|s| crate::scripting::placeable_blocks(&install.0, o.appearance, s) == Some(true))
-        });
-        // An inactive placeable has no shapes in the scene (#242: Ostagar's closed tower gate, made inactive by the
-        // beacon plot, barred the open gate's doorway). SetActive (0x0074F200 -> 0x00698CD0) calls slot +0x13C
-        // (0x0069A950): off, it takes the object out at once outside explore and combat, else after its 0.5 s fade
-        // (0x00695A90), through slot +0x108 (0x00696F50: slot +0x8C, 0x006978C0, on the model at +0x70, and +0x154's
-        // slot +8); on, slot +0x104 (CCPlaceable 0x0074F7A0 over 0x00696F00) puts the model (+0x70 slot +0x60) into
-        // the area's scene (area +0x62C) by its slot +4, the model whose physics object (+0x1B4) holds the .phy's
-        // shapes (DAOLib dev/COLLISION.md section 2). That the removal takes the physics actor out with the model
-        // is inferred (#169); the fade's half second is not kept: the shapes go when the flag does.
-        let on =
-            o.active && (!is_door || crate::scripting::placeable_blocks(&install.0, o.appearance, state) == Some(true));
+        let is_door = *doors
+            .entry(o.appearance)
+            .or_insert_with(|| is_door(&install.0, o.appearance));
+        // A door's shapes follow `DoorBlocks` (0x0074BCC0: active, +0x2C5, and its state's BlockVis), which
+        // 0x0074E850 hands to `SetCollisionBlocking` (0x0074D350) for a door alone (+0x638 == 1); any other placeable
+        // keeps its `.phy` mask in every state (DAOLib dev/PLACEABLES.md, 4add0c9; dev/COLLISION.md section 2). An
+        // inactive placeable of any kind is out of the walkers' way: seen in vanilla (#242, Eluvian, Ostagar's
+        // pre100ip_tower_gate_closed, BaseType 5: the hero walks through it inactive, both from a save and after
+        // SetObjectActive(FALSE) at run time, and stops at it active). Nothing on SetActive's path read so far
+        // (0x0074F200, 0x00698CD0, 0x0069A950, 0x00696F50, 0x00695A90) touches the physics object, so how the shapes
+        // leave is inferred (#169); the 0.5 s fade is not kept.
+        let on = shapes_on(
+            o.active,
+            is_door,
+            crate::scripting::placeable_blocks(&install.0, o.appearance, state) == Some(true),
+        );
         match added.get(&id).copied() {
             Some((_, was)) if was == on => continue,
             Some((prop, _)) => {
@@ -597,11 +600,29 @@ pub(crate) fn placeable_shapes(
     }
 }
 
-/// `CCPlaceable::BlocksSight` (a test of the byte at +0x638, `placeable_types.BaseType`): base type 1 (door) or 8.
-pub fn blocks_sight(install: &Index, appearance: i32) -> bool {
+/// A placeable's `placeable_types.BaseType`, the byte the exe keeps at +0x638.
+fn base_type(install: &Index, appearance: i32) -> Option<i32> {
     install
         .table_number("placeable_types.gda", appearance, "BaseType")
-        .is_ok_and(|b| matches!(b as i32, 1 | 8))
+        .ok()
+        .map(|b| b as i32)
+}
+
+/// `CCPlaceable::BlocksSight` (a test of the byte at +0x638, `placeable_types.BaseType`): base type 1 (door) or 8.
+pub fn blocks_sight(install: &Index, appearance: i32) -> bool {
+    matches!(base_type(install, appearance), Some(1 | 8))
+}
+
+/// A door to the exe: +0x638 (BaseType) is 1, the test 0x0074E850 and 0x0074DBA0 make. A placeable with a door's
+/// state controller and another base type (Ostagar's tower gates, StateCnt_Door with BaseType 5) is not one.
+pub fn is_door(install: &Index, appearance: i32) -> bool {
+    base_type(install, appearance) == Some(1)
+}
+
+/// Whether a placeable's shapes are in the walkers' scene: never while it is inactive (seen in vanilla, #242), a
+/// door's while its state blocks (`DoorBlocks`, 0x0074BCC0), any other's always.
+pub fn shapes_on(active: bool, door: bool, door_blocks: bool) -> bool {
+    active && (!door || door_blocks)
 }
 
 #[cfg(test)]
@@ -626,6 +647,30 @@ mod tests {
         let a = w.add(ObjectType::Creature, "a", "a", area, [0.0; 3]);
         let b = w.add(ObjectType::Creature, "b", "b", area, [5.0, 0.0, 0.0]);
         (w, a, b)
+    }
+
+    /// #242: an inactive placeable never blocks; a door blocks by its state, any other placeable in every state.
+    #[test]
+    fn a_placeables_shapes_follow_its_activity_and_a_doors_state() {
+        assert!(!shapes_on(false, false, false));
+        assert!(!shapes_on(false, true, true));
+        assert!(shapes_on(true, false, false));
+        assert!(shapes_on(true, true, true));
+        assert!(!shapes_on(true, true, false));
+    }
+
+    /// #242: Ostagar's tower gates use a door's state controller but are not doors (BaseType 5); a door (appearance 94,
+    /// `bhm700ip_sidedoor`'s, COLLISION.md section 2) is one.
+    #[test]
+    fn the_tower_gates_are_not_doors() {
+        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+        if !game.join("bin_ship").exists() {
+            return;
+        }
+        let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        assert!(!is_door(&install, 220), "the closed gate");
+        assert!(!is_door(&install, 219), "the open gate");
+        assert!(is_door(&install, 94), "a side door");
     }
 
     #[test]
