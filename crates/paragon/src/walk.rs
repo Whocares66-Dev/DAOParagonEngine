@@ -240,15 +240,21 @@ fn toggle_overlay(keys: Res<ButtonInput<KeyCode>>, mut overlay: Query<&mut Visib
 /// Where a ray from the eye first meets walkable ground, in the level's space: marched a quarter
 /// of a cell at a time until it falls below a walkable cell's height.
 fn ground_hit(grid: &WalkGrid, ray: Ray3d) -> Option<Vec2> {
+    ground_along(grid, ray).map(|(at, _)| at)
+}
+
+/// The ground a ray first meets (`ground_hit`) and how far along the ray it is.
+pub(crate) fn ground_along(grid: &WalkGrid, ray: Ray3d) -> Option<(Vec2, f32)> {
     let step = grid.cell * 0.25;
     let mut previous_above = true;
     for i in 0..4000 {
-        let p = ray.origin + *ray.direction * (i as f32 * step);
+        let along = i as f32 * step;
+        let p = ray.origin + *ray.direction * along;
         let game = Vec3::new(p.x, -p.z, p.y);
         let (row, column) = grid.cell_of(game.truncate());
         let above = game.z > grid.height(row, column);
         if previous_above && !above && grid.walkable(row, column) {
-            return Some(game.truncate());
+            return Some((game.truncate(), along));
         }
         previous_above = above;
     }

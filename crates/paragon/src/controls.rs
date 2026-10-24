@@ -96,6 +96,7 @@ fn act_button(
     usable: Query<(&ScriptObject, &GlobalTransform), With<crate::interact::Usable>>,
     dialogs: Query<&ScriptObject, With<crate::dialogue::Dialog>>,
     install: Res<crate::level::Install>,
+    grid: Option<Res<crate::walk::Grid>>,
     mut world: ResMut<ScriptWorld>,
 ) {
     ground.0 = None;
@@ -138,15 +139,40 @@ fn act_button(
             .then(|| (ray.origin + *ray.direction * along).distance(middle))
             .filter(|d| *d < reach)
     };
-    // A creature: its middle a metre up (Bevy is Y up), within 0.8 m of the ray.
+    // A creature: its body, a capsule up from its feet of its appearance's PerSpace radius and Height (Height_F for a
+    // woman), met by the ray before the ground is (Bevy is Y up). INFERRED (#169): the engine picks by the figure's
+    // geometry (0x0070EAA0); the capsule stands in for it.
+    let ground_at = grid
+        .as_ref()
+        .and_then(|g| crate::walk::ground_along(&g.0, ray))
+        .map(|(_, t)| t);
+    let size = |c: &paragon_script::Object| {
+        let number = |column: &str| {
+            install
+                .0
+                .worksheet_cell(2, c.appearance, column)
+                .ok()
+                .and_then(|v| v.number())
+                .map(|n| n as f32)
+                .filter(|n| *n > 0.0)
+        };
+        let female = c.state.get("gender").copied() == Some(2);
+        let radius = number("PerSpace").unwrap_or(0.4);
+        let height = number(if female { "Height_F" } else { "Height" }).unwrap_or(1.8);
+        (radius, height.max(2.0 * radius))
+    };
     let creature = creatures
         .iter()
         .filter(|(o, _, v)| o.0 != controlled && **v != Visibility::Hidden)
-        .filter(|(o, _, _)| {
-            w.get(o.0)
-                .is_some_and(|c| c.kind == paragon_script::ObjectType::Creature && c.active)
+        .filter_map(|(o, at, _)| {
+            let c = w
+                .get(o.0)
+                .filter(|c| c.kind == paragon_script::ObjectType::Creature && c.active)?;
+            let (radius, height) = size(c);
+            let feet = at.translation();
+            body_hit(ray, feet + Vec3::Y * radius, feet + Vec3::Y * (height - radius), radius).map(|t| (o.0, t))
         })
-        .filter_map(|(o, at, _)| near(at.translation() + Vec3::Y, 0.8).map(|d| (o.0, d)))
+        .filter(|(_, t)| ground_at.is_none_or(|g| *t <= g))
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .map(|(o, _)| o);
     if let Some(target) = creature {
@@ -256,6 +282,18 @@ fn talk_order(world: &mut paragon_script::World, target: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_ray_meets_a_body_and_misses_beside_it() {
+        let ray = |x: f32| Ray3d::new(Vec3::new(x, 1.0, 10.0), Dir3::NEG_Z);
+        let (a, b) = (Vec3::new(0.0, 0.4, 0.0), Vec3::new(0.0, 1.4, 0.0));
+        assert!(body_hit(ray(0.0), a, b, 0.4).is_some_and(|t| (t - 10.0).abs() < 1e-3));
+        assert!(body_hit(ray(0.3), a, b, 0.4).is_some());
+        assert!(body_hit(ray(0.5), a, b, 0.4).is_none());
+        // Above the head.
+        let over = Ray3d::new(Vec3::new(0.0, 2.5, 10.0), Dir3::NEG_Z);
+        assert!(body_hit(over, a, b, 0.4).is_none());
+    }
     use paragon_script::{ObjectType, World};
 
     fn with_hero() -> (World, u32, u32) {
@@ -293,4 +331,32 @@ mod tests {
         assert_eq!(talks[0].kind, paragon_script::START_CONVERSATION);
         assert_eq!(talks[0].objects, vec![friend]);
     }
+}
+
+/// How far along a ray it comes within `radius` of the segment from `a` to `b` (a capsule's spine), at its nearest
+/// approach to the spine; none where it passes wider, or behind its start.
+fn body_hit(ray: Ray3d, a: Vec3, b: Vec3, radius: f32) -> Option<f32> {
+    let d = *ray.direction;
+    let u = b - a;
+    let w0 = ray.origin - a;
+    let (aa, bb, cc) = (d.dot(d), d.dot(u), u.dot(u));
+    let (dd, ee) = (d.dot(w0), u.dot(w0));
+    let den = aa * cc - bb * bb;
+    let mut s = if den.abs() > 1e-6 {
+        ((bb * ee - cc * dd) / den).max(0.0)
+    } else {
+        0.0
+    };
+    let mut k = if cc > 1e-6 {
+        ((bb * s + ee) / cc).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    // With the spine's point clamped, the ray's nearest point to it again.
+    s = ((a + u * k - ray.origin).dot(d) / aa).max(0.0);
+    if cc > 1e-6 {
+        k = ((ray.origin + d * s - a).dot(u) / cc).clamp(0.0, 1.0);
+    }
+    let gap = (ray.origin + d * s).distance(a + u * k);
+    (gap < radius).then_some(s)
 }
