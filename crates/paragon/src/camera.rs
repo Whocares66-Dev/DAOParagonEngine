@@ -424,7 +424,7 @@ fn drive_leader(
 /// eyes are 1 m up and the camera 90% of the way to the controlled creature. Inferred: a creature's
 /// eyes at its appearance's Height, and the swing and the offset turned the same way.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
-fn dialogue_view(
+pub(crate) fn dialogue_view(
     install: Res<crate::level::Install>,
     world: Res<crate::scripting::ScriptWorld>,
     dialogue: Res<crate::dialogue::Dialogue>,

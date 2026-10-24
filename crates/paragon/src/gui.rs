@@ -214,6 +214,7 @@ impl Plugin for GuiPlugin {
             .init_resource::<TalkAsked>()
             .init_resource::<CharGenState>()
             .init_resource::<crate::gui_stage::Stage>()
+            .add_plugins(crate::gui_picker_stage::PickerStagePlugin)
             .init_resource::<crate::gui_saves::SaveJob>()
             .init_resource::<crate::gui_saves::PendingShot>()
             .add_systems(

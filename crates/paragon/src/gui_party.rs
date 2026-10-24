@@ -21,8 +21,8 @@
 //! - Follower states (DAOLib dev/PARTY.md): ACTIVE 1 and LOCKEDACTIVE 7 are the party, AVAILABLE 2 in the pool but not in
 //!   it; the engine's own events (66, 67) are the picker's (0x00636F50, 0x00766AB0).
 //!
-//! The scene: the engine shows the followers on the stage area (`char_stage`, their `char_<tag>` marks); here the followers
-//! are clicked where they stand in the area itself (#152).
+//! The scene: the engine shows the followers on the stage area (`char_stage`, their `char_<tag>` marks); gui_picker_stage.rs
+//! makes their figures and the camera, and the pointer here picks among them by a ray (DAOLib 403427d, 0x007675B0).
 
 use crate::gui::SharedTree;
 use crate::gui_tree::Screen;
@@ -44,6 +44,8 @@ pub struct PickerView {
     pub names: std::collections::HashMap<u32, (String, String, Option<String>, i32)>,
     /// The `partypicker` 2DA's tags in its ID order: the entries' order (paragon-script's `picker_offered`).
     pub order: Vec<String>,
+    /// PanCameraLeft (-1) and PanCameraRight (1), queued for the stage's camera (gui_picker_stage.rs).
+    pub pans: Vec<f32>,
 }
 
 impl PickerView {
@@ -164,7 +166,7 @@ pub(crate) fn pointer(
     mouse: Res<ButtonInput<MouseButton>>,
     window: Query<&Window, With<PrimaryWindow>>,
     cameras: Query<(&Camera, &GlobalTransform), With<crate::render_path::PathCamera>>,
-    creatures: Query<(&crate::scripting::ScriptObject, &GlobalTransform, &Visibility)>,
+    clones: Query<(&crate::gui_picker_stage::PickerClone, &GlobalTransform)>,
 ) {
     let mut t = tree.0.lock().unwrap();
     t.picker_status = world.0.interface.party_picker;
@@ -205,10 +207,10 @@ pub(crate) fn pointer(
         camera.viewport_to_world(eye, c / scale).ok()
     });
     let over = ray.and_then(|ray| {
-        creatures
+        clones
             .iter()
-            .filter(|(o, _, v)| offered.contains(&o.0) && **v != Visibility::Hidden)
-            .filter_map(|(o, at, _)| {
+            .filter(|(o, _)| offered.contains(&o.0))
+            .filter_map(|(o, at)| {
                 let middle = at.translation() + Vec3::Y;
                 let along = (middle - ray.origin).dot(*ray.direction);
                 (along > 0.0).then(|| (o.0, (ray.origin + *ray.direction * along).distance(middle)))
@@ -256,6 +258,8 @@ pub(crate) fn message(message: &str, tree: &SharedTree, world: &mut ScriptWorld)
         "ClearPartyPicker" | "ClearPartyPickerMessage" => {
             paragon_script::screens::picker_clear(&world.0, &mut picker.chosen, status);
         }
+        "PanCameraLeft" | "PanCameraLeftMessage" => picker.pans.push(-1.0),
+        "PanCameraRight" | "PanCameraRightMessage" => picker.pans.push(1.0),
         "SelectPartyMemberUnderCursorMessage" => {
             if let Some((o, _, _)) = picker.over.clone() {
                 toggle(&world.0, picker, o, status);
