@@ -323,9 +323,17 @@ impl Functions<'_> {
     }
 
     /// An ability's passive put on a creature's property modifiers for its weapon condition and
-    /// kept (what it gave): `ApplyPassive(ability, condition, 1)`, which also raises health's
-    /// current by as much where the creature was at full health (`0x0071B87D`: the current,
-    /// truncated, the old maximum; the maximum taken truncated too, inferred).
+    /// kept (what it gave): `ApplyPassive(ability, condition, 1)` (`0x0071B600`, read for #223 at
+    /// `0x0071B802`-`0x0071B8C3`). For Health it also moves the current by the modifier, but only
+    /// where the creature's maximum health changed and the creature was full: the maximum is
+    /// `CCCreature`'s vtable `+0x128` (`0x006AB530`: Health's TOTAL truncated by `0x008E34F0`),
+    /// taken before the modifier goes on and after; the current is read after (the modifier's
+    /// set has clamped it to the new total), truncated, and compared with the old maximum; then
+    /// `SetCurrent(7, current + Modifier_i, 0)` (`0x0071B320`, clamped), the row's raw modifier (the
+    /// value `passive_of` gives), not the change of the maximum. So TRAIT_FRAGILE (150001, passive
+    /// 1001: health -20) on a template creature, whose health is still its Min of 1, leaves the
+    /// maximum at 1 and the current at 1: it does not die before its spawn scales it (the estate's
+    /// guards, #223; DAOLib 6a64eb6, dev/ABILITIES.md).
     fn apply_passive(&mut self, creature: u32, ability: i32) {
         let condition = self
             .world
@@ -334,10 +342,11 @@ impl Functions<'_> {
             .unwrap_or(NO_CONDITION);
         let given = self.passive_of(ability, condition);
         for &(p, v) in &given {
-            let full = p == HEALTH
-                && self.property(creature, p, CURRENT).map(|v| v as i32)
-                    == self.property(creature, p, TOTAL).map(|v| v as i32);
+            let before = self.property(creature, HEALTH, TOTAL).map(|t| t as i32);
             self.update_property(creature, p, MODIFIER, v);
+            let after = self.property(creature, HEALTH, TOTAL).map(|t| t as i32);
+            let full =
+                p == HEALTH && before != after && self.property(creature, HEALTH, CURRENT).map(|c| c as i32) == before;
             if full {
                 self.update_property(creature, p, CURRENT, v);
             }
@@ -756,6 +765,11 @@ mod tests {
                 // A passive of health +20 (18).
                 (TABLE_ABILITIES, "Passive_ID", 90200) => Some(18),
                 (TABLE_PASSIVES, "Prop1", 18) => Some(7),
+                // TRAIT_FRAGILE (150001), passive 1001: health -20, defense -10, physical resistance -5.
+                (TABLE_ABILITIES, "Passive_ID", 150001) => Some(1001),
+                (TABLE_PASSIVES, "Prop1", 1001) => Some(7),
+                (TABLE_PASSIVES, "Prop2", 1001) => Some(10),
+                (TABLE_PASSIVES, "Prop3", 1001) => Some(33),
                 // bitm_base: a longsword (2: Type 2, EquippableSlots 3), a kite shield (6: 3, 2).
                 (6, "Type", 2) => Some(2),
                 (6, "EquippableSlots", 2) => Some(3),
@@ -771,6 +785,9 @@ mod tests {
                 (TABLE_PASSIVES, "Modifier3", 17) => Some(50.0),
                 (TABLE_PASSIVES, "Modifier1", 5200) => Some(5.0),
                 (TABLE_PASSIVES, "Modifier1", 18) => Some(20.0),
+                (TABLE_PASSIVES, "Modifier1", 1001) => Some(-20.0),
+                (TABLE_PASSIVES, "Modifier2", 1001) => Some(-10.0),
+                (TABLE_PASSIVES, "Modifier3", 1001) => Some(-5.0),
                 _ => None,
             }
         }
@@ -929,6 +946,47 @@ mod tests {
         // Added again: on again, once.
         run(&mut w, 253, vec![Value::Object(c), Value::Int(90103), Value::Int(0)]);
         assert_eq!(modifier(&w, 11), 23.0);
+    }
+
+    /// TRAIT_FRAGILE's health -20 on a template creature (health at its Min, 1, before its spawn's
+    /// scaling) leaves it alive: ApplyPassive (0x0071B600) moves the current only where the
+    /// maximum (vtable +0x128, the TOTAL truncated) changed and the current after the modifier is
+    /// the old maximum. The bec210 estate's guards (#223) carry it and died at their placing.
+    #[test]
+    fn a_fragile_template_creature_lives_to_be_scaled() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let health = |w: &World, kind| get(&Rows::new(), w.get(c).unwrap(), 7, kind);
+        w.get_mut(c).unwrap().abilities.insert(150001);
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&Passives);
+        f.sync_passives(c);
+        assert_eq!(
+            (health(&w, MODIFIER), health(&w, TOTAL), health(&w, CURRENT)),
+            (-20.0, 1.0, 1.0)
+        );
+        assert!(!w.is_dead(c));
+        // The spawn's AS_SetDepletable: the base, then the current filled to the total.
+        let o = w.get_mut(c).unwrap();
+        set(&Rows::new(), o, 7, BASE, 100.0);
+        let total = get(&Rows::new(), o, 7, TOTAL);
+        set(&Rows::new(), o, 7, CURRENT, total);
+        assert_eq!((health(&w, TOTAL), health(&w, CURRENT)), (80.0, 80.0));
+        // Put on a creature at full health: the maximum falls, the current is pulled down to it by
+        // the modifier's clamp, which is no longer the old maximum, so it is not lowered again.
+        let d = creature(&mut w);
+        let o = w.get_mut(d).unwrap();
+        set(&Rows::new(), o, 7, BASE, 100.0);
+        set(&Rows::new(), o, 7, CURRENT, 100.0);
+        o.abilities.insert(150001);
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&Passives);
+        f.sync_passives(d);
+        let o = w.get(d).unwrap();
+        assert_eq!(
+            (get(&Rows::new(), o, 7, TOTAL), get(&Rows::new(), o, 7, CURRENT)),
+            (80.0, 80.0)
+        );
     }
 
     /// The derived model: IsDead is health at or below 0 (0x00695300), so health set above 0 on a
