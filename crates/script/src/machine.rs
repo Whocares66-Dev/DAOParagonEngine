@@ -557,9 +557,13 @@ impl Machine {
             }
             Op::DecIBp(offset) => self.add_to(self.cell_from_bp(*offset)?, -1)?,
             Op::IncIBp(offset) => self.add_to(self.cell_from_bp(*offset)?, 1)?,
+            // SAVEBP (0x00a30f5a): the stack's size is taken before the old base pointer is pushed, and becomes the
+            // base pointer: BP names the saved cell, so `CPTOPBP -4` (0x00a307fd: BP minus the offset's cells, as
+            // CPTOPSP counts from SP) is the last global, not the saved BP (#239: den600pt_bigfight's resource global).
             Op::SaveBp => {
+                let base = self.stack.len();
                 self.stack.push(Value::Int(self.bp as i32));
-                self.bp = self.stack.len();
+                self.bp = base;
             }
             Op::RestoreBp => {
                 let bp = self.pop_int()?;
@@ -909,14 +913,16 @@ mod tests {
 
     #[test]
     fn globals_by_the_base_pointer() {
-        // A global set to 7, the frame saved, a function reading it through the base pointer.
+        // A global set to 7, the frame saved, a function reading it through the base pointer: BP is the stack's
+        // size before SAVEBP pushed the old one (0x00a30f5a), so the last global is at -4, as the compiler gives it
+        // (den600pt_bigfight's `CPTOPBP -4` at 0x0f97, its resource global).
         let (host, result) = run(vec![
             Op::Const(Value::Int(7)),
             Op::SaveBp,
-            Op::CpTopBp { offset: -8, size: 4 },
+            Op::CpTopBp { offset: -4, size: 4 },
             Op::Action { command: 1, args: 1 },
-            Op::IncIBp(-8),
-            Op::CpTopBp { offset: -8, size: 4 },
+            Op::IncIBp(-4),
+            Op::CpTopBp { offset: -4, size: 4 },
             Op::Action { command: 1, args: 1 },
             Op::RestoreBp,
             Op::MovSp(-4),
@@ -955,6 +961,41 @@ mod tests {
         let saved = host.saved.pop().unwrap();
         machine.resume(saved, &mut host).unwrap();
         assert_eq!(host.printed, ["5"]);
+    }
+
+    #[test]
+    fn a_delayed_action_keeps_the_globals_below_the_base_pointer() {
+        // A global 9 and the frame saved; STORE_STATE keeps one global's cell. The engine's copy (0x00a2fb90, called by
+        // StackPopCommand 0x00a2fd10 with STORE_STATE's two sizes) takes the globals from below BP, which SAVEBP set to
+        // the stack's size before its push (0x00a30f5a): the global, not the saved BP. Resumed, `CPTOPBP -4` reads it.
+        let script = Arc::new(Script::assemble(
+            "delayed_global",
+            vec![
+                Op::Const(Value::Int(9)),
+                Op::SaveBp,
+                Op::StoreState {
+                    resume: 0x10,
+                    bp: 4,
+                    sp: 0,
+                },
+                Op::Jmp(21),
+                Op::CpTopBp { offset: -4, size: 4 },
+                Op::Action { command: 1, args: 1 },
+                Op::Retn,
+                Op::Action { command: 3, args: 0 },
+                Op::RestoreBp,
+                Op::MovSp(-4),
+                Op::Retn,
+            ],
+        ));
+        let mut host = Recorder::default();
+        let mut machine = Machine::default();
+        machine.run(&script, &mut host).unwrap();
+        assert!(host.printed.is_empty());
+        let saved = host.saved.pop().unwrap();
+        assert_eq!(saved.globals, [Value::Int(9)]);
+        machine.resume(saved, &mut host).unwrap();
+        assert_eq!(host.printed, ["9"]);
     }
 
     #[test]
