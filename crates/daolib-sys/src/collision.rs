@@ -142,7 +142,8 @@ impl Collision {
     /// The earliest touch of a vertical capsule moved by `motion`: from `p0` up `height` (between its caps' centres), of
     /// `radius`, against the shapes `mask` meets (as `overlaps_capsule` takes them) and against `others`, other vertical
     /// capsules given as their p0, height and radius (`[x, y, z, height, radius]`). A character controller's sweep
-    /// (native/daolib_shim.h, `dl_collision_sweep_first`); none where it touches nothing.
+    /// (native/daolib_shim.h, `dl_collision_sweep_first`); none where it touches nothing. A touch at the start
+    /// (distance 0) is no touch, as PhysX's `CollideGeoms` drops it with no overlap recovery (#246).
     pub fn sweep_first(
         &self,
         p0: [f32; 3],

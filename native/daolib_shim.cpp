@@ -5283,6 +5283,16 @@ extern "C"
         // and the other controllers' capsules, core's sweep for each (DAOLib #238). The controller's own sweep against
         // a triangle is PhysX's library's, not read: core's is two-sided and reports a touch at the start with
         // startsInside.
+        //
+        // A touch at the start (distance 0) is no touch, whatever was touched: ported from PhysX 5's `CollideGeoms`
+        // (physx/source/physxcharacterkinematic/src/CctCharacterController.cpp, NVIDIA-Omniverse/PhysX at
+        // b97365c6ddb32fda8469bc788ec18024862b0368, BSD 3-Clause; THIRD-PARTY-NOTICES.md), which keeps a contact only
+        // when its distance is under the best so far and, with no overlap recovery (`SweepTest::doSweepTest` passes
+        // discardInitialOverlap = !mOverlapRecovery; the game's controller has none, controller.rs VANILLA 7), drops
+        // every contact at distance 0. So a creature standing in another, or in a shape, walks out of it instead of
+        // being held still (#246: the siege's corpses, two to a place, never moved). Confirmed against the game's
+        // nxcharacter.dll as an oracle for the other controllers, boxes, spheres and capsules; for a mesh the oracle
+        // is not read [I].
         const core::Point a{p0[0], p0[1], p0[2]};
         const core::Capsule capsule{a, core::Point{a[0], a[1], a[2] + height}, radius};
         const core::Point move{motion[0], motion[1], motion[2]};
@@ -5313,7 +5323,8 @@ extern "C"
         uint32_t bits0 = 0;
         int32_t other = -1;
         auto keep = [&](const std::optional<core::SweepHit> &h, uint32_t bits, int32_t which) {
-            if (h && (!earliest || h->t < earliest->t))
+            // CollideGeoms: a contact at distance 0 is dropped (above).
+            if (h && h->t > 0 && (!earliest || h->t < earliest->t))
             {
                 earliest = h;
                 bits0 = bits;
