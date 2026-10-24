@@ -20,10 +20,9 @@
 //!   does: in world space (the level's, Z up), each frame one step, a quad a particle, built on
 //!   the CPU and drawn with VFX.mat's family (material.rs's [`DaoVfx`]).
 //!
-//! Not yet: the emitters' targets (MMHEmitterTargetName: 278 emitters of the install's effects; how a
-//! particle is drawn to its target is not read), mesh particles (20 emitters), the row's sounds, an
-//! effect's size models (ModelName1 to 3), and the soft (_DBA depth) family. Ribbons, the spawn
-//! volumes, the effects' lights, the presimulation and the distortion family are in (below).
+//! Not yet: mesh particles (20 emitters; read in DAOLib bf55a81), the row's sounds, an effect's size
+//! models (ModelName1 to 3), and the soft (_DBA depth) family. Ribbons, the emitters' targets, the
+//! spawn volumes, the effects' lights, the presimulation and the distortion family are in (below).
 
 use crate::level::{Install, LevelRoot, MaterialDefinitions};
 use crate::material::{
@@ -214,6 +213,8 @@ mod tag {
     pub const MOVEMENT_SPREAD_Y: u32 = 19;
     pub const MOVEMENT_DELAY: u32 = 20;
     pub const SCALE_RANGE: u32 = 21;
+    pub const TARGET_ATTRACTION: u32 = 22;
+    pub const TARGET_RADIUS: u32 = 23;
     pub const COLOUR_MULTIPLIER: u32 = 28;
     pub const SCALE_X_MULTIPLIER: u32 = 29;
     pub const SCALE_Y_MULTIPLIER: u32 = 30;
@@ -989,6 +990,9 @@ struct Live {
     scale_x: f32,
     scale_y: f32,
     world_acceleration: Vec3,
+    /// TargetAttraction and TargetRadius (live +0x390, +0x394; clip tags 22 and 23).
+    attraction: f32,
+    radius: f32,
 }
 
 impl Live {
@@ -1014,6 +1018,8 @@ impl Live {
             scale_x: e.age_map_scale_x_multiplier,
             scale_y: e.age_map_scale_y_multiplier,
             world_acceleration: Vec3::from_array(e.world_axis_acceleration),
+            attraction: e.target_attraction,
+            radius: e.target_radius,
         }
     }
 
@@ -1041,6 +1047,8 @@ impl Live {
             tag::SCALE_Y_MULTIPLIER => self.scale_y = v[0],
             tag::ROTATIONAL_ACCELERATION => self.spin_acceleration = v[0],
             tag::WORLD_AXIS_ACCELERATION => self.world_acceleration = Vec3::new(v[0], v[1], v[2]),
+            tag::TARGET_ATTRACTION => self.attraction = v[0],
+            tag::TARGET_RADIUS => self.radius = v[0],
             _ => {}
         }
     }
@@ -2419,6 +2427,18 @@ fn simulate_emitters(
                 _ => node,
             };
             let frame = globals.get(frame_entity).map_or(now, |g| to_level * g.affine());
+            // The emitter's target (blueprint slot 6, 0x00560370; written each update, 0x00542440): the world place of
+            // the first `emtg` node of its own effect named exactly so, else the world's origin; none without a name.
+            let target = (!emitter.target_name.is_empty()).then(|| {
+                asset
+                    .effect
+                    .items
+                    .iter()
+                    .position(|i| i.kind == "emtg" && i.name == emitter.target_name)
+                    .and_then(|i| effect.nodes.get(i))
+                    .and_then(|&n| globals.get(n).ok())
+                    .map_or(Vec3::ZERO, |g| Vec3::from((to_level * g.affine()).translation))
+            });
             if sim.previous.is_none() && asset.effect.presimulate_time > 0.0 && !emitter.update_only_when_visible {
                 // The presimulation, as the effect is added to the scene (0x00548320): its
                 // emitters run max(1, trunc(T / 0.0666)) steps of 0.0666 s where they are,
@@ -2426,11 +2446,31 @@ fn simulate_emitters(
                 // updated only when seen is not run (not yet seen then).
                 let steps = ((asset.effect.presimulate_time / PRESIMULATE_STEP) as u32).max(1);
                 for _ in 0..steps {
-                    step_emitter(sim, emitter, PRESIMULATE_STEP, now, now, frame, frame, &mut random);
+                    step_emitter(
+                        sim,
+                        emitter,
+                        PRESIMULATE_STEP,
+                        now,
+                        now,
+                        frame,
+                        frame,
+                        target,
+                        &mut random,
+                    );
                 }
             }
             let (previous, previous_frame) = sim.previous.unwrap_or((now, frame));
-            step_emitter(sim, emitter, step, previous, now, previous_frame, frame, &mut random);
+            step_emitter(
+                sim,
+                emitter,
+                step,
+                previous,
+                now,
+                previous_frame,
+                frame,
+                target,
+                &mut random,
+            );
             sim.previous = Some((now, frame));
             let at = Vec3::from(now.translation);
             // The distance fade (0x00467380): toward 1 within its LOD's distance of the eye, toward
@@ -2515,6 +2555,7 @@ fn step_emitter(
     now: Affine3A,
     previous_frame: Affine3A,
     frame: Affine3A,
+    target: Option<Vec3>,
     random: &mut Lcg,
 ) {
     if h <= 0.0 {
@@ -2558,6 +2599,28 @@ fn step_emitter(
         p.position += h * (v + 0.5 * h * dv);
         p.position.z += -9.8 * live.gravity * 0.5 * (t * t - (t - h) * (t - h));
         p.velocity = v;
+        // The pull toward the emitter's target (SpriteParticle::Update 0x0057BF30, after the step's motion; DAOLib
+        // dev/EFFECTS.md "An emitter's target", bf55a81): the position moved, the velocity untouched; radius -1 reaches
+        // everywhere, 0 (the file's default) nowhere, else a linear falloff to its edge; a negative attraction repels.
+        // A hit (0x0057C2D9) is the target nearer than the velocity carries the particle in a step; with
+        // KillParticleWhenTargetHit the particle is aged -1 and goes at the next pass.
+        if let Some(target) = target {
+            let d = target - p.position;
+            let distance = d.length();
+            let s = if live.radius == -1.0 {
+                live.attraction
+            } else if distance * distance < live.radius * live.radius {
+                live.attraction * (1.0 - distance / live.radius)
+            } else {
+                0.0
+            };
+            if distance > 0.0 {
+                p.position += d / distance * s * h;
+            }
+            if emitter.kill_particle_when_target_hit && distance * distance < p.velocity.length_squared() * h * h {
+                p.age = -1.0;
+            }
+        }
         p.spin += live.spin_acceleration * h;
         p.angle += p.spin * h * std::f32::consts::TAU;
         // The velocity turned now and then by the movement spread (0x0057C340).
@@ -3233,9 +3296,63 @@ mod tests {
             mesh: Handle::default(),
         };
         let a = Affine3A::IDENTITY;
-        step_emitter(&mut sim, &emitter, 0.1, a, a, a, a, &mut Lcg::default());
+        step_emitter(&mut sim, &emitter, 0.1, a, a, a, a, None, &mut Lcg::default());
         assert_eq!(sim.particles.len(), 1);
         assert!((sim.particles[0].age - 0.3).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_target_pulls_with_a_falloff_and_a_hit_kills() {
+        let emitter = Emitter {
+            life: 10.0,
+            target_attraction: 2.0,
+            target_radius: 4.0,
+            kill_particle_when_target_hit: true,
+            ..Emitter::default()
+        };
+        let particle = |x: f32, vx: f32| Particle {
+            position: Vec3::new(x, 0.0, 0.0),
+            velocity: Vec3::new(vx, 0.0, 0.0),
+            age: 0.0,
+            inv_life: 0.1,
+            size: 1.0,
+            spin: 0.0,
+            angle: 0.0,
+            frame: 0.0,
+            axes: (Vec3::ZERO, Vec3::ZERO),
+        };
+        let mut sim = EmitterSim {
+            item: 0,
+            live: Live::of(&emitter),
+            // 2 m from the target: pulled at 2 x (1 - 2/4) = 1 m/s; 5 m off: out of reach; 0.05 m off and moving
+            // at 1 m/s toward it: a hit within the step.
+            particles: vec![particle(2.0, 0.0), particle(5.0, 0.0), particle(0.05, -1.0)],
+            carry: 0.0,
+            armed: false,
+            previous: None,
+            ribbon: None,
+            fade: 1.0,
+            shapes: Vec::new(),
+            shares: Vec::new(),
+            mesh_entity: Entity::PLACEHOLDER,
+            mesh: Handle::default(),
+        };
+        let a = Affine3A::IDENTITY;
+        step_emitter(
+            &mut sim,
+            &emitter,
+            0.1,
+            a,
+            a,
+            a,
+            a,
+            Some(Vec3::ZERO),
+            &mut Lcg::default(),
+        );
+        let xs: Vec<f32> = sim.particles.iter().map(|p| p.position.x).collect();
+        assert!((xs[0] - 1.9).abs() < 1e-4, "{xs:?}");
+        assert!((xs[1] - 5.0).abs() < 1e-4, "{xs:?}");
+        assert!(sim.particles[2].age < 0.0, "the hit one is aged -1");
     }
 
     #[test]
@@ -3361,7 +3478,7 @@ mod tests {
         let a = Affine3A::IDENTITY;
         let mut born = Vec::new();
         for _ in 0..10 {
-            step_emitter(&mut sim, &emitter, 0.1, a, a, a, a, &mut random);
+            step_emitter(&mut sim, &emitter, 0.1, a, a, a, a, None, &mut random);
             born.push(sim.particles.len());
         }
         assert_eq!(born, [0, 1, 1, 2, 2, 3, 3, 4, 4, 5]);
@@ -3391,8 +3508,8 @@ mod tests {
         };
         let mut random = Lcg::default();
         let a = Affine3A::IDENTITY;
-        step_emitter(&mut sim, &emitter, 0.05, a, a, a, a, &mut random);
-        step_emitter(&mut sim, &emitter, 0.05, a, a, a, a, &mut random);
+        step_emitter(&mut sim, &emitter, 0.05, a, a, a, a, None, &mut random);
+        step_emitter(&mut sim, &emitter, 0.05, a, a, a, a, None, &mut random);
         assert_eq!(sim.particles.len(), 3);
         assert!(!sim.armed);
     }
@@ -3422,9 +3539,9 @@ mod tests {
         };
         let mut random = Lcg::default();
         let a = Affine3A::IDENTITY;
-        step_emitter(&mut sim, &emitter, 0.1, a, a, a, a, &mut random);
+        step_emitter(&mut sim, &emitter, 0.1, a, a, a, a, None, &mut random);
         for _ in 0..10 {
-            step_emitter(&mut sim, &emitter, 0.1, a, a, a, a, &mut random);
+            step_emitter(&mut sim, &emitter, 0.1, a, a, a, a, None, &mut random);
         }
         let p = sim.particles[0];
         // One second fallen: 0.5 * 9.8 * 1^2.
