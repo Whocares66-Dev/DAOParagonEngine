@@ -2450,13 +2450,22 @@ impl paragon_script::Data for InstallData<'_> {
         let t = crate::area::template_script(self.install, resref)?;
         let bytes = self.install.read(resref).ok()?;
         let creature = resref.ends_with(".utc");
-        // A creature's by the typed view, a placeable's by the generic access (.utp/.utm: generic until DAOLib #258).
+        // A creature's, a placeable's and a store's, each by core's typed view; a trigger's (.utt) has none.
         let (tag, appearance) = if creature {
             let file = daolib_sys::Creature::parse(&bytes).ok()?;
             (
                 file.text(daolib_sys::CreatureText::Tag),
                 file.int(daolib_sys::CreatureInt::AppearanceType),
             )
+        } else if resref.ends_with(".utp") {
+            let file = daolib_sys::Placeable::parse(&bytes).ok()?;
+            (
+                file.text(daolib_sys::PlaceableText::Tag),
+                file.int(daolib_sys::PlaceableInt::Appearance),
+            )
+        } else if resref.ends_with(".utm") {
+            let file = daolib_sys::Store::parse(&bytes).ok()?;
+            (file.text(daolib_sys::StoreText::Tag), None)
         } else {
             let file = daolib_sys::Gff3::parse(&bytes).ok()?;
             (file.text("Tag"), file.int("Appearance"))
@@ -2545,27 +2554,27 @@ impl paragon_script::Data for InstallData<'_> {
             .and_then(|b| daolib_sys::Creature::parse(&b))
             .ok()?;
         Some(paragon_script::TemplateItems {
-            equipped: creature_item_list(file.equipped()),
-            backpack: creature_item_list(file.carried()),
+            equipped: template_item_list(file.equipped()),
+            backpack: template_item_list(file.carried()),
         })
     }
 
     /// A placeable's `.utp` items: its ItemList, read as a creature's is (the exe's one list loader,
     /// 0x00761ec0, serves both).
     fn placeable_items(&self, resref: &str) -> Vec<paragon_script::TemplateItem> {
-        // .utp/.utm: generic until DAOLib #258
         self.install
             .read(&format!("{resref}.utp"))
-            .and_then(|b| daolib_sys::Gff3::parse(&b))
-            .map(|file| template_item_list(&file, "ItemList"))
+            .and_then(|b| daolib_sys::Placeable::parse(&b))
+            .map(|file| template_item_list(file.items()))
             .unwrap_or_default()
     }
 }
 
-/// A creature's list of items (`ItemList`, `Equip_ItemList`), through the typed view: each entry's `.uti` its
-/// TemplateResRef (no creature template of the install has an InventoryRes); its slot its GFF3 struct ID, its set its
-/// SetNumber, its StackSize, Droppable and Stealable.
-fn creature_item_list(entries: Vec<daolib_sys::ItemEntry>) -> Vec<paragon_script::TemplateItem> {
+/// A creature's or placeable's list of items (`ItemList`, `Equip_ItemList`), through the typed view: each entry's `.uti`
+/// its TemplateResRef (no creature or placeable template of the install has an InventoryRes); its slot its GFF3 struct
+/// ID, its set its SetNumber, its StackSize, Droppable and Stealable (a placeable's entry has the schema's TemplateResRef
+/// and StackSize only, and none of the install's has the others: crates/daolib-sys/tests/templates.rs).
+fn template_item_list(entries: Vec<daolib_sys::ItemEntry>) -> Vec<paragon_script::TemplateItem> {
     entries
         .into_iter()
         .filter_map(|e| {
@@ -2577,31 +2586,6 @@ fn creature_item_list(entries: Vec<daolib_sys::ItemEntry>) -> Vec<paragon_script
                 set: e.set_number.map_or(-1, |v| v as i32),
                 droppable: e.droppable.is_none_or(|v| v != 0),
                 stealable: e.stealable.is_some_and(|v| v != 0),
-            })
-        })
-        .collect()
-}
-
-/// A placeable's list of items (`ItemList`), by the generic access (.utp/.utm: generic until DAOLib #258): each
-/// entry's `.uti` its TemplateResRef, else its InventoryRes; its slot its GFF3 struct ID, its set its SetNumber, its
-/// StackSize, Droppable and Stealable.
-fn template_item_list(file: &daolib_sys::Gff3, name: &str) -> Vec<paragon_script::TemplateItem> {
-    (0..file.count(name))
-        .filter_map(|i| {
-            let at = format!("{name}[{i}]");
-            let resref = file
-                .text(&format!("{at}/TemplateResRef"))
-                .filter(|r| !r.is_empty())
-                .or_else(|| file.text(&format!("{at}/InventoryRes")))
-                .filter(|r| !r.is_empty())?;
-            let int = |field: &str| file.int(&format!("{at}/{field}"));
-            Some(paragon_script::TemplateItem {
-                resref: resref.to_ascii_lowercase(),
-                stack: int("StackSize").map_or(1, |v| v as i32),
-                slot: file.struct_id(&at).map_or(255, |id| id as i32),
-                set: int("SetNumber").map_or(-1, |v| v as i32),
-                droppable: int("Droppable").is_none_or(|v| v != 0),
-                stealable: int("Stealable").is_some_and(|v| v != 0),
             })
         })
         .collect()
