@@ -1738,6 +1738,23 @@ extern "C"
     // dl_collision_overlap_capsule's.
     int dl_collision_sweep_capsule(const dl_collision *collision, const float from[3], const float to[3], float radius,
                                    float height, uint32_t mask, float centre[3]);
+    // Where a capsule first touches anything, for a character controller's sweep (the nearest of what it meets,
+    // as PhysX's `CollideGeoms` keeps it; crates/paragon/src/ground/controller.rs, DAOParagonEngine #72): the capsule
+    // from `p0` to `p0` + (0, 0, height) of `radius` moved by `motion`, against the shapes the mask meets (as
+    // dl_collision_overlap_capsule takes them) and against `count` other capsules, five floats each (its p0 x, y, z,
+    // its height up from p0, its radius). 1 with `hit` the earliest touch, else 0.
+    typedef struct dl_sweep_hit
+    {
+        float t;               // along the motion: 0 at its start, 1 at its end
+        float point[3];        // the touch, on the shape's surface
+        float normal[3];       // unit, out of the surface toward the capsule
+        uint32_t bits0;        // the shape's mask; 0 for another capsule
+        int32_t other;         // which of `others` was touched; -1 for a shape of the scene
+        int32_t starts_inside; // the capsule touched it at its start (t is 0)
+    } dl_sweep_hit;
+    int dl_collision_sweep_first(const dl_collision *collision, const float p0[3], float height, float radius,
+                                 const float motion[3], uint32_t mask, const float *others, uint32_t count,
+                                 dl_sweep_hit *hit);
     // The room of a point as the engine finds a creature's (0x005D1E00): a ray down from 2 m above `at` under the
     // static geometry's mask, the first hit whose actor has a room id; -1 when there is none.
     int32_t dl_collision_room_at(const dl_collision *collision, const float at[3]);

@@ -493,6 +493,9 @@ pub struct Performer {
     /// #34: when a move to a location whose start a group move put off (paragon-script's
     /// MOVE_DELAY) sets off.
     start_at: Option<f32>,
+    /// How long its move has stood (the move update's counter, `paragon_script::Stall`): a walker its controller holds
+    /// against a wall or a creature fails its move as the engine's does (#72).
+    stall: paragon_script::Stall,
     /// Its stances: exploring's pause and walk, and combat's (its combat trees' pause and run, and
     /// the run's ground speed and its cycle's), swapped in as it enters and leaves combat (`stance`).
     pub exploring: Option<Stance>,
@@ -1616,6 +1619,7 @@ impl Performer {
             goal: None,
             run: None,
             start_at: None,
+            stall: paragon_script::Stall::default(),
             exploring: None,
             fighting: None,
             in_combat: false,
@@ -3114,6 +3118,8 @@ pub(crate) fn carry_out(
                 Some(path) if path.len() >= 2 => {
                     walker.path = path;
                     walker.next = 1;
+                    // A new path starts the standing count again (0x007A9130).
+                    performer.stall.restart(at.translation.truncate().to_array());
                 }
                 Some(_) => {
                     walker.path.clear();
@@ -3131,6 +3137,10 @@ pub(crate) fn carry_out(
                 }
             }
         }
+        // Out of a move, no standing is counted: the next move's count starts from nothing.
+        if !performer.moving {
+            performer.stall = paragon_script::Stall::default();
+        }
         // A move is done when its path is walked and the creature has stopped.
         if performer.moving {
             if performer.deadline.is_some_and(|t| now >= t) {
@@ -3143,6 +3153,32 @@ pub(crate) fn carry_out(
                 let pause = performer.pause;
                 transitions.play(&mut player, pause, BLEND).repeat();
                 trace_lines.push(format!("{now:.2} s: object {} times out", object.0));
+                continue;
+            }
+            // Standing too long fails the move with -4 (#72): sub-action 14, a move to a location (0x007A99B0), ends in
+            // the move update 0x007A9130, whose counter fails a walker that has stood under 2 cm for 1 s of updates under
+            // 300 ms (2 s out of combat) (DAOLib dev/TURN_BASED.md, `Stall`); a use's walk is ApproachMelee's, the same
+            // update. INFERRED: a move to an object's update (sub-action 52's 0x007A9BD0 also calls 0x007A9130; the
+            // command's sub-action for a move to an object is not read) counts the same way.
+            if walker.next < walker.path.len()
+                && performer.stall.stood(
+                    at.translation.truncate().to_array(),
+                    time.delta_secs() * 1000.0,
+                    fighting(&world.0, object.0),
+                    paragon_script::ai_level(&world.0, object.0),
+                )
+            {
+                performer.deadline = None;
+                performer.moving = false;
+                performer.goal = None;
+                performer.using = None;
+                performer.talking = None;
+                walker.path.clear();
+                walker.next = 0;
+                world.0.complete(object.0, -4);
+                let pause = performer.pause;
+                transitions.play(&mut player, pause, BLEND).repeat();
+                trace_lines.push(format!("{now:.2} s: object {} stood too long", object.0));
                 continue;
             }
             if walker.next < walker.path.len() || walker.speed > 0.01 || walker.turning.is_some() {

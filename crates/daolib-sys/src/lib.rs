@@ -13,7 +13,7 @@ mod video;
 pub use video::{Decoded, Video, VideoInfo};
 pub mod profile;
 pub mod save;
-pub use collision::{Collision, Hit};
+pub use collision::{Collision, Hit, SweepHit};
 mod sound;
 pub use sound::{
     AreaSound, Codec, Fev, FevDefinition, FevEntry, FevEnvelope, FevEvent, FevInstance, FevLayer, FevParameter, Fsb,
@@ -948,6 +948,17 @@ pub mod ffi {
 
     #[repr(C)]
     #[derive(Clone, Copy, Debug)]
+    pub struct dl_sweep_hit {
+        pub t: f32,
+        pub point: [f32; 3],
+        pub normal: [f32; 3],
+        pub bits0: u32,
+        pub other: i32,
+        pub starts_inside: i32,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug)]
     pub struct dl_effect_row {
         pub id: i64,
         pub label: [c_char; 64],
@@ -1138,6 +1149,17 @@ pub mod ffi {
             height: f32,
             mask: u32,
             centre: *mut f32,
+        ) -> i32;
+        pub fn dl_collision_sweep_first(
+            collision: *const Collision,
+            p0: *const f32,
+            height: f32,
+            radius: f32,
+            motion: *const f32,
+            mask: u32,
+            others: *const f32,
+            count: u32,
+            hit: *mut dl_sweep_hit,
         ) -> i32;
         pub fn dl_collision_room_at(collision: *const Collision, at: *const f32) -> i32;
         pub fn dl_collision_cast_all(

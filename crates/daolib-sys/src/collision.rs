@@ -35,6 +35,23 @@ impl From<ffi::dl_collision_hit> for Hit {
     }
 }
 
+/// Where a swept capsule first touched something ([`Collision::sweep_first`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SweepHit {
+    /// Along the motion: 0 at its start, 1 at its end.
+    pub t: f32,
+    /// The touch, on the surface touched.
+    pub point: [f32; 3],
+    /// Unit, out of the surface toward the capsule.
+    pub normal: [f32; 3],
+    /// The shape's mask; 0 for another capsule.
+    pub bits0: u32,
+    /// Which of the other capsules was touched; none for a shape of the scene.
+    pub other: Option<usize>,
+    /// The capsule touched it at its start (`t` is 0).
+    pub starts_inside: bool,
+}
+
 /// A level's static shapes and its placeables' as triangles in trees; a ray meets a shape when
 /// `bits0 & mask != 0`. The game's space, z up.
 pub struct Collision(*mut ffi::Collision);
@@ -120,6 +137,44 @@ impl Collision {
             )
         };
         (met != 0).then_some(centre)
+    }
+
+    /// The earliest touch of a vertical capsule moved by `motion`: from `p0` up `height` (between its caps' centres), of
+    /// `radius`, against the shapes `mask` meets (as `overlaps_capsule` takes them) and against `others`, other vertical
+    /// capsules given as their p0, height and radius (`[x, y, z, height, radius]`). A character controller's sweep
+    /// (native/daolib_shim.h, `dl_collision_sweep_first`); none where it touches nothing.
+    pub fn sweep_first(
+        &self,
+        p0: [f32; 3],
+        height: f32,
+        radius: f32,
+        motion: [f32; 3],
+        mask: u32,
+        others: &[[f32; 5]],
+    ) -> Option<SweepHit> {
+        // SAFETY: a plain C struct of numbers, all zero a valid value.
+        let mut hit: ffi::dl_sweep_hit = unsafe { std::mem::zeroed() };
+        let met = unsafe {
+            ffi::dl_collision_sweep_first(
+                self.0,
+                p0.as_ptr(),
+                height,
+                radius,
+                motion.as_ptr(),
+                mask,
+                others.as_ptr().cast(),
+                u32::try_from(others.len()).unwrap_or(u32::MAX),
+                &mut hit,
+            )
+        };
+        (met != 0).then(|| SweepHit {
+            t: hit.t,
+            point: hit.point,
+            normal: hit.normal,
+            bits0: hit.bits0,
+            other: usize::try_from(hit.other).ok(),
+            starts_inside: hit.starts_inside != 0,
+        })
     }
 
     /// The nearest shape the segment `from` to `to` meets under `mask`.

@@ -391,10 +391,10 @@ fn turn_between(from: f32, to: f32) -> f32 {
 ///   (0x00A63B20); a model looks along its +y at a facing of 0 (seen 2026-10-17);
 /// - its walk cycle plays at its speed over the speed the cycle covers at its own rate
 ///   (Game_WalkSpeed over Anim_WalkSpeed, 1 for the humanoids), and stops with it;
-/// - its z is the floor under it as its capsule controller finds it (0x006B6880, 0x006B2220:
-///   `Ground::walk_height`, its capsule's lower sphere swept down from z + 0.5 m with mask 0x2011134), the grid's height only
-///   where the level has no collision; a creature standing with no move or turn is not moved, its z
-///   kept (#177);
+/// - its place is its capsule controller's (0x006B6880, 0x006B2220: `Ground::controller_step`, ground/controller.rs):
+///   the step taken toward its way, stopped or turned by walls, placeables and other creatures, its z the floor the
+///   capsule stands on; the grid's height only where the level has no collision; a creature standing with no move or
+///   turn is not moved, its z kept (#177);
 /// - no creature moves while the world is held (a cutscene): the mover is the creature update's
 ///   (0x006BB9CA), which the held world does not run (`World::update_held`); a cut's actors move by its tracks.
 fn walk(
@@ -423,6 +423,11 @@ fn walk(
         .map(|i| crate::scripting::InstallData::new(&i.0, None));
     let dt = time.delta_secs();
     let clock = crate::scripting::creature_clock(&script);
+    // Where each drawn creature stands this frame, kept as each walker moves: the obstacles of the walkers after it.
+    let mut positions: std::collections::HashMap<u32, [f32; 3]> = walkers
+        .iter()
+        .filter_map(|(at, _, _, _, object)| object.map(|o| (o.0, at.translation.to_array())))
+        .collect();
     for (mut at, mut walker, player, performer, object) in &mut walkers {
         let moving = walker.next < walker.path.len();
         // The capsule is moved only while the movement controller has a state (#177): the creature
@@ -560,12 +565,14 @@ fn walk(
             }
         }
 
-        // The step along the way, stopping at each waypoint.
+        // The step along the way, toward its next waypoint: the movement controller's target for the frame, which the
+        // creature's controller then moves it toward (0x006B6880).
         let step = walker.speed * dt;
+        let waypoint = walker.path.get(walker.next).map(|t| t.truncate());
+        let reaches = moving && way.length() <= step;
         let next = if !moving {
             here
-        } else if way.length() <= step {
-            walker.next += 1;
+        } else if reaches {
             here + way
         } else {
             here + way.normalize_or_zero() * step
@@ -573,22 +580,103 @@ fn walk(
         if !controlled {
             continue;
         }
-        let (row, column) = grid.0.cell_of(next);
-        let z = match &ground {
-            Some(g) => {
-                // Its controller's capsule (0x006B1ED0, by its appearance and whether it is in the active party); a
-                // walker outside the script world (a level shown alone) takes the ray.
-                let capsule = object.map(|o| {
-                    let mut f = paragon_script::Functions::new(&mut script.bypass_change_detection().0);
-                    f.data = data.as_ref().map(|d| d as &dyn paragon_script::Data);
-                    f.controller_of(o.0)
-                });
-                g.walk_height([here.x, here.y, at.translation.z], [next.x, next.y], capsule)
+        let feet = match (&ground, object) {
+            // Its controller (0x006B1ED0's capsule, by its appearance and whether it is in the active party): walls,
+            // placeables and the other creatures stop it or turn it along them, and its place is the capsule's.
+            (Some(g), Some(o)) => {
+                let mut f = paragon_script::Functions::new(&mut script.bypass_change_detection().0);
+                f.data = data.as_ref().map(|d| d as &dyn paragon_script::Data);
+                let capsule = f.controller_of(o.0);
+                let others = obstacles(&f, o.0, &positions, next);
+                // A step that found no ground left the capsule apart from the creature: it starts from there.
+                let start = walker
+                    .capsule
+                    .take()
+                    .filter(|(was, _)| *was == at.translation)
+                    .map_or(at.translation, |(_, c)| c);
+                let mut slide = walker.slide;
+                let stepped = g.controller_step(start.to_array(), [next.x, next.y], capsule, &others, &mut slide, dt);
+                walker.slide = slide;
+                if stepped.grounded {
+                    Vec3::from_array(stepped.feet)
+                } else {
+                    // 0x006B2220's airborne branch (0x006B22B3..0x006B22DF): the creature takes the capsule's x and y and
+                    // keeps its z, and the snap (0x006B1790 with 0) puts the capsule on the ground there, or at the
+                    // nearest safe place where it overlaps something, which the creature then takes too.
+                    let kept = Vec3::new(stepped.feet[0], stepped.feet[1], at.translation.z);
+                    let snapped = Vec3::from_array(f.snap_placement(o.0, kept.to_array()));
+                    let creature = if snapped.truncate().distance(kept.truncate()) > 1e-3 {
+                        snapped
+                    } else {
+                        kept
+                    };
+                    walker.capsule = Some((creature, snapped));
+                    creature
+                }
             }
-            None => grid.0.height(row, column),
+            // A walker outside the script world (a level shown alone) takes the ray.
+            (Some(g), None) => next.extend(g.walk_height([here.x, here.y, at.translation.z], [next.x, next.y])),
+            (None, _) => {
+                let (row, column) = grid.0.cell_of(next);
+                next.extend(grid.0.height(row, column))
+            }
         };
-        at.translation = next.extend(z);
+        // The waypoint is passed when the creature is on it; one its controller held short of it is walked toward again
+        // (INFERRED: the engine's path follower's own rule for a point passed, 0x00A64350, is not read).
+        if reaches && waypoint.is_some_and(|w| feet.truncate().distance(w) < ARRIVED) {
+            walker.next += 1;
+        }
+        at.translation = feet;
+        if let Some(o) = object {
+            positions.insert(o.0, feet.to_array());
+        }
     }
+}
+
+/// How near its waypoint a walker must stand to have passed it.
+const ARRIVED: f32 = 0.01;
+
+/// How far from a step's target another creature can be and still be met by the controller's sweep (its fall is
+/// straight down): the most a frame's slide adds (20 m/s for a frame of a tenth of a second), two of the widest capsules
+/// (a bronto's 0.9 m) and the skin, with room to spare.
+const OBSTACLE_REACH: f32 = 6.0;
+
+/// The other creatures' controllers a walker's moves meet (PhysX's `Controller::move` takes every other controller its
+/// filter keeps; the game's keeps those whose interaction flag is not EXCLUDE, DAOLib dev/PATHFINDING.md, "The
+/// controller's descriptor and its move"): the creatures of its area, at their places this frame, with
+/// their capsules. A creature's flag is INCLUDE while its `+0x778` count is above 0 and its `+0x1AC` byte is set
+/// (0x0069EB60; the count starts at 1, 0x006BA3A4), else EXCLUDE. INFERRED: `+0x1AC` (CCObject's vfunction 80,
+/// 0x0069A950, which also adds the object to its area's physics) is taken as the object being active, and the count's
+/// drop to 0 (0x006A0DF0, from an animation event, 0x006C0BF0) as death's; the count's other changes (sub-actions 37 and
+/// 51, the CCCreature vfunctions 29 and 30, SetObjectProperty and 0x0069EBB0's other callers; DAOLib dev/PATHFINDING.md,
+/// "The controller's descriptor and its move") are not modelled. The creatures farther than
+/// [`OBSTACLE_REACH`] from the step's target are left out: the sweep cannot reach them.
+fn obstacles(
+    f: &paragon_script::Functions,
+    object: u32,
+    positions: &std::collections::HashMap<u32, [f32; 3]>,
+    toward: Vec2,
+) -> Vec<([f32; 3], paragon_script::Controller)> {
+    let Some(area) = f.world.get(object).map(|o| o.area) else {
+        return Vec::new();
+    };
+    f.world
+        .ids()
+        .into_iter()
+        .filter(|&id| id != object)
+        .filter_map(|id| {
+            let o = f.world.get(id)?;
+            if o.kind != paragon_script::ObjectType::Creature
+                || o.area != area
+                || !o.active
+                || f.world.creature_dead(id)
+            {
+                return None;
+            }
+            let feet = positions.get(&id).copied().unwrap_or(o.position);
+            ((feet[0] - toward.x).hypot(feet[1] - toward.y) <= OBSTACLE_REACH).then(|| (feet, f.controller_of(id)))
+        })
+        .collect()
 }
 
 /// A route found at the start (PARAGON_ROUTE) is the creature's to walk, where there is one.

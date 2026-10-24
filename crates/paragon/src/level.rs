@@ -155,6 +155,12 @@ pub struct Walker {
     pub hold_until: f32,
     /// Its angular speed in a standing turn, radians a second.
     pub turn_speed: f32,
+    /// The slide its controller carries on ground too steep to stand on (creature+0x788, walk.rs).
+    pub slide: crate::ground::controller::Slide,
+    /// Where its controller's capsule stands (its feet) when that is not where the creature is, with the creature's place
+    /// it belongs to: after a step that found no ground the creature keeps its z and the capsule is snapped (0x006B2220,
+    /// 0x006B1790); the next step starts from the capsule while the creature is still there.
+    pub capsule: Option<(Vec3, Vec3)>,
 }
 
 impl Walker {

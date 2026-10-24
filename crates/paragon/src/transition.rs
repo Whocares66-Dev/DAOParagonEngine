@@ -88,14 +88,21 @@ fn change_area(world: &mut World) {
             return;
         }
     };
-    let start = area
-        .waypoints
-        .iter()
-        .find(|w| w.tag.eq_ignore_ascii_case(&waypoint))
-        .map(|w| (w.at, w.turn));
-    if start.is_none() {
-        warn!("area transition to {tag}: no waypoint {waypoint}; starting at the grid's middle");
+    let found = (!waypoint.is_empty())
+        .then(|| {
+            area.waypoints
+                .iter()
+                .find(|w| w.tag.eq_ignore_ascii_case(&waypoint))
+                .map(|w| (w.at, w.turn))
+        })
+        .flatten();
+    // An empty tag, or one no waypoint of the area has: the point is the origin, facing +y (0x006C7080, 0x006C7288 ..
+    // 0x006C7320: the request's tag empty or GetWayPointById null; DAOLib dev/LOAD_EVENTS.md, "An arrival at an empty or
+    // unknown waypoint"; #72). The party is then placed about it as about a waypoint (0x006C73C0).
+    if found.is_none() {
+        warn!("area transition to {tag}: no waypoint {waypoint:?}; arriving at the origin, as the engine does");
     }
+    let start = found.unwrap_or((Vec3::ZERO, Quat::IDENTITY));
     info!("area transition to {tag} at {waypoint}: level {}", area.layout);
     world.resource_scope(|world, mut dialogue: Mut<crate::dialogue::Dialogue>| {
         dialogue.stop(&mut world.resource_mut::<ScriptWorld>());
@@ -151,7 +158,7 @@ fn change_area(world: &mut World) {
     world.insert_resource(crate::grade::AreaGradeSetting(grade));
     world.insert_resource(LevelName(area.layout.to_ascii_lowercase()));
     world.insert_resource(LevelBounds::default());
-    world.insert_resource(StartAt(start.map(|(at, _)| at.truncate()), start.map(|(_, turn)| turn)));
+    world.insert_resource(StartAt(Some(start.0.truncate()), Some(start.1)));
     world.insert_resource(AreaToShow(Some(area)));
     // The next, loaded as the first was.
     let run = |_: &mut World, what: &str, result: Result<(), String>| {
@@ -218,7 +225,7 @@ fn change_area(world: &mut World) {
         let hero = script.0.hero();
         let arrival = start;
         if let Some((area, at, turn)) = script.0.get(hero).map(|h| {
-            let (at, turn) = arrival.unwrap_or((Vec3::from_array(h.position), Quat::IDENTITY));
+            let (at, turn) = arrival;
             (h.area, at, turn)
         }) {
             let mut members: Vec<u32> = paragon_script::party_members(&script.0)
@@ -295,7 +302,8 @@ fn change_area(world: &mut World) {
     }
     // The camera behind and above where the party arrives (Bevy's (x, y, z) is the game's
     // (x, z, -y)), looking the way the waypoint faces.
-    if let Some((at, turn)) = start {
+    {
+        let (at, turn) = start;
         let facing = turn * Vec3::Y;
         let target = Vec3::new(at.x, at.z + 1.2, -at.y);
         let behind = Vec3::new(-facing.x, 0.0, facing.y).normalize_or(Vec3::Z) * 5.0;
