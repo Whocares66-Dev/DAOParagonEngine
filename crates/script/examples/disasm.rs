@@ -1,5 +1,6 @@
 //! A compiled script's disassembly (core's), each command call named by script.ldf, optionally only the lines around a
-//! byte offset: `cargo run -p paragon-script --example disasm -- den600pt_bigfight 0x8cde 60`.
+//! byte offset: `cargo run -p paragon-script --example disasm -- den600pt_bigfight 0x8cde 60`; a path ending in .ncs is
+//! read from disk.
 use daolib_sys::{Index, Ncs, ldf_functions};
 use std::collections::HashMap;
 
@@ -41,7 +42,13 @@ fn main() {
         println!("{users} scripts");
         return;
     }
-    let script = Ncs::parse(&index.read(&format!("{name}.ncs")).unwrap()).unwrap();
+    // A path to a .ncs on disk (an add-in's dump) is read as it is; a name, from the install.
+    let bytes = if name.ends_with(".ncs") && std::path::Path::new(&name).exists() {
+        std::fs::read(&name).unwrap()
+    } else {
+        index.read(&format!("{name}.ncs")).unwrap()
+    };
+    let script = Ncs::parse(&bytes).unwrap();
     let at = around.map(|o| script.code.iter().position(|i| i.offset >= o).unwrap_or(0));
     for (n, i) in script.code.iter().enumerate() {
         if let Some(at) = at

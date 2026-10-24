@@ -1,4 +1,5 @@
-//! A saved game of the original, summarised: `cargo run --example save -- Hero/Slot_1`.
+//! A saved game of the original, summarised: `cargo run --example save -- Hero/Slot_1` (`-- Hero/Slot_1 effects`:
+//! the party's stats, effects and queued events whole).
 
 use daolib_sys::save::{Save, find_save};
 
@@ -134,6 +135,43 @@ hero heroic {:?}",
                 .map(|i| (i.id, i.template.as_str()))
                 .collect::<Vec<_>>()
         );
+    }
+    // `-- <save> effects`: the creatures of the party's area by their distance from the hero (group, active, dead),
+    // then every stat, effect and queued event of the party's creatures whole.
+    if std::env::args().nth(2).as_deref() == Some("effects")
+        && let Some(a) = save.area(&c.entry_area)
+    {
+        let at = save.hero.position;
+        let mut near: Vec<_> = a
+            .creatures
+            .iter()
+            .map(|m| {
+                (
+                    ((m.position[0] - at[0]).powi(2) + (m.position[1] - at[1]).powi(2)).sqrt(),
+                    m,
+                )
+            })
+            .collect();
+        near.sort_by(|x, y| x.0.total_cmp(&y.0));
+        for (d, m) in near {
+            let dead = m.effects.iter().any(|e| e.duration_type == 6);
+            println!(
+                "near {d:6.1} {} {} group {} team {} active {} dead {dead}",
+                m.tag, m.id, m.group, m.team, m.active
+            );
+        }
+    }
+    // `-- <save> effects`: every effect of the party's creatures whole.
+    if std::env::args().nth(2).as_deref() == Some("effects") {
+        for (who, m) in &every {
+            println!("{who} {} stats {:?}", m.template, m.stats);
+            for e in &m.effects {
+                println!("{who} {} effect {e:?}", m.template);
+            }
+            for e in save.events.iter().filter(|e| e.caller == m.id || e.target == m.id) {
+                println!("{who} {} event {e:?}", m.template);
+            }
+        }
     }
     for (who, m) in &every {
         if m.tactics.is_some() || !m.commands.is_empty() || m.current_command.is_some() {
