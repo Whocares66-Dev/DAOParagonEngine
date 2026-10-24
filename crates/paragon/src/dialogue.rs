@@ -313,6 +313,23 @@ pub struct RepliesHeld(pub bool);
 #[derive(Resource, Default)]
 pub struct OpenAt(pub Option<u32>);
 
+/// The conversation requests waiting to be taken (the game-mode controller's stack, DAOLib CUTSCENES.md "Who takes it":
+/// first in, first out, a dialogue request waiting while a cutscene or another conversation plays). They belong to the
+/// world they were asked in: a load or the start menu lets them go with it ([`let_go_requests`], #245), or a request
+/// asked in the world left (Jowan's wake-up, asked in the mage origin's tower while the opening cutscene played) is
+/// taken in the world loaded, its owner's id another object's there.
+#[derive(Resource, Default)]
+pub struct WaitingConversations(std::collections::VecDeque<StartConversation>);
+
+/// The conversations asked and not yet started, let go with the world they were asked in (a load, the start menu: #245).
+/// That the engine's load drops the controller's waiting requests is inferred (#169): a request's owner is an object of
+/// the module the load replaces.
+pub fn let_go_requests(world: &mut World) {
+    world.resource_mut::<WaitingConversations>().0.clear();
+    world.resource_mut::<Messages<StartConversation>>().clear();
+    world.resource_mut::<OpenAt>().0 = None;
+}
+
 /// The conversation's systems, which the cutscenes' run before.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct DialogueSystems;
@@ -497,6 +514,7 @@ impl Plugin for DialoguePlugin {
             .init_resource::<DialogueInput>()
             .init_resource::<RepliesHeld>()
             .init_resource::<OpenAt>()
+            .init_resource::<WaitingConversations>()
             .add_message::<StartConversation>()
             .add_systems(Startup, setup_text)
             .add_systems(PreUpdate, talk_tables_follow_hero)
@@ -779,7 +797,7 @@ fn start(
     barks: Query<(Entity, &Bark)>,
     mut open_at: ResMut<OpenAt>,
     mut rows: MessageWriter<crate::scripting::PlayRow>,
-    mut waiting: Local<std::collections::VecDeque<StartConversation>>,
+    mut waiting: ResMut<WaitingConversations>,
     mut tags: Local<Vec<(String, String)>>,
 ) {
     if tags.is_empty() {
@@ -791,7 +809,7 @@ fn start(
     // DAOLib 56d70f6: dev/TURN_BASED.md:538 ("A second conversation waits for the first, and is tested again then"),
     // the first-in-first-out correction at TURN_BASED.md:485 and CUTSCENES.md:288. Sloth asks twice because the first
     // line's action clears SLOTH_SURRENDERS, whose SET case (bhm600pt_harrowing) calls UT_Talk again.
-    waiting.extend(starts.read().map(|s| StartConversation {
+    waiting.0.extend(starts.read().map(|s| StartConversation {
         owner: s.owner,
         tag: s.tag.clone(),
         file: s.file.clone(),
@@ -801,7 +819,7 @@ fn start(
     // over: DAOLib dev/CUTSCENES.md "Who takes it"), so a conversation asked during it waits, and is started (its line chosen)
     // when the cut is left (World::mode_request_waits).
     while dialogue.0.is_none() && !world.0.mode_request_waits(4) {
-        let Some(s) = waiting.pop_front() else { break };
+        let Some(s) = waiting.0.pop_front() else { break };
         let mut run = Runner {
             world: &mut world,
             install: &install.0,
@@ -1471,5 +1489,28 @@ mod tests {
         assert!(visible(&world, &fresh, 1, &conversation));
         assert!(!visible(&world, &fresh, 7, &game));
         assert_eq!(world.0.lines_spoken, HashSet::from([12]));
+    }
+
+    /// #245: a request waiting behind a cutscene (Jowan's wake-up, behind the tower's opening cutscene) is let go with the
+    /// world it was asked in, not taken in the world a save brings.
+    #[test]
+    fn a_load_lets_the_waiting_conversations_go() {
+        let mut world = World::new();
+        world.init_resource::<WaitingConversations>();
+        world.init_resource::<Messages<StartConversation>>();
+        world.init_resource::<OpenAt>();
+        let jowan = || StartConversation {
+            owner: 221,
+            tag: "bhm100cr_jowan".into(),
+            file: "bhm100_jowan".into(),
+            forced: false,
+        };
+        world.resource_mut::<WaitingConversations>().0.push_back(jowan());
+        world.write_message(jowan());
+        world.resource_mut::<OpenAt>().0 = Some(183);
+        let_go_requests(&mut world);
+        assert!(world.resource::<WaitingConversations>().0.is_empty());
+        assert!(world.resource::<Messages<StartConversation>>().is_empty());
+        assert_eq!(world.resource::<OpenAt>().0, None);
     }
 }
