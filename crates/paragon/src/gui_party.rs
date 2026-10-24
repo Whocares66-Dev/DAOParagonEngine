@@ -184,8 +184,7 @@ pub(crate) fn pointer(
                 .read(&format!("{}.utc", obj.resref))
                 .ok()
                 .and_then(|b| daolib_sys::Creature::parse(&b).ok())
-                .and_then(|g| g.name_strref())
-                .and_then(|r| talks.string(r))
+                .and_then(|g| talks.text_of(|strings| g.name_text(strings)))
                 .unwrap_or_else(|| obj.tag.clone())
         });
         let tint = match picker.names.get(&o) {

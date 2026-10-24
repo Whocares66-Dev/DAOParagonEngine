@@ -517,16 +517,15 @@ fn object_name(
         .entry(file.clone())
         .or_insert_with(|| {
             let bytes = install.read(&file).ok();
-            let strref = match o.kind {
+            let name = match o.kind {
                 paragon_script::ObjectType::Creature => bytes
                     .and_then(|b| daolib_sys::Creature::parse(&b).ok())
-                    .and_then(|g| g.name_strref()),
-                // .utp/.utm: generic until DAOLib #258
+                    .and_then(|g| talks.text_of(|strings| g.name_text(strings))),
                 _ => bytes
-                    .and_then(|b| daolib_sys::Gff3::parse(&b).ok())
-                    .and_then(|g| g.strref("LocName")),
+                    .and_then(|b| daolib_sys::Placeable::parse(&b).ok())
+                    .and_then(|g| talks.text_of(|strings| g.loc_text(daolib_sys::PlaceableLoc::LocName, strings))),
             };
-            strref.and_then(|r| talks.string(r)).unwrap_or_else(|| o.tag.clone())
+            name.unwrap_or_else(|| o.tag.clone())
         })
         .clone()
 }

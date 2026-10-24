@@ -606,9 +606,12 @@ fn shown_items(
         let base = |column: &str| base_item.and_then(|b| install.worksheet_cell(6, b, column).ok());
         let name = file
             .as_ref()
-            .and_then(|g| g.strref(daolib_sys::ItemLoc::LocalizedName))
-            .or_else(|| base("NameStrRef").and_then(|c| c.number()).map(|n| n as u32))
-            .and_then(|r| talks.string(r))
+            .and_then(|g| talks.text_of(|strings| g.loc_text(daolib_sys::ItemLoc::LocalizedName, strings)))
+            .or_else(|| {
+                base("NameStrRef")
+                    .and_then(|c| c.number())
+                    .and_then(|n| talks.string(n as u32))
+            })
             .unwrap_or_else(|| e.item_tag.clone());
         let icon = file
             .as_ref()

@@ -5,7 +5,10 @@
 //! still read here over the generic access, until core's resolver reads templates.
 
 use bevy::prelude::*;
-use daolib_sys::{Creature, CreatureInt, CreatureText, Gff3, Index, Item, TemplateVar};
+use daolib_sys::{
+    Creature, CreatureInt, CreatureText, Gff3, Index, Item, Placeable, PlaceableInt, PlaceableText, Store, StoreText,
+    TemplateVar,
+};
 
 /// Something an area places: its template (or a waypoint's tag), where, and turned how, in the
 /// game's space.
@@ -239,7 +242,26 @@ pub fn template_script(install: &Index, template: &str) -> Option<TemplateScript
                 abilities: Vec::new(),
             })
         }
-        // .utp/.utt/.utm: generic until DAOLib #258
+        "utp" => {
+            let file = install.read(template).and_then(|b| Placeable::parse(&b)).ok()?;
+            Some(placeable_script(&file))
+        }
+        "utm" => {
+            // A store's template carries a script and a VarTable and nothing else of what the script world takes.
+            let file = install.read(template).and_then(|b| Store::parse(&b)).ok()?;
+            Some(TemplateScript {
+                script: file.text(StoreText::EventScript).unwrap_or_default(),
+                locals: locals_of(file.vars()),
+                state: Vec::new(),
+                strings: Vec::new(),
+                dialog: String::new(),
+                sound_set: String::new(),
+                perception_class: None,
+                appearance: None,
+                abilities: Vec::new(),
+            })
+        }
+        // A trigger's (.utt) has no typed view in core: the generic path access.
         _ => generic_template_script(install, template),
     }
 }
@@ -295,7 +317,52 @@ fn creature_script(file: &Creature) -> TemplateScript {
     }
 }
 
-/// A placeable's, trigger's or store's template, by the generic path access (.utp/.utm: generic until DAOLib #258).
+/// A placeable template's script, VarTable, state, key and conversation, through core's typed view
+/// (`templates::utp::Placeable`; the creature-only fields the generic access also asked of it, such as IsPlotGiver,
+/// Race and TalentList, are in no placeable template: crates/daolib-sys/tests/templates.rs).
+fn placeable_script(file: &Placeable) -> TemplateScript {
+    let state = [
+        ("group", PlaceableInt::GroupId),
+        ("team", PlaceableInt::TeamId),
+        ("rank", PlaceableInt::Rank),
+        // The treasure scripts roll its loot by it (GetCreatureProperty 315).
+        ("treasure_category", PlaceableInt::TreasureCategory),
+        ("plot", PlaceableInt::Plot),
+        // A placeable's health and its maximum (+0x66C, +0x670; `Placeable_HandleSpawned` raises the maximum of one
+        // with 1.1 or less from placeable_types): the template's, so that IsDead (health at or below 0) is not true of
+        // every placeable at spawn (inferred: the .utp's field names are the loader's).
+        ("health", PlaceableInt::Health),
+        ("max_health", PlaceableInt::MaxHealth),
+        // A placeable's lock (the getters 154, 155 and 157, which placeable_h's unlock reads): whether a use removes
+        // the key, whether only the key opens it, and the lock's difficulty.
+        ("auto_remove_key", PlaceableInt::AutoRemoveKey),
+        ("key_required", PlaceableInt::KeyRequired),
+        ("pick_lock_level", PlaceableInt::PickLock),
+    ]
+    .into_iter()
+    .filter_map(|(key, field)| file.int(field).map(|v| (key, v as i32)))
+    .collect();
+    let strings = file
+        .text(PlaceableText::KeyName)
+        .filter(|t| !t.is_empty())
+        .map(|t| ("key_tag", t))
+        .into_iter()
+        .collect();
+    TemplateScript {
+        script: file.text(PlaceableText::EventScript).unwrap_or_default(),
+        locals: locals_of(file.vars()),
+        state,
+        strings,
+        // sf-creatures: the basement's cannon, bookcase, statue and phylactery talk through their Conversation.
+        dialog: file.text(PlaceableText::Conversation).unwrap_or_default(),
+        sound_set: String::new(),
+        perception_class: None,
+        appearance: file.int(PlaceableInt::Appearance).map(|v| v as i32),
+        abilities: Vec::new(),
+    }
+}
+
+/// A trigger's template (.utt, which core has no typed view for), by the generic path access.
 fn generic_template_script(install: &Index, template: &str) -> Option<TemplateScript> {
     let file = install.read(template).and_then(|b| Gff3::parse(&b)).ok()?;
     let mut locals = paragon_script::Locals::default();
@@ -377,57 +444,54 @@ fn generic_template_script(install: &Index, template: &str) -> Option<TemplateSc
     })
 }
 
-/// A store's template (`.utm`, DAOLib dev/script_commands/stores.md: the template load 0x007EBDD0): its MarkUp and
-/// MarkDown (100 where absent), StoreGold and MaxBuyPrice (-1 where absent: infinite, no limit), the base items of its
-/// WillNotBuy and WillOnlyBuy lists, and the items of its StoreList's panels, each (InventoryRes, StackSize, Infinite).
+/// A store's template (`.utm`, DAOLib dev/script_commands/stores.md: the template load 0x007EBDD0), through core's typed
+/// view (`templates::utm::Store`): its MarkUp and MarkDown (100 where absent), the base items of its WillNotBuy and
+/// WillOnlyBuy lists, and the items of its StoreList's panels, each (InventoryRes, StackSize, Infinite). StoreGold and
+/// MaxBuyPrice are in no store template (crates/daolib-sys/tests/templates.rs) and the schema has no field for them:
+/// -1, infinite and no limit, as when absent.
 pub fn store_template(install: &Index, template: &str) -> Option<paragon_script::StoreTemplate> {
     let file = install
-        // .utp/.utm: generic until DAOLib #258
         .read(&format!("{template}.utm"))
-        .and_then(|b| Gff3::parse(&b))
+        .and_then(|b| Store::parse(&b))
         .ok()?;
-    let mut items = Vec::new();
-    for panel in 0..file.count("StoreList") {
-        let list = format!("StoreList[{panel}]/ItemList");
-        for i in 0..file.count(&list) {
-            let at = |f: &str| format!("{list}[{i}]/{f}");
-            let Some(resref) = file.text(&at("InventoryRes")).filter(|r| !r.is_empty()) else {
-                continue;
-            };
-            let stack = file.int(&at("StackSize")).unwrap_or(1).max(1) as i32;
-            items.push(paragon_script::StoreStock {
-                resref,
-                stack,
-                infinite: file.int(&at("Infinite")).unwrap_or(0) != 0,
-            });
-        }
-    }
-    let rows = |list: &str| -> Vec<i32> {
-        (0..file.count(list))
-            .filter_map(|i| file.int(&format!("{list}[{i}]/BaseItem")).map(|v| v as i32))
-            .collect()
-    };
+    let items = file
+        .stock()
+        .into_iter()
+        .filter_map(|e| {
+            Some(paragon_script::StoreStock {
+                resref: e.inventory_res.filter(|r| !r.is_empty())?,
+                stack: e.stack_size.unwrap_or(1).max(1) as i32,
+                infinite: e.infinite.unwrap_or(0) != 0,
+            })
+        })
+        .collect();
+    let rows = |list: Vec<i64>| list.into_iter().map(|v| v as i32).collect();
     Some(paragon_script::StoreTemplate {
         data: paragon_script::StoreData {
-            markup: file.int("MarkUp").map_or(100, |v| v as i32),
-            markdown: file.int("MarkDown").map_or(100, |v| v as i32),
-            gold: file.int("StoreGold").map_or(-1, |v| v as i32),
-            max_buy_price: file.int("MaxBuyPrice").map_or(-1, |v| v as i32),
-            will_not_buy: rows("WillNotBuy"),
-            will_only_buy: rows("WillOnlyBuy"),
+            markup: file.mark_up().map_or(100, |v| v as i32),
+            markdown: file.mark_down().map_or(100, |v| v as i32),
+            gold: -1,
+            max_buy_price: -1,
+            will_not_buy: rows(file.will_not_buy()),
+            will_only_buy: rows(file.will_only_buy()),
         },
         items,
     })
 }
 
+/// A placeable's Appearance, its template's row of placeable_types.gda (m2da 93), which names its state controller.
+pub fn placeable_appearance(install: &Index, template: &str) -> Option<i32> {
+    install
+        .read(&format!("{template}.utp"))
+        .and_then(|b| Placeable::parse(&b))
+        .ok()?
+        .int(PlaceableInt::Appearance)
+        .map(|a| a as i32)
+}
+
 /// A placeable's model: its template's Appearance, a row of placeable_types.gda, its ModelName.
 pub fn placeable_model(install: &Index, template: &str) -> Option<String> {
-    let file = install
-        // .utp/.utm: generic until DAOLib #258
-        .read(&format!("{template}.utp"))
-        .and_then(|b| Gff3::parse(&b))
-        .ok()?;
-    let appearance = file.int("Appearance")? as i32;
+    let appearance = placeable_appearance(install, template)?;
     install
         .table_cell("placeable_types.gda", appearance, "ModelName")
         .ok()

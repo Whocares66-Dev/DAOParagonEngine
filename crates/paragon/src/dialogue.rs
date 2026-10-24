@@ -103,7 +103,8 @@ impl Talks {
         }
     }
 
-    fn strings(&self) -> Option<Arc<Strings>> {
+    /// The tables in the order for the hero's gender.
+    pub fn strings(&self) -> Option<Arc<Strings>> {
         self.0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -114,6 +115,13 @@ impl Talks {
     /// A string by its id, from the first table that has it, in the order of the hero's gender.
     pub fn string(&self, id: u32) -> Option<String> {
         self.strings()?.lookup(id)
+    }
+
+    /// A template's localised text as the game shows it (core's `install::TextOf`, which `read` asks of the tables
+    /// given): none where the template has no such field or the text is empty.
+    pub fn text_of(&self, read: impl FnOnce(&Strings) -> Option<String>) -> Option<String> {
+        let strings = self.strings()?;
+        read(&strings).filter(|t| !t.is_empty())
     }
 
     fn text(&self, id: u32) -> String {

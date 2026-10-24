@@ -158,7 +158,7 @@ fn template(
     else {
         return Default::default();
     };
-    let text = |field: ItemLoc| g.strref(field).and_then(|r| talks.string(r)).unwrap_or_default();
+    let text = |field: ItemLoc| talks.text_of(|strings| g.loc_text(field, strings)).unwrap_or_default();
     let base = g.int(ItemInt::BaseItem).unwrap_or(0) as i32;
     let icon = g
         .text(ItemText::Icon)

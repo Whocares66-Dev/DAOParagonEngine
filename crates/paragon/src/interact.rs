@@ -185,12 +185,7 @@ fn interactive(o: &paragon_script::Object) -> bool {
 
 /// A placeable's use action in a state, by its template (sf-objects; see `use_object`).
 fn placeable_action(install: &daolib_sys::Index, resref: &str, state: i32) -> Option<i32> {
-    // .utp/.utm: generic until DAOLib #258
-    let file = install
-        .read(&format!("{resref}.utp"))
-        .and_then(|b| daolib_sys::Gff3::parse(&b))
-        .ok()?;
-    let appearance = file.int("Appearance")? as i32;
+    let appearance = crate::area::placeable_appearance(install, resref)?;
     let controller = install
         .table_cell("placeable_types.gda", appearance, "StateController")
         .ok()?

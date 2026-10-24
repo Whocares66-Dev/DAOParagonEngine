@@ -167,7 +167,7 @@ pub fn refresh(mut world: ResMut<ScriptWorld>, tree: Res<SharedTree>, talks: Res
                     .read(&format!("{}.utc", o.resref))
                     .ok()
                     .and_then(|b| Creature::parse(&b).ok())?;
-                talks.string(g.name_strref()?)
+                talks.text_of(|strings| g.name_text(strings))
             })
             .unwrap_or_else(|| o.tag.clone())
     };

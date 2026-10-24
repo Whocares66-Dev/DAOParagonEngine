@@ -294,15 +294,9 @@ pub fn use_spot(
     personal_space: f32,
     retry: bool,
 ) -> Option<Vec2> {
-    let template = install
-        // .utp/.utm: generic until DAOLib #258
-        .read(&format!("{}.utp", target.resref))
-        .ok()
-        .and_then(|b| daolib_sys::Gff3::parse(&b).ok());
-    let interact = template
-        .as_ref()
-        .and_then(|t| t.float("InteractRadius"))
-        .map_or(0.0, |r| r as f32);
+    // The template's InteractRadius: in no .utp of the install (core's Placeable schema has no field for it, and
+    // crates/daolib-sys/tests/templates.rs finds none), so 0.
+    let interact = 0.0;
     // placeable_types.BaseType 1 is a door.
     let door = install
         .table_number("placeable_types.gda", target.appearance, "BaseType")
@@ -379,15 +373,7 @@ mod tests {
         let mut stairs = None;
         let mut doors = Vec::new();
         for (id, p) in area.placeables.iter().enumerate() {
-            let Some(file) = install
-                // .utp/.utm: generic until DAOLib #258
-                .read(&format!("{}.utp", p.template))
-                .ok()
-                .and_then(|b| daolib_sys::Gff3::parse(&b).ok())
-            else {
-                continue;
-            };
-            let Some(appearance) = file.int("Appearance").map(|a| a as i32) else {
+            let Some(appearance) = crate::area::placeable_appearance(&install, &p.template) else {
                 continue;
             };
             let Some(patches) = patches_of(&install, appearance) else {
@@ -443,14 +429,7 @@ mod tests {
         let area = crate::area::Area::read(&install, area_name).expect("area");
         let mut grid = WalkGrid::read(&install.read(&format!("{}.arl", area.layout)).expect("arl")).expect("grid");
         for (id, p) in area.placeables.iter().enumerate() {
-            let Some(appearance) = install
-                // .utp/.utm: generic until DAOLib #258
-                .read(&format!("{}.utp", p.template))
-                .ok()
-                .and_then(|b| daolib_sys::Gff3::parse(&b).ok())
-                .and_then(|f| f.int("Appearance"))
-                .map(|a| a as i32)
-            else {
+            let Some(appearance) = crate::area::placeable_appearance(&install, &p.template) else {
                 continue;
             };
             let (_, _, z) = p.turn.to_euler(EulerRot::XYZ);
@@ -517,14 +496,7 @@ mod tests {
             .enumerate()
             .find(|(_, p)| (p.at.x + 20.4).abs() < 0.1 && (p.at.y - 35.3).abs() < 0.1)
             .expect("the door");
-        let appearance = install
-            // .utp/.utm: generic until DAOLib #258
-            .read(&format!("{}.utp", p.template))
-            .ok()
-            .and_then(|b| daolib_sys::Gff3::parse(&b).ok())
-            .and_then(|f| f.int("Appearance"))
-            .map(|a| a as i32)
-            .expect("appearance");
+        let appearance = crate::area::placeable_appearance(&install, &p.template).expect("appearance");
         let (_, _, z) = p.turn.to_euler(EulerRot::XYZ);
         let mut world = paragon_script::World::default();
         let id = world.add(
@@ -731,13 +703,7 @@ mod tests {
                 p.at.to_array(),
             );
             let object = world.get_mut(id).expect("object");
-            object.appearance = install
-                // .utp/.utm: generic until DAOLib #258
-                .read(&format!("{}.utp", p.template))
-                .ok()
-                .and_then(|b| daolib_sys::Gff3::parse(&b).ok())
-                .and_then(|f| f.int("Appearance"))
-                .map_or(0, |a| a as i32);
+            object.appearance = crate::area::placeable_appearance(&install, &p.template).unwrap_or(0);
             object.active = p.active;
             object.facing = p.turn.to_euler(EulerRot::XYZ).2.to_degrees();
             object.state.insert(paragon_script::PLACEABLE_STATE, p.state);
@@ -867,14 +833,7 @@ mod tests {
         let mut world = paragon_script::World::default();
         let mut door = None;
         for p in &area.placeables {
-            let Some(appearance) = install
-                // .utp/.utm: generic until DAOLib #258
-                .read(&format!("{}.utp", p.template))
-                .ok()
-                .and_then(|b| daolib_sys::Gff3::parse(&b).ok())
-                .and_then(|f| f.int("Appearance"))
-                .map(|a| a as i32)
-            else {
+            let Some(appearance) = crate::area::placeable_appearance(&install, &p.template) else {
                 continue;
             };
             let (_, _, z) = p.turn.to_euler(EulerRot::XYZ);

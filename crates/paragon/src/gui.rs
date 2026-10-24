@@ -30,7 +30,7 @@ use bevy::render::texture::GpuImage;
 use bevy::render::view::ViewTarget;
 use bevy::render::{ExtractSchedule, Render, RenderApp, RenderSystems};
 use bevy::window::PrimaryWindow;
-use daolib_sys::{Creature, Gff3, Item, ItemLoc, ItemText};
+use daolib_sys::{Creature, Item, ItemLoc, ItemText, Placeable, PlaceableLoc, Store};
 use paragon_gui::atlas::Atlases;
 use paragon_gui::gfx;
 use paragon_gui::layers::Layers;
@@ -792,7 +792,7 @@ fn creature_name(
                         .read(&format!("{}.utc", o.resref))
                         .ok()
                         .and_then(|b| Creature::parse(&b).ok())?;
-                    talks.string(g.name_strref()?)
+                    talks.text_of(|strings| g.name_text(strings))
                 })
                 .clone()
         })
@@ -811,7 +811,7 @@ fn refresh_tree(
     dialogue: Res<crate::dialogue::Dialogue>,
     held: Res<crate::dialogue::RepliesHeld>,
     cutscenes: Res<crate::cutscene::Cutscenes>,
-    mut item_names: Local<std::collections::HashMap<String, (Option<u32>, String, Option<u32>)>>,
+    mut item_names: Local<std::collections::HashMap<String, (Option<String>, String, Option<String>)>>,
     casts: Query<(&crate::scripting::ScriptObject, &crate::scripting::Casting)>,
     mut last_container: Local<Option<u32>>,
     time: Res<Time>,
@@ -888,17 +888,16 @@ fn refresh_tree(
         crate::gui_tree::ContainerView {
             id: c,
             tag: o.map_or_else(String::new, |o| o.tag.clone()),
-            // Its name: the scripts' (SetName), else its template's (.utp Name, a string reference).
+            // Its name: the scripts' (SetName), else its template's (.utp LocName, as the game shows it).
             name: o
                 .and_then(|o| {
                     o.strings.get("name").cloned().or_else(|| {
                         let g = install
                             .0
-                            // .utp/.utm: generic until DAOLib #258
                             .read(&format!("{}.utp", o.resref))
                             .ok()
-                            .and_then(|b| Gff3::parse(&b).ok())?;
-                        talks.string(g.strref("LocName")?)
+                            .and_then(|b| Placeable::parse(&b).ok())?;
+                        talks.text_of(|strings| g.loc_text(PlaceableLoc::LocName, strings))
                     })
                 })
                 .unwrap_or_default(),
@@ -967,11 +966,10 @@ fn refresh_tree(
                 o.strings.get("name").cloned().or_else(|| {
                     let g = install
                         .0
-                        // .utp/.utm: generic until DAOLib #258
                         .read(&format!("{}.utm", o.resref))
                         .ok()
-                        .and_then(|b| Gff3::parse(&b).ok())?;
-                    talks.string(g.strref("LocName")?)
+                        .and_then(|b| Store::parse(&b).ok())?;
+                    talks.text_of(|strings| g.name_text(strings))
                 })
             })
             .unwrap_or_default();
@@ -1302,12 +1300,12 @@ fn item_view(
     w: &paragon_script::World,
     install: &daolib_sys::Index,
     talks: &Talks,
-    cache: &mut std::collections::HashMap<String, (Option<u32>, String, Option<u32>)>,
+    cache: &mut std::collections::HashMap<String, (Option<String>, String, Option<String>)>,
     id: u32,
 ) -> Option<crate::gui_tree::ItemView> {
     let o = w.get(id)?;
     let data = o.item.as_ref()?;
-    let (name_ref, icon, description_ref) = cache
+    let (own_name, icon, description) = cache
         .entry(o.resref.clone())
         .or_insert_with(|| {
             let file = install
@@ -1315,19 +1313,24 @@ fn item_view(
                 .ok()
                 .and_then(|b| Item::parse(&b).ok());
             (
-                file.as_ref().and_then(|g| g.strref(ItemLoc::LocalizedName)),
+                file.as_ref()
+                    .and_then(|g| talks.text_of(|strings| g.loc_text(ItemLoc::LocalizedName, strings))),
                 file.as_ref()
                     .and_then(|g| g.text(ItemText::Icon))
                     .map(|i| i.trim_end_matches(".dds").to_owned())
                     .unwrap_or_default(),
-                file.as_ref().and_then(|g| g.strref(ItemLoc::Description)),
+                file.as_ref()
+                    .and_then(|g| talks.text_of(|strings| g.loc_text(ItemLoc::Description, strings))),
             )
         })
         .clone();
     let base = |column: &str| install.worksheet_cell(6, data.base_item, column).ok();
-    let name = name_ref
-        .or_else(|| base("NameStrRef").and_then(|c| c.number()).map(|n| n as u32))
-        .and_then(|r| talks.string(r))
+    let name = own_name
+        .or_else(|| {
+            base("NameStrRef")
+                .and_then(|c| c.number())
+                .and_then(|n| talks.string(n as u32))
+        })
         .unwrap_or_else(|| o.tag.clone());
     let icon = if icon.is_empty() {
         base("DefaultIcon")
@@ -1340,7 +1343,7 @@ fn item_view(
         id,
         tag: o.tag.clone(),
         name,
-        description: description_ref.and_then(|r| talks.string(r)).unwrap_or_default(),
+        description: description.unwrap_or_default(),
         slots: base("EquippableSlots").and_then(|c| c.number()).map_or(0, |n| n as i32),
         panel: base("StorePanel").and_then(|c| c.number()).map_or(0, |n| n as i32),
         material: data.material,
@@ -1369,11 +1372,11 @@ fn item_view(
 fn gone_item_view(
     install: &daolib_sys::Index,
     talks: &Talks,
-    cache: &mut std::collections::HashMap<String, (Option<u32>, String, Option<u32>)>,
+    cache: &mut std::collections::HashMap<String, (Option<String>, String, Option<String>)>,
     id: u32,
     copy: &paragon_script::QuickSlot,
 ) -> crate::gui_tree::ItemView {
-    let (name_ref, icon, _) = cache
+    let (own_name, icon, _) = cache
         .entry(copy.template.clone())
         .or_insert_with(|| {
             let file = install
@@ -1381,21 +1384,21 @@ fn gone_item_view(
                 .ok()
                 .and_then(|b| Item::parse(&b).ok());
             (
-                file.as_ref().and_then(|g| g.strref(ItemLoc::LocalizedName)),
+                file.as_ref()
+                    .and_then(|g| talks.text_of(|strings| g.loc_text(ItemLoc::LocalizedName, strings))),
                 file.as_ref()
                     .and_then(|g| g.text(ItemText::Icon))
                     .map(|i| i.trim_end_matches(".dds").to_owned())
                     .unwrap_or_default(),
-                file.as_ref().and_then(|g| g.strref(ItemLoc::Description)),
+                file.as_ref()
+                    .and_then(|g| talks.text_of(|strings| g.loc_text(ItemLoc::Description, strings))),
             )
         })
         .clone();
     crate::gui_tree::ItemView {
         id,
         tag: copy.tag.clone(),
-        name: name_ref
-            .and_then(|r| talks.string(r))
-            .unwrap_or_else(|| copy.tag.clone()),
+        name: own_name.unwrap_or_else(|| copy.tag.clone()),
         icon,
         stack: 0,
         ability: -1,
