@@ -71,7 +71,7 @@ use bevy::animation::transition::AnimationTransitions;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
-use daolib_sys::{ConversationLine, Cutscene, CutsceneAction, CutsceneActor, CutsceneCurve};
+use daolib_sys::{ConversationLine, Cutscene, CutsceneAction, CutsceneActor};
 
 /// An action is live this far past its interval (0x00B10B98).
 const NEAR: f32 = 1e-4;
@@ -1718,7 +1718,7 @@ fn drive_dof(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use daolib_sys::CurveVertex;
+    use daolib_sys::{CurveVertex, CutsceneCurve};
 
     /// The teardown (0x007E10A0; DAOLib dev/CUTSCENES.md, 172313c): a line cut's creature whose own place and
     /// facing still equal those at binding goes to its FinalPos on the stage; one a script moved during the cut
