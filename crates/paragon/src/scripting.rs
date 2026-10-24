@@ -346,13 +346,25 @@ pub fn finish_character(
         c.name.clone()
     };
     steps.push(event(49, vec![], vec![name]));
-    // CHARGEN_END: create mode, with the movie's exit point.
-    steps.push(event(59, vec![0, c.exit_point()], vec![]));
     let mut log = Vec::new();
     for step in steps {
         let kind = step.kind;
         log.extend(event_now(world, install, cache, talks, module, step).map_err(|e| format!("event {kind}: {e}"))?);
     }
+    log.extend(end_character(world, install, cache, talks, c.exit_point())?);
+    Ok(log)
+}
+
+/// Creation's end (`CharGenEnd`, 0x007FCA90): CHARGEN_END in create mode with the movie's exit point, and the hero joined to
+/// the party.
+pub fn end_character(
+    world: &mut ScriptWorld,
+    install: &daolib_sys::Index,
+    cache: &mut ScriptCache,
+    talks: Option<&crate::dialogue::Talks>,
+    exit: i32,
+) -> Result<Vec<String>, String> {
+    let log = chargen_event(world, install, cache, talks, 59, vec![0, exit], Vec::new())?;
     // Chargen's end joins the hero to the empty active party (0x0069DF10 -> SetFollowerState(hero,
     // ACTIVE) 0x0069E015): leader and selection.
     paragon_script::join_new_game(&mut world.0);

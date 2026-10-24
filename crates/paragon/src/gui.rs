@@ -963,89 +963,92 @@ fn refresh_tree(
     };
     let ids = paragon_script::members_in_order(w);
     let data = crate::scripting::InstallData::new(&install.0, Some(&talks));
-    tree.members = ids
-        .iter()
-        .filter_map(|&id| {
-            let o = w.get(id)?;
-            let mut attributes = std::collections::HashMap::new();
-            let mut bases = std::collections::HashMap::new();
-            // Every property the creature has, and the two bars (7 health, 8 mana or stamina).
-            let mut properties: Vec<i32> = o.properties.keys().map(|(p, _)| *p).collect();
-            properties.extend([7, 8]);
-            properties.sort_unstable();
-            properties.dedup();
-            // As the engine's producer fills each property's mirror (CCreatureStats 0x0071E300, DAOLib dev/GUI.md "A
-            // creature's Attributes.<id>.<field> tokens"): Total for every kind; an attribute's Base and Modifier; a
-            // depletable's Current and Modifier; a field it does not write reads 0.
-            for p in properties {
-                let value = |kind| paragon_script::property(w, id, p, kind);
-                let total = value(1);
-                let (current, base, modifier) = match paragon_script::property_kind(w, p) {
-                    1 => (0.0, value(2), value(4)),
-                    3 => (value(3), 0.0, value(4)),
-                    2 => (0.0, 0.0, 0.0),
-                    // The rows not read yet (no script has asked for a property): the getters' own answers.
-                    _ => (value(3), value(2), value(4)),
-                };
-                attributes.insert(p, (current, total));
-                bases.insert(p, (base, modifier));
-            }
-            let equipment = if screen_up {
-                o.equipped
-                    .iter()
-                    .filter_map(|(slot, item)| Some((*slot, item_view(w, &install.0, &talks, &mut item_names, *item)?)))
-                    .collect()
-            } else {
-                Default::default()
+    let mut view = |id: u32| -> Option<Member> {
+        let o = w.get(id)?;
+        let mut attributes = std::collections::HashMap::new();
+        let mut bases = std::collections::HashMap::new();
+        // Every property the creature has, and the two bars (7 health, 8 mana or stamina).
+        let mut properties: Vec<i32> = o.properties.keys().map(|(p, _)| *p).collect();
+        properties.extend([7, 8]);
+        properties.sort_unstable();
+        properties.dedup();
+        // As the engine's producer fills each property's mirror (CCreatureStats 0x0071E300, DAOLib dev/GUI.md "A
+        // creature's Attributes.<id>.<field> tokens"): Total for every kind; an attribute's Base and Modifier; a
+        // depletable's Current and Modifier; a field it does not write reads 0.
+        for p in properties {
+            let value = |kind| paragon_script::property(w, id, p, kind);
+            let total = value(1);
+            let (current, base, modifier) = match paragon_script::property_kind(w, p) {
+                1 => (0.0, value(2), value(4)),
+                3 => (value(3), 0.0, value(4)),
+                2 => (0.0, 0.0, 0.0),
+                // The rows not read yet (no script has asked for a property): the getters' own answers.
+                _ => (value(3), value(2), value(4)),
             };
-            let points: f32 = [34, 35, 36, 38]
+            attributes.insert(p, (current, total));
+            bases.insert(p, (base, modifier));
+        }
+        let equipment = if screen_up {
+            o.equipped
                 .iter()
-                .map(|p| paragon_script::property(w, id, *p, 1))
-                .sum();
-            Some(Member {
-                bases,
-                // The command under way, and the first that waits (`PendingAction`: the game's showed an ability ordered
-                // while the creature was knocked down; that it is the queue's first is inferred).
-                action: shown(o.current.as_ref()),
-                pending: shown(o.commands.front()),
-                race: o.state.get("race").copied().unwrap_or(0),
-                in_combat: false,
-                auto_level: o.state.get("auto_level").copied().unwrap_or(0) != 0,
-                can_level_up: points > 0.0,
-                equipment,
-                weapon_set: o.state.get("weapon_set").copied().unwrap_or(0),
-                abilities: o.abilities.clone(),
-                tactics: paragon_script::tactics_of(w, id),
-                quickbar_locked: w.interface.quickbars.get(&id).is_some_and(|b| b.locked),
-                id,
-                name: creature_name(o, &install.0, &talks, creature_names),
-                tag: o.tag.clone(),
-                portrait: portraits.0.get(&id).cloned(),
-                portrait_tint: *tints
-                    .entry(o.tag.clone())
-                    .or_insert_with_key(|tag| crate::gui_portrait::tint_of(&install.0, tag)),
-                attributes,
-                // `Stats.ClassHasMana`: the stats' attribute +0x6C, which CCCreatureStats::SetClassHasMana (0x0071A070)
-                // sets to cla_ (table 3) BUsesMana != 0 at the class's row whenever the class is set: the script crate's
-                // rule (CanUseAbility's mana or stamina), the class being property 27's base.
-                class_has_mana: paragon_script::uses_mana(Some(&data), paragon_script::property(w, id, 27, 2) as i32),
-                // `Stats.ClassName`: the class's name, cla_ (table 3) NameStrRef of the class (property 27, its total) in the
-                // talk table, set by CCCreatureStats's producer (0x0071E300) when the class changes (0x00719FC0).
-                class_name: class_names
-                    .entry(paragon_script::property(w, id, 27, 1) as i32)
-                    .or_insert_with_key(|class| {
-                        install
-                            .0
-                            .worksheet_cell(3, *class, "NameStrRef")
-                            .ok()
-                            .and_then(|c| c.number())
-                            .and_then(|n| talks.string(n as u32))
-                            .unwrap_or_default()
-                    })
-                    .clone(),
-            })
+                .filter_map(|(slot, item)| Some((*slot, item_view(w, &install.0, &talks, &mut item_names, *item)?)))
+                .collect()
+        } else {
+            Default::default()
+        };
+        let points: f32 = [34, 35, 36, 38]
+            .iter()
+            .map(|p| paragon_script::property(w, id, *p, 1))
+            .sum();
+        Some(Member {
+            bases,
+            // The command under way, and the first that waits (`PendingAction`: the game's showed an ability ordered
+            // while the creature was knocked down; that it is the queue's first is inferred).
+            action: shown(o.current.as_ref()),
+            pending: shown(o.commands.front()),
+            race: o.state.get("race").copied().unwrap_or(0),
+            in_combat: false,
+            auto_level: o.state.get("auto_level").copied().unwrap_or(0) != 0,
+            can_level_up: points > 0.0,
+            equipment,
+            weapon_set: o.state.get("weapon_set").copied().unwrap_or(0),
+            abilities: o.abilities.clone(),
+            tactics: paragon_script::tactics_of(w, id),
+            quickbar_locked: w.interface.quickbars.get(&id).is_some_and(|b| b.locked),
+            id,
+            name: creature_name(o, &install.0, &talks, creature_names),
+            tag: o.tag.clone(),
+            portrait: portraits.0.get(&id).cloned(),
+            portrait_tint: *tints
+                .entry(o.tag.clone())
+                .or_insert_with_key(|tag| crate::gui_portrait::tint_of(&install.0, tag)),
+            attributes,
+            // `Stats.ClassHasMana`: the stats' attribute +0x6C, which CCCreatureStats::SetClassHasMana (0x0071A070)
+            // sets to cla_ (table 3) BUsesMana != 0 at the class's row whenever the class is set: the script crate's
+            // rule (CanUseAbility's mana or stamina), the class being property 27's base.
+            class_has_mana: paragon_script::uses_mana(Some(&data), paragon_script::property(w, id, 27, 2) as i32),
+            // `Stats.ClassName`: the class's name, cla_ (table 3) NameStrRef of the class (property 27, its total) in the
+            // talk table, set by CCCreatureStats's producer (0x0071E300) when the class changes (0x00719FC0).
+            class_name: class_names
+                .entry(paragon_script::property(w, id, 27, 1) as i32)
+                .or_insert_with_key(|class| {
+                    install
+                        .0
+                        .worksheet_cell(3, *class, "NameStrRef")
+                        .ok()
+                        .and_then(|c| c.number())
+                        .and_then(|n| talks.string(n as u32))
+                        .unwrap_or_default()
+                })
+                .clone(),
         })
-        .collect();
+    };
+    tree.members = ids.iter().filter_map(|&id| view(id)).collect();
+    // The creature the creation screen works on, which StartCharGen publishes as `CharGenCreature` (0x0066B0E0, its +0x18
+    // under that token; DAOLib dev/CHARGEN.md, "The creature"): the hero, whom each of the screen's events changes at once.
+    // Its tokens are a creature's own, read live, so the pages read the points the scripts left (`Attributes.34`, `35`,
+    // `36`) and the attributes as each assignment changes them (AttributeAdjuster observes `Attributes.<n>.Total`).
+    tree.chargen_creature = if tree.front_end == 1 { view(w.hero()) } else { None };
     // The party's pool (+0x244), the tactics screen's per-follower targets and conditions, with their names.
     tree.pool = paragon_script::party_pool(w)
         .into_iter()
@@ -2378,9 +2381,6 @@ struct CharGenState {
     race: i32,
     class: i32,
     background: i32,
-    sound_set: String,
-    attributes: Vec<(i32, i32)>,
-    abilities: Vec<i32>,
     /// chargenmorphcfg.xml's lists (the appearance sliders' ranges), read once.
     morph_config: Option<daolib_sys::MorphConfig>,
     /// The head preset the sliders stand on: its place in the race and gender's `heads` (the Preset slider's value) and its
@@ -2555,6 +2555,34 @@ fn chargen_event(
     }
 }
 
+/// One of the creation screen's events that carries strings (the sound set, the name).
+fn chargen_strings_event(
+    world: &mut ScriptWorld,
+    install: &daolib_sys::Index,
+    cache: &mut crate::scripting::ScriptCache,
+    talks: &Talks,
+    kind: i32,
+    strings: Vec<String>,
+) {
+    if let Err(e) = crate::scripting::chargen_event(world, install, cache, Some(talks), kind, Vec::new(), strings) {
+        warn!("character creation: {e}");
+    }
+}
+
+/// Whether a creation screen's message raises an event that changes the hero (its choices, points and abilities).
+fn changes_hero(message: &str) -> bool {
+    matches!(
+        message.split_once(' ').map_or(message, |(name, _)| name),
+        "GUICharGen.CharGenStart"
+            | "GUICharGen.CharGenSelectGender"
+            | "GUICharGen.CharGenSelectRace"
+            | "GUICharGen.CharGenSelectClass"
+            | "GUICharGen.CharGenSelectBackground"
+            | "GUICharGen.CharGenAssignAttribute"
+            | "GUICharGen.CharGenAssignAbility"
+    )
+}
+
 /// The front end's and character creation's messages. True where it was one.
 fn chargen_message(
     message: &str,
@@ -2641,7 +2669,9 @@ fn chargen_message(
                 vec![chosen, 1],
             );
         }
-        "GUI.SetSoundSet" => state.sound_set = args.trim().to_owned(),
+        // The voice page's pick (the hero's set is the script's, from CharGenSelectAppearanceAndSoundSet's event below; what
+        // the engine does with this message itself, a preview, is not read).
+        "GUI.SetSoundSet" => {}
         // The page begun going forward (`CharGenStartAppearanceScene 1 <seeded>`): the head is reset (0x00739D20's
         // 0x0074BA60), so the sliders go back to the first preset's values. Coming back from a later page (0) keeps
         // them, as the movie's bHeadHasChanges does (inferred: whether 0x00739D20 tests its first argument before the
@@ -2650,25 +2680,62 @@ fn chargen_message(
             state.preset_at = 0;
             appearance_sliders(state, &mut tree, install, talks);
         }
+        // The screen's other events, each raised at once on the module with the hero as object 0, as the engine raises them
+        // (AIMaster::DeliverNow; DAOLib dev/CHARGEN.md, "The events"): sys_chargen applies each to the hero, whose tokens
+        // the pages read back (the attribute page shows `Attributes.<n>.Total` as the assignment changed it, the skills'
+        // and the talents' lists come from FindAbilityChains over what the hero has learned). `CharGenStart <creature>
+        // <mode>` (0x00736680): CHARGEN_START, int 0 the mode.
+        "GUICharGen.CharGenStart" => {
+            let mode = tokens.get(1).and_then(|t| t.parse::<i32>().ok()).unwrap_or(0);
+            drop(tree);
+            chargen_event(
+                world,
+                install,
+                cache,
+                talks,
+                crate::scripting::CHARGEN_START,
+                vec![mode],
+            );
+        }
+        // `CharGenAssignAttribute <creature> <attribute> <points>` (0x007FCD90): ASSIGN_ATTRIBUTES, one per change (the
+        // points negative for a refund).
         "GUICharGen.CharGenAssignAttribute" => {
             if let (Some(a), Some(n)) = (
                 tokens.get(1).and_then(|t| t.parse::<i32>().ok()),
                 tokens.get(2).and_then(|t| t.parse::<i32>().ok()),
             ) {
-                match state.attributes.iter_mut().find(|(p, _)| *p == a) {
-                    Some(entry) => entry.1 += n,
-                    None => state.attributes.push((a, n)),
-                }
+                drop(tree);
+                chargen_event(world, install, cache, talks, 50, vec![a, n]);
             }
         }
+        // `CharGenAssignAbility <creature> <ability> <specialization>` (0x007FCE60): ASSIGN_ABILITIES, the ability
+        // negative where it is taken back; int 1 is 0 for a skill, talent or spell.
         "GUICharGen.CharGenAssignAbility" => {
-            if let Some(a) = tokens.get(1).and_then(|t| t.parse::<i32>().ok()) {
-                if a < 0 {
-                    state.abilities.retain(|x| *x != -a);
-                } else if !state.abilities.contains(&a) {
-                    state.abilities.push(a);
-                }
+            if let (Some(a), Some(kind)) = (
+                tokens.get(1).and_then(|t| t.parse::<i32>().ok()),
+                tokens.get(2).and_then(|t| t.parse::<i32>().ok()),
+            ) {
+                drop(tree);
+                chargen_event(world, install, cache, talks, 51, vec![a, kind]);
             }
+        }
+        // `CharGenSelectAppearanceAndSoundSet <creature> 0 <sound set>` (0x00736E10): SELECT_SOUNDSET, string 0 the set.
+        "GUICharGen.CharGenSelectAppearanceAndSoundSet" => {
+            let set = tokens.get(2).map(|t| (*t).to_owned()).unwrap_or_default();
+            drop(tree);
+            chargen_strings_event(world, install, cache, talks, 48, vec![set]);
+        }
+        // `CharGenSelectName <creature>` (0x00736F00): SELECT_NAME, string 0 the name the screen keeps
+        // (`GUICharGen.TempCharName`, which the movie writes first), or "Hero" (0x00B1B250) where it is empty.
+        "GUICharGen.CharGenSelectName" => {
+            let name = tree
+                .written
+                .get("GUICharGen.TempCharName")
+                .filter(|n| !n.is_empty())
+                .cloned()
+                .unwrap_or_else(|| "Hero".to_owned());
+            drop(tree);
+            chargen_strings_event(world, install, cache, talks, 49, vec![name]);
         }
         // Creation's screen hidden (Quick Play's or Play's difficulty asked, CharGen.PromptDifficulty, or the review's Play):
         // the engine closes the movie, which is told so (`FinishSceneFromGame`, SceneManager.EndMovie), and the movie's
@@ -2681,25 +2748,14 @@ fn chargen_message(
         // `CharGenEnd <creature> 0 <exit point>` (CharGenEndMessage, 0x007FCA90): the end of creation, CHARGEN_END in
         // create mode with the movie's exit point (1 Quick Play, 2 every page).
         "GUICharGen.CharGenEnd" if tree.front_end == 1 => {
-            let name = tree.written.get("GUICharGen.TempCharName").cloned().unwrap_or_default();
-            let c = crate::scripting::Chargen {
-                race: state.race,
-                gender: state.gender,
-                class: state.class,
-                background: state.background,
-                sound_set: state.sound_set.clone(),
-                attributes: state.attributes.clone(),
-                abilities: state.abilities.clone(),
-                name,
-                exit: tokens.get(2).and_then(|t| t.parse::<i32>().ok()),
-            };
+            let exit = tokens.get(2).and_then(|t| t.parse::<i32>().ok()).unwrap_or(1);
             tree.front_end = 2;
             drop(tree);
-            // The choices were run as they were made.
-            match crate::scripting::finish_character(world, install, cache, Some(talks), &c) {
+            // Every choice was run as it was made: only the end is left.
+            match crate::scripting::end_character(world, install, cache, Some(talks), exit) {
                 Ok(_) => info!(
-                    "front end: the hero made (race {}, class {}, background {})",
-                    c.race, c.class, c.background
+                    "front end: the hero made (race {}, class {}, background {}, exit {exit})",
+                    state.race, state.class, state.background
                 ),
                 Err(e) => warn!("front end: {e}"),
             }
@@ -3396,6 +3452,17 @@ fn actions(
             &mut cache,
             &talks,
         ) {
+            // The pages read the hero's lists in the same call that asks for them (SkillsScene's list, and
+            // AlmightyContainer.LoadAbilityContainers, read `CharGenCreature.Stats.*Chains` straight after their
+            // FindAbilityChains), which the engine answers at once; Paragon takes the movie's messages a frame later, so the
+            // lists are made again as each of the screen's events changes the hero, ready before the page reads them.
+            if changes_hero(&message) && tree.0.lock().unwrap().front_end == 1 {
+                let hero = world.0.hero();
+                // FindAbilityChains' types (3 skills, 1 talents, 2 spells) in DISPLAYMODE_CHARGEN (1).
+                for kind in [3, 1, 2] {
+                    make_chains(&tree, &mut world, &install.0, &mut cache, &talks, hero, kind, 1);
+                }
+            }
             continue;
         }
         if let Some(args) = message.strip_prefix("GameModeController.PerformAbility ")

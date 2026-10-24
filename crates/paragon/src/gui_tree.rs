@@ -565,6 +565,8 @@ pub struct Tree {
     pub chargen_race: i32,
     pub chargen_class: i32,
     pub chargen_background: i32,
+    /// The creature being made, as `CharGenCreature` (the hero, read from the world while creation is up).
+    pub chargen_creature: Option<Member>,
     /// `GameModeController.CurrentGameMode`: the game's `GM_*` (0 explore, 4 conversation, 5 cutscene).
     pub game_mode: i32,
     /// The loading screen (loadscreen.rs): its scene is up, `GUILoading.LoadingText`, the area is ready (the movie plays its
@@ -795,6 +797,26 @@ impl Tree {
                 "Attributes.27.Total" => return Some(self.chargen_class.to_string()),
                 "Attributes.37.Total" => return Some(self.chargen_background.to_string()),
                 _ => {}
+            }
+            // The rest is the creature's own tokens, its ID the one every page's message carries (CharGen.as observes
+            // `CharGenCreature.ID` for CharGen.CreatureID; the game answers the hero's, 130 in a new game, read through
+            // Eluvian), so FindAbilityChains and the assignments name the hero. The ID is there before the hero's first
+            // reading (the movie's CharGen.StartScene observes it on its first frame).
+            if tail == "ID" {
+                return Some(self.hero.to_string());
+            }
+            if let Some(m) = &self.chargen_creature {
+                let parts: Vec<&str> = tail.split('.').collect();
+                return match parts.as_slice() {
+                    // The lists FindAbilityChains made for it, as the level-up's.
+                    [
+                        "Stats",
+                        list @ ("SkillChains" | "SpellChains" | "TalentChains"),
+                        n,
+                        rest @ ..,
+                    ] => self.chain(list, n.parse().ok()?)?.field(rest),
+                    rest => self.member_fields(m, false, rest),
+                };
             }
         }
         let parts: Vec<&str> = path.split('.').collect();
@@ -1471,7 +1493,11 @@ impl Tree {
 
     /// A member's path below `Party.Members.<i>`: nothing for no such member (so the interface hides it).
     fn member(&self, i: usize, rest: &[&str]) -> Option<String> {
-        let m = self.members.get(i)?;
+        self.member_fields(self.members.get(i)?, i == self.selected, rest)
+    }
+
+    /// A creature's path below its token; `selected` where it is the member whose quickbar `Stats.QuickSlots` gives.
+    fn member_fields(&self, m: &Member, selected: bool, rest: &[&str]) -> Option<String> {
         match rest {
             [] | ["ID"] => Some(m.id.to_string()),
             ["Name"] => Some(m.name.clone()),
@@ -1510,10 +1536,10 @@ impl Tree {
             // The member's own bar lock (its party data's +0, LockQuickslotBar's flag; 0x0071AB10 registers it).
             ["Stats", "QuickbarLocked"] => Some(u8::from(m.quickbar_locked).to_string()),
             ["Stats", "QuickSlots", n] => {
-                let s = self.slots.get(n.parse::<usize>().ok()?).filter(|_| i == self.selected);
+                let s = self.slots.get(n.parse::<usize>().ok()?).filter(|_| selected);
                 Some(s.map_or(0, |s| s.ability).to_string())
             }
-            ["Stats", "QuickSlots", n, tail @ ..] if i == self.selected => {
+            ["Stats", "QuickSlots", n, tail @ ..] if selected => {
                 let s = self.slots.get(n.parse::<usize>().ok()?)?;
                 self.slot(s, tail)
             }
@@ -1638,6 +1664,25 @@ mod tests {
         // A member that is not there answers nothing, so the interface hides it.
         assert_eq!(t.get("Party.Members.1"), None);
         assert_eq!(t.count("Party.Members"), 1);
+    }
+
+    #[test]
+    fn creation_reads_the_heros_points() {
+        // The pages skip themselves on points they cannot read (#224): AttributesScene reads `Attributes.34.Total`,
+        // SkillsScene 35, SpellsTalentsScene 36, and every message names `CharGenCreature.ID`.
+        let mut t = tree();
+        t.front_end = 1;
+        let mut hero = t.members[0].clone();
+        hero.attributes.insert(34, (0.0, 5.0));
+        hero.attributes.insert(1, (0.0, 15.0));
+        hero.bases.insert(1, (15.0, 0.0));
+        t.members.clear();
+        t.chargen_creature = Some(hero);
+        assert_eq!(t.get("CharGenCreature.ID").as_deref(), Some("4"));
+        assert_eq!(t.get("CharGenCreature.Attributes.34.Total").as_deref(), Some("5"));
+        assert_eq!(t.get("CharGenCreature.Attributes.35.Total").as_deref(), Some("0"));
+        assert_eq!(t.get("CharGenCreature.Attributes.1.Modifier").as_deref(), Some("0"));
+        assert_eq!(t.get("GUI.SelectedChar.Attributes.1.Total").as_deref(), Some("15"));
     }
 
     #[test]
