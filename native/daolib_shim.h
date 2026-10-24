@@ -815,6 +815,11 @@ extern "C"
     // takes its parts (`M2DA::M2DA(L"PRCSCR_")`, 0x006FBA00). Their names, ".gda" kept, each ended by a newline, written to
     // `out` up to `capacity` bytes; returns the bytes the whole list takes, -1 on an error.
     int64_t dl_prefix_files(const dl_index *index, const char *prefix, char *out, size_t capacity);
+    // The files of a type (`extension` with its dot: ".map"), each the copy the game takes, in the order the game lists
+    // them (core's Index::Listed: their sources' order, then by name; DAOLib dev/FILES.md), as the world map loads its
+    // .map files (`WorldMap::LoadMapResources` 0x00701990 through `ListNames` 0x004C56B0). Their names, each ended by a
+    // newline, written to `out` up to `capacity` bytes; returns the bytes the whole list takes, -1 on an error.
+    int64_t dl_listed_files(const dl_index *index, const char *extension, char *out, size_t capacity);
     int dl_worksheet_cell(const dl_index *index, int32_t worksheet, int32_t row, const char *column, double *number,
                           char *text, size_t capacity);
 

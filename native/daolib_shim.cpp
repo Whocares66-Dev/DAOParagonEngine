@@ -3074,6 +3074,22 @@ extern "C"
         });
     }
 
+    int64_t dl_listed_files(const dl_index *index, const char *extension, char *out, size_t capacity)
+    {
+        return Guard([&]() -> int64_t {
+            // Core's Index::Listed (DAOLib dev/FILES.md): every file of the type the game has a copy of, in the order
+            // the game lists them, as WorldMap::LoadMapResources (0x00701990) takes its .map files.
+            std::string type(extension);
+            std::ranges::transform(type, type.begin(), [](unsigned char c) { return std::tolower(c); });
+            std::string list;
+            for (const auto &f : index->index->Listed(type))
+                list += f.name + '\n';
+            if (out != nullptr && capacity > 0)
+                std::memcpy(out, list.data(), std::min(capacity, list.size()));
+            return static_cast<int64_t>(list.size());
+        });
+    }
+
     int dl_full_face_eyes(const char *eyes, char *out, size_t capacity)
     {
         return Guard([&]() -> int {

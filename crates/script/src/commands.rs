@@ -1262,8 +1262,11 @@ impl Functions<'_> {
             133 => {
                 // HandleEvent_String (0x006588E0, events.md): the event handed to OBJECT_SELF at
                 // once with sName as the script, or its own script where sName is empty; not
-                // through engineevents.gda. As any delivery (Functions::deliver): an event type it
-                // has switched off or no script runs nothing, and its listeners are told after.
+                // through engineevents.gda. By OBJECT_SELF's kind (Functions::hand_on): an area's or
+                // the module's script run alone (0x0067BFB0, 0x005FE840); another object's through
+                // Functions::deliver (0x006985F0), where an event type it has switched off or no
+                // script runs nothing, and its listeners are told after. A script not in the install
+                // runs nothing and the caller goes on (0x00658A77 returns 0; Functions::handle_event).
                 // The exe does not cut ".ncs" from sName: nothing in the handler strips an extension, so
                 // such a name loads as "x.ncs.ncs" and misses (NCS.md, "Where nothing strips, an extension
                 // fails"; how Resources::Find treats it is [I]); here it is cut, as for HandleEvent (a design
@@ -1276,7 +1279,7 @@ impl Functions<'_> {
                 } else {
                     name.to_string()
                 };
-                self.deliver(caller, e, &name)?;
+                self.hand_on(caller, e, &name)?;
             }
             // The running script: its name, and as a resource with its extension.
             145 => m.push(Value::String(m.script.clone().into())),

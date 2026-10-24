@@ -31,16 +31,14 @@ pub struct PinFile {
     pub terrain: i32,
 }
 
-/// The game's world maps, read once.
+/// The game's world maps, read once, in the order the game loads them: `WorldMap::LoadMapResources` (0x00701990) lists
+/// the `.map` files through `ListNames` (0x004C56B0) as `GdaStore::Load` lists its tables, by source (add-ins, then the
+/// core, then the offers) and then by name, each the copy the game takes, and keeps that order (DAOLib dev/FILES.md, the
+/// world map's line; core's `Index::Listed`). A pin's click carries its index on its map, so the order is the game's.
 pub fn map_files(install: &daolib_sys::Index) -> &'static [MapFile] {
     static MAPS: std::sync::OnceLock<Vec<MapFile>> = std::sync::OnceLock::new();
     MAPS.get_or_init(|| {
-        let mut names: Vec<String> = install
-            .names()
-            .filter(|n| n.to_ascii_lowercase().ends_with(".map"))
-            .collect();
-        names.sort();
-        names.dedup();
+        let names = install.listed_files(".map").unwrap_or_default();
         names
             .iter()
             .filter_map(|n| {
@@ -127,21 +125,58 @@ pub fn map_defs(install: &daolib_sys::Index) -> Vec<paragon_script::MapDef> {
 
 #[cfg(test)]
 mod tests {
+    /// The install, with the player's copies of the add-ins (PARAGON_ADDINS); none without them or the game.
+    fn install_with_addins() -> Option<daolib_sys::Index> {
+        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+        let copies = std::env::var_os("PARAGON_ADDINS").map(std::path::PathBuf::from)?;
+        if !game.join("bin_ship").exists() {
+            return None;
+        }
+        let documents = daolib_sys::documents_folder().map(|d| d.join("BioWare").join("Dragon Age"));
+        let cache = std::env::temp_dir().join("paragon-index");
+        Some(
+            daolib_sys::Index::build_with_copies(&game, documents.as_deref(), Some(&cache), Some(&copies))
+                .expect("index"),
+        )
+    }
+
+    /// #223: the maps in the game's order (DAOLib dev/FILES.md: by source, then by name), not by name alone: The Stone
+    /// Prisoner's `shl_honnleath_map.map`, an add-in's, gives its pins to the campaign's map before the offer
+    /// `kco_wide_open_world.map` does, though "kco" sorts first by name. A pin's click carries its index on the map.
+    #[test]
+    fn an_add_ins_pins_come_before_an_offers() {
+        let Some(install) = install_with_addins() else {
+            return;
+        };
+        let defs = super::map_defs(&install);
+        let at = |name: &str| defs.iter().position(|m| m.name == name);
+        let (Some(shale), Some(offer)) = (at("shl_honnleath_map.map"), at("kco_wide_open_world.map")) else {
+            eprintln!("an add-in's or an offer's map is not listed (not enabled here)");
+            return;
+        };
+        assert!(shale < offer, "the add-in's map listed first");
+        let pins = |i: usize| defs[i].pins.iter().map(|p| p.tag.clone()).collect::<Vec<_>>();
+        let (shale_pins, offer_pins) = (pins(shale), pins(offer));
+        let (parent_s, parent_o) = (defs[shale].parent.clone(), defs[offer].parent.clone());
+        assert_eq!(parent_s, parent_o, "both add their pins to one map");
+        let merged = paragon_script::merge_loaded_maps(defs);
+        let primary = merged
+            .iter()
+            .find(|m| m.name.strip_suffix(".map") == Some(parent_s.as_str()))
+            .expect("the primary map");
+        let index = |tag: &String| primary.pins.iter().position(|p| &p.tag == tag).expect("the pin merged");
+        let last_shale = shale_pins.iter().map(index).max().expect("Shale's pins");
+        let first_offer = offer_pins.iter().map(index).min().expect("the offer's pins");
+        assert!(last_shale < first_offer, "{last_shale} before {first_offer}");
+    }
+
     /// #223: with the player's copies of the add-ins (PARAGON_ADDINS), Warden's Keep's `gwb_wide_open_world.map` (parent
     /// `wide_open_world`) gives its pins to the campaign's world map, which the add-in's list script then sets.
     #[test]
     fn an_add_ins_pins_are_on_the_campaigns_world_map() {
-        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
-        let Some(copies) = std::env::var_os("PARAGON_ADDINS").map(std::path::PathBuf::from) else {
+        let Some(install) = install_with_addins() else {
             return;
         };
-        if !game.join("bin_ship").exists() {
-            return;
-        }
-        let documents = daolib_sys::documents_folder().map(|d| d.join("BioWare").join("Dragon Age"));
-        let cache = std::env::temp_dir().join("paragon-index");
-        let install = daolib_sys::Index::build_with_copies(&game, documents.as_deref(), Some(&cache), Some(&copies))
-            .expect("index");
         let defs = super::map_defs(&install);
         let Some(child) = defs.iter().find(|m| m.name == "gwb_wide_open_world.map") else {
             eprintln!("Warden's Keep's map is not listed (the add-in not enabled here)");

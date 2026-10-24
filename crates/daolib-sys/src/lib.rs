@@ -763,6 +763,8 @@ pub mod ffi {
         pub fn dl_effect_type_name(kind: i32) -> *const c_char;
         pub fn dl_table_rows(index: *const Index, table: *const c_char, ids: *mut i32, capacity: usize) -> i64;
         pub fn dl_prefix_files(index: *const Index, prefix: *const c_char, out: *mut c_char, capacity: usize) -> i64;
+        pub fn dl_listed_files(index: *const Index, extension: *const c_char, out: *mut c_char, capacity: usize)
+        -> i64;
         pub fn dl_worksheet_rows(index: *const Index, worksheet: i32, ids: *mut i32, capacity: usize) -> i64;
         pub fn dl_worksheet_columns(index: *const Index, worksheet: i32, hashes: *mut u32, capacity: usize) -> i64;
         pub fn dl_worksheet_cell_hashed(
@@ -2690,6 +2692,21 @@ impl Index {
         };
         let mut bytes = vec![0u8; size];
         unsafe { ffi::dl_prefix_files(self.0, c.as_ptr(), bytes.as_mut_ptr().cast(), bytes.len()) };
+        Ok(String::from_utf8_lossy(&bytes).lines().map(str::to_owned).collect())
+    }
+
+    /// The files of a type (`extension` with its dot, any case: ".map"), each the copy the game takes, in the order the
+    /// game lists them: by source (add-ins, then the core, then the offers), then by name in lower case (core's
+    /// `Index::Listed`, DAOLib dev/FILES.md). The order the world map loads its `.map` files in
+    /// (`WorldMap::LoadMapResources` 0x00701990, through `ListNames` 0x004C56B0).
+    pub fn listed_files(&self, extension: &str) -> Result<Vec<String>> {
+        let c = c_text(extension)?;
+        let size = unsafe { ffi::dl_listed_files(self.0, c.as_ptr(), std::ptr::null_mut(), 0) };
+        let Ok(size) = usize::try_from(size) else {
+            return Err(last_error());
+        };
+        let mut bytes = vec![0u8; size];
+        unsafe { ffi::dl_listed_files(self.0, c.as_ptr(), bytes.as_mut_ptr().cast(), bytes.len()) };
         Ok(String::from_utf8_lossy(&bytes).lines().map(str::to_owned).collect())
     }
 

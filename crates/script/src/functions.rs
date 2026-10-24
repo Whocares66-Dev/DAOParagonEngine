@@ -43,6 +43,15 @@ impl<'a> Functions<'a> {
     /// An event's handle, kept in the world.
     /// Runs a script on an event at once, for `caller` (HandleEvent, HandleEvent_String): the
     /// script by its name, with or without its extension; empty runs nothing.
+    ///
+    /// A script the install does not have runs nothing and the caller goes on (#232: Denerim's
+    /// `denar_core` hands its events to `zz_denar_core`, which ships nowhere). The exe's delivery
+    /// 0x006985F0 calls `CVirtualMachine::RunScript` (0x00A31E70) and does not read its result:
+    /// its loader 0x00A2DC10 finds no `<name>.ncs` (`Resources::Find` 0x004D5BA0), RunScript runs
+    /// nothing, and the delivery goes on to its listeners; HANDLEEVENT (0x006586D0) and
+    /// HandleEvent_String (0x006588E0) then return 0 (`XOR EAX,EAX` at 0x006588BF and 0x00658A77), so the calling
+    /// script carries on. The loader's miss writes nothing a player sees (the strings it formats
+    /// are dropped); the line logged here is Paragon's, for the logs.
     pub(crate) fn handle_event(&mut self, caller: u32, e: EventData, name: &str) -> Result<(), String> {
         if name.is_empty() {
             return Ok(());
@@ -52,9 +61,11 @@ impl<'a> Functions<'a> {
             .as_deref_mut()
             .ok_or("HandleEvent with no scripts to run")?;
         let stem = script_stem(name);
-        let script = scripts
-            .load(stem)
-            .ok_or_else(|| format!("HandleEvent: no script {name}"))?;
+        let Some(script) = scripts.load(stem) else {
+            self.log
+                .push(format!("no script {stem} for event {} of {caller}", e.kind));
+            return Ok(());
+        };
         let mut inner = Functions {
             world: &mut *self.world,
             log: Vec::new(),
@@ -100,6 +111,19 @@ impl<'a> Functions<'a> {
             }
         }
         ran.and(heard)
+    }
+
+    /// The event HandleEvent (0x006586D0) and HandleEvent_String (0x006588E0) hand to OBJECT_SELF
+    /// at once, by its kind: an area's goes to 0x0067BFB0 and the module's to 0x005FE840, which set
+    /// the current event, run the script (`CVirtualMachine::RunScript` 0x00A31E70, its result not
+    /// read) and free the event, with no gate, no target set and no listeners; any other object's
+    /// to 0x006985F0 (`deliver`). Nothing for an object not there.
+    pub(crate) fn hand_on(&mut self, object: u32, e: EventData, name: &str) -> Result<(), String> {
+        match self.world.get(object).map(|o| o.kind) {
+            None => Ok(()),
+            Some(ObjectType::Area | ObjectType::Module) => self.handle_event(object, e, name),
+            Some(_) => self.deliver(object, e, name),
+        }
     }
 
     pub(crate) fn event_value(&mut self, event: EventData) -> Value {
@@ -571,10 +595,23 @@ impl Host for Functions<'_> {
                 m.push(v);
             }
             121 => {
-                // The script is a `resource` (R"rules_core.ncs"); empty runs nothing.
+                // HandleEvent (0x006586D0, DAOLib dev/script_commands/events.md and NCS.md): the
+                // script is a resource (R"rules_core.ncs"), cut at its first '.'; an empty one takes
+                // OBJECT_SELF's own script. The event is handed at once as HandleEvent_String hands
+                // it (hand_on: an area's and the module's script run alone; another object's through
+                // 0x006985F0, the gate, the target set to self where it is none, the script, then the
+                // listeners), not through engineevents.gda. A script not in the install runs nothing
+                // and the caller goes on (handle_event).
                 let e = self.pop_event(m)?;
                 let name = m.pop_string()?;
-                self.handle_event(m.caller, e, &name)?;
+                let caller = m.caller;
+                let stem = name.split_once('.').map_or(&*name, |(stem, _)| stem);
+                let name = if stem.is_empty() {
+                    self.world.get(caller).map(|o| o.script.clone()).unwrap_or_default()
+                } else {
+                    stem.to_owned()
+                };
+                self.hand_on(caller, e, &name)?;
             }
             128 => {
                 let seconds = m.pop_float()?;
@@ -1253,6 +1290,90 @@ mod tests {
 
     fn table(names: &[&str]) -> Table {
         Table(names.iter().map(|&n| (n.to_owned(), Arc::new(printer(n)))).collect())
+    }
+
+    /// `HandleEvent(Event(1001), R"<name>")` (121), then a print of "after": the script run with
+    /// OBJECT_SELF `caller`, and what it printed.
+    fn handle_then_print(world: &mut World, scripts: &mut Table, caller: u32, name: &str) -> Vec<String> {
+        let script = Script::assemble(
+            "denar_core",
+            vec![
+                Op::Const(Value::Resource(Arc::from(name))),
+                Op::Const(Value::Int(1001)),
+                Op::Action { command: 106, args: 1 },
+                Op::Action { command: 121, args: 2 },
+                Op::Const(Value::Int(0)),
+                s("after"),
+                Op::Action { command: 2, args: 2 },
+                Op::Retn,
+            ],
+        );
+        let mut machine = Machine::default();
+        machine.caller = caller;
+        let mut functions = Functions::new(world);
+        functions.scripts = Some(scripts);
+        machine.run(&Arc::new(script), &mut functions).unwrap();
+        functions.log
+    }
+
+    /// #232: Denerim's area script hands its events to `zz_denar_core`, which no source has. The
+    /// exe's HandleEvent (0x006586D0) runs nothing then, the area's 0x0067BFB0 not reading
+    /// RunScript's result, and returns 0, so the area's script goes on.
+    #[test]
+    fn handle_event_with_a_missing_script_goes_on() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "den200ar", "den200ar", world.module(), [0.0; 3]);
+        world.get_mut(area).unwrap().script = "denar_core".into();
+        let mut scripts = table(&[]);
+        let log = handle_then_print(&mut world, &mut scripts, area, "zz_denar_core.ncs");
+        assert_eq!(
+            log,
+            [
+                format!("no script zz_denar_core for event 1001 of {area}"),
+                "after".to_owned()
+            ]
+        );
+    }
+
+    /// For a creature the event goes through 0x006985F0, which ignores RunScript's result too and
+    /// tells the creature's listeners after it; an area's (0x0067BFB0) tells none. An empty name
+    /// takes OBJECT_SELF's own script.
+    #[test]
+    fn handle_event_delivers_by_the_kind_of_object() {
+        let mut world = World::default();
+        let creature = world.add(ObjectType::Creature, "c", "c", world.module(), [0.0; 3]);
+        let listener = world.add(ObjectType::Creature, "l", "l", world.module(), [0.0; 3]);
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        world.get_mut(creature).unwrap().script = "c_core".into();
+        world.get_mut(listener).unwrap().script = "l_core".into();
+        world.get_mut(area).unwrap().script = "a_core".into();
+        world.listen(creature, listener, 1001);
+        world.listen(area, listener, 1001);
+        let mut scripts = table(&["c_core", "l_core", "a_core"]);
+        let heard = format!("{}l_core", crate::events::LISTENER);
+        let log = handle_then_print(&mut world, &mut scripts, creature, "zz_missing");
+        assert_eq!(
+            log,
+            [
+                format!("no script zz_missing for event 1001 of {creature}"),
+                heard.clone(),
+                format!("{creature:x}"),
+                "after".to_owned()
+            ]
+        );
+        let log = handle_then_print(&mut world, &mut scripts, creature, "");
+        assert_eq!(
+            log,
+            [
+                "1001c_core".to_owned(),
+                format!("{creature:x}"),
+                heard,
+                format!("{creature:x}"),
+                "after".to_owned()
+            ]
+        );
+        let log = handle_then_print(&mut world, &mut scripts, area, "");
+        assert_eq!(log, ["1001a_core".to_owned(), format!("{area:x}"), "after".to_owned()]);
     }
 
     /// engineevents.gda: rules_core for APPLY_EFFECT (33), as the shipped table has it.
