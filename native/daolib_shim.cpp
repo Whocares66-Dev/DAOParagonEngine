@@ -743,6 +743,8 @@ struct dl_template
     int kind = 0;
     std::optional<core::templates::utc::Creature> creature;
     std::optional<core::templates::uti::Item> item;
+    std::optional<core::templates::utp::Placeable> placeable;
+    std::optional<core::templates::utm::Store> store;
     std::optional<core::templates::utc::AppearanceData> look;
 
     mutable std::once_flag made;
@@ -755,6 +757,13 @@ struct dl_template
     mutable std::vector<core::templates::utc::SkillListEntry> skills;
     mutable std::vector<core::templates::uti::PropertiesListEntry> properties;
     mutable std::vector<core::templates::uti::VarTableEntry> itemVars;
+    mutable std::vector<core::templates::utp::ItemListEntry> placeableItems;
+    mutable std::vector<core::templates::utp::VarTableEntry> placeableVars;
+    // A store's panels' items, the panels' in their order.
+    mutable std::vector<core::templates::utm::StoreListEntryItemListEntry> stock;
+    mutable std::vector<core::templates::utm::WillNotBuyEntry> willNotBuy;
+    mutable std::vector<core::templates::utm::WillOnlyBuyEntry> willOnlyBuy;
+    mutable std::vector<core::templates::utm::VarTableEntry> storeVars;
 
     void Make() const
     {
@@ -774,6 +783,20 @@ struct dl_template
             {
                 properties = item->PropertiesList();
                 itemVars = item->VarTable();
+            }
+            if (placeable)
+            {
+                placeableItems = placeable->ItemList();
+                placeableVars = placeable->VarTable();
+            }
+            if (store)
+            {
+                for (const auto &panel : store->StoreList())
+                    for (auto &entry : panel.ItemList())
+                        stock.push_back(std::move(entry));
+                willNotBuy = store->WillNotBuy();
+                willOnlyBuy = store->WillOnlyBuy();
+                storeVars = store->VarTable();
             }
         });
     }
@@ -3005,13 +3028,21 @@ extern "C"
             {
                 out->item = core::templates::uti::Item::Of(*out->file);
             }
+            else if (kind == DL_TEMPLATE_UTP)
+            {
+                out->placeable = core::templates::utp::Placeable::Of(*out->file);
+            }
+            else if (kind == DL_TEMPLATE_UTM)
+            {
+                out->store = core::templates::utm::Store::Of(*out->file);
+            }
             else
             {
                 out->creature = core::templates::utc::Creature::Of(*out->file);
                 if (out->creature)
                     out->look = out->creature->Appearance_Data();
             }
-            if (!out->creature && !out->item)
+            if (!out->creature && !out->item && !out->placeable && !out->store)
             {
                 Fail("a GFF3 file with no top struct");
                 return nullptr;
@@ -3088,6 +3119,38 @@ extern "C"
                 default: break;
                 }
             }
+            if (const auto &p = t->placeable)
+            {
+                switch (field)
+                {
+                case DL_UTP_GROUP_ID: return put(p->GroupId());
+                case DL_UTP_TEAM_ID: return put(p->TeamId());
+                case DL_UTP_RANK: return put(p->Rank());
+                case DL_UTP_TREASURE_CATEGORY: return put(p->TreasureCategory());
+                case DL_UTP_PLOT: return put(p->Plot());
+                case DL_UTP_HEALTH: return put(p->Health());
+                case DL_UTP_MAX_HEALTH: return put(p->MaxHealth());
+                case DL_UTP_APPEARANCE: return put(p->Appearance());
+                case DL_UTP_AUTO_REMOVE_KEY: return put(p->AutoRemoveKey());
+                case DL_UTP_KEY_REQUIRED: return put(p->KeyRequired());
+                case DL_UTP_PICK_LOCK: return put(p->PickLock());
+                case DL_UTP_LOCKED: return put(p->Locked());
+                case DL_UTP_USEABLE: return put(p->Useable());
+                case DL_UTP_HAS_INVENTORY: return put(p->HasInventory());
+                case DL_UTP_IS_BODY_BAG: return put(p->IsBodyBag());
+                case DL_UTP_TYPE: return put(p->Type());
+                default: break;
+                }
+            }
+            if (const auto &m = t->store)
+            {
+                switch (field)
+                {
+                case DL_UTM_MARK_UP: return put(m->MarkUp());
+                case DL_UTM_MARK_DOWN: return put(m->MarkDown());
+                default: break;
+                }
+            }
             return 0;
         });
     }
@@ -3139,6 +3202,26 @@ extern "C"
                 default: break;
                 }
             }
+            if (const auto &p = t->placeable)
+            {
+                switch (field)
+                {
+                case DL_UTP_TAG: return PutText(p->Tag(), out, capacity);
+                case DL_UTP_EVENT_SCRIPT: return PutText(p->EventScript(), out, capacity);
+                case DL_UTP_CONVERSATION: return PutText(p->Conversation(), out, capacity);
+                case DL_UTP_KEY_NAME: return PutText(p->KeyName(), out, capacity);
+                default: break;
+                }
+            }
+            if (const auto &m = t->store)
+            {
+                switch (field)
+                {
+                case DL_UTM_TAG: return PutText(m->Tag(), out, capacity);
+                case DL_UTM_EVENT_SCRIPT: return PutText(m->EventScript(), out, capacity);
+                default: break;
+                }
+            }
             if (capacity)
                 out[0] = '\0';
             return 0;
@@ -3155,10 +3238,50 @@ extern "C"
                 loc = t->item->LocalizedName();
             else if (t->item && field == DL_UTI_DESCRIPTION)
                 loc = t->item->Description();
+            else if (t->placeable && field == DL_UTP_LOC_NAME)
+                loc = t->placeable->LocName();
+            else if (t->placeable && field == DL_UTP_DESCRIPTION)
+                loc = t->placeable->Description();
+            else if (t->store && field == DL_UTM_LOC_NAME)
+                loc = t->store->LocName();
             if (!loc)
                 return 0;
             *out = loc->strref;
             return 1;
+        });
+    }
+
+    int dl_template_loc_text(const dl_template *t, uint32_t field, const dl_strings *strings, char *out,
+                             size_t capacity)
+    {
+        return Guard([&]() -> int {
+            std::optional<core::gff3::LocString> loc;
+            if (t->creature && field == DL_UTC_LOC_NAME)
+                loc = t->creature->LocName();
+            else if (t->item && field == DL_UTI_LOCALIZED_NAME)
+                loc = t->item->LocalizedName();
+            else if (t->item && field == DL_UTI_DESCRIPTION)
+                loc = t->item->Description();
+            else if (t->placeable && field == DL_UTP_LOC_NAME)
+                loc = t->placeable->LocName();
+            else if (t->placeable && field == DL_UTP_DESCRIPTION)
+                loc = t->placeable->Description();
+            else if (t->store && field == DL_UTM_LOC_NAME)
+                loc = t->store->LocName();
+            if (!loc || !strings || !strings->strings)
+            {
+                if (capacity)
+                    out[0] = '\0';
+                return -1;
+            }
+            const std::string text = Utf8(core::install::TextOf(*loc, *strings->strings));
+            if (capacity)
+            {
+                const auto n = std::min(text.size(), capacity - 1);
+                std::memcpy(out, text.data(), n);
+                out[n] = '\0';
+            }
+            return static_cast<int>(text.size());
         });
     }
 
@@ -3177,6 +3300,12 @@ extern "C"
             case DL_UTC_SKILL_LIST: return static_cast<uint32_t>(t->skills.size());
             case DL_UTI_PROPERTIES_LIST: return static_cast<uint32_t>(t->properties.size());
             case DL_UTI_VAR_TABLE: return static_cast<uint32_t>(t->itemVars.size());
+            case DL_UTP_ITEM_LIST: return static_cast<uint32_t>(t->placeableItems.size());
+            case DL_UTP_VAR_TABLE: return static_cast<uint32_t>(t->placeableVars.size());
+            case DL_UTM_STOCK: return static_cast<uint32_t>(t->stock.size());
+            case DL_UTM_WILL_NOT_BUY: return static_cast<uint32_t>(t->willNotBuy.size());
+            case DL_UTM_WILL_ONLY_BUY: return static_cast<uint32_t>(t->willOnlyBuy.size());
+            case DL_UTM_VAR_TABLE: return static_cast<uint32_t>(t->storeVars.size());
             default: return 0;
             }
         });
@@ -3241,6 +3370,45 @@ extern "C"
                     default: break;
                     }
                 break;
+            case DL_UTP_VAR_TABLE:
+                if (const auto *e = of(t->placeableVars))
+                    switch (field)
+                    {
+                    case DL_ENTRY_VAR_TYPE: return put(e->Type());
+                    case DL_ENTRY_VAR_INT: return put(e->Value());
+                    default: break;
+                    }
+                break;
+            case DL_UTM_VAR_TABLE:
+                if (const auto *e = of(t->storeVars))
+                    switch (field)
+                    {
+                    case DL_ENTRY_VAR_TYPE: return put(e->Type());
+                    case DL_ENTRY_VAR_INT: return put(e->Value());
+                    default: break;
+                    }
+                break;
+            case DL_UTP_ITEM_LIST:
+                if (const auto *e = of(t->placeableItems); e && field == DL_ENTRY_STACK_SIZE)
+                    return put(e->StackSize());
+                break;
+            case DL_UTM_STOCK:
+                if (const auto *e = of(t->stock))
+                    switch (field)
+                    {
+                    case DL_ENTRY_STACK_SIZE: return put(e->StackSize());
+                    case DL_ENTRY_INFINITE: return put(e->Infinite());
+                    default: break;
+                    }
+                break;
+            case DL_UTM_WILL_NOT_BUY:
+                if (const auto *e = of(t->willNotBuy); e && field == DL_ENTRY_BASE_ITEM)
+                    return put(e->BaseItem());
+                break;
+            case DL_UTM_WILL_ONLY_BUY:
+                if (const auto *e = of(t->willOnlyBuy); e && field == DL_ENTRY_BASE_ITEM)
+                    return put(e->BaseItem());
+                break;
             case DL_UTC_TALENT_LIST:
                 if (const auto *e = of(t->talents); e && field == DL_ENTRY_TALENT_NUMBER)
                     return put(e->TalentNumber());
@@ -3293,6 +3461,15 @@ extern "C"
                 }
                 return 0;
             };
+            if (list == DL_UTP_ITEM_LIST && field == DL_ENTRY_TEMPLATE_RES_REF)
+                return at < t->placeableItems.size() ? PutText(t->placeableItems[at].TemplateResRef(), out, capacity)
+                                                     : 0;
+            if (list == DL_UTM_STOCK && field == DL_ENTRY_INVENTORY_RES)
+                return at < t->stock.size() ? PutText(t->stock[at].InventoryRes(), out, capacity) : 0;
+            if (list == DL_UTP_VAR_TABLE && at < t->placeableVars.size())
+                return var(t->placeableVars[at], t->placeableVars[at].Name());
+            if (list == DL_UTM_VAR_TABLE && at < t->storeVars.size())
+                return var(t->storeVars[at], t->storeVars[at].Name());
             if (list == DL_UTC_VAR_TABLE && at < t->creatureVars.size())
                 return var(t->creatureVars[at], t->creatureVars[at].Name());
             if (list == DL_UTI_VAR_TABLE && at < t->itemVars.size())
@@ -3312,6 +3489,10 @@ extern "C"
                 e = &t->creatureVars[at];
             else if (list == DL_UTI_VAR_TABLE && at < t->itemVars.size())
                 e = &t->itemVars[at];
+            else if (list == DL_UTP_VAR_TABLE && at < t->placeableVars.size())
+                e = &t->placeableVars[at];
+            else if (list == DL_UTM_VAR_TABLE && at < t->storeVars.size())
+                e = &t->storeVars[at];
             if (!e)
                 return 0;
             if (const auto f = e->Struct().Get<float>("Value"))
@@ -3339,6 +3520,7 @@ extern "C"
             case DL_UTC_PART_LIST: return id(t->parts);
             case DL_UTC_EQUIP_ITEM_LIST: return id(t->equipped);
             case DL_UTC_ITEM_LIST: return id(t->carried);
+            case DL_UTP_ITEM_LIST: return id(t->placeableItems);
             default: return 0;
             }
         });

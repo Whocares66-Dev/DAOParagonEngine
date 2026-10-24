@@ -836,6 +836,8 @@ extern "C"
     {
         DL_TEMPLATE_UTC = 0,
         DL_TEMPLATE_UTI = 1,
+        DL_TEMPLATE_UTP = 2,
+        DL_TEMPLATE_UTM = 3,
     };
     // Whole-number fields: .utc 1..14 its top struct's, 20..28 its Appearance Data's; .uti 101..110.
     enum
@@ -873,6 +875,26 @@ extern "C"
         DL_UTI_HERALDRY,
         DL_UTI_ABILITY_ID,
         DL_UTI_CRAFTING_RECIPE_ID,
+        // .utp 201..: a placeable's (templates::utp::Placeable)
+        DL_UTP_GROUP_ID = 201,
+        DL_UTP_TEAM_ID,
+        DL_UTP_RANK,
+        DL_UTP_TREASURE_CATEGORY,
+        DL_UTP_PLOT,
+        DL_UTP_HEALTH,
+        DL_UTP_MAX_HEALTH,
+        DL_UTP_APPEARANCE, // a row of placeable_types.gda
+        DL_UTP_AUTO_REMOVE_KEY,
+        DL_UTP_KEY_REQUIRED,
+        DL_UTP_PICK_LOCK,
+        DL_UTP_LOCKED,
+        DL_UTP_USEABLE,
+        DL_UTP_HAS_INVENTORY,
+        DL_UTP_IS_BODY_BAG,
+        DL_UTP_TYPE,
+        // .utm 301..: a store's (templates::utm::Store)
+        DL_UTM_MARK_UP = 301,
+        DL_UTM_MARK_DOWN,
     };
     // Text and resource-name fields.
     enum
@@ -886,6 +908,12 @@ extern "C"
         DL_UTI_TAG = 101,
         DL_UTI_ICON,
         DL_UTI_SCRIPT,
+        DL_UTP_TAG = 201,
+        DL_UTP_EVENT_SCRIPT,
+        DL_UTP_CONVERSATION,
+        DL_UTP_KEY_NAME,
+        DL_UTM_TAG = 301,
+        DL_UTM_EVENT_SCRIPT,
     };
     // Localised strings (their string references).
     enum
@@ -893,6 +921,9 @@ extern "C"
         DL_UTC_LOC_NAME = 1,
         DL_UTI_LOCALIZED_NAME = 101,
         DL_UTI_DESCRIPTION,
+        DL_UTP_LOC_NAME = 201,
+        DL_UTP_DESCRIPTION,
+        DL_UTM_LOC_NAME = 301,
     };
     // Lists.
     enum
@@ -906,6 +937,12 @@ extern "C"
         DL_UTC_SKILL_LIST,
         DL_UTI_PROPERTIES_LIST = 101,
         DL_UTI_VAR_TABLE,
+        DL_UTP_ITEM_LIST = 201, // the entry's struct ID is its slot
+        DL_UTP_VAR_TABLE,
+        DL_UTM_STOCK = 301, // the items of all its StoreList panels, the panels' in their order
+        DL_UTM_WILL_NOT_BUY,
+        DL_UTM_WILL_ONLY_BUY,
+        DL_UTM_VAR_TABLE,
     };
     // A list entry's whole-number fields, text fields and floats.
     enum
@@ -922,23 +959,31 @@ extern "C"
         DL_ENTRY_SKILL_ID,
         DL_ENTRY_PROPERTY_ID,
         DL_ENTRY_PROPERTY_POWER,
+        DL_ENTRY_INFINITE, // a store's stock entry's
+        DL_ENTRY_BASE_ITEM, // a WillNotBuy or WillOnlyBuy entry's
     };
     enum
     {
         DL_ENTRY_TEMPLATE_RES_REF = 1,
         DL_ENTRY_VAR_NAME,
         DL_ENTRY_VAR_TEXT, // a variable's Value as text (types 3 and 12): the schema types it int, the file holds it by Type
+        DL_ENTRY_INVENTORY_RES, // a store's stock entry's
     };
     enum
     {
         DL_ENTRY_VAR_FLOAT = 1, // a variable's Value as float (type 2)
     };
-    // Null where the bytes are no GFF3 file; `kind` is DL_TEMPLATE_UTC or DL_TEMPLATE_UTI.
+    // Null where the bytes are no GFF3 file; `kind` is DL_TEMPLATE_UTC, _UTI, _UTP or _UTM.
     dl_template *dl_template_parse(const uint8_t *data, size_t len, int kind);
     void dl_template_free(dl_template *t);
     int dl_template_int(const dl_template *t, uint32_t field, int64_t *out);
     int dl_template_text(const dl_template *t, uint32_t field, char *out, size_t capacity);
     int dl_template_strref(const dl_template *t, uint32_t field, uint32_t *out);
+    // A localised string field's text as the game shows it (core's install::TextOf: the field's own text, the first
+    // whatever its language, else its string reference's text from `strings`, else empty). Returns the text's length
+    // in bytes (0 for empty; written up to capacity - 1 and ended), -1 where the template has no such field.
+    int dl_template_loc_text(const dl_template *t, uint32_t field, const dl_strings *strings, char *out,
+                             size_t capacity);
     uint32_t dl_template_count(const dl_template *t, uint32_t list);
     int dl_template_entry_int(const dl_template *t, uint32_t list, uint32_t at, uint32_t field, int64_t *out);
     int dl_template_entry_text(const dl_template *t, uint32_t list, uint32_t at, uint32_t field, char *out,

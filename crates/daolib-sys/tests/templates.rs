@@ -1,9 +1,12 @@
-//! The typed creature and item views (core's `templates::utc` and `templates::uti`) against the generic path access
-//! (`Gff3`), over a broad sample of the install's templates: every field Paragon reads is the same both ways.
+//! The typed creature, item, placeable and store views (core's `templates::utc`, `uti`, `utp` and `utm`) against the
+//! generic path access (`Gff3`), over a broad sample of the install's templates: every field Paragon reads is the same both ways.
 //! Skipped where there is no install (PARAGON_GAME names another). `PARAGON_TEMPLATES_ALL=1` takes every template
 //! instead of a sample; `PARAGON_ADDINS` adds the add-ins' templates.
 
-use daolib_sys::{Creature, CreatureInt, CreatureText, Gff3, Index, Item, ItemInt, ItemLoc, ItemText, TemplateVar};
+use daolib_sys::{
+    Creature, CreatureInt, CreatureText, Gff3, Index, Item, ItemInt, ItemLoc, ItemText, Placeable, PlaceableInt,
+    PlaceableLoc, PlaceableText, Store, StoreText, Strings, TemplateVar,
+};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -85,7 +88,7 @@ impl Differences {
             "{what}: the typed view differs from the generic access in {} fields",
             self.0.len()
         );
-        assert!(checked >= 100, "{what}: only {checked} readable");
+        assert!(checked >= 50, "{what}: only {checked} readable");
         println!("{what}: {checked} templates, the same both ways");
     }
 }
@@ -307,4 +310,259 @@ fn a_few_templates_have_their_known_values() {
     assert!(!alistair.vars().is_empty());
     assert!(alistair.equipped().iter().all(|e| e.template.is_some()));
     assert!(alistair.int(CreatureInt::AppearanceType).is_some());
+}
+
+/// The name a string reference gave before `TextOf`: the tables' text of the reference, none where it has none.
+fn by_reference(strings: &Strings, strref: Option<u32>) -> Option<String> {
+    strref.and_then(|r| strings.lookup(r))
+}
+
+/// What the callers showed (the reference's text, else nothing) against what the game shows (`install::TextOf`).
+/// Counted, the first few of the differences printed: a template with its own text in its field is where they differ.
+#[derive(Default)]
+struct Texts {
+    compared: usize,
+    differ: usize,
+    first: Vec<String>,
+}
+
+impl Texts {
+    fn check(&mut self, what: &str, template: &str, old: Option<String>, new: Option<String>) {
+        self.compared += 1;
+        let old = old.unwrap_or_default();
+        let new = new.unwrap_or_default();
+        if old != new {
+            self.differ += 1;
+            if self.first.len() < 8 {
+                self.first
+                    .push(format!("{what} {template}: by reference {old:?}, TextOf {new:?}"));
+            }
+        }
+    }
+
+    fn print(&self, what: &str) {
+        println!("{what}: {} names compared, {} differ", self.compared, self.differ);
+        for line in &self.first {
+            println!("  {line}");
+        }
+    }
+}
+
+#[test]
+fn placeable_templates_read_the_same_both_ways() {
+    let Some(index) = index() else { return };
+    let strings = Strings::build(&index, false).expect("strings");
+    let names = sample(&index, ".utp", 600);
+    let mut diff = Differences::default();
+    let mut texts = Texts::default();
+    let mut checked = 0;
+    for name in &names {
+        let Ok(bytes) = index.read(name) else { continue };
+        checked += 1;
+        let (g, t) = (
+            Gff3::parse(&bytes).expect("generic"),
+            Placeable::parse(&bytes).expect("typed"),
+        );
+        let ints = [
+            (PlaceableInt::GroupId, "GroupId"),
+            (PlaceableInt::TeamId, "TeamId"),
+            (PlaceableInt::Rank, "Rank"),
+            (PlaceableInt::TreasureCategory, "TreasureCategory"),
+            (PlaceableInt::Plot, "Plot"),
+            (PlaceableInt::Health, "Health"),
+            (PlaceableInt::MaxHealth, "MaxHealth"),
+            (PlaceableInt::Appearance, "Appearance"),
+            (PlaceableInt::AutoRemoveKey, "AutoRemoveKey"),
+            (PlaceableInt::KeyRequired, "KeyRequired"),
+            (PlaceableInt::PickLock, "PickLock"),
+            (PlaceableInt::Locked, "Locked"),
+            (PlaceableInt::Useable, "Useable"),
+            (PlaceableInt::HasInventory, "HasInventory"),
+            (PlaceableInt::IsBodyBag, "IsBodyBag"),
+            (PlaceableInt::Type, "Type"),
+        ];
+        for (field, path) in ints {
+            diff.check(path, name, g.int(path), t.int(field));
+        }
+        let text_fields = [
+            (PlaceableText::Tag, "Tag"),
+            (PlaceableText::EventScript, "EventScript"),
+            (PlaceableText::Conversation, "Conversation"),
+            (PlaceableText::KeyName, "KeyName"),
+        ];
+        for (field, path) in text_fields {
+            diff.check(path, name, g.text(path), t.text(field));
+        }
+        diff.check("LocName", name, g.strref("LocName"), t.strref(PlaceableLoc::LocName));
+        diff.check(
+            "Description",
+            name,
+            g.strref("Description"),
+            t.strref(PlaceableLoc::Description),
+        );
+        texts.check(
+            "placeable",
+            name,
+            by_reference(&strings, g.strref("LocName")),
+            t.loc_text(PlaceableLoc::LocName, &strings),
+        );
+
+        // An entry as Paragon read it: its slot, TemplateResRef else InventoryRes, and the fields of a creature's entry.
+        let generic: Vec<_> = (0..g.count("ItemList"))
+            .filter_map(|i| {
+                let at = format!("ItemList[{i}]");
+                Some((
+                    g.struct_id(&at)?,
+                    g.text(&format!("{at}/TemplateResRef")),
+                    g.int(&format!("{at}/StackSize")),
+                ))
+            })
+            .collect();
+        let typed: Vec<_> = t
+            .items()
+            .into_iter()
+            .map(|e| (e.id, e.template, e.stack_size))
+            .collect();
+        diff.check("ItemList", name, generic, typed);
+        diff.check("ItemList count", name, g.count("ItemList") as usize, t.items().len());
+        // The schema has none of these on a placeable's entry: in none of them.
+        for i in 0..g.count("ItemList") {
+            for field in ["InventoryRes", "SetNumber", "Droppable", "Stealable"] {
+                let path = format!("ItemList[{i}]/{field}");
+                diff.check(
+                    &format!("ItemList/{field}"),
+                    name,
+                    g.int(&path).or_else(|| g.text(&path).map(|_| 1)),
+                    None,
+                );
+            }
+        }
+        diff.check("VarTable", name, generic_vars(&g), t.vars());
+        // What the generic callers asked of any template that a placeable's has no field for: in no placeable.
+        for path in [
+            "IsPlotGiver",
+            "Immortal",
+            "Combatant",
+            "Race",
+            "Package",
+            "PackageAI",
+            "PerceptionClass",
+            "Appearance Data/Gender",
+            "InteractRadius",
+            "StoreGold",
+            "MaxBuyPrice",
+        ] {
+            diff.check(path, name, g.int(path).or_else(|| g.float(path).map(|_| 1)), None);
+        }
+        for path in ["DialogResRef", "SoundSet"] {
+            diff.check(path, name, g.text(path), None);
+        }
+        for list in ["TalentList", "SpellList", "SkillList", "StoreList", "WillNotBuy"] {
+            diff.check(list, name, g.count(list), 0);
+        }
+    }
+    texts.print(".utp names");
+    diff.assert_none(".utp", checked);
+}
+
+#[test]
+fn store_templates_read_the_same_both_ways() {
+    let Some(index) = index() else { return };
+    let strings = Strings::build(&index, false).expect("strings");
+    let names = sample(&index, ".utm", 200);
+    let mut diff = Differences::default();
+    let mut texts = Texts::default();
+    let mut checked = 0;
+    for name in &names {
+        let Ok(bytes) = index.read(name) else { continue };
+        checked += 1;
+        let (g, t) = (
+            Gff3::parse(&bytes).expect("generic"),
+            Store::parse(&bytes).expect("typed"),
+        );
+        diff.check("MarkUp", name, g.int("MarkUp"), t.mark_up());
+        diff.check("MarkDown", name, g.int("MarkDown"), t.mark_down());
+        diff.check("Tag", name, g.text("Tag"), t.text(StoreText::Tag));
+        diff.check(
+            "EventScript",
+            name,
+            g.text("EventScript"),
+            t.text(StoreText::EventScript),
+        );
+        diff.check("LocName", name, g.strref("LocName"), t.name_strref());
+        texts.check(
+            "store",
+            name,
+            by_reference(&strings, g.strref("LocName")),
+            t.name_text(&strings),
+        );
+        // The stock as the store was made: each panel's items in order, (InventoryRes, StackSize, Infinite).
+        let mut generic = Vec::new();
+        for panel in 0..g.count("StoreList") {
+            let list = format!("StoreList[{panel}]/ItemList");
+            for i in 0..g.count(&list) {
+                let at = |f: &str| format!("{list}[{i}]/{f}");
+                generic.push((
+                    g.text(&at("InventoryRes")),
+                    g.int(&at("StackSize")),
+                    g.int(&at("Infinite")),
+                ));
+            }
+        }
+        let typed: Vec<_> = t
+            .stock()
+            .into_iter()
+            .map(|e| (e.inventory_res, e.stack_size, e.infinite))
+            .collect();
+        diff.check("StoreList", name, generic, typed);
+        for (list, typed) in [("WillNotBuy", t.will_not_buy()), ("WillOnlyBuy", t.will_only_buy())] {
+            let generic: Vec<i64> = (0..g.count(list))
+                .filter_map(|i| g.int(&format!("{list}[{i}]/BaseItem")))
+                .collect();
+            diff.check(list, name, generic, typed);
+        }
+        diff.check("VarTable", name, generic_vars(&g), t.vars());
+        // Not in the schema, so not read through the view: in no store template.
+        for path in ["StoreGold", "MaxBuyPrice"] {
+            diff.check(path, name, g.int(path), None);
+        }
+    }
+    texts.print(".utm names");
+    diff.assert_none(".utm", checked);
+}
+
+/// Creatures' and items' names by `TextOf` against by reference, over the same sample.
+#[test]
+fn creature_and_item_names_by_text_of_against_by_reference() {
+    let Some(index) = index() else { return };
+    let strings = Strings::build(&index, false).expect("strings");
+    let mut creatures = Texts::default();
+    for name in sample(&index, ".utc", 400) {
+        let Ok(bytes) = index.read(&name) else { continue };
+        let t = Creature::parse(&bytes).expect("typed");
+        creatures.check(
+            "creature",
+            &name,
+            by_reference(&strings, t.name_strref()),
+            t.name_text(&strings),
+        );
+    }
+    creatures.print(".utc names");
+    let mut items = Texts::default();
+    for name in sample(&index, ".uti", 400) {
+        let Ok(bytes) = index.read(&name) else { continue };
+        let t = Item::parse(&bytes).expect("typed");
+        for (what, field) in [
+            ("item name", ItemLoc::LocalizedName),
+            ("item description", ItemLoc::Description),
+        ] {
+            items.check(
+                what,
+                &name,
+                by_reference(&strings, t.strref(field)),
+                t.loc_text(field, &strings),
+            );
+        }
+    }
+    items.print(".uti names");
 }

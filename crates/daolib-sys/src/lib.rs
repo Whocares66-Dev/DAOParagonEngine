@@ -769,6 +769,13 @@ pub mod ffi {
         pub fn dl_template_int(t: *const Template, field: u32, out: *mut i64) -> i32;
         pub fn dl_template_text(t: *const Template, field: u32, out: *mut c_char, capacity: usize) -> i32;
         pub fn dl_template_strref(t: *const Template, field: u32, out: *mut u32) -> i32;
+        pub fn dl_template_loc_text(
+            t: *const Template,
+            field: u32,
+            strings: *const Strings,
+            out: *mut c_char,
+            capacity: usize,
+        ) -> i32;
         pub fn dl_template_count(t: *const Template, list: u32) -> u32;
         pub fn dl_template_entry_int(t: *const Template, list: u32, at: u32, field: u32, out: *mut i64) -> i32;
         pub fn dl_template_entry_text(
@@ -1269,6 +1276,8 @@ handle!(Gff4, ffi::Gff4, ffi::dl_gff4_free);
 handle!(Gff3, ffi::Gff3, ffi::dl_gff3_free);
 handle!(Creature, ffi::Template, ffi::dl_template_free);
 handle!(Item, ffi::Template, ffi::dl_template_free);
+handle!(Placeable, ffi::Template, ffi::dl_template_free);
+handle!(Store, ffi::Template, ffi::dl_template_free);
 
 /// The player's Documents folder as the game finds it (the known folder, following a redirection such as
 /// OneDrive's); none where Windows gives none.
@@ -4311,6 +4320,68 @@ pub enum ItemLoc {
     Description,
 }
 
+/// A placeable template's whole-number fields (core's `templates::utp::Placeable`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub enum PlaceableInt {
+    GroupId = 201,
+    TeamId,
+    Rank,
+    TreasureCategory,
+    Plot,
+    Health,
+    MaxHealth,
+    /// A row of placeable_types.gda.
+    Appearance,
+    AutoRemoveKey,
+    KeyRequired,
+    PickLock,
+    Locked,
+    Useable,
+    HasInventory,
+    IsBodyBag,
+    Type,
+}
+
+/// A placeable template's text and resource-name fields.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub enum PlaceableText {
+    Tag = 201,
+    EventScript,
+    Conversation,
+    KeyName,
+}
+
+/// A placeable template's localised strings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub enum PlaceableLoc {
+    LocName = 201,
+    Description,
+}
+
+/// A store template's text fields.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub enum StoreText {
+    Tag = 301,
+    EventScript,
+}
+
+const UTP_ITEM_LIST: u32 = 201;
+const UTP_VAR_TABLE: u32 = 202;
+const UTM_STOCK: u32 = 301;
+const UTM_WILL_NOT_BUY: u32 = 302;
+const UTM_WILL_ONLY_BUY: u32 = 303;
+const UTM_VAR_TABLE: u32 = 304;
+const UTM_MARK_UP: u32 = 301;
+const UTM_MARK_DOWN: u32 = 302;
+const UTM_LOC_NAME: u32 = 301;
+const ENTRY_INFINITE: u32 = 13;
+const ENTRY_BASE_ITEM: u32 = 14;
+const ENTRY_INVENTORY_RES: u32 = 4;
+
 const UTC_PART_LIST: u32 = 1;
 const UTC_EQUIP_ITEM_LIST: u32 = 2;
 const UTC_ITEM_LIST: u32 = 3;
@@ -4418,6 +4489,36 @@ fn template_vars(raw: *const ffi::Template, list: u32) -> Vec<(String, TemplateV
         .collect()
 }
 
+/// A localised string field's text as the game shows it (core's `install::TextOf`): the field's own text, else its
+/// string reference's from the tables, else "". None where the template has no such field.
+fn template_loc_text(raw: *const ffi::Template, field: u32, strings: &Strings) -> Option<String> {
+    let mut buffer = vec![0 as c_char; 256];
+    loop {
+        let n = unsafe { ffi::dl_template_loc_text(raw, field, strings.0, buffer.as_mut_ptr(), buffer.len()) };
+        let n = usize::try_from(n).ok()?;
+        if n < buffer.len() {
+            return Some(text(buffer.as_ptr()));
+        }
+        buffer = vec![0 as c_char; n + 1];
+    }
+}
+
+/// The entries of a template's list of items: a creature's or a placeable's.
+fn item_entries(raw: *const ffi::Template, list: u32) -> Vec<ItemEntry> {
+    (0..template_count(raw, list))
+        .filter_map(|i| {
+            Some(ItemEntry {
+                id: entry_id(raw, list, i)?,
+                template: entry_text(raw, list, i, ENTRY_TEMPLATE_RES_REF),
+                stack_size: entry_int(raw, list, i, ENTRY_STACK_SIZE),
+                set_number: entry_int(raw, list, i, ENTRY_SET_NUMBER),
+                droppable: entry_int(raw, list, i, ENTRY_DROPPABLE),
+                stealable: entry_int(raw, list, i, ENTRY_STEALABLE),
+            })
+        })
+        .collect()
+}
+
 fn template_parse(bytes: &[u8], kind: i32) -> Result<*mut ffi::Template> {
     let _phase = profile::phase("core template parse");
     let raw = unsafe { ffi::dl_template_parse(bytes.as_ptr(), bytes.len(), kind) };
@@ -4456,19 +4557,14 @@ impl Creature {
             .collect()
     }
 
+    /// Its LocName's text as the game shows it (`install::TextOf`): its own, else its string reference's from the
+    /// tables, else "".
+    pub fn name_text(&self, strings: &Strings) -> Option<String> {
+        template_loc_text(self.0, 1, strings)
+    }
+
     fn items_of(&self, list: u32) -> Vec<ItemEntry> {
-        (0..template_count(self.0, list))
-            .filter_map(|i| {
-                Some(ItemEntry {
-                    id: entry_id(self.0, list, i)?,
-                    template: entry_text(self.0, list, i, ENTRY_TEMPLATE_RES_REF),
-                    stack_size: entry_int(self.0, list, i, ENTRY_STACK_SIZE),
-                    set_number: entry_int(self.0, list, i, ENTRY_SET_NUMBER),
-                    droppable: entry_int(self.0, list, i, ENTRY_DROPPABLE),
-                    stealable: entry_int(self.0, list, i, ENTRY_STEALABLE),
-                })
-            })
-            .collect()
+        item_entries(self.0, list)
     }
 
     /// Its Equip_ItemList.
@@ -4520,6 +4616,11 @@ impl Item {
         template_strref(self.0, field as u32)
     }
 
+    /// A localised string's text as the game shows it (`install::TextOf`).
+    pub fn loc_text(&self, field: ItemLoc, strings: &Strings) -> Option<String> {
+        template_loc_text(self.0, field as u32, strings)
+    }
+
     /// Its PropertiesList: each entry's PropertyID and PropertyPower.
     pub fn properties(&self) -> Vec<(Option<i64>, Option<i64>)> {
         (0..template_count(self.0, UTI_PROPERTIES_LIST))
@@ -4535,6 +4636,109 @@ impl Item {
     /// Its VarTable's variables.
     pub fn vars(&self) -> Vec<(String, TemplateVar)> {
         template_vars(self.0, UTI_VAR_TABLE)
+    }
+}
+
+/// A placeable template (`.utp`) through core's typed view (`templates::utp::Placeable`): a field the file lacks, or
+/// holds as another type than the schema's, is none.
+impl Placeable {
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
+        template_parse(bytes, 2).map(Self)
+    }
+
+    pub fn int(&self, field: PlaceableInt) -> Option<i64> {
+        template_int(self.0, field as u32)
+    }
+
+    pub fn text(&self, field: PlaceableText) -> Option<String> {
+        template_text(self.0, field as u32)
+    }
+
+    /// A localised string's string reference (none where it has none: 0xFFFFFFFF).
+    pub fn strref(&self, field: PlaceableLoc) -> Option<u32> {
+        template_strref(self.0, field as u32)
+    }
+
+    /// A localised string's text as the game shows it (`install::TextOf`).
+    pub fn loc_text(&self, field: PlaceableLoc, strings: &Strings) -> Option<String> {
+        template_loc_text(self.0, field as u32, strings)
+    }
+
+    /// Its ItemList: each entry's struct ID (its slot), TemplateResRef and StackSize.
+    pub fn items(&self) -> Vec<ItemEntry> {
+        item_entries(self.0, UTP_ITEM_LIST)
+    }
+
+    /// Its VarTable's variables.
+    pub fn vars(&self) -> Vec<(String, TemplateVar)> {
+        template_vars(self.0, UTP_VAR_TABLE)
+    }
+}
+
+/// An item a store stocks: its StoreList panels' ItemList entries, the panels' in their order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoreItem {
+    pub inventory_res: Option<String>,
+    pub stack_size: Option<i64>,
+    pub infinite: Option<i64>,
+}
+
+/// A store template (`.utm`) through core's typed view (`templates::utm::Store`).
+impl Store {
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
+        template_parse(bytes, 3).map(Self)
+    }
+
+    pub fn text(&self, field: StoreText) -> Option<String> {
+        template_text(self.0, field as u32)
+    }
+
+    pub fn mark_up(&self) -> Option<i64> {
+        template_int(self.0, UTM_MARK_UP)
+    }
+
+    pub fn mark_down(&self) -> Option<i64> {
+        template_int(self.0, UTM_MARK_DOWN)
+    }
+
+    /// Its LocName's string reference (none where it has none: 0xFFFFFFFF).
+    pub fn name_strref(&self) -> Option<u32> {
+        template_strref(self.0, UTM_LOC_NAME)
+    }
+
+    /// Its LocName's text as the game shows it (`install::TextOf`).
+    pub fn name_text(&self, strings: &Strings) -> Option<String> {
+        template_loc_text(self.0, UTM_LOC_NAME, strings)
+    }
+
+    /// The items of its StoreList's panels.
+    pub fn stock(&self) -> Vec<StoreItem> {
+        (0..template_count(self.0, UTM_STOCK))
+            .map(|i| StoreItem {
+                inventory_res: entry_text(self.0, UTM_STOCK, i, ENTRY_INVENTORY_RES),
+                stack_size: entry_int(self.0, UTM_STOCK, i, ENTRY_STACK_SIZE),
+                infinite: entry_int(self.0, UTM_STOCK, i, ENTRY_INFINITE),
+            })
+            .collect()
+    }
+
+    /// The BaseItem of each WillNotBuy entry that has one.
+    pub fn will_not_buy(&self) -> Vec<i64> {
+        (0..template_count(self.0, UTM_WILL_NOT_BUY))
+            .filter_map(|i| entry_int(self.0, UTM_WILL_NOT_BUY, i, ENTRY_BASE_ITEM))
+            .collect()
+    }
+
+    /// The BaseItem of each WillOnlyBuy entry that has one.
+    pub fn will_only_buy(&self) -> Vec<i64> {
+        (0..template_count(self.0, UTM_WILL_ONLY_BUY))
+            .filter_map(|i| entry_int(self.0, UTM_WILL_ONLY_BUY, i, ENTRY_BASE_ITEM))
+            .collect()
+    }
+
+    /// Its VarTable's variables.
+    pub fn vars(&self) -> Vec<(String, TemplateVar)> {
+        template_vars(self.0, UTM_VAR_TABLE)
     }
 }
 
