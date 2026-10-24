@@ -47,6 +47,16 @@
 // (g_vLightParams[4]) is 0 in the game's draws (elgara-agent's capture on the character-creation stage,
 // 2026-10-19); only the probe lights it.
 //
+// Cloth.mat's Default and Blend semantics (variant 9), Cloth1.vsh with Cloth1.psh (DAOElgaraShaders out-asm,
+// cloth1.vsh.fxo and cloth1.psh.fxo through fxc /dumpbin, read 2026-10-24): a level's banners, flags and tent cloth.
+// Cloth1.vsh is Char1.vsh's ambient, rim falloff and fog (the same lines) with the vertex's normal handed on as
+// TEXCOORD1; Cloth1.psh is Ch1.psh (variant 5) with the normal map's lines out and `nrm` of that normal in their place
+// (as Ch2), the lights, highlight, probe reflection, tint divide and fog the same lines, and a heraldry map
+// (smpHeraldry, s6, bound in the noise slot; Cloth.mat's default Default_Black) read at the UV times (1, 2), under the
+// colour: the colour lerped to it by its alpha (`lrp r5, r2.w, r4, r2`: the tinted colour where it is 1, the map's rgb
+// where 0) and the highlight's colour scaled by that alpha. The remote material's block is not in it. DAMshOpqe2S.sta
+// (Default) and DAMshNorm2S.sta (Blend: source alpha, one less it; alpha the diffuse's times the opacity) cull nothing.
+//
 // Not yet: the effects'
 // light in [9]/[11] (g_bShaderControlBooleans[0]), gore (smpGore, nothing below its threshold),
 // the remote material decal (g_bShaderControlBooleans[4]), the depth for depth of field (oC1).
@@ -436,13 +446,13 @@ fn hair2(in: VertexOutput) -> vec4<f32> {
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
-    if (material.variant.x > 7.5) {
+    if (material.variant.x > 7.5 && material.variant.x < 8.5) {
         return hair2(in);
     }
     if (material.variant.x > 5.5 && material.variant.x < 6.5) {
         return eye(in);
     }
-    if (material.variant.x > 6.5) {
+    if (material.variant.x > 6.5 && material.variant.x < 7.5) {
         return eyelash(in);
     }
     if (material.variant.x > 2.5 && material.variant.x < 3.5) {
@@ -492,7 +502,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // Ch2 (ch2armtnt.psh.asm line 69, `nrm r1.xyz, v2`): the vertex's normal. Face2 (face2.psh.asm: `dp3 r2.w, v2, r5`)
     // takes it as it was interpolated.
     let lower = select(geometric, in.world_normal, face);
-    let n = select(normalize(nz * geometric + nx * t + ny * b), lower, material.family.x > 0.5);
+    let cloth = material.variant.x > 8.5;
+    let n = select(normalize(nz * geometric + nx * t + ny * b), lower, material.family.x > 0.5 || cloth);
 
     let mask = textureSample(specular_texture, specular_sampler, in.uv);
     let exponent = mask.a * 255.0 + 1.0;
@@ -551,7 +562,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let tinted_highlight = tm[3].rgb * s.r + tm[5].rgb * s.g + tm[7].rgb * s.b;
         highlight_of = mix(mask.rgb, tinted_highlight, s.r + s.g + s.b);
     } else if (material.variant.x > 4.5) {
-        // Ch1 (LerpedTint; ch1.psh.asm lines 219-232): the mask's alpha is a fourth tint like the others (C8, C9),
+        // Ch1 (LerpedTint, and Cloth1.psh's, the same lines; ch1.psh.asm lines 219-232): the mask's alpha is a fourth tint like the others (C8, C9),
         // its colour put in the texture's place by the four channels' sum rather than multiplying it as
         // Ch1ArmTnt's skin does: the helmets' and weapons' metal (DAOLib dev/CHARACTERS.md, "Skin on a body part").
         let tm = material.tint_mask;
@@ -562,6 +573,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let s = tint * tm[1];                                   // r5
         let tinted_highlight = tm[3].rgb * s.r + tm[5].rgb * s.g + tm[7].rgb * s.b + tm[9].rgb * s.a;
         highlight_of = mix(mask.rgb, tinted_highlight, s.r + s.g + s.b + s.a);
+        if (cloth) {
+            // Cloth1.psh: the heraldry map (s6) at the UV times (1, 2) under the colour, its alpha scaling the highlight.
+            let heraldry = textureSample(noise_texture, noise_sampler, in.uv * vec2<f32>(1.0, 2.0));
+            colour_of = mix(heraldry.rgb, colour_of, heraldry.a);
+            highlight_of = highlight_of * heraldry.a;
+        }
     }
 
     // The room probe's cube, by the reflection of the eye about the normal in the level's axes (z

@@ -245,6 +245,13 @@ impl MaterialObject {
         self.textures.get(slot).map(String::as_str)
     }
 
+    /// Whether the character shader draws it blended by the diffuse's alpha: a Ch1Alph or Ch2Alph pixel shader, or
+    /// Cloth1.psh under DAMshNorm2S.sta (Cloth.mat's Blend semantic; its Default's DAMshOpqe2S.sta is opaque).
+    fn character_blends(&self) -> bool {
+        crate::material::character_blends(&self.pixel_shader)
+            || (self.pixel_shader == "cloth1.psh" && self.state.starts_with("damshnorm"))
+    }
+
     /// The ported static shader drawing it, if its pixel shader is one: Static1.psh and its
     /// alpha, punch-through and black variants, so far.
     fn static_variant(&self) -> Option<StaticVariant> {
@@ -1017,7 +1024,24 @@ impl Loader<'_> {
         } else {
             defaults.black.clone()
         };
-        let params = self.character_params(object, lighting);
+        let mut params = self.character_params(object, lighting);
+        // Cloth.mat (Cloth1.psh): the heraldry map (smpHeraldry, Default_Black) in the noise slot, which only hair reads;
+        // the tint array as the object gives it, else the definition's default (the opacities 0, the colours 1).
+        let mut noise = self.defaults.black.clone();
+        if params.variant.x == f32::from(crate::material::CLOTH_VARIANT) {
+            if let Some(name) = object.texture("mml_theraldrymap")
+                && let Some(map) = self.image(name, false)
+            {
+                noise = map;
+            }
+            let given = object.parameters.get("mml_vtintmaskcolours").and_then(|v| {
+                let values: Vec<f32> = v.split_whitespace().filter_map(|n| n.parse().ok()).collect();
+                (values.len() >= 40).then(|| std::array::from_fn(|i| Vec4::from_slice(&values[i * 4..])))
+            });
+            if let Some(tint) = given {
+                params.tint_mask = tint;
+            }
+        }
         let reflection = self.probe_cube(lighting);
         let face = crate::material::FaceMaps::none(self.defaults);
         self.characters.add(crate::material::DaoCharacter {
@@ -1026,7 +1050,7 @@ impl Loader<'_> {
             tint_mask,
             normal_map,
             specular_mask,
-            noise: self.defaults.black.clone(),
+            noise,
             reflection,
             emissive,
             emotions_mask0: face.mask0,
@@ -1035,7 +1059,7 @@ impl Loader<'_> {
             age_normal: face.age_normal,
             brow_stubble: face.brow_stubble,
             brow_stubble_normal: face.brow_stubble_normal,
-            alpha_mode: if crate::material::character_blends(&object.pixel_shader) {
+            alpha_mode: if object.character_blends() {
                 AlphaMode::Blend
             } else {
                 AlphaMode::Opaque
@@ -1189,11 +1213,7 @@ impl Loader<'_> {
         }
         params.variant.x = f32::from(crate::material::character_variant(&object.pixel_shader).unwrap_or(0));
         params.variant.w = f32::from(u8::from(crate::material::character_emissive(&object.pixel_shader)));
-        params.variant.z = if crate::material::character_blends(&object.pixel_shader) {
-            1.0
-        } else {
-            0.0
-        };
+        params.variant.z = if object.character_blends() { 1.0 } else { 0.0 };
         params.family.x = f32::from(u8::from(crate::material::character_ch2(&object.pixel_shader)));
         if let Some((direction, colour)) = self.look.sun_char {
             params.sun_direction = bevy_space(direction).normalize_or_zero().extend(1.0);

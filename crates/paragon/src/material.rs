@@ -1012,7 +1012,8 @@ pub struct DaoCharacterKey {
 impl From<&DaoCharacter> for DaoCharacterKey {
     fn from(material: &DaoCharacter) -> Self {
         Self {
-            two_sided: material.params.variant.x == f32::from(EYELASH_VARIANT),
+            two_sided: material.params.variant.x == f32::from(EYELASH_VARIANT)
+                || material.params.variant.x == f32::from(CLOTH_VARIANT),
         }
     }
 }
@@ -1024,6 +1025,12 @@ pub const EYELASH_VARIANT: u8 = 7;
 /// [`DaoCharacterParams::variant`]'s x for HairAlpha.mat's LOD2 and LOD3 semantics (Hair2.vsh with Hair2.psh,
 /// Character.sta: opaque), a head's lower hair (model_lod.rs).
 pub const HAIR2_VARIANT: u8 = 8;
+
+/// [`DaoCharacterParams::variant`]'s x for Cloth.mat's Cloth1.psh with Cloth1.vsh (DAOElgaraShaders out-asm cloth1.vsh.fxo
+/// and cloth1.psh.fxo, fxc /dumpbin, read 2026-10-24), on a level's banners, flags and tent cloth: Ch1 (variant 5)'s four
+/// tints with the vertex's normal in place of the normal map (as Ch2), a heraldry map (smpHeraldry, s6) under the colour.
+/// DAMshOpqe2S.sta and, for the Blend semantic, DAMshNorm2S.sta: both cull nothing.
+pub const CLOTH_VARIANT: u8 = 9;
 
 /// Which of the game's character shaders draws a pixel shader (in lower case): 0 Ch1ArmTnt,
 /// 1 Ch1NoTnt, 5 Ch1 (LerpedTint: helmets, weapons), each also as its Ch1Alph twin, which differs only in taking the decal's alpha
@@ -1040,6 +1047,7 @@ pub fn character_variant(pixel_shader: &str) -> Option<u8> {
         // highlight by the same) and an emissive mask added to the lit colour (weapon1.psh.asm lines 188-196);
         // the emissive mask is bound here (`character_emissive`), the heraldry is not: a shield's arms are left out.
         "ch1.psh" | "ch1alph.psh" | "weapon1.psh" => Some(5),
+        "cloth1.psh" => Some(CLOTH_VARIANT),
         _ => None,
     }
 }
