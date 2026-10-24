@@ -377,6 +377,19 @@ fn morph_bytes(install: &Index, name: &str) -> Result<Vec<u8>, daolib_sys::Error
     install.read(name)
 }
 
+/// The morph resource a HeadMorph names: the name as it is where it holds ".mor" anywhere (in any case), else the name
+/// with ".mor" after it. The engine's morph load (0x0057A260, ID 8943, reached from the head's morph getter 0x0074A7C0
+/// through 0x00555820) lowercases a copy of the name (0x004C3970), looks for ".mor" in it (std::wstring::find,
+/// 0x004C0F70) and appends the global ".mor" (0x00C31D8C, built at 0x00ACF9E0) where it is not found. Some 680 of the
+/// campaign's templates name their morph bare (camp_bodahn's `dm_camp_bodahn`, camp_sandal's `dm_camp_sandal`).
+fn morph_file(name: &str) -> String {
+    if name.to_ascii_lowercase().contains(".mor") {
+        name.to_owned()
+    } else {
+        format!("{name}.mor")
+    }
+}
+
 /// The head's morph: its parts' models (those the helmet leaves) and vertices.
 fn head_morph(install: &Index, resolved: &Resolved, parts: &mut CharacterParts) {
     if !resolved.head_morph.is_empty() {
@@ -388,9 +401,14 @@ fn head_morph(install: &Index, resolved: &Resolved, parts: &mut CharacterParts) 
                 .map(|(_, m, _)| m.clone())
         });
         let preset = resolved.head_morph.to_ascii_lowercase().ends_with(".mop");
+        let file = if preset {
+            resolved.head_morph.clone()
+        } else {
+            morph_file(&resolved.head_morph)
+        };
         let read = match made {
             Some(made) => Ok(made),
-            None => morph_bytes(install, &resolved.head_morph).and_then(|b| {
+            None => morph_bytes(install, &file).and_then(|b| {
                 if preset {
                     Morph::compose(install, &b)
                 } else {
@@ -459,6 +477,20 @@ mod tests {
                 .any(|w| w.model == "w_lsw_ls03a_0" && w.sheathed == "prop10")
         );
         assert!(parts.head.as_ref().is_some_and(|m| !m.parts.is_empty()));
+    }
+
+    #[test]
+    fn bare_morph_names() {
+        assert_eq!(morph_file("dm_camp_bodahn"), "dm_camp_bodahn.mor");
+        assert_eq!(morph_file("hf_bhn100_oriana.mor"), "hf_bhn100_oriana.mor");
+        assert_eq!(morph_file("HM_X.MOR"), "HM_X.MOR");
+        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+        if !game.join("bin_ship").exists() {
+            return;
+        }
+        let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        let parts = assemble(&install, "camp_bodahn").expect("assembled");
+        assert!(parts.head.as_ref().is_some_and(|m| !m.parts.is_empty()), "{parts:?}");
     }
 
     #[test]
