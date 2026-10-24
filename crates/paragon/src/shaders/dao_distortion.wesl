@@ -36,6 +36,20 @@ struct DaoDistortion {
 @group(constants::MATERIAL_BIND_GROUP) @binding(3) var modifier_texture: texture_2d<f32>;    // smpDistortionModifiers
 @group(constants::MATERIAL_BIND_GROUP) @binding(4) var modifier_sampler: sampler;
 
+// DistortionGeom.vsh (DADistortionMask.mat's Default semantic, a level's surface; DAOElgaraShaders out-asm
+// distortiongeom.vsh.fxo and distortiongeom.psh.fxo, fxc /dumpbin, read 2026-10-24): the mesh's position, uv, normal
+// and tangent; the colour is 1 (`mov o1, c10.x`), the uv passes unchanged, the fade and the axes are DistortionVFX.vsh's.
+// The binormal is the mesh's own (the tangent's w gives it from the normal and tangent, as the model's loader made it).
+@if(DISTORTION_GEOM)
+struct Vertex {
+    @builtin(instance_index) instance_index: u32,
+    @location(0) position: vec3<f32>,
+    @location(1) uv: vec2<f32>,
+    @location(4) normal: vec3<f32>,
+    @location(5) tangent: vec4<f32>,
+};
+
+@if(!DISTORTION_GEOM)
 struct Vertex {
     @builtin(instance_index) instance_index: u32,
     @location(0) position: vec3<f32>,
@@ -55,12 +69,23 @@ struct VertexOutput {
     @location(4) binormal: vec3<f32>,    // o5
 };
 
-@vertex
-fn vertex(vertex: Vertex) -> VertexOutput {
-    var out: VertexOutput;
-    let world_from_local = get_world_from_local(vertex.instance_index);
-    let world = world_from_local * vec4<f32>(vertex.position, 1.0);
-    out.clip_position = view.clip_from_world * world;
+@if(DISTORTION_GEOM)
+fn vertex_uv(vertex: Vertex) -> vec2<f32> {
+    return vertex.uv;
+}
+
+@if(DISTORTION_GEOM)
+fn vertex_colour(vertex: Vertex) -> vec4<f32> {
+    return vec4<f32>(1.0);
+}
+
+@if(DISTORTION_GEOM)
+fn vertex_binormal(vertex: Vertex) -> vec3<f32> {
+    return cross(vertex.normal, vertex.tangent.xyz) * vertex.tangent.w;
+}
+
+@if(!DISTORTION_GEOM)
+fn vertex_uv(vertex: Vertex) -> vec2<f32> {
     var uv = vertex.uv;
     if (material.contact_sheet.w > 0.0) {
         // DistortionVFX_CS.vsh: the contact sheet's frame, as vfx0_contactsheet.vsh picks it.
@@ -69,12 +94,31 @@ fn vertex(vertex: Vertex) -> VertexOutput {
         let f = material.contact_sheet.z * vertex.frame.x / columns;
         uv = vertex.uv * vec2<f32>(1.0 / columns, 1.0 / rows) + vec2<f32>(floor(fract(f) * columns) / columns, floor(f) / rows);
     }
-    out.uv = uv;
-    out.colour = vertex.colour;
+    return uv;
+}
+
+@if(!DISTORTION_GEOM)
+fn vertex_colour(vertex: Vertex) -> vec4<f32> {
+    return vertex.colour;
+}
+
+@if(!DISTORTION_GEOM)
+fn vertex_binormal(vertex: Vertex) -> vec3<f32> {
+    return cross(vertex.tangent.xyz, vertex.normal);
+}
+
+@vertex
+fn vertex(vertex: Vertex) -> VertexOutput {
+    var out: VertexOutput;
+    let world_from_local = get_world_from_local(vertex.instance_index);
+    let world = world_from_local * vec4<f32>(vertex.position, 1.0);
+    out.clip_position = view.clip_from_world * world;
+    out.uv = vertex_uv(vertex);
+    out.colour = vertex_colour(vertex);
     // The axes through the world-view-projection's first three rows (c8 to c10): directions in
     // clip space, unprojected.
     let clip_from_local = view.clip_from_world * world_from_local;
-    let binormal = cross(vertex.tangent.xyz, vertex.normal);
+    let binormal = vertex_binormal(vertex);
     out.normal = vec4<f32>((clip_from_local * vec4<f32>(vertex.normal, 0.0)).xyz, 0.0);
     out.tangent = (clip_from_local * vec4<f32>(vertex.tangent.xyz, 0.0)).xyz;
     out.binormal = (clip_from_local * vec4<f32>(binormal, 0.0)).xyz;

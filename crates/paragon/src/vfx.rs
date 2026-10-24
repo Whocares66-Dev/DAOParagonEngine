@@ -616,6 +616,7 @@ impl EffectLibrary {
                     },
                     distortion,
                     modifiers,
+                    geometry: false,
                 })));
             }
             // The pixel shader's family: vfx0.psh (Blend, Blend_Atm, the _DBA's colour) or

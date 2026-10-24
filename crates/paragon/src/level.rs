@@ -330,6 +330,7 @@ struct Cache {
     skies: HashMap<String, Handle<crate::material::DaoSky>>,
     clouds: HashMap<String, Handle<crate::material::DaoClouds>>,
     vistas: HashMap<String, Handle<crate::material::DaoVista>>,
+    distortions: HashMap<String, Handle<crate::material::DaoDistortion>>,
     waters: HashMap<String, Handle<crate::material::DaoWater>>,
     flows: HashMap<String, Handle<crate::material::DaoFlowingWater>>,
     lavas: HashMap<String, Handle<crate::material::DaoLava>>,
@@ -395,6 +396,7 @@ struct Loader<'a> {
     skies: &'a mut Assets<crate::material::DaoSky>,
     clouds: &'a mut Assets<crate::material::DaoClouds>,
     vistas: &'a mut Assets<crate::material::DaoVista>,
+    distortions: &'a mut Assets<crate::material::DaoDistortion>,
     waters: &'a mut Assets<crate::material::DaoWater>,
     flows: &'a mut Assets<crate::material::DaoFlowingWater>,
     lavas: &'a mut Assets<crate::material::DaoLava>,
@@ -752,6 +754,11 @@ impl Loader<'_> {
             }
             Some(object) if object.pixel_shader == "lava0.psh" => Vanilla::Lava(self.lava_material(&key, object)),
             Some(object) if object.pixel_shader == "clouds.psh" => Vanilla::Clouds(self.clouds_material(&key, object)),
+            Some(object)
+                if object.pixel_shader == "distortiongeom.psh" && object.vertex_shader == "distortiongeom.vsh" =>
+            {
+                Vanilla::Distortion(self.distortion_material(&key, object))
+            }
             Some(object) if object.pixel_shader == "vista3.psh" => {
                 Vanilla::Vista(self.vista_material(&key, object, part))
             }
@@ -1029,10 +1036,12 @@ impl Loader<'_> {
         // the tint array as the object gives it, else the definition's default (the opacities 0, the colours 1).
         let mut noise = self.defaults.black.clone();
         if params.variant.x == f32::from(crate::material::CLOTH_VARIANT) {
+            // inferred: with none the colour is left as it is (shaders/dao_character.wesl).
             if let Some(name) = object.texture("mml_theraldrymap")
                 && let Some(map) = self.image(name, false)
             {
                 noise = map;
+                params.family.y = 1.0;
             }
             let given = object.parameters.get("mml_vtintmaskcolours").and_then(|v| {
                 let values: Vec<f32> = v.split_whitespace().filter_map(|n| n.parse().ok()).collect();
@@ -1634,6 +1643,47 @@ impl Loader<'_> {
             lightmap,
         });
         self.cache.vistas.insert(cache_key, handle.clone());
+        handle
+    }
+
+    /// A distortion surface (DADistortionMask.mat's Default semantic: DistortionGeom.vsh with DistortionGeom.psh,
+    /// `shaders/dao_distortion.wesl` with `geometry` set): the surface draws the frame behind it offset by its normal
+    /// map. Its parameters over DistortionParams' defaults (magnitude 5, invert 1, fade 50, fade multiplier 0).
+    fn distortion_material(&mut self, key: &str, object: &MaterialObject) -> Handle<crate::material::DaoDistortion> {
+        if let Some(found) = self.cache.distortions.get(key) {
+            return found.clone();
+        }
+        let number = |name: &str, default: f32| {
+            object
+                .parameters
+                .get(name)
+                .and_then(|v| v.trim().trim_end_matches(['f', 'F']).parse::<f32>().ok())
+                .unwrap_or(default)
+        };
+        let missing = self.defaults.missing.clone();
+        let normal = object
+            .texture("mml_tdistortion")
+            .and_then(|name| self.image(name, false))
+            .unwrap_or(missing);
+        let modifiers = object
+            .texture("mml_tdistortionmodifiers")
+            .and_then(|name| self.image(name, false))
+            .unwrap_or_else(|| self.defaults.white.clone());
+        let handle = self.distortions.add(crate::material::DaoDistortion {
+            params: crate::material::DaoDistortionParams {
+                params: Vec4::new(
+                    number("mml_fdistortion_magnitude", 5.0),
+                    number("mml_fdistortion_invert", 1.0),
+                    number("mml_fdistortion_fade_distance", 50.0).max(1e-3),
+                    number("mml_fdistortion_fade_multiplier", 0.0),
+                ),
+                contact_sheet: Vec4::ZERO,
+            },
+            distortion: normal,
+            modifiers,
+            geometry: true,
+        });
+        self.cache.distortions.insert(key.to_owned(), handle.clone());
         handle
     }
 
@@ -2335,11 +2385,12 @@ pub fn spawn_level(
         Res<GameDir>,
     ),
     mut characters: ResMut<Assets<crate::material::DaoCharacter>>,
-    (mut flows, mut lavas, mut clouds, mut vistas): (
+    (mut flows, mut lavas, mut clouds, mut vistas, mut distortions): (
         ResMut<Assets<crate::material::DaoFlowingWater>>,
         ResMut<Assets<crate::material::DaoLava>>,
         ResMut<Assets<crate::material::DaoClouds>>,
         ResMut<Assets<crate::material::DaoVista>>,
+        ResMut<Assets<crate::material::DaoDistortion>>,
     ),
     mut images: ResMut<Assets<Image>>,
     mut bounds: ResMut<LevelBounds>,
@@ -2358,6 +2409,7 @@ pub fn spawn_level(
         skies: &mut skies,
         clouds: &mut clouds,
         vistas: &mut vistas,
+        distortions: &mut distortions,
         waters: &mut waters,
         flows: &mut flows,
         lavas: &mut lavas,
@@ -3943,6 +3995,7 @@ pub fn draw_made(
         skies: &mut assets.skies,
         clouds: &mut assets.clouds,
         vistas: &mut assets.vistas,
+        distortions: &mut assets.distortions,
         waters: &mut assets.waters,
         flows: &mut assets.flows,
         lavas: &mut assets.lavas,
@@ -4045,6 +4098,7 @@ pub fn draw_models(
         skies: &mut assets.skies,
         clouds: &mut assets.clouds,
         vistas: &mut assets.vistas,
+        distortions: &mut assets.distortions,
         waters: &mut assets.waters,
         flows: &mut assets.flows,
         lavas: &mut assets.lavas,
@@ -4122,6 +4176,7 @@ pub fn draw_figures(
         skies: &mut assets.skies,
         clouds: &mut assets.clouds,
         vistas: &mut assets.vistas,
+        distortions: &mut assets.distortions,
         waters: &mut assets.waters,
         flows: &mut assets.flows,
         lavas: &mut assets.lavas,
@@ -4268,6 +4323,7 @@ pub fn draw_sitters(
         skies: &mut assets.skies,
         clouds: &mut assets.clouds,
         vistas: &mut assets.vistas,
+        distortions: &mut assets.distortions,
         waters: &mut assets.waters,
         flows: &mut assets.flows,
         lavas: &mut assets.lavas,
@@ -4659,6 +4715,7 @@ pub struct DrawAssets<'w> {
     skies: ResMut<'w, Assets<crate::material::DaoSky>>,
     clouds: ResMut<'w, Assets<crate::material::DaoClouds>>,
     vistas: ResMut<'w, Assets<crate::material::DaoVista>>,
+    distortions: ResMut<'w, Assets<crate::material::DaoDistortion>>,
     waters: ResMut<'w, Assets<crate::material::DaoWater>>,
     flows: ResMut<'w, Assets<crate::material::DaoFlowingWater>>,
     lavas: ResMut<'w, Assets<crate::material::DaoLava>>,
@@ -4874,6 +4931,7 @@ pub fn spawn_area(
         skies: &mut assets.skies,
         clouds: &mut assets.clouds,
         vistas: &mut assets.vistas,
+        distortions: &mut assets.distortions,
         waters: &mut assets.waters,
         flows: &mut assets.flows,
         lavas: &mut assets.lavas,
@@ -5242,6 +5300,7 @@ pub fn spawn_character(
         skies: &mut assets.skies,
         clouds: &mut assets.clouds,
         vistas: &mut assets.vistas,
+        distortions: &mut assets.distortions,
         waters: &mut assets.waters,
         flows: &mut assets.flows,
         lavas: &mut assets.lavas,

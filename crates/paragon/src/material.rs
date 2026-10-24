@@ -103,6 +103,8 @@ fn face_heads(
 #[derive(Resource, Clone)]
 pub struct DefaultTextures {
     pub black: Handle<Image>,
+    /// Default_White (the distortion modifiers' default): every texel (255, 255, 255, 255).
+    pub white: Handle<Image>,
     pub flat_normal: Handle<Image>,
     /// Default_SpecularMask: the engine binds the install's default_specularmask.dds for it (the unmodified
     /// tower's frame captured by Eluvian's frame_capture, 2026-10-23: smpSpecularMask on the apprentice robe's
@@ -149,6 +151,7 @@ fn make_defaults(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     commands.insert_resource(DefaultTextures {
         black_cube,
         black: one([0, 0, 0, 0]),
+        white: one([255, 255, 255, 255]),
         missing: one([128, 128, 128, 128]),
         // x in alpha and y in green at the middle: the normal straight out.
         flat_normal: one([128, 128, 128, 128]),
@@ -825,7 +828,8 @@ pub struct DaoCharacterParams {
     /// masks and [5].w everywhere.
     pub age_normal: [Vec4; 3],
     /// x 1 for the Ch2 family (Char2.vsh with a Ch2 pixel shader, Character.mat's L2 and L3 semantics) and for Face2.psh
-    /// (Face.mat's LOD2 and LOD3, variant 4): lit by the vertex's normal, no normal map.
+    /// (Face.mat's LOD2 and LOD3, variant 4): lit by the vertex's normal, no normal map. y 1 where a cloth (variant 9)
+    /// has a heraldry map (bound in the noise slot).
     pub family: Vec4,
 }
 
@@ -1392,6 +1396,7 @@ pub struct DaoDistortionParams {
 /// in Bevy's transmissive phase (`shaders/dao_distortion.wesl` says how): a distortion emitter's
 /// quads draw the frame behind them, offset.
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+#[bind_group_data(DaoDistortionKey)]
 pub struct DaoDistortion {
     #[uniform(0)]
     pub params: DaoDistortionParams,
@@ -1403,6 +1408,23 @@ pub struct DaoDistortion {
     #[texture(3)]
     #[sampler(4)]
     pub modifiers: Handle<Image>,
+    /// A level mesh's DistortionGeom.vsh (position, uv, normal, tangent) in place of an emitter's particle vertex.
+    pub geometry: bool,
+}
+
+/// What [`DaoDistortion`]'s pipeline is keyed by: the vertex it reads.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(C)]
+pub struct DaoDistortionKey {
+    geometry: bool,
+}
+
+impl From<&DaoDistortion> for DaoDistortionKey {
+    fn from(material: &DaoDistortion) -> Self {
+        Self {
+            geometry: material.geometry,
+        }
+    }
 }
 
 impl Material for DaoDistortion {
@@ -1437,16 +1459,26 @@ impl Material for DaoDistortion {
         _pipeline: &bevy::pbr::MaterialPipeline,
         descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
         layout: &bevy::mesh::MeshVertexBufferLayoutRef,
-        _key: bevy::pbr::MaterialPipelineKey<Self>,
+        key: bevy::pbr::MaterialPipelineKey<Self>,
     ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
-        let vertex_layout = layout.0.get_layout(&[
-            Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
-            Mesh::ATTRIBUTE_UV_0.at_shader_location(1),
-            ATTRIBUTE_VFX_FRAME.at_shader_location(2),
-            Mesh::ATTRIBUTE_COLOR.at_shader_location(3),
-            Mesh::ATTRIBUTE_NORMAL.at_shader_location(4),
-            Mesh::ATTRIBUTE_TANGENT.at_shader_location(5),
-        ])?;
+        let vertex_layout = if key.bind_group_data.geometry {
+            descriptor.vertex.shader_defs.push("DISTORTION_GEOM".into());
+            layout.0.get_layout(&[
+                Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
+                Mesh::ATTRIBUTE_UV_0.at_shader_location(1),
+                Mesh::ATTRIBUTE_NORMAL.at_shader_location(4),
+                Mesh::ATTRIBUTE_TANGENT.at_shader_location(5),
+            ])?
+        } else {
+            layout.0.get_layout(&[
+                Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
+                Mesh::ATTRIBUTE_UV_0.at_shader_location(1),
+                ATTRIBUTE_VFX_FRAME.at_shader_location(2),
+                Mesh::ATTRIBUTE_COLOR.at_shader_location(3),
+                Mesh::ATTRIBUTE_NORMAL.at_shader_location(4),
+                Mesh::ATTRIBUTE_TANGENT.at_shader_location(5),
+            ])?
+        };
         descriptor.vertex.buffers = vec![vertex_layout];
         // Bevy gives the fragment stage the def that declares the frame's copy; the one file is
         // compiled for the vertex stage too.
