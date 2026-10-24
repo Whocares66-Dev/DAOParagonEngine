@@ -4478,7 +4478,10 @@ fn spawn_creature(
         // fallback, its callers going on (DAOLib dev/CHARACTERS.md, "A node the body lacks", 44788f4). Inferred
         // (#169): a weapon attached nowhere is not drawn.
         let Some(&sheathed) = assembly.bones.get(&weapon.sheathed) else {
-            debug!("{}: the body has no {}, so it is not attached", weapon.model, weapon.sheathed);
+            debug!(
+                "{}: the body has no {}, so it is not attached",
+                weapon.model, weapon.sheathed
+            );
             continue;
         };
         // The push along the creature's +y, in the node's own frame, a translation only.
