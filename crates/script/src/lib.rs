@@ -145,5 +145,5 @@ pub use plots::{FIRST_DEFINED, GET_PLOT, PlotData, PlotFlagData, SET_PLOT};
 pub use properties::{health_of, property, property_kind, regenerate, restore_dead, restore_property};
 pub use store::{Refused, StoreData, StoreStock, StoreTemplate};
 pub use value::{Engine, Kind, OBJECT_INVALID, Value};
-pub use world::{DAY_MS, GM_CUTSCENE, Journal, JournalEntry, Locals, Object, ObjectType, World};
+pub use world::{DAY_MS, GM_CUTSCENE, GM_DIALOG, Journal, JournalEntry, Locals, Object, ObjectType, World};
 pub use worldmap::{LOCATION_ACTIVE, LOCATION_NOT_ACTIVE, MapDef, PinDef, TrailDef, WorldMap, merge_loaded_maps};

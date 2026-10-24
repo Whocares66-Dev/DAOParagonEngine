@@ -1292,9 +1292,7 @@ fn choose(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
 fn cutscene(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     if let Some(name) = param(&params, "name").and_then(Value::as_str) {
         let mut script = world.resource_mut::<ScriptWorld>();
-        script.0.set_game_mode(5, true);
-        script.0.cutscene = Some(name.to_owned());
-        script.0.cutscene_replacements.clear();
+        script.0.load_cutscene(name.to_owned(), Vec::new());
         return Ok(json!({ "loading": name }));
     }
     let mut cutscenes = world.resource_mut::<crate::cutscene::Cutscenes>();

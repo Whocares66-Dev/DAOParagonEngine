@@ -292,8 +292,9 @@ mod tests {
         assert!(enabled(&world));
         world.set_game_mode(4, false);
         assert!(!enabled(&world));
-        // Back to explore: on; leaving it for a cutscene: off.
-        world.set_game_mode(0, false);
+        // The conversation's end (the host's forced request: a conversation takes no other) back to explore: on; leaving
+        // it for a cutscene: off.
+        world.set_game_mode(0, true);
         assert!(enabled(&world));
         world.set_game_mode(5, false);
         assert!(!enabled(&world));

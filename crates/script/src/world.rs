@@ -237,6 +237,9 @@ const NEW_GAME_TIMER_MS: f64 = (450_381 * DAY_MS + 3_296_000) as f64;
 /// script.ldf's `GM_CUTSCENE`: a script's cutscene (`GameModeCutscene`), the one mode that holds the world.
 pub const GM_CUTSCENE: i32 = 5;
 
+/// script.ldf's `GM_DIALOG`: a conversation (`GameModeDialog`), a stack mode that takes no request until it is over.
+pub const GM_DIALOG: i32 = 4;
+
 #[derive(Debug)]
 pub struct World {
     objects: HashMap<u32, Object>,
@@ -913,11 +916,31 @@ impl World {
         // host names (`Self::leave_cutscene`).
         if self.interface.game_mode == GM_CUTSCENE && mode != GM_CUTSCENE {
             if !is_base_mode(mode) {
-                self.interface.mode_requests.push_back((mode, force));
+                self.request(mode, force);
                 return;
             }
             if force {
                 self.leave_cutscene();
+            } else {
+                self.interface.base_mode = mode;
+            }
+            return;
+        }
+        // A conversation takes no request either until it is over (GameModeDialog, vftable 0x00B0E3DC: slot 10, base mode,
+        // and slot 12, interruptible, are the false stub 0x005C5E80; slot 11, finished, 0x00561A60 reads +0x2BC, set by the
+        // mode's slots 5 and 6 and by 0x0068D810 and 0x0068F640 as the conversation ends, cleared in 0x006913E0; checked
+        // by lib-agent-2, DAOLib dev/TURN_BASED.md). `GameModeController::SetGameMode` (0x006414A0) never switches: a stack
+        // mode's request goes on the stack (0x00641220, at the front), a base mode's into the base slot, and the controller's
+        // take (0x00640C60) waits for the finished flag. So ShowStartMenu's unforced request for GM_PREGAME (8, a stack
+        // mode: GameModePregame vftable 0x00B06CE4, slot 10 false, slot 12 true) made in the epilogue's last reply is taken
+        // at the conversation's end, before the base slot (#251). Every mode waits so, a cutscene (LoadCutscene's forced 5:
+        // the force only escapes the take's same-mode drop) and a conversation (4) among them. The end is the host's: its
+        // forced base request stands for the take once +0x2BC is set (`Self::leave_dialogue`).
+        if self.interface.game_mode == GM_DIALOG {
+            if !is_base_mode(mode) {
+                self.request(mode, force);
+            } else if force {
+                self.leave_dialogue();
             } else {
                 self.interface.base_mode = mode;
             }
@@ -936,26 +959,89 @@ impl World {
         self.switch_game_mode(mode, force);
     }
 
-    /// The cutscene mode left, the controller's take once it is finished (0x00640C60): the stack first, first in first out,
-    /// else the standing base slot, which is not cleared when taken (DAOLib dev/CUTSCENES.md "Who takes it"). So a
-    /// conversation asked during the cut follows it directly (event 60: 4, 5), with no explore between.
-    /// The requests behind the first wait on in the engine until the mode taken is interruptible or finished; Paragon's
-    /// stack modes take nothing from the stack (a conversation's own waiting is dialogue.rs's), so they are let go here.
+    /// A stack mode's request filed on the controller's stack (0x00641220): it waits for the current mode's take.
+    fn request(&mut self, mode: i32, force: bool) {
+        self.interface.mode_requests.push_back(crate::interface::ModeRequest {
+            mode,
+            force,
+            cutscene: None,
+        });
+    }
+
+    /// A script's cutscene loaded (LoadCutscene, 0x0066D3BF: the player built, `SetGameMode(5, 1, data)`): where the current
+    /// mode takes no request (a conversation, `Self::mode_request_waits`) the request and its cut wait on the stack, and the
+    /// take hands the cut over (`cutscene`, which the host plays) as it enters the mode; otherwise the mode is 5 at once
+    /// and the cut is the host's now.
+    pub fn load_cutscene(&mut self, name: String, replacements: Vec<(String, u32)>) {
+        if self.mode_request_waits(GM_CUTSCENE) {
+            self.interface.mode_requests.push_back(crate::interface::ModeRequest {
+                mode: GM_CUTSCENE,
+                force: true,
+                cutscene: Some((name, replacements)),
+            });
+            return;
+        }
+        self.set_game_mode(GM_CUTSCENE, true);
+        self.cutscene = Some(name);
+        self.cutscene_replacements = replacements;
+    }
+
+    /// The cutscene mode left, the controller's take once it is finished (`Self::take_mode_request`; DAOLib
+    /// dev/CUTSCENES.md "Who takes it"). So a conversation asked during the cut follows it directly (event 60: 4, 5),
+    /// with no explore between.
     fn leave_cutscene(&mut self) {
-        let first = self.interface.mode_requests.pop_front();
-        self.interface.mode_requests.clear();
-        match first {
-            Some((mode, force)) => self.switch_game_mode(mode, force),
-            None => self.switch_game_mode(self.interface.base_mode, true),
+        self.take_mode_request();
+    }
+
+    /// The conversation over (its +0x2BC set, 0x0068D810): the controller's take, as at a cut's end (0x00640C60): the stack
+    /// first, so a mode asked during the conversation (the start menu, a movie, a cutscene a reply loaded) follows it
+    /// directly (event 60: the mode asked, 4), else the standing base slot. The dialogue mode's leave (0x006910D0) asks for
+    /// no mode itself. A no-op when the mode is no longer 4 (a screen the host opened took it).
+    pub fn leave_dialogue(&mut self) {
+        if self.interface.game_mode == GM_DIALOG {
+            self.take_mode_request();
+        }
+    }
+
+    /// The controller's take once the mode is finished (0x00640C60): the oldest request on the stack (0x00640AB0, the back
+    /// popped at 0x00640D0F), else the base slot (+0x8C), which is not cleared. A request for the current mode, not forced,
+    /// is dropped: from the stack the take goes on to the next (0x00640C80), from the base slot it ends with no switch
+    /// (0x00640D86). A cutscene's request hands its cut over as the mode is entered. The requests behind the one taken stay
+    /// on the stack for the next take; Paragon makes one only at a cut's or a conversation's end (the other modes' takes,
+    /// a screen's or the start menu's while interruptible, are not modelled), and a host's load clears them.
+    fn take_mode_request(&mut self) {
+        loop {
+            let Some(request) = self.interface.mode_requests.pop_front() else {
+                let base = self.interface.base_mode;
+                if base != self.interface.game_mode {
+                    self.switch_game_mode(base, true);
+                }
+                return;
+            };
+            if !request.force && request.mode == self.interface.game_mode {
+                continue;
+            }
+            if let Some((name, replacements)) = request.cutscene {
+                self.cutscene = Some(name);
+                self.cutscene_replacements = replacements;
+            }
+            self.switch_game_mode(request.mode, request.force);
+            return;
         }
     }
 
     /// Whether a request for `mode` would wait rather than be taken now: the current mode takes none of that kind (a script's
-    /// cutscene takes no request until it ends, `Self::set_game_mode`). A host whose request does more than switch the mode
-    /// (a conversation's start, Conversation::Start chosen when the controller takes dialogue's request: 0x0068FDA0,
-    /// 0x007F2210, DAOLib dev/TURN_BASED.md "A second conversation waits for the first") holds it back while this answers true.
+    /// cutscene takes no request until it ends, a conversation none until it is over, `Self::set_game_mode`). A host whose
+    /// request does more than switch the mode (a conversation's start, Conversation::Start chosen when the controller takes
+    /// dialogue's request: 0x0068FDA0, 0x007F2210, DAOLib dev/TURN_BASED.md "A second conversation waits for the first"; a
+    /// save's loading mode; a movie) holds it back while this answers true.
     pub fn mode_request_waits(&self, mode: i32) -> bool {
-        self.interface.game_mode == GM_CUTSCENE && mode != GM_CUTSCENE
+        match self.interface.game_mode {
+            GM_CUTSCENE => mode != GM_CUTSCENE,
+            // A conversation the cut's end took for the host is started under mode 4 (dialogue.rs): not held.
+            GM_DIALOG => mode != GM_DIALOG,
+            _ => false,
+        }
     }
 
     fn switch_game_mode(&mut self, mode: i32, force: bool) {
@@ -1533,8 +1619,10 @@ mod clock_tests {
         assert_eq!(w.now, 11.0);
         assert_eq!(due(&mut w), [60, 2]);
         assert!(w.update_held(c) && !w.update_held(other), "only the participants stand");
-        // A cut: every creature stands; after it, the frozen set alone again.
+        // A cut (after the conversation: one asked in it waits for its end): every creature stands; after it, the frozen
+        // set alone again.
         w.frozen.clear();
+        w.set_game_mode(0, true);
         w.set_game_mode(GM_CUTSCENE, true);
         assert!(w.update_held(c) && w.update_held(other));
         w.set_game_mode(0, true);

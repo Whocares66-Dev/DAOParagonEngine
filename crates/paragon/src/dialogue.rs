@@ -350,8 +350,6 @@ struct Playing {
     replies: Vec<u32>,
     /// The lines spoken that show once in a conversation (Visibility 1).
     once: HashSet<u32>,
-    /// The game mode it came from, gone back to at its end.
-    before: i32,
     /// The line whose voice was asked for, and when that voice ends (none without one).
     voiced: Option<u32>,
     voice_until: Option<f32>,
@@ -482,28 +480,34 @@ fn passed_over(talks: &Talks, l: &ConversationLine) -> bool {
         }
 }
 
-/// A conversation's end: its participants unfrozen, the game mode it came from back (forced), the
-/// owner's ambient behaviour going on.
+/// A conversation's end: its participants unfrozen, the controller's take (a mode asked during it, else the standing
+/// base), the owner's ambient behaviour going on.
 fn finish(world: &mut ScriptWorld, playing: &Playing) {
     let hero = world.0.hero();
     world.0.frozen.remove(&playing.owner);
     world.0.frozen.remove(&hero);
     // The release reads CREATURE_SPAWN_DEAD again (0x007F2800, at 0x007F2B12).
     world.0.spawn_dead_pending.extend([playing.owner, hero]);
-    // The controller falls back to its standing base mode, explore or combat, never to the stack mode it was asked
-    // from (a cutscene, a screen, a movie, DAOLib CUTSCENES.md "The request"/"Who takes it": the base slot isn't
-    // cleared when a request is taken). The mode it came from, when that was a cutscene that has gone, is not
-    // returned to (#141: mode 5 kept after the opening conversation). A cutscene a reply loaded (LoadCutscene, which
-    // makes the mode 5 at once here) is a stack request in the engine, waiting until the conversation is over and taken
-    // before the base mode (CUTSCENES.md "Who takes it": the stack first): the conversation ends into it, and the HUD
-    // stays down while it plays (the Joining's, #187; the game lists none of the HUD's scenes in GM_CUTSCENE).
-    if world.0.interface.game_mode == 5 {
-        end(world, playing.owner);
-        return;
-    }
-    let back = if playing.before == 1 { 1 } else { 0 };
-    world.0.set_game_mode(back, true);
+    // The conversation's +0x2BC set (0x0068D810), the controller takes what was asked during it, the stack first (a mode
+    // asked from a reply: ShowStartMenu's start menu, #251), else its standing base mode, explore or combat, never the
+    // stack mode the conversation was asked from (a cutscene, a screen, a movie, DAOLib CUTSCENES.md "The request"/"Who
+    // takes it": the base slot isn't cleared when a request is taken; #141: mode 5 kept after the opening conversation)
+    // (`World::leave_dialogue`). A cutscene a reply loaded (LoadCutscene) is such a stack request, its cut waiting with
+    // it (`World::load_cutscene`): the conversation ends into it, the host plays it from there, and the HUD stays down
+    // while it plays (the Joining's, #187; the game lists none of the HUD's scenes in GM_CUTSCENE). A line's own cut is
+    // not a mode request: it plays in mode 4 for its line (cutscene.rs `follow_dialogue`).
+    world.0.leave_dialogue();
     end(world, playing.owner);
+}
+
+/// The conversation's mode (4), forced, as BeginConversation asks it (0x006976B0). Where the controller has already taken
+/// this conversation's request (a cut's end took it from the stack, `World::leave_cutscene`) the mode is 4 and the
+/// conversation starts in it: asked again under 4 it would wait on the stack behind itself (a conversation takes no
+/// request until it is over, `World::set_game_mode`).
+fn enter_dialogue(world: &mut paragon_script::World) {
+    if world.interface.game_mode != paragon_script::GM_DIALOG {
+        world.set_game_mode(paragon_script::GM_DIALOG, true);
+    }
 }
 
 pub struct DialoguePlugin;
@@ -872,7 +876,6 @@ fn start(
                 line: first,
                 replies: Vec::new(),
                 once,
-                before: run.world.0.interface.game_mode,
                 voiced: None,
                 offer_at: 0.0,
                 offered: false,
@@ -891,7 +894,7 @@ fn start(
             } else if s.forced {
                 // A slideshow has no participants (0x0068CEE0(-1, -1, ...)): none is frozen or turned.
                 info!("slideshow {file}");
-                run.world.0.set_game_mode(4, true);
+                enter_dialogue(&mut run.world.0);
                 dialogue.0 = Some(playing);
                 continue;
             } else {
@@ -899,7 +902,7 @@ fn start(
                 // Dialogue mode (4), forced, as the engine's own switch is; its participants, the
                 // owner and the hero, frozen (lib-agent-2: only they stop; the world goes on).
                 let hero = run.world.0.hero();
-                run.world.0.set_game_mode(4, true);
+                enter_dialogue(&mut run.world.0);
                 run.world.0.frozen.insert(s.owner);
                 run.world.0.frozen.insert(hero);
                 dialogue.0 = Some(playing);

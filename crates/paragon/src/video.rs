@@ -303,21 +303,27 @@ pub fn startup_movies(world: &mut World) {
 
 /// The requests of the script's queue and the interface.
 fn take(mut movies: ResMut<Movies>, mut world: ResMut<ScriptWorld>) {
-    // A script's cutscene takes no request until it ends: the movie mode's request waits on the controller's stack and is
-    // taken as the cut is left (World::set_game_mode; DAOLib dev/CUTSCENES.md "Who takes it"), and the movies with it.
+    // A script's cutscene takes no request until it ends, a conversation none until it is over: the movie mode's request
+    // waits on the controller's stack and is taken as the cut or the conversation is left (World::set_game_mode; DAOLib
+    // dev/CUTSCENES.md "Who takes it"; GameModeDialog's slots 10 to 12, #251), and the movies with it.
     if world.0.mode_request_waits(MOVIE_MODE) {
         return;
     }
     let queued = std::mem::take(&mut world.0.interface.movies);
     if !queued.is_empty() && movies.return_mode.is_none() {
-        // set_game_mode(10) was asked: the mode left is the one to go back to (not 10 itself, nor a cut that has ended into
-        // it: the controller's base slot then).
+        // set_game_mode(10) was asked: the mode left is the one to go back to (not 10 itself, nor a cut or a conversation
+        // that has ended into it: the controller's base slot then).
         let left = world.0.interface.previous_game_mode;
-        movies.return_mode = Some(if left == MOVIE_MODE || left == paragon_script::GM_CUTSCENE {
-            world.0.interface.base_mode
-        } else {
-            left
-        });
+        movies.return_mode = Some(
+            if matches!(
+                left,
+                MOVIE_MODE | paragon_script::GM_CUTSCENE | paragon_script::GM_DIALOG
+            ) {
+                world.0.interface.base_mode
+            } else {
+                left
+            },
+        );
     }
     for name in queued {
         movies.push(Request {

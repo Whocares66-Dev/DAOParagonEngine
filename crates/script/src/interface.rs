@@ -75,6 +75,16 @@ pub struct Popup {
     pub default_input: i32,
 }
 
+/// A request on the game-mode controller's stack (16 bytes: the mode, the mode it was asked in, the force, the mode's data;
+/// `GameModeController::SetGameMode` 0x006414A0): the mode and its force, and for a script's cutscene its data
+/// (`GameModeCutsceneData`: here the cut's name and LoadCutscene's replacements), which the take hands to the mode.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ModeRequest {
+    pub mode: i32,
+    pub force: bool,
+    pub cutscene: Option<(String, Vec<(String, u32)>)>,
+}
+
 /// What the interface and the game's meta functions keep, in the world.
 #[derive(Clone, Debug)]
 pub struct Interface {
@@ -196,7 +206,7 @@ pub struct Interface {
     /// The controller's stack of requests (+0x9C), first in first out (0x00641220 inserts at the front, the take reads the
     /// back, 0x00640AB0/0x00640D0F): a stack mode's request and its force, waiting while the current mode takes none (a
     /// script's cutscene: `World::set_game_mode`). Taken before the base slot when the mode is left.
-    pub mode_requests: std::collections::VecDeque<(i32, bool)>,
+    pub mode_requests: std::collections::VecDeque<ModeRequest>,
     /// Whether the game was already paused when `GameModeGUI` was entered (the mode's +0x94, 0x00718870): its leave unpauses
     /// only if it was not (0x007189A4).
     pub gui_was_paused: bool,
@@ -916,9 +926,7 @@ impl Functions<'_> {
                     .collect(),
                 _ => Vec::new(),
             };
-            self.world.set_game_mode(5, true);
-            self.world.cutscene = Some(cutscene);
-            self.world.cutscene_replacements = replacements;
+            self.world.load_cutscene(cutscene, replacements);
             return Ok(());
         }
         if command == 746 {
@@ -1976,6 +1984,9 @@ mod tests {
         assert!(!world.world_held());
         assert_eq!(told(&mut world), [(change, 4, vec![crate::world::GM_CUTSCENE])]);
         assert!(!world.mode_request_waits(4));
+        // The conversation's end (a cut asked in it would wait for it), to the base asked meanwhile (combat).
+        world.set_game_mode(0, true);
+        assert_eq!(told(&mut world), [(change, 1, vec![4])]);
         // A cut with only a base request filed: its end goes to the base asked meanwhile (combat).
         world.set_game_mode(crate::world::GM_CUTSCENE, true);
         world.set_game_mode(1, false);
@@ -1988,6 +1999,76 @@ mod tests {
         world.begin_loading(7);
         assert_eq!(world.interface.game_mode, 9);
         assert!(world.interface.mode_requests.is_empty() && !world.world_held());
+    }
+
+    /// A conversation takes no request until it is over (GameModeDialog's slots 10 and 12 false, 11 its +0x2BC; the
+    /// controller's take 0x00640C60): ShowStartMenu's unforced GM_PREGAME asked from the epilogue's last reply waits on the
+    /// stack, and the conversation's end takes it before the base slot (event 60: 8, 4), so the host sees mode 8 and goes
+    /// to the credits (#251). A base request made meanwhile is filed and waits; with nothing on the stack the end takes it.
+    #[test]
+    fn a_request_made_in_a_conversation_waits_for_its_end() {
+        use crate::world::GM_DIALOG;
+        let mut world = World::default();
+        let change = crate::world::GAMEMODE_CHANGE;
+        world.set_game_mode(0, true);
+        world.set_game_mode(GM_DIALOG, true);
+        told(&mut world);
+        assert!(world.mode_request_waits(8) && world.mode_request_waits(10) && world.mode_request_waits(9));
+        let (log, _) = run(&mut world, vec![int(1), Op::Action { command: 362, args: 1 }, Op::Retn]);
+        assert_eq!(log, ["gui: start menu, credits first"]);
+        world.set_game_mode(1, false);
+        assert_eq!(world.interface.game_mode, GM_DIALOG, "the conversation holds the mode");
+        assert!(told(&mut world).is_empty());
+        // The conversation's end (the host's: dialogue.rs).
+        world.leave_dialogue();
+        assert_eq!(world.interface.game_mode, 8);
+        assert_eq!(world.interface.previous_game_mode, GM_DIALOG);
+        assert_eq!(told(&mut world), [(change, 8, vec![GM_DIALOG])]);
+        assert!(world.interface.mode_requests.is_empty());
+        assert_eq!(world.interface.base_mode, 1, "the base slot is kept");
+        // A conversation with only a base request filed: its end goes to the base asked meanwhile (combat); a forced base
+        // request (a host's end) is the same take.
+        world.set_game_mode(0, true);
+        world.set_game_mode(GM_DIALOG, true);
+        world.set_game_mode(1, false);
+        told(&mut world);
+        world.set_game_mode(0, true);
+        assert_eq!(told(&mut world), [(change, 1, vec![GM_DIALOG])]);
+        // Nothing filed: back to the standing base; leaving again is nothing.
+        world.set_game_mode(GM_DIALOG, true);
+        told(&mut world);
+        world.leave_dialogue();
+        assert_eq!(told(&mut world), [(change, 1, vec![GM_DIALOG])]);
+        world.leave_dialogue();
+        assert!(told(&mut world).is_empty());
+        // A cutscene a reply loads (LoadCutscene's forced 5) waits too, its cut with it, and so does a request for the
+        // conversation's own mode: at the end the unforced 4 is dropped (the same mode) and the take goes on to the next,
+        // the cut, handed to the host as the mode is entered (event 60: 5, 4); the request behind it stays for the cut's
+        // end, which takes it before the base slot.
+        world.set_game_mode(GM_DIALOG, true);
+        told(&mut world);
+        let cut = crate::world::GM_CUTSCENE;
+        world.set_game_mode(GM_DIALOG, false);
+        world.load_cutscene("intro_cutscene".into(), vec![("ALISTAIR".into(), 7)]);
+        world.set_game_mode(8, false);
+        assert_eq!(world.interface.game_mode, GM_DIALOG);
+        assert!(world.cutscene.is_none(), "the cut waits for the conversation's end");
+        assert!(!world.world_held());
+        world.leave_dialogue();
+        assert_eq!(world.interface.game_mode, cut);
+        assert_eq!(world.cutscene.as_deref(), Some("intro_cutscene"));
+        assert_eq!(world.cutscene_replacements, [("ALISTAIR".to_owned(), 7)]);
+        assert!(world.world_held());
+        assert_eq!(told(&mut world), [(change, cut, vec![GM_DIALOG])]);
+        assert_eq!(world.interface.mode_requests.len(), 1);
+        world.set_game_mode(0, true);
+        assert_eq!(world.interface.game_mode, 8);
+        assert_eq!(told(&mut world), [(change, 8, vec![cut])]);
+        // Outside a conversation the cut is the host's at once.
+        world.set_game_mode(0, true);
+        world.load_cutscene("other".into(), Vec::new());
+        assert_eq!(world.interface.game_mode, cut);
+        assert_eq!(world.cutscene.as_deref(), Some("other"));
     }
 
     #[test]
