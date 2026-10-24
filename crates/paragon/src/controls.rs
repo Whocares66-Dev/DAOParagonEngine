@@ -95,7 +95,12 @@ fn act_button(
     window: Query<&Window, With<PrimaryWindow>>,
     cameras: Query<(&Camera, &GlobalTransform), With<crate::render_path::PathCamera>>,
     creatures: Query<(&ScriptObject, &GlobalTransform, &Visibility)>,
-    usable: Query<(&ScriptObject, &GlobalTransform), With<crate::interact::Usable>>,
+    usable: Query<(Entity, &ScriptObject), With<crate::interact::Usable>>,
+    // A placeable's mesh entities and their boxes.
+    meshes: (
+        Query<&Children>,
+        Query<(&bevy::camera::primitives::Aabb, &GlobalTransform)>,
+    ),
     dialogs: Query<&ScriptObject, With<crate::dialogue::Dialog>>,
     install: Res<crate::level::Install>,
     grid: Option<Res<crate::walk::Grid>>,
@@ -135,12 +140,6 @@ fn act_button(
     if w.get(controlled).is_none() || w.creature_dead(controlled) {
         return;
     }
-    let near = |middle: Vec3, reach: f32| {
-        let along = (middle - ray.origin).dot(*ray.direction);
-        (along > 0.0)
-            .then(|| (ray.origin + *ray.direction * along).distance(middle))
-            .filter(|d| *d < reach)
-    };
     // A creature: its body, a capsule up from its feet of its appearance's PerSpace radius and Height (Height_F for a
     // woman), met by the ray before the ground is (Bevy is Y up). INFERRED (#169): the engine picks by the figure's
     // geometry (0x0070EAA0); the capsule stands in for it.
@@ -213,10 +212,20 @@ fn act_button(
         }
         return;
     }
-    // A placeable: its middle half a metre up, within 1 m of the ray.
+    // A placeable: the nearest of its meshes' boxes the ray goes into (each mesh's Aabb in its own frame), not beyond
+    // the ground. INFERRED (#169): the engine picks by the model's geometry (0x0070EAA0); the boxes stand in.
+    let (children, boxes) = meshes;
     let placeable = usable
         .iter()
-        .filter_map(|(o, at)| near(at.translation() + Vec3::Y * 0.5, 1.0).map(|d| (o.0, d)))
+        .filter_map(|(entity, o)| {
+            std::iter::once(entity)
+                .chain(children.iter_descendants(entity))
+                .filter_map(|e| boxes.get(e).ok())
+                .filter_map(|(aabb, place)| box_hit(ray, aabb, place))
+                .min_by(f32::total_cmp)
+                .map(|t| (o.0, t))
+        })
+        .filter(|(_, t)| ground_at.is_none_or(|g| *t <= g + 0.5))
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .map(|(o, _)| o);
     if let Some(target) = placeable {
@@ -395,6 +404,33 @@ fn drag_box(
     if let Ok((_, mut shown)) = outline.single_mut() {
         *shown = Visibility::Hidden;
     }
+}
+
+/// How far along a ray it enters a mesh's box (its Aabb in the mesh's own frame, placed by its transform): the slab test
+/// in the box's frame, the distance measured in the world's.
+fn box_hit(ray: Ray3d, aabb: &bevy::camera::primitives::Aabb, place: &GlobalTransform) -> Option<f32> {
+    let to_local = place.affine().inverse();
+    let origin = to_local.transform_point3(ray.origin);
+    let direction = to_local.transform_vector3(*ray.direction);
+    let (low, high) = (Vec3::from(aabb.min()), Vec3::from(aabb.max()));
+    let (mut near, mut far) = (0.0f32, f32::INFINITY);
+    for axis in 0..3 {
+        let (o, d) = (origin[axis], direction[axis]);
+        if d.abs() < 1e-8 {
+            if o < low[axis] || o > high[axis] {
+                return None;
+            }
+            continue;
+        }
+        let (a, b) = ((low[axis] - o) / d, (high[axis] - o) / d);
+        near = near.max(a.min(b));
+        far = far.min(a.max(b));
+        if near > far {
+            return None;
+        }
+    }
+    // The local parameter scaled back to the world's distance.
+    Some(place.affine().transform_vector3(direction * near).length())
 }
 
 /// How far along a ray it comes within `radius` of the segment from `a` to `b` (a capsule's spine), at its nearest
