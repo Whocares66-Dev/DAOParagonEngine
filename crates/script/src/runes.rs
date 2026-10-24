@@ -23,7 +23,9 @@
 //! - The interface sends them as `<item token>.AttachRuneToItem <rune> <slot>` and `.DetachRuneFromItem <slot>`
 //!   (itemupgrade.gfx, `ItemUpgrade.AttachRune`/`DetachRune`): the item's own messages (DAOLib dev/messages.csv).
 //!
-//! Inferred: that the add with the flags 0x14 raises no INVENTORY_ADDED (the flags are not read); that an item only in a
+//! Inferred: that the detach's add (0x00762B90 -> 0x00762010) reaches the party Inventory's `Inventory::Add` and so the
+//! party's OnItemAdded (0x006313A0), whose tests are read: with the flags 0x14 it raises INVENTORY_ADDED (to the party
+//! and the controlled creature; only 0x2 stops them) and not the "Items received" alert (0x4 stops it); that an item only in a
 //! backpack or the other weapon set has no effects to take off or put on (0x00759A40 is taken as the worn item's).
 
 use crate::functions::Functions;
@@ -145,7 +147,15 @@ pub fn detach_rune(f: &mut Functions<'_>, item: u32, slot: usize) -> bool {
     if rune == OBJECT_INVALID || f.world.get(rune).is_none() || f.world.get(party).is_none() {
         return false;
     }
-    f.put_in(party, rune);
+    // The add (0x00762B90: the flags |= 8 around 0x00762010 into the party's Inventory, party +0x20C) under the flags
+    // |= 0x14 (0x00759D3E): 0x10 skips CanAdd, and 0x4 is the "Items received" alert's skip in the party's
+    // OnItemAdded (0x006313A0, 0x0063141A); its INVENTORY_ADDED to the party and the controlled creature are tested
+    // on 0x2 alone (0x006313AA: ItemPossessor::OnItemAdded 0x00763390 -> 0x00763100, which returns at 0x00763123; 0x00631415), so they are raised, queued
+    // (no 0x400). That 0x00762010 reaches `Inventory::Add` and the Backpack's OnItemAdded is [I] (not followed).
+    let flags = f.world.inventory_flags;
+    f.world.inventory_flags |= 0x14;
+    f.add_item(rune, party, false);
+    f.world.inventory_flags = flags;
     f.set_rune(item, slot, OBJECT_INVALID);
     true
 }

@@ -340,7 +340,8 @@ fn creature_of(world: &World, id: u32, hero: bool) -> Option<SavedCreature> {
         } else {
             Vec::new()
         },
-        sound_set: String::new(),
+        // SavegamePlayerSoundSet (16951): the creature's set (+0x96C).
+        sound_set: paragon_script::sound_set(world, id).to_owned(),
         class_ranks: Vec::new(),
         commands,
         current_command,

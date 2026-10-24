@@ -86,7 +86,7 @@ fn interface_sounds(
     }
 }
 
-/// A creature's sound set (its template's `SoundSet`, `ss_<name>`), a line of its entry chosen as the
+/// A creature's sound set (`paragon_script::sound_set`, `ss_<name>`), a line of its entry chosen as the
 /// backend does (DAOLib dev/AUDIO.md Q10, lib-agent-2's reading of 0x006B5740): the chance is the
 /// override or `ss_types`' Probability; `sst_<set>` says how many lines the entry has and
 /// `sse_<set>` row entry * 100 + i the talk-table string of line i; the voice is `<set>/VO/<strref>_m`.
@@ -98,9 +98,8 @@ fn sound_set_line(
     entry: i32,
     probability: f32,
 ) -> Option<(String, u32)> {
-    let o = world.get(creature)?;
-    let utc = daolib_sys::Gff3::parse(&install.read(&format!("{}.utc", o.resref)).ok()?).ok()?;
-    let set = utc.text("SoundSet")?.trim().to_ascii_lowercase();
+    // The creature's own set (+0x96C: its template's, SetSoundSet's or a save's; paragon-script's creature.rs).
+    let set = paragon_script::sound_set(world, creature).trim().to_ascii_lowercase();
     if set.is_empty() {
         return None;
     }

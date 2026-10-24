@@ -42,6 +42,8 @@ pub fn world_of_campaign(game: &std::path::Path, install: &daolib_sys::Index) ->
     ) {
         h.script = t.script;
         h.locals = t.locals;
+        // The template load's sound set (0x006C06F0): default_player's, until character creation's SetSoundSet.
+        paragon_script::load_sound_set(&mut world, hero, &t.sound_set);
     }
     let file = game.join("modules").join("single player").join("singleplayer.cif");
     let campaign = std::fs::read(&file)
@@ -2457,6 +2459,7 @@ impl paragon_script::Data for InstallData<'_> {
                 .map(|r| r as f32),
             appearance,
             dialog: t.dialog,
+            sound_set: t.sound_set,
         })
     }
 
@@ -2504,6 +2507,7 @@ impl paragon_script::Data for InstallData<'_> {
                 .map(|t| t.locals)
                 .unwrap_or_default(),
             properties,
+            crafting_recipe: int("CraftingRecipeID").unwrap_or(0),
         })
     }
 

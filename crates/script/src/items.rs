@@ -91,6 +91,9 @@ pub struct ItemTemplate {
     pub locals: Locals,
     /// Its PropertiesList: (PropertyID, PropertyPower), a row of itemprps and its power.
     pub properties: Vec<(i32, i32)>,
+    /// Its CraftingRecipeID: a recipe's row of crafting_recipes (the template load 0x007572D0 reads it at 0x0075760F
+    /// into the item's +0x670, the data tree's `RecipeID`; DAOLib dev/ITEMS.md, 806d525; 0 where the template has none).
+    pub crafting_recipe: i32,
 }
 
 /// One of a creature template's items: its `.uti`, its slot (the entry's GFF3 struct ID, an
@@ -194,6 +197,7 @@ impl ItemData {
                 property_effects: vec![-1; properties.len()],
                 properties: properties.iter().map(|p| p.0).collect(),
                 powers: properties.iter().map(|p| p.1).collect(),
+                crafting_recipe: t.crafting_recipe,
                 ..ItemProps::default()
             },
             runes: Vec::new(),
@@ -2389,6 +2393,7 @@ mod tests {
                 perception_range: None,
                 appearance: 12,
                 dialog: String::new(),
+                sound_set: String::new(),
             })
         }
         fn placeable_items(&self, resref: &str) -> Vec<TemplateItem> {
@@ -3752,9 +3757,15 @@ mod tests {
         assert!(!crate::runes::attach_rune(&mut f, sword, rune, 1));
         assert!(!crate::runes::attach_rune(&mut f, sword, rune, 2));
         assert!(!crate::runes::detach_rune(&mut f, sword, 0));
+        let queued = f.world.queue_len();
         assert!(crate::runes::detach_rune(&mut f, sword, 1));
         assert_eq!(f.item(sword).unwrap().runes, [OBJECT_INVALID; 2]);
         assert!(f.world.backpack(party).contains(&rune));
+        // The add under the flags 0x14 (0x00759C60): no "Items received" alert, the flags put back, INVENTORY_ADDED
+        // queued to the party and the controlled creature (0x006313A0 tests 0x2 alone for those).
+        assert!(!crate::party::take_items_alert(f.world), "no items alert");
+        assert_eq!(f.world.inventory_flags, 0);
+        assert_eq!(f.world.queue_len(), queued + 2);
         // A material with fewer slots destroys the runes past them.
         assert!(crate::runes::attach_rune(&mut f, sword, rune, 1));
         f.set_material(sword, 61);

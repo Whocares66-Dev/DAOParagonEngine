@@ -199,6 +199,9 @@ pub struct TemplateScript {
     pub strings: Vec<(&'static str, String)>,
     /// Its conversation (a creature's DialogResRef, a placeable's Conversation); empty for none.
     pub dialog: String,
+    /// A creature's SoundSet (the creature's template load, 0x006C06F0, string 0x00B10728 at 0x006C08DF; DAOLib
+    /// dev/AUDIO.md Q10), which paragon-script's `load_sound_set` takes; empty for none.
+    pub sound_set: String,
     /// Its PerceptionClass, a row of ranges.gda (m2da 134), where it has one.
     pub perception_class: Option<i32>,
     /// A creature's abilities: its TalentList's TalentNumbers, SpellList's SpellNumbers and
@@ -277,6 +280,7 @@ pub fn template_script(install: &Index, template: &str) -> Option<TemplateScript
             .text("DialogResRef")
             .or_else(|| file.text("Conversation"))
             .unwrap_or_default(),
+        sound_set: file.text("SoundSet").unwrap_or_default(),
         perception_class: file.int("PerceptionClass").map(|v| v as i32),
         appearance: file.int("Appearance").map(|v| v as i32),
         abilities: [

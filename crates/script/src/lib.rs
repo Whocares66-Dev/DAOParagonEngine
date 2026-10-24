@@ -82,7 +82,7 @@ pub use commands::{
     SUBACTION_SWING, SUBACTION_WAIT, SUCCESSFUL, SWITCH_WEAPON_SETS, Subaction, TURN, USE_ABILITY, USE_OBJECT, WAIT,
     mirror_facing, queue_command_front,
 };
-pub use creature::{set_immortal, state_key};
+pub use creature::{DEFAULT_SOUND_SET, SOUND_SET, load_sound_set, set_immortal, set_sound_set, sound_set, state_key};
 pub use decay::{CorpseDecay, Decays, decay_corpses};
 pub use decode::{Fields, op_of};
 pub use effects::{

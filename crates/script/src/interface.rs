@@ -465,7 +465,6 @@ const NOTHING_YET: &[(u16, u8)] = &[
     (174, 1), // SendToRunDatabase: the game's telemetry
     (832, 0), // SaveGamePostCampaign
     (322, 2), // SetLoadHint: kept in `load_hint` (the arguments are popped there, before this list)
-    (182, 2), // SetSoundSet
     // PlayMusic and StopMusic: one handler (0x0065CFD0) that pops the name and does nothing
     // (sounds.md); music is the area's and its music-volume triggers'.
     (484, 1), // PlayMusic
@@ -866,6 +865,14 @@ impl Functions<'_> {
             {
                 *v = i32::from(enable == 0);
             }
+            return Ok(());
+        }
+        if command == 182 {
+            // SetSoundSet(oCreature, sSoundSet) (`ScriptCommand::SETSOUNDSET` 0x00664350): the object, then the string;
+            // a creature (GetCreatureById) takes it as its set and its default (`ForScript_SetSoundSet`, flag 1).
+            let o = m.pop_object()?;
+            let name = m.pop_string()?.to_string();
+            crate::creature::set_sound_set(self.world, o, &name, true);
             return Ok(());
         }
         if command == 322 {
@@ -1379,6 +1386,7 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         447 | 478 | 480 | 481 | 486 | 771 => 1,
         // PlaySound, SetMusicVolumeStateByTag, SetPartyPickerStage
         477 | 488 | 858 | 321 => 2,
+        182 => 2, // SetSoundSet
         479 => 3, // PlaySoundSet
         179 | 704 | 530 | 842 | 750 | 633 | 384 | 311 | 653 | 755 | 756 | 752 | 616 | 603 | 638 | 629 | 844 | 188
         | 828 | 310 | 650 | 618 | 831 => 1,
@@ -1439,6 +1447,55 @@ mod tests {
 
     fn s(text: &str) -> Op {
         Op::Const(Value::String(Arc::from(text)))
+    }
+
+    #[test]
+    fn set_sound_set_gives_a_creature_its_set_and_default_and_a_save_only_its_set() {
+        let mut world = World::default();
+        let hero = world.hero();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let chest = world.add(ObjectType::Placeable, "chest", "chest", area, [0.0; 3]);
+        // The template load: both (0x006C06F0).
+        crate::creature::load_sound_set(&mut world, hero, "ss_pc_default");
+        assert_eq!(crate::creature::sound_set(&world, hero), "ss_pc_default");
+        // SetSoundSet(oCreature, sSoundSet): the object popped first, the name as given, set and default.
+        let set = |o: u32, name: &str| {
+            vec![
+                s(name),
+                Op::Const(Value::Object(o)),
+                Op::Action { command: 182, args: 2 },
+                Op::Retn,
+            ]
+        };
+        let (log, stack) = run(&mut world, set(hero, "ss_pc_mHuman_wise"));
+        assert!(log.is_empty() && stack.is_empty(), "{log:?} {stack:?}");
+        let strings = &world.get(hero).unwrap().strings;
+        assert_eq!(strings[crate::creature::SOUND_SET], "ss_pc_mHuman_wise");
+        assert_eq!(strings[crate::creature::DEFAULT_SOUND_SET], "ss_pc_mHuman_wise");
+        // Not a creature: nothing.
+        run(&mut world, set(chest, "ss_x"));
+        assert!(
+            !world
+                .get(chest)
+                .unwrap()
+                .strings
+                .contains_key(crate::creature::SOUND_SET)
+        );
+        // The save load's 16951 (and the GUI's message): the set alone, the default kept.
+        crate::creature::set_sound_set(&mut world, hero, "ss_pc_mhuman_cocky", false);
+        let strings = &world.get(hero).unwrap().strings;
+        assert_eq!(strings[crate::creature::SOUND_SET], "ss_pc_mhuman_cocky");
+        assert_eq!(strings[crate::creature::DEFAULT_SOUND_SET], "ss_pc_mHuman_wise");
+        // The template's name cut at its first '.' (0x006C0972).
+        crate::creature::load_sound_set(&mut world, hero, "ss_pc_mhuman_cocky.fev");
+        assert_eq!(crate::creature::sound_set(&world, hero), "ss_pc_mhuman_cocky");
+        // The template load stores its default even when the set is the same name (+0x988 before the call).
+        crate::creature::set_sound_set(&mut world, hero, "ss_pc_default", false);
+        crate::creature::load_sound_set(&mut world, hero, "ss_pc_default");
+        assert_eq!(
+            world.get(hero).unwrap().strings[crate::creature::DEFAULT_SOUND_SET],
+            "ss_pc_default"
+        );
     }
 
     /// An install with one whole add-in, DAO_PRC_CP_1.

@@ -12,7 +12,7 @@
 //! - The known recipes are the party `Inventory`'s list at +0x38 (saved as 16227, SAVE_WRITER.md). An item of base item
 //!   0x6C (108, a recipe) added to an `Inventory` is not placed: `Inventory::Add` (0x00740950, 0x00740A5E) hands its
 //!   ItemCraftingRecipeID (+0x670) to 0x007408B0, which appends the id unless the list has it (0x00768B80 the find), and
-//!   deletes the item. (That branch is not ported here: see the module's hand-back.)
+//!   deletes the item (`loot::add_item`'s `learn_recipe`; the id is the template's CraftingRecipeID).
 //! - The screen's list (`GUICrafting`'s show, 0x007276E0): nothing when the list is empty (0x00640330); else for each known
 //!   id in order, crafting_recipes (table 144, columns by their hashes: StrRef 0x406341BE, Label 0xB49CA166, Type
 //!   0x12A02374, Skill 0xE436D882, Ingredient1-4, Count1-4, ItemCreated 0x781EA8E1) gives a `Recipe` when ItemCreated

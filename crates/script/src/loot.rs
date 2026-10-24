@@ -315,11 +315,16 @@ impl Functions<'_> {
 
     /// The add of one item with no holder into `to` (`Inventory::Add` 0x00740950 and `Backpack::Add` 0x00762240):
     /// copper into a pool member's Inventory is added whole to the party's purse and the item deleted, with no
-    /// INVENTORY_ADDED (the branch 0x00740A01-0x00740A56 makes no call to 0x00763390, the raise; DAOLib dev/ITEMS.md,
+    /// INVENTORY_ADDED (the branch 0x00740A01-0x00740A56 makes no call to 0x00763390, ItemPossessor::OnItemAdded, which
+    /// raises it; DAOLib dev/ITEMS.md,
     /// "Copper made by it"; the absence of the raise is [I]); an item that merges onto a stack is gone the same way
-    /// with the event raised; else it is placed, the event raised. Answers whether an item was placed or merged
-    /// (true), false when it was consumed as money.
+    /// with the event raised; a recipe into a creature's Inventory is learnt and deleted (`learn_recipe`); else it is
+    /// placed, the event raised. Answers whether an item was placed or merged (true), false when it was consumed as
+    /// money or a recipe.
     pub(crate) fn add_item(&mut self, item: u32, to: u32, now: bool) -> bool {
+        if self.learn_recipe(item, to) {
+            return false;
+        }
         let merge = self.stack_for(to, item);
         let stack = self.item(item).map_or(0, |i| i.stack);
         let copper = self.item(item).is_some_and(|i| i.base_item == COPPER);
@@ -361,6 +366,43 @@ impl Functions<'_> {
         if consumed {
             self.world.destroy(item);
         }
+        true
+    }
+
+    /// `Inventory::Add`'s recipe branch (0x00740950, 0x00740A5E to 0x00740A80; DAOLib dev/ITEMS.md): an item not plot
+    /// (+0x2C4 clear: a plot one goes to the plot items first) whose base item (the data tree's `BaseItemID`, +0x4EC,
+    /// which the item's registration 0x007546F0 sets from +0x464) is 0x6C, a recipe, is not placed:
+    /// `Inventory::LearnRecipe` (0x007408B0) appends its recipe id (+0x670, the data tree's `RecipeID`, which the
+    /// template's CraftingRecipeID gives) to the Inventory's list at +0x38
+    /// unless the list has it (0x00768B80, the find), then the item is deleted (vtable slot 0 with 1) and the add
+    /// answers as copper's does (record +0x1C 0, bytes +0 and +0x30 1); the list's notify is its vtable +0x24. The branch has no owner test (unlike copper's):
+    /// a pool member's Inventory is the party's (`World::recipes`), a creature outside the pool has its own
+    /// (`Object::recipes`). An `Inventory` is made only for a creature (+0xBF0: 0x006A29A0, 0x006B4070) and the party
+    /// (`CCParty` 0x0063A3C0), so a placeable or a store keeps a recipe as an item. The branch makes no call to the
+    /// possessor's OnItemAdded (0x00763390, which raises INVENTORY_ADDED) nor to the Backpack (whose owner's OnItemAdded gives the "Items received"
+    /// alert), so neither follows, and a stack of recipes is one id. Answers whether the item was taken as a recipe.
+    fn learn_recipe(&mut self, item: u32, to: u32) -> bool {
+        let Some((base, plot, id)) = self.item(item).map(|i| (i.base_item, i.plot, i.props.crafting_recipe)) else {
+            return false;
+        };
+        if base != crate::crafting::BASE_ITEM_RECIPE
+            || plot
+            || self.world.get(to).is_none_or(|o| o.kind != ObjectType::Creature)
+        {
+            return false;
+        }
+        let holder = self.world.pack_of(to);
+        let list = if holder == self.world.party() {
+            Some(&mut self.world.recipes)
+        } else {
+            self.world.get_mut(holder).map(|o| &mut o.recipes)
+        };
+        if let Some(list) = list
+            && !list.contains(&id)
+        {
+            list.push(id);
+        }
+        self.world.destroy(item);
         true
     }
 
@@ -436,11 +478,14 @@ mod tests {
             None
         }
         fn item_template(&self, resref: &str) -> Option<ItemTemplate> {
-            let (base, stack, plot) = match resref {
-                "sword" => (2, 1, false),
-                "arrows" => (27, 99, false),
-                "gen_im_copper" => (17, 1_000_000, false),
-                "vial" => (50, 1, true),
+            let (base, stack, plot, recipe) = match resref {
+                "sword" => (2, 1, false, 0),
+                "arrows" => (27, 99, false, 0),
+                "gen_im_copper" => (17, 1_000_000, false, 0),
+                "vial" => (50, 1, true, 0),
+                "recipe_3" => (108, 1, false, 3),
+                "recipe_5" => (108, 1, false, 5),
+                "recipe_plot" => (108, 1, true, 7),
                 _ => return None,
             };
             Some(ItemTemplate {
@@ -449,6 +494,7 @@ mod tests {
                 plot,
                 tag: resref.into(),
                 ability: -1,
+                crafting_recipe: recipe,
                 ..Default::default()
             })
         }
@@ -670,6 +716,53 @@ mod tests {
         assert_eq!(s.world.backpack(hero), [id]);
         assert_eq!(s.stack(id), 250);
         assert!(s.world.get(hero).unwrap().state.get("money").is_none_or(|&m| m == 0));
+        assert_eq!(s.world.queue_len(), queued + 1);
+    }
+
+    #[test]
+    fn a_recipe_into_a_party_member_is_learnt_once_and_deleted_with_no_event() {
+        // `Inventory::Add` 0x00740950's base-0x6C branch, `Inventory::LearnRecipe` 0x007408B0 (#216).
+        let mut s = scene();
+        let (hero, chest) = (s.hero, s.chest);
+        s.world.get_mut(hero).unwrap().state.insert("follower_state", 1);
+        let queued = s.world.queue_len();
+        let id = s.give(hero, "recipe_5", 1);
+        assert!(s.world.get(id).is_none(), "the item is deleted");
+        assert!(s.world.backpack(hero).is_empty());
+        assert_eq!(s.world.recipes, [5]);
+        assert_eq!(s.world.queue_len(), queued, "no INVENTORY_ADDED");
+        assert!(!s.world.interface.items_alert, "no Items received alert");
+        // Learnt already: not appended again, and the item still goes.
+        let again = s.give(hero, "recipe_5", 1);
+        assert!(s.world.get(again).is_none());
+        assert_eq!(s.world.recipes, [5]);
+        // In the order learnt; taken from a chest the same way.
+        let loot = s.give(chest, "recipe_3", 1);
+        assert_eq!(
+            s.world.get(chest).unwrap().inventory,
+            [loot],
+            "a placeable keeps it as an item"
+        );
+        let (taken, _) = s.with(|f| acquire_item(f, hero, loot));
+        assert_eq!(taken.moved, [loot]);
+        assert!(s.world.get(loot).is_none());
+        assert_eq!(s.world.recipes, [5, 3]);
+        assert!(s.world.backpack(hero).is_empty());
+    }
+
+    #[test]
+    fn a_recipe_into_a_creature_outside_the_pool_is_its_own_and_a_plot_recipe_is_an_item() {
+        let mut s = scene();
+        let hero = s.hero;
+        let id = s.give(hero, "recipe_3", 1);
+        assert!(s.world.get(id).is_none());
+        assert_eq!(s.world.get(hero).unwrap().recipes, [3]);
+        assert!(s.world.recipes.is_empty(), "not the party's");
+        // A plot recipe (+0x2C4 set) goes to the plot items before the recipe test: an item, the event raised.
+        let queued = s.world.queue_len();
+        let plot = s.give(hero, "recipe_plot", 1);
+        assert_eq!(s.world.backpack(hero), [plot]);
+        assert_eq!(s.world.get(hero).unwrap().recipes, [3]);
         assert_eq!(s.world.queue_len(), queued + 1);
     }
 

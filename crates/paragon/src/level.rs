@@ -4805,6 +4805,10 @@ pub fn spawn_area(
             let _phase = daolib_sys::profile::phase("template_script utc");
             crate::area::template_script(&install.0, &format!("{}.utc", placed.template))
         };
+        // The template load's sound set (0x006C06F0): its default and its set, a save's laid over them below.
+        if let Some(t) = &template {
+            paragon_script::load_sound_set(&mut world.0, object, &t.sound_set);
+        }
         if let Some(o) = world.0.get_mut(object) {
             o.active = placed.active;
             o.appearance = built.appearance.unwrap_or(0);

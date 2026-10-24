@@ -353,6 +353,12 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         o.effects = c.effects.iter().map(|e| effect_of(e, now)).collect();
     }
     paragon_script::set_immortal(f.world, id, c.immortal.into());
+    // SavegamePlayerSoundSet (16951) through SetSoundSet without the default (the save load 0x006BE980, 0x006BF06C to
+    // 0x006BF0A9), where the record has one. SavegameDefaultSoundSet (16952, +0x988) is not carried by the save's
+    // record: the default stays the template's.
+    if !c.sound_set.is_empty() {
+        paragon_script::set_sound_set(f.world, id, &c.sound_set, false);
+    }
     // The heroic list (level, experience and the like), kept as saved: its rows are not interpreted yet.
     if let Some(o) = f.world.get_mut(id) {
         o.heroic = c
@@ -615,7 +621,12 @@ pub fn world_from_save(game: &std::path::Path, install: &daolib_sys::Index, save
                 paragon_script::OBJECT_INVALID,
                 m.position,
             );
-            if let Some(template) = crate::area::template_script(install, &format!("{}.utc", m.template))
+            let template = crate::area::template_script(install, &format!("{}.utc", m.template));
+            // The template load's sound set (0x006C06F0), the save's laid over it by `apply_creature`.
+            if let Some(template) = &template {
+                paragon_script::load_sound_set(f.world, id, &template.sound_set);
+            }
+            if let Some(template) = template
                 && let Some(o) = f.world.get_mut(id)
             {
                 o.script = template.script;

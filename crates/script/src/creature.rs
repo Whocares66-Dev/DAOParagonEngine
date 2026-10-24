@@ -111,6 +111,57 @@ pub fn set_immortal(world: &mut crate::world::World, o: u32, v: i32) {
     }
 }
 
+/// A creature's sound set (creature +0x96C, a name such as `ss_pc_mhuman_wise`): the one its barks play from
+/// (PlaySoundSet's lines are `sst_<set>`'s and `sse_<set>`'s), kept in its `strings` under this key. None or empty: no
+/// set.
+pub const SOUND_SET: &str = "sound_set";
+/// A creature's default sound set (+0x988, saved as SavegameDefaultSoundSet 16952): its template's, or the last
+/// SetSoundSet's. A model build at the creature's own appearance goes back to it (0x006BDC70; not ported).
+pub const DEFAULT_SOUND_SET: &str = "default_sound_set";
+
+/// `CCCreature::ForScript_SetSoundSet` (0x006BD0E0, GOG; DAOLib dev/AUDIO.md "0x006BD0E0 in full", DAOLib 806d525):
+/// nothing when the name is the creature's set already (0x004C0DE0 at 0x006BD12D, exact and case-sensitive); else
+/// the name stored as given (+0x96C, 0x006BD155) and, with `default`, as the default too (+0x988, 0x006BD16B). Both
+/// stores come before the project load (0x005BA220 at 0x006BD182), so a failed load leaves them; what follows a load
+/// (the old project let go, `Disable2DAProbabilities`, the `sse_` faces) is the host's audio. Its callers: SetSoundSet
+/// (182, `ScriptCommand::SETSOUNDSET` 0x00664350) with `default`; the template load (`load_sound_set`); the save load
+/// (0x006BE980: SavegameDefaultSoundSet 16952 into +0x988, then SavegamePlayerSoundSet 16951 through this call without
+/// `default`); the GUI's SetSoundSetMessage (0x0060B9C0, directly) without it; the creature's message handler
+/// (0x006BE480) without it, assigning +0x988 too. Not a creature: nothing.
+pub fn set_sound_set(world: &mut crate::world::World, creature: u32, name: &str, default: bool) {
+    let Some(x) = world.object_mut(creature).filter(|x| x.kind == ObjectType::Creature) else {
+        return;
+    };
+    // An equal name skips the default's store too (that store is inside the branch).
+    if x.strings.get(SOUND_SET).map_or("", String::as_str) == name {
+        return;
+    }
+    x.strings.insert(SOUND_SET, name.to_owned());
+    if default {
+        x.strings.insert(DEFAULT_SOUND_SET, name.to_owned());
+    }
+}
+
+/// The template load's part (0x006C06F0): the template's SoundSet resource name cut at its first '.' (0x006C0972 to
+/// 0x006C099A) stored as the default (+0x988, 0x006C09C7) whatever the set is, then given through `set_sound_set`
+/// without `default` (0x006C09DE). Not a creature: nothing.
+pub fn load_sound_set(world: &mut crate::world::World, creature: u32, template_set: &str) {
+    let Some(x) = world.object_mut(creature).filter(|x| x.kind == ObjectType::Creature) else {
+        return;
+    };
+    let template_set = template_set.split('.').next().unwrap_or_default();
+    x.strings.insert(DEFAULT_SOUND_SET, template_set.to_owned());
+    set_sound_set(world, creature, template_set, false);
+}
+
+/// A creature's sound set (`SOUND_SET`, +0x96C): empty for none, or for no creature.
+pub fn sound_set(world: &crate::world::World, creature: u32) -> &str {
+    world
+        .get(creature)
+        .and_then(|x| x.strings.get(SOUND_SET))
+        .map_or("", String::as_str)
+}
+
 /// What a GetNearestObject* asks for besides the type and the flags: a tag (435; empty for the
 /// rest), a group (436; -1, any, for the rest) and whether only hostile objects count (127, an
 /// on/off switch; off for the rest). The handler never sets the group and hostility slots for

@@ -198,6 +198,9 @@ pub struct Object {
     /// the party object's (`World::pack_of`); read and write it through `World::backpack` and
     /// `Functions::put_in`.
     pub inventory: Vec<u32>,
+    /// The recipes a creature outside the party pool has taken (its own `Inventory`'s +0x38, `loot::add_item`); the
+    /// party's are `World::recipes`. None for any other object.
+    pub recipes: Vec<i32>,
     /// A projectile's own values (effects.rs); none for any other object.
     pub projectile: Option<crate::effects::Projectile>,
     /// A store's own values (store.rs); none for any other object.
@@ -571,6 +574,7 @@ impl World {
                 equipped: Default::default(),
                 weapon_sets: Default::default(),
                 inventory: Vec::new(),
+                recipes: Vec::new(),
                 projectile: None,
                 store: (kind == ObjectType::Store).then(Default::default),
             },

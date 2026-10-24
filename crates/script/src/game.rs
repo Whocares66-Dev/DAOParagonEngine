@@ -166,6 +166,8 @@ pub struct ObjectTemplate {
     pub appearance: i32,
     /// Its DialogResRef; empty for none.
     pub dialog: String,
+    /// A creature's SoundSet (`creature::load_sound_set`); empty for none.
+    pub sound_set: String,
 }
 
 /// Functions whose systems Paragon does not have yet (sound, ...), by number and argument

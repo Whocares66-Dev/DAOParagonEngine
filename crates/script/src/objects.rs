@@ -1286,6 +1286,10 @@ impl Functions<'_> {
                     position[2] = z;
                 }
                 let id = self.world.add(k, tag, &name, l.area, position);
+                // The template load's sound set (0x006C06F0): its default and its set.
+                if let Some(t) = read.as_ref().filter(|_| k == ObjectType::Creature) {
+                    crate::creature::load_sound_set(self.world, id, &t.sound_set);
+                }
                 let o = self.world.get_mut(id).expect("just added");
                 o.facing = l.facing;
                 o.active = active;
@@ -2101,6 +2105,7 @@ mod tests {
                     perception_range: Some(30.0),
                     appearance: 27,
                     dialog: "bhm600_demon_new".into(),
+                    sound_set: "ss_monster_demon_rage".into(),
                 }
             })
         }
@@ -2152,6 +2157,15 @@ mod tests {
         assert_eq!(o.locals.ints.get("CREATURE_SPAWNED"), Some(&0));
         assert_eq!(o.strings.get("dialog").map(String::as_str), Some("bhm600_demon_new"));
         assert_eq!(o.state.get("has_conversation"), Some(&1));
+        // Its template's sound set, as its set and its default (0x006C06F0).
+        assert_eq!(
+            o.strings.get(crate::creature::SOUND_SET).map(String::as_str),
+            Some("ss_monster_demon_rage")
+        );
+        assert_eq!(
+            o.strings.get(crate::creature::DEFAULT_SOUND_SET).map(String::as_str),
+            Some("ss_monster_demon_rage")
+        );
         // Its EVENT_TYPE_SPAWN waits.
         assert_eq!(world.waiting(), waiting + 1);
         // An override script takes the template's place; an unknown template makes a bare object.
