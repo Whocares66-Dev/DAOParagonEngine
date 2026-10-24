@@ -102,7 +102,12 @@ fn face_heads(
 /// "Default_SpecularMask"), for a material object that leaves a slot empty.
 #[derive(Resource, Clone)]
 pub struct DefaultTextures {
+    /// Alpha 0: what this port has bound for the .mats' Default_Black so far (default_blackzero.dds is the install's
+    /// zero-alpha one); see `black_opaque`.
     pub black: Handle<Image>,
+    /// default_black.dds as the install has it (core textures.erf, 4x4 B8G8R8A8): black with alpha 255. Cloth.mat's
+    /// heraldry default (Default_Black).
+    pub black_opaque: Handle<Image>,
     /// Default_White (the distortion modifiers' default): every texel (255, 255, 255, 255).
     pub white: Handle<Image>,
     pub flat_normal: Handle<Image>,
@@ -151,6 +156,7 @@ fn make_defaults(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     commands.insert_resource(DefaultTextures {
         black_cube,
         black: one([0, 0, 0, 0]),
+        black_opaque: one([0, 0, 0, 255]),
         white: one([255, 255, 255, 255]),
         missing: one([128, 128, 128, 128]),
         // x in alpha and y in green at the middle: the normal straight out.

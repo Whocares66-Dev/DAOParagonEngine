@@ -54,9 +54,8 @@
 // (as Ch2), the lights, highlight, probe reflection, tint divide and fog the same lines, and a heraldry map
 // (smpHeraldry, s6, bound in the noise slot; Cloth.mat's default Default_Black) read at the UV times (1, 2), under the
 // colour: the colour lerped to it by its alpha (`lrp r5, r2.w, r4, r2`: the tinted colour where it is 1, the map's rgb
-// where 0) and the highlight's colour scaled by that alpha. INFERRED: an object that names no heraldry map (every level
-// cloth) is drawn as if Default_Black's alpha were 1 (the colour unchanged; `family.y` 0), which the game's own banners
-// say (they are not black); the engine's default texture's alpha is not read. The remote material's block is not in it. DAMshOpqe2S.sta
+// where 0) and the highlight's colour scaled by that alpha. Cloth.mat's default heraldry is Default_Black,
+// default_black.dds (4x4, alpha 255), so with no map named the lerp leaves the colour as it is. The remote material's block is not in it. DAMshOpqe2S.sta
 // (Default) and DAMshNorm2S.sta (Blend: source alpha, one less it; alpha the diffuse's times the opacity) cull nothing.
 //
 // Not yet: the effects'
@@ -575,7 +574,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         let s = tint * tm[1];                                   // r5
         let tinted_highlight = tm[3].rgb * s.r + tm[5].rgb * s.g + tm[7].rgb * s.b + tm[9].rgb * s.a;
         highlight_of = mix(mask.rgb, tinted_highlight, s.r + s.g + s.b + s.a);
-        if (cloth && material.family.y > 0.5) {
+        if (cloth) {
             // Cloth1.psh: the heraldry map (s6) at the UV times (1, 2) under the colour, its alpha scaling the highlight.
             let heraldry = textureSample(noise_texture, noise_sampler, in.uv * vec2<f32>(1.0, 2.0));
             colour_of = mix(heraldry.rgb, colour_of, heraldry.a);

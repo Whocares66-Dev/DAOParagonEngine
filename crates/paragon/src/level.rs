@@ -1039,12 +1039,12 @@ impl Loader<'_> {
         // the tint array as the object gives it, else the definition's default (the opacities 0, the colours 1).
         let mut noise = self.defaults.black.clone();
         if params.variant.x == f32::from(crate::material::CLOTH_VARIANT) {
-            // inferred: with none the colour is left as it is (shaders/dao_character.wesl).
+            // Cloth.mat's smpHeraldry default is Default_Black: default_black.dds, alpha 255.
+            noise = self.defaults.black_opaque.clone();
             if let Some(name) = object.texture("mml_theraldrymap")
                 && let Some(map) = self.image(name, false)
             {
                 noise = map;
-                params.family.y = 1.0;
             }
             let given = object.parameters.get("mml_vtintmaskcolours").and_then(|v| {
                 let values: Vec<f32> = v.split_whitespace().filter_map(|n| n.parse().ok()).collect();
