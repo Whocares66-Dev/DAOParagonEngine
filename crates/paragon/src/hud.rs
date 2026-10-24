@@ -215,11 +215,13 @@ pub fn pick(
     mut selected: ResMut<Selected>,
     mut taken: ResMut<ClickTaken>,
     buttons: Res<crate::controls::MouseButtons>,
+    drag: Res<crate::controls::DragBox>,
     keys: Res<ButtonInput<KeyCode>>,
 ) {
     taken.0 = gui.0;
     // The select button's release (controls.rs; SelectPartyMemberUnderCursorMessage and SelectHostileUnderCursor).
-    if gui.0 || !mouse.just_released(buttons.select) {
+    // A drag's release is the box's (controls.rs `drag_box`), not a click.
+    if gui.0 || !mouse.just_released(buttons.select) || drag.ended {
         return;
     }
     let (Ok(window), Some((camera, eye))) = (window.single(), cameras.iter().find(|(c, _)| c.is_active)) else {

@@ -76,7 +76,9 @@ impl Plugin for ControlsPlugin {
         app.init_resource::<MouseButtons>()
             .init_resource::<Orbit>()
             .init_resource::<GroundClick>()
-            .add_systems(PreUpdate, act_button.after(bevy::input::InputSystems));
+            .init_resource::<DragBox>()
+            .add_systems(Startup, spawn_drag_outline)
+            .add_systems(PreUpdate, (act_button, drag_box).after(bevy::input::InputSystems));
     }
 }
 
@@ -277,6 +279,122 @@ fn talk_order(world: &mut paragon_script::World, target: u32) {
     order.set_flag(paragon_script::FLAG_PLAYER, true);
     world.clear_all_commands(speaker);
     world.add_command(speaker, order);
+}
+
+/// The select button's drag box (DAOLib dev/PARTY.md "Box selection", "In detail"; b6602c8, read statically): a drag
+/// begins once the pointer has moved 4 pixels across from the press (x only, no time test, in the close view as in the
+/// tactical); while it lasts the living members of the active party (+0x234, in its order; no controllable test) whose
+/// origin (+0x120), projected by the camera, is in the half-open rectangle are taken, one behind the camera never, and
+/// with Shift those already selected are kept, even off the screen. At the release a list that is not empty replaces
+/// the selection and control goes to its first member in the party's order; an empty one keeps the selection (a box
+/// never deselects). Under 4 pixels it is a click (hud.rs `pick`). The outline is GraphicsStructures::SelectionBox, an
+/// opaque gold (0xFF, 0xCC, 0x00) screen-space rectangle. Inferred (#169): the colour's channel order; the gate at slot
+/// 0x40 of [[app+0x114]+0x60] not ported.
+#[derive(Resource, Default)]
+pub struct DragBox {
+    from: Option<Vec2>,
+    on: bool,
+    taken: Vec<u32>,
+    /// A drag ended this frame: the select button's release is the box's, not a click.
+    pub ended: bool,
+}
+
+/// The pixels across the pointer moves before a press is a drag.
+const DRAG_FROM: f32 = 4.0;
+
+#[derive(Component)]
+struct DragOutline;
+
+fn spawn_drag_outline(mut commands: Commands) {
+    commands.spawn((
+        DragOutline,
+        Node {
+            position_type: PositionType::Absolute,
+            border: UiRect::all(Val::Px(1.0)),
+            ..default()
+        },
+        BorderColor::all(Color::srgb_u8(0xFF, 0xCC, 0x00)),
+        Visibility::Hidden,
+    ));
+}
+
+#[allow(clippy::too_many_arguments)]
+fn drag_box(
+    buttons: Res<MouseButtons>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    keys: Res<ButtonInput<KeyCode>>,
+    gui: Res<crate::hud::GuiTaken>,
+    mut drag: ResMut<DragBox>,
+    window: Query<&Window, With<PrimaryWindow>>,
+    cameras: Query<(&Camera, &GlobalTransform), With<crate::render_path::PathCamera>>,
+    creatures: Query<(&ScriptObject, &GlobalTransform)>,
+    mut outline: Query<(&mut Node, &mut Visibility), With<DragOutline>>,
+    mut world: ResMut<ScriptWorld>,
+) {
+    drag.ended = false;
+    let cursor = window.single().ok().and_then(Window::cursor_position);
+    if mouse.just_pressed(buttons.select) && !gui.0 {
+        *drag = DragBox {
+            from: cursor,
+            ..DragBox::default()
+        };
+    }
+    let Some(from) = drag.from else { return };
+    if let Some(at) = cursor
+        && mouse.pressed(buttons.select)
+    {
+        drag.on |= (at.x - from.x).abs() >= DRAG_FROM;
+        if drag.on {
+            let (low, high) = (from.min(at), from.max(at));
+            let w = &world.0;
+            let mut taken: Vec<u32> = Vec::new();
+            if let Some((camera, eye)) = cameras.iter().find(|(c, _)| c.is_active) {
+                let inside: Vec<u32> = creatures
+                    .iter()
+                    .filter_map(|(o, place)| {
+                        let p = camera.world_to_viewport(eye, place.translation()).ok()?;
+                        (p.x >= low.x && p.x < high.x && p.y >= low.y && p.y < high.y).then_some(o.0)
+                    })
+                    .collect();
+                let shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
+                let kept = if shift {
+                    paragon_script::selection(w)
+                } else {
+                    Vec::new()
+                };
+                taken = paragon_script::members_in_order(w)
+                    .into_iter()
+                    .filter(|m| !w.creature_dead(*m) && (inside.contains(m) || kept.contains(m)))
+                    .collect();
+            }
+            drag.taken = taken;
+            if let Ok((mut node, mut shown)) = outline.single_mut() {
+                node.left = Val::Px(low.x);
+                node.top = Val::Px(low.y);
+                node.width = Val::Px(high.x - low.x);
+                node.height = Val::Px(high.y - low.y);
+                *shown = Visibility::Visible;
+            }
+        }
+        return;
+    }
+    // Released (or the pointer left the window).
+    if drag.on {
+        drag.ended = true;
+        let taken = std::mem::take(&mut drag.taken);
+        if let Some((&first, rest)) = taken.split_first() {
+            let w = &mut world.0;
+            paragon_script::select(w, first, false);
+            for &m in rest {
+                paragon_script::select(w, m, true);
+            }
+        }
+    }
+    drag.from = None;
+    drag.on = false;
+    if let Ok((_, mut shown)) = outline.single_mut() {
+        *shown = Visibility::Hidden;
+    }
 }
 
 /// How far along a ray it comes within `radius` of the segment from `a` to `b` (a capsule's spine), at its nearest
