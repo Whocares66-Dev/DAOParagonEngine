@@ -1,7 +1,7 @@
 //! The shim over this machine's install: skipped where there is none
 //! (PARAGON_GAME names another).
 
-use daolib_sys::{Conversation, Index, Mao, Mesh, Model, Plot, PlotFlag, Room, Usage};
+use daolib_sys::{Conversation, Index, Mao, Mesh, Model, Plot, PlotFlag, Room, Strings, Usage};
 use std::path::PathBuf;
 
 fn game() -> Option<PathBuf> {
@@ -848,4 +848,43 @@ fn the_list_scripts_tables_parts_of_the_add_ins() {
     }
     // The offers' tables are among them (the Stone Prisoner's, which gives Sulcher's Pass): an offer is not enciphered.
     assert!(files.iter().any(|f| f == "prcscr_o_shale.gda"), "{files:?}");
+}
+
+#[test]
+fn the_talk_tables_in_the_games_order() {
+    let Some(game) = game() else { return };
+    let cache = std::env::temp_dir().join("paragon-index");
+    let index = Index::build(&game, None, Some(&cache)).expect("index");
+    let male = Strings::build(&index, false).expect("strings");
+    assert_eq!(male.lookup(238_912).as_deref(), Some("Magi"));
+    let tables = male.tables();
+    // A male hero reverses the plain tables: the campaign's ahead of the core's.
+    assert_eq!(
+        tables.first().map(|t| t.0.as_str()),
+        Some("singleplayer_en-us.tlk"),
+        "{tables:?}"
+    );
+    assert!(tables.iter().any(|t| t.0.starts_with("core_")), "{tables:?}");
+    // English has no _f tables: a female hero's plain tables are not reversed.
+    let female = Strings::build(&index, true).expect("strings");
+    assert_eq!(female.tables().first().map(|t| t.0.as_str()), Some("core_en-us.tlk"));
+}
+
+#[test]
+fn an_addins_string_is_found_where_the_addins_are_given() {
+    let Some(game) = game() else { return };
+    let Some(copies) = std::env::var_os("PARAGON_ADDINS").map(PathBuf::from) else {
+        eprintln!("PARAGON_ADDINS is unset: the add-ins' tables are not read, test skipped");
+        return;
+    };
+    let documents = daolib_sys::documents_folder().map(|d| d.join("BioWare").join("Dragon Age"));
+    let cache = std::env::temp_dir().join("paragon-index");
+    let index = Index::build_with_copies(&game, documents.as_deref(), Some(&cache), Some(&copies)).expect("index");
+    let strings = Strings::build(&index, false).expect("strings");
+    // An item of an add-in, in the table of its own.
+    let found = strings
+        .lookup_in(408_419, daolib_sys::TableKind::Any)
+        .expect("an add-in's string");
+    assert_eq!(found.0, "Cailan's Breastplate");
+    assert!(!strings.tables()[found.1].0.starts_with("core_"));
 }

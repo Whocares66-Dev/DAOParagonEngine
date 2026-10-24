@@ -41,7 +41,7 @@
 use crate::audio::{Hush, Speak, VoiceClip, VoiceSlot, Voices, bark_seconds};
 use crate::scripting::{ScriptCache, ScriptObject, ScriptWorld};
 use bevy::prelude::*;
-use daolib_sys::{Conversation, ConversationLine, PlotCheck, Talk};
+use daolib_sys::{Conversation, ConversationLine, PlotCheck, Strings};
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
@@ -49,59 +49,71 @@ use std::sync::{Arc, Mutex};
 #[derive(Component, Clone)]
 pub struct Dialog(pub String);
 
-/// The talk tables a line's text is looked up in, in order, and their female variants (the
-/// `_f` tables beside them, which English has none of): shared with the scripts' host
-/// (`GetStringByStringId`, `GetTlkTableString`), so cheap to clone.
+/// The game's talk tables (core's `install::Strings`, DAOLib #106, `dev/FILES.md` "Talk tables"), read through the
+/// install: the core's, the add-ins' and offers' (when the index has them) and the campaign's, searched in the
+/// game's order, the first table that holds an id answering. No lookup reads a gender: the hero's being female puts
+/// the `_f` tables ahead (`set_female`). Shared with the scripts' host (`GetStringByStringId`, `GetTlkTableString`),
+/// so cheap to clone.
 #[derive(Resource, Clone, Default)]
-pub struct Talks(Arc<Mutex<TalkTables>>);
+pub struct Talks(Arc<Mutex<TalkState>>);
 
 #[derive(Default)]
-struct TalkTables {
-    neutral: Vec<Talk>,
-    female: Vec<Talk>,
+struct TalkState {
+    index: Option<Arc<daolib_sys::Index>>,
+    female: bool,
+    strings: Option<Arc<Strings>>,
 }
 
 impl Talks {
-    /// The game's English tables: the core's and the single player campaign's.
-    pub fn read(game: &std::path::Path) -> Self {
-        let tables = [
-            r"packages\core\data\talktables\core_en-us",
-            r"modules\single player\data\talktables\singleplayer_en-us",
-        ];
-        let read = |p: &str, needed: bool| {
-            let path = game.join(p);
-            if !needed && !path.exists() {
-                return None;
-            }
-            match std::fs::read(path)
-                .map_err(|e| e.to_string())
-                .and_then(|b| Talk::parse(&b).map_err(|e| e.to_string()))
-            {
-                Ok(t) => Some(t),
-                Err(e) => {
-                    warn!("{p}: {e}");
-                    None
-                }
-            }
-        };
-        let neutral = tables.iter().filter_map(|p| read(&format!("{p}.tlk"), true)).collect();
-        let female = tables
-            .iter()
-            .filter_map(|p| read(&format!("{p}_f.tlk"), false))
-            .collect();
-        Self(Arc::new(Mutex::new(TalkTables { neutral, female })))
+    /// The game's tables for the install the index reads, in the order for a male hero until `set_female` says
+    /// otherwise.
+    pub fn new(index: Arc<daolib_sys::Index>) -> Self {
+        let strings = Self::build(&index, false);
+        Self(Arc::new(Mutex::new(TalkState {
+            index: Some(index),
+            female: false,
+            strings,
+        })))
     }
 
-    /// A string by its id, from the first table that has it.
+    fn build(index: &daolib_sys::Index, female: bool) -> Option<Arc<Strings>> {
+        match Strings::build(index, female) {
+            Ok(s) => Some(Arc::new(s)),
+            Err(e) => {
+                warn!("talk tables: {e}");
+                None
+            }
+        }
+    }
+
+    /// The hero's gender as the tables' order follows it: when it changes the tables are read again in the other
+    /// order (core's `TalkTables(index, female)`). The engine reorders the list in place each time the gender is
+    /// set, as a campaign loads, by SetPartyLeader and by SetCreatureGender on the hero (DAOLib
+    /// `TalkTables.cpp` has the addresses), so setting the same gender again reverses the list once more; here the
+    /// order is the one a single setting gives (inferred: the repeated settings, which matter only where two tables
+    /// hold one id with different text).
+    pub fn set_female(&self, female: bool) {
+        let mut state = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if state.female == female {
+            return;
+        }
+        state.female = female;
+        if let Some(index) = state.index.clone() {
+            state.strings = Self::build(&index, female);
+        }
+    }
+
+    fn strings(&self) -> Option<Arc<Strings>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .strings
+            .clone()
+    }
+
+    /// A string by its id, from the first table that has it, in the order of the hero's gender.
     pub fn string(&self, id: u32) -> Option<String> {
-        let mut tables = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        tables.neutral.iter_mut().find_map(|t| t.string(id))
-    }
-
-    /// A string's female variant, from the first female table that has it; none where none has.
-    pub fn string_female(&self, id: u32) -> Option<String> {
-        let mut tables = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        tables.female.iter_mut().find_map(|t| t.string(id))
+        self.strings()?.lookup(id)
     }
 
     fn text(&self, id: u32) -> String {
@@ -487,6 +499,7 @@ impl Plugin for DialoguePlugin {
             .init_resource::<OpenAt>()
             .add_message::<StartConversation>()
             .add_systems(Startup, setup_text)
+            .add_systems(PreUpdate, talk_tables_follow_hero)
             .add_systems(
                 Update,
                 (
@@ -495,6 +508,13 @@ impl Plugin for DialoguePlugin {
                     .chain()
                     .in_set(DialogueSystems),
             );
+    }
+}
+
+/// The talk tables' order follows the hero's gender (`Talks::set_female`).
+fn talk_tables_follow_hero(world: Option<Res<ScriptWorld>>, talks: Res<Talks>) {
+    if let Some(world) = world {
+        talks.set_female(hero_female(&world));
     }
 }
 

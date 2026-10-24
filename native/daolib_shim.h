@@ -19,6 +19,7 @@ extern "C"
 #endif
 
     typedef struct dl_index dl_index;
+    typedef struct dl_strings dl_strings;
     typedef struct dl_bytes dl_bytes;
     typedef struct dl_mesh dl_mesh;
     typedef struct dl_model dl_model;
@@ -744,6 +745,19 @@ extern "C"
     dl_talk *dl_talk_parse(const uint8_t *data, size_t len);
     void dl_talk_free(dl_talk *talk);
     const char *dl_talk_string(dl_talk *talk, uint32_t id, int *found);
+
+    // -- The talk tables as the game searches them (core's install::Strings, DAOLib #106): the add-ins' and
+    // offers' included, in the game's order for a hero of this gender (female 1 puts the _f tables ahead).
+    // Null with the error set where it cannot be built.
+    dl_strings *dl_strings_build(const dl_index *index, int female);
+    void dl_strings_free(dl_strings *strings);
+    // The tables read, in the order searched: a name in lower case, and whether it is a _f table.
+    size_t dl_strings_table_count(const dl_strings *strings);
+    const char *dl_strings_table_name(const dl_strings *strings, size_t at, int *female);
+    // An id's text from the first table that holds it; gender -1 any table, 0 a plain table only, 1 a _f table
+    // only. *found is 0 and the text "" where none holds it; *table is its place in the order. The text is valid
+    // until the next call on this thread.
+    const char *dl_strings_lookup(const dl_strings *strings, uint32_t id, int gender, int *found, size_t *table);
 
     // -- script.ldf's declarations (core's ldf::LdfOf): each engine function by its command
     // number, its name, its return type and its parameters, "type name = default" each.

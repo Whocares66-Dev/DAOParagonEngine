@@ -2180,9 +2180,6 @@ pub(crate) struct InstallData<'a> {
     rows: RefCell<HashMap<(i32, String), Option<Rc<[i32]>>>>,
 }
 
-/// script.ldf's `GENDER_FEMALE`.
-const GENDER_FEMALE: i32 = 2;
-
 /// Functions over the world with the install's data tables and no scripts: what the host's own work
 /// (a save's restore) needs to ask the game's tables.
 pub fn with_install_data<T>(
@@ -2411,11 +2408,11 @@ impl paragon_script::Data for InstallData<'_> {
         self.talks?.string(u32::try_from(id).ok()?)
     }
 
-    fn string_of_gender(&self, id: i32, gender: i32) -> Option<String> {
-        if gender != GENDER_FEMALE {
-            return None;
-        }
-        self.talks?.string_female(u32::try_from(id).ok()?)
+    /// GetTlkTableString's gender: read by no lookup. The game answers from the one list of tables, the hero's
+    /// gender having ordered it (`Talks::set_female`; DAOLib dev/FILES.md "Talk tables": the argument "changed
+    /// nothing"), so there is no variant of its own and the caller falls back to `string`.
+    fn string_of_gender(&self, _id: i32, _gender: i32) -> Option<String> {
+        None
     }
 
     fn m2da_rows(&self, table: i32, file: &str) -> Option<i32> {

@@ -23,6 +23,7 @@
 #include "dao/core/Cutscene.h"
 #include "dao/core/WalkPatch.h"
 #include "dao/core/TalkTable.h"
+#include "dao/core/TalkTables.h"
 #include "dao/core/Dds.h"
 #include "dao/core/Effect.h"
 #include "dao/core/Erf.h"
@@ -237,6 +238,12 @@ struct dl_talk
     std::vector<std::byte> bytes;
     std::optional<core::TalkTableFile> file;
     std::string last;
+};
+
+// The talk tables of an index in the game's order, read (core's install::Strings, DAOLib #106).
+struct dl_strings
+{
+    std::optional<core::install::Strings> strings;
 };
 
 struct dl_campaign
@@ -3524,6 +3531,58 @@ extern "C"
         *found = s ? 1 : 0;
         talk->last = s ? Utf8(*s) : std::string();
         return talk->last.c_str();
+    }
+
+    dl_strings *dl_strings_build(const dl_index *index, int female)
+    {
+        return Guard([&]() -> dl_strings * {
+            auto out = std::make_unique<dl_strings>();
+            out->strings.emplace(*index->index, core::install::TalkTables(*index->index, female != 0));
+            return out.release();
+        });
+    }
+
+    void dl_strings_free(dl_strings *strings)
+    {
+        delete strings;
+    }
+
+    size_t dl_strings_table_count(const dl_strings *strings)
+    {
+        return strings->strings->Tables().size();
+    }
+
+    const char *dl_strings_table_name(const dl_strings *strings, size_t at, int *female)
+    {
+        thread_local std::string name;
+        const auto &tables = strings->strings->Tables();
+        if (at >= tables.size())
+        {
+            *female = 0;
+            return nullptr;
+        }
+        name = tables[at].name;
+        *female = tables[at].female ? 1 : 0;
+        return name.c_str();
+    }
+
+    const char *dl_strings_lookup(const dl_strings *strings, uint32_t id, int gender, int *found, size_t *table)
+    {
+        thread_local std::string text;
+        *found = 0;
+        *table = 0;
+        const auto &tables = strings->strings->Tables();
+        for (const auto &hit : strings->strings->All(id))
+        {
+            if (gender >= 0 && tables[hit.table].female != (gender != 0))
+                continue;
+            text = Utf8(hit.text);
+            *found = 1;
+            *table = hit.table;
+            return text.c_str();
+        }
+        text.clear();
+        return text.c_str();
     }
 
     dl_campaign *dl_campaign_parse(const uint8_t *data, size_t len)

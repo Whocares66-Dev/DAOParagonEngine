@@ -423,7 +423,7 @@ fn main() -> AppExit {
         figure_light::FigureLightPlugin,
     ))
     .insert_resource(grade::AreaGradeSetting(area_grade))
-    .insert_resource(Install(index))
+    .insert_resource(Install(index.clone()))
     .insert_resource(level::WarmUp(std::sync::Mutex::new(Some(warm))))
     .insert_resource(level::GameDir(game.clone()))
     .insert_resource(MaterialDefinitions(Arc::new(materials)))
@@ -436,8 +436,8 @@ fn main() -> AppExit {
     .insert_resource(level::AreaToShow(area))
     .insert_resource(scripting::ScriptWorld(script_world))
     .insert_resource({
-        let _phase = daolib_sys::profile::phase("Talks::read");
-        dialogue::Talks::read(&game)
+        let _phase = daolib_sys::profile::phase("Talks::new");
+        dialogue::Talks::new(index)
     })
     .insert_resource({
         let _phase = daolib_sys::profile::phase("Voices::from_env");

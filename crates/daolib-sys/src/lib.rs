@@ -140,6 +140,7 @@ pub mod ffi {
     pub type Campaign = Opaque;
     pub type Conversation = Opaque;
     pub type Talk = Opaque;
+    pub type Strings = Opaque;
     pub type Cutscene = Opaque;
     pub type WalkPatches = Opaque;
 
@@ -568,6 +569,17 @@ pub mod ffi {
         pub fn dl_talk_parse(data: *const u8, len: usize) -> *mut Talk;
         pub fn dl_talk_free(talk: *mut Talk);
         pub fn dl_talk_string(talk: *mut Talk, id: u32, found: *mut i32) -> *const c_char;
+        pub fn dl_strings_build(index: *const Index, female: i32) -> *mut Strings;
+        pub fn dl_strings_free(strings: *mut Strings);
+        pub fn dl_strings_table_count(strings: *const Strings) -> usize;
+        pub fn dl_strings_table_name(strings: *const Strings, at: usize, female: *mut i32) -> *const c_char;
+        pub fn dl_strings_lookup(
+            strings: *const Strings,
+            id: u32,
+            gender: i32,
+            found: *mut i32,
+            table: *mut usize,
+        ) -> *const c_char;
         pub fn dl_campaign_parse(data: *const u8, len: usize) -> *mut Campaign;
         pub fn dl_campaign_free(campaign: *mut Campaign);
         pub fn dl_campaign_script(campaign: *const Campaign) -> *const c_char;
@@ -3265,6 +3277,80 @@ impl Talk {
 impl Drop for Talk {
     fn drop(&mut self) {
         unsafe { ffi::dl_talk_free(self.0) };
+    }
+}
+
+/// The talk tables of an install in the order the game searches them (core's `install::Strings`, DAOLib
+/// #106): the core's, the add-ins' and offers' and the campaign's, with the female tables ahead for a female hero.
+/// Built from an [`Index`], which it does not keep.
+pub struct Strings(*mut ffi::Strings);
+
+// Read-only after it is built; the shim's lookups answer through a buffer of the calling thread.
+unsafe impl Send for Strings {}
+unsafe impl Sync for Strings {}
+
+impl std::fmt::Debug for Strings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Strings")
+    }
+}
+
+/// Which tables a lookup may answer from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TableKind {
+    /// The first table that holds the id, as the game answers.
+    Any,
+    /// The first table that is not a `_f` one.
+    Plain,
+    /// The first `_f` table.
+    Female,
+}
+
+impl Strings {
+    /// Reads the tables for a hero of this gender (the `_f` tables are searched first for a female hero).
+    pub fn build(index: &Index, female: bool) -> Result<Self> {
+        let _phase = profile::phase("core Strings::build");
+        let raw = unsafe { ffi::dl_strings_build(index.0, i32::from(female)) };
+        if raw.is_null() {
+            Err(last_error())
+        } else {
+            Ok(Self(raw))
+        }
+    }
+
+    /// The tables read, in the order searched: a name in lower case ("core_en-us.tlk") and whether it is a `_f` one.
+    pub fn tables(&self) -> Vec<(String, bool)> {
+        let count = unsafe { ffi::dl_strings_table_count(self.0) };
+        (0..count)
+            .map(|at| {
+                let mut female = 0;
+                let name = text(unsafe { ffi::dl_strings_table_name(self.0, at, &mut female) });
+                (name, female != 0)
+            })
+            .collect()
+    }
+
+    /// An id's text and its table's place in [`Strings::tables`], from the first table of this kind that holds it.
+    pub fn lookup_in(&self, id: u32, kind: TableKind) -> Option<(String, usize)> {
+        let gender = match kind {
+            TableKind::Any => -1,
+            TableKind::Plain => 0,
+            TableKind::Female => 1,
+        };
+        let (mut found, mut table) = (0, 0);
+        let s = text(unsafe { ffi::dl_strings_lookup(self.0, id, gender, &mut found, &mut table) });
+        (found != 0).then_some((s, table))
+    }
+
+    /// An id's text from the first table that holds it, as the game shows it.
+    pub fn lookup(&self, id: u32) -> Option<String> {
+        self.lookup_in(id, TableKind::Any).map(|(s, _)| s)
+    }
+}
+
+impl Drop for Strings {
+    fn drop(&mut self) {
+        unsafe { ffi::dl_strings_free(self.0) };
     }
 }
 
