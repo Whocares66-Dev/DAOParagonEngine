@@ -6,8 +6,8 @@
 
 use bevy::prelude::*;
 use daolib_sys::{
-    Creature, CreatureInt, CreatureText, Gff3, Index, Item, Placeable, PlaceableInt, PlaceableText, Store, StoreText,
-    TemplateVar,
+    Creature, CreatureInt, CreatureText, Index, Item, Placeable, PlaceableInt, PlaceableText, Store, StoreText,
+    TemplateVar, Trigger as TriggerTemplate,
 };
 
 /// Something an area places: its template (or a waypoint's tag), where, and turned how, in the
@@ -261,8 +261,11 @@ pub fn template_script(install: &Index, template: &str) -> Option<TemplateScript
                 abilities: Vec::new(),
             })
         }
-        // A trigger's (.utt) has no typed view in core: the generic path access.
-        _ => generic_template_script(install, template),
+        "utt" => {
+            let file = install.read(template).and_then(|b| TriggerTemplate::parse(&b)).ok()?;
+            Some(trigger_script(&file))
+        }
+        _ => None,
     }
 }
 
@@ -362,86 +365,20 @@ fn placeable_script(file: &Placeable) -> TemplateScript {
     }
 }
 
-/// A trigger's template (.utt, which core has no typed view for), by the generic path access.
-fn generic_template_script(install: &Index, template: &str) -> Option<TemplateScript> {
-    let file = install.read(template).and_then(|b| Gff3::parse(&b)).ok()?;
-    let mut locals = paragon_script::Locals::default();
-    for i in 0..file.count("VarTable") {
-        let Some(name) = file.text(&format!("VarTable[{i}]/Name")) else {
-            continue;
-        };
-        let value = format!("VarTable[{i}]/Value");
-        match file.int(&format!("VarTable[{i}]/Type")) {
-            Some(1) => _ = locals.ints.insert(name, file.int(&value).unwrap_or(0) as i32),
-            Some(2) => _ = locals.floats.insert(name, file.float(&value).unwrap_or(0.0) as f32),
-            Some(3) => _ = locals.strings.insert(name, file.text(&value).unwrap_or_default()),
-            // A resource is GetLocalResource's, not GetLocalString's: a talk trigger's
-            // TRIG_TALK_DIALOG_OVERRIDE (sf-creatures, the basement's first door).
-            Some(12) => _ = locals.resources.insert(name, file.text(&value).unwrap_or_default()),
-            _ => {}
-        }
+/// A trigger template's script, VarTable and group, through core's typed view (`templates::utt::Trigger`; the other
+/// fields the generic access asked of it, as a creature's, are in no trigger template: crates/daolib-sys/tests/templates.rs).
+fn trigger_script(file: &TriggerTemplate) -> TemplateScript {
+    TemplateScript {
+        script: file.event_script().unwrap_or_default(),
+        locals: locals_of(file.vars()),
+        state: file.group_id().map(|v| ("group", v as i32)).into_iter().collect(),
+        strings: Vec::new(),
+        dialog: String::new(),
+        sound_set: String::new(),
+        perception_class: None,
+        appearance: None,
+        abilities: Vec::new(),
     }
-    let state = [
-        ("group", "GroupId"),
-        ("team", "TeamId"),
-        ("rank", "Rank"),
-        // A creature's (a placeable's TreasureCategory is the same field): the treasure scripts roll its loot by it
-        // (GetCreatureProperty 315).
-        ("treasure_category", "TreasureCategory"),
-        ("plot", "Plot"),
-        // SetPlotGiver's flag from the template (exe +0x25A), which the area map points to.
-        ("plot_giver", "IsPlotGiver"),
-        // A placeable's health and its maximum (+0x66C, +0x670; `Placeable_HandleSpawned` raises the maximum of one
-        // with 1.1 or less from placeable_types): the template's, so that IsDead (health at or below 0) is not true of
-        // every placeable at spawn (inferred: the .utp's field names are the loader's).
-        ("health", "Health"),
-        ("max_health", "MaxHealth"),
-        ("immortal", "Immortal"),
-        ("combatant", "Combatant"),
-        ("gender", "Appearance Data/Gender"),
-        ("race", "Race"),
-        ("package", "Package"),
-        ("package_ai", "PackageAI"),
-        // A placeable's lock (the getters 154, 155 and 157, which placeable_h's unlock reads): whether a use removes
-        // the key, whether only the key opens it, and the lock's difficulty.
-        ("auto_remove_key", "AutoRemoveKey"),
-        ("key_required", "KeyRequired"),
-        ("pick_lock_level", "PickLock"),
-    ]
-    .into_iter()
-    .filter_map(|(key, field)| file.int(field).map(|v| (key, v as i32)))
-    .collect();
-    let strings = [("key_tag", "KeyName")]
-        .into_iter()
-        .filter_map(|(key, field)| file.text(field).filter(|t| !t.is_empty()).map(|t| (key, t)))
-        .collect();
-    Some(TemplateScript {
-        script: file.text("EventScript").unwrap_or_default(),
-        locals,
-        state,
-        strings,
-        // A creature's DialogResRef, a placeable's Conversation (sf-creatures: the basement's
-        // cannon, bookcase, statue and phylactery talk through theirs).
-        dialog: file
-            .text("DialogResRef")
-            .or_else(|| file.text("Conversation"))
-            .unwrap_or_default(),
-        sound_set: file.text("SoundSet").unwrap_or_default(),
-        perception_class: file.int("PerceptionClass").map(|v| v as i32),
-        appearance: file.int("Appearance").map(|v| v as i32),
-        abilities: [
-            ("TalentList", "TalentNumber"),
-            ("SpellList", "SpellNumber"),
-            ("SkillList", "SkillID"),
-        ]
-        .into_iter()
-        .flat_map(|(list, field)| {
-            let file = &file;
-            (0..file.count(list)).filter_map(move |i| file.int(&format!("{list}[{i}]/{field}")))
-        })
-        .map(|v| v as i32)
-        .collect(),
-    })
 }
 
 /// A store's template (`.utm`, DAOLib dev/script_commands/stores.md: the template load 0x007EBDD0), through core's typed
