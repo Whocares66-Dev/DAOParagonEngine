@@ -10,7 +10,7 @@ rust-version.workspace = true
 default = ["gui"]
 # The remote control server (issue #16): built in only with this, listening only with
 # PARAGON_REMOTE set.
-remote = ["bevy/bevy_remote"]
+remote = ["bevy/bevy_remote", "dep:async-channel"]
 # The game's own Flash interface on Ruffle (issue #19): its HUD's movies are played unless PARAGON_GUI names
 # others, or is "off" for Paragon's stand-ins. Ruffle is compiled once per target directory, then cached.
 gui = ["dep:paragon-gui", "paragon-gui/ruffle"]
@@ -24,6 +24,8 @@ daolib-sys.workspace = true
 paragon-script.workspace = true
 paragon-convert.workspace = true
 paragon-gui = { workspace = true, optional = true }
+# The remote control's mailbox (Bevy's own channel), read by a thread while an area load holds the main thread (#207).
+async-channel = { version = "2", optional = true }
 
 [build-dependencies]
 # Finds Visual Studio's x86 compiler for tools/spt_bake (build.rs).

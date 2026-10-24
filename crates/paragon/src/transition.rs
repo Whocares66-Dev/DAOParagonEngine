@@ -132,6 +132,9 @@ fn change_area(world: &mut World) {
     } else {
         crate::loadscreen::Kind::Town
     };
+    // The remote control answers while the load holds the main thread (#207).
+    #[cfg(feature = "remote")]
+    let gate = crate::remote::LoadGate::open(world);
     crate::savegame::leave_area(world);
     // The engine builds the area in mode 9 (Loading), the mode in which a placed creature is not snapped to the ground
     // (0x006B5F76); it ends with the area's last load event (savegame::end_loading). A kind-7 request (DoAreaTransition,
@@ -318,5 +321,9 @@ fn change_area(world: &mut World) {
                 state.pitch = pitch;
             }
         }
+    }
+    #[cfg(feature = "remote")]
+    if let Some(gate) = gate {
+        gate.close(world);
     }
 }

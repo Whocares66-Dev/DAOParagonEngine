@@ -137,6 +137,11 @@ fn object_of(world: &World, tag: &str) -> Result<u32, BrpError> {
 
 /// The frame, the time, whether paused, the area, whether a conversation plays and the game mode.
 fn status(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
+    Ok(status_of(world, false))
+}
+
+/// What `paragon/status` answers; `loading` while an area load holds the main thread (#207, [`LoadGate`]).
+fn status_of(world: &World, loading: bool) -> Value {
     let time = world.resource::<Time<Virtual>>();
     let (elapsed, paused) = (time.elapsed_secs_f64(), time.is_paused());
     let area = world
@@ -151,10 +156,79 @@ fn status(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
     let mut frozen: Vec<u32> = world.resource::<ScriptWorld>().0.frozen.iter().copied().collect();
     frozen.sort_unstable();
     let cutscene = cutscene_status(world.resource::<crate::cutscene::Cutscenes>());
-    Ok(
-        json!({ "seconds": elapsed, "paused": paused, "area": area, "conversation": talking, "gameMode": mode,
-        "frozen": frozen, "cutscene": cutscene }),
-    )
+    json!({ "seconds": elapsed, "paused": paused, "area": area, "conversation": talking, "gameMode": mode,
+        "frozen": frozen, "cutscene": cutscene, "loading": loading })
+}
+
+/// The remote control answering while an area load holds the main thread (#207: a status took over 20 s, and a quit sent
+/// then was lost). Bevy's server hands each request to the main world's mailbox, which is read once a frame; while a load
+/// runs (a transition, a save loaded) a thread of the gate's reads it instead: `paragon/status` is answered with the
+/// state as the load began and `loading` true, `paragon/quit` is answered and the app quits once the load returns, and
+/// every other request is put back in the mailbox for the frame after the load, in the order it came.
+pub struct LoadGate {
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    thread: Option<std::thread::JoinHandle<(Vec<bevy::remote::BrpMessage>, bool)>>,
+    sender: async_channel::Sender<bevy::remote::BrpMessage>,
+}
+
+impl LoadGate {
+    /// Opens the gate, when the remote control runs.
+    pub fn open(world: &World) -> Option<Self> {
+        let receiver = (**world.get_resource::<bevy::remote::BrpReceiver>()?).clone();
+        let sender = (**world.get_resource::<bevy::remote::BrpSender>()?).clone();
+        let answer = status_of(world, true);
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stopped = stop.clone();
+        let thread = std::thread::Builder::new()
+            .name("remote during a load".into())
+            .spawn(move || {
+                let (mut held, mut quit) = (Vec::new(), false);
+                while !stopped.load(std::sync::atomic::Ordering::Acquire) {
+                    let Ok(message) = receiver.try_recv() else {
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                        continue;
+                    };
+                    match message.method.as_str() {
+                        "paragon/status" => {
+                            let _ = message.sender.force_send(Ok(answer.clone()));
+                        }
+                        "paragon/quit" => {
+                            quit = true;
+                            let _ = message
+                                .sender
+                                .force_send(Ok(json!({ "quitting": true, "loading": true })));
+                        }
+                        _ => held.push(message),
+                    }
+                }
+                (held, quit)
+            })
+            .ok()?;
+        Some(Self {
+            stop,
+            thread: Some(thread),
+            sender,
+        })
+    }
+
+    /// Closes the gate: the requests held go back to the mailbox, and a quit asked meanwhile is made.
+    pub fn close(mut self, world: &mut World) {
+        self.stop.store(true, std::sync::atomic::Ordering::Release);
+        let Some(Ok((held, quit))) = self.thread.take().map(std::thread::JoinHandle::join) else {
+            return;
+        };
+        for message in held {
+            if let Err(e) = self.sender.force_send(message) {
+                let _ = e
+                    .into_inner()
+                    .sender
+                    .force_send(Err(bad("the mailbox was closed during a load")));
+            }
+        }
+        if quit {
+            world.write_message(AppExit::Success);
+        }
+    }
 }
 
 /// A saved game of the original loaded (issue #20): `save` as `<character>/<slot>` (`Hero/Slot_4`), or `character`,
@@ -175,7 +249,12 @@ fn load(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
             format!("{character}/{slot}")
         }
     };
-    let area = crate::savegame::load_game(world, &name).map_err(bad)?;
+    let gate = LoadGate::open(world);
+    let area = crate::savegame::load_game(world, &name).map_err(bad);
+    if let Some(gate) = gate {
+        gate.close(world);
+    }
+    let area = area?;
     // As the load screen's load: the screens let go, the front end the game's (#159).
     #[cfg(feature = "gui")]
     crate::gui_saves::into_game(world);
