@@ -3432,6 +3432,12 @@ impl Drawing<'_, '_, '_, '_> {
     /// meshes drawn.
     fn draw_placeable(&mut self, placed: &crate::area::Placed) -> Option<(Entity, usize)> {
         let model = crate::area::placeable_model(self.loader.install, &placed.template)?;
+        Some(self.draw_placeable_as(placed, &model))
+    }
+
+    /// A placeable drawn as the model named (a body bag's corpse model, `draw_made`).
+    fn draw_placeable_as(&mut self, placed: &crate::area::Placed, model: &str) -> (Entity, usize) {
+        let model = model.to_owned();
         let entity = self.place(format!("placeable {}", placed.template), placed);
         let lighting = self.lighting_at(placed.at);
         let mut own = Assembly::default();
@@ -3452,7 +3458,7 @@ impl Drawing<'_, '_, '_, '_> {
         self.commands
             .entity(entity)
             .insert(crate::doors::PlaceableRest(own.translations.clone()));
-        Some((entity, drawn))
+        (entity, drawn)
     }
 
     /// A creature assembled from its template where it is placed.
@@ -3817,7 +3823,7 @@ pub fn draw_made(
     ),
     world: Res<crate::scripting::ScriptWorld>,
     shown_area: Res<ShownArea>,
-    objects: Query<&crate::scripting::ScriptObject>,
+    objects: Query<(Entity, &crate::scripting::ScriptObject, Has<crate::interact::Usable>)>,
     mut idles: Local<HashMap<(String, String), Option<(Handle<AnimationClip>, f32)>>>,
     // Each object drawn once whether or not it came out (a party member of an add-in whose files cannot be read has
     // no model, and was tried every frame).
@@ -3829,7 +3835,30 @@ pub fn draw_made(
     let Some(area_object) = shown_area.0 else {
         return;
     };
-    let drawn: std::collections::HashSet<u32> = objects.iter().map(|o| o.0).collect();
+    // A body bag's model once its corpse has decayed (paragon_script's decay step keeps the corpse's appearance on it,
+    // 0x007526F0 → 0x0074CB80): apr_base's CorpseModel of that appearance, or PLC_BonePile_01_0 where it is empty.
+    let corpse_model = |id: u32| -> Option<String> {
+        let o = world.0.get(id)?;
+        let appearance = *o.state.get("corpse_appearance").filter(|&&a| a != 0)?;
+        Some(
+            install
+                .0
+                .worksheet_cell(2, appearance, "CorpseModel")
+                .ok()
+                .and_then(|c| c.text().map(str::to_owned))
+                .filter(|m| !m.is_empty())
+                .unwrap_or_else(|| "PLC_BonePile_01_0".to_owned()),
+        )
+    };
+    // Such a bag drawn as nothing before (no model while its corpse lay there) is drawn again with it.
+    let mut drawn = std::collections::HashSet::new();
+    for (entity, o, usable) in &objects {
+        if !usable && corpse_model(o.0).is_some() {
+            commands.entity(entity).despawn();
+        } else {
+            drawn.insert(o.0);
+        }
+    }
     let hero = world.0.hero();
     let made: Vec<(u32, crate::area::Placed, bool)> = world
         .0
@@ -3874,7 +3903,12 @@ pub fn draw_made(
     }
     let made: Vec<_> = made
         .into_iter()
-        .filter(|(id, placed, _)| tried.1.insert((*id, placed.template.clone())))
+        .map(|(id, placed, creature)| (id, placed, creature, (!creature).then(|| corpse_model(id)).flatten()))
+        .filter(|(id, placed, _, model)| {
+            tried
+                .1
+                .insert((*id, model.clone().unwrap_or_else(|| placed.template.clone())))
+        })
         .collect();
     if made.is_empty() {
         return;
@@ -3917,8 +3951,12 @@ pub fn draw_made(
         fills_from,
         root,
     };
-    for (id, placed, creature) in made {
-        let entity = if creature {
+    for (id, placed, creature, model) in made {
+        let entity = if let Some(model) = model {
+            let (entity, _) = d.draw_placeable_as(&placed, &model);
+            d.commands.entity(entity).insert(crate::interact::Usable);
+            entity
+        } else if creature {
             let look = creature_look(&install.0, &world.0, id);
             let (entity, built) = d.draw_creature(&placed, look.as_ref());
             d.animate_creature(entity, &placed, &built);

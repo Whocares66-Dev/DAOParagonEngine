@@ -95,8 +95,8 @@ pub(crate) fn decayable(f: &Functions<'_>, creature: u32) -> bool {
 /// `Decay(atEnd)` (0x006B98E0), once (+0x794): not with no bag before 15 s dead, nor for a corpse that may not
 /// decay (the area pool's +0xB60 is not modelled). It queues the creature's `DestroyObject` (`atEnd` 0 ms, else 1500 ms ahead, so
 /// the body goes as the fade ends; the world's destroy path takes it) and moves the loot into the body bag. The
-/// bag stays (the creature's destroy leaves it, `World::destroy`). The bag's own placing at the corpse and its
-/// update (0x007526F0, 0x0069B900) are not played: the bag was made at the corpse's place.
+/// bag stays (the creature's destroy leaves it, `World::destroy`). Of the bag's placing at the corpse (0x007526F0) only
+/// its model is played (`dress_body_bag`): the bag was made at the corpse's place; its update (0x0069B900) is not.
 fn step(f: &mut Functions<'_>, creature: u32, at_end: bool) {
     let Some(o) = f.world.get(creature) else { return };
     let bag = o.state.get("body_bag").map(|&b| b as u32);
@@ -116,6 +116,25 @@ fn step(f: &mut Functions<'_>, creature: u32, at_end: bool) {
     }
     if let Some(bag) = bag {
         crate::loot::fill_body_bag(f, bag);
+        dress_body_bag(f.world, bag, creature);
+    }
+}
+
+/// The bag's model taken from its corpse, as the decay step's `0x007526F0` (bag, creature) does for a body bag (+0x600,
+/// here "body_bag_of"; read 2026-10-24): `0x0074CB30` keeps the creature's appearance at the bag's +0x668 (only where it
+/// is 0; from the creature +0x7B0 → +0x58), then `0x0074CB80` names the model, apr_base's `CorpseModel` of that row
+/// (column hash 0xCE39BFCD) or `PLC_BonePile_01_0` where empty, and `0x00752600` sets it. Kept as the bag's
+/// "corpse_appearance" for the host to draw (gen_ip_bodybag's own Appearance, 16, has no model, so the bag is drawn and
+/// picked only from here on). The +0x2BD byte that skips it is not read (inferred 0), nor is the ground snap after it.
+fn dress_body_bag(world: &mut World, bag: u32, creature: u32) {
+    let Some(appearance) = world.get(creature).map(|o| o.appearance & 0xFFFF) else {
+        return;
+    };
+    if let Some(b) = world.get_mut(bag).filter(|b| b.state.contains_key("body_bag_of")) {
+        let kept = b.state.entry("corpse_appearance").or_insert(0);
+        if *kept == 0 {
+            *kept = appearance;
+        }
     }
 }
 
@@ -284,8 +303,12 @@ mod tests {
         let bag = w.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, [0.0; 3]);
         w.get_mut(c).unwrap().state.insert("body_bag", bag as i32);
         w.get_mut(bag).unwrap().state.insert("body_bag_of", c as i32);
+        // The test's data reads an appearance as its DecayBehaviour: 3 decays.
+        w.get_mut(c).unwrap().appearance = 3;
         run(&mut w, 1.0, 62);
         assert!(w.get(c).is_none() && w.get(bag).is_some());
         assert!(!w.get(bag).unwrap().state.contains_key("body_bag_of"));
+        // The step dressed the bag in its corpse's model (0x007526F0): the creature's appearance kept on it.
+        assert_eq!(w.get(bag).unwrap().state.get("corpse_appearance"), Some(&3));
     }
 }
