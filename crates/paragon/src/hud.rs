@@ -254,7 +254,13 @@ pub fn pick(
     if let Some((object, _)) = hit {
         // A party member is selected (Party::Select, Shift adding); any other creature is marked.
         let add = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
-        if paragon_script::select(&mut world.0, object, add) {
+        // Only a party member: `Party::Select` (0x00639E50, reached from 0x0070C0B0 with the cursor's object) tests no
+        // more than +0x7F9 and life, and +0x7F9 is 1 from the constructor (0x006BA402) for every creature, so a hostile
+        // clicked would become the controlled creature (seen: a genlock controlled, then destroyed, and the party
+        // deaf to orders). What keeps the engine's select to the party (the binding's condition, or the hover value
+        // 0x0070F270 gives for a hostile) is not read: inferred (#169).
+        let member = paragon_script::members_in_order(&world.0).contains(&object);
+        if member && paragon_script::select(&mut world.0, object, add) {
             taken.0 = true;
             return;
         }
