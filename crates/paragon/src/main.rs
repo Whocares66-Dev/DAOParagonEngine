@@ -67,6 +67,7 @@ mod gui_options;
 mod gui_paperdoll;
 #[cfg(feature = "gui")]
 mod gui_party;
+#[cfg(feature = "gui")]
 mod gui_picker_stage;
 #[cfg(feature = "gui")]
 mod gui_popup;
