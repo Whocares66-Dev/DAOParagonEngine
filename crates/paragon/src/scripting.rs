@@ -2450,7 +2450,7 @@ impl paragon_script::Data for InstallData<'_> {
         let t = crate::area::template_script(self.install, resref)?;
         let bytes = self.install.read(resref).ok()?;
         let creature = resref.ends_with(".utc");
-        // A creature's, a placeable's and a store's, each by core's typed view; a trigger's (.utt) has none.
+        // Each kind by core's typed view.
         let (tag, appearance) = if creature {
             let file = daolib_sys::Creature::parse(&bytes).ok()?;
             (
@@ -2467,8 +2467,8 @@ impl paragon_script::Data for InstallData<'_> {
             let file = daolib_sys::Store::parse(&bytes).ok()?;
             (file.text(daolib_sys::StoreText::Tag), None)
         } else {
-            let file = daolib_sys::Gff3::parse(&bytes).ok()?;
-            (file.text("Tag"), file.int("Appearance"))
+            // CreateObject makes creatures, placeables and stores only.
+            return None;
         };
         let appearance = appearance.map_or(0, |v| v as i32);
         let mut state = t.state;
