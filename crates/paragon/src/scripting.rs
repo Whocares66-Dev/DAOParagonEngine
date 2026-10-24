@@ -5953,9 +5953,11 @@ fn use_abilities(
             transitions: transitions.map(Mut::into_inner),
         };
         let (left, launched) = abilities.carry_out(object, state, &mut body);
+        // `try_`: a shape taken this frame (level.rs "changes shape") despawns the figure under the cast, and the new one
+        // takes the cast as its next update finds it (#250: Howe's blood mage, a panic on the old entity).
         match left {
-            Some(s) => _ = commands.entity(entity).insert(s),
-            None => _ = commands.entity(entity).remove::<Casting>(),
+            Some(s) => _ = commands.entity(entity).try_insert(s),
+            None => _ = commands.entity(entity).try_remove::<Casting>(),
         }
         if let Some(mut p) = launched {
             // Released from where the caster held it (0x007E80E0 reads the hold node's place).
