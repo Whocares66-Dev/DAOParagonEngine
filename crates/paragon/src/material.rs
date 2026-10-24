@@ -29,6 +29,7 @@ impl Plugin for DaoMaterialPlugin {
         embedded_asset!(app, "shaders/dao_terrain.wesl");
         embedded_asset!(app, "shaders/dao_sky.wesl");
         embedded_asset!(app, "shaders/dao_clouds.wesl");
+        embedded_asset!(app, "shaders/dao_vista.wesl");
         embedded_asset!(app, "shaders/dao_water.wesl");
         embedded_asset!(app, "shaders/dao_flowing_water.wesl");
         embedded_asset!(app, "shaders/dao_lava.wesl");
@@ -42,6 +43,7 @@ impl Plugin for DaoMaterialPlugin {
             MaterialPlugin::<DaoTerrain>::default(),
             MaterialPlugin::<DaoSky>::default(),
             MaterialPlugin::<DaoClouds>::default(),
+            MaterialPlugin::<DaoVista>::default(),
             MaterialPlugin::<DaoWater>::default(),
             MaterialPlugin::<DaoFlowingWater>::default(),
             MaterialPlugin::<DaoLava>::default(),
@@ -362,6 +364,40 @@ pub struct DaoTerrain {
 impl Material for DaoTerrain {
     fn fragment_shader() -> ShaderRef {
         "embedded://paragon/shaders/dao_terrain.wesl".into()
+    }
+}
+
+/// The uniform block of [`DaoVista`], laid out as `shaders/dao_vista.wesl`'s `DaoVista`.
+#[derive(ShaderType, Clone, Debug, Default)]
+pub struct DaoVistaParams {
+    pub ambient: Vec4,
+    pub sun_direction: Vec4,
+    pub sun_color: Vec4,
+    pub fog_colour: Vec4,
+    pub fog: Vec4,
+    /// x mml_fOpacityMultiplier.
+    pub opacity: Vec4,
+}
+
+/// Vista.mat's "Default" semantic, Vista3.vsh and Vista3.psh: the distant scenery, a picture of far country. Every
+/// texture is bound as stored (not sRGB).
+#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+pub struct DaoVista {
+    #[uniform(0)]
+    pub params: DaoVistaParams,
+    /// smpLowLodDiffuse, s6.
+    #[texture(1)]
+    #[sampler(2)]
+    pub diffuse: Handle<Image>,
+    /// smpLightmap, s1.
+    #[texture(3)]
+    #[sampler(4)]
+    pub lightmap: Handle<Image>,
+}
+
+impl Material for DaoVista {
+    fn fragment_shader() -> ShaderRef {
+        "embedded://paragon/shaders/dao_vista.wesl".into()
     }
 }
 

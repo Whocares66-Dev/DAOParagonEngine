@@ -322,6 +322,7 @@ struct Cache {
     terrains: HashMap<String, Handle<crate::material::DaoTerrain>>,
     skies: HashMap<String, Handle<crate::material::DaoSky>>,
     clouds: HashMap<String, Handle<crate::material::DaoClouds>>,
+    vistas: HashMap<String, Handle<crate::material::DaoVista>>,
     waters: HashMap<String, Handle<crate::material::DaoWater>>,
     flows: HashMap<String, Handle<crate::material::DaoFlowingWater>>,
     lavas: HashMap<String, Handle<crate::material::DaoLava>>,
@@ -377,6 +378,7 @@ struct Loader<'a> {
     terrains: &'a mut Assets<crate::material::DaoTerrain>,
     skies: &'a mut Assets<crate::material::DaoSky>,
     clouds: &'a mut Assets<crate::material::DaoClouds>,
+    vistas: &'a mut Assets<crate::material::DaoVista>,
     waters: &'a mut Assets<crate::material::DaoWater>,
     flows: &'a mut Assets<crate::material::DaoFlowingWater>,
     lavas: &'a mut Assets<crate::material::DaoLava>,
@@ -734,6 +736,9 @@ impl Loader<'_> {
             }
             Some(object) if object.pixel_shader == "lava0.psh" => Vanilla::Lava(self.lava_material(&key, object)),
             Some(object) if object.pixel_shader == "clouds.psh" => Vanilla::Clouds(self.clouds_material(&key, object)),
+            Some(object) if object.pixel_shader == "vista3.psh" => {
+                Vanilla::Vista(self.vista_material(&key, object, part))
+            }
             // FadeClouds (Clouds.mat's other semantic, which tilts the layer in its vertex shader)
             // is not ported: not drawn.
             Some(object) if object.definition == "clouds.mat" => Vanilla::Standard(self.nothing_material()),
@@ -1520,6 +1525,70 @@ impl Loader<'_> {
         handle
     }
 
+    /// The distant scenery (Vista3.psh, `shaders/dao_vista.wesl`): the object's diffuse picture and the part's lightmap,
+    /// the area's sun and fog, Vista3.vsh's ambient from the object's tint.
+    fn vista_material(
+        &mut self,
+        key: &str,
+        object: &MaterialObject,
+        part: Option<&LightmapPart>,
+    ) -> Handle<crate::material::DaoVista> {
+        let atlas = part.map_or(String::new(), |part| part.atlas.to_ascii_lowercase());
+        let cache_key = format!("{key}|{atlas}");
+        if let Some(found) = self.cache.vistas.get(&cache_key) {
+            return found.clone();
+        }
+        let black = self.defaults.black.clone();
+        // Vista.mat's sampler for it is smpLowLodDiffuse, the parameter mml_tDiffuse (Default_Missing).
+        let diffuse = object
+            .texture("mml_tdiffuse")
+            .or_else(|| object.texture("lowlodmap"))
+            .and_then(|name| self.image(name, false))
+            .unwrap_or_else(|| black.clone());
+        // Vista3.vsh passes the UV unchanged to both maps and reads no mml_vLightmapOffsetAndScale: the lightmap is the
+        // object's own whole texture (mml_tLightmap, `lm<level>_v_0`, as lgt603d_v_0.mao names it, read 2026-10-23);
+        // the part's atlas only where an object names none.
+        let lightmap = if let Some(name) = object.texture("mml_tlightmap") {
+            self.image(name, false)
+        } else if atlas.is_empty() {
+            None
+        } else {
+            self.image_or_none(&atlas, false)
+        }
+        .unwrap_or(black);
+        let parameter = |name: &str| object.parameters.get(name).map(String::as_str);
+        let tint_add = parameter("mml_vtintaddvalue").and_then(vector).unwrap_or(Vec4::ZERO);
+        let mut params = crate::material::DaoVistaParams {
+            // inferred: g_vLightParams[4] is 0 as on every Static1 and Terrain1 draw (the ambient group is chosen only
+            // for an object whose owner's flags hold 0x10000); not captured for a vista.
+            ambient: tint_add.truncate().extend(1.0),
+            opacity: Vec4::new(
+                parameter("mml_fopacitymultiplier")
+                    .and_then(|v| v.trim().parse().ok())
+                    .unwrap_or(1.0),
+                0.0,
+                0.0,
+                0.0,
+            ),
+            ..default()
+        };
+        if let Some((direction, colour)) = self.look.sun {
+            params.sun_direction = bevy_space(direction).normalize_or_zero().extend(1.0);
+            params.sun_color = colour.extend(1.0);
+        }
+        if let Some((colour, intensity, cap)) = self.look.fog {
+            params.fog_colour = colour.extend(intensity * intensity);
+            params.fog = Vec4::new(1.0 - cap, 1.0, 0.0, 0.0);
+        }
+        let handle = self.vistas.add(crate::material::DaoVista {
+            params,
+            diffuse,
+            lightmap,
+        });
+        self.cache.vistas.insert(cache_key, handle.clone());
+        handle
+    }
+
     /// A sky dome's sky (Sky.psh, `shaders/dao_sky.wesl`): the area's sky constants and the
     /// object's celestial disc.
     fn sky_material(&mut self, key: &str, object: &MaterialObject) -> Handle<crate::material::DaoSky> {
@@ -2218,10 +2287,11 @@ pub fn spawn_level(
         Res<GameDir>,
     ),
     mut characters: ResMut<Assets<crate::material::DaoCharacter>>,
-    (mut flows, mut lavas, mut clouds): (
+    (mut flows, mut lavas, mut clouds, mut vistas): (
         ResMut<Assets<crate::material::DaoFlowingWater>>,
         ResMut<Assets<crate::material::DaoLava>>,
         ResMut<Assets<crate::material::DaoClouds>>,
+        ResMut<Assets<crate::material::DaoVista>>,
     ),
     mut images: ResMut<Assets<Image>>,
     mut bounds: ResMut<LevelBounds>,
@@ -2239,6 +2309,7 @@ pub fn spawn_level(
         terrains: &mut terrains,
         skies: &mut skies,
         clouds: &mut clouds,
+        vistas: &mut vistas,
         waters: &mut waters,
         flows: &mut flows,
         lavas: &mut lavas,
@@ -3793,6 +3864,7 @@ pub fn draw_made(
         terrains: &mut assets.terrains,
         skies: &mut assets.skies,
         clouds: &mut assets.clouds,
+        vistas: &mut assets.vistas,
         waters: &mut assets.waters,
         flows: &mut assets.flows,
         lavas: &mut assets.lavas,
@@ -3890,6 +3962,7 @@ pub fn draw_models(
         terrains: &mut assets.terrains,
         skies: &mut assets.skies,
         clouds: &mut assets.clouds,
+        vistas: &mut assets.vistas,
         waters: &mut assets.waters,
         flows: &mut assets.flows,
         lavas: &mut assets.lavas,
@@ -3966,6 +4039,7 @@ pub fn draw_figures(
         terrains: &mut assets.terrains,
         skies: &mut assets.skies,
         clouds: &mut assets.clouds,
+        vistas: &mut assets.vistas,
         waters: &mut assets.waters,
         flows: &mut assets.flows,
         lavas: &mut assets.lavas,
@@ -4111,6 +4185,7 @@ pub fn draw_sitters(
         terrains: &mut assets.terrains,
         skies: &mut assets.skies,
         clouds: &mut assets.clouds,
+        vistas: &mut assets.vistas,
         waters: &mut assets.waters,
         flows: &mut assets.flows,
         lavas: &mut assets.lavas,
@@ -4494,6 +4569,7 @@ pub struct DrawAssets<'w> {
     terrains: ResMut<'w, Assets<crate::material::DaoTerrain>>,
     skies: ResMut<'w, Assets<crate::material::DaoSky>>,
     clouds: ResMut<'w, Assets<crate::material::DaoClouds>>,
+    vistas: ResMut<'w, Assets<crate::material::DaoVista>>,
     waters: ResMut<'w, Assets<crate::material::DaoWater>>,
     flows: ResMut<'w, Assets<crate::material::DaoFlowingWater>>,
     lavas: ResMut<'w, Assets<crate::material::DaoLava>>,
@@ -4708,6 +4784,7 @@ pub fn spawn_area(
         terrains: &mut assets.terrains,
         skies: &mut assets.skies,
         clouds: &mut assets.clouds,
+        vistas: &mut assets.vistas,
         waters: &mut assets.waters,
         flows: &mut assets.flows,
         lavas: &mut assets.lavas,
@@ -5075,6 +5152,7 @@ pub fn spawn_character(
         terrains: &mut assets.terrains,
         skies: &mut assets.skies,
         clouds: &mut assets.clouds,
+        vistas: &mut assets.vistas,
         waters: &mut assets.waters,
         flows: &mut assets.flows,
         lavas: &mut assets.lavas,
