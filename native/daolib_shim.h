@@ -1347,6 +1347,21 @@ extern "C"
         int32_t activated; // field 16792, the pin's "activated once" flag
     } dl_sv_pin;
 
+    typedef struct dl_sv_point
+    {
+        float x, y; // SavegameWorldmapMapTravelPointX, Y (16794, 16795)
+    } dl_sv_point;
+
+    typedef struct dl_sv_wm_map
+    {
+        const char *tag;    // SavegameWorldmapMapTag (16784)
+        const char *player; // SavegameWorldmapMapPlayerLoc (16785): the area string (+0x158) of the player's pin, "" for none
+        const dl_sv_point *before; // SavegameWorldmapMapTravelPathBefore (16796): the route up to a random encounter
+        uint32_t before_count;
+        const dl_sv_point *after; // SavegameWorldmapMapTravelPathAfter (16797): the route after it
+        uint32_t after_count;
+    } dl_sv_wm_map;
+
     typedef struct dl_sv_destination
     {
         const char *tag;
@@ -1381,6 +1396,8 @@ extern "C"
         int32_t world_map_gui;
         const dl_sv_pin *pins;
         uint32_t pin_count;
+        const dl_sv_wm_map *maps; // each map's player pin and route (MapObject's saver 0x007C61B0, loader 0x007C7DD0)
+        uint32_t map_count;
     } dl_sv_campaign;
 
     typedef struct dl_sv_plot

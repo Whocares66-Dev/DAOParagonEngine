@@ -1228,15 +1228,21 @@ impl World {
     pub fn next_due_to(&mut self) -> Option<(u32, Queued)> {
         crate::effects::land_projectiles(self);
         self.destroy_due();
-        let (at, _) = self
+        let at = self
             .queue
             .iter()
             .enumerate()
             .filter(|(_, (_, _, q, delayed))| {
                 q.at <= self.now && !(self.held && *delayed) && !self.world_map_holds(q.event.kind)
             })
-            .min_by(|(_, (a, _, qa, _)), (_, (b, _, qb, _))| qa.at.total_cmp(&qb.at).then(a.cmp(b)))?;
+            .min_by(|(_, (a, _, qa, _)), (_, (b, _, qb, _))| qa.at.total_cmp(&qb.at).then(a.cmp(b)))
+            .map(|(i, _)| i);
+        let Some(at) = at else {
+            self.load_step_pause(None);
+            return None;
+        };
         let (_, to, queued, _) = self.queue.remove(at);
+        self.load_step_pause(Some(queued.event.kind));
         Some((to, queued))
     }
 

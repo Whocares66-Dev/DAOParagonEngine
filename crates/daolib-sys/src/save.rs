@@ -424,6 +424,22 @@ mod sys {
     }
 
     #[repr(C)]
+    pub struct dl_sv_point {
+        pub x: f32,
+        pub y: f32,
+    }
+
+    #[repr(C)]
+    pub struct dl_sv_wm_map {
+        pub tag: *const c_char,
+        pub player: *const c_char,
+        pub before: *const dl_sv_point,
+        pub before_count: u32,
+        pub after: *const dl_sv_point,
+        pub after_count: u32,
+    }
+
+    #[repr(C)]
     pub struct dl_sv_destination {
         pub tag: *const c_char,
         pub guids: *const *const c_char,
@@ -457,6 +473,8 @@ mod sys {
         pub world_map_gui: i32,
         pub pins: *const dl_sv_pin,
         pub pin_count: u32,
+        pub maps: *const dl_sv_wm_map,
+        pub map_count: u32,
     }
 
     #[repr(C)]
@@ -1118,6 +1136,20 @@ pub struct SavedQuest {
     pub text: Option<u32>,
 }
 
+/// A world map's own saved state (`MAPO`, template 15): its tag, where the party is on it and the route being travelled.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SavedWorldMapMap {
+    /// `SavegameWorldmapMapTag` (16784).
+    pub tag: String,
+    /// `SavegameWorldmapMapPlayerLoc` (16785): the area string of the player's pin (the pin's +0x158, written by 0x007C639C),
+    /// which the loader matches to the first pin of that area (0x007C5D60); "" for none.
+    pub player: String,
+    /// `SavegameWorldmapMapTravelPathBefore` (16796) and `...After` (16797): the route's points before a random encounter and
+    /// after it (the map's +0xFC and +0x118), each point's x and y (16794, 16795).
+    pub before: Vec<(f32, f32)>,
+    pub after: Vec<(f32, f32)>,
+}
+
 /// The module and its state (`MODU`).
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SavedCampaign {
@@ -1155,6 +1187,10 @@ pub struct SavedCampaign {
     /// the world takes a pin that is not "not active" as having been active.
     #[serde(default)]
     pub world_map_activated: Option<Vec<(String, String)>>,
+    /// Each map's player pin and route (`MapObject`'s saver 0x007C61B0 and loader 0x007C7DD0: fields 16784, 16785, 16796,
+    /// 16797). Empty in a save of Paragon's older JSON, which kept none.
+    #[serde(default)]
+    pub world_map_maps: Vec<SavedWorldMapMap>,
     /// The journal's plot destinations (SavegameJournalPlotDestinationList 16513): each object tag the map points to, and
     /// the GUIDs of the plots naming it (16514, 16515).
     #[serde(default)]
@@ -1583,6 +1619,18 @@ fn campaign(c: &sys::dl_sv_campaign) -> SavedCampaign {
                 .map(|p| (cs(p.map), cs(p.tag)))
                 .collect(),
         ),
+        world_map_maps: list(c.maps, c.map_count)
+            .iter()
+            .map(|m| {
+                let points = |p: *const sys::dl_sv_point, n: u32| list(p, n).iter().map(|p| (p.x, p.y)).collect();
+                SavedWorldMapMap {
+                    tag: cs(m.tag),
+                    player: cs(m.player),
+                    before: points(m.before, m.before_count),
+                    after: points(m.after, m.after_count),
+                }
+            })
+            .collect(),
     }
 }
 

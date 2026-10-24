@@ -562,6 +562,20 @@ fn campaign(a: &mut Arena, c: &super::SavedCampaign) -> sys::dl_sv_campaign {
         })
         .collect();
     (o.pins, o.pin_count) = a.v(list);
+    let list: Vec<sys::dl_sv_wm_map> = c
+        .world_map_maps
+        .iter()
+        .map(|m| {
+            let mut v: sys::dl_sv_wm_map = zeroed();
+            v.tag = a.s(&m.tag);
+            v.player = a.s(&m.player);
+            let points = |p: &[(f32, f32)]| p.iter().map(|&(x, y)| sys::dl_sv_point { x, y }).collect::<Vec<_>>();
+            (v.before, v.before_count) = a.v(points(&m.before));
+            (v.after, v.after_count) = a.v(points(&m.after));
+            v
+        })
+        .collect();
+    (o.maps, o.map_count) = a.v(list);
     o
 }
 

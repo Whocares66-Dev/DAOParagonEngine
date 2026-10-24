@@ -571,6 +571,33 @@ fn a_pins_activated_flag_round_trips() {
     assert_eq!(got, want);
 }
 
+/// Each map's player pin and route (16785, 16796, 16797) are read, and written back as changed: the first map given a route
+/// and another player area reads them from the written file, the other maps as they were.
+#[test]
+fn a_maps_route_round_trips() {
+    let Some(path) = the_save() else {
+        return;
+    };
+    let original = std::fs::read(&path).expect("read");
+    let mut save = Save::parse(&original).expect("save");
+    let before = save.campaign.world_map_maps.clone();
+    let Some(first) = before.first() else {
+        return;
+    };
+    let same = Save::parse(&save.write_original(&original).expect("written").bytes).expect("reads");
+    assert_eq!(same.campaign.world_map_maps, before);
+    let changed = daolib_sys::save::SavedWorldMapMap {
+        tag: first.tag.clone(),
+        player: "lot100ar_lothering".into(),
+        before: vec![(1.0, 2.0), (3.5, 4.0)],
+        after: vec![(5.0, 6.0)],
+    };
+    save.campaign.world_map_maps[0] = changed.clone();
+    let again = Save::parse(&save.write_original(&original).expect("written").bytes).expect("reads");
+    assert_eq!(again.campaign.world_map_maps[0], changed);
+    assert_eq!(again.campaign.world_map_maps[1..], before[1..]);
+}
+
 /// The flag in Paragon's own JSON: kept as a list, and a save of the older JSON, with none, reads as `None`.
 #[test]
 fn a_pins_activated_flag_is_kept_in_json() {

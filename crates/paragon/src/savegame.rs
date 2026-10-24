@@ -566,6 +566,13 @@ pub fn world_from_save(game: &std::path::Path, install: &daolib_sys::Index, save
         completed: save.campaign.journal_completed.iter().map(entry).collect(),
         ..Default::default()
     };
+    let routes: Vec<_> = save
+        .campaign
+        .world_map_maps
+        .iter()
+        .map(|m| (m.tag.clone(), m.player.clone(), m.before.clone(), m.after.clone()))
+        .collect();
+    world.restore_world_map_routes(&routes);
     world.restore_world_map(
         &save.campaign.world_map,
         save.campaign.world_map_gui,

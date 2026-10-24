@@ -1020,6 +1020,25 @@ void PutCampaign(sv::Campaign &c, const dl_sv_campaign &v)
                         pin.activatedPreviously = p.activated != 0 ? 1 : 0;
                     }
     }
+    // Each map's player pin and route, by its tag (MapObject's saver 0x007C61B0 writes them from the map's +0x16C, +0xFC and
+    // +0x118).
+    for (const auto &w : Span(v.maps, v.map_count))
+    {
+        const std::wstring tag = Wide(w.tag);
+        const auto points = [](const dl_sv_point *at, uint32_t count) {
+            std::vector<std::pair<float, float>> out;
+            for (const auto &p : Span(at, count))
+                out.emplace_back(p.x, p.y);
+            return out;
+        };
+        for (auto &m : c.worldMap.maps)
+            if (SameText(m.tag, tag))
+            {
+                m.playerLocation = Wide(w.player ? w.player : "");
+                m.travelPathBefore = points(w.before, w.before_count);
+                m.travelPathAfter = points(w.after, w.after_count);
+            }
+    }
 }
 
 void PutParty(WriteCtx &ctx, sv::Party &p, const dl_sv_party &v)

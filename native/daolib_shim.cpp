@@ -6365,6 +6365,23 @@ dl_sv_campaign CampaignView(Arena &a, const sv::Campaign &c)
         for (const auto &p : m.pins)
             pins.push_back({a.Str(m.tag), a.Str(p.tag), p.state, p.activatedPreviously != 0 ? 1 : 0});
     a.Set(o.pins, o.pin_count, std::move(pins));
+    std::vector<dl_sv_wm_map> maps;
+    for (const auto &m : c.worldMap.maps)
+    {
+        dl_sv_wm_map v{};
+        v.tag = a.Str(m.tag);
+        v.player = a.Str(m.playerLocation);
+        const auto points = [](const std::vector<std::pair<float, float>> &path) {
+            std::vector<dl_sv_point> out;
+            for (const auto &[x, y] : path)
+                out.push_back({x, y});
+            return out;
+        };
+        a.Set(v.before, v.before_count, points(m.travelPathBefore));
+        a.Set(v.after, v.after_count, points(m.travelPathAfter));
+        maps.push_back(v);
+    }
+    a.Set(o.maps, o.map_count, std::move(maps));
     return o;
 }
 

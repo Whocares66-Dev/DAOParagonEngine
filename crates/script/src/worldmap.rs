@@ -84,6 +84,10 @@ const PRE_TRANSITION: i32 = 92;
 /// `EVENT_TYPE_WORLDMAP_POSTTRANSITION`: raised to the module once the area a travel went to has loaded.
 pub const POST_TRANSITION: i32 = 103;
 
+/// A map's saved player pin and route: its tag, the area string of its player pin, the route's points before a random encounter
+/// and after it (fields 16784, 16785, 16796, 16797).
+pub type MapRoute = (String, String, Vec<(f32, f32)>, Vec<(f32, f32)>);
+
 /// A string reference no entry has.
 pub const NO_STRING: u32 = u32::MAX;
 
@@ -193,6 +197,11 @@ pub struct WorldMap {
     /// two tests load step 7 makes before it asks the movie (0x006C91F2 and 0x006C9206). Told by the host's load screen each
     /// frame; never kept in a save.
     pub load_screen: bool,
+    /// What the area load's step 7 last asked of the application's pause (`CClientExoApp::SetPaused` 0x005D6740), for the host
+    /// to apply and take: `Some(true)` while the step holds on the world map's movie (0x006C922E, `SetPaused(1, 0)`),
+    /// `Some(false)` as the step lets the load go on to POSTLOADEXIT (0x006C91E4 or 0x006C9242, `SetPaused(0, 0)`), which
+    /// it does on every area load, whoever paused. Never kept in a save.
+    pub step_pause: Option<bool>,
 }
 
 impl Default for WorldMap {
@@ -214,6 +223,7 @@ impl Default for WorldMap {
             travelling: false,
             animating: false,
             load_screen: false,
+            step_pause: None,
         }
     }
 }
@@ -425,6 +435,42 @@ impl World {
         }
     }
 
+    /// Each map's player pin and route as a save kept them (`MapObject`'s loader 0x007C7DD0, read here in the GOG exe), by map
+    /// tag: the route's two lists (fields 16796 and 16797, the map's +0xFC and +0x118) replaced by the saved points, and the
+    /// player pin (16785) the first pin of the map whose area string (+0x158) is the saved one (0x007C5D60; none found, the map
+    /// keeps its pin). Call it before [`World::restore_world_map`], whose refresh then moves the primary map's pin to the
+    /// current area's as before. The strings are compared exactly, case and all (0x004C0DE0: DAOLib 806d525).
+    pub fn restore_world_map_routes(&mut self, maps: &[MapRoute]) {
+        let wm = &mut self.interface.world_map;
+        for (tag, player, before, after) in maps {
+            let Some(id) = wm.map_tagged(tag) else { continue };
+            let found = wm.maps[&id]
+                .pins
+                .iter()
+                .copied()
+                .find(|p| !player.is_empty() && wm.pins.get(p).is_some_and(|p| p.def.area == *player));
+            let map = wm.maps.get_mut(&id).expect("found by tag");
+            map.before.clone_from(before);
+            map.after.clone_from(after);
+            if let Some(pin) = found {
+                map.player = pin;
+            }
+        }
+    }
+
+    /// Each map's player pin and route as a save keeps them (`MapObject`'s saver, 0x007C61B0, its player pin at 0x007C638B..0x007C63AF): its tag, the area
+    /// string of its player pin ("" for none: the field is not written) and the route's points before and after the encounter.
+    pub fn world_map_routes(&self) -> Vec<MapRoute> {
+        let wm = &self.interface.world_map;
+        wm.maps
+            .values()
+            .map(|m| {
+                let player = wm.pins.get(&m.player).map(|p| p.def.area.clone()).unwrap_or_default();
+                (m.tag.clone(), player, m.before.clone(), m.after.clone())
+            })
+            .collect()
+    }
+
     /// `SetWorldMapLocationStatus` (0x0066DA00): the first time a pin becomes active it is marked so and, unless the flash is
     /// suppressed, flashes; a changed status keeps the one before.
     pub fn set_world_map_location_status(&mut self, pin: u32, status: i32, suppress_flash: bool) {
@@ -611,6 +657,24 @@ impl World {
     pub fn world_map_load_waits(&self) -> bool {
         (self.has_queued(39) && !self.has_queued(40) && !self.has_queued(38))
             || (self.has_queued(43) && !self.has_queued(41) && !self.has_queued(42))
+    }
+
+    /// The pause the area load's step 7 asks for (0x006C91A0..0x006C9247, read here in the GOG exe), told to the host through
+    /// `step_pause`. The step first pauses while the area's resources are still loading (0x006C91D6; Paragon has loaded them
+    /// by then) and else unpauses (0x006C91E4); then, with the world map the load's screen and up and its movie travelling
+    /// (`world_map_holds`), it pauses and stays (0x006C922E, `SetPaused(1, 0)`), and otherwise unpauses (0x006C9242,
+    /// `SetPaused(0, 0)`) and goes on to step 8, the load's POSTLOADEXIT. So every area load leaves the game unpaused, the
+    /// pause `GameModeGUI`'s enter took for the world map (0x007187D0) included. `released` is the kind of the event just
+    /// taken from the queue (none when none was due): POSTLOADEXIT (39, or 43 from a save) is the step let go.
+    pub(crate) fn load_step_pause(&mut self, released: Option<i32>) {
+        if matches!(released, Some(39 | 43)) {
+            self.interface.world_map.step_pause = Some(false);
+        } else if released.is_none() {
+            let wm = &self.interface.world_map;
+            if wm.load_screen && wm.animating && self.world_map_load_waits() {
+                self.interface.world_map.step_pause = Some(true);
+            }
+        }
     }
 
     /// Step 2 of the area-load machine (0x006C8EF0 calls 0x007008D0 at 0x006C8FE1): on every area load while `WorldMap` +0x100 is set,
@@ -1154,12 +1218,23 @@ mod tests {
         assert!(!w.world_map_load_waits(), "PRELOADEXIT still to run");
         assert_eq!(w.next_due().map(|q| q.event.kind), Some(38), "PRELOADEXIT is not held");
         assert!(w.world_map_load_waits(), "step 7");
+        w.interface.world_map.step_pause = None;
         assert!(w.next_due().is_none(), "POSTLOADEXIT waits");
         assert!(w.has_queued(39));
+        assert_eq!(
+            w.interface.world_map.step_pause,
+            Some(true),
+            "the step pauses while it waits (0x006C922E)"
+        );
         // The screen goes (the load's screen no longer the map): the load goes on whatever the last answer was.
         w.set_world_map_load_screen(false);
         assert_eq!(w.next_due().map(|q| q.event.kind), Some(39));
         assert!(w.interface.world_map.animating);
+        assert_eq!(
+            w.interface.world_map.step_pause,
+            Some(false),
+            "the step lets the pause go as POSTLOADEXIT goes (0x006C9242)"
+        );
     }
 
     #[test]
@@ -1179,6 +1254,36 @@ mod tests {
         // An older save has no flag: the state stands for it.
         w.restore_world_map("wm_wow", 2, &pins, None);
         assert!(w.interface.world_map.pins[&lothering].activated);
+    }
+
+    /// A save's route and player pin (0x007C7DD0): the route's lists replaced, the player pin the first of the saved area;
+    /// written as the area string of the pin (0x007C639C), they come back the same.
+    #[test]
+    fn a_maps_route_and_player_pin_come_back_from_a_save() {
+        let (mut w, map, camp, lothering) = world();
+        let route = |player: &str| {
+            vec![(
+                "wm_wow".to_owned(),
+                player.to_owned(),
+                vec![(1.0, 2.0)],
+                vec![(3.0, 4.0), (5.0, 6.0)],
+            )]
+        };
+        // Compared exactly (0x004C0DE0): another case names no pin.
+        w.restore_world_map_routes(&route("LOT100AR_LOTHERING"));
+        assert_eq!(w.interface.world_map.maps[&map].player, OBJECT_INVALID);
+        w.restore_world_map_routes(&route("lot100ar_lothering"));
+        let m = &w.interface.world_map.maps[&map];
+        assert_eq!(
+            (m.player, m.before.clone(), m.after.len()),
+            (lothering, vec![(1.0, 2.0)], 2)
+        );
+        assert_eq!(w.world_map_routes(), route("lot100ar_lothering"));
+        // An area no pin has, or none: the map keeps its pin.
+        w.interface.world_map.maps.get_mut(&map).unwrap().player = camp;
+        w.restore_world_map_routes(&route("nowhere"));
+        w.restore_world_map_routes(&route(""));
+        assert_eq!(w.interface.world_map.maps[&map].player, camp);
     }
 
     #[test]

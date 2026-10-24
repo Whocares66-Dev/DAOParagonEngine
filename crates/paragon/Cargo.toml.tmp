@@ -1,0 +1,33 @@
+[package]
+name = "paragon"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[features]
+# The game's own interface is the default; `--no-default-features` builds without Ruffle.
+default = ["gui"]
+# The remote control server (issue #16): built in only with this, listening only with
+# PARAGON_REMOTE set.
+remote = ["bevy/bevy_remote", "dep:async-channel"]
+# The game's own Flash interface on Ruffle (issue #19): its HUD's movies are played unless PARAGON_GUI names
+# others, or is "off" for Paragon's stand-ins. Ruffle is compiled once per target directory, then cached.
+gui = ["dep:paragon-gui", "paragon-gui/ruffle"]
+
+[dependencies]
+bevy.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+daolib-sys.workspace = true
+paragon-script.workspace = true
+paragon-convert.workspace = true
+paragon-gui = { workspace = true, optional = true }
+
+[build-dependencies]
+# Finds Visual Studio's x86 compiler for tools/spt_bake (build.rs).
+cc = "1"
+
+[lints]
+workspace = true

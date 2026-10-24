@@ -3400,12 +3400,14 @@ fn screen_pause(
         let interface = &world.0.interface;
         if up && *entered && interface.game_mode != paragon_script::tutorials::GM_GUI {
             *entered = false;
+            // GameModeGUI::Leave (0x007188C0) unpauses what entering paused in every case; a world map's load (loading
+            // kinds 4, 5, 7) only keeps its screens up for the load's own steps.
             let map_loading = interface.game_mode == 9 && matches!(interface.loading_kind, 4 | 5 | 7);
             if !map_loading {
                 pop_full_screens(&mut tree.0.lock().unwrap());
-                if *ours && !interface.gui_was_paused {
-                    time.unpause();
-                }
+            }
+            if *ours && !interface.gui_was_paused {
+                time.unpause();
             }
             *ours = false;
         }

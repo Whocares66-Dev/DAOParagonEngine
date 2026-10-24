@@ -616,6 +616,17 @@ pub fn capture(
             flagged.sort();
             Some(flagged)
         },
+        // Each map's player pin and route (fields 16785, 16796, 16797).
+        world_map_maps: world
+            .world_map_routes()
+            .into_iter()
+            .map(|(tag, player, before, after)| daolib_sys::save::SavedWorldMapMap {
+                tag,
+                player,
+                before,
+                after,
+            })
+            .collect(),
     };
     let party_id = world.party();
     let pack: Vec<u32> = world.backpack(hero).to_vec();

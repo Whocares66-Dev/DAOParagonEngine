@@ -1836,6 +1836,7 @@ impl Plugin for ScriptPlugin {
                     trace_clips.run_if(|| std::env::var_os("PARAGON_ANIM_TRACE").is_some()),
                     fade_corpses,
                     tutorial_pause,
+                    load_step_pause,
                     lod_bands,
                     #[cfg(feature = "gui")]
                     tutorial_option,
@@ -1934,6 +1935,21 @@ fn size_factor(size: f32) -> f32 {
         0.5
     } else {
         1.0
+    }
+}
+
+/// The pause the area load's step 7 asks for (`World::load_step_pause`, 0x006C91A0..0x006C9247): paused while the load holds
+/// on the world map's movie, let go as the load goes on to its POSTLOADEXIT, whoever paused (`CClientExoApp::SetPaused`
+/// 0x005D6740 keeps one flag). Without it a travel's pause, taken when the map came up and kept through the load the map
+/// was the screen of, outlived the journey.
+fn load_step_pause(mut world: ResMut<ScriptWorld>, mut time: ResMut<Time<Virtual>>) {
+    match world.0.interface.world_map.step_pause.take() {
+        Some(true) if !time.is_paused() => time.pause(),
+        Some(false) if time.is_paused() => {
+            info!("area load: step 7 lets the pause go");
+            time.unpause();
+        }
+        _ => {}
     }
 }
 
