@@ -4473,8 +4473,12 @@ fn spawn_creature(
     // (scripting.rs's `stance`).
     let mut wielded = Vec::new();
     for weapon in &weapons {
+        // A body without the node (the revenant's cn_bdy_reva_0 has no prop10 or prop11: its sword and shield are its
+        // own RightSpawn and LeftSpawn meshes): AttachWeaponToNode (0x00A66B70) finds no node and attaches nothing, no
+        // fallback, its callers going on (DAOLib dev/CHARACTERS.md, "A node the body lacks", 44788f4). Inferred
+        // (#169): a weapon attached nowhere is not drawn.
         let Some(&sheathed) = assembly.bones.get(&weapon.sheathed) else {
-            warn!("{}: the body has no {}", weapon.model, weapon.sheathed);
+            debug!("{}: the body has no {}, so it is not attached", weapon.model, weapon.sheathed);
             continue;
         };
         // The push along the creature's +y, in the node's own frame, a translation only.
