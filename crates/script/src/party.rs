@@ -97,20 +97,26 @@ fn is_creature(world: &World, o: u32) -> bool {
     world.get(o).is_some_and(|o| o.kind == ObjectType::Creature)
 }
 
+/// A creature's follower state; the hero's is ACTIVE until one is set (#240). The exe's hero is a member like any
+/// other: chargen's end makes it ACTIVE (0x0069DF10 -> `SetFollowerState(hero, 1)` at 0x0069E015 -> 0x00637560), and a
+/// script's `SetFollowerState(hero, UNAVAILABLE)` takes it out of the active party (+0x234) through 0x006377E0, as the
+/// Fade (`arl300pt_fade.nss`:87-229) and Fort Drakon's rescue (`denpt_captured.nss`:463) do (DAOLib dev/PARTY.md, "The
+/// Fade's UNAVAILABLE hero" and 717). A save keeps the hero's state as any creature's (SavegamePartyMembers 16203).
 fn follower_state(world: &World, o: u32) -> i32 {
-    world
-        .get(o)
-        .and_then(|o| o.state.get("follower_state"))
-        .copied()
-        .unwrap_or(0)
+    let saved = world.get(o).and_then(|o| o.state.get("follower_state")).copied();
+    match saved {
+        Some(s) => s,
+        None if o == world.hero() => ACTIVE,
+        None => 0,
+    }
 }
 
-/// Whether a creature is in the player's party: the hero, or a follower active in it.
+/// Whether a creature is in the player's party: active in it (the hero too, by its follower state).
 pub(crate) fn in_party(world: &World, o: u32) -> bool {
-    o == world.hero() || matches!(follower_state(world, o), ACTIVE | LOCKED_ACTIVE)
+    matches!(follower_state(world, o), ACTIVE | LOCKED_ACTIVE)
 }
 
-/// The party, the hero first, then its followers by id.
+/// The party, the hero first where it is active in it, then its followers by id.
 pub fn members(world: &World) -> Vec<u32> {
     with_states(world, &[ACTIVE, LOCKED_ACTIVE])
 }
@@ -132,7 +138,10 @@ fn with_states(world: &World, states: &[i32]) -> Vec<u32> {
         .filter(|&o| o != hero && states.contains(&follower_state(world, o)))
         .collect();
     found.sort_unstable();
-    found.insert(0, hero);
+    // The hero is in the pool always (INVALID is refused for it, 0x0063B8B0), in the active party by its state.
+    if states.contains(&follower_state(world, hero)) {
+        found.insert(0, hero);
+    }
     found
 }
 
@@ -184,11 +193,10 @@ pub fn controlled(world: &World) -> u32 {
 
 /// A new game's join: chargen's end makes the hero ACTIVE (0x0069DF10 -> 0x0069E015 ->
 /// 0x00637560), and into the empty active party the first member to join becomes the leader and
-/// the selection (0x006376A3, SetSelection 0x006376BB). Paragon's hero is in the party from its
-/// creation (`in_party`'s `o == hero`, not an ACTIVE follower state: the Fade makes the exe's hero
-/// UNAVAILABLE, in `arl300pt_fade.nss`:87-229 after Morrigan and Wynne join, so that by 0x006377E0 the selection
-/// moves to the first active member: DAOLib dev/PARTY.md, "Q1 start of the selection" and 4d425e0. Paragon does not
-/// do that yet), so the join is what is left of it.
+/// the selection (0x006376A3, SetSelection 0x006376BB). Paragon's hero is ACTIVE from its creation (`follower_state`'s
+/// default; a script may make it UNAVAILABLE as the Fade does, `arl300pt_fade.nss`:87-229, and the selection then
+/// moves to the first active member by 0x006377E0: DAOLib dev/PARTY.md, "Q1 start of the selection" and 4d425e0), so
+/// the join is what is left of it.
 pub fn join_new_game(world: &mut World) {
     let hero = world.hero();
     world.party_state.leader = hero;
@@ -1122,6 +1130,26 @@ mod tests {
 
     /// AdjustFollowerApproval(bNotify) queues the notice for a pool member, record or not, with the raw amount, merging
     /// per follower and dropping a sum of 0 (0x006298F0, Party.md); a creature outside the pool gets none.
+    /// #240: the hero is a member by its follower state. UNAVAILABLE takes it out of the active party (Fort Drakon's
+    /// rescue, the Fade) and so out of IsPartyPerceivingHostiles' walk, keeping it in the pool; ACTIVE brings it back.
+    #[test]
+    fn an_unavailable_hero_leaves_the_active_party() {
+        let mut w = World::default();
+        let hero = w.hero();
+        let f = w.add(ObjectType::Creature, "f", "", w.module(), [0.0; 3]);
+        call(&mut w, hero, 706, &[O(f), I(ACTIVE)]);
+        assert_eq!(members(&w), [hero, f]);
+        call(&mut w, hero, 706, &[O(hero), I(UNAVAILABLE)]);
+        assert_eq!(members(&w), [f]);
+        assert!(!in_party(&w, hero));
+        assert_eq!(pool(&w), [hero, f]);
+        // INVALID is refused for the hero (0x0063B8B0).
+        call(&mut w, hero, 706, &[O(hero), I(0)]);
+        assert_eq!(pool(&w), [hero, f]);
+        call(&mut w, hero, 706, &[O(hero), I(ACTIVE)]);
+        assert_eq!(members(&w), [hero, f]);
+    }
+
     #[test]
     fn approval_notices() {
         let mut w = World::default();

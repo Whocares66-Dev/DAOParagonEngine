@@ -612,6 +612,12 @@ pub fn world_from_save(game: &std::path::Path, install: &daolib_sys::Index, save
     let party = world.party();
     crate::scripting::with_install_data(&mut world, install, |f| {
         let h = &save.hero;
+        // The hero's follower state as saved (SavegamePartyMembers 16203, as any creature's: each creature's restore
+        // calls SetFollowerState at 0x006BEAA1): UNAVAILABLE keeps it out of the active party, as Fort Drakon's rescue
+        // and the Fade leave it (#240). A save without one leaves it ACTIVE.
+        if h.follower_state != 0 {
+            paragon_script::restore_follower_state(f.world, hero, h.follower_state);
+        }
         apply_creature(f, hero, h);
         if let Some(o) = f.world.get_mut(hero) {
             o.script = if h.event_script.is_empty() {
