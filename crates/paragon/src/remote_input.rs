@@ -47,10 +47,12 @@ fn bad(message: impl Into<String>) -> BrpError {
 fn key_code(name: &str) -> Option<KeyCode> {
     use KeyCode::*;
     const LETTERS: [KeyCode; 26] = [
-        KeyA, KeyB, KeyC, KeyD, KeyE, KeyF, KeyG, KeyH, KeyI, KeyJ, KeyK, KeyL, KeyM, KeyN, KeyO, KeyP, KeyQ, KeyR, KeyS,
-        KeyT, KeyU, KeyV, KeyW, KeyX, KeyY, KeyZ,
+        KeyA, KeyB, KeyC, KeyD, KeyE, KeyF, KeyG, KeyH, KeyI, KeyJ, KeyK, KeyL, KeyM, KeyN, KeyO, KeyP, KeyQ, KeyR,
+        KeyS, KeyT, KeyU, KeyV, KeyW, KeyX, KeyY, KeyZ,
     ];
-    const DIGITS: [KeyCode; 10] = [Digit0, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9];
+    const DIGITS: [KeyCode; 10] = [
+        Digit0, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9,
+    ];
     const FUNCTIONS: [KeyCode; 12] = [F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12];
     if let Some(c) = name.strip_prefix("Key").filter(|c| c.len() == 1) {
         let c = c.chars().next()?.to_ascii_uppercase();
@@ -137,11 +139,7 @@ fn send_button(world: &mut World, window: Entity, button: MouseButton, state: Bu
 /// `paragon/input`: see the module's head.
 pub fn input(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let get = |name: &str| params.as_ref().and_then(|p| p.get(name));
-    let Some(window) = world
-        .query_filtered::<Entity, With<PrimaryWindow>>()
-        .iter(world)
-        .next()
-    else {
+    let Some(window) = world.query_filtered::<Entity, With<PrimaryWindow>>().iter(world).next() else {
         return Err(bad("no window"));
     };
     let now = world.resource::<Time<Real>>().elapsed_secs_f64();
