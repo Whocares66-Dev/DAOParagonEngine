@@ -151,6 +151,16 @@ impl Rng {
     }
 }
 
+/// A placeable's patch as it is on a grid: the placeable's appearance (whose `.pwk` the patch is of), the state whose patch
+/// it is (none stamped when the state is past the file's patches), and the place and facing it was stamped at.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlaceableStamp {
+    pub appearance: i32,
+    pub state: i32,
+    pub at: Vec2,
+    pub facing: Vec2,
+}
+
 #[derive(Clone, Debug)]
 pub struct WalkGrid {
     pub columns: i32,
@@ -171,6 +181,13 @@ pub struct WalkGrid {
     /// The placeable whose patch last wrote each cell it stamped (a state's kind 7 or 8): what
     /// CCCreature::PathBlocker finds by a footprint holding the point (CCPlaceable::Covers).
     stampers: HashMap<(i32, i32), u32>,
+    /// Each placeable's patch on this grid, by its object: what it was stamped with. Kept with the cells it wrote, so a grid
+    /// read again (an area entered or returned to, a save loaded into the area shown) starts with none, as the engine's
+    /// new area does: each active placeable stamps its state's patch as it is put into the area (0x00750B10, CCPlaceable's
+    /// slot 63, calls 0x0074DBA0(+0x658, 0) after SetLocation when active; DAOLib dev/PLACEABLES.md:110, :201), and a record
+    /// kept beside the grid instead
+    /// (issues #213, #248) took the new grid for stamped already and left the doors out of it.
+    placeables: HashMap<u32, PlaceableStamp>,
     /// The creatures' stamps in the bytes (kinds 5 and 6, the crowding ring) and the record each is lifted by: see
     /// the `stamps` module, the one place they are written.
     creatures: stamps::Creatures,
@@ -192,6 +209,7 @@ impl WalkGrid {
             height_unit: grid.height_unit,
             levels: Arc::new(grid.levels),
             stampers: HashMap::new(),
+            placeables: HashMap::new(),
             creatures: stamps::Creatures::default(),
         })
     }
@@ -701,6 +719,33 @@ impl WalkGrid {
                 }
             }
         }
+    }
+
+    /// A placeable's patch for a state put on the grid and recorded (`patch` none when the state has none: recorded alone).
+    pub fn stamp_placeable(&mut self, owner: u32, stamp: PlaceableStamp, patch: Option<&daolib_sys::WalkPatch>) {
+        if let Some(patch) = patch {
+            self.stamp(owner, patch, stamp.at, stamp.facing);
+        }
+        self.placeables.insert(owner, stamp);
+    }
+
+    /// A placeable's recorded patch taken out (`patch`, the recorded state's, none when it had none), and its record.
+    pub fn unstamp_placeable(&mut self, owner: u32, patch: Option<&daolib_sys::WalkPatch>) {
+        if let Some(stamp) = self.placeables.remove(&owner)
+            && let Some(patch) = patch
+        {
+            self.unstamp(owner, patch, stamp.at, stamp.facing);
+        }
+    }
+
+    /// What a placeable's patch on this grid was stamped with, none when it has none here.
+    pub fn placeable_stamp(&self, owner: u32) -> Option<PlaceableStamp> {
+        self.placeables.get(&owner).copied()
+    }
+
+    /// The placeables with a patch recorded on this grid.
+    pub fn stamped_placeables(&self) -> impl Iterator<Item = u32> + '_ {
+        self.placeables.keys().copied()
     }
 
     /// The placeable whose patch stamped a cell (its door's, a chest's), none for a cell of the level's own.
@@ -1874,6 +1919,7 @@ mod tests {
             height_unit: 0.0,
             levels: Arc::new(Vec::new()),
             stampers: HashMap::new(),
+            placeables: HashMap::new(),
             creatures: stamps::Creatures::default(),
         }
     }

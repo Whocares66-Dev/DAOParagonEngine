@@ -173,7 +173,10 @@ fn patches_of(install: &daolib_sys::Index, appearance: i32) -> Option<Arc<Vec<da
 }
 
 /// Each drawn placeable's patch for its state, stamped once and swapped as its state changes; all
-/// again when the walk grid is new (an area entered). Only an active placeable has its patch on the grid:
+/// again when the walk grid is new (an area entered or returned to, a save loaded: the grid keeps the record of what is on it,
+/// `WalkGrid::placeable_stamp`, so a grid read again has none, whatever Bevy's change ticks say of the resource; issues #213,
+/// #248: the engine's placeable stamps its state's patch into the area it is put in, 0x00750B10 calling 0x0074DBA0(+0x658, 0)
+/// when active). Only an active placeable has its patch on the grid:
 /// `CCPlaceable::SetActive` (0x0074F200) stamps the state's patch as it activates and takes it out as it
 /// deactivates (0x0074DBA0 with remove = !active; DAOLib dev/PARTY.md, "Active"). So Ostagar's tower gate,
 /// swapped by the beacon plot for its open model (SetObjectActive on both), no longer bars the way.
@@ -183,72 +186,71 @@ fn placeable_patches(
     world: Res<ScriptWorld>,
     grid: Option<ResMut<crate::walk::Grid>>,
     placeables: Query<&ScriptObject, With<crate::interact::Usable>>,
-    mut stamped: Local<HashMap<u32, (i32, Vec2, Vec2)>>,
     mut files: Local<HashMap<i32, Option<Arc<Vec<daolib_sys::WalkPatch>>>>>,
-    mut appearances: Local<HashMap<u32, i32>>,
 ) {
     let Some(mut grid) = grid else { return };
-    if grid.is_added() {
-        stamped.clear();
-        appearances.clear();
-    }
+    let mut patch_of = |appearance: i32, state: i32| {
+        files
+            .entry(appearance)
+            .or_insert_with(|| patches_of(&install.0, appearance))
+            .clone()
+            .map(|p| usize::try_from(state).ok().and_then(|i| p.get(i).cloned()))
+    };
     let mut changed = 0;
     let walkable_before = grid.0.walkable_count();
+    // A destroyed placeable (DestroyObject: the bhm700 brick wall the cannon breaks) leaves no patch on the
+    // grid: DestroyObject -> event 0xB (0x00698A50) -> CCPlaceable +0xFC (0x00750A60), which takes the current
+    // state's patch out (0x0074DBA0 with remove = 1, at 0x00750AB9) before the area's remove (DAOLib
+    // dev/PLACEABLES.md:216). Taken here once the object is gone from the world, the stamp the grid kept being
+    // the state it had. The guards (+0x6D8 bit 0 with +0x638 != 1; health <= 0 with 0x0074D1B0) and the
+    // event's +0x2BC test are unread and not modelled; a state past the patch count, or with no patch,
+    // does nothing, as there.
+    let gone: Vec<u32> = grid
+        .0
+        .stamped_placeables()
+        .filter(|id| world.0.get(*id).is_none())
+        .collect();
+    for id in gone {
+        let old = grid
+            .0
+            .placeable_stamp(id)
+            .and_then(|s| patch_of(s.appearance, s.state))
+            .flatten();
+        grid.0.unstamp_placeable(id, old.as_ref());
+        changed += 1;
+    }
     for object in &placeables {
-        let Some(o) = world.0.get(object.0) else {
-            // A destroyed placeable (DestroyObject: the bhm700 brick wall the cannon breaks) leaves no patch on the
-            // grid: DestroyObject -> event 0xB (0x00698A50) -> CCPlaceable +0xFC (0x00750A60), which takes the current
-            // state's patch out (0x0074DBA0 with remove = 1, at 0x00750AB9) before the area's remove (DAOLib
-            // dev/PLACEABLES.md:216). Taken here once the object is gone from the world, the stamp we kept being
-            // the state it had. The guards (+0x6D8 bit 0 with +0x638 != 1; health <= 0 with 0x0074D1B0) and the
-            // event's +0x2BC test are unread and not modelled; a state past the patch count, or with no patch,
-            // does nothing, as there.
-            if let Some((old, old_at, old_facing)) = stamped.remove(&object.0)
-                && let Some(patches) = appearances
-                    .remove(&object.0)
-                    .and_then(|a| files.get(&a).cloned().flatten())
-                && let Some(patch) = usize::try_from(old).ok().and_then(|i| patches.get(i))
-            {
-                grid.0.unstamp(object.0, patch, old_at, old_facing);
-                changed += 1;
-            }
-            continue;
-        };
+        let Some(o) = world.0.get(object.0) else { continue };
         if o.appearance <= 0 {
             continue;
         }
-        appearances.insert(object.0, o.appearance);
         let state = o.state.get(paragon_script::PLACEABLE_STATE).copied().unwrap_or(0);
-        let before = stamped.get(&object.0).copied();
+        let before = grid.0.placeable_stamp(object.0);
         let at = Vec2::new(o.position[0], o.position[1]);
         // Its facing as a direction: GetFacing's degrees, 0 along +y turned as the models are.
         let turn = o.facing.to_radians();
         let facing = Vec2::new(-turn.sin(), turn.cos());
         // Stamped again when its place or facing changes too (the area's placeables are added to the script world
         // before their facings are set, issue #80: a door stamped square to the grid blocked the wrong cells).
-        let wanted = o.active.then_some((state, at, facing));
+        let wanted = o.active.then_some(crate::walkgrid::PlaceableStamp {
+            appearance: o.appearance,
+            state,
+            at,
+            facing,
+        });
         if before == wanted {
             continue;
         }
-        let Some(patches) = files
-            .entry(o.appearance)
-            .or_insert_with(|| patches_of(&install.0, o.appearance))
-            .clone()
-        else {
+        // A placeable whose appearance has no patches is never put on the grid.
+        let Some(patch) = patch_of(o.appearance, state) else {
             continue;
         };
-        if let Some((old, old_at, old_facing)) = before
-            && let Some(patch) = usize::try_from(old).ok().and_then(|i| patches.get(i))
-        {
-            grid.0.unstamp(object.0, patch, old_at, old_facing);
+        if let Some(old) = before {
+            let patch = patch_of(old.appearance, old.state).flatten();
+            grid.0.unstamp_placeable(object.0, patch.as_ref());
         }
-        if let Some((state, at, facing)) = wanted {
-            if let Some(patch) = usize::try_from(state).ok().and_then(|i| patches.get(i)) {
-                grid.0.stamp(object.0, patch, at, facing);
-            }
-            stamped.insert(object.0, (state, at, facing));
-        } else {
-            stamped.remove(&object.0);
+        if let Some(stamp) = wanted {
+            grid.0.stamp_placeable(object.0, stamp, patch.as_ref());
         }
         changed += 1;
     }
@@ -697,6 +699,150 @@ mod tests {
                 }
             }
             println!("{label}: {tally:#?}");
+        }
+    }
+
+    /// An area's placeables in a script world, each with its appearance (its template's), state, activity and facing as the
+    /// area places them, drawn (`Usable`) and stamped by `placeable_patches` on the bare grid of its layout. Returns the app,
+    /// the bare grid and the placeables' ids by tag (the last of a tag); none without the install.
+    fn area_on_grid(name: &str) -> Option<(App, WalkGrid, HashMap<String, u32>)> {
+        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+        if !game.join("bin_ship").exists() {
+            return None;
+        }
+        let install = Arc::new(
+            daolib_sys::Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index"),
+        );
+        let area = crate::area::Area::read(&install, name).expect("area");
+        let bare = WalkGrid::read(&install.read(&format!("{}.arl", area.layout)).expect("arl")).expect("grid");
+        let mut world = paragon_script::World::default();
+        let mut ids = HashMap::default();
+        let mut app = App::new();
+        for p in &area.placeables {
+            let id = world.add(
+                paragon_script::ObjectType::Placeable,
+                &p.tag,
+                &p.template,
+                0,
+                p.at.to_array(),
+            );
+            let object = world.get_mut(id).expect("object");
+            object.appearance = install
+                .read(&format!("{}.utp", p.template))
+                .ok()
+                .and_then(|b| daolib_sys::Gff3::parse(&b).ok())
+                .and_then(|f| f.int("Appearance"))
+                .map_or(0, |a| a as i32);
+            object.active = p.active;
+            object.facing = p.turn.to_euler(EulerRot::XYZ).2.to_degrees();
+            object.state.insert(paragon_script::PLACEABLE_STATE, p.state);
+            ids.insert(p.tag.clone(), id);
+            app.world_mut().spawn((ScriptObject(id), crate::interact::Usable));
+        }
+        app.insert_resource(crate::level::Install(install))
+            .insert_resource(ScriptWorld(world))
+            .insert_resource(crate::walk::Grid(bare.clone()))
+            .add_systems(Update, placeable_patches);
+        app.update();
+        Some((app, bare, ids))
+    }
+
+    /// The grid read again as `walk::read_grid` reads it on an area returned to or a save loaded into the area shown: a new
+    /// grid inserted over the resource there (Bevy marks it changed, not added), the same objects in the same states and
+    /// places in the script world.
+    fn read_again(app: &mut App, bare: &WalkGrid) {
+        app.insert_resource(crate::walk::Grid(bare.clone()));
+        app.update();
+    }
+
+    /// Issue #248: the Gauntlet's three locked doors (state 1, Closed_Locked, whose patch is kind 8: the Guardian's door,
+    /// the riddle door and the doppelganger's) hold a walker on the side it comes from, on the area's grid and again on a
+    /// grid read again; on the bare grid it walks through. The hero's walk to the Urn ends at the first door.
+    #[test]
+    fn the_gauntlets_locked_doors_hold_on_a_grid_read_again() {
+        let Some((mut app, bare, ids)) = area_on_grid("urn230ar_the_gauntlet") else {
+            return;
+        };
+        let doors = [
+            ("urn230ip_guantlet_door", -24.0, -15.0, -3.3),
+            ("urn230ip_riddle_door", 31.0, 41.0, -4.0),
+            ("urn230ip_dplg_door_2", 79.0, 89.0, -3.3),
+        ];
+        let holds = |grid: &WalkGrid, door: f32, from: f32, to: f32, y: f32| {
+            let route = grid
+                .find_route(Vec2::new(from, y), Vec2::new(to, y), Mover::default())
+                .expect("an answer");
+            route.points.last().is_some_and(|p| p.x < door)
+        };
+        for (tag, from, to, y) in doors {
+            let id = ids[tag];
+            let door = app.world().resource::<ScriptWorld>().0.get(id).expect("door").position[0];
+            assert!(
+                !holds(&bare, door, from, to, y),
+                "{tag}: the bare grid lets the walker through"
+            );
+        }
+        for pass in ["the area's grid", "the grid read again"] {
+            if pass != "the area's grid" {
+                read_again(&mut app, &bare);
+            }
+            let grid = &app.world().resource::<crate::walk::Grid>().0;
+            for (tag, from, to, y) in doors {
+                let id = ids[tag];
+                assert_eq!(grid.placeable_stamp(id).map(|s| s.state), Some(1), "{pass}: {tag}");
+                let door = app.world().resource::<ScriptWorld>().0.get(id).expect("door").position[0];
+                assert!(holds(grid, door, from, to, y), "{pass}: {tag} lets the walker through");
+            }
+            let urn = grid
+                .find_route(Vec2::new(-50.0, -19.0), Vec2::new(190.0, -4.0), Mover::default())
+                .expect("an answer");
+            let end = urn.points.last().expect("an end");
+            assert!(end.x < -19.0, "{pass}: the walk to the Urn ends at {end:?}");
+        }
+    }
+
+    /// Issue #213: the Circle tower's basement, its shut door 0x4315d (genip_door_tev_lrg, appearance 94, rooms 1291/1278,
+    /// at (-19.2, -12.0)) stamped with its closed patch (kind 7) on the area's grid and on a grid read again; a walk through
+    /// the doorway answers 6 with the door's cell named (PATH_ACTION_REQUIRED, DAOLib dev/PATHFINDING.md:160, :236).
+    #[test]
+    fn the_basement_door_bars_the_way_on_a_grid_read_again() {
+        let Some((mut app, bare, _)) = area_on_grid("bhm700ar_tower_basement") else {
+            return;
+        };
+        let (id, at) = {
+            let world = &app.world().resource::<ScriptWorld>().0;
+            let door = world
+                .ids()
+                .into_iter()
+                .filter_map(|id| world.get(id))
+                .find(|o| {
+                    o.resref == "genip_door_tev_lrg"
+                        && Vec2::new(o.position[0], o.position[1]).distance(Vec2::new(-19.2, -12.0)) < 0.5
+                })
+                .expect("the door");
+            (door.id, Vec2::new(door.position[0], door.position[1]))
+        };
+        let (from, to) = (Vec2::new(-19.2, -14.5), Vec2::new(-19.2, -9.5));
+        assert!(
+            bare.find_route(from, to, Mover::default())
+                .expect("an answer")
+                .barred
+                .is_none()
+        );
+        for pass in ["the area's grid", "the grid read again"] {
+            if pass != "the area's grid" {
+                read_again(&mut app, &bare);
+            }
+            let grid = &app.world().resource::<crate::walk::Grid>().0;
+            assert_eq!(grid.placeable_stamp(id).map(|s| s.state), Some(0), "{pass}");
+            let barred = grid
+                .find_route(from, to, Mover::default())
+                .expect("an answer")
+                .barred
+                .unwrap_or_else(|| panic!("{pass}: the doorway walked through"));
+            let (r, c) = grid.cell_of(barred);
+            assert_eq!(grid.stamper(r, c), Some(id), "{pass}");
+            assert!(barred.distance(at) < 2.0, "{pass}: {barred:?}");
         }
     }
 
