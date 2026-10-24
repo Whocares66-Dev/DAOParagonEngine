@@ -222,3 +222,82 @@ The short answer: every quest starts and its first conversations play, but none 
 1. The Redcliffe siege (Blocker 1): read `arl100pt_siege` and `arl101cr_undead` against the plots' assists, then replay from `night_start`.
 2. Take the party picker's stage and replay the Circle's first hall, the Fade realms and the forest's ambush with a real party; if they still stall, the combat itself (damage, the down state) is the next reading.
 3. Walk the Orzammar chain by the map (gates, Dace and Helmi, the Proving, the Deep Roads) from a save with a party.
+
+## Leg 4 (the late game, 2026-10-24)
+
+Branch playthrough4 at master e91bbb0 plus 4fecdb2 cherry-picked (the Landsmeet's SAVEBP fix, #239). One Paragon (port 15816) on the worktree's build with the remote control, the add-ins' local dump, PARAGON_SAVES a scratch folder (`scratch/pt4/saves`, nothing saved), the profile read only (loaded in place, no write). A scout's pass over the story's late stretch, breadth over depth, nothing fixed. Start points: saves of the original game from the long-played profile, named here by slot (`Slot_N` of its 316-save character, whose descriptions name the beat). The party and plots of a save are those of a full game, so quest chains were entered at the beat the save sits at, not from their start. No plot was written; `paragon/immortal` was set once (the second Howe try). Helpers in the ignored `scratch/pt4/` (`h.py`: status, load, `drive` that answers conversations with the first reply and skips cutscene lines, `sweep.py`: load a list of saves and print area, mode, party, warnings). Screenshots there too.
+
+The short answer: from the Urn to the credits request every chapter loads and most beats play, and the end of the story was reached by play (the Archdemon on the roof dies, the coronation, the epilogue's narration, `EPI_JUMP_TO_CREDITS`). The stops are one crash (Howe's dungeon fight), three scripted starts that never begin (Fort Drakon's second guard, the gates' defence, the Urn's take-option), the credits that are requested and not shown, and combat mode that does not end (leg 1's Blocker 4 again). The Landsmeet's big fight now starts (#239 fixed), and the party loses it in about 160 s with nobody steering.
+
+### The Urn of Sacred Ashes
+
+| step | result | notes |
+|---|---|---|
+| The road to Haven (`Slot_490`) | loads | a random encounter area (`ran510ar_hw_army_dwarves`) with the full party (Alistair, Leliana, Wynne, the dog) |
+| Haven (`Slot_491`, `urn100ar_cultists_village`) | loads, plays | the guard's conversation runs with the Genitivi and Urn replies ("Perhaps Revered Father Eirik will know"), Leliana's interjection, back to the menu and out; a clean load |
+| The chantry (`urn110`) | reached by `use` of `urn100ip_to_chantry` | the walk from (334,135) to (202,296) took about 2.5 minutes, the area loaded; Genitivi (`urn110cr_genitivi`) talks: "the champion who succeeded in the quest for the Sacred Urn", the expedition, the reward menu (the save is of after the quest, so Genitivi's earlier meeting in Denerim, `den270`, was not played) |
+| The mountain top (`Slot_492`, `urn220`) | loads | the dragon `urn220cr_dragon` stands at (217,212,-24), active; Kolgrim's conversation present; its three transitions listed (`to_ruined_temple`, `to_wyrmlings_lair`, `to_gauntlet`) |
+| The wyrmlings' lair (`Slot_497`, `urn210`) and the temple (`Slot_500`, `urn200`) | load | the temple's puzzle objects are present (`urn200ip_*`: traps, blades, wraith chamber, doors). The temple's load logs 114 Ruffle errors "Tried to instantiate a non-registered character" with 114 warnings "Unable to attach ''" (a GUI movie clip attached with an empty name) |
+| The Gauntlet (`urn230ar_the_gauntlet`, by `use` of `urn220ip_to_gauntlet`, 114 s) | loads, plays in part | the guardian spirits (Brona, Ealisay, Vasilia, Havard, Cathaire, Jowan, Bryce, Shianni and the others) stand inactive in a row; Brona's riddle conversation plays (the Dreams answer gives her story); the altar's conversation (remove equipment / leave) plays |
+| The Urn (`urn230ip_sacred_urn`) | SOFT STOP | `use` of the Urn walked the hero from the first door to the altar (153,-4) through every door, bridge and trial NPC with no trial played; the Urn's conversation shows "You stand before the Urn of Sacred Ashes" with the single reply "Leave the Urn alone". Its dialogue (`urn230ip_urn.dlg`: line 0 leads to line 34 with nine children) holds the party's interjections and the other replies under plot-flag conditions of the Gauntlet (plots `7FD7A773...`, `25BC6F5E...`), which the skip never set |
+| Back to Redcliffe and Eamon (`Slot_9`, `arl200`) | reached, plays | `use` of `arl200ip_door_main_floor` loads `arl220` in 54 s; Eamon (`arl230cr_eamon`) stands at (31,-25): "I understand you've acquired all the allies you could?", "Let's go to Denerim now" ends in the transition to Denerim |
+
+### Denerim and the Landsmeet
+
+| step | result | notes |
+|---|---|---|
+| Eamon's estate, the arrival (`den211`) | reached, plays | `den210cs_denerim_intro` and the long scene with Loghain, Howe, Cauthrien and Eamon (about 3 minutes, every line voiced) end in free mode; the hero is alone in the party afterwards. The original's own saves at this place (`Slot_53`, `54`, `66`, `71`) list the hero alone too, so this is the game's behaviour and not a loss |
+| The market, the back alley, the Arl's estate outside (`Slot_5`, `12`, `24`) | load | `den200` market (27 people with conversations), `den920` the crows' alley, `den500`; one "mmh not read" and one missing ambience event each |
+| Howe's estate and dungeon (`Slot_27`, `28`, `30`, `34`, `38`) | load | `den510`, `den511` with the party and the dog; Anora's talk (`den510cr_anora`, `Slot_38`) opens and ends with no line (spent) |
+| Arl Howe's fight (`Slot_30`, talk to `den511cr_howe`) | BLOCKED: a crash | the conversation plays (replies include "I'm here for Anora"), the fight begins and the game panics about 50 s in, twice, at the same moment. The log: "den511cr_howe_mage_1 changes shape: appearance 15 to 14" (skeleton `cn_wispa_0`), then bevy_ecs "Entity despawned ... in command insert<paragon::scripting::Casting>" and the panic (paragon-agent's #250). Log kept in `scratch/pt4/crash_howe.log`. The next means: `Slot_34` (Howe dead) loads |
+| Fort Drakon (`Slot_39`, `41`, `50`, `52`; `den400`) | loads; the first guards play, the fight does not end | from `Slot_39` (hero, Leliana, the dog; Alistair in a cell) talk to `den400cr_front_guard_1`: "What's your business in Fort Drakon?" with three replies (Attack, Let Leliana bluff, Let the dog bluff); "Attack" gives "we're under attack!", the first guard dies and then game mode 1 stays for 195 s with the second guard (`front_guard_2`, team 102, combat_state 0) 2 m from the hero, no command, no attack, and the party's `queued` 1 with no command: the fight neither goes on nor ends (a hero attack command ends at once, talking to the guard opens nothing). `Slot_41` to `52` load with Alistair and the party back |
+| The alienage (`Slot_56`, `63`; `den300`) | loads | 31 people with conversations; the party of Morrigan, Sten, Wynne and a bear; the warehouse not entered |
+| The palace, the Landsmeet called (`Slot_66`, `70`) | loads | Eamon's estate (`Slot_66`): Riordan, Anora and Erlina talk spent; `Slot_70` is at the chamber's doors (`den600`) with the party |
+| The Landsmeet (`den600ip_chamber_doors`, then drive) | plays; the fight now starts | the chamber's whole conversation (Loghain and the nobles, the arls' votes, Anora speaking against the hero in this save's plots) about 260 s; Loghain's "I charge Eamon, Alistair, and this Warden with treason" and Eamon's "To arms!" lead to game mode 1: leg 1's #239 error does not recur (no WARN; `den600cr_loghain_boss` and the royal guards fight). The party (level 15, four) is overrun after about 160 s (mode 2: the death screen with Load Last Save, Load Game, Quit), nothing steering. The duel branch was not reached (the first replies and Anora's turn took the lost route; the duel needs the win plots) |
+| After the Landsmeet won (`Slot_71`) | loads | `den211` with the hero alone, spent talks |
+
+### The final battle
+
+| step | result | notes |
+|---|---|---|
+| Redcliffe on the eve (`Slot_72`, `cli100`; `Slot_79`, `cli310`) | loads | Sten, Wynne, Oghren with the hero; Riordan's talk (`cli300cr_riordan`) opens and ends with no line |
+| The gates (`Slot_80`, `cli400ar_city_gates`) | loads, then the hero dies | loads in mode 1 with the hero and a wolf only in the party list (the others stand elsewhere in the area); with no enemy in view the hero's health runs from 151 to 0 in about 40 s: effect 310031 (kind 7) is on the hero from the save, then the death screen (mode 2). A damage-over-time effect that never ends is the guess, not read |
+| The gates' defence (`Slot_90`, `cli410ar_city_gates_defend`) | loads, does not start | party of Sten, Leliana, Shale, the dog; 12 soldiers, `cli410cr_officer`; the officer's talk opens nothing; no fight in 30 s of waiting; the trigger that starts it was not found |
+| The markets, the alienage, the palace district (`Slot_87`, `89`, `97`, `100`, `101`) | load | `cli700`, `cli600`, `cli800`, `cli900` with Alistair, Morrigan, Wynne and animals as party members (wolves, a bear, a giant spider); leg 1 played the palace district's fight, it was not repeated |
+| Fort Drakon's floors (`Slot_102`, `106`; `cli200`, `cli210`) | load, walk | `Slot_106` (second floor): `use` of `cli210ip_to_roof` walks the hero 100 m and stops at the closed door `genip_door_tev_lrg` (322045, (63,-140)) in front of two dead genlock acolytes; `use` of the door opens it (`placeable_state` 2); a later `use` of the roof stairs ends at them with no transition, and the next one loads the roof (the double call of leg 3's castle door) |
+| The roof and the Archdemon (`cli220ar_fort_roof_1`) | plays, WON | the intro cutscene (`cli220cs_archdemon_intro`, skipped by the driver); then game mode 1 with the Archdemon at (70,-30,76) standing still with no command for two minutes (health 3965, the party 25 m away; its script logged "script function takes N arguments, given M" on its first event, `cli220cr_archdemon`, and `rules_core` twice the same). A hero attack command (`paragon/command` attack) starts the fight: the Archdemon's health falls steadily, the party's AI joining, the hero's own health between 128 and 177 throughout; it dies in about 5 minutes and the cutscene `cli220cs_archdemonslain_e_f` follows |
+
+### The epilogue
+
+| step | result | notes |
+|---|---|---|
+| The slain cutscene to the coronation | plays | straight into `epi100ar_coronation` (movie `coronation_king_only.bik`) and `epi300ar_post_coronation` |
+| Alistair's speech and the boon | plays | about 130 s: the speech, the boon menu (four replies), the Amaranthine grant, "What are your plans?" (four replies); `CP3_CREDITS` and `CP7_CREDITS` set; the epilogue's music tracks (`epi_end_speech`, `main`) play |
+| Outside and the slides | plays | `use` of `genip_door_fer_dbl` (323596) walks the hero 60 m to the door, a guard says "I'll take you there now", then the epilogue narration runs (about 22 lines, "In the months that followed his coronation" to "This tale ended when ... sank her blade", each paragraph by the profile's plots) as a conversation with no speaker; whether the slides' pictures are drawn behind the lines was not looked at (the driver passed them) |
+| The credits | REQUESTED, NOT SHOWN | after the last narration the log has "SetPlot EPI_JUMP_TO_CREDITS 0 -> 1" and "gui: start menu, credits first", then the game is in free mode in the post-coronation hall, no credits on screen, no area change |
+
+### The blockers, ranked by how much of the late story each stops
+
+1. Arl Howe's dungeon fight crashes the game (#250): the Casting insert aimed at a creature the shapeshift despawned. Deterministic, twice. It stops the Arl's estate and so Anora's rescue in an in-order play. Where to look: the Casting insert command in `scripting` (a handled insert), and the shapeshift's despawn and respawn of the creature entity (`paragon::level` "changes shape").
+2. Combat mode does not end and scripted fights do not start: Fort Drakon's gate (the second guard neither hostile nor friendly, mode 1 for 195 s, the party idle with a queued command), the Archdemon that waits until attacked, the gates' defence that never starts, the officer's talk at cli410 that opens nothing. The same family as leg 1's Blocker 4: the enemies are not made hostile, or not perceived, by the scripts that should do it (the encounter scripts' team changes; `cli220cr_archdemon`'s argument-count error). With the hero's attack command the Archdemon fight plays and is won, so the fight itself works.
+3. The Urn's take-option and the Gauntlet's trials: the doors do not hold the hero, no trial is played, the Urn offers "Leave" only. Where to look: the doors' and the spirits' scripts of `urn230` (`urn230ip_guantlet_door`, `riddle_door`, the plot flags the dialogue tests), and `paragon/use` walking through closed doors.
+4. The credits are requested and not shown after the epilogue (the start menu's "credits first" only logs). The story ends in a free hall.
+5. The Landsmeet's fight, now started, is lost by the party alone in 160 s (level 15, four members, no steering). Either the AI lacks something the fight needs (Loghain's boss and the royal guards are heavy) or it is the same weak party AI as leg 3's; the duel branch is untested.
+
+### The smaller faults seen
+
+- `Slot_80`'s hero dies with no enemy near (effect 310031, kind 7, from the save) 40 s after load.
+- 114 Ruffle errors "Tried to instantiate a non-registered character" and warnings "Unable to attach ''" on the load of the ruined temple (`Slot_500`): a HUD or minimap clip with no name.
+- `paragon/use` of a far transition (100 m) ends at the object with no transition about half of the time; the second call goes through (Fort Drakon's roof stairs, as leg 3's castle door).
+- A conversation with a creature whose lines are spent opens and ends at once (Anora, Riordan twice, the gates' officer); `paragon/talk` answers an owner each time, so a scout cannot tell a spent talk from a broken one except by the status.
+- `paragon/choose` is dropped when sent while the line still plays; a driver must send it again once the replies show.
+- The same missing terrain textures (`ter_dirtrock_*`, `ter_rock*`), lightmap models (`*_ll.mmh`) and `prp_banneryellow_*.mao` in Denerim's areas; the same `*_ep1_*` scripts with no readable copy at start-up.
+- Ruffle's "Failed to parse URL gfxfontlib.swf" and "Character ID collision" at every HUD open, as before.
+
+### What to do next
+
+1. Take #250's fix, then replay Howe's fight, Anora's rescue and the Fort Drakon chain (`Slot_30` to `Slot_53`).
+2. Read why Fort Drakon's second guard and the gates' defence never turn hostile or start (the encounter scripts of `den400` and `cli410`), and `cli220cr_archdemon`'s argument-count error (the fight works once attacked).
+3. Take the Urn's Gauntlet with its trial plots set by play (the doors that hold, the riddle, the trials), then the take-option.
+4. Show the credits after `EPI_JUMP_TO_CREDITS`.
+5. Replay the Landsmeet with the winning replies for the duel, and with a steered party for the big fight.
