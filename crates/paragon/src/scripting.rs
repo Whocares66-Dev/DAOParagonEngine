@@ -10,6 +10,7 @@
 
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
+use daolib_sys::{ItemInt, ItemText};
 use paragon_script::{
     ATTACK, AnimationStep, CommandData, FLY, JUMP_TO_LOCATION, JUMP_TO_OBJECT, LOOPING, MOVE_TO_LOCATION,
     MOVE_TO_OBJECT, MOVE_TO_POINTS, PLAY_ANIMATION, PlayingAnimation, SHEATHING, START_CONVERSATION, SUCCESSFUL,
@@ -2447,25 +2448,26 @@ impl paragon_script::Data for InstallData<'_> {
     /// states as `body_states` gives a placed one's.
     fn object_template(&self, resref: &str) -> Option<paragon_script::ObjectTemplate> {
         let t = crate::area::template_script(self.install, resref)?;
-        let file = self
-            .install
-            .read(resref)
-            .and_then(|b| daolib_sys::Gff3::parse(&b))
-            .ok()?;
+        let bytes = self.install.read(resref).ok()?;
         let creature = resref.ends_with(".utc");
-        let appearance = if creature {
-            file.int("Appearance Data/Appearance_Type")
-                .or_else(|| file.int("Appearance"))
+        // A creature's by the typed view, a placeable's by the generic access (.utp/.utm: generic until DAOLib #258).
+        let (tag, appearance) = if creature {
+            let file = daolib_sys::Creature::parse(&bytes).ok()?;
+            (
+                file.text(daolib_sys::CreatureText::Tag),
+                file.int(daolib_sys::CreatureInt::AppearanceType),
+            )
         } else {
-            file.int("Appearance")
-        }
-        .map_or(0, |v| v as i32);
+            let file = daolib_sys::Gff3::parse(&bytes).ok()?;
+            (file.text("Tag"), file.int("Appearance"))
+        };
+        let appearance = appearance.map_or(0, |v| v as i32);
         let mut state = t.state;
         if creature && appearance > 0 {
             state.extend(body_states(self.install, appearance));
         }
         Some(paragon_script::ObjectTemplate {
-            tag: file.text("Tag").unwrap_or_default(),
+            tag: tag.unwrap_or_default(),
             script: t.script,
             locals: t.locals,
             state,
@@ -2494,37 +2496,42 @@ impl paragon_script::Data for InstallData<'_> {
         let file = self
             .install
             .read(&name)
-            .and_then(|b| daolib_sys::Gff3::parse(&b))
+            .and_then(|b| daolib_sys::Item::parse(&b))
             .ok()?;
         let int = |field| file.int(field).map(|v| v as i32);
-        let properties: Vec<(i32, i32)> = (0..file.count("PropertiesList"))
-            .filter_map(|i| {
-                let id = file.int(&format!("PropertiesList[{i}]/PropertyID"))? as i32;
-                let power = file.int(&format!("PropertiesList[{i}]/PropertyPower")).unwrap_or(1) as i32;
-                Some((id, power))
-            })
+        let properties: Vec<(i32, i32)> = file
+            .properties()
+            .into_iter()
+            .filter_map(|(id, power)| Some((id? as i32, power.map_or(1, |p| p as i32))))
             .collect();
-        let base_item = int("BaseItem").unwrap_or(0);
-        let material = int("Material").unwrap_or(0);
-        let value = item_value(self.install, int("Cost").unwrap_or(0), material, base_item, &properties);
+        let base_item = int(ItemInt::BaseItem).unwrap_or(0);
+        let material = int(ItemInt::Material).unwrap_or(0);
+        let value = item_value(
+            self.install,
+            int(ItemInt::Cost).unwrap_or(0),
+            material,
+            base_item,
+            &properties,
+        );
         Some(paragon_script::ItemTemplate {
             base_item,
             material,
-            material_progress: int("MaterialProgress").unwrap_or(0),
-            stack: int("StackSize").unwrap_or(1).max(1),
-            tag: file.text("Tag").unwrap_or_default(),
+            material_progress: int(ItemInt::MaterialProgress).unwrap_or(0),
+            // No item template of the install has a StackSize: one.
+            stack: 1,
+            tag: file.text(ItemText::Tag).unwrap_or_default(),
             value,
-            plot: int("Plot").unwrap_or(0) != 0,
-            unique: int("Unique").unwrap_or(0) != 0,
-            damaged: int("Damaged").unwrap_or(0) != 0,
-            heraldry: int("Heraldry").unwrap_or(0),
-            ability: int("AbilityID").unwrap_or(-1),
-            script: file.text("Script").unwrap_or_default(),
+            plot: int(ItemInt::Plot).unwrap_or(0) != 0,
+            unique: int(ItemInt::Unique).unwrap_or(0) != 0,
+            damaged: int(ItemInt::Damaged).unwrap_or(0) != 0,
+            heraldry: int(ItemInt::Heraldry).unwrap_or(0),
+            ability: int(ItemInt::AbilityID).unwrap_or(-1),
+            script: file.text(ItemText::Script).unwrap_or_default(),
             locals: crate::area::template_script(self.install, &name)
                 .map(|t| t.locals)
                 .unwrap_or_default(),
             properties,
-            crafting_recipe: int("CraftingRecipeID").unwrap_or(0),
+            crafting_recipe: int(ItemInt::CraftingRecipeID).unwrap_or(0),
         })
     }
 
@@ -2535,17 +2542,18 @@ impl paragon_script::Data for InstallData<'_> {
         let file = self
             .install
             .read(&format!("{resref}.utc"))
-            .and_then(|b| daolib_sys::Gff3::parse(&b))
+            .and_then(|b| daolib_sys::Creature::parse(&b))
             .ok()?;
         Some(paragon_script::TemplateItems {
-            equipped: template_item_list(&file, "Equip_ItemList"),
-            backpack: template_item_list(&file, "ItemList"),
+            equipped: creature_item_list(file.equipped()),
+            backpack: creature_item_list(file.carried()),
         })
     }
 
     /// A placeable's `.utp` items: its ItemList, read as a creature's is (the exe's one list loader,
     /// 0x00761ec0, serves both).
     fn placeable_items(&self, resref: &str) -> Vec<paragon_script::TemplateItem> {
+        // .utp/.utm: generic until DAOLib #258
         self.install
             .read(&format!("{resref}.utp"))
             .and_then(|b| daolib_sys::Gff3::parse(&b))
@@ -2554,8 +2562,29 @@ impl paragon_script::Data for InstallData<'_> {
     }
 }
 
-/// A template's list of items (`ItemList`, `Equip_ItemList`): each entry's `.uti` its TemplateResRef, else its
-/// InventoryRes; its slot its GFF3 struct ID, its set its SetNumber, its StackSize, Droppable and Stealable.
+/// A creature's list of items (`ItemList`, `Equip_ItemList`), through the typed view: each entry's `.uti` its
+/// TemplateResRef (no creature template of the install has an InventoryRes); its slot its GFF3 struct ID, its set its
+/// SetNumber, its StackSize, Droppable and Stealable.
+fn creature_item_list(entries: Vec<daolib_sys::ItemEntry>) -> Vec<paragon_script::TemplateItem> {
+    entries
+        .into_iter()
+        .filter_map(|e| {
+            let resref = e.template.filter(|r| !r.is_empty())?;
+            Some(paragon_script::TemplateItem {
+                resref: resref.to_ascii_lowercase(),
+                stack: e.stack_size.map_or(1, |v| v as i32),
+                slot: e.id as i32,
+                set: e.set_number.map_or(-1, |v| v as i32),
+                droppable: e.droppable.is_none_or(|v| v != 0),
+                stealable: e.stealable.is_some_and(|v| v != 0),
+            })
+        })
+        .collect()
+}
+
+/// A placeable's list of items (`ItemList`), by the generic access (.utp/.utm: generic until DAOLib #258): each
+/// entry's `.uti` its TemplateResRef, else its InventoryRes; its slot its GFF3 struct ID, its set its SetNumber, its
+/// StackSize, Droppable and Stealable.
 fn template_item_list(file: &daolib_sys::Gff3, name: &str) -> Vec<paragon_script::TemplateItem> {
     (0..file.count(name))
         .filter_map(|i| {
