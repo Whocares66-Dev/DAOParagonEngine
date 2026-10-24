@@ -688,16 +688,9 @@ fn kept_tables_and_lists_answer_alike_from_threads() {
     let index = Index::build(&game, None, Some(&cache)).expect("index");
     let template = index.read("gen00fl_alistair.utc").expect("utc");
     // One parsed file for every thread, so that its kept lists are asked at once.
-    let file = daolib_sys::Gff3::parse(&template).expect("gff3");
+    let file = daolib_sys::Creature::parse(&template).expect("utc");
     let asked = |index: &Index| {
-        let names: Vec<_> = (0..file.count("VarTable"))
-            .map(|i| {
-                (
-                    file.text(&format!("VarTable[{i}]/Name")),
-                    file.int(&format!("VarTable[{i}]/Value")),
-                )
-            })
-            .collect();
+        let names = file.vars();
         let cells: Vec<_> = (1..40)
             .map(|row| {
                 (

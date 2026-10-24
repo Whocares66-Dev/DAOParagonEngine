@@ -1,11 +1,11 @@
-//! The typed creature, item, placeable and store views (core's `templates::utc`, `uti`, `utp` and `utm`) against the
+//! The typed creature, item, placeable and store views (core's `templates::utc`, `uti`, `utp`, `utm` and `utt`) against the
 //! generic path access (`Gff3`), over a broad sample of the install's templates: every field Paragon reads is the same both ways.
 //! Skipped where there is no install (PARAGON_GAME names another). `PARAGON_TEMPLATES_ALL=1` takes every template
 //! instead of a sample; `PARAGON_ADDINS` adds the add-ins' templates.
 
 use daolib_sys::{
     Creature, CreatureInt, CreatureText, Gff3, Index, Item, ItemInt, ItemLoc, ItemText, Placeable, PlaceableInt,
-    PlaceableLoc, PlaceableText, Store, StoreText, Strings, TemplateVar,
+    PlaceableLoc, PlaceableText, Store, StoreText, Strings, TemplateVar, Trigger,
 };
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -581,4 +581,54 @@ fn creature_and_item_names_by_text_of_against_by_reference() {
         }
     }
     items.print(".uti names");
+}
+
+#[test]
+fn trigger_templates_read_the_same_both_ways() {
+    let Some(index) = index() else { return };
+    let names = sample(&index, ".utt", 400);
+    let mut diff = Differences::default();
+    let mut checked = 0;
+    for name in &names {
+        let Ok(bytes) = index.read(name) else { continue };
+        checked += 1;
+        let (g, t) = (
+            Gff3::parse(&bytes).expect("generic"),
+            Trigger::parse(&bytes).expect("typed"),
+        );
+        diff.check("GroupId", name, g.int("GroupId"), t.group_id());
+        diff.check("Tag", name, g.text("Tag"), t.tag());
+        diff.check("EventScript", name, g.text("EventScript"), t.event_script());
+        diff.check("VarTable", name, generic_vars(&g), t.vars());
+        // What the generic template read asked of any template (a creature's or placeable's fields): in no trigger.
+        for path in [
+            "TeamId",
+            "Rank",
+            "TreasureCategory",
+            "Plot",
+            "IsPlotGiver",
+            "Health",
+            "MaxHealth",
+            "Immortal",
+            "Combatant",
+            "Appearance Data/Gender",
+            "Race",
+            "Package",
+            "PackageAI",
+            "AutoRemoveKey",
+            "KeyRequired",
+            "PickLock",
+            "PerceptionClass",
+            "Appearance",
+        ] {
+            diff.check(path, name, g.int(path), None);
+        }
+        for path in ["KeyName", "DialogResRef", "Conversation", "SoundSet"] {
+            diff.check(path, name, g.text(path), None);
+        }
+        for list in ["TalentList", "SpellList", "SkillList"] {
+            diff.check(list, name, g.count(list), 0);
+        }
+    }
+    diff.assert_none(".utt", checked);
 }

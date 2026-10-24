@@ -745,6 +745,7 @@ struct dl_template
     std::optional<core::templates::uti::Item> item;
     std::optional<core::templates::utp::Placeable> placeable;
     std::optional<core::templates::utm::Store> store;
+    std::optional<core::templates::utt::Trigger> trigger;
     std::optional<core::templates::utc::AppearanceData> look;
 
     mutable std::once_flag made;
@@ -764,6 +765,7 @@ struct dl_template
     mutable std::vector<core::templates::utm::WillNotBuyEntry> willNotBuy;
     mutable std::vector<core::templates::utm::WillOnlyBuyEntry> willOnlyBuy;
     mutable std::vector<core::templates::utm::VarTableEntry> storeVars;
+    mutable std::vector<core::templates::utt::VarTableEntry> triggerVars;
 
     void Make() const
     {
@@ -798,6 +800,8 @@ struct dl_template
                 willOnlyBuy = store->WillOnlyBuy();
                 storeVars = store->VarTable();
             }
+            if (trigger)
+                triggerVars = trigger->VarTable();
         });
     }
 };
@@ -3036,13 +3040,17 @@ extern "C"
             {
                 out->store = core::templates::utm::Store::Of(*out->file);
             }
+            else if (kind == DL_TEMPLATE_UTT)
+            {
+                out->trigger = core::templates::utt::Trigger::Of(*out->file);
+            }
             else
             {
                 out->creature = core::templates::utc::Creature::Of(*out->file);
                 if (out->creature)
                     out->look = out->creature->Appearance_Data();
             }
-            if (!out->creature && !out->item && !out->placeable && !out->store)
+            if (!out->creature && !out->item && !out->placeable && !out->store && !out->trigger)
             {
                 Fail("a GFF3 file with no top struct");
                 return nullptr;
@@ -3142,6 +3150,8 @@ extern "C"
                 default: break;
                 }
             }
+            if (const auto &g = t->trigger; g && field == DL_UTT_GROUP_ID)
+                return put(g->GroupId());
             if (const auto &m = t->store)
             {
                 switch (field)
@@ -3210,6 +3220,15 @@ extern "C"
                 case DL_UTP_EVENT_SCRIPT: return PutText(p->EventScript(), out, capacity);
                 case DL_UTP_CONVERSATION: return PutText(p->Conversation(), out, capacity);
                 case DL_UTP_KEY_NAME: return PutText(p->KeyName(), out, capacity);
+                default: break;
+                }
+            }
+            if (const auto &g = t->trigger)
+            {
+                switch (field)
+                {
+                case DL_UTT_TAG: return PutText(g->Tag(), out, capacity);
+                case DL_UTT_EVENT_SCRIPT: return PutText(g->EventScript(), out, capacity);
                 default: break;
                 }
             }
@@ -3306,6 +3325,7 @@ extern "C"
             case DL_UTM_WILL_NOT_BUY: return static_cast<uint32_t>(t->willNotBuy.size());
             case DL_UTM_WILL_ONLY_BUY: return static_cast<uint32_t>(t->willOnlyBuy.size());
             case DL_UTM_VAR_TABLE: return static_cast<uint32_t>(t->storeVars.size());
+            case DL_UTT_VAR_TABLE: return static_cast<uint32_t>(t->triggerVars.size());
             default: return 0;
             }
         });
@@ -3372,6 +3392,15 @@ extern "C"
                 break;
             case DL_UTP_VAR_TABLE:
                 if (const auto *e = of(t->placeableVars))
+                    switch (field)
+                    {
+                    case DL_ENTRY_VAR_TYPE: return put(e->Type());
+                    case DL_ENTRY_VAR_INT: return put(e->Value());
+                    default: break;
+                    }
+                break;
+            case DL_UTT_VAR_TABLE:
+                if (const auto *e = of(t->triggerVars))
                     switch (field)
                     {
                     case DL_ENTRY_VAR_TYPE: return put(e->Type());
@@ -3470,6 +3499,8 @@ extern "C"
                 return var(t->placeableVars[at], t->placeableVars[at].Name());
             if (list == DL_UTM_VAR_TABLE && at < t->storeVars.size())
                 return var(t->storeVars[at], t->storeVars[at].Name());
+            if (list == DL_UTT_VAR_TABLE && at < t->triggerVars.size())
+                return var(t->triggerVars[at], t->triggerVars[at].Name());
             if (list == DL_UTC_VAR_TABLE && at < t->creatureVars.size())
                 return var(t->creatureVars[at], t->creatureVars[at].Name());
             if (list == DL_UTI_VAR_TABLE && at < t->itemVars.size())
@@ -3493,6 +3524,8 @@ extern "C"
                 e = &t->placeableVars[at];
             else if (list == DL_UTM_VAR_TABLE && at < t->storeVars.size())
                 e = &t->storeVars[at];
+            else if (list == DL_UTT_VAR_TABLE && at < t->triggerVars.size())
+                e = &t->triggerVars[at];
             if (!e)
                 return 0;
             if (const auto f = e->Struct().Get<float>("Value"))

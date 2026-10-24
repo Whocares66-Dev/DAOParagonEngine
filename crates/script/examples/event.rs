@@ -2,7 +2,7 @@
 //! `cargo run -p paragon-script --example event -- bhm100cr_templar 3` (a template, the event's
 //! type). The creature is made from its .utc (its EventScript, VarTable and appearance), the
 //! scripts and tables are the install's.
-use daolib_sys::{Gff3, Index, Ncs};
+use daolib_sys::{Creature, CreatureInt, CreatureText, Index, Ncs, TemplateVar};
 use paragon_script::{
     Data, EventData, Fields, Instruction, ObjectType, Queued, Script, Scripts, World, dispatch, op_of,
 };
@@ -74,43 +74,38 @@ fn main() {
     let kind: i32 = args.get(2).and_then(|k| k.parse().ok()).unwrap_or(3);
     let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
     let index = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).unwrap();
-    let utc = Gff3::parse(&index.read(&format!("{template}.utc")).unwrap()).unwrap();
+    let utc = Creature::parse(&index.read(&format!("{template}.utc")).unwrap()).unwrap();
     let mut world = World::default();
     let area = world.add(ObjectType::Area, "area", "area", world.module(), [0.0; 3]);
     let creature = world.add(ObjectType::Creature, template, template, area, [0.0; 3]);
     {
         let o = world.get_mut(creature).unwrap();
-        o.script = utc.text("EventScript").unwrap_or_default();
-        o.appearance = utc.int("Appearance Data/Appearance_Type").unwrap_or(0) as i32;
+        o.script = utc.text(CreatureText::EventScript).unwrap_or_default();
+        o.appearance = utc.int(CreatureInt::AppearanceType).unwrap_or(0) as i32;
         let tree = index.table_cell("apr_base.gda", o.appearance, "CombatModelTree").ok();
         let humanoid = tree.and_then(|c| c.text().map(|t| t.contains("combat_humanoid")));
         o.state.insert("humanoid", humanoid.unwrap_or(false).into());
         for (key, field) in [
-            ("group", "GroupId"),
-            ("team", "TeamId"),
-            ("rank", "Rank"),
-            ("plot", "Plot"),
-            ("gender", "Appearance Data/Gender"),
-            ("race", "Race"),
-            ("package", "Package"),
-            ("package_ai", "PackageAI"),
-            ("combatant", "Combatant"),
-            ("immortal", "Immortal"),
+            ("group", CreatureInt::GroupId),
+            ("team", CreatureInt::TeamId),
+            ("rank", CreatureInt::Rank),
+            ("plot", CreatureInt::Plot),
+            ("gender", CreatureInt::Gender),
+            ("race", CreatureInt::Race),
+            ("package", CreatureInt::Package),
+            ("package_ai", CreatureInt::PackageAI),
+            ("combatant", CreatureInt::Combatant),
+            ("immortal", CreatureInt::Immortal),
         ] {
             if let Some(v) = utc.int(field) {
                 o.state.insert(key, v as i32);
             }
         }
-        for i in 0..utc.count("VarTable") {
-            let Some(name) = utc.text(&format!("VarTable[{i}]/Name")) else {
-                continue;
-            };
-            let value = format!("VarTable[{i}]/Value");
-            match utc.int(&format!("VarTable[{i}]/Type")) {
-                Some(1) => _ = o.locals.ints.insert(name, utc.int(&value).unwrap_or(0) as i32),
-                Some(2) => _ = o.locals.floats.insert(name, utc.float(&value).unwrap_or(0.0) as f32),
-                Some(3 | 12) => _ = o.locals.strings.insert(name, utc.text(&value).unwrap_or_default()),
-                _ => {}
+        for (name, value) in utc.vars() {
+            match value {
+                TemplateVar::Int(v) => _ = o.locals.ints.insert(name, v),
+                TemplateVar::Float(v) => _ = o.locals.floats.insert(name, v),
+                TemplateVar::String(v) | TemplateVar::Resource(v) => _ = o.locals.strings.insert(name, v),
             }
         }
     }

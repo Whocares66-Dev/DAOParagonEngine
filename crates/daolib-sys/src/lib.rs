@@ -1278,6 +1278,7 @@ handle!(Creature, ffi::Template, ffi::dl_template_free);
 handle!(Item, ffi::Template, ffi::dl_template_free);
 handle!(Placeable, ffi::Template, ffi::dl_template_free);
 handle!(Store, ffi::Template, ffi::dl_template_free);
+handle!(Trigger, ffi::Template, ffi::dl_template_free);
 
 /// The player's Documents folder as the game finds it (the known folder, following a redirection such as
 /// OneDrive's); none where Windows gives none.
@@ -4192,8 +4193,8 @@ impl Area {
 }
 
 /// A GFF3 file, its fields by a path of labels ("Appearance Data/HeadMorph", "Equip_ItemList[1]/TemplateResRef"). The
-/// templates with a typed view in core (`Creature`, `Item`, `Placeable`, `Store`) are read through it; this is the
-/// trigger template's (`.utt`) and the tests' comparison.
+/// templates with a typed view in core (`Creature`, `Item`, `Placeable`, `Store`, `Trigger`) are read through them;
+/// this is the comparison tests' generic reading, and no Paragon code calls it.
 impl Gff3 {
     pub fn parse(bytes: &[u8]) -> Result<Self> {
         let _phase = profile::phase("core Gff3::parse");
@@ -4379,6 +4380,10 @@ const UTM_VAR_TABLE: u32 = 304;
 const UTM_MARK_UP: u32 = 301;
 const UTM_MARK_DOWN: u32 = 302;
 const UTM_LOC_NAME: u32 = 301;
+const UTT_GROUP_ID: u32 = 401;
+const UTT_TAG: u32 = 401;
+const UTT_EVENT_SCRIPT: u32 = 402;
+const UTT_VAR_TABLE: u32 = 401;
 const ENTRY_INFINITE: u32 = 13;
 const ENTRY_BASE_ITEM: u32 = 14;
 const ENTRY_INVENTORY_RES: u32 = 4;
@@ -4740,6 +4745,30 @@ impl Store {
     /// Its VarTable's variables.
     pub fn vars(&self) -> Vec<(String, TemplateVar)> {
         template_vars(self.0, UTM_VAR_TABLE)
+    }
+}
+
+/// A trigger template (`.utt`) through core's typed view (`templates::utt::Trigger`).
+impl Trigger {
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
+        template_parse(bytes, 4).map(Self)
+    }
+
+    pub fn group_id(&self) -> Option<i64> {
+        template_int(self.0, UTT_GROUP_ID)
+    }
+
+    pub fn tag(&self) -> Option<String> {
+        template_text(self.0, UTT_TAG)
+    }
+
+    pub fn event_script(&self) -> Option<String> {
+        template_text(self.0, UTT_EVENT_SCRIPT)
+    }
+
+    /// Its VarTable's variables.
+    pub fn vars(&self) -> Vec<(String, TemplateVar)> {
+        template_vars(self.0, UTT_VAR_TABLE)
     }
 }
 

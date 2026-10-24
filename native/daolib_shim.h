@@ -447,8 +447,8 @@ extern "C"
                          dl_face_bone *bones, float *emotions);
 
     // -- A GFF3 file, its fields by a path of labels: "Appearance Data/HeadMorph", "Equip_ItemList[1]/TemplateResRef".
-    // The generic access; creatures', items', placeables' and stores' templates have typed views (dl_template_*), a
-    // trigger's (.utt) has none in core, and the comparison tests read both ways.
+    // The generic access; the templates (creatures', items', placeables', stores' and triggers') have typed views
+    // (dl_template_*), and only the comparison tests read both ways.
 
     // -- An area (.are; core's area::AreaOf): its level, its AREA_ID, and what it places, by kind
     // (0 creatures, 1 placeables, 2 waypoints, 3 stores, 4 stages, 5 triggers), each object's template, tag,
@@ -830,7 +830,7 @@ extern "C"
     // templates::uti::Item; dao/core/generated/Gff3Schema.h, DAOLib #106): the fields Paragon reads, by
     // the ids below. A field the file lacks, or has as another type than the schema's, reads as none (0
     // returned), so these are strict where dl_gff3_* is lenient. A placeable's (templates::utp::Placeable) and a
-    // store's (templates::utm::Store; DAOLib #258) are among them; a trigger's has no view and stays on dl_gff3_*.
+    // store's (templates::utm::Store; DAOLib #258) and a trigger's (templates::utt::Trigger) are among them.
     typedef struct dl_template dl_template;
     enum
     {
@@ -838,6 +838,7 @@ extern "C"
         DL_TEMPLATE_UTI = 1,
         DL_TEMPLATE_UTP = 2,
         DL_TEMPLATE_UTM = 3,
+        DL_TEMPLATE_UTT = 4,
     };
     // Whole-number fields: .utc 1..14 its top struct's, 20..28 its Appearance Data's; .uti 101..110.
     enum
@@ -895,6 +896,8 @@ extern "C"
         // .utm 301..: a store's (templates::utm::Store)
         DL_UTM_MARK_UP = 301,
         DL_UTM_MARK_DOWN,
+        // .utt 401..: a trigger's (templates::utt::Trigger)
+        DL_UTT_GROUP_ID = 401,
     };
     // Text and resource-name fields.
     enum
@@ -914,6 +917,8 @@ extern "C"
         DL_UTP_KEY_NAME,
         DL_UTM_TAG = 301,
         DL_UTM_EVENT_SCRIPT,
+        DL_UTT_TAG = 401,
+        DL_UTT_EVENT_SCRIPT,
     };
     // Localised strings (their string references).
     enum
@@ -943,6 +948,7 @@ extern "C"
         DL_UTM_WILL_NOT_BUY,
         DL_UTM_WILL_ONLY_BUY,
         DL_UTM_VAR_TABLE,
+        DL_UTT_VAR_TABLE = 401,
     };
     // A list entry's whole-number fields, text fields and floats.
     enum
@@ -973,7 +979,7 @@ extern "C"
     {
         DL_ENTRY_VAR_FLOAT = 1, // a variable's Value as float (type 2)
     };
-    // Null where the bytes are no GFF3 file; `kind` is DL_TEMPLATE_UTC, _UTI, _UTP or _UTM.
+    // Null where the bytes are no GFF3 file; `kind` is DL_TEMPLATE_UTC, _UTI, _UTP, _UTM or _UTT.
     dl_template *dl_template_parse(const uint8_t *data, size_t len, int kind);
     void dl_template_free(dl_template *t);
     int dl_template_int(const dl_template *t, uint32_t field, int64_t *out);
