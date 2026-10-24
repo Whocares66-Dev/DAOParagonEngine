@@ -144,3 +144,81 @@ D. Walking a long road by the controls is slow and brittle: Lothering's 290 m ex
 1. Blocker A (the gate), then the tower floors 1 to 3 with a working party: this leg went from the first room to level 4 by `travel`.
 2. Blocker C (the party picker and the roster), then B's followers falling.
 3. Replay from `camp_arch1` for Orzammar, Denerim and the Circle through the map with a party; Redcliffe's siege and the Landsmeet (leg 1's Blocker 3) are the next chains.
+
+## Leg 3 (the main quests, 2026-10-24)
+
+Branch playthrough3 at master 1a5e80f, one Paragon (port 15816) on the worktree's build with the remote control, the add-ins' local dump, PARAGON_SAVES a scratch folder (`scratch/pt3/saves`: the two start saves, and new `night_start`, `night_stall`, `circle_l1_fight`, `fade_weisshaupt_fight`, `forest_werewolf_fight`, `lady_after`). The hero is the earlier legs' low-level mage, solo (the party never forms: leg 2's Blocker C; here only Wynne joined, in the Circle). Conversations by `paragon/talk`, `dialogue`, `choose` (the first reply each time, so the story took its default branches); doors and map triggers by `paragon/use` (the hero walks to them), long walks by `paragon/command` move; the party picker's Accept by a left click through `paragon/input`. A scout's pass: nothing was fixed, and no plot was written except where a row says so.
+
+The short answer: every quest starts and its first conversations play, but none is finished. Redcliffe stalls in the siege night (nothing advances the siege script), the Circle and the forest stop at the first fight a lone mage cannot win, and Orzammar plays its conversations but its chain was only started. A bare `travel` to an area with no waypoint leaves the hero at the origin (the void), so every area not entered by play needed a `setposition` or a `talk` that walks the hero.
+
+### Redcliffe (from `redcliffe_chantry`)
+
+| step | result | notes |
+|---|---|---|
+| Teagan in the chantry | reached, plays | his menu has no "ready" line; "I'll see what I can do" ends it; the chantry door (5005) leads to the village |
+| Murdock and the repairs | reached, plays | his conversation sends the hero to Owen |
+| Owen (the blacksmith) | reached, plays | the door `arl100ip_door_owen` speaks locked: "Break the locks" opens it, `arl120ar_blacksmith` loads, Owen agrees to repair for the promise to find Valena (`arl100pt_siege_prep` flag 15 stays false afterwards) |
+| Perth, Dwyn, Berwick, Lloyd | reached, play | Perth's menu loops until "Carry on" is chosen; Berwick's lines warn "no stage stage_arl150_berwick" and put the hero at the stage's origin (1.6, 0.4) for a moment |
+| The castle door in the daytime | reached out of order | `arl100ip_door_castle` works before the night: it loads `arl200ar_redcliffe_castle` with the gate shut (the lever lies beyond the gate wall) and every creature inactive; the way back works. In the game the castle is closed until after the siege (inferred from Owen's "no one can get into the castle right now") |
+| "Ready, wait for sundown" (Murdock) | reached | `arl100cs_sunset` plays, `arl101ar_redcliffe_night` loads, combat begins at once at the windmill |
+| The siege night | BLOCKED | the first wave dies to the lone hero and the militia; then 4 undead stand on the castle road (341,380) with commands flipping 13 and 1, the hero and Perth stop at (327,348,33) behind the burning windmill barricades, the militia stand in the village. The siege script only polls (`SIEGE_OVER`, `START_SECOND_WAVE`, `START_WINDMILL_FLANK_ATTACK`, `MID_BATTLE_CONVERSATION`, `PLAYER_RETURNS_FROM_SIEGE` all 0); talks to Murdock, Perth, Tomas and militia_1 open and end with no line; no WARN or ERROR is logged. Setting `START_SECOND_WAVE` by `paragon/plot` spawned 15 undead that then stand still; setting flags 0, 30 and 31 changed nothing |
+| The castle and Connor (`travel` to `arl220ar_castle_main_floor`) | partly | the area loads; Connor, Isolde, Teagan and Valena's conversations play (about 80 lines, the demon's offers, the "attack" branch) and end in a cutscene whose lines warn "no stage 2p_200_connor_fight"; the fight and Connor's fate were not reached |
+| The choice that leads to the Circle (Eamon, the castle's Fade) | not reached | |
+
+### The Circle Tower (docks by `travel`, then by play)
+
+| step | result | notes |
+|---|---|---|
+| The docks, Carroll the boatman | reached, plays | hero put at (107,227) by `setposition`; Carroll refuses, then with the Grey Warden reply and Greagoir's name he offers the crossing; `cir100cs_into_the_tower` plays and the tower loads |
+| Tower level 1: arrival, Greagoir | reached, plays | `circle_enter`, Greagoir's conversation (the Right of Annulment, his pledge) to its end |
+| Wynne and the barrier | reached, plays | her conversation ends in the party picker (game mode 12; it lists Wynne only, no roster; a left click on Accept at (797,766) closed it) and Wynne joins; the stairs `cir200ip_to_level_2` first walk to the barrier door, where Wynne's conversation removes it |
+| Level 1's hall: abominations, rage demon | BLOCKED | the hero alone (a staff, 1 damage a hit) fights about 12 abominations and a rage demon for 15 minutes, 2 demons left; Wynne fell at once (skull portrait) and stays at (-31,13); the walk to the stairs is accepted but no transition while in combat; setting the demons' health to 0 with `paragon/property` (7, kind 3) did not kill them. Save `circle_l1_fight` |
+| Levels 2, 3, 4 (by `travel`) | load | level 2: Owain's conversation opens on arrival and plays (blood mages, the Litany); level 3: the sacrificial tranquil mages; level 4: Cullen, the desire demon and templar, the Sloth demon placed; the barriers between were not played |
+| The Fade (`cir300ar_fade`, `cir360ar_sloth_demon`) | reached, plays | Niall and an apprentice in the Fade; the Sloth demon's conversation (talk to `cir300cr_sloth_demon`) ends by moving the hero into `cir350ar_fade_weisshaupt`, alone (the party is left behind, as the game does) |
+| A Fade realm (Weisshaupt) | BLOCKED by a fight | Duncan's conversation ends in a fight against two wardens and Duncan; the hero is down (red screen) and nothing dies in minutes. Save `fade_weisshaupt_fight`. The other realms were not visited |
+| Uldred (the tower's top) | not reached | |
+
+### The Brecilian Forest (from `dalish_camp`)
+
+| step | result | notes |
+|---|---|---|
+| The camp | reached | loads in place from the save; the exit `wmt_wow_dalish_to_forest` at (320,272) loads `ntb200ar_brecilian_forestnw` at once, no map prompt |
+| Deygan, the wounded hunter | reached, plays | the first reply "take the hunter back" runs Mithra's lines; the hero stays at the forest's start afterwards |
+| Swiftrunner's ambush | reached, BLOCKED by the fight | the conversation (the werewolves speak) ends in a fight against 8 werewolves, minutes, mode 1 throughout; the lone hero does not win. Save `forest_werewolf_fight` |
+| The lair of the werewolves, the Lady (`travel`) | reached, plays | about 40 lines (the curse, Zathrian, Swiftrunner, "bring him here"), then combat mode 1 after the default branch; the way back was not tried. Save `lady_after` |
+| The ironbark, the grand oak, the undead lair, Witherfang | not tried | |
+| Back to Zathrian | not tried | |
+
+### Orzammar (by `travel`)
+
+| step | result | notes |
+|---|---|---|
+| The pass `orz100` | loads | many conversations present (Faryn, Ahren, the warden hunter) |
+| The commons `orz200` | loads | `orz200cs_guardsmen_fight` plays on arrival (a skip returns the game to mode 0 at once); the hero is at the origin; about 25 conversing people |
+| The Assembly `orz340` | reached, plays | Vartag's conversation (the treaty, Bhelen, the promissory notes for Lady Dace and Lord Helmi) to its end |
+| The Proving `orz260` | loads | Piotin's `talk` opened and ended with no line; no contest entered |
+| Slums `orz400` | loads | the Carta door, Rogek and others present; the dust town chain not started |
+| The Deep Roads (`orz570`, `orz550`) | not played | the one `travel` to `orz570` did not leave the slums within 45 s and was not retried |
+
+### The blockers, ranked by how much story each stops
+
+1. The Redcliffe siege night does not advance (it stops Redcliffe, Connor, Eamon and the story's way to the Circle). The windmill wave dies, the script's polled flags are never set, the militia and Perth stand idle, 4 undead loop on the castle road. Where to look: who sets `ARL_SIEGE_START_SECOND_WAVE`, `PLAYER_RETURNS_FROM_SIEGE`, `MID_BATTLE_CONVERSATION` (the plot assists on `arl100cr_militia_1`, `arl101ip_fire_target`, the commands 13 and 1 of `arl101cr_undead`), the walk grid at (327,348,33) against the burning windmill barricades, and the conversations that open with no line for creatures on `arl100cr_village_defender`. Save `night_stall`.
+2. A lone mage cannot win any scripted fight (leg 2's Blocker B, met four times here): the Circle's first hall, a Fade realm, the forest's werewolves, the Lady's end. The staff does 1 damage a hit and the party does not form (Wynne, the only follower of the leg, falls at once). Stairs refuse in combat, so these fights also shut the quests' ways on. With the party picker's stage (master d2b57f3) and a real party this may move; untested here.
+3. A bare `travel` and the stage-less cutscenes put the hero and actors at the origin: Redcliffe's castle, the Circle's levels and Orzammar's areas arrive in the void and need a `setposition`; lines for `2p_200_connor_fight` and `stage_arl150_berwick` warn "no stage" and place actors there.
+4. The party picker after Wynne's join lists only her, no roster (leg 2's Blocker C).
+
+### The smaller faults seen
+
+- `paragon/load` while the launch's default area (the mage's tower) is in its opening conversation leaves that conversation running over the loaded area (Jowan's lines over the chantry); a launch on another area first avoids it.
+- `paragon/choose` with a reply number above the menu's length does nothing; it also waits for the line to be spoken, so a repeated `dialogue` shows the same line meanwhile.
+- A `paragon/talk` for a second creature while a conversation is open answers an owner and queues it; the lines play after the first ends (Redcliffe's castle: Connor, Isolde and Valena in one run).
+- `paragon/talk` walks the hero to the creature even in another room, ending at the stage's origin after Berwick's lines.
+- `paragon/use` of the village's castle door: the first call was dropped on the way (the hero stopped near the windmill, command none), the second went through.
+- Terrain textures (`ter_rock01_*`) and `lak50*_ll.mmh` models missing in the Circle and the lair; the `*_ep1_*` scripts with no readable copy at every load of Redcliffe.
+- The tutorial queue stayed empty this leg.
+
+### What to do next
+
+1. The Redcliffe siege (Blocker 1): read `arl100pt_siege` and `arl101cr_undead` against the plots' assists, then replay from `night_start`.
+2. Take the party picker's stage and replay the Circle's first hall, the Fade realms and the forest's ambush with a real party; if they still stall, the combat itself (damage, the down state) is the next reading.
+3. Walk the Orzammar chain by the map (gates, Dace and Helmi, the Proving, the Deep Roads) from a save with a party.
