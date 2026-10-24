@@ -321,6 +321,8 @@ struct Cache {
     lavas: HashMap<String, Handle<crate::material::DaoLava>>,
     /// A skinned chunk's mesh with its weights as Char2.vsh takes them (`Loader::two_bone`), by the mesh it is made from.
     two_bone: HashMap<AssetId<Mesh>, Handle<Mesh>>,
+    /// Chunks drawn without a skin, their joints taken off (`Loader::unskinned`).
+    unskinned: HashMap<AssetId<Mesh>, Handle<Mesh>>,
     images: HashMap<(String, bool), Option<Handle<Image>>>,
     /// The enhanced path's: a material per material object, and the textures made for it.
     enhanced: HashMap<String, Handle<StandardMaterial>>,
@@ -659,6 +661,33 @@ impl Loader<'_> {
         }
         let made = self.meshes.add(copy);
         self.cache.two_bone.insert(mesh.id(), made.clone());
+        made
+    }
+
+    /// A chunk drawn without a skin (a room's model, a model node with no bones used) without its joints. Bevy chooses
+    /// the skinned pipeline by the mesh's vertex layout (`is_skinned`: JOINT_INDEX and JOINT_WEIGHT) but the skinned bind
+    /// group by the entity's skin (`SkinUniforms`), so a skinned chunk drawn with no SkinnedMesh failed wgpu's validation
+    /// once it came into view (#229; four such chunks in bdc110ar_berahts_shop). Drawn so, its vertices are at their rest,
+    /// as the node's. INFERRED (#169): the game draws such a chunk at its rest too; how it draws a level model's skinned
+    /// mesh is not read.
+    fn unskinned(&mut self, mesh: &Handle<Mesh>) -> Handle<Mesh> {
+        if let Some(made) = self.cache.unskinned.get(&mesh.id()) {
+            return made.clone();
+        }
+        let Some(original) = self.meshes.get(mesh) else {
+            return mesh.clone();
+        };
+        if !original.contains_attribute(Mesh::ATTRIBUTE_JOINT_INDEX)
+            && !original.contains_attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT)
+        {
+            self.cache.unskinned.insert(mesh.id(), mesh.clone());
+            return mesh.clone();
+        }
+        let mut copy = original.clone();
+        copy.remove_attribute(Mesh::ATTRIBUTE_JOINT_INDEX);
+        copy.remove_attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT);
+        let made = self.meshes.add(copy);
+        self.cache.unskinned.insert(mesh.id(), made.clone());
         made
     }
 
@@ -2483,6 +2512,8 @@ pub fn spawn_level(
                         loader.chunk(&mesh_file, &mesh.chunk, colours)
                     }
                 {
+                    // A room's model is drawn without a skin.
+                    let handle = loader.unskinned(&handle);
                     drawn += 1;
                     let lighting_phase = daolib_sys::profile::phase("mesh node lighting");
                     // ChooseForLevel's sphere: the chunk's bounds sphere, its centre put by the
@@ -2865,6 +2896,9 @@ fn spawn_model_tree(
         // Char2.vsh (the Ch2 family, Character.mat's L2 and L3 semantics) skins by the first two of a vertex's four
         // bones only, their weights over their own sum (char2.vsh.asm lines 47-60: `mad r0.xyz, v3.x, r2, r1` over v3.y's bone,
         // then `rcp` of v3.x + v3.y); Char1.vsh takes all four.
+        if mesh.bones_used.is_empty() {
+            handle = loader.unskinned(&handle);
+        }
         if !mesh.bones_used.is_empty() && loader.skins_two_bones(&mesh.material) {
             handle = loader.two_bone(&handle);
         }
