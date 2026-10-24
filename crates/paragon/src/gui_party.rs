@@ -183,8 +183,8 @@ pub(crate) fn pointer(
                 .0
                 .read(&format!("{}.utc", obj.resref))
                 .ok()
-                .and_then(|b| daolib_sys::Gff3::parse(&b).ok())
-                .and_then(|g| g.strref("LocName"))
+                .and_then(|b| daolib_sys::Creature::parse(&b).ok())
+                .and_then(|g| g.name_strref())
                 .and_then(|r| talks.string(r))
                 .unwrap_or_else(|| obj.tag.clone())
         });

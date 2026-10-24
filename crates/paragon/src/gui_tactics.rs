@@ -601,18 +601,18 @@ fn shown_items(
         let file = install
             .read(&format!("{}.uti", e.item_resref))
             .ok()
-            .and_then(|b| daolib_sys::Gff3::parse(&b).ok());
+            .and_then(|b| daolib_sys::Item::parse(&b).ok());
         let base_item = live.and_then(|o| o.item.as_ref()).map(|i| i.base_item);
         let base = |column: &str| base_item.and_then(|b| install.worksheet_cell(6, b, column).ok());
         let name = file
             .as_ref()
-            .and_then(|g| g.strref("LocalizedName"))
+            .and_then(|g| g.strref(daolib_sys::ItemLoc::LocalizedName))
             .or_else(|| base("NameStrRef").and_then(|c| c.number()).map(|n| n as u32))
             .and_then(|r| talks.string(r))
             .unwrap_or_else(|| e.item_tag.clone());
         let icon = file
             .as_ref()
-            .and_then(|g| g.text("Icon"))
+            .and_then(|g| g.text(daolib_sys::ItemText::Icon))
             .map(|i| i.trim_end_matches(".dds").to_owned())
             .filter(|i| !i.is_empty())
             .or_else(|| base("DefaultIcon").and_then(|c| c.text().map(str::to_owned)))

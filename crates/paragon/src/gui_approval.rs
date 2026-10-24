@@ -25,7 +25,7 @@ use crate::gui::SharedTree;
 use crate::level::Install;
 use crate::scripting::ScriptWorld;
 use bevy::prelude::*;
-use daolib_sys::Gff3;
+use daolib_sys::Creature;
 
 /// The alert type of an approval change (Alert.as's ALERT_APPROVAL).
 pub const ALERT_APPROVAL: i32 = 8;
@@ -166,8 +166,8 @@ pub fn refresh(mut world: ResMut<ScriptWorld>, tree: Res<SharedTree>, talks: Res
                     .0
                     .read(&format!("{}.utc", o.resref))
                     .ok()
-                    .and_then(|b| Gff3::parse(&b).ok())?;
-                talks.string(g.strref("LocName")?)
+                    .and_then(|b| Creature::parse(&b).ok())?;
+                talks.string(g.name_strref()?)
             })
             .unwrap_or_else(|| o.tag.clone())
     };

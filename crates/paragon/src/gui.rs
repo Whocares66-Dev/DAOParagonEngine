@@ -30,7 +30,7 @@ use bevy::render::texture::GpuImage;
 use bevy::render::view::ViewTarget;
 use bevy::render::{ExtractSchedule, Render, RenderApp, RenderSystems};
 use bevy::window::PrimaryWindow;
-use daolib_sys::Gff3;
+use daolib_sys::{Creature, Gff3, Item, ItemLoc, ItemText};
 use paragon_gui::atlas::Atlases;
 use paragon_gui::gfx;
 use paragon_gui::layers::Layers;
@@ -791,8 +791,8 @@ fn creature_name(
                     let g = install
                         .read(&format!("{}.utc", o.resref))
                         .ok()
-                        .and_then(|b| Gff3::parse(&b).ok())?;
-                    talks.string(g.strref("LocName")?)
+                        .and_then(|b| Creature::parse(&b).ok())?;
+                    talks.string(g.name_strref()?)
                 })
                 .clone()
         })
@@ -894,6 +894,7 @@ fn refresh_tree(
                     o.strings.get("name").cloned().or_else(|| {
                         let g = install
                             .0
+                            // .utp/.utm: generic until DAOLib #258
                             .read(&format!("{}.utp", o.resref))
                             .ok()
                             .and_then(|b| Gff3::parse(&b).ok())?;
@@ -966,6 +967,7 @@ fn refresh_tree(
                 o.strings.get("name").cloned().or_else(|| {
                     let g = install
                         .0
+                        // .utp/.utm: generic until DAOLib #258
                         .read(&format!("{}.utm", o.resref))
                         .ok()
                         .and_then(|b| Gff3::parse(&b).ok())?;
@@ -1311,15 +1313,14 @@ fn item_view(
             let file = install
                 .read(&format!("{}.uti", o.resref))
                 .ok()
-                .and_then(|b| Gff3::parse(&b).ok());
+                .and_then(|b| Item::parse(&b).ok());
             (
-                file.as_ref().and_then(|g| g.strref("LocalizedName")),
+                file.as_ref().and_then(|g| g.strref(ItemLoc::LocalizedName)),
                 file.as_ref()
-                    .and_then(|g| g.text("Icon"))
+                    .and_then(|g| g.text(ItemText::Icon))
                     .map(|i| i.trim_end_matches(".dds").to_owned())
                     .unwrap_or_default(),
-                file.as_ref()
-                    .and_then(|g| g.strref("LocalizedDescription").or_else(|| g.strref("Description"))),
+                file.as_ref().and_then(|g| g.strref(ItemLoc::Description)),
             )
         })
         .clone();
@@ -1378,15 +1379,14 @@ fn gone_item_view(
             let file = install
                 .read(&format!("{}.uti", copy.template))
                 .ok()
-                .and_then(|b| Gff3::parse(&b).ok());
+                .and_then(|b| Item::parse(&b).ok());
             (
-                file.as_ref().and_then(|g| g.strref("LocalizedName")),
+                file.as_ref().and_then(|g| g.strref(ItemLoc::LocalizedName)),
                 file.as_ref()
-                    .and_then(|g| g.text("Icon"))
+                    .and_then(|g| g.text(ItemText::Icon))
                     .map(|i| i.trim_end_matches(".dds").to_owned())
                     .unwrap_or_default(),
-                file.as_ref()
-                    .and_then(|g| g.strref("LocalizedDescription").or_else(|| g.strref("Description"))),
+                file.as_ref().and_then(|g| g.strref(ItemLoc::Description)),
             )
         })
         .clone();

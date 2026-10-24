@@ -23,7 +23,7 @@ use crate::gui::SharedTree;
 use crate::gui_tree::Screen;
 use crate::scripting::ScriptWorld;
 use bevy::prelude::*;
-use daolib_sys::Gff3;
+use daolib_sys::{Item, ItemInt, ItemLoc, ItemText};
 use paragon_script::crafting;
 
 /// One ingredient of a recipe, as the movie reads it (`GUICrafting.Recipes.<i>.Ingredients.<k>.*`).
@@ -154,14 +154,14 @@ fn template(
     let Some(g) = install
         .read(&format!("{resref}.uti"))
         .ok()
-        .and_then(|b| Gff3::parse(&b).ok())
+        .and_then(|b| Item::parse(&b).ok())
     else {
         return Default::default();
     };
-    let text = |field: &str| g.strref(field).and_then(|r| talks.string(r)).unwrap_or_default();
-    let base = g.int("BaseItem").unwrap_or(0) as i32;
+    let text = |field: ItemLoc| g.strref(field).and_then(|r| talks.string(r)).unwrap_or_default();
+    let base = g.int(ItemInt::BaseItem).unwrap_or(0) as i32;
     let icon = g
-        .text("Icon")
+        .text(ItemText::Icon)
         .map(|i| i.trim_end_matches(".dds").to_owned())
         .filter(|i| !i.is_empty())
         .or_else(|| {
@@ -172,10 +172,10 @@ fn template(
         })
         .unwrap_or_default();
     (
-        text("LocalizedName"),
+        text(ItemLoc::LocalizedName),
         icon,
-        text("Description"),
-        g.int("AbilityID").map_or(-1, |a| a as i32),
+        text(ItemLoc::Description),
+        g.int(ItemInt::AbilityID).map_or(-1, |a| a as i32),
     )
 }
 

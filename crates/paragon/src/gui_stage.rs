@@ -179,7 +179,7 @@ fn keep_figure(
         // from the first page (the template's race, gender, appearance and equipment).
         let hero = world.0.hero();
         if let Ok(bytes) = install.0.read("default_player.utc") {
-            let gff = daolib_sys::Gff3::parse(&bytes).ok();
+            let gff = daolib_sys::Creature::parse(&bytes).ok();
             let resolved = daolib_sys::Resolved::resolve(&install.0, &bytes).ok();
             crate::scripting::give_template_items(&mut world.0, &install.0, hero, "default_player");
             if let Some(h) = world.0.get_mut(hero) {
@@ -187,7 +187,7 @@ fn keep_figure(
                     h.appearance = r.appearance;
                     h.state.insert("gender", r.gender);
                 }
-                if let Some(race) = gff.and_then(|g| g.int("Race")) {
+                if let Some(race) = gff.and_then(|g| g.int(daolib_sys::CreatureInt::Race)) {
                     h.state.insert("race", race as i32);
                 }
                 info!(
