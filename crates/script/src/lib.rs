@@ -119,7 +119,7 @@ pub use levelup::{
 pub use list_scripts::list_scripts_of;
 pub use loot::{
     BACKPACK_MAX, Loot, acquire_all_items, acquire_item, close_container, container_acquire_item, create_items_in,
-    fill_body_bag,
+    fill_body_bag, lootable_body_bag,
 };
 pub use machine::{Error, Host, Instruction, Machine, Op, Pair, SavedState, Script};
 pub use melee_ring::{

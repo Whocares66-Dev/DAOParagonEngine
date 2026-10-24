@@ -148,6 +148,13 @@ fn act_button(
         .map(|(o, _)| o);
     if let Some(target) = creature {
         if w.creature_dead(target) {
+            // A corpse: kind 8 (use) when it has a lootable body bag (GameModeExplore::GetPrimaryActionKind 0x0070CAD0,
+            // CCCreature::HasLootableBodyBag 0x006AB100), else nothing; the use goes to its bag in its place
+            // (GameModeExplore::PerformActionOnTarget 0x00712830, then Orders::UseObject; DAOLib dev/GUI.md, "What the
+            // click does by target"). #238: the Wilds' blood vials are taken this way.
+            if let Some(bag) = paragon_script::lootable_body_bag(w, target) {
+                crate::interact::use_object(&mut world, &install.0, bag, controlled);
+            }
             return;
         }
         if paragon_script::hostile_to(w, controlled, target) {

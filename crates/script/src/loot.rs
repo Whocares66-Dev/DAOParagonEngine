@@ -169,6 +169,38 @@ pub fn fill_body_bag(f: &mut Functions<'_>, bag: u32) {
     }
 }
 
+/// `CCCreature::HasLootableBodyBag` (0x006AB100; DAOLib dev/ITEMS.md, "0x006AB100"): a dead creature's body bag, when it
+/// has one worth a click. The exe asks: the creature dead (its vtable +0x1D0); its bag (+0x790) a placeable
+/// (`GetPlaceableById` 0x005D5B40); the bag's vtable +0x100(0) non-zero (not read: taken here as the bag being
+/// interactive, inferred, #169); and something to take: the creature's money above 0 or an item of its equipment or
+/// backpack for which the predicate 0x006A4440 holds (not read: taken here as the item being droppable, what the bag's
+/// fill moves, `fill_body_bag`; inferred, #169), or the bag's own inventory not empty. The click's use of it is
+/// `GameModeExplore::GetPrimaryActionKind` (0x0070CAD0): kind 8 (use) for such a corpse, and
+/// `GameModeExplore::PerformActionOnTarget` (0x00712830) swaps the corpse for its bag before `Orders::UseObject`
+/// (DAOLib dev/GUI.md, "What the click does by target").
+pub fn lootable_body_bag(world: &crate::world::World, creature: u32) -> Option<u32> {
+    let c = world.get(creature).filter(|c| c.kind == ObjectType::Creature)?;
+    if !world.creature_dead(creature) {
+        return None;
+    }
+    let bag = c.state.get("body_bag").map(|&b| b as u32)?;
+    let b = world.get(bag).filter(|b| b.kind == ObjectType::Placeable)?;
+    if b.state.get("interactive").copied().unwrap_or(0) == 0 {
+        return None;
+    }
+    let droppable = |i: &u32| world.get(*i).and_then(|o| o.item.as_ref()).is_some_and(|i| i.droppable);
+    let money = world
+        .get(world.pack_of(creature))
+        .and_then(|p| p.state.get("money"))
+        .copied()
+        .unwrap_or(0);
+    let things = money > 0
+        || world.backpack(creature).iter().any(droppable)
+        || c.equipped.values().chain(c.weapon_sets.values()).any(droppable)
+        || !world.backpack(bag).is_empty();
+    things.then_some(bag)
+}
+
 /// 0x00755A70's property-list test: lists of the same size, each id of one found in the other with the same power.
 fn same_properties(a: &crate::items::ItemProps, b: &crate::items::ItemProps) -> bool {
     let power = |p: &crate::items::ItemProps, i: usize| p.powers.get(i).copied();
@@ -901,5 +933,38 @@ mod tests {
         assert_eq!(s.world.get(corpse).unwrap().state["money"], 0);
         // Not a body bag: nothing.
         s.with(|f| fill_body_bag(f, corpse));
+    }
+
+    #[test]
+    fn a_corpse_has_a_lootable_body_bag_while_it_or_its_bag_holds_something() {
+        // #238: a click on a dead darkspawn opens its bag (0x006AB100, 0x0070CAD0, 0x00712830).
+        let mut s = scene();
+        let bag = s.chest;
+        let module = s.world.module();
+        let corpse = s.world.add(ObjectType::Creature, "dead", "dead", module, [0.0; 3]);
+        s.world.get_mut(bag).unwrap().state.insert("body_bag_of", corpse as i32);
+        s.world.get_mut(bag).unwrap().state.insert("interactive", 1);
+        s.world.get_mut(corpse).unwrap().state.insert("body_bag", bag as i32);
+        let vial = s.give(corpse, "sword", 1);
+        // Alive: no.
+        s.world.set_dead_for_test(corpse, false);
+        assert_eq!(lootable_body_bag(&s.world, corpse), None);
+        // Dead with a droppable item: its bag.
+        s.world.set_dead_for_test(corpse, true);
+        assert_eq!(lootable_body_bag(&s.world, corpse), Some(bag));
+        // The item moved into the bag: still the bag.
+        s.with(|f| fill_body_bag(f, bag));
+        assert!(s.world.backpack(bag).contains(&vial));
+        assert_eq!(lootable_body_bag(&s.world, corpse), Some(bag));
+        // Emptied (taken by the hero): nothing to take, and the bag not interactive.
+        let hero = s.hero;
+        s.with(|f| acquire_all_items(f, hero, bag));
+        assert_eq!(lootable_body_bag(&s.world, corpse), None);
+        // A bag not interactive is not offered, whatever it holds.
+        s.give(bag, "sword", 1);
+        s.world.get_mut(bag).unwrap().state.insert("interactive", 0);
+        assert_eq!(lootable_body_bag(&s.world, corpse), None);
+        // Not a creature: none.
+        assert_eq!(lootable_body_bag(&s.world, bag), None);
     }
 }

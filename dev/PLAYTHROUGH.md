@@ -80,6 +80,9 @@ Ranking by chapters stopped: 1 stops the prologue's second half and with it ever
 
 ## What to do first
 
+Update (2026-10-24, #238): blocker 1 was not where the Joining's actors go but the loot click. A right click on a dead creature with a lootable body bag did nothing in Paragon, so the Wilds' blood vials could not be looted; the sweep's `paragon/give` hid that, and giving them after Morrigan's escort sent the party to the day camp, which has no Joining stages (the escort takes it to pre100ar_kings_camp_night only with the blood held). Fixed: the corpse's click uses its bag. A replay must loot the vials (or give them before the escort). Played: the escort lands in the night camp, the Joining plays on its stages, the meeting with Cailan, Loghain and Duncan follows.
+
+
 1. Blocker 1: where the Joining's actors go (it stops the prologue and so everything).
 2. Blocker 2: the pin unlocks (#112), so the road is open.
 3. Blocker 3: the Landsmeet's VM error, then the duel route.
