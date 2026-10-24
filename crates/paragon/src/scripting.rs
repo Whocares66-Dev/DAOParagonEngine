@@ -6011,10 +6011,19 @@ fn test_move(mut world: ResMut<ScriptWorld>, time: Res<Time>, mut done: Local<bo
 /// Each creature's place and facing into the script world, as it moves (GetPosition, GetLocation,
 /// the nearest objects); first, a creature a script placed or turned (SetPosition, SetFacing, ...:
 /// the world's `placed`) is moved there, so the script's place is not lost to the drawn one (#22:
-/// Mouse's human form set where the mouse is, bhm600cr_mouse's EVENT_TYPE_DIALOGUE).
+/// Mouse's human form set where the mouse is, bhm600cr_mouse's EVENT_TYPE_DIALOGUE). A creature a cut is playing
+/// keeps its own place: the cut drives its model's place, not the object's (0x007CF450 sets the model's, not the
+/// object's +0x120; DAOLib dev/CUTSCENES.md, "The actors"), so a script asks it where it was bound or where a script
+/// put it, and the cut's release (0x007E10A0) can tell a creature a script moved from one it did not.
 fn places_to_world(
     mut world: ResMut<ScriptWorld>,
-    mut creatures: Query<(Entity, &ScriptObject, &mut Transform, Option<&mut crate::level::Walker>)>,
+    mut creatures: Query<(
+        Entity,
+        &ScriptObject,
+        &mut Transform,
+        Option<&mut crate::level::Walker>,
+        Has<crate::cutscene::Acting>,
+    )>,
     (children, hooks, globals, roots, names): (
         Query<&Children>,
         Query<&crate::vfx::CrustHook>,
@@ -6027,7 +6036,7 @@ fn places_to_world(
         .single()
         .map_or(bevy::math::Affine3A::IDENTITY, |r| r.affine().inverse());
     let placed = std::mem::take(&mut world.0.placed);
-    for (entity, object, mut at, walker) in &mut creatures {
+    for (entity, object, mut at, walker, acting) in &mut creatures {
         let Some(o) = world.0.get_mut(object.0) else { continue };
         if placed.contains(&object.0) {
             at.translation = Vec3::from_array(o.position);
@@ -6037,8 +6046,10 @@ fn places_to_world(
             }
             continue;
         }
-        o.position = at.translation.to_array();
-        o.facing = at.rotation.to_euler(EulerRot::ZYX).0.to_degrees();
+        if !acting {
+            o.position = at.translation.to_array();
+            o.facing = at.rotation.to_euler(EulerRot::ZYX).0.to_degrees();
+        }
         // Its model's crust nodes, where the animation has them (the melee rings 1 to 9 are centred on them,
         // melee_ring.rs: the node's world place as the graphics last updated it, 0x0055DDF0), in the model's order.
         o.creature.crust_nodes = children
@@ -7019,5 +7030,49 @@ mod clock_tests {
         );
         world.0.tick(17.0);
         assert!(creature_clock(&world) >= until, "and ends 1 s after it");
+    }
+}
+
+#[cfg(test)]
+mod acting_places {
+    use super::*;
+    use paragon_script::ObjectType;
+
+    /// A creature a cut plays keeps its own place in the script world while its drawing moves (0x007CF450: the
+    /// cut sets the model's place, not the object's +0x120); one a script places is moved there all the same, and
+    /// one no cut plays follows its drawing (#218).
+    #[test]
+    fn an_acting_creature_keeps_its_own_place() {
+        let mut app = App::new();
+        app.init_resource::<ScriptWorld>().add_systems(Update, places_to_world);
+        let (acting, walking) = {
+            let w = &mut app.world_mut().resource_mut::<ScriptWorld>().0;
+            let area = w.add(ObjectType::Area, "area", "area", w.module(), [0.0; 3]);
+            let a = w.add(ObjectType::Creature, "teagan", "teagan", area, [1.0, 2.0, 3.0]);
+            let b = w.add(ObjectType::Creature, "perth", "perth", area, [1.0, 2.0, 3.0]);
+            (a, b)
+        };
+        let moved = Transform::from_xyz(9.0, 9.0, 0.0);
+        let drawn = app
+            .world_mut()
+            .spawn((ScriptObject(acting), moved, crate::cutscene::Acting))
+            .id();
+        app.world_mut().spawn((ScriptObject(walking), moved));
+        app.update();
+        let place = |app: &App, o: u32| app.world().resource::<ScriptWorld>().0.get(o).unwrap().position;
+        assert_eq!(place(&app, acting), [1.0, 2.0, 3.0]);
+        assert_eq!(place(&app, walking), [9.0, 9.0, 0.0]);
+        // A script's SetPosition on the acting creature: its place is the script's, and its drawing goes there.
+        {
+            let w = &mut app.world_mut().resource_mut::<ScriptWorld>().0;
+            w.get_mut(acting).unwrap().position = [5.0, 6.0, 7.0];
+            w.placed.push(acting);
+        }
+        app.update();
+        assert_eq!(place(&app, acting), [5.0, 6.0, 7.0]);
+        assert_eq!(
+            app.world().get::<Transform>(drawn).unwrap().translation,
+            Vec3::new(5.0, 6.0, 7.0)
+        );
     }
 }

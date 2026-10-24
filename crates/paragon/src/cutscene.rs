@@ -227,6 +227,9 @@ struct Acted {
     figure: bool,
     /// Where its creature was when bound.
     bound_at: Option<Transform>,
+    /// Its creature's own place and facing when bound, as the world held them (the bind record's +4 and +0x10,
+    /// 0x007F2460): a line cut's release leaves a creature a script has moved since (0x007E10A0).
+    bound_place: Option<([f32; 3], f32)>,
     position: Option<Vec3>,
     orientation: Option<Quat>,
     /// Its roll in degrees, kept as its camera target re-aims it.
@@ -983,6 +986,7 @@ fn bind(
             acted.entity = Some(entity);
             acted.object = Some(object);
             acted.bound_at = Some(*at);
+            acted.bound_place = world.0.get(object).map(|o| (o.position, o.facing));
             if let Some(o) = world.0.get_mut(object) {
                 o.active = true;
                 if !playing.cut.henchman_tag.is_empty() && o.tag.eq_ignore_ascii_case(&playing.cut.henchman_tag) {
@@ -1051,8 +1055,14 @@ fn bind(
 }
 
 /// A cutscene let go: its figures gone, its creatures put back (a script's where they were bound; a
-/// line's at their final places on the stage, flattened, where a track moved them) and given back
-/// their own update.
+/// line's at their final places on the stage, flattened, where a track moved them, but one a script
+/// moved since binding where the script put it) and given back their own update.
+///
+/// The teardown (0x007E10A0, at 0x007E1396-0x007E1511; DAOLib dev/CUTSCENES.md, 172313c): a line cut's
+/// creature (put back 0) whose place and facing both equal the bind record's (0x004D4EB0, exact float
+/// equality) goes to the stage's FinalPos; any other is set at its own place (SetPosition 0x00695540
+/// with its current place), so it stays where a script put it: arl100pt_meet_at_mill's UT_LocalJump of
+/// Teagan to the mill, in his conversation's last action, is kept (#218).
 fn release(commands: &mut Commands, playing: Playing, world: &mut ScriptWorld) {
     let hero = world.0.hero();
     for (actor, acted) in playing.cut.actors.iter().zip(&playing.actors) {
@@ -1061,8 +1071,19 @@ fn release(commands: &mut Commands, playing: Playing, world: &mut ScriptWorld) {
             commands.entity(entity).try_despawn();
             continue;
         }
+        // Where a script has put it since binding, if it has: places_to_world keeps an acting creature's own
+        // place, so only a SetPosition during the cut breaks the match.
+        let moved = acted.object.zip(acted.bound_place).and_then(|(object, was)| {
+            let o = world.0.get(object)?;
+            ((o.position, o.facing) != was).then_some((o.position, o.facing))
+        });
         let back = if playing.line.is_none() || (playing.at_speaker && acted.object == Some(hero)) {
             acted.bound_at
+        } else if let Some((p, facing)) = moved {
+            acted.bound_at.map(|b| {
+                b.with_translation(Vec3::from_array(p))
+                    .with_rotation(Quat::from_rotation_z(facing.to_radians()))
+            })
         } else if acted.position.is_some() {
             let (s, q) = playing.stage;
             let at = s + q * Vec3::from_array(actor.final_position);
@@ -1753,6 +1774,72 @@ fn drive_dof(
 mod tests {
     use super::*;
     use daolib_sys::CurveVertex;
+
+    /// The teardown (0x007E10A0; DAOLib dev/CUTSCENES.md, 172313c): a line cut's creature whose own place and
+    /// facing still equal those at binding goes to its FinalPos on the stage; one a script moved during the cut
+    /// stays where the script put it (#218, Teagan's jump to the mill). A script cut's go back to their bind place
+    /// either way (put back 1, 0x007E1381 to 0x007E1513).
+    #[test]
+    fn a_line_cut_leaves_a_creature_a_script_moved() {
+        let release_with = |line: Option<LineKey>| {
+            let mut ecs = World::new();
+            let mut world = ScriptWorld::default();
+            let area = world.0.add(
+                paragon_script::ObjectType::Area,
+                "area",
+                "area",
+                world.0.module(),
+                [0.0; 3],
+            );
+            let bound = Transform::from_xyz(1.0, 2.0, 0.0);
+            let actor = CutsceneActor {
+                final_position: [10.0, 0.0, 0.0],
+                final_orientation: [0.0, 0.0, 0.0, 1.0],
+                ..default()
+            };
+            let cut = Cutscene {
+                actors: vec![actor.clone(), actor],
+                ..default()
+            };
+            let mut playing = Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), line);
+            let mut entities = Vec::new();
+            for (i, tag) in ["teagan", "perth"].into_iter().enumerate() {
+                let object = world
+                    .0
+                    .add(paragon_script::ObjectType::Creature, tag, tag, area, [1.0, 2.0, 0.0]);
+                let entity = ecs.spawn(bound).id();
+                let acted = &mut playing.actors[i];
+                acted.entity = Some(entity);
+                acted.object = Some(object);
+                acted.bound_at = Some(bound);
+                acted.bound_place = world.0.get(object).map(|o| (o.position, o.facing));
+                // Its track moved its drawing.
+                acted.position = Some(Vec3::new(4.0, 4.0, 0.0));
+                entities.push((entity, object));
+            }
+            // A script's SetPosition on the first during the cut (UT_LocalJump).
+            world.0.get_mut(entities[0].1).unwrap().position = [350.0, 332.0, 37.0];
+            let mut queue = bevy::ecs::world::CommandQueue::default();
+            let mut commands = Commands::new(&mut queue, &ecs);
+            release(&mut commands, playing, &mut world);
+            queue.apply(&mut ecs);
+            entities
+                .iter()
+                .map(|(e, o)| {
+                    (
+                        ecs.get::<Transform>(*e).unwrap().translation,
+                        world.0.get(*o).unwrap().position,
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let line = release_with(Some(("arl110cr_teagan".into(), 173)));
+        assert_eq!(line[0], (Vec3::new(350.0, 332.0, 37.0), [350.0, 332.0, 37.0]));
+        assert_eq!(line[1], (Vec3::new(10.0, 0.0, 0.0), [10.0, 0.0, 0.0]));
+        let script = release_with(None);
+        assert_eq!(script[0].0, Vec3::new(1.0, 2.0, 0.0));
+        assert_eq!(script[1].0, Vec3::new(1.0, 2.0, 0.0));
+    }
 
     #[test]
     fn a_jump_to_camera_finds_its_camera_by_the_henchmans_place_then_a_place_then_its_tag() {
