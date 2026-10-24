@@ -133,6 +133,7 @@ pub mod ffi {
         pub position_delta: [f32; 3],
     }
     pub type Gff3 = Opaque;
+    pub type Template = Opaque;
     pub type Area = Opaque;
     pub type Character = Opaque;
     pub type Cube = Opaque;
@@ -763,6 +764,23 @@ pub mod ffi {
         pub fn dl_area_object_team(area: *const Area, kind: u32, at: u32, team: *mut i32, rank: *mut i32) -> i32;
         pub fn dl_area_creature_weapons_drawn(area: *const Area, at: u32) -> i32;
         pub fn dl_gff3_float(gff: *const Gff3, path: *const c_char, out: *mut f64) -> i32;
+        pub fn dl_template_parse(data: *const u8, len: usize, kind: i32) -> *mut Template;
+        pub fn dl_template_free(t: *mut Template);
+        pub fn dl_template_int(t: *const Template, field: u32, out: *mut i64) -> i32;
+        pub fn dl_template_text(t: *const Template, field: u32, out: *mut c_char, capacity: usize) -> i32;
+        pub fn dl_template_strref(t: *const Template, field: u32, out: *mut u32) -> i32;
+        pub fn dl_template_count(t: *const Template, list: u32) -> u32;
+        pub fn dl_template_entry_int(t: *const Template, list: u32, at: u32, field: u32, out: *mut i64) -> i32;
+        pub fn dl_template_entry_text(
+            t: *const Template,
+            list: u32,
+            at: u32,
+            field: u32,
+            out: *mut c_char,
+            capacity: usize,
+        ) -> i32;
+        pub fn dl_template_entry_float(t: *const Template, list: u32, at: u32, field: u32, out: *mut f64) -> i32;
+        pub fn dl_template_entry_id(t: *const Template, list: u32, at: u32, out: *mut u32) -> i32;
         pub fn dl_gff3_struct_id(gff: *const Gff3, path: *const c_char, out: *mut u32) -> i32;
         pub fn dl_table_cell(
             index: *const Index,
@@ -1249,6 +1267,8 @@ handle!(Mao, ffi::Mao, ffi::dl_mao_free);
 handle!(Materials, ffi::Materials, ffi::dl_materials_free);
 handle!(Gff4, ffi::Gff4, ffi::dl_gff4_free);
 handle!(Gff3, ffi::Gff3, ffi::dl_gff3_free);
+handle!(Creature, ffi::Template, ffi::dl_template_free);
+handle!(Item, ffi::Template, ffi::dl_template_free);
 
 /// The player's Documents folder as the game finds it (the known folder, following a redirection such as
 /// OneDrive's); none where Windows gives none.
@@ -4211,6 +4231,310 @@ impl Gff3 {
         let p = c_text(path).ok()?;
         let mut out = 0u32;
         (unsafe { ffi::dl_gff3_struct_id(self.0, p.as_ptr(), &mut out) } != 0).then_some(out)
+    }
+}
+
+/// A creature template's whole-number fields (core's typed view, `templates::utc::Creature`; the ids are the
+/// shim's `DL_UTC_*`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub enum CreatureInt {
+    GroupId = 1,
+    TeamId,
+    Rank,
+    TreasureCategory,
+    Plot,
+    IsPlotGiver,
+    Health,
+    MaxHealth,
+    Immortal,
+    Combatant,
+    Race,
+    Package,
+    PackageAI,
+    PerceptionClass,
+    /// Appearance Data's.
+    Gender = 20,
+    AppearanceType,
+    HairColor,
+    SkinTint,
+    EyesColor,
+    BodyTint,
+    BodyTintMask,
+    TattooTint,
+    Tattoo,
+}
+
+/// A creature template's text and resource-name fields.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub enum CreatureText {
+    Tag = 1,
+    EventScript,
+    DialogResRef,
+    Conversation,
+    SoundSet,
+    /// Appearance Data's.
+    HeadMorph,
+}
+
+/// An item template's whole-number fields (core's `templates::uti::Item`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub enum ItemInt {
+    BaseItem = 101,
+    Material,
+    MaterialProgress,
+    Cost,
+    Plot,
+    Unique,
+    Damaged,
+    Heraldry,
+    AbilityID,
+    CraftingRecipeID,
+}
+
+/// An item template's text fields.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub enum ItemText {
+    Tag = 101,
+    Icon,
+    Script,
+}
+
+/// An item template's localised strings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub enum ItemLoc {
+    LocalizedName = 101,
+    Description,
+}
+
+const UTC_PART_LIST: u32 = 1;
+const UTC_EQUIP_ITEM_LIST: u32 = 2;
+const UTC_ITEM_LIST: u32 = 3;
+const UTC_VAR_TABLE: u32 = 4;
+const UTC_TALENT_LIST: u32 = 5;
+const UTC_SPELL_LIST: u32 = 6;
+const UTC_SKILL_LIST: u32 = 7;
+const UTI_PROPERTIES_LIST: u32 = 101;
+const UTI_VAR_TABLE: u32 = 102;
+
+const ENTRY_PART_VARIATION: u32 = 1;
+const ENTRY_STEALABLE: u32 = 2;
+const ENTRY_DROPPABLE: u32 = 3;
+const ENTRY_SET_NUMBER: u32 = 4;
+const ENTRY_STACK_SIZE: u32 = 5;
+const ENTRY_VAR_TYPE: u32 = 6;
+const ENTRY_VAR_INT: u32 = 7;
+const ENTRY_TALENT_NUMBER: u32 = 8;
+const ENTRY_SPELL_NUMBER: u32 = 9;
+const ENTRY_SKILL_ID: u32 = 10;
+const ENTRY_PROPERTY_ID: u32 = 11;
+const ENTRY_PROPERTY_POWER: u32 = 12;
+const ENTRY_TEMPLATE_RES_REF: u32 = 1;
+const ENTRY_VAR_NAME: u32 = 2;
+const ENTRY_VAR_TEXT: u32 = 3;
+const ENTRY_VAR_FLOAT: u32 = 1;
+
+/// A template's variable (`VarTable`) by its type: 1 int, 2 float, 3 string, 12 resource.
+#[derive(Clone, Debug, PartialEq)]
+pub enum TemplateVar {
+    Int(i32),
+    Float(f32),
+    String(String),
+    Resource(String),
+}
+
+/// An entry of a creature's `ItemList` or `Equip_ItemList`; a field the entry lacks is none.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ItemEntry {
+    /// The entry's GFF3 struct ID: an equipped item's INVENTORY_SLOT_*.
+    pub id: u32,
+    pub template: Option<String>,
+    pub stack_size: Option<i64>,
+    /// Equipped items only.
+    pub set_number: Option<i64>,
+    pub droppable: Option<i64>,
+    pub stealable: Option<i64>,
+}
+
+fn template_int(raw: *const ffi::Template, field: u32) -> Option<i64> {
+    let mut out = 0i64;
+    (unsafe { ffi::dl_template_int(raw, field, &mut out) } != 0).then_some(out)
+}
+
+fn template_text(raw: *const ffi::Template, field: u32) -> Option<String> {
+    let mut buffer = [0 as c_char; 256];
+    let ok = unsafe { ffi::dl_template_text(raw, field, buffer.as_mut_ptr(), buffer.len()) };
+    (ok != 0).then(|| text(buffer.as_ptr()))
+}
+
+fn template_strref(raw: *const ffi::Template, field: u32) -> Option<u32> {
+    let mut out = 0u32;
+    (unsafe { ffi::dl_template_strref(raw, field, &mut out) } != 0 && out != u32::MAX).then_some(out)
+}
+
+fn entry_int(raw: *const ffi::Template, list: u32, at: u32, field: u32) -> Option<i64> {
+    let mut out = 0i64;
+    (unsafe { ffi::dl_template_entry_int(raw, list, at, field, &mut out) } != 0).then_some(out)
+}
+
+fn entry_text(raw: *const ffi::Template, list: u32, at: u32, field: u32) -> Option<String> {
+    let mut buffer = [0 as c_char; 256];
+    let ok = unsafe { ffi::dl_template_entry_text(raw, list, at, field, buffer.as_mut_ptr(), buffer.len()) };
+    (ok != 0).then(|| text(buffer.as_ptr()))
+}
+
+fn entry_id(raw: *const ffi::Template, list: u32, at: u32) -> Option<u32> {
+    let mut out = 0u32;
+    (unsafe { ffi::dl_template_entry_id(raw, list, at, &mut out) } != 0).then_some(out)
+}
+
+fn template_count(raw: *const ffi::Template, list: u32) -> u32 {
+    unsafe { ffi::dl_template_count(raw, list) }
+}
+
+/// A `VarTable`'s variables as the game's scripts read them: by name, an entry without a name or of another
+/// type left out; a value the entry lacks is 0, 0.0 or "".
+fn template_vars(raw: *const ffi::Template, list: u32) -> Vec<(String, TemplateVar)> {
+    (0..template_count(raw, list))
+        .filter_map(|i| {
+            let name = entry_text(raw, list, i, ENTRY_VAR_NAME)?;
+            let value = match entry_int(raw, list, i, ENTRY_VAR_TYPE)? {
+                1 => TemplateVar::Int(entry_int(raw, list, i, ENTRY_VAR_INT).unwrap_or(0) as i32),
+                2 => {
+                    let mut out = 0f64;
+                    let ok = unsafe { ffi::dl_template_entry_float(raw, list, i, ENTRY_VAR_FLOAT, &mut out) };
+                    TemplateVar::Float(if ok != 0 { out as f32 } else { 0.0 })
+                }
+                3 => TemplateVar::String(entry_text(raw, list, i, ENTRY_VAR_TEXT).unwrap_or_default()),
+                12 => TemplateVar::Resource(entry_text(raw, list, i, ENTRY_VAR_TEXT).unwrap_or_default()),
+                _ => return None,
+            };
+            Some((name, value))
+        })
+        .collect()
+}
+
+fn template_parse(bytes: &[u8], kind: i32) -> Result<*mut ffi::Template> {
+    let _phase = profile::phase("core template parse");
+    let raw = unsafe { ffi::dl_template_parse(bytes.as_ptr(), bytes.len(), kind) };
+    if raw.is_null() { Err(last_error()) } else { Ok(raw) }
+}
+
+/// A creature template (`.utc`) through core's typed view (`templates::utc::Creature`): a field the file lacks, or
+/// holds as another type than the schema's, is none.
+impl Creature {
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
+        template_parse(bytes, 0).map(Self)
+    }
+
+    pub fn int(&self, field: CreatureInt) -> Option<i64> {
+        template_int(self.0, field as u32)
+    }
+
+    pub fn text(&self, field: CreatureText) -> Option<String> {
+        template_text(self.0, field as u32)
+    }
+
+    /// Its LocName's string reference (none where it has none: 0xFFFFFFFF).
+    pub fn name_strref(&self) -> Option<u32> {
+        template_strref(self.0, 1)
+    }
+
+    /// Appearance Data's PartList: each entry's struct ID (the part) and its PartVariation.
+    pub fn parts(&self) -> Vec<(u32, Option<i64>)> {
+        (0..template_count(self.0, UTC_PART_LIST))
+            .filter_map(|i| {
+                Some((
+                    entry_id(self.0, UTC_PART_LIST, i)?,
+                    entry_int(self.0, UTC_PART_LIST, i, ENTRY_PART_VARIATION),
+                ))
+            })
+            .collect()
+    }
+
+    fn items_of(&self, list: u32) -> Vec<ItemEntry> {
+        (0..template_count(self.0, list))
+            .filter_map(|i| {
+                Some(ItemEntry {
+                    id: entry_id(self.0, list, i)?,
+                    template: entry_text(self.0, list, i, ENTRY_TEMPLATE_RES_REF),
+                    stack_size: entry_int(self.0, list, i, ENTRY_STACK_SIZE),
+                    set_number: entry_int(self.0, list, i, ENTRY_SET_NUMBER),
+                    droppable: entry_int(self.0, list, i, ENTRY_DROPPABLE),
+                    stealable: entry_int(self.0, list, i, ENTRY_STEALABLE),
+                })
+            })
+            .collect()
+    }
+
+    /// Its Equip_ItemList.
+    pub fn equipped(&self) -> Vec<ItemEntry> {
+        self.items_of(UTC_EQUIP_ITEM_LIST)
+    }
+
+    /// Its ItemList (the backpack).
+    pub fn carried(&self) -> Vec<ItemEntry> {
+        self.items_of(UTC_ITEM_LIST)
+    }
+
+    /// Its VarTable's variables.
+    pub fn vars(&self) -> Vec<(String, TemplateVar)> {
+        template_vars(self.0, UTC_VAR_TABLE)
+    }
+
+    /// Its TalentList's TalentNumbers, SpellList's SpellNumbers and SkillList's SkillIDs, in that order.
+    pub fn abilities(&self) -> Vec<i64> {
+        [
+            (UTC_TALENT_LIST, ENTRY_TALENT_NUMBER),
+            (UTC_SPELL_LIST, ENTRY_SPELL_NUMBER),
+            (UTC_SKILL_LIST, ENTRY_SKILL_ID),
+        ]
+        .into_iter()
+        .flat_map(|(list, field)| {
+            (0..template_count(self.0, list)).filter_map(move |i| entry_int(self.0, list, i, field))
+        })
+        .collect()
+    }
+}
+
+/// An item template (`.uti`) through core's typed view (`templates::uti::Item`).
+impl Item {
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
+        template_parse(bytes, 1).map(Self)
+    }
+
+    pub fn int(&self, field: ItemInt) -> Option<i64> {
+        template_int(self.0, field as u32)
+    }
+
+    pub fn text(&self, field: ItemText) -> Option<String> {
+        template_text(self.0, field as u32)
+    }
+
+    /// A localised string's string reference (none where it has none: 0xFFFFFFFF).
+    pub fn strref(&self, field: ItemLoc) -> Option<u32> {
+        template_strref(self.0, field as u32)
+    }
+
+    /// Its PropertiesList: each entry's PropertyID and PropertyPower.
+    pub fn properties(&self) -> Vec<(Option<i64>, Option<i64>)> {
+        (0..template_count(self.0, UTI_PROPERTIES_LIST))
+            .map(|i| {
+                (
+                    entry_int(self.0, UTI_PROPERTIES_LIST, i, ENTRY_PROPERTY_ID),
+                    entry_int(self.0, UTI_PROPERTIES_LIST, i, ENTRY_PROPERTY_POWER),
+                )
+            })
+            .collect()
+    }
+
+    /// Its VarTable's variables.
+    pub fn vars(&self) -> Vec<(String, TemplateVar)> {
+        template_vars(self.0, UTI_VAR_TABLE)
     }
 }
 

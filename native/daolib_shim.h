@@ -447,8 +447,8 @@ extern "C"
                          dl_face_bone *bones, float *emotions);
 
     // -- A template (.utc, .uti: GFF3, core's gff3::File), its fields by a path of labels:
-    // "Appearance Data/HeadMorph", "Equip_ItemList[1]/TemplateResRef". A stopgap, as the generic
-    // GFF4 access is, until core resolves a character's parts itself (asked of lib-agent).
+    // "Appearance Data/HeadMorph", "Equip_ItemList[1]/TemplateResRef". The generic access;
+    // creatures' and items' templates have typed views (dl_template_*), placeables' and stores' not yet (DAOLib #258).
 
     // -- An area (.are; core's area::AreaOf): its level, its AREA_ID, and what it places, by kind
     // (0 creatures, 1 placeables, 2 waypoints, 3 stores, 4 stages, 5 triggers), each object's template, tag,
@@ -825,6 +825,127 @@ extern "C"
     // The struct ID of the struct a path names ("Equip_ItemList[1]": a creature template's equipped
     // item, whose ID is its INVENTORY_SLOT_*); 0 where there is none.
     int dl_gff3_struct_id(const dl_gff3 *gff, const char *path, uint32_t *out);
+
+    // -- A creature (.utc) or item (.uti) template through core's typed views (templates::utc::Creature,
+    // templates::uti::Item; dao/core/generated/Gff3Schema.h, DAOLib #106): the fields Paragon reads, by
+    // the ids below. A field the file lacks, or has as another type than the schema's, reads as none (0
+    // returned), so these are strict where dl_gff3_* is lenient. Placeable and store templates have no
+    // typed view yet (DAOLib #258): they stay on dl_gff3_*.
+    typedef struct dl_template dl_template;
+    enum
+    {
+        DL_TEMPLATE_UTC = 0,
+        DL_TEMPLATE_UTI = 1,
+    };
+    // Whole-number fields: .utc 1..14 its top struct's, 20..28 its Appearance Data's; .uti 101..110.
+    enum
+    {
+        DL_UTC_GROUP_ID = 1,
+        DL_UTC_TEAM_ID,
+        DL_UTC_RANK,
+        DL_UTC_TREASURE_CATEGORY,
+        DL_UTC_PLOT,
+        DL_UTC_IS_PLOT_GIVER,
+        DL_UTC_HEALTH,
+        DL_UTC_MAX_HEALTH,
+        DL_UTC_IMMORTAL,
+        DL_UTC_COMBATANT,
+        DL_UTC_RACE,
+        DL_UTC_PACKAGE,
+        DL_UTC_PACKAGE_AI,
+        DL_UTC_PERCEPTION_CLASS,
+        DL_UTC_GENDER = 20,
+        DL_UTC_APPEARANCE_TYPE,
+        DL_UTC_HAIR_COLOR,
+        DL_UTC_SKIN_TINT,
+        DL_UTC_EYES_COLOR,
+        DL_UTC_BODY_TINT,
+        DL_UTC_BODY_TINT_MASK,
+        DL_UTC_TATTOO_TINT,
+        DL_UTC_TATTOO,
+        DL_UTI_BASE_ITEM = 101,
+        DL_UTI_MATERIAL,
+        DL_UTI_MATERIAL_PROGRESS,
+        DL_UTI_COST,
+        DL_UTI_PLOT,
+        DL_UTI_UNIQUE,
+        DL_UTI_DAMAGED,
+        DL_UTI_HERALDRY,
+        DL_UTI_ABILITY_ID,
+        DL_UTI_CRAFTING_RECIPE_ID,
+    };
+    // Text and resource-name fields.
+    enum
+    {
+        DL_UTC_TAG = 1,
+        DL_UTC_EVENT_SCRIPT,
+        DL_UTC_DIALOG_RES_REF,
+        DL_UTC_CONVERSATION,
+        DL_UTC_SOUND_SET,
+        DL_UTC_HEAD_MORPH, // Appearance Data's
+        DL_UTI_TAG = 101,
+        DL_UTI_ICON,
+        DL_UTI_SCRIPT,
+    };
+    // Localised strings (their string references).
+    enum
+    {
+        DL_UTC_LOC_NAME = 1,
+        DL_UTI_LOCALIZED_NAME = 101,
+        DL_UTI_DESCRIPTION,
+    };
+    // Lists.
+    enum
+    {
+        DL_UTC_PART_LIST = 1, // Appearance Data's: the entry's struct ID is the part
+        DL_UTC_EQUIP_ITEM_LIST, // the entry's struct ID is its INVENTORY_SLOT_*
+        DL_UTC_ITEM_LIST,
+        DL_UTC_VAR_TABLE,
+        DL_UTC_TALENT_LIST,
+        DL_UTC_SPELL_LIST,
+        DL_UTC_SKILL_LIST,
+        DL_UTI_PROPERTIES_LIST = 101,
+        DL_UTI_VAR_TABLE,
+    };
+    // A list entry's whole-number fields, text fields and floats.
+    enum
+    {
+        DL_ENTRY_PART_VARIATION = 1,
+        DL_ENTRY_STEALABLE,
+        DL_ENTRY_DROPPABLE,
+        DL_ENTRY_SET_NUMBER, // an equipped item's
+        DL_ENTRY_STACK_SIZE,
+        DL_ENTRY_VAR_TYPE,
+        DL_ENTRY_VAR_INT,
+        DL_ENTRY_TALENT_NUMBER,
+        DL_ENTRY_SPELL_NUMBER,
+        DL_ENTRY_SKILL_ID,
+        DL_ENTRY_PROPERTY_ID,
+        DL_ENTRY_PROPERTY_POWER,
+    };
+    enum
+    {
+        DL_ENTRY_TEMPLATE_RES_REF = 1,
+        DL_ENTRY_VAR_NAME,
+        DL_ENTRY_VAR_TEXT, // a variable's Value as text (types 3 and 12): the schema types it int, the file holds it by Type
+    };
+    enum
+    {
+        DL_ENTRY_VAR_FLOAT = 1, // a variable's Value as float (type 2)
+    };
+    // Null where the bytes are no GFF3 file; `kind` is DL_TEMPLATE_UTC or DL_TEMPLATE_UTI.
+    dl_template *dl_template_parse(const uint8_t *data, size_t len, int kind);
+    void dl_template_free(dl_template *t);
+    int dl_template_int(const dl_template *t, uint32_t field, int64_t *out);
+    int dl_template_text(const dl_template *t, uint32_t field, char *out, size_t capacity);
+    int dl_template_strref(const dl_template *t, uint32_t field, uint32_t *out);
+    uint32_t dl_template_count(const dl_template *t, uint32_t list);
+    int dl_template_entry_int(const dl_template *t, uint32_t list, uint32_t at, uint32_t field, int64_t *out);
+    int dl_template_entry_text(const dl_template *t, uint32_t list, uint32_t at, uint32_t field, char *out,
+                               size_t capacity);
+    int dl_template_entry_float(const dl_template *t, uint32_t list, uint32_t at, uint32_t field, double *out);
+    // The entry's struct ID.
+    int dl_template_entry_id(const dl_template *t, uint32_t list, uint32_t at, uint32_t *out);
 
     // -- A data table's cell as text or a number: of the table file the game takes (`table`,
     // "apr_base.gda") or of a merged table by its m2da_base ID, merged as the game merges it (core's

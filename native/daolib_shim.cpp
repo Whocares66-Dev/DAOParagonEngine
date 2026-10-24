@@ -33,6 +33,7 @@
 #include "dao/core/GdaFile.h"
 #include "dao/core/GdaHash.h"
 #include "dao/core/Gff3.h"
+#include "dao/core/generated/Gff3Schema.h"
 #include "dao/core/M2da.h"
 #include "dao/core/Morph.h"
 #include "dao/core/MorphConfig.h"
@@ -730,6 +731,51 @@ struct dl_area
         default:
             return nullptr;
         }
+    }
+};
+
+// A creature or item template read through core's typed views (Gff3Schema.h): the file and its lists' entries,
+// made once.
+struct dl_template
+{
+    std::vector<std::byte> bytes;
+    std::optional<core::gff3::File> file;
+    int kind = 0;
+    std::optional<core::templates::utc::Creature> creature;
+    std::optional<core::templates::uti::Item> item;
+    std::optional<core::templates::utc::AppearanceData> look;
+
+    mutable std::once_flag made;
+    mutable std::vector<core::templates::utc::AppearanceDataPartListEntry> parts;
+    mutable std::vector<core::templates::utc::EquipItemListEntry> equipped;
+    mutable std::vector<core::templates::utc::ItemListEntry> carried;
+    mutable std::vector<core::templates::utc::VarTableEntry> creatureVars;
+    mutable std::vector<core::templates::utc::TalentListEntry> talents;
+    mutable std::vector<core::templates::utc::SpellListEntry> spells;
+    mutable std::vector<core::templates::utc::SkillListEntry> skills;
+    mutable std::vector<core::templates::uti::PropertiesListEntry> properties;
+    mutable std::vector<core::templates::uti::VarTableEntry> itemVars;
+
+    void Make() const
+    {
+        std::call_once(made, [this] {
+            if (creature)
+            {
+                if (look)
+                    parts = look->PartList();
+                equipped = creature->Equip_ItemList();
+                carried = creature->ItemList();
+                creatureVars = creature->VarTable();
+                talents = creature->TalentList();
+                spells = creature->SpellList();
+                skills = creature->SkillList();
+            }
+            if (item)
+            {
+                properties = item->PropertiesList();
+                itemVars = item->VarTable();
+            }
+        });
     }
 };
 
@@ -2938,6 +2984,363 @@ extern "C"
                 return 0;
             *out = at->first.Id();
             return 1;
+        });
+    }
+
+    // -- Templates through the typed views
+
+    dl_template *dl_template_parse(const uint8_t *data, size_t len, int kind)
+    {
+        return Guard([&]() -> dl_template * {
+            auto out = std::make_unique<dl_template>();
+            out->bytes = Copied(data, len);
+            out->file = core::gff3::File::Parse(out->bytes);
+            if (!out->file)
+            {
+                Fail("not a GFF3 file");
+                return nullptr;
+            }
+            out->kind = kind;
+            if (kind == DL_TEMPLATE_UTI)
+            {
+                out->item = core::templates::uti::Item::Of(*out->file);
+            }
+            else
+            {
+                out->creature = core::templates::utc::Creature::Of(*out->file);
+                if (out->creature)
+                    out->look = out->creature->Appearance_Data();
+            }
+            if (!out->creature && !out->item)
+            {
+                Fail("a GFF3 file with no top struct");
+                return nullptr;
+            }
+            return out.release();
+        });
+    }
+
+    void dl_template_free(dl_template *t)
+    {
+        delete t;
+    }
+
+    int dl_template_int(const dl_template *t, uint32_t field, int64_t *out)
+    {
+        return Guard([&]() -> int {
+            const auto put = [&](const auto &v) {
+                if (!v)
+                    return 0;
+                *out = static_cast<int64_t>(*v);
+                return 1;
+            };
+            if (const auto &c = t->creature)
+            {
+                switch (field)
+                {
+                case DL_UTC_GROUP_ID: return put(c->GroupId());
+                case DL_UTC_TEAM_ID: return put(c->TeamId());
+                case DL_UTC_RANK: return put(c->Rank());
+                case DL_UTC_TREASURE_CATEGORY: return put(c->TreasureCategory());
+                case DL_UTC_PLOT: return put(c->Plot());
+                case DL_UTC_IS_PLOT_GIVER: return put(c->IsPlotGiver());
+                case DL_UTC_HEALTH: return put(c->Health());
+                case DL_UTC_MAX_HEALTH: return put(c->MaxHealth());
+                case DL_UTC_IMMORTAL: return put(c->Immortal());
+                case DL_UTC_COMBATANT: return put(c->Combatant());
+                case DL_UTC_RACE: return put(c->Race());
+                case DL_UTC_PACKAGE: return put(c->Package());
+                case DL_UTC_PACKAGE_AI: return put(c->PackageAI());
+                case DL_UTC_PERCEPTION_CLASS: return put(c->PerceptionClass());
+                default: break;
+                }
+                if (const auto &l = t->look)
+                {
+                    switch (field)
+                    {
+                    case DL_UTC_GENDER: return put(l->Gender());
+                    case DL_UTC_APPEARANCE_TYPE: return put(l->Appearance_Type());
+                    case DL_UTC_HAIR_COLOR: return put(l->HairColor());
+                    case DL_UTC_SKIN_TINT: return put(l->SkinTint());
+                    case DL_UTC_EYES_COLOR: return put(l->EyesColor());
+                    case DL_UTC_BODY_TINT: return put(l->BodyTint());
+                    case DL_UTC_BODY_TINT_MASK: return put(l->BodyTintMask());
+                    case DL_UTC_TATTOO_TINT: return put(l->TattooTint());
+                    case DL_UTC_TATTOO: return put(l->Tattoo());
+                    default: break;
+                    }
+                }
+            }
+            if (const auto &i = t->item)
+            {
+                switch (field)
+                {
+                case DL_UTI_BASE_ITEM: return put(i->BaseItem());
+                case DL_UTI_MATERIAL: return put(i->Material());
+                case DL_UTI_MATERIAL_PROGRESS: return put(i->MaterialProgress());
+                case DL_UTI_COST: return put(i->Cost());
+                case DL_UTI_PLOT: return put(i->Plot());
+                case DL_UTI_UNIQUE: return put(i->Unique());
+                case DL_UTI_DAMAGED: return put(i->Damaged());
+                case DL_UTI_HERALDRY: return put(i->Heraldry());
+                case DL_UTI_ABILITY_ID: return put(i->AbilityID());
+                case DL_UTI_CRAFTING_RECIPE_ID: return put(i->CraftingRecipeID());
+                default: break;
+                }
+            }
+            return 0;
+        });
+    }
+
+} // extern "C"
+
+namespace
+{
+int PutText(const std::optional<std::string> &text, char *out, size_t capacity)
+{
+    if (capacity)
+        out[0] = '\0';
+    if (!text || capacity == 0)
+        return 0;
+    const auto n = std::min(text->size(), capacity - 1);
+    std::memcpy(out, text->data(), n);
+    out[n] = '\0';
+    return 1;
+}
+} // namespace
+
+extern "C"
+{
+
+    int dl_template_text(const dl_template *t, uint32_t field, char *out, size_t capacity)
+    {
+        return Guard([&]() -> int {
+            if (const auto &c = t->creature)
+            {
+                switch (field)
+                {
+                case DL_UTC_TAG: return PutText(c->Tag(), out, capacity);
+                case DL_UTC_EVENT_SCRIPT: return PutText(c->EventScript(), out, capacity);
+                case DL_UTC_DIALOG_RES_REF: return PutText(c->DialogResRef(), out, capacity);
+                case DL_UTC_CONVERSATION: return PutText(c->Conversation(), out, capacity);
+                case DL_UTC_SOUND_SET: return PutText(c->SoundSet(), out, capacity);
+                case DL_UTC_HEAD_MORPH:
+                    return PutText(t->look ? t->look->HeadMorph() : std::nullopt, out, capacity);
+                default: break;
+                }
+            }
+            if (const auto &i = t->item)
+            {
+                switch (field)
+                {
+                case DL_UTI_TAG: return PutText(i->Tag(), out, capacity);
+                case DL_UTI_ICON: return PutText(i->Icon(), out, capacity);
+                case DL_UTI_SCRIPT: return PutText(i->Script(), out, capacity);
+                default: break;
+                }
+            }
+            if (capacity)
+                out[0] = '\0';
+            return 0;
+        });
+    }
+
+    int dl_template_strref(const dl_template *t, uint32_t field, uint32_t *out)
+    {
+        return Guard([&]() -> int {
+            std::optional<core::gff3::LocString> loc;
+            if (t->creature && field == DL_UTC_LOC_NAME)
+                loc = t->creature->LocName();
+            else if (t->item && field == DL_UTI_LOCALIZED_NAME)
+                loc = t->item->LocalizedName();
+            else if (t->item && field == DL_UTI_DESCRIPTION)
+                loc = t->item->Description();
+            if (!loc)
+                return 0;
+            *out = loc->strref;
+            return 1;
+        });
+    }
+
+    uint32_t dl_template_count(const dl_template *t, uint32_t list)
+    {
+        return Guard([&]() -> uint32_t {
+            t->Make();
+            switch (list)
+            {
+            case DL_UTC_PART_LIST: return static_cast<uint32_t>(t->parts.size());
+            case DL_UTC_EQUIP_ITEM_LIST: return static_cast<uint32_t>(t->equipped.size());
+            case DL_UTC_ITEM_LIST: return static_cast<uint32_t>(t->carried.size());
+            case DL_UTC_VAR_TABLE: return static_cast<uint32_t>(t->creatureVars.size());
+            case DL_UTC_TALENT_LIST: return static_cast<uint32_t>(t->talents.size());
+            case DL_UTC_SPELL_LIST: return static_cast<uint32_t>(t->spells.size());
+            case DL_UTC_SKILL_LIST: return static_cast<uint32_t>(t->skills.size());
+            case DL_UTI_PROPERTIES_LIST: return static_cast<uint32_t>(t->properties.size());
+            case DL_UTI_VAR_TABLE: return static_cast<uint32_t>(t->itemVars.size());
+            default: return 0;
+            }
+        });
+    }
+
+    int dl_template_entry_int(const dl_template *t, uint32_t list, uint32_t at, uint32_t field, int64_t *out)
+    {
+        return Guard([&]() -> int {
+            const auto put = [&](const auto &v) {
+                if (!v)
+                    return 0;
+                *out = static_cast<int64_t>(*v);
+                return 1;
+            };
+            t->Make();
+            // Each list's entries are their own class, so each is asked on its own.
+            const auto of = [&](const auto &entries) -> const auto * {
+                return at < entries.size() ? &entries[at] : nullptr;
+            };
+            switch (list)
+            {
+            case DL_UTC_PART_LIST:
+                if (const auto *e = of(t->parts); e && field == DL_ENTRY_PART_VARIATION)
+                    return put(e->PartVariation());
+                break;
+            case DL_UTC_EQUIP_ITEM_LIST:
+                if (const auto *e = of(t->equipped))
+                    switch (field)
+                    {
+                    case DL_ENTRY_STEALABLE: return put(e->Stealable());
+                    case DL_ENTRY_DROPPABLE: return put(e->Droppable());
+                    case DL_ENTRY_SET_NUMBER: return put(e->SetNumber());
+                    case DL_ENTRY_STACK_SIZE: return put(e->StackSize());
+                    default: break;
+                    }
+                break;
+            case DL_UTC_ITEM_LIST:
+                if (const auto *e = of(t->carried))
+                    switch (field)
+                    {
+                    case DL_ENTRY_STEALABLE: return put(e->Stealable());
+                    case DL_ENTRY_DROPPABLE: return put(e->Droppable());
+                    case DL_ENTRY_STACK_SIZE: return put(e->StackSize());
+                    default: break;
+                    }
+                break;
+            case DL_UTC_VAR_TABLE:
+                if (const auto *e = of(t->creatureVars))
+                    switch (field)
+                    {
+                    case DL_ENTRY_VAR_TYPE: return put(e->Type());
+                    case DL_ENTRY_VAR_INT: return put(e->Value());
+                    default: break;
+                    }
+                break;
+            case DL_UTI_VAR_TABLE:
+                if (const auto *e = of(t->itemVars))
+                    switch (field)
+                    {
+                    case DL_ENTRY_VAR_TYPE: return put(e->Type());
+                    case DL_ENTRY_VAR_INT: return put(e->Value());
+                    default: break;
+                    }
+                break;
+            case DL_UTC_TALENT_LIST:
+                if (const auto *e = of(t->talents); e && field == DL_ENTRY_TALENT_NUMBER)
+                    return put(e->TalentNumber());
+                break;
+            case DL_UTC_SPELL_LIST:
+                if (const auto *e = of(t->spells); e && field == DL_ENTRY_SPELL_NUMBER)
+                    return put(e->SpellNumber());
+                break;
+            case DL_UTC_SKILL_LIST:
+                if (const auto *e = of(t->skills); e && field == DL_ENTRY_SKILL_ID)
+                    return put(e->SkillID());
+                break;
+            case DL_UTI_PROPERTIES_LIST:
+                if (const auto *e = of(t->properties))
+                    switch (field)
+                    {
+                    case DL_ENTRY_PROPERTY_ID: return put(e->PropertyID());
+                    case DL_ENTRY_PROPERTY_POWER: return put(e->PropertyPower());
+                    default: break;
+                    }
+                break;
+            default: break;
+            }
+            return 0;
+        });
+    }
+
+    int dl_template_entry_text(const dl_template *t, uint32_t list, uint32_t at, uint32_t field, char *out,
+                               size_t capacity)
+    {
+        return Guard([&]() -> int {
+            t->Make();
+            if (capacity)
+                out[0] = '\0';
+            if (list == DL_UTC_EQUIP_ITEM_LIST && field == DL_ENTRY_TEMPLATE_RES_REF)
+                return at < t->equipped.size() ? PutText(t->equipped[at].TemplateResRef(), out, capacity) : 0;
+            if (list == DL_UTC_ITEM_LIST && field == DL_ENTRY_TEMPLATE_RES_REF)
+                return at < t->carried.size() ? PutText(t->carried[at].TemplateResRef(), out, capacity) : 0;
+            // A variable's Value is typed int by the schema; a string or resource variable holds it as its own type
+            // (the file's, by Type), read from the entry's struct.
+            const auto var = [&](const core::templates::StructView &e, const std::optional<std::string> &name) {
+                if (field == DL_ENTRY_VAR_NAME)
+                    return PutText(name, out, capacity);
+                if (field == DL_ENTRY_VAR_TEXT)
+                {
+                    auto text = e.Struct().ResRef("Value");
+                    if (!text)
+                        text = e.Struct().String("Value");
+                    return PutText(text, out, capacity);
+                }
+                return 0;
+            };
+            if (list == DL_UTC_VAR_TABLE && at < t->creatureVars.size())
+                return var(t->creatureVars[at], t->creatureVars[at].Name());
+            if (list == DL_UTI_VAR_TABLE && at < t->itemVars.size())
+                return var(t->itemVars[at], t->itemVars[at].Name());
+            return 0;
+        });
+    }
+
+    int dl_template_entry_float(const dl_template *t, uint32_t list, uint32_t at, uint32_t field, double *out)
+    {
+        return Guard([&]() -> int {
+            t->Make();
+            if (field != DL_ENTRY_VAR_FLOAT)
+                return 0;
+            const core::templates::StructView *e = nullptr;
+            if (list == DL_UTC_VAR_TABLE && at < t->creatureVars.size())
+                e = &t->creatureVars[at];
+            else if (list == DL_UTI_VAR_TABLE && at < t->itemVars.size())
+                e = &t->itemVars[at];
+            if (!e)
+                return 0;
+            if (const auto f = e->Struct().Get<float>("Value"))
+                *out = *f;
+            else if (const auto d = e->Struct().Get<double>("Value"))
+                *out = *d;
+            else
+                return 0;
+            return 1;
+        });
+    }
+
+    int dl_template_entry_id(const dl_template *t, uint32_t list, uint32_t at, uint32_t *out)
+    {
+        return Guard([&]() -> int {
+            t->Make();
+            const auto id = [&](const auto &entries) {
+                if (at >= entries.size())
+                    return 0;
+                *out = entries[at].Struct().Id();
+                return 1;
+            };
+            switch (list)
+            {
+            case DL_UTC_PART_LIST: return id(t->parts);
+            case DL_UTC_EQUIP_ITEM_LIST: return id(t->equipped);
+            case DL_UTC_ITEM_LIST: return id(t->carried);
+            default: return 0;
+            }
         });
     }
 
