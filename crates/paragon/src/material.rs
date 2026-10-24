@@ -33,6 +33,7 @@ impl Plugin for DaoMaterialPlugin {
         embedded_asset!(app, "shaders/dao_flowing_water.wesl");
         embedded_asset!(app, "shaders/dao_lava.wesl");
         embedded_asset!(app, "shaders/dao_vfx.wesl");
+        embedded_asset!(app, "shaders/dao_vfx_mesh.wesl");
         embedded_asset!(app, "shaders/dao_distortion.wesl");
         embedded_asset!(app, "shaders/dao_tree.wesl");
         app.add_plugins((
@@ -45,6 +46,7 @@ impl Plugin for DaoMaterialPlugin {
             MaterialPlugin::<DaoFlowingWater>::default(),
             MaterialPlugin::<DaoLava>::default(),
             MaterialPlugin::<DaoVfx>::default(),
+            MaterialPlugin::<DaoVfxMesh>::default(),
             MaterialPlugin::<DaoDistortion>::default(),
             MaterialPlugin::<DaoTree>::default(),
         ))
@@ -1170,6 +1172,136 @@ impl Material for DaoVfx {
                     color: colour,
                     alpha: colour,
                 });
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The uniform block of [`DaoVfxMesh`], laid out as `shaders/dao_vfx_mesh.wesl`'s `DaoVfxMesh`.
+#[derive(ShaderType, Clone, Copy, Debug, PartialEq)]
+pub struct DaoVfxMeshParams {
+    /// mml_vUserColorMultiplier.
+    pub user_colour: Vec4,
+    /// aur_vExternalColor: the object's colour, 1 for an effect's mesh (not driven yet).
+    pub external_colour: Vec4,
+    /// mml_vFogParams[0]: rgb, and w the intensity squared (0 where the level has no fog).
+    pub fog_colour: Vec4,
+    /// x one less the fog's cap (mml_vFogParams[1].x); y mml_fOpacityMultiplier; z mml_fStartAlphaFresnel;
+    /// w mml_fEndAlphaFresnel.
+    pub misc: Vec4,
+    /// x mml_fInvertAlphaFresnel; y the family: 0 VFXChunky0.psh, 1 Reticle.psh (the texture alone), 2
+    /// ReticleTint.psh (the texture times the multiplier); z 1 where alpha is tested above 0 (Reticle.sta).
+    pub family: Vec4,
+}
+
+/// How a [`DaoVfxMesh`] is blended and depth tested, by its semantic's state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum VfxMeshState {
+    /// VFX.mat's Chunky: opaque, depth written.
+    Opaque,
+    /// ChunkyBlend: SRCALPHA, INVSRCALPHA, depth tested, not written.
+    Blend,
+    /// ChunkyAddv: SRCALPHA, ONE.
+    Additive,
+    /// GeneralGui.mat's Reticle.sta: SRCALPHA, INVSRCALPHA with no depth test (ZENABLE false), as the game's capture
+    /// of the selection rings' draws shows it (Eluvian's frame_capture: ZENABLE 0, ALPHATESTENABLE 1, ALPHAREF 0).
+    Reticle,
+}
+
+/// An effect model's mesh node (`mshh`) drawn by its material's family: VFX.mat's Chunky semantics (VFXChunky0.vsh
+/// and VFXChunky0.psh) or GeneralGui.mat's (Reticle.vsh with Reticle.psh or ReticleTint.psh, the selection rings).
+/// `shaders/dao_vfx_mesh.wesl` names the listings. Not culled (the states' CULL_CW is not matched yet).
+#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+#[bind_group_data(DaoVfxMeshKey)]
+pub struct DaoVfxMesh {
+    #[uniform(0)]
+    pub params: DaoVfxMeshParams,
+    #[texture(1)]
+    #[sampler(2)]
+    pub decal: Handle<Image>,
+    pub state: VfxMeshState,
+}
+
+/// The pipeline [`DaoVfxMesh`] is drawn with: its state.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct DaoVfxMeshKey {
+    state: u8,
+}
+
+impl From<&DaoVfxMesh> for DaoVfxMeshKey {
+    fn from(material: &DaoVfxMesh) -> Self {
+        Self {
+            state: material.state as u8,
+        }
+    }
+}
+
+impl Material for DaoVfxMesh {
+    fn vertex_shader() -> ShaderRef {
+        "embedded://paragon/shaders/dao_vfx_mesh.wesl".into()
+    }
+
+    fn fragment_shader() -> ShaderRef {
+        "embedded://paragon/shaders/dao_vfx_mesh.wesl".into()
+    }
+
+    fn alpha_mode(&self) -> AlphaMode {
+        match self.state {
+            VfxMeshState::Opaque => AlphaMode::Opaque,
+            _ => AlphaMode::Blend,
+        }
+    }
+
+    fn enable_prepass() -> bool {
+        false
+    }
+
+    fn enable_shadows() -> bool {
+        false
+    }
+
+    /// The mesh's place, normal and uv; the state's blend and depth as the game sets them.
+    fn specialize(
+        _pipeline: &bevy::pbr::MaterialPipeline,
+        descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
+        layout: &bevy::mesh::MeshVertexBufferLayoutRef,
+        key: bevy::pbr::MaterialPipelineKey<Self>,
+    ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
+        use bevy::render::render_resource::{BlendComponent, BlendFactor, BlendOperation, BlendState, CompareFunction};
+        let vertex_layout = layout.0.get_layout(&[
+            Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
+            Mesh::ATTRIBUTE_NORMAL.at_shader_location(1),
+            Mesh::ATTRIBUTE_UV_0.at_shader_location(2),
+        ])?;
+        descriptor.vertex.buffers = vec![vertex_layout];
+        descriptor.primitive.cull_mode = None;
+        let state = key.bind_group_data.state;
+        let opaque = state == VfxMeshState::Opaque as u8;
+        if let Some(depth) = descriptor.depth_stencil.as_mut() {
+            depth.depth_write_enabled = Some(opaque);
+            if state == VfxMeshState::Reticle as u8 {
+                depth.depth_compare = Some(CompareFunction::Always);
+            }
+        }
+        if !opaque {
+            let colour = BlendComponent {
+                src_factor: BlendFactor::SrcAlpha,
+                dst_factor: if state == VfxMeshState::Additive as u8 {
+                    BlendFactor::One
+                } else {
+                    BlendFactor::OneMinusSrcAlpha
+                },
+                operation: BlendOperation::Add,
+            };
+            if let Some(fragment) = descriptor.fragment.as_mut() {
+                for target in fragment.targets.iter_mut().flatten() {
+                    target.blend = Some(BlendState {
+                        color: colour,
+                        alpha: colour,
+                    });
+                }
             }
         }
         Ok(())

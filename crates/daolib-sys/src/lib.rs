@@ -23,8 +23,8 @@ mod face;
 pub use face::{Face, FaceActor, FaceBone, FaceSet};
 mod effect;
 pub use effect::{
-    AgeKey, Attachment, ClipEvent, Effect, EffectExport, EffectItem, EffectLight, EffectRow, Emitter, SpawnVolume,
-    clip_events,
+    AgeKey, Attachment, ClipEvent, Effect, EffectExport, EffectItem, EffectLight, EffectRow, Emitter, RemoteMaterial,
+    SpawnVolume, clip_events,
 };
 mod physics;
 pub use physics::{PhysicsShape, ShapeKind, physics_shapes};

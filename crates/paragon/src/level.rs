@@ -1827,7 +1827,7 @@ fn directions(file: &daolib_sys::Mesh, chunk: u32, usage: Usage) -> Option<Vec<V
     )
 }
 
-fn build_chunk(file: &daolib_sys::Mesh, chunk: u32, colours: bool) -> Option<(Mesh, Vec3, Vec3)> {
+pub(crate) fn build_chunk(file: &daolib_sys::Mesh, chunk: u32, colours: bool) -> Option<(Mesh, Vec3, Vec3)> {
     let _phase = daolib_sys::profile::phase("build_chunk");
     let positions: Vec<[f32; 3]> = file
         .floats(chunk, Usage::Position, 0)?

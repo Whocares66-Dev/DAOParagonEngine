@@ -26,7 +26,10 @@
 //! volume texture and soft (_DBA depth) families.
 
 use crate::level::{Install, LevelRoot, MaterialDefinitions};
-use crate::material::{ATTRIBUTE_VFX_FRAME, DaoDistortion, DaoDistortionParams, DaoVfx, DaoVfxParams, VfxBlend};
+use crate::material::{
+    ATTRIBUTE_VFX_FRAME, DaoDistortion, DaoDistortionParams, DaoVfx, DaoVfxMesh, DaoVfxMeshParams, DaoVfxParams,
+    VfxBlend, VfxMeshState,
+};
 use crate::render_path::{AreaLook, PathCamera};
 use crate::scripting::{ScriptObject, ScriptWorld};
 use bevy::asset::RenderAssetUsages;
@@ -51,6 +54,7 @@ impl Plugin for VfxPlugin {
                 (
                     fog_to_materials,
                     start_effects,
+                    selection_rings,
                     land_projectiles,
                     advance_effects,
                     remote_materials,
@@ -217,6 +221,9 @@ mod tag {
     pub const LIGHT_RADIUS: u32 = 25;
     pub const ROTATIONAL_ACCELERATION: u32 = 31;
     pub const WORLD_AXIS_ACCELERATION: u32 = 32;
+    pub const REMOTE_TINT: u32 = 33;
+    pub const REMOTE_FALLOFF: u32 = 34;
+    pub const REMOTE_ALPHA: u32 = 35;
 }
 
 /// MSVC's `rand` (`s = s * 0x343FD + 0x269EC3; r = (s >> 16) & 0x7FFF`), which every emitter
@@ -303,6 +310,15 @@ pub struct EffectAsset {
     phases: [Option<PhaseClip>; 4],
     /// By item: an emitter's material, where its family is drawn.
     materials: Vec<Option<VfxMaterial>>,
+    /// Its model's mesh nodes (`mshh`) whose material's family is drawn ([`EffectLibrary::effect_meshes`]).
+    meshes: Vec<EffectMesh>,
+}
+
+/// An effect model's mesh node: the item it hangs from, its chunk and its material.
+struct EffectMesh {
+    item: usize,
+    mesh: Handle<Mesh>,
+    material: Handle<DaoVfxMesh>,
 }
 
 /// An emitter's material: a sprite family's, or the distortion's.
@@ -316,6 +332,8 @@ enum VfxMaterial {
 #[derive(Resource, Default)]
 pub struct EffectLibrary {
     materials: HashMap<String, Option<VfxMaterial>>,
+    /// The effect meshes' materials, by material object and tint.
+    mesh_materials: HashMap<String, Option<Handle<DaoVfxMesh>>>,
     images: HashMap<String, Option<Handle<Image>>>,
     /// The model effects, by model in lower case.
     models: HashMap<String, Option<Arc<EffectAsset>>>,
@@ -454,10 +472,18 @@ impl EffectLibrary {
                 self.material(install, definitions, assets, look, emitter, tint)
             })
             .collect();
+        // A row's model only: a model played by its name (a room's placed model, whose meshes the level draws, or a
+        // projectile's) keeps its emitters alone.
+        let meshes = if id != 0 {
+            self.effect_meshes(install, definitions, assets, look, &effect, &file)
+        } else {
+            Vec::new()
+        };
         info!(
-            "visual effect {id} {}: {model}, {} emitters, phases {:?}",
+            "visual effect {id} {}: {model}, {} emitters, {} meshes, phases {:?}",
             row.label,
             effect.items.iter().filter(|i| i.emitter.is_some()).count(),
+            meshes.len(),
             phases.iter().map(Option::is_some).collect::<Vec<_>>()
         );
         Ok(EffectAsset {
@@ -466,6 +492,7 @@ impl EffectLibrary {
             effect,
             phases,
             materials,
+            meshes,
         })
     }
 
@@ -650,6 +677,168 @@ impl EffectLibrary {
         })();
         let made = made.map_err(|e| warn!("{e}")).ok();
         self.materials.insert(key, made.clone());
+        made
+    }
+
+    /// The mesh nodes (`mshh`) of an effect's model, as any model's are read (its `.mmh`'s nodes and the chunks of its
+    /// `.msh`), each hung from the effect's item of its name; those whose material's family is not drawn are left out.
+    #[allow(clippy::too_many_arguments)]
+    fn effect_meshes(
+        &mut self,
+        install: &daolib_sys::Index,
+        definitions: &daolib_sys::Materials,
+        assets: &mut VfxAssets,
+        look: &AreaLook,
+        effect: &Effect,
+        file: &str,
+    ) -> Vec<EffectMesh> {
+        if !effect.items.iter().any(|i| i.kind == "mshh") {
+            return Vec::new();
+        }
+        let Ok(model) = install.read(file).and_then(|b| daolib_sys::Model::parse(&b)) else {
+            return Vec::new();
+        };
+        let mut mesh_file = model.mesh_file().to_ascii_lowercase();
+        if !mesh_file.ends_with(".msh") {
+            mesh_file.push_str(".msh");
+        }
+        let Ok(chunks) = install.read(&mesh_file).and_then(|b| daolib_sys::Mesh::parse(&b)) else {
+            warn!("{file}: its meshes' {mesh_file} not read");
+            return Vec::new();
+        };
+        let mut made = Vec::new();
+        for node in model.nodes() {
+            let Some(mesh) = node.mesh.as_ref() else { continue };
+            let Some(item) = effect
+                .items
+                .iter()
+                .position(|i| i.kind == "mshh" && i.name.eq_ignore_ascii_case(&node.name))
+            else {
+                continue;
+            };
+            let Some(chunk) =
+                (0..chunks.chunk_count()).find(|&c| chunks.chunk_name(c).eq_ignore_ascii_case(&mesh.chunk))
+            else {
+                continue;
+            };
+            let Some((built, _, _)) = crate::level::build_chunk(&chunks, chunk, false) else {
+                continue;
+            };
+            let Some(material) = self.mesh_material(install, definitions, assets, look, &mesh.material) else {
+                continue;
+            };
+            made.push(EffectMesh {
+                item,
+                mesh: assets.meshes.add(built),
+                material,
+            });
+        }
+        made
+    }
+
+    /// An effect mesh's material: its material object's pass, drawn where it is VFX.mat's Chunky family
+    /// (VFXChunky0.psh) or GeneralGui.mat's reticles (Reticle.psh, ReticleTint.psh). The row's tint is not laid on
+    /// it (whether a mesh node's UseVariationTint takes it, as an emitter's does, is not read).
+    fn mesh_material(
+        &mut self,
+        install: &daolib_sys::Index,
+        definitions: &daolib_sys::Materials,
+        assets: &mut VfxAssets,
+        look: &AreaLook,
+        object: &str,
+    ) -> Option<Handle<DaoVfxMesh>> {
+        let object = object.to_ascii_lowercase();
+        if let Some(found) = self.mesh_materials.get(&object) {
+            return found.clone();
+        }
+        let made = (|| -> Result<Handle<DaoVfxMesh>, String> {
+            let mao = install
+                .read(&format!("{object}.mao"))
+                .and_then(|b| daolib_sys::Mao::parse(&b))
+                .map_err(|e| format!("{object}.mao: {e}"))?;
+            let semantic = mao.semantic();
+            let pass = definitions
+                .pass(&mao.material(), &semantic)
+                .map_err(|e| format!("{object}.mao's pass: {e}"))?;
+            let pixel = pass.pixel_shader.to_ascii_lowercase();
+            let parameter = |name: &str| {
+                mao.parameters()
+                    .into_iter()
+                    .find(|p| p.name.eq_ignore_ascii_case(name))
+                    .map(|p| p.value)
+                    .or_else(|| {
+                        pass.parameters
+                            .iter()
+                            .find(|p| p.name.eq_ignore_ascii_case(name))
+                            .map(|p| p.default.clone())
+                    })
+            };
+            let number = |name: &str, default: f32| {
+                parameter(name)
+                    .and_then(|v| v.trim().trim_end_matches(['f', 'F']).parse::<f32>().ok())
+                    .unwrap_or(default)
+            };
+            let lower = semantic.to_ascii_lowercase();
+            let (family, state) = match pixel.as_str() {
+                "vfxchunky0.psh" => (
+                    0.0,
+                    if lower.contains("addv") {
+                        VfxMeshState::Additive
+                    } else if lower.contains("blend") {
+                        VfxMeshState::Blend
+                    } else {
+                        VfxMeshState::Opaque
+                    },
+                ),
+                "reticle.psh" => (1.0, VfxMeshState::Reticle),
+                "reticletint.psh" => (2.0, VfxMeshState::Reticle),
+                other => {
+                    return Err(format!(
+                        "{object}.mao: {semantic}'s {other} is not ported for an effect's mesh"
+                    ));
+                }
+            };
+            let texture = mao
+                .textures()
+                .into_iter()
+                .find(|t| {
+                    let slot = t.slot.to_ascii_lowercase();
+                    slot == "mml_tdiffuse" || slot == "mml_tdecal"
+                })
+                .map(|t| t.resource)
+                .ok_or_else(|| format!("{object}.mao has no decal"))?;
+            let decal = self
+                .image(install, &mut assets.images, &texture)
+                .ok_or_else(|| format!("{object}.mao: {texture} not read"))?;
+            let user_colour = parameter("mml_vUserColorMultiplier")
+                .and_then(|v| crate::material::vector(&v))
+                .unwrap_or(Vec4::ONE);
+            let mut fog = DaoVfxParams::default();
+            fog_into(&mut fog, look);
+            Ok(assets.mesh_materials.add(DaoVfxMesh {
+                params: DaoVfxMeshParams {
+                    user_colour,
+                    external_colour: Vec4::ONE,
+                    fog_colour: fog.fog_colour,
+                    misc: Vec4::new(
+                        fog.misc.x,
+                        number("mml_fOpacityMultiplier", 1.0),
+                        number("mml_fStartAlphaFresnel", 0.0),
+                        number("mml_fEndAlphaFresnel", 1.0),
+                    ),
+                    family: Vec4::new(
+                        number("mml_fInvertAlphaFresnel", 0.0),
+                        family,
+                        if family > 0.5 { 1.0 } else { 0.0 },
+                        0.0,
+                    ),
+                },
+                decal,
+                state,
+            }))
+        })();
+        let made = made.map_err(|e| warn!("{e}")).ok();
+        self.mesh_materials.insert(object, made.clone());
         made
     }
 
@@ -941,7 +1130,21 @@ pub struct VisualEffect {
     lights: Vec<LightSim>,
     /// The owner's shapes the emitters with an attachment are born on, bound once at the effect's start.
     shapes: Vec<BoundShape>,
+    /// The place an effect at a location is made at (its owner, gone with it): see [`LocationAnchor`].
+    anchor: Option<Entity>,
+    /// Its remote material's live values: the model's, as its clips' channels 33 to 35 write them (RemoteMaterialTintColor,
+    /// FresnelFalloff and Alpha are bound live to the remote material's own fields: lib-agent-2's reading, 0x0055D9A0,
+    /// 0x00542A50).
+    remote: Option<daolib_sys::RemoteMaterial>,
 }
+
+/// The place of a visual effect held by an area, applied at a location (Engine_ApplyEffectAtLocation), or of an
+/// area of effect's visual: the area's slot 0x3C (`CCArea::vfunction16`, its call to 0x0079F540 at 0x0067AB96) makes it
+/// with the effect's vector 0 and 1, and its slot 0x40 (`CCArea::vfunction17`) hands both to `VfxManager::Place`,
+/// whose maker (0x0079E8A0) sets the effect's position (0x007E9A10) and its orientation (slot 0x1C0). The script
+/// world keeps the orientation as a facing, turned about z as an object's is.
+#[derive(Component)]
+pub struct LocationAnchor;
 
 /// What an effect's start reads to find its owner's shapes and the weapons drawn on it.
 #[derive(bevy::ecs::system::SystemParam)]
@@ -1005,6 +1208,7 @@ fn bind_shapes(
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct VfxAssets<'w> {
     materials: ResMut<'w, Assets<DaoVfx>>,
+    mesh_materials: ResMut<'w, Assets<DaoVfxMesh>>,
     distortions: ResMut<'w, Assets<DaoDistortion>>,
     images: ResMut<'w, Assets<Image>>,
     pub(crate) meshes: ResMut<'w, Assets<Mesh>>,
@@ -1140,10 +1344,22 @@ fn start_effects(
             continue;
         }
         for e in &o.effects {
-            if e.kind == paragon_script::TYPE_VISUAL_EFFECT
-                && let Some(&row) = e.ints.first()
-            {
-                wanted.push((object, e.id, i64::from(row)));
+            if let Some(row) = visual_of(e) {
+                wanted.push((object, e.id, row));
+            }
+        }
+    }
+    // The effects the shown area holds, applied at a location: each drawn at its place (`LocationAnchor`).
+    let mut places: HashMap<(u32, i32), ([f32; 3], f32)> = HashMap::new();
+    let area = world
+        .0
+        .get(paragon_script::controlled(&world.0))
+        .map_or(paragon_script::OBJECT_INVALID, |o| o.area);
+    if let Some(a) = world.0.get(area) {
+        for e in &a.effects {
+            if let (Some(row), Some(&at)) = (visual_of(e), e.vectors.first()) {
+                wanted.push((area, e.id, row));
+                places.insert((area, e.id), (at, e.vectors.get(1).map_or(0.0, |v| v[0])));
             }
         }
     }
@@ -1160,11 +1376,17 @@ fn start_effects(
             }
         }
     }
-    let instants: Vec<(u32, i64)> = world
+    let instants: Vec<(u32, i64, Option<([f32; 3], f32)>)> = world
         .0
         .instant_visuals
         .drain(..)
-        .filter_map(|(target, e)| Some((target, i64::from(*e.ints.first()?))))
+        .filter_map(|(target, e)| {
+            let place = e
+                .vectors
+                .first()
+                .map(|&at| (at, e.vectors.get(1).map_or(0.0, |v| v[0])));
+            Some((target, i64::from(*e.ints.first()?), place))
+        })
         .collect();
     // A visual effect taken off before it was drawn (a conjure's of 0 s) is started all the same, with its key: not wanted
     // next frame, it is stopped there and plays its cessation, as the engine's effect object does (issue #137).
@@ -1181,10 +1403,17 @@ fn start_effects(
         .into_iter()
         .filter(|w| !have.contains(&(w.0, w.1)))
         .chain(gone)
-        .map(|(object, id, row)| (object, Some(id), row))
-        .chain(instants.into_iter().map(|(object, row)| (object, None, row)));
-    for (object, id, row) in starts {
-        let Some(&owner) = drawn.get(&object) else { continue };
+        .map(|(object, id, row)| (object, Some(id), row, places.get(&(object, id)).copied()))
+        .chain(
+            instants
+                .into_iter()
+                .map(|(object, row, place)| (object, None, row, place)),
+        );
+    for (object, id, row, place) in starts {
+        let at_location = object == area && place.is_some();
+        if !at_location && !drawn.contains_key(&object) {
+            continue;
+        }
         // Only a creature has a size (slot 39; every other kind's is 0).
         let appearance = world
             .0
@@ -1199,6 +1428,26 @@ fn start_effects(
         let Some((asset, scale)) = library.effect(&install.0, &definitions.0, &mut assets, &look, row, size) else {
             continue;
         };
+        // An effect the area holds is made at its location, an anchor of its own under the level's root. A crust row
+        // there (the cones' 90139 and 90161, laid at the caster's place turned to the target) is drawn with its hooks'
+        // subtrees at the anchor: the game draws them so (seen 2026-10-23); how the maker (0x0079E8A0, the area's
+        // slot 0x10C as the crust target) attaches them is not read, inferred.
+        let anchor = at_location.then(|| {
+            let (at, facing) = place.unwrap_or_default();
+            commands
+                .spawn((
+                    Name::new(format!("vfx {row} at a location")),
+                    LocationAnchor,
+                    Transform::from_translation(Vec3::from_array(at))
+                        .with_rotation(Quat::from_rotation_z(facing.to_radians())),
+                    Visibility::default(),
+                    ChildOf(level_root),
+                ))
+                .id()
+        });
+        let Some(owner) = anchor.or_else(|| drawn.get(&object).copied()) else {
+            continue;
+        };
         let owner_hooks: Vec<(u8, Entity)> = children
             .iter_descendants(owner)
             .filter_map(|e| hooks.get(e).ok().map(|h| (h.0, e)))
@@ -1207,7 +1456,7 @@ fn start_effects(
         // one with no crust map): on any other, nothing draws. An item without one (the kite shield) keeps its
         // remote material (the rim), which the manager lays on the item's own object (0x0079ECA0), and no particles.
         let is_item = items.contains(&object);
-        if asset.row.crust && owner_hooks.is_empty() && !is_item {
+        if asset.row.crust && owner_hooks.is_empty() && !is_item && !at_location {
             continue;
         }
         let crust = asset.row.crust;
@@ -1221,7 +1470,7 @@ fn start_effects(
             id.map(|id| (object, id)),
             scale,
         );
-        if crust && owner_hooks.is_empty() {
+        if crust && owner_hooks.is_empty() && !at_location {
             for sim in effect.emitters.drain(..) {
                 commands.entity(sim.mesh_entity).despawn();
             }
@@ -1238,7 +1487,118 @@ fn start_effects(
                 effect.shapes.len()
             );
         }
+        effect.anchor = anchor;
+        instant_past_impact(&mut effect);
+        debug!("vfx {row} started on {object} (at a location: {at_location})");
         commands.spawn((Name::new(format!("vfx {row} on {object}")), effect));
+    }
+}
+
+/// The selection ring a creature stands in: its row and the effect drawing it.
+#[derive(Component)]
+struct Ring {
+    row: i64,
+    effect: Entity,
+}
+
+/// vfx_base's "Party Member" (`SR_PTY`, its sizes 0.35, 1.3 and 2.1 to the owner's PerSpace) and "Party Member Targeted"
+/// (`SR_PTYt`), the ring of the member controlled.
+const RING_PARTY: i64 = 30005;
+const RING_CONTROLLED: i64 = 30006;
+
+/// The rings under the party: a creature's ring is the engine's own effect (`CCCreature` +0xA08 its handle, +0xA0C its
+/// row), placed by 0x006A5F90 (the old one removed through `VfxManager::Remove`, the new made by `VfxManager::Place` on
+/// the creature with no location) with the row 0x006AAC50 chooses: for a party member 30005, or 30006 for the one
+/// controlled (`ForScript_IsControlled`); none for one whose slot 0x1D0 answers 1 or whose deactivation is pending
+/// (+0x421). The other creatures' rings (30002 neutral, 30011 and 30012 an enemy and the one targeted, 30025 and
+/// 30026 with a backstab) want flags not read (+0xB80, +0x42C, +0xA10), and are not drawn. 0x006AAC50's first test (the
+/// client's +0x114, its +0x74's slot 0x40) is taken as the fight: the game shows the party's rings in combat and none
+/// in explore (Lyna/Slot_10 in the tower's basement, 2026-10-23); inferred. That the slot 0x1D0's 1 is death is
+/// inferred too.
+#[allow(clippy::too_many_arguments)]
+fn selection_rings(
+    mut commands: Commands,
+    world: Res<ScriptWorld>,
+    install: Res<Install>,
+    definitions: Res<MaterialDefinitions>,
+    look: Res<AreaLook>,
+    mut library: ResMut<EffectLibrary>,
+    mut assets: VfxAssets,
+    objects: Query<(Entity, &ScriptObject, Option<&Ring>)>,
+    effects: Query<&VisualEffect>,
+    roots: Query<Entity, With<LevelRoot>>,
+) {
+    let Ok(level_root) = roots.single() else { return };
+    let w = &world.0;
+    let combat = w.interface.game_mode == 1;
+    let members = paragon_script::party_members(w);
+    let controlled = paragon_script::controlled(w);
+    for (entity, object, ring) in &objects {
+        let want = w
+            .get(object.0)
+            .filter(|o| {
+                combat
+                    && o.active
+                    && o.kind == paragon_script::ObjectType::Creature
+                    && members.contains(&object.0)
+                    && !w.is_dead(object.0)
+            })
+            .map(|_| {
+                if object.0 == controlled {
+                    RING_CONTROLLED
+                } else {
+                    RING_PARTY
+                }
+            });
+        if ring.map(|r| r.row) == want {
+            continue;
+        }
+        if let Some(r) = ring {
+            if let Ok(effect) = effects.get(r.effect) {
+                end(&mut commands, r.effect, effect);
+            }
+            commands.entity(entity).remove::<Ring>();
+        }
+        let Some(row) = want else { continue };
+        let appearance = w.get(object.0).map_or(0, |o| o.appearance);
+        let size = library.space_of(&install.0, appearance);
+        let Some((asset, scale)) = library.effect(&install.0, &definitions.0, &mut assets, &look, row, size) else {
+            continue;
+        };
+        let mut effect = spawn_effect(
+            &mut commands,
+            &mut assets.meshes,
+            asset,
+            entity,
+            &[],
+            level_root,
+            None,
+            scale,
+        );
+        effect.held = true;
+        if effect.asset.phases[DURATION].is_some() {
+            effect.phase = DURATION;
+        }
+        let drawn = commands
+            .spawn((Name::new(format!("ring {row} on {}", object.0)), effect))
+            .id();
+        commands.entity(entity).insert(Ring { row, effect: drawn });
+    }
+}
+
+/// The scripts' EFFECT_TYPE_AOE: an area of effect.
+const EFFECT_TYPE_AOE: i32 = 5;
+
+/// The visual effects' row an effect draws: a visual effect's own (its int 0), or an area of effect's (its int 2, where
+/// EffectAreaOfEffect is given one): the area of effect's apply (0x007A0230) has 0x0079FC10 make that row's effect
+/// through its holder's slot 0x40 at the area's place (the location's vector 0, or its object's position), keeping
+/// its handle on the effect (+0x74). That it is stopped with the area of effect's removal (0x007A0520, not read) is
+/// inferred.
+fn visual_of(e: &paragon_script::EffectData) -> Option<i64> {
+    match e.kind {
+        paragon_script::TYPE_VISUAL_EFFECT => e.ints.first().map(|&r| i64::from(r)),
+        EFFECT_TYPE_AOE => e.ints.get(2).filter(|&&r| r > 0).map(|&r| i64::from(r)),
+        _ => None,
     }
 }
 
@@ -1257,6 +1617,7 @@ fn spawn_effect(
     key: Option<(u32, i32)>,
     scale: f32,
 ) -> VisualEffect {
+    let asset_remote = asset.effect.remote_material;
     let root = commands
         .spawn((
             Name::new(format!("vfx {}", asset.row.label)),
@@ -1292,6 +1653,16 @@ fn spawn_effect(
                 ))
                 .id(),
         );
+    }
+    // Its meshes, each under its node, so the clips' transforms carry it.
+    for m in &asset.meshes {
+        commands.spawn((
+            Name::new(format!("mesh {}", asset.effect.items[m.item].name)),
+            Mesh3d(m.mesh.clone()),
+            MeshMaterial3d(m.material.clone()),
+            Transform::IDENTITY,
+            ChildOf(nodes[m.item]),
+        ));
     }
     // Its lights; on the enhanced path the level's (domain 0 or 2) as Bevy's lights too, which
     // light everything, so the figures' twin is left to the vanilla path alone.
@@ -1382,6 +1753,8 @@ fn spawn_effect(
         emitters,
         step: 0.0,
         shapes: Vec::new(),
+        anchor: None,
+        remote: asset_remote,
     };
     effect.phase = next_phase(&effect, 0, false);
     effect
@@ -1408,7 +1781,7 @@ fn remote_materials(
         if effect.stopping {
             continue;
         }
-        let Some(r) = effect.asset.effect.remote_material else {
+        let Some(r) = effect.remote else {
             continue;
         };
         // The effect's own colour (RM.owner + 0x2D4) is taken as white, its default.
@@ -1484,6 +1857,16 @@ fn next_phase(effect: &VisualEffect, from: usize, stopping: bool) -> usize {
     (from..DONE).find(|&p| phases[p].is_some()).unwrap_or(DONE)
 }
 
+/// An instant visual effect (none of its holder's keeps it, and nothing holds it) lasts no time: past its impact it
+/// does not loop its duration but goes on to its cessation, as an effect whose duration is 0 ms would; inferred (the
+/// handling of an instant duration type in the manager is not read). Ended at once where it has no cessation.
+fn instant_past_impact(effect: &mut VisualEffect) {
+    if effect.phase == DURATION && effect.key.is_none() && !effect.held {
+        effect.stopping = true;
+        effect.phase = next_phase(effect, CESSATION, true);
+    }
+}
+
 /// The stop (0x0079E3E0): to the cessation, or the effect ended at once where there is none.
 fn stop(commands: &mut Commands, entity: Entity, effect: &mut VisualEffect) {
     effect.stopping = true;
@@ -1507,6 +1890,7 @@ fn end(commands: &mut Commands, entity: Entity, effect: &VisualEffect) {
         .chain([&effect.root])
         .copied()
         .chain(effect.emitters.iter().map(|e| e.mesh_entity))
+        .chain(effect.anchor)
         .chain([entity])
     {
         if let Ok(mut e) = commands.get_entity(e) {
@@ -1572,6 +1956,7 @@ fn advance_effects(
                 let (phase, stopping) = (effect.phase, effect.stopping);
                 effect.phase = next_phase(&effect, phase + 1, stopping);
                 effect.time = 0.0;
+                instant_past_impact(&mut effect);
                 if effect.phase >= DONE && effect.held && !stopping {
                     effect.phase = DURATION;
                 }
@@ -1605,6 +1990,15 @@ fn advance_effects(
                         } else {
                             // A translation key is an offset from the node's rest (core's Clip.h).
                             transform.translation = rest.translation + Vec3::new(value[0], value[1], value[2]);
+                        }
+                    }
+                }
+                tag::REMOTE_TINT | tag::REMOTE_FALLOFF | tag::REMOTE_ALPHA => {
+                    if let Some(r) = effect.remote.as_mut() {
+                        match channel.parameter {
+                            tag::REMOTE_TINT => r.tint = value,
+                            tag::REMOTE_FALLOFF => r.falloff = value[0],
+                            _ => r.alpha = value[0],
                         }
                     }
                 }
