@@ -11,8 +11,8 @@
 //!
 //! **What takes effect.** The difficulty (`GetGameDifficulty`), the subtitles, and the sound volumes and switches (mixer.rs,
 //! audio.rs). The rest ([`NOT_USED`]) show the game's values and change what they show only: nothing is done with them, and
-//! the screen says so. The window's size and mode are the command line's and the
-//! window manager's, the lists of resolutions and anti-aliasing levels are stand-ins for the device's.
+//! the screen says so. The window starts at the file's resolution as the game's does
+//! ([`Options::resolution`]; PARAGON_SIZE overrides it), windowed; a change of it or of the mode is not applied, the lists of resolutions and anti-aliasing levels are stand-ins for the device's.
 //!
 //! A change is live (the engine's options object is changed by `SetClientOptionMessage` at once) but kept only by OK: leaving
 //! the screen otherwise puts the kept values back (the Cancel button; inferred, the engine's handling of it was not read).
@@ -266,6 +266,21 @@ impl Options {
             list.sort_unstable();
         }
         list
+    }
+
+    /// The size the game makes its window's client area at start: `PlatformWin32` slot 3 (0x00416760) creates the window
+    /// through 0x00413B10 (AdjustWindowRectEx over that client rect, centred on the desktop) at the client options' +0x420
+    /// and +0x430 (`VideoOptions.ResolutionWidth`/`ResolutionHeight`, 1024 by 768 by default; DAOLib dev/GUI.md), and the
+    /// device's windowed reset (0x00865B40) keeps it at least 200 by 200. The interface's movies are laid out against it
+    /// (NoScale, 0x005111B0), so the window's size is what sets how large they look.
+    pub fn resolution(&self) -> (u32, u32) {
+        let n = |k: &str| {
+            self.text(k)
+                .and_then(|t| t.trim().parse::<u32>().ok())
+                .unwrap_or(0)
+                .max(200)
+        };
+        (n("VideoOptions.ResolutionWidth"), n("VideoOptions.ResolutionHeight"))
     }
 
     /// The configured size (the file's, else the window's).

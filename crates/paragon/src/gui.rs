@@ -2199,6 +2199,7 @@ fn drive(
                 | "store"
                 | "crafting"
                 | "abilities"
+                | "tactics"
         ) {
             if movie.book.is_none() {
                 movie.book = Some(movie.elapsed);

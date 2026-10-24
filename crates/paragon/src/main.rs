@@ -524,7 +524,9 @@ fn main() -> AppExit {
     .run()
 }
 
-/// PARAGON_SIZE="w,h", else 1280 by 800 (16:10, the game's 1920 by 1200 on this machine, smaller).
+/// PARAGON_SIZE="w,h", else the game's: DragonAge.ini's resolution (options::Options::resolution, 0x00416760). The
+/// interface is drawn unscaled against the window (NoScale), so a window of another size than the game's shows it larger
+/// or smaller than the game does.
 fn window_size() -> UVec2 {
     std::env::var("PARAGON_SIZE")
         .ok()
@@ -532,7 +534,7 @@ fn window_size() -> UVec2 {
             let v: Vec<u32> = s.split(',').filter_map(|v| v.trim().parse().ok()).collect();
             (v.len() == 2).then(|| UVec2::new(v[0], v[1]))
         })
-        .unwrap_or(UVec2::new(1280, 800))
+        .unwrap_or_else(|| options::Options::load().resolution().into())
 }
 
 fn spawn_camera(mut commands: Commands, bounds: Res<LevelBounds>) {
