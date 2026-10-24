@@ -553,8 +553,8 @@ pub(crate) fn placeable_shapes(
         // the area's scene (area +0x62C) by its slot +4, the model whose physics object (+0x1B4) holds the .phy's
         // shapes (DAOLib dev/COLLISION.md section 2). That the removal takes the physics actor out with the model
         // is inferred (#169); the fade's half second is not kept: the shapes go when the flag does.
-        let on = o.active
-            && (!is_door || crate::scripting::placeable_blocks(&install.0, o.appearance, state) == Some(true));
+        let on =
+            o.active && (!is_door || crate::scripting::placeable_blocks(&install.0, o.appearance, state) == Some(true));
         match added.get(&id).copied() {
             Some((_, was)) if was == on => continue,
             Some((prop, _)) => {
