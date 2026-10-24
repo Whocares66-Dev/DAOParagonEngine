@@ -11,8 +11,15 @@
 // fills what room is left under white. Opaque, no fog (the vertex shader's is not read).
 // In the game's gamma space, the colour written as it is (gamma.rs).
 //
+// Lava.mat's "OpaqueVolume" semantic, Lava0.vsh with Lava0Volume.psh (DAOElgaraShaders out-asm lava0volume.psh.fxo, fxc
+// /dumpbin, read 2026-10-24), is this very shader line for line (the same four reads at the same coordinates, the same
+// channels, powers, sum and noise) but for smpDecalVolume, a volume sampler read at (uv, v0.z), v0.z being the mesh's
+// TEXCOORD0.z (Lava0.vsh `mov o1.z, v1.z`). INFERRED: the diffuse the objects name (vfx_lavacom02.dds) is a flat 512x512
+// picture in the archive (ghilana: shape flat), so it is read here as a volume one slice deep, whose every z gives that
+// slice: the same 2D read. The game's own binding of a flat picture to a volume sampler is not read.
+//
 // Departures, marked: the vertex shader's work is done per pixel. Not here: the second render
-// target (oC1, the depth for depth of field), and Lava0Volume (a volume texture).
+// target (oC1, the depth for depth of field).
 
 import bevy_pbr::render::forward_io::VertexOutput;
 import bevy_pbr::render::mesh_view_bindings::globals;

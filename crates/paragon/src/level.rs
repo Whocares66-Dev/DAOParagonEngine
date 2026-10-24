@@ -752,7 +752,10 @@ impl Loader<'_> {
             Some(object) if object.pixel_shader == "waterflowing0.psh" => {
                 Vanilla::FlowingWater(self.flowing_water_material(&key, object, lighting))
             }
-            Some(object) if object.pixel_shader == "lava0.psh" => Vanilla::Lava(self.lava_material(&key, object)),
+            // Lava0Volume.psh (Lava.mat's OpaqueVolume) is Lava0.psh with its diffuse read as a volume: see dao_lava.wesl.
+            Some(object) if matches!(object.pixel_shader.as_str(), "lava0.psh" | "lava0volume.psh") => {
+                Vanilla::Lava(self.lava_material(&key, object))
+            }
             Some(object) if object.pixel_shader == "clouds.psh" => Vanilla::Clouds(self.clouds_material(&key, object)),
             Some(object)
                 if object.pixel_shader == "distortiongeom.psh" && object.vertex_shader == "distortiongeom.vsh" =>
