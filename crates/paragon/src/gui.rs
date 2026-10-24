@@ -180,7 +180,12 @@ impl Plugin for GuiPlugin {
                     crate::gui_popup::show,
                     crate::gui_store::open,
                     crate::gui_chanters::open,
-                    (crate::gui_crafting::open, crate::gui_upgrade::open).chain(),
+                    (
+                        crate::gui_crafting::open,
+                        crate::gui_upgrade::open,
+                        crate::gui_fademap::open,
+                    )
+                        .chain(),
                     crate::gui_party::open,
                     crate::gui_party::keys,
                     crate::gui_party::hold,
@@ -428,6 +433,7 @@ fn screen_open(name: &str, tree: &Tree) -> bool {
         "abilities" => tree.front_end == 2 && tree.abilities_up(),
         "itemexamine" => tree.front_end == 2 && tree.up(Screen::ItemExamine),
         "itemupgrade" => tree.front_end == 2 && tree.up(Screen::ItemUpgrade),
+        "fademap" => tree.front_end == 2 && tree.up(Screen::FadeMap),
         // Pushed over the start menu by the pregame mode's enter or the menu's Credits (gui_credits.rs).
         "credits" => tree.front_end == 0 && tree.up(Screen::Credits),
         // GameModeDead's scene, up while the mode lasts.
@@ -533,6 +539,7 @@ fn scenes_up(tree: &Tree) -> Vec<(i32, bool)> {
         Screen::Skills | Screen::SpellsTalents => crate::gui_abilities::scene_id(s),
         Screen::ItemExamine => crate::gui_examine::SCENE,
         Screen::ItemUpgrade => crate::gui_upgrade::SCENE,
+        Screen::FadeMap => crate::gui_fademap::SCENE,
     };
     let mut up: Vec<(i32, bool)> = std::iter::once(tree.screen)
         .chain(tree.pushed.iter().copied())
@@ -1780,6 +1787,7 @@ fn screen_of(movie: &str) -> Screen {
         Screen::Skills,
         Screen::ItemExamine,
         Screen::ItemUpgrade,
+        Screen::FadeMap,
     ]
     .into_iter()
     .find(|s| s.movie() == movie)

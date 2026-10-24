@@ -55,6 +55,8 @@ mod gui_death;
 #[cfg(feature = "gui")]
 mod gui_examine;
 #[cfg(feature = "gui")]
+mod gui_fademap;
+#[cfg(feature = "gui")]
 mod gui_journal;
 #[cfg(feature = "gui")]
 mod gui_map;
@@ -496,6 +498,7 @@ fn main() -> AppExit {
                     "tactics",
                     "crafting",
                     "itemupgrade",
+                    "fademap",
                     "abilities",
                     "itemexamine",
                     "popuplayer",

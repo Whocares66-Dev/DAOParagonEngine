@@ -82,6 +82,8 @@ pub enum Screen {
     ItemExamine,
     /// The item upgrade (scene 0x25, the runes), which OpenItemUpgradeGUI opens (gui_upgrade.rs).
     ItemUpgrade,
+    /// The Fade map (scene 0x1F), which OpenFadeMap opens (gui_fademap.rs).
+    FadeMap,
 }
 
 impl Screen {
@@ -108,6 +110,7 @@ impl Screen {
             "SpellsTalents" => Self::SpellsTalents,
             "ItemExamine" => Self::ItemExamine,
             "ItemUpgrade" => Self::ItemUpgrade,
+            "FadeMap" => Self::FadeMap,
             _ => return None,
         })
     }
@@ -135,6 +138,7 @@ impl Screen {
             Self::Skills | Self::SpellsTalents => "abilities",
             Self::ItemExamine => "itemexamine",
             Self::ItemUpgrade => "itemupgrade",
+            Self::FadeMap => "fademap",
         }
     }
 
@@ -160,6 +164,7 @@ impl Screen {
             Self::Skills | Self::SpellsTalents => "AbilityScene",
             Self::ItemExamine => "ItemExamine",
             Self::ItemUpgrade => "ItemUpgrade",
+            Self::FadeMap => "FadeMap",
         }
     }
 
@@ -533,6 +538,8 @@ pub struct Tree {
     pub crafting: Option<crate::gui_crafting::CraftingView>,
     /// The item upgrade's backpack and other weapon sets while it is up (gui_upgrade.rs).
     pub upgrade: Option<crate::gui_upgrade::UpgradeView>,
+    /// The Fade map's pins while it is up (gui_fademap.rs).
+    pub fademap: Option<crate::gui_fademap::FadeMapView>,
     /// The death screen's hint (`GUIDeath.DeathHint`) and the party's CapturedOnDeath.
     pub death_hint: String,
     pub captured: bool,
@@ -787,6 +794,10 @@ impl Tree {
         }
         // The item upgrade's backpack, other weapon sets and the items' rune slots (gui_upgrade.rs).
         if let Some(v) = crate::gui_upgrade::get(self, path) {
+            return v;
+        }
+        // The Fade map's pins (gui_fademap.rs).
+        if let Some(v) = crate::gui_fademap::get(self, path) {
             return v;
         }
         // The creature the level-up works on, as `CharGenCreature`.
@@ -1432,6 +1443,9 @@ impl Tree {
             return n;
         }
         if let Some(n) = crate::gui_upgrade::count(self, path) {
+            return n;
+        }
+        if let Some(n) = crate::gui_fademap::count(self, path) {
             return n;
         }
         if let Some(n) = crate::gui_appearance::count(&self.appearance, path) {
