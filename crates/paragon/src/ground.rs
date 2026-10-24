@@ -545,7 +545,16 @@ pub(crate) fn placeable_shapes(
         let is_door = *doors.entry(o.appearance).or_insert_with(|| {
             (0..8).any(|s| crate::scripting::placeable_blocks(&install.0, o.appearance, s) == Some(true))
         });
-        let on = !is_door || crate::scripting::placeable_blocks(&install.0, o.appearance, state) == Some(true);
+        // An inactive placeable has no shapes in the scene (#242: Ostagar's closed tower gate, made inactive by the
+        // beacon plot, barred the open gate's doorway). SetActive (0x0074F200 -> 0x00698CD0) calls slot +0x13C
+        // (0x0069A950): off, it takes the object out at once outside explore and combat, else after its 0.5 s fade
+        // (0x00695A90), through slot +0x108 (0x00696F50: slot +0x8C, 0x006978C0, on the model at +0x70, and +0x154's
+        // slot +8); on, slot +0x104 (CCPlaceable 0x0074F7A0 over 0x00696F00) puts the model (+0x70 slot +0x60) into
+        // the area's scene (area +0x62C) by its slot +4, the model whose physics object (+0x1B4) holds the .phy's
+        // shapes (DAOLib dev/COLLISION.md section 2). That the removal takes the physics actor out with the model
+        // is inferred (#169); the fade's half second is not kept: the shapes go when the flag does.
+        let on = o.active
+            && (!is_door || crate::scripting::placeable_blocks(&install.0, o.appearance, state) == Some(true));
         match added.get(&id).copied() {
             Some((_, was)) if was == on => continue,
             Some((prop, _)) => {
