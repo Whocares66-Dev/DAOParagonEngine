@@ -180,7 +180,7 @@ impl Plugin for GuiPlugin {
                     crate::gui_popup::show,
                     crate::gui_store::open,
                     crate::gui_chanters::open,
-                    crate::gui_crafting::open,
+                    (crate::gui_crafting::open, crate::gui_upgrade::open).chain(),
                     crate::gui_party::open,
                     crate::gui_party::keys,
                     crate::gui_party::hold,
@@ -427,6 +427,7 @@ fn screen_open(name: &str, tree: &Tree) -> bool {
         "crafting" => tree.front_end == 2 && tree.screen == Screen::Crafting,
         "abilities" => tree.front_end == 2 && tree.abilities_up(),
         "itemexamine" => tree.front_end == 2 && tree.up(Screen::ItemExamine),
+        "itemupgrade" => tree.front_end == 2 && tree.up(Screen::ItemUpgrade),
         // Pushed over the start menu by the pregame mode's enter or the menu's Credits (gui_credits.rs).
         "credits" => tree.front_end == 0 && tree.up(Screen::Credits),
         // GameModeDead's scene, up while the mode lasts.
@@ -531,6 +532,7 @@ fn scenes_up(tree: &Tree) -> Vec<(i32, bool)> {
         Screen::LevelUp => 46,
         Screen::Skills | Screen::SpellsTalents => crate::gui_abilities::scene_id(s),
         Screen::ItemExamine => crate::gui_examine::SCENE,
+        Screen::ItemUpgrade => crate::gui_upgrade::SCENE,
     };
     let mut up: Vec<(i32, bool)> = std::iter::once(tree.screen)
         .chain(tree.pushed.iter().copied())
@@ -905,6 +907,28 @@ fn refresh_tree(
                 .collect(),
         }
     });
+    // The item upgrade's lists (gui_upgrade.rs): the backpack in its own order, and each member's items of the weapon set it
+    // is not using, with it.
+    tree.upgrade = tree.up(Screen::ItemUpgrade).then(|| {
+        let backpack = w
+            .backpack(w.party())
+            .iter()
+            .filter_map(|&i| item_view(w, &install.0, &talks, &mut item_names, i))
+            .collect();
+        let mut inactive = Vec::new();
+        for id in paragon_script::members_in_order(w) {
+            let Some(o) = w.get(id) else { continue };
+            let active = o.state.get("weapon_set").copied().unwrap_or(0);
+            for (&(set, _), &item) in &o.weapon_sets {
+                if set != active
+                    && let Some(v) = item_view(w, &install.0, &talks, &mut item_names, item)
+                {
+                    inactive.push((v, id));
+                }
+            }
+        }
+        crate::gui_upgrade::UpgradeView { backpack, inactive }
+    });
     tree.money = w
         .get(w.party())
         .and_then(|p| p.state.get("money").copied())
@@ -1250,6 +1274,12 @@ fn item_view(
         plot: data.plot,
         store_flag: o.state.get(crate::store::TRADE).copied().unwrap_or(0),
         infinite: data.props.infinite,
+        rune_mask: base("RuneSlots").and_then(|c| c.number()).map_or(0, |n| n as i32),
+        runes: data
+            .runes
+            .iter()
+            .map(|&r| item_view(w, install, talks, cache, r))
+            .collect(),
     })
 }
 
@@ -1596,6 +1626,7 @@ impl Host for Hook {
                 info!("gui {}: SendMessage {args}", self.movie);
                 crate::gui_chanters::accepted_now(&mut self.tree.lock().unwrap(), args);
                 crate::gui_crafting::crafted_now(&mut self.tree.lock().unwrap(), args);
+                crate::gui_upgrade::changed_now(&mut self.tree.lock().unwrap(), args);
                 // The tactics screen's own messages, taken as they are sent: the movie reads the rows straight after.
                 self.tactics.make(&self.install);
                 if crate::gui_tactics::hook_message(
@@ -1748,6 +1779,7 @@ fn screen_of(movie: &str) -> Screen {
         Screen::Credits,
         Screen::Skills,
         Screen::ItemExamine,
+        Screen::ItemUpgrade,
     ]
     .into_iter()
     .find(|s| s.movie() == movie)
@@ -3429,6 +3461,9 @@ fn actions(
             continue;
         }
         if crate::gui_crafting::message(&message, &tree, &mut world, &install.0, &mut cache, &talks) {
+            continue;
+        }
+        if crate::gui_upgrade::message(&message, &tree, &mut world, &install.0, &mut cache, &talks) {
             continue;
         }
         if crate::gui_death::message(&message, &mut world) {

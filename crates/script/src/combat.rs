@@ -2150,6 +2150,7 @@ pub(crate) mod tests {
             applied: Vec::new(),
             pending_effects: Vec::new(),
             props: Default::default(),
+            runes: Vec::new(),
         });
         world.get_mut(holder).unwrap().inventory.push(id);
         id

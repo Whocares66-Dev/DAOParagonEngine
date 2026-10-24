@@ -43,6 +43,7 @@ mod perception;
 mod placement;
 mod plots;
 mod properties;
+pub mod runes;
 pub mod screens;
 pub mod store;
 mod strings;

@@ -1369,6 +1369,7 @@ mod item_tests {
             applied: Vec::new(),
             pending_effects: Vec::new(),
             props: Default::default(),
+            runes: Vec::new(),
         });
         world.get_mut(hero).unwrap().inventory.push(item);
         (world, hero, item)

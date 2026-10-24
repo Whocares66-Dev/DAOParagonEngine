@@ -80,6 +80,8 @@ mod gui_tactics;
 mod gui_tree;
 #[cfg(feature = "gui")]
 mod gui_tutorials;
+#[cfg(feature = "gui")]
+mod gui_upgrade;
 mod hud;
 mod interact;
 mod irradiance;
@@ -493,6 +495,7 @@ fn main() -> AppExit {
                     "chanters",
                     "tactics",
                     "crafting",
+                    "itemupgrade",
                     "abilities",
                     "itemexamine",
                     "popuplayer",

@@ -11,12 +11,13 @@
 //!   it. IPType 3 (restrictions) and 4 (flags) make no effect. C.
 //! - Unequip (0x006C19F0 calls 0x00757B90 at 0x006C1A3E): the effects the item created, duration type 4, come off
 //!   the wearer. The filter, 0x00757B90 (read 2026-10-22): an effect query for creator (effect+0x40) = the item and
-//!   duration type (effect+0x28) = 4, recursing for each rune in +0x4BC (runes are not kept here). C.
+//!   duration type (effect+0x28) = 4, recursing for each rune in +0x4BC (the runes: runes.rs). C.
 //! - `AddItemProperty` (303, 0x00665290) does nothing for an id or power not above 0; an id the item has keeps its old
 //!   power; on a worn item the new property is applied at once (0x006AC9A0, 0x00759190). `RemoveItemProperty` (304,
 //!   0x00665370) takes a worn item's effect off by its stored id (0x00757CF0). `GetItemPropertyPower` (784) sums the
 //!   powers of the entries with the id; `GetItemProperties` (316, 0x00674260) lists the ids, without duplicates, no
-//!   powers. Runes (+0x4BC) are not kept here. C.
+//!   powers. Their bIncludeSubItems does not add the runes' yet (runes.rs keeps them), nor do the on-hit events
+//!   recurse over the runes (0x00758180 does). C.
 //! - On hit: the engine only raises EVENT_TYPE_ITEM_ONHIT (65) per landed blow and per IPType-2 property (0x00757FC0,
 //!   queued by 0x00758180 from the impact 0x006A6080 and, for a shot, the projectile's 0x007E87C0): addressed to the item
 //!   (receiver and sender), int 0 the id, int 1 the power, object 0 the creator, object 1 the item. rules_core.nss:241-283
@@ -136,6 +137,21 @@ impl Functions<'_> {
         for at in 0..self.item_properties(item).len() {
             self.apply_item_property(wearer, item, at);
         }
+        // 0x00759A40 does the runes' too (ITEMS.md), each rune the creator of its own (runes.rs).
+        for rune in self.runes_of(item) {
+            self.apply_item_properties(wearer, rune);
+        }
+    }
+
+    /// The runes attached to an item (+0x4BC), the empty slots left out.
+    fn runes_of(&self, item: u32) -> Vec<u32> {
+        self.item(item).map_or(Vec::new(), |i| {
+            i.runes
+                .iter()
+                .copied()
+                .filter(|r| *r != crate::value::OBJECT_INVALID && *r != item)
+                .collect()
+        })
     }
 
     /// An item taken off: the effects it created on the wearer (duration type 4), taken off again (0x00757B90).
@@ -152,6 +168,12 @@ impl Functions<'_> {
         });
         for id in ids {
             self.remove_effect(wearer, id);
+        }
+        // 0x00757B90 recurses for each rune in +0x4BC that resolves to an item (ITEMS.md).
+        for rune in self.runes_of(item) {
+            if self.item(rune).is_some() {
+                self.unapply_item_properties(wearer, rune);
+            }
         }
     }
 
@@ -237,7 +259,7 @@ impl Functions<'_> {
             }
             784 => {
                 let id = m.pop_int()?;
-                m.pop_int()?; // bIncludeSubItems: no runes are kept
+                m.pop_int()?; // bIncludeSubItems: the runes' not added yet
                 let power = self.item_property_power(item, id);
                 m.push(Value::Int(power));
             }

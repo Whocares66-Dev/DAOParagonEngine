@@ -144,6 +144,9 @@ pub struct ItemData {
     pub pending_effects: Vec<crate::effects::EffectData>,
     /// What a save keeps of the item beyond its template: kept as saved, not yet interpreted (issue #20).
     pub props: ItemProps,
+    /// Its rune slots (the exe's +0x4BC, `RuneSlots` to the interface): each the id of the rune attached there, or
+    /// OBJECT_INVALID for an empty one (the exe's -1); sized by the material's setter (runes.rs).
+    pub runes: Vec<u32>,
 }
 
 /// An item's saved properties (ItemProperties, their powers and effect ids, sub-items, the crafting recipe, infinite):
@@ -193,6 +196,7 @@ impl ItemData {
                 powers: properties.iter().map(|p| p.1).collect(),
                 ..ItemProps::default()
             },
+            runes: Vec::new(),
         }
     }
 }
@@ -704,6 +708,9 @@ impl Functions<'_> {
         o.item = Some(ItemData::of(&t));
         o.script = t.script;
         o.locals = t.locals;
+        // The template load sets the material through SetItemMaterialType (0x007572D0 calls 0x00756540 at 0x00757558),
+        // which sizes the rune slots.
+        self.fit_runes(id);
         Some(id)
     }
 
@@ -1460,6 +1467,8 @@ impl Functions<'_> {
             // (`0x007480D0`, unread: any worn item is taken as one).
             self.appearance_changed(owner);
         }
+        // 0x00756540 step 5: the rune slots sized to the new count (runes.rs).
+        self.fit_runes(item);
     }
 
     pub(crate) fn item_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
@@ -2066,10 +2075,15 @@ pub fn restore_item(f: &mut Functions<'_>, owner: u32, saved: &SavedItem, holdin
         locals.objects.insert(k.clone(), *v);
     }
     let (base, material) = (data.base_item, data.material);
+    // The runes are the slots' now (runes.rs), written back from them.
+    let runes = std::mem::take(&mut data.props.subitems);
     let o = f.world.get_mut(id)?;
     o.item = Some(data);
     o.script = t.script;
     o.locals = locals;
+    // The save's MaterialType goes through SetItemMaterialType (0x00758340), which sizes the slots, then its runes.
+    f.fit_runes(id);
+    f.restore_runes(id, &runes);
     match holding {
         Holding::Pack => f.put_in(owner, id),
         Holding::Slot { slot, set } => {
@@ -3694,5 +3708,57 @@ mod tests {
         w.get_mut(c).unwrap().state.insert("weapon_style", 0);
         call(&mut w, &data, c, 172, &[O(spare), I(3)]);
         assert_eq!(style(&mut w), 0);
+    }
+
+    #[test]
+    fn a_rune_goes_into_an_empty_slot_and_back_to_the_party() {
+        let mut data = Tables::new();
+        // A steel longsword: bitm_base's RuneCount 0, materialrules' 2 at its material (60 -> 2).
+        data.ints.insert((BITM_BASE, "runecount".into(), 2), 0);
+        data.ints.insert((MATERIAL_RULES, "runecount".into(), 2), 2);
+        // A material materialtypes does not list reads row 0, given one slot here.
+        data.ints.insert((MATERIAL_RULES, "runecount".into(), 0), 1);
+        let mut w = World::default();
+        let hero = w.hero();
+        let party = w.party();
+        let sword = w.add(ObjectType::Item, "sword", "sword", OBJECT_INVALID, [0.0; 3]);
+        let rune = w.add(ObjectType::Item, "rune", "rune", OBJECT_INVALID, [0.0; 3]);
+        for (id, base, material) in [(sword, 2, 60), (rune, 102, 0)] {
+            w.get_mut(id).unwrap().item = Some(ItemData::of(&ItemTemplate {
+                base_item: base,
+                material,
+                ..ItemTemplate::default()
+            }));
+        }
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&data);
+        // Without ITEM_RUNE_ENABLED, no slot.
+        f.fit_runes(sword);
+        assert!(f.item(sword).unwrap().runes.is_empty());
+        f.world
+            .get_mut(sword)
+            .unwrap()
+            .locals
+            .ints
+            .insert(crate::runes::RUNE_ENABLED.into(), 1);
+        f.fit_runes(sword);
+        assert_eq!(f.item(sword).unwrap().runes, [OBJECT_INVALID; 2]);
+        f.put_in(hero, rune);
+        assert!(f.world.backpack(party).contains(&rune));
+        assert!(crate::runes::attach_rune(&mut f, sword, rune, 1));
+        assert_eq!(f.item(sword).unwrap().runes, [OBJECT_INVALID, rune]);
+        assert!(!f.world.backpack(party).contains(&rune));
+        // A filled slot, or one past the count, takes none.
+        assert!(!crate::runes::attach_rune(&mut f, sword, rune, 1));
+        assert!(!crate::runes::attach_rune(&mut f, sword, rune, 2));
+        assert!(!crate::runes::detach_rune(&mut f, sword, 0));
+        assert!(crate::runes::detach_rune(&mut f, sword, 1));
+        assert_eq!(f.item(sword).unwrap().runes, [OBJECT_INVALID; 2]);
+        assert!(f.world.backpack(party).contains(&rune));
+        // A material with fewer slots destroys the runes past them.
+        assert!(crate::runes::attach_rune(&mut f, sword, rune, 1));
+        f.set_material(sword, 61);
+        assert_eq!(f.item(sword).unwrap().runes, [OBJECT_INVALID]);
+        assert!(f.world.get(rune).is_none());
     }
 }

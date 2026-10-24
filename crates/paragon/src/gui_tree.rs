@@ -80,6 +80,8 @@ pub enum Screen {
     /// The item examined (scene 0x3A, layer 4, modal), pushed over the inventory, the store or the item upgrade by their
     /// radial menu's Inspect (gui_examine.rs).
     ItemExamine,
+    /// The item upgrade (scene 0x25, the runes), which OpenItemUpgradeGUI opens (gui_upgrade.rs).
+    ItemUpgrade,
 }
 
 impl Screen {
@@ -105,6 +107,7 @@ impl Screen {
             "Skills" => Self::Skills,
             "SpellsTalents" => Self::SpellsTalents,
             "ItemExamine" => Self::ItemExamine,
+            "ItemUpgrade" => Self::ItemUpgrade,
             _ => return None,
         })
     }
@@ -131,6 +134,7 @@ impl Screen {
             // GUISkills' and GUISpellsTalents' show (0x0072FBB0, 0x0072FF10) give the scene the file `abilities` there.
             Self::Skills | Self::SpellsTalents => "abilities",
             Self::ItemExamine => "itemexamine",
+            Self::ItemUpgrade => "itemupgrade",
         }
     }
 
@@ -155,6 +159,7 @@ impl Screen {
             Self::Credits => "Credits",
             Self::Skills | Self::SpellsTalents => "AbilityScene",
             Self::ItemExamine => "ItemExamine",
+            Self::ItemUpgrade => "ItemUpgrade",
         }
     }
 
@@ -239,6 +244,10 @@ pub struct ItemView {
     pub store_flag: i32,
     /// A store holds it in infinite supply.
     pub infinite: bool,
+    /// bitm_base's RuneSlots of its base item (item +0x4D8, `RuneSlotMask`): the equipment slots a rune fits.
+    pub rune_mask: i32,
+    /// Its rune slots (item +0x4BC, `RuneSlots`), each the rune in it or none.
+    pub runes: Vec<Option<ItemView>>,
 }
 
 /// An ability listed for the level-up screen: its place in the list and what the screen reads of its abi_base row.
@@ -522,6 +531,8 @@ pub struct Tree {
     pub chanters: Option<paragon_script::ChanterBoard>,
     /// The crafting screen's `GUICrafting` while it is up (gui_crafting.rs).
     pub crafting: Option<crate::gui_crafting::CraftingView>,
+    /// The item upgrade's backpack and other weapon sets while it is up (gui_upgrade.rs).
+    pub upgrade: Option<crate::gui_upgrade::UpgradeView>,
     /// The death screen's hint (`GUIDeath.DeathHint`) and the party's CapturedOnDeath.
     pub death_hint: String,
     pub captured: bool,
@@ -686,7 +697,7 @@ fn number(n: f32) -> String {
 
 impl ItemView {
     /// A path below the item's token.
-    fn field(&self, rest: &[&str]) -> Option<String> {
+    pub(crate) fn field(&self, rest: &[&str]) -> Option<String> {
         let flag = |b: bool| Some(u8::from(b).to_string());
         match rest {
             ["ID"] => Some(self.id.to_string()),
@@ -707,9 +718,18 @@ impl ItemView {
             ["Irremovable"] => flag(self.irremovable),
             ["StoreFlag"] => Some(self.store_flag.to_string()),
             ["InfiniteStock"] => flag(self.infinite),
-            ["RuneSlotMask"] | ["RecipeID"] => Some("0".into()),
+            ["RuneSlotMask"] => Some(self.rune_mask.to_string()),
+            ["RecipeID"] => Some("0".into()),
             ["NewlyAcquired"] | ["Indestructible"] | ["DefaultAmmo"] => Some("0".into()),
-            ["Properties"] | ["RuneSlots"] => Some("0".into()),
+            ["Properties"] => Some("0".into()),
+            ["RuneSlots"] => Some(self.runes.len().to_string()),
+            // A slot: the rune's id, nothing for an empty one (the movie reads it as null).
+            ["RuneSlots", k] => self
+                .runes
+                .get(k.parse::<usize>().ok()?)?
+                .as_ref()
+                .map(|r| r.id.to_string()),
+            ["RuneSlots", k, rest @ ..] => self.runes.get(k.parse::<usize>().ok()?)?.as_ref()?.field(rest),
             _ => None,
         }
     }
@@ -764,6 +784,10 @@ impl Tree {
         // selected (gui_abilities.rs).
         if let Some(v) = crate::gui_abilities::get(self, path) {
             return Some(v);
+        }
+        // The item upgrade's backpack, other weapon sets and the items' rune slots (gui_upgrade.rs).
+        if let Some(v) = crate::gui_upgrade::get(self, path) {
+            return v;
         }
         // The creature the level-up works on, as `CharGenCreature`.
         if self.screen == Screen::LevelUp
@@ -1405,6 +1429,9 @@ impl Tree {
             return n;
         }
         if let Some(n) = crate::gui_crafting::count(self.crafting.as_ref(), path) {
+            return n;
+        }
+        if let Some(n) = crate::gui_upgrade::count(self, path) {
             return n;
         }
         if let Some(n) = crate::gui_appearance::count(&self.appearance, path) {

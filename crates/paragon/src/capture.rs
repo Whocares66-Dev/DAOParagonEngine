@@ -168,7 +168,16 @@ fn item_of(world: &World, id: u32, position: [f32; 3]) -> Option<SavedItem> {
         properties: i.props.properties.clone(),
         powers: i.props.powers.clone(),
         property_effects: i.props.property_effects.clone(),
-        subitems: i.props.subitems.clone(),
+        // ItemSubitemsResRefs from the rune slots (the writer 0x00754020: none where every slot is empty, else each slot's
+        // rune's template, empty for an empty one or a rune gone).
+        subitems: if i.runes.iter().all(|r| *r == paragon_script::OBJECT_INVALID) {
+            Vec::new()
+        } else {
+            i.runes
+                .iter()
+                .map(|r| world.get(*r).map_or(String::new(), |o| o.resref.clone()))
+                .collect()
+        },
         crafting_recipe: i.props.crafting_recipe,
         droppable: i.droppable,
         damaged: i.damaged,
