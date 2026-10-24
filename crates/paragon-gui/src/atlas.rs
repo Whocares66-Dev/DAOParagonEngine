@@ -17,7 +17,8 @@ struct Entry {
 /// Every picture of the install's atlases, cut out on demand.
 pub struct Atlases {
     index: Arc<Index>,
-    entries: HashMap<String, Entry>,
+    /// Shared by the copies [`Atlases::fresh`] makes: the atlases' lists are read once.
+    entries: Arc<HashMap<String, Entry>>,
     decoded: HashMap<String, Option<Image>>,
     /// Pictures the host makes while it runs (the portraits), by name: found before any file.
     registered: Option<Arc<std::sync::Mutex<HashMap<String, Image>>>>,
@@ -76,7 +77,18 @@ impl Atlases {
         }
         Self {
             index,
-            entries,
+            entries: Arc::new(entries),
+            decoded: HashMap::new(),
+            registered: None,
+        }
+    }
+
+    /// Another over the same lists, read once (issue #93: every movie opened read them all again), with no atlas decoded
+    /// and no pictures registered.
+    pub fn fresh(&self) -> Self {
+        Self {
+            index: self.index.clone(),
+            entries: self.entries.clone(),
             decoded: HashMap::new(),
             registered: None,
         }

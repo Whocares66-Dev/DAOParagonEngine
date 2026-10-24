@@ -121,10 +121,70 @@ pub(crate) struct SharedTree(pub(crate) Arc<Mutex<Tree>>);
 
 pub struct GuiPlugin(pub Vec<String>);
 
+/// A movie made plain SWF, or why it could not be.
+type Converted = Result<Arc<Vec<u8>>, String>;
+
+/// Each movie made plain SWF once a run (issue #93: every open converted it again, about 0.15 s a movie and 6 s for the
+/// crafting screen's, #216, on the main thread), by its file name. The conversion is a function of the install's files
+/// alone (the movie and the atlases' pictures its tags name), so the copy is the same as a conversion at the open.
+static CONVERTED: std::sync::LazyLock<Mutex<std::collections::HashMap<String, Arc<std::sync::OnceLock<Converted>>>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// The atlases' lists, read once a run.
+static ATLASES: std::sync::OnceLock<Atlases> = std::sync::OnceLock::new();
+
+fn atlases(index: &Arc<daolib_sys::Index>) -> &'static Atlases {
+    ATLASES.get_or_init(|| Atlases::new(index.clone()))
+}
+
+/// The movie `file` (`quickbar.gfx`) as plain SWF, converted the first time it is asked for; a second asker while it is
+/// being converted waits for that conversion.
+fn converted(index: &Arc<daolib_sys::Index>, file: &str) -> Converted {
+    let cell = CONVERTED
+        .lock()
+        .unwrap()
+        .entry(file.to_ascii_lowercase())
+        .or_default()
+        .clone();
+    cell.get_or_init(|| {
+        let _phase = daolib_sys::profile::phase("gui to_swf");
+        let mut at = atlases(index).fresh();
+        let bytes = index.read(file).map_err(|e| e.to_string())?;
+        let (swf, report) = gfx::to_swf(&bytes, &mut |n| at.image(n))?;
+        info!(
+            "gui: {file}: {} tags, {}/{} pictures from the atlases, {} missing",
+            report.tags,
+            report.resolved,
+            report.external,
+            report.missing.len()
+        );
+        Ok(Arc::new(swf))
+    })
+    .clone()
+}
+
+/// The movies played converted ahead, in their order, on a thread of their own while the first area loads, so that the
+/// first frames and the screens' first opens find them made.
+fn convert_ahead(index: Arc<daolib_sys::Index>, movies: Vec<String>) {
+    let spawned = std::thread::Builder::new()
+        .name("gui movies converted ahead".into())
+        .spawn(move || {
+            for movie in movies {
+                let _ = daolib_sys::profile::on_pool(|| converted(&index, &format!("{movie}.gfx")));
+            }
+        });
+    if let Err(e) = spawned {
+        warn!("gui: the movies are converted as they open: {e}");
+    }
+}
+
 impl Plugin for GuiPlugin {
     fn build(&self, app: &mut App) {
         let shared = Shared::default();
         shared.0.frames.lock().unwrap().resize(self.0.len(), None);
+        if let Some(install) = app.world().get_resource::<crate::level::Install>() {
+            convert_ahead(install.0.clone(), self.0.clone());
+        }
         app.init_non_send::<Movies>()
             .insert_resource(shared.clone())
             .insert_resource(MovieNames(self.0.clone()))
@@ -2006,18 +2066,9 @@ fn drive(
             let file = format!("{}.gfx", movie.name.trim_end_matches(".gfx"));
             let mut movie_size = size;
             let result = (|| {
-                let mut at = Atlases::new(index.clone()).with_registered(registered.0.clone());
-                let bytes = index.read(&file).map_err(|e| e.to_string())?;
-                let (swf, report) = gfx::to_swf(&bytes, &mut |n| at.image(n))?;
-                info!(
-                    "gui: {file}: {} tags, {}/{} pictures from the atlases, {} missing",
-                    report.tags,
-                    report.resolved,
-                    report.external,
-                    report.missing.len()
-                );
+                let swf = converted(&index, &file)?;
                 // What a movie loads: other movies (the fonts), and pictures by `img://`.
-                let pictures = RefCell::new(at);
+                let pictures = RefCell::new(atlases(&index).fresh().with_registered(registered.0.clone()));
                 let install = index.clone();
                 let files = Box::new(move |url: &str| {
                     let rest = url.strip_prefix("img://").or_else(|| url.strip_prefix("imgps://"));
@@ -2038,11 +2089,10 @@ fn drive(
                             .map(|p| p.png());
                     }
                     let file = url.rsplit('/').next().unwrap_or("");
-                    let bytes = install.read(&file.replace(".swf", ".gfx")).ok()?;
                     // A movie loaded into a movie (the fonts', the book under the inventory's pages): its pictures resolved too.
-                    gfx::to_swf(&bytes, &mut |n| pictures.borrow_mut().image(n))
+                    converted(&install, &file.replace(".swf", ".gfx"))
                         .ok()
-                        .map(|(s, _)| s)
+                        .map(|s| s.as_ref().clone())
                 });
                 let hook = Hook {
                     tactics: Default::default(),
@@ -2057,12 +2107,13 @@ fn drive(
                 };
                 // As the engine makes a view (lib-agent-2): the view is the window's, NoScale, centred; the movie is told its
                 // authored size (`_root.OriginalStageWidth`, from its header); the layouts are made against the window.
-                let own = gfx::stage_size(&bytes).unwrap_or((1024, 768));
+                let own = gfx::stage_size(&swf).unwrap_or((1024, 768));
                 movie_size = own;
                 let init = [
                     ("_root.OriginalStageWidth".to_owned(), InitValue::Int(own.0 as i32)),
                     ("_root.OriginalStageHeight".to_owned(), InitValue::Int(own.1 as i32)),
                 ];
+                let _device_phase = daolib_sys::profile::phase("gui Gui::on_device");
                 let mut gui = Gui::on_device(
                     device,
                     &swf,

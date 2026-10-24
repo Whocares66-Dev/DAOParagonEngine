@@ -39,3 +39,7 @@ opt-level = 1
 # small crate so that the rest stays quick to build.
 [profile.dev.package.paragon-convert]
 opt-level = 3
+
+# The interface's movies made plain SWF (their pictures cut, premultiplied and packed) on every first open (issue #93).
+[profile.dev.package.paragon-gui]
+opt-level = 3
