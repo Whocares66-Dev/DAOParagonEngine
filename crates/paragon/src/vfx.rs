@@ -20,10 +20,10 @@
 //!   does: in world space (the level's, Z up), each frame one step, a quad a particle, built on
 //!   the CPU and drawn with VFX.mat's family (material.rs's [`DaoVfx`]).
 //!
-//! Not yet: ribbons (LinkParticlesTogether), mesh particles, the spawn volumes' cylinder, box and
-//! mesh (read: the sphere's), targets, the effects' lights (two of radius 2 on the wisp), the
-//! row's sounds, the presimulation, an effect's size models (ModelName1 to 3), and the distortion,
-//! volume texture and soft (_DBA depth) families.
+//! Not yet: the emitters' targets (MMHEmitterTargetName: 278 emitters of the install's effects; how a
+//! particle is drawn to its target is not read), mesh particles (20 emitters), the row's sounds, an
+//! effect's size models (ModelName1 to 3), and the soft (_DBA depth) family. Ribbons, the spawn
+//! volumes, the effects' lights, the presimulation and the distortion family are in (below).
 
 use crate::level::{Install, LevelRoot, MaterialDefinitions};
 use crate::material::{
