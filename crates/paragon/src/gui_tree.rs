@@ -220,6 +220,10 @@ pub struct ConversationView {
     pub has_voice: bool,
     /// The line's voice has played out (`Conversation.OnNPCLineFinished` is the movie's to be told).
     pub voice_over: bool,
+    /// A slideshow's: the line's picture (`Conversation.Picture`, a texture's name), empty for none; and whether the
+    /// conversation is one, its scene the Slideshow (0x30) in place of the Conversation.
+    pub picture: String,
+    pub slideshow: bool,
 }
 
 /// An item as the inventory movie reads it (`<token>.ID`, `.Name`, `.Icon`, ...).
@@ -1195,6 +1199,7 @@ impl Tree {
                 let c = self.conversation.as_ref();
                 match rest {
                     ["NPCLine"] => Some(c.map_or_else(String::new, |c| c.line.clone())),
+                    ["Picture"] => Some(c.map_or_else(String::new, |c| c.picture.clone())),
                     // The container's notice: its string form (changes with what it holds).
                     ["Responses"] => Some(c.map_or_else(String::new, |c| {
                         c.responses

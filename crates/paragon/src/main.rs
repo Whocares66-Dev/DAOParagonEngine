@@ -478,6 +478,7 @@ fn main() -> AppExit {
                     "navbar",
                     "notifications",
                     "conversation",
+                    "slideshow",
                     "inventory",
                     "characterrecord",
                     "levelup",

@@ -191,6 +191,16 @@ impl Dialogue {
         self.0.is_some()
     }
 
+    /// The slideshow's picture for the line shown (`Conversation.Picture`): its line's texture, empty for none (the movie
+    /// keeps the one before).
+    #[cfg(feature = "gui")]
+    pub fn picture(&self) -> String {
+        self.0
+            .as_ref()
+            .and_then(|p| p.slides.get(p.line as usize).cloned())
+            .unwrap_or_default()
+    }
+
     /// The object speaking the line shown, as resolved (an inactive speaker's line is the owner's).
     pub fn speaker(&self, world: &ScriptWorld) -> Option<u32> {
         let playing = self.0.as_ref()?;
@@ -232,6 +242,12 @@ impl Dialogue {
             ready: offered,
             has_voice: playing.voice_until.is_some(),
             voice_over: playing.voice_until.is_some_and(|t| now >= t),
+            picture: if playing.slideshow {
+                self.picture()
+            } else {
+                String::new()
+            },
+            slideshow: playing.slideshow,
         })
     }
 
@@ -316,6 +332,12 @@ struct Playing {
     offered: bool,
     /// Choices and skips are not taken until then, a second after a continue taken by itself.
     deaf_until: f32,
+    /// A slideshow's (BeginSlideshow, built forced): no participants, the Slideshow scene; and each line's picture by its
+    /// index (`ConversationLineSlideShowTexture`, 12218), which the scene reads as `Conversation.Picture`.
+    #[cfg_attr(not(feature = "gui"), allow(dead_code))]
+    slideshow: bool,
+    #[cfg_attr(not(feature = "gui"), allow(dead_code))]
+    slides: Vec<String>,
 }
 
 /// Opens a creature's conversation (the creature, its tag, the conversation's name).
@@ -324,6 +346,11 @@ pub struct StartConversation {
     pub owner: u32,
     pub tag: String,
     pub file: String,
+    /// Built forced (the conversation's force byte, GameModeDialog +0x20D): BeginSlideshow's, with no participants
+    /// (0x0068CEE0(-1, -1, name, 1)). Dialogue mode even from an ambient line (Conversation::Start's refusal is
+    /// overruled, 0x0068FDE3), the Slideshow scene shown in place of the Conversation one (the mode's enter 0x006913E0:
+    /// GUI slot 0x90, 0x00610880 = ShowScene(0x30), against 0x88's ShowScene(4)), and no .dlb loaded.
+    pub forced: bool,
 }
 
 #[derive(Component)]
@@ -748,6 +775,7 @@ fn start(
         owner: s.owner,
         tag: s.tag.clone(),
         file: s.file.clone(),
+        forced: s.forced,
     }));
     // A script's cutscene takes no request until it ends (GameModeCutscene's slots 10 and 12 false, 11 only once the cut is
     // over: DAOLib dev/CUTSCENES.md "Who takes it"), so a conversation asked during it waits, and is started (its line chosen)
@@ -786,7 +814,9 @@ fn start(
         // IsLineAmbient on it, 0x007F2342; DAOLib 034173c: PLOTS.md:35 and TURN_BASED.md:538, where the surrender asks twice
         // and the second plays as a bark): ambient, it plays as a bark and refuses
         // dialogue mode, so the next request is taken at once.
-        let opening_ambient = line(&conversation, first).is_some_and(|l| l.ambient);
+        // A forced one (the slideshow's) plays in dialogue mode all the same (0x0068FDE3: the mode's enter goes on when
+        // Conversation::Start refuses and the force byte is set).
+        let opening_ambient = !s.forced && line(&conversation, first).is_some_and(|l| l.ambient);
         let (conversation, once, bark_line, act) = if opening_ambient {
             (conversation, once, first, true)
         } else {
@@ -810,14 +840,22 @@ fn start(
                 offered: false,
                 deaf_until: 0.0,
                 voice_until: None,
+                slideshow: s.forced,
+                slides: if s.forced { slides(&install.0, file) } else { Vec::new() },
             };
             if !arrive(&mut run, &mut playing, first) {
                 end(run.world, s.owner);
                 continue;
             }
-            if line(&playing.conversation, playing.line).is_some_and(|l| l.ambient) {
+            if !s.forced && line(&playing.conversation, playing.line).is_some_and(|l| l.ambient) {
                 // Its action was done as the line was reached.
                 (playing.conversation, playing.once, playing.line, false)
+            } else if s.forced {
+                // A slideshow has no participants (0x0068CEE0(-1, -1, ...)): none is frozen or turned.
+                info!("slideshow {file}");
+                run.world.0.set_game_mode(4, true);
+                dialogue.0 = Some(playing);
+                continue;
             } else {
                 info!("conversation {file} with {}", s.tag);
                 // Dialogue mode (4), forced, as the engine's own switch is; its participants, the
@@ -885,13 +923,40 @@ fn start(
     }
 }
 
+/// Each line's slideshow picture by its index (`ConversationLineSlideShowTexture`, 12218, DAOLib dev/gff4_fields.csv), read
+/// from the file's lines as they are listed (12002): core's conversation reader does not keep the field.
+fn slides(install: &daolib_sys::Index, file: &str) -> Vec<String> {
+    install
+        .read(&format!("{file}.dlg"))
+        .ok()
+        .and_then(|b| {
+            let g = daolib_sys::Gff4::parse(&b).ok()?;
+            let root = g.root()?;
+            Some(
+                root.list(12002)
+                    .iter()
+                    .map(|l| l.string(12218).unwrap_or_default())
+                    .collect(),
+            )
+        })
+        .unwrap_or_default()
+}
+
 /// The conversations the scripts asked for (BeginConversation): the target's own, or the one
-/// named, its owner the target.
+/// named, its owner the target; and BeginSlideshow's, owned by no one and forced.
 fn asked(
     mut world: ResMut<ScriptWorld>,
     creatures: Query<(&ScriptObject, &Dialog)>,
     mut starts: MessageWriter<StartConversation>,
 ) {
+    if let Some(file) = world.0.interface.slideshow.take() {
+        _ = starts.write(StartConversation {
+            owner: paragon_script::OBJECT_INVALID,
+            tag: String::new(),
+            file,
+            forced: true,
+        });
+    }
     for (_initiator, target, named) in std::mem::take(&mut world.0.conversations) {
         let file = Some(named)
             .filter(|n| !n.is_empty())
@@ -903,6 +968,7 @@ fn asked(
                     owner: target,
                     tag,
                     file,
+                    forced: false,
                 })
             }
             None => warn!("BeginConversation: {tag} has no conversation"),
@@ -937,6 +1003,7 @@ fn talk_key(
                 owner: o.0,
                 tag,
                 file: d.0.clone(),
+                forced: false,
             });
         }
         None => info!("no one to talk to within 4 m"),
@@ -966,6 +1033,7 @@ fn test_talk(
                 owner: object,
                 tag,
                 file: d.0.clone(),
+                forced: false,
             })
         }
         None => warn!("PARAGON_TALK: {tag} has no conversation"),

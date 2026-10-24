@@ -34,13 +34,13 @@ Normal play: met by a player of the campaign with no console, debug option or on
 | 0x1C | ArmyControl | armycontrol | the Battle of Denerim's army commands (inferred) | the HUD set | played with the HUD; its data not served |
 | 0x1D | DebugOptions | debugoptions | no | debug | none |
 | 0x1E | PopupLayer | popuplayer | yes | ShowPopup, the movies' dialog boxes, the tutorials | has (gui_popup.rs, gui_tutorials.rs; the text field: the dog's name) |
-| 0x1F | FadeMap | fademap | yes (the Broken Circle's Fade) | OpenFadeMap | **missing** (OpenFadeMap is in the script crate's NOTHING_YET) |
+| 0x1F | FadeMap | fademap | yes (the Broken Circle's Fade) | OpenFadeMap (a Fade pedestal's use); left by a pin's travel or the Hide full screen binding | has, rough (gui_fademap.rs: the fade_map pins) |
 | 0x20 | Store | store | yes | OpenStore | has (gui_store.rs, store.rs) |
 | 0x21 | LightLoading | load_light | yes | GameModeLoading kind 5 | has (loadscreen.rs) |
 | 0x22 | FadeToBlackLoading | load_fade | no (never chosen: GUI.md, "Loading screen choice") | none found | none needed |
 | 0x23 | CustomLoading | load_custom (no movie) | no | never chosen | none needed |
 | 0x24 | Saving | savescreen | yes | a save (GameModeLoading kind 3: the mode's enter shows it, its leave plays its Outro) | has (saving.rs, gui.rs): manual, quick (F5) and auto saves in the loading mode under it, the HUD up |
-| 0x25 | ItemUpgrade | itemupgrade | yes (runes: Sandal, the camp; Bodahn) | OpenItemUpgradeGUI | **missing** (the script crate logs the command and keeps nothing for the host) |
+| 0x25 | ItemUpgrade | itemupgrade | yes (runes: Sandal, the camp; Bodahn) | OpenItemUpgradeGUI | has, rough (gui_upgrade.rs; the rune slots: paragon-script's runes.rs) |
 | 0x26 | Crafting | crafting | yes | ShowCraftingGUI (the crafting items, the camp) | has (gui_crafting.rs) |
 | 0x27 | Login | login | no (online) | the start menu's online buttons | none |
 | 0x28 | NavBar | navbar | yes | the HUD set | has (hud.rs, gui.rs) |
@@ -51,7 +51,7 @@ Normal play: met by a player of the campaign with no console, debug option or on
 | 0x2D | Tooltips | tooltips | yes | always up | has (gui.rs, hud.rs) |
 | 0x2E | LevelUp | levelup | yes | a level's points: the portrait's and the record's level-up | has (gui.rs, spending.rs) |
 | 0x2F | FloatyLayer | floatylayer | yes | always up | has (gui.rs) |
-| 0x30 | Slideshow | slideshow | yes (the epilogue) | BeginSlideshow | **missing** (logged only) |
+| 0x30 | Slideshow | slideshow | yes (the epilogue) | BeginSlideshow: a forced conversation with no participants, dialogue mode showing this scene in place of the Conversation's | has, rough (dialogue.rs, gui.rs: `Conversation.NPCLine` and `Conversation.Picture`) |
 | 0x31 | LoginConnecting | loginconnecting | no | online | none |
 | 0x32 | PurchaseConfirm | purchaseconfirm | no | the online store | none |
 | 0x33 | LoginNewAccount | loginnewaccount | no | online | none |

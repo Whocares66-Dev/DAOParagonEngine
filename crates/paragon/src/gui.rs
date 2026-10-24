@@ -451,7 +451,11 @@ fn screen_open(name: &str, tree: &Tree) -> bool {
         // `ShowScene(4)` (0x00610860), and its leave slot 0x8C, `HideScene(4)` (0x00610870); seen in play (Eluvian's `gui`
         // in a script's cutscene lists Conversation, id 4, and no Cutscene). The movie's subtitle is the cut's line
         // (`Cutscene.SubtitleText`, Conversation.as's observer).
-        "conversation" => matches!(tree.game_mode, 4 | 5),
+        "conversation" => matches!(tree.game_mode, 4 | 5) && !tree.conversation.as_ref().is_some_and(|c| c.slideshow),
+        // BeginSlideshow's conversation shows the Slideshow scene (0x30) in its place (dialogue mode's enter 0x006913E0:
+        // the force byte +0x20D takes GUI slot 0x90, 0x00610880 = ShowScene(0x30)); the movie reads the line
+        // (`Conversation.NPCLine`) and its picture (`Conversation.Picture`).
+        "slideshow" => tree.game_mode == 4 && tree.conversation.as_ref().is_some_and(|c| c.slideshow),
         // The loading screen's scene, over the rest while the area is built (loadscreen.rs).
         "load_town" => tree.loading_up && !tree.loading_light && !tree.loading_map,
         "load_light" => tree.loading_up && tree.loading_light && !tree.loading_map,
@@ -553,7 +557,8 @@ fn scenes_up(tree: &Tree) -> Vec<(i32, bool)> {
         up.push((19, false));
     }
     if matches!(tree.game_mode, 4 | 5) {
-        up.push((4, false));
+        let slideshow = tree.conversation.as_ref().is_some_and(|c| c.slideshow);
+        up.push((if slideshow { 0x30 } else { 4 }, false));
     }
     up
 }
@@ -2576,6 +2581,7 @@ fn portrait_talk(
             owner: member,
             tag,
             file: dialog.0.clone(),
+            forced: false,
         });
     }
 }
@@ -3541,6 +3547,10 @@ fn actions(
             } else {
                 crate::hud::use_ability(&mut world, ability, &format!("ability {ability}"), on_self, selected.0);
             }
+        } else if message.trim() == "GameModeController.SkipDialogMessage" {
+            // The slideshow's click, Enter or Space (Slideshow.as's listener): the line skipped, as Space skips one
+            // (inferred: the handler is not read).
+            input.0 = Some(0);
         } else if let Some(n) = message
             .strip_prefix("Conversation.SelectResponse ")
             .and_then(|n| n.trim().parse::<usize>().ok())

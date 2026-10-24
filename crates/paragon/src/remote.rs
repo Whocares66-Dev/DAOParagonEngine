@@ -1168,6 +1168,7 @@ fn talk(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         owner: object,
         tag: tag.to_owned(),
         file,
+        forced: false,
     });
     Ok(json!({ "owner": object }))
 }
