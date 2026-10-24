@@ -401,6 +401,15 @@ impl Ground {
 
     /// The room test of the area query (0x00685B50): the second creature stands in the first's room or one it
     /// sees; the first in no room sees no one. True where the level has no room list.
+    ///
+    /// In a chunked (terrain) area every room is a terrain chunk whose masks are all ones, so any two creatures that
+    /// each stand in a chunk pass (#240). The query tests the candidate's own bits (room +0x278) against the
+    /// perceiver room's visible mask (+0x288) through 0x0067A3C0, and a candidate in no room (+0x41C null) never passes
+    /// (0x00685B50). The exterior layout's load (0x005C8E50, taken when the ChunkManager's +0x7C is 1, 0x005C9729) makes
+    /// each chunk (`CExteriorChunk`, 0x005C8210) and calls 0x00A28FC0 with no layout on it (0x005C8EFE), which writes -1
+    /// over both masks; the pass that fills the masks from the layout's visibility lists (0x005C87F0) is called by the
+    /// interior load (0x005C8F90) alone. The hostile's room walk (0x00687EC0) also passes between chunks: a chunk has
+    /// no connectivity list, and the origin's slot 0x54 is `mov al, 1` for a chunk (0x00722AE0).
     pub fn views(&self, world: &paragon_script::World, a: u32, b: u32) -> bool {
         if self.0.sees.is_empty() {
             return true;
@@ -409,7 +418,7 @@ impl Ground {
             return false;
         };
         let Some(to) = self.room_of(world, b) else { return false };
-        from == to || self.0.sees.get(&from).is_some_and(|s| s.contains(&to))
+        self.0.chunked || from == to || self.0.sees.get(&from).is_some_and(|s| s.contains(&to))
     }
 
     /// A placeable's shape in the scene, turned `turn` about its place, on or off; its owner (the script object `owner`)
@@ -631,9 +640,13 @@ mod tests {
     use paragon_script::{ObjectType, World};
 
     fn scene(sees: &[(i32, &[i32])]) -> Ground {
+        scene_of(true, sees)
+    }
+
+    fn scene_of(chunked: bool, sees: &[(i32, &[i32])]) -> Ground {
         Ground(Arc::new(GroundScene {
             collision: RwLock::new(Collision::new()),
-            chunked: true,
+            chunked,
             sees: sees.iter().map(|(r, s)| (*r, s.to_vec())).collect(),
             connects: HashMap::default(),
             rooms: Mutex::default(),
@@ -677,6 +690,42 @@ mod tests {
     fn no_room_list_passes_everyone() {
         let (w, a, b) = two();
         assert!(scene(&[]).views(&w, a, b));
+    }
+
+    /// Puts each creature in a room, as [`Ground::room_of`] would have cast it at its place.
+    fn put(g: &Ground, w: &World, rooms: &[(u32, Option<i32>)]) {
+        let mut kept = g.0.rooms.lock().unwrap();
+        for &(id, room) in rooms {
+            kept.insert(id, (w.get(id).unwrap().position, room));
+        }
+    }
+
+    /// #240: in a chunked area every chunk's masks are all ones (0x005C8EFE), so a creature in one chunk views a creature
+    /// in any other, though a chunk's `.rml` lists no room it sees; one in no chunk is not viewed.
+    #[test]
+    fn a_chunk_views_every_chunk() {
+        let (w, a, b) = two();
+        let g = scene_of(true, &[(65546, &[]), (65547, &[])]);
+        put(&g, &w, &[(a, Some(65546)), (b, Some(65547))]);
+        assert!(g.views(&w, a, b));
+        assert!(g.views(&w, b, a));
+        put(&g, &w, &[(b, None)]);
+        assert!(!g.views(&w, a, b), "a candidate in no room");
+        assert!(!g.views(&w, b, a), "a perceiver in no room");
+    }
+
+    /// Indoors the masks are the layout's: a room views its own and those its `.rml` lists (0x005C87F0).
+    #[test]
+    fn a_room_views_its_own_and_those_it_lists() {
+        let (w, a, b) = two();
+        let g = scene_of(false, &[(1101, &[1103]), (1103, &[]), (1325, &[])]);
+        put(&g, &w, &[(a, Some(1101)), (b, Some(1325))]);
+        assert!(!g.views(&w, a, b));
+        put(&g, &w, &[(b, Some(1103))]);
+        assert!(g.views(&w, a, b));
+        assert!(!g.views(&w, b, a), "1103 lists no room");
+        put(&g, &w, &[(b, Some(1101))]);
+        assert!(g.views(&w, b, a));
     }
 
     #[test]

@@ -156,8 +156,26 @@ hero heroic {:?}",
         for (d, m) in near {
             let dead = m.effects.iter().any(|e| e.duration_type == 6);
             println!(
-                "near {d:6.1} {} {} group {} team {} active {} dead {dead}",
-                m.tag, m.id, m.group, m.team, m.active
+                "near {d:6.1} {} {} group {} team {} active {} dead {dead} stealth {} at {:?}",
+                m.tag, m.id, m.group, m.team, m.active, m.stealth, m.position
+            );
+            if m.active && (m.current_command.is_some() || !m.commands.is_empty()) {
+                println!("    current {:?}, queued {:?}", m.current_command, m.commands);
+            }
+            // The effects that would hold an ExecuteEffect (32): a priority or an animation.
+            for e in m
+                .effects
+                .iter()
+                .filter(|e| m.active && (e.priority != 0 || e.animation != 0))
+            {
+                println!("    effect {e:?}");
+            }
+        }
+        // The pool's members: where each is, active or not, its follower state.
+        for m in &save.party.pool {
+            println!(
+                "pool {} {} at {:?} active {} follower {} group {}",
+                m.tag, m.id, m.position, m.active, m.follower_state, m.group
             );
         }
     }
