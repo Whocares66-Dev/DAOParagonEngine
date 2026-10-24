@@ -4919,6 +4919,28 @@ pub fn spawn_area(
     );
 }
 
+/// The walked creature's (the hero's) player, graph and what its clips are made by: its ClipRest and, as any placed
+/// creature's (`animate_creature`: apr_base's row, 1 when none), its ClipTree. The systems that load a row of its trees
+/// when asked (scripting.rs's `deathblow`, `fetch_clips`, `play_rows`, `effect_poses`, `appear_clips`) take only creatures
+/// that have one: without it the hero's CommandDeathBlow was never carried out, begun again each frame with the hero
+/// immortal the while (IsImmortal answers true in a deathblow) and its target never killed (#223: Vaughan at 3.41 HP).
+fn walker_clips(
+    graph: Handle<AnimationGraph>,
+    rest: &bevy::platform::collections::HashMap<String, Vec3>,
+    appearance: Option<i32>,
+    gender: i32,
+) -> (AnimationPlayer, AnimationGraphHandle, ClipRest, ClipTree) {
+    (
+        AnimationPlayer::default(),
+        AnimationGraphHandle(graph),
+        ClipRest(rest.clone()),
+        ClipTree {
+            appearance: appearance.unwrap_or(1),
+            gender,
+        },
+    )
+}
+
 /// A creature to walk the level with, at the start: PARAGON_CHARACTER's model (a man in heavy
 /// armour, hm_arm_hvya_0, unless said), at PARAGON_START ("x,y" in the level) or the walkable cell
 /// nearest the grid's middle, with PARAGON_WALK's clip as its walk cycle (mov.walkf.ani, the
@@ -5240,10 +5262,11 @@ pub fn spawn_character(
         state.run = Some(graph.add_clip(clips.add(bevy_clip), 1.0, graph.root));
     }
     if animated {
-        commands.entity(walker).insert((
-            AnimationPlayer::default(),
-            AnimationGraphHandle(graphs.add(graph)),
-            ClipRest(built.rest.clone()),
+        commands.entity(walker).insert(walker_clips(
+            graphs.add(graph),
+            &built.rest,
+            built.appearance,
+            built.gender,
         ));
     }
     // The appearance's speeds (apr_base): the template's, else PARAGON_APPEARANCE's, else 1, the
@@ -5372,6 +5395,27 @@ pub fn spawn_character(
         built.models.len(),
         built.drawn
     );
+}
+
+#[cfg(test)]
+mod walker_clips_tests {
+    use super::{ClipRest, ClipTree, walker_clips};
+    use bevy::prelude::*;
+
+    /// #223: the walked hero carries what the row-loading systems ask of a creature (scripting.rs's `deathblow` among
+    /// them: AnimationGraphHandle, ClipRest and ClipTree), so its deathblow is carried out; its ClipTree is its appearance's,
+    /// 1 when it has none, as `animate_creature` gives a placed creature's.
+    #[test]
+    fn the_walked_hero_has_the_clip_tree_its_deathblow_needs() {
+        let mut world = World::new();
+        let rest = bevy::platform::collections::HashMap::default();
+        let hero = world.spawn(walker_clips(Handle::default(), &rest, Some(15), 2)).id();
+        let stand_in = world.spawn(walker_clips(Handle::default(), &rest, None, 1)).id();
+        let mut q = world.query::<(Entity, &AnimationGraphHandle, &ClipRest, &ClipTree)>();
+        let trees: Vec<(Entity, i32, i32)> = q.iter(&world).map(|(e, _, _, t)| (e, t.appearance, t.gender)).collect();
+        assert!(trees.contains(&(hero, 15, 2)), "{trees:?}");
+        assert!(trees.contains(&(stand_in, 1, 1)), "{trees:?}");
+    }
 }
 
 #[cfg(test)]
