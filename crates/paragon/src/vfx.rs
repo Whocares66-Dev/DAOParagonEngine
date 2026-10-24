@@ -1967,6 +1967,10 @@ fn advance_effects(
                     .map(|(_, item)| *item),
             );
         }
+        // A phase whose clip has run out: its channels are left at the clip's end (its last keys: the level-up's remote
+        // alpha 0), not at the last step's sample, where the next phase has no clip of its own to drive them (#237: a held
+        // level-up flash left the hero solid red).
+        let mut ended_clip = None;
         if let Some(clip) = &asset.phases[effect.phase]
             && effect.time >= clip.length
         {
@@ -1977,6 +1981,7 @@ fn advance_effects(
                 fired.extend(clip.events.iter().filter(|(at, _)| *at <= t).map(|(_, item)| *item));
             } else {
                 let (phase, stopping) = (effect.phase, effect.stopping);
+                ended_clip = Some(phase);
                 effect.phase = next_phase(&effect, phase + 1, stopping);
                 effect.time = 0.0;
                 instant_past_impact(&mut effect);
@@ -1994,11 +1999,18 @@ fn advance_effects(
                 e.armed = true;
             }
         }
-        let Some(clip) = &asset.phases[effect.phase] else {
-            continue;
+        let (clip, t) = match (
+            &asset.phases[effect.phase],
+            ended_clip.and_then(|p| asset.phases[p].as_ref()),
+        ) {
+            // Time quantised to a 16-bit share of the clip's length, as its keys are.
+            (Some(clip), _) => (
+                clip,
+                (effect.time / clip.length * 65535.0).floor() / 65535.0 * clip.length,
+            ),
+            (None, Some(ended)) => (ended, ended.length),
+            (None, None) => continue,
         };
-        // Time quantised to a 16-bit share of the clip's length, as its keys are.
-        let t = (effect.time / clip.length * 65535.0).floor() / 65535.0 * clip.length;
         for channel in &clip.channels {
             let value = channel.sample(t);
             match channel.parameter {
