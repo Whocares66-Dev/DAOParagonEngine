@@ -45,7 +45,50 @@ pub struct FollowPlugin;
 
 impl Plugin for FollowPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, (mark_controlled, follow_party).chain());
+        app.add_systems(Update, (party_keys, mark_controlled, follow_party).chain());
+    }
+}
+
+/// The party's keys, as keymap.gda binds them by default (DAOLib dev/GUI.md, the table of bindings; #34):
+///
+/// - F1 to F4, `SelectPartyMember1..4`: `SelectPartyMemberIndexMessage` (0x00639FB0) selects the party bar's slot
+///   (CCParty+0xC8, the active party's first four in its order, 0x00635B60; `members_in_order`) as a click does
+///   (`Party::Select` 0x00639E50: control passes to it, ON_SELECT), Shift (the "Inclusive" bindings, the message's add
+///   byte, inferred) adding it to the selection instead;
+/// - `=` (Button_Equals) or Control+A, `ToggleFullPartySelect` (0x00636E40): select all, or back to the first selected;
+/// - H, `ToggleHoldParty` (0x0062F1F0): the party's HoldPositions;
+/// - the keypad's `/` (Divide), `ToggleRunWalk` (0x0062EC60): the party's run/walk toggle.
+///
+/// Not in a conversation (inferred: the input contexts these are bound in were not read).
+fn party_keys(
+    keys: Res<ButtonInput<KeyCode>>,
+    dialogue: Res<crate::dialogue::Dialogue>,
+    mut world: ResMut<ScriptWorld>,
+) {
+    if dialogue.is_playing() {
+        return;
+    }
+    let shift = keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+    let control = keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
+    let w = &mut world.0;
+    for (i, key) in [KeyCode::F1, KeyCode::F2, KeyCode::F3, KeyCode::F4]
+        .into_iter()
+        .enumerate()
+    {
+        if keys.just_pressed(key)
+            && let Some(&member) = paragon_script::members_in_order(w).get(i)
+        {
+            paragon_script::select(w, member, shift);
+        }
+    }
+    if keys.just_pressed(KeyCode::Equal) || (control && keys.just_pressed(KeyCode::KeyA)) {
+        paragon_script::select_all(w);
+    }
+    if keys.just_pressed(KeyCode::KeyH) {
+        w.party_state.hold = !w.party_state.hold;
+    }
+    if keys.just_pressed(KeyCode::NumpadDivide) {
+        w.party_state.run = !w.party_state.run;
     }
 }
 

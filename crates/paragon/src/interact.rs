@@ -1,7 +1,7 @@
 //! Using the world (issue #18): placeables used, triggers entered and left. A placeable is used
-//! with E (the nearest within 2.5 m of the creature walked, or of the camera with none): a use
-//! order to the hero, as a click gives one, which walks it to the placeable and sends its script
-//! EVENT_TYPE_USE (14) with the hero as creator (scripting.rs, carry_out). A trigger is an outline
+//! with E (the nearest within 2.5 m of the creature controlled, or of the camera with none): a use
+//! order to it, as a click gives one, which walks it to the placeable and sends its script
+//! EVENT_TYPE_USE (14) with it as creator (scripting.rs, carry_out). A trigger is an outline
 //! on the ground: a creature stepping inside sends the trigger's script EVENT_TYPE_ENTER (8),
 //! stepping out EVENT_TYPE_EXIT (9), the creature the creator, as the scripts read them
 //! (GetEventCreator in the .utt scripts); its height is not looked at.
@@ -93,7 +93,12 @@ fn use_key(
     if !keys.just_pressed(KeyCode::KeyE) {
         return;
     }
-    let hero = world.0.hero();
+    // #34: the controlled creature, as the game's use goes to the first selected (0x00712830 case 8, `Orders::UseObject`
+    // 0x007F6550), not the hero once control is switched; the hero where nobody is (a level without scripts).
+    let hero = match paragon_script::controlled(&world.0) {
+        paragon_script::OBJECT_INVALID => world.0.hero(),
+        c => c,
+    };
     // The creature walked, else the camera (Bevy's (x, y, z) is the game's (x, -z, y)).
     let from = world
         .0
