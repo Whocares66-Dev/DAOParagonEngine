@@ -872,6 +872,12 @@ fn refresh_tree(
     }
     // The loot panel's container: what OpenInventory opened, while it is still there.
     let open = w.interface.open_container.filter(|c| w.get(*c).is_some());
+    // A container opened anew: the movie's own write of GUIInventory.ShowContainer 0 at its last close (Container.as:88)
+    // is the engine's to replace, as OpenInventory sets it again; kept, it hid every later container (the equipment page,
+    // no Take All).
+    if open.is_some() && tree.container.as_ref().map(|c| c.id) != open {
+        tree.written.remove("GUIInventory.ShowContainer");
+    }
     tree.container = open.map(|c| {
         let o = w.get(c);
         let items = w
