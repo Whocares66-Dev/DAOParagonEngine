@@ -671,8 +671,8 @@ impl Functions<'_> {
         }
     }
 
-    /// A command or location function, by its number (one `arity` lists).
-    pub(crate) fn command_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
+    /// A command or location function, by its number (one `arity` lists), called with `args` arguments.
+    pub(crate) fn command_function(&mut self, m: &mut Machine, command: u16, args: u8) -> Result<(), String> {
         match command {
             // Locations and places.
             17 => {
@@ -1099,13 +1099,16 @@ impl Functions<'_> {
                 m.push(v);
             }
             811 => {
-                // CommandFly (0x0066F5C0, commands.md): the place to fly to, and the one static
-                // command; flag 0 from a second argument script.ldf does not declare (so none).
+                // CommandFly (ScriptCommand::COMMANDFLY 0x0066F5C0, commands.md): the place to fly to, and
+                // the one static command; flag 0 is a second int script.ldf does not declare, popped after
+                // the location only when the call gives more than one argument (`if (1 < paramCount)`). The
+                // shipped scripts give it: rules_core and ai_main_h_2's users push FALSE then the location.
                 let l = self.pop_location(m)?;
+                let flag = if args > 1 { m.pop_int()? != 0 } else { false };
                 let v = self.keep_command(CommandData {
                     kind: FLY,
                     location: Some(l),
-                    flags: vec![false],
+                    flags: vec![flag],
                     is_static: true,
                     ..CommandData::default()
                 });
@@ -1478,6 +1481,16 @@ pub fn queue_command_front(world: &mut World, object: u32, mut command: CommandD
     }
 }
 
+/// The arguments a command function may be given beyond script.ldf's count, popped by its exe handler only when
+/// the call's count says so: CommandFly's int (0x0066F5C0 pops it `if (1 < paramCount)`), which the shipped
+/// scripts were compiled with (rules_core, ai_main_h_2's creature scripts: 82 calls; script census).
+pub(crate) fn undeclared_arguments(command: u16) -> u8 {
+    match command {
+        811 => 1,
+        _ => 0,
+    }
+}
+
 /// The arguments the command and location functions take (script.ldf).
 pub(crate) fn arity(command: u16) -> Option<u8> {
     Some(match command {
@@ -1620,8 +1633,12 @@ mod tests {
         // A fly is made static, but AddCommand overwrites that with its bStatic: queued with
         // FALSE it is cleared while under way, with TRUE it is not.
         let here = call(&mut w, c, 457, &[O(c)]).remove(0);
-        let fly = call(&mut w, c, 811, &[here]).remove(0);
+        let fly = call(&mut w, c, 811, std::slice::from_ref(&here)).remove(0);
         assert!(command(&w, &fly).is_static);
+        // As the shipped scripts call it, with the second int script.ldf does not declare (pushed before the
+        // location, so popped after it): taken through the count check, as flag 0.
+        let flown = call(&mut w, c, 811, &[here, I(1)]).remove(0);
+        assert_eq!(command(&w, &flown).flags, [true]);
         add(&mut w, c, &fly);
         w.start_next(c);
         call(&mut w, c, 535, &[O(c), fly.clone()]);

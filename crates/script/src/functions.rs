@@ -246,7 +246,9 @@ impl Host for Functions<'_> {
             return Ok(());
         }
         let wanted = arity_of(command).ok_or_else(|| format!("script function {command} is not here yet"))?;
-        if args != wanted {
+        // More than script.ldf declares only where the exe's handler pops more by the call's count (the
+        // shipped scripts were compiled with such parameters: CommandFly's second int, 82 calls).
+        if !(wanted..=wanted + crate::commands::undeclared_arguments(command)).contains(&args) {
             return Err(format!(
                 "script function {command} takes {wanted} arguments, given {args}"
             ));
@@ -255,7 +257,7 @@ impl Host for Functions<'_> {
             return self.attack_function(m, command);
         }
         if crate::commands::arity(command).is_some() {
-            return self.command_function(m, command);
+            return self.command_function(m, command, args);
         }
         if crate::game::arity(command).is_some() {
             return self.game_function(m, command);

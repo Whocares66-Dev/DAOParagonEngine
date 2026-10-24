@@ -2,7 +2,7 @@
 //! functions they call how often: `cargo run -p paragon-script --example census`. Prints the
 //! scripts core could not decode whole, the instructions the machine does not take, and the
 //! script functions by calls, the most called first (dev/plan.md, workstream 3's order), marked
-//! where the machine has them.
+//! where the machine has them, and every call whose argument count is not the machine's.
 use daolib_sys::{Index, Ncs};
 use paragon_script::{Fields, Op, arity_of, op_of};
 use std::collections::HashMap;
@@ -37,7 +37,14 @@ fn main() {
                 text: &i.text,
             };
             match op_of(&fields) {
-                Ok(Op::Action { command, .. }) => {
+                Ok(Op::Action { command, args }) => {
+                    // A call whose count is not the machine's: refused in a run ("takes N arguments, given M").
+                    if arity_of(command).is_some_and(|wanted| wanted != args) {
+                        println!(
+                            "arity: {name} calls {command} with {args}, the machine takes {:?}",
+                            arity_of(command)
+                        );
+                    }
                     let c = calls.entry(command).or_default();
                     c.0 += 1;
                     if called_here.insert(command) {
