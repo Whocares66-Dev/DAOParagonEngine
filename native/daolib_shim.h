@@ -732,6 +732,16 @@ extern "C"
     int dl_cutscene_curve_vertex(const dl_cutscene *cutscene, uint32_t actor, uint32_t action, uint32_t curve,
                                  uint32_t at, float vertex[2], uint8_t *type, float control1[2], float control2[2]);
 
+    // A curve sampled at a time on the cutscene's clock as the engine does (core's cutscene::ValueAt):
+    // its base, and its vertices with the transition after each (the last vertex's is not read).
+    typedef struct dl_curve_vertex
+    {
+        float time, value;
+        uint8_t type; // 0 a 2-D Bezier, 1 linear, 2 step
+        float control1[2], control2[2];
+    } dl_curve_vertex;
+    float dl_curve_value_at(float base, const dl_curve_vertex *vertices, size_t count, float time);
+
     // -- A placeable's walk-grid patches (core's navigation::PatchesOf, a .pwk), one a state in the
     // engine's order: each patch's size, cell size, base (x, y), padding, and its cells' kinds.
     dl_walk_patches *dl_walk_patches_parse(const uint8_t *data, size_t len);

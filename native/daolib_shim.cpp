@@ -3505,6 +3505,26 @@ extern "C"
         return 1;
     }
 
+    float dl_curve_value_at(float base, const dl_curve_vertex *vertices, size_t count, float time)
+    {
+        core::cutscene::Curve curve;
+        curve.base = base;
+        for (size_t i = 0; i < count; ++i)
+        {
+            const auto &v = vertices[i];
+            curve.vertices.push_back({v.time, v.value});
+            if (i + 1 < count)
+            {
+                core::cutscene::Transition t;
+                t.type = v.type;
+                t.control1 = {v.control1[0], v.control1[1]};
+                t.control2 = {v.control2[0], v.control2[1]};
+                curve.transitions.push_back(t);
+            }
+        }
+        return core::cutscene::ValueAt(curve, time);
+    }
+
     dl_talk *dl_talk_parse(const uint8_t *data, size_t len)
     {
         return Guard([&]() -> dl_talk * {

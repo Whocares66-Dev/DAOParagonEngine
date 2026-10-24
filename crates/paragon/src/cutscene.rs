@@ -12,11 +12,12 @@
 //!   and stop in (prev, t] is stepped through in turn (0x007DD4C0): so an action that has stopped
 //!   was last updated at its stop, and an instant one (a camera cut, a line) holds from its start
 //!   until the next of its kind. Here each frame's state is found as of t by those rules.
-//! - A curve is sampled at the cut's own time (0x007D2440): no vertices its base, clamped before the
-//!   first and after the last, a vertex's own value within 1e-4 of it; between, the transition's type
-//!   1 linear, 2 step, 0 a 2-D cubic Bezier through absolute (time, value) controls, s found by
-//!   bisection (0x007CCDF0, 0x007CCEF0). (Core's own sampler is on DAOLib #184's branch, not yet
-//!   merged; this follows the same reading.)
+//! - A curve is sampled at the cut's own time (0x007D2440) by core's cutscene::ValueAt through the
+//!   shim (`CutsceneCurve::value_at`, DAOLib #184): no vertices its base, clamped before the first and
+//!   after the last, a vertex's own value within 1e-4 of it; between, the transition's type 1 linear,
+//!   2 step, 0 a 2-D cubic Bezier through absolute (time, value) controls (0x007CCDF0, 0x007CCEF0).
+//!   Paragon's own sampler gave the same values over 2,605 curves of 40 cutscenes (323,733 samples,
+//!   no difference) and was removed (#252).
 //! - A position track (17) puts its actor at S.p + R(S.q)(O.p + R(O.q) c), an orientation track
 //!   (18) turns it S.q O.q Rz(c0) Rx(c1) Ry(c2), in degrees; S the stage, O the actor's origin. A
 //!   script's cutscene has no stage (identity: the world's frame); a line's is the area's StageList
@@ -72,12 +73,8 @@ use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use daolib_sys::{ConversationLine, Cutscene, CutsceneAction, CutsceneActor, CutsceneCurve};
 
-/// Within this of a vertex a curve is that vertex's value, and an action is live this far past
-/// its interval (0x00B10B98).
+/// An action is live this far past its interval (0x00B10B98).
 const NEAR: f32 = 1e-4;
-/// The Bezier's bisection: at most twenty halvings, to within 1e-5 s (0x00B23124).
-const BEZIER_HALVINGS: usize = 20;
-const BEZIER_TOLERANCE: f32 = 1e-5;
 /// The frames a second of a file with none (0x007E1910).
 const DEFAULT_FPS: u32 = 30;
 /// A line cut's timer is its run time less this (0x007F0960).
@@ -280,61 +277,9 @@ pub fn frame_time(seconds: f32, fps: f32) -> f32 {
     (seconds * fps + 0.5).floor() / fps
 }
 
-fn bezier(p0: f32, p1: f32, p2: f32, p3: f32, s: f32) -> f32 {
-    let r = 1.0 - s;
-    r * r * r * p0 + 3.0 * r * r * s * p1 + 3.0 * r * s * s * p2 + s * s * s * p3
-}
-
-/// A curve's value at a time on the cut's clock, as the engine samples it (0x007D2440).
-pub fn value_at(curve: &CutsceneCurve, time: f32) -> f32 {
-    let v = &curve.vertices;
-    let (Some(first), Some(last)) = (v.first(), v.last()) else {
-        return curve.base;
-    };
-    if time <= first.time {
-        return first.value;
-    }
-    if last.time <= time {
-        return last.value;
-    }
-    let mut k = 0;
-    for (next, vertex) in v.iter().enumerate().skip(1) {
-        if (vertex.time - time).abs() < NEAR {
-            return vertex.value;
-        }
-        if time < vertex.time {
-            k = next - 1;
-            break;
-        }
-    }
-    let (from, to) = (&v[k], &v[k + 1]);
-    match from.transition {
-        1 => from.value + (to.value - from.value) * ((time - from.time) / (to.time - from.time)),
-        2 => from.value,
-        0 => {
-            let (mut low, mut high, mut s) = (0.0f32, 1.0f32, 0.0f32);
-            for _ in 0..BEZIER_HALVINGS {
-                s = low + (high - low) * 0.5;
-                let error = bezier(from.time, from.control1[0], from.control2[0], to.time, s) - time;
-                if error.abs() <= BEZIER_TOLERANCE {
-                    break;
-                }
-                if error > 0.0 {
-                    high = s;
-                } else {
-                    low = s;
-                }
-            }
-            bezier(from.value, from.control1[1], from.control2[1], to.value, s)
-        }
-        // Any other type reads as the curve's base.
-        _ => curve.base,
-    }
-}
-
 /// An action's curve at a time; 0 for a curve it lacks.
 fn sample(action: &CutsceneAction, curve: usize, time: f32) -> f32 {
-    action.curves.get(curve).map_or(0.0, |c| value_at(c, time))
+    action.curves.get(curve).map_or(0.0, |c| c.value_at(time))
 }
 
 fn quat(q: [f32; 4]) -> Quat {
@@ -2042,14 +1987,14 @@ mod tests {
             base: 7.0,
             vertices: Vec::new(),
         };
-        assert_eq!(value_at(&curve, 3.0), 7.0);
+        assert_eq!(curve.value_at(3.0), 7.0);
         curve.vertices = vec![vertex(1.0, 10.0, 1), vertex(3.0, 30.0, 2), vertex(5.0, 50.0, 0)];
-        assert_eq!(value_at(&curve, 0.0), 10.0);
-        assert_eq!(value_at(&curve, 9.0), 50.0);
-        assert!((value_at(&curve, 2.0) - 20.0).abs() < 1e-4);
-        assert_eq!(value_at(&curve, 4.0), 30.0);
+        assert_eq!(curve.value_at(0.0), 10.0);
+        assert_eq!(curve.value_at(9.0), 50.0);
+        assert!((curve.value_at(2.0) - 20.0).abs() < 1e-4);
+        assert_eq!(curve.value_at(4.0), 30.0);
         // A vertex's own value within 1e-4 of it.
-        assert_eq!(value_at(&curve, 3.00005), 30.0);
+        assert_eq!(curve.value_at(3.00005), 30.0);
         // A Bezier whose controls lie on the straight line is the straight line.
         let mut bezier = vertex(0.0, 0.0, 0);
         bezier.control1 = [1.0, 10.0];
@@ -2058,13 +2003,13 @@ mod tests {
             base: 0.0,
             vertices: vec![bezier, vertex(3.0, 30.0, 1)],
         };
-        assert!((value_at(&line, 1.5) - 15.0).abs() < 1e-2);
+        assert!((line.value_at(1.5) - 15.0).abs() < 1e-2);
         // Another type reads as the base.
         let odd = CutsceneCurve {
             base: -1.0,
             vertices: vec![vertex(0.0, 0.0, 9), vertex(1.0, 1.0, 1)],
         };
-        assert_eq!(value_at(&odd, 0.5), -1.0);
+        assert_eq!(odd.value_at(0.5), -1.0);
     }
 
     #[test]

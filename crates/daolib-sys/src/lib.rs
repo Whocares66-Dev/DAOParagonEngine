@@ -172,6 +172,16 @@ pub mod ffi {
     }
 
     #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub struct dl_curve_vertex {
+        pub time: f32,
+        pub value: f32,
+        pub kind: u8,
+        pub control1: [f32; 2],
+        pub control2: [f32; 2],
+    }
+
+    #[repr(C)]
     pub struct CutsceneAction {
         pub kind: *const c_char,
         pub kind_type: u8,
@@ -550,6 +560,7 @@ pub mod ffi {
             control1: *mut f32,
             control2: *mut f32,
         ) -> i32;
+        pub fn dl_curve_value_at(base: f32, vertices: *const dl_curve_vertex, count: usize, time: f32) -> f32;
         pub fn dl_conversation_line_cut(
             conversation: *const Conversation,
             at: u32,
@@ -3086,6 +3097,25 @@ pub struct CurveVertex {
     pub transition: u8,
     pub control1: [f32; 2],
     pub control2: [f32; 2],
+}
+
+impl CutsceneCurve {
+    /// The curve's value at a time on the cutscene's clock, as the engine samples it (core's
+    /// cutscene::ValueAt, DAOLib #184).
+    pub fn value_at(&self, time: f32) -> f32 {
+        let vertices: Vec<ffi::dl_curve_vertex> = self
+            .vertices
+            .iter()
+            .map(|v| ffi::dl_curve_vertex {
+                time: v.time,
+                value: v.value,
+                kind: v.transition,
+                control1: v.control1,
+                control2: v.control2,
+            })
+            .collect();
+        unsafe { ffi::dl_curve_value_at(self.base, vertices.as_ptr(), vertices.len(), time) }
+    }
 }
 
 impl Cutscene {
