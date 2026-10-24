@@ -94,6 +94,11 @@ fn key_code(name: &str) -> Option<KeyCode> {
         "Comma" => Comma,
         "Period" => Period,
         "Slash" => Slash,
+        "NumpadDivide" => NumpadDivide,
+        "NumpadMultiply" => NumpadMultiply,
+        "NumpadSubtract" => NumpadSubtract,
+        "NumpadAdd" => NumpadAdd,
+        "NumpadEnter" => NumpadEnter,
         _ => return None,
     })
 }

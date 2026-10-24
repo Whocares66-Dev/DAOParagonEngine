@@ -279,6 +279,34 @@ fn talk_order(world: &mut paragon_script::World, target: u32) {
     world.add_command(speaker, order);
 }
 
+/// How far along a ray it comes within `radius` of the segment from `a` to `b` (a capsule's spine), at its nearest
+/// approach to the spine; none where it passes wider, or behind its start.
+fn body_hit(ray: Ray3d, a: Vec3, b: Vec3, radius: f32) -> Option<f32> {
+    let d = *ray.direction;
+    let u = b - a;
+    let w0 = ray.origin - a;
+    let (aa, bb, cc) = (d.dot(d), d.dot(u), u.dot(u));
+    let (dd, ee) = (d.dot(w0), u.dot(w0));
+    let den = aa * cc - bb * bb;
+    let mut s = if den.abs() > 1e-6 {
+        ((bb * ee - cc * dd) / den).max(0.0)
+    } else {
+        0.0
+    };
+    let mut k = if cc > 1e-6 {
+        ((bb * s + ee) / cc).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    // With the spine's point clamped, the ray's nearest point to it again.
+    s = ((a + u * k - ray.origin).dot(d) / aa).max(0.0);
+    if cc > 1e-6 {
+        k = ((ray.origin + d * s - a).dot(u) / cc).clamp(0.0, 1.0);
+    }
+    let gap = (ray.origin + d * s).distance(a + u * k);
+    (gap < radius).then_some(s)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -331,32 +359,4 @@ mod tests {
         assert_eq!(talks[0].kind, paragon_script::START_CONVERSATION);
         assert_eq!(talks[0].objects, vec![friend]);
     }
-}
-
-/// How far along a ray it comes within `radius` of the segment from `a` to `b` (a capsule's spine), at its nearest
-/// approach to the spine; none where it passes wider, or behind its start.
-fn body_hit(ray: Ray3d, a: Vec3, b: Vec3, radius: f32) -> Option<f32> {
-    let d = *ray.direction;
-    let u = b - a;
-    let w0 = ray.origin - a;
-    let (aa, bb, cc) = (d.dot(d), d.dot(u), u.dot(u));
-    let (dd, ee) = (d.dot(w0), u.dot(w0));
-    let den = aa * cc - bb * bb;
-    let mut s = if den.abs() > 1e-6 {
-        ((bb * ee - cc * dd) / den).max(0.0)
-    } else {
-        0.0
-    };
-    let mut k = if cc > 1e-6 {
-        ((bb * s + ee) / cc).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    // With the spine's point clamped, the ray's nearest point to it again.
-    s = ((a + u * k - ray.origin).dot(d) / aa).max(0.0);
-    if cc > 1e-6 {
-        k = ((ray.origin + d * s - a).dot(u) / cc).clamp(0.0, 1.0);
-    }
-    let gap = (ray.origin + d * s).distance(a + u * k);
-    (gap < radius).then_some(s)
 }
