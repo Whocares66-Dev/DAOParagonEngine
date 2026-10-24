@@ -638,6 +638,12 @@ pub fn take_approval_notices(world: &mut World) -> Vec<(u32, i32)> {
     std::mem::take(&mut world.interface.approval_notices)
 }
 
+/// The party's "Items received" alert, if one was raised since the last take (`Interface::items_alert`): the host's
+/// notifications movie shows it as `Party.Alerts`' type 3.
+pub fn take_items_alert(world: &mut World) -> bool {
+    std::mem::take(&mut world.interface.items_alert)
+}
+
 /// EVENT_TYPE_GIFT_ITEM (script.ldf).
 pub const GIFT_ITEM: i32 = 82;
 

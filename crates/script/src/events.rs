@@ -133,6 +133,25 @@ pub fn dispatch(world: &mut World, scripts: &mut dyn Scripts, data: Option<&dyn 
             break;
         };
         let kind = queued.event.kind;
+        // An area's load at its step 5, between PRELOADEXIT (step 4) and POSTLOADEXIT (step 8): a new list's add-in
+        // scripts run there (list_scripts.rs, 0x006C915E). Armed as PRELOADEXIT is taken, run before POSTLOADEXIT or,
+        // with that held (the world map's wait in step 7, which follows step 5), at the end of this dispatch. The
+        // POSTLOADEXIT goes back behind what they queued: step 5's world update delivers that (0x006C9170) before
+        // step 8 queues the event.
+        if matches!(kind, 39 | 43) && world.list_scripts.due() {
+            crate::list_scripts::run_due(world, scripts, data, &mut done);
+            let mut queued = queued;
+            queued.at = queued.at.max(world.now);
+            world.queue_to(target, queued);
+            continue;
+        }
+        if matches!(kind, 38 | 42)
+            && world
+                .get(target)
+                .is_some_and(|o| o.kind == crate::world::ObjectType::Area)
+        {
+            world.list_scripts.preload_ran();
+        }
         // ProcessEvent (0x0064A8C0) resolves the target by id (0x005D5840) and, if no object answers, frees the event
         // silently (0x0064A9B5): an event for a destroyed object, or for one of an area let go, is dropped here.
         if world.get(target).is_none() {
@@ -190,6 +209,7 @@ pub fn dispatch(world: &mut World, scripts: &mut dyn Scripts, data: Option<&dyn 
             run_logged(world, scripts, data, &mut done, &name, listener, heard);
         }
     }
+    crate::list_scripts::run_due(world, scripts, data, &mut done);
     done
 }
 

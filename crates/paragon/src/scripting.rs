@@ -49,6 +49,9 @@ pub fn world_of_campaign(game: &std::path::Path, install: &daolib_sys::Index) ->
         .and_then(|b| daolib_sys::Campaign::parse(&b).map_err(|e| e.to_string()));
     match campaign {
         Ok(campaign) => {
+            // The module's name (module +0x230, `CCModule::ForScript_GetName`), which the list scripts' runner compares with
+            // "Single Player" (0x006FBC58): this campaign's, Paragon's only one. Where +0x230 is set from was not read [I].
+            world.module_name = "Single Player".into();
             let module = world.module();
             if let Some(m) = world.get_mut(module) {
                 m.script = campaign.script.clone();
@@ -2367,6 +2370,33 @@ impl<'a> InstallData<'a> {
 }
 
 impl paragon_script::Data for InstallData<'_> {
+    /// The add-ins' list scripts table (`M2DA::M2DA(L"PRCSCR_")`, 0x006FBA00): every prcscr_*.gda the game has, in the
+    /// order it lists them (core's SortFiles, through the shim), merged as the engine merges a table (DAOLib dev/FILES.md,
+    /// "Which row"): of one ID the first file's row, a file without an ID column taking no part (0x004ECA10), the rows
+    /// one vector sorted by ID. A row whose AreaListName or Script cannot be read is left out, as the walk skips a
+    /// failed read (0x006FBBCC, 0x006FBC1F).
+    fn list_scripts(&self) -> Vec<(i32, String, String)> {
+        let mut rows: Vec<(i32, String, String)> = Vec::new();
+        for file in self.install.prefix_files("prcscr_").unwrap_or_default() {
+            for id in self.install.table_rows(&file).unwrap_or_default() {
+                if rows.iter().any(|r| r.0 == id) {
+                    continue;
+                }
+                let text = |column| {
+                    self.install
+                        .table_cell(&file, id, column)
+                        .ok()
+                        .and_then(|c| c.text().map(str::to_owned))
+                };
+                if let (Some(area), Some(script)) = (text("AreaListName"), text("Script")) {
+                    rows.push((id, area, script));
+                }
+            }
+        }
+        rows.sort_by_key(|r| r.0);
+        rows
+    }
+
     /// The length of the clip an animation row plays in a creature's own tree (the exe's 0x00A5F7A0): its apr_base tree's
     /// clip for the row, as the creature plays it, read from the clip file.
     fn animation_length(&self, appearance: i32, gender: i32, row: i32) -> Option<f32> {

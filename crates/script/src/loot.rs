@@ -57,6 +57,10 @@ pub fn acquire_all_items(f: &mut Functions<'_>, receiver: u32, container: u32) -
     }
     // The list is copied first (0x00762E90), the moves made after.
     let items = f.world.backpack(container).to_vec();
+    // Under the flags 0x424 (CCCreature::HandleMessage 0x006A1FD0, DAOLib dev/ITEMS.md "Taking loot"): 0x4 no "Items
+    // received" alert.
+    let flags = f.world.inventory_flags;
+    f.world.inventory_flags |= 0x424;
     for item in items {
         if f.move_into(item, receiver, true) {
             loot.moved.push(item);
@@ -64,6 +68,7 @@ pub fn acquire_all_items(f: &mut Functions<'_>, receiver: u32, container: u32) -
             loot.failed = true;
         }
     }
+    f.world.inventory_flags = flags;
     f.flash_if_failed(&loot);
     loot
 }
@@ -77,7 +82,11 @@ pub fn create_items_in(f: &mut Functions<'_>, owner: u32, resref: &str, count: i
 /// it, into the receiver's backpack. The flags 0x424 are or'd in at 0x006A7184 (restored at 0x006A729B), so the
 /// events are delivered at once. The exe's rollback of what a failed move had moved (0x00762FB0) has nothing to undo for one item.
 pub fn acquire_item(f: &mut Functions<'_>, receiver: u32, item: u32) -> Loot {
-    take_one(f, receiver, item)
+    let flags = f.world.inventory_flags;
+    f.world.inventory_flags |= 0x424;
+    let loot = take_one(f, receiver, item);
+    f.world.inventory_flags = flags;
+    loot
 }
 
 /// `Container.AcquireItem <item>` (`CCPlaceable::HandleMessage` 0x0074FCC0): one item, a pack item dropped on
@@ -86,7 +95,11 @@ pub fn acquire_item(f: &mut Functions<'_>, receiver: u32, item: u32) -> Loot {
 /// 0x20 (REMOVED's flag 0, which no script reads) nor the 0x4 (no new-item notice) bit is set. The creature's single
 /// take (`acquire_item`) runs under 0x424.
 pub fn container_acquire_item(f: &mut Functions<'_>, container: u32, item: u32) -> Loot {
-    take_one(f, container, item)
+    let flags = f.world.inventory_flags;
+    f.world.inventory_flags |= 0x400;
+    let loot = take_one(f, container, item);
+    f.world.inventory_flags = flags;
+    loot
 }
 
 /// `Container.InventoryClosedMessage` (`CCPlaceable::HandleMessage` 0x0074E8D0, DAOLib dev/PLACEABLES.md): the
@@ -333,6 +346,18 @@ impl Functions<'_> {
             false
         };
         self.raise_inventory(EVENT_INVENTORY_ADDED, to, item, now);
+        // Into the party's inventory (a pool member's, which is the party's): `CCParty`'s OnItemAdded (0x006313A0, its
+        // possessor's slot 7; DAOLib dev/ITEMS.md) raises the "Items received" alert after INVENTORY_ADDED unless the
+        // global flags hold 0x2 or 0x4 (the 0x4 test inside the 0x2 branch, 0x006313E8), and 0x00629620 makes it only
+        // outside the loading mode (GM_LOADING 9) and when none is up (0x00628500(3)). That a merge onto a stack goes
+        // through the same slot is [I].
+        if self.world.inventory_flags & 0x6 == 0
+            && self.world.get(to).is_some_and(|o| o.kind == ObjectType::Creature)
+            && crate::party::in_pool(self.world, to)
+            && self.world.interface.game_mode != 9
+        {
+            self.world.interface.items_alert = true;
+        }
         if consumed {
             self.world.destroy(item);
         }

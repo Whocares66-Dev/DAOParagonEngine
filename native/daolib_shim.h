@@ -810,6 +810,11 @@ extern "C"
     // The IDs of the rows of the table file the game takes (`table`, "ts_x.gda"), in the file's order: how
     // many there are, -1 for none; up to `capacity` are written.
     int64_t dl_table_rows(const dl_index *index, const char *table, int32_t *ids, size_t capacity);
+    // The table files whose names start with `prefix` ("prcscr_", any case), each the copy the game takes, in the order
+    // the game lists them (core's Index::SortFiles: their sources' order, then by name), as an M2DA built from a prefix
+    // takes its parts (`M2DA::M2DA(L"PRCSCR_")`, 0x006FBA00). Their names, ".gda" kept, each ended by a newline, written to
+    // `out` up to `capacity` bytes; returns the bytes the whole list takes, -1 on an error.
+    int64_t dl_prefix_files(const dl_index *index, const char *prefix, char *out, size_t capacity);
     int dl_worksheet_cell(const dl_index *index, int32_t worksheet, int32_t row, const char *column, double *number,
                           char *text, size_t capacity);
 

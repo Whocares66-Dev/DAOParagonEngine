@@ -762,6 +762,7 @@ pub mod ffi {
         pub fn dl_gda_column_hash(name: *const c_char) -> u32;
         pub fn dl_effect_type_name(kind: i32) -> *const c_char;
         pub fn dl_table_rows(index: *const Index, table: *const c_char, ids: *mut i32, capacity: usize) -> i64;
+        pub fn dl_prefix_files(index: *const Index, prefix: *const c_char, out: *mut c_char, capacity: usize) -> i64;
         pub fn dl_worksheet_rows(index: *const Index, worksheet: i32, ids: *mut i32, capacity: usize) -> i64;
         pub fn dl_worksheet_columns(index: *const Index, worksheet: i32, hashes: *mut u32, capacity: usize) -> i64;
         pub fn dl_worksheet_cell_hashed(
@@ -2654,6 +2655,20 @@ impl Index {
         let mut ids = vec![0i32; count];
         unsafe { ffi::dl_worksheet_rows(self.0, worksheet, ids.as_mut_ptr(), ids.len()) };
         Ok(ids)
+    }
+
+    /// The table files whose names start with `prefix` (any case), in the order the game lists them (their sources', then
+    /// by name: core's `SortFiles`), each the copy the game takes: the parts of an M2DA the engine builds from a prefix
+    /// alone, as `M2DA::M2DA(L"PRCSCR_")` (0x006FBA00) does. The names keep ".gda".
+    pub fn prefix_files(&self, prefix: &str) -> Result<Vec<String>> {
+        let c = c_text(prefix)?;
+        let size = unsafe { ffi::dl_prefix_files(self.0, c.as_ptr(), std::ptr::null_mut(), 0) };
+        let Ok(size) = usize::try_from(size) else {
+            return Err(last_error());
+        };
+        let mut bytes = vec![0u8; size];
+        unsafe { ffi::dl_prefix_files(self.0, c.as_ptr(), bytes.as_mut_ptr().cast(), bytes.len()) };
+        Ok(String::from_utf8_lossy(&bytes).lines().map(str::to_owned).collect())
     }
 
     /// The IDs of the rows of a table file the game takes (`ts_x.gda`), in the file's order.

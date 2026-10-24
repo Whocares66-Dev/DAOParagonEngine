@@ -30,6 +30,10 @@ use daolib_sys::Gff3;
 /// The alert type of an approval change (Alert.as's ALERT_APPROVAL).
 pub const ALERT_APPROVAL: i32 = 8;
 
+/// The alert type of items received (Alert.as's 3: notifications.gfx shows LOC_ITEMS_RECEIVED itself), raised as the
+/// add-ins' list scripts hand their items over (DAOLib dev/LOAD_EVENTS.md "The add-ins' list scripts (PRCSCR)").
+pub const ALERT_ITEMS_RECEIVED: i32 = 3;
+
 /// A follower's approval record (`Party.Approval.<n>`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ApprovalView {
@@ -148,6 +152,7 @@ pub fn notice(alerts: &mut Vec<AlertView>, follower: u32, name: String, amount: 
 /// Each frame: the approval records as the world holds them, and the notices the scripts queued taken into the alerts.
 pub fn refresh(mut world: ResMut<ScriptWorld>, tree: Res<SharedTree>, talks: Res<Talks>, install: Res<Install>) {
     let notices = paragon_script::take_approval_notices(&mut world.0);
+    let items_received = paragon_script::take_items_alert(&mut world.0);
     let w = &world.0;
     // The follower's name (`.ObjectID.Name`): the scripts' (SetName), else its template's (.utc LocName, a string
     // reference), else its tag. Read once a notice comes.
@@ -193,6 +198,14 @@ pub fn refresh(mut world: ResMut<ScriptWorld>, tree: Res<SharedTree>, talks: Res
     for (follower, amount) in notices {
         info!("gui: approval notice {follower} {amount:+}");
         notice(&mut tree.alerts, follower, name(follower), amount);
+    }
+    // One items-received alert at a time: the movie shows it until it has played it in.
+    if items_received && !tree.alerts.iter().any(|a| a.kind == ALERT_ITEMS_RECEIVED) {
+        tree.alerts.push(AlertView {
+            kind: ALERT_ITEMS_RECEIVED,
+            new: true,
+            ..Default::default()
+        });
     }
 }
 

@@ -33,6 +33,7 @@ mod interface;
 mod item_props;
 mod items;
 mod levelup;
+mod list_scripts;
 mod loot;
 mod machine;
 mod melee_ring;
@@ -111,6 +112,7 @@ pub use levelup::{
     SKILL_POINTS, SPECIALIZATION_POINTS, Spending, Step, TALENT_POINTS, plan as plan_level_up,
     points as level_up_points,
 };
+pub use list_scripts::list_scripts_of;
 pub use loot::{
     BACKPACK_MAX, Loot, acquire_all_items, acquire_item, close_container, container_acquire_item, create_items_in,
     fill_body_bag,
@@ -127,7 +129,9 @@ pub use party::{
     restore_selected, select, select_all, select_next, selection, set_ai_level, set_band, set_follower_state,
     set_party_ai, set_selection, update_ai_level, update_all_ai_levels, updated as ai_updated,
 };
-pub use party::{approval_records, gift_item, restore_approval, take_approval_notices, take_autosave};
+pub use party::{
+    approval_records, gift_item, restore_approval, take_approval_notices, take_autosave, take_items_alert,
+};
 pub use perception::{APPEAR, DEFAULT_RANGE, DISAPPEAR, EYE_HEIGHT, HERO_RANGE, KEEP_RANGE, perceive};
 pub use perception::{Survival, SurvivalTables, blocks_sight, perceive_with, refresh_survival, survival};
 pub use placement::{Controller, Placed, SafeProbe};

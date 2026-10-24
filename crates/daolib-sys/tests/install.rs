@@ -813,3 +813,39 @@ fn a_capsule_inside_the_scarecrow_overlaps_it() {
     scene.set_prop_enabled(prop, false);
     assert!(!scene.overlaps_capsule(at, 0.02, 0.0, 0.5, mask), "switched off");
 }
+
+/// The add-ins' list scripts table's parts (`M2DA::M2DA(L"PRCSCR_")`, 0x006FBA00): with the player's add-ins and a plain
+/// copy of their archives (PARAGON_ADDINS), the promo add-ins' prcscr files are among them, in the game's order, each
+/// readable with its AreaListName and Script. Skipped without the copies.
+#[test]
+fn the_list_scripts_tables_parts_of_the_add_ins() {
+    let Some(game) = game() else { return };
+    let Some(copies) = std::env::var_os("PARAGON_ADDINS")
+        .map(PathBuf::from)
+        .filter(|d| d.is_dir())
+    else {
+        return;
+    };
+    let documents = daolib_sys::documents_folder()
+        .map(|d| d.join("BioWare").join("Dragon Age"))
+        .filter(|d| d.is_dir());
+    let cache = std::env::temp_dir().join("paragon-index");
+    let index = Index::build_with_copies(&game, documents.as_deref(), Some(&cache), Some(&copies)).expect("index");
+    let files = index.prefix_files("PRCSCR_").expect("prcscr files");
+    println!("{files:?}");
+    assert!(files.iter().all(|f| f.starts_with("prcscr_") && f.ends_with(".gda")));
+    let wolf = "prcscr_promowolfcharm.gda";
+    if index.whole("dao_prc_promo_2") {
+        assert!(files.iter().any(|f| f == wolf), "{files:?}");
+        assert_eq!(index.table_rows(wolf).expect("rows"), [52]);
+        let cell = |c| index.table_cell(wolf, 52, c).expect("cell").text().map(str::to_owned);
+        assert_eq!(cell("AreaListName").as_deref(), Some("any"));
+        assert_eq!(cell("Script").as_deref(), Some("prm000_add_wolfcharm"));
+        assert!(
+            index.read("prm000_add_wolfcharm.ncs").is_ok(),
+            "the add-in's module script is the game's"
+        );
+    }
+    // The offers' tables are among them (the Stone Prisoner's, which gives Sulcher's Pass): an offer is not enciphered.
+    assert!(files.iter().any(|f| f == "prcscr_o_shale.gda"), "{files:?}");
+}

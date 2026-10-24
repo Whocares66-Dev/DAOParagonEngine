@@ -19,6 +19,12 @@ pub trait Data {
     fn plot(&self, _plot: &str) -> Option<std::sync::Arc<crate::plots::PlotData>> {
         None
     }
+    /// The add-ins' list scripts table, as the engine builds it from every `PRCSCR_*.gda` (`M2DA::M2DA(L"PRCSCR_")`,
+    /// 0x006FBA00): each row the game takes, (ID, AreaListName, Script), in the order of the merged table's one row
+    /// vector, by ID (DAOLib dev/FILES.md, "One merged object per table"). Empty where the host has none.
+    fn list_scripts(&self) -> Vec<(i32, String, String)> {
+        Vec::new()
+    }
     /// Whether the module has an area of this tag (an `.are` of the install); none where the host cannot say.
     fn area_known(&self, _tag: &str) -> Option<bool> {
         None

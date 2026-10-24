@@ -3052,6 +3052,28 @@ extern "C"
         });
     }
 
+    int64_t dl_prefix_files(const dl_index *index, const char *prefix, char *out, size_t capacity)
+    {
+        return Guard([&]() -> int64_t {
+            // As core's MergedSheet gathers a worksheet's parts (Install.cpp): every .gda the game has a copy of
+            // whose stem starts with the prefix, sorted into the order the game lists its files.
+            std::string start(prefix);
+            std::ranges::transform(start, start.begin(), [](unsigned char c) { return std::tolower(c); });
+            std::vector<core::install::NamedCopy> files;
+            for (const auto &[name, copies] : index->index->Resources())
+                if (name.ends_with(".gda") && name.starts_with(start) && !copies.empty() &&
+                    copies.front().unused == core::install::Unused::No)
+                    files.push_back({name, copies.front()});
+            index->index->SortFiles(files);
+            std::string list;
+            for (const auto &f : files)
+                list += f.name + '\n';
+            if (out != nullptr && capacity > 0)
+                std::memcpy(out, list.data(), std::min(capacity, list.size()));
+            return static_cast<int64_t>(list.size());
+        });
+    }
+
     int dl_full_face_eyes(const char *eyes, char *out, size_t capacity)
     {
         return Guard([&]() -> int {

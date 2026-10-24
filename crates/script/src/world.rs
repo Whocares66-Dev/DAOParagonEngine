@@ -371,6 +371,15 @@ pub struct World {
     /// The area list the party is in: the list of the area last entered (`enter`); none where the
     /// lists are not known, and then `by_tag` searches every object.
     pub current_list: Option<String>,
+    /// The add-in scripts the current area list runs once (list_scripts.rs: `CSAreaList` +0xCC/+0xDC).
+    pub list_scripts: crate::list_scripts::ListScripts,
+    /// The module's name, `CCModule::ForScript_GetName` (module +0x230): the single player campaign's "Single Player",
+    /// which the host gives. The list scripts' runner tests it (0x006FBC3C).
+    pub module_name: String,
+    /// The engine's global inventory flags (0x00C371B4) as an add runs under them: 0x2 no INVENTORY_ADDED, 0x4 no
+    /// "Items received" alert, 0x10 no capacity test, 0x400 events at once (DAOLib dev/ITEMS.md). Paragon reads 0x4
+    /// alone from here (`Functions::add_item`); 0 outside an add.
+    pub(crate) inventory_flags: u32,
     /// Creatures deactivated at the end of a move that arrived or failed (`commands.rs`), with the
     /// commands they held then: the commands their COMPLETE handler queues are dropped after it
     /// runs (events::dispatch), as the exe's deactivation, which follows the handler, clears them.
@@ -445,6 +454,9 @@ impl Default for World {
             area_lists: HashMap::new(),
             packages: Vec::new(),
             current_list: None,
+            list_scripts: Default::default(),
+            module_name: String::new(),
+            inventory_flags: 0,
             deactivated_at_end: HashMap::new(),
             instant_visuals: Vec::new(),
             appear_clips: Vec::new(),
@@ -1346,6 +1358,13 @@ impl World {
     /// list, and then `by_tag` searches everything).
     pub fn enter(&mut self, area: u32) {
         self.current_list = self.get(area).map(|a| a.list.clone()).filter(|l| !l.is_empty());
+        // A list other than the one the party was in is a new `CSAreaList`, whose scripts run once (list_scripts.rs);
+        // the shared character stage is none.
+        let stage = self
+            .get(area)
+            .is_some_and(|a| crate::list_scripts::is_shared_stage(&a.tag));
+        let list = self.current_list.clone().filter(|_| !stage);
+        self.list_scripts.entered(list);
     }
 }
 

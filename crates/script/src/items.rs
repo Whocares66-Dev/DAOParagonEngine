@@ -1667,9 +1667,14 @@ impl Functions<'_> {
                 let target = m.pop_object()?;
                 let count = m.pop_int()?;
                 let tag = m.pop_string()?;
-                m.pop_int()?; // bSuppressNotification: the on-screen notice, not drawn
+                let suppress = m.pop_int()? != 0;
                 let droppable = m.pop_int()? != 0;
+                // The global inventory flags 0x10, or 0x14 with bSuppressNotification, around the adds (0x00673630,
+                // DAOLib dev/ITEMS.md): 0x4 keeps the party's "Items received" alert back (OnItemAdded 0x006313A0).
+                let flags = self.world.inventory_flags;
+                self.world.inventory_flags |= if suppress { 0x14 } else { 0x10 };
                 let first = self.create_items(&resref, target, count, &tag, droppable);
+                self.world.inventory_flags = flags;
                 m.push(Value::Object(first));
             }
             340 => {
@@ -2441,6 +2446,33 @@ mod tests {
         call(&mut w, &data, c, 214, &[O(boots), I(0)]);
         assert!(w.get(c).unwrap().equipped.is_empty());
         assert_eq!(armour(&w, c), 0.0);
+    }
+
+    /// CreateItemOnObject into the party's inventory raises the "Items received" alert (`CCParty` OnItemAdded 0x006313A0, 0x00629620)
+    /// unless bSuppressNotification sets the flag 0x4, or the game is loading; into a creature outside the pool, none.
+    #[test]
+    fn items_made_for_the_party_raise_the_items_received_alert_unless_suppressed_or_loading() {
+        let data = Tables::new();
+        let mut w = World::default();
+        let stranger = creature(&mut w);
+        let hero = w.hero();
+        let make = |w: &mut World, to: u32, suppress: i32| {
+            call(
+                w,
+                &data,
+                to,
+                212,
+                &[s("boots.uti"), O(to), I(1), s(""), I(suppress), I(1)],
+            );
+            crate::party::take_items_alert(w)
+        };
+        assert!(make(&mut w, hero, 0));
+        assert!(!crate::party::take_items_alert(&mut w), "taken once");
+        assert!(!make(&mut w, hero, 1));
+        assert!(!make(&mut w, stranger, 0));
+        w.interface.game_mode = 9;
+        assert!(!make(&mut w, hero, 0));
+        assert_eq!(w.inventory_flags, 0, "the flags put back after the adds");
     }
 
     /// AddItemVisualEffect (0x0065D4A0) asks the wearer +0x4A8, which only the active set's on-equip sets: an item in

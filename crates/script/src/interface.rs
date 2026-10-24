@@ -178,6 +178,11 @@ pub struct Interface {
     /// The approval notices AdjustFollowerApproval(bNotify) queued for a pool member (party+0x330's type 8, the floating
     /// "approval changed" text): the follower and the amount, one per follower, until the host's interface takes them.
     pub approval_notices: Vec<(u32, i32)>,
+    /// The party's "Items received" alert (`Party.Alerts`' type 3, notifications.gfx's ALERT_ITEMS): raised by an item
+    /// added to the party's inventory outside the loading mode and without the global flags 0x2 and 0x4 (`CCParty`'s
+    /// OnItemAdded 0x006313A0, then 0x00629620), at most one at a time (0x00628500(3)); until the host's
+    /// interface takes it (`take_items_alert`).
+    pub items_alert: bool,
     /// The tutorials' control (+0x498 of the module): the pages waiting, `Tutorials.Enabled`, the pause (tutorials.rs).
     pub tutorials: crate::tutorials::TutorialControl,
     /// The standing base mode: the last request for Explore, Combat, Dead, FlyCam or Fixed, which the controller's base slot
@@ -263,6 +268,7 @@ impl Default for Interface {
             death_hint: None,
             captured_on_death: false,
             approval_notices: Vec::new(),
+            items_alert: false,
             tutorials: Default::default(),
             base_mode: 0,
             mode_requests: Default::default(),
