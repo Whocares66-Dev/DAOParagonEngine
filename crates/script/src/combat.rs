@@ -1365,9 +1365,18 @@ impl Functions<'_> {
                     if id > 0 && row == c.appearance {
                         return Ok(());
                     }
+                    let before = c.appearance;
                     c.appearance = if id == -1 { original } else { row };
+                    let changed = c.appearance != before;
                     // 0x006C1400 sets the animation player up again, which works the weapon style out (items.rs).
                     self.appearance_changed(o);
+                    // A changed row (not forced: SetAppearanceType passes force 0) has the stats' modal check
+                    // 0x0071DEE0(0, 0, 1) at 0x006C1591 (modal.rs): while shapechanged, every mode but the shape's
+                    // own is switched off. [I] Taken as the model being loaded (+0x7B4): without it the exe sets the
+                    // row with no SetAppearance, so no check.
+                    if changed {
+                        self.check_modal_abilities(o, false, 0, true);
+                    }
                 }
             }
             388 => {

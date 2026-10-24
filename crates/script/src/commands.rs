@@ -409,7 +409,12 @@ impl World {
         }
         match self.get_mut(object) {
             Some(o) => {
+                let ability = (command.kind == USE_ABILITY && o.kind == crate::world::ObjectType::Creature)
+                    .then(|| command.ints.first().copied().unwrap_or(0));
                 o.commands.push_back(command);
+                if let Some(ability) = ability {
+                    self.queued_abilities.push((object, ability));
+                }
                 true
             }
             None => false,
@@ -807,11 +812,18 @@ impl Functions<'_> {
                         _ => {}
                     }
                     let o = self.world.get_mut(object).expect("checked above");
+                    let ability = (c.kind == USE_ABILITY && o.kind == crate::world::ObjectType::Creature)
+                        .then(|| c.ints.first().copied().unwrap_or(0));
                     if front {
                         o.commands.push_front(c);
                     } else {
                         o.commands.push_back(c);
                     }
+                    if let Some(ability) = ability {
+                        self.world.queued_abilities.push((object, ability));
+                    }
+                    // QueueCommand's modal check runs at once, inside the add (0x0073CEF3).
+                    self.run_queued_ability_checks();
                 }
                 m.push(Value::Int(added.into()));
             }
@@ -1454,7 +1466,12 @@ pub fn queue_command_front(world: &mut World, object: u32, mut command: CommandD
     }
     match world.get_mut(object) {
         Some(o) => {
+            let ability = (command.kind == USE_ABILITY && o.kind == crate::world::ObjectType::Creature)
+                .then(|| command.ints.first().copied().unwrap_or(0));
             o.commands.push_front(command);
+            if let Some(ability) = ability {
+                world.queued_abilities.push((object, ability));
+            }
             true
         }
         None => false,

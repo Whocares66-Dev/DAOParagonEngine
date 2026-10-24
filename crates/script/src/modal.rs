@@ -1,0 +1,376 @@
+//! Modal abilities the engine itself switches off (read 2026-10-23 in the GOG exe for shapeshifting by paragon-agent-2's
+//! helper, checked by lib-agent-2: DAOLib dev/ABILITIES.md, "What switches a modal ability off: 0x0071DEE0", 9611394).
+//! A modal ability is never turned off here directly: the engine asks the creature's scripts, which deactivate it the way a player's second use does.
+//!
+//! - **The switch-off** (`0x006B9970`, the creature, the ability): `EVENT_TYPE_COMMAND_PENDING` (35) run at once on the
+//!   creature's own script (`CCObject::RunEventScript`), its creator the creature, int 0 the command type 25
+//!   (`COMMAND_TYPE_USE_ABILITY`) and int 1 the ability, objects 0 and 1 the creature, no location. `rules_core` hands
+//!   it to `ability_core`, whose COMMAND_PENDING sees an active modal ability and sends the ability's script
+//!   `EVENT_TYPE_SPELLSCRIPT_DEACTIVATE` (`Ability_DeactivateModalAbility`, ability_core.nss:195-207). After the event,
+//!   an ability whose abi_base `BlendTree` (0x70F463FA) is not empty has its blend tree taken off (a sub-action 0x89, or
+//!   `0x006B5B30(2, tree, 0)`): not ported, as Paragon keeps no blend trees [I: what the two branches choose between,
+//!   `0x0073C600`, is not read].
+//! - **The check** (`0x0071DEE0` on the creature's stats, `(auto_cancel, ability, shapechange)`): each of the stats'
+//!   active modal abilities (the stats' (creature +0x7C4) modal list, the vector at stats +0xF8 that
+//!   IsModalAbilityActive and Engine_SetModalAbilityGUI share; walked by index, its size read again each step) is
+//!   switched off when
+//!   - `auto_cancel` is set and its abi_base `AutoCancel` (0x56625C69) has bit 0, or
+//!   - `ability` is not 0, its `Condition_Group` (0xE443ACF6) is not 0 and the modal ability's is the same, or
+//!   - `shapechange` is set, the creature holds a shapechange effect (type 1004 at effect +0x24) and the modal
+//!     ability is not that effect's ability (+0x44).
+//!
+//!   The effect is the first, in the holder's order, of type 1004 among those the search `0x00A64FA0` → `0x00A64D80`
+//!   keeps: every condition at once (ability +0x44 != 0, duration type +0x28 not 1, 5 or 6, type +0x24 not 4, 6 or 10,
+//!   and +0x48 == 0, valid), as 9611394 gives them (the matchers 0x006517F0, 0x00695400, 0x00651810, 0x006953E0). A row the table does not have leaves the
+//!   previous ability's column value in place [I: that `GdaTables::GetInt` writes nothing on a miss; its answer is a bool].
+//! - **Who checks** (an E8 scan of .text for 0x0071DEE0):
+//!   - `CCObject::QueueCommand` (0x0073CEF3): a type-25 command queued on a creature, `(0, its int 0, 0)`.
+//!   - `CCCreature::SetAppearance` (0x006C1591): a changed appearance (another row or gender) unless its skip flag
+//!     ([esp+0x38], 0 from SetAppearanceType) is set, `(0, 0, 1)`.
+//!   - The combat sub-actions at 0x007A8E06, 0x007A9B96, 0x007AA4AB and 0x007AA786, `(1, 0, 0)`, after `0x007A4F90`:
+//!     starting to move or attack switches off every AutoCancel mode (9611394); not ported here (0x007A4F90 and the
+//!     sub-actions are not read).
+
+use crate::events::EventData;
+use crate::functions::Functions;
+use crate::world::ObjectType;
+
+/// script.ldf's `EFFECT_TYPE_SHAPECHANGE`.
+pub const TYPE_SHAPECHANGE: i32 = 1004;
+
+/// abi_* (Abilities), m2da_base's table 1.
+const TABLE_ABILITIES: i32 = 1;
+
+/// script.ldf's `EFFECT_DURATION_TYPE_INSTANT`.
+const DURATION_INSTANT: i32 = 1;
+
+impl Functions<'_> {
+    /// `0x006B9970`: the creature's scripts asked to switch a modal ability off (the module's head).
+    pub(crate) fn switch_modal_off(&mut self, creature: u32, ability: i32) {
+        if self.world.get(creature).is_none() {
+            return;
+        }
+        let mut e = EventData::new(crate::attack::COMMAND_PENDING);
+        e.creator = creature;
+        e.ints = vec![crate::commands::USE_ABILITY, ability];
+        e.objects = vec![creature, creature];
+        if let Err(error) = self.run_on_object(creature, e) {
+            self.log
+                .push(format!("COMMAND_PENDING (modal {ability} off) of {creature}: {error}"));
+        }
+    }
+
+    /// The ability of the shapechange effect `0x0071DEE0` finds on the creature: 0 for none.
+    fn shapechange_ability(&self, creature: u32) -> i32 {
+        self.world.get(creature).map_or(0, |o| {
+            o.effects
+                .iter()
+                .filter(|e| {
+                    !e.invalid
+                        && e.ability != 0
+                        && !matches!(
+                            e.duration_type,
+                            DURATION_INSTANT | crate::effects::DURATION_INNATE | crate::effects::DURATION_DEATH
+                        )
+                        && !matches!(e.kind, 4 | 6 | 10)
+                })
+                .find(|e| e.kind == TYPE_SHAPECHANGE)
+                .map_or(0, |e| e.ability)
+        })
+    }
+
+    /// The creature's `i`th mode switched on now, in the order the check walks them.
+    fn nth_mode(&self, creature: u32, i: usize) -> Option<i32> {
+        self.world.get(creature).and_then(|o| {
+            let mut live: Vec<i32> = o.creature.modal.iter().copied().collect();
+            live.sort_unstable();
+            live.get(i).copied()
+        })
+    }
+
+    /// `0x0071DEE0`: the creature's modal abilities switched off by the rules of the module's head.
+    ///
+    /// [I] The exe walks the modal abilities in the order they were switched on; Paragon keeps them as a set, so they
+    /// are walked here in the order of their ids, the list read again at each step (a switch-off during the walk moves
+    /// the later ones up and the next is passed over, as the exe's index walk does).
+    pub(crate) fn check_modal_abilities(&mut self, creature: u32, auto_cancel: bool, ability: i32, shapechange: bool) {
+        if !self.world.get(creature).is_some_and(|o| o.kind == ObjectType::Creature) {
+            return;
+        }
+        let data = self.data;
+        let int = |column: &str, id: i32| data.and_then(|d| d.m2da_int(TABLE_ABILITIES, column, id, ""));
+        let group = if ability != 0 {
+            int("Condition_Group", ability).unwrap_or(0)
+        } else {
+            0
+        };
+        let shape = if shapechange {
+            self.shapechange_ability(creature)
+        } else {
+            0
+        };
+        // The column values the exe keeps across the walk (param_3 and local_24, 0 at first).
+        let (mut auto, mut other_group) = (0, 0);
+        let mut i = 0;
+        while let Some(modal) = self.nth_mode(creature, i) {
+            let by_auto = auto_cancel && {
+                if let Some(v) = int("AutoCancel", modal) {
+                    auto = v;
+                }
+                auto & 1 != 0
+            };
+            let by_group = !by_auto && group != 0 && {
+                if let Some(v) = int("Condition_Group", modal) {
+                    other_group = v;
+                }
+                other_group == group
+            };
+            let by_shape = !by_auto && !by_group && shapechange && shape != 0 && modal != shape;
+            if by_auto || by_group || by_shape {
+                self.switch_modal_off(creature, modal);
+            }
+            i += 1;
+        }
+    }
+
+    /// QueueCommand's modal check for the use-ability commands queued since it last ran (World::queued_abilities).
+    pub(crate) fn run_queued_ability_checks(&mut self) {
+        while !self.world.queued_abilities.is_empty() {
+            let (creature, ability) = self.world.queued_abilities.remove(0);
+            self.check_modal_abilities(creature, false, ability, false);
+        }
+    }
+}
+
+/// QueueCommand's modal check for the use-ability commands queued outside a script (the host's orders), run with the
+/// scripts at hand: `events::dispatch` runs it first. [I] The exe runs it inside the queueing, at once; a command the
+/// host queues has it at the next dispatch, before any event of that dispatch.
+pub(crate) fn run_queued_ability_checks(
+    world: &mut crate::world::World,
+    scripts: &mut dyn crate::events::Scripts,
+    data: Option<&dyn crate::game::Data>,
+) -> Vec<String> {
+    if world.queued_abilities.is_empty() {
+        return Vec::new();
+    }
+    let mut f = Functions::new(world);
+    f.scripts = Some(scripts);
+    f.data = data;
+    f.run_queued_ability_checks();
+    f.log
+}
+
+/// `Orders::UseAbility` (0x007F6690)'s branch for an ability the creature has switched on as a mode (stats +0x7C4's
+/// modal list): the order queues no command and goes to `0x006B9970`, the switch-off, at once. The host's quickbar
+/// order asks this first; true when the ability was a mode switched on, and the switch-off has run.
+pub fn order_modal_off(
+    world: &mut crate::world::World,
+    scripts: &mut dyn crate::events::Scripts,
+    data: Option<&dyn crate::game::Data>,
+    creature: u32,
+    ability: i32,
+) -> (bool, Vec<String>) {
+    if !world.get(creature).is_some_and(|o| o.creature.modal.contains(&ability)) {
+        return (false, Vec::new());
+    }
+    let mut f = Functions::new(world);
+    f.scripts = Some(scripts);
+    f.data = data;
+    f.switch_modal_off(creature, ability);
+    (true, f.log)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::commands::{CommandData, USE_ABILITY};
+    use crate::effects::EffectData;
+    use crate::events::Scripts;
+    use crate::machine::{Op, Script};
+    use crate::value::Value;
+    use crate::world::World;
+
+    /// shapechange.gda's Black Bear and Spider (17010, 17008), both in Condition_Group 17007 as every form's ability is
+    /// (abi_base), and two modes of no group.
+    const BEAR: i32 = 17010;
+    const SPIDER: i32 = 17008;
+    const PLAIN: i32 = 100;
+    const OTHER: i32 = 300;
+    const FORMS: i32 = 17007;
+
+    struct Rows;
+
+    impl crate::game::Data for Rows {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            match (table, column, row) {
+                (TABLE_ABILITIES, "Condition_Group", BEAR | SPIDER) => Some(FORMS),
+                (TABLE_ABILITIES, "Condition_Group", PLAIN | OTHER) => Some(0),
+                (TABLE_ABILITIES, "AutoCancel", _) => Some(0),
+                _ => None,
+            }
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    struct Table(HashMap<String, Arc<Script>>);
+
+    impl Scripts for Table {
+        fn load(&mut self, name: &str) -> Option<Arc<Script>> {
+            self.0.get(name).cloned()
+        }
+    }
+
+    /// The creature's script as ability_core answers a COMMAND_PENDING for an active mode, cut down: the event's int 1
+    /// switched off (Engine_SetModalAbilityGUI 725 over GetEventInteger 113 of GetCurrentEvent 108), and the event's
+    /// ints 0 and 1, objects 0 and 1 (GetEventObject 117) and creator (GetEventCreator 109) kept as locals.
+    fn deactivator() -> Arc<Script> {
+        let mut ops = Vec::new();
+        for i in 0..2 {
+            ops.extend([
+                Op::Const(Value::Int(i)),
+                Op::Action { command: 108, args: 0 },
+                Op::Action { command: 113, args: 2 },
+                Op::Const(Value::String(format!("i{i}").into())),
+                Op::Const(Value::Object(0)),
+                Op::Action { command: 64, args: 3 },
+                Op::Const(Value::Int(i)),
+                Op::Action { command: 108, args: 0 },
+                Op::Action { command: 117, args: 2 },
+                Op::Const(Value::String(format!("o{i}").into())),
+                Op::Const(Value::Object(0)),
+                Op::Action { command: 73, args: 3 },
+            ]);
+        }
+        ops.extend([
+            Op::Action { command: 108, args: 0 },
+            Op::Action { command: 109, args: 1 },
+            Op::Const(Value::String("creator".into())),
+            Op::Const(Value::Object(0)),
+            Op::Action { command: 73, args: 3 },
+            // Engine_SetModalAbilityGUI(OBJECT_SELF, GetEventInteger(GetCurrentEvent(), 1), FALSE).
+            Op::Const(Value::Int(0)),
+            Op::Const(Value::Int(1)),
+            Op::Action { command: 108, args: 0 },
+            Op::Action { command: 113, args: 2 },
+            Op::Const(Value::Object(0)),
+            Op::Action { command: 725, args: 3 },
+            Op::Retn,
+        ]);
+        Arc::new(Script::assemble("form_core", ops))
+    }
+
+    fn scene(modes: &[i32]) -> (World, Table, u32) {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let c = world.add(ObjectType::Creature, "morrigan", "morrigan", area, [0.0; 3]);
+        let o = world.get_mut(c).unwrap();
+        o.script = "form_core".into();
+        o.appearance = 3;
+        o.creature.modal.extend(modes.iter().copied());
+        let scripts = Table(HashMap::from([("form_core".to_owned(), deactivator())]));
+        (world, scripts, c)
+    }
+
+    fn modes(world: &World, c: u32) -> Vec<i32> {
+        let mut v: Vec<i32> = world.get(c).unwrap().creature.modal.iter().copied().collect();
+        v.sort_unstable();
+        v
+    }
+
+    fn use_ability(ability: i32, target: u32) -> CommandData {
+        CommandData {
+            kind: USE_ABILITY,
+            ints: vec![ability],
+            floats: vec![-1.0],
+            objects: vec![target],
+            ..CommandData::default()
+        }
+    }
+
+    #[test]
+    fn a_switch_off_asks_the_creatures_script_with_a_use_abilitys_pending() {
+        // 0x006B9970: COMMAND_PENDING, int 0 the command type 25 and int 1 the ability, objects 0 and 1 and the
+        // creator the creature.
+        let (mut world, mut scripts, c) = scene(&[BEAR]);
+        let (asked, log) = order_modal_off(&mut world, &mut scripts, Some(&Rows), c, BEAR);
+        assert!(asked, "{log:?}");
+        assert!(log.is_empty(), "{log:?}");
+        let o = world.get(c).unwrap();
+        assert_eq!(o.locals.ints.get("i0"), Some(&USE_ABILITY));
+        assert_eq!(o.locals.ints.get("i1"), Some(&BEAR));
+        assert_eq!(o.locals.objects.get("o0"), Some(&c));
+        assert_eq!(o.locals.objects.get("o1"), Some(&c));
+        assert_eq!(o.locals.objects.get("creator"), Some(&c));
+        assert!(modes(&world, c).is_empty());
+        // An ability not switched on as a mode is not the order's switch-off: the order queues it instead.
+        let (asked, _) = order_modal_off(&mut world, &mut scripts, Some(&Rows), c, BEAR);
+        assert!(!asked);
+    }
+
+    #[test]
+    fn a_queued_use_switches_off_the_modes_of_its_condition_group() {
+        // QueueCommand's check 0x0071DEE0(0, ability, 0): the bear's group (17007) is the spider's, so the spider goes
+        // off; the mode of no group stays. The host's order has it at the next dispatch.
+        let (mut world, mut scripts, c) = scene(&[SPIDER, OTHER]);
+        world.add_command(c, use_ability(BEAR, c));
+        crate::events::dispatch(&mut world, &mut scripts, Some(&Rows));
+        assert_eq!(modes(&world, c), [OTHER]);
+        assert!(world.queued_abilities.is_empty());
+        // An ability of no group switches nothing off.
+        world.add_command(c, use_ability(PLAIN, c));
+        crate::events::dispatch(&mut world, &mut scripts, Some(&Rows));
+        assert_eq!(modes(&world, c), [OTHER]);
+    }
+
+    #[test]
+    fn a_changed_appearance_while_shapechanged_switches_off_every_mode_but_the_shapes() {
+        // SetAppearanceType (178) to another row: SetAppearance's check 0x0071DEE0(0, 0, 1) finds the creature's valid
+        // shapechange effect (the bear's) and switches off the other modes.
+        let (mut world, mut scripts, c) = scene(&[BEAR, OTHER]);
+        world.get_mut(c).unwrap().effects.push(EffectData {
+            id: 1,
+            kind: TYPE_SHAPECHANGE,
+            ability: BEAR,
+            duration_type: 3,
+            ..EffectData::default()
+        });
+        let set = |row: i32| {
+            Arc::new(Script::assemble(
+                "set",
+                vec![
+                    Op::Const(Value::Int(0)),
+                    Op::Const(Value::Int(row)),
+                    Op::Const(Value::Object(0)),
+                    Op::Action { command: 178, args: 3 },
+                    Op::Retn,
+                ],
+            ))
+        };
+        let run = |world: &mut World, scripts: &mut Table, row: i32| {
+            let mut f = Functions::new(world);
+            f.scripts = Some(scripts);
+            f.data = Some(&Rows);
+            crate::events::run_event(&mut f, &set(row), c, EventData::new(0)).unwrap();
+        };
+        // The same row changes nothing, so no check.
+        run(&mut world, &mut scripts, 3);
+        assert_eq!(modes(&world, c), [OTHER, BEAR]);
+        run(&mut world, &mut scripts, 9);
+        assert_eq!(world.get(c).unwrap().appearance, 9);
+        assert_eq!(modes(&world, c), [BEAR]);
+        // Back to itself (-1) with the effect invalid, as during its removal: no shape is found, nothing goes off.
+        world.get_mut(c).unwrap().creature.modal.insert(OTHER);
+        world.get_mut(c).unwrap().effects[0].invalid = true;
+        run(&mut world, &mut scripts, -1);
+        assert_eq!(world.get(c).unwrap().appearance, 3);
+        assert_eq!(modes(&world, c), [OTHER, BEAR]);
+    }
+}

@@ -388,6 +388,12 @@ pub struct World {
     /// runs (events::dispatch), as the exe's deactivation, which follows the handler, clears them.
     /// The value: the command's type and status, as its COMPLETE carries them.
     pub(crate) deactivated_at_end: HashMap<u32, (i32, i32)>,
+    /// Use-ability commands queued on a creature (the creature, the ability) whose modal check is still to run:
+    /// `CCObject::QueueCommand` (0x0073CD10) ends a type-25 command's queueing with the stats' modal check
+    /// 0x0071DEE0(0, ability, 0) (0x0073CEF3), which switches off the creature's modal abilities of the same
+    /// `Condition_Group` (modal.rs). It runs scripts, so it is run where scripts are at hand: at once after a script's
+    /// `AddCommand`, else at the next `events::dispatch`.
+    pub(crate) queued_abilities: Vec<(u32, i32)>,
     /// Visual effects applied instant (`ApplyEffectVisualEffect` with EFFECT_DURATION_TYPE_INSTANT,
     /// an impact): never kept on their target, so handed here for the host to play once: the
     /// target and the effect. The host takes them.
@@ -461,6 +467,7 @@ impl Default for World {
             module_name: String::new(),
             inventory_flags: 0,
             deactivated_at_end: HashMap::new(),
+            queued_abilities: Vec::new(),
             instant_visuals: Vec::new(),
             appear_clips: Vec::new(),
             applied_visuals: Vec::new(),

@@ -370,6 +370,11 @@ impl Functions<'_> {
             }
             if appearance {
                 self.appearance_changed(o);
+                // A new gender is a changed appearance to SetAppearance (0x006C1400 compares the row and the gender),
+                // so the stats' modal check follows (0x006C1591, modal.rs); a new race keeps both and is not one.
+                if command == 264 {
+                    self.check_modal_abilities(o, false, 0, true);
+                }
             }
             return Ok(());
         }

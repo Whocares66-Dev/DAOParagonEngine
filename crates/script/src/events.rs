@@ -127,6 +127,9 @@ pub(crate) fn event_script(
 /// skipped.
 pub fn dispatch(world: &mut World, scripts: &mut dyn Scripts, data: Option<&dyn crate::game::Data>) -> Dispatched {
     let mut done = Dispatched::default();
+    // QueueCommand's modal check for the use-ability commands the host queued (modal.rs).
+    done.log
+        .extend(crate::modal::run_queued_ability_checks(world, scripts, data));
     // Bounded, so a script that signals itself each time cannot hold the frame.
     for _ in 0..10_000 {
         let Some((target, queued)) = world.next_due_to() else {

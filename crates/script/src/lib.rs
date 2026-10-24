@@ -38,6 +38,7 @@ mod list_scripts;
 mod loot;
 mod machine;
 mod melee_ring;
+mod modal;
 mod objects;
 mod party;
 mod perception;
@@ -125,6 +126,7 @@ pub use melee_ring::{
     Rings, Stall, creatures_in_ring, in_melee_reach, melee_ring_spot, on_place, refresh_bodies as refresh_melee_bodies,
     sweep as sweep_melee_rings, within_band,
 };
+pub use modal::{TYPE_SHAPECHANGE, order_modal_off};
 pub use objects::{PLACEABLE_ACTION, PLACEABLE_STATE, PLACEABLE_STATE_BEFORE};
 pub use party::{
     BAND_PERIOD, GIFT_ITEM, ON_SELECT, ai_level, band, band_of, controlled, deselect, in_pool, join_new_game, leader,

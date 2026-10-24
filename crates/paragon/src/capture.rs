@@ -317,7 +317,13 @@ fn creature_of(world: &World, id: u32, hero: bool) -> Option<SavedCreature> {
         appearance: SavedAppearance {
             kind: (o.appearance > 0).then_some(o.appearance),
             gender: state("gender"),
-            original: None,
+            // The appearance's original row (+0x5A, SavegameAppearanceOriginalType 16327, written always by
+            // 0x00748E90): as SetAppearanceType last made it, else the row itself. [I] That +0x5A starts as the
+            // template's row (the template load's write of it is not read).
+            original: o
+                .creature
+                .original_appearance
+                .or((o.appearance > 0).then_some(o.appearance)),
             gore: o.gore,
             decapitated: false,
             heraldry: Vec::new(),

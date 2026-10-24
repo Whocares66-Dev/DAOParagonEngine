@@ -327,6 +327,12 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         if let Some(kind) = c.appearance.kind {
             o.appearance = kind;
         }
+        // SavegameAppearanceOriginalType (16327), the appearance's +0x5A (the writer 0x00748E90, DAOLib
+        // dev/SAVE_WRITER.md section H; read back by 0x0074A890 with the type): what SetAppearanceType(-1) goes back
+        // to, so a creature saved shapechanged turns back into itself when the shape's effect is removed after a load.
+        if let Some(original) = c.appearance.original {
+            o.creature.original_appearance = Some(original);
+        }
         if let Some(name) = &c.name {
             o.strings.insert("name", name.clone());
         }
@@ -1199,6 +1205,25 @@ mod tests {
             apply_creature(&mut Functions::new(&mut world), id, &saved);
             assert_eq!(world.get(id).unwrap().creature.items_scaled, scaled);
         }
+    }
+
+    /// A creature saved shapechanged (the bear's row 9, its own 3 as SavegameAppearanceOriginalType) comes back as the
+    /// bear, with its own row kept for SetAppearanceType(-1).
+    #[test]
+    fn the_original_appearance_comes_back() {
+        let mut world = World::default();
+        let id = world.add(ObjectType::Creature, "c", "c", paragon_script::OBJECT_INVALID, [0.0; 3]);
+        let saved = SavedCreature {
+            appearance: daolib_sys::save::SavedAppearance {
+                kind: Some(9),
+                original: Some(3),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        apply_creature(&mut Functions::new(&mut world), id, &saved);
+        let o = world.get(id).unwrap();
+        assert_eq!((o.appearance, o.creature.original_appearance), (9, Some(3)));
     }
 
     #[test]
