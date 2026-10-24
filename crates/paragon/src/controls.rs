@@ -217,6 +217,12 @@ fn act_button(
     let (children, boxes) = meshes;
     let placeable = usable
         .iter()
+        // An inactive object is not picked, as an inactive creature is not (above): SetObjectActive's slot +0x140
+        // (0x0069A950) hides a deactivated object's model (0x00695C20(0): its shown flag +0x18C and fade), and the pick
+        // (0x0070EAA0) takes only what the cursor's ray met in the drawn scene. Ostagar's tower keeps its closed and open
+        // gates in one place, one of them inactive. Of an object hit, the pick then refuses everything, ground included,
+        // when the object's interactive byte (+0x42C, slot 0x194) is clear, as `use_object` below does.
+        .filter(|(_, o)| w.get(o.0).is_some_and(|p| p.active))
         .filter_map(|(entity, o)| {
             std::iter::once(entity)
                 .chain(children.iter_descendants(entity))
