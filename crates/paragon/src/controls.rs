@@ -20,7 +20,7 @@
 //! Inferred (#169): a release after the orbit latched does not act (the move is disarmed: 0x00710120 clears the
 //! pre-move byte 0x00C35E77 at 0x0071016C while the camera's state is 1, the input context `CursorLookMode`, read by
 //! paragon-agent-2's helper; that the context blocks the primary action is not read); the target under the cursor
-//! taken by a ray against each creature's middle and each placeable's (the engine picks by geometry, 0x0070EAA0); Shift's
+//! taken by a ray against each creature's capsule and each placeable's boxes (the engine picks by geometry, 0x0070EAA0); Shift's
 //! secondary action (a placeable's Action1) not ported; the attack order clearing what each member was doing; the
 //! drag box (inputs 48, 49), the double-click's centring and the cursor's shapes not ported.
 
@@ -123,7 +123,7 @@ fn act_button(
         }
         return;
     }
-    let acts = orbit.held && !orbit.latched && !gui.0;
+    let acts = orbit.held && !orbit.latched && !gui.0 && !gui.took_press(buttons.act);
     *orbit = Orbit::default();
     if !acts {
         return;
@@ -140,42 +140,12 @@ fn act_button(
     if w.get(controlled).is_none() || w.creature_dead(controlled) {
         return;
     }
-    // A creature: its body, a capsule up from its feet of its appearance's PerSpace radius and Height (Height_F for a
-    // woman), met by the ray before the ground is (Bevy is Y up). INFERRED (#169): the engine picks by the figure's
-    // geometry (0x0070EAA0); the capsule stands in for it.
+    // A creature: its body (`creature_under_ray`), met by the ray before the ground is.
     let ground_at = grid
         .as_ref()
         .and_then(|g| crate::walk::ground_along(&g.0, ray))
         .map(|(_, t)| t);
-    let size = |c: &paragon_script::Object| {
-        let number = |column: &str| {
-            install
-                .0
-                .worksheet_cell(2, c.appearance, column)
-                .ok()
-                .and_then(|v| v.number())
-                .map(|n| n as f32)
-                .filter(|n| *n > 0.0)
-        };
-        let female = c.state.get("gender").copied() == Some(2);
-        let radius = number("PerSpace").unwrap_or(0.4);
-        let height = number(if female { "Height_F" } else { "Height" }).unwrap_or(1.8);
-        (radius, height.max(2.0 * radius))
-    };
-    let creature = creatures
-        .iter()
-        .filter(|(o, _, v)| o.0 != controlled && **v != Visibility::Hidden)
-        .filter_map(|(o, at, _)| {
-            let c = w
-                .get(o.0)
-                .filter(|c| c.kind == paragon_script::ObjectType::Creature && c.active)?;
-            let (radius, height) = size(c);
-            let feet = at.translation();
-            body_hit(ray, feet + Vec3::Y * radius, feet + Vec3::Y * (height - radius), radius).map(|t| (o.0, t))
-        })
-        .filter(|(_, t)| ground_at.is_none_or(|g| *t <= g))
-        .min_by(|a, b| a.1.total_cmp(&b.1))
-        .map(|(o, _)| o);
+    let creature = creature_under_ray(w, &install.0, ray, controlled, ground_at, &creatures);
     if let Some(target) = creature {
         if w.creature_dead(target) {
             // A corpse: kind 8 (use) when it has a lootable body bag (GameModeExplore::GetPrimaryActionKind 0x0070CAD0,
@@ -240,6 +210,62 @@ fn act_button(
         return;
     }
     ground.0 = Some(cursor);
+}
+
+/// The creature the ray meets: its body, a capsule up from its feet of its appearance's PerSpace radius and Height (Height_F
+/// for a woman), met by the ray before the ground is (`ground_at`, the ray's distance to it; Bevy is Y up), the nearest
+/// but `except` (the controlled creature). INFERRED (#169): the engine picks by the figure's geometry (0x0070EAA0); the
+/// capsule stands in for it. Shared by the right button's action and the left button's selection (hud.rs `pick`), which
+/// asked for the middle within 0.8 m of the ray and so took a follower for a click on the ground or the wall beside or
+/// behind it (#253).
+pub fn creature_under_ray(
+    w: &paragon_script::World,
+    install: &daolib_sys::Index,
+    ray: Ray3d,
+    except: u32,
+    ground_at: Option<f32>,
+    creatures: &Query<(&ScriptObject, &GlobalTransform, &Visibility)>,
+) -> Option<u32> {
+    creature_hit(w, |c| body_size(install, c), ray, except, ground_at, creatures.iter())
+}
+
+/// A creature's body: the radius and height of its capsule, from its appearance's PerSpace and Height (Height_F for a woman).
+fn body_size(install: &daolib_sys::Index, c: &paragon_script::Object) -> (f32, f32) {
+    let number = |column: &str| {
+        install
+            .worksheet_cell(2, c.appearance, column)
+            .ok()
+            .and_then(|v| v.number())
+            .map(|n| n as f32)
+            .filter(|n| *n > 0.0)
+    };
+    let female = c.state.get("gender").copied() == Some(2);
+    let radius = number("PerSpace").unwrap_or(0.4);
+    let height = number(if female { "Height_F" } else { "Height" }).unwrap_or(1.8);
+    (radius, height.max(2.0 * radius))
+}
+
+fn creature_hit<'a>(
+    w: &paragon_script::World,
+    size: impl Fn(&paragon_script::Object) -> (f32, f32),
+    ray: Ray3d,
+    except: u32,
+    ground_at: Option<f32>,
+    creatures: impl Iterator<Item = (&'a ScriptObject, &'a GlobalTransform, &'a Visibility)>,
+) -> Option<u32> {
+    creatures
+        .filter(|(o, _, v)| o.0 != except && **v != Visibility::Hidden)
+        .filter_map(|(o, at, _)| {
+            let c = w
+                .get(o.0)
+                .filter(|c| c.kind == paragon_script::ObjectType::Creature && c.active)?;
+            let (radius, height) = size(c);
+            let feet = at.translation();
+            body_hit(ray, feet + Vec3::Y * radius, feet + Vec3::Y * (height - radius), radius).map(|t| (o.0, t))
+        })
+        .filter(|(_, t)| ground_at.is_none_or(|g| *t <= g))
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(o, _)| o)
 }
 
 /// script.ldf's GM_COMBAT: 0x0070CAD0 gives no talk in it (`GameModeController::GetGameMode() == 1`).
@@ -353,6 +379,14 @@ fn drag_box(
             from: cursor,
             ..DragBox::default()
         };
+    }
+    // The interface takes a press in the frame's Update, after this system: a drag begun under it ends one frame later (#253).
+    if drag.from.is_some() && gui.took_press(buttons.select) {
+        *drag = DragBox::default();
+        if let Ok((_, mut shown)) = outline.single_mut() {
+            *shown = Visibility::Hidden;
+        }
+        return;
     }
     let Some(from) = drag.from else { return };
     if let Some(at) = cursor
@@ -518,5 +552,42 @@ mod tests {
         assert_eq!(talks.len(), 1);
         assert_eq!(talks[0].kind, paragon_script::START_CONVERSATION);
         assert_eq!(talks[0].objects, vec![friend]);
+    }
+
+    /// #253: the left button's pick is the capsule before the ground, not a 0.8 m sphere about the middle: a ray passing
+    /// 0.7 m beside a follower, or a follower beyond the ground the ray meets, picks nobody; one through it picks it.
+    #[test]
+    fn a_click_beside_or_behind_the_ground_picks_no_follower() {
+        let (mut w, hero, area) = with_hero();
+        let friend = w.add(ObjectType::Creature, "friend", "friend", area, [2.0, 0.0, 0.0]);
+        let (object, place) = (ScriptObject(friend), GlobalTransform::from(Transform::IDENTITY));
+        let size = |_: &paragon_script::Object| (0.4, 1.8);
+        let ray = |x: f32| Ray3d::new(Vec3::new(x, 1.0, 10.0), Dir3::NEG_Z);
+        let pick = |ray: Ray3d, except: u32, ground: Option<f32>, visible: Visibility| {
+            creature_hit(
+                &w,
+                size,
+                ray,
+                except,
+                ground,
+                std::iter::once((&object, &place, &visible)),
+            )
+        };
+        assert_eq!(pick(ray(0.0), hero, None, Visibility::Inherited), Some(friend));
+        assert_eq!(pick(ray(0.7), hero, None, Visibility::Inherited), None);
+        assert_eq!(pick(ray(0.0), hero, Some(5.0), Visibility::Inherited), None);
+        assert_eq!(pick(ray(0.0), hero, Some(10.5), Visibility::Inherited), Some(friend));
+        assert_eq!(pick(ray(0.0), friend, None, Visibility::Inherited), None);
+        assert_eq!(pick(ray(0.0), hero, None, Visibility::Hidden), None);
+    }
+
+    /// #253: the interface's press is the interface's release too, per button.
+    #[test]
+    fn the_interface_takes_the_press_it_took() {
+        let mut gui = crate::hud::GuiTaken::default();
+        assert!(!gui.took_press(MouseButton::Left));
+        gui.1[0] = true;
+        assert!(gui.took_press(MouseButton::Left));
+        assert!(!gui.took_press(MouseButton::Right));
     }
 }

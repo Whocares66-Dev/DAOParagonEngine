@@ -1982,6 +1982,12 @@ fn drive(
                 .collect::<Vec<char>>(),
         )
         .collect();
+    // A press begins: whether the interface takes it is told below, by the movie it is over.
+    for &(id, down) in &button_events {
+        if down && let Some(took) = taken.1.get_mut(usize::from(id)) {
+            *took = false;
+        }
+    }
     let movie_names: Vec<String> = movies.0.iter().map(|m| m.name.clone()).collect();
     let device = shared.0.device.lock().unwrap().clone();
     // The front screen: the last of the movies up that is not one of the HUD's; the message box's while one is up.
@@ -2387,7 +2393,11 @@ fn drive(
                     movie.last_press[slot] = (!double).then_some((movie.elapsed, (x, y)));
                     // Whether the interface or the world takes the click: the topmost thing of the movie that takes the
                     // mouse is under it.
-                    taken.0 |= gui.over();
+                    let over = gui.over();
+                    taken.0 |= over;
+                    if let Some(took) = taken.1.get_mut(slot) {
+                        *took |= over;
+                    }
                     if id == 1 && taken.0 {
                         talk_asked = tree
                             .0

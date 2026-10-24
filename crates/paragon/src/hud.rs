@@ -24,9 +24,24 @@ pub struct Selected(pub Option<u32>);
 #[derive(Resource, Default)]
 pub struct ClickTaken(pub bool);
 
-/// Whether the game's own interface (gui.rs, the `gui` feature) took this frame's click, so it is not the world's too.
+/// Whether the game's own interface (gui.rs, the `gui` feature) took this frame's click, so it is not the world's too; and,
+/// by button (left 0, right 1, middle 2), whether it took that button's last press: the click's release, frames later, is
+/// the interface's too, not the world's (#253: the first alone is set in the frame of the press, and a release over the
+/// world after a press the interface took still picked and acted there).
 #[derive(Resource, Default)]
-pub struct GuiTaken(pub bool);
+pub struct GuiTaken(pub bool, pub [bool; 3]);
+
+impl GuiTaken {
+    /// Whether the interface took the press of this mouse button that is held, or was released this frame.
+    pub fn took_press(&self, button: MouseButton) -> bool {
+        match button {
+            MouseButton::Left => self.1[0],
+            MouseButton::Right => self.1[1],
+            MouseButton::Middle => self.1[2],
+            _ => false,
+        }
+    }
+}
 
 /// Present when the game's own HUD movies are played: the placeholder below is not drawn.
 #[derive(Resource)]
@@ -203,7 +218,7 @@ pub fn quickbar(
     slots
 }
 
-/// A left click on a creature selects it (the nearest to the ray within 0.8 m of its middle).
+/// A left click on a creature selects it (the creature the ray meets, as the right button's action finds its target).
 #[allow(clippy::too_many_arguments)]
 pub fn pick(
     gui: Res<GuiTaken>,
@@ -211,6 +226,8 @@ pub fn pick(
     window: Query<&Window, With<PrimaryWindow>>,
     cameras: Query<(&Camera, &GlobalTransform), With<crate::render_path::PathCamera>>,
     creatures: Query<(&ScriptObject, &GlobalTransform, &Visibility)>,
+    install: Res<crate::level::Install>,
+    grid: Option<Res<crate::walk::Grid>>,
     mut world: ResMut<ScriptWorld>,
     mut selected: ResMut<Selected>,
     mut taken: ResMut<ClickTaken>,
@@ -221,7 +238,7 @@ pub fn pick(
     taken.0 = gui.0;
     // The select button's release (controls.rs; SelectPartyMemberUnderCursorMessage and SelectHostileUnderCursor).
     // A drag's release is the box's (controls.rs `drag_box`), not a click.
-    if gui.0 || !mouse.just_released(buttons.select) || drag.ended {
+    if gui.0 || !mouse.just_released(buttons.select) || drag.ended || gui.took_press(buttons.select) {
         return;
     }
     let (Ok(window), Some((camera, eye))) = (window.single(), cameras.iter().find(|(c, _)| c.is_active)) else {
@@ -234,24 +251,12 @@ pub fn pick(
         return;
     };
     let hero = paragon_script::controlled(&world.0);
-    let hit = creatures
-        .iter()
-        .filter(|(o, _, v)| o.0 != hero && **v != Visibility::Hidden)
-        .filter(|(o, _, _)| {
-            world
-                .0
-                .get(o.0)
-                .is_some_and(|w| w.kind == paragon_script::ObjectType::Creature && w.active)
-        })
-        .filter_map(|(o, at, _)| {
-            // Its middle, a metre up (Bevy is Y up).
-            let middle = at.translation() + Vec3::Y;
-            let along = (middle - ray.origin).dot(*ray.direction);
-            (along > 0.0).then(|| (o.0, (ray.origin + *ray.direction * along).distance(middle)))
-        })
-        .filter(|(_, d)| *d < 0.8)
-        .min_by(|a, b| a.1.total_cmp(&b.1));
-    if let Some((object, _)) = hit {
+    let ground_at = grid
+        .as_ref()
+        .and_then(|g| crate::walk::ground_along(&g.0, ray))
+        .map(|(_, t)| t);
+    let hit = crate::controls::creature_under_ray(&world.0, &install.0, ray, hero, ground_at, &creatures);
+    if let Some(object) = hit {
         // A party member is selected (Party::Select, Shift adding); any other creature is marked.
         let add = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
         // Only a party member: `Party::Select` (0x00639E50, reached from 0x0070C0B0 with the cursor's object) tests no

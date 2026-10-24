@@ -22,8 +22,7 @@ pub struct InteractPlugin;
 
 impl Plugin for InteractPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Triggers>()
-            .add_systems(Update, cross_triggers);
+        app.init_resource::<Triggers>().add_systems(Update, cross_triggers);
     }
 }
 
