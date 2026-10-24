@@ -1,7 +1,7 @@
 //! The typed creature and item views (core's `templates::utc` and `templates::uti`) against the generic path access
 //! (`Gff3`), over a broad sample of the install's templates: every field Paragon reads is the same both ways.
 //! Skipped where there is no install (PARAGON_GAME names another). `PARAGON_TEMPLATES_ALL=1` takes every template
-//! instead of a sample.
+//! instead of a sample; `PARAGON_ADDINS` adds the add-ins' templates.
 
 use daolib_sys::{Creature, CreatureInt, CreatureText, Gff3, Index, Item, ItemInt, ItemLoc, ItemText, TemplateVar};
 use std::collections::BTreeMap;
@@ -16,7 +16,15 @@ fn game() -> Option<PathBuf> {
 
 fn index() -> Option<Index> {
     let game = game()?;
-    Some(Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index"))
+    let cache = std::env::temp_dir().join("paragon-index");
+    // The add-ins' templates too where their copies are given (PARAGON_ADDINS, as the game's own index takes them).
+    let copies = std::env::var_os("PARAGON_ADDINS")
+        .map(PathBuf::from)
+        .filter(|d| d.is_dir());
+    let documents = daolib_sys::documents_folder()
+        .map(|d| d.join("BioWare").join("Dragon Age"))
+        .filter(|d| d.is_dir() && copies.is_some());
+    Some(Index::build_with_copies(&game, documents.as_deref(), Some(&cache), copies.as_deref()).expect("index"))
 }
 
 /// Every `want`th template of an extension, in name order, so the sample spreads over the whole install.
