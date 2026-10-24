@@ -614,6 +614,8 @@ pub struct Tree {
     /// The member whose screen it is (`GUI.SelectedChar`), an index into `members`.
     pub selected: usize,
     pub selection: Vec<u32>,
+    /// The party's HoldPositions (party +0xA4), as the portraits' hold toggle shows it.
+    pub hold: bool,
     pub hero: u32,
     /// The area's name, for the minimap.
     pub area: String,
@@ -1530,7 +1532,7 @@ impl Tree {
             ["SelectableMemberCount"] => Some(self.members.len().to_string()),
             ["SelectedCount"] => Some(self.selection.len().to_string()),
             ["QuickbarLocked"] => Some("0".into()),
-            ["HoldPositions"] => Some("0".into()),
+            ["HoldPositions"] => Some(u8::from(self.hold).to_string()),
             ["PartyPickerGUIStatus"] => Some(self.picker_status.to_string()),
             ["Approval", ..] | ["Alerts", ..] => crate::gui_approval::get(&self.approvals, &self.alerts, rest),
             _ => None,

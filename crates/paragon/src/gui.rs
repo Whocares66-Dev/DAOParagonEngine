@@ -1154,6 +1154,7 @@ fn refresh_tree(
     // Nobody controlled: no member is the selected one.
     tree.selected = ids.iter().position(|&i| i == controlled).unwrap_or(usize::MAX);
     tree.selection = paragon_script::selection(w);
+    tree.hold = w.party_state.hold;
     // The controlled creature's quickbar: its current bar's slots, as the party data's QuickSlots list is rebuilt from the
     // bar (0x0062E680: entry n of the list is the current bar's slot n, none for an empty one; read for #196), each slot's
     // ability row read once. An item slot shows its item (0x0062D760: SourceItem, its tag, name and template, and the item's
@@ -1676,7 +1677,14 @@ impl Host for Hook {
                             return None;
                         }
                     }
-                    if !crate::gui_approval::set(&mut tree.alerts, path, value) {
+                    if path == "Party.HoldPositions" {
+                        // The party's own value, set on the main thread (`message`), read back through the tree.
+                        tree.hold = matches!(value, "true" | "1");
+                        self.messages
+                            .lock()
+                            .unwrap()
+                            .push(format!("Party.HoldPositions {value}"));
+                    } else if !crate::gui_approval::set(&mut tree.alerts, path, value) {
                         tree.written.insert(path.to_owned(), value.to_owned());
                     }
                 }
@@ -3018,6 +3026,16 @@ fn screen_message(
                 51
             };
             run_chargen(world, install, cache, talks, creature as u32, kind, vec![a, b]);
+        }
+        // The portraits' select-all toggle (Portraits.as SelectAllToggle_mc: both buttons send it), as `=` does
+        // (follow.rs): ToggleFullPartySelectMessage (0x00636E40).
+        "Party.ToggleFullPartySelectMessage" | "ToggleFullPartySelectMessage" => {
+            paragon_script::select_all(&mut world.0);
+        }
+        // The portraits' hold toggle writes the party's HoldPositions (Portraits.as HoldPositionToggle_mc: SetValue
+        // Party.HoldPositions true, the second button false; party +0xA4, as H toggles it, 0x0062F1F0).
+        "Party.HoldPositions" => {
+            world.0.party_state.hold = matches!(args.trim(), "true" | "1");
         }
         "SelectNextCharacterMessage" | "SelectPreviousCharacterMessage" => {
             let members = paragon_script::members_in_order(&world.0);
