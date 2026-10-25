@@ -354,7 +354,9 @@ The earliest Orzammar save is at the gate (Slot_317); the pass gate door loads n
 | Back to Harrowmont; Oghren joins; the party picker | yes, by clicks | none |
 | The Deep Roads map, Caridin's Cross (its ambush) | yes | `use` on the exit triggers |
 | Ortan Thaig: its fights, Branka's journal | yes | none |
-| The Dead Trenches | reached (the Archdemon's army cutscene) | not played |
-| The Anvil of the Void, the coronation | not reached | |
+| The Dead Trenches: the entrance fight, Kardol, the spiders, the blade hall, Hespith, the Legion altar's key and its door | yes (2026-10-25, master e5499e2); the door opened by a click high on the leaf (#281, fixed since) | none |
+| The Deep Roads map to the Anvil; Branka | yes; her conversation to its end | none |
+| Caridin's maze | entered; the party stops near (203,-61) from every start, a route to Caridin not found (being looked into) | none |
+| The trials, Caridin, the choice, the assembly, the coronation | not reached | |
 
 Blockers: #270 (the party falls unless immortal; the flag lost on loads), #281 (doors the click cannot use low on the leaf; Jarvia's tripwires cut her room off; her entrance door will not open from inside), #274 (the pass gate not interactive from the save), #240 (two stalls, each a perceived hostile standing idle, 9 m and 47 m off; walking at it ends both). Saves to resume: the run's Paragon saves, oq_trenches_in the latest, kept in its scratch.
