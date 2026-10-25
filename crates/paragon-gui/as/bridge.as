@@ -262,7 +262,7 @@ flash.external.ExternalInterface.addCallback("daoMouse", null, function(kind, bu
 {
    if(_global.daoTrace == true)
    {
-      trace("mouse " + kind + " " + button + " on " + Mouse.getTopMostEntity(false)._target);
+      trace("mouse " + kind + " " + button + " on " + Mouse.getTopMostEntity(false)._target + " (any shape: " + Mouse.getTopMostEntity(true)._target + ")");
    }
    var ls = _global.daoListeners.slice();
    for(var i = 0; i < ls.length; i++)
@@ -270,10 +270,13 @@ flash.external.ExternalInterface.addCallback("daoMouse", null, function(kind, bu
       ls[i][kind](button, undefined);
    }
 });
-// Whether the mouse is over something that takes it, for the host to know the click is the interface's.
+// Whether the mouse is over something of the movie, for the host to know the click is the interface's. The engine's
+// MouseOverInterface (0x00511420) is the manager's per-frame list of the movies the view's HitTest (0x00515560: vtable +0xA4, type 3,
+// GFxMovie::HitTest_ShapesNoInvisible) found a visible shape under the cursor in: any shape, not only a clip with a handler,
+// so the bar's frame and the gaps between its slots, and a slot that takes no click (greyed), are the interface's too (#278).
 flash.external.ExternalInterface.addCallback("daoOver", null, function()
 {
-   return Mouse.getTopMostEntity(false) != null;
+   return Mouse.getTopMostEntity(true) != null;
 });
 // The path of the topmost entity at the mouse (all: any clip, else one that takes the mouse), for a test to see what the
 // engine's Mouse.getTopMostEntity would answer.

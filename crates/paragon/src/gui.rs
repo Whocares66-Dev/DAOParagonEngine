@@ -671,6 +671,9 @@ struct Movie {
     /// The last press of each button: when (the movie's clock), where; and whether the press under way was a double click.
     last_press: [Option<(f32, (f64, f64))>; 3],
     double: [bool; 3],
+    /// The buttons this movie was sent the press of and not yet the release (see `drive`: the release is the movie's whatever
+    /// the pointer does meanwhile, as the manager's capture movie gets it, 0x00512340).
+    held: [bool; 3],
     /// The conversation line's voice was over and the movie told.
     line_done: bool,
     /// The book under the inventory's pages: when it was asked for, and whether it has begun.
@@ -761,6 +764,7 @@ fn spawn_nodes(
             started: false,
             last_press: [None; 3],
             double: [false; 3],
+            held: [false; 3],
             line_done: false,
             book: None,
             book_begun: false,
@@ -2377,7 +2381,25 @@ fn drive(
         // (inferred: no mouse event is sent where the engine makes a movie, CreateMovieView 0x00514940). Told at once, a
         // quickbar made again under the pointer (after a conversation or a cutscene) rolled over a slot's icon before the
         // slot's token said it was empty and hid it, and the error tooltip of an ability of none stayed up (#184).
-        if let Some((x, y)) = cursor.filter(|_| !popup || movie.name == "popuplayer")
+        let live = cursor.filter(|_| !popup || movie.name == "popuplayer");
+        // A release the movie cannot be sent at the pointer (the pointer left the window, a message box rose over the bar between
+        // the press and the release) is still sent: left unsent, the bar keeps a slot pressed, and the next move is a drag
+        // that the next click drops off the bar, removing the ability (#278). The manager sends the up to the capture movie
+        // (0x00512340, 0x00518A50; inferred: that this is the movie that took the press).
+        if live.is_none() {
+            let (x, y) = cursor.unwrap_or(movie.pointer_held.unwrap_or((0.0, 0.0)));
+            for &(id, down) in &button_events {
+                let slot = usize::from(id);
+                if !down && movie.held[slot] {
+                    movie.held[slot] = false;
+                    if id == 0 {
+                        gui.mouse_button(x, y, 0, false);
+                    }
+                    gui.mouse_event("onMouseUp", id);
+                }
+            }
+        }
+        if let Some((x, y)) = live
             && (movie.pointer_held != Some((x, y)) || !button_events.is_empty() || notches != 0.0)
         {
             movie.pointer_held = None;
@@ -2394,6 +2416,11 @@ fn drive(
                     // Whether the interface or the world takes the click: the topmost thing of the movie that takes the
                     // mouse is under it.
                     let over = gui.over();
+                    debug!(
+                        "gui {}: press {id} at {x:.0},{y:.0}: {}",
+                        movie.name,
+                        if over { "taken" } else { "not taken" }
+                    );
                     taken.0 |= over;
                     if let Some(took) = taken.1.get_mut(slot) {
                         *took |= over;
@@ -2424,8 +2451,10 @@ fn drive(
                         gui.mouse_button(x, y, 0, true);
                     }
                     gui.mouse_event("onMouseDown", if double { id + 4 } else { id });
+                    movie.held[slot] = true;
                 }
                 if !down {
+                    movie.held[slot] = false;
                     if id == 0 {
                         gui.mouse_button(x, y, 0, false);
                     }
