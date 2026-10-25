@@ -105,6 +105,7 @@ mod remote;
 #[cfg(feature = "remote")]
 mod remote_input;
 mod render_path;
+mod room_anim;
 mod rooms;
 mod savecommand;
 mod savegame;
@@ -423,6 +424,7 @@ fn main() -> AppExit {
         trees::TreesPlugin,
         camera_fade::CameraFadePlugin,
         figure_light::FigureLightPlugin,
+        room_anim::RoomAnimationPlugin,
     ))
     .insert_resource(grade::AreaGradeSetting(area_grade))
     .insert_resource(Install(index.clone()))
