@@ -375,6 +375,9 @@ extern "C"
     void dl_grid_free(dl_grid *grid);
     void dl_grid_size(const dl_grid *grid, int32_t *columns, int32_t *rows, float *cell_size, float base[3]);
     float dl_grid_height_unit(void);
+    // AreaGridClearance (3089) as written, 0 where absent: the grid's +0x34, read by the area's load 0x00A48900 (0x00A48AC9);
+    // WalkLine's climb limit (0x00685790 through 0x0067C950 and 0x00A46830).
+    float dl_grid_clearance(const dl_grid *grid);
     const uint8_t *dl_grid_cells(const dl_grid *grid);  // columns * rows
     const int16_t *dl_grid_heights(const dl_grid *grid); // columns * rows
     // AreaGridSoundData, a byte a cell (core's Grid::sounds, not a room: DAOLib #187), -1 at the

@@ -435,6 +435,7 @@ pub mod ffi {
         pub fn dl_grid_free(grid: *mut Grid);
         pub fn dl_grid_size(grid: *const Grid, columns: *mut i32, rows: *mut i32, cell_size: *mut f32, base: *mut f32);
         pub fn dl_grid_height_unit() -> f32;
+        pub fn dl_grid_clearance(grid: *const Grid) -> f32;
         pub fn dl_grid_cells(grid: *const Grid) -> *const u8;
         pub fn dl_grid_heights(grid: *const Grid) -> *const i16;
         pub fn dl_grid_sounds(grid: *const Grid) -> *const i8;
@@ -2453,6 +2454,9 @@ pub struct Grid {
     /// A height a cell, in `height_unit` metres above z = 0.
     pub heights: Vec<i16>,
     pub height_unit: f32,
+    /// AreaGridClearance (3089) as written, 0 where absent: the engine's grid +0x34 (the load 0x00A48900 at
+    /// 0x00A48AC9), the climb WalkLine (0x00685920) allows a segment.
+    pub clearance: f32,
     /// AreaGridSoundData, a byte a cell (-1 at the edges): the low nibble the footstep surface's
     /// row, the high the vegetation's (DAOLib #187: not a room, as xoreos had it).
     pub sounds: Vec<i8>,
@@ -2548,6 +2552,7 @@ impl Grid {
             cells,
             heights,
             height_unit: unsafe { ffi::dl_grid_height_unit() },
+            clearance: unsafe { ffi::dl_grid_clearance(raw) },
             sounds,
             light_subsets,
             collision: {

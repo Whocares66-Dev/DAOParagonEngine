@@ -24,7 +24,7 @@ use bevy::prelude::*;
 /// A formation spot on free ground (`paragon_script::Ground`): the engine's cleanup takes the spot if it is free (IsFree
 /// 0x00A46FC0, `WalkGrid::is_free`), else the nearest free ground within 2 m back toward the leader (NearestFree
 /// 0x0073E7F0, `WalkGrid::nearest_free`), and makes no reachability test: its mover then finds a way, as
-/// `WalkGrid::find_route` does for this host's (RequestPath's ends). None where nothing is free within 2 m. On
+/// `WalkGrid::find_route_on` does for this host's (RequestPath's ends). None where nothing is free within 2 m. On
 /// the grid's height.
 pub fn free_toward(grid: &crate::walkgrid::WalkGrid, spot: [f32; 3], toward: [f32; 3]) -> Option<[f32; 3]> {
     let (from, to) = (Vec2::new(spot[0], spot[1]), Vec2::new(toward[0], toward[1]));

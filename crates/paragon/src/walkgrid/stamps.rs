@@ -14,7 +14,7 @@ use std::collections::HashMap;
 pub const RADIUS_FACTOR: f32 = 0.6;
 
 /// The least stamp radius, in metres (the double at 0x00AE7D70).
-const MIN_RADIUS: f32 = 0.1;
+pub(crate) const MIN_RADIUS: f32 = 0.1;
 
 /// The ring's width past the radius, in metres: a hard stamp's, and a soft one's (the constant 0x00AE7104).
 const HARD_BAND: f32 = 1.0;

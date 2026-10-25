@@ -14,7 +14,7 @@
 //! - the coarse level (0x00A4D8E0) passes kinds 0 to 8 and answers "no mesh" (8) for a start or goal
 //!   of kind 9 and up; it plans the route the fine searches follow ([`WalkGrid::search_route`]).
 //!
-//! [`WalkGrid::find_route`] is RequestPath's order (0x0073EA80) over those. The search is the engine's own
+//! [`WalkGrid::find_route_on`] is RequestPath's order (0x0073EA80) over those. The search is the engine's own
 //! shape (verified against the running game's walks, scratch survey in doors.rs): a coarse route over the
 //! first level's block regions and a fine A* between each two of its points ([`WalkGrid::search_route`]); the
 //! fine A* keeps the node nearest the goal where it fails, and two stretches in a row that fail end the search short
@@ -25,6 +25,7 @@
 //! DAOLib's dev/PATHFINDING.md section 12) are written by the `stamps` module alone, for the host's `creature_stamps`; the
 //! readers here ([`Mover::class`], the kind 5 and 6 tests, the ring) see them. Not ported: the physics rays (stand-ins are marked).
 
+use crate::ground::Ground;
 use bevy::prelude::*;
 use daolib_sys::{Grid, GridLevel};
 use std::collections::{HashMap, HashSet};
@@ -113,6 +114,12 @@ impl Mover {
         stamps::RADIUS_FACTOR * self.size > cell
     }
 
+    /// The controller's +4 (0x00A62730): the stamp's radius, max(0.6 x PersonalSpace, 0.1), as the creature stamps take it
+    /// (`stamps::CreatureStamp::radius`, 0x006A2A40).
+    pub fn stamp_radius(self) -> f32 {
+        (stamps::RADIUS_FACTOR * self.size).max(stamps::MIN_RADIUS)
+    }
+
     /// The kind of the stamp that is its own class's (0x00A469C0: `sete al; add al,5`).
     fn own_stamp(self) -> u8 {
         if self.class != 0 { 5 } else { 6 }
@@ -186,6 +193,9 @@ pub struct WalkGrid {
     light_subsets: Arc<Vec<u8>>,
     heights: Arc<Vec<i16>>,
     height_unit: f32,
+    /// AreaGridClearance as written (the engine's grid +0x34): the most RequestPath's physics line climbs
+    /// ([`crate::ground::Ground::walk_line`]).
+    pub clearance: f32,
     /// The pathfinder's coarse levels, for matching the engine's searches.
     pub levels: Arc<Vec<GridLevel>>,
     /// The placeable whose patch last wrote each cell it stamped (a state's kind 7 or 8): what
@@ -217,6 +227,7 @@ impl WalkGrid {
             light_subsets: Arc::new(grid.light_subsets),
             heights: Arc::new(grid.heights),
             height_unit: grid.height_unit,
+            clearance: grid.clearance,
             levels: Arc::new(grid.levels),
             stampers: HashMap::new(),
             placeables: HashMap::new(),
@@ -438,9 +449,7 @@ impl WalkGrid {
         true
     }
 
-    /// A design stand-in for the physics ray 0x00685920 (`CWalkHitInfo`: a swept line through the level's
-    /// static shapes with the mover's radius) and for the rays GetSafeLocation's "reachable" and
-    /// the fan search use (0x0067CFA0): the segment sampled every half cell with no cell of kind 7 or
+    /// A design stand-in for the rays GetSafeLocation's "reachable" and the fan search use (0x0067CFA0): the segment sampled every half cell with no cell of kind 7 or
     /// 8 under a sample (a shut door's or a placeable's shape). The level's walls are not read,
     /// nor the radius: kinds 9 and up are no wall here, for the Wilds' pit (kind 10 about (930, 975), a void the
     /// grid has no ground in) is open to a physics line, and the walker stops at the edge of the ground.
@@ -451,6 +460,23 @@ impl WalkGrid {
             let (r, c) = self.cell_of(from.lerp(to, i as f32 / n as f32));
             !matches!(self.kind(r, c), 7 | 8)
         })
+    }
+
+    /// RequestPath's last fallback (0x0073EE88 to 0x0073EF5E, DAOLib dev/PATHFINDING.md section 1), taken when the search
+    /// answers none of 1, 2, 3, 4, 6 or 7: the ends' heights within 0.5 m, the test `<=` (fcomp with 0x00B1B7B4, `test
+    /// ah,0x41; jp`: only a difference over 0.5, or a NaN, skips it), and WalkLine (0x00685920) clear through the level's
+    /// shapes ([`Ground::walk_line`]) with the controller's +4, the stamp radius max(0.6 x PersonalSpace, 0.1)
+    /// ([`Mover::stamp_radius`], 0x00A62730), and the grid's clearance (AreaGridClearance, 0 where the layout has no
+    /// field 3089, as core reads it; 1.0 only with no grid, never here). With no `scene` the line is clear (0x006851D0
+    /// answers 1 with no physics world). On a clear line the engine runs 0x00A62F30 before SetStart and SetGoal
+    /// (0x0073EF10; not read, nothing of it here). INFERRED (#169): RequestPath's ends carry the creature's z and the
+    /// command's; here, where the ends are the grid's xy, each end's z is GroundHeight under it asked from the grid's
+    /// height (the grid's height itself with no scene).
+    fn walk_line(&self, start: Vec2, goal: Vec2, m: Mover, scene: Option<&Ground>) -> bool {
+        const HEIGHTS: f32 = 0.5;
+        let z = |p: Vec2| scene.map_or(self.ground(p), |g| g.height([p.x, p.y, self.ground(p)]));
+        let (a, b) = (start.extend(z(start)), goal.extend(z(goal)));
+        (a.z - b.z).abs() <= HEIGHTS && scene.is_none_or(|g| g.walk_line(a, b, m.stamp_radius(), self.clearance))
     }
 
     /// The engine's NearestFree (0x0073E7F0, DAOLib dev/PATHFINDING.md): the first probe is one step (half a cell) along
@@ -1571,11 +1597,11 @@ impl WalkGrid {
     }
 
     /// A path from one point of the level to another, each point on the ground; None where nothing
-    /// joins them. RequestPath's order (0x0073EA80), for a mover of the default size: see
-    /// [`WalkGrid::find_route`].
-    pub fn find_path(&self, from: Vec2, to: Vec2) -> Option<Vec<Vec3>> {
+    /// joins them. RequestPath's order (0x0073EA80), for a mover of the default size, `scene` the level's collision for
+    /// the last fallback: see [`WalkGrid::find_route_on`].
+    pub fn find_path(&self, from: Vec2, to: Vec2, scene: Option<&Ground>) -> Option<Vec<Vec3>> {
         // A path barred by a door (answer 6) is no path here: the click's walk goes nowhere.
-        self.find_route(from, to, Mover::default())
+        self.find_route_on(from, to, Mover::default(), scene)
             .filter(|r| r.barred.is_none())
             .map(|r| r.points)
     }
@@ -1592,18 +1618,34 @@ impl WalkGrid {
     ///    back after: the host searches [`WalkGrid::lifted`] for a creature that has a stamp;
     /// 4. a straight walk ([`WalkGrid::direct`]) is tried, a two-point path if it passes; else the
     ///    fine search; and if that finds nothing and the ends are within 0.5 m of a height, the physics
-    ///    straight line (0x00685920) with the mover's radius, here [`WalkGrid::sight`]: a path if
+    ///    straight line (WalkLine 0x00685920) with the mover's personal space ([`WalkGrid::walk_line`]): a path if
     ///    clear (answer 1), else none (answer 5). A fine path over a kind 7 cell is answer 6 ([`Route::barred`]);
     ///    the engine's other answers (7 and the rest) are not made here.
     ///
     /// A path of one point is the start already at the goal.
-    pub fn find_route(&self, from: Vec2, to: Vec2, m: Mover) -> Option<Route> {
-        self.find_route_with(from, to, m, true)
+    ///
+    /// `scene` is the level's collision, which the last fallback's physics line is cast through; none, the line is
+    /// clear, as the engine's is with no physics world (0x006851D0 answers 1 when area +0x62C is null).
+    pub fn find_route_on(&self, from: Vec2, to: Vec2, m: Mover, scene: Option<&Ground>) -> Option<Route> {
+        self.find_route_with(from, to, m, true, scene)
     }
 
-    /// [`WalkGrid::find_route`], with the engine's smoothing of the points ([`crate::walksmooth`], 0x00A4C790) or, off,
+    /// [`WalkGrid::find_route_on`] with no level collision (the grid's own tests).
+    #[cfg(test)]
+    pub fn find_route(&self, from: Vec2, to: Vec2, m: Mover) -> Option<Route> {
+        self.find_route_with(from, to, m, true, None)
+    }
+
+    /// [`WalkGrid::find_route_on`], with the engine's smoothing of the points ([`crate::walksmooth`], 0x00A4C790) or, off,
     /// the search's cells as they are (the survey's raw measure in doors.rs).
-    pub fn find_route_with(&self, from: Vec2, to: Vec2, m: Mover, smooth: bool) -> Option<Route> {
+    pub fn find_route_with(
+        &self,
+        from: Vec2,
+        to: Vec2,
+        m: Mover,
+        smooth: bool,
+        scene: Option<&Ground>,
+    ) -> Option<Route> {
         let (mut start, mut goal) = (from, to);
         let dir = (goal - start).normalize_or_zero();
         if !self.is_free(goal, m.size) {
@@ -1665,8 +1707,7 @@ impl WalkGrid {
         else {
             // The last fallback: a straight line the physics walk test passes, the ends within 0.5 m
             // of a height (0x00B1B7B4).
-            let straight = (self.ground(start) - self.ground(goal)).abs() < 0.5 && self.sight(start, goal);
-            return straight.then(|| Route {
+            return self.walk_line(start, goal, m, scene).then(|| Route {
                 points: vec![on_ground(start), on_ground(goal)],
                 moved_start,
                 barred: None,
@@ -1984,6 +2025,7 @@ pub(crate) mod tests {
             light_subsets: Arc::new(Vec::new()),
             heights: Arc::new(vec![0; count]),
             height_unit: 0.0,
+            clearance: 0.0,
             levels: Arc::new(Vec::new()),
             stampers: HashMap::new(),
             placeables: HashMap::new(),
@@ -2000,6 +2042,14 @@ pub(crate) mod tests {
         }
         bytes[2 * 10 + 2] = 7;
         make(bytes, 10)
+    }
+
+    /// WalkLine's radius is the controller's +4, the stamp radius max(0.6 x PersonalSpace, 0.1) (0x00A62730).
+    #[test]
+    fn the_walk_lines_radius_is_the_stamp_radius() {
+        let m = |size: f32| Mover { size, class: 0 };
+        assert!((m(0.5).stamp_radius() - 0.3).abs() < 1e-6);
+        assert!((m(0.0).stamp_radius() - 0.1).abs() < 1e-6);
     }
 
     #[test]
@@ -2194,7 +2244,7 @@ pub(crate) mod tests {
             g.set_kind(r, 5, 8);
         }
         let path = g
-            .find_path(g.centre(8, 1).truncate(), g.centre(8, 8).truncate())
+            .find_path(g.centre(8, 1).truncate(), g.centre(8, 8).truncate(), None)
             .expect("round the wall");
         assert!(path.len() > 2);
         // A kind 7 cell is stepped onto only at a cost, a kind 8 not at all: a one-cell gap of 7 in a
@@ -2205,7 +2255,7 @@ pub(crate) mod tests {
         }
         let (a, b) = (door.centre(5, 1).truncate(), door.centre(5, 8).truncate());
         assert!(door.search((5, 1), (5, 8), Mover::default()).is_none());
-        let foot = door.find_path(a, b).expect("as near as it goes");
+        let foot = door.find_path(a, b, None).expect("as near as it goes");
         assert_eq!(door.cell_of(foot.last().unwrap().truncate()).1, 4);
         door.set_kind(5, 5, 7);
         let cells = door.search((5, 1), (5, 8), Mover::default()).expect("through the door");
@@ -2234,7 +2284,7 @@ pub(crate) mod tests {
             clear.find_route(a, b, Mover::default()).expect("a straight walk").call,
             1
         );
-        assert!(door.find_path(a, b).is_none());
+        assert!(door.find_path(a, b, None).is_none());
         // A kind 9 start cannot be stepped from, and none is stepped onto.
         assert!(door.search((5, 1), (5, 5), Mover::default()).is_some());
         let mut pit = make(vec![0u8; 100], 10);

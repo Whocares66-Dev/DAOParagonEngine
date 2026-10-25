@@ -572,6 +572,38 @@ mod tests {
         println!("{} cells", cells.len());
     }
 
+    /// #266: Redcliffe castle's dungeon is two parts, no walkable cell between y 12 and 41. A move from Jowan's cells toward
+    /// the courtyard door finds no route, and RequestPath's last fallback, WalkLine (0x00685920) through the level's shapes,
+    /// meets the walls between: no path (answer 5). With no shapes the line is clear, as the engine's is with no physics
+    /// world (0x006851D0), and the two points are the path.
+    #[test]
+    fn the_last_fallback_line_is_stopped_by_the_dungeon_walls() {
+        let Some(grid) = stamped_grid("arl210ar_castle_dungeon") else {
+            return;
+        };
+        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+        let install =
+            daolib_sys::Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        let layout = crate::area::Area::read(&install, "arl210ar_castle_dungeon")
+            .expect("area")
+            .layout;
+        let scene = crate::ground::Ground::read(&install, &layout).expect("scene");
+        assert!(grid.clearance > 0.0, "the layout's AreaGridClearance");
+        let (from, to) = (Vec2::new(-15.4, 44.5), Vec2::new(3.9, 8.0));
+        assert!(grid.find_route_on(from, to, Mover::default(), Some(&scene)).is_none());
+        // The ends are within 0.5 m of a height, so it is the line that refuses the fallback.
+        let z = |p: Vec2| scene.height([p.x, p.y, grid.ground(p)]);
+        assert!((z(from) - z(to)).abs() <= 0.5);
+        assert!(!scene.walk_line(
+            from.extend(z(from)),
+            to.extend(z(to)),
+            Mover::default().stamp_radius(),
+            grid.clearance
+        ));
+        let bare = grid.find_route_on(from, to, Mover::default(), None).expect("the line");
+        assert_eq!(bare.points.len(), 2);
+    }
+
     #[test]
     #[ignore = "reads the install and prints"]
     fn path_survey() {
@@ -580,6 +612,14 @@ mod tests {
         };
         let Some(grid) = stamped_grid(&name) else {
             return;
+        };
+        // The level's own shapes for the last fallback's physics line (no placeable's shapes added).
+        let scene = {
+            let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+            let install = daolib_sys::Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index")))
+                .expect("index");
+            let layout = crate::area::Area::read(&install, &name).expect("area").layout;
+            crate::ground::Ground::read(&install, &layout)
         };
         if let Ok(out) = std::env::var("PARAGON_SURVEY_DUMP") {
             let stride: i32 = std::env::var("PARAGON_SURVEY_STRIDE")
@@ -663,7 +703,13 @@ mod tests {
                 }
                 let (from, to) = (xy(&row["from"]), xy(&row["to"]));
                 let vanilla = row["result"].as_str().unwrap_or("?");
-                let route = grid.find_route_with(from, to, mover, std::env::var("PARAGON_SURVEY_RAW").is_err());
+                let route = grid.find_route_with(
+                    from,
+                    to,
+                    mover,
+                    std::env::var("PARAGON_SURVEY_RAW").is_err(),
+                    scene.as_ref(),
+                );
                 let (class, end, length) = match &route {
                     None => ("none".to_owned(), None, 0.0),
                     Some(r) if r.barred.is_some() => ("barred".to_owned(), r.barred, 0.0),

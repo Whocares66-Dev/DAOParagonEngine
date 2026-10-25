@@ -407,6 +407,35 @@ impl Ground {
         out
     }
 
+    /// WalkLine (0x00685920), RequestPath's last fallback (0x0073EEFF; DAOLib dev/PATHFINDING.md section 1): the segment
+    /// from `from` to `to` and its two parallels half of `radius` to either side (`radius` the controller's +4, the stamp
+    /// radius max(0.6 x PersonalSpace, 0.1): the sides about 0.3 x PersonalSpace out), each tested by 0x00685790; clear
+    /// only where all three are, the first that fails ending it. The side offset is the flattened direction made unit
+    /// (`Vector4::Normalized` 0x00451A30) turned to (-dy, dx), times `radius`, divided by 2.0 (0x004D47E0 with
+    /// 0x00AE1998).
+    ///
+    /// A segment (0x00685790, lift 0.5: the 0x00B1B7B4 RequestPath passes) runs from the start raised 0.5 to the ground
+    /// under the end raised 0.5: GroundHeight (0x00685430) asked at the end's z + 1.0 (twice the lift), the end's own z
+    /// where it meets nothing; a higher end is brought down to the start's height plus `clearance`, the walk grid's
+    /// AreaGridClearance (grid +0x34 through 0x0067C950 and 0x00A46830; 1.0 with no grid). The segment is then cast
+    /// through `RaycastAllSegment` (PhysicsScene slot 6, 0x0082E420, from 0x006851D0) under the groups filter AND 0x24
+    /// (0x00828400), the level's static geometry and the placeables (a shut door's shapes; an open one's are Items only,
+    /// DAOLib dev/COLLISION.md), as the eye-to-eye ray's: any hit answers 0 and fails it. One cast a line: with no hit the
+    /// segment's end is its target, so 0x00685790's done test holds after the first pass, answering 1.
+    pub fn walk_line(&self, from: Vec3, to: Vec3, radius: f32, clearance: f32) -> bool {
+        const LIFT: f32 = 0.5;
+        let side = (to - from).truncate().normalize_or_zero().perp() * radius / 2.0;
+        [Vec2::ZERO, side, -side].into_iter().all(|o| {
+            let (a, b) = (from + o.extend(0.0), to + o.extend(0.0));
+            let start = a.z + LIFT;
+            let mut end = self.height([b.x, b.y, b.z + 2.0 * LIFT]) + LIFT;
+            if start < end && clearance < end - start {
+                end = start + clearance;
+            }
+            self.clear([a.x, a.y, start], [b.x, b.y, end])
+        })
+    }
+
     /// Whether the ray between two points meets nothing under the eye-to-eye mask.
     pub fn clear(&self, from: [f32; 3], to: [f32; 3]) -> bool {
         self.0
@@ -915,7 +944,7 @@ mod tests {
         assert!((at[2] - 15.8).abs() < 0.5, "the ray ended at {at:?}");
         let grid = crate::walkgrid::WalkGrid::read(&install.read("ost000a.arl").expect("arl")).expect("grid");
         let path = grid
-            .find_path(Vec2::from_array(start), Vec2::from_array(end))
+            .find_path(Vec2::from_array(start), Vec2::from_array(end), Some(&ground))
             .expect("a path up the ramp");
         let capsule = Some(paragon_script::Controller::new(1.7, 0.5));
         let mut at = [start[0], start[1], ground.height([start[0], start[1], 9.1])];
@@ -1005,6 +1034,29 @@ mod tests {
                 "ended inside a shape toward ({dx}, {dy}): {end:?}"
             );
         }
+    }
+
+    /// WalkLine (0x00685920, #266): the lines from the foot of the Circle tower's first stair 30 m out along each axis meet
+    /// the tower's walls; a short line across the floor there meets nothing.
+    #[test]
+    fn the_physics_walk_line_is_stopped_by_walls() {
+        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+        if !game.join("bin_ship").exists() {
+            return;
+        }
+        let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        let ground = Ground::read(&install, "lak303d").expect("scene");
+        let grid = crate::walkgrid::WalkGrid::read(&install.read("lak303d.arl").expect("arl")).expect("grid");
+        let start = Vec3::new(4.017, 3.053, 0.528);
+        for (dx, dy) in [(30.0, 0.0), (-30.0, 0.0), (0.0, 30.0), (0.0, -30.0)] {
+            let end = start + Vec3::new(dx, dy, 0.0);
+            assert!(
+                !ground.walk_line(start, end, 0.3, grid.clearance),
+                "a line through the wall toward ({dx}, {dy})"
+            );
+        }
+        let near = Vec3::new(3.8, 2.75, 0.528);
+        assert!(ground.walk_line(start, near, 0.3, grid.clearance));
     }
 
     /// A walk recorded in the game (Eluvian's `creature` position polled while an `order` move runs; a JSON list of

@@ -2360,6 +2360,11 @@ extern "C"
         std::memcpy(base, grid->grid.base.data(), sizeof(float) * 3);
     }
 
+    float dl_grid_clearance(const dl_grid *grid)
+    {
+        return grid->grid.clearance;
+    }
+
     float dl_grid_height_unit(void)
     {
         return core::navigation::kHeightUnit;

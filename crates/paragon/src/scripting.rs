@@ -4520,7 +4520,7 @@ pub(crate) fn mover_of(
     }
 }
 
-/// A path for a creature, RequestPath's ends included (`WalkGrid::find_route`, 0x0073EA80): a start that was not
+/// A path for a creature, RequestPath's ends included (`WalkGrid::find_route_on`, 0x0073EA80): a start that was not
 /// free and was moved by NearestFree puts the creature there, as SetPosition does (the script world's `placed`,
 /// applied to its drawn place in the next frame by `places_to_world`).
 fn find_route(
@@ -4565,7 +4565,7 @@ impl PathAnswer {
         calls >= self.call()
     }
 
-    /// The answer of a route ([`crate::walkgrid::WalkGrid::find_route`]): none is no path, a barred one the 6.
+    /// The answer of a route ([`crate::walkgrid::WalkGrid::find_route_on`]): none is no path, a barred one the 6.
     #[cfg(test)]
     fn of(route: Option<crate::walkgrid::Route>) -> PathAnswer {
         match route {
@@ -4906,11 +4906,12 @@ fn request_path(
     // RequestPath lifts the mover's own stamp before it searches and puts it back after, whatever the answer (0x0073ED63,
     // 0x0073EF7B): its search reads the grid without it, and the stamp stays as the creature's life leaves it.
     let lifted = grid.0.lifted(object);
-    let Some(route) = lifted
-        .as_ref()
-        .unwrap_or(&grid.0)
-        .find_route(from, to, mover_of(install, world, object))
-    else {
+    let Some(route) = lifted.as_ref().unwrap_or(&grid.0).find_route_on(
+        from,
+        to,
+        mover_of(install, world, object),
+        crate::ground::current().as_ref(),
+    ) else {
         return PathAnswer::NoPath;
     };
     if let Some(barred) = route.barred {

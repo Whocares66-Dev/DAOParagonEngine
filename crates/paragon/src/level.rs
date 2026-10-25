@@ -5426,6 +5426,17 @@ pub fn spawn_area(
             o.appearance = t.appearance.unwrap_or(0);
             placed.set_vars(&mut o.locals);
         }
+        // Its own TeamId and Rank over its template's, as the engine's load sets them: 0x0074EFE0 reads the template
+        // (slot +0x1C0, 0x0074F0BE), then the .are instance's struct with CCPlaceable's field reader (slot +0x5C, flag 2,
+        // 0x0074F0FA) = 0x00750370, whose CCObject part 0x0069AAD0 reads TeamId (to +0x3C0/+0x3C4) and whose own part
+        // reads Rank (to +0x6BC), each with the current value as the default (0x00A37050), so a field the instance has
+        // replaces the template's. The Circle tower's second floor's barriers are team 134 in the .are and -1 in
+        // cir210ip_barrier.utp; the area script drops them on the blood mages' TEAM_DESTROYED with
+        // UT_TeamAppears(134, FALSE, OBJECT_TYPE_PLACEABLE), which finds them by GetTeam (#268).
+        if let (Some(o), Some((team, rank))) = (world.0.get_mut(object), placed.team) {
+            o.state.insert("team", team);
+            o.state.insert("rank", rank);
+        }
         if let Some(saved) = &placed.saved {
             crate::scripting::with_install_data(&mut world.0, &install.0, |f| {
                 crate::savegame::apply_saved(f, object, saved)
