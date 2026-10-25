@@ -220,7 +220,19 @@ pub(crate) fn pointer(
     });
     picker.over = over.map(|o| {
         let name = picker.names.get(&o).map_or_else(String::new, |n| n.0.clone());
-        (o, name, String::new())
+        // The description (GameModePartyPicker's update, 0x0076C9E2): string 0x4F7B7 ("Level"), a space, the creature's level
+        // (its property 15, the one the vector's sixteenth element of 0x00630460 holds: inferred), a space and the class's
+        // name (CCCreatureStats' +0x7C, the class's NameStrRef as gui.rs's `Stats.ClassName`).
+        let level = paragon_script::property(w, o, 15, 1) as i32;
+        let class = install
+            .0
+            .worksheet_cell(3, paragon_script::property(w, o, 27, 1) as i32, "NameStrRef")
+            .ok()
+            .and_then(|c| c.number())
+            .and_then(|n| talks.string(n as u32))
+            .unwrap_or_default();
+        let label = talks.string(0x4F7B7).unwrap_or_default();
+        (o, name, format!("{label} {level} {class}"))
     });
     // A click on the world, not on the movie: SelectPartyMemberUnderCursorMessage.
     let clicked = (mouse.just_pressed(MouseButton::Left) && !gui.0) || remote.last_press.take().is_some();
