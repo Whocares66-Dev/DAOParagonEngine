@@ -27,18 +27,11 @@ pub struct Placed {
     /// camp's vet talk trigger is a gen00tr_talk whose TRIG_TALK_SPEAKER, pre100cr_vet, is its own.
     pub floats: Vec<(String, f32)>,
     pub texts: Vec<(String, u8, String)>,
-    /// A creature's or placeable's own TeamId and Rank, which the area sets over its template's
-    /// (the plots find a team by GetTeam: the Fade's spirit wolves are team 4 here, -1 in their
-    /// template).
-    pub team: Option<(i32, i32)>,
     /// A creature's WeaponsDrawn as the area places it: the state its idle re-check brings it back to
     /// (scripting.rs's `idle_twitch`). No template has the field.
     pub weapons_drawn: bool,
     /// A placeable's InitialState: its state controller's row (PLC_STATE_*); 0 for the others.
     pub state: i32,
-    /// A placeable's Useable, the engine's interactive flag (SetObjectInteractive) from the area's instance
-    /// (default true; the Fade's weapon racks, fire and portal are 0).
-    pub useable: bool,
     /// A placeable's RoomIDs, the rooms it stands between (a door's two sides), -1 for none (rooms.rs).
     pub rooms: (i32, i32),
     /// A waypoint's map note as the area places it (HasMapNote and the rest); none for the others.
@@ -58,6 +51,9 @@ fn instance_state_of(f: &daolib_sys::InstanceFields) -> Vec<(&'static str, i32)>
         ("trap_detection_difficulty", f.trap_detection),
         ("trap_disarm_difficulty", f.trap_disarm),
         ("interactive", f.is_selectable.map(i32::from)),
+        ("interactive", f.useable.map(i32::from)),
+        ("team", f.team),
+        ("rank", f.rank),
     ]
     .into_iter()
     .filter_map(|(key, value)| value.map(|v| (key, v)))
@@ -72,7 +68,8 @@ impl Placed {
     /// the instance has replaces the template's and one it lacks leaves it. The states are the getters' (paragon-script's
     /// objects.rs FIELDS and creature.rs STATES): PickLock getter 157's, TrapDetection 411's and TrapDisarm 413's,
     /// TreasureCategory a placeable's 817's and a creature's 315's, IsSelectable the interactive flag (SetObjectInteractive,
-    /// getter 677). InteractRadius and Trackable have no reader in Paragon yet.
+    /// getter 677), Useable a placeable's interactive flag (the same), TeamId and Rank GetTeam's (807) and GetCreatureRank's
+    /// (183). InteractRadius and Trackable have no reader in Paragon yet.
     pub fn instance_state(&self) -> Vec<(&'static str, i32)> {
         instance_state_of(&self.fields)
     }
@@ -162,10 +159,8 @@ impl From<&daolib_sys::AreaObject> for Placed {
             vars: o.vars.clone(),
             floats: o.floats.clone(),
             texts: o.texts.clone(),
-            team: o.team,
             weapons_drawn: o.weapons_drawn,
             state: o.state,
-            useable: o.useable,
             rooms: o.rooms,
             map_note: o.map_note,
             fields: o.fields,
@@ -371,6 +366,10 @@ fn placeable_script(file: &Placeable) -> TemplateScript {
         ("auto_remove_key", PlaceableInt::AutoRemoveKey),
         ("key_required", PlaceableInt::KeyRequired),
         ("pick_lock_level", PlaceableInt::PickLock),
+        // Its Useable, the interactive flag (+0x42C), which the field reader takes from the .utp before the .are
+        // instance's over it (CCPlaceable::ReadFields 0x00750370; DAOLib dev/PLACEABLES.md): the instance's stands
+        // where it has one (`Placed::instance_state`), this where it has none and in a placeable CreateObject makes.
+        ("interactive", PlaceableInt::Useable),
     ]
     .into_iter()
     .filter_map(|(key, field)| file.int(field).map(|v| (key, v as i32)))
@@ -522,7 +521,7 @@ mod tests {
                 .creatures
                 .iter()
                 .filter(|c| c.tag == tag)
-                .filter_map(|c| c.team)
+                .filter_map(|c| c.fields.team.zip(c.fields.rank))
                 .collect();
             t.sort_unstable();
             t
@@ -563,6 +562,19 @@ mod tests {
         assert_eq!(state["pick_lock_level"], 10000);
         assert_eq!(state["treasure_category"], 3);
         assert!(instance_state_of(&Default::default()).is_empty());
+        // TeamId, Rank and a placeable's Useable as well: an instance without them leaves the template's (#275).
+        let mut state: std::collections::HashMap<&str, i32> = [("team", 134), ("rank", 2), ("interactive", 0)].into();
+        state.extend(instance_state_of(&daolib_sys::InstanceFields {
+            team: Some(4),
+            ..Default::default()
+        }));
+        assert_eq!((state["team"], state["rank"], state["interactive"]), (4, 2, 0));
+        let fields = daolib_sys::InstanceFields {
+            rank: Some(3),
+            useable: Some(true),
+            ..Default::default()
+        };
+        assert_eq!(instance_state_of(&fields), [("interactive", 1), ("rank", 3)]);
     }
 
     /// The Circle tower's second floor's Metal Door is locked past picking in the .are (PickLock 10000) and 1 in its

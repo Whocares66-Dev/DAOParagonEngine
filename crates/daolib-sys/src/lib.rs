@@ -268,6 +268,9 @@ pub mod ffi {
         pub is_selectable: i32,
         pub trackable: i32,
         pub interact_radius: f32,
+        pub team: i32,
+        pub rank: i32,
+        pub useable: i32,
     }
     pub type Morph = Opaque;
     pub type MorphConfig = Opaque;
@@ -773,7 +776,6 @@ pub mod ffi {
         pub fn dl_area_object_var_float(area: *const Area, kind: u32, at: u32, var: u32, out: *mut f32) -> i32;
         pub fn dl_area_object_var_text(area: *const Area, kind: u32, at: u32, var: u32) -> *const c_char;
         pub fn dl_area_placeable_state(area: *const Area, at: u32, out: *mut i32) -> i32;
-        pub fn dl_area_placeable_useable(area: *const Area, at: u32, out: *mut i32) -> i32;
         pub fn dl_area_placeable_rooms(area: *const Area, at: u32, out: *mut i32) -> i32;
         pub fn dl_area_waypoint_note(
             area: *const Area,
@@ -783,7 +785,6 @@ pub mod ffi {
             kind: *mut i32,
             enabled: *mut i32,
         ) -> i32;
-        pub fn dl_area_object_team(area: *const Area, kind: u32, at: u32, team: *mut i32, rank: *mut i32) -> i32;
         pub fn dl_area_object_fields(area: *const Area, kind: u32, at: u32, out: *mut dl_area_instance_fields) -> i32;
         pub fn dl_area_creature_weapons_drawn(area: *const Area, at: u32) -> i32;
         pub fn dl_gff3_float(gff: *const Gff3, path: *const c_char, out: *mut f64) -> i32;
@@ -3995,17 +3996,13 @@ pub struct AreaObject {
     /// The texts of its own VarTable: (name, type, text), type 3 a string and 12 a resource (a talk
     /// trigger's TRIG_TALK_SPEAKER, an ambient trigger's AMBIENT_TARGET_FILTER).
     pub texts: Vec<(String, u8, String)>,
-    /// A placeable's InitialState; 0 for the other kinds.
+    /// A placeable's InitialState; 0 for the other kinds and for an instance without the field (no .utp has one, DAOLib
+    /// dev/PLACEABLES.md; inferred: the constructor's value of +0x658 is unread, taken as 0).
     pub state: i32,
-    /// A placeable's Useable as the area sets it (true for the other kinds): the engine's
-    /// SetObjectInteractive at load.
-    pub useable: bool,
     /// A placeable's RoomIDs (the rooms it stands between), -1 for none; (-1, -1) for the other kinds.
     pub rooms: (i32, i32),
-    /// A creature's or placeable's own TeamId and Rank, which the area sets over its template's;
-    /// None for the other kinds.
-    pub team: Option<(i32, i32)>,
-    /// A creature's WeaponsDrawn as the area places it (core's area::Creature::weaponsDrawn); false for the other kinds.
+    /// A creature's WeaponsDrawn as the area places it (core's area::Creature::weaponsDrawn); false for the other kinds
+    /// and for an instance without the field (no template has it).
     pub weapons_drawn: bool,
     /// A waypoint's map note (HasMapNote, MapNoteEnabled, MapNoteType, the note's string reference); none for the other
     /// kinds and for a waypoint with no note.
@@ -4018,8 +4015,7 @@ pub struct AreaObject {
 /// A creature's or placeable's own fields as the area places it, each of which the engine's field reader takes over the
 /// template's where the instance has it (CCPlaceable::ReadFields 0x00750370 and CCCreature::ReadFields 0x006C06F0 over
 /// the .are instance after the template's load, every field read with the current value as its default, 0x00A37050 and
-/// 0x00A370C0); none where it has none. Core keeps no presence yet (daolib_shim.cpp's dl_area_object_fields): every field
-/// of the kind is some.
+/// 0x00A370C0); none where it has none (core's area::Creature and area::Placeable, DAOLib cc9b742).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct InstanceFields {
     /// TreasureCategory (a placeable's +0x6C0, a creature's +0xBD0).
@@ -4035,6 +4031,13 @@ pub struct InstanceFields {
     pub is_selectable: Option<bool>,
     /// A creature's Trackable (+0xB94).
     pub trackable: Option<i32>,
+    /// TeamId (CCObject::ReadFields 0x0069AAD0, +0x3C0/+0x3C4) and Rank (a placeable's +0x6BC): the plots find a team by
+    /// GetTeam (the Fade's spirit wolves are team 4 in the .are, -1 in their template).
+    pub team: Option<i32>,
+    pub rank: Option<i32>,
+    /// A placeable's Useable: its interactive flag (SetObjectInteractive, +0x42C; the Fade's weapon racks, fire and
+    /// portal are 0 in the .are).
+    pub useable: Option<bool>,
 }
 
 impl InstanceFields {
@@ -4052,6 +4055,9 @@ impl InstanceFields {
             trap_disarm: has(1 << 4).then_some(f.trap_disarm),
             is_selectable: has(1 << 5).then_some(f.is_selectable != 0),
             trackable: has(1 << 6).then_some(f.trackable),
+            team: has(1 << 7).then_some(f.team),
+            rank: has(1 << 8).then_some(f.rank),
+            useable: has(1 << 9).then_some(f.useable != 0),
         }
     }
 }
@@ -4157,18 +4163,13 @@ impl Area {
                             })
                             .collect();
                         let mut state = 0i32;
-                        let mut useable = 1i32;
                         if kind == 1 {
                             unsafe { ffi::dl_area_placeable_state(raw, i, &mut state) };
-                            unsafe { ffi::dl_area_placeable_useable(raw, i, &mut useable) };
                         }
                         let mut rooms = [-1i32; 2];
                         if kind == 1 {
                             unsafe { ffi::dl_area_placeable_rooms(raw, i, rooms.as_mut_ptr()) };
                         }
-                        let (mut team, mut rank) = (-1i32, 0i32);
-                        let team = (unsafe { ffi::dl_area_object_team(raw, kind, i, &mut team, &mut rank) } != 0)
-                            .then_some((team, rank));
                         AreaObject {
                             template: text(unsafe { ffi::dl_area_object_template(raw, kind, i) }),
                             tag: text(unsafe { ffi::dl_area_object_tag(raw, kind, i) }),
@@ -4179,9 +4180,7 @@ impl Area {
                             floats,
                             texts,
                             state,
-                            useable: useable != 0,
                             rooms: (rooms[0], rooms[1]),
-                            team,
                             weapons_drawn: kind == 0 && unsafe { ffi::dl_area_creature_weapons_drawn(raw, i) } == 1,
                             fields: InstanceFields::of(raw, kind, i),
                             map_note: (kind == 2)

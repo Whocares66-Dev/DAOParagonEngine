@@ -393,10 +393,72 @@ fn an_area_objects_own_fields() {
         .find(|p| p.template == "genip_door_tev_lrg_r" && (p.at[0] + 19.88).abs() < 0.1 && (p.at[1] - 6.2).abs() < 0.1)
         .expect("the Metal Door");
     assert_eq!(door.fields.pick_lock, Some(10000));
+    // Its Useable 0 and InitialState 1 (locked; DAOLib dev/PLACEABLES.md), and a team and rank of its own.
+    assert_eq!((door.fields.useable, door.state), (Some(false), 1));
+    assert!(door.fields.team.is_some() && door.fields.rank.is_some());
     assert!(door.fields.trap_detection.is_some() && door.fields.is_selectable.is_none());
     let creature = area.creatures.first().expect("a creature");
     assert!(creature.fields.is_selectable.is_some() && creature.fields.pick_lock.is_none());
     assert!(area.waypoints.iter().all(|w| w.fields == Default::default()));
+}
+
+/// A GFF V3.2 `.are` with one creature and one placeable, each with its TemplateResRef alone (DAOLib's
+/// tests/files_builder.h's Gff3 laid out by hand): the structs, fields, labels, field data, field indices and lists.
+fn bare_are() -> Vec<u8> {
+    let le = |out: &mut Vec<u8>, v: &[u32]| v.iter().for_each(|v| out.extend(v.to_le_bytes()));
+    let (mut data, mut fields, mut structs) = (Vec::new(), Vec::new(), Vec::new());
+    for name in ["gen00fl_dog", "genip_chest"] {
+        data.push(name.len() as u8);
+        data.extend(name.bytes());
+    }
+    // Fields: 0 CreatureList, 1 PlaceableList (lists at 0 and 8), 2 and 3 TemplateResRef (11) at 0 and 12.
+    le(&mut fields, &[15, 0, 0, 15, 1, 8, 11, 2, 0, 11, 2, 12]);
+    // Structs: the top (its two fields by the indices at 0), the creature (4) and the placeable (9).
+    le(&mut structs, &[u32::MAX, 0, 2, 4, 2, 1, 9, 3, 1]);
+    let mut labels = Vec::new();
+    for label in ["CreatureList", "PlaceableList", "TemplateResRef"] {
+        let mut l = label.as_bytes().to_vec();
+        l.resize(16, 0);
+        labels.extend(l);
+    }
+    let mut indices = Vec::new();
+    le(&mut indices, &[0, 1]);
+    let mut lists = Vec::new();
+    le(&mut lists, &[1, 1, 1, 2]);
+    let mut out = b"ARE V3.2".to_vec();
+    let mut at = 56u32;
+    for (part, count) in [
+        (&structs, 3),
+        (&fields, 4),
+        (&labels, 3),
+        (&data, data.len() as u32),
+        (&indices, indices.len() as u32),
+        (&lists, lists.len() as u32),
+    ] {
+        le(&mut out, &[at, count]);
+        at += part.len() as u32;
+    }
+    for part in [&structs, &fields, &labels, &data, &indices, &lists] {
+        out.extend(part);
+    }
+    out
+}
+
+/// An instance without its own fields has none (DAOLib cc9b742, #263): the shim marks none present, so the template's
+/// stands, as the engine's field reader leaves it (CCPlaceable::ReadFields 0x00750370, CCCreature::ReadFields
+/// 0x006C06F0, each field's default the current value, 0x00A37050); InitialState and WeaponsDrawn, which no template
+/// has, read 0 and false (#275).
+#[test]
+fn an_instance_without_its_fields_keeps_the_templates() {
+    let area = daolib_sys::Area::parse(&bare_are()).expect("parse the bare .are");
+    let (dog, chest) = (&area.creatures[0], &area.placeables[0]);
+    assert_eq!(
+        (dog.template.as_str(), chest.template.as_str()),
+        ("gen00fl_dog", "genip_chest")
+    );
+    assert_eq!(dog.fields, Default::default());
+    assert_eq!(chest.fields, Default::default());
+    assert_eq!((chest.state, dog.weapons_drawn, chest.rooms), (0, false, (-1, -1)));
 }
 
 #[test]

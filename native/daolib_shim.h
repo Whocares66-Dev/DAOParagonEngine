@@ -487,14 +487,13 @@ extern "C"
     uint8_t dl_area_object_var_type(const dl_area *area, uint32_t kind, uint32_t at, uint32_t var);
     int dl_area_object_var_float(const dl_area *area, uint32_t kind, uint32_t at, uint32_t var, float *out);
     const char *dl_area_object_var_text(const dl_area *area, uint32_t kind, uint32_t at, uint32_t var);
-    int dl_area_placeable_state(const dl_area *area, uint32_t at, int32_t *out); // its InitialState
-    int dl_area_placeable_useable(const dl_area *area, uint32_t at, int32_t *out); // its Useable (the instance's)
+    // A placeable's InitialState: 1 with it in `out`; 0, `out` untouched, for no such placeable or an instance without
+    // the field (no .utp has one: DAOLib dev/PLACEABLES.md).
+    int dl_area_placeable_state(const dl_area *area, uint32_t at, int32_t *out);
     int dl_area_placeable_rooms(const dl_area *area, uint32_t at, int32_t out[2]); // its RoomIDs, -1 for none
-    // A creature's or placeable's (kind 0 or 1) own TeamId and Rank, which the area sets over its template's.
     // A waypoint's map note (HasMapNote, the note's string reference, MapNoteType, MapNoteEnabled).
     int dl_area_waypoint_note(const dl_area *area, uint32_t at, int32_t *has, uint32_t *text, int32_t *type,
                               int32_t *enabled);
-    int dl_area_object_team(const dl_area *area, uint32_t kind, uint32_t at, int32_t *team, int32_t *rank);
     // A creature's or placeable's (kind 0 or 1) own fields which the engine's field reader takes over its template's
     // (#275): CCPlaceable::ReadFields 0x00750370 and CCCreature::ReadFields 0x006C06F0, run over the .are instance after
     // the template's load (0x0074EFE0 at 0x0074F0FA for a placeable), each read with the current value as its default
@@ -509,15 +508,20 @@ extern "C"
         DL_AREA_FIELD_TRAP_DISARM = 1u << 4,       // a placeable's: +0x648
         DL_AREA_FIELD_IS_SELECTABLE = 1u << 5,     // a creature's: SetObjectInteractive (+0x42C)
         DL_AREA_FIELD_TRACKABLE = 1u << 6,         // a creature's: +0xB94
+        DL_AREA_FIELD_TEAM = 1u << 7,              // both kinds, CCObject::ReadFields 0x0069AAD0: TeamId (+0x3C0/+0x3C4)
+        DL_AREA_FIELD_RANK = 1u << 8,              // both kinds: Rank (a placeable's +0x6BC)
+        DL_AREA_FIELD_USEABLE = 1u << 9,           // a placeable's: Useable, its interactive flag (+0x42C)
     };
     typedef struct dl_area_instance_fields
     {
         uint32_t present;
         int32_t treasure_category, pick_lock, trap_detection, trap_disarm, is_selectable, trackable;
         float interact_radius;
+        int32_t team, rank, useable;
     } dl_area_instance_fields;
     int dl_area_object_fields(const dl_area *area, uint32_t kind, uint32_t at, dl_area_instance_fields *out);
-    /* A creature's WeaponsDrawn as the area places it: 1 drawn, 0 not, -1 for no such creature. */
+    /* A creature's WeaponsDrawn as the area places it: 1 drawn, 0 not or the instance has no such field (no template
+       has it), -1 for no such creature. */
     int dl_area_creature_weapons_drawn(const dl_area *area, uint32_t at);
     // A trigger's kind (3 reverb, 4 sounds, 5 script; -1 for one placed from a template), its
     // region's script, and its outline's corners (from its place, not turned).

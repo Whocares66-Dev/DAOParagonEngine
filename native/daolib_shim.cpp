@@ -70,6 +70,7 @@
 #include <span>
 #include <string>
 #include <tuple>
+#include <type_traits>
 #include <vector>
 
 namespace core = dao::core;
@@ -2852,9 +2853,9 @@ extern "C"
 
     int dl_area_placeable_state(const dl_area *area, uint32_t at, int32_t *out)
     {
-        if (at >= area->area.placeables.size())
+        if (at >= area->area.placeables.size() || !area->area.placeables[at].initialState)
             return 0;
-        *out = area->area.placeables[at].initialState;
+        *out = *area->area.placeables[at].initialState;
         return 1;
     }
 
@@ -2864,14 +2865,6 @@ extern "C"
             return 0;
         out[0] = area->area.placeables[at].roomId1;
         out[1] = area->area.placeables[at].roomId2;
-        return 1;
-    }
-
-    int dl_area_placeable_useable(const dl_area *area, uint32_t at, int32_t *out)
-    {
-        if (at >= area->area.placeables.size())
-            return 0;
-        *out = area->area.placeables[at].useable ? 1 : 0;
         return 1;
     }
 
@@ -2888,52 +2881,42 @@ extern "C"
         return 1;
     }
 
-    int dl_area_object_team(const dl_area *area, uint32_t kind, uint32_t at, int32_t *team, int32_t *rank)
-    {
-        if (kind == 0 && at < area->area.creatures.size())
-        {
-            *team = area->area.creatures[at].teamId;
-            *rank = area->area.creatures[at].rank;
-            return 1;
-        }
-        if (kind == 1 && at < area->area.placeables.size())
-        {
-            *team = area->area.placeables[at].teamId;
-            *rank = area->area.placeables[at].rank;
-            return 1;
-        }
-        return 0;
-    }
-
-    // Core's area reader keeps no presence yet: a field the instance lacks reads as its default (TreasureCategory 0,
-    // PickLock 0, ...), which the engine would not take (it keeps the template's). Asked of lib-agent (#275); until it
-    // is, every field core reads for the kind is marked present. Every instance of the install's areas has each of them
-    // (paragon-agent-2's survey, 2026-10-25: 5,581 placeables and 6,332 creatures of 238 areas, all as Ints and Floats),
-    // so the template's value never stands where an instance lacks one in the game's own files.
+    // Each field core read from the instance (none where it lacks it, DAOLib cc9b742, #263) is marked present, so that
+    // one it lacks leaves the template's, as the engine's field reader does (its default the current value, 0x00A37050).
+    // Every instance of the install's areas has each of them (paragon-agent-2's survey, 2026-10-25: 5,581 placeables and
+    // 6,332 creatures of 238 areas, all as Ints and Floats), so the template's stands only in an area made otherwise.
     int dl_area_object_fields(const dl_area *area, uint32_t kind, uint32_t at, dl_area_instance_fields *out)
     {
         *out = {};
+        const auto take = [out](const auto &field, uint32_t bit, auto &to) {
+            if (field)
+            {
+                out->present |= bit;
+                to = static_cast<std::remove_reference_t<decltype(to)>>(*field);
+            }
+        };
         if (kind == 0 && at < area->area.creatures.size())
         {
             const auto &c = area->area.creatures[at];
-            out->present = DL_AREA_FIELD_TREASURE_CATEGORY | DL_AREA_FIELD_INTERACT_RADIUS |
-                           DL_AREA_FIELD_IS_SELECTABLE | DL_AREA_FIELD_TRACKABLE;
-            out->treasure_category = c.treasureCategory;
-            out->interact_radius = c.interactRadius;
-            out->is_selectable = c.isSelectable ? 1 : 0;
-            out->trackable = c.trackable;
+            take(c.treasureCategory, DL_AREA_FIELD_TREASURE_CATEGORY, out->treasure_category);
+            take(c.interactRadius, DL_AREA_FIELD_INTERACT_RADIUS, out->interact_radius);
+            take(c.isSelectable, DL_AREA_FIELD_IS_SELECTABLE, out->is_selectable);
+            take(c.trackable, DL_AREA_FIELD_TRACKABLE, out->trackable);
+            take(c.teamId, DL_AREA_FIELD_TEAM, out->team);
+            take(c.rank, DL_AREA_FIELD_RANK, out->rank);
             return 1;
         }
         if (kind == 1 && at < area->area.placeables.size())
         {
             const auto &p = area->area.placeables[at];
-            out->present = DL_AREA_FIELD_TREASURE_CATEGORY | DL_AREA_FIELD_INTERACT_RADIUS | DL_AREA_FIELD_PICK_LOCK |
-                           DL_AREA_FIELD_TRAP_DETECTION | DL_AREA_FIELD_TRAP_DISARM;
-            out->treasure_category = p.treasureCategory;
-            out->interact_radius = p.interactRadius;
-            out->pick_lock = p.pickLock;
-            out->trap_detection = p.trapDetection;
-            out->trap_disarm = p.trapDisarm;
+            take(p.treasureCategory, DL_AREA_FIELD_TREASURE_CATEGORY, out->treasure_category);
+            take(p.interactRadius, DL_AREA_FIELD_INTERACT_RADIUS, out->interact_radius);
+            take(p.pickLock, DL_AREA_FIELD_PICK_LOCK, out->pick_lock);
+            take(p.trapDetection, DL_AREA_FIELD_TRAP_DETECTION, out->trap_detection);
+            take(p.trapDisarm, DL_AREA_FIELD_TRAP_DISARM, out->trap_disarm);
+            take(p.teamId, DL_AREA_FIELD_TEAM, out->team);
+            take(p.rank, DL_AREA_FIELD_RANK, out->rank);
+            take(p.useable, DL_AREA_FIELD_USEABLE, out->useable);
             return 1;
         }
         return 0;
@@ -2943,7 +2926,7 @@ extern "C"
     {
         if (at < area->area.creatures.size())
         {
-            return area->area.creatures[at].weaponsDrawn ? 1 : 0;
+            return area->area.creatures[at].weaponsDrawn.value_or(false) ? 1 : 0;
         }
         return -1;
     }

@@ -4342,10 +4342,8 @@ pub fn draw_made(
                         vars: Vec::new(),
                         floats: Vec::new(),
                         texts: Vec::new(),
-                        team: None,
                         weapons_drawn: false,
                         state: 0,
-                        useable: true,
                         rooms: (-1, -1),
                         map_note: None,
                         fields: Default::default(),
@@ -4607,10 +4605,8 @@ pub fn draw_figures(
             vars: Vec::new(),
             floats: Vec::new(),
             texts: Vec::new(),
-            team: None,
             weapons_drawn: false,
             state: 0,
-            useable: true,
             rooms: (-1, -1),
             map_note: None,
             fields: Default::default(),
@@ -4641,10 +4637,8 @@ pub fn draw_figures(
             vars: Vec::new(),
             floats: Vec::new(),
             texts: Vec::new(),
-            team: None,
             weapons_drawn: false,
             state: 0,
-            useable: true,
             rooms: (-1, -1),
             map_note: None,
             fields: Default::default(),
@@ -5385,11 +5379,6 @@ pub fn spawn_area(
             // Its state from the area's InitialState, as the engine's load sets it
             // (SetPlaceableState(InitialState, 1): no transition, the state's idle and patch).
             o.state.insert(paragon_script::PLACEABLE_STATE, placed.state.max(0));
-            // Its Useable, the area instance's (the .utp's is the default it overrides; ghilana read both for the
-            // Fade, and Eluvian's GetObjectInteractive agrees: the portal, fire and weapon racks 0): the engine's
-            // interactive flag (+0x42C), which a script reads with GetObjectInteractive. The portal's spawn script
-            // picks its effect on it (cir000ip_raw_fade_jump: 4045 active, 4046 inactive).
-            o.state.insert("interactive", placed.useable.into());
             // The rooms it stands between (RoomIDs): a door's registration for the room visibility (rooms.rs).
             o.state.insert(crate::rooms::ROOM_1, placed.rooms.0);
             o.state.insert(crate::rooms::ROOM_2, placed.rooms.1);
@@ -5424,24 +5413,24 @@ pub fn spawn_area(
             o.script = t.script;
             o.locals = t.locals;
             o.state.extend(t.state);
-            // Its own PickLock, TreasureCategory and trap difficulties over its template's, as CCPlaceable::ReadFields
-            // 0x00750370 reads the .are instance after the template (area.rs's instance_state; #275).
-            o.state.extend(placed.instance_state());
             o.strings.extend(t.strings);
             // Its Appearance, for its state controller (paragon-script's objects.rs).
             o.appearance = t.appearance.unwrap_or(0);
             placed.set_vars(&mut o.locals);
         }
-        // Its own TeamId and Rank over its template's, as the engine's load sets them: 0x0074EFE0 reads the template
+        // Its own fields over its template's, as the engine's load sets them: 0x0074EFE0 reads the template
         // (slot +0x1C0, 0x0074F0BE), then the .are instance's struct with CCPlaceable's field reader (slot +0x5C, flag 2,
         // 0x0074F0FA) = 0x00750370, whose CCObject part 0x0069AAD0 reads TeamId (to +0x3C0/+0x3C4) and whose own part
-        // reads Rank (to +0x6BC), each with the current value as the default (0x00A37050), so a field the instance has
-        // replaces the template's. The Circle tower's second floor's barriers are team 134 in the .are and -1 in
-        // cir210ip_barrier.utp; the area script drops them on the blood mages' TEAM_DESTROYED with
-        // UT_TeamAppears(134, FALSE, OBJECT_TYPE_PLACEABLE), which finds them by GetTeam (#268).
-        if let (Some(o), Some((team, rank))) = (world.0.get_mut(object), placed.team) {
-            o.state.insert("team", team);
-            o.state.insert("rank", rank);
+        // reads Rank (to +0x6BC), PickLock, TreasureCategory, the trap difficulties and Useable, each with the current
+        // value as the default (0x00A37050), so a field the instance has replaces the template's and one it lacks leaves
+        // it (area.rs's instance_state; #275). The Circle tower's second floor's barriers are team 134 in the .are and -1
+        // in cir210ip_barrier.utp; the area script drops them on the blood mages' TEAM_DESTROYED with
+        // UT_TeamAppears(134, FALSE, OBJECT_TYPE_PLACEABLE), which finds them by GetTeam (#268). Useable is the engine's
+        // interactive flag (+0x42C), which a script reads with GetObjectInteractive (the Fade's portal, fire and weapon
+        // racks are 0 in the .are; Eluvian's GetObjectInteractive agrees): the portal's spawn script picks its effect on
+        // it (cir000ip_raw_fade_jump: 4045 active, 4046 inactive).
+        if let Some(o) = world.0.get_mut(object) {
+            o.state.extend(placed.instance_state());
         }
         if let Some(saved) = &placed.saved {
             crate::scripting::with_install_data(&mut world.0, &install.0, |f| {
@@ -5515,13 +5504,8 @@ pub fn spawn_area(
                 }
             }
             placed.set_vars(&mut o.locals);
-            // Its own TeamId and Rank over its template's.
-            if let Some((team, rank)) = placed.team {
-                o.state.insert("team", team);
-                o.state.insert("rank", rank);
-            }
-            // Its own TreasureCategory and IsSelectable over its template's, as CCCreature::ReadFields 0x006C06F0 reads the
-            // .are instance (area.rs's instance_state; #275).
+            // Its own TeamId, Rank, TreasureCategory and IsSelectable over its template's, as CCCreature::ReadFields
+            // 0x006C06F0 reads the .are instance (area.rs's instance_state; #275).
             o.state.extend(placed.instance_state());
             // Its WeaponsDrawn (the instance's, combat data +0xA): read at its load (0x006C04C0), which then draws its
             // weapons at once with no clip (0x006A8580(1, 0)); kept for the idle re-check (`scripting::idle_twitch`).
