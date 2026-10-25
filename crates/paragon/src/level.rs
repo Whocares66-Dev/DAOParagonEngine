@@ -3808,6 +3808,8 @@ pub fn redraw_hero(world: &mut World) {
     // Only the figure goes: its meshes and skeleton, its animation and what is bound to its bones. The creature's entity
     // stays with everything it is doing (its commands' components, its walk, its pose: they name animations by row), and
     // spawn_character dresses it again (#129's follow-up: a shape taken mid-cast restarted the cast and undid the form).
+    // Its weapons' holders go with the figure, so their list goes too: spawn_character gives a new one only to a shape
+    // that wields something (the Fade's mouse wields nothing, and its first combat moved the old holders: a panic).
     world.entity_mut(entity).despawn_related::<Children>();
     world.entity_mut(entity).remove::<(
         AnimationPlayer,
@@ -3816,6 +3818,7 @@ pub fn redraw_hero(world: &mut World) {
         bevy::animation::transition::AnimationTransitions,
         crate::lookat::LookAt,
         crate::face::FaceRig,
+        Weapons,
     )>();
     world.insert_resource(Redraw(entity));
     if let Err(e) = world.run_system_cached(spawn_character) {
