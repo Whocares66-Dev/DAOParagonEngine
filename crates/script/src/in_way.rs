@@ -1,0 +1,770 @@
+//! A creature in a walker's way (#213, #169), as the move update 0x007A9130 handles it, read in the exe 2026-10-25
+//! (paragon-agent-2's helper; the reading handed to lib-agent for DAOLib dev/PATHFINDING.md, the names to the address
+//! library):
+//!
+//! - **Who is in the way** (0x0073F230): from the walker's place a probe at most 0.25 m toward its next waypoint; the
+//!   creatures near it whose stamp disc the stretch from the walker to the probe (and its own radius beyond) crosses,
+//!   widened by its radius on each side for a walker wider than 0.2 m, or that it already overlaps ([`in_the_way`]).
+//! - **What is done with them** out of combat (0x007A3810): a party member in the way is pushed aside where it can be (a
+//!   front-queued move to a safe spot beside the walker's line, 0x006AC0A0); a follow move (flag 12) whose way the
+//!   controlled creature blocks ends as done; anything else blocks ([`judge`]). In combat the list goes straight to the
+//!   reaction (0x007A8FF0).
+//! - **The reaction** (0x007A3A20): the walker waits 200 to 399 ms or searches its way again, by a roll or, between two
+//!   active party members, by control and formation slot ([`react`]); its clock is the creature's movement tick
+//!   (CCCreature::vfunction69 0x006BB890, [`Blocked::tick`]).
+
+use crate::commands::{CommandData, FLAG_RUN, Location, MOVE_TO_LOCATION, PLAY_ANIMATION, WAIT};
+use crate::functions::Functions;
+use crate::world::{ObjectType, World};
+
+/// The farthest the probe goes toward the next waypoint (the float 0x00C0F69C, 0x007A3869).
+pub const PROBE_REACH: f32 = 0.25;
+/// A walker this wide or narrower tests its stretch's centre line alone (the double 0x00AF7608, 0x0073F415).
+const NARROW: f32 = 0.2;
+/// The near creatures asked for: within the walker's personal space and this (the double 0x00ADE218, 0x0073F2D7).
+const NEAR_PAD: f32 = 1.0;
+/// The re-path roll: at most this out of 100 for one creature in the way (0x00C0F6A0), this less for each more
+/// (0x00C0F6A4).
+const REPATH_CHANCE: i32 = 50;
+const REPATH_LESS_EACH: i32 = 20;
+/// The wait's bounds in ms, the upper one left out (0x00A62AE0: 0x00C1CEC4, 0x00C1CEC8).
+const WAIT_LEAST_MS: i32 = 200;
+const WAIT_BOUND_MS: i32 = 400;
+/// The settling after every fresh search (0x007A92A7, while the byte 0x00C0F6C4 is set; it is 1).
+pub const SETTLE_MS: i32 = 200;
+/// A pushed creature's safe spot is looked for within this many of its personal spaces (the double 0x00B02CD0).
+const PUSH_REACH: f32 = 5.0;
+/// MoveToLocation's flag 9, which the push's move sets (0x006AC1F0). INFERRED: what it does is not read (no reader
+/// through 0x00A5A280 was found).
+const FLAG_PUSHED: usize = 9;
+/// A follow move's flag 12 (0x0069EFE4): its only reader is 0x007A3810 (0x007A39F4).
+pub const FLAG_FOLLOW: usize = 12;
+/// commands.gda's add behaviour 2, a hard clear: the push's override (0x006AC1F2).
+const HARD_CLEAR: i32 = 2;
+
+/// The movement controller's blocked state (`[creature+0xA40]`'s +0, its timer at +4 in ms).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Blocked {
+    /// 0: nothing pending.
+    #[default]
+    Clear,
+    /// 2: the move update searches its way again on its next run (0x007A9190 forces flag 3), the standing count kept
+    /// (0x007A9250 resets it only for a state other than 2).
+    Repath,
+    /// 3: a fresh search was just made; the reaction does nothing for its ms.
+    Settling(i32),
+    /// 4: waiting for its ms; the move update answers 0 at its head (0x007A9190: no search, no walk, no standing count).
+    Waiting(i32),
+}
+
+impl Blocked {
+    /// The creature's movement tick (0x006BB890, for the living), `ms` its frame's milliseconds (dt x 1000.0 rounded,
+    /// 0x006BB8B0): a wait run out asks a search, a settling run out clears. Answers whether the walker is to stand now:
+    /// a wait with time left drops its walk each tick (0x006A2A20: the path's data zeroed, 0x00A62F30, and the movement
+    /// state 0, 0x00A63800(0), when it is moving).
+    pub fn tick(&mut self, ms: i32) -> bool {
+        match *self {
+            Blocked::Waiting(t) if t < 1 => {
+                *self = Blocked::Repath;
+                false
+            }
+            Blocked::Waiting(t) => {
+                *self = Blocked::Waiting(t - ms);
+                true
+            }
+            Blocked::Settling(t) if t < 1 => {
+                *self = Blocked::Clear;
+                false
+            }
+            Blocked::Settling(t) => {
+                *self = Blocked::Settling(t - ms);
+                false
+            }
+            Blocked::Clear | Blocked::Repath => false,
+        }
+    }
+
+    /// A fresh search by the move update (flag 3, or state 2): state 3 for [`SETTLE_MS`] (0x007A92A1).
+    pub fn searched(&mut self) {
+        *self = Blocked::Settling(SETTLE_MS);
+    }
+}
+
+/// What the move update makes of the creatures in its way this run (0x007A3810's answer).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    /// 0: none blocks (none there, or all pushed aside).
+    Clear,
+    /// 1: one blocks; the reaction has run ([`react`]).
+    Blocked,
+    /// 2: a follow move met the controlled creature: the walker stops (0x006A9430(1)) and the move is done (the move
+    /// update answers 0x007A3190(creature, 1)).
+    Done,
+}
+
+/// A creature's stamp radius, what 0x0073F230 reads at `[[c+0xA40]+0x10]+4`: max(0.6 x PerSpace, 0.1) (0x00A62730).
+fn radius(f: &Functions<'_>, o: u32) -> f32 {
+    (0.6 * crate::attack::per_space(f, o)).max(0.1)
+}
+
+fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn add(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+}
+
+fn scale(a: [f32; 3], s: f32) -> [f32; 3] {
+    [a[0] * s, a[1] * s, a[2] * s]
+}
+
+fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+/// Vector4::Normalized (0x00451A30): a vector of squared length 1e-6 or less gives (1, 0, 0) (DAOLib 1e13674).
+fn normalized(a: [f32; 3]) -> [f32; 3] {
+    let l2 = dot(a, a);
+    if l2 <= 1e-6 {
+        [1.0, 0.0, 0.0]
+    } else {
+        scale(a, 1.0 / l2.sqrt())
+    }
+}
+
+/// The probe (0x007A3810's head, 0x007A3854-0x007A38C7): the walker's place moved along `delta`'s 3-D direction by
+/// its length in x and y (0x00679FB0), at most [`PROBE_REACH`]; so the probe's z moves too (DAOLib 1e13674).
+pub fn probe(at: [f32; 3], delta: [f32; 3]) -> [f32; 3] {
+    let d = delta[0].hypot(delta[1]).min(PROBE_REACH);
+    add(at, scale(normalized(delta), d))
+}
+
+/// How many points of the segment `a`-`b` lie on the sphere about `centre` (0x004EE730): the quadratic's roots with t in
+/// [0, 1].
+fn segment_meets_sphere(centre: [f32; 3], r: f32, a: [f32; 3], b: [f32; 3]) -> usize {
+    let d = sub(b, a);
+    let m = sub(a, centre);
+    let qa = dot(d, d);
+    let qb = 2.0 * dot(m, d);
+    let qc = dot(m, m) - r * r;
+    let disc = qb * qb - 4.0 * qa * qc;
+    let within = |t: f32| (0.0..=1.0).contains(&t);
+    if disc == 0.0 {
+        usize::from(within(-qb / (2.0 * qa)))
+    } else if disc > 0.0 {
+        let s = disc.sqrt();
+        usize::from(within((s - qb) / (2.0 * qa))) + usize::from(within((-qb - s) / (2.0 * qa)))
+    } else {
+        0
+    }
+}
+
+/// A creature near the walker: its id, place and stamp radius.
+#[derive(Clone, Copy, Debug)]
+pub struct Near {
+    pub id: u32,
+    pub at: [f32; 3],
+    pub radius: f32,
+}
+
+/// Which of `near` are in the way of a walker at `at` of stamp radius `r` toward `probe` (0x0073F230's test, in the
+/// list's order).
+pub fn in_the_way(at: [f32; 3], r: f32, probe: [f32; 3], near: &[Near]) -> Vec<u32> {
+    let dir = normalized(sub(probe, at));
+    let side = [r * dir[1], -dir[0] * r, 0.0];
+    let end = add(probe, scale(dir, r));
+    near.iter()
+        .filter(|b| {
+            let ahead = dot(sub(b.at, at), dir);
+            // Ahead (a NaN goes the behind way: the JP at 0x0073F3D0): the stretch's centre line, then, for a walker
+            // wider than 0.2 m, its sides.
+            if ahead >= 0.0
+                && (segment_meets_sphere(b.at, b.radius, at, end) > 0
+                    || r > NARROW
+                        && (segment_meets_sphere(b.at, b.radius, add(at, side), add(end, side)) > 0
+                            || segment_meets_sphere(b.at, b.radius, sub(at, side), sub(end, side)) > 0))
+            {
+                return true;
+            }
+            // The near test (0x0073F4F2), in x and y: kept while the walker or the probe is on its disc.
+            let flat = |p: [f32; 3]| (b.at[0] - p[0]).powi(2) + (b.at[1] - p[1]).powi(2);
+            let r2 = b.radius * b.radius;
+            !(r2 < flat(at) && r2 < flat(probe))
+        })
+        .map(|b| b.id)
+        .collect()
+}
+
+/// The creatures near a walker that 0x0073F0E0 hands 0x0073F230 (DAOLib 1e13674, PATHFINDING.md "A creature in the
+/// walker's way"): none for a walker in no room (CCArea::RoomAt); else the area query's (SpatialQuerySphere, as
+/// DAOLib dev/COMBAT.md's candidates: a room seen from the walker's, `view`, and a room of their own) within a 3-D centre
+/// distance of its personal space and 1 m, inclusive, itself left out and any whose local CREATURE_SPAWN_DEAD is 1 or
+/// more. INFERRED: the query's object kinds and flag bits taken as the area's active creatures, the dead left out, and
+/// the order as the ids'.
+pub fn near(f: &Functions<'_>, mover: u32, at: [f32; 3], view: &dyn Fn(&World, u32, u32) -> bool) -> Vec<Near> {
+    let Some(area) = f.world.get(mover).map(|o| o.area) else {
+        return Vec::new();
+    };
+    if !view(f.world, mover, mover) {
+        return Vec::new();
+    }
+    let reach = crate::attack::per_space(f, mover) + NEAR_PAD;
+    f.world
+        .ids()
+        .into_iter()
+        .filter(|&id| id != mover)
+        .filter_map(|id| {
+            let o = f.world.get(id)?;
+            if o.kind != ObjectType::Creature
+                || o.area != area
+                || !o.active
+                || f.world.creature_dead(id)
+                || o.locals.ints.get(crate::effects::SPAWN_DEAD).is_some_and(|d| *d >= 1)
+                || !view(f.world, mover, id)
+            {
+                return None;
+            }
+            let at_b = o.position;
+            (dot(sub(at_b, at), sub(at_b, at)).sqrt() <= reach).then(|| Near {
+                id,
+                at: at_b,
+                radius: radius(f, id),
+            })
+        })
+        .collect()
+}
+
+/// A creature's ghost flag (+0xC90, SetCreatureIsGhost): a ghost neither is in anyone's way nor minds anyone in its own.
+fn ghost(world: &World, o: u32) -> bool {
+    world.get(o).and_then(|o| o.state.get("ghost")).is_some_and(|g| *g != 0)
+}
+
+/// apr_base's `BumpLevel` of a creature's appearance (the appearance entry's +0xA4, filled at 0x00748443 from the column
+/// hash 0x744DFB70); 0 where the table has none.
+fn bump_level(f: &Functions<'_>, o: u32) -> i32 {
+    let appearance = f.world.get(o).map_or(0, |o| o.appearance);
+    f.data
+        .and_then(|d| d.m2da_int(crate::attack::TABLE_APPEARANCE, "BumpLevel", appearance, ""))
+        .unwrap_or(0)
+}
+
+/// Whether a creature can be pushed aside (0x006A8D10): an active party member (+0xC95) with no command queued (+0x2D4)
+/// whose current command is none, a Wait or a PlayAnimation, unless it is the controlled creature in combat.
+fn pushable(f: &Functions<'_>, b: u32, in_combat: &dyn Fn(&World, u32) -> bool) -> bool {
+    if b == crate::party::controlled(f.world) && in_combat(f.world, b) {
+        return false;
+    }
+    if !crate::party::in_party(f.world, b) {
+        return false;
+    }
+    f.world.get(b).is_some_and(|o| {
+        o.commands.is_empty()
+            && o.current
+                .as_ref()
+                .is_none_or(|c| c.kind == WAIT || c.kind == PLAY_ANIMATION)
+    })
+}
+
+/// The push (0x006AC0A0): `b` gets a move to a safe spot beside the walker's line, at both personal spaces from the
+/// projection of its place on the line through the walker and the probe (0x004EE610, t not clamped), looked for within
+/// 5 of its personal spaces (GetSafeLocation 0x0073E370: reachable 0, on the ground, no creature check). Queued in front
+/// with a hard clear (override 2), running, flag 6 clear, flag 9 set, player-issued (QueueNewCommand's fifth argument 1,
+/// which raises EVENT_TYPE_PLAYER_COMMAND_ADDED in QueueCommand 0x0073CD10 and nothing else) (0x0069EF30 from
+/// 0x006AC20B). Answers whether it was pushed.
+fn push(
+    f: &mut Functions<'_>,
+    mover: u32,
+    at: [f32; 3],
+    probe: [f32; 3],
+    b: u32,
+    in_combat: &dyn Fn(&World, u32) -> bool,
+) -> bool {
+    if !pushable(f, b, in_combat) {
+        return false;
+    }
+    let Some((there, area, facing)) = f.world.get(b).map(|o| (o.position, o.area, o.facing)) else {
+        return false;
+    };
+    let line = sub(probe, at);
+    let t = if dot(line, line) != 0.0 {
+        dot(line, sub(there, at)) / dot(line, line)
+    } else {
+        0.0
+    };
+    let p = add(at, scale(line, t));
+    let away = normalized(add(normalized(sub(there, p)), normalized(sub(there, at))));
+    let spaces = crate::attack::per_space(f, mover) + crate::attack::per_space(f, b);
+    let spot = add(p, scale(away, spaces));
+    let reach = PUSH_REACH * crate::attack::per_space(f, b);
+    let probe_b = f.safe_probe(b, false);
+    let Some(Some(found)) = f.data.and_then(|d| d.snap_location(spot, reach, None, &probe_b)) else {
+        return false;
+    };
+    let mut flags = vec![false; FLAG_FOLLOW + 1];
+    (flags[FLAG_RUN], flags[FLAG_PUSHED]) = (true, true);
+    // Player-issued without flag 6: the event raised here, as `queue_command_front` raises it for FLAG_PLAYER alone.
+    f.world.player_command_added(b, MOVE_TO_LOCATION);
+    crate::commands::queue_command_front(
+        f.world,
+        b,
+        CommandData {
+            kind: MOVE_TO_LOCATION,
+            // Int 0, the click's delay: 0 (0x006AC1F6).
+            ints: vec![1, 0, 0],
+            location: Some(Location {
+                area,
+                position: found,
+                facing,
+                orientation: None,
+            }),
+            flags,
+            ..CommandData::default()
+        },
+        HARD_CLEAR,
+    )
+}
+
+/// 0x007A3810's loop out of combat over the creatures in the way (`list`, 0x0073F230's order): who blocks, who is pushed
+/// aside, and the follow move's end. `follow` is the walker's command's flag 12.
+pub fn judge(
+    f: &mut Functions<'_>,
+    mover: u32,
+    at: [f32; 3],
+    probe: [f32; 3],
+    list: &[u32],
+    follow: bool,
+    in_combat: &dyn Fn(&World, u32) -> bool,
+) -> Verdict {
+    let mover_in_party = crate::party::in_party(f.world, mover);
+    let mover_bump = bump_level(f, mover);
+    let controlled = crate::party::controlled(f.world);
+    let mut blocked = false;
+    for &b in list {
+        if ghost(f.world, b) {
+            continue;
+        }
+        let b_in_party = crate::party::in_party(f.world, b);
+        let pushed = if !mover_in_party {
+            b_in_party && bump_level(f, b) <= mover_bump && push(f, mover, at, probe, b, in_combat)
+        } else if !b_in_party {
+            false
+        } else if b != controlled {
+            push(f, mover, at, probe, b, in_combat)
+        } else if follow {
+            return Verdict::Done;
+        } else {
+            false
+        };
+        blocked |= !pushed;
+    }
+    if blocked { Verdict::Blocked } else { Verdict::Clear }
+}
+
+/// The reaction (0x007A3A20) to `list` (the whole of 0x0073F230's, the pushed ones still in it; its first entry is the
+/// one minded): only from state 0, the walker and that creature not ghosts. Two active party members: the controlled
+/// one searches again, a walker meeting the controlled one waits, else the lower formation slot (0x00631D90 against the
+/// controlled creature) searches again and the other waits. Otherwise a roll of 100 (0x0053DF70) at most
+/// 50 - 20 (n - 1) searches again, else a wait of 200 to 399 ms (0x00A62AE0). INFERRED: the roll and the wait are drawn
+/// from the world's one generator, the engine's from two LCGs of its own (0x00C31994, 0x00C4C364).
+pub fn react(world: &mut World, blocked: &mut Blocked, mover: u32, list: &[u32]) {
+    let Some(&b) = list.first() else {
+        return;
+    };
+    if ghost(world, mover) || ghost(world, b) || *blocked != Blocked::Clear {
+        return;
+    }
+    let wait = |world: &mut World| Blocked::Waiting(WAIT_LEAST_MS + world.random_below(WAIT_BOUND_MS - WAIT_LEAST_MS));
+    if crate::party::in_party(world, mover) && crate::party::in_party(world, b) {
+        let controlled = crate::party::controlled(world);
+        *blocked = if mover == controlled {
+            Blocked::Repath
+        } else if b == controlled {
+            wait(world)
+        } else if crate::follow::slot_raw(world, mover, controlled) < crate::follow::slot_raw(world, b, controlled) {
+            Blocked::Repath
+        } else {
+            wait(world)
+        };
+        return;
+    }
+    let n = list.len() as i32;
+    let roll = world.random_below(100);
+    *blocked = if roll <= REPATH_CHANCE - (n - 1) * REPATH_LESS_EACH {
+        Blocked::Repath
+    } else {
+        wait(world)
+    };
+}
+
+/// One run of the move update's in-the-way step for a walker at `at` whose next waypoint is `delta` away: out of combat
+/// 0x007A3810 (a ghost walker minds no one) then, on 1, 0x007A3A20; in combat 0x007A8FF0, with no ghost test of its own,
+/// the list straight to the reaction (whose own tests leave a ghost alone). `in_combat` is 0x006A2580 of any creature;
+/// `view` whether a creature's room is seen from another's (and, of itself, that it is in a room).
+#[allow(clippy::too_many_arguments)]
+pub fn step(
+    f: &mut Functions<'_>,
+    mover: u32,
+    at: [f32; 3],
+    delta: [f32; 3],
+    follow: bool,
+    fighting: bool,
+    blocked: &mut Blocked,
+    in_combat: &dyn Fn(&World, u32) -> bool,
+    view: &dyn Fn(&World, u32, u32) -> bool,
+) -> Verdict {
+    if !fighting && ghost(f.world, mover) {
+        return Verdict::Clear;
+    }
+    let probe = probe(at, delta);
+    let near = near(f, mover, at, view);
+    let list = in_the_way(at, radius(f, mover), probe, &near);
+    if fighting {
+        react(f.world, blocked, mover, &list);
+        return if list.is_empty() {
+            Verdict::Clear
+        } else {
+            Verdict::Blocked
+        };
+    }
+    let verdict = judge(f, mover, at, probe, &list, follow, in_combat);
+    if verdict == Verdict::Blocked {
+        react(f.world, blocked, mover, &list);
+    }
+    verdict
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn disc(id: u32, at: [f32; 3], radius: f32) -> Near {
+        Near { id, at, radius }
+    }
+
+    #[test]
+    fn the_probe_goes_a_quarter_metre_at_most() {
+        assert_eq!(probe([0.0; 3], [0.0, 3.0, 0.0]), [0.0, 0.25, 0.0]);
+        // The step is the xy length's, the direction 3-D: a waypoint 0.1 m away and 0.1 m up moves the probe 0.1 m along
+        // the slope.
+        let p = probe([0.0; 3], [0.1, 0.0, 0.1]);
+        assert!(
+            (p[0] - 0.1 / 2f32.sqrt()).abs() < 1e-6 && (p[2] - 0.1 / 2f32.sqrt()).abs() < 1e-6,
+            "{p:?}"
+        );
+        // On the waypoint: Normalized's (1, 0, 0), a step of 0.
+        assert_eq!(probe([1.0, 2.0, 0.0], [0.0; 3]), [1.0, 2.0, 0.0]);
+        assert_eq!(normalized([0.0, 0.0005, 0.0]), [1.0, 0.0, 0.0]);
+        let p = probe([1.0, 1.0, 0.0], [0.1, 0.0, 0.0]);
+        assert!((p[0] - 1.1).abs() < 1e-6 && p[1] == 1.0);
+    }
+
+    #[test]
+    fn a_creature_on_the_stretch_ahead_is_in_the_way() {
+        let at = [0.0; 3];
+        let p = probe(at, [0.0, 2.0, 0.0]);
+        // The stretch runs to the probe and the walker's radius beyond, 0.25 + 0.21 = 0.46; a human's disc of 0.21 meets
+        // it from 0.6 m, not from 0.8 m.
+        let list = in_the_way(
+            at,
+            0.21,
+            p,
+            &[disc(5, [0.0, 0.6, 0.0], 0.21), disc(6, [0.0, 0.8, 0.0], 0.21)],
+        );
+        assert_eq!(list, vec![5]);
+    }
+
+    #[test]
+    fn a_wide_walker_minds_its_sides_a_narrow_one_does_not() {
+        let at = [0.0; 3];
+        let p = probe(at, [0.0, 2.0, 0.0]);
+        // 0.3 m off the line, its disc 0.15: the centre line misses it; the side lines, 0.21 off, meet it.
+        let off = disc(5, [0.3, 0.3, 0.0], 0.15);
+        assert_eq!(in_the_way(at, 0.21, p, &[off]), vec![5]);
+        assert!(in_the_way(at, 0.2, p, &[off]).is_empty());
+    }
+
+    #[test]
+    fn behind_only_an_overlap_counts() {
+        let at = [0.0; 3];
+        let p = probe(at, [0.0, 2.0, 0.0]);
+        assert!(in_the_way(at, 0.21, p, &[disc(5, [0.0, -0.5, 0.0], 0.21)]).is_empty());
+        assert_eq!(in_the_way(at, 0.21, p, &[disc(5, [0.0, -0.1, 0.0], 0.21)]), vec![5]);
+    }
+
+    #[test]
+    fn the_clock_waits_then_asks_a_search_and_settles_then_clears() {
+        let mut b = Blocked::Waiting(30);
+        assert!(b.tick(16));
+        assert!(b.tick(16));
+        assert_eq!(b, Blocked::Waiting(-2));
+        assert!(!b.tick(16));
+        assert_eq!(b, Blocked::Repath);
+        b.searched();
+        assert_eq!(b, Blocked::Settling(SETTLE_MS));
+        for _ in 0..13 {
+            b.tick(16);
+        }
+        assert_eq!(b, Blocked::Settling(SETTLE_MS - 13 * 16));
+        b.tick(16);
+        b.tick(16);
+        assert_eq!(b, Blocked::Clear);
+    }
+
+    fn creature(world: &mut World, at: [f32; 3]) -> u32 {
+        let o = world.add(ObjectType::Creature, "c", "c", 1, at);
+        world.get_mut(o).unwrap().active = true;
+        o
+    }
+
+    fn member(world: &mut World, at: [f32; 3]) -> u32 {
+        let o = creature(world, at);
+        world.get_mut(o).unwrap().state.insert("follower_state", 1);
+        o
+    }
+
+    #[test]
+    fn strangers_roll_to_wait_or_search_again_by_how_many_are_in_the_way() {
+        let mut world = World::default();
+        let [a, b, c, d, e] = [(); 5].map(|_| creature(&mut world, [0.0; 3]));
+        // Four or more in the way: 50 - 60 < 0, never a re-path.
+        for _ in 0..50 {
+            let mut blocked = Blocked::Clear;
+            react(&mut world, &mut blocked, a, &[b, c, d, e]);
+            assert!(
+                matches!(blocked, Blocked::Waiting(t) if (200..400).contains(&t)),
+                "{blocked:?}"
+            );
+        }
+        // One: 51 out of 100.
+        let repaths = (0..400)
+            .filter(|_| {
+                let mut blocked = Blocked::Clear;
+                react(&mut world, &mut blocked, a, &[b]);
+                blocked == Blocked::Repath
+            })
+            .count();
+        assert!((140..270).contains(&repaths), "{repaths}");
+        // Only from state 0.
+        let mut settling = Blocked::Settling(100);
+        react(&mut world, &mut settling, a, &[b]);
+        assert_eq!(settling, Blocked::Settling(100));
+    }
+
+    #[test]
+    fn a_ghost_neither_minds_nor_is_minded() {
+        let mut world = World::default();
+        let (a, b) = (creature(&mut world, [0.0; 3]), creature(&mut world, [0.0; 3]));
+        world.get_mut(b).unwrap().state.insert("ghost", 1);
+        let mut blocked = Blocked::Clear;
+        react(&mut world, &mut blocked, a, &[b]);
+        assert_eq!(blocked, Blocked::Clear);
+        let mut f = Functions::new(&mut world);
+        assert_eq!(
+            judge(&mut f, a, [0.0; 3], [0.0, 0.25, 0.0], &[b], false, &|_, _| false),
+            Verdict::Clear
+        );
+    }
+
+    #[test]
+    fn a_stranger_blocks_and_a_follow_move_meeting_the_controlled_one_is_done() {
+        let mut world = World::default();
+        let hero = world.hero();
+        let follower = member(&mut world, [0.0; 3]);
+        let stranger = creature(&mut world, [0.0, 0.5, 0.0]);
+        crate::party::restore_selected(&mut world, hero, hero);
+        let mut f = Functions::new(&mut world);
+        let (at, p) = ([0.0; 3], [0.0, 0.25, 0.0]);
+        assert_eq!(
+            judge(&mut f, follower, at, p, &[stranger], true, &|_, _| false),
+            Verdict::Blocked
+        );
+        assert_eq!(
+            judge(&mut f, follower, at, p, &[hero], true, &|_, _| false),
+            Verdict::Done
+        );
+        // Not a follow move: the controlled one blocks.
+        assert_eq!(
+            judge(&mut f, follower, at, p, &[hero], false, &|_, _| false),
+            Verdict::Blocked
+        );
+        // A stranger walking into the hero (BumpLevel 0 to 0 here): pushed only where a safe spot is found; with no data
+        // none is, and it blocks.
+        assert_eq!(
+            judge(&mut f, stranger, at, p, &[hero], false, &|_, _| false),
+            Verdict::Blocked
+        );
+    }
+
+    #[test]
+    fn between_party_members_control_then_slot_decide() {
+        let mut world = World::default();
+        let hero = world.hero();
+        let one = member(&mut world, [0.0; 3]);
+        let two = member(&mut world, [0.0; 3]);
+        crate::party::restore_selected(&mut world, hero, hero);
+        let mut blocked = Blocked::Clear;
+        react(&mut world, &mut blocked, hero, &[one]);
+        assert_eq!(blocked, Blocked::Repath);
+        let mut blocked = Blocked::Clear;
+        react(&mut world, &mut blocked, one, &[hero]);
+        assert!(matches!(blocked, Blocked::Waiting(_)));
+        // The lower slot searches again, the higher waits.
+        let (low, high) = if crate::follow::slot_raw(&world, one, hero) < crate::follow::slot_raw(&world, two, hero) {
+            (one, two)
+        } else {
+            (two, one)
+        };
+        let mut blocked = Blocked::Clear;
+        react(&mut world, &mut blocked, low, &[high]);
+        assert_eq!(blocked, Blocked::Repath);
+        let mut blocked = Blocked::Clear;
+        react(&mut world, &mut blocked, high, &[low]);
+        assert!(matches!(blocked, Blocked::Waiting(_)));
+    }
+
+    /// Tables with every PerSpace 0.35 and the BumpLevel by appearance (1: 100, 2: 120); the safe spot is the one asked
+    /// for, the reach noted.
+    struct Tables(std::cell::Cell<f32>);
+
+    impl crate::game::Data for Tables {
+        fn m2da_int(&self, _: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            (column == "BumpLevel").then_some(if row == 2 { 120 } else { 100 })
+        }
+        fn m2da_float(&self, _: i32, column: &str, _: i32, _: &str) -> Option<f32> {
+            (column == "PerSpace").then_some(0.35)
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn snap_location(
+            &self,
+            at: [f32; 3],
+            reach: f32,
+            toward: Option<[f32; 2]>,
+            _: &crate::SafeProbe,
+        ) -> Option<Option<[f32; 3]>> {
+            assert!(toward.is_none());
+            self.0.set(reach);
+            Some(Some(at))
+        }
+    }
+
+    #[test]
+    fn a_party_member_in_the_way_is_pushed_aside_to_a_safe_spot() {
+        let mut world = World::default();
+        let hero = world.hero();
+        world.get_mut(hero).unwrap().active = true;
+        let one = member(&mut world, [0.1, 0.5, 0.0]);
+        crate::party::restore_selected(&mut world, hero, hero);
+        let tables = Tables(std::cell::Cell::new(0.0));
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&tables);
+        let (at, p) = ([0.0; 3], [0.0, 0.25, 0.0]);
+        // The controlled hero walking into an idle member: pushed, so nothing blocks.
+        assert_eq!(judge(&mut f, hero, at, p, &[one], false, &|_, _| false), Verdict::Clear);
+        assert!((tables.0.get() - 5.0 * 0.35).abs() < 1e-6);
+        let o = world.get(one).unwrap();
+        let moved = o.commands.front().expect("the push's move");
+        assert_eq!(moved.kind, MOVE_TO_LOCATION);
+        assert!(moved.flag(FLAG_RUN) && moved.flag(FLAG_PUSHED) && !moved.flag(crate::commands::FLAG_PLAYER));
+        assert!(!moved.flag(FLAG_FOLLOW));
+        // At both personal spaces (0.7) from its projection P = (0, 0.5), along the sum of the ways from P and from the
+        // walker to it: (1, 0) + (0.196, 0.981), normalized.
+        let spot = moved.location.unwrap().position;
+        let away = [1.0 + 0.1 / 0.26f32.sqrt(), 0.5 / 0.26f32.sqrt()];
+        let l = away[0].hypot(away[1]);
+        let want = [0.7 * away[0] / l, 0.5 + 0.7 * away[1] / l];
+        assert!(
+            (spot[0] - want[0]).abs() < 1e-5 && (spot[1] - want[1]).abs() < 1e-5,
+            "{spot:?} {want:?}"
+        );
+    }
+
+    #[test]
+    fn a_stranger_pushes_a_member_only_from_an_equal_or_higher_bump_level() {
+        let mut world = World::default();
+        let hero = world.hero();
+        let one = member(&mut world, [0.1, 0.5, 0.0]);
+        let ogre = creature(&mut world, [0.0; 3]);
+        world.get_mut(ogre).unwrap().appearance = 2;
+        world.get_mut(one).unwrap().appearance = 1;
+        let wolf = creature(&mut world, [0.0; 3]);
+        world.get_mut(wolf).unwrap().appearance = 1;
+        crate::party::restore_selected(&mut world, hero, hero);
+        let tables = Tables(std::cell::Cell::new(0.0));
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&tables);
+        let (at, p) = ([0.0; 3], [0.0, 0.25, 0.0]);
+        assert_eq!(judge(&mut f, ogre, at, p, &[one], false, &|_, _| false), Verdict::Clear);
+        // Pushed once: a member with a move queued is no longer pushable, and blocks the next.
+        assert_eq!(
+            judge(&mut f, wolf, at, p, &[one], false, &|_, _| false),
+            Verdict::Blocked
+        );
+        let mut world2 = World::default();
+        let hero2 = world2.hero();
+        let member2 = member(&mut world2, [0.1, 0.5, 0.0]);
+        world2.get_mut(member2).unwrap().appearance = 2;
+        let man = creature(&mut world2, [0.0; 3]);
+        world2.get_mut(man).unwrap().appearance = 1;
+        crate::party::restore_selected(&mut world2, hero2, hero2);
+        let mut f = Functions::new(&mut world2);
+        f.data = Some(&tables);
+        // A lower bump level does not push.
+        assert_eq!(
+            judge(&mut f, man, at, p, &[member2], false, &|_, _| false),
+            Verdict::Blocked
+        );
+    }
+
+    #[test]
+    fn the_near_ones_are_within_reach_in_a_seen_room_and_not_placed_dead() {
+        let mut world = World::default();
+        let a = creature(&mut world, [0.0; 3]);
+        let b = creature(&mut world, [0.0, 1.0, 0.0]);
+        let far = creature(&mut world, [0.0, 2.0, 0.0]);
+        let dead = creature(&mut world, [0.5, 0.0, 0.0]);
+        world
+            .get_mut(dead)
+            .unwrap()
+            .locals
+            .ints
+            .insert(crate::effects::SPAWN_DEAD.into(), 1);
+        let hidden = creature(&mut world, [-0.5, 0.0, 0.0]);
+        let f = Functions::new(&mut world);
+        // Within PerSpace (0.35 without data) + 1.0, inclusive of 1.0 here; not the far one, the placed-dead one or one
+        // in a room not seen.
+        let ids: Vec<u32> = near(&f, a, [0.0; 3], &|_, _, o| o != hidden)
+            .iter()
+            .map(|n| n.id)
+            .collect();
+        assert_eq!(ids, vec![b]);
+        let _ = far;
+        // A walker in no room has none.
+        assert!(near(&f, a, [0.0; 3], &|_, w, o| w != o).is_empty());
+    }
+
+    #[test]
+    fn only_an_idle_party_member_can_be_pushed() {
+        let mut world = World::default();
+        let hero = world.hero();
+        let one = member(&mut world, [0.0; 3]);
+        let stranger = creature(&mut world, [0.0; 3]);
+        crate::party::restore_selected(&mut world, hero, hero);
+        {
+            let f = Functions::new(&mut world);
+            assert!(pushable(&f, one, &|_, _| false));
+            assert!(!pushable(&f, stranger, &|_, _| false));
+            // The controlled one in combat is not; out of combat it is.
+            assert!(!pushable(&f, hero, &|_, _| true));
+            assert!(pushable(&f, hero, &|_, _| false));
+        }
+        world.get_mut(one).unwrap().current = Some(CommandData {
+            kind: MOVE_TO_LOCATION,
+            ..CommandData::default()
+        });
+        let f = Functions::new(&mut world);
+        assert!(!pushable(&f, one, &|_, _| false));
+    }
+}

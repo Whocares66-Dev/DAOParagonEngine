@@ -156,7 +156,7 @@ fn distance_2d(a: [f32; 3], b: [f32; 3]) -> f32 {
 /// -1 for a leader outside it); one not in the party count - 1 + j, j its index among the
 /// non-party followers, -1 in neither (so a creature in neither gets count - 2). Negative is past
 /// the table, as the exe's unsigned compare takes it.
-fn slot_raw(world: &World, follower: u32, leader: u32) -> i32 {
+pub(crate) fn slot_raw(world: &World, follower: u32, leader: u32) -> i32 {
     let party = members_in_order(world);
     let index = |list: &[u32], o: u32| list.iter().position(|&m| m == o).map_or(-1, |i| i as i32);
     match index(&party, follower) {
@@ -339,11 +339,10 @@ pub fn issue_move(world: &mut World, o: u32, spot: Location, run: bool, player: 
     obj.commands.retain(|c| c.kind != MOVE_TO_LOCATION);
     // The follow's new move (0x0069EF30's parameters) also has flag 12 set. Its only reader is 0x007A3810 (0x007A39F4,
     // DAOLib 4a63d23 PARTY.md): a party mover whose way is blocked by the controlled creature has 0x006A9430(1) called
-    // and the step answers 2, so the follow move ends as done, not blocked (inferred, the meaning). Not ported: the
-    // host's walk has no creature-in-the-way step (0x0073F230's list), so a follower is never blocked by the leader.
-    // A third maker of moves, 0x006AC20B (front 1, override 2, flag 9 set), is not read.
+    // and the step answers 2, so the follow move ends as done, not blocked (`in_way::judge`). A third maker of moves,
+    // 0x006AC20B (front 1, override 2, flag 9 set), is the push of a party member out of a walker's way (`in_way`).
     let mut flags = vec![false; 13];
-    (flags[FLAG_RUN], flags[FLAG_PLAYER], flags[12]) = (run, player, !player);
+    (flags[FLAG_RUN], flags[FLAG_PLAYER], flags[crate::in_way::FLAG_FOLLOW]) = (run, player, !player);
     // QueueNewCommand(20, front 0, static 0, player issued, override -1) for both the follow (0x007610B3-0x007610D0)
     // and a click (0x006ADF70): with override -1 QueueCommand takes the row's AddBehaviorSelf when the current command
     // is of the same type, else its AddBehavior (0x0073CDD8-0x0073CDEA); neither the owner nor the player flag chooses.

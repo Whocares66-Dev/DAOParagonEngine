@@ -30,6 +30,7 @@ mod flee;
 mod follow;
 mod functions;
 mod game;
+pub mod in_way;
 mod interface;
 mod item_props;
 mod items;

@@ -506,6 +506,12 @@ pub struct Performer {
     /// How long its move has stood (the move update's counter, `paragon_script::Stall`): a walker its controller holds
     /// against a wall or a creature fails its move as the engine's does (#72).
     stall: paragon_script::Stall,
+    /// Its movement controller's blocked state, a creature in its way (`[creature+0xA40]`'s +0 and +4, 0x007A3A20): ticked
+    /// each frame (0x006BB890), read by its walks' move update (`paragon_script::in_way`).
+    blocked: paragon_script::in_way::Blocked,
+    /// Where a walk dropped by a wait for a creature in its way was going (0x006A2A20 zeroes the path, the sub-action keeps
+    /// its goal): its search afresh goes there.
+    held: Option<Vec3>,
     /// Its stances: exploring's pause and walk, and combat's (its combat trees' pause and run, and
     /// the run's ground speed and its cycle's), swapped in as it enters and leaves combat (`stance`).
     pub exploring: Option<Stance>,
@@ -1862,6 +1868,8 @@ impl Performer {
             start_at: None,
             searching: None,
             stall: paragon_script::Stall::default(),
+            blocked: paragon_script::in_way::Blocked::Clear,
+            held: None,
             exploring: None,
             fighting: None,
             in_combat: false,
@@ -3302,6 +3310,23 @@ pub(crate) fn carry_out(
         if world.0.creature_dead(object.0) || world.0.update_held(object.0) {
             continue;
         }
+        // The creature's movement tick (CCCreature::vfunction69 0x006BB890, the living's): its blocked state counted down in
+        // the frame's ms; a wait for a creature in its way with time left drops a walk under way (0x006A2A20: the path's
+        // data zeroed, the movement state 0), the creature standing where it is, its goal kept for the search after.
+        if performer.blocked.tick((time.delta_secs() * 1000.0).round() as i32)
+            && performer.moving
+            && walker.next < walker.path.len()
+        {
+            performer.held = walker.path.last().copied();
+            trace_lines.push(format!(
+                "{now:.2} s: object {} waits for a creature in its way",
+                object.0
+            ));
+            walker.path.clear();
+            walker.next = 0;
+            let pause = performer.pause;
+            transitions.play(&mut player, pause, BLEND).repeat();
+        }
         // In a deathblow's Cast, or an effect's pose: nothing else is done until it ends.
         if performer.blow.is_some() || performer.pose.is_some() {
             continue;
@@ -3348,6 +3373,7 @@ pub(crate) fn carry_out(
             performer.searching = None;
             performer.using = None;
             performer.talking = None;
+            performer.held = None;
             walker.turning = None;
             performer.goal = None;
             walker.path.clear();
@@ -3404,7 +3430,10 @@ pub(crate) fn carry_out(
         // #34: a move to a location retargeted in place (the party follow's each 0.5 s, a click's
         // on a move under way): the same command, its way found again from where it is, run or
         // walked as it now says; none found, it fails as a move with no way does.
+        // A walker waiting for a creature in its way takes no new goal until the wait is out: the move update answers 0 at
+        // its head in state 4, flag 3 or not (0x007A9190).
         if performer.moving
+            && !matches!(performer.blocked, paragon_script::in_way::Blocked::Waiting(_))
             && let Some(goal) = performer.goal
             && let Some(to) = world.0.get(object.0).and_then(|o| {
                 o.current
@@ -3476,6 +3505,87 @@ pub(crate) fn carry_out(
                 transitions.play(&mut player, pause, BLEND).repeat();
                 trace_lines.push(format!("{now:.2} s: object {} times out", object.0));
                 continue;
+            }
+            // A creature in the way (the move update 0x007A9130, read 2026-10-25, checked by lib-agent-2 in DAOLib 1e13674:
+            // `paragon_script::in_way`). Waiting (state 4), the update answers 0x007A3190(creature, 0) at its head
+            // (0x007A9190): nothing walks, no standing is counted, no arrival. Not ported: that answer's -8 when 0x007A2AE0
+            // says the command is done, and 0x007A3B90 (0x007A961A), which in a conversation (mode 4) holds a walker about
+            // to step into the dialogue's rectangle in state 4 with the timer 0x7FFFFFFF.
+            if matches!(performer.blocked, paragon_script::in_way::Blocked::Waiting(_)) {
+                continue;
+            }
+            // State 2: its way searched afresh to the same goal (0x007A9190 forces flag 3; 0x007A9240), the standing
+            // count kept (0x007A9250 resets it only for another state).
+            if performer.blocked == paragon_script::in_way::Blocked::Repath
+                && let Some(goal) = performer.held.take().or_else(|| walker.path.last().copied())
+                && let Some(command) = world.0.get(object.0).and_then(|o| o.current.as_ref()).map(|c| c.id)
+            {
+                trace_lines.push(format!("{now:.2} s: object {} searches its way again", object.0));
+                performer.searching = Some(Searching {
+                    command,
+                    goal,
+                    calls: 0,
+                    then: Then::Repath,
+                });
+                let mut body = Body {
+                    performer: &mut performer,
+                    player: &mut player,
+                    transitions: &mut transitions,
+                    at: &at,
+                    walker: &mut walker,
+                };
+                step_search(
+                    &mut world,
+                    &install.0,
+                    &mut cache,
+                    talks.as_deref(),
+                    grid.as_deref(),
+                    object.0,
+                    &mut body,
+                    now,
+                );
+                continue;
+            }
+            // The walk part's look at who is in its way (0x007A95DF: out of combat 0x007A3810, then 0x007A3A20 on 1; in
+            // combat 0x007A8FF0), from the walker's place toward its next waypoint. A follow move (flag 12) the controlled
+            // creature blocks is stopped and done (0x006A9430(1), the move update's 1): its path dropped, it ends below as
+            // an arrival does, once stopped.
+            if let Some(next) = walker.path.get(walker.next).copied() {
+                let follow = world
+                    .0
+                    .get(object.0)
+                    .and_then(|o| o.current.as_ref())
+                    .is_some_and(|c| c.flag(paragon_script::in_way::FLAG_FOLLOW));
+                let in_combat = fighting(&world.0, object.0);
+                let data = InstallData::new(&install.0, None);
+                let mut f = paragon_script::Functions::new(&mut world.0);
+                f.data = Some(&data);
+                let verdict = paragon_script::in_way::step(
+                    &mut f,
+                    object.0,
+                    at.translation.to_array(),
+                    (next - at.translation).to_array(),
+                    follow,
+                    in_combat,
+                    &mut performer.blocked,
+                    &|w, o| fighting(w, o),
+                    // The rooms' visibility (the candidates' room mask, as perception's; every room without a ground).
+                    &|w, a, b| ground.as_deref().is_none_or(|g| g.views(w, a, b)),
+                );
+                match verdict {
+                    paragon_script::in_way::Verdict::Done => {
+                        walker.path.clear();
+                        walker.next = 0;
+                        trace_lines.push(format!("{now:.2} s: object {} met the controlled creature", object.0));
+                    }
+                    paragon_script::in_way::Verdict::Blocked => {
+                        trace_lines.push(format!(
+                            "{now:.2} s: object {} blocked: {:?}",
+                            object.0, performer.blocked
+                        ));
+                    }
+                    _ => {}
+                }
             }
             // Standing too long fails the move with -4 (#72): sub-action 14, a move to a location (0x007A99B0), ends in
             // the move update 0x007A9130, whose counter fails a walker that has stood under 2 cm for 1 s of updates under
@@ -4482,6 +4592,9 @@ enum Then {
     },
     /// A move through several points (sub-action 52): the points after the first.
     Points { rest: Vec<Vec2> },
+    /// A walk under way searched afresh to its goal for a creature in its way (state 2, the move update 0x007A9190): the
+    /// same sub-action walks on along the new path, its standing count kept.
+    Repath,
 }
 
 /// A walk's path search under way ([`Performer::searching`]).
@@ -4546,6 +4659,12 @@ fn step_search(
         return;
     }
     search.calls += 1;
+    // A fresh search (flag 3, or state 2) settles the blocked state for 200 ms (0x007A92A1-0x007A92A7). INFERRED for the
+    // walks whose first run sets no flag 3 (the goal choosers of sub-actions 4 and 15 are taken to set it as 0x007A6CA0
+    // does for 14).
+    if search.calls == 1 {
+        body.performer.blocked.searched();
+    }
     let here = body.at.translation;
     let answer = grid.map_or(PathAnswer::NoPath, |g| {
         request_path(
@@ -4568,6 +4687,8 @@ fn step_search(
     }
     // A move under way that fails stops where it is, its pause playing (the retarget's: 0x00A62BC0, 0x006A9430).
     let fail = |world: &mut ScriptWorld, body: &mut Body<'_>| {
+        body.performer.using = None;
+        body.performer.talking = None;
         if body.performer.moving {
             body.performer.moving = false;
             body.performer.goal = None;
@@ -4712,6 +4833,18 @@ fn step_search(
                     .repeat()
                     .set_speed(rate);
             }
+        }
+        Then::Repath => {
+            if points.len() < 2 {
+                // Already there: the walk ends as it arrives.
+                walker.path.clear();
+                walker.next = 0;
+                return;
+            }
+            walker.path = points;
+            walker.next = 1;
+            let way = walker.path.get(walker.next).map(|t| t.truncate() - here.truncate());
+            performer.begin_move(walker, body.player, body.transitions, now, way);
         }
         Then::Points { rest } => {
             let mut path = points;
