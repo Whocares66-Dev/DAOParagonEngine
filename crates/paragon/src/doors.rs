@@ -21,7 +21,19 @@ pub struct DoorsPlugin;
 
 impl Plugin for DoorsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, (placeable_patches, placeable_looks));
+        // A state's patch is swapped as the state is set (SetPlaceableState 0x0074F9D0 stamps the new patch in the call,
+        // DAOLib dev/PLACEABLES.md (b)): so after the event pass that runs the placeables' scripts (AIMaster::Update comes
+        // first in the world pass, 0x0064B010) and before the creatures' commands step, whose path searches read it. A
+        // door a use opened is open to the search of the command that follows the use on the next update (#263).
+        app.add_systems(
+            Update,
+            (
+                placeable_patches
+                    .after(crate::scripting::run_scripts)
+                    .before(crate::scripting::carry_out),
+                placeable_looks,
+            ),
+        );
     }
 }
 

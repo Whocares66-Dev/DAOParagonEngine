@@ -494,6 +494,10 @@ pub struct Performer {
     /// #34: when a move to a location whose start a group move put off (paragon-script's
     /// MOVE_DELAY) sets off.
     start_at: Option<f32>,
+    /// A move's path search still answering 4, still searching (RequestPath 0x0073EA80, once an update from the move
+    /// update 0x007A9130): the goal it keeps and the calls it has had; asked again each update until its answer is due
+    /// ([`request_path`], `Route::call`).
+    searching: Option<(Vec3, usize)>,
     /// How long its move has stood (the move update's counter, `paragon_script::Stall`): a walker its controller holds
     /// against a wall or a creature fails its move as the engine's does (#72).
     stall: paragon_script::Stall,
@@ -1339,6 +1343,7 @@ fn effect_poses(
                 p.moving = false;
                 p.animation = None;
                 p.start_at = None;
+                p.searching = None;
                 walker.path.clear();
                 walker.next = 0;
                 walker.speed = 0.0;
@@ -1660,7 +1665,8 @@ fn idle_twitch(
             && performer.attack.is_none()
             && performer.animation.is_none()
             && !performer.in_combat
-            && performer.start_at.is_none();
+            && performer.start_at.is_none()
+            && performer.searching.is_none();
         let drawn = o.state.get("weapons_unsheathed").copied().unwrap_or(0) != 0;
         let template_drawn = o.state.get("weapons_drawn").copied().unwrap_or(0) != 0;
         if !standing {
@@ -1759,6 +1765,7 @@ impl Performer {
             goal: None,
             run: None,
             start_at: None,
+            searching: None,
             stall: paragon_script::Stall::default(),
             exploring: None,
             fighting: None,
@@ -2796,7 +2803,7 @@ fn ambient_continue(
 }
 
 /// The world's clock to the game's (held in a cutscene: `World::tick`), and every event due delivered.
-fn run_scripts(
+pub(crate) fn run_scripts(
     time: Res<Time>,
     install: Res<crate::level::Install>,
     mut world: ResMut<ScriptWorld>,
@@ -3210,13 +3217,17 @@ pub(crate) fn carry_out(
         // A move or a timed command the scripts cleared (ClearAllCommands) stops where it is: its
         // command gone, or an ability begun in its place (use_abilities' to carry out, not this).
         let current = world.0.get(object.0).map(|o| o.current.as_ref().map(|c| c.kind));
-        if (performer.moving || performer.until.is_some() || performer.start_at.is_some())
+        if (performer.moving
+            || performer.until.is_some()
+            || performer.start_at.is_some()
+            || performer.searching.is_some())
             && current.is_some_and(|c| c.is_none_or(|k| k == USE_ABILITY))
         {
             performer.moving = false;
             performer.until = None;
             performer.animation = None;
             performer.start_at = None;
+            performer.searching = None;
             performer.using = None;
             performer.talking = None;
             walker.turning = None;
@@ -3246,6 +3257,56 @@ pub(crate) fn carry_out(
                     .get(walker.next)
                     .map(|t| t.truncate() - at.translation.truncate());
                 performer.begin_move(&mut walker, &mut player, &mut transitions, now, way);
+            }
+        }
+        // A move whose path search answered 4 on its last call asks again (the move update 0x007A9130 calls RequestPath
+        // once an update, the search keeping its ends): neither walking nor counting the standing until it answers. Its
+        // answer 6 is due on the call of the leg that ends on the door (`Route::call`); a door opened meanwhile (the use
+        // before it, whose USE the door's script answers at the next update's event pass) is open to it (#259, #263).
+        if let Some((target, calls)) = performer.searching {
+            let calls = calls + 1;
+            let answer = grid.as_ref().map_or(PathAnswer::NoPath, |g| {
+                request_path(
+                    &mut world.0,
+                    &install.0,
+                    g,
+                    object.0,
+                    at.translation.truncate(),
+                    target.truncate(),
+                )
+            });
+            match answer {
+                PathAnswer::Barred { call } if calls < call => {
+                    performer.searching = Some((target, calls));
+                    continue;
+                }
+                PathAnswer::Path(path) if path.len() >= 2 => {
+                    performer.searching = None;
+                    let location = world
+                        .0
+                        .get(object.0)
+                        .and_then(|o| o.current.as_ref())
+                        .is_some_and(|c| c.kind == MOVE_TO_LOCATION);
+                    walker.path = path;
+                    walker.next = 1;
+                    performer.moving = true;
+                    performer.goal = location.then_some(target);
+                    let way = walker
+                        .path
+                        .get(walker.next)
+                        .map(|t| t.truncate() - at.translation.truncate());
+                    performer.begin_move(&mut walker, &mut player, &mut transitions, now, way);
+                }
+                PathAnswer::Path(_) => {
+                    performer.searching = None;
+                    world.0.complete(object.0, SUCCESSFUL);
+                    continue;
+                }
+                PathAnswer::NoPath | PathAnswer::Barred { .. } => {
+                    performer.searching = None;
+                    world.0.complete_no_path(object.0);
+                    continue;
+                }
             }
         }
         // #34: a move to a location retargeted in place (the party follow's each 0.5 s, a click's
@@ -3512,6 +3573,7 @@ pub(crate) fn carry_out(
                 started: now,
                 timeout: approach_timeout(&command),
                 goal: None,
+                search: None,
                 stall: Default::default(),
                 band: None,
                 swing: None,
@@ -3916,8 +3978,8 @@ pub(crate) fn carry_out(
                 performer.start_at = Some(now + delay as f32 / 1000.0);
                 continue;
             }
-            let path = grid.as_ref().and_then(|g| {
-                find_route(
+            let answer = grid.as_ref().map_or(PathAnswer::NoPath, |g| {
+                request_path(
                     &mut world.0,
                     &install.0,
                     g,
@@ -3926,6 +3988,18 @@ pub(crate) fn carry_out(
                     target.truncate(),
                 )
             });
+            // The first call of the move's search: an answer 6 due on a later call is answer 4 now, asked again on the
+            // next update (`performer.searching`).
+            if let PathAnswer::Barred { call } = answer
+                && call > 1
+            {
+                performer.searching = Some((target, 1));
+                continue;
+            }
+            let path = match answer {
+                PathAnswer::Path(points) => Some(points),
+                PathAnswer::NoPath | PathAnswer::Barred { .. } => None,
+            };
             match path {
                 Some(path) if path.len() >= 2 => {
                     walker.path = path;
@@ -4200,15 +4274,44 @@ fn find_route(
     from: Vec2,
     to: Vec2,
 ) -> Option<Vec<Vec3>> {
+    match request_path(world, install, grid, object, from, to) {
+        PathAnswer::Path(points) => Some(points),
+        PathAnswer::NoPath | PathAnswer::Barred { .. } => None,
+    }
+}
+
+/// What a walker's path search answers ([`request_path`]).
+enum PathAnswer {
+    /// A path, the start first (one point: already there).
+    Path(Vec<Vec3>),
+    /// No path (the answers 5 and 8, as `complete_no_path` ends a command with -4).
+    NoPath,
+    /// The answer 6, a shut door on the way (the creature's PathBlocker noted), on the search's `call`th call
+    /// ([`crate::walkgrid::Route::call`]): before it the walker's search answers 4, still searching.
+    Barred { call: usize },
+}
+
+/// [`find_route`] with the answer 6's call kept, for a caller that asks again each update while the search answers 4.
+fn request_path(
+    world: &mut paragon_script::World,
+    install: &daolib_sys::Index,
+    grid: &crate::walk::Grid,
+    object: u32,
+    from: Vec2,
+    to: Vec2,
+) -> PathAnswer {
     // The creature's note of a barred path is made afresh by each search (0x00A476B0).
     world.path_blockers.remove(&object);
     // RequestPath lifts the mover's own stamp before it searches and puts it back after, whatever the answer (0x0073ED63,
     // 0x0073EF7B): its search reads the grid without it, and the stamp stays as the creature's life leaves it.
     let lifted = grid.0.lifted(object);
-    let route = lifted
+    let Some(route) = lifted
         .as_ref()
         .unwrap_or(&grid.0)
-        .find_route(from, to, mover_of(install, world, object))?;
+        .find_route(from, to, mover_of(install, world, object))
+    else {
+        return PathAnswer::NoPath;
+    };
     if let Some(barred) = route.barred {
         // Answer 6: no path; the creature's PathBlocker names the placeable over the barred cell, the object
         // COMMAND_COMPLETE (-9) then carries (a stand-in cell of the stamps, see WalkGrid::stamper).
@@ -4216,7 +4319,7 @@ fn find_route(
         let blocker = grid.0.stamper(row, column).unwrap_or(paragon_script::OBJECT_INVALID);
         world.path_blockers.insert(object, blocker);
         debug!("object {object}: path from {from:?} to {to:?} barred at {barred:?}, blocker {blocker}");
-        return None;
+        return PathAnswer::Barred { call: route.call };
     }
     if let Some(start) = route.moved_start {
         if let Some(o) = world.get_mut(object) {
@@ -4226,7 +4329,7 @@ fn find_route(
             world.placed.push(object);
         }
     }
-    Some(route.points)
+    PathAnswer::Path(route.points)
 }
 
 /// The attacker's place on the target's melee ring, asked and claimed (`MeleeRingSpot`): none where
@@ -4264,6 +4367,9 @@ struct AttackState {
     timeout: Option<f32>,
     /// Where the approach is walking to (its place on the target's melee ring when the path was found).
     goal: Option<Vec2>,
+    /// A path search still answering 4 (RequestPath 0x0073EA80 called once an update by the move update 0x007A9130):
+    /// the goal it keeps (new ends only when the walker is idle) and the calls it has had ([`request_path`]).
+    search: Option<(Vec2, usize)>,
     /// How long the walker has stood (the approach's counter, `paragon_script::Stall`).
     stall: paragon_script::Stall,
     /// A ranged approach's band (sub-action 15, DAOLib dev/TURN_BASED.md:194; the AIMaster time slice :209): the target's place stored at the first run (vec 1)
@@ -4749,12 +4855,30 @@ impl Attacking<'_> {
             }
             let walked = body.walker.next >= body.walker.path.len();
             let moved = goal_moved(state.goal, here.truncate(), goal, ranged.is_none());
-            if walked || moved {
-                let path = self
-                    .grid
-                    .and_then(|g| find_route(&mut self.world.0, self.install, g, object, here.truncate(), goal));
-                match path {
-                    Some(path) if path.len() >= 2 => {
+            if state.search.is_some() || walked || moved {
+                // A search under way keeps its goal (RequestPath 0x0073EA80: new ends only when the walker is idle) and
+                // has one call more each update. Its answer 6 comes from the leg that ends on the door (0x00A4D1F0), on
+                // the call `Route::call` says; until then it answers 4, and the move update (0x007A9130) neither walks nor
+                // counts the standing (it returns before 0x007A93D5) and asks again on the next update. So a door opened
+                // meanwhile is not in the way: the use before the attack (AI_DeterminePathBlockedAction,
+                // ai_main_h_2.nss:240, puts CommandUseObject and then the previous command) ends as EVENT_TYPE_USE is
+                // queued (sub-action 21, DAOLib dev/PLACEABLES.md (b)), and the door's script opens it at the next update's
+                // event pass (AIMaster::Update before the objects' updates, 0x0064B010), before the search's next call.
+                let (goal, calls) = state.search.map_or((goal, 1), |(g, c)| (g, c + 1));
+                let answer = self.grid.map_or(PathAnswer::NoPath, |g| {
+                    request_path(&mut self.world.0, self.install, g, object, here.truncate(), goal)
+                });
+                if let PathAnswer::Barred { call } = answer
+                    && calls < call
+                {
+                    state.search = Some((goal, calls));
+                    body.walker.path.clear();
+                    body.walker.next = 0;
+                    return;
+                }
+                state.search = None;
+                match answer {
+                    PathAnswer::Path(path) if path.len() >= 2 => {
                         if state.goal.is_none()
                             && let Some((walk, rate)) = body.performer.walk
                         {
