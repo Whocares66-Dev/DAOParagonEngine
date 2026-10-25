@@ -1152,3 +1152,80 @@ mod tests {
         assert_eq!(grid.stamper(r, c), Some(ids["orz230ip_jarvia_ent_door"]));
     }
 }
+
+#[cfg(test)]
+mod haven_doorway_tests {
+    use super::*;
+
+    /// Issue #284: Haven chantry's bricked doorway (urn110ip_doorway_bricked, appearance 50, at (-7.76, 6.43), facing -90:
+    /// plc_bdoor01_0.phy's one box, 2.8 m wide and 0.32 thick under PLC_BDoor01_M). The hero's walk to its use spot, along
+    /// the path the run gave it (the alcove's mouth at (-9.75, 6.57), then (-9.42, 6.46), (-9.09, 6.36), the spot at (-8.76,
+    /// 6.25)), through the level's shapes and the doorway's. Turned by its facing, the box stands across the alcove's back
+    /// and the walk reaches the spot; put in at facing 0 (its shapes added before the object had its facing, which
+    /// level.rs now sets as the object is made), the box lies along the alcove and holds the hero at its mouth, at
+    /// (-9.457, 6.464): the stand seen in play, which ended the use with "stood too long".
+    #[test]
+    fn the_doorways_box_turned_by_its_facing_leaves_the_way_to_its_spot() {
+        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+        if !game.join("bin_ship").exists() {
+            return;
+        }
+        let install =
+            daolib_sys::Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        let area = crate::area::Area::read(&install, "urn110ar_chantry").expect("area");
+        let placed = area
+            .placeables
+            .iter()
+            .find(|p| p.tag == "urn110ip_doorway_bricked")
+            .expect("the doorway");
+        // The facing as level.rs gives the object: -90.
+        let facing = placed.turn.to_euler(EulerRot::ZYX).0.to_degrees();
+        assert!((facing + 90.0).abs() < 0.01, "{facing}");
+        let walk = |degrees: f32| {
+            let ground = crate::ground::Ground::read(&install, &area.layout).expect("ground");
+            let (phy, mmh) = crate::ground::model_shapes(&install, "plc_bdoor01_0").expect("shapes");
+            let half = degrees.to_radians() * 0.5;
+            ground.add_placeable(
+                1,
+                &phy,
+                &mmh,
+                placed.at.to_array(),
+                [0.0, 0.0, half.sin(), half.cos()],
+                true,
+                false,
+            );
+            let capsule = paragon_script::Controller::new(1.8, 0.35);
+            let mut slide = crate::ground::controller::Slide(0.0);
+            let mut feet = [-9.75f32, 6.5697, 0.0];
+            // The walker passes a waypoint only on it (walk.rs's ARRIVED), so one the controller holds short of is walked
+            // toward again, frame after frame.
+            let path = [
+                Vec2::new(-9.42, 6.4642),
+                Vec2::new(-9.0899, 6.3587),
+                Vec2::new(-8.7599, 6.2532),
+            ];
+            let mut next = 0;
+            for _ in 0..120 {
+                let Some(&waypoint) = path.get(next) else { break };
+                let here = Vec2::new(feet[0], feet[1]);
+                // A run's frame: 6 m/s for a thirtieth of a second.
+                let step = here + (waypoint - here).clamp_length_max(0.2);
+                feet = ground
+                    .controller_step(feet, step.to_array(), capsule, &[], &mut slide, 1.0 / 30.0)
+                    .feet;
+                if Vec2::new(feet[0], feet[1]).distance(waypoint) < 0.01 {
+                    next += 1;
+                }
+            }
+            Vec2::new(feet[0], feet[1])
+        };
+        let spot = Vec2::new(-8.7599, 6.2532);
+        let turned = walk(facing);
+        assert!(turned.distance(spot) < 0.05, "turned by its facing: {turned:?}");
+        let flat = walk(0.0);
+        assert!(
+            flat.x < -9.3,
+            "at facing 0 the box holds the hero at the alcove's mouth: {flat:?}"
+        );
+    }
+}

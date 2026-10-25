@@ -5381,6 +5381,15 @@ pub fn spawn_area(
         );
         if let Some(o) = world.0.get_mut(object) {
             o.active = placed.active;
+            // Its facing from the area's orientation, as a waypoint's above, before anything reads it (#284). Its shapes
+            // go into the physics scene turned by it once, the first frame `ground::placeable_shapes` sees the object (the
+            // engine's AddToScene 0x0074F7A0, DAOLib dev/PLACEABLES.md); `places_to_world`, which until now gave a
+            // placeable its facing from its drawn turn, runs in that frame in no set order. So Haven's bricked doorway
+            // (facing -90, a wall-wide box) could be put in with facing 0, its box laid along the alcove, where it held
+            // the hero's walk to the use spot. The walk grid's patch was right: `doors::placeable_patches` stamps again
+            // when the facing changes (#80). INFERRED: that the engine's load sets the orientation before AddToScene
+            // (the order inside CCPlaceable's load is not read).
+            o.facing = placed.turn.to_euler(EulerRot::ZYX).0.to_degrees();
             // Its state from the area's InitialState, as the engine's load sets it
             // (SetPlaceableState(InitialState, 1): no transition, the state's idle and patch).
             o.state.insert(paragon_script::PLACEABLE_STATE, placed.state.max(0));
