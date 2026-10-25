@@ -659,6 +659,9 @@ impl Functions<'_> {
             e.ends = Some(now + f64::from(e.duration));
         }
         let scripted = !(1..=LAST_NATIVE).contains(&e.kind) || e.kind == TYPE_DEATH;
+        if scripted && self.sync_refused(target, &e) {
+            return;
+        }
         if scripted && !self.raise_effect_event(EVENT_APPLY, target, &e) {
             return;
         }
@@ -866,6 +869,23 @@ impl Functions<'_> {
             o.effects.retain(|x| x.id != id);
         }
         self.world.effect_poses.push((holder, id, false));
+    }
+
+    /// The apply's sync rules (`crate::sync::refusal`, 0x007A0E30 at 0x007A0F21..0x007A10FA), before the APPLY_EFFECT:
+    /// a refused sync effect is made invalid, not kept and raises nothing, and its creator's effects of its ability by it
+    /// are removed (0x007A0C90; a victim's GRABBED refused ends the grabber's GRABBING, and with it the grab).
+    fn sync_refused(&mut self, holder: u32, e: &EffectData) -> bool {
+        let Some(data) = self.data else { return false };
+        let Some(why) = crate::sync::refusal(self.world, data, holder, e) else {
+            return false;
+        };
+        self.log.push(format!(
+            "effect {} of ability {} on {holder} refused: {why}",
+            e.kind, e.ability
+        ));
+        let (creator, ability) = (e.creator, e.ability);
+        self.remove_effects_where(creator, |x| x.ability == ability && x.creator == creator);
+        true
     }
 
     /// Takes off an object's effects a test picks, each with its REMOVE_EFFECT: never one the
@@ -2349,6 +2369,86 @@ mod tests {
         let c = world.add(ObjectType::Creature, "c", "c", world.module(), [0.0; 3]);
         world.get_mut(c).unwrap().script = script.into();
         c
+    }
+
+    /// effects.gda's knockdown, overwhelm rows and the giant spider's syncabilityanimations row (Distance 2.1).
+    struct SyncRows;
+
+    impl crate::game::Data for SyncRows {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            match (table, column, row) {
+                (136, "Priority", 1014) => Some(981),
+                (136, "Animation", 1014) => Some(148),
+                (136, "Priority", 1042 | 1043) => Some(10),
+                (136, "Animation", 1042) => Some(2055),
+                (136, "Animation", 1043) => Some(2019),
+                _ => None,
+            }
+        }
+        fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
+            match (table, row, column) {
+                (101, 90133, "Percentage") => Some(0.1),
+                (101, 90133, "Distance") => Some(2.1),
+                _ => None,
+            }
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// ApplyEffectOnObject(duration type, SetEffectObject(Effect(kind), 1, victim), target, duration, OBJECT_SELF, ability).
+    fn apply_sync(
+        world: &mut World,
+        caller: u32,
+        target: u32,
+        kind: i32,
+        victim: u32,
+        duration_type: i32,
+    ) -> Vec<String> {
+        let ops = vec![
+            Op::Const(Value::Int(90133)),
+            Op::Const(Value::Object(caller)),
+            Op::Const(Value::Float(10.0)),
+            Op::Const(Value::Object(target)),
+            Op::Const(Value::Object(victim)),
+            Op::Const(Value::Int(1)),
+            Op::Const(Value::Int(kind)),
+            Op::Action { command: 19, args: 1 },
+            Op::Action { command: 688, args: 3 },
+            Op::Const(Value::Int(duration_type)),
+            Op::Action { command: 597, args: 6 },
+            Op::Retn,
+        ];
+        run_with_data(world, caller, ops, Some(&SyncRows))
+    }
+
+    #[test]
+    fn a_sync_effect_shown_over_is_refused_and_ends_its_makers() {
+        // A giant spider's Overwhelm (monster_talent_overwhelm.nss): OVERWHELMING on itself at the first impact, then
+        // OVERWHELMED on its prey; the prey knocked down (981) shows more than the overwhelm (10), so the apply refuses
+        // it (0x007A0E30 at 0x007A0F65) and removes the spider's own effect of the ability.
+        let mut world = World::default();
+        let spider = creature(&mut world, "keeper");
+        let hero = creature(&mut world, "keeper");
+        world.get_mut(hero).unwrap().position = [0.0, 2.0, 0.0];
+        apply_sync(&mut world, spider, spider, 1043, hero, DURATION_TEMPORARY);
+        assert_eq!(world.get(spider).unwrap().effects.len(), 1);
+        apply_with_data(&mut world, spider, hero, 1014, DURATION_TEMPORARY, 5.0, Some(&SyncRows));
+        let log = apply_sync(&mut world, spider, hero, 1042, hero, DURATION_PERMANENT);
+        assert!(log.iter().any(|l| l.contains("refused")), "{log:?}");
+        assert!(world.get(hero).unwrap().effects.iter().all(|e| e.kind != 1042));
+        assert!(world.get(spider).unwrap().effects.is_empty());
+        // Standing, within Distance and a metre, the prey is overwhelmed.
+        world.get_mut(hero).unwrap().effects.clear();
+        apply_sync(&mut world, spider, spider, 1043, hero, DURATION_TEMPORARY);
+        apply_sync(&mut world, spider, hero, 1042, hero, DURATION_PERMANENT);
+        assert!(world.get(hero).unwrap().effects.iter().any(|e| e.kind == 1042));
+        // Too far (3.2 m against 2.1 + 1): refused.
+        world.get_mut(hero).unwrap().effects.clear();
+        world.get_mut(hero).unwrap().position = [0.0, 3.2, 0.0];
+        apply_sync(&mut world, spider, hero, 1042, hero, DURATION_PERMANENT);
+        assert!(world.get(hero).unwrap().effects.is_empty());
     }
 
     /// effects.gda's knockdown (priority 981, animation 148) and damage rows; the clip of row 148 is 7/6 s in appearance 27's tree

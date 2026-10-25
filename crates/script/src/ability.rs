@@ -684,13 +684,14 @@ pub fn projectile_launched(f: &mut Functions<'_>, caster: u32, ability: i32, tar
     }
 }
 
-/// The impact (the cast animation's, `0x006AF430`, or a projectile's arrival, `0x007E71C0`):
-/// `EVENT_TYPE_ABILITY_CAST_IMPACT` queued, due now, to the caster with the script
-/// `ability_core`: creator and object 0 the caster, object 1 the item (none), object 2 the target
-/// and 3 and up any more hit; its target field the target. Ints as `ability_core` reads them: 0 the
-/// ability (also read as the legacy "resistance"), 1 the combat result (the cast record's +8, as
-/// `SetAbilityResult` set it), 2 the impact's count (0, the first), 3 the hand (0, the main);
-/// location 0 the impact's place (the projectile's position, or the target's, or the point).
+/// The direct impact of a use with no cast animation (sub-action 8, `0x007A7440` at 0x007A7629..0x007A77DF), and a
+/// projectile's arrival (`0x007E71C0`): `EVENT_TYPE_ABILITY_CAST_IMPACT` queued, due now, to the caster with the script
+/// `ability_core`: creator and object 0 the caster, object 1 the item (none), object 2 the target and 3 and up any more
+/// hit; its target field the target. Ints as `ability_core` reads them: 0 the ability (also read as the legacy
+/// "resistance"), 1 the combat result (the cast record's +8, as `SetAbilityResult` set it), 2 and 3 written as 0 (the
+/// scripts read `nHit` 0 and the main hand); location 0 the impact's place (the projectile's position, or the target's,
+/// or the point). A cast animation's impact is [`animation_impact`]; a projectile's arrival reads the record the launch
+/// took ([`launch_record`], [`cast_impact_with`]).
 pub fn cast_impact(
     world: &mut World,
     caster: u32,
@@ -700,16 +701,30 @@ pub fn cast_impact(
     point: [f32; 3],
     more: &[u32],
 ) {
-    let mut e = EventData::new(ABILITY_CAST_IMPACT);
-    e.creator = caster;
-    e.target = target;
-    // Int 1 from the caster's cast record, as SetAbilityResult filled it (combat.rs's
-    // CastRecord; 0 where it has none). The launch's handing of the record on to the projectile
-    // (0x006B6F60) is not done: a projectile's impact reads the caster's.
+    // Int 1 from the caster's cast record, as SetAbilityResult filled it (combat.rs's CastRecord; 0 where it has none).
     let result = world
         .get(caster)
         .and_then(|o| o.creature.cast)
         .map_or(0, |c| c.resistance);
+    cast_impact_with(world, caster, ability, target, item, point, more, result);
+}
+
+/// [`cast_impact`] with the combat result given: a projectile's arrival (`0x007E71C0`), whose record is the copy the
+/// launch took ([`launch_record`]), the caster's own reset since.
+#[allow(clippy::too_many_arguments)]
+pub fn cast_impact_with(
+    world: &mut World,
+    caster: u32,
+    ability: i32,
+    target: u32,
+    item: u32,
+    point: [f32; 3],
+    more: &[u32],
+    result: i32,
+) {
+    let mut e = EventData::new(ABILITY_CAST_IMPACT);
+    e.creator = caster;
+    e.target = target;
     e.ints = vec![ability, result, 0, 0];
     e.objects = vec![caster, item, target];
     e.objects.extend_from_slice(more);
@@ -728,6 +743,16 @@ pub fn cast_impact(
             script: Some(ABILITY_CORE.to_owned()),
         },
     );
+}
+
+/// An ability's projectile launched (`0x006B6F60` for a use-ability command, 0x006B729A..0x006B72B3): the caster's cast
+/// record handed on to the projectile (0x0069EBF0) and the caster's reset (0x00695420; spells_combat.md, "Readers"). The
+/// copy is what the arrival's impact reads ([`cast_impact_with`]).
+pub fn launch_record(world: &mut World, caster: u32) -> CastRecord {
+    let Some(o) = world.get_mut(caster) else {
+        return CastRecord::RESET;
+    };
+    std::mem::replace(o.creature.cast.get_or_insert(CastRecord::RESET), CastRecord::RESET)
 }
 
 /// The animation event that is an ability's impact: 7, "Ability Cast Impact" (`CCCreature::OnAnimationEvent`
@@ -768,10 +793,11 @@ pub fn effect_shown(world: &mut World, creature: u32, ability: i32, partner: u32
 /// string is not empty (the record's string, +0x20, given the event's at 0x006C0C6D; its length +0x34 tested at
 /// 0x006AF539), 1 unless the string begins with "Left" (`wstring::find` 0x004C0FB0 of 0x00B0F840 tested against 0, so
 /// "|PlayHit" and "|Left" both give 1, as the vanilla log of #262 has it: hits 3 and 4 of an Overwhelm, '|PlayHit',
-/// carry int 3 = 1). Object 1, the item, is the record's +0x3C only for an item ability (type 4, 0x00719990): -1 after
-/// the reset, which 0x006A3B90 does not write, so none here. Location 0 is the record's vector (+0x10), 0 after the
+/// carry int 3 = 1). Object 1, the item, is the record's +0x3C only for an item ability (abi_base `AbilityType` 4,
+/// 0x00719990; ABILITIES.md): -1 after the reset, which 0x006A3B90 does not write; `SetAbilityResult` writes it from the
+/// use's object 1. Location 0 is the record's vector (+0x10): the use's vector 0 by `SetAbilityResult`, 0 after the
 /// reset. Whether it raised one.
-pub fn animation_impact(world: &mut World, creature: u32, event_text: &str) -> bool {
+pub fn animation_impact(world: &mut World, data: Option<&dyn Data>, creature: u32, event_text: &str) -> bool {
     let Some(o) = world.get_mut(creature) else {
         return false;
     };
@@ -790,10 +816,15 @@ pub fn animation_impact(world: &mut World, creature: u32, event_text: &str) -> b
     if !event_text.is_empty() {
         e.ints.push(i32::from(!event_text.starts_with("Left")));
     }
-    e.objects = vec![creature, OBJECT_INVALID, record.target];
+    let item = if data.and_then(|d| d.m2da_int(TABLE_ABILITIES, "AbilityType", record.ability, "")) == Some(ITEM_TYPE) {
+        record.item
+    } else {
+        OBJECT_INVALID
+    };
+    e.objects = vec![creature, item, record.target];
     e.locations = vec![Location {
         area,
-        position: [0.0; 3],
+        position: record.point,
         facing: 0.0,
         orientation: None,
     }];
@@ -1279,14 +1310,14 @@ mod tests {
         const OVERWHELM: i32 = 90129;
         let (mut world, _, caster, victim) = scene(RESULT_SUCCESS);
         reset_cast_record(&mut world, caster);
-        assert!(!animation_impact(&mut world, caster, ""));
+        assert!(!animation_impact(&mut world, None, caster, ""));
         assert!(world.next_due_to().is_none());
         effect_shown(&mut world, caster, 0, victim);
-        assert!(!animation_impact(&mut world, caster, ""));
+        assert!(!animation_impact(&mut world, None, caster, ""));
         effect_shown(&mut world, caster, OVERWHELM, victim);
         // The enter clip's six events: 0.00, 0.60 with no string, 1.43 and 1.90 '|PlayHit', 2.53 and 3.13 none.
         for text in ["", "", "|PlayHit", "|PlayHit", "", ""] {
-            assert!(animation_impact(&mut world, caster, text));
+            assert!(animation_impact(&mut world, None, caster, text));
         }
         let mut seen = Vec::new();
         while let Some((to, q)) = world.next_due_to() {
@@ -1310,13 +1341,81 @@ mod tests {
             ]
         );
         // "Left" at the string's start is the one string that gives int 3 = 0 (find == 0).
-        assert!(animation_impact(&mut world, caster, "Left"));
+        assert!(animation_impact(&mut world, None, caster, "Left"));
         assert_eq!(world.next_due_to().unwrap().1.event.ints, [OVERWHELM, m, 7, 0]);
         reset_cast_record(&mut world, caster);
-        assert!(!animation_impact(&mut world, caster, ""));
+        assert!(!animation_impact(&mut world, None, caster, ""));
         effect_shown(&mut world, caster, OVERWHELM, victim);
-        assert!(animation_impact(&mut world, caster, ""));
+        assert!(animation_impact(&mut world, None, caster, ""));
         assert_eq!(world.next_due_to().unwrap().1.event.ints, [OVERWHELM, m, 1]);
+    }
+
+    /// The record as SetAbilityResult (715) fills it from the use under way: SetAbilityResult(caster, 3, 0).
+    fn set_result(world: &mut World, caster: u32) {
+        let script = Arc::new(Script::assemble(
+            "cast",
+            vec![
+                Op::Const(Value::Int(0)),
+                Op::Const(Value::Int(3)),
+                Op::Const(Value::Object(caster)),
+                Op::Action { command: 715, args: 3 },
+                Op::Retn,
+            ],
+        ));
+        let mut machine = crate::machine::Machine::default();
+        machine.caller = caster;
+        machine.run(&script, &mut Functions::new(world)).unwrap();
+    }
+
+    /// A cast clip's impact (0x006AF430) is the record's whole, as SetAbilityResult filled it from the use: its target,
+    /// its vector 0 as location 0, nHit from 1; object 1 the use's item only for an item ability (Arcane Bolt is not).
+    #[test]
+    fn a_cast_clips_impact_is_the_records_from_set_ability_result() {
+        let (mut world, _, caster, target) = scene(RESULT_SUCCESS);
+        let item = world.add(ObjectType::Item, "i", "i", OBJECT_INVALID, [0.0; 3]);
+        {
+            let c = world.get_mut(caster).unwrap().current.as_mut().unwrap();
+            c.objects.push(item);
+            c.location = Some(Location {
+                area: OBJECT_INVALID,
+                position: [1.0, 2.0, 3.0],
+                facing: 0.0,
+                orientation: None,
+            });
+        }
+        set_result(&mut world, caster);
+        let record = world.get(caster).unwrap().creature.cast.unwrap();
+        assert_eq!((record.item, record.point), (item, [1.0, 2.0, 3.0]));
+        assert!(animation_impact(&mut world, Some(&Rows), caster, ""));
+        let (_, q) = world.next_due_to().unwrap();
+        assert_eq!(q.event.ints, [ARCANE_BOLT, 3, 1]);
+        assert_eq!(q.event.objects, [caster, OBJECT_INVALID, target]);
+        assert_eq!(q.event.locations[0].position, [1.0, 2.0, 3.0]);
+    }
+
+    /// The launch (0x006B6F60) hands the caster's record to the projectile and resets the caster's: the arrival's impact
+    /// carries the result the launch took.
+    #[test]
+    fn a_launch_takes_the_record_and_resets_the_casters() {
+        let (mut world, _, caster, target) = scene(RESULT_SUCCESS);
+        set_result(&mut world, caster);
+        let taken = launch_record(&mut world, caster);
+        assert_eq!(
+            (taken.ability, taken.target, taken.resistance),
+            (ARCANE_BOLT, target, 3)
+        );
+        assert_eq!(world.get(caster).unwrap().creature.cast, Some(CastRecord::RESET));
+        cast_impact_with(
+            &mut world,
+            caster,
+            ARCANE_BOLT,
+            target,
+            OBJECT_INVALID,
+            [0.0; 3],
+            &[],
+            taken.resistance,
+        );
+        assert_eq!(world.next_due_to().unwrap().1.event.ints, [ARCANE_BOLT, 3, 0, 0]);
     }
 
     #[test]

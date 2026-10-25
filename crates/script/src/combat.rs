@@ -232,6 +232,11 @@ pub struct CastRecord {
     pub resistance: i32,
     /// The impacts' counter (+0xC): an animation's impact (`0x006AF430`) gives it as int 2 and then adds 1.
     pub hits: i32,
+    /// The current command's vector 0 (+0x10), by `SetAbilityResult`: an animation's impact's location 0.
+    pub point: [f32; 3],
+    /// The current command's object 1, the item (+0x3C), by `SetAbilityResult`: an animation's impact's object 1 for an
+    /// item ability.
+    pub item: u32,
     /// nProjectileTarget (+0x40); what reads it is not read.
     pub projectile_target: i32,
 }
@@ -244,6 +249,8 @@ impl CastRecord {
         target: OBJECT_INVALID,
         resistance: i32::MIN,
         hits: 1,
+        point: [0.0; 3],
+        item: OBJECT_INVALID,
         projectile_target: 0,
     };
 }
@@ -1479,12 +1486,17 @@ impl Functions<'_> {
                 if let Some(x) = self.world.get_mut(o).filter(|x| x.kind == ObjectType::Creature)
                     && let Some(current) = x.current.as_ref()
                 {
-                    // +0 the command's int 0, +4 its object 0, +8 and +0x40 the arguments; the counter (+0xC) is kept.
+                    // +0 the command's int 0, +4 its object 0, +0x10 its vector 0, +0x3C its object 1 (the item), +8
+                    // and +0x40 the arguments; the counter (+0xC) is kept (spells_combat.md, corrected 2026-10-24).
                     let ability = current.ints.first().copied().unwrap_or(0);
                     let target = current.objects.first().copied().unwrap_or(OBJECT_INVALID);
+                    let item = current.objects.get(1).copied().unwrap_or(OBJECT_INVALID);
+                    let point = current.location.map_or([0.0; 3], |l| l.position);
                     let record = x.creature.cast.get_or_insert(CastRecord::RESET);
                     record.ability = ability;
                     record.target = target;
+                    record.point = point;
+                    record.item = item;
                     record.resistance = resistance;
                     record.projectile_target = projectile_target;
                 }
@@ -2609,7 +2621,8 @@ pub(crate) mod tests {
                 target: OBJECT_INVALID,
                 resistance: 3,
                 hits: 1,
-                projectile_target: 1
+                projectile_target: 1,
+                ..CastRecord::RESET
             })
         );
         crate::ability::cast_impact(&mut w, c, 10500, c, OBJECT_INVALID, [0.0; 3], &[]);

@@ -1110,6 +1110,9 @@ struct Pose {
     ending: Option<f32>,
     /// The row's clip as its ability impacts are raised from it (`PoseClip`).
     clip: PoseClip,
+    /// A sync effect's or a knockdown's slide to its place by its partner (`paragon_script::sync::placement`): from, to,
+    /// when it began and its seconds.
+    slide: Option<(Vec2, Vec2, f32, f32)>,
 }
 
 /// The clip a pose plays, for its ability impacts: its animation events 7 (`ANIMATION_EVENT_ABILITY_IMPACT`), each its
@@ -1200,9 +1203,15 @@ fn ability_impacts(install: &daolib_sys::Index, tree: &crate::level::ClipTree, r
 
 /// The ability impacts a creature's pose has passed, raised (`paragon_script::animation_impact`,
 /// `CCCreature::RaiseAbilityImpact` 0x006AF430, from `CCCreature::OnAnimationEvent` 0x006C0BF0's case 7).
-fn raise_pose_impacts(world: &mut paragon_script::World, object: u32, pose: &mut Pose, now: f32) {
+fn raise_pose_impacts(
+    world: &mut paragon_script::World,
+    data: &InstallData<'_>,
+    object: u32,
+    pose: &mut Pose,
+    now: f32,
+) {
     for text in pose.clip.passed(now) {
-        if paragon_script::animation_impact(world, object, &text) {
+        if paragon_script::animation_impact(world, Some(data), object, &text) {
             debug!(
                 "{now:.2} s: object {object}'s effect clip (row {}) raises its ability impact",
                 pose.row
@@ -1279,6 +1288,7 @@ fn effect_poses(
         &AnimationGraphHandle,
         &crate::level::ClipRest,
         &crate::level::ClipTree,
+        &mut Transform,
     )>,
     mut trace_lines: ResMut<ScriptTrace>,
     bodies: Query<(&ScriptObject, &crate::level::ClipTree), With<Performer>>,
@@ -1293,8 +1303,24 @@ fn effect_poses(
     let looping = |row: i32| data.m2da_int(TABLE_ANIMATIONS, "Type", row, "").unwrap_or(0) & 1 != 0;
     let transition = |row: i32| data.m2da_int(TABLE_ANIMATIONS, "TransitionTo", row, "").unwrap_or(0);
     let mut bodied = std::collections::HashSet::new();
-    for (object, mut performer, mut player, mut transitions, mut walker, graph, rest, tree) in &mut creatures {
+    for (object, mut performer, mut player, mut transitions, mut walker, graph, rest, tree, mut at) in &mut creatures {
         bodied.insert(object.0);
+        // A placed pose's slide to its place (0x007A5A30's record, over the row's Percentage seconds, else 0.25 s).
+        if let Some(p) = performer.pose.as_mut()
+            && let Some((from, to, began, seconds)) = p.slide
+        {
+            let t = if seconds > 0.0 {
+                ((now - began) / seconds).clamp(0.0, 1.0)
+            } else {
+                1.0
+            };
+            let here = from.lerp(to, t);
+            at.translation.x = here.x;
+            at.translation.y = here.y;
+            if t >= 1.0 {
+                p.slide = None;
+            }
+        }
         // The update's own 32 for a standing effect, and a 32 in front begun (`start_execute_effect`).
         if start_execute_effect(&mut world.0, object.0, &data) {
             trace_lines.push(format!("{now:.2} s: object {} begins command 32", object.0));
@@ -1322,7 +1348,7 @@ fn effect_poses(
         // The clip shown so far raises the ability impacts it has passed (event 7 -> 0x006AF430), before a step's end
         // hands over to the next clip.
         if let Some(pose) = performer.pose.as_mut() {
-            raise_pose_impacts(&mut world.0, object.0, pose, now);
+            raise_pose_impacts(&mut world.0, &data, object.0, pose, now);
         }
         let top = top_effect(&world.0, object.0, &data);
         let shown = performer.pose.as_ref().map(|p| (p.kind, p.row, p.step_end, p.ending));
@@ -1356,6 +1382,7 @@ fn effect_poses(
                         step_end: (!repeat).then_some(now + length),
                         ending: None,
                         clip: PoseClip::new(&install.0, tree, next, length, repeat, now),
+                        slide: None,
                     });
                 } else if let Some(p) = performer.pose.as_mut() {
                     p.step_end = None;
@@ -1419,6 +1446,7 @@ fn effect_poses(
                         step_end: None,
                         ending: None,
                         clip: PoseClip::default(),
+                        slide: None,
                     });
                 } else if let Some((node, length)) = load_row(
                     &install.0,
@@ -1435,12 +1463,34 @@ fn effect_poses(
                     if repeat {
                         play.repeat();
                     }
+                    // A one-shot's holder is placed by its partner as the clip begins (sub-action 51's 0x007A7290, its
+                    // effect's int 3 and flag 0 both 0; DAOLib dev/ANIMATION.md, "Sync abilities"): a sync effect's
+                    // holder beside its partner by the ability's row, a knockdown's victim turned to its knocker and
+                    // moved by its knockback distance.
+                    let placed = if repeat {
+                        None
+                    } else {
+                        world
+                            .0
+                            .get(object.0)
+                            .and_then(|o| o.effects.iter().find(|e| e.kind == kind && !e.invalid))
+                            .and_then(|e| paragon_script::sync::placement(&world.0, &data, object.0, e))
+                    };
+                    if let Some(facing) = placed.and_then(|p| p.facing) {
+                        walker.facing = facing.to_radians();
+                        at.rotation = Quat::from_rotation_z(walker.facing);
+                    }
+                    let slide = placed.and_then(|p| {
+                        let to = p.position?;
+                        Some((at.translation.truncate(), Vec2::new(to[0], to[1]), now, p.seconds))
+                    });
                     performer.pose = Some(Pose {
                         kind,
                         row: animation,
                         step_end: (!repeat).then_some(now + length),
                         ending: None,
                         clip: PoseClip::new(&install.0, tree, animation, length, repeat, now),
+                        slide,
                     });
                     debug!(
                         "{now:.2} s: object {} shows effect {kind}: row {animation} ({length:.2} s)",
@@ -1489,6 +1539,7 @@ fn effect_poses(
                         step_end: None,
                         ending: Some(now + length),
                         clip: PoseClip::new(&install.0, tree, end, length, false, now),
+                        slide: None,
                     });
                     debug!("{now:.2} s: object {} gets up: row {end} ({length:.2} s)", object.0);
                 } else {
@@ -1513,7 +1564,7 @@ fn effect_poses(
         }
         // A clip begun this tick raises its impacts at 0 s at once (Werewolf A's Overwhelm has one at 0.00 s).
         if let Some(pose) = performer.pose.as_mut() {
-            raise_pose_impacts(&mut world.0, object.0, pose, now);
+            raise_pose_impacts(&mut world.0, &data, object.0, pose, now);
         }
         // Sub-action 51 answers 1 with no effect left to show and its end clip played (0x007AB5D8-0x007AB7F0: no type
         // shown, or 0x007A5E80's step out, or a loop's end crossfaded at once); the command, with no sub-action left, ends
@@ -6078,6 +6129,9 @@ pub struct Projectile {
     ability: i32,
     /// The item of an item ability (a grenade): carried to the impact.
     item: u32,
+    /// The caster's cast record's result as the launch took it (`paragon_script::launch_record`, 0x006B6F60): the
+    /// arrival's int 1.
+    result: i32,
     /// Its prj_base row.
     row: i32,
     /// The caster's hook it is held at (abi_base's Crust_ID; 0 the node Prop01).
@@ -6876,6 +6930,8 @@ impl Abilities<'_> {
                 }
                 paragon_script::projectile_launched(f, object, ability, target, state.item, point)
             });
+            // The launch hands the caster's cast record on to the projectile and resets the caster's (0x006B6F60).
+            let result = paragon_script::launch_record(&mut self.world.0, object).resistance;
             let from = body.at.translation;
             let distance = from.truncate().distance(to.truncate());
             let seconds = flight.seconds_to(distance);
@@ -6887,6 +6943,7 @@ impl Abilities<'_> {
                 caster: object,
                 ability,
                 item: state.item,
+                result,
                 row: state.row.projectile,
                 crust: state.row.crust,
                 start: from + Vec3::Z * PROJECTILE_HEIGHT,
@@ -6903,6 +6960,19 @@ impl Abilities<'_> {
             });
         }
         let health = current_of(&self.world.0, target, 7);
+        if state.row.cast_anim > 0 {
+            // A cast clip's impact is its animation's (its event 7, or event 9 with no projectile: 0x006B6F60 goes to
+            // 0x006AF430(0)), raised from the cast record SetAbilityResult filled, `nHit` from 1; none when the record
+            // is empty (ABILITIES.md, ANIMATION.md "Impact timing"). [inferred: the cast's event 7 string is not
+            // carried here, so the impact has no int 3, as 0x006AF430(0)'s]
+            let data = InstallData::new(self.install, self.talks);
+            let raised = paragon_script::animation_impact(&mut self.world.0, Some(&data), object, "");
+            self.say(format!(
+                "{now:.2} s: object {object}: ABILITY_CAST_IMPACT {ability} of its cast clip (raised {raised}) at {target} (health {health:?})"
+            ));
+            return None;
+        }
+        // No cast clip: the use raises its impact itself (sub-action 8, 0x007A7440), nHit 0.
         paragon_script::cast_impact(
             &mut self.world.0,
             object,
@@ -7012,7 +7082,7 @@ fn use_abilities(
         at.translation = p.start.lerp(p.to + Vec3::Z * PROJECTILE_HEIGHT, along);
         if arrived {
             let health = current_of(&abilities.world.0, p.target, 7);
-            paragon_script::cast_impact(
+            paragon_script::cast_impact_with(
                 &mut abilities.world.0,
                 p.caster,
                 p.ability,
@@ -7020,6 +7090,7 @@ fn use_abilities(
                 p.item,
                 p.to.to_array(),
                 &[],
+                p.result,
             );
             let line = format!(
                 "{now:.2} s: projectile of ability {} arrives at {}: ABILITY_CAST_IMPACT queued (at {:.1} m/s)",
