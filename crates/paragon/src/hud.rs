@@ -19,9 +19,9 @@ use bevy::window::PrimaryWindow;
 #[derive(Resource, Default)]
 pub struct Selected(pub Option<u32>);
 
-/// A selection names a creature of the hero's area: one gone, or left in another area by a load or a transition, is
-/// dropped, so nothing (the quickbar's target among them) acts on it. Whether the engine keeps a target over a load is not
-/// read (inferred: it holds a live creature of the area).
+/// A selection of a creature gone, or left in another area by a transition, is dropped, so nothing (the quickbar's target
+/// among them) acts on it; a load clears the selection where it replaces the world (savegame.rs). Whether the engine keeps
+/// a target over a load is not read (inferred).
 fn drop_stale_selection(world: Res<ScriptWorld>, mut selected: ResMut<Selected>) {
     let Some(id) = selected.0 else { return };
     let w = &world.0;

@@ -985,6 +985,8 @@ pub fn load_game(world: &mut bevy::ecs::world::World, name: &str) -> Result<Stri
     let now = world.resource::<Time>().elapsed_secs_f64();
     let script = world_from_save(&game, &install, &save, now);
     world.insert_resource(crate::scripting::ScriptWorld(script));
+    // The HUD's selection is not the save's: a load starts with none (hud.rs).
+    world.insert_resource(crate::hud::Selected::default());
     world.insert_resource(crate::level::ShownArea::default());
     world.insert_resource(ModuleLoaded {
         sent: false,
@@ -1068,6 +1070,7 @@ pub fn start_over(world: &mut bevy::ecs::world::World) -> Result<(), String> {
     world.insert_resource(crate::scripting::ScriptWorld(crate::scripting::world_of_campaign(
         &game, &install,
     )));
+    world.insert_resource(crate::hud::Selected::default());
     world.insert_resource(crate::level::ShownArea::default());
     world.insert_resource(ModuleLoaded {
         held: true,
