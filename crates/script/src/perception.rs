@@ -765,6 +765,31 @@ mod tests {
         assert!(w.get(me).unwrap().creature.announced.is_empty());
     }
 
+    /// A teleport is a move like any other to perception (#267). SetPosition (CCCreature vfunction32, 0x006B5EF0, ID
+    /// 14864) moves the capsule, the room, the grid cell and the triggers (0x006B2F70), and touches neither the
+    /// perceived set (+0xC18), the pending list (+0xC28) nor the countdown (+0xC38): nothing is raised by the put, and
+    /// the next update's staying-perceived test (0x006A8D60, 60 m on the ground) decides. A put of 31 m keeps the
+    /// hostile perceived, so the scripts' end of combat (combat_h.nss:1301, a DISAPPEAR with no hostile left in the
+    /// party's sets) does not start; a put past 60 m loses it with DISAPPEAR to each side.
+    #[test]
+    fn a_teleport_keeps_perception_to_60_m_and_loses_it_past() {
+        let (mut w, _, me, foe) = setup(1, [10.0, 0.0, 0.0]);
+        perceive(&mut w, SEE);
+        events(&mut w);
+        crate::functions::Functions::new(&mut w).put_with_snap(me, [-21.0, 0.0, 0.0]);
+        assert!(events(&mut w).is_empty() && perceives(&w, me, foe) && perceives(&w, foe, me));
+        perceive(&mut w, BLIND);
+        assert!(events(&mut w).is_empty() && perceives(&w, me, foe));
+        crate::functions::Functions::new(&mut w).put_with_snap(me, [-51.0, 5.0, 0.0]);
+        assert!(events(&mut w).is_empty() && perceives(&w, me, foe));
+        perceive(&mut w, SEE);
+        assert_eq!(
+            events(&mut w),
+            [(me, DISAPPEAR, foe, vec![1]), (foe, DISAPPEAR, me, vec![1])]
+        );
+        assert!(!perceives(&w, me, foe) && !perceives(&w, foe, me));
+    }
+
     #[test]
     fn hostility_change_reannounced() {
         let (mut w, _, me, other) = setup(0, [5.0, 0.0, 0.0]);
