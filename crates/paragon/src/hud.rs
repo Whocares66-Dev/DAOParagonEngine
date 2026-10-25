@@ -19,6 +19,18 @@ use bevy::window::PrimaryWindow;
 #[derive(Resource, Default)]
 pub struct Selected(pub Option<u32>);
 
+/// A selection names a creature of the hero's area: one gone, or left in another area by a load or a transition, is
+/// dropped, so nothing (the quickbar's target among them) acts on it. Whether the engine keeps a target over a load is not
+/// read (inferred: it holds a live creature of the area).
+fn drop_stale_selection(world: Res<ScriptWorld>, mut selected: ResMut<Selected>) {
+    let Some(id) = selected.0 else { return };
+    let w = &world.0;
+    let here = w.get(w.hero()).map(|h| h.area);
+    if w.get(id).map(|o| o.area) != here || here.is_none() {
+        selected.0 = None;
+    }
+}
+
 /// Whether this frame's left click was taken by the interface (a creature selected), so it is not a
 /// walk too.
 #[derive(Resource, Default)]
@@ -74,7 +86,13 @@ impl Plugin for HudPlugin {
             .add_systems(Startup, setup)
             .add_systems(
                 Update,
-                (pick.before(crate::walk::click_route), quickbar_keys, update, ring),
+                (
+                    drop_stale_selection.before(pick).before(quickbar_keys),
+                    pick.before(crate::walk::click_route),
+                    quickbar_keys,
+                    update,
+                    ring,
+                ),
             );
     }
 }
@@ -449,5 +467,21 @@ fn ring(selected: Res<Selected>, creatures: Query<(&ScriptObject, &GlobalTransfo
             Quat::from_rotation_x(std::f32::consts::FRAC_PI_2),
         );
         gizmos.circle(iso, 0.7, Color::srgb(0.9, 0.2, 0.1));
+    }
+}
+
+#[cfg(test)]
+mod selection_tests {
+    use super::*;
+
+    /// A selection of a creature gone from the world is dropped before anything acts on it.
+    #[test]
+    fn a_selection_of_a_creature_gone_is_dropped() {
+        let mut app = App::new();
+        app.init_resource::<ScriptWorld>()
+            .insert_resource(Selected(Some(987_654)))
+            .add_systems(Update, drop_stale_selection);
+        app.update();
+        assert_eq!(app.world().resource::<Selected>().0, None);
     }
 }
