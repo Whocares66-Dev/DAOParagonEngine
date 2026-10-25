@@ -208,6 +208,7 @@ fn act_button(
 
 /// What the cursor's pick answers at a screen point from the camera as it stands, for the remote control's
 /// `paragon/pick`: "object" with its id, "ground" with whether it is walkable, or "nothing".
+#[cfg(feature = "remote")]
 pub fn pick_at(world: &mut World, cursor: Vec2) -> Result<(&'static str, Option<u32>, bool), String> {
     use bevy::ecs::system::RunSystemOnce;
     world
@@ -215,6 +216,7 @@ pub fn pick_at(world: &mut World, cursor: Vec2) -> Result<(&'static str, Option<
         .map_err(|e| e.to_string())?
 }
 
+#[cfg(feature = "remote")]
 #[allow(clippy::type_complexity)]
 fn pick_system(
     In(cursor): In<Vec2>,
