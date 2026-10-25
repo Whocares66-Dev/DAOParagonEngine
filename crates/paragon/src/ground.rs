@@ -49,8 +49,21 @@ use std::sync::{Arc, Mutex, RwLock};
 
 /// The mask of the eye-to-eye ray: placeables and static geometry.
 pub const SIGHT_MASK: u32 = 0x24;
+/// The cursor's ray (`GameModeExplore::CastCursorRay` 0x0070B590): `World::Raycast` (0x006497A0) with mask 0x2607 and
+/// its selection-volume flag, which ORs in 0x20000 (0x00649841) before the scene's `RaycastAllRay` (0x0082E830, the
+/// AND filter of DAOLib dev/COLLISION.md section 1: a shape is met when its bits0 shares a bit with the mask).
+pub const CURSOR_MASK: u32 = 0x2607 | SELECTION;
+/// The groups of a creature's coarse selection actor (0x006A1730: "CoarseSelectionActor", groups 0x20000).
+pub const SELECTION: u32 = 0x2_0000;
+/// The most hits the cursor's ray keeps (CastCursorRay's 0x20).
+const CURSOR_HITS: usize = 32;
+/// How far the cursor's ray reaches (the engine's is unbounded).
+const CURSOR_REACH: f32 = 1000.0;
+/// The groups mask SetCollisionBlocking (0x0074D350) writes over a door's shapes while its state does not block:
+/// Items alone.
+const DOOR_OPEN_MASK: u32 = 0x1;
 const WALKABLE: u32 = 0x0200_0000;
-const NONWALKABLE: u32 = 0x0100_0000;
+pub const NONWALKABLE: u32 = 0x0100_0000;
 /// GroundHeight's first ray starts this far above the input z, its second this far; both go down
 /// without end (FLT_MAX in the engine; far below any level here).
 const LIFT: f32 = 3.0;
@@ -361,6 +374,39 @@ impl Ground {
         self.first_cast(from, to, mask)
     }
 
+    /// What the cursor's ray meets from `eye` along `direction` (CastCursorRay 0x0070B590 over `World::Raycast`
+    /// 0x006497A0): every shape [`CURSOR_MASK`] meets, nearest first (the qsort's comparator,
+    /// `World::CompareHitsByCameraDistance` 0x0070B1A0, orders by the squared distance from the camera), each with the
+    /// script object its placeable belongs to (none for the level's). Raycast keeps one hit for each object, a later
+    /// one of the same id dropped (0x006498A0..0x006498D8; level shapes carry no id and are all kept), and at most 32.
+    /// INFERRED (#169): PhysX reports its hits in its own order, and the one kept of an object's several is taken here
+    /// as its nearest.
+    pub fn cursor_hits(&self, eye: [f32; 3], direction: [f32; 3]) -> Vec<(daolib_sys::Hit, Option<u32>)> {
+        let Ok(c) = self.0.collision.read() else {
+            return Vec::new();
+        };
+        let to = [0, 1, 2].map(|i| eye[i] + direction[i] * CURSOR_REACH);
+        let owners = self.0.owners.lock().ok();
+        let mut seen = Vec::new();
+        let mut out = Vec::new();
+        for hit in c.cast_all(eye, to, CURSOR_MASK, CURSOR_HITS * 4) {
+            let owner = hit
+                .prop
+                .and_then(|p| owners.as_ref().and_then(|o| o.get(&p).map(|(owner, _)| *owner)));
+            if let Some(owner) = owner {
+                if seen.contains(&owner) {
+                    continue;
+                }
+                seen.push(owner);
+            }
+            out.push((hit, owner));
+            if out.len() == CURSOR_HITS {
+                break;
+            }
+        }
+        out
+    }
+
     /// Whether the ray between two points meets nothing under the eye-to-eye mask.
     pub fn clear(&self, from: [f32; 3], to: [f32; 3]) -> bool {
         self.0
@@ -536,7 +582,7 @@ pub(crate) fn placeable_shapes(
     install: Res<crate::level::Install>,
     world: Res<crate::scripting::ScriptWorld>,
     ground: Option<Res<Ground>>,
-    mut added: Local<HashMap<u32, (u32, bool)>>,
+    mut added: Local<HashMap<u32, (u32, Shapes)>>,
     mut models: Local<HashMap<i32, Option<Arc<Vec<u8>>>>>,
     mut doors: Local<HashMap<i32, bool>>,
 ) {
@@ -562,18 +608,18 @@ pub(crate) fn placeable_shapes(
         // SetObjectActive(FALSE) at run time, and stops at it active). Nothing on SetActive's path read so far
         // (0x0074F200, 0x00698CD0, 0x0069A950, 0x00696F50, 0x00695A90) touches the physics object, so how the shapes
         // leave is inferred (#169); the 0.5 s fade is not kept.
-        let on = shapes_on(
+        let shapes = shapes_of(
             o.active,
             is_door,
             crate::scripting::placeable_blocks(&install.0, o.appearance, state) == Some(true),
         );
         match added.get(&id).copied() {
-            Some((_, was)) if was == on => continue,
+            Some((_, was)) if was == shapes => continue,
             Some((prop, _)) => {
                 if let Ok(mut c) = ground.0.collision.write() {
-                    c.set_prop_enabled(prop, on);
+                    apply_shapes(&mut c, prop, shapes);
                 }
-                added.insert(id, (prop, on));
+                added.insert(id, (prop, shapes));
                 continue;
             }
             None => {}
@@ -595,16 +641,21 @@ pub(crate) fn placeable_shapes(
             .clone();
         let Some(phy) = phy else {
             // No shapes: it never blocks (dev/COLLISION.md section 2). Not asked again.
-            added.insert(id, (u32::MAX, true));
+            added.insert(id, (u32::MAX, Shapes::Own));
             continue;
         };
         // Its facing about z, as GetFacing has it (0 along +y).
         let half = o.facing.to_radians() * 0.5;
         let turn = [0.0, 0.0, half.sin(), half.cos()];
         let blocks_sight = blocks_sight(&install.0, o.appearance);
-        match ground.add_placeable(id, &phy, o.position, turn, on, blocks_sight) {
-            Some(prop) => _ = added.insert(id, (prop, on)),
-            None => _ = added.insert(id, (u32::MAX, true)),
+        match ground.add_placeable(id, &phy, o.position, turn, shapes != Shapes::Off, blocks_sight) {
+            Some(prop) => {
+                if let Ok(mut c) = ground.0.collision.write() {
+                    apply_shapes(&mut c, prop, shapes);
+                }
+                added.insert(id, (prop, shapes));
+            }
+            None => _ = added.insert(id, (u32::MAX, Shapes::Own)),
         }
     }
 }
@@ -628,10 +679,38 @@ pub fn is_door(install: &Index, appearance: i32) -> bool {
     base_type(install, appearance) == Some(1)
 }
 
-/// Whether a placeable's shapes are in the walkers' scene: never while it is inactive (seen in vanilla, #242), a
-/// door's while its state blocks (`DoorBlocks`, 0x0074BCC0), any other's always.
-pub fn shapes_on(active: bool, door: bool, door_blocks: bool) -> bool {
-    active && (!door || door_blocks)
+/// A placeable's shapes in the scene.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shapes {
+    /// Out of the scene: an inactive placeable (seen in vanilla, #242; how is inferred).
+    Off,
+    /// Each shape with its own `.phy` mask: any placeable but a door, in every state.
+    Own,
+    /// A door's: `CCPlaceable::SetCollisionBlocking` (0x0074D350, from 0x0074E850 for BaseType 1 alone) keeps the
+    /// shapes and writes one groups mask over all of them (PhysicsObject slot 0x58 -> `PhysicsActor::SetGroupsMask`
+    /// 0x0081E5F0, {mask, 0, 0, 0} on every shape): the OR of the shapes' own (+0x6D8) while its state blocks
+    /// (`DoorBlocks` 0x0074BCC0), else 1, Items. So an open door's shapes leave the walkers' (0x02011134), sight's
+    /// (0x24) and the arrows' (0x1024) masks and stay in the cursor's ([`CURSOR_MASK`]): its leaf is still clicked.
+    Door { blocks: bool },
+}
+
+/// A placeable's shapes in the scene by its activity, whether it is a door and whether a door's state blocks.
+pub fn shapes_of(active: bool, door: bool, door_blocks: bool) -> Shapes {
+    match (active, door) {
+        (false, _) => Shapes::Off,
+        (true, false) => Shapes::Own,
+        (true, true) => Shapes::Door { blocks: door_blocks },
+    }
+}
+
+fn apply_shapes(c: &mut Collision, prop: u32, shapes: Shapes) {
+    c.set_prop_enabled(prop, shapes != Shapes::Off);
+    let mask = match shapes {
+        Shapes::Door { blocks: true } => c.prop_own_mask(prop),
+        Shapes::Door { blocks: false } => DOOR_OPEN_MASK,
+        Shapes::Off | Shapes::Own => 0,
+    };
+    c.set_prop_mask(prop, mask);
 }
 
 #[cfg(test)]
@@ -665,11 +744,11 @@ mod tests {
     /// #242: an inactive placeable never blocks; a door blocks by its state, any other placeable in every state.
     #[test]
     fn a_placeables_shapes_follow_its_activity_and_a_doors_state() {
-        assert!(!shapes_on(false, false, false));
-        assert!(!shapes_on(false, true, true));
-        assert!(shapes_on(true, false, false));
-        assert!(shapes_on(true, true, true));
-        assert!(!shapes_on(true, true, false));
+        assert_eq!(shapes_of(false, false, false), Shapes::Off);
+        assert_eq!(shapes_of(false, true, true), Shapes::Off);
+        assert_eq!(shapes_of(true, false, false), Shapes::Own);
+        assert_eq!(shapes_of(true, true, true), Shapes::Door { blocks: true });
+        assert_eq!(shapes_of(true, true, false), Shapes::Door { blocks: false });
     }
 
     /// #242: Ostagar's tower gates use a door's state controller but are not doors (BaseType 5); a door (appearance 94,
@@ -684,6 +763,40 @@ mod tests {
         assert!(!is_door(&install, 220), "the closed gate");
         assert!(!is_door(&install, 219), "the open gate");
         assert!(is_door(&install, 94), "a side door");
+    }
+
+    /// #256: an invisible area exit (`PLC_invisowide_01_0`: no mesh, a `.phy` box with Placeables and Nonwalkable,
+    /// 0x81000004) is met by the cursor's ray and gives its owner; as a door whose state does not block (mask 1, Items)
+    /// it is still met by the cursor and no longer by sight's or the walkers' masks; inactive, by nothing.
+    #[test]
+    fn the_cursor_meets_a_shape_with_nothing_drawn() {
+        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+        if !game.join("bin_ship").exists() {
+            return;
+        }
+        let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        let phy = install.read("plc_invisowide_01_0.phy").expect("the exit's shapes");
+        let g = scene(&[]);
+        let prop = g
+            .add_placeable(7, &phy, [10.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0], true, true)
+            .expect("a prop");
+        // From 10 m off, level with the box's middle (1.7 m up), toward it.
+        let (eye, along) = ([0.0, 0.0, 1.7], [1.0, 0.0, 0.0]);
+        let first = |g: &Ground| g.cursor_hits(eye, along).first().map(|(h, o)| (h.bits0, *o));
+        assert_eq!(first(&g), Some((0x8100_0004, Some(7))));
+        let set = |shapes| {
+            let mut c = g.0.collision.write().unwrap();
+            apply_shapes(&mut c, prop, shapes);
+        };
+        set(Shapes::Door { blocks: false });
+        assert_eq!(first(&g), Some((1, Some(7))));
+        assert!(g.clear(eye, [20.0, 0.0, 1.7]));
+        assert!(!g.segment_blocked(eye, [20.0, 0.0, 1.7]));
+        set(Shapes::Door { blocks: true });
+        assert_eq!(first(&g), Some((0x8100_0004, Some(7))));
+        assert!(!g.clear(eye, [20.0, 0.0, 1.7]));
+        set(Shapes::Off);
+        assert_eq!(first(&g), None);
     }
 
     #[test]

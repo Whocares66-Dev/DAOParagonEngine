@@ -96,6 +96,19 @@ impl Collision {
         unsafe { ffi::dl_collision_prop_enable(self.0, prop, i32::from(enabled)) }
     }
 
+    /// Writes `mask` over the groups mask of every one of a placeable's shapes (`PhysicsActor::SetGroupsMask`
+    /// 0x0081E5F0, as a door's `CCPlaceable::SetCollisionBlocking` 0x0074D350 writes its own or 1); 0 gives each shape
+    /// its own again.
+    pub fn set_prop_mask(&mut self, prop: u32, mask: u32) {
+        unsafe { ffi::dl_collision_prop_set_mask(self.0, prop, mask) }
+    }
+
+    /// The OR of a placeable's shapes' own masks: what the engine keeps at a placeable's +0x6D8 (DAOLib
+    /// dev/COLLISION.md section 2); 0 for no such placeable.
+    pub fn prop_own_mask(&self, prop: u32) -> u32 {
+        unsafe { ffi::dl_collision_prop_own_mask(self.0, prop) }
+    }
+
     pub fn triangle_count(&self) -> u64 {
         unsafe { ffi::dl_collision_triangle_count(self.0) }
     }

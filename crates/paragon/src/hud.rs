@@ -227,7 +227,7 @@ pub fn pick(
     cameras: Query<(&Camera, &GlobalTransform), With<crate::render_path::PathCamera>>,
     creatures: Query<(&ScriptObject, &GlobalTransform, &Visibility)>,
     install: Res<crate::level::Install>,
-    grid: Option<Res<crate::walk::Grid>>,
+    scene: crate::controls::PickScene,
     mut world: ResMut<ScriptWorld>,
     mut selected: ResMut<Selected>,
     mut taken: ResMut<ClickTaken>,
@@ -251,11 +251,7 @@ pub fn pick(
         return;
     };
     let hero = paragon_script::controlled(&world.0);
-    let ground_at = grid
-        .as_ref()
-        .and_then(|g| crate::walk::ground_along(&g.0, ray))
-        .map(|(_, t)| t);
-    let hit = crate::controls::creature_under_ray(&world.0, &install.0, ray, hero, ground_at, &creatures);
+    let hit = crate::controls::creature_under_ray(&world.0, &install.0, ray, hero, &scene, &creatures);
     if let Some(object) = hit {
         // A party member is selected (Party::Select, Shift adding); any other creature is marked.
         let add = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);

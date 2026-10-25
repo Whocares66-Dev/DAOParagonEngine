@@ -1936,6 +1936,11 @@ extern "C"
                                   const float turn[4]);
     // Switches a placeable's shapes off and on (a door's state).
     void dl_collision_prop_enable(dl_collision *collision, uint32_t prop, int enabled);
+    // Writes `mask` over every one of a placeable's shapes' groups masks (PhysicsActor::SetGroupsMask 0x0081E5F0, as a
+    // door's CCPlaceable::SetCollisionBlocking 0x0074D350 does); 0 gives each shape its own again.
+    void dl_collision_prop_set_mask(dl_collision *collision, uint32_t prop, uint32_t mask);
+    // The OR of a placeable's shapes' own masks (the engine's placeable +0x6D8); 0 for no such placeable.
+    uint32_t dl_collision_prop_own_mask(const dl_collision *collision, uint32_t prop);
     uint64_t dl_collision_triangle_count(const dl_collision *collision);
     // Whether any of the level's own shapes (not the placeables') meets a ray of this mask.
     int dl_collision_level_meets(const dl_collision *collision, uint32_t mask);

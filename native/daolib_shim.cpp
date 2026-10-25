@@ -552,6 +552,9 @@ struct dl_collision
         MaskedTrees trees;
         std::vector<Solid> solids;
         bool enabled = true;
+        // The groups mask written over every shape's (PhysicsActor::SetGroupsMask 0x0081E5F0, as a door's
+        // CCPlaceable::SetCollisionBlocking 0x0074D350 writes it); 0 keeps each shape's own.
+        std::uint32_t mask = 0;
     };
     std::vector<Prop> props;
     size_t triangles = 0;
@@ -564,20 +567,21 @@ namespace
 // solid, a mesh by its triangles (DAOLib #233).
 bool CapsuleMeets(const dl_collision &c, const core::Capsule &capsule, std::uint32_t mask)
 {
-    auto meets = [&](const MaskedTrees &trees, const std::vector<Solid> &solids) {
+    auto meets = [&](const MaskedTrees &trees, const std::vector<Solid> &solids, std::uint32_t over) {
+        auto bits = [over](std::uint32_t own) { return over != 0 ? over : own; };
         for (const auto &tree : trees.trees)
-            if (core::collision::Meets(tree.bits0, mask) && tree.tree->Overlaps(capsule))
+            if (core::collision::Meets(bits(tree.bits0), mask) && tree.tree->Overlaps(capsule))
                 return true;
         for (const auto &s : solids)
-            if (core::collision::Meets(s.bits0, mask) &&
+            if (core::collision::Meets(bits(s.bits0), mask) &&
                 core::collision::Overlaps(capsule, s.kind, s.dimensions, s.radius, s.height, s.pose))
                 return true;
         return false;
     };
-    if (meets(c.level, c.solids))
+    if (meets(c.level, c.solids, 0))
         return true;
     for (const auto &prop : c.props)
-        if (prop.enabled && meets(prop.trees, prop.solids))
+        if (prop.enabled && meets(prop.trees, prop.solids, prop.mask))
             return true;
     return false;
 }
@@ -587,9 +591,10 @@ bool NearestHit(const dl_collision &c, const core::Point &from, const core::Poin
 {
     bool found = false;
     float best = most;
-    auto tryTrees = [&](const MaskedTrees &set, int32_t prop) {
-        for (const auto &[bits0, room, sound, tree] : set.trees)
+    auto tryTrees = [&](const MaskedTrees &set, int32_t prop, std::uint32_t over) {
+        for (const auto &[own, room, sound, tree] : set.trees)
         {
+            const std::uint32_t bits0 = over != 0 ? over : own;
             if (!core::collision::Meets(bits0, mask))
                 continue;
             if (auto h = tree->Cast(from, dir, least, best); h && h->distance <= best)
@@ -628,10 +633,10 @@ bool NearestHit(const dl_collision &c, const core::Point &from, const core::Poin
             }
         }
     };
-    tryTrees(c.level, -1);
+    tryTrees(c.level, -1, 0);
     for (size_t i = 0; i < c.props.size(); ++i)
         if (c.props[i].enabled)
-            tryTrees(c.props[i].trees, static_cast<int32_t>(i));
+            tryTrees(c.props[i].trees, static_cast<int32_t>(i), c.props[i].mask);
     return found;
 }
 
@@ -5844,6 +5849,23 @@ extern "C"
             c->props[prop].enabled = enabled != 0;
     }
 
+    void dl_collision_prop_set_mask(dl_collision *c, uint32_t prop, uint32_t mask)
+    {
+        if (prop < c->props.size())
+            c->props[prop].mask = mask;
+    }
+
+    uint32_t dl_collision_prop_own_mask(const dl_collision *c, uint32_t prop)
+    {
+        // The OR of the shapes' own masks: what the engine keeps at a placeable's +0x6D8 (PhysicsObject slot 20,
+        // 0x00839080 -> 0x0081E6C0; DAOLib dev/COLLISION.md section 2).
+        std::uint32_t mask = 0;
+        if (prop < c->props.size())
+            for (const auto &tree : c->props[prop].trees.trees)
+                mask |= tree.bits0;
+        return mask;
+    }
+
     uint64_t dl_collision_triangle_count(const dl_collision *c)
     {
         return c->triangles;
@@ -5891,20 +5913,21 @@ extern "C"
         const core::Capsule capsule{a, core::Point{a[0], a[1], a[2] + height}, radius};
         const core::Point motion{to[0] - from[0], to[1] - from[1], to[2] - from[2]};
         std::vector<core::collision::ShapeHit> hits;
-        auto sweep = [&](const MaskedTrees &trees, const std::vector<Solid> &solids) {
+        auto sweep = [&](const MaskedTrees &trees, const std::vector<Solid> &solids, std::uint32_t over) {
+            auto bits = [over](std::uint32_t own) { return over != 0 ? over : own; };
             for (const auto &tree : trees.trees)
-                if (core::collision::Meets(tree.bits0, mask))
+                if (core::collision::Meets(bits(tree.bits0), mask))
                     if (auto h = tree.tree->Sweep(capsule, motion))
-                        hits.push_back(core::collision::ShapeHit{*h, tree.bits0});
+                        hits.push_back(core::collision::ShapeHit{*h, bits(tree.bits0)});
             for (const auto &s : solids)
-                if (core::collision::Meets(s.bits0, mask))
+                if (core::collision::Meets(bits(s.bits0), mask))
                     if (auto h = core::collision::Sweep(capsule, motion, s.kind, s.dimensions, s.radius, s.height, s.pose))
-                        hits.push_back(core::collision::ShapeHit{*h, s.bits0});
+                        hits.push_back(core::collision::ShapeHit{*h, bits(s.bits0)});
         };
-        sweep(c->level, c->solids);
+        sweep(c->level, c->solids, 0);
         for (const auto &prop : c->props)
             if (prop.enabled)
-                sweep(prop.trees, prop.solids);
+                sweep(prop.trees, prop.solids, prop.mask);
         const auto point = core::collision::PickedCentre(hits, a, radius, core::collision::Pick::Nearest);
         if (!point)
             return 0;
@@ -5969,21 +5992,22 @@ extern "C"
                 other = which;
             }
         };
-        auto sweep = [&](const MaskedTrees &trees, const std::vector<Solid> &solids) {
+        auto sweep = [&](const MaskedTrees &trees, const std::vector<Solid> &solids, std::uint32_t over) {
+            auto bits = [over](std::uint32_t own) { return over != 0 ? over : own; };
             for (const auto &tree : trees.trees)
-                if (core::collision::Meets(tree.bits0, mask))
-                    keep(tree.tree->Sweep(capsule, move), tree.bits0, -1);
+                if (core::collision::Meets(bits(tree.bits0), mask))
+                    keep(tree.tree->Sweep(capsule, move), bits(tree.bits0), -1);
             for (const auto &s : solids)
-                if (core::collision::Meets(s.bits0, mask) && nearby(s))
+                if (core::collision::Meets(bits(s.bits0), mask) && nearby(s))
                     keep(core::collision::Sweep(capsule, move, s.kind, s.dimensions, s.radius, s.height, s.pose),
-                         s.bits0, -1);
+                         bits(s.bits0), -1);
         };
         if (c)
         {
-            sweep(c->level, c->solids);
+            sweep(c->level, c->solids, 0);
             for (const auto &prop : c->props)
                 if (prop.enabled)
-                    sweep(prop.trees, prop.solids);
+                    sweep(prop.trees, prop.solids, prop.mask);
         }
         for (uint32_t i = 0; others && i < count; ++i)
         {

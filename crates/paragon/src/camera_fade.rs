@@ -107,6 +107,15 @@ pub struct Cutoff {
 }
 
 impl Cutoff {
+    /// The explore controller's slot 0x38 (0x0076F6E0), the test the cutoff's fade follows: whether the camera is more
+    /// than the cutoff height above the orbit's focus. True with no explore camera on (the cursor's pick, controls.rs,
+    /// takes a null controller as true).
+    pub fn camera_above(&self, camera: &crate::camera::GameCamera) -> bool {
+        camera
+            .eye_and_focus()
+            .is_none_or(|(eye, focus)| eye.z - focus.z > self.height)
+    }
+
     /// The level's, from its layout (none: off).
     pub fn of(layout: Option<&daolib_sys::LevelLayout>) -> Self {
         let Some(layout) = layout else { return Self::default() };

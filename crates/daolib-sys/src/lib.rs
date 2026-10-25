@@ -1174,6 +1174,8 @@ pub mod ffi {
             turn: *const f32,
         ) -> i64;
         pub fn dl_collision_prop_enable(collision: *mut Collision, prop: u32, enabled: i32);
+        pub fn dl_collision_prop_set_mask(collision: *mut Collision, prop: u32, mask: u32);
+        pub fn dl_collision_prop_own_mask(collision: *const Collision, prop: u32) -> u32;
         pub fn dl_collision_triangle_count(collision: *const Collision) -> u64;
         pub fn dl_collision_level_meets(collision: *const Collision, mask: u32) -> i32;
         pub fn dl_collision_cast(

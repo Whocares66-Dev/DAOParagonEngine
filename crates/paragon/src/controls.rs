@@ -19,10 +19,15 @@
 //!
 //! Inferred (#169): a release after the orbit latched does not act (the move is disarmed: 0x00710120 clears the
 //! pre-move byte 0x00C35E77 at 0x0071016C while the camera's state is 1, the input context `CursorLookMode`, read by
-//! paragon-agent-2's helper; that the context blocks the primary action is not read); the target under the cursor
-//! taken by a ray against each creature's capsule and each placeable's boxes (the engine picks by geometry, 0x0070EAA0); Shift's
+//! paragon-agent-2's helper; that the context blocks the primary action is not read); a creature met by a capsule in
+//! place of its own shapes and selection volume (`object_verdict` and `pick` list the pick's other inferences); Shift's
 //! secondary action (a placeable's Action1) not ported; the attack order clearing what each member was doing; the
 //! drag box (inputs 48, 49), the double-click's centring and the cursor's shapes not ported.
+//!
+//! - **The target under the cursor** (#256) is the engine's: the cursor's ray through the physics scene and the pick's
+//!   walk over its hits (`cursor_pick`; DAOLib dev/GUI.md, "The cursor's pick"). UpdateCursor (0x0070F270) lets the
+//!   attribute GUITargetedPlayer (0x00C35FF0), when neither 0 nor -1, stand for the pick's answer; it is set with the
+//!   cursor over the interface, where the act button does nothing here, and is not ported.
 
 use crate::scripting::{ScriptObject, ScriptWorld};
 use bevy::input::mouse::AccumulatedMouseMotion;
@@ -96,14 +101,14 @@ fn act_button(
     cameras: Query<(&Camera, &GlobalTransform), With<crate::render_path::PathCamera>>,
     creatures: Query<(&ScriptObject, &GlobalTransform, &Visibility)>,
     usable: Query<(Entity, &ScriptObject), With<crate::interact::Usable>>,
-    // A placeable's mesh entities and their boxes.
+    // A placeable's mesh entities and their boxes (the stand-in where the level has no collision scene).
     meshes: (
         Query<&Children>,
         Query<(&bevy::camera::primitives::Aabb, &GlobalTransform)>,
     ),
     dialogs: Query<&ScriptObject, With<crate::dialogue::Dialog>>,
     install: Res<crate::level::Install>,
-    grid: Option<Res<crate::walk::Grid>>,
+    scene: PickScene,
     mut world: ResMut<ScriptWorld>,
 ) {
     ground.0 = None;
@@ -135,63 +140,52 @@ fn act_button(
     let Ok(ray) = camera.viewport_to_world(eye, cursor) else {
         return;
     };
-    let w = &mut world.0;
+    let w = &world.0;
     let controlled = paragon_script::controlled(w);
     if w.get(controlled).is_none() || w.creature_dead(controlled) {
         return;
     }
-    // A creature: its body (`creature_under_ray`), met by the ray before the ground is.
-    let ground_at = grid
-        .as_ref()
-        .and_then(|g| crate::walk::ground_along(&g.0, ray))
-        .map(|(_, t)| t);
-    let creature = creature_under_ray(w, &install.0, ray, controlled, ground_at, &creatures);
-    if let Some(target) = creature {
-        if w.creature_dead(target) {
-            // A corpse: kind 8 (use) when it has a lootable body bag (GameModeExplore::GetPrimaryActionKind 0x0070CAD0,
-            // CCCreature::HasLootableBodyBag 0x006AB100), else nothing; the use goes to its bag in its place
-            // (GameModeExplore::PerformActionOnTarget 0x00712830, then Orders::UseObject; DAOLib dev/GUI.md, "What the
-            // click does by target"). #238: the Wilds' blood vials are taken this way.
-            if let Some(bag) = paragon_script::lootable_body_bag(w, target) {
-                crate::interact::use_object(&mut world, &install.0, bag, controlled);
+    let has_dialog = |id: u32| dialogs.iter().any(|o| o.0 == id);
+    if let Some(collision) = scene.ground.as_deref() {
+        let picked = cursor_pick(
+            w,
+            &install.0,
+            ray,
+            controlled,
+            collision,
+            &scene.rooms,
+            scene.flag_b(),
+            &creatures,
+        );
+        match picked {
+            Picked::Object(target) => {
+                let dialog = has_dialog(target);
+                act_on(&mut world, &install.0, target, controlled, dialog);
             }
-            return;
-        }
-        if paragon_script::hostile_to(w, controlled, target) {
-            // Orders::Attack for each selected member.
-            for member in paragon_script::selection(w) {
-                if w.creature_dead(member) {
-                    continue;
-                }
-                w.clear_all_commands(member);
-                let mut order = paragon_script::CommandData {
-                    kind: paragon_script::ATTACK,
-                    ints: vec![0],
-                    objects: vec![target],
-                    ..paragon_script::CommandData::default()
-                };
-                order.set_flag(paragon_script::FLAG_PLAYER, true);
-                w.add_command(member, order);
-            }
-            info!("attack {}", w.get(target).map_or("?", |o| o.tag.as_str()));
-        } else if talks(w, target, dialogs.iter().any(|o| o.0 == target)) {
-            talk_order(w, target);
-            info!("talk to {}", w.get(target).map_or("?", |o| o.tag.as_str()));
-        } else {
-            info!("no action on {}", w.get(target).map_or("?", |o| o.tag.as_str()));
+            Picked::Ground { walkable: true } => ground.0 = Some(cursor),
+            // UpdateCursor (0x0070F270) has `GameModeExplore::CanMoveTo` (0x0070C840) judge the ground; a click on
+            // unwalkable ground leaves the destination where it was (DAOLib dev/LIBRARY.md). INFERRED (#169): the
+            // judgement taken as the record's walkable byte alone, CanMoveTo not read.
+            Picked::Ground { walkable: false } => info!("the ground under the cursor is not walkable"),
+            Picked::Nothing => {}
         }
         return;
     }
-    // A placeable: the nearest of its meshes' boxes the ray goes into (each mesh's Aabb in its own frame), not beyond
-    // the ground. INFERRED (#169): the engine picks by the model's geometry (0x0070EAA0); the boxes stand in.
+    // A level with no collision scene (eight of them, ground.rs): the creature's body met before the walk grid's
+    // ground, then the nearest of a placeable's meshes' boxes the ray goes into (each mesh's Aabb in its own frame),
+    // not beyond the ground. INFERRED (#169): the engine's ray meets the shapes (0x0070EAA0), which such a level has
+    // none of; the boxes stand in.
+    let ground_at = scene.ground_at(ray);
+    if let Some(target) = creature_under_ray(w, &install.0, ray, controlled, &scene, &creatures) {
+        let dialog = has_dialog(target);
+        act_on(&mut world, &install.0, target, controlled, dialog);
+        return;
+    }
     let (children, boxes) = meshes;
     let placeable = usable
         .iter()
-        // An inactive object is not picked, as an inactive creature is not (above): SetObjectActive's slot +0x140
-        // (0x0069A950) hides a deactivated object's model (0x00695C20(0): its shown flag +0x18C and fade), and the pick
-        // (0x0070EAA0) takes only what the cursor's ray met in the drawn scene. Ostagar's tower keeps its closed and open
-        // gates in one place, one of them inactive. Of an object hit, the pick then refuses everything, ground included,
-        // when the object's interactive byte (+0x42C, slot 0x194) is clear, as `use_object` below does.
+        // An inactive object is not picked, as an inactive creature is not: SetObjectActive's slot +0x140
+        // (0x0069A950) hides a deactivated object's model (0x00695C20(0): its shown flag +0x18C and fade).
         .filter(|(_, o)| w.get(o.0).is_some_and(|p| p.active))
         .filter_map(|(entity, o)| {
             std::iter::once(entity)
@@ -206,27 +200,74 @@ fn act_button(
         .map(|(o, _)| o);
     if let Some(target) = placeable {
         let _shift = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
-        crate::interact::use_object(&mut world, &install.0, target, controlled);
+        act_on(&mut world, &install.0, target, controlled, false);
         return;
     }
     ground.0 = Some(cursor);
 }
 
-/// The creature the ray meets: its body, a capsule up from its feet of its appearance's PerSpace radius and Height (Height_F
-/// for a woman), met by the ray before the ground is (`ground_at`, the ray's distance to it; Bevy is Y up), the nearest
-/// but `except` (the controlled creature). INFERRED (#169): the engine picks by the figure's geometry (0x0070EAA0); the
-/// capsule stands in for it. Shared by the right button's action and the left button's selection (hud.rs `pick`), which
-/// asked for the middle within 0.8 m of the ray and so took a follower for a click on the ground or the wall beside or
-/// behind it (#253).
+/// What the cursor's pick needs of the world beside the script objects: the walk grid (a level with no collision scene),
+/// the collision scene, the rooms' seen states, and the explore camera and the area's cutoff (the pick's flag B).
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct PickScene<'w> {
+    grid: Option<Res<'w, crate::walk::Grid>>,
+    ground: Option<Res<'w, crate::ground::Ground>>,
+    rooms: Res<'w, crate::rooms::RoomVisibility>,
+    cutoff: Option<Res<'w, crate::camera_fade::Cutoff>>,
+    camera: Option<Res<'w, crate::camera::GameCamera>>,
+}
+
+impl PickScene<'_> {
+    /// How far along the ray it meets the walk grid's ground.
+    fn ground_at(&self, ray: Ray3d) -> Option<f32> {
+        self.grid
+            .as_ref()
+            .and_then(|g| crate::walk::ground_along(&g.0, ray))
+            .map(|(_, t)| t)
+    }
+
+    /// The pick's flag B (0x0070EAA0, DAOLib dev/GUI.md "The cursor's pick"): true when the GameModeController's +0x60,
+    /// the CameraControllerExplore, is null or its slot 0x38 (0x0076F6E0, the cutoff's test, camera_fade.rs) answers
+    /// true, the camera more than the cutoff height above the orbit's focus. No explore camera here is a null
+    /// controller.
+    fn flag_b(&self) -> bool {
+        match (&self.camera, &self.cutoff) {
+            (Some(camera), Some(cutoff)) => cutoff.camera_above(camera),
+            _ => true,
+        }
+    }
+}
+
+/// The creature the cursor's ray picks: the engine's pick (`cursor_pick`) when it answers a creature, but `except` (the
+/// controlled creature) never. Shared by the right button's action and the left button's selection (hud.rs `pick`; the
+/// engine has one pick for both: UpdateCursor 0x0070F270, SelectPartyMemberUnderCursorMessage 0x0070C0B0 selecting
+/// explore+0xCC). In a level with no collision scene, a creature's body met before the walk grid's ground. #253.
 pub fn creature_under_ray(
     w: &paragon_script::World,
     install: &daolib_sys::Index,
     ray: Ray3d,
     except: u32,
-    ground_at: Option<f32>,
+    scene: &PickScene,
     creatures: &Query<(&ScriptObject, &GlobalTransform, &Visibility)>,
 ) -> Option<u32> {
-    creature_hit(w, |c| body_size(install, c), ray, except, ground_at, creatures.iter())
+    let is_creature = |id: u32| {
+        w.get(id)
+            .is_some_and(|o| o.kind == paragon_script::ObjectType::Creature)
+    };
+    match scene.ground.as_deref() {
+        Some(ground) => match cursor_pick(w, install, ray, except, ground, &scene.rooms, scene.flag_b(), creatures) {
+            Picked::Object(id) if is_creature(id) => Some(id),
+            _ => None,
+        },
+        None => creature_hit(
+            w,
+            |c| body_size(install, c),
+            ray,
+            except,
+            scene.ground_at(ray),
+            creatures.iter(),
+        ),
+    }
 }
 
 /// A creature's body: the radius and height of its capsule, from its appearance's PerSpace and Height (Height_F for a woman).
@@ -245,14 +286,18 @@ fn body_size(install: &daolib_sys::Index, c: &paragon_script::Object) -> (f32, f
     (radius, height.max(2.0 * radius))
 }
 
-fn creature_hit<'a>(
+/// The creatures' bodies the ray meets and how far along it, but `except`'s: a capsule up from each one's feet of its
+/// size (Bevy is Y up), active and drawn creatures only. INFERRED (#169): the engine's ray meets a creature's own
+/// shapes and its coarse selection actor (0x006A1730: a capsule, "CoarseSelectionActor", groups 0x20000, its radius
+/// and height from the creature's slot 0x1B0, not read); Paragon has neither, and the capsule stands in for both as a
+/// body.
+fn creature_bodies<'a>(
     w: &paragon_script::World,
     size: impl Fn(&paragon_script::Object) -> (f32, f32),
     ray: Ray3d,
     except: u32,
-    ground_at: Option<f32>,
     creatures: impl Iterator<Item = (&'a ScriptObject, &'a GlobalTransform, &'a Visibility)>,
-) -> Option<u32> {
+) -> Vec<(u32, f32)> {
     creatures
         .filter(|(o, _, v)| o.0 != except && **v != Visibility::Hidden)
         .filter_map(|(o, at, _)| {
@@ -263,9 +308,255 @@ fn creature_hit<'a>(
             let feet = at.translation();
             body_hit(ray, feet + Vec3::Y * radius, feet + Vec3::Y * (height - radius), radius).map(|t| (o.0, t))
         })
+        .collect()
+}
+
+/// The nearest body the ray meets before the ground (`ground_at`, the ray's distance to it).
+fn creature_hit<'a>(
+    w: &paragon_script::World,
+    size: impl Fn(&paragon_script::Object) -> (f32, f32),
+    ray: Ray3d,
+    except: u32,
+    ground_at: Option<f32>,
+    creatures: impl Iterator<Item = (&'a ScriptObject, &'a GlobalTransform, &'a Visibility)>,
+) -> Option<u32> {
+    creature_bodies(w, size, ray, except, creatures)
+        .into_iter()
         .filter(|(_, t)| ground_at.is_none_or(|g| *t <= g))
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .map(|(o, _)| o)
+}
+
+/// The engine's pick of what is under the cursor (#256): `GameModeExplore::CastCursorRay` (0x0070B590) casts the ray
+/// through the physics scene (ground.rs `cursor_hits`: `World::Raycast` 0x006497A0, mask 0x2607 and the selection
+/// group, nearest the camera first by `World::CompareHitsByCameraDistance` 0x0070B1A0), the creatures' bodies merged in
+/// by distance, and the pick (0x0070EAA0) walks them ([`pick`]). What is drawn plays no part: an invisible area exit
+/// (a `.phy` and no mesh) is met, and a ray between an open gate's wings meets the ground behind.
+#[allow(clippy::too_many_arguments)]
+fn cursor_pick(
+    w: &paragon_script::World,
+    install: &daolib_sys::Index,
+    ray: Ray3d,
+    controlled: u32,
+    collision: &crate::ground::Ground,
+    rooms: &crate::rooms::RoomVisibility,
+    flag_b: bool,
+    creatures: &Query<(&ScriptObject, &GlobalTransform, &Visibility)>,
+) -> Picked {
+    let game = |v: Vec3| [v.x, -v.z, v.y];
+    let mut hits: Vec<(f32, Met)> = collision
+        .cursor_hits(game(ray.origin), game(*ray.direction))
+        .into_iter()
+        .map(|(h, owner)| (h.distance, classify(h.bits0, owner, h.point)))
+        .collect();
+    hits.extend(
+        creature_bodies(w, |c| body_size(install, c), ray, controlled, creatures.iter())
+            .into_iter()
+            .map(|(id, t)| (t, Met::Object(id))),
+    );
+    hits.sort_by(|a, b| a.0.total_cmp(&b.0));
+    // `CCArea::RoomAt` (0x0067B3A0) of the ground's point: its room's seen state (+0x100) 0, never seen.
+    let hidden_room =
+        |at: [f32; 3]| collision.room_at(at).and_then(|r| rooms.state_of(r)) == Some(crate::rooms::NEVER_SEEN);
+    pick(&hits, flag_b, hidden_room, |id| {
+        object_verdict(w, collision, rooms, controlled, id)
+    })
+}
+
+/// One thing the cursor's ray met, as World::Raycast's classifier (0x00648B70) kinds it from the shape's groups.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Met {
+    /// Kind 1: static geometry (0x20) or a trigger's group (0x8); walkable unless the shape is Nonwalkable (the record's
+    /// byte +0x18, `~bit 24`, 0x006498FE).
+    Ground { walkable: bool, at: [f32; 3] },
+    /// Kind 2: Items, Creatures, Placeables or the selection group (0x1, 0x2, 0x4, 0x20000) on a shape with an owner.
+    Object(u32),
+    /// Anything else the mask meets, an object's group with no owner among them: the classifier writes no kind, and
+    /// the record keeps the one already in the buffer. INFERRED (#169): taken as kind 0, neither.
+    Other,
+}
+
+/// The classifier (0x00648B70): an object by its groups when the shape has an owner, else the ground, else neither.
+fn classify(bits0: u32, owner: Option<u32>, at: [f32; 3]) -> Met {
+    const OBJECT: u32 = 0x1 | 0x2 | 0x4 | crate::ground::SELECTION;
+    const GROUND: u32 = 0x20 | 0x8;
+    if bits0 & OBJECT != 0 {
+        owner.map_or(Met::Other, Met::Object)
+    } else if bits0 & GROUND != 0 {
+        Met::Ground {
+            walkable: bits0 & crate::ground::NONWALKABLE == 0,
+            at,
+        }
+    } else {
+        Met::Other
+    }
+}
+
+/// What the pick makes of an object met.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Verdict {
+    /// Passed over: the walk goes on to what is behind.
+    Skip,
+    /// Picked.
+    Take,
+    /// The walk ends with nothing picked, ground included.
+    Stop,
+}
+
+/// What the cursor picks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Picked {
+    Ground { walkable: bool },
+    Object(u32),
+    Nothing,
+}
+
+/// The pick (0x0070EAA0, ID 16269; DAOLib dev/GUI.md "The cursor's pick") over the ray's hits, nearest first:
+///
+/// - **Ground** (kind 1): in a room never seen (`CCArea::RoomAt`, the room's +0x100 at 0), unwalkable ground with flag
+///   B is taken and the walk goes on, anything else ends the walk with no ground taken; elsewhere the ground is taken,
+///   and the walk goes on only with B and the ground unwalkable. B (`flag_b`) is false with the close camera, when any
+///   ground ends the walk. The last ground taken is the answer when no object is.
+/// - **Neither** (kind 0) ends the walk with that hit, which is no object and no ground: nothing.
+/// - **An object** (kind 2): as [`object_verdict`] says. A creature's selection hit (0x20000), which the engine keeps
+///   as a fallback that beats the ground after the walk, does not arise here: the bodies stand in (`creature_bodies`).
+fn pick(
+    hits: &[(f32, Met)],
+    flag_b: bool,
+    hidden_room: impl Fn([f32; 3]) -> bool,
+    verdict: impl Fn(u32) -> Verdict,
+) -> Picked {
+    let mut ground = None;
+    for (_, met) in hits {
+        match *met {
+            Met::Ground { walkable, at } => {
+                let goes_on = flag_b && !walkable;
+                if hidden_room(at) {
+                    if !goes_on {
+                        break;
+                    }
+                    ground = Some(walkable);
+                } else {
+                    ground = Some(walkable);
+                    if !goes_on {
+                        break;
+                    }
+                }
+            }
+            Met::Other => return Picked::Nothing,
+            Met::Object(id) => match verdict(id) {
+                Verdict::Skip => {}
+                Verdict::Take => return Picked::Object(id),
+                Verdict::Stop => return Picked::Nothing,
+            },
+        }
+    }
+    ground.map_or(Picked::Nothing, |walkable| Picked::Ground { walkable })
+}
+
+/// An object the pick met (0x0070EAA0; DAOLib dev/GUI.md "The slots the pick asks"):
+///
+/// - none by its id (`GetObjectById`): the walk ends with it, nothing picked;
+/// - passed over unless its byte +0x23C is set and its slot 0x190 answers true. A placeable's +0x23C is set by
+///   0x0074D8C0 (slot 0x160, through slot 0x134, 0x0074BDC0) when its rooms are seen, and its slot 0x190 (0x00750ED0)
+///   is its interactive byte +0x42C with its rooms' state +0x6E4 (0x0074BDE0, the same update) 1, in view. A
+///   creature's +0x23C is its own (in a room under 0.7 dark, DAOLib dev/EFFECTS.md), here its being drawn (the bodies),
+///   and its slot 0x190 (0x006BA810) `(+0x42C && !stealth +0x7F0) || +0x4F8`. So a placeable that is not interactive
+///   is passed over, and the ray goes on through it to what is behind;
+/// - a creature: passed over when it is dead (its slot 0x1D0) with no lootable body bag
+///   (`CCCreature::HasLootableBodyBag` 0x006AB100); the ability-targeting test (0x0070ABE0's bit 0x20,
+///   `GameModeExplore::ValidTarget`) not ported; else picked by its body when slot 0x194 (+0x42C) answers, else
+///   nothing at all. The engine passes over the one creature selected when the camera's view flag (0x0076EF50,
+///   ctl+0x90 == 1) is clear, outside targeting; INFERRED (#169): here the controlled creature is always left out
+///   (`creature_bodies`), and +0x4F8 is taken as clear;
+/// - a placeable: picked when slot 0x194 (0x00750F90: +0x42C and not +0x6CC) answers, else nothing at all, ground
+///   included. SetPlaceableState (0x0074F9D0) sets +0x6CC when 0x00695390 answers false for the new state's animation
+///   and clears it when true; what it marks is not read, and it is not kept here (INFERRED, #169), so a placeable that
+///   passes slot 0x190 is picked.
+///
+/// The rooms of a placeable (0x0074D8C0): its RoomIDs' with +0x610 clear, any in view; with +0x610 set, the room it
+/// stands in. +0x610 is set at 0x0074EC9A and cleared by SetLocation (0x00750B10) when the model has a physics
+/// object. INFERRED (#169): taken as clear for a placeable with RoomIDs and set for one with none, and a room Paragon
+/// does not know (or a placeable over no room) taken as in view.
+fn object_verdict(
+    w: &paragon_script::World,
+    scene: &crate::ground::Ground,
+    rooms: &crate::rooms::RoomVisibility,
+    controlled: u32,
+    id: u32,
+) -> Verdict {
+    let Some(o) = w.get(id) else { return Verdict::Stop };
+    let interactive = o.state.get("interactive").copied().unwrap_or(1) != 0;
+    match o.kind {
+        paragon_script::ObjectType::Creature => {
+            let stealth = o.state.get("stealth").copied().unwrap_or(0) != 0;
+            let passed = id == controlled
+                || !interactive
+                || stealth
+                || (w.creature_dead(id) && paragon_script::lootable_body_bag(w, id).is_none());
+            if passed { Verdict::Skip } else { Verdict::Take }
+        }
+        paragon_script::ObjectType::Placeable => {
+            let in_view = |room: i32| rooms.state_of(room).is_none_or(|s| s == crate::rooms::IN_VIEW);
+            let ids = [crate::rooms::ROOM_1, crate::rooms::ROOM_2].map(|k| o.state.get(k).copied().unwrap_or(-1));
+            let seen = if ids.iter().any(|r| *r != -1) {
+                ids.iter().filter(|r| **r != -1).any(|r| in_view(*r))
+            } else {
+                scene.room_of(w, id).is_none_or(in_view)
+            };
+            if interactive && seen {
+                Verdict::Take
+            } else {
+                Verdict::Skip
+            }
+        }
+        _ => Verdict::Stop,
+    }
+}
+
+/// The act button's release on an object (`PerformPrimaryActionOnTargetUnderCursor` 0x007132B0 → 0x00712830).
+fn act_on(world: &mut ScriptWorld, install: &daolib_sys::Index, target: u32, controlled: u32, has_dialog: bool) {
+    let w = &mut world.0;
+    if !w
+        .get(target)
+        .is_some_and(|o| o.kind == paragon_script::ObjectType::Creature)
+    {
+        crate::interact::use_object(world, install, target, controlled);
+        return;
+    }
+    if w.creature_dead(target) {
+        // A corpse: kind 8 (use) when it has a lootable body bag (GameModeExplore::GetPrimaryActionKind 0x0070CAD0,
+        // CCCreature::HasLootableBodyBag 0x006AB100), else nothing; the use goes to its bag in its place
+        // (GameModeExplore::PerformActionOnTarget 0x00712830, then Orders::UseObject; DAOLib dev/GUI.md, "What the
+        // click does by target"). #238: the Wilds' blood vials are taken this way.
+        if let Some(bag) = paragon_script::lootable_body_bag(w, target) {
+            crate::interact::use_object(world, install, bag, controlled);
+        }
+        return;
+    }
+    if paragon_script::hostile_to(w, controlled, target) {
+        // Orders::Attack for each selected member.
+        for member in paragon_script::selection(w) {
+            if w.creature_dead(member) {
+                continue;
+            }
+            w.clear_all_commands(member);
+            let mut order = paragon_script::CommandData {
+                kind: paragon_script::ATTACK,
+                ints: vec![0],
+                objects: vec![target],
+                ..paragon_script::CommandData::default()
+            };
+            order.set_flag(paragon_script::FLAG_PLAYER, true);
+            w.add_command(member, order);
+        }
+        info!("attack {}", w.get(target).map_or("?", |o| o.tag.as_str()));
+    } else if talks(w, target, has_dialog) {
+        talk_order(w, target);
+        info!("talk to {}", w.get(target).map_or("?", |o| o.tag.as_str()));
+    } else {
+        info!("no action on {}", w.get(target).map_or("?", |o| o.tag.as_str()));
+    }
 }
 
 /// script.ldf's GM_COMBAT: 0x0070CAD0 gives no talk in it (`GameModeController::GetGameMode() == 1`).
@@ -589,5 +880,66 @@ mod tests {
         gui.1[0] = true;
         assert!(gui.took_press(MouseButton::Left));
         assert!(!gui.took_press(MouseButton::Right));
+    }
+
+    /// #256: the pick walks the ray's hits nearest first (0x0070EAA0).
+    #[test]
+    fn the_pick_walks_the_hits_nearest_first() {
+        let ground = |walkable| Met::Ground { walkable, at: [0.0; 3] };
+        let seen = |_: [f32; 3]| false;
+        let take = |_: u32| Verdict::Take;
+        let walk = Picked::Ground { walkable: true };
+        let exit_then_floor = [(3.0, Met::Object(7)), (5.0, ground(true))];
+        // An exit with nothing drawn, met before the floor.
+        assert_eq!(pick(&exit_then_floor, true, seen, take), Picked::Object(7));
+        // The floor first: what is behind it is not reached.
+        assert_eq!(
+            pick(&[(3.0, ground(true)), (5.0, Met::Object(7))], true, seen, take),
+            walk
+        );
+        // An object passed over (a placeable not interactive, or its rooms not in view): the ground behind it.
+        assert_eq!(pick(&exit_then_floor, true, seen, |_| Verdict::Skip), walk);
+        // With flag B, unwalkable ground does not end the walk: the object behind it is picked; with none, that
+        // ground, which no move takes. Without B (the close camera), any ground ends it.
+        let wall_then_exit = [(3.0, ground(false)), (5.0, Met::Object(7))];
+        assert_eq!(pick(&wall_then_exit, true, seen, take), Picked::Object(7));
+        assert_eq!(
+            pick(&wall_then_exit, false, seen, take),
+            Picked::Ground { walkable: false }
+        );
+        assert_eq!(
+            pick(&[(3.0, ground(false))], true, seen, take),
+            Picked::Ground { walkable: false }
+        );
+        // Walkable ground in a room never seen ends the walk with nothing; unwalkable ground there, with B, is kept.
+        assert_eq!(
+            pick(&[(3.0, ground(true)), (5.0, Met::Object(7))], true, |_| true, take),
+            Picked::Nothing
+        );
+        assert_eq!(
+            pick(&[(3.0, ground(false))], true, |_| true, take),
+            Picked::Ground { walkable: false }
+        );
+        // A hit of neither kind ends it with nothing; so does an object with no id, or one refused.
+        assert_eq!(
+            pick(&[(3.0, Met::Other), (5.0, ground(true))], true, seen, take),
+            Picked::Nothing
+        );
+        assert_eq!(pick(&exit_then_floor, true, seen, |_| Verdict::Stop), Picked::Nothing);
+        assert_eq!(pick(&[], true, seen, take), Picked::Nothing);
+    }
+
+    /// The classifier (0x00648B70): an object's groups with an owner are the object, with none neither; static
+    /// geometry is the ground, walkable unless Nonwalkable.
+    #[test]
+    fn the_classifier_kinds_a_hit_by_its_groups() {
+        let at = [0.0; 3];
+        assert_eq!(classify(0x8100_0004, Some(7), at), Met::Object(7));
+        // An open door's leaf (SetCollisionBlocking's mask 1).
+        assert_eq!(classify(0x1, Some(7), at), Met::Object(7));
+        assert_eq!(classify(0x8100_0004, None, at), Met::Other);
+        assert_eq!(classify(0x8200_2020, None, at), Met::Ground { walkable: true, at });
+        assert_eq!(classify(0x8100_2020, None, at), Met::Ground { walkable: false, at });
+        assert_eq!(classify(0x200, None, at), Met::Other);
     }
 }
