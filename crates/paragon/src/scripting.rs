@@ -517,6 +517,15 @@ pub struct Performer {
     pub exploring: Option<Stance>,
     pub fighting: Option<Stance>,
     in_combat: bool,
+    /// The stance the engine's last call of 0x006A7F30 asked for (its combat trees, the movement controller's +0xF9 and
+    /// Game_CbtSpeed on, or the exploring ones): set where the engine calls it (`stance`, `sheathing`, `move_weapons`), applied
+    /// by `stance` to `in_combat`.
+    stance_wanted: bool,
+    /// Whether `stance_wanted` has been given its first value (the creature's load, 0x006BDC70 calling 0x006A7F30 with
+    /// the combat state, or 0x006A8580(1, 0) with WeaponsDrawn).
+    stance_known: bool,
+    /// The combat state as `stance` last saw it, for the engine's enter and leave (0x006ABA40, 0x006ABBF0).
+    combat_seen: bool,
     /// Its idle twitch: when the next is due (0 before the first is set), when the one playing
     /// hands back to the pause, and the generator that picks it (`idle_twitch`).
     twitch_next: f32,
@@ -684,6 +693,11 @@ fn sheathing(
         (false, true) => 178,
         (false, false) => 101,
     };
+    // CCCreature::Play (0x006AA7E0) calls 0x006A7F30 for rows 100 and 110 (1) and 101 and 111 (0); a row the creature
+    // lacks goes to 0x006A7F30(drawn) at once (sub-action 48, 0x007A26E0). Combat's 177 and 178 change no stance.
+    if matches!(row, 100 | 101) || !performer.clips.contains_key(&row) {
+        performer.stance_wanted = drawn;
+    }
     match performer.clips.get(&row).copied() {
         Some((node, seconds)) => {
             transitions.play(player, node, BLEND);
@@ -701,10 +715,10 @@ fn sheathing(
 fn move_weapons(
     world: Res<ScriptWorld>,
     mut commands: Commands,
-    mut creatures: Query<(&mut Performer, Option<&crate::level::Weapons>)>,
+    mut creatures: Query<(&ScriptObject, &mut Performer, Option<&crate::level::Weapons>)>,
 ) {
     let now = creature_clock(&world);
-    for (mut performer, weapons) in &mut creatures {
+    for (&ScriptObject(object), mut performer, weapons) in &mut creatures {
         let Some((began, row, mut fired)) = performer.drawing else {
             continue;
         };
@@ -729,6 +743,19 @@ fn move_weapons(
             }
         }
         performer.drawing = (seen < length).then_some((began, row, fired));
+        // The moving sheathe's overlay over (109 unequip): CCCreature's animation-done hook (0x006AA8F0, inferred as that
+        // hook) calls 0x006A7F30(0) once it is out of combat with its weapons sheathed.
+        if row == 109 && performer.drawing.is_none() {
+            let (state, unsheathed) = world.0.get(object).map_or((0, false), |o| {
+                (
+                    o.state.get("combat_state").copied().unwrap_or(0),
+                    o.state.get("weapons_unsheathed").copied().unwrap_or(0) != 0,
+                )
+            });
+            if state != 1 && !unsheathed {
+                performer.stance_wanted = false;
+            }
+        }
     }
 }
 
@@ -1924,6 +1951,9 @@ impl Performer {
             exploring: None,
             fighting: None,
             in_combat: false,
+            stance_wanted: false,
+            stance_known: false,
+            combat_seen: false,
             twitch_next: 0.0,
             twitching: None,
             rng: 0x9E37_79B9,
@@ -3225,9 +3255,87 @@ fn stance(
             continue;
         }
         let fighting = o.state.get("combat_state").copied().unwrap_or(0) != 0;
-        if fighting == performer.in_combat {
+        let unsheathed = o.state.get("weapons_unsheathed").copied().unwrap_or(0) != 0;
+        let template_drawn = o.state.get("weapons_drawn").copied().unwrap_or(0) != 0;
+        if !performer.stance_known {
+            // The creature's load: 0x006BDC70 calls 0x006A7F30(combat state == 1), and a WeaponsDrawn instance's load
+            // (0x006C04C0 -> 0x006A8580(1, 0)) 0x006A7F30(1).
+            performer.stance_known = true;
+            performer.stance_wanted =
+                o.state.get("combat_state").copied().unwrap_or(0) == 1 || (template_drawn && unsheathed);
+        }
+        // A humanoid (IsHumanoid: the draw and sheathe are its alone, DAOLib dev/ANIMATION.md), or one drawn
+        // with weapon models, which only humanoids carry.
+        let humanoid = o.state.get("humanoid").copied().unwrap_or(0) != 0 || weapons.is_some();
+        let free = o.current.is_none() && o.commands.is_empty();
+        let moving = performer.moving;
+        let idle = o.current.is_none() && !moving && performer.until.is_none() && performer.attack.is_none();
+        let edge = fighting != performer.combat_seen;
+        performer.combat_seen = fighting;
+        if edge && fighting {
+            // CCCreature::SetCombatState's enter (0x006ABA40) calls 0x006A7F30(1) on every path.
+            performer.stance_wanted = true;
+        } else if edge && (!humanoid || !unsheathed) {
+            // Its leave (0x006ABBF0): a non-humanoid or a sheathed creature calls 0x006A7F30(0) at once.
+            performer.stance_wanted = false;
+        }
+        // A humanoid leaving combat with WeaponsDrawn set does nothing (0x006ABBF0): its weapons and trees stay.
+        let kept = edge && !fighting && humanoid && template_drawn;
+        if edge && humanoid && !kept {
+            // Drawn on entering combat, sheathed on leaving it, as CCCreature::SetCombatState's enter
+            // and leave (0x006ABA40, 0x006ABBF0) do it for a humanoid (lib-agent-2, 2026-10-18): a
+            // Sheathing command queued, a draw only when it has no command (an attack draws at its
+            // swing, `use_abilities`'s), a sheathe behind whatever it has. One under way (whose upper
+            // body plays the overlay instead, no command) changes its drawn state at once. The trees follow the
+            // clips: a standing sheathe's row 101 (`sheathing`) and a moving one's 109 at its end (`move_weapons`)
+            // call 0x006A7F30(0), not this leave.
+            if moving {
+                // On the move the upper body draws or sheathes over the legs (0x006ABA40, 0x006ABBF0: row 108 or 109
+                // at a 3.0 blend, no command), the weapons moving at its events; with no such clip at once.
+                let was = unsheathed;
+                let row = if fighting { 108 } else { 109 };
+                let clip = performer.clips.get(&row).copied();
+                if let Some(o) = world.0.get_mut(object.0) {
+                    o.state.insert("weapons_unsheathed", i32::from(fighting));
+                }
+                // The draw (108) only while the sheathe (109) is at weight 0 and the other way about (lib-agent-2, layer2; rows 100 and 101 are
+                // not played here).
+                let opposite = if row == 108 { 109 } else { 108 };
+                let blocked = performer.upper.is_some() && performer.drawing.is_some_and(|d| d.1 == opposite);
+                if was != fighting
+                    && !blocked
+                    && let Some((node, seconds)) = clip
+                {
+                    player.play(node).set_weight(0.0);
+                    performer.upper = Some((node, now, seconds));
+                    performer.drawing = Some((now, row, 0));
+                    performer.drawn = fighting;
+                } else if !fighting {
+                    // No overlay clip: nothing to wait for.
+                    performer.stance_wanted = false;
+                }
+            } else if free || !fighting {
+                // The command's delay: a draw's 0 to 99 ms, a sheathing's 1000 to 2999 ms (0x006ABA40,
+                // 0x006ABBF0).
+                let delay = if fighting {
+                    performer.random() % 100
+                } else {
+                    1000 + performer.random() % 2000
+                };
+                world.0.add_command(
+                    object.0,
+                    CommandData {
+                        kind: SHEATHING,
+                        ints: vec![i32::from(fighting), delay as i32],
+                        ..CommandData::default()
+                    },
+                );
+            }
+        }
+        if performer.stance_wanted == performer.in_combat {
             continue;
         }
+        let fighting = performer.stance_wanted;
         let Some(to) = (if fighting {
             performer.fighting
         } else {
@@ -3235,58 +3343,8 @@ fn stance(
         }) else {
             continue;
         };
-        let idle = o.current.is_none() && !performer.moving && performer.until.is_none() && performer.attack.is_none();
         performer.in_combat = fighting;
         performer.pause = to.pause;
-        // Drawn on entering combat, sheathed on leaving it, as CCCreature::SetCombatState's enter
-        // and leave (0x006ABA40, 0x006ABBF0) do it for a humanoid (lib-agent-2, 2026-10-18): a
-        // Sheathing command queued, a draw only when it has no command (an attack draws at its
-        // swing, `use_abilities`'s), a sheathe behind whatever it has. One under way (whose upper
-        // body plays the overlay instead, no command) changes its drawn state at once. Not yet:
-        // the commands' 0-99 ms and 1-3 s delays, the template's WeaponsDrawn.
-        // A humanoid (IsHumanoid: the draw and sheathe are its alone, DAOLib dev/ANIMATION.md), or one drawn
-        // with weapon models, which only humanoids carry.
-        let humanoid = o.state.get("humanoid").copied().unwrap_or(0) != 0 || weapons.is_some();
-        let free = o.current.is_none() && o.commands.is_empty();
-        if humanoid && performer.moving {
-            // On the move the upper body draws or sheathes over the legs (0x006ABA40, 0x006ABBF0: row 108 or 109
-            // at a 3.0 blend, no command), the weapons moving at its events; with no such clip at once.
-            let was = o.state.get("weapons_unsheathed").copied().unwrap_or(0) != 0;
-            let row = if fighting { 108 } else { 109 };
-            let clip = performer.clips.get(&row).copied();
-            if let Some(o) = world.0.get_mut(object.0) {
-                o.state.insert("weapons_unsheathed", i32::from(fighting));
-            }
-            // The draw (108) only while the sheathe (109) is at weight 0 and the other way about (lib-agent-2, layer2; rows 100 and 101 are
-            // not played here).
-            let opposite = if row == 108 { 109 } else { 108 };
-            let blocked = performer.upper.is_some() && performer.drawing.is_some_and(|d| d.1 == opposite);
-            if was != fighting
-                && !blocked
-                && let Some((node, seconds)) = clip
-            {
-                player.play(node).set_weight(0.0);
-                performer.upper = Some((node, now, seconds));
-                performer.drawing = Some((now, row, 0));
-                performer.drawn = fighting;
-            }
-        } else if humanoid && (free || !fighting) {
-            // The command's delay: a draw's 0 to 99 ms, a sheathing's 1000 to 2999 ms (0x006ABA40,
-            // 0x006ABBF0).
-            let delay = if fighting {
-                performer.random() % 100
-            } else {
-                1000 + performer.random() % 2000
-            };
-            world.0.add_command(
-                object.0,
-                CommandData {
-                    kind: SHEATHING,
-                    ints: vec![i32::from(fighting), delay as i32],
-                    ..CommandData::default()
-                },
-            );
-        }
         if performer.walk.is_some() {
             performer.walk = to.walk;
             performer.run = to.run;
@@ -3856,8 +3914,14 @@ pub(crate) fn carry_out(
         }
         // S5: an attack, begun here and carried out each frame by `Attacking::carry_out`.
         if command.kind == ATTACK {
-            // Still sheathed when the swing starts, it draws (sub-action 50: lib-agent-2), at once.
+            // Still sheathed when the swing starts, it draws (sub-action 50: lib-agent-2), at once. The draw
+            // (sub-action 48, row 100 out of combat state) calls 0x006A7F30(1) through CCCreature::Play: its combat trees.
             if let Some(o) = world.0.get_mut(object.0) {
+                if o.state.get("weapons_unsheathed").copied().unwrap_or(0) == 0
+                    && o.state.get("combat_state").copied().unwrap_or(0) == 0
+                {
+                    performer.stance_wanted = true;
+                }
                 o.state.insert("weapons_unsheathed", 1);
             }
             let target = command
