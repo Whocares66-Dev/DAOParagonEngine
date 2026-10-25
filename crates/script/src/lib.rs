@@ -78,10 +78,10 @@ pub use combat::{
 };
 pub use combat::{TACTIC_USE_ITEM, Tactic, TacticsData, hostile_to, refresh_tactic_items, restore_tactics, tactics_of};
 pub use commands::{
-    ATTACK, AnimationStep, CLEARED, COMMAND_COMPLETE, CommandData, DEATHBLOW, FLAG_PLAYER, FLAG_RUN, FLY, INTERACT,
-    INVALID_DATA, JUMP_TO_LOCATION, JUMP_TO_OBJECT, LOOPING, Location, MOVE_AWAY_FROM_OBJECT, MOVE_TO_LOCATION,
-    MOVE_TO_OBJECT, MOVE_TO_POINTS, PATH_ACTION_REQUIRED, PLAY_ANIMATION, PlayingAnimation, SHEATHING,
-    START_CONVERSATION, SUBACTION_ANIMATION, SUBACTION_CONJURE, SUBACTION_MOVE_POINTS, SUBACTION_PENDING,
+    ATTACK, AnimationStep, CLEARED, COMMAND_COMPLETE, CommandData, DEATHBLOW, EXECUTE_EFFECT, FLAG_PLAYER, FLAG_RUN,
+    FLY, INTERACT, INVALID_DATA, JUMP_TO_LOCATION, JUMP_TO_OBJECT, LOOPING, Location, MOVE_AWAY_FROM_OBJECT,
+    MOVE_TO_LOCATION, MOVE_TO_OBJECT, MOVE_TO_POINTS, PATH_ACTION_REQUIRED, PLAY_ANIMATION, PlayingAnimation,
+    SHEATHING, START_CONVERSATION, SUBACTION_ANIMATION, SUBACTION_CONJURE, SUBACTION_MOVE_POINTS, SUBACTION_PENDING,
     SUBACTION_SWING, SUBACTION_WAIT, SUCCESSFUL, SWITCH_WEAPON_SETS, Subaction, TURN, USE_ABILITY, USE_OBJECT, WAIT,
     mirror_facing, queue_command_front,
 };
@@ -90,8 +90,8 @@ pub use decay::{CorpseDecay, Decays, decay_corpses};
 pub use decode::{Fields, op_of};
 pub use effects::{
     DEATH_DELAY, DURATION_DEATH, DURATION_INNATE, DURATION_TEMPORARY, EffectData, EngineArguments, Projectile,
-    SPAWN_DEAD, TYPE_SIMULATE_DEATH, TYPE_VISUAL_EFFECT, apply_visual_effect, death_shown, expire_effects,
-    finish_death, play_death, remove_visual_effects,
+    SPAWN_DEAD, TYPE_SIMULATE_DEATH, TYPE_VISUAL_EFFECT, animation_priority, apply_visual_effect, death_shown,
+    expire_effects, finish_death, play_death, remove_visual_effects, top_animation_effect, update_execute_effect,
 };
 pub use events::{Dispatched, EventData, Queued, Scripts, dispatch, run_event};
 pub use flee::{fan_step, flee_goal};

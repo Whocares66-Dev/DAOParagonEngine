@@ -12,6 +12,7 @@
 //! its APPLY and is never kept; a temporary one ends at its duration, when the host calls
 //! [`expire_effects`].
 
+use crate::commands::EXECUTE_EFFECT;
 use crate::events::EventData;
 use crate::functions::Functions;
 use crate::machine::Machine;
@@ -42,6 +43,33 @@ const LAST_NATIVE: i32 = 11;
 
 /// effects.gda's number among the m2da tables.
 const TABLE_EFFECTS: i32 = 136;
+
+/// EFFECT_TYPE_PARALYZE, a native type: its handler (0x007A05B0) sets the effect's priority (+0x38) to 998 and its flags
+/// (+0x3C) to 0xFF (DAOLib dev/ANIMATION.md, "Paralysis plays no clip").
+const TYPE_PARALYZE: i32 = 8;
+const PARALYZE_PRIORITY: i32 = 998;
+/// `CGameEffect::GetAnimationPriority` (0x00A65380) for duration type 6.
+const DEATH_PRIORITY: i32 = 999;
+/// commands.gda's AddBehavior 2 (a hard clear), ExecuteEffect's row (AddBehavior and AddBehaviorSelf both 2).
+const ADD_HARD_CLEAR: i32 = 2;
+
+/// An effect's animation priority, `CGameEffect::GetAnimationPriority` (0x00A65380): 999 for duration type 6 (DEATH); 0 for
+/// a type of 12 and up with no animation (+0x34); else its +0x38, which the constructor (0x00A650C0) copies from
+/// effects.gda's `Priority` for a type of 12 and up and the native types' handlers set themselves: paralysis 998
+/// (0x007A05B0). The other native types are taken to have none, 0 [I: only the death's and the paralysis's handlers read].
+pub fn animation_priority(data: Option<&dyn crate::game::Data>, e: &EffectData) -> i32 {
+    if e.duration_type == DURATION_DEATH {
+        return DEATH_PRIORITY;
+    }
+    if e.kind == TYPE_PARALYZE {
+        return PARALYZE_PRIORITY;
+    }
+    if e.kind <= LAST_NATIVE || e.animation == 0 {
+        return 0;
+    }
+    data.and_then(|d| d.m2da_int(TABLE_EFFECTS, "Priority", e.kind, ""))
+        .unwrap_or(0)
+}
 /// apr_base, the appearances.
 const TABLE_APPEARANCE: i32 = 2;
 
@@ -368,6 +396,67 @@ pub fn death_shown(world: &World, creature: u32) -> Option<(i32, bool)> {
         })
 }
 
+/// The creature's top effect as the holder's list at creature +0x158 answers it (0x004621C0): the valid effect of the highest
+/// animation priority above 0. Which effects that list holds, and its order among equal priorities, are not read [I]; the
+/// first of the highest is taken.
+pub fn top_animation_effect<'a>(
+    data: Option<&dyn crate::game::Data>,
+    o: &'a crate::world::Object,
+) -> Option<&'a EffectData> {
+    let mut top: Option<(&EffectData, i32)> = None;
+    for e in o.effects.iter().filter(|e| !e.invalid) {
+        let p = animation_priority(data, e);
+        if p > 0 && top.is_none_or(|(_, q)| p > q) {
+            top = Some((e, p));
+        }
+    }
+    top.map(|(e, _)| e)
+}
+
+/// Whether the object has an ExecuteEffect current or queued (0x0073C650(0x20)).
+fn has_execute_effect(o: &crate::world::Object) -> bool {
+    o.current
+        .iter()
+        .chain(o.commands.iter())
+        .any(|c| c.kind == EXECUTE_EFFECT)
+}
+
+/// `CCObject::QueueExecuteEffect` (0x00695F20), which tests nothing itself: the data filled only for an INSTANT effect
+/// (0x00695F71: int 1 the animation, int 2 the priority, object 1 the creator), then `QueueNewCommand(0x20, data, 1, 1, 0, -1,
+/// 1)` (0x0073D000): in front, static, by commands.gda's add behaviour 2 (`ClearAllCommands(1, 0)` first). Its callers are
+/// slot 0x1C (`Functions::execute_effect`), `CCCreature::Update` ([`update_execute_effect`]) and 0x006978F0 (ID 14155),
+/// whose own callers are not traced.
+fn queue_execute_effect(world: &mut World, data: Option<&dyn crate::game::Data>, target: u32, e: &EffectData) {
+    let mut command = crate::commands::CommandData {
+        kind: EXECUTE_EFFECT,
+        is_static: true,
+        ..crate::commands::CommandData::default()
+    };
+    if e.duration_type == DURATION_INSTANT {
+        command.ints = vec![0, e.animation, animation_priority(data, e)];
+        command.objects = vec![OBJECT_INVALID, e.creator];
+    }
+    crate::commands::queue_command_front(world, target, command, ADD_HARD_CLEAR);
+}
+
+/// `CCCreature::Update`'s own queuing (0x006BE6FF-0x006BE720; read by lib-agent-2, DAOLib 3d0afd0): a creature whose top
+/// effect is valid (+0x48 == 0) and that has no ExecuteEffect current or queued gets one for it (0x00695F20). So a 32 ended
+/// while its effect still stands (SetActive(FALSE)'s ClearAllCommands(1, 1)) comes back on the next update. The host calls
+/// it each frame for each creature it updates. Whether queued.
+pub fn update_execute_effect(world: &mut World, data: Option<&dyn crate::game::Data>, creature: u32) -> bool {
+    let Some(o) = world.get(creature).filter(|o| o.kind == ObjectType::Creature) else {
+        return false;
+    };
+    if has_execute_effect(o) {
+        return false;
+    }
+    let Some(top) = top_animation_effect(data, o).cloned() else {
+        return false;
+    };
+    queue_execute_effect(world, data, creature, &top);
+    true
+}
+
 fn put<T: Clone>(list: &mut Vec<T>, index: usize, zero: T, value: T) {
     if list.len() <= index {
         list.resize(index + 1, zero);
@@ -579,6 +668,11 @@ impl Functions<'_> {
         if !self.animate_effect(target, &mut e) {
             return;
         }
+        // The apply's last step for an effect still valid (0x007A0E30: +0x48 tested at 0x007A1260, the call at 0x007A129E), and
+        // the death handler's (0x007A12E0, at 0x007A13EC): the holder's slot 0x1C, which may queue ExecuteEffect. It comes
+        // before the effect is listed (0x0079F180 at 0x007A12A2, taken to be the list's add [I]), so the top effect it compares
+        // with is another.
+        self.execute_effect(target, &e);
         // The other native types (visual effects, areas of effect, camera shakes, paralysis,
         // movement rates, alpha) are kept, so GetHasEffects sees them; a visual effect the host
         // draws from the list (paragon's vfx.rs), what the others show or do is not played yet.
@@ -625,6 +719,34 @@ impl Functions<'_> {
                     .or_else(|| d.m2da_int(ANIM_BASE, "Type", row, ""))
             })
             .is_some_and(|t| t & 1 != 0)
+    }
+
+    /// The holder's slot 0x1C, `CCObject::QueueEffectAnimation` (0x006977C0): an effect whose animation priority
+    /// ([`animation_priority`]) is above 0 queues ExecuteEffect (`CCObject::QueueExecuteEffect` 0x00695F20) where the creature
+    /// has none current or queued (0x0073C650(0x20)), or where the effect is INSTANT (+0x28 == 1) and ranks with or above the
+    /// creature's top effect (creature +0x158 through 0x004621C0, compared at 0x006977E9-0x006977FA). An object with no
+    /// effects list at +0xE8 queues nothing; that only a creature has one is taken [I]. QueueExecuteEffect fills the
+    /// command's data only for an INSTANT effect (0x00695F71): int 1 its animation (0x00A53690), int 2 its priority, object 1
+    /// its creator (+0x40). It queues by `QueueNewCommand(0x20, data, 1, 1, 0, -1, 1)` (0x0073D000): at the front, static,
+    /// not the player's, by commands.gda's add behaviour (2), so `ClearAllCommands(1, 0)` first: the queued commands not
+    /// static dropped silently, the one under way ended CLEARED unless static (DAOLib dev/COMBAT.md, "Queuing it clears the
+    /// queue"). So an Overwhelm's caster, whose impact applies EFFECT_TYPE_OVERWHELMING to itself, ends its UseAbility
+    /// COMMAND_FAILED_COMMAND_CLEARED, as vanilla's does.
+    fn execute_effect(&mut self, target: u32, e: &EffectData) {
+        let priority = animation_priority(self.data, e);
+        if priority <= 0 {
+            return;
+        }
+        let Some(o) = self.world.get(target) else { return };
+        if o.kind != ObjectType::Creature {
+            return;
+        }
+        let outranks = e.duration_type == DURATION_INSTANT
+            && top_animation_effect(self.data, o).is_some_and(|top| priority >= animation_priority(self.data, top));
+        if has_execute_effect(o) && !outranks {
+            return;
+        }
+        queue_execute_effect(self.world, self.data, target, e);
     }
 
     fn animate_effect(&mut self, target: u32, e: &mut EffectData) -> bool {
@@ -689,12 +811,9 @@ impl Functions<'_> {
         // queued is dropped with no COMMAND_COMPLETE, and the command under way ends as cleared,
         // its COMMAND_COMPLETE queued with COMMAND_FAILED_COMMAND_CLEARED (-2). The dead do
         // nothing more until the scripts resurrect them.
-        let cut_short = if o.kind == ObjectType::Creature {
-            o.commands.clear();
-            o.current.take()
-        } else {
-            None
-        };
+        // (The death command is ExecuteEffect, queued by the slot 0x1C `hold_effect` calls after this, as the handler's last
+        // call at 0x007A13EC; its add behaviour's ClearAllCommands(1, 0) does the clearing, static commands kept. A creature
+        // already in ExecuteEffect queues none and keeps its queue: its 32 shows the death, the top effect at 999.)
         // A ghost too: the type-7 apply (0x007A12E0) has no ghost test, so its death command is queued as anyone's;
         // sub-action 51 (0x007AAC10, read whole) makes no ability query and raises DEATH once its step's time is out.
         // Its scripts send DEATH themselves (effect_death_h, ABILITY_TRAIT_GHOST), and creature_core's DEATH for a
@@ -705,12 +824,6 @@ impl Functions<'_> {
         // loses the entry on deactivation (objects.rs). A ghost in the active party is not deactivated (CCCreature
         // 0x006B5D90 only clears +0x421), so it gets both DEATHs, the script's and the engine's.
         let creature = o.kind == ObjectType::Creature;
-        if let Some(done) = cut_short {
-            if let Some(o) = self.world.get_mut(target) {
-                o.previous = Some(done.clone());
-            }
-            self.world.command_ended(target, &done, crate::commands::CLEARED, false);
-        }
         if creature && !self.world.dying.iter().any(|d| d.0 == target) {
             self.world.dying.push((target, killer, now));
         }
@@ -2266,6 +2379,230 @@ mod tests {
         }
     }
 
+    /// effects.gda's EFFECT_TYPE_OVERWHELMING (1043: Priority 10, Animation 2019 `talent_overwhelm`, a one-shot of 3.567 s in
+    /// the shadow werewolf's tree, `c_shka.tal_ovlm_en_w`) beside the knockdown's and the stun's rows.
+    struct OverwhelmRows;
+
+    const OVERWHELMING: i32 = 1043;
+
+    impl crate::game::Data for OverwhelmRows {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            match (table, column, row) {
+                (136, "Priority", OVERWHELMING) => Some(10),
+                (136, "Animation", OVERWHELMING) => Some(2019),
+                (104, "Type", 2019) => Some(4096),
+                _ => KnockdownRows.m2da_int(table, column, row, ""),
+            }
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn animation_length(&self, appearance: i32, gender: i32, row: i32) -> Option<f32> {
+            if row == 2019 {
+                return Some(3.567);
+            }
+            KnockdownRows.animation_length(appearance, gender, row)
+        }
+    }
+
+    #[test]
+    fn an_effect_with_an_animation_priority_queues_execute_effect_and_clears_the_use() {
+        // monster_talent_overwhelm's first impact applies EFFECT_TYPE_OVERWHELMING to the caster, TEMPORARY for 2.0 s: the
+        // apply lengthens it by its clip (AnimationLength 0x00A5F7A0, one clip, at 0x007A1244-0x007A1255, skipped when
+        // 0x00A5E940 holds: 2.0 + 3.567 s), then its slot 0x1C (0x006977C0) queues ExecuteEffect
+        // (0x00695F20) at the front, static, by commands.gda's add behaviour 2, so the use under way ends
+        // COMMAND_FAILED_COMMAND_CLEARED and what was queued is dropped, as vanilla's casters' do (the werewolf lair, #213).
+        let mut world = World::default();
+        let caster = creature(&mut world, "keeper");
+        let rows = OverwhelmRows;
+        let o = world.get_mut(caster).unwrap();
+        o.current = Some(crate::commands::CommandData {
+            kind: crate::commands::USE_ABILITY,
+            ints: vec![90129],
+            ..Default::default()
+        });
+        o.commands.push_back(crate::commands::CommandData {
+            kind: crate::commands::WAIT,
+            ..Default::default()
+        });
+        apply_with_data(
+            &mut world,
+            caster,
+            caster,
+            OVERWHELMING,
+            DURATION_TEMPORARY,
+            2.0,
+            Some(&rows),
+        );
+        let o = world.get(caster).unwrap();
+        assert!(o.current.is_none());
+        assert_eq!(o.commands.len(), 1);
+        let execute = &o.commands[0];
+        assert_eq!(execute.kind, EXECUTE_EFFECT);
+        assert!(execute.is_static);
+        // Not an INSTANT effect: the command carries nothing (0x00695F71).
+        assert!(execute.ints.is_empty() && execute.objects.is_empty());
+        assert_eq!(o.previous.as_ref().map(|c| c.kind), Some(crate::commands::USE_ABILITY));
+        assert!(o.effects[0].ends.is_some_and(|t| (t - world.now - 5.567).abs() < 1e-5));
+        let (_, q) = world.next_due_to().unwrap();
+        assert_eq!(q.event.kind, crate::commands::COMMAND_COMPLETE);
+        assert_eq!(
+            q.event.ints,
+            [crate::commands::USE_ABILITY, crate::commands::CLEARED, 90129]
+        );
+        // A second effect with a priority, not INSTANT, while ExecuteEffect waits queues no other (0x0073C650(0x20)).
+        apply_with_data(&mut world, caster, caster, 1027, DURATION_TEMPORARY, 2.0, Some(&rows));
+        let o = world.get(caster).unwrap();
+        assert_eq!(o.commands.iter().filter(|c| c.kind == EXECUTE_EFFECT).count(), 1);
+        // Taken as current, the 32 is static: a hard clear (a command queued in front with add behaviour 2) leaves it (ClearCurrentCommand 0x0073C730).
+        world.start_next(caster);
+        let wait = crate::commands::CommandData {
+            kind: crate::commands::WAIT,
+            ..Default::default()
+        };
+        crate::commands::queue_command_front(&mut world, caster, wait, 2);
+        assert_eq!(
+            world.get(caster).unwrap().current.as_ref().map(|c| c.kind),
+            Some(EXECUTE_EFFECT)
+        );
+    }
+
+    #[test]
+    fn an_instant_effect_that_ranks_with_the_top_queues_another_with_its_data() {
+        // 0x006977E1-0x006977FA: a creature already in ExecuteEffect gets another for an INSTANT effect whose priority is not
+        // below its top effect's, with the effect's animation, priority and creator (0x00695F7F-0x00695FA9). The apply makes
+        // an INSTANT effect with a clip TEMPORARY first (0x007A1202), so the INSTANT branch is tested on the queuer itself.
+        let mut world = World::default();
+        let target = creature(&mut world, "keeper");
+        let rows = OverwhelmRows;
+        apply_with_data(&mut world, target, target, 1027, DURATION_TEMPORARY, 4.0, Some(&rows));
+        world.start_next(target);
+        let mut f = Functions::new(&mut world);
+        f.data = Some(&rows);
+        let mut knock = f.new_effect(1014, 77);
+        knock.duration_type = DURATION_INSTANT;
+        f.execute_effect(target, &knock);
+        let o = world.get(target).unwrap();
+        assert_eq!(o.current.as_ref().map(|c| c.kind), Some(EXECUTE_EFFECT));
+        assert_eq!(o.commands.len(), 1);
+        assert_eq!(o.commands[0].ints, [0, 148, 981]);
+        assert_eq!(o.commands[0].objects, [OBJECT_INVALID, 77]);
+    }
+
+    #[test]
+    fn a_creature_in_execute_effect_keeps_its_queue_as_it_dies() {
+        // The death handler's slot 0x1C (0x007A13EC) finds a 32 already and the death not INSTANT: nothing is queued and so
+        // nothing cleared; the 32 under way shows the death (999 tops).
+        let mut world = World::default();
+        let killer = creature(&mut world, "");
+        let victim = creature(&mut world, "keeper");
+        let rows = OverwhelmRows;
+        apply_with_data(&mut world, victim, victim, 1027, DURATION_TEMPORARY, 4.0, Some(&rows));
+        world.start_next(victim);
+        world.add_command(
+            victim,
+            crate::commands::CommandData {
+                kind: crate::commands::WAIT,
+                ..Default::default()
+            },
+        );
+        apply_with_data(&mut world, killer, victim, TYPE_DEATH, 3, 0.0, Some(&rows));
+        let o = world.get(victim).unwrap();
+        assert!(world.is_dead(victim));
+        assert_eq!(o.current.as_ref().map(|c| c.kind), Some(EXECUTE_EFFECT));
+        assert_eq!(o.commands.len(), 1);
+        assert_eq!(o.commands[0].kind, crate::commands::WAIT);
+    }
+
+    #[test]
+    fn effects_without_an_animation_priority_queue_nothing() {
+        let mut world = World::default();
+        let target = creature(&mut world, "keeper");
+        let rows = OverwhelmRows;
+        world.get_mut(target).unwrap().current = Some(crate::commands::CommandData {
+            kind: crate::commands::WAIT,
+            ..Default::default()
+        });
+        // A damage effect: no row, no priority.
+        apply_with_data(
+            &mut world,
+            target,
+            target,
+            TYPE_DAMAGE,
+            DURATION_TEMPORARY,
+            3.0,
+            Some(&rows),
+        );
+        let o = world.get(target).unwrap();
+        assert_eq!(o.current.as_ref().map(|c| c.kind), Some(crate::commands::WAIT));
+        assert!(o.commands.is_empty());
+        // A placeable queues none (only a creature is taken to have the list at +0xE8) [I].
+        let p = world.add(ObjectType::Placeable, "p", "p", world.module(), [0.0; 3]);
+        world.get_mut(p).unwrap().script = "keeper".into();
+        apply_with_data(&mut world, p, p, OVERWHELMING, DURATION_TEMPORARY, 2.0, Some(&rows));
+        assert!(world.get(p).unwrap().commands.is_empty());
+    }
+
+    #[test]
+    fn an_update_queues_execute_effect_again_while_the_effect_stands() {
+        // CCCreature::Update (0x006BE6FF-0x006BE720): a 32 ended under a standing effect comes back; none while one is current
+        // or queued, nor with no effect to show.
+        let mut world = World::default();
+        let c = creature(&mut world, "keeper");
+        let rows = OverwhelmRows;
+        assert!(!update_execute_effect(&mut world, Some(&rows), c));
+        apply_with_data(&mut world, c, c, 1027, DURATION_TEMPORARY, 4.0, Some(&rows));
+        assert!(!update_execute_effect(&mut world, Some(&rows), c));
+        world.start_next(c);
+        world.get_mut(c).unwrap().current = None;
+        world.add_command(
+            c,
+            crate::commands::CommandData {
+                kind: crate::commands::WAIT,
+                ..Default::default()
+            },
+        );
+        assert!(update_execute_effect(&mut world, Some(&rows), c));
+        let o = world.get(c).unwrap();
+        assert_eq!(o.commands.len(), 1, "the Wait dropped by the add behaviour's clear");
+        assert!(o.commands[0].kind == EXECUTE_EFFECT && o.commands[0].is_static);
+        assert!(!update_execute_effect(&mut world, Some(&rows), c));
+    }
+
+    #[test]
+    fn animation_priority_as_0x00a65380_answers() {
+        let rows = OverwhelmRows;
+        let of = |kind: i32, duration_type: i32, animation: i32| EffectData {
+            kind,
+            duration_type,
+            animation,
+            ..EffectData::default()
+        };
+        assert_eq!(
+            animation_priority(Some(&rows), &of(OVERWHELMING, DURATION_TEMPORARY, 2019)),
+            10
+        );
+        assert_eq!(animation_priority(Some(&rows), &of(1014, DURATION_TEMPORARY, 148)), 981);
+        // Type 12 and up with no animation: 0, whatever the row's priority.
+        assert_eq!(animation_priority(Some(&rows), &of(1014, DURATION_TEMPORARY, 0)), 0);
+        // The death's duration type: 999; the paralysis's handler: 998; another native type: 0.
+        assert_eq!(
+            animation_priority(Some(&rows), &of(TYPE_DEATH, DURATION_DEATH, 250)),
+            999
+        );
+        assert_eq!(
+            animation_priority(Some(&rows), &of(TYPE_PARALYZE, DURATION_TEMPORARY, 0)),
+            998
+        );
+        assert_eq!(
+            animation_priority(Some(&rows), &of(TYPE_VISUAL_EFFECT, DURATION_TEMPORARY, 0)),
+            0
+        );
+    }
+
     #[test]
     fn an_instant_effect_with_an_animation_becomes_temporary_for_the_clip() {
         // The bear's slam applies EffectKnockdown INSTANT (0x007A0E30, DAOLib COMBAT.md "An instant effect with an animation
@@ -2489,7 +2826,12 @@ mod tests {
         let log = apply(&mut world, killer, victim, TYPE_DEATH, 3, 0.0);
         assert_eq!(log, ["33", "7", "42", "1", "0"]);
         let o = world.get(victim).unwrap();
-        assert!(world.is_dead(victim) && o.current.is_none() && o.commands.is_empty());
+        // The death command is ExecuteEffect, queued in front, static (0x007A13EC -> 0x006977C0 -> 0x00695F20), its add
+        // behaviour clearing the rest; a death (duration type 6) carries no data (0x00695F71 fills it for INSTANT only).
+        assert!(world.is_dead(victim) && o.current.is_none());
+        assert_eq!(o.commands.len(), 1);
+        let death = &o.commands[0];
+        assert!(death.kind == EXECUTE_EFFECT && death.is_static && death.ints.is_empty() && death.objects.is_empty());
         assert_eq!(o.state.get("immortal"), Some(&0));
         assert_eq!(
             crate::combat::property(o, crate::combat::HEALTH, crate::combat::CURRENT),

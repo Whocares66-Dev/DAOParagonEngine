@@ -38,6 +38,11 @@ pub const SHEATHING: i32 = 39;
 pub const SWITCH_WEAPON_SETS: i32 = 40;
 pub const TURN: i32 = 41;
 pub const FLY: i32 = 42;
+/// commands.gda's `ExecuteEffect` (32): the engine's own command that shows a creature's top effect, queued by the effects'
+/// `CCObject::QueueEffectAnimation` (0x006977C0) through `CCObject::QueueExecuteEffect` (0x00695F20): at the front, static.
+/// Its start (0x00742B70) adds sub-action 51 (`CSSubActionHandler::ExecuteEffect` 0x007AAC10) for a creature alone; its end is
+/// `Commands::ExecuteEffectEnd` (0x00747250). The host carries the sub-action out (paragon's `effect_poses`).
+pub const EXECUTE_EFFECT: i32 = 32;
 /// script.ldf's COMMAND_TYPE_EQUIP_ITEM and UNEQUIP_ITEM.
 pub const EQUIP_ITEM: i32 = 29;
 pub const UNEQUIP_ITEM: i32 = 30;
@@ -131,7 +136,7 @@ pub struct CommandData {
 /// `StartNextCommand` 0x0073C7D0 ignores the start's answer, and `StepCommands` 0x0073D320 ends a
 /// command with no sub-actions as a success): CommandEquipItem and CommandUnequipItem always (their
 /// start, 0x007421D0, is `mov eax,1`); a move to an object that is not there (0x00746F00); and a
-/// move through places, a fly, a sheathing or a weapon switch by anything not a creature; a move to a
+/// move through places, a fly, a sheathing, a weapon switch or an ExecuteEffect by anything not a creature; a move to a
 /// location by anything not a creature (its start 0x00745630 adds sub-actions only through the
 /// object's creature cast, lib-agent-2's reading: its bDeactivateAtEnd never read).
 fn starts_empty(world: &World, object: u32, c: &CommandData) -> bool {
@@ -141,7 +146,8 @@ fn starts_empty(world: &World, object: u32, c: &CommandData) -> bool {
     match c.kind {
         EQUIP_ITEM | UNEQUIP_ITEM => true,
         MOVE_TO_OBJECT => !creature || c.objects.first().is_none_or(|&t| world.get(t).is_none()),
-        MOVE_TO_LOCATION | MOVE_TO_POINTS | FLY | SHEATHING | SWITCH_WEAPON_SETS => !creature,
+        // ExecuteEffect's start (0x00742B70) adds sub-action 51 only through the object's creature cast (its slot 0x10).
+        MOVE_TO_LOCATION | MOVE_TO_POINTS | FLY | SHEATHING | SWITCH_WEAPON_SETS | EXECUTE_EFFECT => !creature,
         _ => false,
     }
 }

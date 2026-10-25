@@ -951,12 +951,8 @@ fn deathblow(
         // template's items, level.rs give_template_items and objects.rs create_object) is taken as wielding a blade in the
         // style its model was built in, where the engine would find no row for an empty hand.
         let look = creatures.iter().find(|c| c.0.0 == target).map(|c| c.7.appearance);
-        // The guard 0x0073C5F0 (0x00745F54): a target already in ExecuteEffect (command 32) gets the plain death. Paragon's
-        // ExecuteEffect of a living creature is the pose of the effect it stands under (`effect_poses`, sub-action 51).
-        let executing = creatures
-            .iter()
-            .find(|c| c.0.0 == target)
-            .is_some_and(|c| c.1.pose.is_some());
+        // The guard 0x0073C5F0 (0x00745F54): a target already in ExecuteEffect (command 32) gets the plain death.
+        let executing = executing_effect(&world.0, target);
         let standin = world
             .0
             .get(attacker)
@@ -1176,8 +1172,6 @@ fn raise_pose_impacts(world: &mut paragon_script::World, object: u32, pose: &mut
     }
 }
 
-/// effects.gda (table 136): `Animation` and `Priority` by effect type, copied onto the effect when it is made (`0x00A650C0`).
-const TABLE_EFFECTS: i32 = 136;
 /// The native paralysis (EFFECT_TYPE_PARALYZE 8): priority 998 from its handler (`0x007A05B0`), no clip, the animation paused.
 const EFFECT_PARALYZE: i32 = 8;
 /// EFFECT_TYPE_KNOCKDOWN (effects.gda 1014, Animation 148).
@@ -1192,7 +1186,6 @@ fn start_blend(kind: i32) -> Duration {
         BLEND
     }
 }
-const PARALYZE_PRIORITY: i32 = 998;
 /// The effect types that are deaths (EFFECT_TYPE_DEATH, FEIGN_DEATH, SIMULATE_DEATH): `die` shows those.
 const DEATH_EFFECTS: [i32; 3] = [7, 1041, 1045];
 /// anim_base's pause.
@@ -1213,19 +1206,13 @@ fn top_effect(
         .filter(|e| !e.invalid && !DEATH_EFFECTS.contains(&e.kind))
         .filter_map(|e| {
             let partner = e.objects.get(1).copied().unwrap_or(paragon_script::OBJECT_INVALID);
-            if e.kind == EFFECT_PARALYZE {
-                return Some((PARALYZE_PRIORITY, e.kind, 0, e.ability, partner));
-            }
-            if e.kind < 12 {
+            // The same rank the queuing compares by (`CGameEffect::GetAnimationPriority` 0x00A65380).
+            let priority = paragon_script::animation_priority(Some(data), e);
+            if priority <= 0 {
                 return None;
             }
-            let animation = if e.animation != 0 {
-                e.animation
-            } else {
-                data.m2da_int(TABLE_EFFECTS, "Animation", e.kind, "").unwrap_or(0)
-            };
-            let priority = data.m2da_int(TABLE_EFFECTS, "Priority", e.kind, "").unwrap_or(0);
-            (animation != 0 && priority > 0).then_some((priority, e.kind, animation, e.ability, partner))
+            let animation = if e.kind == EFFECT_PARALYZE { 0 } else { e.animation };
+            Some((priority, e.kind, animation, e.ability, partner))
         })
         .max_by_key(|(priority, ..)| *priority)
         .map(|(_, kind, animation, ability, partner)| (kind, animation, ability, partner))
@@ -1254,6 +1241,7 @@ fn effect_poses(
         &crate::level::ClipRest,
         &crate::level::ClipTree,
     )>,
+    mut trace_lines: ResMut<ScriptTrace>,
 ) {
     use paragon_script::Data;
     let now = creature_clock(&world);
@@ -1264,11 +1252,26 @@ fn effect_poses(
         .collect();
     let looping = |row: i32| data.m2da_int(TABLE_ANIMATIONS, "Type", row, "").unwrap_or(0) & 1 != 0;
     let transition = |row: i32| data.m2da_int(TABLE_ANIMATIONS, "TransitionTo", row, "").unwrap_or(0);
+    let mut bodied = std::collections::HashSet::new();
     for (object, mut performer, mut player, mut transitions, mut walker, graph, rest, tree) in &mut creatures {
-        if performer.pose.is_none() && !asked.contains(&object.0) {
+        bodied.insert(object.0);
+        // The update's own 32 for a standing effect, and a 32 in front begun (`start_execute_effect`).
+        start_execute_effect(&mut world.0, object.0, &data);
+        let executing = executing_effect(&world.0, object.0);
+        if performer.pose.is_none() && !asked.contains(&object.0) && !executing {
             continue;
         }
         if world.0.creature_dead(object.0) {
+            if performer.pose.take().is_some_and(|p| p.kind == EFFECT_PARALYZE) {
+                player.resume_all();
+            }
+            continue;
+        }
+        // The pose is the 32's sub-action: with no 32 under way (an effect over a static command of another kind, or the
+        // 32 ended under it: SetActive(FALSE)'s ClearAllCommands(1, 1)) nothing shows the effect. The 32's end
+        // (`Commands::ExecuteEffectEnd` 0x00747250) resumes a paralysed creature's animation; the update queues a new 32
+        // while the effect stands, whose first tick takes the effect as new and shows it again.
+        if !executing {
             if performer.pose.take().is_some_and(|p| p.kind == EFFECT_PARALYZE) {
                 player.resume_all();
             }
@@ -1393,11 +1396,9 @@ fn effect_poses(
             // The effect is gone: the paralysis resumes; a clip's TransitionTo, once more past a loop, plays out.
             (None, Some((kind, row, _, None))) => {
                 if kind == EFFECT_PARALYZE {
+                    // Slot 0x4C(0), the animation resumed (0x007AB62D); the 32 ends on the next tick (`end_execute_effect`).
                     player.resume_all();
                     performer.pose = None;
-                    // The 32 ends: `Commands::EndShared` 0x00746900 resets the cast record (`CastRecord::Reset`
-                    // 0x00695420).
-                    paragon_script::reset_cast_record(&mut world.0, object.0);
                     continue;
                 }
                 let mut end = transition(row);
@@ -1440,7 +1441,6 @@ fn effect_poses(
                     let pause = performer.pause;
                     transitions.play(&mut player, pause, fade).repeat();
                     performer.pose = None;
-                    paragon_script::reset_cast_record(&mut world.0, object.0);
                 }
             }
             (None, Some((_, _, _, Some(done)))) => {
@@ -1448,7 +1448,6 @@ fn effect_poses(
                     let pause = performer.pause;
                     transitions.play(&mut player, pause, TRANSITION_BLEND).repeat();
                     performer.pose = None;
-                    paragon_script::reset_cast_record(&mut world.0, object.0);
                 }
             }
             (None, None) => {}
@@ -1457,7 +1456,73 @@ fn effect_poses(
         if let Some(pose) = performer.pose.as_mut() {
             raise_pose_impacts(&mut world.0, object.0, pose, now);
         }
+        // Sub-action 51 answers 1 with no effect left to show and its end clip played (0x007AB5D8-0x007AB7F0: no type
+        // shown, or 0x007A5E80's step out, or a loop's end crossfaded at once); the command, with no sub-action left, ends
+        // in success (StepCommands; here in the same frame, one sooner).
+        if performer.pose.is_none() && !shows_an_effect(&world.0, object.0, &data) {
+            end_execute_effect(&mut world.0, object.0, now, &mut trace_lines);
+        }
     }
+    // A creature with no body to pose shows nothing: its 32 ends once no effect is left to show.
+    let bodiless: Vec<u32> = world
+        .0
+        .ids()
+        .into_iter()
+        .filter(|&o| !bodied.contains(&o) && !world.0.creature_dead(o))
+        .collect();
+    for o in bodiless {
+        start_execute_effect(&mut world.0, o, &data);
+        if executing_effect(&world.0, o) && !shows_an_effect(&world.0, o, &data) {
+            end_execute_effect(&mut world.0, o, now, &mut trace_lines);
+        }
+    }
+}
+
+/// Whether sub-action 51 still has an effect to show (0x004621C0's top, compared at 0x007AACB7): any valid effect with an
+/// animation priority above 0, the deaths too, which `die` draws rather than the pose (a feign death holds its 32).
+fn shows_an_effect(world: &paragon_script::World, object: u32, data: &dyn paragon_script::Data) -> bool {
+    world
+        .get(object)
+        .is_some_and(|o| paragon_script::top_animation_effect(Some(data), o).is_some())
+}
+
+/// Whether the creature's command under way is ExecuteEffect (32).
+fn executing_effect(world: &paragon_script::World, object: u32) -> bool {
+    world
+        .get(object)
+        .and_then(|o| o.current.as_ref())
+        .is_some_and(|c| c.kind == paragon_script::EXECUTE_EFFECT)
+}
+
+/// A creature's update and step for its 32: `CCCreature::Update` (0x006BE6FF-0x006BE720) queues one for a standing top
+/// effect where it has none (`paragon_script::update_execute_effect`; not for a creature whose update is held, a
+/// conversation's or a cut's, nor an inactive one, whose update is taken not to run [I]); then a 32 first in a queue with
+/// nothing under way is begun, as `CCObject::StepCommands` (0x0073D320) begins the next command, where `carry_out` has not
+/// (a creature it passed by this frame).
+fn start_execute_effect(world: &mut paragon_script::World, object: u32, data: &dyn paragon_script::Data) {
+    let updated = world.get(object).is_some_and(|o| o.active) && !world.update_held(object);
+    if updated {
+        paragon_script::update_execute_effect(world, Some(data), object);
+    }
+    let next = world
+        .get(object)
+        .filter(|o| o.current.is_none())
+        .and_then(|o| o.commands.front())
+        .is_some_and(|c| c.kind == paragon_script::EXECUTE_EFFECT);
+    if next {
+        world.start_next(object);
+    }
+}
+
+/// The 32 under way ends in success (`Commands::ExecuteEffectEnd` 0x00747250, then `Commands::EndShared` 0x00746900: its
+/// COMMAND_COMPLETE and the cast record's reset, 0x00695420).
+fn end_execute_effect(world: &mut paragon_script::World, object: u32, now: f32, trace: &mut ScriptTrace) {
+    if !executing_effect(world, object) {
+        return;
+    }
+    world.complete(object, SUCCESSFUL);
+    paragon_script::reset_cast_record(world, object);
+    trace.push(format!("{now:.2} s: object {object} completes command 32"));
 }
 
 /// A creature made active with an animation (SetObjectActive's nAnimation: the wisps' 1, the rage demon's 648 by
@@ -3556,6 +3621,11 @@ pub(crate) fn carry_out(
                 object.0, command.kind, command.ints, command.floats
             );
         }
+        // ExecuteEffect (32): its start (0x00742B70) adds sub-action 51 (`CSSubActionHandler::ExecuteEffect` 0x007AAC10),
+        // which `effect_poses` carries out and ends.
+        if command.kind == paragon_script::EXECUTE_EFFECT {
+            continue;
+        }
         // S5: an attack, begun here and carried out each frame by `Attacking::carry_out`.
         if command.kind == ATTACK {
             // Still sheathed when the swing starts, it draws (sub-action 50: lib-agent-2), at once.
@@ -4551,7 +4621,8 @@ impl Attacking<'_> {
             self.world.0.melee.release(object, None);
             // An ability put in its place plays its own clips, perhaps already this frame (`use_abilities`): standing here
             // would put the pause over its cast (Wynne's Glyph of Paralysis ordered over her attack showed no Cast Area 247).
-            if current.is_some_and(|c| c.1 == USE_ABILITY) {
+            // So does an ExecuteEffect (its effect's pose, `effect_poses`).
+            if current.is_some_and(|c| c.1 == USE_ABILITY || c.1 == paragon_script::EXECUTE_EFFECT) {
                 body.walker.path.clear();
                 body.walker.next = 0;
             } else {
@@ -5566,8 +5637,9 @@ impl Abilities<'_> {
             .and_then(|o| o.current.as_ref())
             .map(|c| (c.id, c.kind));
         if current.map(|c| c.0) != Some(state.command) {
-            // An attack put in its place plays its own walk or swing, perhaps already this frame (`carry_out`).
-            if current.is_some_and(|c| c.1 == ATTACK) {
+            // An attack put in its place plays its own walk or swing, perhaps already this frame (`carry_out`); an
+            // ExecuteEffect, the use's own impact having queued it (Overwhelm's grab on its caster), its effect's pose.
+            if current.is_some_and(|c| c.1 == ATTACK || c.1 == paragon_script::EXECUTE_EFFECT) {
                 body.walker.path.clear();
                 body.walker.next = 0;
             } else {
@@ -7447,6 +7519,100 @@ mod acting_places {
         assert_eq!(
             app.world().get::<Transform>(drawn).unwrap().translation,
             Vec3::new(5.0, 6.0, 7.0)
+        );
+    }
+}
+
+#[cfg(test)]
+mod execute_effect_tests {
+    use super::*;
+    use paragon_script::{CommandData, EXECUTE_EFFECT, EffectData, ObjectType};
+
+    /// effects.gda's stun (1027: Priority 1, its loop 271) and feign death (1041: Priority 997).
+    struct Rows;
+
+    impl paragon_script::Data for Rows {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            match (table, column, row) {
+                (136, "Priority", 1027) => Some(1),
+                (136, "Priority", 1041) => Some(997),
+                _ => None,
+            }
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    fn effect(id: i32, kind: i32, animation: i32) -> EffectData {
+        EffectData {
+            id,
+            kind,
+            animation,
+            duration_type: paragon_script::DURATION_TEMPORARY,
+            ..EffectData::default()
+        }
+    }
+
+    /// Sub-action 51 (0x007AAC10) holds its 32 while the creature has an effect to show, and answers 1 once none is left:
+    /// the 32 then ends in success (StepCommands 0x0073D320), its COMMAND_COMPLETE (int 0 32, int 1 1) queued and the cast
+    /// record reset (Commands::EndShared 0x00746900). A feign death holds it too, though `die` draws it.
+    #[test]
+    fn execute_effect_ends_when_no_effect_is_left_to_show() {
+        let mut world = paragon_script::World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let c = world.add(ObjectType::Creature, "c", "", area, [0.0; 3]);
+        world.add_command(
+            c,
+            CommandData {
+                kind: EXECUTE_EFFECT,
+                is_static: true,
+                ..CommandData::default()
+            },
+        );
+        world.get_mut(c).unwrap().effects.push(effect(1, 1027, 271));
+        start_execute_effect(&mut world, c, &Rows);
+        assert!(executing_effect(&world, c));
+        assert!(shows_an_effect(&world, c, &Rows));
+        let mut trace = ScriptTrace::default();
+        // Ended under its standing effect, the 32 comes back on the next update (CCCreature::Update 0x006BE6FF).
+        world.complete(c, paragon_script::CLEARED);
+        start_execute_effect(&mut world, c, &Rows);
+        assert!(executing_effect(&world, c));
+        while world.next_due_to().is_some() {}
+        world.get_mut(c).unwrap().effects.clear();
+        world.get_mut(c).unwrap().effects.push(effect(2, 1041, 250));
+        assert!(shows_an_effect(&world, c, &Rows), "a feign death holds the 32");
+        world.get_mut(c).unwrap().effects.clear();
+        assert!(!shows_an_effect(&world, c, &Rows));
+        end_execute_effect(&mut world, c, 1.0, &mut trace);
+        let o = world.get(c).unwrap();
+        assert!(o.current.is_none());
+        assert_eq!(o.previous.as_ref().map(|p| p.kind), Some(EXECUTE_EFFECT));
+        let (_, q) = world.next_due_to().unwrap();
+        assert_eq!(q.event.kind, paragon_script::COMMAND_COMPLETE);
+        assert_eq!(q.event.ints[..2], [EXECUTE_EFFECT, SUCCESSFUL]);
+        // Only a 32 under way is ended.
+        world.add_command(
+            c,
+            CommandData {
+                kind: paragon_script::WAIT,
+                ..CommandData::default()
+            },
+        );
+        start_execute_effect(&mut world, c, &Rows);
+        assert!(
+            world.get(c).unwrap().current.is_none(),
+            "a Wait first is not the 32's to begin"
+        );
+        world.start_next(c);
+        end_execute_effect(&mut world, c, 2.0, &mut trace);
+        assert_eq!(
+            world.get(c).unwrap().current.as_ref().map(|p| p.kind),
+            Some(paragon_script::WAIT)
         );
     }
 }
