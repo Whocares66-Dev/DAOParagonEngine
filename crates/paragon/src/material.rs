@@ -102,12 +102,14 @@ fn face_heads(
 /// "Default_SpecularMask"), for a material object that leaves a slot empty.
 #[derive(Resource, Clone)]
 pub struct DefaultTextures {
-    /// Alpha 0: what this port has bound for the .mats' Default_Black so far (default_blackzero.dds is the install's
-    /// zero-alpha one); see `black_opaque`.
+    /// default_black.dds as the install has it (core textures.erf, 4x4 B8G8R8A8, read 2026-10-24): every texel
+    /// (0, 0, 0, 255). What every .mat's Default_Black (any case) is: the tint, emissive, heraldry, emotion, tattoo
+    /// and decal masks, the lightmap of Static.mat. Not zero alpha (#257).
     pub black: Handle<Image>,
-    /// default_black.dds as the install has it (core textures.erf, 4x4 B8G8R8A8): black with alpha 255. Cloth.mat's
-    /// heraldry default (Default_Black).
-    pub black_opaque: Handle<Image>,
+    /// default_blackzero.dds (every texel 0, alpha 0): named by no .mat of the install's materials.erf.
+    pub black_zero: Handle<Image>,
+    /// Default_Gray50 (default_gray50.dds, 24-bit, every texel 128): Static.mat's relief map.
+    pub gray50: Handle<Image>,
     /// Default_White (the distortion modifiers' default): every texel (255, 255, 255, 255).
     pub white: Handle<Image>,
     pub flat_normal: Handle<Image>,
@@ -118,9 +120,28 @@ pub struct DefaultTextures {
     pub specular_mask: Handle<Image>,
     /// A cube of black, for an object with no probe's cube: no reflection.
     pub black_cube: Handle<Image>,
-    /// Default_Missing, flat grey 0x80 (DAOLib dev/CHARACTERS.md "A model's level of detail", 9dfe1ce): HairAlpha.mat's
-    /// default for a hair .mao that names no packed texture or tint noise, as uh_har_h01a_l3 does.
+    /// Default_Missing, default_missing.dds as the install has it (32x32, read 2026-10-24): flat grey, texels
+    /// (128, 128, 128, 255) (DAOLib dev/CHARACTERS.md "A model's level of detail", 9dfe1ce): the default of every
+    /// .mat's diffuse, HairAlpha.mat's packed texture and tint noise (as uh_har_h01a_l3 names none), the terrain's
+    /// palette, the vistas' lightmap.
     pub missing: Handle<Image>,
+}
+
+impl DefaultTextures {
+    /// The texture a .mat parameter's default names (`Default_Black`, any case), where it is one of the install's
+    /// default_*.dds this resource holds.
+    pub fn named(&self, name: &str) -> Option<&Handle<Image>> {
+        Some(match name.trim().to_ascii_lowercase().as_str() {
+            "default_black" => &self.black,
+            "default_blackzero" => &self.black_zero,
+            "default_white" => &self.white,
+            "default_missing" => &self.missing,
+            "default_flatnm" => &self.flat_normal,
+            "default_specularmask" => &self.specular_mask,
+            "default_gray50" => &self.gray50,
+            _ => return None,
+        })
+    }
 }
 
 fn make_defaults(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
@@ -155,12 +176,14 @@ fn make_defaults(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
     };
     commands.insert_resource(DefaultTextures {
         black_cube,
-        black: one([0, 0, 0, 0]),
-        black_opaque: one([0, 0, 0, 255]),
+        black: one([0, 0, 0, 255]),
+        black_zero: one([0, 0, 0, 0]),
+        gray50: one([128, 128, 128, 255]),
         white: one([255, 255, 255, 255]),
-        missing: one([128, 128, 128, 128]),
-        // x in alpha and y in green at the middle: the normal straight out.
-        flat_normal: one([128, 128, 128, 128]),
+        missing: one([128, 128, 128, 255]),
+        // default_flatnm.dds, DXT5 (one block, read 2026-10-24): alpha 127 (x), the colour block's 2/3 point (126, 127,
+        // 126) (y in green): the normal straight out.
+        flat_normal: one([126, 127, 126, 127]),
         specular_mask: one([0, 0, 0, 12]),
     });
 }

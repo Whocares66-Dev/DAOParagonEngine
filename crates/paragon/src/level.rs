@@ -248,6 +248,12 @@ impl MaterialObject {
         self.textures.get(slot).map(String::as_str)
     }
 
+    /// The texture its pass's own default names for a slot the object leaves empty (`Default_Black`, ...), where the
+    /// install has it among the default textures (#257).
+    fn default_texture<'a>(&self, slot: &str, defaults: &'a DefaultTextures) -> Option<&'a Handle<Image>> {
+        self.parameters.get(slot).and_then(|name| defaults.named(name))
+    }
+
     /// Whether the character shader draws it blended by the diffuse's alpha: a Ch1Alph or Ch2Alph pixel shader, or
     /// Cloth1.psh under DAMshNorm2S.sta (Cloth.mat's Blend semantic; its Default's DAMshOpqe2S.sta is opaque).
     fn character_blends(&self) -> bool {
@@ -925,14 +931,14 @@ impl Loader<'_> {
             object
                 .texture(slot)
                 .and_then(|name| self.image(name, false))
-                .unwrap_or_else(|| fallback.clone())
+                .unwrap_or_else(|| object.default_texture(slot, defaults).unwrap_or(fallback).clone())
         };
-        let decal = texture("mml_tdiffuse", &defaults.black);
+        let decal = texture("mml_tdiffuse", &defaults.missing);
         let normal_map = texture("mml_tnormalmap", &defaults.flat_normal);
         let specular_mask = texture("mml_tspecularmask", &defaults.specular_mask);
         let emissive_mask = texture("mml_temissivemask", &defaults.black);
-        // static.mat's default for smpReliefMap is Default_Gray50: the 128s of the flat normal.
-        let relief_map = texture("mml_treliefmap", &defaults.flat_normal);
+        // static.mat's default for smpReliefMap is Default_Gray50.
+        let relief_map = texture("mml_treliefmap", &defaults.gray50);
         let lightmap = if atlas.is_empty() {
             None
         } else {
@@ -1032,9 +1038,9 @@ impl Loader<'_> {
             object
                 .texture(slot)
                 .and_then(|name| self.image(name, false))
-                .unwrap_or_else(|| fallback.clone())
+                .unwrap_or_else(|| object.default_texture(slot, defaults).unwrap_or(fallback).clone())
         };
-        let decal = texture("mml_tdiffuse", &defaults.black);
+        let decal = texture("mml_tdiffuse", &defaults.missing);
         let tint_mask = texture("mml_ttintmask", &defaults.black);
         let normal_map = texture("mml_tnormalmap", &defaults.flat_normal);
         let specular_mask = texture("mml_tspecularmask", &defaults.specular_mask);
@@ -1048,8 +1054,8 @@ impl Loader<'_> {
         // the tint array as the object gives it, else the definition's default (the opacities 0, the colours 1).
         let mut noise = self.defaults.black.clone();
         if params.variant.x == f32::from(crate::material::CLOTH_VARIANT) {
-            // Cloth.mat's smpHeraldry default is Default_Black: default_black.dds, alpha 255.
-            noise = self.defaults.black_opaque.clone();
+            // Cloth.mat's smpHeraldry default is Default_Black.
+            noise = self.defaults.black.clone();
             if let Some(name) = object.texture("mml_theraldrymap")
                 && let Some(map) = self.image(name, false)
             {
@@ -1131,9 +1137,9 @@ impl Loader<'_> {
                 .map(|(_, t)| t.as_str())
                 .or_else(|| object.texture(slot))
                 .and_then(|name| self.image(name, false))
-                .unwrap_or_else(|| fallback.clone())
+                .unwrap_or_else(|| object.default_texture(slot, defaults).unwrap_or(fallback).clone())
         };
-        let decal = texture("mml_tdiffuse", &defaults.black);
+        let decal = texture("mml_tdiffuse", &defaults.missing);
         let (tint_mask, normal_map, cornea) = if lashes {
             (
                 defaults.black.clone(),
@@ -1532,9 +1538,10 @@ impl Loader<'_> {
             object
                 .texture(slot)
                 .and_then(|name| self.image(name, false))
-                .unwrap_or_else(|| fallback.clone())
+                .unwrap_or_else(|| object.default_texture(slot, defaults).unwrap_or(fallback).clone())
         };
-        let palette = texture("palette", &defaults.black);
+        // Terrain.mat's smpPalette is Default_Missing; its three masks name no default (inferred: black).
+        let palette = texture("palette", &defaults.missing);
         let normal_palette = texture("normal", &defaults.flat_normal);
         let mask_v = texture("maskv", &defaults.black);
         let mask_a = texture("maska", &defaults.black);
@@ -1544,7 +1551,8 @@ impl Loader<'_> {
         } else {
             self.image_or_none(&atlas, false)
         }
-        .unwrap_or_else(|| self.defaults.black.clone());
+        // Terrain.mat's HighLod smpLightmap default is Default_White.
+        .unwrap_or_else(|| self.defaults.white.clone());
         let parameter = |name: &str| object.parameters.get(name).map(String::as_str);
         let numbers = |name: &str| -> Vec<f32> {
             parameter(name)
@@ -1607,13 +1615,14 @@ impl Loader<'_> {
         if let Some(found) = self.cache.vistas.get(&cache_key) {
             return found.clone();
         }
-        let black = self.defaults.black.clone();
-        // Vista.mat's sampler for it is smpLowLodDiffuse, the parameter mml_tDiffuse (Default_Missing).
+        let missing = self.defaults.missing.clone();
+        // Vista.mat's sampler for it is smpLowLodDiffuse, the parameter mml_tDiffuse (Default_Missing), as its
+        // mml_tLightmap's default is.
         let diffuse = object
             .texture("mml_tdiffuse")
             .or_else(|| object.texture("lowlodmap"))
             .and_then(|name| self.image(name, false))
-            .unwrap_or_else(|| black.clone());
+            .unwrap_or_else(|| missing.clone());
         // Vista3.vsh passes the UV unchanged to both maps and reads no mml_vLightmapOffsetAndScale: the lightmap is the
         // object's own whole texture (mml_tLightmap, `lm<level>_v_0`, as lgt603d_v_0.mao names it, read 2026-10-23);
         // the part's atlas only where an object names none.
@@ -1624,7 +1633,7 @@ impl Loader<'_> {
         } else {
             self.image_or_none(&atlas, false)
         }
-        .unwrap_or(black);
+        .unwrap_or(missing);
         let parameter = |name: &str| object.parameters.get(name).map(String::as_str);
         let tint_add = parameter("mml_vtintaddvalue").and_then(vector).unwrap_or(Vec4::ZERO);
         let mut params = crate::material::DaoVistaParams {
@@ -1717,6 +1726,8 @@ impl Loader<'_> {
         let disc = object
             .texture("celestialbody")
             .and_then(|name| self.image(name, false))
+            // Sky.mat's CelestialBody default is DefaultMoon (defaultmoon.dds, textures.erf).
+            .or_else(|| self.image("defaultmoon", false))
             .unwrap_or_else(|| self.defaults.black.clone());
         let params = self.look.sky.unwrap_or_default();
         let handle = self.skies.add(crate::material::DaoSky { params, disc });
@@ -1876,11 +1887,12 @@ impl Loader<'_> {
         let decal = object
             .texture("mml_tdecal")
             .and_then(|name| self.image(name, false))
-            .unwrap_or_else(|| self.defaults.black.clone());
+            .unwrap_or_else(|| self.defaults.missing.clone());
+        // Water.mat's mml_tWaterMask default is Default_White.
         let water_mask = object
             .texture("mml_twatermask")
             .and_then(|name| self.image(name, false))
-            .unwrap_or_else(|| self.defaults.black.clone());
+            .unwrap_or_else(|| self.defaults.white.clone());
         let reflection = self.probe_cube(lighting);
         let handle = self.flows.add(crate::material::DaoFlowingWater {
             params,
@@ -1920,11 +1932,11 @@ impl Loader<'_> {
         let decal = object
             .texture("mml_tdiffuse")
             .and_then(|name| self.image(name, false))
-            .unwrap_or_else(|| self.defaults.black.clone());
+            .unwrap_or_else(|| self.defaults.missing.clone());
         let noise = object
             .texture("mml_tnoise")
             .and_then(|name| self.image(name, false))
-            .unwrap_or_else(|| self.defaults.black.clone());
+            .unwrap_or_else(|| self.defaults.missing.clone());
         let handle = self.lavas.add(crate::material::DaoLava { params, decal, noise });
         self.cache.lavas.insert(key.to_owned(), handle.clone());
         handle
