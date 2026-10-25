@@ -35,6 +35,7 @@ impl Plugin for ParagonRemotePlugin {
             .with_method_main("paragon/screenshot", screenshot)
             .with_method_main("paragon/camera", camera)
             .with_method_main("paragon/creatures", creatures)
+            .with_method_main("paragon/pick", pick)
             .with_method_main("paragon/command", command)
             .with_method_main("paragon/event", event)
             .with_method_main("paragon/run", run)
@@ -297,6 +298,25 @@ fn save(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let path = crate::capture::save_game(world, &name).map_err(bad)?;
     Ok(
         json!({ "saved": name, "path": path.display().to_string(), "bytes": std::fs::metadata(&path).map_or(0, |m| m.len()) }),
+    )
+}
+
+/// What the cursor's pick answers at `cursor` [x, y] in window pixels from the camera as placed (controls.rs
+/// `cursor_pick`): `kind` object, ground or nothing, with the object's `id`, `tag` and `type` or the ground's `walkable`.
+/// The camera's transform takes a frame to settle after `paragon/camera`.
+fn pick(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
+    let c = float3(param(&params, "cursor")).ok_or_else(|| bad("pick wants a cursor [x, y]"))?;
+    let (kind, id, walkable) = crate::controls::pick_at(world, Vec2::new(c[0], c[1])).map_err(bad)?;
+    let object = id.and_then(|id| {
+        world
+            .resource::<ScriptWorld>()
+            .0
+            .get(id)
+            .map(|o| (o.tag.clone(), o.kind as i32))
+    });
+    Ok(
+        json!({ "kind": kind, "id": id, "tag": object.as_ref().map(|o| o.0.clone()),
+        "type": object.map(|o| o.1), "walkable": walkable }),
     )
 }
 

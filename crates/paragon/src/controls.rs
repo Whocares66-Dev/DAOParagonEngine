@@ -206,6 +206,45 @@ fn act_button(
     ground.0 = Some(cursor);
 }
 
+/// What the cursor's pick answers at a screen point from the camera as it stands, for the remote control's
+/// `paragon/pick`: "object" with its id, "ground" with whether it is walkable, or "nothing".
+pub fn pick_at(world: &mut World, cursor: Vec2) -> Result<(&'static str, Option<u32>, bool), String> {
+    use bevy::ecs::system::RunSystemOnce;
+    world
+        .run_system_once_with(pick_system, cursor)
+        .map_err(|e| e.to_string())?
+}
+
+#[allow(clippy::type_complexity)]
+fn pick_system(
+    In(cursor): In<Vec2>,
+    cameras: Query<(&Camera, &GlobalTransform), With<crate::render_path::PathCamera>>,
+    creatures: Query<(&ScriptObject, &GlobalTransform, &Visibility)>,
+    install: Res<crate::level::Install>,
+    scene: PickScene,
+    world: Res<ScriptWorld>,
+) -> Result<(&'static str, Option<u32>, bool), String> {
+    let (camera, eye) = cameras.iter().find(|(c, _)| c.is_active).ok_or("no camera")?;
+    let ray = camera.viewport_to_world(eye, cursor).map_err(|e| e.to_string())?;
+    let w = &world.0;
+    let collision = scene.ground.as_deref().ok_or("the level has no collision scene")?;
+    let picked = cursor_pick(
+        w,
+        &install.0,
+        ray,
+        paragon_script::controlled(w),
+        collision,
+        &scene.rooms,
+        scene.flag_b(),
+        &creatures,
+    );
+    Ok(match picked {
+        Picked::Object(id) => ("object", Some(id), true),
+        Picked::Ground { walkable } => ("ground", None, walkable),
+        Picked::Nothing => ("nothing", None, false),
+    })
+}
+
 /// What the cursor's pick needs of the world beside the script objects: the walk grid (a level with no collision scene),
 /// the collision scene, the rooms' seen states, and the explore camera and the area's cutoff (the pick's flag B).
 #[derive(bevy::ecs::system::SystemParam)]
