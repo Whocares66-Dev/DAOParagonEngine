@@ -184,6 +184,45 @@ fn patches_of(install: &daolib_sys::Index, appearance: i32) -> Option<Arc<Vec<da
     daolib_sys::walk_patches(&bytes).ok().map(Arc::new)
 }
 
+/// Whether the engine ever puts a placeable of this appearance on the walk grid: `CCPlaceable::ApplyWalkPatch`
+/// (0x0074DBA0) does nothing when bit 0 (Items) of +0x6D8 is set and +0x638 (BaseType) is not 1, a door. +0x6D8 is -1
+/// (bit 0 set) from creation; `CCPlaceable::AddToScene` (0x0074F7A0), while it is still -1, with the row's
+/// EnableCollisionEvent read and the model's physics object there, sets it to the OR of the shapes' groups masks
+/// (PhysicsObject slot 0x50; DAOLib dev/COLLISION.md section 2, dev/PLACEABLES.md) and stamps the state's patch
+/// (0x0074F867, no active test: an inactive placeable is stamped then and `SetActive` 0x0074F200 takes it off, the end
+/// that `placeable_patches` reaches by not stamping an inactive one). A non-door's is changed no more (only a door's
+/// state rewrites its shapes' masks, 0x0074D350). So a model one of whose `.phy` shapes has `MMHShapeCollisionMaskItems`
+/// (a corpse, a bone pile, a coin bag) never has its `.pwk` stamped, in any state, and a door always may. A tripwire's
+/// posts and an oil barrel are Placeables and Nonwalkable (0x81000004) and stamp (#281). A model with no `.phy` has no
+/// physics object, so +0x6D8 stays -1 and it never stamps (no appearance with a `.pwk` lacks a `.phy` in the install).
+/// INFERRED: that a `.phy` whose shapes' masks are all 0 makes a physics object, and so stamps.
+fn stamps(install: &daolib_sys::Index, appearance: i32) -> bool {
+    if crate::ground::is_door(install, appearance) {
+        return true;
+    }
+    let Some(model) = install
+        .table_cell("placeable_types.gda", appearance, "ModelName")
+        .ok()
+        .and_then(|c| c.text().map(str::to_ascii_lowercase))
+    else {
+        return false;
+    };
+    install
+        .read(&format!("{model}.phy"))
+        .ok()
+        .is_some_and(|phy| stamps_with(daolib_sys::physics_shapes(&phy).iter().map(|s| s.mask)))
+}
+
+/// The test of [`stamps`] over a non-door's shapes' masks: +0x6D8, their OR, without bit 0 (Items).
+fn stamps_with(masks: impl Iterator<Item = u32>) -> bool {
+    masks.fold(0, |m, s| m | s) & 1 == 0
+}
+
+/// A placeable's patches as the grid gets them: [`patches_of`] where the appearance [`stamps`], none where it never does.
+fn grid_patches_of(install: &daolib_sys::Index, appearance: i32) -> Option<Arc<Vec<daolib_sys::WalkPatch>>> {
+    patches_of(install, appearance).filter(|_| stamps(install, appearance))
+}
+
 /// Each drawn placeable's patch for its state, stamped once and swapped as its state changes; all
 /// again when the walk grid is new (an area entered or returned to, a save loaded: the grid keeps the record of what is on it,
 /// `WalkGrid::placeable_stamp`, so a grid read again has none, whatever Bevy's change ticks say of the resource; issues #213,
@@ -191,7 +230,8 @@ fn patches_of(install: &daolib_sys::Index, appearance: i32) -> Option<Arc<Vec<da
 /// when active). Only an active placeable has its patch on the grid:
 /// `CCPlaceable::SetActive` (0x0074F200) stamps the state's patch as it activates and takes it out as it
 /// deactivates (0x0074DBA0 with remove = !active; DAOLib dev/PARTY.md, "Active"). So Ostagar's tower gate,
-/// swapped by the beacon plot for its open model (SetObjectActive on both), no longer bars the way.
+/// swapped by the beacon plot for its open model (SetObjectActive on both), no longer bars the way. Only an appearance
+/// that [`stamps`] is put on the grid at all (0x0074DBA0's +0x6D8 test).
 #[allow(clippy::type_complexity)]
 fn placeable_patches(
     install: Res<crate::level::Install>,
@@ -204,7 +244,7 @@ fn placeable_patches(
     let mut patch_of = |appearance: i32, state: i32| {
         files
             .entry(appearance)
-            .or_insert_with(|| patches_of(&install.0, appearance))
+            .or_insert_with(|| grid_patches_of(&install.0, appearance))
             .clone()
             .map(|p| usize::try_from(state).ok().and_then(|i| p.get(i).cloned()))
     };
@@ -388,7 +428,7 @@ mod tests {
             let Some(appearance) = crate::area::placeable_appearance(&install, &p.template) else {
                 continue;
             };
-            let Some(patches) = patches_of(&install, appearance) else {
+            let Some(patches) = grid_patches_of(&install, appearance) else {
                 continue;
             };
             let (_, _, z) = p.turn.to_euler(EulerRot::XYZ);
@@ -456,7 +496,7 @@ mod tests {
                         .and_then(|(_, v)| v.parse::<i32>().ok())
                 })
                 .unwrap_or(p.state);
-            if let Some(patch) = patches_of(&install, appearance).and_then(|v| v.get(state as usize).cloned()) {
+            if let Some(patch) = grid_patches_of(&install, appearance).and_then(|v| v.get(state as usize).cloned()) {
                 grid.stamp(id as u32, &patch, p.at.truncate(), Vec2::new(-z.sin(), z.cos()));
             }
         }
@@ -932,7 +972,7 @@ mod tests {
             let object = world.get_mut(id).expect("object");
             object.appearance = appearance;
             object.facing = z.to_degrees();
-            if let Some(patch) = patches_of(&install, appearance).and_then(|v| v.get(p.state as usize).cloned()) {
+            if let Some(patch) = grid_patches_of(&install, appearance).and_then(|v| v.get(p.state as usize).cloned()) {
                 grid.stamp(id, &patch, p.at.truncate(), Vec2::new(-z.sin(), z.cos()));
             }
             // The shapes a sight ray can meet: the placeables that block sight (doors and base type 8).
@@ -1053,5 +1093,62 @@ mod tests {
         let reached = end(&app);
         assert!(reached.truncate().distance(landing) < 0.5, "{reached:?}");
         assert!(reached.z > 2.0, "the landing is 2.5 m up: {reached:?}");
+    }
+
+    /// #281: +0x6D8's bit 0 (Items) keeps a non-door off the grid (0x0074DBA0); Placeables | Nonwalkable does not.
+    #[test]
+    fn an_items_shape_keeps_a_placeable_off_the_grid() {
+        assert!(stamps_with([0x8100_0004u32, 0x8100_0004].into_iter()));
+        assert!(stamps_with(std::iter::empty()));
+        assert!(!stamps_with([0x8100_0004u32, 0x8100_0001].into_iter()));
+    }
+
+    /// #281: the install's tripwires (45, 490) and oil barrel (111) stamp, as a door (90) does; a dwarf's corpse (183) and
+    /// a coin bag (139), whose shapes have the Items flag, do not, though each has a `.pwk`.
+    #[test]
+    fn tripwires_stamp_and_corpses_do_not() {
+        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+        if !game.join("bin_ship").exists() {
+            return;
+        }
+        let install =
+            daolib_sys::Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        for appearance in [45, 490, 111, 90] {
+            assert!(grid_patches_of(&install, appearance).is_some(), "{appearance}");
+        }
+        for appearance in [183, 139] {
+            assert!(patches_of(&install, appearance).is_some(), "{appearance} has a .pwk");
+            assert!(grid_patches_of(&install, appearance).is_none(), "{appearance}");
+        }
+    }
+
+    /// #281: Jarvia's inner room in the Carta hideout, its tripwires and their barrels stamped as the area places them:
+    /// the way from the room (172, -97) to her locked door (197, -85) is open up to the door, past the wires, and the way
+    /// back west ends at the shut entrance door (answer 6 naming it).
+    #[test]
+    fn jarvias_tripwires_leave_the_room_open() {
+        let Some((app, _, ids)) = area_on_grid("orz230ar_gangsters_hideout") else {
+            return;
+        };
+        let grid = &app.world().resource::<crate::walk::Grid>().0;
+        for tag in [
+            "jarvia_tripwire_center",
+            "jarvia_tripwire_left",
+            "jarvia_widetripwire_left",
+        ] {
+            assert!(grid.placeable_stamp(ids[tag]).is_some(), "{tag}");
+        }
+        let from = Vec2::new(172.0, -97.0);
+        let route = grid
+            .find_route(from, Vec2::new(196.9, -87.0), Mover::default())
+            .expect("a route");
+        assert!(route.barred.is_none(), "{route:?}");
+        let end = route.points.last().expect("an end").truncate();
+        assert!(end.distance(Vec2::new(196.9, -87.0)) < 1.0, "{end:?}");
+        let out = grid
+            .find_route(from, Vec2::new(158.0, -97.0), Mover::default())
+            .expect("an answer");
+        let (r, c) = grid.cell_of(out.barred.expect("the entrance door bars it"));
+        assert_eq!(grid.stamper(r, c), Some(ids["orz230ip_jarvia_ent_door"]));
     }
 }
