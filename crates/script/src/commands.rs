@@ -445,6 +445,19 @@ impl World {
         o.current.take()
     }
 
+    /// EVENT_TYPE_PLAYER_COMMAND_ADDED (94) queued to `object` for a player's command of `kind` (QueueCommand 0x0073CD10).
+    pub(crate) fn player_command_added(&mut self, object: u32, kind: i32) {
+        let mut event = crate::events::EventData::new(PLAYER_COMMAND_ADDED);
+        event.target = object;
+        event.ints = vec![kind];
+        let at = self.now;
+        self.queue(crate::events::Queued {
+            at,
+            event,
+            script: None,
+        });
+    }
+
     /// Gives an object a command at the back of its queue, as `AddCommand` does; false for no
     /// such object.
     pub fn add_command(&mut self, object: u32, mut command: CommandData) -> bool {
@@ -454,15 +467,7 @@ impl World {
         // creature, int 0 the command's type, before the add behaviour is applied (DAOLib dev/PARTY.md under
         // ON_ORDER_RECEIVED). player_core:879-883 plays the ORDER_RECEIVED soundset line for it.
         if command.flag(FLAG_PLAYER) && self.get(object).is_some() {
-            let mut event = crate::events::EventData::new(PLAYER_COMMAND_ADDED);
-            event.target = object;
-            event.ints = vec![command.kind];
-            let at = self.now;
-            self.queue(crate::events::Queued {
-                at,
-                event,
-                script: None,
-            });
+            self.player_command_added(object, command.kind);
         }
         match self.get_mut(object) {
             Some(o) => {
@@ -1554,11 +1559,28 @@ impl Functions<'_> {
 /// `QueueCommand` `0x0073CD10`): the behaviour's clear first, by the same `ClearAllCommands` the scripts' commands go through
 /// (`Functions::clear`: soft 1, hard 2; static commands stay), then the command in front. The evade's (`0x0073D150`: front, not
 /// static, override 2) is one. False where there is no such object.
-pub fn queue_command_front(world: &mut World, object: u32, mut command: CommandData, behaviour: i32) -> bool {
+pub fn queue_command_front(world: &mut World, object: u32, command: CommandData, behaviour: i32) -> bool {
+    queue_new_command(world, object, command, behaviour, true)
+}
+
+/// A command queued at the back with an add behaviour given, as `QueueNewCommand` (`0x0073D000`) with front 0 does it: the
+/// behaviour's clear first, then the command at the back. The party follow's new move (0x007610B3-0x007610D0) and a click's
+/// (0x006ADF70) are such: front 0, static 0, override -1, so commands.gda's row 20 (Move To Point: AddBehavior and
+/// AddBehaviorSelf both 2), a hard clear. A player's command (`FLAG_PLAYER`) raises PLAYER_COMMAND_ADDED as `add_command`
+/// does. False where there is no such object.
+pub fn queue_command_back(world: &mut World, object: u32, command: CommandData, behaviour: i32) -> bool {
+    queue_new_command(world, object, command, behaviour, false)
+}
+
+fn queue_new_command(world: &mut World, object: u32, mut command: CommandData, behaviour: i32, front: bool) -> bool {
     if world.get(object).is_none() {
         return false;
     }
     command.id = world.next_command_id();
+    if command.flag(FLAG_PLAYER) {
+        // QueueCommand raises EVENT_TYPE_PLAYER_COMMAND_ADDED before the add behaviour (`add_command`).
+        world.player_command_added(object, command.kind);
+    }
     let mut f = Functions::new(world);
     match f.add_behaviour(object, command.kind, behaviour) {
         ADD_SOFT_CLEAR => _ = f.clear(object, false),
@@ -1569,7 +1591,11 @@ pub fn queue_command_front(world: &mut World, object: u32, mut command: CommandD
         Some(o) => {
             let ability = (command.kind == USE_ABILITY && o.kind == crate::world::ObjectType::Creature)
                 .then(|| command.ints.first().copied().unwrap_or(0));
-            o.commands.push_front(command);
+            if front {
+                o.commands.push_front(command);
+            } else {
+                o.commands.push_back(command);
+            }
             if let Some(ability) = ability {
                 world.queued_abilities.push((object, ability));
             }

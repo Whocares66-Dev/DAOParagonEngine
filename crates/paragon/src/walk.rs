@@ -294,23 +294,14 @@ pub(crate) fn click_route(
     // controlled creature, carried out as the scripts' are; none for a dead one. #34: the party's
     // group move (paragon-script's group_move, 0x006389F0): the player's order (the follow leaves
     // it), the other selected members each to its slot about the point, a move under way
-    // retargeted in place; what else they were doing cleared (a cast cut short). Run or walked as
+    // retargeted in place; what else they were doing hard-cleared by the new move's add behaviour (a cast cut short;
+    // commands.gda row 20, issue_move). Run or walked as
     // the party's run/walk toggle (+0x4A8) says.
     if let Ok((at, mut walker, object)) = walkers.single_mut() {
         if let Some(object) = object {
             let w = &mut world.0;
             if w.creature_dead(object.0) {
                 return;
-            }
-            for member in paragon_script::selection(w) {
-                let moving = w.get(member).is_some_and(|o| {
-                    o.current
-                        .as_ref()
-                        .is_some_and(|c| c.kind == paragon_script::MOVE_TO_LOCATION)
-                });
-                if !moving {
-                    w.clear_all_commands(member);
-                }
             }
             let ground = |spot: [f32; 3], toward: [f32; 3]| crate::follow::free_toward(&grid.0, spot, toward);
             let run = w.party_state.run;

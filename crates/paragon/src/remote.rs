@@ -777,16 +777,7 @@ fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         paragon_script::set_party_ai(script, o, on);
     }
     if let Some(point) = order {
-        for member in paragon_script::selection(script) {
-            let moving = script.get(member).is_some_and(|o| {
-                o.current
-                    .as_ref()
-                    .is_some_and(|c| c.kind == paragon_script::MOVE_TO_LOCATION)
-            });
-            if !moving {
-                script.clear_all_commands(member);
-            }
-        }
+        // What each mover was doing is hard-cleared by its new move's add behaviour (issue_move, commands.gda row 20).
         let z = script
             .get(paragon_script::controlled(script))
             .map_or(0.0, |o| o.position[2]);

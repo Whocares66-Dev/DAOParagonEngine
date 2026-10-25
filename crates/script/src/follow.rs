@@ -319,9 +319,12 @@ pub const MOVE_DELAY: usize = 2;
 
 /// Gives a creature a move to `spot`, as the follow (0x0069EF30) and a click (0x006ADF70) do: a
 /// move under way retargeted in place (no COMMAND_COMPLETE), else the queue's moves dropped and a
-/// new one queued, its start put off `delay_ms`. `run` its flag 1, `player` its flag 6.
+/// new one queued after a hard clear (commands.gda row 20), its start put off `delay_ms`. `run` its
+/// flag 1, `player` its flag 6.
 pub fn issue_move(world: &mut World, o: u32, spot: Location, run: bool, player: bool, delay_ms: i32) {
     let Some(obj) = world.get_mut(o) else { return };
+    // A move under way retargeted in place (0x006ADF70; the follow's own at 0x00761042): the click's also sets the
+    // command's player flag to 1 (its +0x10), the follow's writes flag 6 = 0.
     if let Some(c) = obj.current.as_mut().filter(|c| c.kind == MOVE_TO_LOCATION) {
         c.location = Some(spot);
         if c.ints.is_empty() {
@@ -332,11 +335,32 @@ pub fn issue_move(world: &mut World, o: u32, spot: Location, run: bool, player: 
         c.set_flag(FLAG_PLAYER, player);
         return;
     }
+    // The follow's RemoveCommand(20) first (0x007610A8, 0x0073C9E0).
     obj.commands.retain(|c| c.kind != MOVE_TO_LOCATION);
-    // The follow's new move (0x0069EF30's parameters) also has flag 12 set, its meaning not read.
+    // The follow's new move (0x0069EF30's parameters) also has flag 12 set. Its only reader is 0x007A3810 (0x007A39F4,
+    // DAOLib 4a63d23 PARTY.md): a party mover whose way is blocked by the controlled creature has 0x006A9430(1) called
+    // and the step answers 2, so the follow move ends as done, not blocked (inferred, the meaning). Not ported: the
+    // host's walk has no creature-in-the-way step (0x0073F230's list), so a follower is never blocked by the leader.
+    // A third maker of moves, 0x006AC20B (front 1, override 2, flag 9 set), is not read.
     let mut flags = vec![false; 13];
     (flags[FLAG_RUN], flags[FLAG_PLAYER], flags[12]) = (run, player, !player);
-    world.add_command(
+    // QueueNewCommand(20, front 0, static 0, player issued, override -1) for both the follow (0x007610B3-0x007610D0)
+    // and a click (0x006ADF70): with override -1 QueueCommand takes the row's AddBehaviorSelf when the current command
+    // is of the same type, else its AddBehavior (0x0073CDD8-0x0073CDEA); neither the owner nor the player flag chooses.
+    // Row 20 has 2 in both, a hard clear (ClearAllCommands(1, 0), DAOLib 4a63d23 COMBAT.md "Queuing it clears the
+    // queue"): the queued non-static commands freed, a current non-static one ended -2 whatever its sub-action (an
+    // animation, a Wait the scripts gave); a static one (an effect's 32) stays current and the move waits behind it.
+    let same = world
+        .get(o)
+        .and_then(|o| o.current.as_ref())
+        .is_some_and(|c| c.kind == MOVE_TO_LOCATION);
+    let behaviour = if same {
+        MOVE_ADD_BEHAVIOUR_SELF
+    } else {
+        MOVE_ADD_BEHAVIOUR
+    };
+    crate::commands::queue_command_back(
+        world,
         o,
         CommandData {
             kind: MOVE_TO_LOCATION,
@@ -345,8 +369,14 @@ pub fn issue_move(world: &mut World, o: u32, spot: Location, run: bool, player: 
             flags,
             ..CommandData::default()
         },
+        behaviour,
     );
 }
+
+/// commands.gda's (table 94) row 20, Move To Point: its AddBehavior and its AddBehaviorSelf, both 2, a hard clear. The
+/// exe passes override -1, so the table's; here the table's values, as `World` carries no tables.
+const MOVE_ADD_BEHAVIOUR: i32 = 2;
+const MOVE_ADD_BEHAVIOUR_SELF: i32 = 2;
 
 /// The party's follow, its clock moved on by `seconds` (the party update 0x00630F60): planned every
 /// 0.5 s while the party has another member or a non-party follower.
@@ -780,6 +810,59 @@ mod tests {
         w.get_mut(f[0]).unwrap().current = None;
         follow(&mut w, 0.6);
         assert_eq!(goal(&w, f[0]), None);
+    }
+
+    #[test]
+    fn a_new_move_hard_clears_what_the_creature_was_doing() {
+        // QueueNewCommand(20, ..., override -1): commands.gda row 20's AddBehavior 2 (0x007610B7, 0x006ADF70).
+        let (mut w, f) = party(1, [0.0, -20.0, 0.0]);
+        let hero = w.hero();
+        // A follower playing an animation (ShouldMove lets it be moved): the animation ends -2, the move takes over.
+        w.add_command(
+            f[0],
+            CommandData {
+                kind: PLAY_ANIMATION,
+                ..CommandData::default()
+            },
+        );
+        w.start_next(f[0]);
+        follow(&mut w, 0.6);
+        let o = w.get(f[0]).unwrap();
+        assert!(o.current.is_none(), "the animation cleared");
+        assert_eq!(goal(&w, f[0]), Some((MOVE_TO_LOCATION, [-1.5, -1.0, 0.0], true)));
+        // The controlled creature waiting (the scripts' AI_SetPartyAllowedToAttack Wait) and a Wait queued behind:
+        // a click's move clears both and is the only command left.
+        for _ in 0..2 {
+            w.add_command(
+                hero,
+                CommandData {
+                    kind: crate::commands::WAIT,
+                    floats: vec![1.0],
+                    ..CommandData::default()
+                },
+            );
+        }
+        w.start_next(hero);
+        set_selection(&mut w, hero);
+        group_move(&mut w, [0.0, 30.0, 0.0], true, None);
+        let o = w.get(hero).unwrap();
+        assert!(o.current.is_none());
+        assert_eq!(o.commands.len(), 1);
+        assert_eq!(o.commands[0].kind, MOVE_TO_LOCATION);
+        // A static command stays.
+        w.get_mut(hero).unwrap().commands.clear();
+        w.add_command(
+            hero,
+            CommandData {
+                kind: crate::commands::WAIT,
+                is_static: true,
+                ..CommandData::default()
+            },
+        );
+        w.party_state.follow.last_order = None;
+        group_move(&mut w, [5.0, 30.0, 0.0], true, None);
+        let kinds: Vec<i32> = w.get(hero).unwrap().commands.iter().map(|c| c.kind).collect();
+        assert_eq!(kinds, vec![crate::commands::WAIT, MOVE_TO_LOCATION]);
     }
 
     #[test]
