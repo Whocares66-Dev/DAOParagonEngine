@@ -88,6 +88,7 @@ impl LevelLights {
             lamps,
             ambient,
             probe: crate::figure_light::best_probe(self, at, room),
+            owner_prop: false,
         }
     }
 
@@ -101,6 +102,7 @@ impl LevelLights {
             lamps: lamps_for(&self.lamps, &self.light_vis, centre, radius, room),
             ambient,
             probe: crate::figure_light::nearest_probe(&self.probes, &self.light_vis, centre, room),
+            owner_prop: false,
         }
     }
 }
@@ -261,6 +263,13 @@ impl MaterialObject {
             || (self.pixel_shader == "cloth1.psh" && self.state.starts_with("damshnorm"))
     }
 
+    /// Whether its render class has "prop" (0x0055A050 -> class bit 0x10000000): prop.mat's semantics, Default, Punch and
+    /// Blend, alone of the install's 475 materials (read from materials.erf, 2026-10-24). DistortionMaskDiffuse.mat
+    /// draws Prop1's shaders under the class Distortion_Diffuse, so it is not.
+    fn is_prop_class(&self) -> bool {
+        self.definition == "prop.mat"
+    }
+
     /// The ported static shader drawing it, if its pixel shader is one: Static1.psh and its
     /// alpha, punch-through and black variants, so far.
     fn static_variant(&self) -> Option<StaticVariant> {
@@ -319,6 +328,12 @@ struct ObjectLighting {
     lamps: Vec<usize>,
     ambient: Vec3,
     probe: Option<usize>,
+    /// The owner object's flag 0x10000 (ChooseLightsOf 0x004654E0 hands ChooseForLevel the ambient group only for an
+    /// owner that has it, 0x00465533): set on an Object by each of its mesh nodes whose material's render class has
+    /// "prop" (0x0055A050, class bit 0x10000000 -> flag 0x10000 through slot 0x9C of the Object), which only prop.mat's
+    /// semantics have. A static shader's `ambient` is the area's only where this is set, for every mesh of the model:
+    /// [`Loader::owner_prop`], set by the model's spawn.
+    owner_prop: bool,
 }
 
 /// What a level's spawn reads more than once: each model, mesh chunk, material and texture once.
@@ -580,6 +595,16 @@ impl Loader<'_> {
         };
         self.cache.images.insert(key, image.clone());
         image
+    }
+
+    /// Whether a model's Object has the flag 0x10000: any of its mesh nodes' material is of the prop class
+    /// (`ObjectLighting::owner_prop`).
+    fn owner_prop(&mut self, nodes: &[daolib_sys::Node]) -> bool {
+        nodes.iter().filter_map(|n| n.mesh.as_ref()).any(|mesh| {
+            let lower = mesh.material.to_ascii_lowercase();
+            let key = lower.strip_suffix(".mao").unwrap_or(&lower).to_owned();
+            self.object(&key).is_some_and(|o| o.is_prop_class())
+        })
     }
 
     fn object(&mut self, key: &str) -> Option<Arc<MaterialObject>> {
@@ -947,13 +972,12 @@ impl Loader<'_> {
         .unwrap_or_else(|| self.defaults.black.clone());
 
         let variant = object.static_variant().unwrap_or(StaticVariant::Opaque);
-        // The level's meshes (Static1 and its variants) get no ambient colour: g_vLightParams[4] is 0 on every Static1 draw
-        // of the unmodified game (elgara-agent's tower and Redcliffe captures; the layouts' ambient is the props' and
-        // figures'). Their lightmap and the lamps are all their light.
-        let ambient = if matches!(
-            variant,
-            StaticVariant::Prop | StaticVariant::PropAlpha | StaticVariant::PropPunch
-        ) {
+        // g_vLightParams[4] is the area's ambient only for an object flagged 0x10000 (`ObjectLighting::owner_prop`: some
+        // mesh of its model uses prop.mat), whatever the mesh's own shader; 0 on every other Static1 draw of the
+        // unmodified game (elgara-agent's tower and Redcliffe captures: a level's meshes carry no such flag), their
+        // lightmap and the lamps being all their light. Eluvian's frame_capture of Redcliffe's castle gate
+        // (plc_portcullis_01, prop.mat): g_vLightParams[4] = (0.16, 0.2, 0.16), the level's commonest ambient.
+        let ambient = if lighting.owner_prop {
             lighting.ambient
         } else {
             Vec3::ZERO
@@ -2513,6 +2537,7 @@ pub fn spawn_level(
             lamps: Vec::new(),
             ambient: Vec3::ZERO,
             probe: None,
+            owner_prop: false,
         };
         let mut own = Assembly::default();
         spawn_model_tree(
@@ -2610,8 +2635,14 @@ pub fn spawn_level(
     }
     let (mut placed_count, mut drawn, mut ported) = (0usize, 0usize, 0usize);
     let (mut low, mut high) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
-    for (room_name, room) in rooms.iter() {
+    for (room_index, (room_name, room)) in rooms.iter().enumerate() {
         let (at, turn) = room.transform();
+        // The ambient light the room's layout gives (the level's commonest where it has none, or PARAGON_AMBIENT).
+        let room_ambient = if override_ambient {
+            area.ambient
+        } else {
+            ambients.get(room_index).copied().flatten().unwrap_or(area.ambient)
+        };
         let room_matrix = Mat4::from_rotation_translation(quat(turn), Vec3::from_array(at));
         let room_id = room_ids
             .get(
@@ -2682,6 +2713,8 @@ pub fn spawn_level(
                 let _phase = daolib_sys::profile::phase("model.nodes() (shim)");
                 (model.mesh_file(), model.nodes())
             };
+            // The placed model's Object is flagged 0x10000 by any prop-class mesh (`ObjectLighting::owner_prop`).
+            let owner_prop = loader.owner_prop(&nodes);
             let mut entities: Vec<Entity> = Vec::with_capacity(nodes.len());
             // Each node's place in the level, its parents' composed, for the lamps it is given.
             let mut matrices: Vec<Mat4> = Vec::with_capacity(nodes.len());
@@ -2733,13 +2766,16 @@ pub fn spawn_level(
                     let lighting = ObjectLighting {
                         lamps: lamps_for(&loader.lamps, &light_vis, centre, radius, room_id),
                         // A room model's mesh is a level draw: ChooseForLevel (0x00464310, DAOLib dev/EFFECTS.md "What a draw
-                        // takes") fills the ambient group only for an owner flagged 0x10000, so its g_vLightParams[4] is 0
-                        // whatever its shader (Prop1 and PropAlpha1 of a room's own lamp included; who sets 0x10000 is
-                        // unread [inferred: none of a room model's meshes]). Seen in play: the hut's hanging lamp's bowl
-                        // (PropAlpha1, prp_icicle) matches the game's to 3 of 255 with no ambient, and was neutral grey
-                        // and twice as bright with the room's (#260).
-                        ambient: Vec3::ZERO,
+                        // takes") fills the ambient group only for an owner flagged 0x10000, which a mesh node of the prop
+                        // class gives its Object (0x0055A050: `Loader::owner_prop`), so g_vLightParams[4] is 0 for a model
+                        // with no prop.mat mesh whatever its shaders (Prop1 and PropAlpha1 of a room's own lamp under
+                        // DistortionMaskDiffuse.mat included: its class is Distortion_Diffuse). Seen in play: the hut's
+                        // hanging lamp's bowl (PropAlpha1, prp_icicle) matches the game's to 3 of 255 with no ambient, and
+                        // was neutral grey and twice as bright with the room's (#260). Inferred: the ambient group a
+                        // flagged object takes is its room's layout's ambient light.
+                        ambient: if owner_prop { room_ambient } else { Vec3::ZERO },
                         probe: crate::figure_light::nearest_probe(&loader.probes, &light_vis, centre, room_id),
+                        owner_prop,
                     };
                     let part = lightmaps
                         .then(|| placed.parts.iter().find(|p| p.part.eq_ignore_ascii_case(&mesh.part)))
@@ -2902,6 +2938,7 @@ pub fn spawn_level(
                 lamps: Vec::new(),
                 ambient: Vec3::ZERO,
                 probe: Some(i),
+                owner_prop: false,
             })
         })
         .collect();
@@ -3182,6 +3219,7 @@ pub(crate) fn spawn_stage_set(
                         // As the area's room meshes: no ambient (see there).
                         ambient: Vec3::ZERO,
                         probe: crate::figure_light::nearest_probe(&loader.probes, &light_vis, centre, room_id),
+                        owner_prop: false,
                     };
                     let part = lightmaps
                         .then(|| placed.parts.iter().find(|p| p.part.eq_ignore_ascii_case(&mesh.part)))
@@ -3299,6 +3337,14 @@ fn spawn_model_tree(
     } else {
         Vec::new()
     };
+    // The model's Object is flagged 0x10000 by any prop-class mesh, and the area's ambient reaches all of its meshes.
+    let flagged = ObjectLighting {
+        lamps: lighting.lamps.clone(),
+        ambient: lighting.ambient,
+        probe: lighting.probe,
+        owner_prop: loader.owner_prop(&nodes),
+    };
+    let lighting = &flagged;
     let mut rest: Vec<Mat4> = Vec::with_capacity(nodes.len());
     let mut entities: Vec<Entity> = Vec::with_capacity(nodes.len());
     for node in &nodes {
@@ -3814,6 +3860,7 @@ impl Drawing<'_, '_, '_, '_> {
                 lamps: Vec::new(),
                 ambient: self.ambient,
                 probe: None,
+                owner_prop: false,
             },
         }
     }
@@ -4440,6 +4487,7 @@ pub fn draw_models(
                 lamps: Vec::new(),
                 ambient: light.ambient,
                 probe: None,
+                owner_prop: false,
             },
         };
         let mut own = Assembly::default();
@@ -4673,6 +4721,7 @@ pub fn draw_sitters(
             lamps: Vec::new(),
             ambient: Vec3::ZERO,
             probe: Some(0),
+            owner_prop: false,
         };
         let built = spawn_creature(
             &mut loader,
@@ -5666,6 +5715,7 @@ pub fn spawn_character(
             lamps: Vec::new(),
             ambient: area.ambient,
             probe: None,
+            owner_prop: false,
         },
     };
     let built = spawn_creature(
