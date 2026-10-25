@@ -886,11 +886,30 @@ mod tests {
         // Out of the 20 m range, within TriggerPerception's 60.
         assert_eq!(call(&mut w, me, 166, &[O(me), O(foe)]), [I(1)]);
         assert_eq!(events(&mut w), [(me, APPEAR, foe, vec![1, 0, 0, 0])]);
-        assert_eq!(call(&mut w, me, 166, &[O(me), O(foe)]), [I(1)]);
+        // Already in the set: 0x006B32A0 answers 0 (0x008704D0), with no event.
+        assert_eq!(call(&mut w, me, 166, &[O(me), O(foe)]), [I(0)]);
         assert!(events(&mut w).is_empty());
         // Kept to 60 m by the update.
         perceive(&mut w, SEE);
         assert!(events(&mut w).is_empty());
+    }
+
+    /// #240: a dead perceiver perceives nothing through TriggerPerception (`CCCreature::CanPerceive` 0x006A2BB0 asks
+    /// the perceiver's slot 0x1D0, 0x006A2C14-0x006A2C23): a corpse struck (rules_core's ATTACKED handler triggers
+    /// both ways) takes no attacker into its list and gets no APPEAR; nor is the corpse taken into the attacker's,
+    /// the other having to be alive too.
+    #[test]
+    fn trigger_perception_refuses_a_dead_perceiver() {
+        let (mut w, _, me, foe) = setup(1, [10.0, 0.0, 0.0]);
+        w.set_dead_for_test(me, true);
+        assert_eq!(call(&mut w, me, 166, &[O(me), O(foe)]), [I(0)]);
+        assert_eq!(call(&mut w, foe, 166, &[O(foe), O(me)]), [I(0)]);
+        assert!(events(&mut w).is_empty());
+        assert!(!perceives(&w, me, foe) && !perceives(&w, foe, me));
+        // Alive again: perceived.
+        w.set_dead_for_test(me, false);
+        assert_eq!(call(&mut w, me, 166, &[O(me), O(foe)]), [I(1)]);
+        assert!(perceives(&w, me, foe));
     }
 
     /// TriggerPerception's add (0x006B3240): APPEAR is raised for a stealthed hostile, which is not put in the set.

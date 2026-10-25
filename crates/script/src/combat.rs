@@ -968,22 +968,36 @@ impl Functions<'_> {
                 m.push(Value::Int(yes.into()));
             }
             166 => {
-                // Perceived if alive, not itself, in its area and within the visual radius (`CCCreature::CanPerceive` 0x006A2BB0); then
-                // 0x006B32A0 -> `CCCreature::AddPerceived` 0x006B3240 always raises EVENT_TYPE_PERCEPTION_APPEAR (`CCCreature::SendPerceptionAppear` 0x006AFCF0) but puts the other
-                // in the perceived set (+0xC18) only if it is not a stealthed hostile (CCCreature::IsStealthedHostileTo,
-                // 0x006A44D0): perception::trigger. The command answers 1 either way (DAOLib dev/COMBAT.md,
-                // dev/script_commands/get_nearest.md).
+                // `ScriptCommand::TRIGGERPERCEPTION` (0x0065A7B0): the perceiver (the first argument) a creature with an
+                // area and a room (its room id +0x150 found by 0x0067B430), else 0. Then 0x006B32A0 on the perceiver:
+                // 0 for itself or one already in its set (0x008704D0), and no event; else `CCCreature::CanPerceive`
+                // (0x006A2BB0, read 2026-10-25 for #240 at 0x006A2BB9-0x006A2C9x): the other a creature in the same area
+                // (+0x254), in a room the perceiver's room sees (0x00A285D0 on its +0x41C, `Data::room_views`), the
+                // PERCEIVER NOT DEAD (its slot 0x1D0, 0x006A2C14-0x006A2C23), the other active (+0x70 slot 0x6C) and
+                // not dead, and under 60.0 on the ground (0x0067A000, x and y alone); no sight test. Then
+                // `CCCreature::AddPerceived` 0x006B3240 always raises EVENT_TYPE_PERCEPTION_APPEAR
+                // (`CCCreature::SendPerceptionAppear` 0x006AFCF0) but puts the other in the perceived set (+0xC18) only
+                // if it is not a stealthed hostile (CCCreature::IsStealthedHostileTo, 0x006A44D0): perception::trigger,
+                // and answers 1 (DAOLib dev/COMBAT.md, dev/script_commands/get_nearest.md). The dead perceiver's test
+                // matters at a fight's end (#240): rules_core's ATTACKED handler triggers perception both ways, and a
+                // corpse struck must neither take its attacker into its list (which no update empties again: the
+                // update skips a dead perceiver) nor get the APPEAR that puts a party member back in combat state.
                 let a = m.pop_object()?;
                 let b = m.pop_object()?;
-                let seen = match (self.world.get(a), self.world.get(b)) {
+                let creature = |id: u32| self.world.get(id).filter(|o| o.kind == ObjectType::Creature);
+                let seen = match (creature(a), creature(b)) {
                     (Some(x), Some(y)) => {
-                        // 0x006A2BB0 (COMBAT.md): the same area, the other alive and active, and under 60.0 on the
-                        // ground (x and y alone); no sight test.
                         let d = (0..2).map(|i| (x.position[i] - y.position[i]).powi(2)).sum::<f32>();
                         a != b
-                            && !self.world.creature_dead(b)
-                            && y.is_active()
+                            && !x.creature.perceived.contains(&b)
                             && x.area == y.area
+                            && self
+                                .data
+                                .and_then(|data| data.room_views(self.world, a, b))
+                                .unwrap_or(true)
+                            && !self.world.creature_dead(a)
+                            && y.is_active()
+                            && !self.world.creature_dead(b)
                             && d < VISUAL_RADIUS * VISUAL_RADIUS
                     }
                     _ => false,

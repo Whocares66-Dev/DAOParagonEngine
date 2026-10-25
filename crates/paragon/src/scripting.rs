@@ -2606,6 +2606,10 @@ impl paragon_script::Data for InstallData<'_> {
         crate::ground::current().map(|g| g.attack_sight(from, to, ignore, feet))
     }
 
+    fn room_views(&self, world: &paragon_script::World, a: u32, b: u32) -> Option<bool> {
+        crate::ground::current().map(|g| g.views(world, a, b))
+    }
+
     fn ground_height(&self, at: [f32; 3]) -> Option<f32> {
         crate::ground::current().map(|g| g.height(at))
     }

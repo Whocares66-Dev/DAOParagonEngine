@@ -63,6 +63,14 @@ pub trait Data {
     fn attack_line_of_sight(&self, _from: [f32; 3], _to: [f32; 3], _ignore: u32, _feet: [f32; 3]) -> Option<bool> {
         None
     }
+    /// The rooms' part of `CCCreature::CanPerceive` (0x006A2BB0) as `TriggerPerception` (0x0065A7B0) asks it: the
+    /// first creature has a room (its +0x150 found by 0x0067B430) and the second stands in a room that room sees
+    /// (0x00A285D0 on the second's +0x41C: 0x0067A3C0, its own bits against the first room's visible mask), the
+    /// perception update's area query's test (`perception::perceive_with`'s `view`). None where the host has no rooms
+    /// (the test is then passed).
+    fn room_views(&self, _world: &crate::World, _a: u32, _b: u32) -> Option<bool> {
+        None
+    }
     fn ground_height(&self, _at: [f32; 3]) -> Option<f32> {
         None
     }
