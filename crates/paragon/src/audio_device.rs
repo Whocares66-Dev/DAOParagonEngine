@@ -53,7 +53,8 @@ impl Default for AudioOutput {
 
 impl AudioOutput {
     /// Reports the device gone, as the stream's error callback does.
-    pub fn report_lost(&self) {
+    #[cfg(test)]
+    fn report_lost(&self) {
         self.lost.store(true, Ordering::Relaxed);
     }
 }
