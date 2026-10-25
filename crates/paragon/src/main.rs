@@ -359,6 +359,9 @@ fn main() -> AppExit {
         None => scripting::world_of_campaign(&game, &index),
     };
     let mut app = App::new();
+    // The world's clock steps at most 0.1 s a frame, as the engine's (EC::WorldTimer::Update 0x00A358F0): below 10 fps
+    // its world runs slow rather than leaping. Bevy's own cap is 0.25 s; TimePlugin keeps a Time<Virtual> already there.
+    app.insert_resource(Time::<Virtual>::from_max_delta(std::time::Duration::from_millis(100)));
     // PARAGON_FPS: the frame rate in the log, once a second.
     if std::env::var_os("PARAGON_FPS").is_some() {
         app.add_plugins((
