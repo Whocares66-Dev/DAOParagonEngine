@@ -543,8 +543,10 @@ fn main() -> AppExit {
 }
 
 /// PARAGON_SIZE="w,h", else the game's: DragonAge.ini's resolution (options::Options::resolution, 0x00416760). The
-/// interface is drawn unscaled against the window (NoScale), so a window of another size than the game's shows it larger
-/// or smaller than the game does.
+/// interface is drawn unscaled against the window (NoScale) from 1024 by 768 up, and scaled down below that as the
+/// engine's view is (paragon_gui::player::view_scale); measured the same as the game's at 1280 by 800 and 1920 by 1080
+/// (the HUD and the inventory), so a window of another size than the game's shows it larger or smaller only as a
+/// picture of another size does.
 fn window_size() -> UVec2 {
     std::env::var("PARAGON_SIZE")
         .ok()

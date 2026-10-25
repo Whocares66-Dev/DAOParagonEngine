@@ -300,6 +300,27 @@ impl Drop for Gui {
     }
 }
 
+/// The scale the engine gives a movie's view, as Ruffle's `scale_factor` (stage = viewport / factor, drawn at the factor):
+/// 1 from 1024 by 768 up, and on a smaller view the one that makes the stage at least 1024 by 768, the interface drawn
+/// smaller. `FUN_005111B0` (GOG; address library ID 6589, unnamed), run when a view is made and on each resize, sets
+/// NoScale (view slot 0x58, 0) and a viewport (slot 0x50) over the window carrying a scale s: with the width under 1024
+/// or the height under 768, 1024 / width when width / height <= 4/3 (the float at 0x00BF6154), else 768 / height;
+/// otherwise 1. The viewport's scale divides what is drawn: seen in the game at 1280 by 720 (s = 1.0667), the
+/// inventory's book 878 pixels wide against 938 at 1280 by 800, 0.9375 = 1 / s. So the factor is 1 / s. The viewport's
+/// AspectRatio, the display's pixel aspect (`[0x184]` of the driver manager), is 1 in a window: inferred for a full
+/// screen.
+pub fn view_scale(size: (u32, u32)) -> f64 {
+    let (w, h) = (f64::from(size.0.max(1)), f64::from(size.1.max(1)));
+    let s = if size.0 >= 1024 && size.1 >= 768 {
+        1.0
+    } else if size.0 as f32 / size.1.max(1) as f32 <= 1.333_333_4_f32 {
+        1024.0 / w
+    } else {
+        768.0 / h
+    };
+    1.0 / s
+}
+
 impl Gui {
     /// Plays `swf` (a movie made by `gfx::to_swf`) into `renderer`, `size` pixels. `files` serves its other movies.
     pub fn new(
@@ -325,8 +346,8 @@ impl Gui {
             })
             .with_fs_commands(Box::new(Fs(shared.clone())))
             .with_external_interface(Box::new(External(shared.clone())))
-            .with_viewport_dimensions(size.0, size.1, 1.0)
-            // The engine's: the view is the window, no scaling, centred (SetViewScaleMode(0), SetViewAlignment(0)); the
+            .with_viewport_dimensions(size.0, size.1, view_scale(size))
+            // The engine's: the view is the window, NoScale, centred (SetViewScaleMode(0), SetViewAlignment(0)), at `view_scale`; the
             // movies lay themselves out against Stage.width and Stage.height.
             .with_scale_mode(StageScaleMode::NoScale, true)
             .with_align(StageAlign::empty(), true)
@@ -471,7 +492,7 @@ impl Gui {
         self.player.lock().unwrap().set_viewport_dimensions(ViewportDimensions {
             width: size.0,
             height: size.1,
-            scale_factor: 1.0,
+            scale_factor: view_scale(size),
         });
     }
 
