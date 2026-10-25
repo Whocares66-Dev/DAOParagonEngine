@@ -206,31 +206,45 @@ fn act_button(
     ground.0 = Some(cursor);
 }
 
-/// What the cursor's pick answers at a screen point from the camera as it stands, for the remote control's
-/// `paragon/pick`: "object" with its id, "ground" with whether it is walkable, or "nothing".
+/// Where a remote pick's ray comes from.
 #[cfg(feature = "remote")]
-pub fn pick_at(world: &mut World, cursor: Vec2) -> Result<(&'static str, Option<u32>, bool), String> {
+pub enum PickFrom {
+    /// A screen point of the camera as it stands.
+    Cursor(Vec2),
+    /// A ray given outright (Bevy's space): the game's camera's, for a comparison from one eye.
+    Ray(Ray3d),
+}
+
+/// What the cursor's pick answers at a screen point (or along a ray) from the camera as it stands, for the remote
+/// control's `paragon/pick`: "object" with its id, "ground" with whether it is walkable, or "nothing". The pick's
+/// flag B is the camera's own either way.
+#[cfg(feature = "remote")]
+pub fn pick_at(world: &mut World, from: PickFrom) -> Result<(&'static str, Option<u32>, bool, Vec<String>), String> {
     use bevy::ecs::system::RunSystemOnce;
     world
-        .run_system_once_with(pick_system, cursor)
+        .run_system_once_with(pick_system, from)
         .map_err(|e| e.to_string())?
 }
 
 #[cfg(feature = "remote")]
 #[allow(clippy::type_complexity)]
 fn pick_system(
-    In(cursor): In<Vec2>,
+    In(from): In<PickFrom>,
     cameras: Query<(&Camera, &GlobalTransform), With<crate::render_path::PathCamera>>,
     creatures: Query<(&ScriptObject, &GlobalTransform, &Visibility)>,
     install: Res<crate::level::Install>,
     scene: PickScene,
     world: Res<ScriptWorld>,
-) -> Result<(&'static str, Option<u32>, bool), String> {
+) -> Result<(&'static str, Option<u32>, bool, Vec<String>), String> {
     let (camera, eye) = cameras.iter().find(|(c, _)| c.is_active).ok_or("no camera")?;
-    let ray = camera.viewport_to_world(eye, cursor).map_err(|e| e.to_string())?;
+    let ray = match from {
+        PickFrom::Cursor(cursor) => camera.viewport_to_world(eye, cursor).map_err(|e| e.to_string())?,
+        PickFrom::Ray(ray) => ray,
+    };
     let w = &world.0;
     let collision = scene.ground.as_deref().ok_or("the level has no collision scene")?;
-    let picked = cursor_pick(
+    let mut trace = Vec::new();
+    let picked = cursor_pick_traced(
         w,
         &install.0,
         ray,
@@ -239,11 +253,12 @@ fn pick_system(
         &scene.rooms,
         scene.flag_b(),
         &creatures,
+        Some(&mut trace),
     );
     Ok(match picked {
-        Picked::Object(id) => ("object", Some(id), true),
-        Picked::Ground { walkable } => ("ground", None, walkable),
-        Picked::Nothing => ("nothing", None, false),
+        Picked::Object(id) => ("object", Some(id), true, trace),
+        Picked::Ground { walkable } => ("ground", None, walkable, trace),
+        Picked::Nothing => ("nothing", None, false, trace),
     })
 }
 
@@ -384,9 +399,57 @@ fn cursor_pick(
     flag_b: bool,
     creatures: &Query<(&ScriptObject, &GlobalTransform, &Visibility)>,
 ) -> Picked {
+    cursor_pick_traced(w, install, ray, controlled, collision, rooms, flag_b, creatures, None)
+}
+
+/// [`cursor_pick`], each hit it walks (distance, kind, groups, owner) also written to `trace` when given: the remote
+/// control's `paragon/pick` shows them, for comparing a pick with the game's.
+#[allow(clippy::too_many_arguments)]
+fn cursor_pick_traced(
+    w: &paragon_script::World,
+    install: &daolib_sys::Index,
+    ray: Ray3d,
+    controlled: u32,
+    collision: &crate::ground::Ground,
+    rooms: &crate::rooms::RoomVisibility,
+    flag_b: bool,
+    creatures: &Query<(&ScriptObject, &GlobalTransform, &Visibility)>,
+    trace: Option<&mut Vec<String>>,
+) -> Picked {
     let game = |v: Vec3| [v.x, -v.z, v.y];
-    let mut hits: Vec<(f32, Met)> = collision
-        .cursor_hits(game(ray.origin), game(*ray.direction))
+    let raw = collision.cursor_hits(game(ray.origin), game(*ray.direction));
+    if let Some(trace) = trace {
+        let tag = |id: u32| w.get(id).map_or_else(|| id.to_string(), |o| o.tag.clone());
+        trace.extend(raw.iter().map(|(h, owner)| {
+            format!(
+                "{:.2} m bits0 {:#x} owner {} at {:.2},{:.2},{:.2}",
+                h.distance,
+                h.bits0,
+                owner.map_or_else(|| "level".to_owned(), tag),
+                h.point[0],
+                h.point[1],
+                h.point[2]
+            )
+        }));
+        for (o, at, v) in creatures.iter() {
+            let Some(c) = w
+                .get(o.0)
+                .filter(|c| c.kind == paragon_script::ObjectType::Creature && c.active)
+            else {
+                continue;
+            };
+            let (radius, height) = body_size(install, c);
+            let feet = at.translation();
+            if let Some(t) = body_hit(ray, feet + Vec3::Y * radius, feet + Vec3::Y * (height - radius), radius) {
+                trace.push(format!(
+                    "{t:.2} m body of {} r {radius:.2} h {height:.2} (shown {})",
+                    c.tag,
+                    *v != Visibility::Hidden
+                ));
+            }
+        }
+    }
+    let mut hits: Vec<(f32, Met)> = raw
         .into_iter()
         .map(|(h, owner)| (h.distance, classify(h.bits0, owner, h.point)))
         .collect();

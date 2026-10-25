@@ -301,12 +301,22 @@ fn save(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     )
 }
 
-/// What the cursor's pick answers at `cursor` [x, y] in window pixels from the camera as placed (controls.rs
-/// `cursor_pick`): `kind` object, ground or nothing, with the object's `id`, `tag` and `type` or the ground's `walkable`.
+/// What the cursor's pick answers at `cursor` [x, y] in window pixels from the camera as placed, or along a ray given
+/// as `origin` and `direction` in the game's axes (controls.rs
+/// `cursor_pick`): `kind` object, ground or nothing, with the object's `id`, `tag` and `type` or the ground's `walkable`, and the `hits` the pick walked.
 /// The camera's transform takes a frame to settle after `paragon/camera`.
 fn pick(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let c = float3(param(&params, "cursor")).ok_or_else(|| bad("pick wants a cursor [x, y]"))?;
-    let (kind, id, walkable) = crate::controls::pick_at(world, Vec2::new(c[0], c[1])).map_err(bad)?;
+    let from = match (float3(param(&params, "origin")), float3(param(&params, "direction"))) {
+        (Some(origin), Some(direction)) => {
+            let direction = Dir3::new(bevy_space(direction)).map_err(|_| bad("pick's direction is not a direction"))?;
+            crate::controls::PickFrom::Ray(Ray3d::new(bevy_space(origin), direction))
+        }
+        _ => {
+            let c = float3(param(&params, "cursor")).ok_or_else(|| bad("pick wants a cursor [x, y]"))?;
+            crate::controls::PickFrom::Cursor(Vec2::new(c[0], c[1]))
+        }
+    };
+    let (kind, id, walkable, hits) = crate::controls::pick_at(world, from).map_err(bad)?;
     let object = id.and_then(|id| {
         world
             .resource::<ScriptWorld>()
@@ -316,7 +326,7 @@ fn pick(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     });
     Ok(
         json!({ "kind": kind, "id": id, "tag": object.as_ref().map(|o| o.0.clone()),
-        "type": object.map(|o| o.1), "walkable": walkable }),
+        "type": object.map(|o| o.1), "walkable": walkable, "hits": hits }),
     )
 }
 
