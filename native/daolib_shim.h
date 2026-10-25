@@ -1966,9 +1966,10 @@ extern "C"
     // for what core cannot read (an .arl's binary stream gives records alone).
     int64_t dl_collision_add_level(dl_collision *collision, const uint8_t *opf, size_t len);
     // Adds a placeable's shapes from its model's .phy, placed at `at` turned by the quaternion
-    // `turn` (x, y, z, w); returns its id, -1 for a model with no shapes.
-    int64_t dl_collision_add_prop(dl_collision *collision, const uint8_t *phy, size_t len, const float at[3],
-                                  const float turn[4]);
+    // `turn` (x, y, z, w); returns its id, -1 for a model with no shapes. `mmh` (null or empty for none) is the model's
+    // hierarchy: each shape is taken in the frame of the model node it hangs under.
+    int64_t dl_collision_add_prop(dl_collision *collision, const uint8_t *phy, size_t len, const uint8_t *mmh,
+                                  size_t mmh_len, const float at[3], const float turn[4]);
     // Switches a placeable's shapes off and on (a door's state).
     void dl_collision_prop_enable(dl_collision *collision, uint32_t prop, int enabled);
     // Writes `mask` over every one of a placeable's shapes' groups masks (PhysicsActor::SetGroupsMask 0x0081E5F0, as a

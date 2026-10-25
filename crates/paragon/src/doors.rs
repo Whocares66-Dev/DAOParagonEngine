@@ -938,15 +938,23 @@ mod tests {
             // The shapes a sight ray can meet: the placeables that block sight (doors and base type 8).
             if let Some(ground) = &ground
                 && crate::ground::blocks_sight(&install, appearance)
-                && let Some(phy) = install
+                && let Some((phy, mmh)) = install
                     .table_cell("placeable_types.gda", appearance, "ModelName")
                     .ok()
                     .and_then(|c| c.text().map(str::to_owned))
-                    .and_then(|m| install.read(&format!("{}.phy", m.to_ascii_lowercase())).ok())
+                    .and_then(|m| crate::ground::model_shapes(&install, &m.to_ascii_lowercase()))
             {
                 let half = z * 0.5;
                 let on = crate::scripting::placeable_blocks(&install, appearance, p.state).unwrap_or(true);
-                ground.add_placeable(id, &phy, p.at.to_array(), [0.0, 0.0, half.sin(), half.cos()], on, true);
+                ground.add_placeable(
+                    id,
+                    &phy,
+                    &mmh,
+                    p.at.to_array(),
+                    [0.0, 0.0, half.sin(), half.cos()],
+                    on,
+                    true,
+                );
             }
             if p.tag == "pre100ip_to_tower" {
                 door = Some(id);

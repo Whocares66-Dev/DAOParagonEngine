@@ -85,9 +85,20 @@ impl Collision {
     }
 
     /// Adds a placeable's shapes from its model's `.phy`, at `at` turned by the quaternion `turn`
-    /// (x, y, z, w); its id, none for a model with no shapes.
-    pub fn add_prop(&mut self, phy: &[u8], at: [f32; 3], turn: [f32; 4]) -> Option<u32> {
-        let n = unsafe { ffi::dl_collision_add_prop(self.0, phy.as_ptr(), phy.len(), at.as_ptr(), turn.as_ptr()) };
+    /// (x, y, z, w); its id, none for a model with no shapes. `mmh` is the model's hierarchy (empty for none): each
+    /// shape is taken in the frame of the model node it hangs under.
+    pub fn add_prop(&mut self, phy: &[u8], mmh: &[u8], at: [f32; 3], turn: [f32; 4]) -> Option<u32> {
+        let n = unsafe {
+            ffi::dl_collision_add_prop(
+                self.0,
+                phy.as_ptr(),
+                phy.len(),
+                mmh.as_ptr(),
+                mmh.len(),
+                at.as_ptr(),
+                turn.as_ptr(),
+            )
+        };
         u32::try_from(n).ok()
     }
 

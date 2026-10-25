@@ -5842,14 +5842,46 @@ extern "C"
         return at < shapes->nodes.size() ? shapes->nodes[at].c_str() : "";
     }
 
-    int64_t dl_collision_add_prop(dl_collision *c, const uint8_t *phy, size_t len, const float at[3],
-                                  const float turn[4])
+    int64_t dl_collision_add_prop(dl_collision *c, const uint8_t *phy, size_t len, const uint8_t *mmh, size_t mmh_len,
+                                  const float at[3], const float turn[4])
     {
         return Guard([&]() -> int64_t {
             Parsed parsed;
             if (!parsed.Parse(phy, len, "placeable collision"))
                 return -1;
             const auto shapes = core::collision::ShapesOf(*parsed.file);
+            // A shape's pose is in the frame of the model node it hangs under (the .phy's nearest mshh or node above
+            // it): a door's leaf node DoorLow is moved by its own translation in the .mmh, and the shape sits in that
+            // frame. INFERRED (#169): read from the data, not the exe's actor creation (0x00820470): the model's
+            // bounding box is the shapes' extent only with the node's pose applied (PLC_LrgWdDrR_01_0: x -0.58..2.19 =
+            // the shape at 1.386 +- 1.358 moved by DoorLow's -0.585), and the running game's cursor meets the Dust
+            // Town house door (PLC_DoorLgDwf_03_0, DoorLow at -1) across its origin where the file's own position
+            // puts the shape wholly to one side.
+            Parsed model;
+            std::optional<core::model::Hierarchy> hierarchy;
+            if (mmh != nullptr && mmh_len > 0 && model.Parse(mmh, mmh_len, "model hierarchy"))
+                hierarchy = core::model::HierarchyOf(*model.file);
+            const auto frame = [&](const std::wstring &node) -> Pose {
+                Pose pose;
+                if (!hierarchy)
+                    return pose;
+                int at_node = -1;
+                for (std::size_t i = 0; i < hierarchy->nodes.size(); ++i)
+                    if (hierarchy->nodes[i].name == node)
+                    {
+                        at_node = static_cast<int>(i);
+                        break;
+                    }
+                std::vector<int> chain;
+                for (int n = at_node; n >= 0; n = hierarchy->nodes[static_cast<std::size_t>(n)].parent)
+                    chain.push_back(n);
+                for (auto it = chain.rbegin(); it != chain.rend(); ++it)
+                {
+                    const auto &n = hierarchy->nodes[static_cast<std::size_t>(*it)];
+                    pose = core::collision::Compose(pose, PoseOf(n.rotation, n.translation));
+                }
+                return pose;
+            };
             const auto placed = PoseOf({turn[0], turn[1], turn[2], turn[3]}, {at[0], at[1], at[2]});
             dl_collision::Prop prop;
             for (const auto &shape : shapes)
@@ -5857,7 +5889,8 @@ extern "C"
                 const auto local = ShapeTriangles(shape.kind, shape.dimensions, shape.radius, shape.height, nullptr);
                 if (local.empty())
                     continue;
-                const auto pose = core::collision::Compose(placed, PoseOf(shape.rotation, shape.position));
+                const auto pose = core::collision::Compose(
+                    core::collision::Compose(placed, frame(shape.node)), PoseOf(shape.rotation, shape.position));
                 prop.trees.Add(shape.mask, -1, 0, local, pose);
                 if (shape.kind != core::collision::Kind::Mesh)
                     prop.solids.push_back({shape.mask, shape.kind, shape.dimensions, shape.radius, shape.height, pose});

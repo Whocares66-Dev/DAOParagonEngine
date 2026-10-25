@@ -522,13 +522,14 @@ impl Ground {
         &self,
         owner: u32,
         phy: &[u8],
+        mmh: &[u8],
         position: [f32; 3],
         turn: [f32; 4],
         on: bool,
         blocks_sight: bool,
     ) -> Option<u32> {
         let mut c = self.0.collision.write().ok()?;
-        let prop = c.add_prop(phy, position, turn)?;
+        let prop = c.add_prop(phy, mmh, position, turn)?;
         c.set_prop_enabled(prop, on);
         if let Ok(mut owners) = self.0.owners.lock() {
             owners.insert(prop, (owner, blocks_sight));
@@ -632,7 +633,7 @@ pub(crate) fn placeable_shapes(
     world: Res<crate::scripting::ScriptWorld>,
     ground: Option<Res<Ground>>,
     mut added: Local<HashMap<u32, (u32, Shapes)>>,
-    mut models: Local<HashMap<i32, Option<Arc<Vec<u8>>>>>,
+    mut models: Local<HashMap<i32, Option<Arc<(Vec<u8>, Vec<u8>)>>>>,
     mut doors: Local<HashMap<i32, bool>>,
 ) {
     let Some(ground) = ground else { return };
@@ -683,7 +684,7 @@ pub(crate) fn placeable_shapes(
                     .text()?
                     .to_ascii_lowercase();
                 (!model.is_empty())
-                    .then(|| install.0.read(&format!("{model}.phy")).ok())
+                    .then(|| model_shapes(&install.0, &model))
                     .flatten()
                     .map(Arc::new)
             })
@@ -697,7 +698,15 @@ pub(crate) fn placeable_shapes(
         let half = o.facing.to_radians() * 0.5;
         let turn = [0.0, 0.0, half.sin(), half.cos()];
         let blocks_sight = blocks_sight(&install.0, o.appearance);
-        match ground.add_placeable(id, &phy, o.position, turn, shapes != Shapes::Off, blocks_sight) {
+        match ground.add_placeable(
+            id,
+            &phy.0,
+            &phy.1,
+            o.position,
+            turn,
+            shapes != Shapes::Off,
+            blocks_sight,
+        ) {
             Some(prop) => {
                 if let Ok(mut c) = ground.0.collision.write() {
                     apply_shapes(&mut c, prop, shapes);
@@ -707,6 +716,12 @@ pub(crate) fn placeable_shapes(
             None => _ = added.insert(id, (u32::MAX, Shapes::Own)),
         }
     }
+}
+
+/// A model's `.phy` and `.mmh`: the shapes, and the hierarchy whose nodes they hang under (empty where it has none).
+pub(crate) fn model_shapes(install: &Index, model: &str) -> Option<(Vec<u8>, Vec<u8>)> {
+    let phy = install.read(&format!("{model}.phy")).ok()?;
+    Some((phy, install.read(&format!("{model}.mmh")).unwrap_or_default()))
 }
 
 /// A placeable's `placeable_types.BaseType`, the byte the exe keeps at +0x638.
@@ -824,10 +839,10 @@ mod tests {
             return;
         }
         let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
-        let phy = install.read("plc_invisowide_01_0.phy").expect("the exit's shapes");
+        let (phy, mmh) = model_shapes(&install, "plc_invisowide_01_0").expect("the exit's shapes");
         let g = scene(&[]);
         let prop = g
-            .add_placeable(7, &phy, [10.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0], true, true)
+            .add_placeable(7, &phy, &mmh, [10.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0], true, true)
             .expect("a prop");
         // From 10 m off, level with the box's middle (1.7 m up), toward it.
         let (eye, along) = ([0.0, 0.0, 1.7], [1.0, 0.0, 0.0]);
@@ -846,6 +861,29 @@ mod tests {
         assert!(!g.clear(eye, [20.0, 0.0, 1.7]));
         set(Shapes::Off);
         assert_eq!(first(&g), None);
+    }
+
+    /// #281: a door's leaf shape is in the frame of its leaf node (`DoorLow`, moved by its own translation in the
+    /// `.mmh`): the Dust Town house door (`PLC_DoorLgDwf_03_0`, the shape at 1 in a node at -1) spans its place, as the
+    /// running game's cursor meets it, not one side of it as the `.phy` alone puts it.
+    #[test]
+    fn a_door_leaf_is_taken_in_its_nodes_frame() {
+        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+        if !game.join("bin_ship").exists() {
+            return;
+        }
+        let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        let (phy, mmh) = model_shapes(&install, "plc_doorlgdwf_03_0").expect("the door's shapes");
+        let meets = |mmh: &[u8], x: f32| {
+            let g = scene(&[]);
+            g.add_placeable(7, &phy, mmh, [0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0], true, true)
+                .expect("a prop");
+            g.cursor_hits([x, -3.0, 1.5], [0.0, 1.0, 0.0]).first().map(|(_, o)| *o) == Some(Some(7))
+        };
+        // With the hierarchy: across the place, both sides of it.
+        assert!(meets(&mmh, -0.7) && meets(&mmh, 0.0) && meets(&mmh, 0.7));
+        // The file's own position alone puts the leaf on the +x side only.
+        assert!(!meets(&[], -0.7) && meets(&[], 0.7));
     }
 
     #[test]

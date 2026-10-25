@@ -837,7 +837,7 @@ fn a_capsule_inside_the_scarecrow_overlaps_it() {
     let phy = index.read("plc_fadob04_0.phy").expect("the scarecrow's shapes");
     let mut scene = daolib_sys::Collision::new();
     let at = [126.83f32, 72.42, 19.16];
-    let prop = scene.add_prop(&phy, at, [0.0, 0.0, 0.0, 1.0]).expect("shapes");
+    let prop = scene.add_prop(&phy, &[], at, [0.0, 0.0, 0.0, 1.0]).expect("shapes");
     let mask = 0x0201_1134;
     // A pin-thin capsule 0.5 m up its middle: wholly inside a solid box, touching none of its triangles.
     assert!(scene.overlaps_capsule(at, 0.02, 0.0, 0.5, mask), "inside");
