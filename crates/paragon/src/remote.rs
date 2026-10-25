@@ -566,7 +566,7 @@ fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
         ("attack" | "ability" | "deathblow", _) if by_id.is_some() => by_id,
         ("attack" | "deathblow", Some(t)) => Some(object_of(world, t)?),
         ("attack", None) => return Err(bad("attack wants a target (a tag)")),
-        ("ability" | "talk", Some(t)) => Some(object_of(world, t)?),
+        ("ability" | "talk" | "use", Some(t)) => Some(object_of(world, t)?),
         _ => None,
     };
     let script = &mut world.resource_mut::<ScriptWorld>().0;
@@ -621,6 +621,14 @@ fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
                     .unwrap_or("")
                     .to_owned(),
             ],
+            ..CommandData::default()
+        },
+        // A use of an object as CommandUseObject gives one (the click's order, interact.rs): its walk to the use spot,
+        // then EVENT_TYPE_USE; `action` the placeable action asked (0 by default).
+        "use" => CommandData {
+            kind: paragon_script::USE_OBJECT,
+            ints: vec![num("action").unwrap_or(0.0) as i32],
+            objects: vec![target.ok_or_else(|| bad("use wants a target (a tag or #id)"))?],
             ..CommandData::default()
         },
         "turn" => CommandData {

@@ -136,12 +136,13 @@ pub struct Route {
     pub barred: Option<Vec2>,
     /// The RequestPath call on which this answer comes (one call an update: the move update 0x007A9130 calls RequestPath
     /// 0x0073EA80 once, and on answer 4, still searching, neither walks nor counts the standing, and asks again on the
-    /// next update). 1 for the answers RequestPath makes before the search's driver steps (already there, the straight
-    /// walk); the driver's own count otherwise ([`Found::calls`]), so for the answer 6 the call of the leg that ended on
-    /// the door: until then the walker's search answers 4. Only the answer 6's call is used by the host, which asks
-    /// again each update and takes the answer once its search has had this many calls (the attack's approach in
-    /// scripting.rs); a found path is walked on the first call, and the physics line's call is taken as 1 (inferred: not
-    /// read which call a search that fails gets there on).
+    /// next update, 0x007A9240). 1 for the answers RequestPath makes before the search's driver steps (already there,
+    /// the straight walk 0x00A4BB80, answer 1 at once). Otherwise the driver's own count: for the answer 6 the call of
+    /// the leg that ended on the door ([`Found::calls`]); for a path the call of its first leg ([`Found::first_leg`]),
+    /// whose answer 3 (0x00A4D1F0's every successful return) the move update walks (0x007A935F), the setup's calls
+    /// before it answering 4 (0x00A4D8E0: the super A* and the first level's plan, a call each). The host asks again
+    /// each update and takes the answer once its search has had this many calls (scripting.rs, `request_path`). The
+    /// physics line's call is taken as 1 (inferred: not read which call a search that fails gets there on).
     pub call: usize,
 }
 
@@ -1405,6 +1406,7 @@ impl WalkGrid {
         // The cell the next leg starts from (P+0x28), the index of the node it was last aimed at (P+0x2C), the failed
         // legs in a row (P+0x48).
         let (mut at, mut index, mut failed, mut first_leg) = (start, 0usize, 0u32, true);
+        let mut first_call = 0;
         let complete = loop {
             calls += 1;
             if let Some(complete) = done {
@@ -1438,6 +1440,9 @@ impl WalkGrid {
                 break cell;
             };
             let last = index + 1 >= n;
+            if first_leg {
+                first_call = calls;
+            }
             let (path, reached) = self.fine_search(at, target, m, failed == 0)?;
             let end = *path.last()?;
             // The fine search ends by building its path (0x00A54EF0) from the goal or the kept node back to the start, and
@@ -1452,6 +1457,7 @@ impl WalkGrid {
                     complete: false,
                     barred: Some(barred),
                     calls,
+                    first_leg: first_call,
                 });
             }
             // The commit stops `cut` cells short of the leg's end where the corner is sharp (V[cut] of the engine's
@@ -1508,6 +1514,7 @@ impl WalkGrid {
             complete,
             barred: None,
             calls,
+            first_leg: first_call,
         })
     }
 
@@ -1622,7 +1629,10 @@ impl WalkGrid {
             });
         }
         let Some(Found {
-            cells, points, calls, ..
+            cells,
+            points,
+            first_leg,
+            ..
         }) = found.filter(|f| f.complete || f.cells.len() > 1)
         else {
             // The last fallback: a straight line the physics walk test passes, the ends within 0.5 m
@@ -1641,7 +1651,7 @@ impl WalkGrid {
                 points: vec![on_ground(start), on_ground(goal)],
                 moved_start,
                 barred: None,
-                call: calls.max(1),
+                call: first_leg.max(1),
             });
         }
         // A goal the search could not reach ends the path at the nearest cell it could (see [`WalkGrid::search_route`]).
@@ -1649,7 +1659,7 @@ impl WalkGrid {
             points,
             moved_start,
             barred: None,
-            call: calls.max(1),
+            call: first_leg.max(1),
         })
     }
 }
@@ -1797,6 +1807,9 @@ pub struct Found {
     /// gave it (0x00A4D1F0, one leg a call), the setup's calls before it (the super A* the first where there is one,
     /// the first level's plan the next; none where both ends are in one node, the answer 7's legs starting at once).
     pub calls: usize,
+    /// The driver's call on which the first leg ran (0 where none did): the first answer that is not 4, a path's
+    /// first walk (the leg's 3, 0x00A4D1F0) or the 6 of a door on the first leg.
+    pub first_leg: usize,
 }
 
 /// An entry of the open list: its f, its g (for the tie) and the key of the node it stands for.
@@ -1921,7 +1934,7 @@ impl EngineHeap {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// For the smoothing's tests ([`crate::walksmooth`]).
@@ -2154,6 +2167,24 @@ mod tests {
         assert_eq!(route.barred.map(|p| door.cell_of(p)), Some((5, 5)));
         // With no coarse level the fine search is the only leg, on the first call: the 6 is answered at once.
         assert_eq!(route.call, 1);
+        // And a path round the wall there is walked on the first call too (the legs start in the setup's own call, its
+        // answer 7), as a straight walk is (0x00A4BB80's answer 1, before the driver steps).
+        let mut round = door.clone();
+        round.set_kind(5, 5, 8);
+        round.set_kind(0, 5, 1);
+        let around = round.find_route(a, b, Mover::default()).expect("an answer");
+        assert!(
+            around.barred.is_none() && around.points.len() > 2,
+            "{:?}",
+            around.points
+        );
+        assert_eq!(around.call, 1);
+        let mut clear = make(vec![0u8; 100], 10);
+        clear.set_kind(9, 9, 8);
+        assert_eq!(
+            clear.find_route(a, b, Mover::default()).expect("a straight walk").call,
+            1
+        );
         assert!(door.find_path(a, b).is_none());
         // A kind 9 start cannot be stepped from, and none is stepped onto.
         assert!(door.search((5, 1), (5, 5), Mover::default()).is_some());
@@ -2167,7 +2198,7 @@ mod tests {
     /// toward the next (the coarse level of the engine's file in the small): a coarse route runs through the blocks'
     /// entrances in order. Entrance cells are (row 2, column 7), (2, 12) and (2, 17) for the middle three; the end blocks'
     /// are the start's and the goal's own cells.
-    fn row_of_blocks() -> WalkGrid {
+    pub(crate) fn row_of_blocks() -> WalkGrid {
         let mut g = make(vec![0u8; 625], 25);
         let cells = [(2, 2), (2, 7), (2, 12), (2, 17), (2, 22)];
         let blocks: Vec<Vec<daolib_sys::Entrance>> = (0..25u32)
@@ -2271,6 +2302,24 @@ mod tests {
         opened.set_kind(3, 8, 1);
         let through = opened.find_route(a, b, Mover::default()).expect("an answer");
         assert!(through.barred.is_none() && through.points.len() >= 2);
+        // A found path is first walked on its first leg's call, not the search's last: with the wall's only gap far
+        // below the line (no straight walk), the first level's plan answers 4 on call 1 (0x00A4D8E0, one level), the
+        // first leg 3 on call 2 (0x00A4D1F0), which the move update walks (0x007A935F).
+        let mut round = row_of_blocks();
+        for r in 0..25 {
+            round.set_kind(r, 8, 8);
+        }
+        round.set_kind(20, 8, 1);
+        let detour = round.find_route(a, b, Mover::default()).expect("an answer");
+        assert!(
+            detour.barred.is_none() && detour.points.len() > 2,
+            "{:?}",
+            detour.points
+        );
+        assert_eq!(detour.call, 2);
+        let whole = round.search_route((2, 1), (2, 23), Mover::default()).expect("a search");
+        assert_eq!(whole.first_leg, 2);
+        assert!(whole.calls > whole.first_leg, "{} {}", whole.calls, whole.first_leg);
         // No door, no 6.
         let open = row_of_blocks();
         assert!(
