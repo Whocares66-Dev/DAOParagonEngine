@@ -581,7 +581,7 @@ pub fn capture(
                 .collect()
         },
         plot_actions_enabled: world.plot_actions.enabled,
-        plot_actions_set: world.plot_actions.set,
+        plot_actions_set: Some(world.plot_actions.set),
         world_map: {
             let wm = &world.interface.world_map;
             wm.maps.get(&wm.primary).map(|m| m.tag.clone()).unwrap_or_default()

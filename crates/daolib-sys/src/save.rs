@@ -1185,9 +1185,10 @@ pub struct SavedCampaign {
     /// The plot actions (id, state, count, updated).
     pub plot_actions: Vec<[i32; 4]>,
     pub plot_actions_enabled: bool,
-    /// The plot actions' current set (`SavegamePlotActionsCurrentSet`), 0 for none; the bar shows that set.
+    /// The plot actions' current set (`SavegamePlotActionsCurrentSet`), 0 for none; the bar shows that set. None in a
+    /// Paragon save from before the bar (d3300e0), whose `plot_actions_enabled` is only that build's default.
     #[serde(default)]
-    pub plot_actions_set: i32,
+    pub plot_actions_set: Option<i32>,
     /// The world map's primary map, and where the party is on it.
     pub world_map: String,
     /// The world map's GUI status (0 no use, 1 read only, 2 use) and each pin's state by map tag and pin tag (the map
@@ -1620,7 +1621,7 @@ fn campaign(c: &sys::dl_sv_campaign) -> SavedCampaign {
             .map(|p| [p.id, p.state, p.count, p.updated])
             .collect(),
         plot_actions_enabled: c.plot_actions_enabled != 0,
-        plot_actions_set: c.plot_actions_set,
+        plot_actions_set: Some(c.plot_actions_set),
         world_map: cs(c.world_map),
         world_map_gui: c.world_map_gui,
         world_map_pins: list(c.pins, c.pin_count)

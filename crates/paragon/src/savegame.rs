@@ -594,7 +594,10 @@ pub fn world_from_save(game: &std::path::Path, install: &daolib_sys::Index, save
         String::new()
     };
     restore_decay(&mut world, save);
-    world.plot_actions.enabled = save.campaign.plot_actions_enabled;
+    // A Paragon save from before the bar (no set saved) kept that build's default, false, not a script's choice: it
+    // takes ArmyControl's constructor default instead (enabled, 0x006FD5C2).
+    let set = save.campaign.plot_actions_set;
+    world.plot_actions.enabled = set.is_none() || save.campaign.plot_actions_enabled;
     // The plot actions' load (0x006FDCF0, each action 0x006FD0B0): state, count and Updated, then Enabled, then
     // SetPlotActionSet with the saved set, which makes the shown list (built once the action table is read, gui_army.rs).
     for [id, state, count, updated] in &save.campaign.plot_actions {
@@ -604,8 +607,8 @@ pub fn world_from_save(game: &std::path::Path, install: &daolib_sys::Index, save
             world.plot_actions.updated.insert(*id);
         }
     }
-    world.plot_actions.set = save.campaign.plot_actions_set;
-    world.plot_actions.stale = save.campaign.plot_actions_set != 0;
+    world.plot_actions.set = set.unwrap_or(0);
+    world.plot_actions.stale = world.plot_actions.set != 0;
     // Which groups are hostile to which.
     let groups = &save.campaign.groups;
     for (a, hostile_a) in groups {
