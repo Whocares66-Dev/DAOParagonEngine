@@ -73,7 +73,7 @@ pub(crate) struct PickerStagePlugin;
 impl Plugin for PickerStagePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<PickerStage>()
-            .add_systems(Update, (clones, reveal, lighting).chain())
+            .add_systems(Update, (clones, reveal, animate, poses, lighting).chain())
             .add_systems(
                 PostUpdate,
                 camera
@@ -84,19 +84,52 @@ impl Plugin for PickerStagePlugin {
     }
 }
 
-/// The partypicker row of a creature's tag: its Stature (default 1, 0x00767830).
-fn stature(install: &daolib_sys::Index, tag: &str) -> i64 {
-    (0..64)
-        .map_while(|row| {
-            let cell = |c: &str| install.worksheet_cell(158, row, c).ok();
-            Some((
-                cell("Tag")?.text().map(str::to_owned)?,
-                cell("Stature").and_then(|c| c.number()),
-            ))
+/// A row of the `partypicker` table (158) for a creature (0x00767830): the row whose Tag is the creature's tag, else the
+/// first row's (the player's: the loop leaves its index 0 where nothing matched).
+#[derive(Clone, Debug, Default)]
+struct Row {
+    /// BlendTree: the `pp_<name>.anb` holding animations 673 to 676 (none for the player's row).
+    blend_tree: String,
+    /// AddAnimation and RemoveAnimation: the entry's +0x14 and +0x18.
+    add_animation: i32,
+    remove_animation: i32,
+    /// AddSound and RemoveSound: the entry's +0x1C and +0x20 (soundset entries 47 SS_YES and 54 SS_CUSS).
+    add_sound: i32,
+    remove_sound: i32,
+    /// Stature (default 1).
+    stature: i64,
+}
+
+fn row(install: &daolib_sys::Index, tag: &str) -> Row {
+    let of = |r: i32| {
+        let cell = |c: &str| install.worksheet_cell(158, r, c).ok();
+        let number = |c: &str| cell(c).and_then(|c| c.number());
+        Some(Row {
+            blend_tree: cell("BlendTree")
+                .and_then(|c| c.text().map(str::to_owned))
+                .unwrap_or_default(),
+            add_animation: number("AddAnimation").unwrap_or(0.0) as i32,
+            remove_animation: number("RemoveAnimation").unwrap_or(0.0) as i32,
+            add_sound: number("AddSound").unwrap_or(0.0) as i32,
+            remove_sound: number("RemoveSound").unwrap_or(0.0) as i32,
+            stature: number("Stature").map_or(1, |s| s as i64),
         })
-        .find(|(t, _)| t.eq_ignore_ascii_case(tag))
-        .and_then(|(_, s)| s)
-        .map_or(1, |s| s as i64)
+        .zip(cell("Tag").and_then(|c| c.text().map(str::to_owned)))
+    };
+    let mut first = None;
+    for r in 0..64 {
+        let Some((row, row_tag)) = of(r) else { break };
+        if r == 0 {
+            first = Some(row.clone());
+        }
+        if row_tag.eq_ignore_ascii_case(tag) {
+            return row;
+        }
+    }
+    first.unwrap_or(Row {
+        stature: 1,
+        ..Row::default()
+    })
 }
 
 /// The clones made when the picker opens (the pool's creatures: the hero, the chosen, the offered) and destroyed when it
@@ -166,7 +199,7 @@ fn clones(
         let tag = object.tag.to_ascii_lowercase();
         let named = format!("char_{tag}");
         let by_name = marks.iter().position(|m| m.tag.eq_ignore_ascii_case(&named));
-        let prefix = match stature(&install.0, &tag) {
+        let prefix = match row(&install.0, &tag).stature {
             0 => "char_short",
             2 => "char_tall",
             _ => "char_med",
@@ -201,6 +234,7 @@ fn clones(
                     Mesh3d,
                     bevy::mesh::skinning::SkinnedMesh,
                     bevy::camera::visibility::DynamicSkinnedMeshBounds,
+                    bevy::animation::AnimationTargetId,
                     MeshMaterial3d<crate::material::DaoStatic>,
                     MeshMaterial3d<crate::material::DaoCharacter>,
                     MeshMaterial3d<StandardMaterial>,
@@ -280,12 +314,309 @@ fn reveal(
     }
 }
 
+/// An animation row's `TransitionTo` (FUN_005CA6B0, anim_base column 0xFFC372E7), 1 (the pause) where it has none
+/// (FUN_00766AB0 plays 1 for a 0).
+fn transition_to(install: &daolib_sys::Index, animation: i32) -> i32 {
+    match install.table_number("anim_base.gda", animation, "TransitionTo") {
+        Ok(n) if n as i32 != 0 => n as i32,
+        _ => 1,
+    }
+}
+
+/// How an animation is faded in: the play call's blend argument (DAOLib dev/ANIMATION.md, "Blend"): -1.0 at once, -2.0 over
+/// a fifth of the clip's length, a positive number a rate (weight a second).
+#[derive(Clone, Copy)]
+enum Blend {
+    Instant,
+    Fifth,
+    Rate(f32),
+}
+
+/// The Done handler's blend when a one-shot's TransitionTo takes over (0x00696C50, 3.0).
+const DONE_BLEND: f32 = 3.0;
+
+/// One animation of a clone's mix: its weight going to a target, and its own clock.
+struct Layer {
+    node: bevy::animation::graph::AnimationNodeIndex,
+    weight: f32,
+    to: f32,
+    rate: f32,
+    t: f32,
+    len: f32,
+    repeat: bool,
+}
+
+/// A clip of a clone: its node, length and whether it loops.
+type Clip = (bevy::animation::graph::AnimationNodeIndex, f32, bool);
+
+/// A clone's poses (the engine's, FUN_00766AB0, FUN_00766040 and FUN_007661B0): its entry's state, the clips it can play by
+/// anim_base row (the pause 1 and the party poses 673 to 676 of its `pp_<name>.anb`), and the mix now.
+///
+/// The clones' animation runs on the real clock, here by hand (the engine updates the clones every frame whatever the world
+/// does, 0x00765880; the app's virtual clock is held while the picker is up, gui_party.rs `hold`, and Bevy's own advance
+/// and transitions run on it).
+#[derive(Component)]
+struct Pose {
+    id: u32,
+    /// The entry's state now: 1 chosen, 2 available, 3 unavailable, 7 locked.
+    state: i32,
+    row: Row,
+    clips: std::collections::HashMap<i32, Clip>,
+    layers: Vec<Layer>,
+    /// The TransitionTo a one-shot goes on to, and the seconds until its clip is done.
+    then: Option<(i32, f32)>,
+}
+
+impl Pose {
+    fn play(&mut self, animation: i32, blend: Blend) {
+        let Some(&(node, len, repeat)) = self.clips.get(&animation) else {
+            return;
+        };
+        // The same clip asked again neither restarts nor blends (0x00A5FA21).
+        if self.layers.iter().any(|l| l.node == node && l.to == 1.0) {
+            return;
+        }
+        let seconds = match blend {
+            Blend::Instant => 0.0,
+            Blend::Fifth => 0.2 * len,
+            Blend::Rate(r) => 1.0 / r,
+        };
+        let rate = if seconds > 0.0 { 1.0 / seconds } else { 1.0e6 };
+        let from = self.layers.iter().find(|l| l.node == node).map_or(0.0, |l| l.weight);
+        self.layers.retain(|l| l.node != node);
+        for l in &mut self.layers {
+            l.to = 0.0;
+            l.rate = rate;
+            if seconds == 0.0 {
+                l.weight = 0.0;
+            }
+        }
+        self.layers.push(Layer {
+            node,
+            weight: if seconds == 0.0 { 1.0 } else { from },
+            to: 1.0,
+            rate,
+            t: 0.0,
+            len,
+            repeat,
+        });
+    }
+
+    /// A play of a one-shot row, its TransitionTo to take over when the clip is done.
+    fn play_then(&mut self, install: &daolib_sys::Index, animation: i32, blend: Blend) {
+        self.play(animation, blend);
+        if let Some(&(_, len, repeat)) = self.clips.get(&animation)
+            && !repeat
+        {
+            self.then = Some((transition_to(install, animation), len));
+        }
+    }
+
+    fn tick(&mut self, dt: f32, player: &mut AnimationPlayer) {
+        for l in &mut self.layers {
+            let step = l.rate * dt;
+            l.weight = if l.weight < l.to {
+                (l.weight + step).min(l.to)
+            } else {
+                (l.weight - step).max(l.to)
+            };
+            l.t = if l.repeat {
+                (l.t + dt) % l.len.max(1e-3)
+            } else {
+                (l.t + dt).min((l.len - 1e-3).max(0.0))
+            };
+        }
+        self.layers.retain(|l| {
+            let keep = l.weight > 0.0 || l.to > 0.0;
+            if !keep {
+                player.stop(l.node);
+            }
+            keep
+        });
+        for l in &self.layers {
+            if !player.is_playing_animation(l.node) {
+                let active = player.play(l.node);
+                if l.repeat {
+                    active.repeat();
+                }
+            }
+            if let Some(active) = player.animation_mut(l.node) {
+                active.set_weight(l.weight).set_speed(0.0).set_seek_time(l.t);
+            }
+        }
+    }
+}
+
+/// The clones' clips and the opening poses (FUN_00766AB0): a chosen or locked entry rests in the TransitionTo of its
+/// AddAnimation (673, so 674), any other in the RemoveAnimation's (675, so 676), the player's row (1) in the pause; the
+/// clips of the row's `pp_<name>.anb` and the creature's own pause. Played at once (blend -1.0).
+#[allow(clippy::too_many_arguments)]
+fn animate(
+    install: Res<Install>,
+    world: Res<ScriptWorld>,
+    tree: Res<SharedTree>,
+    figures: Query<(Entity, &PickerClone, &CloneOf), (With<Revealed>, Without<Pose>)>,
+    sources: Query<(&crate::level::ClipTree, &crate::level::ClipRest)>,
+    children: Query<&Children>,
+    targets: Query<(), With<bevy::animation::AnimationTargetId>>,
+    mut clips: ResMut<Assets<AnimationClip>>,
+    mut graphs: ResMut<Assets<AnimationGraph>>,
+    mut commands: Commands,
+) {
+    let (chosen, locked) = {
+        let t = tree.0.lock().unwrap();
+        let Some(picker) = t.picker.as_ref() else { return };
+        (picker.chosen.clone(), picker.locked.clone())
+    };
+    for (figure, PickerClone(id), source) in &figures {
+        let Ok((look, rest)) = sources.get(source.0) else {
+            continue;
+        };
+        let Some(object) = world.0.get(*id) else { continue };
+        let row = row(&install.0, &object.tag);
+        let mut handles = Vec::new();
+        let mut rows = Vec::new();
+        let mut add = |animation: i32, file: Option<String>| {
+            let Some(file) = file else { return };
+            let Ok(clip) = crate::anim::read_clip(&install.0, &file) else {
+                return;
+            };
+            let repeat = install
+                .0
+                .table_number("anim_base.gda", animation, "Type")
+                .is_ok_and(|t| t as i32 & 1 != 0);
+            handles.push(clips.add(crate::anim::bevy_clip(&clip, &rest.0).0));
+            rows.push((animation, clip.length, repeat));
+        };
+        add(1, install.0.anim_clip(look.appearance, look.gender, 1));
+        if !row.blend_tree.is_empty() {
+            for animation in 673..=676 {
+                add(animation, install.0.anim_clip_in_tree(&row.blend_tree, animation));
+            }
+        }
+        if handles.is_empty() {
+            continue;
+        }
+        let (graph, nodes) = AnimationGraph::from_clips(handles);
+        let state = paragon_script::screens::picker_state(&world.0, &chosen, &locked, *id);
+        let mut pose = Pose {
+            id: *id,
+            state,
+            row: row.clone(),
+            clips: rows
+                .iter()
+                .zip(&nodes)
+                .map(|(&(a, len, repeat), &n)| (a, (n, len, repeat)))
+                .collect(),
+            layers: Vec::new(),
+            then: None,
+        };
+        let opening = if matches!(state, 1 | 7) {
+            row.add_animation
+        } else {
+            row.remove_animation
+        };
+        pose.play(transition_to(&install.0, opening), Blend::Instant);
+        info!(
+            "party picker: stage: {} state {state}: opens in row {} of {:?}, clips {:?}",
+            object.tag,
+            transition_to(&install.0, opening),
+            row.blend_tree,
+            rows.iter().map(|r| r.0).collect::<Vec<_>>()
+        );
+        // The copy's bones are driven by this figure's player.
+        for bone in children.iter_descendants(figure) {
+            if targets.contains(bone) {
+                commands.entity(bone).insert(bevy::animation::AnimatedBy(figure));
+            }
+        }
+        commands.entity(figure).insert((
+            AnimationPlayer::default(),
+            AnimationGraphHandle(graphs.add(graph)),
+            pose,
+        ));
+    }
+}
+
+/// A line of the entry's soundset on the clone, at most once in 0.1 s (0x00C0D718): the Select (FUN_00766040) and Deselect
+/// (FUN_007661B0) functions play the row's AddSound and RemoveSound through ForScript_PlaySoundSet (0x006B5740) with
+/// probability 1.0, which the world's sound requests carry to the host. No sound for a refusal (FUN_00768AE0 plays none).
+const SOUND_GAP: f64 = 0.1;
+
+/// The poses and their changes: an entry that becomes chosen plays its AddAnimation (673) at blend -2.0 and goes on to
+/// its TransitionTo (674) as the clip is done (the Done handler, blend 3.0), with AddSound (SS_YES); one that is let go the
+/// RemoveAnimation (675, then 676) and RemoveSound (SS_CUSS).
+fn poses(
+    time: Res<Time<Real>>,
+    install: Res<Install>,
+    tree: Res<SharedTree>,
+    mut world: ResMut<ScriptWorld>,
+    mut figures: Query<(&mut Pose, &mut AnimationPlayer)>,
+    mut last_sound: Local<f64>,
+) {
+    let (chosen, locked) = {
+        let t = tree.0.lock().unwrap();
+        let Some(picker) = t.picker.as_ref() else { return };
+        (picker.chosen.clone(), picker.locked.clone())
+    };
+    let dt = time.delta_secs();
+    let now = time.elapsed_secs_f64();
+    for (mut pose, mut player) in &mut figures {
+        let state = paragon_script::screens::picker_state(&world.0, &chosen, &locked, pose.id);
+        let before = pose.state;
+        pose.state = state;
+        let picked = |s: i32| matches!(s, 1 | 7);
+        let sound = if picked(state) && !picked(before) {
+            let animation = pose.row.add_animation;
+            pose.play_then(&install.0, animation, Blend::Fifth);
+            Some(pose.row.add_sound)
+        } else if !picked(state) && picked(before) {
+            let animation = pose.row.remove_animation;
+            pose.play_then(&install.0, animation, Blend::Fifth);
+            Some(pose.row.remove_sound)
+        } else {
+            None
+        };
+        if let Some(entry) = sound {
+            info!(
+                "party picker: stage: {} {before} -> {state}, sound entry {entry}",
+                pose.id
+            );
+        }
+        if let Some(entry) = sound
+            && now - *last_sound > SOUND_GAP
+        {
+            *last_sound = now;
+            world.0.interface.sounds.push(paragon_script::SoundRequest::SoundSet {
+                creature: pose.id,
+                entry,
+                probability: 1.0,
+            });
+        }
+        if let Some((next, left)) = pose.then {
+            if left - dt <= 0.0 {
+                pose.then = None;
+                pose.play(next, Blend::Rate(DONE_BLEND));
+            } else {
+                pose.then = Some((next, left - dt));
+            }
+        }
+        pose.tick(dt, &mut player);
+    }
+}
+
+/// The unavailable entry's tint amount (0x00C0D700, the float 0.85): FUN_00765830 gives an entry in state 3 this and the
+/// others 0, with the colour at 0x00C374B0 (three floats nothing writes: black).
+const UNAVAILABLE_TINT: f32 = 0.85;
+
 /// The stage's lights on the figures' character materials: the three figure lights of the stage level's `_lc` layout
 /// (oth999d_0_lc, affect domain 1: char_001 to char_003) and its layout's ambient, as the engine's light list gives a
 /// figure in that area. The rest (no sun in a room level; the probe near black) is as `gui_portrait::light` leaves it.
+/// And the entry's tint (FUN_00765830 to the scene object's colour and amount, 0x00765470): inferred to be the material's
+/// mml_vTintColor, which the character shaders divide the colour by (rgb) and fade (alpha).
 fn lighting(
     sets: Query<&crate::level::StageSet>,
-    figures: Query<Entity, With<PickerClone>>,
+    figures: Query<(Entity, Option<&Pose>), With<PickerClone>>,
     children: Query<&Children>,
     materials: Query<&MeshMaterial3d<crate::material::DaoCharacter>>,
     mut characters: ResMut<Assets<crate::material::DaoCharacter>>,
@@ -295,13 +626,19 @@ fn lighting(
     for (slot, light) in lights.iter_mut().zip(&set.fills) {
         *slot = *light;
     }
-    for figure in &figures {
+    for (figure, pose) in &figures {
+        let amount = if pose.is_some_and(|p| p.state == 3) {
+            UNAVAILABLE_TINT
+        } else {
+            0.0
+        };
         for part in children.iter_descendants(figure) {
             if let Ok(handle) = materials.get(part)
                 && let Some(mut material) = characters.get_mut(&handle.0)
             {
                 crate::gui_portrait::light(&mut material.params, &lights);
                 material.params.ambient = set.ambient.extend(material.params.ambient.w);
+                material.params.tint = Vec4::new(0.0, 0.0, 0.0, amount);
             }
         }
     }

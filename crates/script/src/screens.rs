@@ -94,6 +94,21 @@ pub fn picker_offered(world: &World, order: &[String]) -> Vec<u32> {
     entries
 }
 
+/// An entry's state as the picker's stage shows it (the entry's +8, DAOLib PARTY.md "Entry layout"): 7 for a locked one, 1
+/// for a chosen, else the follower's own state when it is 3 (unavailable) or 5, else 2 (available).
+pub fn picker_state(world: &World, chosen: &[u32], locked: &[u32], who: u32) -> i32 {
+    if locked.contains(&who) {
+        7
+    } else if chosen.contains(&who) {
+        1
+    } else {
+        match follower_state(world, who) {
+            s @ (3 | 5) => s,
+            _ => 2,
+        }
+    }
+}
+
 /// Who is chosen as the picker opens, in slot order (the hero first, then the party's followers up to four in all), and who
 /// is locked (the hero and every follower in state LOCKEDACTIVE).
 pub fn picker_start(world: &World) -> (Vec<u32>, Vec<u32>) {

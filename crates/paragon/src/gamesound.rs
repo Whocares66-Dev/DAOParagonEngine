@@ -253,6 +253,7 @@ fn script_requests(
     listener: Res<crate::mixer::Listener>,
     mut speak: MessageWriter<Speak>,
     creatures: Query<(Entity, &crate::scripting::ScriptObject, &GlobalTransform)>,
+    stage: Query<(&crate::gui_picker_stage::PickerClone, &GlobalTransform)>,
     barking: Query<&crate::audio::Speaking>,
     mut ambience: ResMut<crate::ambience::Ambience>,
     mut ducking: ResMut<crate::ducking::DuckingVoices>,
@@ -319,6 +320,8 @@ fn script_requests(
                 };
                 // A bark is heard within the 35 m its text shows in (dialogue.rs), and no more than
                 // `sound_settings` row 1's 5 ambient voices play at once (AUDIO.md Q10).
+                // The party picker's clone is where the camera is (its stage is a place apart from the creature's).
+                let at = stage.iter().find(|(c, _)| c.0 == creature).map_or(*at, |(_, g)| *g);
                 if listener.placed && crate::mixer::to_game(at.translation()).distance(listener.at) > 35.0 {
                     continue;
                 }
