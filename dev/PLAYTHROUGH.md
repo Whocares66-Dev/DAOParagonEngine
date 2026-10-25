@@ -338,3 +338,23 @@ The profile's earliest Brecilian save is already in the lower ruins (Slot_301), 
 | Lanaya swears the alliance | yes: NTB_MAIN_ELVES_CURED, NTB_MAIN_ELVES_PROMISED_ALLIANCE, RAN_ACTIONS_ARMY_ELVES set | none |
 
 Blockers: #270 (the party loses every fight; the horror's teleports leave melee chasing), #240 (combat stays on with no companion dead: once a living werewolf_core 54 m away stayed perceived for over 400 s), #273 (a closed door into an unseen room is not drawn and so not picked). The quest plays to its end with those shortcuts.
+
+### Orzammar (from Lyna's vanilla saves, Slot_317 on; master 03cbd7d)
+
+The earliest Orzammar save is at the gate (Slot_317); the pass gate door loads not interactive there (#274), so the run began at the Hall of Heroes (Slot_318). The party was immortal throughout.
+
+| Stretch | Played | Shortcut |
+|---|---|---|
+| The Hall of Heroes, the Commons (the guardsmen's fight), the Diamond Quarter | yes | none |
+| Harrowmont's estate: Dulin, then Harrowmont | yes | none |
+| The Proving, all five rounds and the champion | yes | immortal re-set in the area (it is lost on loads, #270) |
+| The Commons: the fanatics' fight | yes | none |
+| Dust Town: the ambush, Nadezda, Rogek, Zerlinda, the house's thugs (the token) | yes | `use` on the house door (#281) |
+| The Carta's hideout, Jarvia | yes; killed and looted | `use` on her locked door (#281); `setposition` out past her tripwires (#281) |
+| Back to Harrowmont; Oghren joins; the party picker | yes, by clicks | none |
+| The Deep Roads map, Caridin's Cross (its ambush) | yes | `use` on the exit triggers |
+| Ortan Thaig: its fights, Branka's journal | yes | none |
+| The Dead Trenches | reached (the Archdemon's army cutscene) | not played |
+| The Anvil of the Void, the coronation | not reached | |
+
+Blockers: #270 (the party falls unless immortal; the flag lost on loads), #281 (doors the click cannot use low on the leaf; Jarvia's tripwires cut her room off; her entrance door will not open from inside), #274 (the pass gate not interactive from the save), #240 (two stalls, each a perceived hostile standing idle, 9 m and 47 m off; walking at it ends both). Saves to resume: the run's Paragon saves, oq_trenches_in the latest, kept in its scratch.
