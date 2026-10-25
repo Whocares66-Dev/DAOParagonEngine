@@ -466,6 +466,11 @@ pub struct ScriptObject(pub u32);
 pub struct Performer {
     pub pause: AnimationNodeIndex,
     pub clips: HashMap<i32, (AnimationNodeIndex, f32)>,
+    /// The override tree of an effect's creator, loaded into this creature's trees while the effect shows
+    /// (`CCCreature::vfunction29` 0x006B9170 through `0x006B5B30`(1, name, 0)), and its clips by row: a row the tree has is
+    /// played from it, not from the creature's own trees (`load_row`).
+    borrowed: Option<String>,
+    borrowed_clips: HashMap<i32, (AnimationNodeIndex, f32)>,
     /// Its walk cycle and the rate it plays at (its walking speed over the cycle's).
     pub walk: Option<(AnimationNodeIndex, f32)>,
     until: Option<f32>,
@@ -1199,7 +1204,7 @@ fn top_effect(
     world: &paragon_script::World,
     object: u32,
     data: &impl paragon_script::Data,
-) -> Option<(i32, i32, i32, u32)> {
+) -> Option<(i32, i32, i32, u32, u32)> {
     let o = world.get(object)?;
     o.effects
         .iter()
@@ -1212,10 +1217,10 @@ fn top_effect(
                 return None;
             }
             let animation = if e.kind == EFFECT_PARALYZE { 0 } else { e.animation };
-            Some((priority, e.kind, animation, e.ability, partner))
+            Some((priority, e.kind, animation, e.ability, partner, e.creator))
         })
         .max_by_key(|(priority, ..)| *priority)
-        .map(|(_, kind, animation, ability, partner)| (kind, animation, ability, partner))
+        .map(|(_, kind, animation, ability, partner, creator)| (kind, animation, ability, partner, creator))
 }
 
 /// The effects' poses (lib-agent-2, cbt-kd, sub-action 51; the world says "look again" in `effect_poses`, the list `effects` is the one
@@ -1242,6 +1247,7 @@ fn effect_poses(
         &crate::level::ClipTree,
     )>,
     mut trace_lines: ResMut<ScriptTrace>,
+    bodies: Query<(&ScriptObject, &crate::level::ClipTree), With<Performer>>,
 ) {
     use paragon_script::Data;
     let now = creature_clock(&world);
@@ -1321,7 +1327,7 @@ fn effect_poses(
             }
             (Some((kind, ..)), Some((shown, _, _, None))) if kind == shown => {}
             // An effect tops that is not shown: its start.
-            (Some((kind, animation, ability, partner)), shown) => {
+            (Some((kind, animation, ability, partner, creator)), shown) => {
                 if shown.is_some_and(|p| p.0 == EFFECT_PARALYZE) {
                     player.resume_all();
                 }
@@ -1339,6 +1345,23 @@ fn effect_poses(
                     paragon_script::effect_shown(&mut world.0, object.0, ability, partner);
                 }
                 performer.pose = None;
+                // The effect's creator, another creature, lends its override tree (`CCCreature::vfunction29` 0x006B9170:
+                // `0x006A51C0` answers the name, the appearance record's OverrideTree 0xD56E6E09 at +0x60 of the cache entry
+                // `AppearanceCache::AppearanceEntry` 0x007483E0, and `0x006B5B30`(1, name, 0) loads it with slot 0x8C into
+                // this creature's trees, once per effect: the effect's flag 1). Released at the effect's end,
+                // `vfunction30` 0x006B9330 [inferred: that moment, the end clip needs the tree to the end].
+                let lent = (creator != object.0)
+                    .then(|| {
+                        bodies.iter().find(|(o, _)| o.0 == creator).and_then(|(_, t)| {
+                            data.m2da_string(TABLE_APPEARANCE_ROWS, "OverrideTree", t.appearance, "")
+                        })
+                    })
+                    .flatten()
+                    .filter(|name| !name.is_empty());
+                if performer.borrowed != lent {
+                    performer.borrowed_clips.clear();
+                    performer.borrowed = lent;
+                }
                 // The commands wait and begin again after the pose.
                 let p = &mut *performer;
                 p.attack = None;
@@ -1459,6 +1482,10 @@ fn effect_poses(
         // Sub-action 51 answers 1 with no effect left to show and its end clip played (0x007AB5D8-0x007AB7F0: no type
         // shown, or 0x007A5E80's step out, or a loop's end crossfaded at once); the command, with no sub-action left, ends
         // in success (StepCommands; here in the same frame, one sooner).
+        if performer.pose.is_none() {
+            performer.borrowed = None;
+            performer.borrowed_clips.clear();
+        }
         if performer.pose.is_none() && !shows_an_effect(&world.0, object.0, &data) {
             end_execute_effect(&mut world.0, object.0, now, &mut trace_lines);
         }
@@ -1818,6 +1845,8 @@ impl Performer {
         Self {
             pause,
             clips,
+            borrowed: None,
+            borrowed_clips: HashMap::default(),
             walk: None,
             until: None,
             animation: None,
@@ -6895,6 +6924,8 @@ const MISSING_CLIP_SECONDS: f32 = 2.0;
 
 /// The animation tables' number among the m2da tables (anim_base): `TransitionTo` is a row's next.
 const TABLE_ANIMATIONS: i32 = 0;
+/// apr_base, the appearances.
+const TABLE_APPEARANCE_ROWS: i32 = 2;
 
 /// The clips of the PlayAnimation a creature is about to begin, made as it is asked, from its
 /// appearance's trees (core's anb::ClipOf): the animation and what its `TransitionTo`s lead on to
@@ -6966,17 +6997,32 @@ fn load_row(
     performer: &mut Performer,
     row: i32,
 ) -> Option<(AnimationNodeIndex, f32)> {
-    if let Some(&have) = performer.clips.get(&row) {
+    // The creator's override tree, loaded while the effect shows, is searched first [inferred: the pool's order; the
+    // humanoid's own trees have no clip for the monster's grab rows, which the override tree holds].
+    let borrowed = performer
+        .borrowed
+        .as_deref()
+        .and_then(|name| install.anim_clip_in_tree(name, row));
+    if borrowed.is_some() {
+        if let Some(&have) = performer.borrowed_clips.get(&row) {
+            return Some(have);
+        }
+    } else if let Some(&have) = performer.clips.get(&row) {
         return Some(have);
     }
-    let file = install.anim_clip(tree.appearance, tree.gender, row)?;
+    let from_partner = borrowed.is_some();
+    let file = borrowed.or_else(|| install.anim_clip(tree.appearance, tree.gender, row))?;
     let clip = crate::anim::read_clip(install, &file).ok()?;
     let mut animations = graphs.get_mut(&graph.0)?;
     let (mut made, _) = crate::anim::bevy_clip(&clip, &rest.0);
     crate::creature_sound::add_events(install, &file, &mut made);
     let root = animations.root;
     let node = animations.add_clip(clip_assets.add(made), 1.0, root);
-    performer.clips.insert(row, (node, clip.length));
+    if from_partner {
+        performer.borrowed_clips.insert(row, (node, clip.length));
+    } else {
+        performer.clips.insert(row, (node, clip.length));
+    }
     Some((node, clip.length))
 }
 
