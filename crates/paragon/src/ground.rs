@@ -886,6 +886,39 @@ mod tests {
         assert!(!meets(&[], -0.7) && meets(&[], 0.7));
     }
 
+    /// A .phy capsule is posed as the engine hands it to PhysX: the file's pose with the capsule's own frame inside it
+    /// (a turn of -pi/2 about x, radius + height / 2 up the file's z: 0x005AF440, 0x005AF750, 0x005AF7E0, 0x0081B420;
+    /// native/daolib_shim.cpp's `ShapeLocalPose`). The Fade's pedestal (`plc_fade_pedestal_0`: one capsule, r 0.468,
+    /// h 0.722, at z -0.235, the model 0 to 1.19 m tall and 0.33 m about its axis) stands upright to the model's top,
+    /// where the capsule along the file's own y lay on its side at z -0.70 to 0.23, reaching 0.83 m to either side.
+    #[test]
+    fn a_capsule_stands_along_the_files_z() {
+        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+        if !game.join("bin_ship").exists() {
+            return;
+        }
+        let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        let (phy, mmh) = model_shapes(&install, "plc_fade_pedestal_0").expect("the pedestal's shapes");
+        let shapes = daolib_sys::physics_shapes(&phy);
+        let [capsule] = shapes.as_slice() else {
+            panic!("one shape")
+        };
+        assert_eq!(capsule.kind, daolib_sys::ShapeKind::Capsule);
+        // The centre: radius + height / 2 above the file's -0.235, the middle of the model's 0 to 1.19.
+        assert!((capsule.position[2] - 0.5935).abs() < 1e-3, "{:?}", capsule.position);
+        let g = scene(&[]);
+        g.add_placeable(7, &phy, &mmh, [0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0], true, true)
+            .expect("a prop");
+        let meets =
+            |eye: [f32; 3], along: [f32; 3]| g.cursor_hits(eye, along).first().map(|(_, o)| *o) == Some(Some(7));
+        // Level with the model's top (1.15 m) and its middle, across its axis: met.
+        assert!(meets([0.0, -3.0, 1.15], [0.0, 1.0, 0.0]));
+        assert!(meets([-3.0, 0.0, 0.6], [1.0, 0.0, 0.0]));
+        // 0.7 m off the axis, beyond the radius, where the capsule on its side reached: not met.
+        assert!(!meets([-3.0, 0.7, -0.1], [1.0, 0.0, 0.0]));
+        assert!(!meets([0.7, -3.0, 0.6], [0.0, 1.0, 0.0]));
+    }
+
     #[test]
     fn no_room_list_passes_everyone() {
         let (w, a, b) = two();

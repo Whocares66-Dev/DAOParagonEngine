@@ -1939,7 +1939,10 @@ extern "C"
     } dl_collision_hit;
 
     // -- A model's physics shapes (core's collision::ShapesOf over its .phy): what an effect's emitters are born on
-    // (MMHShapeAllowEmitterSpawn, weighted by MMHShapeVolume). Positions and rotations are in the shape's node's frame.
+    // (MMHShapeAllowEmitterSpawn, weighted by MMHShapeVolume). Positions and rotations are in the shape's node's frame,
+    // the local pose the engine hands PhysX: the file's, with a capsule's own frame inside it (a turn of -pi/2 about x
+    // and radius + height / 2 up its z, CapsuleShapePrototype 0x005AF440, SetShapeRadius 0x005AF750, SetShapeHeight
+    // 0x005AF7E0, composed by 0x0081B420), so that a capsule lies along its y as PhysX's does.
     typedef struct dl_shape
     {
         int32_t kind; // 1 sphere, 2 box, 3 capsule, 4 convex, 5 mesh, 0 unknown

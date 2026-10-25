@@ -12,7 +12,11 @@ pub enum ShapeKind {
     Other,
 }
 
-/// One shape of a model's .phy, in the frame of the node it hangs under.
+/// One shape of a model's .phy, in the frame of the node it hangs under. `position` and `rotation` are the local pose
+/// the engine hands PhysX: the file's, and for a capsule its own frame inside it (a turn of -pi/2 about x and
+/// radius + height / 2 up the file's z: CapsuleShapePrototype 0x005AF440, SetShapeRadius 0x005AF750, SetShapeHeight
+/// 0x005AF7E0, composed by 0x0081B420; native/daolib_shim.cpp's `ShapeLocalPose`), so a capsule lies along its y as
+/// PhysX 2.8's does, standing on the file's position along the file frame's +z.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PhysicsShape {
     /// The node it hangs under: "Chest1", "GOB".
