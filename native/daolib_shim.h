@@ -1631,6 +1631,8 @@ extern "C"
         const dl_sv_approval *approvals;
         uint32_t approval_count;
         uint8_t hold_positions, run_in_drive_mode, quickbar_locked, auto_level_default;
+        // The scripts' PP_GUI_STATUS (SetPartyPickerGUIStatus): 0 no use, 1 read only, 2 use (a save without it: 2).
+        int32_t picker_gui_status;
         const dl_sv_plot *plots;
         uint32_t plot_count;
         const uint32_t *seen_lines;

@@ -7153,6 +7153,7 @@ dl_sv_party PartyView(Arena &a, const sv::Party &p)
     o.run_in_drive_mode = p.runInDriveMode.value_or(0);
     o.quickbar_locked = p.quickbarLocked.value_or(0);
     o.auto_level_default = p.autoLevelDefault.value_or(0);
+    o.picker_gui_status = static_cast<int32_t>(p.pickerGuiStatus);
     std::vector<dl_sv_plot> plots;
     for (const auto &e : p.plots)
         plots.push_back({a.Str(e.guid), {e.flags[0], e.flags[1], e.flags[2], e.flags[3]}});

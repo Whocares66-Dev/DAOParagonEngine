@@ -255,6 +255,14 @@ fn toggle(w: &paragon_script::World, picker: &mut PickerView, o: u32, status: i3
 pub(crate) fn message(message: &str, tree: &SharedTree, world: &mut ScriptWorld) -> bool {
     let (name, args) = message.split_once(' ').unwrap_or((message, ""));
     let name = name.strip_prefix("GameModeController.").unwrap_or(name);
+    // The HUD's Change Party button (navbar's PartyPickerButton, enabled while `Party.PartyPickerGUIStatus` is 2) sends
+    // `GameModeController.ShowPartyPicker`: the engine's ShowPartyPickerMessage (messages.csv; the explore mode's and
+    // GameModeGUI's handler 0x007183A0), the same message ShowPartyPickerGUI sends (0x006635E0), so the same request [the
+    // movie's name being that message's is inferred, as for SubmitPartyChanges]. The handler tests no status.
+    if matches!(name, "ShowPartyPicker" | "ShowPartyPickerMessage") {
+        world.0.interface.party_picker_asked = true;
+        return true;
+    }
     let mut t = tree.0.lock().unwrap();
     let status = world.0.interface.party_picker;
     let Some(picker) = t.picker.as_mut() else {

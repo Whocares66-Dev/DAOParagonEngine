@@ -511,6 +511,7 @@ mod sys {
         pub run_in_drive_mode: u8,
         pub quickbar_locked: u8,
         pub auto_level_default: u8,
+        pub picker_gui_status: i32,
         pub plots: *const dl_sv_plot,
         pub plot_count: u32,
         pub seen_lines: *const u32,
@@ -1099,6 +1100,11 @@ pub struct SavedPlot {
     pub words: [u32; 4],
 }
 
+/// The picker's status of a save that has none: PP_GUI_STATUS_USE, the engine's default (DAOLib Savegame.h).
+fn picker_default() -> i32 {
+    2
+}
+
 /// The party (`PRTY`).
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SavedParty {
@@ -1117,6 +1123,10 @@ pub struct SavedParty {
     /// Each approval record's description (APRV's Desc), a string reference, by follower id; a record without one is absent.
     #[serde(default)]
     pub approval_desc: Vec<(i32, u32)>,
+    /// The party picker's status, the scripts' PP_GUI_STATUS (PRTY field 16274: 0 no use, 1 read only, 2 use), which the HUD's
+    /// Change Party button reads; 2 where a save has none (the engine's default, DAOLib Savegame.h).
+    #[serde(default = "picker_default")]
+    pub picker_gui_status: i32,
     pub hold_positions: bool,
     pub run_in_drive_mode: bool,
     pub quickbar_locked: bool,
@@ -1654,6 +1664,7 @@ fn party(p: &sys::dl_sv_party) -> SavedParty {
             .filter(|a| a.desc_strref != u32::MAX)
             .map(|a| (a.id, a.desc_strref))
             .collect(),
+        picker_gui_status: p.picker_gui_status,
         hold_positions: p.hold_positions != 0,
         run_in_drive_mode: p.run_in_drive_mode != 0,
         quickbar_locked: p.quickbar_locked != 0,

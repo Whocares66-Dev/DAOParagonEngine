@@ -601,6 +601,7 @@ fn party(a: &mut Arena, p: &super::SavedParty) -> sys::dl_sv_party {
         })
         .collect();
     (o.approvals, o.approval_count) = a.v(list);
+    o.picker_gui_status = p.picker_gui_status;
     o.hold_positions = u8::from(p.hold_positions);
     o.run_in_drive_mode = u8::from(p.run_in_drive_mode);
     o.quickbar_locked = u8::from(p.quickbar_locked);

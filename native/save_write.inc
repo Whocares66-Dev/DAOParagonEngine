@@ -1081,6 +1081,7 @@ void PutParty(WriteCtx &ctx, sv::Party &p, const dl_sv_party &v)
     }
     Put(p.holdPositions, v.hold_positions, false);
     Put(p.runInDriveMode, v.run_in_drive_mode, false);
+    p.pickerGuiStatus = static_cast<std::uint32_t>(v.picker_gui_status);
     for (const auto &e : Span(v.plots, v.plot_count))
     {
         const std::wstring guid = Wide(e.guid);

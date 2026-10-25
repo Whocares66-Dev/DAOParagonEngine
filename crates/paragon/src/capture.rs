@@ -654,6 +654,7 @@ pub fn capture(
         leader: paragon_script::leader(world),
         approval: approvals.iter().map(|r| (r.0, r.1)).collect(),
         approval_desc: approvals.iter().filter_map(|r| r.2.map(|d| (r.0, d))).collect(),
+        picker_gui_status: world.interface.party_picker,
         hold_positions: world.party_state.hold,
         run_in_drive_mode: world.party_state.run,
         quickbar_locked: false,

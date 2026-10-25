@@ -697,6 +697,7 @@ pub fn world_from_save(game: &std::path::Path, install: &daolib_sys::Index, save
             })
             .collect();
         paragon_script::restore_approval(f.world, &approvals);
+        f.world.interface.party_picker = save.party.picker_gui_status;
         f.world.party_state.hold = save.party.hold_positions;
         f.world.party_state.run = save.party.run_in_drive_mode;
         let selected = if f.world.get(save.party.selected).is_some() {
