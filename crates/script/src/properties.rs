@@ -490,7 +490,9 @@ pub fn regenerate(f: &mut Functions<'_>, seconds: f32) {
         if o.kind != ObjectType::Creature || dead {
             continue;
         }
-        let in_combat = o.state.get("combat_state").copied().unwrap_or(0) != 0;
+        // In combat is the combat state equal to 1, not merely set: CCCreature::Update hands
+        // UpdateRegeneration `[[creature+0xC60]] == 1` (0x006BE80A..0x006BE81A, CMP dword [EAX],1; SETZ).
+        let in_combat = o.state.get("combat_state").copied().unwrap_or(0) == 1;
         let every = if in_combat {
             REGENERATE_EVERY_IN_COMBAT
         } else {
@@ -680,6 +682,11 @@ mod tests {
         w.get_mut(c).unwrap().state.insert("combat_state", 1);
         regenerate(&mut w, 4.0);
         assert_eq!(get(&rows, w.get(c).unwrap(), 7, CURRENT), 16.0);
+        // Only a combat state of exactly 1 is in combat (0x006BE810 CMP [[+0xC60]],1): another value
+        // regenerates as out of combat, each 3 s by the explore rate.
+        w.get_mut(c).unwrap().state.insert("combat_state", 2);
+        regenerate(&mut w, 3.0);
+        assert_eq!(get(&rows, w.get(c).unwrap(), 7, CURRENT), 20.0);
         // The dead do not.
         w.set_dead_for_test(c, true);
         regenerate(&mut w, 10.0);

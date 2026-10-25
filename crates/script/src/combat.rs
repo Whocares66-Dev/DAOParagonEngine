@@ -937,8 +937,8 @@ impl Functions<'_> {
             }
 
             // Perception: the list is kept by perception.rs's update (the host calls it) and
-            // TriggerPerception. GetNearestObject*'s nCheckPerceived is not read against it
-            // (creature.rs: every object counts as perceived there).
+            // TriggerPerception. GetNearestObject*'s nCheckPerceived reads the same set: membership
+            // in the source creature's perceived list (+0xC18), creature.rs's `nearest`.
             170 => {
                 let a = m.pop_object()?;
                 let b = m.pop_object()?;
