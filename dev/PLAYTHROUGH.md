@@ -322,3 +322,19 @@ The user, 2026-10-24: get the big items down first. From here each main quest is
 | The ending choice | not reached | |
 
 Blockers, most story first: #240 (combat never ends: every exit after a fight refuses), #270 (the party dies in every fight), #269 (the Fade's portals), #272 (the dream does not move on), #268 (the level 2 stairs), #271 (no picker at the docks). #240, #270, #268 are paragon-agent-2's; #269, #272, #271 paragon-agent's (fixes in the script crate reviewed by paragon-agent-2). Saves to resume: the Circle run's Paragon saves (circle_docks, circle_tower_wynne, circle_l2_arrive … circle_uldred_start), kept in the run's scratch.
+
+### The Dalish and the Brecilian Forest (from Lyna's vanilla saves, Slot_301 on; master 94e1159)
+
+The profile's earliest Brecilian save is already in the lower ruins (Slot_301), so the forest's first stretches (arrival, Deygan, Swiftrunner's ambush, the ironbark, the grand oak) were not played.
+
+| Stretch | Played | Shortcut |
+|---|---|---|
+| The lower ruins (ntb330): the arcane horror, the skeleton rooms | yes, with the party immortal; without it the hero died in 25 s and the horror stayed whole | immortal (#270) |
+| Ruins to the werewolves' lair | yes, by a click on the transition | none |
+| The lair's entrance fights, the Gatekeeper, the Lady | yes; her conversation opens the shortcut | `use` on a closed door the click cannot pick (#273) |
+| The top level, Zathrian (the peaceful path) | yes, by clicks; his conversation (about 60 lines) carries the party back to the lair | none |
+| Zathrian's fight and sacrifice, Swiftrunner's reward | yes | immortal |
+| The world map, the West Brecilian, the Dalish camp | yes, by clicks | none |
+| Lanaya swears the alliance | yes: NTB_MAIN_ELVES_CURED, NTB_MAIN_ELVES_PROMISED_ALLIANCE, RAN_ACTIONS_ARMY_ELVES set | none |
+
+Blockers: #270 (the party loses every fight; the horror's teleports leave melee chasing), #240 (combat stays on with no companion dead: once a living werewolf_core 54 m away stayed perceived for over 400 s), #273 (a closed door into an unseen room is not drawn and so not picked). The quest plays to its end with those shortcuts.
