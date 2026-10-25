@@ -536,6 +536,8 @@ fn main() -> AppExit {
                     "fademap",
                     "abilities",
                     "itemexamine",
+                    // The plot-action bar (the HUD scene ArmyControl, 0x1C; gui_army.rs, #282).
+                    "armycontrol",
                     "popuplayer",
                     // The Saving scene, layer 8 over the popups' 7 (GUI.md's scene table).
                     "savescreen",
