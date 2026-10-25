@@ -467,6 +467,26 @@ impl Ground {
         self.0.chunked || from == to || self.0.sees.get(&from).is_some_and(|s| s.contains(&to))
     }
 
+    /// The room walk the newcomer scan asks of a hostile candidate (0x006B8540, at 0x006B88B5-0x006B88C8): where the
+    /// perceiver's room number (room +0x14) differs from the candidate's (+0x150), 0x00687EC0(perceiver's room, the
+    /// candidate's number) must pass ([`crate::rooms::room_test`], `blocked` saying the registered doors between two
+    /// rooms all block sight), or the candidate is skipped (unless the party's tracking has it). True where the level has
+    /// no room list, in a chunked area (a chunk's slot 0x54 is `mov al, 1`, 0x00722AE0) and in one room. A creature in
+    /// no room is [`Ground::views`]' to refuse.
+    pub fn walks(&self, world: &paragon_script::World, a: u32, b: u32, blocked: &dyn Fn(i32, i32) -> bool) -> bool {
+        if self.0.sees.is_empty() || self.0.chunked {
+            return true;
+        }
+        let (Some(from), Some(to)) = (self.room_of(world, a), self.room_of(world, b)) else {
+            return true;
+        };
+        let graph = crate::rooms::Graph {
+            sees: &self.0.sees,
+            connects: &self.0.connects,
+        };
+        from == to || crate::rooms::room_test(&graph, blocked, from, to)
+    }
+
     /// A placeable's shape in the scene, turned `turn` about its place, on or off; its owner (the script object `owner`)
     /// and whether it blocks sight are kept for [`Ground::placeable_clear`]. The prop's number, none for no shapes.
     pub fn add_placeable(

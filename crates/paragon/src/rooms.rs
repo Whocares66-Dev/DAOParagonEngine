@@ -217,45 +217,59 @@ impl RoomVisibility {
     }
 }
 
-/// A door of the area: its object, the pair of rooms it stands between, and whether it blocks sight now.
-struct Door {
-    pair: (i32, i32),
-    blocks: bool,
+/// A door of the area: the pair of rooms it stands between, and whether it blocks sight now.
+pub(crate) struct Door {
+    pub(crate) pair: (i32, i32),
+    pub(crate) blocks: bool,
 }
 
-/// The doors registered (0x0068C190): a placeable with two different RoomIDs, neither -1, one of whose states has
-/// BlockVis (DAOLib dev/COMBAT.md).
+/// The door a placeable is, if registered (0x0068C190): two different RoomIDs, neither -1, one of whose states has
+/// BlockVis (DAOLib dev/COMBAT.md); it blocks while active and its state has BlockVis (0x0074BCC0). `kinds` keeps each
+/// (appearance, state)'s BlockVis.
+pub(crate) fn door_of(
+    o: &paragon_script::Object,
+    install: &daolib_sys::Index,
+    kinds: &mut HashMap<(i32, i32), Option<bool>>,
+) -> Option<Door> {
+    let (Some(&a), Some(&b)) = (o.state.get(ROOM_1), o.state.get(ROOM_2)) else {
+        return None;
+    };
+    if a < 0 || b < 0 || a == b || o.appearance <= 0 {
+        return None;
+    }
+    let state = o.state.get(paragon_script::PLACEABLE_STATE).copied().unwrap_or(0);
+    let mut blocks_in = |state: i32| {
+        *kinds
+            .entry((o.appearance, state))
+            .or_insert_with(|| crate::scripting::placeable_blocks(install, o.appearance, state))
+    };
+    let registered = (0..8).any(|s| blocks_in(s) == Some(true));
+    registered.then(|| Door {
+        pair: (a.min(b), a.max(b)),
+        blocks: o.active && blocks_in(state) == Some(true),
+    })
+}
+
+/// The doors registered of the spawned objects.
 fn doors_of(
     script: &ScriptWorld,
     install: &Install,
     objects: &Query<&ScriptObject>,
     kinds: &mut HashMap<(i32, i32), Option<bool>>,
 ) -> Vec<Door> {
-    let mut doors = Vec::new();
-    for object in objects {
-        let Some(o) = script.0.get(object.0) else { continue };
-        let (Some(&a), Some(&b)) = (o.state.get(ROOM_1), o.state.get(ROOM_2)) else {
-            continue;
-        };
-        if a < 0 || b < 0 || a == b || o.appearance <= 0 {
-            continue;
-        }
-        let state = o.state.get(paragon_script::PLACEABLE_STATE).copied().unwrap_or(0);
-        let mut blocks_in = |state: i32| {
-            *kinds
-                .entry((o.appearance, state))
-                .or_insert_with(|| crate::scripting::placeable_blocks(&install.0, o.appearance, state))
-        };
-        let registered = (0..8).any(|s| blocks_in(s) == Some(true));
-        if !registered {
-            continue;
-        }
-        doors.push(Door {
-            pair: (a.min(b), a.max(b)),
-            blocks: o.active && blocks_in(state) == Some(true),
-        });
-    }
-    doors
+    objects
+        .iter()
+        .filter_map(|object| script.0.get(object.0))
+        .filter_map(|o| door_of(o, &install.0, kinds))
+        .collect()
+}
+
+/// Whether the doors registered between rooms `a` and `b` all block (0x00686A70's step: taken when no door is
+/// registered for the pair, or when any registered door does not block).
+pub(crate) fn pair_blocked(doors: &[Door], a: i32, b: i32) -> bool {
+    let pair = (a.min(b), a.max(b));
+    let mut between = doors.iter().filter(|d| d.pair == pair).peekable();
+    between.peek().is_some() && between.all(|d| d.blocks)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -338,11 +352,7 @@ fn update_rooms(
     if party != vis.last_party || vis.dirty {
         vis.dirty = false;
         vis.last_party.clone_from(&party);
-        let blocked = |a: i32, b: i32| {
-            let pair = (a.min(b), a.max(b));
-            let mut between = doors.iter().filter(|d| d.pair == pair).peekable();
-            between.peek().is_some() && between.all(|d| d.blocks)
-        };
+        let blocked = |a: i32, b: i32| pair_blocked(&doors, a, b);
         let view = {
             let graph = Graph {
                 sees: &vis.sees,
@@ -605,5 +615,40 @@ mod tests {
             connects: &connects,
         };
         assert_eq!(rooms_in_view(&g, &|_, _| false, &[1]), vec![1]);
+    }
+
+    /// The perception's room walk (#213): a hostile in a room behind a closed registered door is not reached; the same
+    /// door open, or a second door of the pair open, lets the walk through (0x00686A70's step).
+    #[test]
+    fn a_closed_registered_door_stops_the_hostiles_room_walk() {
+        // The tower basement's 1291 and 1278: each sees the other, connected through a door of the pair (1278, 1291).
+        let (sees, connects) = graph(&[(1291, &[1278]), (1278, &[1291])], &[(1291, &[1278]), (1278, &[1291])]);
+        let g = Graph {
+            sees: &sees,
+            connects: &connects,
+        };
+        let closed = [Door {
+            pair: (1278, 1291),
+            blocks: true,
+        }];
+        assert!(!room_test(&g, &|a, b| pair_blocked(&closed, a, b), 1291, 1278));
+        let open = [Door {
+            pair: (1278, 1291),
+            blocks: false,
+        }];
+        assert!(room_test(&g, &|a, b| pair_blocked(&open, a, b), 1291, 1278));
+        let one_open = [
+            Door {
+                pair: (1278, 1291),
+                blocks: true,
+            },
+            Door {
+                pair: (1278, 1291),
+                blocks: false,
+            },
+        ];
+        assert!(room_test(&g, &|a, b| pair_blocked(&one_open, a, b), 1291, 1278));
+        // No door registered for the pair: the step is taken.
+        assert!(room_test(&g, &|a, b| pair_blocked(&[], a, b), 1291, 1278));
     }
 }

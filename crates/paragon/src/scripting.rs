@@ -2906,6 +2906,7 @@ pub(crate) fn run_scripts(
     mut trace: ResMut<ScriptTrace>,
     talks: Option<Res<crate::dialogue::Talks>>,
     ground: Option<Res<crate::ground::Ground>>,
+    mut door_kinds: Local<HashMap<(i32, i32), Option<bool>>>,
 ) {
     world.0.tick(time.elapsed_secs_f64());
     // CREATURE_SPAWN_DEAD for the creatures placed or let go since the last frame (Functions::spawn_dead).
@@ -2922,11 +2923,24 @@ pub(crate) fn run_scripts(
     // later than with a sight always clear, behind a wall or a closed door: the AI's Nearest* uses
     // the perceived set, which is as the engine's. Not in dialogue mode (4): perception stops for
     // all while a conversation plays.
+    // A hostile newcomer in another room must also pass the room walk (0x00687EC0, at 0x006B88C8) through the doors
+    // registered in the hero's area, before the ray (#213: a sentinel behind a closed door was perceived, and the party
+    // tried and failed to reach it for ever).
     if world.0.interface.game_mode != 4 {
         match &ground {
             Some(ground) => {
+                let hero_area = world.0.get(world.0.hero()).map(|h| h.area);
+                let doors: Vec<crate::rooms::Door> = world
+                    .0
+                    .ids()
+                    .into_iter()
+                    .filter_map(|id| world.0.get(id))
+                    .filter(|o| o.kind == paragon_script::ObjectType::Placeable && Some(o.area) == hero_area)
+                    .filter_map(|o| crate::rooms::door_of(o, &install.0, &mut door_kinds))
+                    .collect();
+                let blocked = |a: i32, b: i32| crate::rooms::pair_blocked(&doors, a, b);
                 paragon_script::perceive_with(&mut world.0, &|w, a, b| ground.views(w, a, b), &|w, a, b| {
-                    ground.sees(w, a, b)
+                    ground.walks(w, a, b, &blocked) && ground.sees(w, a, b)
                 })
             }
             None => paragon_script::perceive(&mut world.0, &|_, _, _| true),

@@ -535,8 +535,14 @@ fn update(
         if x.area != area || d2 > query_range * query_range || !view(world, perceiver, o) {
             continue;
         }
+        // The own-range test (3D squared) is the leader's alone too: for any other perceiver the jump at 0x006B874B
+        // skips it, leaving "in range" true and only the area query's sphere, which is then its own range; the same
+        // test here, as `query_range` is `range` for it.
         let in_range = d2 <= range * range;
-        let detected = tracked(world, party, o);
+        // The tracking test is the leader's alone: 0x006B8540 computes it only inside `if (leader && party range > 0)`
+        // (the decompile's bVar3, 0x006B87A2-0x006B8820); for any other perceiver it is false (#213: followers took
+        // sentinels behind a shut door silently, then failed to reach them for ever).
+        let detected = leader && tracked(world, party, o);
         if !in_range && !detected {
             continue;
         }
@@ -1125,6 +1131,43 @@ mod tests {
         refresh_survival(&mut w, Some(&Tables));
         let s = survival(&w);
         assert!(s.appear_every_update && s.range == 71.0 && s.detect == 10_010);
+    }
+
+    /// #213: the tracking test sits inside the leader's branch of 0x006B8540 (bVar3: the perceiver is the party's leader
+    /// and the party's range is above 0), so another creature of the party never takes a hostile it cannot see, however
+    /// well the party tracks: the leader takes it silently, a follower beside it not at all.
+    #[test]
+    fn only_the_leader_tracks_a_hostile_out_of_sight() {
+        let (mut w, hero, foe) = tracking_world([20.0, 0.0, 0.0], 8.0);
+        let area = w.get(hero).unwrap().area;
+        let follower = w.add(ObjectType::Creature, "f", "f", area, [0.0; 3]);
+        hero_has(&mut w, 10.0, &[100_054]);
+        perceive(&mut w, BLIND);
+        assert!(perceives(&w, hero, foe));
+        assert!(!perceives(&w, follower, foe));
+        assert!(
+            !events(&mut w)
+                .iter()
+                .any(|e| e.2 == foe && (e.0 == hero || e.0 == follower))
+        );
+        // In sight, the follower takes it as anyone does.
+        perceive(&mut w, SEE);
+        assert!(perceives(&w, follower, foe));
+
+        // A follower's only range is the area query's sphere, its own 30 m (0x006B874B skips the own-range test for
+        // any perceiver but the leader): at 40 m, in sight, the follower does not take it; the leader, whose query
+        // is the party's 71 m and whose own range is 35 m, takes it silently as tracked.
+        let (mut w, hero, foe) = tracking_world([40.0, 0.0, 0.0], 8.0);
+        let area = w.get(hero).unwrap().area;
+        let follower = w.add(ObjectType::Creature, "f", "f", area, [0.0; 3]);
+        hero_has(&mut w, 10.0, &[100_054]);
+        perceive(&mut w, SEE);
+        assert!(perceives(&w, hero, foe));
+        assert!(!perceives(&w, follower, foe));
+        assert!(!events(&mut w).iter().any(|e| e.2 == foe && e.0 == hero));
+        w.get_mut(foe).unwrap().position = [29.0, 0.0, 0.0];
+        perceive(&mut w, SEE);
+        assert!(perceives(&w, follower, foe));
     }
 
     #[test]
