@@ -2463,11 +2463,8 @@ impl paragon_script::Data for InstallData<'_> {
                 file.text(daolib_sys::PlaceableText::Tag),
                 file.int(daolib_sys::PlaceableInt::Appearance),
             )
-        } else if resref.ends_with(".utm") {
-            let file = daolib_sys::Store::parse(&bytes).ok()?;
-            (file.text(daolib_sys::StoreText::Tag), None)
         } else {
-            // CreateObject makes creatures, placeables and stores only.
+            // CreateObject's factory makes creatures and placeables only (0x006861F0).
             return None;
         };
         let appearance = appearance.map_or(0, |v| v as i32);

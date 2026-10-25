@@ -612,8 +612,8 @@ impl Functions<'_> {
                 // placed one (level.rs): its tag, script, VarTable, state, abilities, perception
                 // range and appearance (Data::object_template), a creature's items equipped and in
                 // its backpack, then a creature's or placeable's EVENT_TYPE_SPAWN queued. The override script, where
-                // given, is its script in the template's place. Where the host has no such template
-                // the object is made bare, its tag the template's name.
+                // given, is its script in the template's place. A template that does not load, or a type other than a
+                // creature or a placeable, makes nothing (create_object).
                 // The exe's handler is 0x00669550 over CCArea::CreateObject 0x00687830 (objects.md, CreateObject): the
                 // object is made at the location's position in the area of the CONTROLLED creature (the location's own
                 // area is ignored; here it is the location's, [I] the difference), its orientation from the location,
@@ -1263,15 +1263,19 @@ impl Functions<'_> {
         let name = name.unwrap_or(template).to_ascii_lowercase();
         match kind_of(kind) {
             Some(k) if self.world.get(l.area).is_some() => {
+                // The factory (0x006861F0) makes only a creature (type 6) and a placeable (10), and nothing when the
+                // template does not load (its loaders 0x006A2900 and 0x0074BB30 answering 0): the script then gets
+                // OBJECT_INVALID (objects.md, CreateObject).
                 let extension = match k {
-                    ObjectType::Creature => Some("utc"),
-                    ObjectType::Placeable => Some("utp"),
-                    ObjectType::Store => Some("utm"),
-                    _ => None,
+                    ObjectType::Creature => "utc",
+                    ObjectType::Placeable => "utp",
+                    _ => return OBJECT_INVALID,
                 };
-                let read = extension
-                    .zip(self.data)
-                    .and_then(|(x, d)| d.object_template(&format!("{name}.{x}")));
+                let read = self.data.map(|d| d.object_template(&format!("{name}.{extension}")));
+                if read.as_ref().is_some_and(Option::is_none) {
+                    return OBJECT_INVALID;
+                }
+                let read = read.flatten();
                 let tag = read.as_ref().map_or(name.as_str(), |t| {
                     if t.tag.is_empty() {
                         name.as_str()
@@ -1309,12 +1313,6 @@ impl Functions<'_> {
                 }
                 if !script.is_empty() {
                     o.script = script.to_string();
-                }
-                // A store made by CreateObject has its template's values and stock, as one the area placed.
-                if k == ObjectType::Store
-                    && let Some(t) = self.data.and_then(|d| d.store_template(&name))
-                {
-                    crate::store::stock(self, id, &t);
                 }
                 if k == ObjectType::Creature && self.data.is_some() {
                     self.load_items_from_template(id, &name, true);
@@ -2168,12 +2166,10 @@ mod tests {
         );
         // Its EVENT_TYPE_SPAWN waits.
         assert_eq!(world.waiting(), waiting + 1);
-        // An override script takes the template's place; an unknown template makes a bare object.
+        // An override script takes the template's place; a template that does not load makes nothing (0x006861F0).
         let other = create(&mut world, area, "bhm600cr_demon.utc", "my_script", 1);
         assert_eq!(world.get(other).unwrap().script, "my_script");
-        let bare = create(&mut world, area, "nobody.utc", "", 1);
-        let o = world.get(bare).unwrap();
-        assert_eq!((o.tag.as_str(), o.script.as_str(), o.appearance), ("nobody", "", 0));
+        assert_eq!(create(&mut world, area, "nobody.utc", "", 1), OBJECT_INVALID);
     }
 
     /// SPAWN on the first entry to an area (LOAD_EVENTS.md "SPAWN at the first entry"): a creature, placeable or trigger
