@@ -1795,7 +1795,8 @@ fn idle_twitch(
             && performer.until.is_none()
             && performer.attack.is_none()
             && performer.animation.is_none()
-            && !performer.in_combat
+            // Out of combat by the combat state (0x006A2580), not by the stance: a drawn creature keeps the combat trees.
+            && o.state.get("combat_state").copied().unwrap_or(0) != 1
             && performer.start_at.is_none()
             && performer.searching.is_none();
         let drawn = o.state.get("weapons_unsheathed").copied().unwrap_or(0) != 0;
