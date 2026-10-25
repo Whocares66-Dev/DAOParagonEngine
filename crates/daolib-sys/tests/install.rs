@@ -380,6 +380,25 @@ fn an_area_objects_own_strings_and_floats() {
     );
 }
 
+/// A placeable's and a creature's own fields as the area places them (dl_area_object_fields, #275): the Circle tower's
+/// second floor's Metal Door has PickLock 10000 (1 in its .utp); a waypoint has none.
+#[test]
+fn an_area_objects_own_fields() {
+    let Some(game) = game() else { return };
+    let index = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+    let area = daolib_sys::Area::parse(&index.read("cir210ar_tower_level_2.are").expect("are")).expect("parse are");
+    let door = area
+        .placeables
+        .iter()
+        .find(|p| p.template == "genip_door_tev_lrg_r" && (p.at[0] + 19.88).abs() < 0.1 && (p.at[1] - 6.2).abs() < 0.1)
+        .expect("the Metal Door");
+    assert_eq!(door.fields.pick_lock, Some(10000));
+    assert!(door.fields.trap_detection.is_some() && door.fields.is_selectable.is_none());
+    let creature = area.creatures.first().expect("a creature");
+    assert!(creature.fields.is_selectable.is_some() && creature.fields.pick_lock.is_none());
+    assert!(area.waypoints.iter().all(|w| w.fields == Default::default()));
+}
+
 #[test]
 fn a_conversations_voice_bank() {
     let Some(game) = game() else { return };

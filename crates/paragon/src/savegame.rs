@@ -815,6 +815,7 @@ pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea) {
             useable: true,
             rooms: (-1, -1),
             map_note: None,
+            fields: Default::default(),
             saved: Some(SavedObject::Creature(Box::new(c.clone()))),
         })
         .collect();
@@ -849,6 +850,7 @@ pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea) {
                 })
                 .map_or((-1, -1), |f| f.rooms),
             map_note: None,
+            fields: Default::default(),
             saved: Some(SavedObject::Placeable(Box::new(p.clone()))),
         })
         .collect();
@@ -886,6 +888,7 @@ pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea) {
                     useable: true,
                     rooms: (-1, -1),
                     map_note: None,
+                    fields: Default::default(),
                     saved: Some(SavedObject::Store(Box::new(s.clone()))),
                 }
             })

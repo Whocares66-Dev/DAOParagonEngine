@@ -2905,6 +2905,40 @@ extern "C"
         return 0;
     }
 
+    // Core's area reader keeps no presence yet: a field the instance lacks reads as its default (TreasureCategory 0,
+    // PickLock 0, ...), which the engine would not take (it keeps the template's). Asked of lib-agent (#275); until it
+    // is, every field core reads for the kind is marked present. Every instance of the install's areas has each of them
+    // (paragon-agent-2's survey, 2026-10-25: 5,581 placeables and 6,332 creatures of 238 areas, all as Ints and Floats),
+    // so the template's value never stands where an instance lacks one in the game's own files.
+    int dl_area_object_fields(const dl_area *area, uint32_t kind, uint32_t at, dl_area_instance_fields *out)
+    {
+        *out = {};
+        if (kind == 0 && at < area->area.creatures.size())
+        {
+            const auto &c = area->area.creatures[at];
+            out->present = DL_AREA_FIELD_TREASURE_CATEGORY | DL_AREA_FIELD_INTERACT_RADIUS |
+                           DL_AREA_FIELD_IS_SELECTABLE | DL_AREA_FIELD_TRACKABLE;
+            out->treasure_category = c.treasureCategory;
+            out->interact_radius = c.interactRadius;
+            out->is_selectable = c.isSelectable ? 1 : 0;
+            out->trackable = c.trackable;
+            return 1;
+        }
+        if (kind == 1 && at < area->area.placeables.size())
+        {
+            const auto &p = area->area.placeables[at];
+            out->present = DL_AREA_FIELD_TREASURE_CATEGORY | DL_AREA_FIELD_INTERACT_RADIUS | DL_AREA_FIELD_PICK_LOCK |
+                           DL_AREA_FIELD_TRAP_DETECTION | DL_AREA_FIELD_TRAP_DISARM;
+            out->treasure_category = p.treasureCategory;
+            out->interact_radius = p.interactRadius;
+            out->pick_lock = p.pickLock;
+            out->trap_detection = p.trapDetection;
+            out->trap_disarm = p.trapDisarm;
+            return 1;
+        }
+        return 0;
+    }
+
     int dl_area_creature_weapons_drawn(const dl_area *area, uint32_t at)
     {
         if (at < area->area.creatures.size())

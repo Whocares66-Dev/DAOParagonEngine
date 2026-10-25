@@ -4348,6 +4348,7 @@ pub fn draw_made(
                         useable: true,
                         rooms: (-1, -1),
                         map_note: None,
+                        fields: Default::default(),
                         saved: None,
                     },
                     creature,
@@ -4612,6 +4613,7 @@ pub fn draw_figures(
             useable: true,
             rooms: (-1, -1),
             map_note: None,
+            fields: Default::default(),
             saved: None,
         };
         let (entity, built) = d.draw_creature_into(entity, &placed, None);
@@ -4645,6 +4647,7 @@ pub fn draw_figures(
             useable: true,
             rooms: (-1, -1),
             map_note: None,
+            fields: Default::default(),
             saved: None,
         };
         let (entity, built) = d.draw_creature_into(entity, &placed, paper.look.as_ref());
@@ -5421,6 +5424,9 @@ pub fn spawn_area(
             o.script = t.script;
             o.locals = t.locals;
             o.state.extend(t.state);
+            // Its own PickLock, TreasureCategory and trap difficulties over its template's, as CCPlaceable::ReadFields
+            // 0x00750370 reads the .are instance after the template (area.rs's instance_state; #275).
+            o.state.extend(placed.instance_state());
             o.strings.extend(t.strings);
             // Its Appearance, for its state controller (paragon-script's objects.rs).
             o.appearance = t.appearance.unwrap_or(0);
@@ -5514,6 +5520,9 @@ pub fn spawn_area(
                 o.state.insert("team", team);
                 o.state.insert("rank", rank);
             }
+            // Its own TreasureCategory and IsSelectable over its template's, as CCCreature::ReadFields 0x006C06F0 reads the
+            // .are instance (area.rs's instance_state; #275).
+            o.state.extend(placed.instance_state());
             // Its WeaponsDrawn (the instance's, combat data +0xA): read at its load (0x006C04C0), which then draws its
             // weapons at once with no clip (0x006A8580(1, 0)); kept for the idle re-check (`scripting::idle_twitch`).
             if placed.weapons_drawn {

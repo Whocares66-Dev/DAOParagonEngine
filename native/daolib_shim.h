@@ -495,6 +495,28 @@ extern "C"
     int dl_area_waypoint_note(const dl_area *area, uint32_t at, int32_t *has, uint32_t *text, int32_t *type,
                               int32_t *enabled);
     int dl_area_object_team(const dl_area *area, uint32_t kind, uint32_t at, int32_t *team, int32_t *rank);
+    // A creature's or placeable's (kind 0 or 1) own fields which the engine's field reader takes over its template's
+    // (#275): CCPlaceable::ReadFields 0x00750370 and CCCreature::ReadFields 0x006C06F0, run over the .are instance after
+    // the template's load (0x0074EFE0 at 0x0074F0FA for a placeable), each read with the current value as its default
+    // (0x00A37050 for an Int, 0x00A370C0 for a Float), so that only a field the instance has replaces the template's.
+    // `present` has a DL_AREA_FIELD_* bit for each field the instance has; the others are 0.
+    enum
+    {
+        DL_AREA_FIELD_TREASURE_CATEGORY = 1u << 0, // both kinds: +0x6C0 (placeable), +0xBD0 (creature)
+        DL_AREA_FIELD_INTERACT_RADIUS = 1u << 1,   // both kinds, CCObject::ReadFields 0x0069AAD0: +0x3CC
+        DL_AREA_FIELD_PICK_LOCK = 1u << 2,         // a placeable's: +0x5E0
+        DL_AREA_FIELD_TRAP_DETECTION = 1u << 3,    // a placeable's: +0x644
+        DL_AREA_FIELD_TRAP_DISARM = 1u << 4,       // a placeable's: +0x648
+        DL_AREA_FIELD_IS_SELECTABLE = 1u << 5,     // a creature's: SetObjectInteractive (+0x42C)
+        DL_AREA_FIELD_TRACKABLE = 1u << 6,         // a creature's: +0xB94
+    };
+    typedef struct dl_area_instance_fields
+    {
+        uint32_t present;
+        int32_t treasure_category, pick_lock, trap_detection, trap_disarm, is_selectable, trackable;
+        float interact_radius;
+    } dl_area_instance_fields;
+    int dl_area_object_fields(const dl_area *area, uint32_t kind, uint32_t at, dl_area_instance_fields *out);
     /* A creature's WeaponsDrawn as the area places it: 1 drawn, 0 not, -1 for no such creature. */
     int dl_area_creature_weapons_drawn(const dl_area *area, uint32_t at);
     // A trigger's kind (3 reverb, 4 sounds, 5 script; -1 for one placed from a template), its

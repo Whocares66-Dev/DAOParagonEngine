@@ -254,6 +254,21 @@ pub mod ffi {
         pub active: i32,
         pub importance: i32,
     }
+
+    /// A creature's or placeable's own fields over its template's, with a bit of `present` for each the instance has
+    /// (daolib_shim.h's DL_AREA_FIELD_*).
+    #[repr(C)]
+    #[derive(Default)]
+    pub struct dl_area_instance_fields {
+        pub present: u32,
+        pub treasure_category: i32,
+        pub pick_lock: i32,
+        pub trap_detection: i32,
+        pub trap_disarm: i32,
+        pub is_selectable: i32,
+        pub trackable: i32,
+        pub interact_radius: f32,
+    }
     pub type Morph = Opaque;
     pub type MorphConfig = Opaque;
     pub type HeadPreset = Opaque;
@@ -769,6 +784,7 @@ pub mod ffi {
             enabled: *mut i32,
         ) -> i32;
         pub fn dl_area_object_team(area: *const Area, kind: u32, at: u32, team: *mut i32, rank: *mut i32) -> i32;
+        pub fn dl_area_object_fields(area: *const Area, kind: u32, at: u32, out: *mut dl_area_instance_fields) -> i32;
         pub fn dl_area_creature_weapons_drawn(area: *const Area, at: u32) -> i32;
         pub fn dl_gff3_float(gff: *const Gff3, path: *const c_char, out: *mut f64) -> i32;
         pub fn dl_template_parse(data: *const u8, len: usize, kind: i32) -> *mut Template;
@@ -3994,6 +4010,50 @@ pub struct AreaObject {
     /// A waypoint's map note (HasMapNote, MapNoteEnabled, MapNoteType, the note's string reference); none for the other
     /// kinds and for a waypoint with no note.
     pub map_note: Option<MapNote>,
+    /// A creature's or placeable's own fields which the engine takes over its template's (#275); all none for the other
+    /// kinds.
+    pub fields: InstanceFields,
+}
+
+/// A creature's or placeable's own fields as the area places it, each of which the engine's field reader takes over the
+/// template's where the instance has it (CCPlaceable::ReadFields 0x00750370 and CCCreature::ReadFields 0x006C06F0 over
+/// the .are instance after the template's load, every field read with the current value as its default, 0x00A37050 and
+/// 0x00A370C0); none where it has none. Core keeps no presence yet (daolib_shim.cpp's dl_area_object_fields): every field
+/// of the kind is some.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct InstanceFields {
+    /// TreasureCategory (a placeable's +0x6C0, a creature's +0xBD0).
+    pub treasure_category: Option<i32>,
+    /// InteractRadius (CCObject::ReadFields 0x0069AAD0, +0x3CC).
+    pub interact_radius: Option<f32>,
+    /// A placeable's PickLock (+0x5E0), its lock's difficulty.
+    pub pick_lock: Option<i32>,
+    /// A placeable's TrapDetection (+0x644) and TrapDisarm (+0x648), its trap's difficulties.
+    pub trap_detection: Option<i32>,
+    pub trap_disarm: Option<i32>,
+    /// A creature's IsSelectable: its interactive flag (SetObjectInteractive, +0x42C).
+    pub is_selectable: Option<bool>,
+    /// A creature's Trackable (+0xB94).
+    pub trackable: Option<i32>,
+}
+
+impl InstanceFields {
+    fn of(raw: *const ffi::Area, kind: u32, at: u32) -> Self {
+        let mut f = ffi::dl_area_instance_fields::default();
+        if unsafe { ffi::dl_area_object_fields(raw, kind, at, &mut f) } == 0 {
+            return Self::default();
+        }
+        let has = |bit: u32| f.present & bit != 0;
+        Self {
+            treasure_category: has(1).then_some(f.treasure_category),
+            interact_radius: has(1 << 1).then_some(f.interact_radius),
+            pick_lock: has(1 << 2).then_some(f.pick_lock),
+            trap_detection: has(1 << 3).then_some(f.trap_detection),
+            trap_disarm: has(1 << 4).then_some(f.trap_disarm),
+            is_selectable: has(1 << 5).then_some(f.is_selectable != 0),
+            trackable: has(1 << 6).then_some(f.trackable),
+        }
+    }
 }
 
 /// A waypoint's map note, as its area places it (core's area::Waypoint).
@@ -4123,6 +4183,7 @@ impl Area {
                             rooms: (rooms[0], rooms[1]),
                             team,
                             weapons_drawn: kind == 0 && unsafe { ffi::dl_area_creature_weapons_drawn(raw, i) } == 1,
+                            fields: InstanceFields::of(raw, kind, i),
                             map_note: (kind == 2)
                                 .then(|| {
                                     let (mut has, mut text, mut note, mut enabled) = (0i32, u32::MAX, 0i32, 0i32);

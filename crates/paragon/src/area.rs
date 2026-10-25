@@ -43,11 +43,40 @@ pub struct Placed {
     pub rooms: (i32, i32),
     /// A waypoint's map note as the area places it (HasMapNote and the rest); none for the others.
     pub map_note: Option<daolib_sys::MapNote>,
+    /// A creature's or placeable's own fields which the engine takes over its template's (`instance_state`, #275); all
+    /// none for the other kinds and for one restored from a save (whose values are the save's).
+    pub fields: daolib_sys::InstanceFields,
     /// What the save it was restored from kept of it (savegame.rs); none for an object of the file.
     pub saved: Option<crate::savegame::SavedObject>,
 }
 
+/// An instance's fields as script states, those it has alone (`Placed::instance_state`).
+fn instance_state_of(f: &daolib_sys::InstanceFields) -> Vec<(&'static str, i32)> {
+    [
+        ("treasure_category", f.treasure_category),
+        ("pick_lock_level", f.pick_lock),
+        ("trap_detection_difficulty", f.trap_detection),
+        ("trap_disarm_difficulty", f.trap_disarm),
+        ("interactive", f.is_selectable.map(i32::from)),
+    ]
+    .into_iter()
+    .filter_map(|(key, value)| value.map(|v| (key, v)))
+    .collect()
+}
+
 impl Placed {
+    /// Its own fields as script states, to be set over its template's (#275). The engine loads the template, then runs the
+    /// object's field reader over the .are instance (a placeable: 0x0074EFE0 loads the .utp through slot +0x1C0 at
+    /// 0x0074F0BE, then CCPlaceable::ReadFields 0x00750370 through slot +0x5C with flag 2 at 0x0074F0FA; a creature:
+    /// CCCreature::ReadFields 0x006C06F0), each field read with the current value as its default (0x00A37050), so a field
+    /// the instance has replaces the template's and one it lacks leaves it. The states are the getters' (paragon-script's
+    /// objects.rs FIELDS and creature.rs STATES): PickLock getter 157's, TrapDetection 411's and TrapDisarm 413's,
+    /// TreasureCategory a placeable's 817's and a creature's 315's, IsSelectable the interactive flag (SetObjectInteractive,
+    /// getter 677). InteractRadius and Trackable have no reader in Paragon yet.
+    pub fn instance_state(&self) -> Vec<(&'static str, i32)> {
+        instance_state_of(&self.fields)
+    }
+
     /// Its own VarTable set over a template's variables: ints, floats, strings and resources.
     pub fn set_vars(&self, locals: &mut paragon_script::Locals) {
         for (name, value) in &self.vars {
@@ -139,6 +168,7 @@ impl From<&daolib_sys::AreaObject> for Placed {
             useable: o.useable,
             rooms: o.rooms,
             map_note: o.map_note,
+            fields: o.fields,
             saved: None,
         }
     }
@@ -519,5 +549,54 @@ mod tests {
         assert_eq!(state("key_required"), Some(1));
         assert_eq!(state("auto_remove_key"), Some(1));
         assert_eq!(state("pick_lock_level"), Some(10000));
+    }
+
+    /// An instance's field replaces its template's, and one it lacks leaves the template's (0x00750370 reads each with
+    /// the current value as its default, 0x00A37050; #275).
+    #[test]
+    fn an_instances_fields_over_its_templates() {
+        let mut state: std::collections::HashMap<&str, i32> = [("pick_lock_level", 1), ("treasure_category", 3)].into();
+        state.extend(instance_state_of(&daolib_sys::InstanceFields {
+            pick_lock: Some(10000),
+            ..Default::default()
+        }));
+        assert_eq!(state["pick_lock_level"], 10000);
+        assert_eq!(state["treasure_category"], 3);
+        assert!(instance_state_of(&Default::default()).is_empty());
+    }
+
+    /// The Circle tower's second floor's Metal Door is locked past picking in the .are (PickLock 10000) and 1 in its
+    /// .utp; Redcliffe's Harrith cannot be selected (IsSelectable 0, 1 in his template) and Hannah's TreasureCategory is 1
+    /// (13 in hers) (#275).
+    #[test]
+    fn the_areas_own_fields_over_the_templates() {
+        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+        if !game.join("bin_ship").exists() {
+            return;
+        }
+        let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        let area = Area::read(&install, "cir210ar_tower_level_2").expect("area");
+        let door = area
+            .placeables
+            .iter()
+            .find(|p| p.template == "genip_door_tev_lrg_r" && p.at.truncate().distance(Vec2::new(-19.88, 6.2)) < 0.1)
+            .expect("the Metal Door");
+        let template = template_script(&install, "genip_door_tev_lrg_r.utp").expect("its template");
+        let mut state: std::collections::HashMap<&str, i32> = template.state.into_iter().collect();
+        assert_eq!(state.get("pick_lock_level"), Some(&1));
+        state.extend(door.instance_state());
+        assert_eq!(state.get("pick_lock_level"), Some(&10000));
+
+        let village = Area::read(&install, "arl100ar_redcliffe_village").expect("village");
+        let creature = |template: &str| {
+            village
+                .creatures
+                .iter()
+                .find(|c| c.template == template)
+                .expect(template)
+                .instance_state()
+        };
+        assert!(creature("lite_mage_harrith").contains(&("interactive", 0)));
+        assert!(creature("arl110cr_hannah").contains(&("treasure_category", 1)));
     }
 }
