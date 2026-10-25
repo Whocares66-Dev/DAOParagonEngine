@@ -190,7 +190,8 @@ struct NearFade {
     alphas: HashMap<Entity, (f32, f32)>,
 }
 
-/// A creature's body shapes (its parts' .phy shapes under mask 2) bound to its nodes.
+/// A creature's body shapes (its parts' .phy shapes under mask 2) bound to its nodes: a component of its figure
+/// (figure.rs), whose nodes they are.
 #[derive(Component)]
 struct BodyShapes(Vec<(Entity, Affine3A, daolib_sys::PhysicsShape)>);
 
@@ -424,7 +425,8 @@ fn fade_near(
     scene: Scene,
     mut near: ResMut<NearFade>,
     mut read: Local<HashMap<String, Arc<Vec<daolib_sys::PhysicsShape>>>>,
-    creatures: Query<(Entity, &crate::scripting::ScriptObject, Option<&BodyShapes>)>,
+    objects: Query<&crate::scripting::ScriptObject>,
+    figures: Query<(Entity, &crate::figure::FigureOf, Option<&BodyShapes>)>,
     roots: Query<&GlobalTransform, With<crate::level::LevelRoot>>,
     globals: Query<&GlobalTransform>,
     children: Query<&Children>,
@@ -442,18 +444,17 @@ fn fade_near(
         && let Ok(root) = roots.single()
     {
         let to_level = root.affine().inverse();
-        for (entity, _, shapes) in &creatures {
-            let Some(shapes) = shapes else {
-                // An object with no parts (a placeable) is given none, so it is not looked at again.
-                let bound = body_shapes(&install.0, &mut read, entity, &children, &parts, &names).unwrap_or_default();
-                commands.entity(entity).try_insert(BodyShapes(bound));
-                continue;
-            };
-            // A redrawn creature's nodes are new: its shapes bound again.
-            if shapes.0.iter().any(|(node, _, _)| globals.get(*node).is_err()) {
-                commands.entity(entity).try_remove::<BodyShapes>();
+        for (figure, of, shapes) in &figures {
+            let entity = of.0;
+            if !objects.contains(entity) {
                 continue;
             }
+            let Some(shapes) = shapes else {
+                // A figure with no parts is given none, so it is not looked at again.
+                let bound = body_shapes(&install.0, &mut read, figure, &children, &parts, &names).unwrap_or_default();
+                commands.entity(figure).try_insert(BodyShapes(bound));
+                continue;
+            };
             let touched = shapes.0.iter().any(|(node, local, shape)| {
                 globals
                     .get(*node)
@@ -468,10 +469,10 @@ fn fade_near(
     let mut done = Vec::new();
     for (&entity, (alpha, target)) in near.alphas.iter_mut() {
         // A corpse's own fade (scripting.rs's `fade_corpses`) takes its materials: the camera's lets go of them.
-        let decaying = creatures
+        let decaying = objects
             .get(entity)
             .ok()
-            .and_then(|(_, o, _)| scene.world.0.get(o.0))
+            .and_then(|o| scene.world.0.get(o.0))
             .is_none_or(|o| o.creature.decay.fade.is_some());
         if decaying {
             for part in children.iter_descendants(entity) {

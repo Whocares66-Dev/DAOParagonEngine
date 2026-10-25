@@ -715,10 +715,12 @@ fn sheathing(
 fn move_weapons(
     world: Res<ScriptWorld>,
     mut commands: Commands,
-    mut creatures: Query<(&ScriptObject, &mut Performer, Option<&crate::level::Weapons>)>,
+    mut creatures: Query<(Entity, &ScriptObject, &mut Performer)>,
+    weapons: crate::figure::Figured<&crate::level::Weapons>,
 ) {
     let now = creature_clock(&world);
-    for (&ScriptObject(object), mut performer, weapons) in &mut creatures {
+    for (entity, &ScriptObject(object), mut performer) in &mut creatures {
+        let weapons = weapons.of(entity);
         let Some((began, row, mut fired)) = performer.drawing else {
             continue;
         };
@@ -3272,16 +3274,18 @@ fn stance(
     mut commands: Commands,
     mut world: ResMut<ScriptWorld>,
     mut creatures: Query<(
+        Entity,
         &ScriptObject,
         &mut Performer,
         &mut crate::level::Walker,
         &mut AnimationPlayer,
         &mut AnimationTransitions,
-        Option<&crate::level::Weapons>,
     )>,
+    weapons: crate::figure::Figured<&crate::level::Weapons>,
 ) {
     let now = creature_clock(&world);
-    for (object, mut performer, mut walker, mut player, mut transitions, weapons) in &mut creatures {
+    for (entity, object, mut performer, mut walker, mut player, mut transitions) in &mut creatures {
+        let weapons = weapons.of(entity);
         // Its weapons where its drawn state says (Sheathing, sub-action 48: commands.md), at once, as
         // a change the scripts make without the command moves them (the draw and the sheathing
         // clips are `sheathing`'s: it keeps `performer.drawn` as the state it sets).
@@ -7259,11 +7263,11 @@ fn use_abilities(
             transitions: transitions.map(Mut::into_inner),
         };
         let (left, launched) = abilities.carry_out(object, state, &mut body);
-        // `try_`: a shape taken this frame (level.rs "changes shape") despawns the figure under the cast, and the new one
-        // takes the cast as its next update finds it (#250: Howe's blood mage, a panic on the old entity).
+        // A shape taken this frame (level.rs "changes shape") despawns the creature under the cast: the command is dropped
+        // by the app's error handler (figure.rs), not each caller's `try_` form (#250: Howe's blood mage).
         match left {
-            Some(s) => _ = commands.entity(entity).try_insert(s),
-            None => _ = commands.entity(entity).try_remove::<Casting>(),
+            Some(s) => _ = commands.entity(entity).insert(s),
+            None => _ = commands.entity(entity).remove::<Casting>(),
         }
         if let Some(mut p) = launched {
             // Released from where the caster held it (0x007E80E0 reads the hold node's place).
@@ -9008,5 +9012,112 @@ mod run_tests {
         assert!(runs(false, true, &far));
         assert!(!runs(false, false, &far));
         assert!(!runs(true, true, &near));
+    }
+}
+
+#[cfg(test)]
+mod figure_tests {
+    use super::*;
+    use crate::figure::fixture::{Drawn, change_shape, dangling, draw};
+    use crate::level::Weapons;
+    use paragon_script::ObjectType;
+
+    /// A creature in the script world and drawn, with what its commands keep on its entity.
+    fn creature(app: &mut App) -> (Entity, u32) {
+        let id = {
+            let w = &mut app.world_mut().resource_mut::<ScriptWorld>().0;
+            let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+            w.add(ObjectType::Creature, "c", "c", area, [0.0; 3])
+        };
+        let node = AnimationNodeIndex::new(1);
+        let entity = app
+            .world_mut()
+            .spawn((
+                ScriptObject(id),
+                Performer::new(node, HashMap::default()),
+                crate::level::Walker::default(),
+                AnimationPlayer::default(),
+                AnimationTransitions::new(),
+                Transform::IDENTITY,
+            ))
+            .id();
+        (entity, id)
+    }
+
+    fn set(app: &mut App, id: u32, key: &'static str, value: i32) {
+        app.world_mut()
+            .resource_mut::<ScriptWorld>()
+            .0
+            .get_mut(id)
+            .unwrap()
+            .state
+            .insert(key, value);
+    }
+
+    fn holder_parent(app: &App, drawn: &Drawn) -> Entity {
+        app.world().get::<ChildOf>(drawn.holders[0]).unwrap().parent()
+    }
+
+    /// Combat with weapons drawn, and the creature changes shape in it and back (the Fade's mouse wields nothing, 6855be8):
+    /// its stance moves the holders of the figure it has, and none of an old one.
+    #[test]
+    fn a_stance_runs_through_shape_changes_in_combat() {
+        let mut app = App::new();
+        app.init_resource::<ScriptWorld>().add_systems(Update, stance);
+        let (entity, id) = creature(&mut app);
+        let drawn = draw(app.world_mut(), entity, true);
+        app.update();
+        set(&mut app, id, "weapons_unsheathed", 1);
+        set(&mut app, id, "combat_state", 1);
+        app.update();
+        assert_eq!(holder_parent(&app, &drawn), drawn.bones[0]);
+        // The mouse: nothing wielded; the fight goes on and ends.
+        change_shape(app.world_mut(), entity, false);
+        app.update();
+        set(&mut app, id, "weapons_unsheathed", 0);
+        set(&mut app, id, "combat_state", 0);
+        app.update();
+        // And a man again: sheathed, then drawn once more in a fight.
+        let drawn = change_shape(app.world_mut(), entity, true);
+        app.update();
+        set(&mut app, id, "weapons_unsheathed", 1);
+        app.update();
+        assert!(
+            drawn.bones.contains(&holder_parent(&app, &drawn)),
+            "the new figure's holder hangs on a node of its own figure"
+        );
+        assert!(app.world().get::<Weapons>(drawn.figure).is_some());
+        assert!(dangling(app.world_mut()).is_empty());
+    }
+
+    /// A weapon's draw clip under way (its events at 0 and 0.5 s of a 1 s clip) when the shape changes: the events that come
+    /// after find the new figure's list, or none.
+    #[test]
+    fn a_draw_under_way_goes_on_through_a_shape_change() {
+        let mut app = App::new();
+        app.init_resource::<ScriptWorld>().add_systems(Update, move_weapons);
+        let (entity, _) = creature(&mut app);
+        let drawn = draw(app.world_mut(), entity, true);
+        {
+            let mut performer = app.world_mut().get_mut::<Performer>(entity).unwrap();
+            performer.clips.insert(101, (AnimationNodeIndex::new(2), 1.0));
+            performer.events.insert(101, vec![(0.0, 3), (0.5, 5)]);
+            performer.drawing = Some((0.0, 101, 0));
+        }
+        app.update();
+        assert_eq!(holder_parent(&app, &drawn), drawn.bones[0]);
+        let drawn = change_shape(app.world_mut(), entity, true);
+        app.world_mut().resource_mut::<ScriptWorld>().0.tick(1.0);
+        app.update();
+        assert_eq!(
+            holder_parent(&app, &drawn),
+            drawn.bones[1],
+            "the second event sheathes the new figure's"
+        );
+        let drawn = change_shape(app.world_mut(), entity, false);
+        app.world_mut().resource_mut::<ScriptWorld>().0.tick(2.0);
+        app.update();
+        assert!(dangling(app.world_mut()).is_empty());
+        assert!(app.world().get::<Weapons>(drawn.figure).is_none());
     }
 }

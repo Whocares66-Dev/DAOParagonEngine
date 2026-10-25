@@ -46,11 +46,19 @@ pub const fn level_bit(lod: usize) -> u8 {
     1 << lod
 }
 
-/// A creature's meshes, each with the levels of detail it is drawn at, and the level drawn now.
+/// A creature's meshes, each with the levels of detail it is drawn at, and the level drawn now: a component of its figure
+/// (figure.rs).
 #[derive(Component)]
 pub struct ModelLods {
     meshes: Vec<(Entity, u8)>,
     lod: usize,
+}
+
+#[cfg(test)]
+impl crate::figure::Holds for ModelLods {
+    fn held(&self) -> Vec<Entity> {
+        self.meshes.iter().map(|m| m.0).collect()
+    }
 }
 
 impl ModelLods {
@@ -83,10 +91,12 @@ pub fn lod_of_band(band: Option<i32>) -> usize {
 /// Shows each creature's meshes of the level its band draws and hides the rest, where the level changed.
 fn show_lod(
     world: Res<ScriptWorld>,
-    mut creatures: Query<(&mut ModelLods, Option<&ScriptObject>)>,
+    mut figures: Query<(&crate::figure::FigureOf, &mut ModelLods)>,
+    objects: Query<&ScriptObject>,
     mut visibility: Query<&mut Visibility>,
 ) {
-    for (mut lods, object) in &mut creatures {
+    for (of, mut lods) in &mut figures {
+        let object = objects.get(of.0).ok();
         let lod = lod_of_band(object.and_then(|o| paragon_script::band(&world.0, o.0)));
         if lod == lods.lod {
             continue;
@@ -116,5 +126,31 @@ mod tests {
         assert_eq!(lod_of_band(Some(2)), 2);
         assert_eq!(lod_of_band(Some(3)), 3);
         assert_eq!(lod_of_band(Some(-1)), 0);
+    }
+}
+
+#[cfg(test)]
+mod figure_tests {
+    use super::*;
+    use crate::figure::fixture::{change_shape, dangling, draw};
+
+    /// The level of detail is shown on the meshes of the figure the creature has, and a figure made again has its own.
+    #[test]
+    fn the_levels_follow_the_figure() {
+        let mut app = App::new();
+        app.init_resource::<ScriptWorld>().add_systems(Update, show_lod);
+        let creature = app.world_mut().spawn(Transform::IDENTITY).id();
+        let mut drawn = draw(app.world_mut(), creature, false);
+        for _ in 0..3 {
+            app.update();
+            drawn = change_shape(app.world_mut(), creature, true);
+        }
+        app.update();
+        let mesh = app
+            .world()
+            .get::<ModelLods>(drawn.figure)
+            .and_then(ModelLods::first_mesh);
+        assert!(mesh.is_some_and(|m| app.world().get_entity(m).is_ok()));
+        assert!(dangling(app.world_mut()).is_empty());
     }
 }

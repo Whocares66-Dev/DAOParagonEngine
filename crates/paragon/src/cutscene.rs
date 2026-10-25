@@ -239,10 +239,8 @@ struct Acted {
     clips: HashMap<usize, Clip>,
     pose: Option<Clip>,
     prepared: bool,
-    /// The graph its clips were added to: a figure drawn again meanwhile (level.rs's `redraw_hero` keeps the entity and gives
-    /// it a new graph) is prepared again, its old nodes naming other clips on the new graph (a seek past their ends panicked
-    /// bevy_animation's event step).
-    graph: Option<AssetId<AnimationGraph>>,
+    /// Whether its clips were added to a graph (and the actor marked `CutPrepared`).
+    on_graph: bool,
 }
 
 /// A clip on an actor's graph: its node, its length, and whether it is an overlay.
@@ -1271,6 +1269,7 @@ fn hold_replies(
 fn prepare(
     install: Res<crate::level::Install>,
     mut cutscenes: ResMut<Cutscenes>,
+    mut commands: Commands,
     mut graphs: ResMut<Assets<AnimationGraph>>,
     mut clip_assets: ResMut<Assets<AnimationClip>>,
     mut actors: Query<(
@@ -1281,6 +1280,7 @@ fn prepare(
         Option<&mut crate::level::Walker>,
         Option<&Figure>,
         Has<Transform>,
+        Has<crate::figure::CutPrepared>,
     )>,
 ) {
     let Some(playing) = cutscenes.playing.as_mut() else {
@@ -1289,14 +1289,15 @@ fn prepare(
     let tree = playing.cut.blend_tree.clone();
     for (i, acted) in playing.actors.iter_mut().enumerate() {
         if acted.prepared {
-            let now = acted
-                .entity
-                .and_then(|e| actors.get(e).ok())
-                .and_then(|a| a.0.map(|g| g.0.id()));
-            if acted.graph.is_none() || now == acted.graph {
+            // Its clips are nodes of the graph they were added to (`CutPrepared`, which goes with that graph when the figure is
+            // drawn again): an actor that has lost the mark is prepared again, its old nodes naming other clips on a new graph
+            // (a seek past their ends panicked bevy_animation's event step).
+            let lost = acted.on_graph && acted.entity.and_then(|e| actors.get(e).ok()).is_some_and(|a| !a.7);
+            if !lost {
                 continue;
             }
             acted.prepared = false;
+            acted.on_graph = false;
             acted.clips.clear();
             acted.pose = None;
         }
@@ -1304,7 +1305,7 @@ fn prepare(
             acted.prepared = true;
             continue;
         };
-        let Ok((graph, rest, player, transitions, walker, figure, placed)) = actors.get_mut(entity) else {
+        let Ok((graph, rest, player, transitions, walker, figure, placed, _)) = actors.get_mut(entity) else {
             continue;
         };
         // A figure is ready once level.rs has drawn it (its transform and clips put on together).
@@ -1320,7 +1321,8 @@ fn prepare(
         let (Some(graph), Some(rest), Some(mut player)) = (graph, rest, player) else {
             continue;
         };
-        acted.graph = Some(graph.0.id());
+        commands.entity(entity).insert(crate::figure::CutPrepared);
+        acted.on_graph = true;
         let Some(mut graph) = graphs.get_mut(&graph.0) else {
             continue;
         };

@@ -202,11 +202,15 @@ pub fn switch_model(
 /// and off hand (0x00A676F0: the models in appearance slots 3 and 4).
 fn creatures_trails(
     world: Res<ScriptWorld>,
-    creatures: Query<(&ScriptObject, &crate::level::Weapons)>,
+    creatures: Query<(&ScriptObject, &crate::figure::HasFigure)>,
+    figures: Query<&crate::level::Weapons>,
     children: Query<&Children>,
     mut trails: Query<&mut WeaponTrail>,
 ) {
-    for (object, weapons) in &creatures {
+    for (object, figure) in &creatures {
+        let Ok(weapons) = figures.get(figure.entity()) else {
+            continue;
+        };
         let Some(on) = world.0.get(object.0).map(|o| o.creature.weapon_trail) else {
             continue;
         };

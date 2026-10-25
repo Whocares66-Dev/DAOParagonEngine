@@ -1160,7 +1160,7 @@ pub struct LocationAnchor;
 struct Physics<'w, 's> {
     parts: Query<'w, 's, &'static PhysicsPart>,
     names: Query<'w, 's, &'static Name>,
-    weapons: Query<'w, 's, &'static crate::level::Weapons>,
+    weapons: crate::figure::Figured<'w, 's, &'static crate::level::Weapons>,
 }
 
 /// The shapes the owner's emitters are born on (0x0054DD80 BindEmittersToPhysics, once at the attach): the physics
@@ -1325,7 +1325,7 @@ fn start_effects(
     // (AddItemVisualEffect): the drawn model, by the slot (inventory 0 and 1, the appearance's 3 and 4).
     let mut items: std::collections::HashSet<u32> = std::collections::HashSet::new();
     for (entity, object) in &objects {
-        let (Ok(wielded), Some(creature)) = (physics.weapons.get(entity), world.0.get(object.0)) else {
+        let (Some(wielded), Some(creature)) = (physics.weapons.of(entity), world.0.get(object.0)) else {
             continue;
         };
         for (inventory, slot) in [(0, 3), (1, 4)] {
@@ -1510,12 +1510,21 @@ fn start_effects(
     }
 }
 
-/// The selection ring a creature stands in: its row and the effect drawing it.
+/// On the effect that draws a creature's selection ring: the creature it stands under, and its row. The creature's
+/// [`Ring`] is the other end, so it goes with the effect (the effect's nodes are the creature's children, and a shape change
+/// takes them with the figure: the ring is drawn again for the new one).
 #[derive(Component)]
-struct Ring {
+#[relationship(relationship_target = Ring)]
+struct RingOf {
+    #[relationship]
+    creature: Entity,
     row: i64,
-    effect: Entity,
 }
+
+/// The selection ring a creature stands in: the effect drawing it (a [`RingOf`]).
+#[derive(Component)]
+#[relationship_target(relationship = RingOf)]
+struct Ring(Entity);
 
 /// vfx_base's "Party Member" (`SR_PTY`, its sizes 0.35, 1.3 and 2.1 to the owner's PerSpace) and "Party Member Targeted"
 /// (`SR_PTYt`), the ring of the member controlled.
@@ -1541,6 +1550,7 @@ fn selection_rings(
     mut library: ResMut<EffectLibrary>,
     mut assets: VfxAssets,
     objects: Query<(Entity, &ScriptObject, Option<&Ring>)>,
+    rings: Query<&RingOf>,
     effects: Query<&VisualEffect>,
     roots: Query<Entity, With<LevelRoot>>,
 ) {
@@ -1566,14 +1576,13 @@ fn selection_rings(
                     RING_PARTY
                 }
             });
-        if ring.map(|r| r.row) == want {
+        if ring.and_then(|r| rings.get(r.0).ok()).map(|r| r.row) == want {
             continue;
         }
-        if let Some(r) = ring {
-            if let Ok(effect) = effects.get(r.effect) {
-                end(&mut commands, r.effect, effect);
-            }
-            commands.entity(entity).remove::<Ring>();
+        if let Some(r) = ring
+            && let Ok(effect) = effects.get(r.0)
+        {
+            end(&mut commands, r.0, effect);
         }
         let Some(row) = want else { continue };
         let appearance = w.get(object.0).map_or(0, |o| o.appearance);
@@ -1595,10 +1604,11 @@ fn selection_rings(
         if effect.asset.phases[DURATION].is_some() {
             effect.phase = DURATION;
         }
-        let drawn = commands
-            .spawn((Name::new(format!("ring {row} on {}", object.0)), effect))
-            .id();
-        commands.entity(entity).insert(Ring { row, effect: drawn });
+        commands.spawn((
+            Name::new(format!("ring {row} on {}", object.0)),
+            effect,
+            RingOf { creature: entity, row },
+        ));
     }
 }
 
@@ -3631,5 +3641,27 @@ fn effect_sounds(
         for v in sounds.seen.remove(&e).map(|(_, v)| v).unwrap_or_default() {
             mixer.fade_out(v, 0.1);
         }
+    }
+}
+
+#[cfg(test)]
+mod ring_tests {
+    use super::*;
+
+    /// A creature's ring is the other end of its effect's relationship: the effect gone (its root a child of the creature, so
+    /// taken by a shape change), the creature has no ring left to keep, and the ring system draws it for the new figure.
+    #[test]
+    fn a_ring_goes_with_its_effect() {
+        let mut world = World::new();
+        let creature = world.spawn_empty().id();
+        let effect = world
+            .spawn(RingOf {
+                creature,
+                row: RING_PARTY,
+            })
+            .id();
+        assert_eq!(world.get::<Ring>(creature).map(|r| r.0), Some(effect));
+        world.entity_mut(effect).despawn();
+        assert!(world.get::<Ring>(creature).is_none());
     }
 }

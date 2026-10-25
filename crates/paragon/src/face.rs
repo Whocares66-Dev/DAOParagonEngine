@@ -13,6 +13,7 @@
 //! (the jaw, the lips) does not gather it up.
 
 use crate::audio::{Hush, Speak, Speaking, VoiceSlot};
+use crate::figure::{FigureOf, HasFigure};
 use crate::scripting::ScriptObject;
 use bevy::app::AnimationSystems;
 use bevy::audio::{AudioSink, AudioSinkPlayback};
@@ -50,7 +51,8 @@ struct Applied {
     out: (Vec3, Quat),
 }
 
-/// A creature whose head has a face actor: the master bones' entities in the actor's order.
+/// A creature whose head has a face actor: the master bones' entities in the actor's order. A component of the creature's
+/// figure (figure.rs).
 #[derive(Component, Clone)]
 pub struct FaceRig {
     actor: Arc<FaceActor>,
@@ -189,7 +191,8 @@ fn begin(
     install: Res<crate::level::Install>,
     mut speaks: MessageReader<Speak>,
     mut hushes: MessageReader<Hush>,
-    rigs: Query<(Entity, &ScriptObject), With<FaceRig>>,
+    speakers: Query<(Entity, &ScriptObject, &HasFigure)>,
+    rigs: Query<(), With<FaceRig>>,
     playing: Query<(Entity, &FacePlay)>,
 ) {
     for Hush(slot) in hushes.read() {
@@ -206,7 +209,10 @@ fn begin(
             }
         }
         let Some(speaker) = s.speaker else { continue };
-        let Some((entity, _)) = rigs.iter().find(|(_, o)| o.0 == speaker) else {
+        let Some((entity, ..)) = speakers
+            .iter()
+            .find(|(_, o, figure)| o.0 == speaker && rigs.contains(figure.entity()))
+        else {
             continue;
         };
         let line = line_of(&s.clip.name);
@@ -233,9 +239,11 @@ fn clock(
     mut commands: Commands,
     time: Res<Time>,
     voices: Query<(&Speaking, Option<&AudioSink>)>,
-    mut playing: Query<(Entity, &FaceRig, &mut FacePlay)>,
+    rigs: crate::figure::Figured<&FaceRig>,
+    mut playing: Query<(Entity, &mut FacePlay)>,
 ) {
-    for (entity, rig, mut play) in &mut playing {
+    for (entity, mut play) in &mut playing {
+        let Some(rig) = rigs.of(entity) else { continue };
         let heard = play
             .slot
             .and_then(|slot| voices.iter().find(|(s, _)| s.0 == slot))
@@ -269,9 +277,15 @@ fn restore(mut rigs: Query<&mut FaceRig>, mut bones: Query<&mut Transform, Witho
 }
 
 /// The face put on the bones: rotation = FaceFX x animated, translation = animated + FaceFX.
-fn apply(mut rigs: Query<(&mut FaceRig, &FacePlay)>, mut bones: Query<&mut Transform, Without<FaceRig>>) {
-    for (mut rig, play) in &mut rigs {
-        let Some(face) = &play.face else { continue };
+fn apply(
+    mut rigs: Query<(&FigureOf, &mut FaceRig)>,
+    plays: Query<&FacePlay>,
+    mut bones: Query<&mut Transform, Without<FaceRig>>,
+) {
+    for (of, mut rig) in &mut rigs {
+        let Some(face) = plays.get(of.0).ok().and_then(|play| play.face.as_ref()) else {
+            continue;
+        };
         let mut applied = Vec::new();
         for (bone, f) in rig.bones.iter().zip(&face.bones) {
             let Some(bone) = *bone else { continue };

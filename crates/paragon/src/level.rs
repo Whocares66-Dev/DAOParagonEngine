@@ -3640,6 +3640,8 @@ pub fn appearance_size(install: &Index, appearance: i32, gender: i32) -> f32 {
 
 /// What a creature was drawn with.
 struct Creature {
+    /// Its figure's entity (`figure::FigureOf`): what holds entities of its parts is a component of it.
+    figure: Entity,
     /// Its models, the skeleton first.
     models: Vec<String>,
     /// Its row of apr_base, when it is a template.
@@ -3755,6 +3757,16 @@ fn template_equipment(install: &Index, utc: &str) -> Vec<(i32, String)> {
 #[derive(Component, Clone, Debug)]
 pub struct Weapons(pub Vec<Wielded>);
 
+#[cfg(test)]
+impl crate::figure::Holds for Weapons {
+    fn held(&self) -> Vec<Entity> {
+        self.0
+            .iter()
+            .flat_map(|w| [w.holder, w.sheathed.0].into_iter().chain(w.drawn.map(|d| d.0)))
+            .collect()
+    }
+}
+
 /// The appearance a creature was drawn with (apr_base's row; 0 for a model alone).
 #[derive(Component)]
 pub struct DrawnAs(pub i32);
@@ -3805,21 +3817,11 @@ pub fn redraw_hero(world: &mut World) {
         return;
     }
     info!("the hero's looks change: drawn again");
-    // Only the figure goes: its meshes and skeleton, its animation and what is bound to its bones. The creature's entity
-    // stays with everything it is doing (its commands' components, its walk, its pose: they name animations by row), and
-    // spawn_character dresses it again (#129's follow-up: a shape taken mid-cast restarted the cast and undid the form).
-    // Its weapons' holders go with the figure, so their list goes too: spawn_character gives a new one only to a shape
-    // that wields something (the Fade's mouse wields nothing, and its first combat moved the old holders: a panic).
-    world.entity_mut(entity).despawn_related::<Children>();
-    world.entity_mut(entity).remove::<(
-        AnimationPlayer,
-        AnimationGraphHandle,
-        ClipRest,
-        bevy::animation::transition::AnimationTransitions,
-        crate::lookat::LookAt,
-        crate::face::FaceRig,
-        Weapons,
-    )>();
+    // Only the figure goes (figure.rs): its meshes and skeleton, what is bound to its bones and every component that names
+    // them, which are the figure's own, and the animation that played on it. The creature's entity stays with everything it
+    // is doing (its commands' components, its walk, its pose: they name animations by row), and spawn_character dresses it
+    // again (#129's follow-up: a shape taken mid-cast restarted the cast and undid the form).
+    crate::figure::take_away(world, entity);
     world.insert_resource(Redraw(entity));
     if let Err(e) = world.run_system_cached(spawn_character) {
         warn!("the hero drawn again: {e}");
@@ -4210,10 +4212,10 @@ impl Drawing<'_, '_, '_, '_> {
             &built.look_bones,
             placed.at.x.to_bits() ^ placed.at.y.to_bits().rotate_left(13),
         ) {
-            self.commands.entity(entity).insert(look);
+            self.commands.entity(built.figure).insert(look);
         }
         if let Some(face) = built.face.clone() {
-            self.commands.entity(entity).insert(face);
+            self.commands.entity(built.figure).insert(face);
         }
         // Its batches are the scripts' (creature_core, rules_core, sys_ambient_h's
         // Ambient_DoSomething), given as commands; the clips of those are fetched as they are asked
@@ -4650,10 +4652,8 @@ pub fn draw_figures(
         let (entity, built) = d.draw_creature_into(entity, &placed, paper.look.as_ref());
         d.animate_creature(entity, &placed, &built);
         // The walker leaves it be (walk.rs): the stage turns it.
-        d.commands
-            .entity(entity)
-            .remove::<crate::lookat::LookAt>()
-            .insert(crate::cutscene::Acting);
+        d.commands.entity(built.figure).remove::<crate::lookat::LookAt>();
+        d.commands.entity(entity).insert(crate::cutscene::Acting);
         info!("paperdoll: {} meshes", built.drawn);
     }
 }
@@ -4754,10 +4754,8 @@ pub fn draw_sitters(
             &lighting,
             None,
         );
-        commands
-            .entity(entity)
-            .remove::<crate::model_lod::ModelLods>()
-            .insert(ClipRest(built.rest.clone()));
+        commands.entity(built.figure).remove::<crate::model_lod::ModelLods>();
+        commands.entity(entity).insert(ClipRest(built.rest.clone()));
         info!("portrait sitter {}: {} meshes", sitter.file, built.drawn);
     }
 }
@@ -4902,6 +4900,7 @@ fn spawn_creature(
             Transform::IDENTITY,
             Visibility::default(),
             crate::tilt::Body::default(),
+            crate::figure::FigureOf(parent),
             ChildOf(parent),
         ))
         .id();
@@ -5068,7 +5067,7 @@ fn spawn_creature(
         info!("{file}: fights in {style:?}");
     }
     if !wielded.is_empty() {
-        commands.entity(parent).insert(Weapons(wielded));
+        commands.entity(body_node).insert(Weapons(wielded));
     }
     // Drawn at level 0 until the first choice; the other levels' meshes hidden.
     for &(mesh, levels) in &lods {
@@ -5076,13 +5075,16 @@ fn spawn_creature(
             commands.entity(mesh).insert(Visibility::Hidden);
         }
     }
-    commands.entity(parent).insert(crate::model_lod::ModelLods::new(lods));
+    commands
+        .entity(body_node)
+        .insert(crate::model_lod::ModelLods::new(lods));
     let face = {
         let mut all = assembly.bones.clone();
         all.extend(assembly.face_bones.iter().map(|(k, v)| (k.clone(), *v)));
         crate::face::rig(loader.install, &models, &all)
     };
     Creature {
+        figure: body_node,
         models,
         appearance,
         gender,
@@ -6038,10 +6040,10 @@ pub fn spawn_character(
             .appearance
             .and_then(|a| crate::lookat::make(&install.0, a, built.gender, &built.look_bones, 0x4A31_77C5))
         {
-            commands.entity(walker).insert(look);
+            commands.entity(built.figure).insert(look);
         }
         if let Some(face) = built.face.clone() {
-            commands.entity(walker).insert(face);
+            commands.entity(built.figure).insert(face);
         }
     }
     info!(

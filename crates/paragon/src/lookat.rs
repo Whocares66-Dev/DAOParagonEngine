@@ -188,6 +188,56 @@ pub fn make(
     })
 }
 
+#[cfg(test)]
+impl crate::figure::Holds for LookAt {
+    fn held(&self) -> Vec<Entity> {
+        [&self.head, &self.eyes]
+            .into_iter()
+            .flat_map(|c| c.set.iter().flatten().map(|(bone, _)| *bone))
+            .chain(self.written.keys().copied())
+            .collect()
+    }
+}
+
+#[cfg(test)]
+impl LookAt {
+    /// A look-at whose head clips key these bones, for the tests of the systems that read a figure.
+    pub fn for_test(bones: &[Entity]) -> Self {
+        let keyed = |bones: &[Entity]| -> Keyed {
+            bones
+                .iter()
+                .map(|b| (*b, vec![(0.0, Quat::IDENTITY), (1.0, Quat::from_rotation_z(0.2))]))
+                .collect()
+        };
+        let clips = |bones: &[Entity]| Clips {
+            set: [keyed(bones), keyed(bones), keyed(bones)],
+            length: 1.0,
+        };
+        Self {
+            head: clips(bones),
+            eyes: clips(&[]),
+            head_part: Part {
+                speed: -1.0,
+                ..Part::default()
+            },
+            eyes_part: Part {
+                speed: -1.0,
+                ..Part::default()
+            },
+            talk: None,
+            target: None,
+            next: 0.0,
+            bound: false,
+            track: None,
+            facing: None,
+            had: false,
+            multiplier: 1.0,
+            rng: 7,
+            written: HashMap::default(),
+        }
+    }
+}
+
 impl LookAt {
     /// The next of the creature's random numbers, 0 to 1.
     fn random(&mut self) -> f32 {
@@ -288,7 +338,8 @@ pub(crate) fn look_at(
     world: Res<ScriptWorld>,
     dialogue: Option<Res<Dialogue>>,
     cutscenes: Option<Res<Cutscenes>>,
-    mut creatures: Query<(Entity, Option<&ScriptObject>, &Transform, &mut LookAt, Has<Acting>)>,
+    mut figures: Query<(&crate::figure::FigureOf, &mut LookAt)>,
+    creatures: Query<(Option<&ScriptObject>, Has<Acting>)>,
     controlled: Query<&ScriptObject, With<crate::follow::Controlled>>,
     mut bones: Query<&mut Transform, Without<LookAt>>,
 ) {
@@ -306,17 +357,16 @@ pub(crate) fn look_at(
         .unwrap_or_default()
         .into_iter()
         .map(|(entity, track, target)| {
-            let eyes = target.and_then(|t| {
-                creatures
-                    .get(t)
-                    .map(|c| c.2.translation)
-                    .or_else(|_| bones.get(t).map(|b| b.translation))
-                    .ok()
-            });
+            let eyes = target.and_then(|t| bones.get(t).map(|b| b.translation).ok());
             (entity, (track, eyes.map(|p| p + Vec3::Z * EYE_HEIGHT)))
         })
         .collect();
-    for (entity, object, at, mut look, acting) in &mut creatures {
+    for (of, mut look) in &mut figures {
+        // The creature the look-at is the figure's of: its place and facing, its object, whether a cut acts it.
+        let entity = of.0;
+        let (Ok((object, acting)), Ok(at)) = (creatures.get(entity), bones.get(entity).map(|t| *t)) else {
+            continue;
+        };
         let object = object.map(|o| o.0);
         let dead = object.is_some_and(|o| world.0.creature_dead(o));
         let eye = at.translation + Vec3::Z * EYE_HEIGHT;
@@ -453,5 +503,35 @@ pub(crate) fn look_at(
             transform.rotation = out;
             look.written.insert(bone, (out, delta));
         }
+    }
+}
+
+#[cfg(test)]
+mod figure_tests {
+    use super::*;
+    use crate::figure::fixture::{change_shape, dangling, draw};
+
+    /// The look-at turns the bones of the figure it is a component of, through shape changes: the new figure's turns its own,
+    /// and no list on the creature is left holding the old.
+    #[test]
+    fn a_look_at_runs_through_shape_changes() {
+        let mut app = App::new();
+        app.init_resource::<Time>()
+            .init_resource::<ScriptWorld>()
+            .add_systems(Update, look_at);
+        let creature = app.world_mut().spawn(Transform::IDENTITY).id();
+        let mut drawn = draw(app.world_mut(), creature, false);
+        for frame in 0..8 {
+            if frame == 3 || frame == 5 {
+                drawn = change_shape(app.world_mut(), creature, frame == 5);
+            }
+            app.world_mut()
+                .resource_mut::<Time>()
+                .advance_by(std::time::Duration::from_millis(16));
+            app.update();
+            let head = app.world().get::<Transform>(drawn.bones[0]).unwrap().rotation;
+            assert!(head != Quat::IDENTITY, "frame {frame}: the head is turned by the clip");
+        }
+        assert!(dangling(app.world_mut()).is_empty());
     }
 }

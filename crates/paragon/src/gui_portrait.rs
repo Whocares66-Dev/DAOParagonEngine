@@ -293,7 +293,7 @@ fn ask(
     mut names: ResMut<PortraitNames>,
     objects: Query<(Entity, &ScriptObject)>,
     paper: Query<(Entity, &Paperdoll)>,
-    models: Query<&crate::model_lod::ModelLods>,
+    models: crate::figure::Figured<&crate::model_lod::ModelLods>,
     children: Query<&Children>,
     meshes: Query<(), With<Mesh3d>>,
     mut figures: Local<HashMap<u32, (Entity, Option<Entity>, usize)>>,
@@ -310,10 +310,7 @@ fn ask(
         .chain(paper.iter().map(|(e, _)| (e, PAPERDOLL)));
     for (entity, object) in subjects {
         // A figure with no model of its own yet (or none: the paperdoll's) by the count of its meshes.
-        let model = models
-            .get(entity)
-            .ok()
-            .and_then(crate::model_lod::ModelLods::first_mesh);
+        let model = models.of(entity).and_then(crate::model_lod::ModelLods::first_mesh);
         let count = if model.is_some() {
             0
         } else {

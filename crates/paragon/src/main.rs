@@ -27,6 +27,7 @@ mod dialogue;
 mod dof;
 mod doors;
 mod face;
+mod figure;
 mod figure_light;
 // The explored grid is kept and saved without the interface too; its mask and counts are the map movie's.
 mod ducking;
@@ -359,6 +360,7 @@ fn main() -> AppExit {
         None => scripting::world_of_campaign(&game, &index),
     };
     let mut app = App::new();
+    app.set_error_handler(figure::entity_gone_is_not_fatal);
     // The world's clock steps at most 0.1 s a frame, as the engine's (EC::WorldTimer::Update 0x00A358F0): below 10 fps
     // its world runs slow rather than leaping. Bevy's own cap is 0.25 s; TimePlugin keeps a Time<Virtual> already there.
     app.insert_resource(Time::<Virtual>::from_max_delta(std::time::Duration::from_millis(100)));
