@@ -270,13 +270,31 @@ flash.external.ExternalInterface.addCallback("daoMouse", null, function(kind, bu
       ls[i][kind](button, undefined);
    }
 });
-// Whether the mouse is over something of the movie, for the host to know the click is the interface's. The engine's
-// MouseOverInterface (0x00511420) is the manager's per-frame list of the movies the view's HitTest (0x00515560: vtable +0xA4, type 3,
-// GFxMovie::HitTest_ShapesNoInvisible) found a visible shape under the cursor in: any shape, not only a clip with a handler,
-// so the bar's frame and the gaps between its slots, and a slot that takes no click (greyed), are the interface's too (#278).
+// Whether the mouse is over the movie's interface, for the host to know the click is the interface's. The engine's
+// MouseOverInterface (0x00511420) is the manager's list of the movies in which the view's HitTest (0x00515560: vtable +0xA4, type 3,
+// GFxMovie::HitTest_ShapesNoInvisible) found a visible shape under the cursor: any shape, not only a clip with a handler, so the
+// gaps between a bar's slots and a slot that takes no click (greyed) are the interface's too (#278). Here a shape counts when it
+// is of a control (the clip, or the one it is in, has a handler or a child with one: a slot's icon holds its hit area): Flash's
+// hitTest ignores the masks and Scaleform's pick does not, and a picture masked to the minimap's circle would take the screen.
 flash.external.ExternalInterface.addCallback("daoOver", null, function()
 {
-   return Mouse.getTopMostEntity(true) != null;
+   var t = Mouse.getTopMostEntity(true);
+   for(var n = 0; n < 2 && t != null && t != _root; n++)
+   {
+      if(_global.daoHandles(t))
+      {
+         return true;
+      }
+      for(var k in t)
+      {
+         if(typeof t[k] == "movieclip" && t[k]._parent == t && _global.daoHandles(t[k]))
+         {
+            return true;
+         }
+      }
+      t = t._parent;
+   }
+   return false;
 });
 // The path of the topmost entity at the mouse (all: any clip, else one that takes the mouse), for a test to see what the
 // engine's Mouse.getTopMostEntity would answer.
