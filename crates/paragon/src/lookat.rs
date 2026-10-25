@@ -364,7 +364,7 @@ pub(crate) fn look_at(
     for (of, mut look) in &mut figures {
         // The creature the look-at is the figure's of: its place and facing, its object, whether a cut acts it.
         let entity = of.0;
-        let (Ok((object, acting)), Ok(at)) = (creatures.get(entity), bones.get(entity).map(|t| *t)) else {
+        let (Ok((object, acting)), Ok(at)) = (creatures.get(entity), bones.get(entity).copied()) else {
             continue;
         };
         let object = object.map(|o| o.0);
