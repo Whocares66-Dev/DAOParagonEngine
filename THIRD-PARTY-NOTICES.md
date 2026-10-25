@@ -93,6 +93,13 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 - What: the Flash player, as a git dependency of `crates/paragon-gui` (the `gui` feature), played over Bevy's wgpu device to show the game's `.gfx` interface movies. Paragon uses our fork, https://github.com/Whocares66-Dev/ruffle at the revision `Cargo.toml` names, of upstream https://github.com/ruffle-rs/ruffle.
 - Licence: MIT or Apache-2.0, at the user's option (Paragon takes it as MIT/Apache-2.0 under the GPL-3.0-or-later whole). Copyright (c) 2018-2022 Ruffle LLC and Ruffle contributors. The licence texts are `LICENSE.md` in the fork's root, and in each crate Cargo fetches.
 
+## winit
+
+- What: the windowing library under Bevy, version 0.30.13, vendored in `third_party/winit` with a patch (a monitor that is gone answers defaults instead of panicking, #221; `third_party/winit/PARAGON.md` lists every change, each marked `// Paragon:`).
+- Licence: Apache License 2.0, the text is `licenses/Apache-2.0-winit.txt` (winit's own `LICENSE`, also `third_party/winit/LICENSE`); compatible with the GPL-3.0-or-later whole.
+- Copyright: the winit contributors (https://github.com/rust-windowing/winit).
+- Source: https://crates.io/crates/winit/0.30.13, otherwise unmodified.
+
 ## Rust crates
 
 Bevy and the other crates Cargo fetches (`Cargo.lock` lists them with their versions) are used under their own licences, which are permissive (mostly MIT or Apache-2.0, at the user's option); each crate's source carries its licence text.

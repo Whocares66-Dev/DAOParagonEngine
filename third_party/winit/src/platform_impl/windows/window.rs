@@ -725,7 +725,10 @@ impl Window {
             match (&old_fullscreen, &fullscreen) {
                 (_, Some(Fullscreen::Exclusive(video_mode))) => {
                     let monitor = video_mode.monitor();
-                    let monitor_info = monitor::get_monitor_info(monitor.hmonitor()).unwrap();
+                    // Paragon: the monitor is gone, nothing to switch (#221); upstream unwraps and panics.
+                    let Ok(monitor_info) = monitor::get_monitor_info(monitor.hmonitor()) else {
+                        return;
+                    };
 
                     let res = unsafe {
                         ChangeDisplaySettingsExW(

@@ -152,13 +152,15 @@ impl MonitorHandle {
 
     #[inline]
     pub fn name(&self) -> Option<String> {
-        let monitor_info = get_monitor_info(self.0).unwrap();
+        // Paragon: a monitor that is gone has no name (#221); upstream unwraps and panics.
+        let monitor_info = get_monitor_info(self.0).ok()?;
         Some(decode_wide(&monitor_info.szDevice).to_string_lossy().to_string())
     }
 
     #[inline]
     pub fn native_identifier(&self) -> String {
-        self.name().unwrap()
+        // Paragon: an empty identifier for a monitor that is gone (#221).
+        self.name().unwrap_or_default()
     }
 
     #[inline]
@@ -168,7 +170,12 @@ impl MonitorHandle {
 
     #[inline]
     pub fn size(&self) -> PhysicalSize<u32> {
-        let rc_monitor = get_monitor_info(self.0).unwrap().monitorInfo.rcMonitor;
+        // Paragon: a monitor that is gone is 0x0 (#221); upstream unwraps and panics here, inside
+        // Bevy's create_monitors, when a display sleeps or goes between the listing and the query.
+        let Ok(monitor_info) = get_monitor_info(self.0) else {
+            return PhysicalSize { width: 0, height: 0 };
+        };
+        let rc_monitor = monitor_info.monitorInfo.rcMonitor;
         PhysicalSize {
             width: (rc_monitor.right - rc_monitor.left) as u32,
             height: (rc_monitor.bottom - rc_monitor.top) as u32,
@@ -252,5 +259,23 @@ impl MonitorHandle {
         }
 
         modes.into_iter().map(mod_map)
+    }
+}
+
+// Paragon: the handle of a monitor that is gone answers with defaults instead of panicking (#221).
+#[cfg(test)]
+mod paragon_tests {
+    use super::*;
+
+    #[test]
+    fn a_gone_monitor_has_no_size_and_no_name() {
+        // Not the handle of any monitor: GetMonitorInfoW fails, as it does for one that was unplugged.
+        let gone = MonitorHandle::new(0x7fff_fff1usize as HMONITOR);
+        assert_eq!(gone.size(), PhysicalSize { width: 0, height: 0 });
+        assert_eq!(gone.name(), None);
+        assert_eq!(gone.native_identifier(), "");
+        assert_eq!(gone.position(), PhysicalPosition { x: 0, y: 0 });
+        assert_eq!(gone.scale_factor(), 1.0);
+        assert_eq!(gone.video_modes().count(), 0);
     }
 }
