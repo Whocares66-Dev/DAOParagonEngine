@@ -17,7 +17,8 @@
 //! every line as one without voice) or `tone` (a tone of 1.5 s for every line, for trying the
 //! plumbing without the game's banks).
 
-use bevy::audio::{AddAudioSource, ChannelCount, Decodable, SampleRate, Source};
+use crate::audio_device::AddDeviceAudio;
+use bevy::audio::{ChannelCount, Decodable, SampleRate, Source};
 use bevy::prelude::*;
 use daolib_sys::{Codec, Fsb};
 use std::collections::HashMap;
@@ -287,7 +288,7 @@ pub struct SoundPlugin;
 
 impl Plugin for SoundPlugin {
     fn build(&self, app: &mut App) {
-        app.add_audio_source::<Pcm>()
+        app.add_device_audio::<Pcm>()
             .add_message::<Speak>()
             .add_message::<Hush>()
             .add_systems(PostUpdate, (speak, hush_orphans));

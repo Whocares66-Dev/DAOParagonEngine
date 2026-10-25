@@ -19,8 +19,9 @@
 //! The listener is where the game puts FMOD's (DAOLib dev/AUDIO.md, "The listener"): between the
 //! controlled creature and the camera, 0.17 of the way to the camera (sound_settings row 17).
 
+use crate::audio_device::AddDeviceAudio;
 use crate::soundbank::{PcmData, SoundBank, Wave};
-use bevy::audio::{AddAudioSource, ChannelCount, Decodable, SampleRate, Source};
+use bevy::audio::{ChannelCount, Decodable, SampleRate, Source};
 use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, futures_lite::future};
 use daolib_sys::FevEnvelope;
@@ -386,7 +387,7 @@ pub struct MixerPlugin;
 
 impl Plugin for MixerPlugin {
     fn build(&self, app: &mut App) {
-        app.add_audio_source::<Clip>()
+        app.add_device_audio::<Clip>()
             .init_resource::<Listener>()
             .insert_resource(Volumes::from_options(&crate::options::Options::load()))
             .add_systems(PostUpdate, (place_listener, drive).chain());

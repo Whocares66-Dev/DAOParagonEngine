@@ -13,6 +13,7 @@ mod anim;
 mod area;
 mod arrows;
 mod audio;
+mod audio_device;
 mod camera;
 mod camera_fade;
 mod capture;
@@ -365,8 +366,11 @@ fn main() -> AppExit {
             bevy::diagnostic::LogDiagnosticsPlugin::default(),
         ));
     }
-    app.add_plugins((
+    app.add_plugins(
         DefaultPlugins
+            .build()
+            // audio_device.rs plays in its place and survives the output going (#221).
+            .disable::<bevy::audio::AudioPlugin>()
             .set(bevy::log::LogPlugin {
                 // Bevy warns once that a 3D camera's request for the sRGB compositing space resolves to linear;
                 // gamma.rs sets it right after.
@@ -381,7 +385,10 @@ fn main() -> AppExit {
                 }),
                 ..default()
             }),
+    )
+    .add_plugins((
         FreeCameraPlugin,
+        audio_device::AudioDevicePlugin,
         material::DaoMaterialPlugin,
         render_path::RenderPathPlugin,
         grade::GradePlugin,

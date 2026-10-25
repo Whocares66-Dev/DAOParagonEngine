@@ -21,9 +21,10 @@
 //! Not read: the skip key (SkipMovieMessage stops the current movie, refused while the ini's [Movies] FirstRun is 1;
 //! Space and Escape are taken here).
 
+use crate::audio_device::AddDeviceAudio;
 use crate::level::Install;
 use crate::scripting::ScriptWorld;
-use bevy::audio::{AddAudioSource, ChannelCount, Decodable, SampleRate, Source};
+use bevy::audio::{ChannelCount, Decodable, SampleRate, Source};
 use bevy::image::ImageSampler;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
@@ -45,7 +46,7 @@ pub struct VideoPlugin;
 impl Plugin for VideoPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Movies>()
-            .add_audio_source::<MovieSound>()
+            .add_device_audio::<MovieSound>()
             .add_systems(PreUpdate, keys.after(bevy::input::InputSystems))
             .add_systems(Update, (take, play, present).chain());
     }
