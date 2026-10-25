@@ -360,3 +360,20 @@ The earliest Orzammar save is at the gate (Slot_317); the pass gate door loads n
 | The trials, Caridin, the choice, the assembly, the coronation | not reached | |
 
 Blockers: #270 (the party falls unless immortal; the flag lost on loads), #281 (doors the click cannot use low on the leaf; Jarvia's tripwires cut her room off; her entrance door will not open from inside), #274 (the pass gate not interactive from the save), #240 (two stalls, each a perceived hostile standing idle, 9 m and 47 m off; walking at it ends both). Saves to resume: the run's Paragon saves, oq_trenches_in the latest, kept in its scratch.
+
+### The Urn of Sacred Ashes (from paragon-agent-2's real run's save after Redcliffe; master 6855be8)
+
+Lyna's vanilla saves are all after the quest, so the run began from real_redcliffe_done (Connor dead, Eamon not woken, the quest given): a level 7 mage with Alistair and Morrigan, party immortal.
+
+| Stretch | Played | Shortcut |
+|---|---|---|
+| Redcliffe castle: Isolde and Teagan give the quest; the courtyard door clicked mid-leaf | yes | none |
+| Denerim: Genitivi's house, Weylon | yes | none |
+| Lake Calenhad: Zevran's ambush on the way (he joins), the Spoiled Princess, the cultists' ambush | yes | none |
+| Back to Weylon: his fight, Genitivi's research | yes | none |
+| The road to Haven (a bandit ambush), Haven's guard, the chantry's sermon, Eirik's fight | yes | none |
+| Genitivi behind the bricked doorway | stops here | `talk` to him through the wall (#284) |
+| The ruined temple: the sealed door, the hall, the cultists | partly | none |
+| The temple's keys, the drakes, the High Dragon, the Gauntlet, back to Redcliffe | not reached | |
+
+Blockers: #284 (Genitivi's doorway does not open; script flow), click-walks that stall now and then (not isolated). Saves: the run's urn2_haven_arrive, urn2_temple_arrive, urn2_temple_fight_55_109.
