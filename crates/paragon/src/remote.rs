@@ -1901,8 +1901,6 @@ fn sight(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     })
 }
 
-/// sf-valor, debug: an object made immortal or not (its `Immortal`, as `SetImmortal` sets it:
-/// the damage scripts keep its health from falling below 1).
 /// SetPosition's snap alone (issue #144, paragon-script's `placement.rs`): the creature `tag` put at `to` [x, y, z] as the
 /// script command does with safe 0, so the jump's walk-grid pre-check (GetSafeLocation) is not in the way. Answers where it
 /// landed.
@@ -1924,16 +1922,17 @@ fn set_position(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     Ok(json!({ "object": object, "position": landed }))
 }
 
+/// sf-valor, debug: an object made immortal or not (its `Immortal`, as `SetImmortal` sets it:
+/// the damage scripts keep its health from falling below 1).
 fn immortal(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let tag = param(&params, "tag")
         .and_then(Value::as_str)
         .ok_or_else(|| bad("immortal wants a tag"))?;
     let object = object_of(world, tag)?;
     let value = param(&params, "value").and_then(Value::as_bool).unwrap_or(true);
-    let script = &mut world.resource_mut::<ScriptWorld>().0;
-    if let Some(o) = script.get_mut(object) {
-        o.state.insert("immortal", value.into());
-    }
+    // As Engine_SetImmortal sets it (0x006AD130: the flag +0x2C0 and, on a creature, its Health's minimum 1), so a
+    // blow's damage keeps it at 1 health as the scripts' own SetImmortal does.
+    paragon_script::set_immortal(&mut world.resource_mut::<ScriptWorld>().0, object, value.into());
     Ok(json!({ "object": object, "immortal": value }))
 }
 

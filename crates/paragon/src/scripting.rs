@@ -5604,16 +5604,17 @@ impl Attacking<'_> {
         // sub-action 4 (0x007AA560), the target asked for the attacker's place on its melee ring on every update,
         // claiming it (-5 where the ring has no room); in reach is InMeleeReach, the centres within both spaces and
         // 1.2 m and the attacker within 1.25 m of the place; else it walks to the place, found again as
-        // `goal_moved` says. Line of sight, which the ranged one also asks, is taken as clear.
+        // `goal_moved` says.
         let ranged = with_functions(self.world, self.install, self.cache, self.talks, |f| {
             paragon_script::ranged_range(f, object)
         });
-        let mut gave_up = false;
         let (arrived, goal) = if let Some(range) = ranged {
             // Within the stop distance, and with a line of sight (0x0067C750): the shot's ray, eye to eye, over the
             // level's collision. In the band without one the stop distance is cut by 1 m an update and the walk goes
-            // on; once a cut would bring it to both spaces the walk is given up as though arrived and no shot follows
-            // (`paragon_script::sight_cut`, 0x007A9130), the swing then waiting for a sight until the command's timeout.
+            // on; once a cut would bring it to both spaces the walk is given up as an arrival (`paragon_script::sight_cut`):
+            // the move update 0x007A9130, called by sub-action 15 (0x007AA200) with flags 7, overwrites its -6 with 1 when
+            // the flags' bit 4 is set (0x007A973E, 0x007A9746 `test byte [ebp+0x14], 4`, 0x007A976E), so the approach
+            // answers 1 and the attack goes on to its turn and its shot step, which tests the sight again (below).
             // A creature target: the eye-to-eye ray (mask 0x24, creatures not blocking); a placeable: the placeable
             // branch's ray (mask 4, `Ground::placeable_clear`), from the attacker's eye to its place.
             let ends = with_functions(self.world, self.install, self.cache, self.talks, |f| {
@@ -5627,10 +5628,9 @@ impl Attacking<'_> {
             // band test measures to that stored place, not the moving target, and float 2 is only ever cut after that.
             let (vec1, float2) = *state.band.get_or_insert((there.truncate(), range - spaces));
             let within = paragon_script::within_band(here.truncate().to_array(), vec1.to_array(), float2, 0.0);
-            let (arrived, new_float2, gave_up_now) = paragon_script::ranged_run(within, sight, float2, spaces);
+            let (arrived, new_float2, gave_up) = paragon_script::ranged_run(within, sight, float2, spaces);
             state.band = Some((vec1, new_float2));
-            gave_up = gave_up_now;
-            (arrived, there.truncate())
+            (arrived || gave_up, there.truncate())
         } else {
             let Some(place) = melee_place(
                 self.world,
@@ -5653,12 +5653,6 @@ impl Attacking<'_> {
         if !arrived {
             if state.timeout.is_some_and(|t| now - state.started > t) {
                 self.end(object, TIMEOUT, body);
-                return;
-            }
-            if gave_up {
-                // Standing, waiting for a sight that does not come: the command's own timeout ends it.
-                body.walker.path.clear();
-                body.walker.next = 0;
                 return;
             }
             let walked = body.walker.next >= body.walker.path.len();
@@ -5756,6 +5750,17 @@ impl Attacking<'_> {
             }
         };
         if ranged.is_some() {
+            // The shot's step (sub-action 2, 0x007A6490) runs COMMAND_PENDING and then 0x007A4DD0, which queues the Aim, the
+            // aim and the Fire (37, 6, 37) only when `Combat::LineOfSight` (0x0067C750, no start point given) sees the
+            // target. Unseen, nothing is queued: the step answers 1, the command has no sub-actions left and ends with
+            // success at the next step (StepCommands 0x0073D320, ClearCurrentCommand(1, ...)), no shot made.
+            let ends = with_functions(self.world, self.install, self.cache, self.talks, |f| {
+                paragon_script::attack_sight_ends(f, object, target)
+            });
+            if !shot_sight(self.ground, &self.world.0, object, target, ends) {
+                self.end(object, SUCCESSFUL, body);
+                return;
+            }
             self.shoot(object, target, swing, body);
             return;
         }
