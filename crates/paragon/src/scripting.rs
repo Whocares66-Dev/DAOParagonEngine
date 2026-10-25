@@ -1269,7 +1269,9 @@ fn effect_poses(
     for (object, mut performer, mut player, mut transitions, mut walker, graph, rest, tree) in &mut creatures {
         bodied.insert(object.0);
         // The update's own 32 for a standing effect, and a 32 in front begun (`start_execute_effect`).
-        start_execute_effect(&mut world.0, object.0, &data);
+        if start_execute_effect(&mut world.0, object.0, &data) {
+            trace_lines.push(format!("{now:.2} s: object {} begins command 32", object.0));
+        }
         let executing = executing_effect(&world.0, object.0);
         if performer.pose.is_none() && !asked.contains(&object.0) && !executing {
             continue;
@@ -1505,7 +1507,9 @@ fn effect_poses(
         .filter(|&o| !bodied.contains(&o) && !world.0.creature_dead(o))
         .collect();
     for o in bodiless {
-        start_execute_effect(&mut world.0, o, &data);
+        if start_execute_effect(&mut world.0, o, &data) {
+            trace_lines.push(format!("{now:.2} s: object {o} begins command 32"));
+        }
         if executing_effect(&world.0, o) && !shows_an_effect(&world.0, o, &data) {
             end_execute_effect(&mut world.0, o, now, &mut trace_lines);
         }
@@ -1532,8 +1536,8 @@ fn executing_effect(world: &paragon_script::World, object: u32) -> bool {
 /// effect where it has none (`paragon_script::update_execute_effect`; not for a creature whose update is held, a
 /// conversation's or a cut's, nor an inactive one, whose update is taken not to run [I]); then a 32 first in a queue with
 /// nothing under way is begun, as `CCObject::StepCommands` (0x0073D320) begins the next command, where `carry_out` has not
-/// (a creature it passed by this frame).
-fn start_execute_effect(world: &mut paragon_script::World, object: u32, data: &dyn paragon_script::Data) {
+/// (a creature it passed by this frame). Whether it began one.
+fn start_execute_effect(world: &mut paragon_script::World, object: u32, data: &dyn paragon_script::Data) -> bool {
     let updated = world.get(object).is_some_and(|o| o.active) && !world.update_held(object);
     if updated {
         paragon_script::update_execute_effect(world, Some(data), object);
@@ -1546,6 +1550,7 @@ fn start_execute_effect(world: &mut paragon_script::World, object: u32, data: &d
     if next {
         world.start_next(object);
     }
+    next
 }
 
 /// The 32 under way has its sub-action 51 done (it answers 1): the command ends in success at the creature's next step
@@ -3719,6 +3724,13 @@ pub(crate) fn carry_out(
             .get_mut(object.0)
             .filter(|o| o.current.is_some())
             .and_then(|o| o.resumed.take());
+        // A 32 already under way is its sub-action 51's (0x007AAC10), which `effect_poses` carries out, and was begun once
+        // (by `start_execute_effect` or below). It is not begun again each frame: one whose effect shows no pose here (a
+        // SimulateDeath, which `die` draws; any effect with no clip) came this far every frame, and its "begins command
+        // 32" filled the trace every 0.05 s (#240).
+        if executing_effect(&world.0, object.0) {
+            continue;
+        }
         let Some(mut command) = world.0.start_next(object.0).cloned() else {
             continue;
         };
@@ -8166,6 +8178,24 @@ mod execute_effect_tests {
             duration_type: paragon_script::DURATION_TEMPORARY,
             ..EffectData::default()
         }
+    }
+
+    /// #240: a 32 is begun once. The update queues it for a standing effect (0x006BE6FF) and it is begun; while it is under
+    /// way (`executing_effect`, on which `carry_out` now passes the creature by) nothing begins it again, frame after
+    /// frame, for a feign death (whose pose `die` draws) as for any effect. A dead creature keeps its death's 32 current
+    /// too (DAOLib dev/COMBAT.md, "The death command": sub-action 51 never finishes for a death).
+    #[test]
+    fn a_32_under_way_is_begun_once() {
+        let mut world = paragon_script::World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let c = world.add(ObjectType::Creature, "c", "", area, [0.0; 3]);
+        world.get_mut(c).unwrap().effects.push(effect(1, 1041, 250));
+        assert!(start_execute_effect(&mut world, c, &Rows));
+        for _ in 0..5 {
+            assert!(executing_effect(&world, c));
+            assert!(!start_execute_effect(&mut world, c, &Rows));
+        }
+        assert_eq!(world.get(c).unwrap().commands.len(), 0);
     }
 
     /// Sub-action 51 (0x007AAC10) holds its 32 while the creature has an effect to show, and answers 1 once none is left:
