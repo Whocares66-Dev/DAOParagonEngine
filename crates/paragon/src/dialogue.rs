@@ -119,6 +119,7 @@ impl Talks {
 
     /// A template's localised text as the game shows it (core's `install::TextOf`, which `read` asks of the tables
     /// given): none where the template has no such field or the text is empty.
+    #[cfg(feature = "gui")]
     pub fn text_of(&self, read: impl FnOnce(&Strings) -> Option<String>) -> Option<String> {
         let strings = self.strings()?;
         read(&strings).filter(|t| !t.is_empty())
