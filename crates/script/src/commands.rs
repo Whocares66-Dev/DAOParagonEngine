@@ -362,19 +362,26 @@ impl PlayingAnimation {
 
 impl World {
     /// The object's current command, its queue's first taken as current if it had none: what
-    /// the host is to carry out. A command whose start does nothing for the object (`starts_empty`)
-    /// completes at once with COMMAND_SUCCESSFUL, its COMMAND_COMPLETE sent, and the next is taken
-    /// (the exe completes it on the next step: one frame sooner here).
+    /// the host is to carry out. None while the current command's sub-actions are done
+    /// (`finished`): it waits for the object's next step to end it, and nothing is begun behind it
+    /// before then (only `CCObject::StepCommands` 0x0073D320 starts a command, through
+    /// `StartNextCommand` 0x0073C7D0, after its head has ended the finished one). A command whose
+    /// start adds no sub-action for the object (`starts_empty`) is made current with none, so it
+    /// ends with COMMAND_SUCCESSFUL at the next step (DAOLib dev/script_commands/commands.md, "A start
+    /// handler that adds no sub-actions"), and None is answered.
     pub fn start_next(&mut self, object: u32) -> Option<&CommandData> {
-        loop {
-            let o = self.get_mut(object)?;
-            if o.current.is_some() {
-                break;
-            }
+        if self.finished(object) {
+            return None;
+        }
+        let o = self.get_mut(object)?;
+        if o.current.is_none() {
             let next = o.commands.pop_front()?;
             if starts_empty(self, object, &next) {
-                self.command_completed(object, &next, SUCCESSFUL);
-                continue;
+                let step = self.step;
+                let o = self.get_mut(object)?;
+                o.finished = Some((next.id, step));
+                o.current = Some(next);
+                return None;
             }
             // A creature's move to a location with bDeactivateAtEnd: the deactivation pending from its
             // start (0x00745770, its byte +0x421 set after the sub-actions are added), so it answers
@@ -392,6 +399,50 @@ impl World {
             o.current = Some(next);
         }
         self.get(object)?.current.as_ref()
+    }
+
+    /// The next step with no scripts to run (a test, a host without them): `World::step` moved on and the finished
+    /// commands ended (`events::end_finished_commands`), their COMMAND_COMPLETEs left queued.
+    pub fn advance_step(&mut self) {
+        self.step += 1;
+        crate::events::end_finished_commands(self, None, None);
+    }
+
+    /// Whether the object's current command has all its sub-actions done (`complete` with COMMAND_SUCCESSFUL, or a start
+    /// that added none) and waits for its next step to end it.
+    pub fn finished(&self, object: u32) -> bool {
+        self.get(object).is_some_and(|o| {
+            o.current
+                .as_ref()
+                .is_some_and(|c| o.finished.is_some_and(|(id, _)| id == c.id))
+        })
+    }
+
+    /// The object's current command while it still has sub-actions to run: none for a finished one (`finished`), which
+    /// the host is not to carry out again.
+    pub fn under_way(&self, object: u32) -> Option<&CommandData> {
+        if self.finished(object) {
+            return None;
+        }
+        self.get(object)?.current.as_ref()
+    }
+
+    /// The head of the object's step (`CCObject::StepCommands` 0x0073D320, 0x0073D360-0x0073D377): a current command with
+    /// no sub-action left (its record's +0x14 == 0), finished at an earlier step, is taken off for its end with
+    /// success. The step runs only for an active object (its byte +0x2C5, tested at the function's head) whose update
+    /// runs (`update_held`: CCCreature::Update, 0x006BE958 its last call, returns early for a conversation's frozen and
+    /// in a held world; every object kind's update, slot 87, calls it: CCPlaceable 0x0074DA40, CCItem 0x00752B40,
+    /// CCTrigger 0x00798DB0, CCAreaOfEffectObject 0x007E4AF0), so a finished command of an inactive or held object stays current until its update runs again.
+    pub(crate) fn take_finished(&mut self, object: u32) -> Option<CommandData> {
+        let step = self.step;
+        let held = self.update_held(object);
+        let o = self.get_mut(object)?;
+        let (id, at) = o.finished?;
+        if !o.active || held || at >= step || o.current.as_ref().map(|c| c.id) != Some(id) {
+            return None;
+        }
+        o.finished = None;
+        o.current.take()
     }
 
     /// Gives an object a command at the back of its queue, as `AddCommand` does; false for no
@@ -448,6 +499,7 @@ impl World {
             (None, _) => (None, queue),
         };
         let mut ids: Vec<u64> = queue.iter().chain(&current).map(|_| self.next_command_id()).collect();
+        let step = self.step;
         let Some(o) = self.get_mut(object) else { return false };
         let mut give = |mut c: CommandData| {
             c.id = ids.remove(0);
@@ -455,7 +507,15 @@ impl World {
         };
         o.current = current.map(&mut give);
         o.commands = queue.into_iter().map(&mut give).collect();
-        o.resumed = resume;
+        // A command saved with no sub-action left (its own finished one, or one whose last answered 1 before the save) is
+        // ended by the object's first step, as StepCommands' head ends it (0x0073D360): finished before this step.
+        o.finished = None;
+        if let (Some(c), Some([])) = (o.current.as_ref(), resume.as_deref()) {
+            o.finished = Some((c.id, step.saturating_sub(1)));
+            o.resumed = None;
+        } else {
+            o.resumed = resume;
+        }
         // An attack's start writes its target (0x00742FD0), which the resumed command does not run.
         let target = o
             .current
@@ -530,10 +590,29 @@ impl World {
             .is_some_and(|o| o.current.is_none() && o.commands.is_empty())
     }
 
-    /// Ends the object's current command with a status (`COMMAND_SUCCESSFUL`, a failure) and
-    /// sends its script `EVENT_TYPE_COMMAND_COMPLETE`: the host's arrival or failure, which the
-    /// exe's `StepCommands` ends with `ClearCurrentCommand(result, 1, ...)`, immediate.
+    /// The answer of the current command's last sub-action, as `CCObject::RunCurrentCommand` (0x0073CB60) returns it to
+    /// `CCObject::StepCommands` (0x0073D320; DAOLib dev/script_commands/commands.md, "Running a command", checked by
+    /// lib-agent-2):
+    /// - COMMAND_SUCCESSFUL (1), the last sub-action done and off the list: nothing ends now. The command stays current
+    ///   (`finished`) until the head of the object's next step ends it with `ClearCurrentCommand(1, 1, 1, 0)`
+    ///   (`events::end_finished_commands`), after that frame's events (World_Update 0x0064B010 runs AIMaster::Update
+    ///   0x0064AF00 before the objects' updates); a clear before then (ClearAllCommands, RemoveCommand, a command queued
+    ///   in front with a clear) ends it with COMMAND_FAILED_COMMAND_CLEARED instead. RunCurrentCommand has one caller
+    ///   (0x0073D3AC) and never clears the command itself.
+    /// - Any other status, a failure: the command ends at once, in the same step (0x0073D3C3-0x0073D436:
+    ///   `ClearCurrentCommand(result, 1, 1, 0)`), and its COMMAND_COMPLETE is sent.
     pub fn complete(&mut self, object: u32, status: i32) {
+        if status == SUCCESSFUL {
+            let step = self.step;
+            // A command finished already keeps the step that finished it.
+            if let Some(o) = self.get_mut(object)
+                && let Some(id) = o.current.as_ref().map(|c| c.id)
+                && o.finished.is_none_or(|(done, _)| done != id)
+            {
+                o.finished = Some((id, step));
+            }
+            return;
+        }
         let Some(o) = self.get_mut(object) else { return };
         let Some(done) = o.current.take() else { return };
         self.command_ended(object, &done, status, true);
@@ -614,6 +693,18 @@ impl World {
     /// status, 2 the ability for a use-ability command (`0x00743DD0`, DAOLib dev/ABILITIES.md),
     /// else 0.
     pub(crate) fn command_completed(&mut self, object: u32, done: &CommandData, status: i32) {
+        // The end handlers of the commands' table (0x00747480), run by every end, a clear's too (`Commands::End` from
+        // ClearCurrentCommand 0x0073C730): UseAbility's (0x00746BA0, store 0x00746D32) clears a party member's target out
+        // of combat; ExecuteEffect's (`Commands::ExecuteEffectEnd` 0x00747250, then `Commands::EndShared` 0x00746900)
+        // resets the cast record (`CastRecord::Reset` 0x00695420, at 0x00746AB8). EndShared resets it at every command's
+        // end for a creature (DAOLib spells_combat.md, "Reset at every command's end"); inferred: here only a 32's, as
+        // before, the other commands' resets not yet weighed against what reads the record after a use's end.
+        if done.kind == USE_ABILITY {
+            self.ability_target_ended(object);
+        }
+        if done.kind == EXECUTE_EFFECT {
+            crate::ability::reset_cast_record(self, object);
+        }
         if let Some(o) = self.get_mut(object) {
             o.previous = Some(done.clone());
         }
@@ -1417,18 +1508,19 @@ impl Functions<'_> {
     /// ClearAllCommands mid-swing"): the queued commands not static freed, with no
     /// COMMAND_COMPLETE; the command under way cleared (`ClearCurrentCommand(-2, 0, hard, 0)`,
     /// 0x0073C730: COMMAND_COMPLETE with COMMAND_FAILED_COMMAND_CLEARED) unless static, and, a
-    /// soft clear, only where its running step is interruptible (`interruptible`). Whether there
-    /// was anything to clear.
+    /// soft clear, only where its running step is interruptible (`interruptible`) or there is none, a finished command's
+    /// list being empty (ClearCurrentCommand(result, immediate, a3, a4): cleared where the list is empty, or a3 is 1, or a3
+    /// is 0 and the first sub-action's +4 is 0; ClearAllCommands(x, y) passes (-2, 0, x, y); DAOLib 7713a03 commands.md).
+    /// Whether there was anything to clear.
     fn clear(&mut self, object: u32, hard: bool) -> bool {
         let Some(o) = self.world.get_mut(object) else {
             return false;
         };
         let queued = o.commands.len();
         o.commands.retain(|c| c.is_static);
-        let cleared = o
-            .current
-            .as_ref()
-            .is_some_and(|c| !c.is_static && (hard || interruptible(c)));
+        let cleared = o.current.as_ref().is_some_and(|c| {
+            !c.is_static && (hard || o.finished.is_some_and(|(id, _)| id == c.id) || interruptible(c))
+        });
         let current = if cleared { o.current.take() } else { None };
         let had = o.commands.len() < queued || current.is_some();
         if let Some(c) = current {
@@ -1602,9 +1694,130 @@ mod tests {
         );
     }
 
+    /// A command whose last sub-action answered 1 stays current and ends with success at the object's next step, not in
+    /// the step that finished it (RunCurrentCommand 0x0073CB60 never ends it; StepCommands 0x0073D320's head does).
+    #[test]
+    fn a_finished_command_ends_at_the_next_step() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let wait = call(&mut w, c, 578, &[F(1.0)]).remove(0);
+        let next = call(&mut w, c, 578, &[F(2.0)]).remove(0);
+        add(&mut w, c, &wait);
+        add(&mut w, c, &next);
+        assert_eq!(w.start_next(c).map(|c| c.kind), Some(WAIT));
+        w.complete(c, SUCCESSFUL);
+        // Still current, and nothing begins behind it in this step.
+        assert!(w.finished(c) && w.under_way(c).is_none());
+        assert!(w.start_next(c).is_none());
+        assert_eq!(w.get(c).unwrap().commands.len(), 1);
+        assert!(completions(&mut w).is_empty());
+        // The same step's head ends nothing.
+        crate::events::end_finished_commands(&mut w, None, None);
+        assert!(w.finished(c));
+        w.advance_step();
+        assert_eq!(completions(&mut w), [(WAIT, SUCCESSFUL)]);
+        assert_eq!(w.start_next(c).map(|c| c.floats.clone()), Some(vec![2.0]));
+    }
+
+    /// A clear between the finishing step and the next ends the finished command as cleared (-2), not with success; a
+    /// soft one too, the command having no sub-action left (ClearCurrentCommand 0x0073C730: the list's first element null).
+    #[test]
+    fn a_clear_before_the_next_step_wins() {
+        for hard in [1, 0] {
+            let mut w = World::default();
+            let c = creature(&mut w);
+            // A PlayAnimation's step does not give way to a soft clear while it runs (`interruptible`).
+            let play = call(&mut w, c, 569, &[I(640), I(1), I(0), I(1)]).remove(0);
+            add(&mut w, c, &play);
+            w.start_next(c);
+            w.complete(c, SUCCESSFUL);
+            call(&mut w, c, 538, &[O(c), I(hard)]);
+            w.advance_step();
+            let ended = completions(&mut w);
+            assert_eq!(ended.len(), 1, "{hard}");
+            assert_eq!(ended[0].1, CLEARED, "{hard}");
+            assert!(w.get(c).unwrap().current.is_none());
+        }
+    }
+
+    /// An inactive object, or one whose update is held (a conversation's frozen), takes no step: its finished command
+    /// stays current until its update runs again (StepCommands' head tests +0x2C5; CCCreature::Update returns early).
+    #[test]
+    fn a_finished_command_waits_out_a_held_update() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let wait = call(&mut w, c, 578, &[F(1.0)]).remove(0);
+        add(&mut w, c, &wait);
+        w.start_next(c);
+        w.complete(c, SUCCESSFUL);
+        w.frozen.insert(c);
+        w.advance_step();
+        assert!(w.finished(c) && completions(&mut w).is_empty());
+        w.frozen.clear();
+        w.get_mut(c).unwrap().active = false;
+        w.advance_step();
+        assert!(w.finished(c));
+        w.get_mut(c).unwrap().active = true;
+        w.advance_step();
+        assert_eq!(completions(&mut w), [(WAIT, SUCCESSFUL)]);
+    }
+
+    /// Every object kind's update steps its commands (slot 87: CCPlaceable 0x0074DA40, CCItem 0x00752B40, CCTrigger
+    /// 0x00798DB0, CCAreaOfEffectObject 0x007E4AF0 call StepCommands as CCCreature::Update does): a placeable's or a
+    /// trigger's finished command ends at its next step too.
+    #[test]
+    fn other_objects_end_their_finished_commands_at_the_next_step() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+        for kind in [ObjectType::Placeable, ObjectType::Trigger] {
+            let o = w.add(kind, "o", "o", area, [0.0; 3]);
+            let wait = CommandData {
+                kind: WAIT,
+                floats: vec![1.0],
+                ..CommandData::default()
+            };
+            w.add_command(o, wait);
+            assert_eq!(w.start_next(o).map(|c| c.kind), Some(WAIT));
+            w.complete(o, SUCCESSFUL);
+            assert!(w.finished(o) && completions(&mut w).is_empty());
+            w.advance_step();
+            assert!(w.get(o).unwrap().current.is_none());
+            assert_eq!(completions(&mut w), [(WAIT, SUCCESSFUL)]);
+        }
+    }
+
+    /// A failure ends the command in the step that ran it (0x0073D3C3-0x0073D436).
+    #[test]
+    fn a_failure_ends_at_once() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let wait = call(&mut w, c, 578, &[F(1.0)]).remove(0);
+        add(&mut w, c, &wait);
+        w.start_next(c);
+        w.complete(c, -4);
+        assert!(w.get(c).unwrap().current.is_none());
+        assert_eq!(completions(&mut w), [(WAIT, -4)]);
+    }
+
+    /// A command saved with no sub-action left is ended by the first step after the load, with success.
+    #[test]
+    fn a_restored_command_with_no_sub_action_ends_at_the_first_step() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let wait = CommandData {
+            kind: WAIT,
+            floats: vec![1.0],
+            ..CommandData::default()
+        };
+        w.restore_commands(c, Some(wait), Vec::new(), Some(Vec::new()));
+        assert!(w.finished(c) && w.get(c).unwrap().resumed.is_none());
+        w.advance_step();
+        assert_eq!(completions(&mut w), [(WAIT, SUCCESSFUL)]);
+    }
+
     #[test]
     fn equip_and_unequip_do_nothing_and_succeed() {
-        // commands.md: their start adds no sub-action, so they complete with success at once.
+        // commands.md: their start adds no sub-action, so they complete with success on the next step, each its own.
         let mut w = World::default();
         let c = creature(&mut w);
         let item = w.add(ObjectType::Item, "i", "i", w.module(), [0.0; 3]);
@@ -1615,6 +1828,11 @@ mod tests {
         for v in [&equip, &unequip, &wait] {
             add(&mut w, c, v);
         }
+        assert!(w.start_next(c).is_none());
+        assert_eq!(w.get(c).unwrap().current.as_ref().map(|c| c.kind), Some(EQUIP_ITEM));
+        w.advance_step();
+        assert!(w.start_next(c).is_none());
+        w.advance_step();
         assert_eq!(w.start_next(c).map(|c| c.kind), Some(WAIT));
         assert_eq!(completions(&mut w), [(EQUIP_ITEM, 1), (UNEQUIP_ITEM, 1)]);
         let previous = call(&mut w, c, 20, &[O(c)]).remove(0);

@@ -155,65 +155,109 @@ pub fn dispatch(world: &mut World, scripts: &mut dyn Scripts, data: Option<&dyn 
         {
             world.list_scripts.preload_ran();
         }
-        // ProcessEvent (0x0064A8C0) resolves the target by id (0x005D5840) and, if no object answers, frees the event
-        // silently (0x0064A9B5): an event for a destroyed object, or for one of an area let go, is dropped here.
-        if world.get(target).is_none() {
-            continue;
-        }
-        // A spawning creature's template abilities give their passives first, as the engine's
-        // template load does before the spawn (properties.rs, `sync_passives`).
-        if kind == SPAWN {
-            let mut functions = Functions::new(world);
-            functions.data = data;
-            functions.sync_passives(target);
-        }
-        // The COMMAND_COMPLETE of a move whose end deactivated its mover (World::command_ended): the
-        // commands its handler gives the mover are dropped after it, as the exe's deactivation,
-        // which follows the handler there, clears them; those it held before are kept.
-        let kept = (kind == crate::commands::COMMAND_COMPLETE
-            && world
-                .deactivated_at_end
-                .get(&target)
-                .is_some_and(|&(k, s)| queued.event.ints.get(..2) == Some(&[k, s][..])))
-        .then(|| {
-            world.deactivated_at_end.remove(&target);
-            world
-                .get(target)
-                .map(|o| o.commands.iter().map(|c| c.id).collect::<Vec<u64>>())
-                .unwrap_or_default()
-        });
-        let name = event_script(world, data, target, kind, queued.script.as_deref());
-        if gated(world, target, kind) || name.is_empty() {
-            continue;
-        }
-        let mut event = queued.event;
-        if event.target == crate::value::OBJECT_INVALID {
-            event.target = target;
-        }
-        run_logged(world, scripts, data, &mut done, &name, target, event);
-        if let Some(kept) = kept
-            && let Some(o) = world.get_mut(target)
-        {
-            o.commands.retain(|c| kept.contains(&c.id));
-        }
-        if gated(world, target, LISTENER) {
-            continue;
-        }
-        for listener in world.listeners_of(target, kind) {
-            if world.get(listener).is_none() || gated(world, listener, LISTENER) {
-                continue;
-            }
-            let name = event_script(world, data, listener, LISTENER, None);
-            if name.is_empty() {
-                continue;
-            }
-            let mut heard = EventData::new(LISTENER);
-            (heard.creator, heard.target) = (target, listener);
-            run_logged(world, scripts, data, &mut done, &name, listener, heard);
-        }
+        deliver(world, scripts, data, &mut done, target, queued);
     }
     crate::list_scripts::run_due(world, scripts, data, &mut done);
     done
+}
+
+/// The heads of the objects' steps (`CCObject::StepCommands` 0x0073D320, the last call of `CCCreature::Update` at
+/// 0x006BE958; World_Update 0x0064B010 runs them after AIMaster::Update's drain, 0x0064AF00): each current command whose
+/// sub-actions a past step finished (`World::complete` with success) and that nothing has cleared since is ended with
+/// `ClearCurrentCommand(1, 1, 1, 0)` (0x0073D377): COMMAND_SUCCESSFUL, and, immediate, its COMMAND_COMPLETE run at once on
+/// the object's script inside the end (0x00743DD0: `RunEventScript` 0x00698960 where the end's +0x4C is 1), so what the
+/// handler queues is started by the same step (StartNextCommand 0x0073C7D0 follows the end, 0x0073D38B; here the host's
+/// runner, later in the frame). Objects of no step (inactive, a held update) keep theirs (`World::take_finished`).
+/// Inferred: the objects are taken in their ids' order (the exe's is its update list's, not read). With no `scripts` (a
+/// host without them, a test) the COMMAND_COMPLETE is left on the queue for the next dispatch.
+pub fn end_finished_commands(
+    world: &mut World,
+    mut scripts: Option<&mut dyn Scripts>,
+    data: Option<&dyn crate::game::Data>,
+) -> Dispatched {
+    let mut done = Dispatched::default();
+    let mut ids = world.ids();
+    ids.sort_unstable();
+    for id in ids {
+        let Some(command) = world.take_finished(id) else {
+            continue;
+        };
+        world.command_ended(id, &command, crate::commands::SUCCESSFUL, true);
+        if let Some(scripts) = scripts.as_deref_mut()
+            && let Some(complete) = world.take_last_queued(id, crate::commands::COMMAND_COMPLETE)
+        {
+            deliver(world, scripts, data, &mut done, id, complete);
+        }
+    }
+    done
+}
+
+/// One event delivered to `target` for `dispatch`: through its gate to its script, then to its listeners.
+fn deliver(
+    world: &mut World,
+    scripts: &mut dyn Scripts,
+    data: Option<&dyn crate::game::Data>,
+    done: &mut Dispatched,
+    target: u32,
+    queued: Queued,
+) {
+    let kind = queued.event.kind;
+    // ProcessEvent (0x0064A8C0) resolves the target by id (0x005D5840) and, if no object answers, frees the event
+    // silently (0x0064A9B5): an event for a destroyed object, or for one of an area let go, is dropped here.
+    if world.get(target).is_none() {
+        return;
+    }
+    // A spawning creature's template abilities give their passives first, as the engine's
+    // template load does before the spawn (properties.rs, `sync_passives`).
+    if kind == SPAWN {
+        let mut functions = Functions::new(world);
+        functions.data = data;
+        functions.sync_passives(target);
+    }
+    // The COMMAND_COMPLETE of a move whose end deactivated its mover (World::command_ended): the
+    // commands its handler gives the mover are dropped after it, as the exe's deactivation,
+    // which follows the handler there, clears them; those it held before are kept.
+    let kept = (kind == crate::commands::COMMAND_COMPLETE
+        && world
+            .deactivated_at_end
+            .get(&target)
+            .is_some_and(|&(k, s)| queued.event.ints.get(..2) == Some(&[k, s][..])))
+    .then(|| {
+        world.deactivated_at_end.remove(&target);
+        world
+            .get(target)
+            .map(|o| o.commands.iter().map(|c| c.id).collect::<Vec<u64>>())
+            .unwrap_or_default()
+    });
+    let name = event_script(world, data, target, kind, queued.script.as_deref());
+    if gated(world, target, kind) || name.is_empty() {
+        return;
+    }
+    let mut event = queued.event;
+    if event.target == crate::value::OBJECT_INVALID {
+        event.target = target;
+    }
+    run_logged(world, scripts, data, done, &name, target, event);
+    if let Some(kept) = kept
+        && let Some(o) = world.get_mut(target)
+    {
+        o.commands.retain(|c| kept.contains(&c.id));
+    }
+    if gated(world, target, LISTENER) {
+        return;
+    }
+    for listener in world.listeners_of(target, kind) {
+        if world.get(listener).is_none() || gated(world, listener, LISTENER) {
+            continue;
+        }
+        let name = event_script(world, data, listener, LISTENER, None);
+        if name.is_empty() {
+            continue;
+        }
+        let mut heard = EventData::new(LISTENER);
+        (heard.creator, heard.target) = (target, listener);
+        run_logged(world, scripts, data, done, &name, listener, heard);
+    }
 }
 
 /// Runs one event's script on an object for `dispatch`, what it printed and how it ended kept.

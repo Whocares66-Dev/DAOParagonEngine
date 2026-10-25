@@ -930,7 +930,8 @@ fn deathblow(
     let starts: Vec<(u32, u64, u32, i32)> = creatures
         .iter()
         .filter_map(|(object, performer, ..)| {
-            let c = world.0.get(object.0)?.current.as_ref()?;
+            // A finished deathblow (its sub-actions done, waiting for its next step) is not begun again.
+            let c = world.0.under_way(object.0)?;
             (c.kind == paragon_script::DEATHBLOW && performer.blow.is_none()).then(|| {
                 (
                     object.0,
@@ -1481,7 +1482,7 @@ fn effect_poses(
         }
         // Sub-action 51 answers 1 with no effect left to show and its end clip played (0x007AB5D8-0x007AB7F0: no type
         // shown, or 0x007A5E80's step out, or a loop's end crossfaded at once); the command, with no sub-action left, ends
-        // in success (StepCommands; here in the same frame, one sooner).
+        // in success at the next step (StepCommands' head, `end_finished_commands`).
         if performer.pose.is_none() {
             performer.borrowed = None;
             performer.borrowed_clips.clear();
@@ -1513,11 +1514,11 @@ fn shows_an_effect(world: &paragon_script::World, object: u32, data: &dyn parago
         .is_some_and(|o| paragon_script::top_animation_effect(Some(data), o).is_some())
 }
 
-/// Whether the creature's command under way is ExecuteEffect (32).
+/// Whether the creature's command under way is ExecuteEffect (32), its sub-action 51 still on the list (a finished 32
+/// waits for its next step's end: `World::under_way`).
 fn executing_effect(world: &paragon_script::World, object: u32) -> bool {
     world
-        .get(object)
-        .and_then(|o| o.current.as_ref())
+        .under_way(object)
         .is_some_and(|c| c.kind == paragon_script::EXECUTE_EFFECT)
 }
 
@@ -1541,15 +1542,15 @@ fn start_execute_effect(world: &mut paragon_script::World, object: u32, data: &d
     }
 }
 
-/// The 32 under way ends in success (`Commands::ExecuteEffectEnd` 0x00747250, then `Commands::EndShared` 0x00746900: its
-/// COMMAND_COMPLETE and the cast record's reset, 0x00695420).
+/// The 32 under way has its sub-action 51 done (it answers 1): the command ends in success at the creature's next step
+/// (`World::complete`; `Commands::ExecuteEffectEnd` 0x00747250, then `Commands::EndShared` 0x00746900: its COMMAND_COMPLETE
+/// and the cast record's reset, 0x00695420, in the world's end).
 fn end_execute_effect(world: &mut paragon_script::World, object: u32, now: f32, trace: &mut ScriptTrace) {
     if !executing_effect(world, object) {
         return;
     }
     world.complete(object, SUCCESSFUL);
-    paragon_script::reset_cast_record(world, object);
-    trace.push(format!("{now:.2} s: object {object} completes command 32"));
+    trace.push(format!("{now:.2} s: object {object} finishes command 32"));
 }
 
 /// A creature made active with an animation (SetObjectActive's nAnimation: the wisps' 1, the rage demon's 648 by
@@ -2965,7 +2966,15 @@ pub(crate) fn run_scripts(
         let script = world.0.get(creature).map(|o| o.script.clone()).unwrap_or_default();
         trace.push(format!("{:.2} s: event 4 to {creature}: {script}", world.0.now));
     }
-    for (name, target, kind, result) in done.ran {
+    // The heads of the objects' steps, at the end of their updates' world part (`CCObject::StepCommands` 0x0073D320 is
+    // CCCreature::Update's last call, 0x006BE958, after the effects' ageing and the regeneration): each command whose
+    // sub-actions a past frame finished ends in success, its COMMAND_COMPLETE run at once, unless the drain above
+    // cleared it. The runners below (`use_abilities`, `carry_out`, `effect_poses`) then start and run what is next.
+    let heads = paragon_script::end_finished_commands(&mut world.0, Some(&mut scripts), Some(&data));
+    for line in heads.log {
+        info!("script: {line}");
+    }
+    for (name, target, kind, result) in done.ran.into_iter().chain(heads.ran) {
         let now = world.0.now;
         match result {
             Ok(()) => trace.push(format!("{now:.2} s: event {kind} to {target}: {name}")),
@@ -3244,8 +3253,9 @@ pub(crate) fn show_active(
     }
 }
 
-/// Each creature's current command carried out: ended when its time is up (and the next taken),
-/// begun when there is one and nothing under way.
+/// Each creature's current command carried out: finished when its last step is done (`World::complete`: a success
+/// ends at the next frame's step head, `paragon_script::end_finished_commands` from `run_scripts`, a failure at once),
+/// begun when there is one and nothing under way or finished.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn carry_out(
     time: Res<Time>,
@@ -5713,8 +5723,10 @@ enum CastPhase {
     /// impact queued with no delay (`AIMaster::AddEventDeltaTime` 0x0064ACE0 -> `AddEventNow` 0x0064A630, a list
     /// insert; DAOLib 5996ac5 dev/COMBAT.md:35) is delivered at that drain. So a CastAnim 0 use's impact (sub-action 8,
     /// 0x007A7440; dev/ABILITIES.md) runs while the use is still current, and an ExecuteEffect its script queues
-    /// (Overwhelm's grab) clears it (-2) before it can end. With the cast-end clip still to hand back to the pause, as
-    /// `end_keeping`'s `until`.
+    /// (Overwhelm's grab) clears it (-2) before it can end. The world holds the command as finished (`World::complete`,
+    /// `World::finished`), and its step's head ends it (`paragon_script::end_finished_commands`, from `run_scripts` after
+    /// the frame's drain), as every command's end is; the use waits here for that end, with the cast-end clip still to
+    /// hand back to the pause (`Abilities::ended`'s `until`).
     /// Inferred: the creature's next step is taken as the next frame. The AIMaster's time slice (DAOLib
     /// dev/TURN_BASED.md:209, per-AI-level budgets) can leave a creature un-updated for a frame, which is not modelled.
     /// Inferred: that the finished sub-action is taken off the list by 0x00745240 and 0x0073C810 (called where
@@ -5946,29 +5958,52 @@ impl Abilities<'_> {
         })
     }
 
-    /// The use ends with a status: the command completed if still the one under way.
+    /// The use fails with a status (a sub-action's answer other than 0 or 1): the command ended at once if still the one
+    /// under way (StepCommands 0x0073D3C3-0x0073D436), the creature standing. The end handler's clearing of a party
+    /// member's target (0x00746D32) is the world's, at every end of a use (`World::command_completed`).
     fn end(&mut self, object: u32, state: &Casting, status: i32, body: &mut Caster<'_>) {
-        self.end_keeping(object, state, status, body, None);
-    }
-
-    /// The use ended; with `until` a clip still playing (the cast's end) hands back to the pause at that
-    /// time (a `Performer`'s `stopping`), else the pause plays now.
-    fn end_keeping(
-        &mut self,
-        object: u32,
-        state: &Casting,
-        status: i32,
-        body: &mut Caster<'_>,
-        until: Option<(f32, AnimationNodeIndex)>,
-    ) {
         let current = self.world.0.get(object).and_then(|o| o.current.as_ref()).map(|c| c.id);
         if current == Some(state.command) {
             self.world.0.complete(object, status);
         }
-        // The end handler (0x00746D32) clears the target of a party member out of combat.
-        self.world.0.ability_target_ended(object);
+        self.ended(object, state, body, None, None);
+        let now = self.now;
+        self.say(format!(
+            "{now:.2} s: object {object} ends ability {}: {status}",
+            state.ability
+        ));
+    }
+
+    /// Every sub-action of the use done (the last, 8 or 37, has answered 1): the command stays current, finished, and
+    /// ends in success at the creature's next step unless something clears it first (`World::complete`;
+    /// `CastPhase::Done`), with `keep` the cast-end clip still to hand back to the pause.
+    fn finish(&mut self, object: u32, state: &mut Casting, keep: Option<(f32, AnimationNodeIndex)>) {
+        let current = self.world.0.get(object).and_then(|o| o.current.as_ref()).map(|c| c.id);
+        if current == Some(state.command) {
+            self.world.0.complete(object, SUCCESSFUL);
+        }
+        state.phase = CastPhase::Done { keep };
+    }
+
+    /// The host's side of the use's end, however it ended: its melee place and conjure effect let go (the command's
+    /// end, 0x00746BA0), and its body handed on: to `after`, a command that has taken over and plays its own clips (an
+    /// attack's walk or swing, an ExecuteEffect's pose), with only its walk dropped; else with `until` a clip still
+    /// playing (the cast's end) handing back to the pause at that time (a `Performer`'s `stopping`); else the pause now.
+    fn ended(
+        &mut self,
+        object: u32,
+        state: &Casting,
+        body: &mut Caster<'_>,
+        until: Option<(f32, AnimationNodeIndex)>,
+        after: Option<i32>,
+    ) {
         self.world.0.melee.release(object, None);
         self.end_conjure_effect(object, state);
+        if after.is_some_and(|k| k == ATTACK || k == paragon_script::EXECUTE_EFFECT) {
+            body.walker.path.clear();
+            body.walker.next = 0;
+            return;
+        }
         match (until, body.performer.as_deref_mut()) {
             (Some((until, clip)), Some(performer)) => {
                 body.walker.path.clear();
@@ -5977,11 +6012,6 @@ impl Abilities<'_> {
             }
             _ => body.stand(),
         }
-        let now = self.now;
-        self.say(format!(
-            "{now:.2} s: object {object} ends ability {}: {status}",
-            state.ability
-        ));
     }
 
     /// The use's conjure effect taken off its caster as the use ends, interrupted or not (the
@@ -6021,29 +6051,21 @@ impl Abilities<'_> {
             .and_then(|o| o.current.as_ref())
             .map(|c| (c.id, c.kind));
         if current.map(|c| c.0) != Some(state.command) {
-            // An attack put in its place plays its own walk or swing, perhaps already this frame (`carry_out`); an
+            // Ended: by its step's head, in success, its sub-actions done (`CastPhase::Done`), or cleared before. An
+            // attack put in its place plays its own walk or swing, perhaps already this frame (`carry_out`); an
             // ExecuteEffect, the use's own impact having queued it (Overwhelm's grab on its caster), its effect's pose.
-            if current.is_some_and(|c| c.1 == ATTACK || c.1 == paragon_script::EXECUTE_EFFECT) {
-                body.walker.path.clear();
-                body.walker.next = 0;
-            } else {
-                body.stand();
-            }
-            self.world.0.melee.release(object, None);
-            self.end_conjure_effect(object, &state);
-            self.say(format!(
-                "{now:.2} s: object {object}'s ability {} is cleared",
-                state.ability
-            ));
+            let (keep, how) = match state.phase {
+                CastPhase::Done { keep } => (keep, "has ended"),
+                _ => (None, "is cleared"),
+            };
+            self.ended(object, &state, body, keep, current.map(|c| c.1));
+            self.say(format!("{now:.2} s: object {object}'s ability {} {how}", state.ability));
             return (None, None);
         }
         match state.phase {
             CastPhase::Approach => self.approach(object, state, body),
-            // The step after the last sub-action: still current, so nothing has cleared it (0x0073D320).
-            CastPhase::Done { keep } => {
-                self.end_keeping(object, &state, SUCCESSFUL, body, keep);
-                (None, None)
-            }
+            // Its sub-actions done, still current: it waits for its next step's head (0x0073D320) to end it.
+            CastPhase::Done { .. } => (Some(state), None),
             CastPhase::Aimed {
                 mut loop_at,
                 mut fire_at,
@@ -6078,7 +6100,7 @@ impl Abilities<'_> {
                     until,
                 };
                 if now >= until {
-                    state.phase = CastPhase::Done { keep: None };
+                    self.finish(object, &mut state, None);
                 }
                 (Some(state), launched)
             }
@@ -6137,7 +6159,7 @@ impl Abilities<'_> {
                         Some((at, row, length, true)) => body.clip(row).map(|(node, _)| (at + length, node)),
                         _ => None,
                     };
-                    state.phase = CastPhase::Done { keep };
+                    self.finish(object, &mut state, keep);
                 }
                 (Some(state), launched)
             }
@@ -6372,7 +6394,7 @@ impl Abilities<'_> {
                 state.row.cast_anim
             ));
             // Sub-action 8 has returned 1: the use ends at the next step (`CastPhase::Done`).
-            state.phase = CastPhase::Done { keep: None };
+            self.finish(object, &mut state, None);
             return (Some(state), None);
         }
         // A cast row the creature has no clip loaded for (a monster's own: the bear's Rage and Slam, 2023 and 2017) is
@@ -6419,7 +6441,7 @@ impl Abilities<'_> {
             until: now + command,
             then,
         };
-        // With no cast clip, the impact and the end come in this same frame.
+        // With no cast clip, the impact and the last sub-action's answer come in this same frame, the end at the next step.
         self.carry_out(object, state, body)
     }
 
@@ -6695,11 +6717,12 @@ fn use_abilities(
                 if front == Some(USE_ABILITY) {
                     abilities.world.0.start_next(object);
                 }
+                // A use whose sub-actions are done waits for its step's end and is not begun again (`under_way`).
                 let Some(command) = abilities
                     .world
                     .0
-                    .get(object)
-                    .and_then(|o| o.current.clone())
+                    .under_way(object)
+                    .cloned()
                     .filter(|c| c.kind == USE_ABILITY)
                 else {
                     continue;
@@ -8026,6 +8049,10 @@ mod execute_effect_tests {
         world.get_mut(c).unwrap().effects.clear();
         assert!(!shows_an_effect(&world, c, &Rows));
         end_execute_effect(&mut world, c, 1.0, &mut trace);
+        // Sub-action 51 done: the 32 is current, finished, until the next step's head ends it.
+        assert!(world.finished(c) && !executing_effect(&world, c));
+        assert!(world.next_due_to().is_none());
+        world.advance_step();
         let o = world.get(c).unwrap();
         assert!(o.current.is_none());
         assert_eq!(o.previous.as_ref().map(|p| p.kind), Some(EXECUTE_EFFECT));
@@ -8245,6 +8272,8 @@ mod cast_end_tests {
             ..CommandData::default()
         };
         paragon_script::queue_command_front(&mut world.0, caster, execute, 2);
+        // The next step's head finds it cleared: nothing to end.
+        world.0.advance_step();
         assert!(frame(&mut world, &install, caster, state).is_none());
         let completes: Vec<_> = due(&mut world.0)
             .into_iter()
@@ -8305,8 +8334,14 @@ mod cast_end_tests {
         let (caster, _, state) = casting(&mut world.0);
         let state = frame(&mut world, &install, caster, state).expect("the use waits for its next step");
         assert!(due(&mut world.0).iter().all(|(kind, _)| *kind != COMMAND_COMPLETE));
-        assert!(frame(&mut world, &install, caster, state).is_none());
+        // Its runner again in the same step (no head between): it still waits, ended by nothing.
+        let state = frame(&mut world, &install, caster, state).expect("still waiting");
+        assert!(world.0.finished(caster));
+        assert!(due(&mut world.0).iter().all(|(kind, _)| *kind != COMMAND_COMPLETE));
+        // The next step's head ends it (`end_finished_commands`, from `run_scripts`), then the runner lets it go.
+        world.0.advance_step();
         assert!(world.0.get(caster).unwrap().current.is_none());
+        assert!(frame(&mut world, &install, caster, state).is_none());
         let completes: Vec<_> = due(&mut world.0)
             .into_iter()
             .filter(|(kind, _)| *kind == COMMAND_COMPLETE)

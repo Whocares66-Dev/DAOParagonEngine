@@ -351,7 +351,7 @@ fn creature_of(world: &World, id: u32, hero: bool) -> Option<SavedCreature> {
         class_ranks: Vec::new(),
         commands,
         current_command,
-        current_subactions: None,
+        current_subactions: world.finished(id).then(Vec::new),
         tactics: crate::savecommand::tactics_of(world, id),
         // Not laid over the file's (save_write.inc): the hero's portrait camera rides along as the save had it.
         portrait: None,
@@ -391,7 +391,7 @@ fn placeable_of(world: &World, id: u32, o: &Object) -> SavedPlaceable {
         vars: vars_of(&o.locals),
         commands,
         current_command,
-        current_subactions: None,
+        current_subactions: world.finished(id).then(Vec::new),
     }
 }
 
@@ -470,7 +470,7 @@ pub(crate) fn area_of(world: &World, area: u32, outlines: &dyn Fn(u32) -> Vec<f3
                 out.triggers.push(SavedTrigger {
                     commands,
                     current_command,
-                    current_subactions: None,
+                    current_subactions: world.finished(id).then(Vec::new),
                     id,
                     kind: "TRGR".into(),
                     template: o.resref.clone(),

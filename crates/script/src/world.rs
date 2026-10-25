@@ -138,6 +138,12 @@ pub struct Object {
     /// ends, deactivates it (commands.rs). The exe's animated SetObjectActive(FALSE) sets it too
     /// (0x00661B1F); that animation is not played here, so nothing else sets it.
     pub deactivating: bool,
+    /// The current command whose sub-actions are all done, and the step that finished them: its id and `World::step`
+    /// then. The exe's command has no sub-action left (its record's +0x14 is 0) and stays current until the head of the
+    /// object's next `StepCommands` (0x0073D320) ends it with `ClearCurrentCommand(1, 1, 1, 0)`, unless a clear (a
+    /// handler's, an event's) takes it first (`World::complete`, `events::end_finished_commands`). A mark for another
+    /// id than the current command's is stale and means nothing.
+    pub finished: Option<(u64, u64)>,
     /// Its place in the tag index's order (`World::by_tag`): the world's registration count when
     /// it was added or last given a tag, the newest first among equal tags.
     pub registered: u64,
@@ -255,6 +261,10 @@ pub struct World {
     pub play_zero: f64,
     /// What `now` was at the last perception update, for the stealth countdowns' milliseconds (perception.rs).
     pub perceive_clock: f64,
+    /// The frame's number, moved on by `tick`: the objects' steps (`CCObject::StepCommands` 0x0073D320, once an update)
+    /// are told apart by it, so a command whose sub-actions are done ends at a later step than the one that finished
+    /// them (`World::complete`, `Object::finished`).
+    pub step: u64,
     /// The scripts' random numbers' state (`Random`, `RandomFloat`; xorshift), which the host may
     /// seed; carried from one script run to the next.
     pub random: u64,
@@ -422,6 +432,7 @@ impl Default for World {
             timer_offset_ms: NEW_GAME_TIMER_MS,
             play_zero: 0.0,
             perceive_clock: 0.0,
+            step: 0,
             random: 0x9E37_79B9_7F4A_7C15,
             queue: Vec::new(),
             queued: 0,
@@ -558,6 +569,7 @@ impl World {
                 facing: 0.0,
                 active: true,
                 deactivating: false,
+                finished: None,
                 registered: self.registrations,
                 list,
                 script: String::new(),
@@ -1116,6 +1128,7 @@ impl World {
     /// with it the play time, which GetPlayTime reads off the frame's clock (`g_eclipseGame`+0xB4, DAOLib
     /// dev/script_commands/item_prop.md, GetPlayTime), not the world timer. Let go, `now` goes on from where it stood.
     pub fn tick(&mut self, elapsed: f64) {
+        self.step += 1;
         if self.held {
             let behind = elapsed - self.now;
             self.play_zero -= behind - self.held_for;
@@ -1200,6 +1213,13 @@ impl World {
     pub fn queue_delayed(&mut self, queued: Queued) {
         let to = queued.event.target;
         self.push_queued(to, queued, true);
+    }
+
+    /// The last event queued to `to`, taken back off the queue where it is of `kind`: an end's COMMAND_COMPLETE that is
+    /// to run at once rather than wait for the next drain (`events::end_finished_commands`).
+    pub(crate) fn take_last_queued(&mut self, to: u32, kind: i32) -> Option<Queued> {
+        let i = self.queue.iter().rposition(|(_, t, _, _)| *t == to)?;
+        (self.queue[i].2.event.kind == kind).then(|| self.queue.remove(i).2)
     }
 
     fn push_queued(&mut self, to: u32, queued: Queued, delayed: bool) {

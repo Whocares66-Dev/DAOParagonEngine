@@ -866,8 +866,9 @@ mod tests {
         let first = world.start_next(creature).unwrap().clone();
         assert_eq!((first.kind, first.ints.as_slice()), (14, &[640, 1, 0, 1][..]));
         world.complete(creature, 1);
-        let done = dispatch(&mut world, &mut scripts, None);
-        // The script ran again on COMMAND_COMPLETE (36) and queued two more.
+        // Its end at the next step's head runs COMMAND_COMPLETE (36) at once: the script ran again and queued two more.
+        world.step += 1;
+        let done = crate::events::end_finished_commands(&mut world, Some(&mut scripts), None);
         assert_eq!(done.ran[0].2, 36);
         assert_eq!(done.log, ["3", "14"]);
         let next = world.start_next(creature).unwrap();
@@ -895,11 +896,13 @@ mod tests {
         world.start_next(hurlock);
         assert_eq!(call(&mut world, area, 522, &[O(hurlock)]), [O(OBJECT_INVALID)]);
         world.complete(hurlock, 1);
+        world.advance_step();
         world.add_command(hurlock, attack(archer));
         world.start_next(hurlock);
         assert_eq!(call(&mut world, area, 522, &[O(hurlock)]), [O(archer)]);
         // The attack's end leaves it.
         world.complete(hurlock, 1);
+        world.advance_step();
         assert_eq!(call(&mut world, area, 522, &[O(hurlock)]), [O(archer)]);
         // Leaving combat clears it.
         call(&mut world, area, 525, &[O(hurlock), I(0)]);
@@ -1117,6 +1120,7 @@ mod tests {
         world.start_next(walker);
         assert!(active(&mut world, walker));
         world.complete(walker, SUCCESSFUL);
+        world.advance_step();
         assert!(world.get(walker).unwrap().active);
         // Arrival, a failure (-4, no path) and a clear each deactivate.
         for end in [SUCCESSFUL, -4, CLEARED] {
@@ -1131,6 +1135,7 @@ mod tests {
                 crate::combat::tests::call(&mut world, c, 540, &[Value::Object(c)]);
             } else {
                 world.complete(c, end);
+                world.advance_step();
             }
             let o = world.get(c).unwrap();
             assert!(!o.active && !o.deactivating, "{end}");
@@ -1157,10 +1162,12 @@ mod tests {
         world.start_next(member);
         assert!(!active(&mut world, member));
         world.complete(member, SUCCESSFUL);
+        world.advance_step();
         assert!(active(&mut world, member));
         let chest = world.add(ObjectType::Placeable, "chest", "", area, [0.0; 3]);
         world.add_command(chest, leaving);
         assert!(world.start_next(chest).is_none());
+        world.advance_step();
         let o = world.get(chest).unwrap();
         assert!(o.active && !o.deactivating);
         assert_eq!(
@@ -1203,14 +1210,18 @@ mod tests {
         world.add_command(gossip, leaving.clone());
         world.start_next(gossip);
         world.complete(gossip, SUCCESSFUL);
-        dispatch(&mut world, &mut scripts, None);
+        world.step += 1;
+        crate::events::end_finished_commands(&mut world, Some(&mut scripts), None);
         assert!(world.idle(gossip));
-        // Once only: its next COMPLETE's handler keeps what it queues.
+        // Once only: its next COMPLETE's handler keeps what it queues (made active again, as only an active object steps:
+        // StepCommands' head tests its byte +0x2C5).
+        world.get_mut(gossip).unwrap().active = true;
         let plain = move_to(&mut world, false);
         world.add_command(gossip, plain);
         world.start_next(gossip);
         world.complete(gossip, SUCCESSFUL);
-        dispatch(&mut world, &mut scripts, None);
+        world.step += 1;
+        crate::events::end_finished_commands(&mut world, Some(&mut scripts), None);
         assert_eq!(world.get(gossip).unwrap().commands.len(), 1);
     }
 

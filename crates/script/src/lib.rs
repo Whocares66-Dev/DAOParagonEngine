@@ -93,7 +93,7 @@ pub use effects::{
     SPAWN_DEAD, TYPE_SIMULATE_DEATH, TYPE_VISUAL_EFFECT, animation_priority, apply_visual_effect, death_shown,
     expire_effects, finish_death, play_death, remove_visual_effects, top_animation_effect, update_execute_effect,
 };
-pub use events::{Dispatched, EventData, Queued, Scripts, dispatch, run_event};
+pub use events::{Dispatched, EventData, Queued, Scripts, dispatch, end_finished_commands, run_event};
 pub use flee::{fan_step, flee_goal};
 pub use follow::{
     ARRIVAL, FollowState, Ground, MOVE_DELAY, Motion, SLOTS, WALKING, flip_sides, follow_update, group_move,

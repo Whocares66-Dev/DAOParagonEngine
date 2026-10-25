@@ -1361,6 +1361,9 @@ mod tests {
     fn complete_carries_the_ability() {
         let (mut world, _, caster, _) = scene(RESULT_SUCCESS);
         world.complete(caster, 1);
+        // Its sub-actions done, it ends at the next step (StepCommands' head, 0x0073D320).
+        assert!(world.next_due_to().is_none());
+        world.advance_step();
         let (_, q) = world.next_due_to().unwrap();
         assert_eq!(q.event.kind, COMMAND_COMPLETE);
         assert_eq!(q.event.ints, [USE_ABILITY, 1, ARCANE_BOLT]);

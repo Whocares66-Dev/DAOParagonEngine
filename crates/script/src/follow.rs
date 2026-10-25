@@ -391,6 +391,17 @@ pub fn follow_update(f: &mut Functions<'_>, ground: Option<Ground>) {
             continue;
         }
         if perceives(f.world, leader, follower) {
+            // The walk's second test (0x0076104B, after the type test at 0x00761038; DAOLib 7713a03 PARTY.md): a current
+            // move with no sub-action left (its walk done, waiting for its step's end, `World::finished`) is left alone,
+            // neither retargeted nor replaced.
+            let finished_move = f.world.finished(follower)
+                && f.world
+                    .get(follower)
+                    .and_then(|o| o.current.as_ref())
+                    .is_some_and(|c| c.kind == MOVE_TO_LOCATION);
+            if finished_move {
+                continue;
+            }
             let at = Location {
                 area,
                 position: spot,
@@ -750,6 +761,20 @@ mod tests {
         let c = w.get(f[0]).unwrap().current.clone().unwrap();
         assert_eq!((c.id, c.location.unwrap().position), (id, [-1.5, 9.0, 0.0]));
         assert!(w.get(f[0]).unwrap().commands.is_empty());
+        // Its walk done (the move finished, not yet ended by its next step): neither retargeted nor replaced
+        // (0x0076104B).
+        w.complete(f[0], crate::commands::SUCCESSFUL);
+        w.get_mut(hero).unwrap().position = [0.0, 20.0, 0.0];
+        follow(&mut w, 0.6);
+        let c = w.get(f[0]).unwrap().current.clone().unwrap();
+        assert_eq!((c.id, c.location.unwrap().position), (id, [-1.5, 9.0, 0.0]));
+        assert!(w.finished(f[0]) && w.get(f[0]).unwrap().commands.is_empty());
+        // Ended at its next step, the next plan gives it a new move.
+        w.advance_step();
+        follow(&mut w, 0.6);
+        assert_eq!(goal(&w, f[0]), Some((MOVE_TO_LOCATION, [-1.5, 19.0, 0.0], true)));
+        w.get_mut(f[0]).unwrap().commands.clear();
+        w.get_mut(hero).unwrap().position = [0.0, 10.0, 0.0];
         // Within its start distance it is left to finish; a spot within 1 m isn't issued either.
         w.get_mut(f[0]).unwrap().position = [-1.5, 8.5, 0.0];
         w.get_mut(f[0]).unwrap().current = None;
