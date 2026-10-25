@@ -4326,19 +4326,31 @@ fn goal_moved(goal: Option<Vec2>, here: Vec2, now: Vec2, melee: bool) -> bool {
     }
 }
 
-/// Whether a point may be a place on a melee ring (the exe's fit test, 0x007CB0E0: ground under a 60 degree
-/// slope, and no cell about it unwalkable or under a creature's stamp: IsFree 0x00A46FC0 with stamps counted,
-/// `WalkGrid::is_free_with`; the slope is not tested). Any point where the level has no walk grid.
-fn ring_fits(grid: Option<&crate::walk::Grid>, p: [f32; 2]) -> bool {
+/// Whether a point may be a place on a melee ring for an attacker of PersonalSpace `space` (the exe's fit test,
+/// `MeleeRing::PointFits` 0x007CB0E0: ground under a 60 degree slope, and no cell within the attacker's PersonalSpace
+/// unwalkable or under a creature's stamp: IsFree 0x00A46FC0 with flags 1 and 0, `WalkGrid::is_free_with`; the radius is the
+/// claim's `space`, passed by `MeleeRing::Claim` 0x007CC2B0 through `MeleeRing::StandPoint` 0x007CBA90, read 2026-10-24; the
+/// slope is not tested). Any point where the level has no walk grid.
+fn ring_fits(grid: Option<&crate::walk::Grid>, p: [f32; 2], space: f32) -> bool {
     let Some(g) = grid else {
         return true;
     };
-    g.0.is_free_with(
-        Vec2::from_array(p),
-        crate::walkgrid::Mover::default().size * 0.5,
-        true,
-        false,
-    )
+    g.0.is_free_with(Vec2::from_array(p), space, true, false)
+}
+
+/// The walls of a melee ring as `CCCreature::RefreshMeleeRing` (0x006AC510) asks the walk grid for them: the whole ring clear
+/// (0x00A46FC0 with the ring's radius and flags 0 and 0) and a place's wedge clear (0x00A471E0, `WalkGrid::triangle_clear`).
+/// Open everywhere where the level has no walk grid (as `ring_fits`).
+fn ring_walls_refresh(grid: Option<&crate::walk::Grid>, f: &mut paragon_script::Functions<'_>) {
+    let ring_clear = |c: [f32; 2], r: f32| grid.is_none_or(|g| g.0.is_free_with(Vec2::from_array(c), r, false, false));
+    let wedge_clear = |t: [[f32; 2]; 3]| grid.is_none_or(|g| g.0.triangle_clear(t.map(Vec2::from_array)));
+    paragon_script::refresh_melee_bodies(
+        f,
+        &paragon_script::RingWalls {
+            ring_clear: &ring_clear,
+            wedge_clear: &wedge_clear,
+        },
+    );
 }
 
 /// The pathfinder's mover for a creature: its size is the creature's personal space (apr_base's PerSpace by its
@@ -4763,7 +4775,8 @@ fn melee_place(
     target: u32,
 ) -> Option<Vec2> {
     with_functions(world, install, cache, talks, |f| {
-        paragon_script::melee_ring_spot(f, attacker, target, true, &|p| ring_fits(grid, p))
+        let space = paragon_script::per_space(f, attacker);
+        paragon_script::melee_ring_spot(f, attacker, target, true, &|p| ring_fits(grid, p, space))
     })
     .map(Vec2::from_array)
 }
@@ -6600,7 +6613,8 @@ fn use_abilities(
     // The melee rings: places whose holders have stopped attacking their owner are let go, and the
     // creatures their owners perceive are recorded on the places they stand on.
     paragon_script::sweep_melee_rings(&mut abilities.world.0);
-    abilities.with(paragon_script::refresh_melee_bodies);
+    let grid = abilities.grid;
+    abilities.with(|f| ring_walls_refresh(grid, f));
     // The projectiles: each flies on, strikes on arriving, and says what it did the frame after.
     for (entity, mut p, mut at, drawn_as_model) in &mut projectiles {
         if let Some(health) = p.struck {

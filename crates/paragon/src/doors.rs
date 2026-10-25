@@ -545,6 +545,33 @@ mod tests {
     /// `PARAGON_SURVEY_SIZE` gives the walker's personal space, `PARAGON_SURVEY_MAP="x0,y0,x1,y1"` prints the kinds of a window and
     /// `PARAGON_SURVEY_POINTS` the points of each walk that differs; `PARAGON_SURVEY_ALL` also runs the first level alone and the flat search; `PARAGON_SURVEY_IN=<json>` reads what the engine answered (rows of
     /// `to`, `from`, `result`, `length`, `reached`) and prints each beside this search's route.
+    /// `PARAGON_RING_DUMP=<area>,<out.json>,x0,y0,x1,y1`: the walk grid's kinds over a window (the area's placeables stamped as
+    /// [`stamped_grid`] does), for rebuilding a melee ring offline at a recorded fight's positions (#213): the cell size, the
+    /// base, and each cell's (row, column, middle, kind) whose middle is in the window.
+    #[test]
+    #[ignore = "reads the install and writes"]
+    fn ring_grid_dump() {
+        let Ok(spec) = std::env::var("PARAGON_RING_DUMP") else {
+            return;
+        };
+        let parts: Vec<&str> = spec.split(',').collect();
+        let Some(grid) = stamped_grid(parts[0]) else {
+            return;
+        };
+        let v: Vec<f32> = parts[2..].iter().filter_map(|t| t.parse().ok()).collect();
+        let (low, high) = (grid.cell_of(Vec2::new(v[0], v[1])), grid.cell_of(Vec2::new(v[2], v[3])));
+        let mut cells = Vec::new();
+        for row in low.0..=high.0 {
+            for column in low.1..=high.1 {
+                let m = grid.centre(row, column).truncate();
+                cells.push(serde_json::json!([row, column, m.x, m.y, grid.kind(row, column)]));
+            }
+        }
+        let out = serde_json::json!({ "cell": grid.cell, "base": [grid.base.x, grid.base.y], "cells": cells });
+        std::fs::write(parts[1], out.to_string()).expect("write");
+        println!("{} cells", cells.len());
+    }
+
     #[test]
     #[ignore = "reads the install and prints"]
     fn path_survey() {

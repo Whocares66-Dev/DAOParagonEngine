@@ -350,6 +350,34 @@ impl WalkGrid {
         true
     }
 
+    /// 0x00A471E0 (read 2026-10-24, for the melee ring's near-only places, `CCCreature::RefreshMeleeRing` 0x006AC510): false when
+    /// a cell of kind 7 or 8 and up, among those the triangle's box touches (indices as [`WalkGrid::is_free_with`]'s), has its
+    /// middle (0x00A49B70) in the triangle `t` by `Geometry::PointInTriangle` (0x004EB070: three cross products, each at least 0,
+    /// the winding of a ring's places, centre then two vertices clockwise from +Y). Creature stamps (kind 6) and the counters are
+    /// not looked at. A grid of no cells answers clear (the exe's answer 0 with no grid is left to the caller).
+    pub fn triangle_clear(&self, t: [Vec2; 3]) -> bool {
+        if self.columns <= 0 || self.rows <= 0 || !t.iter().all(|p| p.is_finite()) {
+            return true;
+        }
+        let (a, b, c) = (t[0], t[1], t[2]);
+        let inside = |p: Vec2| {
+            let f1 = (p.x - a.x) * (b.y - a.y) - (b.x - a.x) * (p.y - a.y);
+            let f2 = (p.x - b.x) * (c.y - b.y) - (p.y - b.y) * (c.x - b.x);
+            let f3 = (a.y - c.y) * (p.x - c.x) - (p.y - c.y) * (a.x - c.x);
+            f1 >= 0.0 && f2 >= 0.0 && f3 >= 0.0
+        };
+        let low = ((a.min(b).min(c) - self.base) / self.cell).floor().max(Vec2::ZERO);
+        let high = ((a.max(b).max(c) - self.base) / self.cell).floor();
+        for row in low.y as i32..=high.y as i32 {
+            for column in low.x as i32..=high.x as i32 {
+                if self.kind(row, column) >= 7 && inside(self.centre_of(row, column)) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
     /// The straight-walk test (0x00A4BB80 through 0x00A46710/0x00A46760, flags 0 and 0; DAOLib
     /// dev/PATHFINDING.md section 3). Samples at t = 0, step, ... while t <= 1, the step half a cell of the
     /// segment's length (the end itself is a sample only if t lands on it); a sample's cell is
@@ -2036,6 +2064,27 @@ pub(crate) mod tests {
         g.set_kind(6, 5, 0);
         g.set_kind(5, 6, 7);
         assert!(!g.step_ok((5, 5), (6, 6), m, true));
+    }
+
+    /// 0x00A471E0: a wall cell's middle inside the triangle (clockwise from +Y, as a ring's places run) blocks it; one outside,
+    /// or a creature stamp (kind 6) inside, does not.
+    #[test]
+    fn triangle_clear_looks_for_wall_middles_inside() {
+        // The wall of kind 7 across column 5 (x 2.5 to 3.0, middles at x 2.75) from row 2 (y 1.0) up.
+        let g = grid();
+        let centre = Vec2::new(2.0, 3.0);
+        // A wedge east of the centre, reaching x 3.3: it holds the wall's middles at x 2.75.
+        let east = [centre, centre + Vec2::new(1.2, 0.6), centre + Vec2::new(1.2, -0.6)];
+        assert!(!g.triangle_clear(east));
+        // A wedge west of it holds none.
+        let west = [centre, centre + Vec2::new(-1.2, -0.6), centre + Vec2::new(-1.2, 0.6)];
+        assert!(g.triangle_clear(west));
+        // A creature's stamp is no wall.
+        let mut g = grid();
+        for row in 2..10 {
+            g.set_kind(row, 5, 6);
+        }
+        assert!(g.triangle_clear(east));
     }
 
     #[test]
