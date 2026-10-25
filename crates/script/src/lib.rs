@@ -84,7 +84,7 @@ pub use commands::{
     MOVE_TO_LOCATION, MOVE_TO_OBJECT, MOVE_TO_POINTS, PATH_ACTION_REQUIRED, PLAY_ANIMATION, PlayingAnimation,
     SHEATHING, START_CONVERSATION, SUBACTION_ANIMATION, SUBACTION_CONJURE, SUBACTION_MOVE_POINTS, SUBACTION_PENDING,
     SUBACTION_SWING, SUBACTION_WAIT, SUCCESSFUL, SWITCH_WEAPON_SETS, Subaction, TURN, USE_ABILITY, USE_OBJECT, WAIT,
-    mirror_facing, queue_command_front,
+    mirror_facing, queue_command_front, queue_player_command,
 };
 pub use creature::{DEFAULT_SOUND_SET, SOUND_SET, load_sound_set, set_immortal, set_sound_set, sound_set, state_key};
 pub use decay::{CorpseDecay, Decays, decay_corpses};

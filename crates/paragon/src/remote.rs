@@ -690,9 +690,9 @@ fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
             }
             // A selected creature's is the player's order, as the quickbar's (`Orders::UseAbility` 0x007F6690 →
             // `CCObject::QueuePlayerCommand` 0x0073D060: QueueNewCommand(25, ..., front 0, static 0, player issued 1,
-            // override -1), at the back of the queue (that nothing is cleared is [I]: QueueNewCommand not re-read; DAOLib
-            // dev/PARTY.md, 8cc56dc), which raises PLAYER_COMMAND_ADDED (94) and its order
-            // line; any other creature's is a script's CommandUseAbility. `player` says otherwise.
+            // override -1), so after commands.gda's add behaviour (QueueCommand 0x0073CD10: row 25, AddBehavior 2,
+            // AddBehaviorSelf 1) at the back of the queue (`queue_player_command`), which raises PLAYER_COMMAND_ADDED
+            // (94) and its order line; any other creature's is a script's CommandUseAbility. `player` says otherwise.
             let player = param(&params, "player")
                 .and_then(Value::as_bool)
                 .unwrap_or_else(|| paragon_script::selection(script).contains(&object));
@@ -720,7 +720,11 @@ fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     if param(&params, "clear").and_then(Value::as_bool).unwrap_or(false) {
         script.clear_all_commands(object);
     }
-    script.add_command(object, c);
+    if c.kind == paragon_script::USE_ABILITY && c.flag(paragon_script::FLAG_PLAYER) {
+        paragon_script::queue_player_command(script, object, c);
+    } else {
+        script.add_command(object, c);
+    }
     Ok(json!({ "object": object }))
 }
 

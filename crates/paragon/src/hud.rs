@@ -337,7 +337,8 @@ fn quickbar_keys(
 }
 
 /// The controlled creature uses an ability, on itself or on the creature selected, as a click on the quickbar does in the
-/// game: what it was doing cleared, then USE_ABILITY.
+/// game: USE_ABILITY as the player's order, after commands.gda's add behaviour (hard behind anything else, soft behind
+/// another ability).
 pub fn use_ability(world: &mut ScriptWorld, ability: i32, name: &str, on_self: bool, selected: Option<u32>) {
     // The user is the controlled creature (the selection's first), as the quickbar's click acts for it.
     let hero = paragon_script::controlled(&world.0);
@@ -351,10 +352,11 @@ pub fn use_ability(world: &mut ScriptWorld, ability: i32, name: &str, on_self: b
         return;
     };
     info!("use {name} at {}", world.0.get(target).map_or("?", |o| o.tag.as_str()));
-    // The player's order goes to the back of the queue and clears nothing (Orders::UseAbility 0x007F6690 to
-    // QueuePlayerCommand 0x0073D060, which marks it the player's: FLAG_PLAYER); the AI holds off while the queue is not
-    // empty.
-    let mut order = paragon_script::CommandData {
+    // The player's order (Orders::UseAbility 0x007F6690 to QueuePlayerCommand 0x0073D060, which marks it the player's:
+    // FLAG_PLAYER) goes to the back of the queue after the add behaviour's clear (QueueCommand 0x0073CD10 with the
+    // override -1: commands.gda's row 25, AddBehavior 2, AddBehaviorSelf 1), which takes off the Wait the party's AI
+    // gives an idle controlled creature (AI_SetPartyAllowedToAttack); the AI holds off while the queue is not empty.
+    let order = paragon_script::CommandData {
         kind: paragon_script::USE_ABILITY,
         ints: vec![ability],
         floats: vec![-1.0],
@@ -362,8 +364,7 @@ pub fn use_ability(world: &mut ScriptWorld, ability: i32, name: &str, on_self: b
         strings: vec![String::new()],
         ..paragon_script::CommandData::default()
     };
-    order.set_flag(paragon_script::FLAG_PLAYER, true);
-    world.0.add_command(hero, order);
+    paragon_script::queue_player_command(&mut world.0, hero, order);
 }
 
 #[allow(clippy::type_complexity)]

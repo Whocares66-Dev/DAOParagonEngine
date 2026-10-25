@@ -1572,6 +1572,37 @@ pub fn queue_command_back(world: &mut World, object: u32, command: CommandData, 
     queue_new_command(world, object, command, behaviour, false)
 }
 
+/// The player's order of `kind`, as `CCObject::QueuePlayerCommand` (0x0073D060) queues it: `QueueNewCommand(type, params,
+/// front 0, static 0, player issued 1, override -1)` (0x0073D000) marks it the player's (+0x10, `FLAG_PLAYER` here) and
+/// hands it to `QueueCommand` (0x0073CD10) with the override -1, so commands.gda's add behaviour of its type is applied
+/// before it goes at the back of the queue: `AddBehaviorSelf` when the current command is of the same type, else
+/// `AddBehavior` (0x0073CDD8-0x0073CDEA). An ability order (`Orders::UseAbility` 0x007F6690) so hard-clears what the
+/// creature was doing, the Wait the party's AI gives an idle controlled creature among it (`AI_SetPartyAllowedToAttack`,
+/// ai_main_h_2.nss:3357-3378), and behind an ability under way soft-clears the queue and waits for it (DAOLib 09f508f
+/// dev/PARTY.md, "The order clears what the creature is doing"). PLAYER_COMMAND_ADDED (94) is raised ahead of the clear.
+/// False where there is no such object.
+pub fn queue_player_command(world: &mut World, object: u32, mut command: CommandData) -> bool {
+    command.set_flag(FLAG_PLAYER, true);
+    let same = world
+        .get(object)
+        .and_then(|o| o.current.as_ref())
+        .is_some_and(|c| c.kind == command.kind);
+    let behaviour = match (command.kind, same) {
+        (USE_ABILITY, false) => USE_ABILITY_ADD_BEHAVIOUR,
+        (USE_ABILITY, true) => USE_ABILITY_ADD_BEHAVIOUR_SELF,
+        // Another type's row is not carried here (`World` holds no tables): its add behaviour from the tables a script
+        // reads, which the host's orders do not have, so appended.
+        _ => -1,
+    };
+    queue_new_command(world, object, command, behaviour, false)
+}
+
+/// commands.gda's (table 94) row 25, Use Ability: AddBehavior 2, a hard clear, and AddBehaviorSelf 1, a soft one (DAOLib
+/// dev/PARTY.md, dev/gda_schema.csv). The exe passes override -1, so the table's; here the table's values, as `World`
+/// carries no tables (the follow's row 20 is kept so, follow.rs).
+const USE_ABILITY_ADD_BEHAVIOUR: i32 = 2;
+const USE_ABILITY_ADD_BEHAVIOUR_SELF: i32 = 1;
+
 fn queue_new_command(world: &mut World, object: u32, mut command: CommandData, behaviour: i32, front: bool) -> bool {
     if world.get(object).is_none() {
         return false;
@@ -2312,6 +2343,57 @@ mod tests {
             (o.current.as_ref().map(|c| c.kind), o.commands.len()),
             (Some(USE_ABILITY), 1)
         );
+    }
+
+    /// The player's order (QueuePlayerCommand 0x0073D060) takes commands.gda's add behaviour: the Wait
+    /// AI_SetPartyAllowedToAttack (ai_main_h_2.nss:3357-3378) gives an idle controlled creature is hard-cleared by a
+    /// Use Ability (AddBehavior 2), which goes on at once; behind another ability (AddBehaviorSelf 1) the soft clear
+    /// leaves the ability under way and the order waits behind it. Each raises PLAYER_COMMAND_ADDED.
+    #[test]
+    fn the_players_order_clears_the_ais_wait() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        // The AI's Wait(AI_DO_NOTHING_DELAY_QUICK), under way.
+        w.add_command(
+            c,
+            CommandData {
+                kind: WAIT,
+                floats: vec![1.0],
+                ..CommandData::default()
+            },
+        );
+        w.start_next(c);
+        let ability = |n| CommandData {
+            kind: USE_ABILITY,
+            ints: vec![n],
+            ..CommandData::default()
+        };
+        let due = |w: &mut World| {
+            std::iter::from_fn(|| w.next_due())
+                .map(|q| (q.event.kind, q.event.ints))
+                .collect::<Vec<_>>()
+        };
+        assert!(queue_player_command(&mut w, c, ability(10000)));
+        // The order's event first, as QueueCommand raises it before its clear; the Wait cleared.
+        assert_eq!(
+            due(&mut w),
+            [
+                (PLAYER_COMMAND_ADDED, vec![USE_ABILITY]),
+                (COMMAND_COMPLETE, vec![WAIT, CLEARED, 0])
+            ]
+        );
+        let o = w.get(c).unwrap();
+        assert!(o.current.is_none());
+        let order = o.commands.front().unwrap();
+        assert!(order.kind == USE_ABILITY && order.flag(FLAG_PLAYER));
+        assert_eq!(w.start_next(c).map(|c| c.ints[0]), Some(10000));
+        // Behind one of its own kind: the ability under way goes on, the second queued.
+        assert!(queue_player_command(&mut w, c, ability(10001)));
+        let o = w.get(c).unwrap();
+        assert_eq!(o.current.as_ref().map(|c| c.ints[0]), Some(10000));
+        assert_eq!(o.commands.iter().map(|c| c.ints[0]).collect::<Vec<_>>(), [10001]);
+        assert_eq!(due(&mut w), [(PLAYER_COMMAND_ADDED, vec![USE_ABILITY])]);
+        assert!(!queue_player_command(&mut w, 9999, ability(1)));
     }
 
     /// Each step of a PlayAnimation until it ends: (the animation asked, its seconds) of each
