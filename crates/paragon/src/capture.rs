@@ -575,12 +575,13 @@ pub fn capture(
                         id,
                         world.plot_actions.states.get(&id).copied().unwrap_or(0),
                         world.plot_actions.counts.get(&id).copied().unwrap_or(-1),
-                        0,
+                        i32::from(world.plot_actions.updated.contains(&id)),
                     ]
                 })
                 .collect()
         },
         plot_actions_enabled: world.plot_actions.enabled,
+        plot_actions_set: world.plot_actions.set,
         world_map: {
             let wm = &world.interface.world_map;
             wm.maps.get(&wm.primary).map(|m| m.tag.clone()).unwrap_or_default()

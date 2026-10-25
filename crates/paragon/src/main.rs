@@ -48,6 +48,8 @@ mod gui_appearance;
 #[cfg(feature = "gui")]
 mod gui_approval;
 #[cfg(feature = "gui")]
+mod gui_army;
+#[cfg(feature = "gui")]
 mod gui_chanters;
 #[cfg(feature = "gui")]
 mod gui_crafting;

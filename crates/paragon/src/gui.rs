@@ -245,6 +245,7 @@ impl Plugin for GuiPlugin {
                         crate::gui_crafting::open,
                         crate::gui_upgrade::open,
                         crate::gui_fademap::open,
+                        crate::gui_army::sync,
                     )
                         .chain(),
                     crate::gui_party::open,
@@ -3599,6 +3600,9 @@ fn actions(
             continue;
         }
         if crate::gui_upgrade::message(&message, &tree, &mut world, &install.0, &mut cache, &talks) {
+            continue;
+        }
+        if crate::gui_army::message(&message, &mut world, &install.0, &mut cache, &talks) {
             continue;
         }
         if crate::gui_death::message(&message, &mut world) {

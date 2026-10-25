@@ -1621,6 +1621,7 @@ extern "C"
         const dl_sv_plot_action *plot_actions;
         uint32_t plot_action_count;
         uint8_t plot_actions_enabled;
+        int32_t plot_actions_set; // the set shown (16842), 0 for none
         const char *world_map; // the primary map
         int32_t world_map_gui;
         const dl_sv_pin *pins;

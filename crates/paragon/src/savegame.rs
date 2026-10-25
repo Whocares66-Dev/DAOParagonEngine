@@ -595,10 +595,17 @@ pub fn world_from_save(game: &std::path::Path, install: &daolib_sys::Index, save
     };
     restore_decay(&mut world, save);
     world.plot_actions.enabled = save.campaign.plot_actions_enabled;
-    for [id, state, count, _updated] in &save.campaign.plot_actions {
+    // The plot actions' load (0x006FDCF0, each action 0x006FD0B0): state, count and Updated, then Enabled, then
+    // SetPlotActionSet with the saved set, which makes the shown list (built once the action table is read, gui_army.rs).
+    for [id, state, count, updated] in &save.campaign.plot_actions {
         world.plot_actions.states.insert(*id, *state);
         world.plot_actions.counts.insert(*id, *count);
+        if *updated != 0 {
+            world.plot_actions.updated.insert(*id);
+        }
     }
+    world.plot_actions.set = save.campaign.plot_actions_set;
+    world.plot_actions.stale = save.campaign.plot_actions_set != 0;
     // Which groups are hostile to which.
     let groups = &save.campaign.groups;
     for (a, hostile_a) in groups {

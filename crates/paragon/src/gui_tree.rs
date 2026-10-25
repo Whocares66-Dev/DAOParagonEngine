@@ -544,6 +544,8 @@ pub struct Tree {
     pub upgrade: Option<crate::gui_upgrade::UpgradeView>,
     /// The Fade map's pins while it is up (gui_fademap.rs).
     pub fademap: Option<crate::gui_fademap::FadeMapView>,
+    /// The plot-action bar's buttons (gui_army.rs).
+    pub army: Option<crate::gui_army::ArmyView>,
     /// The death screen's hint (`GUIDeath.DeathHint`) and the party's CapturedOnDeath.
     pub death_hint: String,
     pub captured: bool,
@@ -800,6 +802,10 @@ impl Tree {
         }
         // The item upgrade's backpack, other weapon sets and the items' rune slots (gui_upgrade.rs).
         if let Some(v) = crate::gui_upgrade::get(self, path) {
+            return v;
+        }
+        // The plot-action bar (gui_army.rs).
+        if let Some(v) = crate::gui_army::get(self, path) {
             return v;
         }
         // The Fade map's pins (gui_fademap.rs).
