@@ -2610,12 +2610,7 @@ pub fn spawn_level(
     }
     let (mut placed_count, mut drawn, mut ported) = (0usize, 0usize, 0usize);
     let (mut low, mut high) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
-    for ((room_name, room), ambient) in rooms.iter().zip(&ambients) {
-        let room_ambient = if override_ambient {
-            area.ambient
-        } else {
-            ambient.unwrap_or(commonest)
-        };
+    for (room_name, room) in rooms.iter() {
         let (at, turn) = room.transform();
         let room_matrix = Mat4::from_rotation_translation(quat(turn), Vec3::from_array(at));
         let room_id = room_ids
@@ -2737,7 +2732,13 @@ pub fn spawn_level(
                     // room whose .rml placed it (its slot +0x6C), as its layout's lamps are.
                     let lighting = ObjectLighting {
                         lamps: lamps_for(&loader.lamps, &light_vis, centre, radius, room_id),
-                        ambient: room_ambient,
+                        // A room model's mesh is a level draw: ChooseForLevel (0x00464310, DAOLib dev/EFFECTS.md "What a draw
+                        // takes") fills the ambient group only for an owner flagged 0x10000, so its g_vLightParams[4] is 0
+                        // whatever its shader (Prop1 and PropAlpha1 of a room's own lamp included; who sets 0x10000 is
+                        // unread [inferred: none of a room model's meshes]). Seen in play: the hut's hanging lamp's bowl
+                        // (PropAlpha1, prp_icicle) matches the game's to 3 of 255 with no ambient, and was neutral grey
+                        // and twice as bright with the room's (#260).
+                        ambient: Vec3::ZERO,
                         probe: crate::figure_light::nearest_probe(&loader.probes, &light_vis, centre, room_id),
                     };
                     let part = lightmaps
@@ -2748,7 +2749,11 @@ pub fn spawn_level(
                     if matches!(materials.vanilla, Vanilla::Static(_)) {
                         ported += 1;
                     }
-                    // A distortion material's second pass is a second draw of the mesh, over the first.
+                    // A distortion material's second pass is a second draw of the mesh. dadefaultsub.sub.xml (subqueuefiles.erf)
+                    // orders them: "Distortion_Diffuse" draws class distortion_diffuse `render pass 1` (the mask) after
+                    // staticgeomend and before the distortion composite, and TransparentGeometry draws its `render pass 0`
+                    // (the blended surface) after it, so the surface lies over the distorted frame: the distortion child
+                    // here (the transmissive phase) comes before the blended surface (the transparent phase), as the game's.
                     let distortion = loader.distortion_over(&mesh.material);
                     entity.insert((Mesh3d(handle.clone()), materials));
                     if let Some(distortion) = distortion {
@@ -3089,8 +3094,7 @@ pub(crate) fn spawn_stage_set(
         ));
     }
     let lightmaps = std::env::var_os("PARAGON_NO_LIGHTMAPS").is_none();
-    for ((room_name, room), room_ambient) in rooms.iter().zip(&ambients) {
-        let room_ambient = room_ambient.unwrap_or(ambient);
+    for (room_name, room) in rooms.iter() {
         let room_id = id_of(room_name);
         let (at, turn) = room.transform();
         let room_matrix =
@@ -3175,7 +3179,8 @@ pub(crate) fn spawn_stage_set(
                     let radius = (high - low).length() * 0.5;
                     let lighting = ObjectLighting {
                         lamps: lamps_for(&loader.lamps, &light_vis, centre, radius, room_id),
-                        ambient: room_ambient,
+                        // As the area's room meshes: no ambient (see there).
+                        ambient: Vec3::ZERO,
                         probe: crate::figure_light::nearest_probe(&loader.probes, &light_vis, centre, room_id),
                     };
                     let part = lightmaps
