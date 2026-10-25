@@ -16,7 +16,10 @@
 //! global), so the stage is a place 3 km from it in the same world, under the level's root, seen by the one camera while the
 //! picker is up (the sky follows the camera). The clones are copies of the followers' figures (as the portraits' studio
 //! copies a figure, gui_portrait.rs), standing as they stood, not the engine's fresh creatures with their blend trees; the
-//! stage's own set, the poses (673 to 676), the sounds, the crust effects and the unavailable tint are not made yet.
+//! poses (673 to 676), the sounds, the crust effects and the unavailable tint are not made yet. The stage's own set is
+//! drawn: char_stage's layout (oth999d: floor, three arches, the platform glow), its lamps and lightmaps, by
+//! level::spawn_stage_set, and its three figure lights light the clones (DAOLib dev/CHARGEN.md, "The stage the camera
+//! looks at").
 //!
 //! Found while making it: a clone's skins name the source's bones (the entity mapping of the copy did not reach
 //! `SkinnedMesh::joints`), so the bodies were drawn in the camp and only the weapons (on the clone's own bones) at the
@@ -61,8 +64,8 @@ pub(crate) struct PickerStage {
     pan_from: f32,
     pan_to: f32,
     pan_t: f32,
-    /// The camera now (Bevy's space) and its right, for the lights.
-    eye: Option<(Vec3, Vec3)>,
+    /// The level root the stage's set was asked for under (the set is a child of it and goes with it).
+    set_for: Option<Entity>,
 }
 
 pub(crate) struct PickerStagePlugin;
@@ -121,7 +124,6 @@ fn clones(
             stage.pan_from = 0.0;
             stage.pan_to = 0.0;
             stage.pan_t = PAN_SECONDS;
-            stage.eye = None;
         }
         return;
     }
@@ -131,6 +133,18 @@ fn clones(
     let Ok(root) = root.single() else {
         return;
     };
+    // The stage's own set, the area's level (char_stage's Layout, oth999d): its rooms, models and lamps, drawn once under
+    // the root and kept (the engine never unloads the stage).
+    if stage.set_for != Some(root) {
+        stage.set_for = Some(root);
+        let layout = crate::area::Area::read(&install.0, "char_stage")
+            .map(|a| a.layout)
+            .unwrap_or_else(|_| "oth999d".to_owned());
+        commands.run_system_cached_with(crate::level::spawn_stage_set, (root, layout, OFFSET));
+    }
+    // The pool's every creature, the hero first: the build (0x0076C170) makes a clone for each of party+0x244's creatures
+    // (skipping only one whose +0x610 byte is set) and marks the hero's entry (+0x10); the camera (0x007672C0) is placed from
+    // that entry's clone, and the stage has a `char_player` mark for it. So the hero stands on the stage with the followers.
     let ids: Vec<u32> = {
         let t = tree.0.lock().unwrap();
         let picker = t.picker.as_ref().unwrap();
@@ -266,29 +280,28 @@ fn reveal(
     }
 }
 
-/// The stage's lights on the figures' character materials: a key light over the camera and two fills to its sides, and
-/// a little ambient (inferred: the stage's own lights, oth999d, were not read; the portraits' way of lighting a character
-/// material, gui_portrait.rs `light`).
+/// The stage's lights on the figures' character materials: the three figure lights of the stage level's `_lc` layout
+/// (oth999d_0_lc, affect domain 1: char_001 to char_003) and its layout's ambient, as the engine's light list gives a
+/// figure in that area. The rest (no sun in a room level; the probe near black) is as `gui_portrait::light` leaves it.
 fn lighting(
-    stage: Res<PickerStage>,
+    sets: Query<&crate::level::StageSet>,
     figures: Query<Entity, With<PickerClone>>,
     children: Query<&Children>,
     materials: Query<&MeshMaterial3d<crate::material::DaoCharacter>>,
     mut characters: ResMut<Assets<crate::material::DaoCharacter>>,
 ) {
-    let Some((eye, right)) = stage.eye else { return };
-    let lights = [
-        (eye + Vec3::Y * 1.5, 40.0, Vec3::new(0.6, 0.57, 0.54)),
-        (eye + right * 4.0, 40.0, Vec3::new(0.25, 0.25, 0.28)),
-        (eye - right * 4.0, 40.0, Vec3::new(0.25, 0.25, 0.28)),
-    ];
+    let Ok(set) = sets.single() else { return };
+    let mut lights = [(Vec3::ZERO, 0.0, Vec3::ZERO); 3];
+    for (slot, light) in lights.iter_mut().zip(&set.fills) {
+        *slot = *light;
+    }
     for figure in &figures {
         for part in children.iter_descendants(figure) {
             if let Ok(handle) = materials.get(part)
                 && let Some(mut material) = characters.get_mut(&handle.0)
             {
                 crate::gui_portrait::light(&mut material.params, &lights);
-                material.params.ambient = Vec4::new(0.3, 0.3, 0.33, material.params.ambient.w);
+                material.params.ambient = set.ambient.extend(material.params.ambient.w);
             }
         }
     }
@@ -345,7 +358,6 @@ fn camera(
     let eye = eye + right * stage.pan + OFFSET;
     let target = target + right * stage.pan + OFFSET;
     let bevy = |v: Vec3| Vec3::new(v.x, v.z, -v.y);
-    stage.eye = Some((bevy(eye), bevy(right)));
     for (mut at, mut projection) in &mut cameras {
         *at = Transform::from_translation(bevy(eye)).looking_at(bevy(target), Vec3::Y);
         if let Projection::Perspective(p) = projection.as_mut() {

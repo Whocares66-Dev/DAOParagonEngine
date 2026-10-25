@@ -2892,6 +2892,268 @@ pub fn spawn_level(
     }
 }
 
+/// A level drawn as a set beside the area (the party picker's stage, gui_picker_stage.rs): the figures' lights in Bevy's
+/// space (position, reach, colour) and the layout's ambient, for the figures the set is lit by.
+#[cfg(feature = "gui")]
+#[derive(Component, Clone, Default)]
+pub(crate) struct StageSet {
+    pub(crate) fills: Vec<(Vec3, f32, Vec3)>,
+    pub(crate) ambient: Vec3,
+}
+
+/// A level's rooms, models and lamps spawned as a child of `root`, `offset` (the game's frame) from where the level's own
+/// origin would be, for a stage that is a place of its own in the world: what `spawn_level` does for the rooms, without
+/// the area's globals (its sun, fog, ambient, sky, trees, bounds and the probes' volume), lit by this level's lamps alone.
+/// A one-shot system: `commands.run_system_cached_with(spawn_stage_set, (root, level, offset))`.
+#[cfg(feature = "gui")]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn spawn_stage_set(
+    In((root, level, offset)): In<(Entity, String, Vec3)>,
+    mut commands: Commands,
+    install: Res<Install>,
+    definitions: Res<MaterialDefinitions>,
+    defaults: Res<DefaultTextures>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut standard: ResMut<Assets<StandardMaterial>>,
+    mut statics: ResMut<Assets<DaoStatic>>,
+    (mut terrains, mut skies, mut waters, mut characters): (
+        ResMut<Assets<crate::material::DaoTerrain>>,
+        ResMut<Assets<crate::material::DaoSky>>,
+        ResMut<Assets<crate::material::DaoWater>>,
+        ResMut<Assets<crate::material::DaoCharacter>>,
+    ),
+    (mut flows, mut lavas, mut clouds, mut vistas, mut distortions): (
+        ResMut<Assets<crate::material::DaoFlowingWater>>,
+        ResMut<Assets<crate::material::DaoLava>>,
+        ResMut<Assets<crate::material::DaoClouds>>,
+        ResMut<Assets<crate::material::DaoVista>>,
+        ResMut<Assets<crate::material::DaoDistortion>>,
+    ),
+    mut images: ResMut<Assets<Image>>,
+) {
+    let mut loader = Loader {
+        install: &install.0,
+        shared: install.0.clone(),
+        definitions: &definitions.0,
+        meshes: &mut meshes,
+        standard: &mut standard,
+        statics: &mut statics,
+        terrains: &mut terrains,
+        skies: &mut skies,
+        clouds: &mut clouds,
+        vistas: &mut vistas,
+        distortions: &mut distortions,
+        waters: &mut waters,
+        flows: &mut flows,
+        lavas: &mut lavas,
+        characters: &mut characters,
+        images: &mut images,
+        defaults: &defaults,
+        lamps: Vec::new(),
+        probes: Vec::new(),
+        look: AreaLook::default(),
+        cache: Cache::default(),
+        pending: Vec::new(),
+    };
+    let room_ids: HashMap<String, i32> = install
+        .0
+        .read(&format!("{level}.arl"))
+        .and_then(|b| LevelLayout::parse(&b))
+        .map(|l| {
+            l.rooms
+                .into_iter()
+                .map(|(id, file)| (file.to_ascii_lowercase(), id))
+                .collect()
+        })
+        .unwrap_or_default();
+    let id_of = |name: &str| {
+        room_ids
+            .get(&name.strip_suffix(".rml").unwrap_or(name).to_ascii_lowercase())
+            .copied()
+    };
+    let mut light_vis: HashMap<i32, Vec<i32>> = HashMap::default();
+    let rooms: Vec<(String, Room)> = room_names(&install.0, &level)
+        .into_iter()
+        .filter_map(
+            |name| match install.0.read(&name).and_then(|bytes| Room::parse(&bytes)) {
+                Ok(room) => {
+                    if let Some(id) = id_of(&name) {
+                        light_vis.insert(id, room.light_vis());
+                    }
+                    Some((name, room))
+                }
+                Err(e) => {
+                    warn!("{name}: {e}");
+                    None
+                }
+            },
+        )
+        .collect();
+    let mut fills = Vec::new();
+    let ambients: Vec<Option<Vec3>> = rooms
+        .iter()
+        .map(|(name, room)| {
+            room_lights(
+                &install.0,
+                room,
+                id_of(name),
+                &mut loader.lamps,
+                &mut fills,
+                &mut loader.probes,
+            )
+        })
+        .collect();
+    let ambient = ambients.iter().flatten().next().copied().unwrap_or(Vec3::ZERO);
+    // The lamps' places are the materials' (the shader works in the world's space), so they move with the set.
+    let local_lamps = loader.lamps.clone();
+    for lamp in &mut loader.lamps {
+        lamp.at += offset;
+    }
+    for probe in &mut loader.probes {
+        probe.at += offset;
+    }
+    let set = commands
+        .spawn((
+            Name::new(format!("stage set {level}")),
+            Transform::from_translation(offset),
+            Visibility::default(),
+            StageSet {
+                fills: fills
+                    .iter()
+                    .map(|f| (bevy_space(f.at + offset), f.radius, f.colour))
+                    .collect(),
+                ambient,
+            },
+            ChildOf(root),
+        ))
+        .id();
+    for lamp in &local_lamps {
+        commands.spawn((
+            Name::new(format!("lamp {}", lamp.name)),
+            point_light(lamp),
+            Transform::from_translation(lamp.at),
+            PathLight,
+            ChildOf(set),
+        ));
+    }
+    let lightmaps = std::env::var_os("PARAGON_NO_LIGHTMAPS").is_none();
+    for ((room_name, room), room_ambient) in rooms.iter().zip(&ambients) {
+        let room_ambient = room_ambient.unwrap_or(ambient);
+        let room_id = id_of(room_name);
+        let (at, turn) = room.transform();
+        let room_matrix =
+            Mat4::from_translation(offset) * Mat4::from_rotation_translation(quat(turn), Vec3::from_array(at));
+        let room_entity = commands
+            .spawn((
+                Name::new(room_name.clone()),
+                Transform {
+                    translation: Vec3::from_array(at),
+                    rotation: quat(turn),
+                    ..default()
+                },
+                Visibility::default(),
+                ChildOf(set),
+            ))
+            .id();
+        for placed in room.models() {
+            let Some(model) = loader.model(&placed.file) else {
+                continue;
+            };
+            let placed_entity = commands
+                .spawn((
+                    Name::new(placed.file.clone()),
+                    Transform {
+                        translation: Vec3::from_array(placed.at),
+                        rotation: quat(placed.turn),
+                        scale: Vec3::splat(placed.scale),
+                    },
+                    Visibility::default(),
+                    ChildOf(room_entity),
+                ))
+                .id();
+            commands.entity(placed_entity).insert(crate::vfx::RoomEffect {
+                model: placed.file.clone(),
+                scale: placed.scale,
+                params: placed.user_params.clone(),
+                cut_away: false,
+            });
+            let placed_matrix = room_matrix
+                * Mat4::from_scale_rotation_translation(
+                    Vec3::splat(placed.scale),
+                    quat(placed.turn),
+                    Vec3::from_array(placed.at),
+                );
+            let (mesh_file, nodes) = (model.mesh_file(), model.nodes());
+            let mut entities: Vec<Entity> = Vec::with_capacity(nodes.len());
+            let mut matrices: Vec<Mat4> = Vec::with_capacity(nodes.len());
+            for node in &nodes {
+                let local = Mat4::from_scale_rotation_translation(
+                    Vec3::splat(node.scale),
+                    quat(node.rotation),
+                    Vec3::from_array(node.translation),
+                );
+                let matrix = node
+                    .parent
+                    .and_then(|p| matrices.get(p).copied())
+                    .unwrap_or(placed_matrix)
+                    * local;
+                matrices.push(matrix);
+                let parent = node
+                    .parent
+                    .and_then(|p| entities.get(p).copied())
+                    .unwrap_or(placed_entity);
+                let mut entity = commands.spawn((
+                    Name::new(node.name.clone()),
+                    Transform {
+                        translation: Vec3::from_array(node.translation),
+                        rotation: quat(node.rotation),
+                        scale: Vec3::splat(node.scale),
+                    },
+                    Visibility::default(),
+                    ChildOf(parent),
+                ));
+                if let Some(mesh) = &node.mesh
+                    && let Some((handle, low, high)) = {
+                        let colours = loader.is_water(&mesh.material);
+                        loader.chunk(&mesh_file, &mesh.chunk, colours)
+                    }
+                {
+                    let handle = loader.unskinned(&handle);
+                    let centre = matrix.transform_point3((low + high) * 0.5);
+                    let radius = (high - low).length() * 0.5;
+                    let lighting = ObjectLighting {
+                        lamps: lamps_for(&loader.lamps, &light_vis, centre, radius, room_id),
+                        ambient: room_ambient,
+                        probe: crate::figure_light::nearest_probe(&loader.probes, &light_vis, centre, room_id),
+                    };
+                    let part = lightmaps
+                        .then(|| placed.parts.iter().find(|p| p.part.eq_ignore_ascii_case(&mesh.part)))
+                        .flatten();
+                    let materials = loader.materials(&mesh.material, part, &lighting);
+                    entity.insert((Mesh3d(handle), materials));
+                    if let Some(part) = part
+                        && let Some(atlas) = loader.image_or_none(&part.atlas, true)
+                    {
+                        let [u, v, su, sv] = part.offset_scale;
+                        entity.insert(Lightmap {
+                            image: atlas,
+                            uv_rect: Rect::new(u, v, u + su, v + sv),
+                            bicubic_sampling: false,
+                        });
+                    }
+                }
+                entities.push(entity.id());
+            }
+        }
+    }
+    info!(
+        "stage set {level}: {} rooms, {} lamps, {} figure lights",
+        rooms.len(),
+        local_lamps.len(),
+        fills.len()
+    );
+}
+
 /// The bones of a character's skeleton by name in lower case: what its other parts are skinned
 /// to; and the vertices a head's morph places again, by mesh node name in lower case.
 #[derive(Default)]
