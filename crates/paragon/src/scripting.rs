@@ -1842,14 +1842,60 @@ pub struct Stance {
     pub run_clip_speed: f32,
 }
 
-/// #34: whether a command's move runs: a move to a location's flag 1 or CommandMoveToLocation's
-/// bRun (its int 0), a move to an object's flag 1.
-fn runs(command: &CommandData) -> bool {
+/// #34, #277: flag 1 (run) of the sub-action a command walks by, as each command's start sets it (read 2026-10-25):
+/// - a move to a location (sub-action 14 on a copy of the command's data), to an object (0x00746F00, sub-action 4 or 15
+///   on a copy) and to several places (sub-action 52 on a copy, 0x007457C0): the command's flag 1, the script's bRun
+///   (CommandMoveToLocation's int 0 holds it too, Paragon's own), the follow's always 1 (DAOLib dev/PARTY.md:344);
+/// - an attack (`Commands::AttackStep` 0x00742FD0): 1 for the melee approach (sub-action 4); the ranged one (15) sets
+///   none, which the attack's approach gives itself, so this is the melee's;
+/// - an ability (0x00743F50): 1 for each approach, 4, 14 and 15;
+/// - a use (`Commands::UseObjectStart` 0x00745920, sub-action 4) and a conversation (0x007452A0, sub-action 15 or 14): 1;
+/// - an interaction's reposition (0x00743690, sub-action 15 or 14) sets none, and nothing else walks.
+fn run_flag(command: &CommandData) -> bool {
     match command.kind {
         MOVE_TO_LOCATION => command.flag(paragon_script::FLAG_RUN) || command.ints.first().is_some_and(|r| *r != 0),
-        MOVE_TO_OBJECT => command.flag(paragon_script::FLAG_RUN),
+        MOVE_TO_OBJECT | MOVE_TO_POINTS => command.flag(paragon_script::FLAG_RUN),
+        ATTACK | USE_ABILITY | USE_OBJECT | START_CONVERSATION => true,
         _ => false,
     }
+}
+
+/// #277: whether a walk runs, as the move update decides it when it starts the walk on a new path
+/// (`CSSubActionHandler::MoveUpdate` 0x007A9130, at 0x007A9370..0x007A93D0): `SetMoving(run)` (0x00A639C0: movement
+/// state 2, run, else 1, walk) with run = (the sub-action's flag 1, or the creature's combat state, the first dword of
+/// its combat data +0xC60, non-zero) and its byte +0xB25 clear and the path long ([`long_way`] with 2.0). In combat the
+/// speed is the combat one whichever (`Mover::GetSpeed` 0x00A63120 takes Game_CbtSpeed for states 1 and 2 once the
+/// combat trees are on, 0x00A631D0 from 0x006A7F30), which the stance's walk and run both are here.
+/// Byte +0xB25 is the controller's +0xF5, written only by its constructor, so it never blocks a run (DAOLib dc0d73b).
+fn runs(flag: bool, fighting: bool, path: &[Vec3]) -> bool {
+    (flag || fighting) && long_way(path, 2.0)
+}
+
+/// The walk-or-run length test, 0x00A62E00(limit) (the creature's MovementPath at [creature+0xA40], ID 33580; DAOLib PATHFINDING.md), on a path whose first point is where
+/// the walk starts (INFERRED: the engine's path holds its start as Paragon's does, `walker.next` being 1): 5 points or
+/// more is long; under 2 is not; else the start (MovementPath +0x60, `SetStart` 0x00A62990) more
+/// than `limit` from the goal (+0x30, `SetGoal` 0x00A629C0) on the ground, or the squares of the legs' ground lengths
+/// summed past limit squared (sic: the squares summed, 0x00A62EA8..0x00A62F16), each leg added and tested in turn.
+fn long_way(path: &[Vec3], limit: f32) -> bool {
+    let n = path.len();
+    if n >= 5 {
+        return true;
+    }
+    if n < 2 {
+        return false;
+    }
+    let limit = limit * limit;
+    if path[0].truncate().distance_squared(path[n - 1].truncate()) > limit {
+        return true;
+    }
+    let mut sum = 0.0;
+    for leg in path.windows(2) {
+        sum += leg[0].truncate().distance_squared(leg[1].truncate());
+        if sum > limit {
+            return true;
+        }
+    }
+    false
 }
 
 impl Performer {
@@ -3455,14 +3501,12 @@ pub(crate) fn carry_out(
             let to = Vec3::from_array(to.position);
             performer.goal = Some(to);
             performer.deadline = None;
-            let id = world.0.get(object.0).and_then(|o| o.current.as_ref()).map(|c| {
-                walker.running = runs(c);
-                c.id
-            });
+            // Run or walk is decided again on the new path (`step_search`'s Move, #277).
+            let id = world.0.get(object.0).and_then(|o| o.current.as_ref()).map(|c| c.id);
             // The follow writes the move's vectors 0 and 1 and its flags 3, 1 and 6 itself (DAOLib dev/PARTY.md:226, "What
             // the move does with it"), and the move update on flag 3 stops the walker (0x006A9430, its walker data zeroed,
-            // the movement state not set to stopping: 0x00A63AC0), frees its search (MovementController::Free 0x00A625B0;
-            // 0x00A62890 puts a new empty path object at controller +0x14) and asks RequestPath afresh (0x007A9240): a new
+            // the movement state not set to stopping: 0x00A63AC0), frees its search (MovementPath's Free 0x00A625B0;
+            // 0x00A62890 puts a new empty path object at MovementPath +0x14) and asks RequestPath afresh (0x007A9240): a new
             // search, call 1 in this update. Its straight walk (Direct, before the driver) answers 1 at once, so a
             // re-follow over open ground walks on now; a search whose answer is not due (the setup's 4, DAOLib
             // dev/PATHFINDING.md "Every walk's search, its answers and a retarget") holds it 1 or 2 updates
@@ -3789,8 +3833,8 @@ pub(crate) fn carry_out(
                 Resume::Begin => {}
             }
         }
-        // #34: run or walked, as the move says; anything else walks.
-        walker.running = runs(&command);
+        // #34, #277: run or walked is decided as each walk's path comes (`runs`); until then it walks.
+        walker.running = false;
         // S5: a use-ability command is carried out by `use_abilities`, from the next frame.
         if command.kind == USE_ABILITY {
             continue;
@@ -4174,6 +4218,7 @@ pub(crate) fn carry_out(
             });
             match path {
                 Some(path) if path.len() >= 2 => {
+                    walker.running = runs(run_flag(&command), fighting(&world.0, object.0), &path);
                     walker.path = path;
                     walker.next = 1;
                     performer.moving = true;
@@ -4676,6 +4721,8 @@ fn step_search(
     if command.id != search.command {
         return;
     }
+    // #277: the sub-action's flag 1 and the combat state, for the run decided on the path found (`runs`).
+    let (flag, fighting) = (run_flag(command), fighting(&world.0, object));
     // A move to a location retargeted while its search runs (the follow's, flag 3) starts a new search (0x007A9240:
     // MovementController::Free 0x00A625B0, then RequestPath afresh).
     if let Then::Move { location: true, .. } = search.then
@@ -4684,7 +4731,6 @@ fn step_search(
     {
         search.goal = to;
         search.calls = 0;
-        body.walker.running = runs(command);
     }
     // ApproachMelee's and ApproachRanged's later runs give -10 for a timeout run out before the move update
     // (0x007A2210); the first run does not test it.
@@ -4790,6 +4836,9 @@ fn step_search(
                     walker.path.clear();
                     walker.next = 0;
                 } else {
+                    // #277: run or walk decided again on the new path (INFERRED: the flag-3 stop 0x006A9430 leaves the
+                    // controller not moving, so the move update's SetMoving runs again, 0x007A9370).
+                    walker.running = runs(flag, fighting, &points);
                     walker.path = points;
                     walker.next = 1;
                     // A new path starts the standing count again (0x007A9130).
@@ -4802,6 +4851,7 @@ fn step_search(
                 world.0.complete(object, SUCCESSFUL);
                 return;
             }
+            walker.running = runs(flag, fighting, &points);
             walker.path = points;
             walker.next = 1;
             performer.moving = true;
@@ -4820,11 +4870,12 @@ fn step_search(
                 world.0.complete(object, SUCCESSFUL);
                 return;
             }
+            walker.running = runs(flag, fighting, &points);
             walker.path = points;
             walker.next = 1;
             performer.moving = true;
             performer.using = Some((target, spot));
-            if let Some((walk, rate)) = performer.walk {
+            if let Some((walk, rate)) = performer.cycle(walker.running) {
                 body.transitions
                     .play(body.player, walk, MOVE_BLEND)
                     .repeat()
@@ -4832,6 +4883,9 @@ fn step_search(
             }
         }
         Then::Talk { target, file, reach } => {
+            // #277: decided on the path to the goal, before it is cut where the range is reached (the engine's goal,
+            // MovementPath +0x30, is the chooser's, the band stopping the walk short of it).
+            walker.running = runs(flag, fighting, &points);
             let points = match reach {
                 Some((there, range)) => within(points, there, range),
                 None => points,
@@ -4844,7 +4898,7 @@ fn step_search(
             walker.next = 1;
             performer.moving = true;
             performer.talking = Some((target, file));
-            if let Some((walk, rate)) = performer.walk {
+            if let Some((walk, rate)) = performer.cycle(walker.running) {
                 body.transitions
                     .play(body.player, walk, MOVE_BLEND)
                     .repeat()
@@ -4855,6 +4909,8 @@ fn step_search(
             within: range,
             deadline,
         } => {
+            // #277: decided on the path to the goal, before it is cut where the range is reached.
+            walker.running = runs(flag, fighting, &points);
             let points = match range {
                 Some((there, range)) => within(points, there, range),
                 None => points,
@@ -4881,6 +4937,8 @@ fn step_search(
                 walker.next = 0;
                 return;
             }
+            // #277: a search afresh (state 2's forced flag 3) decides again, as a retarget does (INFERRED, as there).
+            walker.running = runs(flag, fighting, &points);
             walker.path = points;
             walker.next = 1;
             let way = walker.path.get(walker.next).map(|t| t.truncate() - here.truncate());
@@ -4903,10 +4961,13 @@ fn step_search(
                 world.0.complete(object, if whole { SUCCESSFUL } else { -4 });
                 return;
             }
+            // #277: INFERRED: decided once on the whole way (sub-action 52, 0x007A9BD0, which calls the move update at
+            // 0x007A9E46 and 0x007AA05D, is not read: whether it decides again at each place).
+            walker.running = runs(flag, fighting, &path);
             walker.path = path;
             walker.next = 1;
             performer.moving = true;
-            if let Some((walk, rate)) = performer.walk {
+            if let Some((walk, rate)) = performer.cycle(walker.running) {
                 body.transitions
                     .play(body.player, walk, MOVE_BLEND)
                     .repeat()
@@ -5509,8 +5570,29 @@ impl Attacking<'_> {
                 state.search = None;
                 match answer {
                     PathAnswer::Path { points: path, .. } if path.len() >= 2 => {
+                        // #277: run or walk, decided where the walk starts (the move update's SetMoving, 0x007A93D0, is
+                        // called when NextWaypoint answers 0 or the controller is not moving, 0x00A630E0): the melee
+                        // approach's flag 1 is set, the ranged one's not (`Commands::AttackStep` 0x00742FD0), so a ranged
+                        // approach runs only in combat. A path found again while walking keeps the walk's state
+                        // (INFERRED: 0x00A630E0's flags +0x75/+0x76 read as "moving").
+                        if walked {
+                            body.walker.running = runs(ranged.is_none(), fighting(&self.world.0, object), &path);
+                            self.say(format!(
+                                "{now:.2} s: object {object} {} its approach ({} points, ranged {}, speeds {:.2}/{:.2})",
+                                if body.walker.running { "runs" } else { "walks" },
+                                path.len(),
+                                ranged.is_some(),
+                                body.walker.walk_speed,
+                                body.walker.run_speed,
+                            ));
+                        }
                         if state.goal.is_none()
-                            && let Some((walk, rate)) = body.performer.walk
+                            // `Performer::cycle`, its fields apart (the attack's state is borrowed).
+                            && let Some((walk, rate)) = if body.walker.running {
+                                body.performer.run.or(body.performer.walk)
+                            } else {
+                                body.performer.walk
+                            }
                         {
                             body.transitions
                                 .play(body.player, walk, MOVE_BLEND)
@@ -6434,8 +6516,14 @@ impl Abilities<'_> {
                 state.search = None;
                 match answer {
                     PathAnswer::Path { points: path, .. } if path.len() >= 2 => {
+                        // #277: each approach of an ability has flag 1 set (0x00743F50), so it runs on a long path; decided
+                        // where the walk starts, kept while walking (as the attack's approach, INFERRED there too).
+                        if walked {
+                            body.walker.running = runs(true, fighting(&self.world.0, object), &path);
+                        }
+                        let running = body.walker.running;
                         if state.goal.is_none()
-                            && let Some((walk, rate)) = body.performer.as_ref().and_then(|p| p.walk)
+                            && let Some((walk, rate)) = body.performer.as_ref().and_then(|p| p.cycle(running))
                             && let (Some(player), Some(transitions)) =
                                 (body.player.as_deref_mut(), body.transitions.as_deref_mut())
                         {
@@ -8554,5 +8642,68 @@ mod cast_end_tests {
             .collect();
         assert_eq!(completes.len(), 1);
         assert_eq!(completes[0].1[..2], [USE_ABILITY, SUCCESSFUL]);
+    }
+}
+
+/// #277: which walks run (`run_flag`, `runs`, `long_way`: the move update 0x007A9130 and 0x00A62E00).
+#[cfg(test)]
+mod run_tests {
+    use super::*;
+
+    fn command(kind: i32, run: bool) -> CommandData {
+        let mut c = CommandData {
+            kind,
+            ..CommandData::default()
+        };
+        c.set_flag(paragon_script::FLAG_RUN, run);
+        c
+    }
+
+    fn line(points: &[(f32, f32)]) -> Vec<Vec3> {
+        points.iter().map(|&(x, y)| Vec3::new(x, y, 0.0)).collect()
+    }
+
+    #[test]
+    fn each_command_carries_its_flag() {
+        // The approaches each start sets flag 1 on: the melee attack, the abilities, the use, the conversation.
+        for kind in [ATTACK, USE_ABILITY, USE_OBJECT, START_CONVERSATION] {
+            assert!(run_flag(&command(kind, false)), "{kind}");
+        }
+        // The moves carry the script's bRun.
+        for kind in [MOVE_TO_LOCATION, MOVE_TO_OBJECT, MOVE_TO_POINTS] {
+            assert!(run_flag(&command(kind, true)), "{kind}");
+            assert!(!run_flag(&command(kind, false)), "{kind}");
+        }
+        // The interaction's reposition sets none.
+        assert!(!run_flag(&command(paragon_script::INTERACT, false)));
+    }
+
+    #[test]
+    fn a_long_way_is_five_points_or_more_than_two_metres() {
+        assert!(!long_way(&line(&[(0.0, 0.0)]), 2.0));
+        // Two points: the start more than 2 m from the goal.
+        assert!(long_way(&line(&[(0.0, 0.0), (2.1, 0.0)]), 2.0));
+        assert!(!long_way(&line(&[(0.0, 0.0), (1.9, 0.0)]), 2.0));
+        // Height does not count.
+        assert!(!long_way(&[Vec3::ZERO, Vec3::new(1.9, 0.0, 5.0)], 2.0));
+        // Five points, however short.
+        assert!(long_way(
+            &line(&[(0.0, 0.0), (0.1, 0.0), (0.2, 0.0), (0.3, 0.0), (0.4, 0.0)]),
+            2.0
+        ));
+        // The goal near the start, the legs' squares summed past 4: 1.5^2 * 2 = 4.5.
+        assert!(long_way(&line(&[(0.0, 0.0), (1.5, 0.0), (0.0, 0.1)]), 2.0));
+        // Their lengths summed are 2.4 m, past 2, but their squares 1.44 + 1.44 = 2.88, under 4: not long (sic).
+        assert!(!long_way(&line(&[(0.0, 0.0), (1.2, 0.0), (0.0, 0.0)]), 2.0));
+    }
+
+    #[test]
+    fn a_walk_runs_on_its_flag_or_in_combat_when_long() {
+        let far = line(&[(0.0, 0.0), (10.0, 0.0)]);
+        let near = line(&[(0.0, 0.0), (1.0, 0.0)]);
+        assert!(runs(true, false, &far));
+        assert!(runs(false, true, &far));
+        assert!(!runs(false, false, &far));
+        assert!(!runs(true, true, &near));
     }
 }
