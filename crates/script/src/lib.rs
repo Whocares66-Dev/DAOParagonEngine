@@ -56,11 +56,11 @@ mod worldmap;
 
 pub use abilities::Abilities;
 pub use ability::{
-    ABILITY_CAST_IMPACT, ABILITY_CAST_START, ABILITY_CORE, AbilityRow, DISABLED, Flight, ITEM_TYPE, ItemFrom,
-    MAX_RANGE, PROJECTILE_LAUNCHED, REASON_CASTING, REASON_DISABLED, REASON_NO_ITEM, REASON_NO_MANA, REASON_NO_STAMINA,
-    RESULT_SUCCESS, Refusal, ability_pending, can_use, can_use_ability, can_use_item, cast_impact, cast_start,
-    check_use, check_use_why, conjure_seconds, item_for_use, projectile_launched, target_valid, usable, use_item,
-    uses_mana,
+    ABILITY_CAST_IMPACT, ABILITY_CAST_START, ABILITY_CORE, ANIMATION_EVENT_ABILITY_IMPACT, AbilityRow, DISABLED,
+    Flight, ITEM_TYPE, ItemFrom, MAX_RANGE, PROJECTILE_LAUNCHED, REASON_CASTING, REASON_DISABLED, REASON_NO_ITEM,
+    REASON_NO_MANA, REASON_NO_STAMINA, RESULT_SUCCESS, Refusal, ability_pending, animation_impact, can_use,
+    can_use_ability, can_use_item, cast_impact, cast_start, check_use, check_use_why, conjure_seconds, effect_shown,
+    item_for_use, projectile_launched, reset_cast_record, target_valid, usable, use_item, uses_mana,
 };
 pub use attack::{
     ARROW_MASK, ATTACK_IMPACT, Arrow, ArrowStop, AttackRecord, COMMAND_PENDING, DEFAULT_HEAD, DEFAULT_PER_SPACE, Hand,

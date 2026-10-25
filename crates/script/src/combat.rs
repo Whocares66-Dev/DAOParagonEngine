@@ -221,14 +221,37 @@ impl CreatureData {
 
 /// A creature's cast record as `SetAbilityResult` fills it (the exe's 0x50-byte record behind
 /// creature+0xB54: DAOLib dev/script_commands/spells_combat.md).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CastRecord {
     /// Its current command's int 0, the ability (+0).
     pub ability: i32,
+    /// The target (+4): the current command's object 0 by `SetAbilityResult`, the effect's object 1 by an effect shown
+    /// (`0x006A3B90`); ABILITY_CAST_IMPACT's object 2 and target field.
+    pub target: u32,
     /// nResistanceCheckResult (+8), ABILITY_CAST_IMPACT's int 1.
     pub resistance: i32,
+    /// The impacts' counter (+0xC): an animation's impact (`0x006AF430`) gives it as int 2 and then adds 1.
+    pub hits: i32,
     /// nProjectileTarget (+0x40); what reads it is not read.
     pub projectile_target: i32,
+}
+
+impl CastRecord {
+    /// The record as its constructor 0x00696690 and its reset 0x00695420 leave it: +0 0, +4 -1, +8 0x80000000, +0xC 1,
+    /// +0x40 0 (the vector 0, the event string empty, the item +0x3C -1; spells_combat.md, "The record's defaults").
+    pub const RESET: CastRecord = CastRecord {
+        ability: 0,
+        target: OBJECT_INVALID,
+        resistance: i32::MIN,
+        hits: 1,
+        projectile_target: 0,
+    };
+}
+
+impl Default for CastRecord {
+    fn default() -> Self {
+        Self::RESET
+    }
 }
 
 /// A threat entry's value to every reader and to the sort: the stored threat (+4, the scripts') plus the proximity
@@ -1442,11 +1465,14 @@ impl Functions<'_> {
                 if let Some(x) = self.world.get_mut(o).filter(|x| x.kind == ObjectType::Creature)
                     && let Some(current) = x.current.as_ref()
                 {
-                    x.creature.cast = Some(CastRecord {
-                        ability: current.ints.first().copied().unwrap_or(0),
-                        resistance,
-                        projectile_target,
-                    });
+                    // +0 the command's int 0, +4 its object 0, +8 and +0x40 the arguments; the counter (+0xC) is kept.
+                    let ability = current.ints.first().copied().unwrap_or(0);
+                    let target = current.objects.first().copied().unwrap_or(OBJECT_INVALID);
+                    let record = x.creature.cast.get_or_insert(CastRecord::RESET);
+                    record.ability = ability;
+                    record.target = target;
+                    record.resistance = resistance;
+                    record.projectile_target = projectile_target;
                 }
             }
             // PlayAdditiveAnimation(object, animation, bForceRestart): the animation row asked of the
@@ -2566,7 +2592,9 @@ pub(crate) mod tests {
             record,
             Some(CastRecord {
                 ability: 10500,
+                target: OBJECT_INVALID,
                 resistance: 3,
+                hits: 1,
                 projectile_target: 1
             })
         );

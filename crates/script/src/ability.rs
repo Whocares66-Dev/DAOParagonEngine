@@ -14,6 +14,7 @@
 //! made here.
 
 use crate::attack::{COMMAND_PENDING, FAILED};
+use crate::combat::CastRecord;
 use crate::commands::{Location, USE_ABILITY};
 use crate::events::{EventData, Queued};
 use crate::functions::Functions;
@@ -729,6 +730,85 @@ pub fn cast_impact(
     );
 }
 
+/// The animation event that is an ability's impact: 7, "Ability Cast Impact" (`CCCreature::OnAnimationEvent`
+/// 0x006C0BF0, case 7 at 0x006C0C5F, calls 0x006AF430; DAOLib dev/ANIMATION.md, "Impact timing").
+pub const ANIMATION_EVENT_ABILITY_IMPACT: u32 = 7;
+
+/// The creature's cast record put back to its defaults (`CastRecord::Reset` 0x00695420), as `Commands::EndShared`
+/// 0x00746900 does at 0x00746AB8-0x00746ABF for a creature; every end handler of the commands' table (0x00747480)
+/// reaches it (spells_combat.md, "Reset at every command's end").
+pub fn reset_cast_record(world: &mut World, creature: u32) {
+    if let Some(o) = world.get_mut(creature) {
+        o.creature.cast = Some(CastRecord::RESET);
+    }
+}
+
+/// An effect shown by ExecuteEffect's sub-action 51 (0x007AAC10, its call at 0x007AB171, when a new top effect with an
+/// animation begins to show on a creature): `CCCreature::FillCastRecordFromEffect` 0x006A3B90 writes the record's
+/// ability (+0) from the effect's ability (+0x44) and its target (+4) from the effect's object 1, the partner; an
+/// effect with no ability writes nothing. The counter is left as it is.
+pub fn effect_shown(world: &mut World, creature: u32, ability: i32, partner: u32) {
+    if ability == 0 {
+        return;
+    }
+    if let Some(o) = world.get_mut(creature) {
+        let record = o.creature.cast.get_or_insert(CastRecord::RESET);
+        record.ability = ability;
+        record.target = partner;
+    }
+}
+
+/// An animation's ability impact (event 7 of the clip the creature plays now) as `CCCreature::RaiseAbilityImpact`
+/// 0x006AF430 raises it from the cast record (`0x006A0180`): nothing when the record has no ability, or when the
+/// event's clip (0x00694C40, its name made an id) is not the creature's current animation (its controller's +0x13C),
+/// which the host keeps to by raising only the events of the clip the pose shows. Else
+/// `EVENT_TYPE_ABILITY_CAST_IMPACT` queued to the creature, no delay (`AIMaster::AddEventDeltaTime`), with the script
+/// `ability_core`: creator and object 0 the creature, object 2 and the target field the record's target (+4); int 0 the
+/// ability (+0), int 1 the result (+8), int 2 the counter (+0xC), which then grows by 1; int 3 only when the event's
+/// string is not empty (the record's string, +0x20, given the event's at 0x006C0C6D; its length +0x34 tested at
+/// 0x006AF539), 1 unless the string begins with "Left" (`wstring::find` 0x004C0FB0 of 0x00B0F840 tested against 0, so
+/// "|PlayHit" and "|Left" both give 1, as the vanilla log of #262 has it: hits 3 and 4 of an Overwhelm, '|PlayHit',
+/// carry int 3 = 1). Object 1, the item, is the record's +0x3C only for an item ability (type 4, 0x00719990): -1 after
+/// the reset, which 0x006A3B90 does not write, so none here. Location 0 is the record's vector (+0x10), 0 after the
+/// reset. Whether it raised one.
+pub fn animation_impact(world: &mut World, creature: u32, event_text: &str) -> bool {
+    let Some(o) = world.get_mut(creature) else {
+        return false;
+    };
+    let record = o.creature.cast.get_or_insert(CastRecord::RESET);
+    if record.ability == 0 {
+        return false;
+    }
+    let hit = record.hits;
+    record.hits += 1;
+    let record = *record;
+    let area = o.area;
+    let mut e = EventData::new(ABILITY_CAST_IMPACT);
+    e.creator = creature;
+    e.target = record.target;
+    e.ints = vec![record.ability, record.resistance, hit];
+    if !event_text.is_empty() {
+        e.ints.push(i32::from(!event_text.starts_with("Left")));
+    }
+    e.objects = vec![creature, OBJECT_INVALID, record.target];
+    e.locations = vec![Location {
+        area,
+        position: [0.0; 3],
+        facing: 0.0,
+        orientation: None,
+    }];
+    let at = world.now;
+    world.queue_to(
+        creature,
+        Queued {
+            at,
+            event: e,
+            script: Some(ABILITY_CORE.to_owned()),
+        },
+    );
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
@@ -1188,6 +1268,55 @@ mod tests {
             cast_start(&mut f, caster, ARCANE_BOLT, target, OBJECT_INVALID, [0.0; 3]),
             Err(FAILED)
         );
+    }
+
+    /// An effect's clip with N impact events raises hits 1..N to ability_core, as the vanilla log of #262 has
+    /// Overwhelm's (90129 on a shadow werewolf): ints [90129, INT_MIN, n] and a fourth, 1, only for an event with a
+    /// string; the record reset by the command's end first, then filled from the effect (0x006A3B90), the counter from
+    /// 1 (0x006AF430); a record with no ability raises nothing, and the next command's end starts the count again.
+    #[test]
+    fn an_effect_clip_raises_numbered_impacts() {
+        const OVERWHELM: i32 = 90129;
+        let (mut world, _, caster, victim) = scene(RESULT_SUCCESS);
+        reset_cast_record(&mut world, caster);
+        assert!(!animation_impact(&mut world, caster, ""));
+        assert!(world.next_due_to().is_none());
+        effect_shown(&mut world, caster, 0, victim);
+        assert!(!animation_impact(&mut world, caster, ""));
+        effect_shown(&mut world, caster, OVERWHELM, victim);
+        // The enter clip's six events: 0.00, 0.60 with no string, 1.43 and 1.90 '|PlayHit', 2.53 and 3.13 none.
+        for text in ["", "", "|PlayHit", "|PlayHit", "", ""] {
+            assert!(animation_impact(&mut world, caster, text));
+        }
+        let mut seen = Vec::new();
+        while let Some((to, q)) = world.next_due_to() {
+            assert_eq!(to, caster);
+            assert_eq!(q.script.as_deref(), Some(ABILITY_CORE));
+            assert_eq!(q.event.kind, ABILITY_CAST_IMPACT);
+            assert_eq!(q.event.target, victim);
+            assert_eq!(q.event.objects, [caster, OBJECT_INVALID, victim]);
+            seen.push(q.event.ints);
+        }
+        let m = i32::MIN;
+        assert_eq!(
+            seen,
+            [
+                vec![OVERWHELM, m, 1],
+                vec![OVERWHELM, m, 2],
+                vec![OVERWHELM, m, 3, 1],
+                vec![OVERWHELM, m, 4, 1],
+                vec![OVERWHELM, m, 5],
+                vec![OVERWHELM, m, 6],
+            ]
+        );
+        // "Left" at the string's start is the one string that gives int 3 = 0 (find == 0).
+        assert!(animation_impact(&mut world, caster, "Left"));
+        assert_eq!(world.next_due_to().unwrap().1.event.ints, [OVERWHELM, m, 7, 0]);
+        reset_cast_record(&mut world, caster);
+        assert!(!animation_impact(&mut world, caster, ""));
+        effect_shown(&mut world, caster, OVERWHELM, victim);
+        assert!(animation_impact(&mut world, caster, ""));
+        assert_eq!(world.next_due_to().unwrap().1.event.ints, [OVERWHELM, m, 1]);
     }
 
     #[test]

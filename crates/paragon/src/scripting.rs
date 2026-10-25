@@ -1069,6 +1069,107 @@ struct Pose {
     step_end: Option<f32>,
     /// The end clip (a knockdown's getup) under way: when it is done.
     ending: Option<f32>,
+    /// The row's clip as its ability impacts are raised from it (`PoseClip`).
+    clip: PoseClip,
+}
+
+/// The clip a pose plays, for its ability impacts: its animation events 7 (`ANIMATION_EVENT_ABILITY_IMPACT`), each its
+/// seconds into the clip and its string, in time order; its length and whether it loops; when it began, on the creature
+/// clock; and how far into it the impacts have been raised (seconds since it began, below 0 before the first tick).
+#[derive(Default)]
+struct PoseClip {
+    impacts: Vec<(f32, String)>,
+    length: f32,
+    repeat: bool,
+    started: f32,
+    raised: f32,
+}
+
+impl PoseClip {
+    fn new(
+        install: &daolib_sys::Index,
+        tree: &crate::level::ClipTree,
+        row: i32,
+        length: f32,
+        repeat: bool,
+        now: f32,
+    ) -> Self {
+        Self {
+            impacts: ability_impacts(install, tree, row),
+            length,
+            repeat,
+            started: now,
+            raised: -1.0,
+        }
+    }
+
+    /// The impacts the clip has passed since the last call, up to `now`: each event once, and once a cycle for a loop;
+    /// a one-shot's past its end are not replayed.
+    fn passed(&mut self, now: f32) -> Vec<String> {
+        let to = now - self.started;
+        let from = self.raised;
+        if to <= from {
+            return Vec::new();
+        }
+        self.raised = to;
+        let mut out = Vec::new();
+        if self.repeat && self.length > 0.05 {
+            let first = (from.max(0.0) / self.length).floor() as i64;
+            let last = (to / self.length).floor() as i64;
+            for cycle in first..=last {
+                let base = cycle as f32 * self.length;
+                for (at, text) in &self.impacts {
+                    let t = base + at;
+                    if t > from && t <= to {
+                        out.push(text.clone());
+                    }
+                }
+            }
+        } else {
+            for (at, text) in &self.impacts {
+                if *at > from && *at <= to {
+                    out.push(text.clone());
+                }
+            }
+        }
+        out
+    }
+}
+
+/// A clip's ability impacts (its `.evt`'s event 7, "Ability Cast Impact"), as the swings' and the casts' events are
+/// read (`swing_events`, `cast_events`): for the creature's clip of an animation row, each its seconds and its string,
+/// in time order; none for a creature with no clip for the row. Werewolf A's Overwhelm (`c_shka.tal_ovlm_en_w`, row
+/// 2019) has six (0.00, 0.60, 1.43, 1.90, 2.53, 3.13 s), its loop (2053) two a cycle (0.27, 0.77) and its exit (2054)
+/// two (0.23, 0.97).
+fn ability_impacts(install: &daolib_sys::Index, tree: &crate::level::ClipTree, row: i32) -> Vec<(f32, String)> {
+    let Some(file) = install.anim_clip(tree.appearance, tree.gender, row) else {
+        return Vec::new();
+    };
+    let stem = file.strip_suffix(".ani").unwrap_or(&file);
+    let mut impacts: Vec<(f32, String)> = install
+        .read(&format!("{stem}.evt"))
+        .ok()
+        .and_then(|b| daolib_sys::clip_events(&b).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|e| e.id == paragon_script::ANIMATION_EVENT_ABILITY_IMPACT)
+        .map(|e| (e.time as f32, e.text))
+        .collect();
+    impacts.sort_by(|a, b| a.0.total_cmp(&b.0));
+    impacts
+}
+
+/// The ability impacts a creature's pose has passed, raised (`paragon_script::animation_impact`,
+/// `CCCreature::RaiseAbilityImpact` 0x006AF430, from `CCCreature::OnAnimationEvent` 0x006C0BF0's case 7).
+fn raise_pose_impacts(world: &mut paragon_script::World, object: u32, pose: &mut Pose, now: f32) {
+    for text in pose.clip.passed(now) {
+        if paragon_script::animation_impact(world, object, &text) {
+            debug!(
+                "{now:.2} s: object {object}'s effect clip (row {}) raises its ability impact",
+                pose.row
+            );
+        }
+    }
 }
 
 /// effects.gda (table 136): `Animation` and `Priority` by effect type, copied onto the effect when it is made (`0x00A650C0`).
@@ -1095,14 +1196,21 @@ const PAUSE_ROW: i32 = 1;
 
 /// What a creature's top-priority effect shows (`creature+0x158`, then `0x00A65380`'s priority): its type and animation row, from the
 /// creature's effects with an animation (the effect's own, else effects.gda's) and a priority above 0; the native paralysis shows no row.
-fn top_effect(world: &paragon_script::World, object: u32, data: &impl paragon_script::Data) -> Option<(i32, i32)> {
+/// With them the effect's ability (+0x44) and its object 1 (the partner), which `CCCreature::FillCastRecordFromEffect`
+/// 0x006A3B90 writes into the cast record.
+fn top_effect(
+    world: &paragon_script::World,
+    object: u32,
+    data: &impl paragon_script::Data,
+) -> Option<(i32, i32, i32, u32)> {
     let o = world.get(object)?;
     o.effects
         .iter()
         .filter(|e| !e.invalid && !DEATH_EFFECTS.contains(&e.kind))
         .filter_map(|e| {
+            let partner = e.objects.get(1).copied().unwrap_or(paragon_script::OBJECT_INVALID);
             if e.kind == EFFECT_PARALYZE {
-                return Some((PARALYZE_PRIORITY, e.kind, 0));
+                return Some((PARALYZE_PRIORITY, e.kind, 0, e.ability, partner));
             }
             if e.kind < 12 {
                 return None;
@@ -1113,10 +1221,10 @@ fn top_effect(world: &paragon_script::World, object: u32, data: &impl paragon_sc
                 data.m2da_int(TABLE_EFFECTS, "Animation", e.kind, "").unwrap_or(0)
             };
             let priority = data.m2da_int(TABLE_EFFECTS, "Priority", e.kind, "").unwrap_or(0);
-            (animation != 0 && priority > 0).then_some((priority, e.kind, animation))
+            (animation != 0 && priority > 0).then_some((priority, e.kind, animation, e.ability, partner))
         })
         .max_by_key(|(priority, ..)| *priority)
-        .map(|(_, kind, animation)| (kind, animation))
+        .map(|(_, kind, animation, ability, partner)| (kind, animation, ability, partner))
 }
 
 /// The effects' poses (lib-agent-2, cbt-kd, sub-action 51; the world says "look again" in `effect_poses`, the list `effects` is the one
@@ -1162,11 +1270,16 @@ fn effect_poses(
             }
             continue;
         }
+        // The clip shown so far raises the ability impacts it has passed (event 7 -> 0x006AF430), before a step's end
+        // hands over to the next clip.
+        if let Some(pose) = performer.pose.as_mut() {
+            raise_pose_impacts(&mut world.0, object.0, pose, now);
+        }
         let top = top_effect(&world.0, object.0, &data);
         let shown = performer.pose.as_ref().map(|p| (p.kind, p.row, p.step_end, p.ending));
         match (top, shown) {
             // The same effect still tops: a one-shot's step ends and its TransitionTo takes over.
-            (Some((kind, _)), Some((shown, row, Some(end), None))) if kind == shown && now >= end => {
+            (Some((kind, ..)), Some((shown, row, Some(end), None))) if kind == shown && now >= end => {
                 let next = transition(row);
                 let made = if next == 0 {
                     None
@@ -1193,16 +1306,30 @@ fn effect_poses(
                         row: next,
                         step_end: (!repeat).then_some(now + length),
                         ending: None,
+                        clip: PoseClip::new(&install.0, tree, next, length, repeat, now),
                     });
                 } else if let Some(p) = performer.pose.as_mut() {
                     p.step_end = None;
                 }
             }
-            (Some((kind, _)), Some((shown, _, _, None))) if kind == shown => {}
+            (Some((kind, ..)), Some((shown, _, _, None))) if kind == shown => {}
             // An effect tops that is not shown: its start.
-            (Some((kind, animation)), shown) => {
+            (Some((kind, animation, ability, partner)), shown) => {
                 if shown.is_some_and(|p| p.0 == EFFECT_PARALYZE) {
                     player.resume_all();
+                }
+                // The cast record (#262). A pose begun from none is ExecuteEffect's start: the command 32 is queued at
+                // the front clearing the queue, and the command under way, or the last one, ended through
+                // `Commands::EndShared` 0x00746900, which resets the record (`CastRecord::Reset` 0x00695420: no
+                // ability, the counter 1) [I: that nothing writes the record between that end and the 32's first tick].
+                // A pose that replaces another is the same 32 going on, the counter kept. Then sub-action 51 fills it
+                // from the effect shown (`CCCreature::FillCastRecordFromEffect` 0x006A3B90 at 0x007AB171; not for the
+                // native paralysis, whose branch shows no clip).
+                if shown.is_none() {
+                    paragon_script::reset_cast_record(&mut world.0, object.0);
+                }
+                if kind != EFFECT_PARALYZE {
+                    paragon_script::effect_shown(&mut world.0, object.0, ability, partner);
                 }
                 performer.pose = None;
                 // The commands wait and begin again after the pose.
@@ -1224,6 +1351,7 @@ fn effect_poses(
                         row: 0,
                         step_end: None,
                         ending: None,
+                        clip: PoseClip::default(),
                     });
                 } else if let Some((node, length)) = load_row(
                     &install.0,
@@ -1245,6 +1373,7 @@ fn effect_poses(
                         row: animation,
                         step_end: (!repeat).then_some(now + length),
                         ending: None,
+                        clip: PoseClip::new(&install.0, tree, animation, length, repeat, now),
                     });
                     debug!(
                         "{now:.2} s: object {} shows effect {kind}: row {animation} ({length:.2} s)",
@@ -1261,6 +1390,9 @@ fn effect_poses(
                 if kind == EFFECT_PARALYZE {
                     player.resume_all();
                     performer.pose = None;
+                    // The 32 ends: `Commands::EndShared` 0x00746900 resets the cast record (`CastRecord::Reset`
+                    // 0x00695420).
+                    paragon_script::reset_cast_record(&mut world.0, object.0);
                     continue;
                 }
                 let mut end = transition(row);
@@ -1291,6 +1423,7 @@ fn effect_poses(
                         row: end,
                         step_end: None,
                         ending: Some(now + length),
+                        clip: PoseClip::new(&install.0, tree, end, length, false, now),
                     });
                     debug!("{now:.2} s: object {} gets up: row {end} ({length:.2} s)", object.0);
                 } else {
@@ -1302,6 +1435,7 @@ fn effect_poses(
                     let pause = performer.pause;
                     transitions.play(&mut player, pause, fade).repeat();
                     performer.pose = None;
+                    paragon_script::reset_cast_record(&mut world.0, object.0);
                 }
             }
             (None, Some((_, _, _, Some(done)))) => {
@@ -1309,9 +1443,14 @@ fn effect_poses(
                     let pause = performer.pause;
                     transitions.play(&mut player, pause, TRANSITION_BLEND).repeat();
                     performer.pose = None;
+                    paragon_script::reset_cast_record(&mut world.0, object.0);
                 }
             }
             (None, None) => {}
+        }
+        // A clip begun this tick raises its impacts at 0 s at once (Werewolf A's Overwhelm has one at 0.00 s).
+        if let Some(pose) = performer.pose.as_mut() {
+            raise_pose_impacts(&mut world.0, object.0, pose, now);
         }
     }
 }
@@ -6995,6 +7134,52 @@ mod swing_event_tests {
         ]);
         assert_eq!(e.impacts, [(0.5, 1), (1.2, 0)]);
         assert_eq!(e.react, Some(0.8));
+    }
+
+    /// A pose's clip raises each of its impact events once as its time passes them, frame by frame, and a loop once a
+    /// cycle: Werewolf A's Overwhelm enter (3.567 s, six events 7) and its loop (1.1 s, two), as the game's files have
+    /// them (#262).
+    fn clip(impacts: &[(f32, &str)], length: f32, repeat: bool) -> PoseClip {
+        PoseClip {
+            impacts: impacts.iter().map(|&(t, s)| (t, s.to_owned())).collect(),
+            length,
+            repeat,
+            started: 10.0,
+            raised: -1.0,
+        }
+    }
+
+    #[test]
+    fn a_pose_clip_raises_each_impact_as_it_passes() {
+        let enter = [
+            (0.0, ""),
+            (0.6, ""),
+            (1.43, "|PlayHit"),
+            (1.9, "|PlayHit"),
+            (2.53, ""),
+            (3.13, ""),
+        ];
+        let mut c = clip(&enter, 3.567, false);
+        // The first tick, at its start, gives the one at 0 s.
+        assert_eq!(c.passed(10.0), [""]);
+        let mut count = 1;
+        let mut t = 10.0;
+        while t < 15.0 {
+            t += 1.0 / 60.0;
+            count += c.passed(t).len();
+        }
+        assert_eq!(count, 6, "a one-shot's events once, none after its end");
+        let mut l = clip(&[(0.27, "|PlayHit"), (0.77, "|PlayHit")], 1.1, true);
+        let mut count = 0;
+        let mut t = 10.0;
+        while t < 10.0 + 3.3 - 1e-3 {
+            count += l.passed(t).len();
+            t += 1.0 / 30.0;
+        }
+        assert_eq!(count, 6, "three cycles of the loop, two each");
+        // A long frame passes several at once.
+        let mut l = clip(&[(0.27, ""), (0.77, "")], 1.1, true);
+        assert_eq!(l.passed(10.0 + 2.2).len(), 4);
     }
 
     /// A creature with only a main-hand record strikes at a plain impact and not at a "|Left" one.
