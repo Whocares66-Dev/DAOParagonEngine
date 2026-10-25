@@ -389,6 +389,12 @@ pub mod ffi {
             definition: *const c_char,
             semantic: *const c_char,
         ) -> *mut Pass;
+        pub fn dl_materials_pass_at(
+            materials: *const Materials,
+            definition: *const c_char,
+            semantic: *const c_char,
+            index: u32,
+        ) -> *mut Pass;
         pub fn dl_pass_free(pass: *mut Pass);
         pub fn dl_pass_vertex_shader(pass: *const Pass) -> *const c_char;
         pub fn dl_pass_pixel_shader(pass: *const Pass) -> *const c_char;
@@ -1972,9 +1978,15 @@ impl Materials {
 
     /// The pass of a definition ("Static.mat") and semantic ("" for "Default") at shader model 3.
     pub fn pass(&self, definition: &str, semantic: &str) -> Result<Pass> {
+        self.pass_at(definition, semantic, 0)
+    }
+
+    /// The pass at `index` of the same technique, in the order the definition draws them (a distortion material's
+    /// second is its distortion pass).
+    pub fn pass_at(&self, definition: &str, semantic: &str, index: u32) -> Result<Pass> {
         let d = CString::new(definition).map_err(|_| Error("a name with a NUL".into()))?;
         let s = CString::new(semantic).map_err(|_| Error("a name with a NUL".into()))?;
-        let raw = unsafe { ffi::dl_materials_pass(self.0, d.as_ptr(), s.as_ptr()) };
+        let raw = unsafe { ffi::dl_materials_pass_at(self.0, d.as_ptr(), s.as_ptr(), index) };
         if raw.is_null() {
             return Err(last_error());
         }

@@ -236,6 +236,9 @@ struct MaterialObject {
     pixel_shader: String,
     /// Its pass's render state's file, in lower case ("eyelashpnch.sta").
     state: String,
+    /// Whether its definition's second pass is DistortionGeom.vsh with DistortionGeom.psh (DistortionMaskDiffuse.mat's
+    /// Prop and Static semantics: "Pass 1", DistortionMask.sta), drawn over the first (see [`Loader::distortion_over`]).
+    distortion_pass: bool,
     textures: HashMap<String, String>,
     parameters: HashMap<String, String>,
 }
@@ -621,6 +624,11 @@ impl Loader<'_> {
                     .as_ref()
                     .map_or(String::new(), |p| p.vertex_shader.to_ascii_lowercase());
                 let state = pass.as_ref().map_or(String::new(), |p| p.state.to_ascii_lowercase());
+                let distortion_pass = pass.is_some()
+                    && self.definitions.pass_at(&mao.material(), &semantic, 1).is_ok_and(|p| {
+                        p.vertex_shader.eq_ignore_ascii_case("distortiongeom.vsh")
+                            && p.pixel_shader.eq_ignore_ascii_case("distortiongeom.psh")
+                    });
                 // The pass's defaults, then what the object overrides.
                 let mut parameters: HashMap<String, String> = pass
                     .iter()
@@ -638,6 +646,7 @@ impl Loader<'_> {
                     vertex_shader,
                     pixel_shader,
                     state,
+                    distortion_pass,
                     textures: mao
                         .textures()
                         .into_iter()
@@ -1690,6 +1699,15 @@ impl Loader<'_> {
         handle
     }
 
+    /// The distortion pass of a material object whose definition draws one after its surface (DistortionMaskDiffuse.mat:
+    /// the surface with Pass 0, then DistortionGeom over it with Pass 1), if it has one.
+    fn distortion_over(&mut self, name: &str) -> Option<Handle<crate::material::DaoDistortion>> {
+        let lower = name.to_ascii_lowercase();
+        let key = lower.strip_suffix(".mao").unwrap_or(&lower).to_owned();
+        let object = self.object(&key)?;
+        object.distortion_pass.then(|| self.distortion_material(&key, &object))
+    }
+
     /// A sky dome's sky (Sky.psh, `shaders/dao_sky.wesl`): the area's sky constants and the
     /// object's celestial disc.
     fn sky_material(&mut self, key: &str, object: &MaterialObject) -> Handle<crate::material::DaoSky> {
@@ -2718,7 +2736,29 @@ pub fn spawn_level(
                     if matches!(materials.vanilla, Vanilla::Static(_)) {
                         ported += 1;
                     }
-                    entity.insert((Mesh3d(handle), materials));
+                    // A distortion material's second pass is a second draw of the mesh, over the first.
+                    let distortion = loader.distortion_over(&mesh.material);
+                    entity.insert((Mesh3d(handle.clone()), materials));
+                    if let Some(distortion) = distortion {
+                        info!("{}: {} drawn with its distortion pass too", node.name, mesh.material);
+                        let nothing = loader.nothing_material();
+                        let parent = entity.id();
+                        let mut over = commands.spawn((
+                            Name::new(format!("{} distortion", node.name)),
+                            Transform::default(),
+                            Visibility::default(),
+                            ChildOf(parent),
+                            Mesh3d(handle),
+                            PathMaterials {
+                                vanilla: Vanilla::Distortion(distortion),
+                                enhanced: nothing,
+                            },
+                        ));
+                        if node.mesh.as_ref().is_some_and(|m| m.cut_away) {
+                            over.insert(crate::camera_fade::CutAway);
+                        }
+                        entity = commands.entity(parent);
+                    }
                     if let Some(id) = room_id {
                         entity.insert(crate::rooms::RoomMember(id));
                     }

@@ -1727,6 +1727,12 @@ extern "C"
 
     dl_pass *dl_materials_pass(const dl_materials *materials, const char *definition, const char *semantic)
     {
+        return dl_materials_pass_at(materials, definition, semantic, 0);
+    }
+
+    dl_pass *dl_materials_pass_at(const dl_materials *materials, const char *definition, const char *semantic,
+                                  uint32_t index)
+    {
         return Guard([&]() -> dl_pass * {
             // A material object names "Static.mat"; the archive keeps "static.mat.xml".
             std::string file = definition;
@@ -1755,9 +1761,9 @@ extern "C"
             for (const auto &block : chosen->blocks)
             {
                 const bool model3 = std::ranges::any_of(block.tests, [](const auto &t) { return t.shaderModel == 3; });
-                if (!model3 || block.techniques.empty() || block.techniques.front().passes.empty())
+                if (!model3 || block.techniques.empty() || block.techniques.front().passes.size() <= index)
                     continue;
-                const auto &pass = block.techniques.front().passes.front();
+                const auto &pass = block.techniques.front().passes[index];
                 auto out = std::make_unique<dl_pass>();
                 out->vertexShader = pass.vertexShader;
                 out->pixelShader = pass.pixelShader;
@@ -1778,7 +1784,7 @@ extern "C"
                             add(p);
                 return out.release();
             }
-            Fail("no shader model 3 pass in " + file + " " + wanted);
+            Fail("no shader model 3 pass " + std::to_string(index) + " in " + file + " " + wanted);
             return nullptr;
         });
     }

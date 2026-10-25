@@ -311,6 +311,10 @@ extern "C"
     // pass. The engine's own choice of block is not read; shader model 3 is the plain reading.
     // Null if the definition, semantic or such a pass is not there.
     dl_pass *dl_materials_pass(const dl_materials *materials, const char *definition, const char *semantic);
+    /// The same for the pass at `index` of the semantic's technique (0 is dl_materials_pass's): a material
+    /// such as DistortionMaskDiffuse.mat draws several in order.
+    dl_pass *dl_materials_pass_at(const dl_materials *materials, const char *definition, const char *semantic,
+                                  uint32_t index);
     void dl_pass_free(dl_pass *pass);
     const char *dl_pass_vertex_shader(const dl_pass *pass); // "Static1.vsh"
     const char *dl_pass_pixel_shader(const dl_pass *pass);
