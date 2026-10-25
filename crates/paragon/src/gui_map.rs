@@ -725,7 +725,7 @@ pub fn travel(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, mut leg: Lo
             // A load the scripts began with the screen up and no travel (`sp_module_travel` going straight back from the camp to
             // where the party left for it): it is not the load's screen (0x006C6060 wants a travel), and is hidden after the
             // load (inferred: what hides it in the engine was not read).
-            Leg::None if (loading || moved) && t.screen == Screen::WorldMap && !t.closing => {
+            Leg::None if (loading || moved) && matches!(t.screen, Screen::WorldMap | Screen::FadeMap) && !t.closing => {
                 t.map_leg = Leg::Loading;
                 t.map_motion = None;
                 info!("world map: an area loads under the screen");
@@ -740,7 +740,7 @@ pub fn travel(tree: Res<SharedTree>, mut world: ResMut<ScriptWorld>, mut leg: Lo
             t.map_leg = Leg::None;
             info!("world map: the leg's load is over: the screen closes");
             // The loading mode's end hides its screen.
-            if t.screen == Screen::WorldMap && !t.closing {
+            if matches!(t.screen, Screen::WorldMap | Screen::FadeMap) && !t.closing {
                 t.closing = true;
             }
         }

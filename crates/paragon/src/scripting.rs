@@ -3612,6 +3612,30 @@ pub(crate) fn carry_out(
                 performer.deadline = None;
                 performer.moving = false;
                 performer.goal = None;
+                // A use's walk held short of its spot (the creature's capsule against the placeable's collision: the
+                // Fade's jump portals at the end of a narrow bridge) but in slot 33's arrival (0x0074D0A0: within 1.0 of
+                // the placeable's centre, or no farther from it than the spot is) has arrived: the use goes ahead rather
+                // than the stuck counter's -4. INFERRED: that the engine tests arrival on each update of the approach, not
+                // only at the walk's end (DAOLib dev/PLACEABLES.md (a) gives the test and "the walk itself ends within
+                // 0.05 of the spot"; the update that applies it is not read).
+                let arrived = performer.using.is_some_and(|(target, spot)| {
+                    let here = at.translation.truncate();
+                    world.0.get(target).is_some_and(|o| {
+                        let c = Vec2::new(o.position[0], o.position[1]);
+                        here.distance(c) <= 1.0 || here.distance(c) <= spot.distance(c)
+                    })
+                });
+                if arrived && let Some((target, _)) = performer.using.take() {
+                    performer.talking = None;
+                    walker.path.clear();
+                    walker.next = 0;
+                    use_placeable(&mut world, &install.0, &mut cache, talks.as_deref(), target, object.0);
+                    world.0.complete(object.0, SUCCESSFUL);
+                    let pause = performer.pause;
+                    transitions.play(&mut player, pause, BLEND).repeat();
+                    trace_lines.push(format!("{now:.2} s: object {} arrives (held short)", object.0));
+                    continue;
+                }
                 performer.using = None;
                 performer.talking = None;
                 walker.path.clear();
