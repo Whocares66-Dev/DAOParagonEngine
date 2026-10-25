@@ -1001,4 +1001,49 @@ mod tests {
         let end = route.points.last().expect("an end").truncate();
         assert!(end.distance(door.truncate()) < 2.0, "{end:?} {door:?}");
     }
+
+    /// #268 again (the level 2 stairs, `cir210ip_to_level_3` at (5.2, -16.4, 2.5)): the landing's cells are on the grid (the
+    /// stair strip climbs to 2.5 m from the southern hall), and the hall the hero arrives in reaches them only round through
+    /// room 3297. That way is closed by the two blood mage barriers (`cir210ip_blood_mage_barrier`, team 134, active), the
+    /// other by the Metal Door (`genip_door_tev_lrg_r`, Closed_Locked, its patch a strip of kind 8): DAOLib dev/PLACEABLES.md,
+    /// "the Circle tower's level 2", where a move from the hall to the stairs fails in vanilla too until the blood mages'
+    /// TEAM_DESTROYED makes the barriers inactive (`UT_TeamAppears(134, FALSE, ...)`, `cir210ar_tower_level_2.nss`:111-130),
+    /// which takes their patches out (`CCPlaceable::SetActive` 0x0074F200). So the walk from the hall ends short with the
+    /// barriers up and reaches the landing once they are down.
+    #[test]
+    fn the_level_2_landing_is_reached_from_the_hall_once_the_barriers_drop() {
+        let Some((mut app, _, _)) = area_on_grid("cir210ar_tower_level_2") else {
+            return;
+        };
+        let (hall, landing) = (Vec2::new(-3.1, 8.1), Vec2::new(4.6, -17.6));
+        let end = |app: &App| {
+            let grid = &app.world().resource::<crate::walk::Grid>().0;
+            let route = grid.find_route(hall, landing, Mover::default()).expect("an answer");
+            assert!(route.barred.is_none(), "{route:?}");
+            *route.points.last().expect("an end")
+        };
+        let short = end(&app);
+        assert!(short.truncate().distance(landing) > 10.0, "{short:?}");
+        let barriers: Vec<u32> = {
+            let world = &app.world().resource::<ScriptWorld>().0;
+            world
+                .ids()
+                .into_iter()
+                .filter(|id| world.get(*id).is_some_and(|o| o.tag == "cir210ip_blood_mage_barrier"))
+                .collect()
+        };
+        assert_eq!(barriers.len(), 2);
+        for id in barriers {
+            app.world_mut()
+                .resource_mut::<ScriptWorld>()
+                .0
+                .get_mut(id)
+                .expect("barrier")
+                .active = false;
+        }
+        app.update();
+        let reached = end(&app);
+        assert!(reached.truncate().distance(landing) < 0.5, "{reached:?}");
+        assert!(reached.z > 2.0, "the landing is 2.5 m up: {reached:?}");
+    }
 }

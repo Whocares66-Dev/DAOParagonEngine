@@ -314,14 +314,14 @@ The user, 2026-10-24: get the big items down first. From here each main quest is
 | The random encounter on the way (wolves) | won only by the immortal hero; the companions died in the first minute; combat never ended, so the exit refused | travel (#240, #270) |
 | The docks, Carroll | yes | none |
 | Tower level 1: Greagoir, Wynne, the barrier, the hall fight | yes, with Morrigan dropped by a shortcut: no picker is offered at the docks and Morrigan makes Wynne hostile | follower state (#271); travel after the fight (#240) |
-| Level 2: Owain; the stairs up | Owain yes; the stairs cannot be walked to | travel (#268) |
+| Level 2: Owain; the stairs up | Owain yes; the stairs not reached: the blood mages (team 22) were not fought, so their barriers stood, as in vanilla (#268) | travel |
 | Level 3 to 4, the Sloth demon | yes; Sloth carries the hero into the Fade | travel past a stuck combat (#240) |
 | The Weisshaupt dream | Duncan's conversation and fight; nothing follows | travel (#272) |
 | The Fade hub | Niall's conversation; the island portals stay shut | none: stops here (#269) |
 | The Harrowing chamber, Uldred | reached by travel; the fight cannot be won (he heals at about 3 HP, likely held by the skipped Fade) | travel |
 | The ending choice | not reached | |
 
-Blockers, most story first: #240 (combat never ends: every exit after a fight refuses), #270 (the party dies in every fight), #269 (the Fade's portals), #272 (the dream does not move on), #268 (the level 2 stairs), #271 (no picker at the docks). #240, #270, #268 are paragon-agent-2's; #269, #272, #271 paragon-agent's (fixes in the script crate reviewed by paragon-agent-2). Saves to resume: the Circle run's Paragon saves (circle_docks, circle_tower_wynne, circle_l2_arrive … circle_uldred_start), kept in the run's scratch.
+Blockers, most story first: #240 (combat never ends: every exit after a fight refuses), #270 (the party dies in every fight), #269 (the Fade's portals), #272 (the dream does not move on), #268 (the level 2 stairs: not a fault, the blood mages unfought), #271 (no picker at the docks). #240, #270, #268 are paragon-agent-2's; #269, #272, #271 paragon-agent's (fixes in the script crate reviewed by paragon-agent-2). Saves to resume: the Circle run's Paragon saves (circle_docks, circle_tower_wynne, circle_l2_arrive … circle_uldred_start), kept in the run's scratch.
 
 ### The Dalish and the Brecilian Forest (from Lyna's vanilla saves, Slot_301 on; master 94e1159)
 

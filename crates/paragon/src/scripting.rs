@@ -6016,6 +6016,73 @@ pub fn cast_events(install: &daolib_sys::Index, file: &str) -> [Option<f32>; 3] 
 /// read).
 const CAST_SECONDS: f32 = 1.707;
 const CONJURE_CLIP_SECONDS: f32 = 1.0;
+/// A node's length, in ms, where the creature's trees have none for a named animation row: 0x00A5F7A0 falls to
+/// 0x00A5EE50, which asks the model (`GraphicsStructures::Object` slot 27, 0x00547210) by the row's AnimName with an
+/// empty root tree's name, so each of its trees is asked (`ModelAnimationTree` 0x00813E60, which starts at -1.0 and
+/// keeps it on a missing name); -1.0 s, times 1000 (0x00A5EEA0) (DAOLib 26f1d38, dev/ANIMATION.md "Its length";
+/// inferred: that the Object's +0x180 holds those ModelAnimationTrees). The arcane horror's Cast Area (247,
+/// `c_rah.a_end` 2.267 s) runs on into Cast Area end (291), which its trees lack: 2267 - 1000 = 1267, so its casts last
+/// 1014 ms, as vanilla's 1.05 to 1.15 s with the step's lag (#213).
+const MISSING_NODE_MS: i32 = -1000;
+
+/// Whether one of the creature's own trees (apr_base's columns, a female's `_fem` tree first as core's `FemaleTree`) has
+/// a node for the row by its own AnimName, with no Replacement taken: the exe's test before a node's length
+/// (0x00A5E390, as `HasAnimation` 0x00694E70).
+fn has_own_node(install: &daolib_sys::Index, appearance: i32, gender: i32, row: i32) -> bool {
+    const TREES: [&str; 7] = [
+        "OverrideTree",
+        "AmbientOverride",
+        "ModelTree",
+        "MovementTree",
+        "OverlayTree",
+        "CombatModelTree",
+        "CombatMoveTree",
+    ];
+    TREES.iter().any(|column| {
+        let Some(name) = install
+            .worksheet_cell(TABLE_APPEARANCE_ROWS, appearance, column)
+            .ok()
+            .and_then(|c| c.text().map(str::to_owned))
+            .filter(|n| !n.is_empty())
+        else {
+            return false;
+        };
+        let female = (gender == 2).then(|| {
+            let stem = name.rsplit_once('.').map_or(name.as_str(), |(stem, _)| stem);
+            format!("{stem}_fem.anb")
+        });
+        female
+            .and_then(|f| install.anim_clip_in_tree(&f, row))
+            .or_else(|| install.anim_clip_in_tree(&name, row))
+            .is_some()
+    })
+}
+
+/// `CCCreature::AnimationStepLength` (0x006957A0), in integer ms: a looping row's own node length (`node`); else the
+/// node lengths along `TransitionTo` (`next`) up to the first looping row (`looping`; `pause` is one), five at most,
+/// the loop not counted. Not modelled: the branch before the sum, where 0x00A5E500 answers for the row (a sync pair: an
+/// entry of the animation set's +0x68 list, by id) with property 0x1F or 0x20 (0x00A38780) and the length of another
+/// animation is added (0x006A9140, 0x006BF8A0, which look up a partner creature; unread). Inferred that no cast or
+/// taunt takes it: the arcane horror's 246, 247 and 292 fit vanilla's times without it, as its 149 (0.05 s) does.
+fn animation_step_length_ms(
+    row: i32,
+    node: &dyn Fn(i32) -> i32,
+    looping: &dyn Fn(i32) -> bool,
+    next: &dyn Fn(i32) -> i32,
+) -> i32 {
+    if looping(row) {
+        return node(row);
+    }
+    let (mut sum, mut at) = (0, row);
+    for _ in 0..5 {
+        sum += node(at);
+        at = next(at);
+        if looping(at) {
+            break;
+        }
+    }
+    sum
+}
 /// The projectile drawn: its radius in metres and the height above the feet it flies at (neither
 /// read).
 const PROJECTILE_RADIUS: f32 = 0.12;
@@ -6823,12 +6890,21 @@ impl Abilities<'_> {
         } else {
             events[1].or(events[0])
         };
+        // A loaded cast clip: the command lasts sub-action 37's time, four fifths of the cast's step length over the
+        // creature's own trees, a missing node counting -1 s (`cast_command_seconds`); the arcane horror's Cast Area has
+        // no Cast Area end, so its area casts end at 1.01 s, not at its 2.27 s clip's end (#213; DAOLib 26f1d38). A time
+        // of 0 or less leaves no time (0x007A1AE0, signed), so sub-action 37 reaches its phase switch in the run that
+        // played the clip; that a cast then ends at its next step, its impact not raised if not yet due, is inferred.
+        let loaded = |r: i32| body.clip(r).map(|(_, length)| length);
+        let timed = matches!(clip, Some(Some(_)))
+            .then(|| self.cast_command_seconds(object, state.row.cast_anim, Some(&loaded)))
+            .flatten();
         let (command, then) = match (clip, end) {
             (Some(Some((_, length))), Some((_, end_length))) => (
-                0.8 * (length + end_length),
+                timed.unwrap_or(0.8 * (length + end_length)),
                 Some((now + length, end_row, end_length, false)),
             ),
-            _ => (seconds, None),
+            _ => (timed.unwrap_or(seconds), None),
         };
         state.phase = CastPhase::Cast {
             impact_at: now + at.unwrap_or(seconds * IMPACT_AT),
@@ -6848,26 +6924,51 @@ impl Abilities<'_> {
     /// own (`InstallData::animation_length`, 0x00A5F7A0). None where the tree has no clip of its own for the row (core's
     /// lookup then falls back to the pause, which is not a cast).
     fn own_cast_timing(&self, object: u32, row: i32) -> Option<(f32, [Option<f32>; 3])> {
-        use paragon_script::Data;
         let o = self.world.0.get(object)?;
         let (appearance, gender) = (o.appearance, o.state.get("gender").copied().unwrap_or(1));
         let file = self.install.anim_clip(appearance, gender, row)?;
         if self.install.anim_clip(appearance, gender, 1).as_deref() == Some(file.as_str()) {
             return None;
         }
+        let command = self.cast_command_seconds(object, row, None)?;
+        Some((command, cast_events(self.install, &file)))
+    }
+
+    /// How long a cast's sub-action 37 lasts (flag 3 set by sub-action 8, 0x007A767F): `L - L * 20 / 100` integer
+    /// milliseconds (0x007A44AE..0x007A44C7, 0x00694FE0), L the cast row's `AnimationStepLength` (0x006957A0,
+    /// [`animation_step_length_ms`]) over the creature's own nodes. `loaded` answers for the rows a creature is given
+    /// clips for (`CASTS`, its own nodes in its trees and its weapon style's, the pause fallback dropped: level.rs);
+    /// any other row is looked up in its apr_base trees. None for an object without a body's data.
+    fn cast_command_seconds(&self, object: u32, row: i32, loaded: Option<&dyn Fn(i32) -> Option<f32>>) -> Option<f32> {
+        use paragon_script::Data;
+        let o = self.world.0.get(object)?;
+        let (appearance, gender) = (o.appearance, o.state.get("gender").copied().unwrap_or(1));
         let data = InstallData::new(self.install, self.talks);
-        let looping = |r: i32| data.m2da_int(TABLE_ANIMATIONS, "Type", r, "").unwrap_or(0) & 1 != 0;
-        let (mut step, mut at) = (0, row);
-        for _ in 0..8 {
-            step += (data.animation_length(appearance, gender, at)? * 1000.0) as i32;
-            let next = data.m2da_int(TABLE_ANIMATIONS, "TransitionTo", at, "").unwrap_or(0);
-            if next <= 0 || looping(next) {
-                break;
+        let node = |r: i32| -> i32 {
+            if r == 0 {
+                return 0;
             }
-            at = next;
-        }
-        let command = step - step * 20 / 100;
-        Some((command as f32 / 1000.0, cast_events(self.install, &file)))
+            let own = match loaded.filter(|_| CASTS.contains(&r)) {
+                Some(loaded) => loaded(r),
+                None => has_own_node(self.install, appearance, gender, r)
+                    .then(|| data.animation_length(appearance, gender, r))
+                    .map(|length| length.unwrap_or(0.0)),
+            };
+            if let Some(seconds) = own {
+                return (seconds * 1000.0) as i32;
+            }
+            // No node of its own in the creature's trees: 0x00A5F7A0 asks the model by the row's AnimName (0x005CB720,
+            // 0x00A5EE50) with an empty root tree's name, every tree answering -1.0 s for it, x 1000
+            // (`MISSING_NODE_MS`); a row without an AnimName answers 0.
+            let named = data
+                .m2da_string(TABLE_ANIMATIONS, "AnimName", r, "")
+                .is_some_and(|n| !n.is_empty());
+            if named { MISSING_NODE_MS } else { 0 }
+        };
+        let looping = |r: i32| data.m2da_int(TABLE_ANIMATIONS, "Type", r, "").unwrap_or(0) & 1 != 0;
+        let next = |r: i32| data.m2da_int(TABLE_ANIMATIONS, "TransitionTo", r, "").unwrap_or(0);
+        let step = animation_step_length_ms(row, &node, &looping, &next);
+        Some((step - step * 20 / 100) as f32 / 1000.0)
     }
 
     /// An aimed ability's shot (`CastPhase::Aimed`), its steps as a ranged attack's (`Attacking::shoot`): Aim at its own
@@ -7407,13 +7508,6 @@ fn use_placeable(
     info!("use {}", world.get(target).map_or("?", |o| o.tag.as_str()));
 }
 
-/// The length given an animation the game has but whose clip the creature's trees do not give
-/// (`fetch_clips` found none), nothing drawn: a departure (sf-ui). The exe's length for a clip the
-/// creature lacks is 0, which ends the command on its first step; here that would end it in the
-/// frame it began and the ambient system would give it again in the same frame, a command and a
-/// COMMAND_COMPLETE every frame.
-const MISSING_CLIP_SECONDS: f32 = 2.0;
-
 /// The animation tables' number among the m2da tables (anim_base): `TransitionTo` is a row's next.
 const TABLE_ANIMATIONS: i32 = 0;
 /// apr_base, the appearances.
@@ -7536,7 +7630,22 @@ fn step_animation(
     };
     let data = InstallData::new(install, None);
     let clips = &body.performer.clips;
-    let length = |a: i32| clips.get(&a).map_or(MISSING_CLIP_SECONDS, |&(_, seconds)| seconds);
+    let (appearance, gender) = world
+        .get(object)
+        .map_or((0, 1), |o| (o.appearance, o.state.get("gender").copied().unwrap_or(1)));
+    let borrowed = body.performer.borrowed.as_deref();
+    // The clip played may be a Replacement's (core's lookup, for the picture), but the step is timed by the creature's own
+    // node (0x00A5F7A0 takes no Replacement): one its trees lack has the length -1 s (`MISSING_NODE_MS`), so the step is
+    // untimed and the command ends at its next step, as vanilla's arcane horror's taunt 149 (talent_threaten, which its
+    // trees lack) ends in 0.05 s (#213).
+    let own = |a: i32| {
+        borrowed.is_some_and(|tree| install.anim_clip_in_tree(tree, a).is_some())
+            || has_own_node(install, appearance, gender, a)
+    };
+    let length = |a: i32| match clips.get(&a) {
+        Some(&(_, seconds)) if own(a) => seconds,
+        _ => MISSING_NODE_MS as f32 / 1000.0,
+    };
     match playing.step(&data, &length) {
         AnimationStep::Run { play, seconds } => {
             if let Some(&(node, _)) = play.and_then(|a| body.performer.clips.get(&a)) {
@@ -8320,6 +8429,59 @@ mod item_value_tests {
         assert_eq!(value_of(0, 1.0, &[(4000, 1)], true), 1320);
         assert_eq!(value_of(1, 1.0, &[], true), 1);
         assert_eq!(value_of(0, 1.0, &[], true), 0);
+    }
+}
+
+#[cfg(test)]
+mod step_length_tests {
+    use super::{MISSING_NODE_MS, animation_step_length_ms, has_own_node};
+
+    /// AnimationStepLength (0x006957A0) over the arcane horror's casts, its nodes' lengths from its files: Cast Direct
+    /// (246, 1300 ms) runs on into Cast Direct end (290, 767 ms), Cast Area (247, 2267 ms) into Cast Area end (291), which it
+    /// lacks (-1000 ms), both to the pause (1, a loop). Four fifths of each are sub-action 37's 1654 ms and 1014 ms, as
+    /// vanilla's horror's Spirit Blasts last 1.69 to 1.79 s and its area casts 1.05 to 1.15 s (#213).
+    #[test]
+    fn a_missing_node_counts_minus_a_second() {
+        let node = |r: i32| match r {
+            246 => 1300,
+            290 => 767,
+            247 => 2267,
+            291 => MISSING_NODE_MS,
+            1 => 1267,
+            _ => 0,
+        };
+        let looping = |r: i32| r == 1;
+        let next = |r: i32| match r {
+            246 => 290,
+            247 => 291,
+            290 | 291 => 1,
+            _ => 0,
+        };
+        let cut = |l: i32| l - l * 20 / 100;
+        assert_eq!(animation_step_length_ms(246, &node, &looping, &next), 2067);
+        assert_eq!(cut(2067), 1654);
+        assert_eq!(animation_step_length_ms(247, &node, &looping, &next), 1267);
+        assert_eq!(cut(1267), 1014);
+        // A loop answers its own length; a chain stops after five nodes.
+        assert_eq!(animation_step_length_ms(1, &node, &looping, &next), 1267);
+        let endless = |r: i32| r + 1;
+        assert_eq!(animation_step_length_ms(10, &|_| 100, &|_| false, &endless), 500);
+    }
+
+    /// The arcane horror's own nodes (apr_base row 12, `c_arcanea_*.anb`): Cast Area 247 and Cast Direct end 290, but not
+    /// Cast Area end 291 nor Talent: Threaten 149 (its taunt), which core's lookup would give the pause for.
+    #[test]
+    fn the_arcane_horrors_own_nodes() {
+        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+        if !game.join("bin_ship").exists() {
+            return;
+        }
+        let install =
+            daolib_sys::Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        assert!(has_own_node(&install, 12, 1, 247));
+        assert!(has_own_node(&install, 12, 1, 290));
+        assert!(!has_own_node(&install, 12, 1, 291));
+        assert!(!has_own_node(&install, 12, 1, 149));
     }
 }
 
