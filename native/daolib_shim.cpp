@@ -491,12 +491,13 @@ void Quad(std::vector<Tri> &out, const core::Point &a, const core::Point &b, con
 void BoxTriangles(std::vector<Tri> &out, const core::Point &h)
 {
     auto p = [&](int i) { return core::Point{(i & 1) ? h[0] : -h[0], (i & 2) ? h[1] : -h[1], (i & 4) ? h[2] : -h[2]}; };
-    Quad(out, p(0), p(1), p(3), p(2));
-    Quad(out, p(4), p(6), p(7), p(5));
-    Quad(out, p(0), p(4), p(5), p(1));
-    Quad(out, p(2), p(3), p(7), p(6));
-    Quad(out, p(0), p(2), p(6), p(4));
-    Quad(out, p(1), p(5), p(7), p(3));
+    // Each face wound to face outward.
+    Quad(out, p(0), p(2), p(3), p(1));
+    Quad(out, p(4), p(5), p(7), p(6));
+    Quad(out, p(0), p(1), p(5), p(4));
+    Quad(out, p(2), p(6), p(7), p(3));
+    Quad(out, p(0), p(4), p(6), p(2));
+    Quad(out, p(1), p(3), p(7), p(5));
 }
 
 // A sphere (a capsule of no height), or a capsule along its y: rings of 8 about the axis; the caps
@@ -626,7 +627,7 @@ bool CapsuleMeets(const dl_collision &c, const core::Capsule &capsule, std::uint
 }
 
 bool NearestHit(const dl_collision &c, const core::Point &from, const core::Point &dir, std::uint32_t mask, float least,
-                float most, dl_collision_hit &hit)
+                float most, dl_collision_hit &hit, bool *back = nullptr)
 {
     bool found = false;
     float best = most;
@@ -654,6 +655,8 @@ bool NearestHit(const dl_collision &c, const core::Point &from, const core::Poin
                 float n[3] = {e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2],
                               e1[0] * e2[1] - e1[1] * e2[0]};
                 const float length = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+                if (back)
+                    *back = n[0] * dir[0] + n[1] * dir[1] + n[2] * dir[2] > 0; // the winding's normal against the ray
                 if (length > 0)
                 {
                     const float scale = n[2] < 0 ? -1.0F / length : 1.0F / length;
@@ -6152,11 +6155,18 @@ extern "C"
         if (length <= 0)
             return 0;
         const core::Point unit{d[0] / length, d[1] / length, d[2] / length};
+        // A mesh shape is single-sided to a ray, and a solid is hit from outside only: a triangle seen from its back is no
+        // hit (PhysX 2.8's NxTriangleMeshShapeDesc::meshFlags, NX_MESH_DOUBLE_SIDED, off; inferred, #285: the explore
+        // camera sits in the level's invisible blocking volumes, and the game's cursor ray, from there, meets none of
+        // their faces).
         uint32_t n = 0;
         float least = 1e-4F;
-        while (n < capacity && NearestHit(*c, a, unit, mask, least, length, hits[n]))
+        bool back = false;
+        while (n < capacity && NearestHit(*c, a, unit, mask, least, length, hits[n], &back))
         {
             least = hits[n].distance + 1e-3F;
+            if (back)
+                continue;
             ++n;
         }
         return n;
