@@ -212,10 +212,26 @@ impl Collision {
 
     /// Every hit along the segment, nearest first, up to `capacity`.
     pub fn cast_all(&self, from: [f32; 3], to: [f32; 3], mask: u32, capacity: usize) -> Vec<Hit> {
+        self.cast_all_with(from, to, mask, capacity, false)
+    }
+
+    /// [`Collision::cast_all`] without the hits on a triangle's back: a mesh shape is single-sided to a ray and a solid is
+    /// hit from outside only, so a ray starting inside a volume meets none of its faces (the cursor's ray; inferred,
+    /// PhysX 2.8's NX_MESH_DOUBLE_SIDED off).
+    pub fn cast_all_front(&self, from: [f32; 3], to: [f32; 3], mask: u32, capacity: usize) -> Vec<Hit> {
+        self.cast_all_with(from, to, mask, capacity, true)
+    }
+
+    fn cast_all_with(&self, from: [f32; 3], to: [f32; 3], mask: u32, capacity: usize, front: bool) -> Vec<Hit> {
         // SAFETY: as in `cast`.
         let mut hits: Vec<ffi::dl_collision_hit> = vec![unsafe { std::mem::zeroed() }; capacity];
+        let cast = if front {
+            ffi::dl_collision_cast_all_front
+        } else {
+            ffi::dl_collision_cast_all
+        };
         let n = unsafe {
-            ffi::dl_collision_cast_all(
+            cast(
                 self.0,
                 from.as_ptr(),
                 to.as_ptr(),

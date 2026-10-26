@@ -2024,6 +2024,10 @@ extern "C"
     // Every hit along the segment, nearest first, up to capacity; returns how many.
     uint32_t dl_collision_cast_all(const dl_collision *collision, const float from[3], const float to[3],
                                    uint32_t mask, dl_collision_hit *hits, uint32_t capacity);
+    // The same, but a triangle seen from its back is no hit: a mesh shape is single-sided to a ray and a solid is hit
+    // from outside only (the cursor's ray; inferred, PhysX 2.8's NX_MESH_DOUBLE_SIDED off).
+    uint32_t dl_collision_cast_all_front(const dl_collision *collision, const float from[3], const float to[3],
+                                         uint32_t mask, dl_collision_hit *hits, uint32_t capacity);
 
     // -- Sound (#30). An area's music preset (`music\Mage Origin`: a project and an event group of
     // music.fev), its reverb preset, its sound objects (a SoundList entry: an event's path, placed)

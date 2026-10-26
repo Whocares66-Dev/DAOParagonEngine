@@ -380,7 +380,8 @@ impl Ground {
     /// script object its placeable belongs to (none for the level's). Raycast keeps one hit for each object, a later
     /// one of the same id dropped (0x006498A0..0x006498D8; level shapes carry no id and are all kept), and at most 32.
     /// INFERRED (#169): PhysX reports its hits in its own order, and the one kept of an object's several is taken here
-    /// as its nearest.
+    /// as its nearest; and a face seen from its back is no hit (`cast_all_front`: an explore camera inside a blocking
+    /// volume meets none of its faces, as the game's ray does not).
     pub fn cursor_hits(&self, eye: [f32; 3], direction: [f32; 3]) -> Vec<(daolib_sys::Hit, Option<u32>)> {
         let Ok(c) = self.0.collision.read() else {
             return Vec::new();
@@ -389,7 +390,7 @@ impl Ground {
         let owners = self.0.owners.lock().ok();
         let mut seen = Vec::new();
         let mut out = Vec::new();
-        for hit in c.cast_all(eye, to, CURSOR_MASK, CURSOR_HITS * 4) {
+        for hit in c.cast_all_front(eye, to, CURSOR_MASK, CURSOR_HITS * 4) {
             let owner = hit
                 .prop
                 .and_then(|p| owners.as_ref().and_then(|o| o.get(&p).map(|(owner, _)| *owner)));

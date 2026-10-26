@@ -6146,8 +6146,8 @@ extern "C"
         return -1;
     }
 
-    uint32_t dl_collision_cast_all(const dl_collision *c, const float from[3], const float to[3], uint32_t mask,
-                                   dl_collision_hit *hits, uint32_t capacity)
+    static uint32_t CastAll(const dl_collision *c, const float from[3], const float to[3], uint32_t mask,
+                            dl_collision_hit *hits, uint32_t capacity, bool frontOnly)
     {
         const core::Point a{from[0], from[1], from[2]};
         const core::Point d{to[0] - from[0], to[1] - from[1], to[2] - from[2]};
@@ -6165,11 +6165,23 @@ extern "C"
         while (n < capacity && NearestHit(*c, a, unit, mask, least, length, hits[n], &back))
         {
             least = hits[n].distance + 1e-3F;
-            if (back)
+            if (frontOnly && back)
                 continue;
             ++n;
         }
         return n;
+    }
+
+    uint32_t dl_collision_cast_all(const dl_collision *c, const float from[3], const float to[3], uint32_t mask,
+                                   dl_collision_hit *hits, uint32_t capacity)
+    {
+        return CastAll(c, from, to, mask, hits, capacity, false);
+    }
+
+    uint32_t dl_collision_cast_all_front(const dl_collision *c, const float from[3], const float to[3], uint32_t mask,
+                                         dl_collision_hit *hits, uint32_t capacity)
+    {
+        return CastAll(c, from, to, mask, hits, capacity, true);
     }
 
 } // extern "C"

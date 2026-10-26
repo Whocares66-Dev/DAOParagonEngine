@@ -1248,6 +1248,14 @@ pub mod ffi {
             hits: *mut dl_collision_hit,
             capacity: u32,
         ) -> u32;
+        pub fn dl_collision_cast_all_front(
+            collision: *const Collision,
+            from: *const f32,
+            to: *const f32,
+            mask: u32,
+            hits: *mut dl_collision_hit,
+            capacity: u32,
+        ) -> u32;
     }
 }
 
