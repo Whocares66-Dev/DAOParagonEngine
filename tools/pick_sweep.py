@@ -12,7 +12,8 @@ game's, `no` otherwise, with how far the two cameras' eyes are apart (m).
 
     python tools/pick_sweep.py --paragon-port 15820 --eluvian-port 8931 --out scratch/pick.csv [--tag-prefix arl200]
 
-Stdlib only. A pick is compared as an object's tag, "ground" or "nothing".
+With `--creatures tag,tag` the sweep aims at those creatures instead: along a column of heights above their feet, so the
+top of the game's selection volume shows against Paragon's. Stdlib only. A pick is compared as an object's tag, "ground" or "nothing".
 """
 
 import argparse
@@ -20,6 +21,7 @@ import csv
 import json
 import math
 import time
+import urllib.error
 import urllib.request
 
 # The hero's azimuth from the placeable, in the game's degrees from +x, and its distance in metres.
@@ -29,6 +31,8 @@ DISTANCE = 3.0
 # A pick that differs but is Paragon's within a few pixels (about 3 cm at 6 m) is a shape's edge, not a different shape.
 EDGE = [(dx, dy) for dx in (-4, 0, 4) for dy in (-4, 0, 4) if dx or dy]
 POINTS = {"centre": (0, 0), "left": (-40, 0), "right": (40, 0), "up": (0, -40), "down": (0, 60)}
+# A creature is aimed at along a column of heights above its feet (metres), so the top of its selection volume shows.
+HEIGHTS = [0.5, 1.0, 1.3, 1.45, 1.55, 1.6, 1.65, 1.7, 1.8, 1.9, 2.0, 2.2]
 
 def post(url, body, timeout=20):
     data = json.dumps(body).encode()
@@ -78,7 +82,14 @@ class Eluvian:
         self.base = f"http://127.0.0.1:{port}/api/tool/"
 
     def call(self, tool, **args):
-        return post(self.base + tool, args)
+        # The game answers 400 for a moment while it streams a room in after a move: ask again.
+        for attempt in range(4):
+            try:
+                return post(self.base + tool, args)
+            except urllib.error.HTTPError:
+                if attempt == 3:
+                    raise
+                time.sleep(3.0)
 
     def pick(self, pixel):
         self.call("pointer", pixel=list(pixel), seconds=30)
@@ -104,11 +115,17 @@ def main():
     ap.add_argument("--eluvian-port", type=int, required=True)
     ap.add_argument("--out", default="scratch/pick.csv")
     ap.add_argument("--tag-prefix", default="", help="only placeables whose tag begins with this")
+    ap.add_argument("--creatures", default="", help="tags (comma separated) of creatures to aim at instead of placeables")
     ap.add_argument("--limit", type=int, default=0, help="at most this many placeables")
     args = ap.parse_args()
     paragon, game = Paragon(args.paragon_port), Eluvian(args.eluvian_port)
-    listed = game.call("placeables", interactive=True)["placeables"]
-    objects = [p for p in listed if p["tag"].startswith(args.tag_prefix)]
+    tags = [t for t in args.creatures.split(",") if t]
+    if tags:
+        listed = game.call("creatures", radius=400)["creatures"]
+        objects = [p for p in listed if p["tag"] in tags and not p["dead"]]
+    else:
+        listed = game.call("placeables", interactive=True)["placeables"]
+        objects = [p for p in listed if p["tag"].startswith(args.tag_prefix)]
     if args.limit:
         objects = objects[: args.limit]
     hero = game.call("camera")["following"]
@@ -135,7 +152,13 @@ def main():
             if not where.get("inView"):
                 rows.append([o["tag"], pose_name, "offscreen", "", "", "", f"{apart:.2f}"])
                 continue
-            for point_name, (dx, dy) in POINTS.items():
+            points = {}
+            if tags:
+                for h in HEIGHTS:
+                    q = game.call("screen", point=[pos["x"], pos["y"], pos["z"] + h])["point"]
+                    if q.get("inView"):
+                        points[f"h{h}"] = (round(q["x"]) - round(where["x"]), round(q["y"]) - round(where["y"]))
+            for point_name, (dx, dy) in (points or POINTS).items():
                 pixel = (round(where["x"]) + dx, round(where["y"]) + dy)
                 mine, theirs = paragon.pick(pixel, view), game.pick(pixel)
                 verdict = "yes" if mine == theirs else "no"
