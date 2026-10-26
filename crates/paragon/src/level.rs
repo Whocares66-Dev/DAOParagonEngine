@@ -4265,6 +4265,21 @@ pub fn creature_look(install: &Index, world: &paragon_script::World, id: u32) ->
     })
 }
 
+/// A body bag's model once its corpse has decayed (paragon_script's decay step keeps the corpse's appearance on it,
+/// 0x007526F0 → 0x0074CB80): apr_base's CorpseModel of that appearance, or PLC_BonePile_01_0 where it is empty. The
+/// bag is drawn and met (ground.rs `placeable_shapes`: the model's `.phy`, plc_corpsehmn_01_0's Items box) by it.
+pub fn corpse_model_of(install: &daolib_sys::Index, o: &paragon_script::Object) -> Option<String> {
+    let appearance = *o.state.get("corpse_appearance").filter(|&&a| a != 0)?;
+    Some(
+        install
+            .worksheet_cell(2, appearance, "CorpseModel")
+            .ok()
+            .and_then(|c| c.text().map(str::to_owned))
+            .filter(|m| !m.is_empty())
+            .unwrap_or_else(|| "PLC_BonePile_01_0".to_owned()),
+    )
+}
+
 /// The creatures and placeables the scripts made in the area shown after its load (CreateObject,
 /// a body bag): each drawn where the script world has it, with its clips, once.
 #[allow(clippy::too_many_arguments)]
@@ -4298,21 +4313,8 @@ pub fn draw_made(
     let Some(area_object) = shown_area.0 else {
         return;
     };
-    // A body bag's model once its corpse has decayed (paragon_script's decay step keeps the corpse's appearance on it,
-    // 0x007526F0 → 0x0074CB80): apr_base's CorpseModel of that appearance, or PLC_BonePile_01_0 where it is empty.
-    let corpse_model = |id: u32| -> Option<String> {
-        let o = world.0.get(id)?;
-        let appearance = *o.state.get("corpse_appearance").filter(|&&a| a != 0)?;
-        Some(
-            install
-                .0
-                .worksheet_cell(2, appearance, "CorpseModel")
-                .ok()
-                .and_then(|c| c.text().map(str::to_owned))
-                .filter(|m| !m.is_empty())
-                .unwrap_or_else(|| "PLC_BonePile_01_0".to_owned()),
-        )
-    };
+    // A body bag's model once its corpse has decayed.
+    let corpse_model = |id: u32| world.0.get(id).and_then(|o| corpse_model_of(&install.0, o));
     // Such a bag drawn as nothing before (no model while its corpse lay there) is drawn again with it.
     let mut drawn = std::collections::HashSet::new();
     for (entity, o, usable) in &objects {

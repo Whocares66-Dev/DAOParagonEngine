@@ -634,7 +634,7 @@ pub(crate) fn placeable_shapes(
     world: Res<crate::scripting::ScriptWorld>,
     ground: Option<Res<Ground>>,
     mut added: Local<HashMap<u32, (u32, Shapes, Vec3)>>,
-    mut models: Local<HashMap<i32, Option<Arc<(Vec<u8>, Vec<u8>)>>>>,
+    mut models: Local<HashMap<(i32, String), Option<Arc<(Vec<u8>, Vec<u8>)>>>>,
     mut doors: Local<HashMap<i32, bool>>,
     mut shifts: Local<HashMap<(i32, i32), Vec3>>,
 ) {
@@ -647,6 +647,11 @@ pub(crate) fn placeable_shapes(
         let Some(o) = world.0.get(id) else { continue };
         if o.kind != paragon_script::ObjectType::Placeable || o.appearance <= 0 || Some(o.area) != hero_area {
             continue;
+        }
+        // A bag whose corpse has decayed has a model now: its shapes are asked for again.
+        let corpse = crate::level::corpse_model_of(&install.0, o);
+        if corpse.is_some() && added.get(&id).is_some_and(|a| a.0 == u32::MAX) {
+            added.remove(&id);
         }
         let state = o.state.get(paragon_script::PLACEABLE_STATE).copied().unwrap_or(0);
         let is_door = *doors
@@ -693,15 +698,21 @@ pub(crate) fn placeable_shapes(
             }
             None => {}
         }
+        // The model: the appearance's, or a decayed corpse's bag's, which the appearance leaves empty
+        // (`level::corpse_model_of`, 0x0074CB80): its Items box (plc_corpsehmn_01_0, 0x81000001) is the bag's.
         let phy = models
-            .entry(o.appearance)
+            .entry((o.appearance, corpse.clone().unwrap_or_default()))
             .or_insert_with(|| {
-                let model = install
-                    .0
-                    .table_cell("placeable_types.gda", o.appearance, "ModelName")
-                    .ok()?
-                    .text()?
-                    .to_ascii_lowercase();
+                let model = match corpse {
+                    Some(model) => model,
+                    None => install
+                        .0
+                        .table_cell("placeable_types.gda", o.appearance, "ModelName")
+                        .ok()?
+                        .text()?
+                        .to_owned(),
+                }
+                .to_ascii_lowercase();
                 (!model.is_empty())
                     .then(|| model_shapes(&install.0, &model))
                     .flatten()

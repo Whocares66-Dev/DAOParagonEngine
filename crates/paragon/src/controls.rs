@@ -99,7 +99,7 @@ fn act_button(
     mut ground: ResMut<GroundClick>,
     window: Query<&Window, With<PrimaryWindow>>,
     cameras: Query<(&Camera, &GlobalTransform), With<crate::render_path::PathCamera>>,
-    creatures: Query<(&ScriptObject, &GlobalTransform, &Visibility)>,
+    creatures: Creatures,
     usable: Query<(Entity, &ScriptObject), With<crate::interact::Usable>>,
     // A placeable's mesh entities and their boxes (the stand-in where the level has no collision scene).
     meshes: (
@@ -147,16 +147,7 @@ fn act_button(
     }
     let has_dialog = |id: u32| dialogs.iter().any(|o| o.0 == id);
     if let Some(collision) = scene.ground.as_deref() {
-        let picked = cursor_pick(
-            w,
-            &install.0,
-            ray,
-            controlled,
-            collision,
-            &scene.rooms,
-            scene.flag_b(),
-            &creatures,
-        );
+        let picked = cursor_pick(w, &install.0, ray, controlled, collision, &scene, &creatures);
         match picked {
             Picked::Object(target) => {
                 let dialog = has_dialog(target);
@@ -231,7 +222,7 @@ pub fn pick_at(world: &mut World, from: PickFrom) -> Result<(&'static str, Optio
 fn pick_system(
     In(from): In<PickFrom>,
     cameras: Query<(&Camera, &GlobalTransform), With<crate::render_path::PathCamera>>,
-    creatures: Query<(&ScriptObject, &GlobalTransform, &Visibility)>,
+    creatures: Creatures,
     install: Res<crate::level::Install>,
     scene: PickScene,
     world: Res<ScriptWorld>,
@@ -250,8 +241,7 @@ fn pick_system(
         ray,
         paragon_script::controlled(w),
         collision,
-        &scene.rooms,
-        scene.flag_b(),
+        &scene,
         &creatures,
         Some(&mut trace),
     );
@@ -265,15 +255,39 @@ fn pick_system(
 /// What the cursor's pick needs of the world beside the script objects: the walk grid (a level with no collision scene),
 /// the collision scene, the rooms' seen states, and the explore camera and the area's cutoff (the pick's flag B).
 #[derive(bevy::ecs::system::SystemParam)]
-pub struct PickScene<'w> {
+pub struct PickScene<'w, 's> {
     grid: Option<Res<'w, crate::walk::Grid>>,
     ground: Option<Res<'w, crate::ground::Ground>>,
     rooms: Res<'w, crate::rooms::RoomVisibility>,
     cutoff: Option<Res<'w, crate::camera_fade::Cutoff>>,
     camera: Option<Res<'w, crate::camera::GameCamera>>,
+    figures: Query<'w, 's, &'static crate::figure::HasFigure>,
+    shapes: Query<'w, 's, &'static crate::camera_fade::BodyShapes>,
+    globals: Query<'w, 's, &'static GlobalTransform>,
 }
 
-impl PickScene<'_> {
+/// The creatures the pick looks at: entity, script object, place, visibility.
+pub type Creatures<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static ScriptObject,
+        &'static GlobalTransform,
+        &'static Visibility,
+    ),
+>;
+
+impl PickScene<'_, '_> {
+    /// A creature's body capsules in the world's space (camera_fade.rs `BodyShapes`), none until its figure has them.
+    fn body_capsules(&self, creature: Entity) -> Vec<(Vec3, Vec3, f32)> {
+        self.figures
+            .get(creature)
+            .ok()
+            .and_then(|f| self.shapes.get(f.entity()).ok())
+            .map_or_else(Vec::new, |s| s.capsules(&self.globals))
+    }
+
     /// How far along the ray it meets the walk grid's ground.
     fn ground_at(&self, ray: Ray3d) -> Option<f32> {
         self.grid
@@ -304,20 +318,21 @@ pub fn creature_under_ray(
     ray: Ray3d,
     except: u32,
     scene: &PickScene,
-    creatures: &Query<(&ScriptObject, &GlobalTransform, &Visibility)>,
+    creatures: &Creatures,
 ) -> Option<u32> {
     let is_creature = |id: u32| {
         w.get(id)
             .is_some_and(|o| o.kind == paragon_script::ObjectType::Creature)
     };
     match scene.ground.as_deref() {
-        Some(ground) => match cursor_pick(w, install, ray, except, ground, &scene.rooms, scene.flag_b(), creatures) {
+        Some(ground) => match cursor_pick(w, install, ray, except, ground, scene, creatures) {
             Picked::Object(id) if is_creature(id) => Some(id),
             _ => None,
         },
         None => creature_hit(
             w,
             |c| body_size(install, c),
+            |e| scene.body_capsules(e),
             ray,
             except,
             scene.ground_at(ray),
@@ -326,7 +341,7 @@ pub fn creature_under_ray(
     }
 }
 
-/// A creature's body: the radius and height of its capsule, from its appearance's PerSpace and Height (Height_F for a woman).
+/// A creature's PerSpace and Height (Height_F for a woman), the appearance's: what its selection capsule is made of.
 fn body_size(install: &daolib_sys::Index, c: &paragon_script::Object) -> (f32, f32) {
     let number = |column: &str| {
         install
@@ -339,42 +354,55 @@ fn body_size(install: &daolib_sys::Index, c: &paragon_script::Object) -> (f32, f
     let female = c.state.get("gender").copied() == Some(2);
     let radius = number("PerSpace").unwrap_or(0.4);
     let height = number(if female { "Height_F" } else { "Height" }).unwrap_or(1.8);
-    (radius, height.max(2.0 * radius))
+    (radius, height)
 }
 
 /// The game's near plane, 0.15 m (Eluvian's `camera` projection), along the ray: where the cursor's ray begins. The
 /// distance along the pixel's own ray is a little more off the view's axis, which is not allowed for.
 const CURSOR_NEAR: f32 = 0.15;
 
-/// How far a creature's selection volume reaches above its `Height`: the top of the volume the game's cursor meets,
-/// measured with Eluvian's `cursor` records (a vertical sweep of rays at Alistair, Height 1.75, and Wynne and Leliana,
-/// Height_F 1.68, all PerSpace 0.35: the volume is a radius-PerSpace capsule whose top sits Height + 0.14 above the
-/// feet, 1.89 and 1.82, its sides straight at PerSpace from the feet up). INFERRED (#169): the constant is fitted to
-/// those creatures; 0x006A1730 gives the radius (the appearance record's +0x60, PerSpace) and the height argument
-/// (`[+0x7B0]+0x64`, Height) but its pose of the actor was not read.
-const SELECTION_RISE: f32 = 0.14;
+/// A creature's selection capsule (`CCCreature`'s "CoarseSelectionActor", made by 0x006A1730 and re-posed by 0x006A6FF0;
+/// DAOLib dev/GUI.md, "Creatures in the cursor's mask"): a kinematic capsule of radius PerSpace `ps` and cylinder
+/// height Height `h`, groups 0x20000, spanning z' to z' + h + 2 ps above the feet at z, with z' = z - 1.8 ps for a
+/// living creature with 2 ps > h, z - 1.6 ps for one with 2 ps <= h (0x00B004D8, 0x00B010F0); a dead one's, z - h,
+/// does not count, the selection hit being for the living only. As the segment between the hemispheres' centres
+/// (Bevy is Y up). INFERRED (#169): that 0x006A6FF0 runs every frame (the pose is taken as current) and that the
+/// capsule's matrix is a translation alone.
+fn selection_capsule(feet: Vec3, ps: f32, h: f32) -> (Vec3, Vec3, f32) {
+    let bottom = feet.y - if 2.0 * ps > h { 1.8 } else { 1.6 } * ps;
+    (
+        Vec3::new(feet.x, bottom + ps, feet.z),
+        Vec3::new(feet.x, bottom + ps + h, feet.z),
+        ps,
+    )
+}
 
-/// The creatures' bodies the ray meets and how far along it, but `except`'s: the game's selection volume of each
-/// (`CCCreature`'s "CoarseSelectionActor", 0x006A1730, groups 0x20000: a capsule of PerSpace radius, see
-/// [`SELECTION_RISE`] for its top), active and drawn creatures only (Bevy is Y up). The volume is the whole of what
-/// the ray meets of a creature but its own bone shapes (a body capsule per bone, mask 2), which lie inside it for a
-/// creature standing; not ported (a corpse lying down is met only by those).
+/// The creatures' bodies the ray meets and how far along it, but `except`'s: each creature's selection capsule (the
+/// living's only, [`selection_capsule`]) and its body capsules (its model's `.phy` bone shapes under the cursor's mask
+/// bit 2, for the living and the dead alike, `body`), the nearer of the two; active and drawn creatures only. Both
+/// carry the creature's id.
 fn creature_bodies<'a>(
     w: &paragon_script::World,
     size: impl Fn(&paragon_script::Object) -> (f32, f32),
+    body: impl Fn(Entity) -> Vec<(Vec3, Vec3, f32)>,
     ray: Ray3d,
     except: u32,
-    creatures: impl Iterator<Item = (&'a ScriptObject, &'a GlobalTransform, &'a Visibility)>,
+    creatures: impl Iterator<Item = (Entity, &'a ScriptObject, &'a GlobalTransform, &'a Visibility)>,
 ) -> Vec<(u32, f32)> {
     creatures
-        .filter(|(o, _, v)| o.0 != except && **v != Visibility::Hidden)
-        .filter_map(|(o, at, _)| {
+        .filter(|(_, o, _, v)| o.0 != except && **v != Visibility::Hidden)
+        .filter_map(|(entity, o, at, _)| {
             let c = w
                 .get(o.0)
                 .filter(|c| c.kind == paragon_script::ObjectType::Creature && c.active)?;
-            let (radius, height) = size(c);
-            let feet = at.translation();
-            body_hit(ray, feet, feet + Vec3::Y * (height + SELECTION_RISE - radius), radius).map(|t| (o.0, t))
+            let (ps, height) = size(c);
+            let selection = (!w.creature_dead(o.0)).then(|| selection_capsule(at.translation(), ps, height));
+            selection
+                .into_iter()
+                .chain(body(entity))
+                .filter_map(|(a, b, r)| body_hit(ray, a, b, r))
+                .min_by(f32::total_cmp)
+                .map(|t| (o.0, t))
         })
         .collect()
 }
@@ -383,12 +411,13 @@ fn creature_bodies<'a>(
 fn creature_hit<'a>(
     w: &paragon_script::World,
     size: impl Fn(&paragon_script::Object) -> (f32, f32),
+    body: impl Fn(Entity) -> Vec<(Vec3, Vec3, f32)>,
     ray: Ray3d,
     except: u32,
     ground_at: Option<f32>,
-    creatures: impl Iterator<Item = (&'a ScriptObject, &'a GlobalTransform, &'a Visibility)>,
+    creatures: impl Iterator<Item = (Entity, &'a ScriptObject, &'a GlobalTransform, &'a Visibility)>,
 ) -> Option<u32> {
-    creature_bodies(w, size, ray, except, creatures)
+    creature_bodies(w, size, body, ray, except, creatures)
         .into_iter()
         .filter(|(_, t)| ground_at.is_none_or(|g| *t <= g))
         .min_by(|a, b| a.1.total_cmp(&b.1))
@@ -407,11 +436,10 @@ fn cursor_pick(
     ray: Ray3d,
     controlled: u32,
     collision: &crate::ground::Ground,
-    rooms: &crate::rooms::RoomVisibility,
-    flag_b: bool,
-    creatures: &Query<(&ScriptObject, &GlobalTransform, &Visibility)>,
+    scene: &PickScene,
+    creatures: &Creatures,
 ) -> Picked {
-    cursor_pick_traced(w, install, ray, controlled, collision, rooms, flag_b, creatures, None)
+    cursor_pick_traced(w, install, ray, controlled, collision, scene, creatures, None)
 }
 
 /// [`cursor_pick`], each hit it walks (distance, kind, groups, owner) also written to `trace` when given: the remote
@@ -423,9 +451,8 @@ fn cursor_pick_traced(
     ray: Ray3d,
     controlled: u32,
     collision: &crate::ground::Ground,
-    rooms: &crate::rooms::RoomVisibility,
-    flag_b: bool,
-    creatures: &Query<(&ScriptObject, &GlobalTransform, &Visibility)>,
+    scene: &PickScene,
+    creatures: &Creatures,
     trace: Option<&mut Vec<String>>,
 ) -> Picked {
     let game = |v: Vec3| [v.x, -v.z, v.y];
@@ -446,21 +473,25 @@ fn cursor_pick_traced(
                 h.point[2]
             )
         }));
-        for (o, at, v) in creatures.iter() {
+        for (entity, o, at, v) in creatures.iter() {
             let Some(c) = w
                 .get(o.0)
                 .filter(|c| c.kind == paragon_script::ObjectType::Creature && c.active)
             else {
                 continue;
             };
-            let (radius, height) = body_size(install, c);
-            let feet = at.translation();
-            if let Some(t) = body_hit(ray, feet, feet + Vec3::Y * (height + SELECTION_RISE - radius), radius) {
-                trace.push(format!(
-                    "{t:.2} m body of {} r {radius:.2} h {height:.2} (shown {})",
-                    c.tag,
-                    *v != Visibility::Hidden
-                ));
+            let (ps, height) = body_size(install, c);
+            let selection =
+                (!w.creature_dead(o.0)).then(|| ("selection", selection_capsule(at.translation(), ps, height)));
+            let bodies = scene.body_capsules(entity).into_iter().map(|b| ("bone", b));
+            for (what, (a, b, r)) in selection.into_iter().chain(bodies) {
+                if let Some(t) = body_hit(ray, a, b, r) {
+                    trace.push(format!(
+                        "{t:.2} m {what} capsule of {} r {r:.2} (PS {ps:.2} H {height:.2}, shown {})",
+                        c.tag,
+                        *v != Visibility::Hidden
+                    ));
+                }
             }
         }
     }
@@ -469,16 +500,23 @@ fn cursor_pick_traced(
         .map(|(h, owner)| (h.distance, classify(h.bits0, owner, h.point)))
         .collect();
     hits.extend(
-        creature_bodies(w, |c| body_size(install, c), ray, controlled, creatures.iter())
-            .into_iter()
-            .map(|(id, t)| (t, Met::Object(id))),
+        creature_bodies(
+            w,
+            |c| body_size(install, c),
+            |e| scene.body_capsules(e),
+            ray,
+            controlled,
+            creatures.iter(),
+        )
+        .into_iter()
+        .map(|(id, t)| (t, Met::Object(id))),
     );
     hits.sort_by(|a, b| a.0.total_cmp(&b.0));
     // `CCArea::RoomAt` (0x0067B3A0) of the ground's point: its room's seen state (+0x100) 0, never seen.
     let hidden_room =
-        |at: [f32; 3]| collision.room_at(at).and_then(|r| rooms.state_of(r)) == Some(crate::rooms::NEVER_SEEN);
-    pick(&hits, flag_b, hidden_room, |id| {
-        object_verdict(w, collision, rooms, controlled, id)
+        |at: [f32; 3]| collision.room_at(at).and_then(|r| scene.rooms.state_of(r)) == Some(crate::rooms::NEVER_SEEN);
+    pick(&hits, scene.flag_b(), hidden_room, |id| {
+        object_verdict(w, collision, &scene.rooms, controlled, id)
     })
 }
 
@@ -977,10 +1015,11 @@ mod tests {
             creature_hit(
                 &w,
                 size,
+                |_| Vec::new(),
                 ray,
                 except,
                 ground,
-                std::iter::once((&object, &place, &visible)),
+                std::iter::once((Entity::PLACEHOLDER, &object, &place, &visible)),
             )
         };
         assert_eq!(pick(ray(0.0), hero, None, Visibility::Inherited), Some(friend));
@@ -1060,5 +1099,17 @@ mod tests {
         assert_eq!(classify(0x8200_2020, None, at), Met::Ground { walkable: true, at });
         assert_eq!(classify(0x8100_2020, None, at), Met::Ground { walkable: false, at });
         assert_eq!(classify(0x200, None, at), Met::Other);
+    }
+
+    /// #289: a living creature's selection capsule tops at z + H + 0.4 PS (2 PS <= H) or z + H + 0.2 PS (2 PS > H):
+    /// 1.89 for a human (PS 0.35, H 1.75), 2.34 for a stone golem (PS 0.85, H 2.0).
+    #[test]
+    fn the_selection_capsule_reaches_the_games_top() {
+        let top = |ps: f32, h: f32| {
+            let (_, b, r) = selection_capsule(Vec3::ZERO, ps, h);
+            b.y + r
+        };
+        assert!((top(0.35, 1.75) - 1.89).abs() < 1e-4);
+        assert!((top(0.85, 2.0) - 2.34).abs() < 1e-4);
     }
 }

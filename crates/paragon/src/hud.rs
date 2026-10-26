@@ -243,7 +243,7 @@ pub fn pick(
     mouse: Res<ButtonInput<MouseButton>>,
     window: Query<&Window, With<PrimaryWindow>>,
     cameras: Query<(&Camera, &GlobalTransform), With<crate::render_path::PathCamera>>,
-    creatures: Query<(&ScriptObject, &GlobalTransform, &Visibility)>,
+    creatures: crate::controls::Creatures,
     install: Res<crate::level::Install>,
     scene: crate::controls::PickScene,
     mut world: ResMut<ScriptWorld>,

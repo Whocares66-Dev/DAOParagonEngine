@@ -193,7 +193,7 @@ struct NearFade {
 /// A creature's body shapes (its parts' .phy shapes under mask 2) bound to its nodes: a component of its figure
 /// (figure.rs), whose nodes they are.
 #[derive(Component)]
-struct BodyShapes(Vec<(Entity, Affine3A, daolib_sys::PhysicsShape)>);
+pub struct BodyShapes(Vec<(Entity, Affine3A, daolib_sys::PhysicsShape)>);
 
 /// A mesh faded by the camera: the materials it had and its own copies, which the fade writes.
 #[derive(Component)]
@@ -387,6 +387,33 @@ fn body_shapes(
         by_node.extend(own);
     }
     Some(by_node.into_values().flatten().collect())
+}
+
+impl BodyShapes {
+    /// The creature's body capsules as the cursor's ray meets them (mask 2, following their bones: kinematic actors of
+    /// `MMHNodeCollisionObjType` 1, DAOLib dev/GUI.md "Creatures in the cursor's mask"): each a segment between its
+    /// hemispheres' centres in the world's space, with its radius. A sphere is a segment of no length; a box is not met.
+    pub fn capsules(&self, globals: &Query<&GlobalTransform>) -> Vec<(Vec3, Vec3, f32)> {
+        self.0
+            .iter()
+            .filter_map(|(node, local, shape)| {
+                let at = globals.get(*node).ok()?.affine() * *local;
+                let radius = shape.radius * at.matrix3.y_axis.length();
+                match shape.kind {
+                    daolib_sys::ShapeKind::Capsule => Some((
+                        at.transform_point3(Vec3::new(0.0, -shape.height * 0.5, 0.0)),
+                        at.transform_point3(Vec3::new(0.0, shape.height * 0.5, 0.0)),
+                        radius,
+                    )),
+                    daolib_sys::ShapeKind::Sphere => {
+                        let c = Vec3::from(at.translation);
+                        Some((c, c, radius))
+                    }
+                    _ => None,
+                }
+            })
+            .collect()
+    }
 }
 
 /// Whether a shape placed at `at` (the level's space) is within `reach` of `point`: a capsule along its y.
