@@ -1510,6 +1510,7 @@ fn object_json(world: &World, id: u32) -> Value {
         "area": o.area,
         "position": o.position,
         "appearance": o.appearance,
+        "active": o.active,
         "script": o.script,
         "state": o.state,
         "ints": o.locals.ints,
