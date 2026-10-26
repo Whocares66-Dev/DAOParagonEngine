@@ -356,8 +356,10 @@ The earliest Orzammar save is at the gate (Slot_317); the pass gate door loads n
 | Ortan Thaig: its fights, Branka's journal | yes | none |
 | The Dead Trenches: the entrance fight, Kardol, the spiders, the blade hall, Hespith, the Legion altar's key and its door | yes (2026-10-25, master e5499e2); the door opened by a click high on the leaf (#281, fixed since) | none |
 | The Deep Roads map to the Anvil; Branka | yes; her conversation to its end | none |
-| Caridin's maze | entered; the party stops near (203,-61) from every start, a route to Caridin not found (being looked into) | none |
-| The trials, Caridin, the choice, the assembly, the coronation | not reached | |
+| Caridin's maze, trap 1 (the gas valves, the golems), trap 2 | yes (2026-10-25, master 352449a); the maze's stop was vanilla's gate | `use` on two valves and the trap doors the click missed (since fixed on master, to recheck) |
+| Trap 3, the spirit apparatus | the four controls used, TRAP_3_SOLVED never set | `plot` flag 14 (#286) |
+| Caridin, Branka's golems, the crown | yes (destroy the Anvil; Branka dead) | `talk` to Caridin once |
+| Back to Orzammar: the assembly, Bhelen's coronation | yes: ORZ_MAIN___PLOT_04_COMPLETED_KING_IS_BHELEN, RAN_ACTIONS_ARMY_DWARVES | none |
 
 Blockers: #270 (the party falls unless immortal; the flag lost on loads), #281 (doors the click cannot use low on the leaf; Jarvia's tripwires cut her room off; her entrance door will not open from inside), #274 (the pass gate not interactive from the save), #240 (two stalls, each a perceived hostile standing idle, 9 m and 47 m off; walking at it ends both). Saves to resume: the run's Paragon saves, oq_trenches_in the latest, kept in its scratch.
 
