@@ -878,7 +878,7 @@ mod tests {
     /// An area's placeables in a script world, each with its appearance (its template's), state, activity and facing as the
     /// area places them, drawn (`Usable`) and stamped by `placeable_patches` on the bare grid of its layout. Returns the app,
     /// the bare grid and the placeables' ids by tag (the last of a tag); none without the install.
-    fn area_on_grid(name: &str) -> Option<(App, WalkGrid, HashMap<String, u32>)> {
+    pub(super) fn area_on_grid(name: &str) -> Option<(App, WalkGrid, HashMap<String, u32>)> {
         let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
         if !game.join("bin_ship").exists() {
             return None;
@@ -1374,5 +1374,95 @@ mod open_doorway_tests {
             held.distance(to) > 1.0,
             "the wall where the closed one stands: {held:?}"
         );
+    }
+}
+
+#[cfg(test)]
+mod haven_walk_tests {
+    use super::tests::area_on_grid;
+    use super::*;
+    use crate::walkgrid::Mover;
+
+    /// Issue #291: Haven's village (urn100ar_cultists_village): from the arrival at (334, 135), the routes to (300, 180) and to the
+    /// chantry door (urn100ip_to_chantry) walked by the hero's controller through the level's shapes and the placeables',
+    /// the waypoints passed as the path follower passes them ([`crate::walk::follow`], AdvanceAlongPath 0x00A63F40). Both walks reach
+    /// their route's end. Passed only once stood on, the walker is held against the level's shapes at (321.0, 145.0), 0.09 m
+    /// short of the 35th waypoint, for good: the moves seen in play that never got far.
+    #[test]
+    fn the_hero_walks_from_havens_arrival_to_the_chantry() {
+        let Some((app, _, ids)) = area_on_grid("urn100ar_cultists_village") else {
+            return;
+        };
+        let install = &app.world().resource::<crate::level::Install>().0;
+        let world = &app.world().resource::<ScriptWorld>().0;
+        let grid = &app.world().resource::<crate::walk::Grid>().0;
+        let area = crate::area::Area::read(install, "urn100ar_cultists_village").expect("area");
+        let ground = crate::ground::Ground::read(install, &area.layout).expect("ground");
+        // The placeables' shapes, as ground.rs's `placeable_shapes` puts them in: a door's by its state, the rest on.
+        for id in world.ids() {
+            let Some(o) = world.get(id) else { continue };
+            if o.kind != paragon_script::ObjectType::Placeable || o.appearance <= 0 || !o.active {
+                continue;
+            }
+            let Some((phy, mmh)) = install
+                .table_cell("placeable_types.gda", o.appearance, "ModelName")
+                .ok()
+                .and_then(|c| c.text().map(str::to_ascii_lowercase))
+                .and_then(|m| crate::ground::model_shapes(install, &m))
+            else {
+                continue;
+            };
+            let state = o.state.get(paragon_script::PLACEABLE_STATE).copied().unwrap_or(0);
+            let on = !crate::ground::is_door(install, o.appearance)
+                || crate::scripting::placeable_blocks(install, o.appearance, state) == Some(true);
+            let half = o.facing.to_radians() * 0.5;
+            ground.add_placeable(
+                id,
+                &phy,
+                &mmh,
+                o.position,
+                [0.0, 0.0, half.sin(), half.cos()],
+                on,
+                false,
+            );
+        }
+        // A run's frames (6 m/s, a thirtieth of a second) along a route, the waypoints passed by `follow` or only once
+        // stood on; where the walk ends.
+        let walk = |points: &[Vec3], on_it: bool| {
+            let capsule = paragon_script::Controller::new(1.8, 0.35);
+            let mut slide = crate::ground::controller::Slide(0.0);
+            let mut feet = points[0].to_array();
+            let mut next = 1;
+            for _ in 0..3000 {
+                let Some(waypoint) = points.get(next).map(|p| p.truncate()) else {
+                    break;
+                };
+                let here = Vec2::new(feet[0], feet[1]);
+                let (target, passed) = crate::walk::follow(here, waypoint - here, 0.2);
+                feet = ground
+                    .controller_step(feet, target.to_array(), capsule, &[], &mut slide, 1.0 / 30.0)
+                    .feet;
+                let stood = Vec2::new(feet[0], feet[1]).distance(waypoint) < 0.01;
+                if if on_it { stood } else { passed } {
+                    next += 1;
+                }
+            }
+            Vec2::new(feet[0], feet[1])
+        };
+        let from = Vec2::new(334.0, 135.0);
+        let door = world.get(ids["urn100ip_to_chantry"]).expect("the chantry door");
+        for to in [Vec2::new(300.0, 180.0), Vec2::new(door.position[0], door.position[1])] {
+            let route = grid.find_route(from, to, Mover::default()).expect("a route");
+            assert!(route.barred.is_none(), "{route:?}");
+            let end = route.points.last().expect("an end").truncate();
+            assert!(end.distance(to) < 1.5, "{end:?}");
+            let walked = walk(&route.points, false);
+            assert!(walked.distance(end) < 0.05, "to {to:?}: {walked:?}");
+            let held = walk(&route.points, true);
+            assert!(
+                held.distance(Vec2::new(321.0, 145.0)) < 0.5,
+                "to {to:?}, passed on it: {held:?}"
+            );
+        }
     }
 }

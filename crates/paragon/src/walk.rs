@@ -565,15 +565,10 @@ fn walk(
 
         // The step along the way, toward its next waypoint: the movement controller's target for the frame, which the
         // creature's controller then moves it toward (0x006B6880).
-        let step = walker.speed * dt;
-        let waypoint = walker.path.get(walker.next).map(|t| t.truncate());
-        let reaches = moving && way.length() <= step;
-        let next = if !moving {
-            here
-        } else if reaches {
-            here + way
+        let (next, reaches) = if moving {
+            follow(here, way, walker.speed * dt)
         } else {
-            here + way.normalize_or_zero() * step
+            (here, false)
         };
         if !controlled {
             continue;
@@ -619,9 +614,8 @@ fn walk(
                 next.extend(grid.0.height(row, column))
             }
         };
-        // The waypoint is passed when the creature is on it; one its controller held short of it is walked toward again
-        // (INFERRED: the engine's path follower's own rule for a point passed, 0x00A64350, is not read).
-        if reaches && waypoint.is_some_and(|w| feet.truncate().distance(w) < ARRIVED) {
+        // Passed where [`follow`] says, whatever the controller made of the step.
+        if reaches {
             walker.next += 1;
         }
         at.translation = feet;
@@ -631,8 +625,21 @@ fn walk(
     }
 }
 
-/// How near its waypoint a walker must stand to have passed it.
-const ARRIVED: f32 = 0.01;
+/// The path follower's frame (#291; `MovementController::AdvanceAlongPath` 0x00A63F40, from `FollowPath` 0x00A64350, which
+/// `MoveUpdate` 0x007A9130 calls with the creature's position before `SetPosition` moves it there by its controller): from
+/// `here`, with `way` to the next waypoint and `step` the frame's distance, the frame's target and whether the waypoint is
+/// passed. A waypoint no farther than the step is the target and is passed at once (`AdvanceWaypoint` 0x00A63E10),
+/// whatever the controller then does with the step; otherwise the target is the step along the way. So a waypoint the
+/// controller holds a few centimetres short of (a wall's skin at a corner) is left behind and the next frame aims at the
+/// one after, along which the controller slides on.
+/// Not ported: the stop distance on the last waypoint (path +0x90) and the facing aimed past a waypoint within 0.5 m.
+pub(crate) fn follow(here: Vec2, way: Vec2, step: f32) -> (Vec2, bool) {
+    if way.length() <= step {
+        (here + way, true)
+    } else {
+        (here + way.normalize_or_zero() * step, false)
+    }
+}
 
 /// How far from a step's target another creature can be and still be met by the controller's sweep (its fall is
 /// straight down): the most a frame's slide adds (20 m/s for a frame of a tenth of a second), two of the widest capsules
