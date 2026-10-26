@@ -357,7 +357,7 @@ The earliest Orzammar save is at the gate (Slot_317); the pass gate door loads n
 | The Dead Trenches: the entrance fight, Kardol, the spiders, the blade hall, Hespith, the Legion altar's key and its door | yes (2026-10-25, master e5499e2); the door opened by a click high on the leaf (#281, fixed since) | none |
 | The Deep Roads map to the Anvil; Branka | yes; her conversation to its end | none |
 | Caridin's maze, trap 1 (the gas valves, the golems), trap 2 | yes (2026-10-25, master 352449a); the maze's stop was vanilla's gate | `use` on two valves and the trap doors the click missed (since fixed on master, to recheck) |
-| Trap 3, the spirit apparatus | the four controls used, TRAP_3_SOLVED never set | `plot` flag 14 (#286) |
+| Trap 3, the spirit apparatus | the run did not solve the puzzle (a spirit's kill lights its anvil, to be used before the apparatus turns; #286 read it); not a Paragon fault, to replay | `plot` flag 14 |
 | Caridin, Branka's golems, the crown | yes (destroy the Anvil; Branka dead) | `talk` to Caridin once |
 | Back to Orzammar: the assembly, Bhelen's coronation | yes: ORZ_MAIN___PLOT_04_COMPLETED_KING_IS_BHELEN, RAN_ACTIONS_ARMY_DWARVES | none |
 
