@@ -633,9 +633,10 @@ pub(crate) fn placeable_shapes(
     install: Res<crate::level::Install>,
     world: Res<crate::scripting::ScriptWorld>,
     ground: Option<Res<Ground>>,
-    mut added: Local<HashMap<u32, (u32, Shapes)>>,
+    mut added: Local<HashMap<u32, (u32, Shapes, Vec3)>>,
     mut models: Local<HashMap<i32, Option<Arc<(Vec<u8>, Vec<u8>)>>>>,
     mut doors: Local<HashMap<i32, bool>>,
+    mut shifts: Local<HashMap<(i32, i32), Vec3>>,
 ) {
     let Some(ground) = ground else { return };
     if ground.is_added() || ground.is_changed() {
@@ -664,14 +665,31 @@ pub(crate) fn placeable_shapes(
             is_door,
             crate::scripting::placeable_blocks(&install.0, o.appearance, state) == Some(true),
         );
+        // Where its state puts its shapes (`doors::state_shift`: a secret doorway's wall slid aside in its Open idle); a
+        // door's stay, its state switching their mask instead.
+        let shift = if is_door {
+            Vec3::ZERO
+        } else {
+            *shifts
+                .entry((o.appearance, state))
+                .or_insert_with(|| crate::doors::state_shift(&install.0, o.appearance, state))
+        };
         match added.get(&id).copied() {
-            Some((_, was)) if was == shapes => continue,
-            Some((prop, _)) => {
+            Some((_, was, at)) if was == shapes && at == shift => continue,
+            Some((prop, _, at)) if at == shift => {
                 if let Ok(mut c) = ground.0.collision.write() {
                     apply_shapes(&mut c, prop, shapes);
                 }
-                added.insert(id, (prop, shapes));
+                added.insert(id, (prop, shapes, shift));
                 continue;
+            }
+            // Moved by its state: the shapes put in where it puts them, the old ones out.
+            Some((prop, _, _)) => {
+                if prop != u32::MAX
+                    && let Ok(mut c) = ground.0.collision.write()
+                {
+                    c.set_prop_enabled(prop, false);
+                }
             }
             None => {}
         }
@@ -692,18 +710,19 @@ pub(crate) fn placeable_shapes(
             .clone();
         let Some(phy) = phy else {
             // No shapes: it never blocks (dev/COLLISION.md section 2). Not asked again.
-            added.insert(id, (u32::MAX, Shapes::Own));
+            added.insert(id, (u32::MAX, Shapes::Own, shift));
             continue;
         };
         // Its facing about z, as GetFacing has it (0 along +y).
         let half = o.facing.to_radians() * 0.5;
         let turn = [0.0, 0.0, half.sin(), half.cos()];
         let blocks_sight = blocks_sight(&install.0, o.appearance);
+        let at = Vec3::from_array(o.position) + Quat::from_array(turn) * shift;
         match ground.add_placeable(
             id,
             &phy.0,
             &phy.1,
-            o.position,
+            at.to_array(),
             turn,
             shapes != Shapes::Off,
             blocks_sight,
@@ -712,9 +731,9 @@ pub(crate) fn placeable_shapes(
                 if let Ok(mut c) = ground.0.collision.write() {
                     apply_shapes(&mut c, prop, shapes);
                 }
-                added.insert(id, (prop, shapes));
+                added.insert(id, (prop, shapes, shift));
             }
-            None => _ = added.insert(id, (u32::MAX, Shapes::Own)),
+            None => _ = added.insert(id, (u32::MAX, Shapes::Own, shift)),
         }
     }
 }
