@@ -848,7 +848,7 @@ fn camera_lift(
 /// level, in the cleared black frame (#199). Checked in the running game (#292): Wynne's `1p_200_noparty_wynne` lines 259
 /// to 265, forced in the Brecilian forest with the party-at-camp flag set, play in the black frame and end with the party
 /// at the origin (room -3) there too; the stage is the party camp's (`cam100ar_camp_plains`' StageList), and the line is
-/// reached only while the camp's flag is set, which the hero's leaving the camp clears (`paragon_script::hero_exits_area`).
+/// reached only while the camp's flag is set, which the hero's leaving the camp clears (`paragon_script::controlled_exits_area`).
 fn line_stage(
     cut: &Cutscene,
     line: &ConversationLine,

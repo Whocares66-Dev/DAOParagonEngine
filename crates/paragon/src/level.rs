@@ -5582,8 +5582,14 @@ pub fn spawn_area(
         let mut e = paragon_script::EventData::new(kind);
         e.target = target;
         // The hero: the area scripts read the load events' creator as the player
-        // (bhm000ar_generic_area's `oPC = GetEventCreator(ev)`), though the probe's logs showed 0.
-        e.creator = hero;
+        // (bhm000ar_generic_area's `oPC = GetEventCreator(ev)`), though the probe's logs showed 0. ENTER's is the
+        // controlled creature, as CCArea::AddObject 0x0068BF90 queues it for that one alone (CCPlayer::GetControlledCreature 0x0069D2E0, the field
+        // GetControlledCreatureId 0x005D5CA0 does; paragon-agent-2's reading with #292); at a first load it is the hero.
+        e.creator = if kind == 8 {
+            paragon_script::controlled(&world.0)
+        } else {
+            hero
+        };
         let at = world.0.now;
         world.0.queue(paragon_script::Queued {
             at,

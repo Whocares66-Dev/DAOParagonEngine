@@ -3044,8 +3044,9 @@ fn ambient_continue(
     }
 }
 
-/// The party leaves the area list for another: the hero's EXIT to the area it is in, delivered at once, before the area is
-/// written (`paragon_script::hero_exits_area`, 0x006C8720 and 0x0068B050 in the area-list swap's first step).
+/// The party leaves its area: the controlled creature's EXIT to the area it is in, delivered at once, before the area is
+/// written (`paragon_script::controlled_exits_area`: 0x0068B050, reached from the area-list swap's first step and from a
+/// transition within the list's arrival alike).
 pub(crate) fn exit_area(
     install: Res<crate::level::Install>,
     mut world: ResMut<ScriptWorld>,
@@ -3058,7 +3059,7 @@ pub(crate) fn exit_area(
         cache: &mut cache.0,
     };
     let data = InstallData::new(&install.0, talks.as_deref());
-    let done = paragon_script::hero_exits_area(&mut world.0, &mut scripts, Some(&data));
+    let done = paragon_script::controlled_exits_area(&mut world.0, &mut scripts, Some(&data));
     for line in done.log {
         info!("script: {line}");
     }

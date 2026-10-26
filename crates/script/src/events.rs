@@ -195,36 +195,53 @@ pub fn end_finished_commands(
 /// script.ldf's `EVENT_TYPE_EXIT`.
 const EXIT: i32 = 9;
 
-/// The party leaves the area list in memory for another (the area-list swap, `GameModeLoading`'s state 1, 0x006C8800): its
-/// first step takes each creature of the party out of its area (0x006C8720, slot 0xFC, `CCObject`'s 0x00697060) through
-/// `Area::RemoveObject` (0x0068B050), which for the player's creature, and for it alone, queues `EVENT_TYPE_EXIT` (9) to
-/// the area, the creature its creator, through the area's disabled-set gate (0x006800F0, `deliver`'s `gated`), and the
-/// same step's `AIMaster::Update` (0x006C8800 before the break of state 1) delivers it before the area is saved. The camp's
-/// script (`cam000ar_all_camps`) clears `MAIN_PLOT_GENERIC_PARTY_AT_CAMP` on it, the flag its ENTER (8) set; the party's
-/// other creatures are told of nothing. Read 2026-10-25 in the GOG exe; the flag's clearing seen in Eluvian (camp, world
-/// map, forest). Whether a transition inside one list does the same was not read.
-pub fn hero_exits_area(
+/// The party leaves its area for another: `CCArea::RemoveObject` (0x0068B050) queues `EVENT_TYPE_EXIT` (9) to the area left,
+/// the creature its creator, for the controlled creature and it alone (its id against `[[app+0xD0]+0x5C]`'s, 0x0069D2E0 at
+/// 0x0068B0F7..0x0068B115: the field `GetControlledCreatureId` 0x005D5CA0 reads, `party::controlled`; not the hero,
+/// party+0x1F8), through the area's disabled-set gate (0x006800F0, `deliver`'s `gated`). Both kinds of transition reach it:
+/// - to another area list: the swap's first step (`GameModeLoading` state 4's 0x006C8800, state 1) takes each creature of the
+///   party out of its area (0x006C8720, slot 0xFC), and its `AIMaster::Update` delivers the EXIT before the area is saved;
+/// - within the list (state 5's 0x006C8420, step 0xD): the arrival (0x006C73C0) adds each party creature to the new area
+///   through slot 0xF8 (`CCCreature` 0x006B6BC0 -> `CCObject::SetLocation` 0x00696F90), which, the creature's area being
+///   another, first takes it out of it through slot 0xFC (`CCCreature::RemoveFromArea` 0x006B6E60 ->
+///   `CCObject::RemoveFromArea` 0x00697060 -> 0x0068B050), and then adds it (`CCArea::AddObject` 0x0068BF90, which queues
+///   ENTER (8) to the new area the same way): EXIT then ENTER.
+///
+/// Paragon lets the area left go as it writes it (`savegame::leave_area`), where the engine keeps an area of the list in
+/// memory, so the EXIT is delivered here, before that, in both cases. The camp's script (`cam000ar_all_camps`) clears
+/// `MAIN_PLOT_GENERIC_PARTY_AT_CAMP` on it, the flag its ENTER set; the party's other creatures are told of nothing. Read
+/// 2026-10-25 in the GOG exe; the flag's clearing seen in Eluvian (camp, world map, forest).
+pub fn controlled_exits_area(
     world: &mut World,
     scripts: &mut dyn Scripts,
     data: Option<&dyn crate::game::Data>,
 ) -> Dispatched {
-    let hero = world.hero();
+    if !queue_controlled_exit(world) {
+        return Dispatched::default();
+    }
+    dispatch(world, scripts, data)
+}
+
+/// `controlled_exits_area`'s EXIT queued, due now: false where nobody is controlled (0x0069D2E0 null) or the controlled
+/// creature is in no area (0x00697060 tests `CCObject::Area` first).
+fn queue_controlled_exit(world: &mut World) -> bool {
+    let controlled = crate::party::controlled(world);
     let Some(area) = world
-        .get(hero)
-        .map(|h| h.area)
+        .get(controlled)
+        .map(|c| c.area)
         .filter(|a| world.get(*a).is_some_and(|o| o.kind == crate::world::ObjectType::Area))
     else {
-        return Dispatched::default();
+        return false;
     };
     let mut event = EventData::new(EXIT);
-    (event.creator, event.target) = (hero, area);
+    (event.creator, event.target) = (controlled, area);
     let at = world.now;
     world.queue_delayed(Queued {
         at,
         event,
         script: None,
     });
-    dispatch(world, scripts, data)
+    true
 }
 
 /// One event delivered to `target` for `dispatch`: through its gate to its script, then to its listeners.
@@ -351,16 +368,17 @@ mod tests {
         }
     }
 
-    /// The player's creature leaving the area list (0x0068B050) is the one removal that tells the area: EXIT (9), the hero
-    /// its creator, run on the area's script now, and not at all where the area has switched the type off.
+    /// The controlled creature leaving its area (0x0068B050) is the one removal that tells the area: EXIT (9) run on the
+    /// area's script now, and not at all where the area has switched the type off.
     #[test]
-    fn the_hero_leaving_an_area_list_exits_the_area() {
+    fn the_controlled_creature_leaving_its_area_exits_the_area() {
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "a", "a", 0, [0.0; 3]);
         world.get_mut(area).unwrap().script = "rec".into();
         let hero = world.hero();
         world.get_mut(hero).unwrap().area = area;
-        let done = hero_exits_area(&mut world, &mut table(), None);
+        assert_eq!(crate::party::controlled(&world), hero);
+        let done = controlled_exits_area(&mut world, &mut table(), None);
         assert_eq!(
             done.ran.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>(),
             [(area, 9)],
@@ -368,10 +386,33 @@ mod tests {
         );
         assert_eq!(world.waiting(), 0);
         world.get_mut(area).unwrap().disabled_events.insert(9);
-        assert!(hero_exits_area(&mut world, &mut table(), None).ran.is_empty());
+        assert!(controlled_exits_area(&mut world, &mut table(), None).ran.is_empty());
         // A hero in no area, as a new game's before its first transition, tells none.
         world.get_mut(hero).unwrap().area = crate::value::OBJECT_INVALID;
-        assert!(hero_exits_area(&mut world, &mut table(), None).ran.is_empty());
+        assert!(controlled_exits_area(&mut world, &mut table(), None).ran.is_empty());
+    }
+
+    /// The EXIT's creator is the controlled creature (`[[app+0xD0]+0x5C]`, 0x0069D2E0 at 0x0068B0F7), not the hero: with a
+    /// follower controlled the hero's leaving tells the area nothing, the follower's does. Nobody controlled, no EXIT.
+    #[test]
+    fn the_exit_is_the_controlled_creatures_not_the_heros() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", 0, [0.0; 3]);
+        let hero = world.hero();
+        let follower = world.add(ObjectType::Creature, "f", "f", 0, [0.0; 3]);
+        for o in [hero, follower] {
+            world.get_mut(o).unwrap().area = area;
+        }
+        crate::party::set_selection(&mut world, follower);
+        assert!(queue_controlled_exit(&mut world));
+        let queued = world.next_due().expect("an EXIT");
+        assert_eq!(
+            (queued.event.kind, queued.event.creator, queued.event.target),
+            (9, follower, area)
+        );
+        world.party_state.selection.clear();
+        assert!(!queue_controlled_exit(&mut world));
+        assert_eq!(world.waiting(), 0);
     }
 
     /// The fate of events queued for a creature of an area the party leaves and comes back to, as the engine's queue
