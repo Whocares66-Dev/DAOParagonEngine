@@ -3044,6 +3044,36 @@ fn ambient_continue(
     }
 }
 
+/// The party leaves the area list for another: the hero's EXIT to the area it is in, delivered at once, before the area is
+/// written (`paragon_script::hero_exits_area`, 0x006C8720 and 0x0068B050 in the area-list swap's first step).
+pub(crate) fn exit_area(
+    install: Res<crate::level::Install>,
+    mut world: ResMut<ScriptWorld>,
+    mut cache: ResMut<ScriptCache>,
+    mut trace: ResMut<ScriptTrace>,
+    talks: Option<Res<crate::dialogue::Talks>>,
+) {
+    let mut scripts = InstallScripts {
+        install: &install.0,
+        cache: &mut cache.0,
+    };
+    let data = InstallData::new(&install.0, talks.as_deref());
+    let done = paragon_script::hero_exits_area(&mut world.0, &mut scripts, Some(&data));
+    for line in done.log {
+        info!("script: {line}");
+    }
+    for (name, target, kind, result) in done.ran {
+        let now = world.0.now;
+        match result {
+            Ok(()) => trace.push(format!("{now:.2} s: event {kind} to {target}: {name}")),
+            Err(e) => {
+                trace.push(format!("{now:.2} s: event {kind} to {target}: {name} failed: {e}"));
+                warn!("script {name} on event {kind} of {target}: {e}");
+            }
+        }
+    }
+}
+
 /// The world's clock to the game's (held in a cutscene: `World::tick`), and every event due delivered.
 pub(crate) fn run_scripts(
     time: Res<Time>,

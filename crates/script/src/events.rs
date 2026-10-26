@@ -192,6 +192,41 @@ pub fn end_finished_commands(
     done
 }
 
+/// script.ldf's `EVENT_TYPE_EXIT`.
+const EXIT: i32 = 9;
+
+/// The party leaves the area list in memory for another (the area-list swap, `GameModeLoading`'s state 1, 0x006C8800): its
+/// first step takes each creature of the party out of its area (0x006C8720, slot 0xFC, `CCObject`'s 0x00697060) through
+/// `Area::RemoveObject` (0x0068B050), which for the player's creature, and for it alone, queues `EVENT_TYPE_EXIT` (9) to
+/// the area, the creature its creator, through the area's disabled-set gate (0x006800F0, `deliver`'s `gated`), and the
+/// same step's `AIMaster::Update` (0x006C8800 before the break of state 1) delivers it before the area is saved. The camp's
+/// script (`cam000ar_all_camps`) clears `MAIN_PLOT_GENERIC_PARTY_AT_CAMP` on it, the flag its ENTER (8) set; the party's
+/// other creatures are told of nothing. Read 2026-10-25 in the GOG exe; the flag's clearing seen in Eluvian (camp, world
+/// map, forest). Whether a transition inside one list does the same was not read.
+pub fn hero_exits_area(
+    world: &mut World,
+    scripts: &mut dyn Scripts,
+    data: Option<&dyn crate::game::Data>,
+) -> Dispatched {
+    let hero = world.hero();
+    let Some(area) = world
+        .get(hero)
+        .map(|h| h.area)
+        .filter(|a| world.get(*a).is_some_and(|o| o.kind == crate::world::ObjectType::Area))
+    else {
+        return Dispatched::default();
+    };
+    let mut event = EventData::new(EXIT);
+    (event.creator, event.target) = (hero, area);
+    let at = world.now;
+    world.queue_delayed(Queued {
+        at,
+        event,
+        script: None,
+    });
+    dispatch(world, scripts, data)
+}
+
 /// One event delivered to `target` for `dispatch`: through its gate to its script, then to its listeners.
 fn deliver(
     world: &mut World,
@@ -314,6 +349,29 @@ mod tests {
             event,
             script: None,
         }
+    }
+
+    /// The player's creature leaving the area list (0x0068B050) is the one removal that tells the area: EXIT (9), the hero
+    /// its creator, run on the area's script now, and not at all where the area has switched the type off.
+    #[test]
+    fn the_hero_leaving_an_area_list_exits_the_area() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", 0, [0.0; 3]);
+        world.get_mut(area).unwrap().script = "rec".into();
+        let hero = world.hero();
+        world.get_mut(hero).unwrap().area = area;
+        let done = hero_exits_area(&mut world, &mut table(), None);
+        assert_eq!(
+            done.ran.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>(),
+            [(area, 9)],
+            "the area's script is run with EXIT"
+        );
+        assert_eq!(world.waiting(), 0);
+        world.get_mut(area).unwrap().disabled_events.insert(9);
+        assert!(hero_exits_area(&mut world, &mut table(), None).ran.is_empty());
+        // A hero in no area, as a new game's before its first transition, tells none.
+        world.get_mut(hero).unwrap().area = crate::value::OBJECT_INVALID;
+        assert!(hero_exits_area(&mut world, &mut table(), None).ran.is_empty());
     }
 
     /// The fate of events queued for a creature of an area the party leaves and comes back to, as the engine's queue

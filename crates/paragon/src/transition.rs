@@ -135,6 +135,12 @@ fn change_area(world: &mut World) {
     // The remote control answers while the load holds the main thread (#207).
     #[cfg(feature = "remote")]
     let gate = crate::remote::LoadGate::open(world);
+    // The swap of another list's first step (0x006C8800, state 1) takes the party out of its area, which tells the area
+    // EVENT_TYPE_EXIT for the hero (0x006C8720, 0x0068B050), and delivers it before the area is written: the camp's
+    // script clears the party-at-camp flag on it (#292). A transition inside the list is not read, so not done (inferred).
+    if !same_list && let Err(e) = world.run_system_cached(crate::scripting::exit_area) {
+        warn!("area transition: the hero's exit: {e}");
+    }
     crate::savegame::leave_area(world);
     // The engine builds the area in mode 9 (Loading), the mode in which a placed creature is not snapped to the ground
     // (0x006B5F76); it ends with the area's last load event (savegame::end_loading). A kind-7 request (DoAreaTransition,

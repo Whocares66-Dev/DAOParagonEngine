@@ -845,7 +845,10 @@ fn camera_lift(
 /// the result and plays the cut all the same, so its actors and camera are put in the world's own frame (DAOLib
 /// dev/CUTSCENES.md, "The stage"). The exterior's `pre210_flemeth` opened inside Flemeth's hut is such a cut: its
 /// stage `pre210st_flemeth` is the exterior's, and the scene plays at the world's origin, some 58 m from the hut's
-/// level, in the cleared black frame (#199).
+/// level, in the cleared black frame (#199). Checked in the running game (#292): Wynne's `1p_200_noparty_wynne` lines 259
+/// to 265, forced in the Brecilian forest with the party-at-camp flag set, play in the black frame and end with the party
+/// at the origin (room -3) there too; the stage is the party camp's (`cam100ar_camp_plains`' StageList), and the line is
+/// reached only while the camp's flag is set, which the hero's leaving the camp clears (`paragon_script::hero_exits_area`).
 fn line_stage(
     cut: &Cutscene,
     line: &ConversationLine,
