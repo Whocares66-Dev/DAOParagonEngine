@@ -382,3 +382,16 @@ Lyna's vanilla saves are all after the quest, so the run began from real_redclif
 | Back to Redcliffe: the ashes used on Eamon | yes: Eamon wakes and talks | none |
 
 Blockers, both closed: #284 (Genitivi's doorway: passes on e1799e6, a use from the nave opens it and the hero walks in), #290 (the Gauntlet bridge: the puzzle played by its rule, all four sections solid). Open: Haven's village, a long route from the arrival to the chantry stops short (paragon-agent-2). Left clicks on a follower take control of it, as in vanilla, which explains earlier "stuck" reports. Saves: the run's urn2_haven_arrive, urn2_gauntlet_riddles (at the bridge), urn2_redcliffe_with_ashes, urn2_eamon_cured.
+
+### Denerim and the Landsmeet (from Lyna's vanilla saves, Slot_30 on; master 89a89b3, 2026-10-25)
+
+| Stretch | Played | Shortcut |
+|---|---|---|
+| Howe's dungeon, his conversation and fight; the estate captain | yes; Leg 4's crash (#250) did not recur | `immortal`; `use` on the dungeon exit and one transition where clicks did nothing |
+| Freeing Anora | yes | `talk` to Anora |
+| Fort Drakon: the front guards' bluff, the captain, the reception and hall doors, the sergeant, the post guards | in part (to the central hall; Alistair's cell and the escape not walked) | `use` on a key door the right click missed |
+| The Landsmeet: the chamber's conversation with the winning replies, the vote (lost, as the save's plots have it), the brawl, the duel (Alistair), Loghain killed, Alistair crowned | yes | `immortal`; party attacks ordered by `command`; Loghain's duel health set (the hero's attack ends after one blow, paragon-agent-2) |
+| The night before: Redcliffe village, the castle fight, the messenger, Riordan's and Eamon's council | yes | `travel` from Denerim to Redcliffe (the HUD's map shows Denerim's maps, not the world map) |
+| The Battle of Denerim | not reached in this run | |
+
+Blockers: no way from Denerim to the world map by clicks after the Landsmeet (interface, to read); the party picker's Accept by the remote's input (#293); in combat, an attack order ending after one blow and the party's AI choosing targets away from the boss (paragon-agent-2). No click-walk stalled after #291. Saves: the run's ls_landsmeet_won, ls_riordan_council_done.
