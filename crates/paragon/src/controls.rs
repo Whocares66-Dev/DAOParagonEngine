@@ -342,11 +342,23 @@ fn body_size(install: &daolib_sys::Index, c: &paragon_script::Object) -> (f32, f
     (radius, height.max(2.0 * radius))
 }
 
-/// The creatures' bodies the ray meets and how far along it, but `except`'s: a capsule up from each one's feet of its
-/// size (Bevy is Y up), active and drawn creatures only. INFERRED (#169): the engine's ray meets a creature's own
-/// shapes and its coarse selection actor (0x006A1730: a capsule, "CoarseSelectionActor", groups 0x20000, its radius
-/// and height from the creature's slot 0x1B0, not read); Paragon has neither, and the capsule stands in for both as a
-/// body.
+/// The game's near plane, 0.15 m (Eluvian's `camera` projection), along the ray: where the cursor's ray begins. The
+/// distance along the pixel's own ray is a little more off the view's axis, which is not allowed for.
+const CURSOR_NEAR: f32 = 0.15;
+
+/// How far a creature's selection volume reaches above its `Height`: the top of the volume the game's cursor meets,
+/// measured with Eluvian's `cursor` records (a vertical sweep of rays at Alistair, Height 1.75, and Wynne and Leliana,
+/// Height_F 1.68, all PerSpace 0.35: the volume is a radius-PerSpace capsule whose top sits Height + 0.14 above the
+/// feet, 1.89 and 1.82, its sides straight at PerSpace from the feet up). INFERRED (#169): the constant is fitted to
+/// those creatures; 0x006A1730 gives the radius (the appearance record's +0x60, PerSpace) and the height argument
+/// (`[+0x7B0]+0x64`, Height) but its pose of the actor was not read.
+const SELECTION_RISE: f32 = 0.14;
+
+/// The creatures' bodies the ray meets and how far along it, but `except`'s: the game's selection volume of each
+/// (`CCCreature`'s "CoarseSelectionActor", 0x006A1730, groups 0x20000: a capsule of PerSpace radius, see
+/// [`SELECTION_RISE`] for its top), active and drawn creatures only (Bevy is Y up). The volume is the whole of what
+/// the ray meets of a creature but its own bone shapes (a body capsule per bone, mask 2), which lie inside it for a
+/// creature standing; not ported (a corpse lying down is met only by those).
 fn creature_bodies<'a>(
     w: &paragon_script::World,
     size: impl Fn(&paragon_script::Object) -> (f32, f32),
@@ -362,7 +374,7 @@ fn creature_bodies<'a>(
                 .filter(|c| c.kind == paragon_script::ObjectType::Creature && c.active)?;
             let (radius, height) = size(c);
             let feet = at.translation();
-            body_hit(ray, feet + Vec3::Y * radius, feet + Vec3::Y * (height - radius), radius).map(|t| (o.0, t))
+            body_hit(ray, feet, feet + Vec3::Y * (height + SELECTION_RISE - radius), radius).map(|t| (o.0, t))
         })
         .collect()
 }
@@ -417,6 +429,9 @@ fn cursor_pick_traced(
     trace: Option<&mut Vec<String>>,
 ) -> Picked {
     let game = |v: Vec3| [v.x, -v.z, v.y];
+    // The ray starts at the camera's near point (CastCursorRay's slot 0x44 unprojects the pixel to a near and a far
+    // point, and the cast goes from the near one): nothing nearer the camera than its near plane is met.
+    let ray = Ray3d::new(ray.origin + *ray.direction * CURSOR_NEAR, ray.direction);
     let raw = collision.cursor_hits(game(ray.origin), game(*ray.direction));
     if let Some(trace) = trace {
         let tag = |id: u32| w.get(id).map_or_else(|| id.to_string(), |o| o.tag.clone());
@@ -440,7 +455,7 @@ fn cursor_pick_traced(
             };
             let (radius, height) = body_size(install, c);
             let feet = at.translation();
-            if let Some(t) = body_hit(ray, feet + Vec3::Y * radius, feet + Vec3::Y * (height - radius), radius) {
+            if let Some(t) = body_hit(ray, feet, feet + Vec3::Y * (height + SELECTION_RISE - radius), radius) {
                 trace.push(format!(
                     "{t:.2} m body of {} r {radius:.2} h {height:.2} (shown {})",
                     c.tag,
