@@ -648,9 +648,13 @@ pub(crate) fn placeable_shapes(
         if o.kind != paragon_script::ObjectType::Placeable || o.appearance <= 0 || Some(o.area) != hero_area {
             continue;
         }
-        // A bag whose corpse has decayed has a model now: its shapes are asked for again.
+        // A bag whose corpse has decayed has a model now: its shapes are asked for again, once (a corpse model
+        // already tried, with or without a .phy, is not asked again).
         let corpse = crate::level::corpse_model_of(&install.0, o);
-        if corpse.is_some() && added.get(&id).is_some_and(|a| a.0 == u32::MAX) {
+        if let Some(model) = &corpse
+            && added.get(&id).is_some_and(|a| a.0 == u32::MAX)
+            && !models.contains_key(&(o.appearance, model.clone()))
+        {
             added.remove(&id);
         }
         let state = o.state.get(paragon_script::PLACEABLE_STATE).copied().unwrap_or(0);
