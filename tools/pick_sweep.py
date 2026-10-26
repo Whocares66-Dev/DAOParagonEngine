@@ -32,7 +32,7 @@ DISTANCE = 3.0
 EDGE = [(dx, dy) for dx in (-4, 0, 4) for dy in (-4, 0, 4) if dx or dy]
 POINTS = {"centre": (0, 0), "left": (-40, 0), "right": (40, 0), "up": (0, -40), "down": (0, 60)}
 # A creature is aimed at along a column of heights above its feet (metres), so the top of its selection volume shows.
-HEIGHTS = [0.5, 1.0, 1.3, 1.45, 1.55, 1.6, 1.65, 1.7, 1.8, 1.9, 2.0, 2.2]
+HEIGHTS = [0.5, 1.0, 1.3, 1.45, 1.55, 1.6, 1.65, 1.7, 1.8, 1.9, 2.0, 2.2, 2.4, 2.6, 2.8, 3.0]
 
 def post(url, body, timeout=20):
     data = json.dumps(body).encode()
