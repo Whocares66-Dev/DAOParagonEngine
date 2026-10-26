@@ -378,7 +378,7 @@ Lyna's vanilla saves are all after the quest, so the run began from real_redclif
 | The ruined temple: the key chain, Kolgrim, the wyrmlings, the mountain top | yes (2026-10-25, master fac4722) | keys and chests opened with `use` where a click missed |
 | The High Dragon | not fought: its trigger did not fire on the walk past (the quest does not need the fight); the arrival flyover plays | |
 | The Gauntlet: the Guardian, the eight riddles, Jowan, the fire wall, the Urn ("take a pinch of the Ashes") | yes; its doors hold until their conversations (#248 retested) | none |
-| The Gauntlet's bridge | the tiles never appear, the blockers stay (#290) | `setposition` of the party across |
+| The Gauntlet's bridge | the run did not solve the puzzle (12 floor switches; members held on them in turn make the sections solid, URN_ActivateSection, read on #290); to replay | `setposition` of the party across |
 | Back to Redcliffe: the ashes used on Eamon | yes: Eamon wakes and talks | none |
 
-Blockers: #284 (Genitivi's doorway: the opened wall still held the hero on fac4722; 39e7366 moves its collision, to retest), #290 (the Gauntlet bridge; script flow). Left clicks on a follower take control of it, as in vanilla, which explains earlier "stuck" reports. Saves: the run's urn2_haven_arrive, urn2_gauntlet_riddles (at the bridge), urn2_redcliffe_with_ashes, urn2_eamon_cured.
+Blockers: #284 (Genitivi's doorway: the opened wall still held the hero on fac4722; 39e7366 moves its collision, to retest), #290 (the Gauntlet bridge: the puzzle left unplayed, to replay). Left clicks on a follower take control of it, as in vanilla, which explains earlier "stuck" reports. Saves: the run's urn2_haven_arrive, urn2_gauntlet_riddles (at the bridge), urn2_redcliffe_with_ashes, urn2_eamon_cured.
