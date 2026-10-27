@@ -885,7 +885,7 @@ fn line_stage(
 }
 
 /// The object an actor's mapping tag binds: LoadCutscene's replacement for the tag, else the
-/// conversation's owner for OWNER and the hero for PLAYER, else the active object of that tag in
+/// conversation's owner for OWNER and the party's leader for PLAYER (the resolver's party +0x1E8, #297), else the active object of that tag in
 /// the hero's area nearest the hero (the conversation's resolver 0x007F2D80, 0x006973B0: lib-agent-2);
 /// none, and the actor is a bare model of its own.
 fn bound_object(world: &ScriptWorld, actor: &CutsceneActor, replacements: &[(String, u32)]) -> Option<u32> {
@@ -897,7 +897,7 @@ fn bound_object(world: &ScriptWorld, actor: &CutsceneActor, replacements: &[(Str
         return Some(*o);
     }
     if tag.eq_ignore_ascii_case("PLAYER") {
-        return Some(world.0.hero());
+        return Some(paragon_script::leader(&world.0));
     }
     let hero = world.0.get(world.0.hero())?;
     let (area, from) = (hero.area, Vec3::from_array(hero.position));

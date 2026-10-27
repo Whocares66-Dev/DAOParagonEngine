@@ -438,13 +438,15 @@ fn voice_of(voices: &Voices, world: &ScriptWorld, c: &Conversation, l: &Conversa
     voices.voice(&c.voice_bank, l.text, hero_female(world))
 }
 
-/// The object who speaks a line: its tag's, the owner for OWNER or none, the hero for PLAYER.
+/// The object who speaks a line: its tag's, the owner for OWNER or none, the party's leader for PLAYER
+/// (`Conversation::LineSpeaker` 0x007F0210 through the resolver 0x007F2D80: PLAYER is the party's +0x1E8, the leader,
+/// so the city gates' reserve answers for the hero they stand in for, #297).
 pub(crate) fn speaker_of(world: &ScriptWorld, owner: u32, line: &ConversationLine) -> u32 {
     let tag = line.speaker.as_str();
     if tag.is_empty() || tag.eq_ignore_ascii_case("OWNER") {
         owner
     } else if tag.eq_ignore_ascii_case("PLAYER") {
-        world.0.hero()
+        paragon_script::leader(&world.0)
     } else {
         // The tag's first active object: the engine never plays a line with an inactive speaker,
         // so one with none falls back to the owner (lib-agent-2's reading of the lines).
@@ -1461,6 +1463,35 @@ fn bark_place(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #297: PLAYER is the party's leader (the resolver 0x007F2D80, party +0x1E8), so at the city gates the reserve's
+    /// leader answers, and the hero, left inactive by the area, is not woken by speaking.
+    #[test]
+    fn a_player_line_is_the_party_leaders() {
+        let mut world = ScriptWorld(paragon_script::World::default());
+        let area = world
+            .0
+            .add(paragon_script::ObjectType::Area, "a", "a", world.0.module(), [0.0; 3]);
+        let sten = world.0.add(
+            paragon_script::ObjectType::Creature,
+            "gen00fl_sten",
+            "gen00fl_sten",
+            area,
+            [0.0; 3],
+        );
+        let line = |speaker: &str| daolib_sys::ConversationLine {
+            speaker: speaker.into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            speaker_of(&world, 7, &line("PLAYER")),
+            world.0.hero(),
+            "the hero leads by default"
+        );
+        world.0.party_state.leader = sten;
+        assert_eq!(speaker_of(&world, 7, &line("PLAYER")), sten);
+        assert_eq!(speaker_of(&world, 7, &line("OWNER")), 7);
+    }
 
     #[test]
     fn a_line_drawn_by_paragon_shows_the_markup_taken() {
