@@ -2925,6 +2925,12 @@ fn chargen_message(
     true
 }
 
+/// `SetFullScreenGUIMessage` (GOG 0x0060B260) does nothing for the world map (scene 0x10) while the world map's GUI status
+/// (`SetWorldMapGuiStatus`, which 0x00700150 reads) is 0. Hiding the one up is not an open.
+fn world_map_refused(asked: Option<Screen>, up: Screen, gui_status: i32) -> bool {
+    asked == Some(Screen::WorldMap) && up != Screen::WorldMap && gui_status == 0
+}
+
 /// The book screens' messages (the inventory, the character record, the level-up): which is up, and what the inventory's
 /// equip, unequip, drop, tabs, sort and character arrows do. True where it was one.
 fn screen_message(
@@ -2947,6 +2953,11 @@ fn screen_message(
             let mut tree = shared.0.lock().unwrap();
             // Not in a conversation or a cutscene (the key is not bound there, and the navbar is not shown).
             if matches!(tree.game_mode, 4 | 5) || tree.front_end != 2 {
+                return true;
+            }
+            // The key N and a script's open alike (`world_map_refused`).
+            if world_map_refused(Screen::named(args), tree.screen, world.0.interface.world_map.gui_status) {
+                debug!("gui: the world map's GUI status is 0: no world map");
                 return true;
             }
             match Screen::named(args) {
@@ -3348,6 +3359,8 @@ fn screen_keys(keys: Res<ButtonInput<KeyCode>>, tree: Res<SharedTree>, messages:
         (KeyCode::KeyC, "CharacterRecord"),
         (KeyCode::KeyJ, "Journal"),
         (KeyCode::KeyM, "Map"),
+        // ToggleWorldMap, N (keymap.gda's Button_N; no navbar button: the navbar's are CharacterRecord to MainMenu, Map the area's).
+        (KeyCode::KeyN, "WorldMap"),
         // ToggleTactics, the backslash (keymap: Button_Backslash).
         (KeyCode::Backslash, "Tactics"),
         // ToggleSkills K and ToggleSpellsTalents P (keymap.gda, DAOLib dev/GUI.md's table of bindings).
@@ -3811,6 +3824,14 @@ pub fn probe(world: &mut World) -> Vec<(String, String, String)> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_world_map_opens_only_with_a_gui_status() {
+        assert!(world_map_refused(Some(Screen::WorldMap), Screen::None, 0));
+        assert!(!world_map_refused(Some(Screen::WorldMap), Screen::None, 1));
+        assert!(!world_map_refused(Some(Screen::WorldMap), Screen::WorldMap, 0));
+        assert!(!world_map_refused(Some(Screen::Map), Screen::None, 0));
+    }
+
     use super::*;
 
     #[test]
