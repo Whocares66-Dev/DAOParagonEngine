@@ -403,7 +403,9 @@ Blockers: no way from Denerim to the world map by clicks after the Landsmeet (in
 | The night before: Riordan's talk with the hero and Alistair, Morrigan's offer (accepted), Alistair talked round, the ritual's cutscene | yes | `use` on the stairs up, `command` moves as the route-walker |
 | The march: Denerim's City Gates, the fight there, Riordan's plan, the party picker (Alistair, Morrigan, Wynne; Accept by a click) | yes | `immortal`; `talk` to Riordan after the fight |
 | The city map to the Elven Alienage, the elder's warning | yes (the pin by a click) | `use` of the gates' map exit |
-| The alienage's fight, its general | stops: after the later waves arrive, nobody's command acts and the darkspawn stand (#296) | `immortal`, attack orders re-issued |
-| The market district, the palace district, Fort Drakon, the archdemon, the epilogue | not reached in this run | |
+| The alienage's fight, its general | yes on 58e4da0 (#296: the bashed gate now goes, its collision with it); the alienage's own exit stopped the hero short, the city map's pin by N worked | `immortal`, attack orders re-issued |
+| The market district, its general and ogres | yes | as above |
+| The City Gates' defence (the reserve: Sten, Oghren, Leliana, the dog) | stops: no darkspawn until the officer's talk was opened; then twelve stand by the exit blocker, the reserve does not engage, and the hero is in the area too (paragon-agent-2) | `talk` to the officer |
+| The palace district, Fort Drakon, the archdemon, the epilogue | not reached in this run | |
 
-Blockers: #296 (the alienage waves' fight goes still; combat, paragon-agent-2). The immortal flag set before the party picker did not hold after it (likely a script's SetImmortal, vanilla). Saves: fb_city_gates, fb_party_chosen, fb_alienage, fb_alienage_stalled2.
+Blockers: the gates' defence (above). The immortal flag set before the party picker did not hold after it (likely a script's SetImmortal, vanilla). Saves: fb_city_gates, fb_party_chosen, fb_alienage, fb_alienage_won, fb_market_won, fb_gates_defend_stalled.
