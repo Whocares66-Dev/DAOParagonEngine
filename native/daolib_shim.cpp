@@ -444,42 +444,28 @@ Pose PoseOf(const std::array<float, 4> &q, const core::Point &t)
     return pose;
 }
 
-// A .phy shape's local pose as the engine hands it to PhysX, the file's MMHShapeRotation and MMHShapePosition with a
-// capsule's own frame inside them. The .phy reader (ReadPHYShape 0x00589DB0) gives the shape to the blueprint builder
-// (GraphicsStructures::PHYToBlueprintBuilder): SetShapeType (0x005AF600) makes a CapsuleShapePrototype (0x005AF440),
-// whose inner pose (prototype +0x30 translation, +0x40 rotation; Physics::ShapePrototype 0x0052D160) is a turn of
-// -pi/2 (0x00AF6F68) about x (0x004CBC40), and SetShapeRadius (0x005AF750) and SetShapeHeight (0x005AF7E0) set its
-// translation to (0, 0, radius + height * 0.5) (0.5 at 0x00AE70F8); the file's pose is the outer one (+0x50, +0x60, set
-// by 0x0081B3D0 through the builder's slot 0x54). 0x0081B420 makes the shape's pose outer * inner (0x004D3D00 builds
-// each, 0x00451B60 multiplies, column vectors) and NxCapsuleShapeDesc (0x0081F540) takes it as its localPose with
-// the file's radius and height unchanged. A PhysX 2.8 capsule lies along its y, so the capsule stands on the file's
-// position along the file frame's +z, from 0 to height + 2 radius: the pedestal's (plc_fade_pedestal_0) and the
-// statue's (plc_tevstatu03_0) are centred on their models' bounding boxes so. Spheres and boxes have no inner pose
-// (0x005AF4C0, 0x005AF3D0: zero and identity).
-struct ShapeLocal
+// A rotation matrix's quaternion (x, y, z, w; Shepperd's method), for the C side's shapes: core poses a shape as a
+// matrix (core::collision::LocalPoseOf), the C struct carries a quaternion.
+std::array<float, 4> QuaternionOf(const std::array<float, 9> &r)
 {
-    std::array<float, 4> rotation; // x, y, z, w
-    core::Point position;
-};
-
-ShapeLocal ShapeLocalPose(const core::collision::Shape &shape)
-{
-    if (shape.kind != core::collision::Kind::Capsule)
-        return {shape.rotation, shape.position};
-    const auto &q = shape.rotation;
-    const float s = -0.70710678F, c = 0.70710678F; // sin and cos of -pi/4: the turn about x
-    // q * (s, 0, 0, c)
-    const std::array<float, 4> turned{q[3] * s + q[0] * c, q[1] * c + q[2] * s, q[2] * c - q[1] * s,
-                                      q[3] * c - q[0] * s};
-    const float up = shape.radius + shape.height * 0.5F;
-    Pose outer = PoseOf(q, shape.position);
-    return {turned, core::collision::Apply(outer, {0, 0, up})};
-}
-
-Pose ShapePose(const core::collision::Shape &shape)
-{
-    const auto local = ShapeLocalPose(shape);
-    return PoseOf(local.rotation, local.position);
+    const float trace = r[0] + r[4] + r[8];
+    if (trace > 0)
+    {
+        const float s = std::sqrt(trace + 1.0F) * 2.0F;
+        return {(r[7] - r[5]) / s, (r[2] - r[6]) / s, (r[3] - r[1]) / s, 0.25F * s};
+    }
+    if (r[0] > r[4] && r[0] > r[8])
+    {
+        const float s = std::sqrt(1.0F + r[0] - r[4] - r[8]) * 2.0F;
+        return {0.25F * s, (r[1] + r[3]) / s, (r[2] + r[6]) / s, (r[7] - r[5]) / s};
+    }
+    if (r[4] > r[8])
+    {
+        const float s = std::sqrt(1.0F + r[4] - r[0] - r[8]) * 2.0F;
+        return {(r[1] + r[3]) / s, 0.25F * s, (r[5] + r[7]) / s, (r[2] - r[6]) / s};
+    }
+    const float s = std::sqrt(1.0F + r[8] - r[0] - r[4]) * 2.0F;
+    return {(r[2] + r[6]) / s, (r[5] + r[7]) / s, 0.25F * s, (r[3] - r[1]) / s};
 }
 
 void Quad(std::vector<Tri> &out, const core::Point &a, const core::Point &b, const core::Point &c, const core::Point &d)
@@ -5867,9 +5853,11 @@ extern "C"
         const auto &s = shapes->shapes[at];
         *out = dl_shape{};
         out->kind = static_cast<int32_t>(s.kind);
-        const auto local = ShapeLocalPose(s);
-        std::memcpy(out->position, local.position.data(), sizeof(float) * 3);
-        std::memcpy(out->rotation, local.rotation.data(), sizeof(float) * 4);
+        // The shape's pose in its model as the engine hands it to PhysX, a capsule stood up (core LocalPoseOf).
+        const auto local = core::collision::LocalPoseOf(s);
+        const auto rotation = QuaternionOf(local.rotation);
+        std::memcpy(out->position, local.translation.data(), sizeof(float) * 3);
+        std::memcpy(out->rotation, rotation.data(), sizeof(float) * 4);
         std::memcpy(out->dimensions, s.dimensions.data(), sizeof(float) * 3);
         out->radius = s.radius;
         out->height = s.height;
@@ -5891,39 +5879,14 @@ extern "C"
             Parsed parsed;
             if (!parsed.Parse(phy, len, "placeable collision"))
                 return -1;
-            const auto shapes = core::collision::ShapesOf(*parsed.file);
-            // A shape's pose is in the frame of the model node it hangs under (the .phy's nearest mshh or node above
-            // it): a door's leaf node DoorLow is moved by its own translation in the .mmh, and the shape sits in that
-            // frame. INFERRED (#169): read from the data, not the exe's actor creation (0x00820470): the model's
-            // bounding box is the shapes' extent only with the node's pose applied (PLC_LrgWdDrR_01_0: x -0.58..2.19 =
-            // the shape at 1.386 +- 1.358 moved by DoorLow's -0.585), and the running game's cursor meets the Dust
-            // Town house door (PLC_DoorLgDwf_03_0, DoorLow at -1) across its origin where the file's own position
-            // puts the shape wholly to one side.
+            // Each shape in its .mmh node's frame, a capsule stood up, as the engine poses the actor (core ShapesOf with
+            // the model and LocalPoseOf; DAOLib dev/COLLISION.md section 2). Without the model, the file's own poses.
             Parsed model;
             std::optional<core::model::Hierarchy> hierarchy;
             if (mmh != nullptr && mmh_len > 0 && model.Parse(mmh, mmh_len, "model hierarchy"))
                 hierarchy = core::model::HierarchyOf(*model.file);
-            const auto frame = [&](const std::wstring &node) -> Pose {
-                Pose pose;
-                if (!hierarchy)
-                    return pose;
-                int at_node = -1;
-                for (std::size_t i = 0; i < hierarchy->nodes.size(); ++i)
-                    if (hierarchy->nodes[i].name == node)
-                    {
-                        at_node = static_cast<int>(i);
-                        break;
-                    }
-                std::vector<int> chain;
-                for (int n = at_node; n >= 0; n = hierarchy->nodes[static_cast<std::size_t>(n)].parent)
-                    chain.push_back(n);
-                for (auto it = chain.rbegin(); it != chain.rend(); ++it)
-                {
-                    const auto &n = hierarchy->nodes[static_cast<std::size_t>(*it)];
-                    pose = core::collision::Compose(pose, PoseOf(n.rotation, n.translation));
-                }
-                return pose;
-            };
+            const auto shapes = hierarchy ? core::collision::ShapesOf(*parsed.file, *hierarchy)
+                                          : core::collision::ShapesOf(*parsed.file);
             const auto placed = PoseOf({turn[0], turn[1], turn[2], turn[3]}, {at[0], at[1], at[2]});
             dl_collision::Prop prop;
             for (const auto &shape : shapes)
@@ -5931,8 +5894,7 @@ extern "C"
                 const auto local = ShapeTriangles(shape.kind, shape.dimensions, shape.radius, shape.height, nullptr);
                 if (local.empty())
                     continue;
-                const auto pose =
-                    core::collision::Compose(core::collision::Compose(placed, frame(shape.node)), ShapePose(shape));
+                const auto pose = core::collision::Compose(placed, core::collision::LocalPoseOf(shape));
                 prop.trees.Add(shape.mask, -1, 0, local, pose);
                 if (shape.kind != core::collision::Kind::Mesh)
                     prop.solids.push_back({shape.mask, shape.kind, shape.dimensions, shape.radius, shape.height, pose});
