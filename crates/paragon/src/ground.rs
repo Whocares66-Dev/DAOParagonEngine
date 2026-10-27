@@ -643,6 +643,19 @@ pub(crate) fn placeable_shapes(
         added.clear();
     }
     let hero_area = world.0.get(world.0.hero()).map(|h| h.area);
+    // A placeable destroyed takes its shapes with it (#296: the Alienage's gate, removed when dead; a bricked wall
+    // DestroyObject takes): its prop out of the scene once the object is gone. INFERRED (#169): the deleting destructor
+    // (0x007515B0) and the area's remove (0x00697060) are not read for the physics object's release; that a destroyed
+    // object blocks nothing is taken as given.
+    let gone: Vec<u32> = added.keys().copied().filter(|&id| world.0.get(id).is_none()).collect();
+    for id in gone {
+        if let Some((prop, ..)) = added.remove(&id)
+            && prop != u32::MAX
+            && let Ok(mut c) = ground.0.collision.write()
+        {
+            c.set_prop_enabled(prop, false);
+        }
+    }
     for id in world.0.ids() {
         let Some(o) = world.0.get(id) else { continue };
         if o.kind != paragon_script::ObjectType::Placeable || o.appearance <= 0 || Some(o.area) != hero_area {

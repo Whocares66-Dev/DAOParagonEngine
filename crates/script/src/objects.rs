@@ -365,14 +365,21 @@ impl Functions<'_> {
     /// for the host (which plays the controller's transition [old][new], then the idle [new][new],
     /// and swaps the walk-grid patch); a state that offers no action makes the placeable not
     /// interactive (SetObjectInteractive(0), 0x0069BA70: still drawn, no longer usable), as a dead
-    /// door is.
+    /// door is. A dead placeable (health below 1) whose type is removed when dead goes (#296):
+    /// [`remove_when_dead_due`].
     pub(crate) fn set_placeable_state(&mut self, o: u32, state: i32) {
         let row = self.placeable_row(o, Some(state));
+        let removed = remove_when_dead_due(self.world, self.data, o);
         let Some(p) = self.world.get_mut(o) else { return };
         let old = p.state.insert(PLACEABLE_STATE, state).unwrap_or(0);
         p.state.insert(PLACEABLE_STATE_BEFORE, old);
         if row.is_some_and(|r| r[0] == 0 && r[3] == 0) {
             p.state.insert("interactive", 0);
+        }
+        if let Some(at) = removed
+            && p.destroy_at.is_none()
+        {
+            p.destroy_at = Some(at);
         }
     }
 
@@ -1424,6 +1431,30 @@ impl Functions<'_> {
             _ => OBJECT_INVALID,
         }
     }
+}
+
+/// `placeable_types.RemoveWhenDead` (hash 0x1DEAA1EA, read by `CCPlaceable` 0x0074D1B0, ID 17872) for a placeable's
+/// appearance: such a type is destroyed once it is dead.
+pub(crate) fn removed_when_dead(data: Option<&dyn crate::game::Data>, appearance: i32) -> bool {
+    data.and_then(|d| d.m2da_int(93, "RemoveWhenDead", appearance, ""))
+        .unwrap_or(0)
+        != 0
+}
+
+/// When a placeable whose state is being set goes, if it does (#296; DAOLib dev/PLACEABLES.md, "A dead placeable is
+/// removed only by its type"): `SetPlaceableState` (`CCPlaceable::ForScript_SetPlaceableState` 0x0074F9D0) on a
+/// placeable with health (+0x66C) below 1 and a type removed when dead (0x0074D1B0) destroys it (slot +0x198,
+/// `CCObject::ForScript_DestroyObject` 0x00696A60): at once with its instant flag (0x0074FAB2), else through slot 52
+/// (0x0074D200, ID 17873), which fades it (0x00695C00(0)) and destroys it 3000 ms on. The script command passes no flag,
+/// so 3 s. INFERRED (#169): slot 52 is taken as running at the state's set; when the engine calls it (the transition's
+/// end) is not read.
+pub(crate) fn remove_when_dead_due(
+    world: &crate::world::World,
+    data: Option<&dyn crate::game::Data>,
+    o: u32,
+) -> Option<f64> {
+    let p = world.get(o).filter(|p| p.kind == ObjectType::Placeable)?;
+    (crate::properties::health_of(world, o) < 1 && removed_when_dead(data, p.appearance)).then_some(world.now + 3.0)
 }
 
 #[cfg(test)]
@@ -2558,6 +2589,48 @@ mod tests {
                 _ => [0; 7],
             })
         }
+    }
+
+    /// Appearance 404 ("Gate, Large, Closed, Destructible") is removed when dead, 1 is not.
+    struct Gate;
+
+    impl crate::game::Data for Gate {
+        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
+            (table == 93 && column == "RemoveWhenDead").then_some(i32::from(row == 404))
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+    }
+
+    /// #296: the Alienage's gate, bashed to death by the ogre, goes 3 s after its dead state is set
+    /// (0x0074F9D0, slot 52 0x0074D200), and its blocker with it; a living one, or a type kept when dead, stays.
+    #[test]
+    fn a_dead_placeable_of_a_type_removed_when_dead_goes() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), [0.0; 3]);
+        let gate = world.add(ObjectType::Placeable, "gate", "cli600ip_closed_gate", area, [0.0; 3]);
+        let kept = world.add(ObjectType::Placeable, "door", "genip_door", area, [0.0; 3]);
+        world.get_mut(gate).unwrap().appearance = 404;
+        world.get_mut(kept).unwrap().appearance = 1;
+        world.now = 10.0;
+        let set = |world: &mut World, o: u32, state: i32| {
+            let mut f = Functions::new(world);
+            f.data = Some(&Gate);
+            f.set_placeable_state(o, state);
+        };
+        world.get_mut(gate).unwrap().state.insert("health", 150);
+        set(&mut world, gate, 1);
+        assert_eq!(world.get(gate).unwrap().destroy_at, None, "alive");
+        world.get_mut(gate).unwrap().state.insert("health", 0);
+        world.get_mut(kept).unwrap().state.insert("health", 0);
+        set(&mut world, gate, 1);
+        set(&mut world, kept, 1);
+        assert_eq!(world.get(gate).unwrap().destroy_at, Some(13.0));
+        assert_eq!(world.get(kept).unwrap().destroy_at, None, "a type kept when dead");
     }
 
     #[test]

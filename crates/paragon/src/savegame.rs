@@ -425,6 +425,9 @@ pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
         o.state.insert("plot_giver", p.plot_giver.into());
         o.state.insert("team", p.team);
         o.state.insert("interactive", p.useable.into());
+        // Its health (+0x66C, as SetPlaceableHealth and damage leave it; the save's CurrentHealth): a gate bashed down
+        // stays down after a load, not its template's again (#296).
+        o.state.insert("health", p.health as i32);
         // A body bag's corpse (+0x664, LootableObjectId): the link a take and the decay step follow.
         if let Some(creature) = p.lootable_object.filter(|_| p.body_bag) {
             o.state.insert("body_bag_of", creature as i32);
