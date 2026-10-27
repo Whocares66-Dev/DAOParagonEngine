@@ -598,6 +598,33 @@ fn a_maps_route_round_trips() {
     assert_eq!(again.campaign.world_map_maps[1..], before[1..]);
 }
 
+/// The world map's secondary map (16782, #295) reads from the save, is written back as it was, and a changed one comes back
+/// (Lyna/Slot_71, in Denerim: primary "denerim", secondary "wide_open_world").
+#[test]
+fn the_world_maps_secondary_map_round_trips() {
+    let Some(path) = the_save() else {
+        return;
+    };
+    let original = std::fs::read(&path).expect("read");
+    let mut save = Save::parse(&original).expect("save");
+    eprintln!(
+        "world map: primary {:?}, secondary {:?}",
+        save.campaign.world_map, save.campaign.world_map_secondary
+    );
+    let same = Save::parse(&save.write_original(&original).expect("written").bytes).expect("reads");
+    assert_eq!(same.campaign.world_map_secondary, save.campaign.world_map_secondary);
+    save.campaign.world_map_secondary = "wm_test".into();
+    let again = Save::parse(&save.write_original(&original).expect("written").bytes).expect("reads");
+    assert_eq!(again.campaign.world_map_secondary, "wm_test");
+    // Paragon's JSON keeps it, and an older JSON without it reads as none.
+    let json = serde_json::to_value(&save.campaign).unwrap();
+    assert_eq!(json["world_map_secondary"], "wm_test");
+    let mut old = json;
+    old.as_object_mut().unwrap().remove("world_map_secondary");
+    let back: daolib_sys::save::SavedCampaign = serde_json::from_value(old).unwrap();
+    assert_eq!(back.world_map_secondary, "");
+}
+
 /// The flag in Paragon's own JSON: kept as a list, and a save of the older JSON, with none, reads as `None`.
 #[test]
 fn a_pins_activated_flag_is_kept_in_json() {

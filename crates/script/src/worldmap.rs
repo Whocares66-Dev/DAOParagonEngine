@@ -408,10 +408,14 @@ impl World {
 
     /// Sets the statuses a save kept, by map tag and pin tag, and each pin's "activated once" flag (field 16792, the pin's +0x1B8,
     /// set at load by 0x007F7090) from `activated`, the pins that have it. With `None` (a save of Paragon's older JSON, which kept
-    /// no flag) a pin that was not "not active" is taken as having been active, so it does not flash again.
+    /// no flag) a pin that was not "not active" is taken as having been active, so it does not flash again. `secondary` is the
+    /// map the toggle swaps to (`SavegameWorldmapSecondaryMap` 16782, which the load reads into `WorldMap` +0x78, 0x00701250;
+    /// DAOLib dev/SAVES.md), none for "" or a tag of no map. It is set after the primary's refresh, without a refresh of its
+    /// own (INFERRED, #169: the load's write of +0x78 is not read to run `SetWorldMapSecondary`'s 0x00700A90).
     pub fn restore_world_map(
         &mut self,
         primary: &str,
+        secondary: &str,
         gui_status: i32,
         pins: &[(String, String, i32)],
         activated: Option<&[(String, String)]>,
@@ -433,6 +437,8 @@ impl World {
             wm.primary = map;
             self.refresh_player_pins();
         }
+        let wm = &mut self.interface.world_map;
+        wm.secondary = wm.map_tagged(secondary).unwrap_or(OBJECT_INVALID);
     }
 
     /// Each map's player pin and route as a save kept them (`MapObject`'s loader 0x007C7DD0, read here in the GOG exe), by map
@@ -1245,14 +1251,14 @@ mod tests {
             ("wm_wow".to_owned(), "wml_wow_lothering".to_owned(), LOCATION_ACTIVE),
         ];
         let flagged = [("wm_wow".to_owned(), "wml_wow_camp".to_owned())];
-        w.restore_world_map("wm_wow", 2, &pins, Some(&flagged));
+        w.restore_world_map("wm_wow", "", 2, &pins, Some(&flagged));
         assert!(w.interface.world_map.pins[&camp].activated);
         assert!(
             !w.interface.world_map.pins[&lothering].activated,
             "active, but never flagged"
         );
         // An older save has no flag: the state stands for it.
-        w.restore_world_map("wm_wow", 2, &pins, None);
+        w.restore_world_map("wm_wow", "", 2, &pins, None);
         assert!(w.interface.world_map.pins[&lothering].activated);
     }
 
@@ -1310,5 +1316,29 @@ mod tests {
         w.interface.world_map.primary = OBJECT_INVALID;
         assert!(!w.world_map_swap_maps(), "no primary");
         assert_eq!(w.interface.world_map.secondary, map);
+    }
+
+    /// A save's secondary map comes back (16782 into +0x78, #295): Denerim's city map with the wide map behind it, so the
+    /// toggle swaps to it; "" or a tag of no map leaves none.
+    #[test]
+    fn a_saves_secondary_map_comes_back() {
+        let (mut w, map, ..) = world();
+        let other = w.add(ObjectType::Map, "wm_und", "wm_und", w.module(), [0.0; 3]);
+        w.interface.world_map.maps.insert(
+            other,
+            Map {
+                tag: "wm_und".into(),
+                ..Map::default()
+            },
+        );
+        w.restore_world_map("wm_und", "wm_wow", 2, &[], None);
+        assert_eq!(
+            (w.interface.world_map.primary, w.interface.world_map.secondary),
+            (other, map)
+        );
+        assert!(w.world_map_swap_maps(), "the toggle has its other map");
+        w.restore_world_map("wm_und", "", 2, &[], None);
+        assert_eq!(w.interface.world_map.secondary, OBJECT_INVALID);
+        assert!(!w.world_map_swap_maps());
     }
 }

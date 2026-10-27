@@ -586,6 +586,10 @@ pub fn capture(
             let wm = &world.interface.world_map;
             wm.maps.get(&wm.primary).map(|m| m.tag.clone()).unwrap_or_default()
         },
+        world_map_secondary: {
+            let wm = &world.interface.world_map;
+            wm.maps.get(&wm.secondary).map(|m| m.tag.clone()).unwrap_or_default()
+        },
         world_map_gui: world.interface.world_map.gui_status,
         plot_destinations: world.interface.plot_destinations.clone(),
         journal_marked: world.journal.marked.clone(),

@@ -7176,6 +7176,7 @@ dl_sv_campaign CampaignView(Arena &a, const sv::Campaign &c)
     o.plot_actions_enabled = c.plotActions.enabled != 0;
     o.plot_actions_set = c.plotActions.currentSet;
     o.world_map = a.Str(c.worldMap.primaryMap);
+    o.world_map_secondary = a.Str(c.worldMap.secondaryMap);
     o.world_map_gui = static_cast<int32_t>(c.worldMap.guiStatus);
     std::vector<dl_sv_pin> pins;
     for (const auto &m : c.worldMap.maps)

@@ -1007,6 +1007,8 @@ void PutCampaign(sv::Campaign &c, const dl_sv_campaign &v)
     c.plotActions.enabled = v.plot_actions_enabled;
     if (v.world_map && *v.world_map)
         c.worldMap.primaryMap = Wide(v.world_map);
+    if (v.world_map_secondary)
+        c.worldMap.secondaryMap = Wide(v.world_map_secondary);
     c.worldMap.guiStatus = static_cast<uint32_t>(v.world_map_gui);
     for (const auto &p : Span(v.pins, v.pin_count))
     {

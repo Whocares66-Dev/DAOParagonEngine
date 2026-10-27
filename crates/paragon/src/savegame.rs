@@ -575,6 +575,7 @@ pub fn world_from_save(game: &std::path::Path, install: &daolib_sys::Index, save
     world.restore_world_map_routes(&routes);
     world.restore_world_map(
         &save.campaign.world_map,
+        &save.campaign.world_map_secondary,
         save.campaign.world_map_gui,
         &save.campaign.world_map_pins,
         save.campaign.world_map_activated.as_deref(),

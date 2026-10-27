@@ -547,6 +547,7 @@ fn campaign(a: &mut Arena, c: &super::SavedCampaign) -> sys::dl_sv_campaign {
     o.plot_actions_enabled = u8::from(c.plot_actions_enabled);
     o.plot_actions_set = c.plot_actions_set.unwrap_or(0);
     o.world_map = a.s(&c.world_map);
+    o.world_map_secondary = a.s(&c.world_map_secondary);
     o.world_map_gui = c.world_map_gui;
     let list = c
         .world_map_pins

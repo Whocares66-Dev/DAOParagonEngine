@@ -1628,6 +1628,7 @@ extern "C"
         uint32_t pin_count;
         const dl_sv_wm_map *maps; // each map's player pin and route (MapObject's saver 0x007C61B0, loader 0x007C7DD0)
         uint32_t map_count;
+        const char *world_map_secondary; // the secondary map (SavegameWorldmapSecondaryMap 16782), "" for none
     } dl_sv_campaign;
 
     typedef struct dl_sv_plot

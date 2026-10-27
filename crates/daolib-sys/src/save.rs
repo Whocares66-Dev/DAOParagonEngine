@@ -476,6 +476,7 @@ mod sys {
         pub pin_count: u32,
         pub maps: *const dl_sv_wm_map,
         pub map_count: u32,
+        pub world_map_secondary: *const c_char,
     }
 
     #[repr(C)]
@@ -1191,6 +1192,10 @@ pub struct SavedCampaign {
     pub plot_actions_set: Option<i32>,
     /// The world map's primary map, and where the party is on it.
     pub world_map: String,
+    /// The world map's secondary map (`SavegameWorldmapSecondaryMap` 16782, read into `WorldMap` +0x78 by 0x00701250): the
+    /// one the map's toggle swaps to, "" for none (and in a Paragon save from before it was kept).
+    #[serde(default)]
+    pub world_map_secondary: String,
     /// The world map's GUI status (0 no use, 1 read only, 2 use) and each pin's state by map tag and pin tag (the map
     /// pins: 1 not active, 2 active, 3 greyed out, 4 unlockable, 5 completed, 6 destroyed).
     #[serde(default)]
@@ -1623,6 +1628,7 @@ fn campaign(c: &sys::dl_sv_campaign) -> SavedCampaign {
         plot_actions_enabled: c.plot_actions_enabled != 0,
         plot_actions_set: Some(c.plot_actions_set),
         world_map: cs(c.world_map),
+        world_map_secondary: cs(c.world_map_secondary),
         world_map_gui: c.world_map_gui,
         world_map_pins: list(c.pins, c.pin_count)
             .iter()
