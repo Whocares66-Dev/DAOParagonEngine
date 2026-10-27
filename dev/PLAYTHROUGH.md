@@ -395,3 +395,15 @@ Blockers, both closed: #284 (Genitivi's doorway: passes on e1799e6, a use from t
 | The Battle of Denerim | not reached in this run | |
 
 Blockers: no way from Denerim to the world map by clicks after the Landsmeet (interface, to read); the party picker's Accept by the remote's input (#293); in combat, an attack order ending after one blow and the party's AI choosing targets away from the boss (paragon-agent-2). No click-walk stalled after #291. Saves: the run's ls_landsmeet_won, ls_riordan_council_done.
+
+### The Battle of Denerim (from the Landsmeet run's ls_riordan_council_done; master fd55a2d, 2026-10-27)
+
+| Stretch | Played | Shortcut |
+|---|---|---|
+| The night before: Riordan's talk with the hero and Alistair, Morrigan's offer (accepted), Alistair talked round, the ritual's cutscene | yes | `use` on the stairs up, `command` moves as the route-walker |
+| The march: Denerim's City Gates, the fight there, Riordan's plan, the party picker (Alistair, Morrigan, Wynne; Accept by a click) | yes | `immortal`; `talk` to Riordan after the fight |
+| The city map to the Elven Alienage, the elder's warning | yes (the pin by a click) | `use` of the gates' map exit |
+| The alienage's fight, its general | stops: after the later waves arrive, nobody's command acts and the darkspawn stand (#296) | `immortal`, attack orders re-issued |
+| The market district, the palace district, Fort Drakon, the archdemon, the epilogue | not reached in this run | |
+
+Blockers: #296 (the alienage waves' fight goes still; combat, paragon-agent-2). The immortal flag set before the party picker did not hold after it (likely a script's SetImmortal, vanilla). Saves: fb_city_gates, fb_party_chosen, fb_alienage, fb_alienage_stalled2.
