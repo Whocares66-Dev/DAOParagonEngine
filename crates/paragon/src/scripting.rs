@@ -1112,9 +1112,6 @@ struct Pose {
     ending: Option<f32>,
     /// The row's clip as its ability impacts are raised from it (`PoseClip`).
     clip: PoseClip,
-    /// A sync effect's or a knockdown's slide to its place by its partner (`paragon_script::sync::placement`): from, to,
-    /// when it began and its seconds.
-    slide: Option<(Vec2, Vec2, f32, f32)>,
 }
 
 /// The clip a pose plays, for its ability impacts: its animation events 7 (`ANIMATION_EVENT_ABILITY_IMPACT`), each its
@@ -1307,22 +1304,6 @@ fn effect_poses(
     let mut bodied = std::collections::HashSet::new();
     for (object, mut performer, mut player, mut transitions, mut walker, graph, rest, tree, mut at) in &mut creatures {
         bodied.insert(object.0);
-        // A placed pose's slide to its place (0x007A5A30's record, over the row's Percentage seconds, else 0.25 s).
-        if let Some(p) = performer.pose.as_mut()
-            && let Some((from, to, began, seconds)) = p.slide
-        {
-            let t = if seconds > 0.0 {
-                ((now - began) / seconds).clamp(0.0, 1.0)
-            } else {
-                1.0
-            };
-            let here = from.lerp(to, t);
-            at.translation.x = here.x;
-            at.translation.y = here.y;
-            if t >= 1.0 {
-                p.slide = None;
-            }
-        }
         // The update's own 32 for a standing effect, and a 32 in front begun (`start_execute_effect`).
         if start_execute_effect(&mut world.0, object.0, &data) {
             trace_lines.push(format!("{now:.2} s: object {} begins command 32", object.0));
@@ -1384,7 +1365,6 @@ fn effect_poses(
                         step_end: (!repeat).then_some(now + length),
                         ending: None,
                         clip: PoseClip::new(&install.0, tree, next, length, repeat, now),
-                        slide: None,
                     });
                 } else if let Some(p) = performer.pose.as_mut() {
                     p.step_end = None;
@@ -1448,7 +1428,6 @@ fn effect_poses(
                         step_end: None,
                         ending: None,
                         clip: PoseClip::default(),
-                        slide: None,
                     });
                 } else if let Some((node, length)) = load_row(
                     &install.0,
@@ -1466,9 +1445,14 @@ fn effect_poses(
                         play.repeat();
                     }
                     // A one-shot's holder is placed by its partner as the clip begins (sub-action 51's 0x007A7290, its
-                    // effect's int 3 and flag 0 both 0; DAOLib dev/ANIMATION.md, "Sync abilities"): a sync effect's
-                    // holder beside its partner by the ability's row, a knockdown's victim turned to its knocker and
-                    // moved by its knockback distance.
+                    // effect's int 3 and flag 0 both 0; DAOLib dev/ANIMATION.md, "Sync abilities"): turned to its partner
+                    // (0x00695750 → MovementController::SetDesiredFacing 0x00A638B0). Its place is only stored: 0x00695720
+                    // writes the root-motion object's target (AnimBase+0x80, +0x50) and warp flag (+0x68), which its
+                    // update 0x00A65ED0 (from CCCreature 0x006A3150) uses only for a clip holding a gob track (field
+                    // 4008, 0x00A38F20) or with byte +0x6A set (death, a swing's lunge). No knockdown or deathblow clip has
+                    // one (#298, %TEMP%\pa2-root-motion-master.md), so the holder is not moved: sliding it carried
+                    // victims through walls and below floors. INFERRED (#169): another sync victim's clip with field
+                    // 4008 is not looked for; none is moved.
                     let placed = if repeat {
                         None
                     } else {
@@ -1482,17 +1466,12 @@ fn effect_poses(
                         walker.facing = facing.to_radians();
                         at.rotation = Quat::from_rotation_z(walker.facing);
                     }
-                    let slide = placed.and_then(|p| {
-                        let to = p.position?;
-                        Some((at.translation.truncate(), Vec2::new(to[0], to[1]), now, p.seconds))
-                    });
                     performer.pose = Some(Pose {
                         kind,
                         row: animation,
                         step_end: (!repeat).then_some(now + length),
                         ending: None,
                         clip: PoseClip::new(&install.0, tree, animation, length, repeat, now),
-                        slide,
                     });
                     debug!(
                         "{now:.2} s: object {} shows effect {kind}: row {animation} ({length:.2} s)",
@@ -1541,7 +1520,6 @@ fn effect_poses(
                         step_end: None,
                         ending: Some(now + length),
                         clip: PoseClip::new(&install.0, tree, end, length, false, now),
-                        slide: None,
                     });
                     debug!("{now:.2} s: object {} gets up: row {end} ({length:.2} s)", object.0);
                 } else {
