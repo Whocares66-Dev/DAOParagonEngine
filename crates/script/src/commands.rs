@@ -710,9 +710,12 @@ impl World {
 
     /// A command ended (the exe's shared end, 0x00746900, which every end handler chains to):
     /// kept as the object's previous command (`GetPreviousCommand`), whether it completed, failed
-    /// or was cleared (commands.md); then COMMAND_COMPLETE: int 0 the command's type, 1 the
-    /// status, 2 the ability for a use-ability command (`0x00743DD0`, DAOLib dev/ABILITIES.md),
-    /// else 0.
+    /// or was cleared (commands.md); then COMMAND_COMPLETE (`Commands::SendCommandComplete`
+    /// 0x00743DD0, DAOLib dev/COMBAT.md and dev/ABILITIES.md): object 0 the object itself, object 1
+    /// the command's own object 0 (none for a command without objects), int 0 the command's type,
+    /// 1 the status, 2 the ability for a use-ability command, else 0. Object 1 is what `rules_core`
+    /// hands the AI as the last target of an attack or an ability (`GetEventObject(ev, 1)`), so the
+    /// controlled creature's partial AI attacks it again after each swing (#294).
     pub(crate) fn command_completed(&mut self, object: u32, done: &CommandData, status: i32) {
         // The end handlers of the commands' table (0x00747480), run by every end, a clear's too (`Commands::End` from
         // ClearCurrentCommand 0x0073C730): UseAbility's (0x00746BA0, store 0x00746D32) clears a party member's target out
@@ -738,7 +741,12 @@ impl World {
             0
         };
         event.ints = vec![done.kind, status, third];
-        event.objects = vec![OBJECT_INVALID; 3];
+        // SetObject(0, the owner) and SetObject(1, the command's object 0 when it has any, else -1).
+        event.objects = vec![
+            object,
+            done.objects.first().copied().unwrap_or(OBJECT_INVALID),
+            OBJECT_INVALID,
+        ];
         if status == PATH_ACTION_REQUIRED {
             event.objects[2] = self.path_blockers.get(&object).copied().unwrap_or(OBJECT_INVALID);
         }
@@ -1790,6 +1798,47 @@ mod tests {
         w.advance_step();
         assert_eq!(completions(&mut w), [(WAIT, SUCCESSFUL)]);
         assert_eq!(w.start_next(c).map(|c| c.floats.clone()), Some(vec![2.0]));
+    }
+
+    /// COMMAND_COMPLETE names the owner as object 0 and the command's own object 0 as object 1, -1 for a command without
+    /// objects (`Commands::SendCommandComplete` 0x00743DD0). Object 1 is the last target `rules_core` hands the AI after
+    /// an attack, from which the controlled creature's partial AI attacks again (#294).
+    #[test]
+    fn command_complete_names_the_owner_and_the_target() {
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let area = w.get(c).unwrap().area;
+        let t = w.add(ObjectType::Creature, "t", "t", area, [1.0, 0.0, 0.0]);
+        w.add_command(
+            c,
+            CommandData {
+                kind: ATTACK,
+                ints: vec![0],
+                objects: vec![t],
+                ..CommandData::default()
+            },
+        );
+        let wait = call(&mut w, c, 578, &[F(1.0)]).remove(0);
+        add(&mut w, c, &wait);
+        let _ = w.take_due_for_test();
+        let mut objects = Vec::new();
+        for _ in 0..2 {
+            assert!(w.start_next(c).is_some());
+            w.complete(c, SUCCESSFUL);
+            w.advance_step();
+            objects.extend(
+                std::iter::from_fn(|| w.next_due())
+                    .filter(|q| q.event.kind == COMMAND_COMPLETE)
+                    .map(|q| (q.event.ints[0], q.event.objects.clone())),
+            );
+        }
+        assert_eq!(
+            objects,
+            [
+                (ATTACK, vec![c, t, OBJECT_INVALID]),
+                (WAIT, vec![c, OBJECT_INVALID, OBJECT_INVALID])
+            ]
+        );
     }
 
     /// A clear between the finishing step and the next ends the finished command as cleared (-2), not with success; a
