@@ -64,6 +64,16 @@ So the hero's swings go on only while all of these hold: the hero's combat state
 
 Not by watching it: by its sequence. One fight from one save in both games (paragon-agent-2, step 2): Lyna/Slot_10's basement, a few hostiles, the hero given one attack by a real click, the followers on their own. For each creature the events it receives (type, ints, objects) and the commands it begins and ends (type, status, target) are logged in order in Paragon (`paragon/trace`) and in the game (Eluvian's event bus, or the probe where the bus lacks an event). The first place the two sequences part is the fault; it is fixed at its contract in the table above, and the fudges the runs used (immortal parties aside, the re-issued attacks, the reserve's commands at the gates) are dropped once the sequence matches.
 
+## What the differential has shown (paragon-agent-2, 2026-10-27, master d1e2b20)
+
+One fight staged alike in both games (Lyna/Slot_10, Arl Eamon's estate, the hero alone against three `hurlock_mace_shield`; Eluvian's `command.started/ended` against `paragon/trace`):
+
+- **The loop's shape matches**: one swing per Attack, renewed on COMMAND_COMPLETE at the same target every 1.1–1.5 s, for the hero and the hurlocks; hit reactions (ExecuteEffect) and resume; the hurlocks' abilities mixed in; endless Waits after the hero's death in both. Paragon renews one frame late (0.08 s; vanilla the same frame).
+- **An order given before combat begins is lost**: the combat start's weapon draw (command 39) replaced it, and the hero's first swing came from the ATTACKED handler. To rerun with vanilla's timing before it is called a fault.
+- **Damage**: Paragon's hero died in about 10 s, vanilla's in about 20 s at the same swing rate: rules' numbers (damage or defence), not the loop.
+- **Targets**: vanilla's hurlocks went for Shale first and Shale engaged at once; Paragon's took the hero and Shale took 7 s to reach and swing.
+- **The controlled hero runs Wait (13) commands in Paragon**, and while one is current an ATTACKED is ignored, so the next target is not taken (vanilla takes it 0.19 s after a kill, from a live enemy's ATTACK_IMPACT, `rules_core.nss`:619–690 with `Partial(oAttacker)`). Partial never queues a Wait for the controlled creature, and the round's do-nothing goes to the not-controlled only: a Wait on the controlled hero suggests `IsControlled` answering false for it at that moment (the contract's row above), or a Wait queued outside the AI. To trace: who queues each of the hero's Waits.
+
 ## Open
 
 - Which clears raise COMMAND_COMPLETE, and their statuses (the remote's `paragon/command` with `clear`, `WR_ClearAllCommands`, a transition's hard clear).
