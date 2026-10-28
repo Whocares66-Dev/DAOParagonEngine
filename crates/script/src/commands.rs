@@ -650,6 +650,22 @@ impl World {
         }
     }
 
+    /// `ClearAllCommands(1, 0)`, the hard clear, as the engine runs it on a creature taken out of its area
+    /// (`CCCreature::RemoveFromArea` 0x006B6E60, slot 0xFC): the queued commands not static freed, the command under way
+    /// ended as cleared (COMMAND_COMPLETE with -2) unless static (`Functions::clear`'s hard case). Whether there was
+    /// anything to clear.
+    pub fn clear_all_commands_hard(&mut self, object: u32) -> bool {
+        let Some(o) = self.get_mut(object) else { return false };
+        let queued = o.commands.len();
+        o.commands.retain(|c| c.is_static);
+        let current = o.current.take_if(|c| !c.is_static);
+        let had = o.commands.len() < queued || current.is_some();
+        if let Some(c) = current {
+            self.command_ended(object, &c, CLEARED, false);
+        }
+        had
+    }
+
     /// A command taken off as under way ended: `command_completed`, then a pending deactivation
     /// carried out. Lib-agent-2's reading of the move's end (0x00746D60; MoveToMultiLocations' end
     /// 0x00746DC0 chains to it): the byte +0x421 is read first, whatever the result (arrival, a

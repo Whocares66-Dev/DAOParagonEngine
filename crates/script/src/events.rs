@@ -216,10 +216,30 @@ pub fn controlled_exits_area(
     scripts: &mut dyn Scripts,
     data: Option<&dyn crate::game::Data>,
 ) -> Dispatched {
-    if !queue_controlled_exit(world) {
+    let cleared = party_leaves_area(world);
+    if !queue_controlled_exit(world) && !cleared {
         return Dispatched::default();
     }
     dispatch(world, scripts, data)
+}
+
+/// Each creature of the party taken out of its area (slot 0xFC, `CCCreature::RemoveFromArea` 0x006B6E60, on both paths
+/// above): for one in an area (its slot 0xA0), `ForScript_ClearAllCommands(1, 0)` before the area's remove, so a
+/// transition's use, or any order under way, ends with the area left (#299: the use of the fort's stairs stood as the
+/// hero's command on the floor above). Whether anything was cleared.
+fn party_leaves_area(world: &mut World) -> bool {
+    let mut cleared = false;
+    for o in crate::party::members(world) {
+        let in_area = world.get(o).is_some_and(|c| {
+            world
+                .get(c.area)
+                .is_some_and(|a| a.kind == crate::world::ObjectType::Area)
+        });
+        if in_area {
+            cleared |= world.clear_all_commands_hard(o);
+        }
+    }
+    cleared
 }
 
 /// `controlled_exits_area`'s EXIT queued, due now: false where nobody is controlled (0x0069D2E0 null) or the controlled
@@ -390,6 +410,36 @@ mod tests {
         // A hero in no area, as a new game's before its first transition, tells none.
         world.get_mut(hero).unwrap().area = crate::value::OBJECT_INVALID;
         assert!(controlled_exits_area(&mut world, &mut table(), None).ran.is_empty());
+    }
+
+    /// #299: a party creature taken out of its area has its commands cleared hard (0x006B6E60's ClearAllCommands(1, 0)):
+    /// the use of a transition under way ends, the queue goes, a static command stays.
+    #[test]
+    fn the_party_leaving_an_area_drops_its_orders() {
+        use crate::commands::{CommandData, USE_OBJECT, WAIT};
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", 0, [0.0; 3]);
+        let hero = world.hero();
+        world.get_mut(hero).unwrap().area = area;
+        let o = world.get_mut(hero).unwrap();
+        o.current = Some(CommandData {
+            kind: USE_OBJECT,
+            ..CommandData::default()
+        });
+        o.commands.push_back(CommandData {
+            kind: WAIT,
+            ..CommandData::default()
+        });
+        o.commands.push_back(CommandData {
+            kind: WAIT,
+            is_static: true,
+            ..CommandData::default()
+        });
+        controlled_exits_area(&mut world, &mut table(), None);
+        let o = world.get(hero).unwrap();
+        assert!(o.current.is_none(), "the use under way ended");
+        assert_eq!(o.commands.len(), 1);
+        assert!(o.commands[0].is_static, "a static command stays");
     }
 
     /// The EXIT's creator is the controlled creature (`[[app+0xD0]+0x5C]`, 0x0069D2E0 at 0x0068B0F7), not the hero: with a
