@@ -405,7 +405,10 @@ Blockers: no way from Denerim to the world map by clicks after the Landsmeet (in
 | The city map to the Elven Alienage, the elder's warning | yes (the pin by a click) | `use` of the gates' map exit |
 | The alienage's fight, its general | yes on 58e4da0 (#296: the bashed gate now goes, its collision with it); the alienage's own exit stopped the hero short, the city map's pin by N worked | `immortal`, attack orders re-issued |
 | The market district, its general and ogres | yes | as above |
-| The City Gates' defence (the reserve: Sten, Oghren, Leliana, the dog) | stops: no darkspawn until the officer's talk was opened; then twelve stand by the exit blocker, the reserve does not engage, and the hero is in the area too (paragon-agent-2) | `talk` to the officer |
-| The palace district, Fort Drakon, the archdemon, the epilogue | not reached in this run | |
+| The City Gates' defence (the reserve: Sten, Oghren, Leliana, the dog) | yes on 8a856f0 (#297: a line's PLAYER is the leader, so the officer's talk no longer wakes the hero); the reserve is stationary by the area's script and was sent at the darkspawn; the messenger's report | `talk` to the officer and the messenger; reserve attacks by `command` |
+| The palace district: Riordan's death, ~65 darkspawn | yes | `immortal`, attack orders; a long route refused where one existed, and an emissary inside a wall nobody could reach (#298) |
+| Fort Drakon: the exterior, the main floor | yes | `setposition` of a hero sunk below the floor among body bags (#298) |
+| Fort Drakon's second floor | stops: the hero keeps a USE_OBJECT command from the stairs that never ends and refuses every move, through a save and load (paragon-agent-2) | |
+| The roof, the archdemon, the epilogue | not reached in this run | |
 
-Blockers: the gates' defence (above). The immortal flag set before the party picker did not hold after it (likely a script's SetImmortal, vanilla). Saves: fb_city_gates, fb_party_chosen, fb_alienage, fb_alienage_won, fb_market_won, fb_gates_defend_stalled.
+Blockers: the second floor's stuck use command; #298 (moves that put creatures in walls or under the floor). Saves: fb_market_won, fb_gates_defended, fb_palace, fb_fort_exterior_won, fb_fort_main_cleared, fb_fort_second.
