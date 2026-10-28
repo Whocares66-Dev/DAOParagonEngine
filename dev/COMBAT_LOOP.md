@@ -48,6 +48,18 @@ Each line is something the loop above relies on. A fault anywhere in this list b
 | `ATTACKED` to the target at each impact, and its perception both ways | `rules_core.nss`:556, 619– | | a struck creature that never fights back |
 | The threat table and `AI_Threat_GetThreatTarget` | `ai_threat_h.nss`, threatsystem.md | | the target the AI picks |
 
+## The controlled creature's continuation, read
+
+`AI_DetermineCombatRound_Partial` (`ai_main_h_2.nss`:959–), the round of the controlled creature and of any follower with its party AI off:
+
+- nothing unless **its own combat state is set** (`GetCombatState(OBJECT_SELF)`);
+- the target is **`GetAttackTarget(OBJECT_SELF)`** (the engine's selected attack target, the combat data's +4 that an attack's start writes, 0x00742FD0 / 0x00655000; `combat.rs`), and only if that is not a valid hostile, `oLastTarget` (COMMAND_COMPLETE's object 1);
+- a valid hostile **within melee range with a melee weapon**: `CommandAttack(target)`; with a ranged weapon, within its range, after an attack or an ability: `CommandAttack(target)` (unless the follower's behaviour forbids attacking back);
+- otherwise the controlled creature gets **nothing** (the player's next order is awaited); another follower gets the do-nothing wait;
+- a hostile target lets the party attack (`AI_SetPartyAllowedToAttack(TRUE)`).
+
+So the hero's swings go on only while all of these hold: the hero's combat state is set, its attack target (or the completed attack's object 1) is a live hostile, and it is still in melee range. A target that steps out of reach ends the chain in vanilla too; the player clicks again.
+
 ## How a fight is checked
 
 Not by watching it: by its sequence. One fight from one save in both games (paragon-agent-2, step 2): Lyna/Slot_10's basement, a few hostiles, the hero given one attack by a real click, the followers on their own. For each creature the events it receives (type, ints, objects) and the commands it begins and ends (type, status, target) are logged in order in Paragon (`paragon/trace`) and in the game (Eluvian's event bus, or the probe where the bus lacks an event). The first place the two sequences part is the fault; it is fixed at its contract in the table above, and the fudges the runs used (immortal parties aside, the re-issued attacks, the reserve's commands at the gates) are dropped once the sequence matches.
@@ -55,6 +67,5 @@ Not by watching it: by its sequence. One fight from one save in both games (para
 ## Open
 
 - Which clears raise COMMAND_COMPLETE, and their statuses (the remote's `paragon/command` with `clear`, `WR_ClearAllCommands`, a transition's hard clear).
-- `AI_DetermineCombatRound_Partial` in full: what it continues after an attack, an ability, a move.
 - What the engine does between COMMAND_COMPLETE and the next round when the script queues nothing (the do-nothing wait's length and its own COMMAND_COMPLETE).
 - The game mode's switch to and from GM_COMBAT (#240), and PERCEPTION_DISAPPEAR by distance (#267).
