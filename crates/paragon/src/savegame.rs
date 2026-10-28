@@ -632,6 +632,9 @@ pub fn world_from_save(game: &std::path::Path, install: &daolib_sys::Index, save
         if h.follower_state != 0 {
             paragon_script::restore_follower_state(f.world, hero, h.follower_state);
         }
+        // Its active flag as saved, as any object's (`apply_creature`; the common object read 0x00698ED0, CCObject slot
+        // 34, reads `SavegameObjectActive` 16201 for every kind, the hero's CRP1 too: DAOLib dev/SAVES.md): a hero the
+        // area put out of play, the city gates' reserve standing in for it (#297), stays out after a load.
         apply_creature(f, hero, h);
         if let Some(o) = f.world.get_mut(hero) {
             o.script = if h.event_script.is_empty() {
@@ -639,7 +642,6 @@ pub fn world_from_save(game: &std::path::Path, install: &daolib_sys::Index, save
             } else {
                 h.event_script.clone()
             };
-            o.active = true;
             o.state.insert("humanoid", 1);
             o.state.insert("parts_built", 1);
         }
