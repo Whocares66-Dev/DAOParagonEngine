@@ -444,6 +444,35 @@ impl Functions<'_> {
     }
 }
 
+/// A creature whose properties a save has just restored (`restore_property`): its passives stand as the save left
+/// them, each ability's for no weapon condition, with nothing added to the modifiers. The engine's save
+/// (`0x0071BA40`, from `0x006B256D`) takes every passive off for the creature's condition and puts it on for 0xFF
+/// before it writes the properties, so the saved modifiers hold the unconditional passives and none of the
+/// conditional ones (Dual-Weapon Finesse's attack and defense +5, passive 5200; DAOLib dev/ABILITIES.md). Its
+/// restore (`0x006BE980`) adds the abilities through `0x0071EAC0` while creature +0xC58 is 1, which applies no
+/// passive (dev/COMBAT.md), and `0x0071EDC0`, the stats' read, does not write the stats' +0x1B8. Then the equipment
+/// loader's on-equip (`0x006C16E0`, run for each active-set item whatever +0xC58: its call to `0x0071B970` at
+/// `0x006C18A8` sits outside the +0xC58 test that guards the item's stats) works the condition out from the hands
+/// and puts the conditional passives on: `restore_item` does that through `weapons_changed` (#303). That +0x1B8 is
+/// still the stats' constructor's 0xFF (`0x0071E940`) when the saved equipment is added is inferred.
+pub fn restore_passives(f: &mut Functions<'_>, creature: u32) {
+    let Some(abilities) = f
+        .world
+        .get(creature)
+        .map(|o| o.abilities.iter().copied().collect::<Vec<_>>())
+    else {
+        return;
+    };
+    let given: std::collections::BTreeMap<i32, Vec<(i32, f32)>> = abilities
+        .into_iter()
+        .map(|a| (a, f.passive_of(a, NO_CONDITION)))
+        .collect();
+    if let Some(o) = f.world.get_mut(creature) {
+        o.creature.passives = given;
+        o.creature.passive_condition = Some(NO_CONDITION);
+    }
+}
+
 /// The weapon condition of no hands that count (`0x0071A0C0`'s 0xFF).
 const NO_CONDITION: i32 = 0xFF;
 
@@ -872,6 +901,46 @@ mod tests {
         // Gained while dual-wielding: on at once.
         run(&mut w, 253, vec![O(c), I(7000), I(0)]);
         assert_eq!(modifier(&w, 9), 5.0);
+    }
+
+    /// A save's modifiers hold the unconditional passives and not the conditional ones (the save `0x0071BA40`); the
+    /// restored equipment's on-equips put the conditional ones on for the hands (`0x006C16E0` → `0x0071B970`), and
+    /// nothing is applied twice (#303: the hero dual-wielding with Dual-Weapon Finesse, attack and defense +5 short).
+    #[test]
+    fn a_restored_creature_takes_its_conditional_passives_from_its_restored_weapons() {
+        use crate::items::{Holding, SavedItem, restore_item};
+        use crate::value::Value::{Int as I, Object as O};
+        let mut w = World::default();
+        let c = creature(&mut w);
+        let modifier = |w: &World, p| crate::combat::property(w.get(c).unwrap(), p, MODIFIER);
+        // Restored as the save has it: Finesse (7000, conditional) and GOLEM_PROPERTIES (90103: armour +10, defense
+        // −10, physical resistance +50, unconditional, so already inside the saved modifiers); attack's modifier 6
+        // from elsewhere.
+        if let Some(o) = w.get_mut(c) {
+            o.abilities.extend([7000, 90103]);
+        }
+        for (p, m) in [(9, 6.0), (10, -10.0), (11, 10.0), (33, 50.0)] {
+            restore_property(&mut w, c, p, 0.0, m, None);
+        }
+        let mut f = Functions::new(&mut w);
+        f.data = Some(&Passives);
+        restore_passives(&mut f, c);
+        for slot in [0, 1] {
+            let sword = SavedItem {
+                resref: "sword".into(),
+                stack: 1,
+                ..Default::default()
+            };
+            restore_item(&mut f, c, &sword, Holding::Slot { slot, set: 0 });
+        }
+        assert_eq!(w.get(c).unwrap().creature.passive_condition, Some(8));
+        assert_eq!(modifier(&w, 9), 11.0);
+        assert_eq!(modifier(&w, 11), 10.0);
+        assert_eq!(modifier(&w, 10), -10.0);
+        // An ability added afterwards gives its own passive only: the restored ones are not applied again.
+        run(&mut w, 253, vec![O(c), I(90200), I(0)]);
+        assert_eq!(modifier(&w, 11), 10.0);
+        assert_eq!(modifier(&w, 9), 11.0);
     }
 
     #[test]

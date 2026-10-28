@@ -377,6 +377,11 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
     for s in c.stats.iter().filter(|_| c.has_stats) {
         paragon_script::restore_property(f.world, id, s.property, s.base, s.modifier, s.current);
     }
+    // The saved modifiers hold the unconditional passives and not the conditional ones; the equipment's on-equips
+    // below put those on for the hands (`restore_passives`, #303).
+    if c.has_stats {
+        paragon_script::restore_passives(f, id);
+    }
     if c.effects
         .iter()
         .any(|e| e.duration_type == paragon_script::DURATION_DEATH)
@@ -1475,5 +1480,50 @@ mod tests {
         assert!(entered.creatures[0].commands.is_empty() && entered.creatures[0].current_command.is_none());
         assert_eq!(tree.area("tst100ar").expect("kept").creatures[0].commands.len(), 1);
         assert!(tree.area_for_entry("other").is_none());
+    }
+
+    /// #303: a dual-wielding hero restored from a save takes Dual-Weapon Finesse's attack and defense +5 back from its
+    /// restored weapons, as the equipment loader's on-equip does in the game (`restore_passives`). Over the player's
+    /// `PARAGON_LOAD_TEST=<character>/<slot>` with `PARAGON_ADDINS` (Lyna/Slot_10: the game's own reading after the load,
+    /// attack 90.5 and defense 89, in `PARAGON_LOAD_TEST_EXPECT="90.5,89"`).
+    #[test]
+    #[ignore = "reads the install and the player's save"]
+    fn a_saved_dual_wielder_has_its_conditional_passives() {
+        let Ok(name) = std::env::var("PARAGON_LOAD_TEST") else {
+            return;
+        };
+        let path = daolib_sys::save::find_save(&name).expect("no such save");
+        let save = daolib_sys::save::Save::open(&path).expect("save");
+        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+        // The add-ins' plain copies (PARAGON_ADDINS) and the player's AddIns.xml, as main.rs builds the index: the hero's
+        // weapons are an add-in's.
+        let copies = std::env::var_os("PARAGON_ADDINS").map(std::path::PathBuf::from);
+        let documents = daolib_sys::documents_folder().map(|d| d.join("BioWare").join("Dragon Age"));
+        let cache = std::env::temp_dir().join("paragon-index");
+        let install =
+            daolib_sys::Index::build_with_copies(&game, documents.as_deref(), Some(&cache), copies.as_deref())
+                .expect("index");
+        let mut world = World::default();
+        let hero = world.add_as(
+            Some(save.hero.id),
+            ObjectType::Creature,
+            "player",
+            &save.hero.template,
+            paragon_script::OBJECT_INVALID,
+            save.hero.position,
+        );
+        crate::scripting::with_install_data(&mut world, &install, |f| apply_creature(f, hero, &save.hero));
+        let (attack, defense) = (
+            paragon_script::property(&world, hero, 9, 1),
+            paragon_script::property(&world, hero, 10, 1),
+        );
+        println!(
+            "attack {attack} defense {defense}, condition {:?}",
+            world.get(hero).unwrap().creature.passive_condition
+        );
+        if let Ok(expect) = std::env::var("PARAGON_LOAD_TEST_EXPECT") {
+            let v: Vec<f32> = expect.split(',').filter_map(|t| t.parse().ok()).collect();
+            assert_eq!((attack, defense), (v[0], v[1]));
+        }
     }
 }

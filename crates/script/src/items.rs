@@ -2120,8 +2120,12 @@ pub fn restore_item(f: &mut Functions<'_>, owner: u32, saved: &SavedItem, holdin
             // is the style's. So it is worked out here as the on-equip of each item of the active set, after it
             // is placed, not for a stowed set's. The loader adds each item through the location's slot +4
             // (ItemLocation's add 0x00762240), whose every success joins at 0x00762558: item +0x4E8 set, then slot +0x54.
+            // The same on-equip works the weapon condition out again and moves the conditional passives with it
+            // (`0x0071B970` at `0x006C18A8`, outside the creature +0xC58 test that keeps a restored creature's items'
+            // stats off: properties.rs, `restore_passives`; #303).
             if set == active || !WEAPON_SLOTS.contains(&slot) {
                 f.recompute_weapon_style(owner);
+                f.weapons_changed(owner);
             }
         }
     }

@@ -147,7 +147,9 @@ pub use perception::{Survival, SurvivalTables, blocks_sight, perceive_with, refr
 pub use placement::{Controller, Placed, SafeProbe};
 pub use plots::stored as plot_stored;
 pub use plots::{FIRST_DEFINED, GET_PLOT, PlotData, PlotFlagData, SET_PLOT};
-pub use properties::{health_of, property, property_kind, regenerate, restore_dead, restore_property};
+pub use properties::{
+    health_of, property, property_kind, regenerate, restore_dead, restore_passives, restore_property,
+};
 pub use store::{Refused, StoreData, StoreStock, StoreTemplate};
 pub use value::{Engine, Kind, OBJECT_INVALID, Value};
 pub use world::{DAY_MS, GM_CUTSCENE, GM_DIALOG, Journal, JournalEntry, Locals, Object, ObjectType, World};
