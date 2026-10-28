@@ -72,7 +72,11 @@ One fight staged alike in both games (Lyna/Slot_10, Arl Eamon's estate, the hero
 - **An order given before combat begins is lost**: the combat start's weapon draw (command 39) replaced it, and the hero's first swing came from the ATTACKED handler. To rerun with vanilla's timing before it is called a fault.
 - **Damage**: Paragon's hero died in about 10 s, vanilla's in about 20 s at the same swing rate: rules' numbers (damage or defence), not the loop.
 - **Targets**: vanilla's hurlocks went for Shale first and Shale engaged at once; Paragon's took the hero and Shale took 7 s to reach and swing.
-- **The controlled hero runs Wait (13) commands in Paragon**, and while one is current an ATTACKED is ignored, so the next target is not taken (vanilla takes it 0.19 s after a kill, from a live enemy's ATTACK_IMPACT, `rules_core.nss`:619–690 with `Partial(oAttacker)`). Partial never queues a Wait for the controlled creature, and the round's do-nothing goes to the not-controlled only: a Wait on the controlled hero suggests `IsControlled` answering false for it at that moment (the contract's row above), or a Wait queued outside the AI. To trace: who queues each of the hero's Waits.
+- **The controlled hero runs Wait (13) commands, in vanilla too** (113.2 s before the click and 138.1 s after the kill, in the party run below), so a Wait on the controlled creature is the original's behaviour; Paragon agrees with it.
+- **A party fight** (the hero, Shale, Zevran, Wynne, placed alike): the followers' rounds match: chained attacks, Wynne's sustained abilities and heals, Zevran's abilities. The controlled hero acts on its order and on attacks against it, waits with nothing to do, and sheathes after combat, as in vanilla.
+- **An order given in combat**: the weapon draw (39), the ordered Attack, the chain, the target's death, a Wait, the sheathing: vanilla's sequence exactly.
+
+**So the contract holds for ordinary fights.** The "one blow" and "idle companions" of the late-game runs came from particular states, each found: the Landsmeet duel's attacks given by `paragon/command` (no player flag, no clear: not a click), the alienage's gate (#296), the woken hero at the city gates (#297), the stairs' use carried over (#299). The open faults are the damage numbers (filed by paragon-agent-2) and the target choice; the next differentials are on the scenes themselves, played by clicks (the Landsmeet duel first).
 
 ## Open
 
