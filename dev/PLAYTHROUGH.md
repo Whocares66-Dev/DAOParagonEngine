@@ -408,7 +408,8 @@ Blockers: no way from Denerim to the world map by clicks after the Landsmeet (in
 | The City Gates' defence (the reserve: Sten, Oghren, Leliana, the dog) | yes on 8a856f0 (#297: a line's PLAYER is the leader, so the officer's talk no longer wakes the hero); the reserve is stationary by the area's script and was sent at the darkspawn; the messenger's report | `talk` to the officer and the messenger; reserve attacks by `command` |
 | The palace district: Riordan's death, ~65 darkspawn | yes | `immortal`, attack orders; a long route refused where one existed, and an emissary inside a wall nobody could reach (#298) |
 | Fort Drakon: the exterior, the main floor | yes | `setposition` of a hero sunk below the floor among body bags (#298) |
-| Fort Drakon's second floor | stops: the hero keeps a USE_OBJECT command from the stairs that never ends and refuses every move, through a save and load (paragon-agent-2) | |
-| The roof, the archdemon, the epilogue | not reached in this run | |
+| Fort Drakon's second floor | yes on d1e2b20 (#299: the party's orders drop on leaving an area); the route round the locked door stalls at the other door's use (#300) | `setposition` past the locked door; the main floor's shapechanger attacked by `command` |
+| The roof: the archdemon's intro, the fight (3965 health, about 22 minutes), the final blow (cli220cs_archdemonslain_e_f, Morrigan's ritual) | yes | `immortal`; the party's attacks re-ordered every 10 s |
+| The epilogue: King Alistair's coronation, his boon (chancellor), the guard at the door, the slides | yes; the slides print `<FirstName/>` and the end shows a headless hero on char_stage (#301) | `talk` to the guard |
 
-Blockers: the second floor's stuck use command; #298 (moves that put creatures in walls or under the floor). Saves: fb_market_won, fb_gates_defended, fb_palace, fb_fort_exterior_won, fb_fort_main_cleared, fb_fort_second.
+**The main story now plays from the night before the battle to the epilogue's last slide.** Blockers left on this leg: #300 (a door's use with both its spots barred), #298 (moves that put creatures in walls or under the floor), #301 (the end screen's text and stage). Saves: fb_market_won, fb_gates_defended, fb_palace, fb_fort_exterior_won, fb_fort_main_cleared, fb_fort_second2, fb_roof, fb_post_coronation.
