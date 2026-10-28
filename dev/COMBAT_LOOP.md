@@ -38,7 +38,7 @@ Each line is something the loop above relies on. A fault anywhere in this list b
 
 | Contract | Read in | Paragon | Check |
 |---|---|---|---|
-| Every command's end raises COMMAND_COMPLETE once, with type, status and sub-command, **objects 0 = self, 1 = target** (and 2 = the blocker on a blocked path) | 0x00743DD0; `rules_core.nss`:702–707, 784 | `commands.rs` `command_completed` sends objects 0 and 1 as OBJECT_INVALID (#294's finding, branch attack-continue, uncommitted) | the hero's one-blow attack (#294); a follower's next round losing its target |
+| Every command's end raises COMMAND_COMPLETE once, with type, status and sub-command, **objects 0 = self, 1 = target** (and 2 = the blocker on a blocked path) | 0x00743DD0; `rules_core.nss`:702–707, 784 | fixed: object 0 the owner, object 1 the command's own object 0 (0x00743DD0 re-read; before, both OBJECT_INVALID, hidden in ordinary fights because GetAttackTarget still held the target) | the hero's one-blow attack (#294); a follower's next round losing its target |
 | A cleared command (ClearAllCommands, a transition, a new order replacing it) ends with its own status and raises COMMAND_COMPLETE as the engine does | to read: which clears raise it, and with which status | #299's hard clear ends the current one as −2 | the AI's chain continues after a remote or player order |
 | The round runs only with no current command and an empty queue | `ai_main_h_2.nss` `AI_DetermineCombatRound` | `GetCurrentCommand`, `GetCommandQueueSize` | a creature holding a never-ending command (the stuck USE_OBJECT, #299/#300; a static command) is idle for good |
 | The game mode is GM_COMBAT in a fight and GM_EXPLORE out of it; anything else stops the AI | `GetGameMode` | `interface.game_mode` | a fight under a stale mode (a conversation's, a cutscene's) has no rounds |
@@ -68,7 +68,7 @@ Not by watching it: by its sequence. One fight from one save in both games (para
 
 One fight staged alike in both games (Lyna/Slot_10, Arl Eamon's estate, the hero alone against three `hurlock_mace_shield`; Eluvian's `command.started/ended` against `paragon/trace`):
 
-- **The loop's shape matches**: one swing per Attack, renewed on COMMAND_COMPLETE at the same target every 1.1–1.5 s, for the hero and the hurlocks; hit reactions (ExecuteEffect) and resume; the hurlocks' abilities mixed in; endless Waits after the hero's death in both. Paragon renews one frame late (0.08 s; vanilla the same frame).
+- **The loop's shape matches**: one swing per Attack, renewed on COMMAND_COMPLETE at the same target every 1.1–1.5 s, for the hero and the hurlocks; hit reactions (ExecuteEffect) and resume; the hurlocks' abilities mixed in; endless Waits after the hero's death in both. Paragon renews one frame late (0.08 s; vanilla the same frame): likely SendCommandComplete's immediate flag (the end's +0x4C == 1 runs the event at once, RunEventScript; otherwise it is queued, AddEventDeltaTime), not ported.
 - **An order given before combat begins is lost**: the combat start's weapon draw (command 39) replaced it, and the hero's first swing came from the ATTACKED handler. To rerun with vanilla's timing before it is called a fault.
 - **Damage**: Paragon's hero died in about 10 s, vanilla's in about 20 s at the same swing rate: rules' numbers (damage or defence), not the loop.
 - **Targets**: vanilla's hurlocks went for Shale first and Shale engaged at once; Paragon's took the hero and Shale took 7 s to reach and swing.
@@ -76,7 +76,7 @@ One fight staged alike in both games (Lyna/Slot_10, Arl Eamon's estate, the hero
 - **A party fight** (the hero, Shale, Zevran, Wynne, placed alike): the followers' rounds match: chained attacks, Wynne's sustained abilities and heals, Zevran's abilities. The controlled hero acts on its order and on attacks against it, waits with nothing to do, and sheathes after combat, as in vanilla.
 - **An order given in combat**: the weapon draw (39), the ordered Attack, the chain, the target's death, a Wait, the sheathing: vanilla's sequence exactly.
 
-**So the contract holds for ordinary fights.** The "one blow" and "idle companions" of the late-game runs came from particular states, each found: the Landsmeet duel's attacks given by `paragon/command` (no player flag, no clear: not a click), the alienage's gate (#296), the woken hero at the city gates (#297), the stairs' use carried over (#299). The open faults are the damage numbers (filed by paragon-agent-2) and the target choice; the next differentials are on the scenes themselves, played by clicks (the Landsmeet duel first).
+**So the contract holds for ordinary fights.** The "one blow" and "idle companions" of the late-game runs came from particular states, each found: the Landsmeet duel's attacks re-issued by `paragon/command` every 1.2 s, cancelling 1.0–1.4 s swings (the duel by one click runs at vanilla's pace, about 2 health a second, five or six minutes in both; #294 closed), the alienage's gate (#296), the woken hero at the city gates (#297), the stairs' use carried over (#299). The open faults are the damage numbers (filed by paragon-agent-2) and the target choice; the next differentials are on the scenes themselves, played by clicks (the Landsmeet duel first).
 
 ## Open
 
