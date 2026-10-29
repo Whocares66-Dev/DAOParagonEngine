@@ -95,10 +95,10 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## winit
 
-- What: the windowing library under Bevy, version 0.30.13, vendored in `third_party/winit` with a patch (a monitor that is gone answers defaults instead of panicking, #221; `third_party/winit/PARAGON.md` lists every change, each marked `// Paragon:`).
-- Licence: Apache License 2.0, the text is `licenses/Apache-2.0-winit.txt` (winit's own `LICENSE`, also `third_party/winit/LICENSE`); compatible with the GPL-3.0-or-later whole.
+- What: the windowing library under Bevy, version 0.30.13, patched (a monitor that is gone answers defaults instead of panicking, #221) and wired in by `[patch.crates-io]` as a git dependency on our fork, https://github.com/Whocares66-Dev/winit, branch `paragon-0.30.13` at the revision `Cargo.toml` names: upstream's `v0.30.13` tag plus one commit, whose `PARAGON.md` lists every change, each marked `// Paragon:`.
+- Licence: Apache License 2.0, the text is `licenses/Apache-2.0-winit.txt` (winit's own `LICENSE`, also in the fork's root); compatible with the GPL-3.0-or-later whole.
 - Copyright: the winit contributors (https://github.com/rust-windowing/winit).
-- Source: https://crates.io/crates/winit/0.30.13, otherwise unmodified.
+- Source: https://github.com/rust-windowing/winit at `v0.30.13` (the commit crates.io's 0.30.13 was published from), otherwise unmodified.
 
 ## Rust crates
 

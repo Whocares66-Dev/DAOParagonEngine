@@ -2813,9 +2813,8 @@ checksum = "117240f60069e65410b3ae1bb213295bd828f707b5bec6596a1afc8793ce0cbc"
 
 [[package]]
 name = "dpi"
-version = "0.1.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
+version = "0.1.1"
+source = "git+https://github.com/Whocares66-Dev/winit?rev=c336f7401493d95d3a15261a380d898d7d5f4d3b#c336f7401493d95d3a15261a380d898d7d5f4d3b"
 
 [[package]]
 name = "either"
@@ -7745,6 +7744,7 @@ checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
 [[package]]
 name = "winit"
 version = "0.30.13"
+source = "git+https://github.com/Whocares66-Dev/winit?rev=c336f7401493d95d3a15261a380d898d7d5f4d3b#c336f7401493d95d3a15261a380d898d7d5f4d3b"
 dependencies = [
  "ahash",
  "android-activity",

@@ -2,8 +2,6 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
-# A dependency, patched (below), not the workspace's own code: not linted or formatted with it.
-exclude = ["third_party/winit"]
 
 [workspace.package]
 edition = "2024"
@@ -47,6 +45,7 @@ opt-level = 3
 opt-level = 3
 
 # winit 0.30.13 (the version Bevy 0.20.0 resolves) with the monitor queries that panic when a display goes
-# answering defaults instead (#221): third_party/winit/PARAGON.md. Re-apply when Bevy's winit moves.
+# answering defaults instead (#221): our fork's branch paragon-0.30.13, its PARAGON.md lists every change.
+# Re-apply on a new branch when Bevy's winit moves.
 [patch.crates-io]
-winit = { path = "third_party/winit" }
+winit = { git = "https://github.com/Whocares66-Dev/winit", rev = "c336f7401493d95d3a15261a380d898d7d5f4d3b" }
