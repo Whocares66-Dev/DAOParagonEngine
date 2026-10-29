@@ -23,9 +23,13 @@ message(STATUS "DAOLib: ${DAOLIB_DIR}")
 set(DAO_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 add_subdirectory("${DAOLIB_DIR}" "${CMAKE_BINARY_DIR}/daolib" EXCLUDE_FROM_ALL)
 
-add_library(daolib_shim STATIC daolib_shim.cpp video.cpp)
+include(physx.cmake)
+
+add_library(daolib_shim STATIC daolib_shim.cpp video.cpp physx_queries.cpp)
 dao_apply_warnings(daolib_shim)
-target_link_libraries(daolib_shim PRIVATE DAOLib::core)
+target_link_libraries(daolib_shim PRIVATE DAOLib::core PhysXCommon PhysXCooking PhysXFoundation)
+target_include_directories(daolib_shim SYSTEM PRIVATE "${paragon_physx_SOURCE_DIR}/physx/include")
+target_compile_definitions(daolib_shim PRIVATE PX_PHYSX_STATIC_LIB DISABLE_CUDA_PHYSX)
 target_compile_definitions(daolib_shim PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
 
 # Everything Rust links, in one folder: the shim, the core, and the core's

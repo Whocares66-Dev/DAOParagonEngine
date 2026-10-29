@@ -2006,7 +2006,8 @@ extern "C"
     // as PhysX's `CollideGeoms` keeps it; crates/paragon/src/ground/controller.rs, DAOParagonEngine #72): the capsule
     // from `p0` to `p0` + (0, 0, height) of `radius` moved by `motion`, against the shapes the mask meets (as
     // dl_collision_overlap_capsule takes them) and against `count` other capsules, five floats each (its p0 x, y, z,
-    // its height up from p0, its radius). 1 with `hit` the earliest touch, else 0.
+    // its height up from p0, its radius). 1 with `hit` the earliest touch, else 0. Geometry sweeps use the pinned
+    // CPU PhysX SDK (#306); a contact at distance 0 is ignored, preserving the controller's no-recovery policy.
     typedef struct dl_sweep_hit
     {
         float t;               // along the motion: 0 at its start, 1 at its end

@@ -48,6 +48,9 @@ fn main() {
     for lib in [
         "daolib_shim",
         "daolib_core",
+        "paragon_PhysXCooking",
+        "paragon_PhysXCommon",
+        "paragon_PhysXFoundation",
         "DirectXTex",
         "avformat",
         "avcodec",

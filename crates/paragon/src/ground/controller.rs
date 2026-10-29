@@ -9,7 +9,7 @@
 //! and slide), `collisionResponse` and `computeReflexionVector` ([`collision_response`]), `decomposeVector` and
 //! `testSlope` (`CctUtils.h`), and `Controller::move`'s second run and its other controllers as obstacles (each a capsule
 //! of its own size). Left out: the box controller, user obstacles, riding moving objects, overlap recovery, tessellation,
-//! the hit callbacks, debug rendering and the touched-geometry cache; the sweeps themselves are core's (ground.rs), and
+//! the hit callbacks, debug rendering and the touched-geometry cache; the sweeps themselves use CPU PhysX 5.9.1 (#306), and
 //! `CollideGeoms`, the nearest of them kept with a contact at distance 0 dropped (no overlap recovery), is the shim's
 //! `dl_collision_sweep_first` (#246).
 //!
