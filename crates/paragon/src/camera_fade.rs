@@ -416,30 +416,35 @@ impl BodyShapes {
     }
 }
 
-/// Whether a shape placed at `at` (the level's space) is within `reach` of `point`: a capsule along its y.
+/// Whether a posed body overlaps the camera sphere (0x006C4130 over 0x0082E980), through CPU PhysX (#306).
+/// The body pose supplied by DAOLib uses the old SDK's local-y capsule convention.
 fn within(shape: &daolib_sys::PhysicsShape, at: Affine3A, point: Vec3, reach: f32) -> bool {
     let scale = at.matrix3.y_axis.length();
-    match shape.kind {
+    let geometry = match shape.kind {
         daolib_sys::ShapeKind::Capsule => {
             let a = at.transform_point3(Vec3::new(0.0, -shape.height * 0.5, 0.0));
             let b = at.transform_point3(Vec3::new(0.0, shape.height * 0.5, 0.0));
-            let ab = b - a;
-            let t = if ab.length_squared() > 1e-12 {
-                ((point - a).dot(ab) / ab.length_squared()).clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-            point.distance(a + ab * t) <= shape.radius * scale + reach
+            daolib_sys::Geometry::Capsule {
+                a: a.to_array(),
+                b: b.to_array(),
+                radius: shape.radius * scale,
+            }
         }
-        daolib_sys::ShapeKind::Sphere => point.distance(Vec3::from(at.translation)) <= shape.radius * scale + reach,
+        daolib_sys::ShapeKind::Sphere => daolib_sys::Geometry::Sphere {
+            centre: Vec3::from(at.translation).to_array(),
+            radius: shape.radius * scale,
+        },
         daolib_sys::ShapeKind::Box => {
-            let local = at.inverse().transform_point3(point);
-            let half = Vec3::from_array(shape.dimensions);
-            let nearest = at.transform_point3(local.clamp(-half, half));
-            point.distance(nearest) <= reach
+            let (scale, rotation, centre) = at.to_scale_rotation_translation();
+            daolib_sys::Geometry::Box {
+                centre: centre.to_array(),
+                rotation: rotation.to_array(),
+                half_extents: (Vec3::from_array(shape.dimensions) * scale.abs()).to_array(),
+            }
         }
-        daolib_sys::ShapeKind::Other => false,
-    }
+        daolib_sys::ShapeKind::Other => return false,
+    };
+    geometry.overlaps_sphere(point.to_array(), reach)
 }
 
 /// 0x006C4130: the creatures within 0.25 m of the camera faded to 0.05, the rest back to 1, at 5 a second.
@@ -632,5 +637,61 @@ fn fade_doors(
             }
         }
         given.insert(entity, alpha);
+    }
+}
+
+#[cfg(test)]
+mod geometry_tests {
+    use super::*;
+
+    fn shape(kind: daolib_sys::ShapeKind) -> daolib_sys::PhysicsShape {
+        daolib_sys::PhysicsShape {
+            node: "Chest".into(),
+            kind,
+            position: [0.0; 3],
+            rotation: Quat::IDENTITY.to_array(),
+            dimensions: [1.0, 0.5, 0.25],
+            radius: 0.4,
+            height: 2.0,
+            allow_emitter_spawn: false,
+            volume: 0.0,
+            mask: NEAR_MASK,
+        }
+    }
+
+    #[test]
+    fn camera_overlap_follows_a_scaled_and_turned_body_capsule() {
+        let capsule = shape(daolib_sys::ShapeKind::Capsule);
+        let at = Affine3A::from_scale_rotation_translation(
+            Vec3::splat(2.0),
+            Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
+            Vec3::new(3.0, 2.0, 1.0),
+        );
+        assert!(within(&capsule, at, Vec3::new(5.0, 3.0, 1.0), NEAR_RADIUS));
+        assert!(!within(&capsule, at, Vec3::new(5.0, 3.1, 1.0), NEAR_RADIUS));
+        assert!(within(&capsule, at, Vec3::new(6.0, 2.0, 1.0), NEAR_RADIUS));
+        assert!(!within(&capsule, at, Vec3::new(6.1, 2.0, 1.0), NEAR_RADIUS));
+    }
+
+    #[test]
+    fn camera_overlap_uses_scaled_box_and_sphere_solids() {
+        let at = Affine3A::from_scale_rotation_translation(
+            Vec3::new(2.0, 1.0, 0.5),
+            Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
+            Vec3::new(3.0, 2.0, 1.0),
+        );
+        let box_shape = shape(daolib_sys::ShapeKind::Box);
+        assert!(within(&box_shape, at, Vec3::new(3.7, 2.0, 1.0), NEAR_RADIUS));
+        assert!(!within(&box_shape, at, Vec3::new(3.8, 2.0, 1.0), NEAR_RADIUS));
+        assert!(within(&box_shape, at, Vec3::new(3.0, 2.0, 1.0), NEAR_RADIUS));
+        let sphere = shape(daolib_sys::ShapeKind::Sphere);
+        assert!(within(&sphere, at, Vec3::new(3.6, 2.0, 1.0), NEAR_RADIUS));
+        assert!(!within(&sphere, at, Vec3::new(3.7, 2.0, 1.0), NEAR_RADIUS));
+        assert!(!within(
+            &shape(daolib_sys::ShapeKind::Other),
+            at,
+            Vec3::new(3.0, 2.0, 1.0),
+            NEAR_RADIUS
+        ));
     }
 }

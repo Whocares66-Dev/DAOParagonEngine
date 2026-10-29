@@ -50,7 +50,7 @@ SOFTWARE.
 
 ## NVIDIA PhysX SDK (native geometry queries)
 
-- What: CPU geometry queries, triangle-mesh cooking and standalone BVHs, linked statically through `native/physx_queries.cpp` for raycasts, capsule overlaps, character-controller sweeps and camera obstruction. No CUDA, GPU binaries, Omniverse runtime, or PhysX simulation/controller library is linked.
+- What: CPU geometry queries, triangle-mesh cooking and standalone BVHs, linked statically through `native/physx_queries.cpp` for scene raycasts, animated-body picking, camera near-fade overlaps, capsule overlaps, character-controller sweeps and camera obstruction. No CUDA, GPU binaries, Omniverse runtime, or PhysX simulation/controller library is linked.
 - Version: 5.9.1, release `110.3-omni-and-physx-5.9.1`, commit `4f5f47733d72bc0966af6b1e469eb76acbae7d69`.
 - Licence: Apache-2.0, as specified by this revision's `physx/LICENSE.md` and SDK source headers (the repository root has a separate BSD text). The complete SDK license is `licenses/PhysX-Apache-2.0.txt`, also installed into the native install's `licenses/` directory.
 - Copyright: (c) 2008-2026 NVIDIA CORPORATION & AFFILIATES; SDK files also retain (c) 2001-2004 NovodeX AG and (c) 2004-2008 AGEIA Technologies, Inc., where present in upstream headers and source.

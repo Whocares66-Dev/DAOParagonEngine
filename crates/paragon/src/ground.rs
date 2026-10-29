@@ -127,6 +127,18 @@ pub fn current() -> Option<Ground> {
     CURRENT.read().ok().and_then(|g| g.clone())
 }
 
+/// A controller's posed capsule for stateless PhysX queries (0x006B1600, DAOLib dev/COLLISION.md section 5).
+pub fn controller_geometry(placed: paragon_script::Placed) -> daolib_sys::Geometry {
+    let c = placed.controller;
+    let [x, y, z] = placed.feet;
+    let mid = z + c.above;
+    daolib_sys::Geometry::Capsule {
+        a: [x, y, mid - c.height * 0.5],
+        b: [x, y, mid + c.height * 0.5],
+        radius: c.radius,
+    }
+}
+
 impl Ground {
     /// The scene of a level (its `.opf`, or its `.arl`'s static physics); none where it has no readable shapes. Replaces
     /// [`current`] either way.

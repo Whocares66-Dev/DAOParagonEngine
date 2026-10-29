@@ -8,6 +8,21 @@
 
 namespace paragon::physics
 {
+// Stateless posed primitives for animated bodies and no-scene picking. `a` is
+// the centre (or capsule endpoint), `b` the box half extents or other endpoint.
+struct Geometry
+{
+    dao::core::collision::Kind kind;
+    dao::core::Point a, b;
+    std::array<float, 4> rotation;
+    float radius;
+};
+
+std::optional<float> Ray(const Geometry &geometry, const dao::core::Point &from,
+                         const dao::core::Point &direction, float reach);
+bool OverlapsSphere(const Geometry &geometry, const dao::core::Point &centre, float radius);
+bool Overlaps(const Geometry &a, const Geometry &b);
+
 struct RayHit
 {
     float distance;

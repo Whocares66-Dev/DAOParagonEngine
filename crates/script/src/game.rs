@@ -80,6 +80,11 @@ pub trait Data {
     fn capsule_overlaps(&self, _feet: [f32; 3], _radius: f32, _height: f32, _above: f32) -> Option<bool> {
         None
     }
+    /// The snap's overlap between two creatures' controllers (0x006B1600, mask includes 0x10).
+    /// A physics host supplies its geometry backend; none uses the script world's standalone reference test.
+    fn controllers_overlap(&self, _a: crate::Placed, _b: crate::Placed) -> Option<bool> {
+        None
+    }
     /// The snap's search: for a moving creature (`toward` a direction on the ground) NearestFree (0x0073E7F0, at 0x006B18A9),
     /// else GetSafeLocation (0x0073E370 with the reachable flag 0, at 0x006B18E0): the first safe point within `max_radius`
     /// of `at`, on the ground; the outer None where the host has no walk grid, the inner None where nothing is found.

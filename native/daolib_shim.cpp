@@ -5715,6 +5715,41 @@ extern "C"
 
     // -- Collision
 
+    static paragon::physics::Geometry QueryGeometryOf(const dl_geometry &g)
+    {
+        return {static_cast<core::collision::Kind>(g.kind),
+                {g.a[0], g.a[1], g.a[2]},
+                {g.b[0], g.b[1], g.b[2]},
+                {g.rotation[0], g.rotation[1], g.rotation[2], g.rotation[3]},
+                g.radius};
+    }
+
+    int dl_geometry_ray(const dl_geometry *geometry, const float from[3], const float direction[3], float reach,
+                         float *distance)
+    {
+        return Guard([&] {
+            const auto hit = paragon::physics::Ray(QueryGeometryOf(*geometry), {from[0], from[1], from[2]},
+                                                    {direction[0], direction[1], direction[2]}, reach);
+            if (!hit)
+                return 0;
+            *distance = *hit;
+            return 1;
+        });
+    }
+
+    int dl_geometry_overlaps_sphere(const dl_geometry *geometry, const float centre[3], float radius)
+    {
+        return Guard([&] {
+            return paragon::physics::OverlapsSphere(QueryGeometryOf(*geometry), {centre[0], centre[1], centre[2]},
+                                                       radius) ? 1 : 0;
+        });
+    }
+
+    int dl_geometry_overlaps(const dl_geometry *a, const dl_geometry *b)
+    {
+        return Guard([&] { return paragon::physics::Overlaps(QueryGeometryOf(*a), QueryGeometryOf(*b)) ? 1 : 0; });
+    }
+
     dl_collision *dl_collision_new(void)
     {
         return new dl_collision{};

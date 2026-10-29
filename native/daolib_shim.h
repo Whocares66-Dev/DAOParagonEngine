@@ -1964,6 +1964,23 @@ extern "C"
     // The name of the node the shape hangs under ("Chest1", "GOB").
     const char *dl_shapes_node(const dl_shapes *shapes, uint32_t at);
 
+    // Stateless CPU PhysX primitives, posed in any one consistent coordinate frame.
+    // A sphere's centre is a; a box's centre is a and half extents b; a capsule's
+    // spine endpoints are a and b (equal for a sphere). Only a box uses rotation.
+    typedef struct dl_geometry
+    {
+        int32_t kind; // 1 sphere, 2 box, 3 capsule
+        float a[3], b[3], rotation[4]; // quaternion x, y, z, w
+        float radius;
+    } dl_geometry;
+    // Surface-entry distance in metres, 0 when starting inside (SDK semantics).
+    // Direction is normalized internally; reach 0 tests containment at from.
+    // 0 return for a miss or invalid input.
+    int dl_geometry_ray(const dl_geometry *geometry, const float from[3], const float direction[3], float reach,
+                         float *distance);
+    int dl_geometry_overlaps_sphere(const dl_geometry *geometry, const float centre[3], float radius);
+    int dl_geometry_overlaps(const dl_geometry *a, const dl_geometry *b);
+
     dl_collision *dl_collision_new(void);
     void dl_collision_free(dl_collision *collision);
     // Adds a level's static shapes from an .opf's bytes; returns the shapes made, -1 and an error

@@ -5,7 +5,7 @@ GUI,deferred,#19,the user: UI later; the game's GUI is Scaleform movies driven b
 Game,partial,crates/script; #21,"the rules the scripts and the AI lean on: combat, effects, items, the party"
 Scripting,partial,crates/script; #11 #27,the machine answers all 676 functions; the handlers are being read and checked group by group
 Data,partial,DAOLib core,"the game's formats, read by DAOLib's core, which Paragon links"
-Physics,partial,"ground.rs; native/physx_queries.cpp; #306; #21 (perception)","DAOLib reads the assets; CPU PhysX 5.9.1 supplies rays, overlaps, controller/camera sweeps and BVHs; DAO movement policy remains in the Rust controller"
+Physics,partial,"ground.rs; native/physx_queries.cpp; #306; #21 (perception)","DAOLib reads the assets; CPU PhysX 5.9.1 supplies scene/body rays, camera/placement overlaps, safety probes, controller/camera sweeps and BVHs; DAO movement policy remains in the Rust controller"
 GameModes,partial,"scripting.rs, dialogue.rs","explore, combat, conversation and cutscene modes as the scripts set them"
 World,partial,"level.rs, area.rs, transition.rs; #18","areas, rooms, objects and their transitions"
 Animation,partial,"anim.rs, level.rs; #33","clips by blend tree; draw and sheathe, clip events, faces and the overlay tree not yet"

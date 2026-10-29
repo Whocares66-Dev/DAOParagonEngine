@@ -15,7 +15,7 @@ Decisions: needed (not begun), partial, done, checked (against the game), replac
 | Game | 1321 | 387 | 196 | 436 | partial | crates/script; #21 | the rules the scripts and the AI lean on: combat, effects, items, the party |
 | Scripting | 969 | 0 | 778 | 744 | partial | crates/script; #11 #27 | the machine answers all 676 functions; the handlers are being read and checked group by group |
 | Data | 774 | 0 | 3 | 2 | partial | DAOLib core | the game's formats, read by DAOLib's core, which Paragon links |
-| Physics | 660 | 125 | 407 | 14 | partial | ground.rs; native/physx_queries.cpp; #306; #21 (perception) | DAOLib reads the assets; CPU PhysX 5.9.1 supplies rays, overlaps, controller/camera sweeps and BVHs; DAO movement policy remains in the Rust controller |
+| Physics | 660 | 125 | 407 | 14 | partial | ground.rs; native/physx_queries.cpp; #306; #21 (perception) | DAOLib reads the assets; CPU PhysX 5.9.1 supplies scene/body rays, camera/placement overlaps, safety probes, controller/camera sweeps and BVHs; DAO movement policy remains in the Rust controller |
 | GameModes | 443 | 111 | 84 | 73 | partial | scripting.rs, dialogue.rs | explore, combat, conversation and cutscene modes as the scripts set them |
 | World | 336 | 83 | 36 | 35 | partial | level.rs, area.rs, transition.rs; #18 | areas, rooms, objects and their transitions |
 | Animation | 328 | 71 | 61 | 10 | partial | anim.rs, level.rs; #33 | clips by blend tree; draw and sheathe, clip events, faces and the overlay tree not yet |

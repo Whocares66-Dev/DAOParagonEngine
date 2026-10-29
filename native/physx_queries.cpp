@@ -105,6 +105,49 @@ struct Primitive
     PxTransform pose;
 };
 
+std::optional<Primitive> PrimitiveOf(const Geometry &g)
+{
+    Primitive result;
+    if (!Vector(g.a).isFinite() || !Vector(g.b).isFinite())
+        return std::nullopt;
+    switch (g.kind)
+    {
+    case core::collision::Kind::Sphere: {
+        const PxSphereGeometry sphere(g.radius);
+        if (!sphere.isValid())
+            return std::nullopt;
+        result.geometry.storeAny(sphere);
+        result.pose = PxTransform(Vector(g.a));
+        break;
+    }
+    case core::collision::Kind::Capsule: {
+        if (!(Vector(g.b) - Vector(g.a)).isFinite() ||
+            !std::isfinite((Vector(g.b) - Vector(g.a)).magnitude()))
+            return std::nullopt;
+        const Capsule capsule(core::Capsule{g.a, g.b, g.radius});
+        if (!capsule.geometry.isValid() || !capsule.pose.isValid())
+            return std::nullopt;
+        result.geometry.storeAny(capsule.geometry);
+        result.pose = capsule.pose;
+        break;
+    }
+    case core::collision::Kind::Box: {
+        const PxBoxGeometry box(Vector(g.b));
+        PxQuat rotation(g.rotation[0], g.rotation[1], g.rotation[2], g.rotation[3]);
+        if (!box.isValid() || !rotation.isFinite() || !std::isfinite(rotation.magnitudeSquared()) ||
+            rotation.magnitudeSquared() <= 0)
+            return std::nullopt;
+        rotation.normalize();
+        result.geometry.storeAny(box);
+        result.pose = PxTransform(Vector(g.a), rotation);
+        break;
+    }
+    default:
+        return std::nullopt;
+    }
+    return result;
+}
+
 std::optional<Primitive> PrimitiveOf(core::collision::Kind kind, const core::Point &dimensions, float radius,
                                      float height, const core::collision::Pose &pose)
 {
@@ -227,6 +270,46 @@ std::optional<core::SweepHit> Cast(const core::Capsule &capsule, const core::Poi
                           initial};
 }
 } // namespace
+
+std::optional<float> Ray(const Geometry &geometry, const core::Point &from, const core::Point &direction, float reach)
+{
+    const auto runtime = GetRuntime();
+    const auto target = PrimitiveOf(geometry);
+    const auto origin = Vector(from), delta = Vector(direction);
+    const float length = delta.magnitude();
+    if (!target || !origin.isFinite() || !std::isfinite(reach) || reach < 0)
+        return std::nullopt;
+    // A collapsed segment is a point query, as the placement safety API's
+    // reference test treats it. No zero direction is handed to raycast.
+    if (reach == 0)
+        return PxGeometryQuery::pointDistance(origin, target->geometry.any(), target->pose) == 0
+                   ? std::optional<float>(0.0F)
+                   : std::nullopt;
+    if (!delta.isFinite() || !std::isfinite(length) || length <= 0)
+        return std::nullopt;
+    PxGeomRaycastHit hit;
+    if (!PxGeometryQuery::raycast(origin, delta / length, target->geometry.any(), target->pose, reach,
+                                   PxHitFlag::eDEFAULT, 1, &hit))
+        return std::nullopt;
+    return hit.distance;
+}
+
+bool OverlapsSphere(const Geometry &geometry, const core::Point &centre, float radius)
+{
+    const auto runtime = GetRuntime();
+    const auto target = PrimitiveOf(geometry);
+    const PxSphereGeometry sphere(radius);
+    return target && sphere.isValid() && Vector(centre).isFinite() &&
+           PxGeometryQuery::overlap(sphere, PxTransform(Vector(centre)), target->geometry.any(), target->pose);
+}
+
+bool Overlaps(const Geometry &a, const Geometry &b)
+{
+    const auto runtime = GetRuntime();
+    const auto first = PrimitiveOf(a), second = PrimitiveOf(b);
+    return first && second &&
+           PxGeometryQuery::overlap(first->geometry.any(), first->pose, second->geometry.any(), second->pose);
+}
 
 struct Bounds::Impl
 {

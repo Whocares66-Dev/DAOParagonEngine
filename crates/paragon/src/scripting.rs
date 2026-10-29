@@ -2751,6 +2751,10 @@ impl paragon_script::Data for InstallData<'_> {
         crate::ground::current().map(|g| g.overlaps_capsule(feet, radius, height, above))
     }
 
+    fn controllers_overlap(&self, a: paragon_script::Placed, b: paragon_script::Placed) -> Option<bool> {
+        Some(crate::ground::controller_geometry(a).overlaps(crate::ground::controller_geometry(b)))
+    }
+
     /// apr_base's `DecayBehaviour` (0x006A3A80): 0 and 3 decay, 1 and 2 never.
     fn decay_behaviour(&self, appearance: i32) -> Option<i32> {
         self.install
