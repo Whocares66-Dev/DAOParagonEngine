@@ -2,18 +2,24 @@
 
 #include <cooking/PxCooking.h>
 #include <extensions/PxDefaultAllocator.h>
+#include <foundation/PxBounds3.h>
 #include <foundation/PxErrorCallback.h>
 #include <foundation/PxFoundation.h>
 #include <foundation/PxMat33.h>
 #include <foundation/PxMathUtils.h>
 #include <foundation/PxPhysicsVersion.h>
+#include <geometry/PxBVH.h>
 #include <geometry/PxBoxGeometry.h>
 #include <geometry/PxCapsuleGeometry.h>
+#include <geometry/PxGeometryHelpers.h>
 #include <geometry/PxGeometryQuery.h>
+#include <geometry/PxMeshQuery.h>
 #include <geometry/PxSphereGeometry.h>
+#include <geometry/PxTriangle.h>
 #include <geometry/PxTriangleMesh.h>
 #include <geometry/PxTriangleMeshGeometry.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <limits>
@@ -93,6 +99,113 @@ PxTransform Transform(const core::collision::Pose &p)
     return PxTransform(Vector(p.translation), rotation);
 }
 
+struct Primitive
+{
+    PxGeometryHolder geometry;
+    PxTransform pose;
+};
+
+std::optional<Primitive> PrimitiveOf(core::collision::Kind kind, const core::Point &dimensions, float radius,
+                                     float height, const core::collision::Pose &pose)
+{
+    Primitive result;
+    result.pose = Transform(pose);
+    switch (kind)
+    {
+    case core::collision::Kind::Box: {
+        const PxBoxGeometry geometry(Vector(dimensions));
+        if (!geometry.isValid())
+            return std::nullopt;
+        result.geometry.storeAny(geometry);
+        break;
+    }
+    case core::collision::Kind::Sphere: {
+        const PxSphereGeometry geometry(radius);
+        if (!geometry.isValid())
+            return std::nullopt;
+        result.geometry.storeAny(geometry);
+        break;
+    }
+    case core::collision::Kind::Capsule: {
+        const PxCapsuleGeometry geometry(radius, height * 0.5F);
+        if (!geometry.isValid())
+            return std::nullopt;
+        result.geometry.storeAny(geometry);
+        // The asset reader supplies the old SDK's local-y capsule pose.
+        result.pose.q = result.pose.q * PxQuat(PxHalfPi, PxVec3(0, 0, 1));
+        break;
+    }
+    default:
+        return std::nullopt;
+    }
+    return result;
+}
+
+bool Overlap(const core::Capsule &capsule, const PxGeometry &target, const PxTransform &pose)
+{
+    const auto runtime = GetRuntime();
+    const Capsule moving(capsule);
+    return moving.geometry.isValid() && moving.pose.isValid() && pose.isValid() &&
+           PxGeometryQuery::overlap(moving.geometry, moving.pose, target, pose);
+}
+
+std::optional<RayHit> Raycast(const core::Point &from, const core::Point &unit, float least, float most,
+                              const PxGeometry &geometry, const PxTransform &pose)
+{
+    const auto runtime = GetRuntime();
+    const auto origin = Vector(from), direction = Vector(unit);
+    if (!origin.isFinite() || !direction.isFinite() || !pose.isValid() || most <= least)
+        return std::nullopt;
+    const bool mesh = geometry.getType() == PxGeometryType::eTRIANGLEMESH;
+    std::optional<RayHit> result;
+    auto keep = [&](const PxGeomRaycastHit &hit, float distance, bool reverse) {
+        if (distance < least || distance > most || (result && distance >= result->distance))
+            return;
+        auto normal = hit.normal;
+        bool back = reverse;
+        if (mesh)
+        {
+            PxTriangle triangle;
+            PxMeshQuery::getTriangle(static_cast<const PxTriangleMeshGeometry &>(geometry), pose, hit.faceIndex,
+                                     triangle);
+            triangle.normal(normal);
+            back = normal.dot(direction) > 0;
+        }
+        // GroundHeight uses the upper normal, while cursor filtering needs the
+        // authored face orientation before that flip (0x00685430; #285).
+        if (normal.z < 0)
+            normal = -normal;
+        result = RayHit{distance, Point(origin + direction * distance), Point(normal), back};
+    };
+    PxGeomRaycastHit hit;
+    const auto flags = PxHitFlag::eDEFAULT | PxHitFlag::eMESH_BOTH_SIDES;
+    if (PxGeometryQuery::raycast(origin + direction * least, direction, geometry, pose, most - least, flags, 1, &hit))
+    {
+        // A solid containing the origin reports an artificial t=0 hit rather
+        // than its exit. The reverse SDK ray below supplies the real exit.
+        if (mesh || hit.distance > 0)
+            keep(hit, least + hit.distance, false);
+    }
+    if (!mesh)
+    {
+        PxBounds3 bounds;
+        if (PxGeometryQuery::computeGeomBounds(bounds, geometry, pose))
+        {
+            // Keep the reverse origin just beyond this shape, rather than at
+            // an unbounded ground ray's far end, to avoid subtracting 100 km
+            // float distances to recover a centimetre-scale contact.
+            const float far = PxMin(most, (bounds.getCenter() - origin).dot(direction) +
+                                              bounds.getExtents().dot(direction.abs()) + 0.01F);
+            if (far > least &&
+                PxGeometryQuery::raycast(origin + direction * far, -direction, geometry, pose, far - least,
+                                         PxHitFlag::eDEFAULT, 1, &hit) &&
+                hit.distance > 0)
+                keep(hit, far - hit.distance, true);
+        }
+    }
+    return result;
+}
+
 std::optional<core::SweepHit> Cast(const core::Capsule &capsule, const core::Point &motion, const PxGeometry &target,
                                    const PxTransform &pose)
 {
@@ -114,6 +227,104 @@ std::optional<core::SweepHit> Cast(const core::Capsule &capsule, const core::Poi
                           initial};
 }
 } // namespace
+
+struct Bounds::Impl
+{
+    std::shared_ptr<Runtime> runtime = GetRuntime();
+    physx::PxBVH *bvh = nullptr;
+    ~Impl()
+    {
+        if (bvh)
+            bvh->release();
+    }
+};
+
+Bounds::Bounds(std::span<const WorldBounds> input) : impl_(std::make_unique<Impl>())
+{
+    if (input.empty())
+        return;
+    if (input.size() > std::numeric_limits<physx::PxU32>::max())
+        throw std::runtime_error("too many PhysX bounds");
+    std::vector<physx::PxBounds3> bounds;
+    bounds.reserve(input.size());
+    for (const auto &box : input)
+        bounds.emplace_back(Vector(box[0]), Vector(box[1]));
+    physx::PxBVHDesc desc;
+    desc.bounds.count = static_cast<physx::PxU32>(bounds.size());
+    desc.bounds.stride = sizeof(physx::PxBounds3);
+    desc.bounds.data = bounds.data();
+    impl_->bvh = PxCreateBVH(desc);
+    if (!impl_->bvh)
+        throw std::runtime_error("PhysX BVH creation failed");
+}
+
+Bounds::~Bounds() = default;
+
+namespace
+{
+struct RayCandidates : physx::PxBVH::RaycastCallback
+{
+    std::vector<std::uint32_t> indices;
+    bool reportHit(physx::PxU32 index, physx::PxReal &) override
+    {
+        indices.push_back(index);
+        return true;
+    }
+};
+struct OverlapCandidates : physx::PxBVH::OverlapCallback
+{
+    std::vector<std::uint32_t> indices;
+    bool reportHit(physx::PxU32 index) override
+    {
+        indices.push_back(index);
+        return true;
+    }
+};
+} // namespace
+
+std::vector<std::uint32_t> Bounds::Ray(const core::Point &from, const core::Point &unit, float distance) const
+{
+    RayCandidates hits;
+    if (impl_->bvh && distance > 0)
+        impl_->bvh->raycast(Vector(from), Vector(unit), distance, hits);
+    std::sort(hits.indices.begin(), hits.indices.end());
+    return hits.indices;
+}
+
+std::vector<std::uint32_t> Bounds::Overlap(const core::Capsule &capsule) const
+{
+    const Capsule query(capsule);
+    OverlapCandidates hits;
+    if (impl_->bvh && query.geometry.isValid() && query.pose.isValid())
+        impl_->bvh->overlap(query.geometry, query.pose, hits);
+    std::sort(hits.indices.begin(), hits.indices.end());
+    return hits.indices;
+}
+
+std::vector<std::uint32_t> Bounds::Sweep(const core::Capsule &capsule, const core::Point &motion) const
+{
+    const auto delta = Vector(motion);
+    const float length = delta.magnitude();
+    if (length <= 0)
+        return Overlap(capsule);
+    const Capsule query(capsule);
+    RayCandidates hits;
+    if (impl_->bvh && std::isfinite(length) && query.geometry.isValid() && query.pose.isValid())
+        impl_->bvh->sweep(query.geometry, query.pose, delta / length, length, hits);
+    std::sort(hits.indices.begin(), hits.indices.end());
+    return hits.indices;
+}
+
+WorldBounds BoundsOf(core::collision::Kind kind, const core::Point &dimensions, float radius, float height,
+                     const core::collision::Pose &pose)
+{
+    const auto runtime = GetRuntime();
+    const auto shape = PrimitiveOf(kind, dimensions, radius, height, pose);
+    physx::PxBounds3 bounds;
+    if (!shape || !physx::PxGeometryQuery::computeGeomBounds(bounds, shape->geometry.any(), shape->pose))
+        return {};
+    return {Point(bounds.minimum), Point(bounds.maximum)};
+}
 
 struct Mesh::Impl
 {
@@ -156,10 +367,22 @@ Mesh::Mesh(std::span<const core::Triangle> triangles) : impl_(std::make_unique<I
 
 Mesh::~Mesh() = default;
 
+bool Mesh::Overlaps(const core::Capsule &capsule) const
+{
+    const physx::PxTriangleMeshGeometry geometry(impl_->mesh);
+    return Overlap(capsule, geometry, physx::PxTransform(physx::PxIdentity));
+}
+
+std::optional<RayHit> Mesh::Ray(const core::Point &from, const core::Point &unit, float least, float most) const
+{
+    const physx::PxTriangleMeshGeometry geometry(impl_->mesh);
+    return Raycast(from, unit, least, most, geometry, physx::PxTransform(physx::PxIdentity));
+}
+
 std::optional<core::SweepHit> Mesh::Sweep(const core::Capsule &capsule, const core::Point &motion) const
 {
-    // The existing controller's mesh sweeps are two-sided. Ray backface policy
-    // is separate and remains in the old ray backend during this first slice.
+    // The controller and camera mesh sweeps are two-sided. Ray backface policy
+    // is separate: Ray() recovers authored winding from the SDK's hit triangle.
     const physx::PxTriangleMeshGeometry geometry(impl_->mesh, physx::PxMeshScale(),
                                                  physx::PxMeshGeometryFlag::eDOUBLE_SIDED);
     return Cast(capsule, motion, geometry, physx::PxTransform(physx::PxIdentity));
@@ -169,26 +392,23 @@ std::optional<core::SweepHit> Sweep(const core::Capsule &capsule, const core::Po
                                     const core::Point &dimensions, float radius, float height,
                                     const core::collision::Pose &pose)
 {
-    auto transform = Transform(pose);
-    switch (kind)
-    {
-    case core::collision::Kind::Box: {
-        const physx::PxBoxGeometry geometry(Vector(dimensions));
-        return geometry.isValid() ? Cast(capsule, motion, geometry, transform) : std::nullopt;
-    }
-    case core::collision::Kind::Sphere: {
-        const physx::PxSphereGeometry geometry(radius);
-        return geometry.isValid() ? Cast(capsule, motion, geometry, transform) : std::nullopt;
-    }
-    case core::collision::Kind::Capsule: {
-        const physx::PxCapsuleGeometry geometry(radius, height * 0.5F);
-        // The asset reader supplies the old SDK's local-y capsule pose.
-        transform.q = transform.q * physx::PxQuat(physx::PxHalfPi, physx::PxVec3(0, 0, 1));
-        return geometry.isValid() ? Cast(capsule, motion, geometry, transform) : std::nullopt;
-    }
-    default:
-        return std::nullopt;
-    }
+    const auto target = PrimitiveOf(kind, dimensions, radius, height, pose);
+    return target ? Cast(capsule, motion, target->geometry.any(), target->pose) : std::nullopt;
+}
+
+bool Overlaps(const core::Capsule &capsule, core::collision::Kind kind, const core::Point &dimensions, float radius,
+              float height, const core::collision::Pose &pose)
+{
+    const auto target = PrimitiveOf(kind, dimensions, radius, height, pose);
+    return target && Overlap(capsule, target->geometry.any(), target->pose);
+}
+
+std::optional<RayHit> Ray(const core::Point &from, const core::Point &unit, float least, float most,
+                          core::collision::Kind kind, const core::Point &dimensions, float radius, float height,
+                          const core::collision::Pose &pose)
+{
+    const auto target = PrimitiveOf(kind, dimensions, radius, height, pose);
+    return target ? Raycast(from, unit, least, most, target->geometry.any(), target->pose) : std::nullopt;
 }
 
 std::optional<core::SweepHit> Sweep(const core::Capsule &capsule, const core::Point &motion, const core::Capsule &other)

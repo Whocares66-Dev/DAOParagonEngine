@@ -2,51 +2,35 @@
 
 Tracked by https://github.com/Whocares66-Dev/DAOParagonEngine/issues/306, branch `gh-306-physx`.
 
-## First slice
+## Dependency and implementation
 
-The standalone NVIDIA PhysX SDK 5.9.1 (`110.3-omni-and-physx-5.9.1`, commit
-`4f5f47733d72bc0966af6b1e469eb76acbae7d69`) is a direct CMake dependency. `native/physx.cmake` verifies
-the source archive's SHA-256 and builds only PhysXCommon, PhysXCooking and PhysXFoundation as static, 64-bit CPU
-libraries, using the dynamic MSVC CRT to match Rust and DAOLib. No CUDA or NVIDIA graphics hardware is needed.
-The SDK at this revision is Apache-2.0; the older Rust controller port retains its original BSD notices.
+The standalone NVIDIA PhysX SDK 5.9.1 (`110.3-omni-and-physx-5.9.1`, commit `4f5f47733d72bc0966af6b1e469eb76acbae7d69`) is a direct CMake dependency. `native/physx.cmake` verifies the source archive's SHA-256 and builds only PhysXCommon, PhysXCooking and PhysXFoundation as static, 64-bit CPU libraries, using the dynamic MSVC CRT to match Rust and DAOLib. No CUDA or NVIDIA graphics hardware is needed. The SDK at this revision is Apache-2.0; the older Rust controller port retains its original BSD notices.
 
-`dl_collision_sweep_first` now uses `PxGeometryQuery::sweep` for the character controller's capsule against boxes,
-spheres, capsules, cooked triangle meshes, and other creature capsules. Meshes are cooked once when a collision
-collection is built, from DAOLib's decoded vertices rather than the game's old SDK-specific cooked bytes. Their
-group masks still use DAO's `bits0 & mask` test. Primitive shapes are queried analytically, independently of the
-faceted triangles retained for the old ray backend. The adapter converts the SDK's local-x capsule to DAO's
-endpoint capsules and old local-y asset poses; all public coordinates remain z-up.
+DAOLib retains the original .opf, .arl and .phy readers. The native adapter cooks decoded triangle meshes once and queries boxes, spheres and capsules analytically, converting old local-y capsule poses to modern PhysX's local-x convention. All public coordinates remain z-up. The controller/camera sweeps, overlap queries, raycast family, ground height and room queries now use CPU PhysX. Analytic primitives are indexed with the SDK's standalone PxBVH; cooked meshes use its mesh acceleration. Paragon no longer builds DAOLib triangle trees, generates faceted primitive proxies or uses custom swept-box primitive culling in this collision path. Triangle counts now include actual asset triangles only.
 
-Movement still uses the existing Rust controller and DAO-specific stepping, sliding and initial-overlap policy.
-An initial contact at distance zero is dropped, including contacts with other creatures (#246). Mesh sweeps
-remain two-sided. The C ABI and Rust callers do not change.
+The adapter retains DAO masks, room IDs, sound materials, placeable IDs and door/activity overrides. Changing a prop's enabled state or mask requires no SDK index rebuild. Rays retain their ordering, distances and upper-facing ground normals; authored mesh winding is recovered through PxMeshQuery::getTriangle before that flip for cursor backface filtering. A reverse SDK ray retrieves a solid's exit for ordinary rays beginning inside it; cursor rays still reject exits. The reverse ray starts at the shape's SDK-computed bounds to avoid cancellation of large float distances at an unbounded ray's end.
 
-The first configure needs network access to download the archive; subsequent builds reuse CMake's dependency
-cache. For an offline source checkout of the exact pinned revision, configure CMake with
-`-DFETCHCONTENT_SOURCE_DIR_PARAGON_PHYSX=<checkout>` (the repository root containing `physx/`). The adapter asserts
-the SDK API version at compile time; using a different revision is a deliberate dependency update.
+Movement retains the Rust controller's DAO-specific stepping/sliding policy and zero-distance contact rejection (#246). The camera retains its read contact-selection and pull/release policy (DAOLib dev/COLLISION.md section 6 and dev/CAMERA.md). Initial camera overlap is checked with PhysX and holds the starting centre, including zero motion: the sweep's initial-overlap position is not valid for the usual point-plus-radius conversion (#307). The exact original PhysX 2.8 initial-overlap report remains an existing unread case; this is an explicit adapter/API policy, not newly established vanilla behavior.
+
+The first configure needs network access; subsequent builds reuse CMake's cache. An offline checkout of the pinned revision can be supplied with `-DFETCHCONTENT_SOURCE_DIR_PARAGON_PHYSX=<checkout>` (the repository root containing physx/). The adapter asserts the SDK API version at compile time. Upstream source remains unmodified.
+
+## Validation and live comparison
+
+Install-free collision tests cover masks, distances/normals, rotated boxes, capsule axes, two-sided meshes, zero motion, initial creature overlap, room/sound metadata, solid exit rays versus cursor rays, mesh backfaces, overlaps and initial camera overlap. The ground selection additionally checks real-install stairs, the Ostagar ramp, walls, model-node transforms, picking and door-state changes. `tools/check.ps1 -Check` is the workspace gate.
+
+On 2026-10-29, launched vanilla DAO through Eluvian with only Eluvian loaded (scratch/vanilla-plugins, instance paragon, owner physx306) and this branch's Paragon (remote feature, port 15836). Both imported the same isolated Daylen mage profile, transitioned from the Fade to bhm100ar_tower_level_1 and completed its entry conversation. The player's default profile was not used. New comparison saves were made only in that isolated profile; Paragon saves were directed into scratch/physx-live/saves.
+
+Before the remaining query port, both safe-position calls placed the hero at (4.017, 3.053, 0.319175) at the tower stair foot. Matching move orders to (11.236, 11.236, 5.257) were sampled for twelve seconds and captured in screenshots. Vanilla settled at (11.289412, 11.273761, 5.272453); the first PhysX slice at (11.236000, 11.236000, 5.256443): 6.5 cm horizontal and 1.6 cm vertical difference. Both completed the ascent without falling through or stalling. This is recorded as a difference, not exact movement parity. Raw calls and captures are ignored local artifacts under scratch/physx-live; no game assets or screenshots are committed.
+
+After the remaining query/BVH replacement, the same start snapped to the same height and the twelve-second ascent again completed: vanilla (11.292455, 11.276896, 5.272778), Paragon (11.236000, 11.236000, 5.256443). Paragon's result was unchanged from the first slice; vanilla's order ended a few centimetres beyond its destination. The horizontal/vertical differences were about 7.0/1.6 cm. Existing recorded stair and Ostagar ramp fixtures also passed with the new backend.
+
+The close-camera check at the stair foot used zoom 1 and pitch -20 degrees, with facings 0, 90, 180 and 270. Eluvian's camera.position reports SceneCamera +0x80, the raw orbit before collision correction; comparing it to Paragon's rendered eye initially suggested a false 1.65 m discrepancy (#308). Recovered the vanilla rendered eye independently by projecting ten non-coplanar world points through Eluvian's screen tool, fitting a 3x4 camera matrix and taking its homogeneous nullspace. Three unobstructed views agreed within 0.000005 m. For the obstructed view, vanilla's rendered eye was (5.308014, 3.053000, 2.539066), Paragon's (5.280924, 3.053000, 2.529206): 0.02883 m apart. Both correctly pulled inward from the raw orbit (6.836078, 3.053000, 3.095235). The real-install regression compares with the rendered eye using a 4 cm tolerance; no coordinate-specific runtime adjustment was made. The remaining 2.9 cm contact difference is documented, not concealed with an offset.
+
+Final validation on 2026-10-29: `tools/check.ps1 -Check` passed formatting, Clippy with warnings denied, 792 workspace tests (five existing ignores), and the application build. The thirteen collision integration tests and real-install rendered-camera fixture passed. The obsolete test requiring generated proxy triangles was replaced with a check for the authored walkable collision layer. The comparison instances launched for this work were closed after testing.
 
 ## Remaining work
 
-- Port camera sweeps, overlap queries and raycasts to the SDK, preserving cursor backface policy, hit order,
-  room IDs, surface sound materials, placeable ownership, and door mask/enable behavior.
-- Move the scene's broad phase to PhysX as the rest of the query backend is ported. This first slice retains
-  the existing grouping and primitive culling, and temporarily stores both the old ray trees and cooked meshes.
-- Compare performance and movement against DAO in real levels. Existing stairs/ramp/wall tests are regression
-  gates, not proof of complete PhysX 2.8 equivalence.
-- Evaluate the modern SDK character controller separately; retain the known DAO differences until measured.
-- Add rigid-body simulation and ragdolls when gameplay integration is ready; those are not implemented here.
-
-## Validation
-
-`cargo test -p daolib-sys --test collision` exercises install-free synthetic .opf assets and creature capsules:
-mask filtering, hit fractions and normals, rotated boxes, old/new capsule axes, two-sided cooked meshes,
-zero motion and contacts that start overlapped. `cargo test -p paragon ground:: -- --test-threads=1` includes the
-existing real-install ground and movement checks. Run both through `tools/build.ps1`; `tools/check.ps1 -Check`
-is the workspace formatting/lint/test/build gate.
-
-Checked on 2026-10-29 with the installed GOG game: eight collision integration tests passed; the ground/controller
-selection passed 21 tests with one pre-existing ignored recording comparison; `tools/check.ps1 -Check` passed
-formatting, Clippy, all 786 workspace tests (five pre-existing ignores), and the application build. A separate clean
-CMake configure downloaded and verified the pinned archive without a local source override. These checks do not
-replace a new interactive side-by-side gameplay and performance comparison, which remains part of #306.
+- Broader interactive comparisons outdoors, in crowds and near camera obstructions, including workload performance measurements.
+- Evaluate the SDK character controller separately; retain known DAO differences until measured. The behavioral reading and initial port came from DAOLib dev/PATHFINDING.md, dev/COLLISION.md and the NVIDIA controller cited in controller.rs.
+- Read and compare the remaining original 2.8 camera initial-overlap behavior and existing inferred camera/cursor policies (#169 and #307). The query port does not resolve those original-engine reading debts.
+- Add rigid-body simulation and ragdolls when gameplay integration is ready. No simulation scene, dynamics or SDK character-controller library is linked yet.

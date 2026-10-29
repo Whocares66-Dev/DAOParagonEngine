@@ -15,7 +15,7 @@ Decisions: needed (not begun), partial, done, checked (against the game), replac
 | Game | 1321 | 387 | 196 | 436 | partial | crates/script; #21 | the rules the scripts and the AI lean on: combat, effects, items, the party |
 | Scripting | 969 | 0 | 778 | 744 | partial | crates/script; #11 #27 | the machine answers all 676 functions; the handlers are being read and checked group by group |
 | Data | 774 | 0 | 3 | 2 | partial | DAOLib core | the game's formats, read by DAOLib's core, which Paragon links |
-| Physics | 660 | 125 | 407 | 14 | partial | ground.rs; native/physx_queries.cpp; #306; #21 (perception) | DAOLib reads the assets; CPU PhysX 5.9.1 supplies character-controller sweeps; raycasts, overlap and camera queries still use the custom backend during migration |
+| Physics | 660 | 125 | 407 | 14 | partial | ground.rs; native/physx_queries.cpp; #306; #21 (perception) | DAOLib reads the assets; CPU PhysX 5.9.1 supplies rays, overlaps, controller/camera sweeps and BVHs; DAO movement policy remains in the Rust controller |
 | GameModes | 443 | 111 | 84 | 73 | partial | scripting.rs, dialogue.rs | explore, combat, conversation and cutscene modes as the scripts set them |
 | World | 336 | 83 | 36 | 35 | partial | level.rs, area.rs, transition.rs; #18 | areas, rooms, objects and their transitions |
 | Animation | 328 | 71 | 61 | 10 | partial | anim.rs, level.rs; #33 | clips by blend tree; draw and sheathe, clip events, faces and the overlay tree not yet |
@@ -39,7 +39,7 @@ Decisions: needed (not begun), partial, done, checked (against the game), replac
 |---|---:|---:|---:|---:|---|---|---|
 | ThirdParty:Scaleform | 4681 | 0 | 158 | 4 | needed | #19 | the whole interface is Flash (AS2) movies: Ruffle with shims for the GFx extensions they call, or a native UI with the movies as reference |
 | ThirdParty:Fesl | 1218 | 0 | 0 | 4 | not needed |  | EA's online service library, its servers gone; only the local DLC entitlement matters, and Paragon reads installed content |
-| ThirdParty:PhysX | 1153 | 0 | 317 | 2 | partial | native/physx.cmake; native/physx_queries.cpp; #306 | the 2.8 runtime is replaced with pinned 64-bit CPU PhysX 5.9.1 for controller sweeps; DAOLib retains the original asset readers |
+| ThirdParty:PhysX | 1153 | 0 | 317 | 2 | partial | native/physx.cmake; native/physx_queries.cpp; #306 | the 2.8 runtime is replaced with pinned 64-bit CPU PhysX 5.9.1 queries and BVHs; DAOLib retains the original asset readers; dynamics are not integrated yet |
 | ThirdParty:FaceFX | 596 | 0 | 21 | 1 | needed | #33 | lip-sync and faces from the game's .fxa/.fxe: a parser and Paragon's own curve evaluation, no open runtime |
 | ThirdParty:libjpeg | 297 | 0 | 0 | 0 | replaced | DAOLib core and Rust crates | JPEG images in the game's data |
 | ThirdParty:DirtySDK | 269 | 0 | 0 | 0 | not needed |  | EA's networking library, for the online services |

@@ -1,6 +1,5 @@
 //! The level's collision (issue #72): its static shapes and its placeables', as a scene a ray is cast
-//! through (daolib-sys's `Collision`, core's `collision::StaticPhysicsOf` and `ShapesOf` over its
-//! triangle tree), and what the engine asks of it.
+//! through (daolib-sys's `Collision`: DAOLib's decoded assets queried by CPU PhysX), and what the engine asks of it.
 //!
 //! - **GroundHeight** (0x00685430, lib-agent-2's reading, DAOLib dev/PATHFINDING.md and the listing
 //!   read for this; its block in PATHFINDING.md): ray 1 from z + 3.0 m straight down, unbounded; its
@@ -895,19 +894,32 @@ mod tests {
         // From 10 m off, level with the box's middle (1.7 m up), toward it.
         let (eye, along) = ([0.0, 0.0, 1.7], [1.0, 0.0, 0.0]);
         let first = |g: &Ground| g.cursor_hits(eye, along).first().map(|(h, o)| (h.bits0, *o));
+        let sweep = || {
+            g.0.collision
+                .read()
+                .unwrap()
+                .sweep_first(eye, 0.1, 0.25, [20.0, 0.0, 0.0], SIGHT_MASK, &[])
+        };
         assert_eq!(first(&g), Some((0x8100_0004, Some(7))));
+        assert!(sweep().is_some(), "the closed leaf blocks PhysX sweeps");
         let set = |shapes| {
             let mut c = g.0.collision.write().unwrap();
             apply_shapes(&mut c, prop, shapes);
         };
         set(Shapes::Door { blocks: false });
+        assert!(sweep().is_none(), "the open door's mask filters PhysX candidates");
         assert_eq!(first(&g), Some((1, Some(7))));
         assert!(g.clear(eye, [20.0, 0.0, 1.7]));
         assert!(!g.segment_blocked(eye, [20.0, 0.0, 1.7]));
         set(Shapes::Door { blocks: true });
+        assert!(
+            sweep().is_some(),
+            "restoring the mask restores collision without rebuilding the SDK index"
+        );
         assert_eq!(first(&g), Some((0x8100_0004, Some(7))));
         assert!(!g.clear(eye, [20.0, 0.0, 1.7]));
         set(Shapes::Off);
+        assert!(sweep().is_none(), "inactive props are absent from every query");
         assert_eq!(first(&g), None);
     }
 
@@ -1153,6 +1165,29 @@ mod tests {
                 "ended inside a shape toward ({dx}, {dy}): {end:?}"
             );
         }
+    }
+
+    /// #308: Eluvian's camera.position is the raw orbit. Vanilla's rendered eye,
+    /// recovered from ten projected world points, is (5.308014, 3.053, 2.539066).
+    /// The wall pulls the actual camera in; PhysX 5 matches within three centimetres.
+    #[test]
+    fn the_tower_stair_camera_matches_vanillas_rendered_eye() {
+        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+        if !game.join("bin_ship").exists() {
+            return;
+        }
+        let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        let ground = Ground::read(&install, "lak303d").expect("scene");
+        let from = [4.017, 3.053, 2.069175];
+        let to = [6.836078, 3.053, 3.095235];
+        let hit = ground
+            .camera_sweep(from, to, 0.25, 0x1024)
+            .expect("the wall pulls the camera in");
+        let vanilla = Vec3::new(5.308_014, 3.053, 2.539_066);
+        assert!(
+            Vec3::from(hit).distance(vanilla) < 0.04,
+            "rendered eye {vanilla:?}, PhysX touch {hit:?}"
+        );
     }
 
     /// WalkLine (0x00685920, #266): the lines from the foot of the Circle tower's first stair 30 m out along each axis meet

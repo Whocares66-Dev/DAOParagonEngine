@@ -1924,9 +1924,8 @@ extern "C"
     int dl_events_event(const dl_events *events, uint32_t at, double *time, uint32_t *id, uint32_t *target);
     const char *dl_events_text(const dl_events *events, uint32_t at);
 
-    // -- Collision (core's collision::StaticPhysicsOf and ShapesOf over RayCast's triangle tree): a
-    // level's static shapes and placeables' shapes as triangles (boxes, spheres and capsules
-    // triangulated), kept in trees by each shape's bits0; a ray meets a shape when
+    // -- Collision: DAOLib's collision::StaticPhysicsOf and ShapesOf supply decoded assets; CPU PhysX supplies
+    // cooked mesh and analytic primitive queries, accelerated by the SDK's BVHs. A ray meets a shape when
     // (bits0 & mask) != 0. Points are the game's (z up). DAOLib dev/COLLISION.md.
 
     typedef struct dl_collision_hit
@@ -1982,6 +1981,7 @@ extern "C"
     void dl_collision_prop_set_mask(dl_collision *collision, uint32_t prop, uint32_t mask);
     // The OR of a placeable's shapes' own masks (the engine's placeable +0x6D8); 0 for no such placeable.
     uint32_t dl_collision_prop_own_mask(const dl_collision *collision, uint32_t prop);
+    // Actual asset mesh triangles; analytic primitives do not generate proxy triangles.
     uint64_t dl_collision_triangle_count(const dl_collision *collision);
     // Whether any of the level's own shapes (not the placeables') meets a ray of this mask.
     int dl_collision_level_meets(const dl_collision *collision, uint32_t mask);

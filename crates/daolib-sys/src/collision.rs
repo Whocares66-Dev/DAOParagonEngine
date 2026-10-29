@@ -1,4 +1,4 @@
-//! A collision scene over core's static physics and placeables' shapes (native/daolib_shim.h, "Collision").
+//! CPU PhysX queries over DAOLib's decoded static physics and placeable shapes (native/daolib_shim.h, "Collision").
 
 use crate::{Result, ffi, last_error};
 
@@ -52,7 +52,7 @@ pub struct SweepHit {
     pub starts_inside: bool,
 }
 
-/// A level's static shapes and its placeables' as triangles in trees; a ray meets a shape when
+/// A level's static shapes and placeables, with PhysX cooked meshes and analytic primitives; a ray meets a shape when
 /// `bits0 & mask != 0`. The game's space, z up.
 pub struct Collision(*mut ffi::Collision);
 
@@ -120,6 +120,7 @@ impl Collision {
         unsafe { ffi::dl_collision_prop_own_mask(self.0, prop) }
     }
 
+    /// Actual asset triangles; analytic boxes, spheres and capsules have no proxy triangles.
     pub fn triangle_count(&self) -> u64 {
         unsafe { ffi::dl_collision_triangle_count(self.0) }
     }
@@ -144,7 +145,7 @@ impl Collision {
     }
 
     /// A capsule of `radius` from `from` to `from` + (0, 0, `height`) swept along `to` - `from` against the shapes `mask`
-    /// meets, as `overlaps_capsule` takes them (SweepCapsule 0x0082F600, core's sweep): the explore camera's pick of the
+    /// meets, as `overlaps_capsule` takes them (SweepCapsule 0x0082F600, CPU PhysX): the explore camera's pick of the
     /// hits (0x006490B0), the one nearest `from`, as its point plus its normal times the radius; none where it touches
     /// nothing.
     pub fn sweep_capsule(&self, from: [f32; 3], to: [f32; 3], radius: f32, height: f32, mask: u32) -> Option<[f32; 3]> {

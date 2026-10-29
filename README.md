@@ -13,9 +13,7 @@ Windows, Visual Studio 2022 with the C++ tools, vcpkg at `C:\vcpkg` (or `VCPKG_R
 
 The game is read from GOG's install unless `PARAGON_GAME` names another. No file of the game is in this repository.
 
-The first native configure downloads a checksum-pinned PhysX 5.9.1 source archive. Its CPU geometry and cooking
-libraries are linked statically for character-controller capsule sweeps; CUDA and an NVIDIA GPU are not required.
-`dev/PHYSX.md` records the migration's current scope and remaining work.
+The first native configure downloads a checksum-pinned PhysX 5.9.1 source archive. Its CPU geometry, cooking and BVH queries are linked statically for collision, picking and camera obstruction; CUDA and an NVIDIA GPU are not required. `dev/PHYSX.md` records the migration's current scope and remaining work.
 
 ## Licence
 
