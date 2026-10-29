@@ -15,15 +15,17 @@ set(NV_USE_STATIC_WINCRT OFF CACHE BOOL "" FORCE)
 set(NV_USE_DEBUG_WINCRT OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(paragon_physx)
 
-# Only the geometry, cooking and foundation libraries are used by the first
-# migration slice. Do not build the simulation/controller/vehicle libraries yet.
-foreach(component PhysXCommon PhysXCooking PhysXFoundation)
-    if(CMAKE_BUILD_TYPE STREQUAL "RelWithDebInfo")
-        # Upstream names this configuration "checked"; our native build uses
-        # CMake's standard RelWithDebInfo. Enable the same API validation.
-        target_compile_definitions(${component} PRIVATE
-            PX_CHECKED=1 PX_NVTX=0 PX_SUPPORT_PVD=1 PX_SUPPORT_OMNI_PVD=0)
-    endif()
+# The CCT uses an SDK scene/manager; CPU libraries only, with no vehicles or GPU.
+foreach(component PhysXCharacterKinematic PhysXExtensions PhysX PhysXPvdSDK PhysXCommon PhysXCooking PhysXFoundation)
     install(FILES $<TARGET_FILE:${component}> DESTINATION lib RENAME paragon_${component}.lib)
 endforeach()
+if(CMAKE_BUILD_TYPE STREQUAL "RelWithDebInfo")
+    # Upstream calls this configuration "checked". Keep its internal object
+    # libraries consistent with the public libraries in our standard CMake config.
+    foreach(component PhysXCharacterKinematic PhysXExtensions PhysX PhysXPvdSDK PhysXCommon PhysXCooking PhysXFoundation
+                      LowLevel LowLevelAABB LowLevelDynamics PhysXTask SceneQuery SimulationController)
+        target_compile_definitions(${component} PRIVATE
+            PX_CHECKED=1 PX_NVTX=0 PX_SUPPORT_PVD=1 PX_SUPPORT_OMNI_PVD=0)
+    endforeach()
+endif()
 install(FILES "${paragon_physx_SOURCE_DIR}/physx/LICENSE.md" DESTINATION licenses RENAME PhysX-Apache-2.0.txt)

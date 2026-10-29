@@ -82,6 +82,8 @@ const SUBSTEP: f32 = 0.25;
 
 pub struct GroundScene {
     collision: RwLock<Collision>,
+    /// SDK CCT by default; PARAGON_CONTROLLER=dao retains the comparison backend.
+    sdk_controller: bool,
     /// A chunked (terrain) area: GroundHeight's ray is mask 0x24, else 0x02000000 (above).
     chunked: bool,
     /// Each room's number and the numbers of the rooms it sees (its `.rml`'s EnvRoomVisibilityList); empty where
@@ -140,6 +142,11 @@ pub fn controller_geometry(placed: paragon_script::Placed) -> daolib_sys::Geomet
 }
 
 impl Ground {
+    #[cfg(any(test, feature = "remote"))]
+    pub fn controller_backend(&self) -> &'static str {
+        if self.0.sdk_controller { "physx" } else { "dao" }
+    }
+
     /// The scene of a level (its `.opf`, or its `.arl`'s static physics); none where it has no readable shapes. Replaces
     /// [`current`] either way.
     pub fn read(install: &Index, level: &str) -> Option<Self> {
@@ -186,6 +193,7 @@ impl Ground {
             Ok(collision) => Some(Ground(Arc::new(GroundScene {
                 chunked: layout.as_ref().is_some_and(|l| l.chunked),
                 collision: RwLock::new(collision),
+                sdk_controller: std::env::var("PARAGON_CONTROLLER").as_deref() != Ok("dao"),
                 sees: sees_connects.0,
                 connects: sees_connects.1,
                 rooms: Mutex::default(),
@@ -275,6 +283,53 @@ impl Ground {
             .iter()
             .map(|(f, k)| [f[0], f[1], f[2] + k.above - k.height * 0.5, k.height, k.radius])
             .collect();
+        if self.0.sdk_controller {
+            let way = controller::displacement(feet, to, normal, slide, dt);
+            let mut movement = daolib_sys::ControllerMove {
+                centre: [feet[0], feet[1], feet[2] + capsule.above],
+                radius: capsule.radius,
+                height: capsule.height,
+                motion: way,
+                step_offset: controller::STEP_OFFSET,
+                contact_offset: controller::SKIN,
+                slope_limit: controller::SLOPE_LIMIT,
+                min_distance: controller::MIN_DIST,
+                elapsed: dt,
+                mask: WALK_MASK,
+            };
+            let moved = self.0.collision.write().ok().and_then(|mut c| {
+                let result = c.move_controller(movement, &others).and_then(|first| {
+                    // The game's outer wrapper retries from the start without stepping after an overhead hit
+                    // (0x006B6A98..0x006B6B05). The SDK handles all collide/slide/step passes inside each move.
+                    if first.flags & 2 != 0 {
+                        movement.step_offset = 0.0;
+                        c.move_controller(movement, &others)
+                    } else {
+                        Ok(first)
+                    }
+                });
+                result.inspect_err(|e| error!("PhysX controller move: {e}")).ok()
+            });
+            return moved.map_or(
+                controller::Stepped {
+                    feet,
+                    grounded: true,
+                    flags: controller::Flags::default(),
+                },
+                |m| {
+                    let flags = controller::Flags {
+                        sides: m.flags & 1 != 0,
+                        up: m.flags & 2 != 0,
+                        down: m.flags & 4 != 0,
+                    };
+                    controller::Stepped {
+                        feet: [m.centre[0], m.centre[1], m.centre[2] - capsule.above],
+                        grounded: flags.down,
+                        flags,
+                    }
+                },
+            );
+        }
         let Ok(c) = self.0.collision.read() else {
             return controller::Stepped {
                 feet,
@@ -847,6 +902,7 @@ mod tests {
 
     fn scene_of(chunked: bool, sees: &[(i32, &[i32])]) -> Ground {
         Ground(Arc::new(GroundScene {
+            sdk_controller: true,
             collision: RwLock::new(Collision::new()),
             chunked,
             sees: sees.iter().map(|(r, s)| (*r, s.to_vec())).collect(),
@@ -912,14 +968,38 @@ mod tests {
                 .unwrap()
                 .sweep_first(eye, 0.1, 0.25, [20.0, 0.0, 0.0], SIGHT_MASK, &[])
         };
+        let sdk_end = || {
+            g.0.collision
+                .write()
+                .unwrap()
+                .move_controller(
+                    daolib_sys::ControllerMove {
+                        centre: eye,
+                        radius: 0.25,
+                        height: 0.1,
+                        motion: [20.0, 0.0, 0.0],
+                        step_offset: 0.0,
+                        contact_offset: 0.1,
+                        slope_limit: controller::SLOPE_LIMIT,
+                        min_distance: controller::MIN_DIST,
+                        elapsed: 1.0 / 30.0,
+                        mask: SIGHT_MASK,
+                    },
+                    &[],
+                )
+                .expect("SDK controller")
+                .centre[0]
+        };
         assert_eq!(first(&g), Some((0x8100_0004, Some(7))));
         assert!(sweep().is_some(), "the closed leaf blocks PhysX sweeps");
+        assert!(sdk_end() < 10.0, "closed leaf blocks the SDK controller");
         let set = |shapes| {
             let mut c = g.0.collision.write().unwrap();
             apply_shapes(&mut c, prop, shapes);
         };
         set(Shapes::Door { blocks: false });
         assert!(sweep().is_none(), "the open door's mask filters PhysX candidates");
+        assert!(sdk_end() > 19.9, "opening invalidates the SDK controller scene");
         assert_eq!(first(&g), Some((1, Some(7))));
         assert!(g.clear(eye, [20.0, 0.0, 1.7]));
         assert!(!g.segment_blocked(eye, [20.0, 0.0, 1.7]));
@@ -930,8 +1010,10 @@ mod tests {
         );
         assert_eq!(first(&g), Some((0x8100_0004, Some(7))));
         assert!(!g.clear(eye, [20.0, 0.0, 1.7]));
+        assert!(sdk_end() < 10.0, "closing restores SDK controller collision");
         set(Shapes::Off);
         assert!(sweep().is_none(), "inactive props are absent from every query");
+        assert!(sdk_end() > 19.9, "disabled props are absent from the SDK scene");
         assert_eq!(first(&g), None);
     }
 

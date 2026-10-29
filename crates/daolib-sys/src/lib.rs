@@ -15,7 +15,7 @@ mod video;
 pub use video::{Decoded, Video, VideoInfo};
 pub mod profile;
 pub mod save;
-pub use collision::{Collision, Hit, SweepHit};
+pub use collision::{Collision, ControllerMove, ControllerMoved, Hit, SweepHit};
 mod sound;
 pub use sound::{
     AreaSound, Codec, Fev, FevDefinition, FevEntry, FevEnvelope, FevEvent, FevInstance, FevLayer, FevParameter, Fsb,
@@ -1021,6 +1021,21 @@ pub mod ffi {
     }
 
     #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default)]
+    pub struct dl_controller_move {
+        pub centre: [f32; 3],
+        pub radius: f32,
+        pub height: f32,
+        pub motion: [f32; 3],
+        pub step: f32,
+        pub skin: f32,
+        pub slope: f32,
+        pub min_distance: f32,
+        pub dt: f32,
+        pub mask: u32,
+    }
+
+    #[repr(C)]
     #[derive(Clone, Copy, Debug)]
     pub struct dl_collision_hit {
         pub point: [f32; 3],
@@ -1261,6 +1276,14 @@ pub mod ffi {
             hit: *mut dl_sweep_hit,
         ) -> i32;
         pub fn dl_collision_room_at(collision: *const Collision, at: *const f32) -> i32;
+        pub fn dl_collision_controller_move(
+            collision: *mut Collision,
+            movement: *const dl_controller_move,
+            others: *const f32,
+            count: u32,
+            centre: *mut f32,
+            flags: *mut u32,
+        ) -> i32;
         pub fn dl_collision_cast_all(
             collision: *const Collision,
             from: *const f32,

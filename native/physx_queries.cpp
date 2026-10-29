@@ -1,5 +1,10 @@
 #include "physx_queries.h"
 
+#include <PxPhysicsAPI.h>
+#include <characterkinematic/PxCapsuleController.h>
+#include <characterkinematic/PxControllerManager.h>
+#include <extensions/PxDefaultCpuDispatcher.h>
+#include <extensions/PxDefaultSimulationFilterShader.h>
 #include <cooking/PxCooking.h>
 #include <extensions/PxDefaultAllocator.h>
 #include <foundation/PxBounds3.h>
@@ -23,6 +28,7 @@
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <mutex>
 #include <stdexcept>
 
 namespace paragon::physics
@@ -46,6 +52,7 @@ struct Runtime
     PxDefaultAllocator allocator;
     Errors errors;
     PxFoundation *foundation = PxCreateFoundation(PX_PHYSICS_VERSION, allocator, errors);
+    PxPhysics *physics = nullptr;
 
     Runtime()
     {
@@ -54,7 +61,21 @@ struct Runtime
     }
     ~Runtime()
     {
+        if (physics)
+            physics->release();
         foundation->release();
+    }
+    PxPhysics &Physics()
+    {
+        // Collision scenes are created under their own locks, but multiple
+        // levels/tests may initialize concurrently. The one SDK instance is shared.
+        static std::mutex mutex;
+        const std::lock_guard lock(mutex);
+        if (!physics)
+            physics = PxCreatePhysics(PX_PHYSICS_VERSION, *foundation, PxTolerancesScale());
+        if (!physics)
+            throw std::runtime_error("PhysX physics creation failed");
+        return *physics;
     }
 };
 
@@ -449,6 +470,168 @@ Mesh::Mesh(std::span<const core::Triangle> triangles) : impl_(std::make_unique<I
 }
 
 Mesh::~Mesh() = default;
+
+struct ControllerScene::Impl
+{
+    std::shared_ptr<Runtime> runtime = GetRuntime();
+    physx::PxDefaultCpuDispatcher *dispatcher = nullptr;
+    physx::PxScene *scene = nullptr;
+    physx::PxMaterial *material = nullptr;
+    physx::PxControllerManager *manager = nullptr;
+    physx::PxCapsuleController *mover = nullptr;
+    std::vector<physx::PxCapsuleController *> others;
+    std::vector<physx::PxRigidStatic *> actors;
+
+    ~Impl()
+    {
+        if (manager)
+            manager->release();
+        for (auto *actor : actors)
+            actor->release();
+        if (scene)
+            scene->release();
+        if (dispatcher)
+            dispatcher->release();
+        if (material)
+            material->release();
+    }
+
+    void Add(const physx::PxGeometry &geometry, const physx::PxTransform &pose, std::uint32_t mask)
+    {
+        auto &physics = runtime->Physics();
+        auto *actor = physics.createRigidStatic(pose);
+        if (!actor)
+            throw std::runtime_error("PhysX static actor creation failed");
+        auto *shape = physics.createShape(geometry, *material, true, physx::PxShapeFlag::eSCENE_QUERY_SHAPE);
+        if (!shape)
+        {
+            actor->release();
+            throw std::runtime_error("PhysX query shape creation failed");
+        }
+        shape->setQueryFilterData(physx::PxFilterData(mask, 0, 0, 0));
+        actor->attachShape(*shape);
+        shape->release();
+        scene->addActor(*actor);
+        actors.push_back(actor);
+    }
+
+    physx::PxCapsuleController *Controller(float radius, float height, const physx::PxExtendedVec3 &centre)
+    {
+        physx::PxCapsuleControllerDesc desc;
+        desc.radius = radius;
+        desc.height = height;
+        desc.position = centre;
+        // A small creature can be shorter than the SDK descriptor's default
+        // step. Configure its requested step through setStepOffset before move.
+        desc.stepOffset = 0;
+        desc.upDirection = physx::PxVec3(0, 0, 1);
+        desc.material = material;
+        desc.climbingMode = physx::PxCapsuleClimbingMode::eCONSTRAINED;
+        auto *controller = static_cast<physx::PxCapsuleController *>(manager->createController(desc));
+        if (!controller)
+            throw std::runtime_error("PhysX capsule controller creation failed");
+        return controller;
+    }
+};
+
+ControllerScene::ControllerScene() : impl_(std::make_unique<Impl>())
+{
+    auto &physics = impl_->runtime->Physics();
+    impl_->dispatcher = physx::PxDefaultCpuDispatcherCreate(0);
+    physx::PxSceneDesc desc(physics.getTolerancesScale());
+    desc.gravity = physx::PxVec3(0, 0, -9.81F);
+    desc.cpuDispatcher = impl_->dispatcher;
+    desc.filterShader = physx::PxDefaultSimulationFilterShader;
+    impl_->scene = physics.createScene(desc);
+    impl_->material = physics.createMaterial(0, 0, 0);
+    if (!impl_->scene || !impl_->material)
+        throw std::runtime_error("PhysX controller scene creation failed");
+    impl_->manager = PxCreateControllerManager(*impl_->scene);
+    if (!impl_->manager)
+        throw std::runtime_error("PhysX controller manager creation failed");
+    impl_->manager->setOverlapRecoveryModule(false);
+    impl_->manager->setPreciseSweeps(true);
+}
+
+ControllerScene::~ControllerScene() = default;
+
+void ControllerScene::Add(const Mesh &mesh, std::uint32_t mask)
+{
+    const physx::PxTriangleMeshGeometry geometry(mesh.impl_->mesh, physx::PxMeshScale(),
+                                                 physx::PxMeshGeometryFlag::eDOUBLE_SIDED);
+    impl_->Add(geometry, physx::PxTransform(physx::PxIdentity), mask);
+}
+
+void ControllerScene::Add(core::collision::Kind kind, const core::Point &dimensions, float radius, float height,
+                           const core::collision::Pose &pose, std::uint32_t mask)
+{
+    const auto primitive = PrimitiveOf(kind, dimensions, radius, height, pose);
+    if (primitive)
+        impl_->Add(primitive->geometry.any(), primitive->pose, mask);
+}
+
+std::uint32_t ControllerScene::Move(const core::Point &centre, float radius, float height, const core::Point &motion,
+                                    float step, float skin, float slope, float minDistance, float dt, std::uint32_t mask,
+                                    std::span<const core::Capsule> others, core::Point &out)
+{
+    const auto position = [](const core::Point &p) { return physx::PxExtendedVec3(p[0], p[1], p[2]); };
+    if (!impl_->mover)
+        impl_->mover = impl_->Controller(radius, height, position(centre));
+    auto &mover = *impl_->mover;
+    if (mover.getRadius() != radius)
+        mover.setRadius(radius);
+    if (mover.getHeight() != height)
+        mover.setHeight(height);
+    mover.setContactOffset(skin);
+    mover.setStepOffset(step);
+    mover.setSlopeLimit(slope);
+    mover.setPosition(position(centre));
+    // This ABI is stateless across callers (several creatures share it). Do not
+    // carry a previous creature's touched actor/riding history into this move.
+    mover.invalidateCache();
+    // The host passes only other creatures whose interaction mask includes them.
+    // Real SDK controllers preserve CCT-vs-CCT semantics, including walkable tests.
+    while (impl_->others.size() > others.size())
+    {
+        impl_->others.back()->release();
+        impl_->others.pop_back();
+    }
+    for (size_t i = 0; i < others.size(); ++i)
+    {
+        const auto &c = others[i];
+        const auto middle = (Vector(c.p0) + Vector(c.p1)) * 0.5F;
+        const float h = (Vector(c.p1) - Vector(c.p0)).magnitude();
+        const physx::PxExtendedVec3 at(middle.x, middle.y, middle.z);
+        if (i == impl_->others.size())
+            impl_->others.push_back(impl_->Controller(c.radius, h, at));
+        auto &other = *impl_->others[i];
+        if (other.getRadius() != c.radius)
+            other.setRadius(c.radius);
+        if (other.getHeight() != h)
+            other.setHeight(h);
+        other.setPosition(at);
+    }
+    struct Filter : physx::PxQueryFilterCallback
+    {
+        physx::PxQueryHitType::Enum preFilter(const physx::PxFilterData &data, const physx::PxShape *shape,
+                                              const physx::PxRigidActor *, physx::PxHitFlags &) override
+        {
+            return (data.word0 & shape->getQueryFilterData().word0) != 0 ? physx::PxQueryHitType::eBLOCK
+                                                                        : physx::PxQueryHitType::eNONE;
+        }
+        physx::PxQueryHitType::Enum postFilter(const physx::PxFilterData &, const physx::PxQueryHit &,
+                                               const physx::PxShape *, const physx::PxRigidActor *) override
+        {
+            return physx::PxQueryHitType::eBLOCK;
+        }
+    } filter;
+    const physx::PxFilterData groups(mask, 0, 0, 0);
+    const physx::PxControllerFilters filters(&groups, &filter);
+    const auto flags = mover.move(Vector(motion), minDistance, dt, filters);
+    const auto at = mover.getPosition();
+    out = {static_cast<float>(at.x), static_cast<float>(at.y), static_cast<float>(at.z)};
+    return flags;
+}
 
 bool Mesh::Overlaps(const core::Capsule &capsule) const
 {

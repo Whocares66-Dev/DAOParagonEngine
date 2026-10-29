@@ -27,7 +27,7 @@ include(physx.cmake)
 
 add_library(daolib_shim STATIC daolib_shim.cpp video.cpp physx_queries.cpp)
 dao_apply_warnings(daolib_shim)
-target_link_libraries(daolib_shim PRIVATE DAOLib::core PhysXCommon PhysXCooking PhysXFoundation)
+target_link_libraries(daolib_shim PRIVATE DAOLib::core PhysXCharacterKinematic PhysXExtensions PhysX PhysXPvdSDK PhysXCommon PhysXCooking PhysXFoundation)
 target_include_directories(daolib_shim SYSTEM PRIVATE "${paragon_physx_SOURCE_DIR}/physx/include")
 target_compile_definitions(daolib_shim PRIVATE PX_PHYSX_STATIC_LIB DISABLE_CUDA_PHYSX)
 target_compile_definitions(daolib_shim PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)

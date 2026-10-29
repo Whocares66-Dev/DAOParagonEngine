@@ -1386,8 +1386,9 @@ mod haven_walk_tests {
     /// Issue #291: Haven's village (urn100ar_cultists_village): from the arrival at (334, 135), the routes to (300, 180) and to the
     /// chantry door (urn100ip_to_chantry) walked by the hero's controller through the level's shapes and the placeables',
     /// the waypoints passed as the path follower passes them ([`crate::walk::follow`], AdvanceAlongPath 0x00A63F40). Both walks reach
-    /// their route's end. Passed only once stood on, the walker is held against the level's shapes at (321.0, 145.0), 0.09 m
-    /// short of the 35th waypoint, for good: the moves seen in play that never got far.
+    /// their route's end. The legacy-controller negative control passes only once stood on: it holds against the shapes
+    /// at (321.0, 145.0), 0.09 m short of the 35th waypoint (#291). The modern SDK can slide past that old sticking point
+    /// (#310), so the negative control is checked only with PARAGON_CONTROLLER=dao. Route completion is checked in both.
     #[test]
     fn the_hero_walks_from_havens_arrival_to_the_chantry() {
         let Some((app, _, ids)) = area_on_grid("urn100ar_cultists_village") else {
@@ -1458,11 +1459,13 @@ mod haven_walk_tests {
             assert!(end.distance(to) < 1.5, "{end:?}");
             let walked = walk(&route.points, false);
             assert!(walked.distance(end) < 0.05, "to {to:?}: {walked:?}");
-            let held = walk(&route.points, true);
-            assert!(
-                held.distance(Vec2::new(321.0, 145.0)) < 0.5,
-                "to {to:?}, passed on it: {held:?}"
-            );
+            if ground.controller_backend() == "dao" {
+                let held = walk(&route.points, true);
+                assert!(
+                    held.distance(Vec2::new(321.0, 145.0)) < 0.5,
+                    "to {to:?}, passed on it: {held:?}"
+                );
+            }
         }
     }
 }

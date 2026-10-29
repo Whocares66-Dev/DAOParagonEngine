@@ -1,6 +1,6 @@
 //! PhysX-backed controller sweeps: install-free shapes framed like the game's .opf assets.
 
-use daolib_sys::Collision;
+use daolib_sys::{Collision, ControllerMove};
 
 /// A capsule of radius 0.4, its cylinder 1.0 tall, swept 1 m along x.
 const RADIUS: f32 = 0.4;
@@ -72,11 +72,104 @@ fn level_with_record(meshes: &str, shapes: &str, pose: &str, record: Option<[i32
     let total = (bytes.len() as u32).to_le_bytes();
     bytes[..4].copy_from_slice(&total);
     let mut scene = Collision::new();
-    assert_eq!(scene.add_level(&bytes).expect("synthetic .opf"), 1);
+    assert!(scene.add_level(&bytes).expect("synthetic .opf") > 0);
     scene
 }
 
 const IDENTITY: &str = "1 0 0 0 1 0 0 0 1 0 0 0";
+
+fn controller_move(motion: [f32; 3]) -> ControllerMove {
+    ControllerMove {
+        centre: [0.0, 0.0, 0.85],
+        radius: 0.3,
+        height: 0.9,
+        motion,
+        step_offset: 0.5,
+        contact_offset: 0.1,
+        slope_limit: 0.500_001_7,
+        min_distance: 0.001,
+        elapsed: 1.0 / 30.0,
+        mask: 32,
+    }
+}
+
+fn controller_floor(wall: bool) -> Collision {
+    let wall = if wall {
+        r#"<NxBoxShapeDesc dimensions="0.1 5 5"><NxShapeDesc><localPose>1 0 0 0 1 0 0 0 1 1 0 2</localPose><NxGroupsMask bits0="32"/></NxShapeDesc></NxBoxShapeDesc>"#
+    } else {
+        ""
+    };
+    level(
+        "",
+        &format!(
+            r#"<NxBoxShapeDesc dimensions="20 20 0.5"><NxShapeDesc><localPose>1 0 0 0 1 0 0 0 1 0 0 -0.5</localPose><NxGroupsMask bits0="32"/></NxShapeDesc></NxBoxShapeDesc>{wall}"#
+        ),
+        IDENTITY,
+    )
+}
+
+#[test]
+fn sdk_controller_stands_on_the_floor_and_honours_masks() {
+    let mut scene = controller_floor(false);
+    let moved = scene.move_controller(controller_move([0.2, 0.0, -9.81]), &[]).unwrap();
+    assert!((moved.centre[0] - 0.2).abs() < 0.005, "{moved:?}");
+    assert!((moved.centre[2] - 0.85).abs() < 0.01, "{moved:?}");
+    assert_ne!(moved.flags & 4, 0, "colliding down: {moved:?}");
+    let missed = scene
+        .move_controller(
+            ControllerMove {
+                mask: 1,
+                ..controller_move([0.0, 0.0, -1.0])
+            },
+            &[],
+        )
+        .unwrap();
+    assert!(
+        (missed.centre[2] + 0.15).abs() < 0.01,
+        "mask excludes floor: {missed:?}"
+    );
+    assert_eq!(missed.flags & 4, 0);
+}
+
+#[test]
+fn sdk_controller_stops_at_walls_and_slides_with_sdk_policy() {
+    let mut scene = controller_floor(true);
+    let moved = scene.move_controller(controller_move([1.5, 0.5, -9.81]), &[]).unwrap();
+    assert!(
+        moved.centre[0] <= 0.51 && moved.centre[0] > 0.4,
+        "wall clearance: {moved:?}"
+    );
+    assert!(moved.centre[1] > 0.45, "SDK slides along the wall: {moved:?}");
+    assert_ne!(moved.flags & 1, 0);
+    assert_ne!(moved.flags & 4, 0);
+}
+
+#[test]
+fn sdk_controller_uses_other_controllers_and_releases_removed_ones() {
+    let mut scene = controller_floor(false);
+    let others = [[1.5, 0.0, 0.4, 0.9, 0.3]];
+    let movement = controller_move([2.0, 0.0, -9.81]);
+    let blocked = scene.move_controller(movement, &others).unwrap();
+    assert!(blocked.centre[0] < 1.0, "other controller: {blocked:?}");
+    let clear = scene.move_controller(movement, &[]).unwrap();
+    assert!((clear.centre[0] - 2.0).abs() < 0.01, "removed controller: {clear:?}");
+    let escaped = scene.move_controller(movement, &[[0.3, 0.0, 0.4, 0.9, 0.3]]).unwrap();
+    assert!(
+        (escaped.centre[0] - 2.0).abs() < 0.01,
+        "overlap recovery is off: {escaped:?}"
+    );
+    assert!(
+        scene
+            .move_controller(
+                ControllerMove {
+                    radius: -1.0,
+                    ..movement
+                },
+                &[]
+            )
+            .is_err()
+    );
+}
 
 #[test]
 fn a_box_sweep_preserves_distance_normal_and_mask() {
@@ -99,6 +192,21 @@ fn a_box_sweep_preserves_distance_normal_and_mask() {
             .sweep_first([0.0; 3], HEIGHT, RADIUS, [2.0, 0.0, 0.0], 4, &[])
             .is_none()
     );
+}
+
+#[test]
+fn sdk_controller_accepts_small_creatures_with_the_games_step_setting() {
+    let mut scene = controller_floor(false);
+    let movement = ControllerMove {
+        centre: [0.0, 0.0, 0.3],
+        radius: 0.1,
+        height: 0.2,
+        ..controller_move([0.2, 0.0, -9.81])
+    };
+    let moved = scene.move_controller(movement, &[[2.0, 0.0, 0.2, 0.2, 0.1]]).unwrap();
+    assert!((moved.centre[0] - 0.2).abs() < 0.01, "{moved:?}");
+    assert!((moved.centre[2] - 0.3).abs() < 0.01, "{moved:?}");
+    assert_ne!(moved.flags & 4, 0);
 }
 
 #[test]

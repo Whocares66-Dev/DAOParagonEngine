@@ -68,6 +68,7 @@
 #include <mutex>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <tuple>
 #include <type_traits>
@@ -551,6 +552,7 @@ struct dl_collision
     };
     std::vector<Prop> props;
     size_t triangles = 0;
+    std::unique_ptr<paragon::physics::ControllerScene> controllerScene;
 };
 
 namespace
@@ -5803,6 +5805,7 @@ extern "C"
                 }
             c->level.Build();
             c->solidIndex = SolidIndex(c->solids);
+            c->controllerScene.reset();
             return shapes;
         });
     }
@@ -5887,20 +5890,27 @@ extern "C"
             if (prop.meshes.entries.empty() && prop.solids.empty())
                 return -1;
             c->props.push_back(std::move(prop));
+            c->controllerScene.reset();
             return static_cast<int64_t>(c->props.size() - 1);
         });
     }
 
     void dl_collision_prop_enable(dl_collision *c, uint32_t prop, int enabled)
     {
-        if (prop < c->props.size())
+        if (prop < c->props.size() && c->props[prop].enabled != (enabled != 0))
+        {
             c->props[prop].enabled = enabled != 0;
+            c->controllerScene.reset();
+        }
     }
 
     void dl_collision_prop_set_mask(dl_collision *c, uint32_t prop, uint32_t mask)
     {
-        if (prop < c->props.size())
+        if (prop < c->props.size() && c->props[prop].mask != mask)
+        {
             c->props[prop].mask = mask;
+            c->controllerScene.reset();
+        }
     }
 
     uint32_t dl_collision_prop_own_mask(const dl_collision *c, uint32_t prop)
@@ -6074,6 +6084,54 @@ extern "C"
             out->bits0 = bits0;
             out->other = other;
             out->starts_inside = earliest->startsInside ? 1 : 0;
+            return 1;
+        });
+    }
+
+    int dl_collision_controller_move(dl_collision *c, const dl_controller_move *move, const float *others,
+                                      uint32_t count, float centre[3], uint32_t *flags)
+    {
+        return Guard([&] {
+            const auto &m = *move;
+            for (const float value : {m.centre[0], m.centre[1], m.centre[2], m.radius, m.height, m.motion[0],
+                                       m.motion[1], m.motion[2], m.step, m.skin, m.slope, m.min_distance, m.dt})
+                if (!std::isfinite(value))
+                    throw std::runtime_error("non-finite PhysX controller move");
+            if (m.radius <= 0 || m.height <= 0 || m.skin <= 0 || m.step < 0 || m.slope < 0 || m.slope > 1 ||
+                m.min_distance <= 0 || m.dt < 0)
+                throw std::runtime_error("invalid PhysX controller move dimensions");
+            std::vector<core::Capsule> capsules;
+            capsules.reserve(count);
+            for (uint32_t i = 0; i < count; ++i)
+            {
+                const auto *o = others + static_cast<size_t>(i) * 5;
+                for (size_t j = 0; j < 5; ++j)
+                    if (!std::isfinite(o[j]))
+                        throw std::runtime_error("non-finite PhysX other controller");
+                if (o[3] <= 0 || o[4] <= 0)
+                    throw std::runtime_error("invalid PhysX other controller dimensions");
+                capsules.push_back({{o[0], o[1], o[2]}, {o[0], o[1], o[2] + o[3]}, o[4]});
+            }
+            if (!c->controllerScene)
+            {
+                auto scene = std::make_unique<paragon::physics::ControllerScene>();
+                auto add = [&](const MaskedMeshes &meshes, const std::vector<Solid> &solids, uint32_t mask) {
+                    for (const auto &mesh : meshes.entries)
+                        scene->Add(*mesh.mesh, mask != 0 ? mask : mesh.bits0);
+                    for (const auto &s : solids)
+                        scene->Add(s.kind, s.dimensions, s.radius, s.height, s.pose, mask != 0 ? mask : s.bits0);
+                };
+                add(c->level, c->solids, 0);
+                for (const auto &prop : c->props)
+                    if (prop.enabled)
+                        add(prop.meshes, prop.solids, prop.mask);
+                c->controllerScene = std::move(scene);
+            }
+            core::Point at;
+            *flags = c->controllerScene->Move({m.centre[0], m.centre[1], m.centre[2]}, m.radius, m.height,
+                                               {m.motion[0], m.motion[1], m.motion[2]}, m.step, m.skin, m.slope,
+                                               m.min_distance, m.dt, m.mask, capsules, at);
+            std::copy(at.begin(), at.end(), centre);
             return 1;
         });
     }

@@ -56,6 +56,7 @@ WorldBounds BoundsOf(dao::core::collision::Kind kind, const dao::core::Point &di
 
 class Mesh
 {
+    friend class ControllerScene;
   public:
     explicit Mesh(std::span<const dao::core::Triangle> triangles);
     ~Mesh();
@@ -65,6 +66,27 @@ class Mesh
     bool Overlaps(const dao::core::Capsule &capsule) const;
     std::optional<RayHit> Ray(const dao::core::Point &from, const dao::core::Point &unit, float least,
                               float most) const;
+
+  private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+// A scene owned by the SDK CCT backend. Shared cooked meshes remain in Mesh;
+// SDK shapes retain their mesh references. Access requires the collision write lock.
+class ControllerScene
+{
+  public:
+    ControllerScene();
+    ~ControllerScene();
+    ControllerScene(const ControllerScene &) = delete;
+    ControllerScene &operator=(const ControllerScene &) = delete;
+    void Add(const Mesh &mesh, std::uint32_t mask);
+    void Add(dao::core::collision::Kind kind, const dao::core::Point &dimensions, float radius, float height,
+             const dao::core::collision::Pose &pose, std::uint32_t mask);
+    std::uint32_t Move(const dao::core::Point &centre, float radius, float height, const dao::core::Point &motion,
+                       float step, float skin, float slope, float minDistance, float dt, std::uint32_t mask,
+                       std::span<const dao::core::Capsule> others, dao::core::Point &out);
 
   private:
     struct Impl;

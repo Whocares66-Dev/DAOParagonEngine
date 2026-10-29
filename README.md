@@ -15,6 +15,8 @@ The game is read from GOG's install unless `PARAGON_GAME` names another. No file
 
 The first native configure downloads a checksum-pinned PhysX 5.9.1 source archive. Its CPU geometry, cooking and BVH queries are linked statically for collision, static/animated-body picking, camera obstruction and near fading; CUDA and an NVIDIA GPU are not required. `dev/PHYSX.md` records the migration's current scope and remaining work.
 
+Movement uses the SDK capsule controller by default (`PARAGON_CONTROLLER=physx`). `PARAGON_CONTROLLER=dao` selects the previous DAO-compatible Rust controller for comparison. The SDK source remains unmodified; game-specific displacement, masks and dimensions are supplied by the engine.
+
 ## Licence
 
 GPL-3.0-or-later (`LICENSE`), as DAOLib's core, which Paragon links, is.

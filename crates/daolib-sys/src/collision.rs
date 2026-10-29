@@ -56,6 +56,28 @@ pub struct SweepHit {
 /// `bits0 & mask != 0`. The game's space, z up.
 pub struct Collision(*mut ffi::Collision);
 
+/// Parameters for the SDK capsule controller, in z-up world metres.
+#[derive(Clone, Copy, Debug)]
+pub struct ControllerMove {
+    pub centre: [f32; 3],
+    pub radius: f32,
+    pub height: f32,
+    pub motion: [f32; 3],
+    pub step_offset: f32,
+    pub contact_offset: f32,
+    pub slope_limit: f32,
+    pub min_distance: f32,
+    pub elapsed: f32,
+    pub mask: u32,
+}
+
+/// SDK controller centre and collision flags (sides=1, up=2, down=4).
+#[derive(Clone, Copy, Debug)]
+pub struct ControllerMoved {
+    pub centre: [f32; 3],
+    pub flags: u32,
+}
+
 // The scene is only written through &mut self; casts read it without shared state.
 unsafe impl Send for Collision {}
 unsafe impl Sync for Collision {}
@@ -76,6 +98,39 @@ impl Collision {
     /// An empty scene: no ray meets anything.
     pub fn new() -> Self {
         Self(unsafe { ffi::dl_collision_new() })
+    }
+
+    /// Runs the unmodified SDK character controller. Other controllers use the same p0/height/radius layout as
+    /// `sweep_first`. Requires exclusive access: the SDK owns a scene, controllers and their query caches.
+    pub fn move_controller(&mut self, movement: ControllerMove, others: &[[f32; 5]]) -> Result<ControllerMoved> {
+        let raw = ffi::dl_controller_move {
+            centre: movement.centre,
+            radius: movement.radius,
+            height: movement.height,
+            motion: movement.motion,
+            step: movement.step_offset,
+            skin: movement.contact_offset,
+            slope: movement.slope_limit,
+            min_distance: movement.min_distance,
+            dt: movement.elapsed,
+            mask: movement.mask,
+        };
+        let mut moved = ControllerMoved {
+            centre: movement.centre,
+            flags: 0,
+        };
+        // SAFETY: the descriptors and output buffers live for this call, and &mut self excludes other scene access.
+        let ok = unsafe {
+            ffi::dl_collision_controller_move(
+                self.0,
+                &raw,
+                others.as_ptr().cast(),
+                u32::try_from(others.len()).unwrap_or(u32::MAX),
+                moved.centre.as_mut_ptr(),
+                &mut moved.flags,
+            )
+        };
+        if ok == 0 { Err(last_error()) } else { Ok(moved) }
     }
 
     /// Adds a level's static shapes from its `.opf`; returns how many shapes it made.

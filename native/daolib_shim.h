@@ -2037,6 +2037,18 @@ extern "C"
     int dl_collision_sweep_first(const dl_collision *collision, const float p0[3], float height, float radius,
                                  const float motion[3], uint32_t mask, const float *others, uint32_t count,
                                  dl_sweep_hit *hit);
+    // Unmodified SDK PxCapsuleController::move, in DAO's z-up coordinates.
+    // The scene is initialized lazily and invalidated when collision shapes/door masks change.
+    typedef struct dl_controller_move
+    {
+        float centre[3], radius, height, motion[3];
+        float step, skin, slope, min_distance, dt;
+        uint32_t mask;
+    } dl_controller_move;
+    // Other controllers: p0 x/y/z, height, radius as in sweep_first.
+    // 1 on success, centre/flags written; 0 and last_error on failure. Flags are SDK sides=1/up=2/down=4.
+    int dl_collision_controller_move(dl_collision *collision, const dl_controller_move *move, const float *others,
+                                      uint32_t count, float centre[3], uint32_t *flags);
     // The room of a point as the engine finds a creature's (0x005D1E00): a ray down from 2 m above `at` under the
     // static geometry's mask, the first hit whose actor has a room id; -1 when there is none.
     int32_t dl_collision_room_at(const dl_collision *collision, const float at[3]);
