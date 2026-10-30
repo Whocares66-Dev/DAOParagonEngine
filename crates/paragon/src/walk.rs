@@ -298,18 +298,25 @@ pub(crate) fn click_route(
     taken: Res<crate::hud::ClickTaken>,
 ) {
     let Some(grid) = grid else { return };
-    // The act button's release on no object (controls.rs): the ground walked to.
-    let Some(cursor) = ground_click.0 else { return };
+    // The act button's release on no object (controls.rs): the ground walked to, the pick's point where the level has
+    // a collision scene, else the walk grid's ground under the cursor.
+    let Some(clicked) = ground_click.0 else { return };
     let _ = &taken;
-    let Some((camera, eye)) = camera.iter().find(|(c, _)| c.is_active) else {
-        return;
-    };
-    let Ok(ray) = camera.viewport_to_world(eye, cursor) else {
-        return;
-    };
-    let Some(hit) = ground_hit(&grid.0, ray) else {
-        info!("no walkable ground under the cursor");
-        return;
+    let (hit, height) = match clicked {
+        crate::controls::Clicked::At(at) => (at.truncate(), Some(at.z)),
+        crate::controls::Clicked::Cursor(cursor) => {
+            let Some((camera, eye)) = camera.iter().find(|(c, _)| c.is_active) else {
+                return;
+            };
+            let Ok(ray) = camera.viewport_to_world(eye, cursor) else {
+                return;
+            };
+            let Some(hit) = ground_hit(&grid.0, ray) else {
+                info!("no walkable ground under the cursor");
+                return;
+            };
+            (hit, None)
+        }
     };
     // With a creature in the level, a click is where it walks to: as the game's, a move order to the
     // controlled creature, carried out as the scripts' are; none for a dead one. #34: the party's
@@ -326,7 +333,12 @@ pub(crate) fn click_route(
             }
             let ground = |spot: [f32; 3], toward: [f32; 3]| crate::follow::free_toward(&grid.0, spot, toward);
             let run = w.party_state.run;
-            paragon_script::group_move(w, [hit.x, hit.y, at.translation.z], run, Some(&ground));
+            paragon_script::group_move(
+                w,
+                [hit.x, hit.y, height.unwrap_or(at.translation.z)],
+                run,
+                Some(&ground),
+            );
             route.start = None;
             return;
         }

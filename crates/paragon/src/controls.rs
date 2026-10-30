@@ -72,7 +72,18 @@ pub struct Orbit {
 
 /// The ground under a click that acted on no object, for the party's group move (walk.rs `click_route`).
 #[derive(Resource, Default)]
-pub struct GroundClick(pub Option<Vec2>);
+pub struct GroundClick(pub Option<Clicked>);
+
+/// Where a click on the ground goes.
+#[derive(Clone, Copy)]
+pub enum Clicked {
+    /// The point the cursor's pick met, in the game's axes: `UpdateCursor` (0x0070F270) keeps the pick's ground record
+    /// (explore +0xD0) and the move goes to it (`MoveCharacterToLocationMessage` 0x0070C9A0 → `MoveTo` 0x0070BE80;
+    /// DAOLib dev/GUI.md).
+    At(Vec3),
+    /// The cursor, in a level with no collision scene: the walk grid's ground under it stands in.
+    Cursor(Vec2),
+}
 
 pub struct ControlsPlugin;
 
@@ -152,11 +163,11 @@ fn act_button(
                 let dialog = has_dialog(target);
                 act_on(&mut world, &install.0, target, controlled, dialog);
             }
-            Picked::Ground { walkable: true } => ground.0 = Some(cursor),
+            Picked::Ground { walkable: true, at } => ground.0 = Some(Clicked::At(Vec3::from(at))),
             // UpdateCursor (0x0070F270) has `GameModeExplore::CanMoveTo` (0x0070C840) judge the ground; a click on
             // unwalkable ground leaves the destination where it was (DAOLib dev/LIBRARY.md). INFERRED (#169): the
             // judgement taken as the record's walkable byte alone, CanMoveTo not read.
-            Picked::Ground { walkable: false } => info!("the ground under the cursor is not walkable"),
+            Picked::Ground { walkable: false, .. } => info!("the ground under the cursor is not walkable"),
             Picked::Nothing => {}
         }
         return;
@@ -193,7 +204,7 @@ fn act_button(
         act_on(&mut world, &install.0, target, controlled, false);
         return;
     }
-    ground.0 = Some(cursor);
+    ground.0 = Some(Clicked::Cursor(cursor));
 }
 
 /// Where a remote pick's ray comes from.
@@ -246,7 +257,7 @@ fn pick_system(
     );
     Ok(match picked {
         Picked::Object(id) => ("object", Some(id), true, trace),
-        Picked::Ground { walkable } => ("ground", None, walkable, trace),
+        Picked::Ground { walkable, .. } => ("ground", None, walkable, trace),
         Picked::Nothing => ("nothing", None, false, trace),
     })
 }
@@ -579,10 +590,10 @@ enum Verdict {
     Stop,
 }
 
-/// What the cursor picks.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What the cursor picks: the ground with the point met (game axes), or an object.
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Picked {
-    Ground { walkable: bool },
+    Ground { walkable: bool, at: [f32; 3] },
     Object(u32),
     Nothing,
 }
@@ -611,9 +622,9 @@ fn pick(
                     if !goes_on {
                         break;
                     }
-                    ground = Some(walkable);
+                    ground = Some((walkable, at));
                 } else {
-                    ground = Some(walkable);
+                    ground = Some((walkable, at));
                     if !goes_on {
                         break;
                     }
@@ -627,7 +638,7 @@ fn pick(
             },
         }
     }
-    ground.map_or(Picked::Nothing, |walkable| Picked::Ground { walkable })
+    ground.map_or(Picked::Nothing, |(walkable, at)| Picked::Ground { walkable, at })
 }
 
 /// An object the pick met (0x0070EAA0; DAOLib dev/GUI.md "The slots the pick asks"):
@@ -1073,7 +1084,10 @@ mod tests {
         let ground = |walkable| Met::Ground { walkable, at: [0.0; 3] };
         let seen = |_: [f32; 3]| false;
         let take = |_: u32| Verdict::Take;
-        let walk = Picked::Ground { walkable: true };
+        let walk = Picked::Ground {
+            walkable: true,
+            at: [0.0; 3],
+        };
         let exit_then_floor = [(3.0, Met::Object(7)), (5.0, ground(true))];
         // An exit with nothing drawn, met before the floor.
         assert_eq!(pick(&exit_then_floor, true, seen, take), Picked::Object(7));
@@ -1090,11 +1104,17 @@ mod tests {
         assert_eq!(pick(&wall_then_exit, true, seen, take), Picked::Object(7));
         assert_eq!(
             pick(&wall_then_exit, false, seen, take),
-            Picked::Ground { walkable: false }
+            Picked::Ground {
+                walkable: false,
+                at: [0.0; 3]
+            }
         );
         assert_eq!(
             pick(&[(3.0, ground(false))], true, seen, take),
-            Picked::Ground { walkable: false }
+            Picked::Ground {
+                walkable: false,
+                at: [0.0; 3]
+            }
         );
         // Walkable ground in a room never seen ends the walk with nothing; unwalkable ground there, with B, is kept.
         assert_eq!(
@@ -1103,7 +1123,10 @@ mod tests {
         );
         assert_eq!(
             pick(&[(3.0, ground(false))], true, |_| true, take),
-            Picked::Ground { walkable: false }
+            Picked::Ground {
+                walkable: false,
+                at: [0.0; 3]
+            }
         );
         // A hit of neither kind ends it with nothing; so does an object with no id, or one refused.
         assert_eq!(
