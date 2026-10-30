@@ -5442,7 +5442,8 @@ pub fn spawn_area(
     }
     // The triggers the creatures cross (interact.rs): those placed from a template (its .utt's script) and the music
     // regions (kind 5, their script empty in every area), each with its outline; the reverb and sounds regions (3, 4)
-    // are left out, as `AddToArea` 0x0079B6B0 leaves them off the area's +0x1C0 (DAOLib dev/AUDIO.md, 28e94d5).
+    // are left out, as `CCTrigger::SetLocation` 0x0079B6B0 leaves them off the area's +0x1C0 (DAOLib dev/AUDIO.md,
+    // 28e94d5).
     let mut outlines = Vec::new();
     for t in area.triggers.iter().filter(|t| t.kind == 5 || t.kind < 0) {
         let id = world.0.add_as(

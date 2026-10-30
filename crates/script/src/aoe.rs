@@ -274,9 +274,10 @@ fn queue_region_event(world: &mut World, region: u32, enter: bool, creature: u32
 }
 
 /// The areas of effect and triggers a creature stands in (0x0073EFE0 over the area's +0x1C0 vector): every area of
-/// effect of its area and every trigger of `triggers` (the area's script triggers the host walks; `AddToArea`
-/// 0x0079B6B0 leaves the reverb and volume ones off +0x1C0, DAOLib dev/AUDIO.md) whose containment (+0x180) holds for
-/// its position as a point: an area of effect's in 3D ([`AoeData::contains`]), a trigger's in x and y by its outline
+/// effect of its area and every trigger of `triggers` (the area's script triggers the host walks;
+/// `CCTrigger::SetLocation` 0x0079B6B0 leaves the reverb and volume ones off +0x1C0, DAOLib dev/AUDIO.md) whose
+/// containment (+0x180) holds for its position as a point: an area of effect's in 3D ([`AoeData::contains`]), a
+/// trigger's in x and y by its outline
 /// (0x00799130, an even-odd crossing count: `trigger_holds`). No active test on either. In id order: the vector's own is
 /// the order its members were pushed, an area of effect as it joins its area (0x007E63C6, unless already in it) and a
 /// trigger as the area is made (read), which the ids follow so long as they are given in the order of joining. Empty
@@ -365,7 +366,7 @@ impl Functions<'_> {
     /// +0x78 still -1; here object 0 not yet an area of effect): its creator the effect's (0x007E4720), none where that
     /// is not a `CCObject`; its shape and tag from the effect's int 0 (0x007E4DA0); stationary at a location; the
     /// ability; the effect's string 0, where there is one, its script (0x00651A90); attached to the holder (0x007E64D0);
-    /// added to the area at the place (slot 63, 0x007E60D0), whose scan sends ENTER to those already inside (the join
+    /// added to the area at the place (slot 62, 0x007E60D0), whose scan sends ENTER to those already inside (the join
     /// lets ENTER through when the holder's +4 is set, its constructor's 1, 0x0079F460; read: only the holder's bulk
     /// passes over its effects clear it (0x007A16F0, slot 7's 0x007A1710 and slot 6's 0x007A17D0, which sets it to its
     /// argument), each putting 1 back after, so it is 1 for every apply here); then the
