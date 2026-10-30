@@ -1654,8 +1654,10 @@ mod clock_tests {
     #[test]
     fn command_sequence_numbers_wrap_to_1() {
         // CommandPool::New (0x007468C0): a word running 1 to 65535, then 1 again, never 0.
-        let mut w = World::default();
-        w.next_command = 65534;
+        let mut w = World {
+            next_command: 65534,
+            ..World::default()
+        };
         assert_eq!(
             [w.next_command_id(), w.next_command_id(), w.next_command_id()],
             [65535, 1, 2]
