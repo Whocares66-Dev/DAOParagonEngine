@@ -214,7 +214,7 @@ mod tests {
     #[test]
     fn a_new_list_runs_its_scripts_once_after_preloadexit_before_postloadexit_on_the_controlled_creature() {
         let mut world = World::default();
-        world.module_name = "Single Player".into();
+        world.module_name = "single player".into();
         let a = world.add(ObjectType::Area, "a", "a", 0, [0.0; 3]);
         let b = world.add(ObjectType::Area, "b", "b", 0, [0.0; 3]);
         let c = world.add(ObjectType::Area, "c", "c", 0, [0.0; 3]);

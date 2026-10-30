@@ -397,8 +397,8 @@ pub struct World {
     pub current_list: Option<String>,
     /// The add-in scripts the current area list runs once (list_scripts.rs: `CSAreaList` +0xCC/+0xDC).
     pub list_scripts: crate::list_scripts::ListScripts,
-    /// The module's name, `CCModule::ForScript_GetName` (module +0x230): the single player campaign's "Single Player",
-    /// which the host gives. The list scripts' runner tests it (0x006FBC3C).
+    /// The module's name, `CCModule::ForScript_GetName` (module +0x230): the start menu's LoadModule argument,
+    /// "single player", which the host gives. The list scripts' runner tests it without case (0x006FBC3C, 0x004C0350).
     pub module_name: String,
     /// The engine's global inventory flags (0x00C371B4) as an add runs under them: 0x2 no INVENTORY_ADDED, 0x4 no
     /// "Items received" alert, 0x10 no capacity test, 0x400 events at once (DAOLib dev/ITEMS.md). Paragon reads 0x4
