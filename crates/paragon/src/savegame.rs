@@ -582,12 +582,13 @@ pub fn world_from_save(
         updated: true,
         ..entry(q)
     };
-    // The engine files a quest only on a flag whose journal text is a string, not empty (paragon-script's `journal_flag`,
-    // 0x004D1ED0's gate in 0x0075F7E0), so a plot none of whose flags has one is never in its journal. Paragon's own saves
-    // from before #317 kept such plots (`gen00pt_generic_actions`, the `*_talked_to` ones, the promotional items' states),
-    // on which the journal's movie made a group for each and froze: they are left out. An original save has none. The test
-    // is the plot's flags, not the entry's saved text, which those saves also let an empty one replace; a plot the install
-    // does not have (an add-in's not read) is kept, as an add-in's items are.
+    // The engine files a quest only on a flag whose journal text is a string, not empty (paragon-script's
+    // `journal_flag`, LocString::HasText's gate, 0x004D1ED0, in the plot-flag set 0x0075F7E0), so a plot none of whose
+    // flags has one is never in its journal. Paragon's own saves from before #317 kept such plots
+    // (`gen00pt_generic_actions`, the `*_talked_to` ones, the promotional items' states), on which the journal's movie
+    // made a group for each and froze: they are left out. An original save has none. The test is the plot's flags, not
+    // the entry's saved text, which those saves also let an empty one replace; a plot the install does not have (an
+    // add-in's not read) is kept, as an add-in's items are.
     let texted = |t: u32| t != u32::MAX && talks.string(t).is_some_and(|s| !s.is_empty());
     let filed = |q: &&daolib_sys::save::SavedQuest| {
         crate::plots::plot(install, &q.resref).is_none_or(|p| p.flags.iter().any(|f| texted(f.journal)))
@@ -1555,6 +1556,70 @@ mod tests {
         if let Ok(expect) = std::env::var("PARAGON_LOAD_TEST_EXPECT") {
             let v: Vec<f32> = expect.split(',').filter_map(|t| t.parse().ok()).collect();
             assert_eq!((attack, defense), (v[0], v[1]));
+        }
+    }
+
+    /// The add-ins' quests still file with the text gate (#317): with the player's install, its AddIns.xml and the
+    /// plain copies of the add-ins (PARAGON_ADDINS), Warden's Keep's main plot (dao_prc_nrx_1) and the Stone Prisoner's
+    /// (Shale's offer) are read, have a flag whose journal text is a string of the add-in's table, and setting it files
+    /// the quest; the load's filter keeps them. Skipped without the install or the copies.
+    #[test]
+    fn an_addins_quest_files_with_its_tables() {
+        let game = std::env::var_os("PARAGON_GAME").map_or_else(
+            || std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins"),
+            std::path::PathBuf::from,
+        );
+        let Some(copies) = std::env::var_os("PARAGON_ADDINS")
+            .map(std::path::PathBuf::from)
+            .filter(|d| d.is_dir() && game.join("bin_ship").exists())
+        else {
+            return;
+        };
+        let documents = daolib_sys::documents_folder()
+            .map(|d| d.join("BioWare").join("Dragon Age"))
+            .filter(|d| d.is_dir());
+        let cache = std::env::temp_dir().join("paragon-index");
+        let install = std::sync::Arc::new(
+            daolib_sys::Index::build_with_copies(&game, documents.as_deref(), Some(&cache), Some(&copies))
+                .expect("index"),
+        );
+        let talks = crate::dialogue::Talks::new(install.clone());
+        for plot in ["gwb000pt_main", "shl000pt_main"] {
+            let data = crate::plots::plot(&install, plot).unwrap_or_else(|| panic!("{plot} read"));
+            let flag = data
+                .flags
+                .iter()
+                .find(|f| f.journal != u32::MAX && talks.string(f.journal).is_some_and(|t| !t.is_empty()))
+                .unwrap_or_else(|| panic!("{plot}: a flag with journal text"));
+            eprintln!(
+                "{plot} flag {} ({}): {:?}",
+                flag.id,
+                flag.name,
+                talks.string(flag.journal)
+            );
+            let mut world = crate::scripting::ScriptWorld(crate::scripting::world_of_campaign(&game, &install));
+            let mut cache = crate::scripting::ScriptCache::default();
+            let hero = world.0.hero();
+            crate::scripting::set_plot_flag(
+                &mut world,
+                &install,
+                &mut cache,
+                Some(&talks),
+                plot,
+                flag.id,
+                true,
+                hero,
+            );
+            assert!(
+                world
+                    .0
+                    .journal
+                    .active
+                    .iter()
+                    .chain(&world.0.journal.completed)
+                    .any(|e| e.resref == plot),
+                "{plot} filed"
+            );
         }
     }
 }

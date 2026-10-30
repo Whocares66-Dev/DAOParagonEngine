@@ -209,14 +209,15 @@ impl Functions<'_> {
     /// the completed list with its parts. Read from what the game's journal listed in a loaded save (Eluvian's journal
     /// tool); the rule for which flag's text an entry shows is the last one set, as a save's own `QEST` keeps.
     ///
-    /// Only a flag whose journal text is there and not empty files or updates an entry (#317): SetPlotFlag (0x0075F7E0) reads
-    /// the flag's PlotFlagJournal as text (0x0075C720, field 13004) and asks 0x004D1ED0 of it (the string resolved, its byte
-    /// +0x25, and its length non-zero) before each of the notice (0x0075FF20), the new entry (0x0075FF85, 0x006F1CF0) and
-    /// the update (0x0075FFD2, 0x006F5040). The game's bookkeeping plots (`gen00pt_generic_actions`, the `*_talked_to`
-    /// ones, `arl200pt_castle_combat`) are entry type 1 with text ids whose strings are empty, so its journal never lists
-    /// them (Eluvian's journal in Lyna's Slot_9 at Redcliffe castle: every quest under a group, none of those). A flag that
-    /// ends the plot completes an entry already listed whatever its text (0x007600A7 to 0x00760101; PlotFlagEndsPlot, 13005,
-    /// read by 0x0075C7D0).
+    /// Only a flag whose journal text is there and not empty files or updates an entry (#317): SetPlotFlag (0x0075F7E0)
+    /// reads the flag's PlotFlagJournal as text (Plots::GetFlagJournalText 0x0075C720, field 13004) and asks
+    /// LocString::HasText (0x004D1ED0) of it (the string resolved, its byte +0x25, and its length non-zero) before each
+    /// of the notice (0x0075FF20), the new entry (0x0075FF85, Journal::AddEntry 0x006F1CF0) and the update (0x0075FFD2,
+    /// Journal::UpdateEntry 0x006F5040). The game's bookkeeping plots (`gen00pt_generic_actions`, the `*_talked_to`
+    /// ones, `arl200pt_castle_combat`) are entry type 1 with text ids whose strings are empty, so its journal never
+    /// lists them (Eluvian's journal in Lyna's Slot_9 at Redcliffe castle: every quest under a group, none of those). A
+    /// flag that ends the plot completes an entry already listed whatever its text (0x007600A7 to 0x00760101;
+    /// PlotFlagEndsPlot, 13005, read by Plots::GetFlagEndsPlot 0x0075C7D0).
     fn journal_flag(&mut self, plot: &str, flag: i32) {
         let Some(data) = self.plot(plot) else { return };
         if !is_quest_type(data.entry_type) {
@@ -526,9 +527,10 @@ mod tests {
         );
     }
 
-    /// A quest plot's flag whose journal text is empty in the talk table files nothing (#317: `gen00pt_generic_actions`, the
-    /// `*_talked_to` plots, each an entry of no group that the journal's movie made a group of, one per entry); a flag that
-    /// ends the plot completes an entry already listed though its own text is empty (0x0075F7E0's gate, 0x004D1ED0).
+    /// A quest plot's flag whose journal text is empty in the talk table files nothing (#317:
+    /// `gen00pt_generic_actions`, the `*_talked_to` plots, each an entry of no group that the journal's movie made a
+    /// group of, one per entry); a flag that ends the plot completes an entry already listed though its own text is
+    /// empty (0x0075F7E0's gate, LocString::HasText 0x004D1ED0).
     #[test]
     fn a_flag_of_empty_text_files_no_quest() {
         struct Plots;
