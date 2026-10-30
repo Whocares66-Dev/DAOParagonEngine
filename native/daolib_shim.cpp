@@ -558,6 +558,8 @@ struct dl_collision
             std::size_t solid = 0;
             std::string node;
             core::collision::Pose inner;
+            // Its kinematic actor in the controller scene as last built, none before or while the prop is off.
+            std::optional<std::size_t> actor;
         };
         std::vector<Follower> followers;
         std::vector<std::string> nodes;
@@ -5964,13 +5966,17 @@ extern "C"
         {
             if (follower.node != node)
                 continue;
-            p.solids[follower.solid].pose = core::collision::Compose(frame, follower.inner);
+            auto &solid = p.solids[follower.solid];
+            solid.pose = core::collision::Compose(frame, follower.inner);
+            // Its kinematic actor moved where it is, the scene kept (PhysicsActor::SetGlobalPose 0x0081E860), not
+            // rebuilt: a looping idle (a pressure plate's) moves its node every frame.
+            if (c->controllerScene && follower.actor)
+                c->controllerScene->SetPose(*follower.actor, solid.kind, solid.dimensions, solid.radius, solid.height,
+                                            solid.pose);
             moved = true;
         }
-        if (!moved)
-            return;
-        p.solidIndex = SolidIndex(p.solids);
-        c->controllerScene.reset();
+        if (moved)
+            p.solidIndex = SolidIndex(p.solids);
     }
 
     uint32_t dl_collision_prop_own_mask(const dl_collision *c, uint32_t prop)
@@ -6182,9 +6188,26 @@ extern "C"
                         scene->Add(s.kind, s.dimensions, s.radius, s.height, s.pose, mask != 0 ? mask : s.bits0);
                 };
                 add(c->level, c->solids, 0);
-                for (const auto &prop : c->props)
-                    if (prop.enabled)
-                        add(prop.meshes, prop.solids, prop.mask);
+                for (auto &prop : c->props)
+                {
+                    for (auto &follower : prop.followers)
+                        follower.actor.reset();
+                    if (!prop.enabled)
+                        continue;
+                    const auto bits = [&](uint32_t own) { return prop.mask != 0 ? prop.mask : own; };
+                    for (const auto &mesh : prop.meshes.entries)
+                        scene->Add(*mesh.mesh, bits(mesh.bits0));
+                    for (std::size_t i = 0; i < prop.solids.size(); ++i)
+                    {
+                        const auto &s = prop.solids[i];
+                        const auto follower = std::ranges::find(prop.followers, i, &dl_collision::Prop::Follower::solid);
+                        const bool kinematic = follower != prop.followers.end();
+                        const auto actor =
+                            scene->Add(s.kind, s.dimensions, s.radius, s.height, s.pose, bits(s.bits0), kinematic);
+                        if (kinematic)
+                            follower->actor = actor;
+                    }
+                }
                 c->controllerScene = std::move(scene);
             }
             core::Point at;

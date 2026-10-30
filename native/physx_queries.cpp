@@ -480,7 +480,7 @@ struct ControllerScene::Impl
     physx::PxControllerManager *manager = nullptr;
     physx::PxCapsuleController *mover = nullptr;
     std::vector<physx::PxCapsuleController *> others;
-    std::vector<physx::PxRigidStatic *> actors;
+    std::vector<physx::PxRigidActor *> actors;
 
     ~Impl()
     {
@@ -496,12 +496,22 @@ struct ControllerScene::Impl
             material->release();
     }
 
-    void Add(const physx::PxGeometry &geometry, const physx::PxTransform &pose, std::uint32_t mask)
+    std::size_t Add(const physx::PxGeometry &geometry, const physx::PxTransform &pose, std::uint32_t mask,
+                    bool kinematic = false)
     {
         auto &physics = runtime->Physics();
-        auto *actor = physics.createRigidStatic(pose);
+        physx::PxRigidActor *actor = nullptr;
+        if (kinematic)
+        {
+            auto *body = physics.createRigidDynamic(pose);
+            if (body)
+                body->setRigidBodyFlag(physx::PxRigidBodyFlag::eKINEMATIC, true);
+            actor = body;
+        }
+        else
+            actor = physics.createRigidStatic(pose);
         if (!actor)
-            throw std::runtime_error("PhysX static actor creation failed");
+            throw std::runtime_error("PhysX actor creation failed");
         auto *shape = physics.createShape(geometry, *material, true, physx::PxShapeFlag::eSCENE_QUERY_SHAPE);
         if (!shape)
         {
@@ -513,6 +523,7 @@ struct ControllerScene::Impl
         shape->release();
         scene->addActor(*actor);
         actors.push_back(actor);
+        return actors.size() - 1;
     }
 
     physx::PxCapsuleController *Controller(float radius, float height, const physx::PxExtendedVec3 &centre)
@@ -562,12 +573,22 @@ void ControllerScene::Add(const Mesh &mesh, std::uint32_t mask)
     impl_->Add(geometry, physx::PxTransform(physx::PxIdentity), mask);
 }
 
-void ControllerScene::Add(core::collision::Kind kind, const core::Point &dimensions, float radius, float height,
-                           const core::collision::Pose &pose, std::uint32_t mask)
+std::optional<std::size_t> ControllerScene::Add(core::collision::Kind kind, const core::Point &dimensions,
+                                               float radius, float height, const core::collision::Pose &pose,
+                                               std::uint32_t mask, bool kinematic)
 {
     const auto primitive = PrimitiveOf(kind, dimensions, radius, height, pose);
-    if (primitive)
-        impl_->Add(primitive->geometry.any(), primitive->pose, mask);
+    if (!primitive)
+        return std::nullopt;
+    return impl_->Add(primitive->geometry.any(), primitive->pose, mask, kinematic);
+}
+
+void ControllerScene::SetPose(std::size_t actor, core::collision::Kind kind, const core::Point &dimensions,
+                              float radius, float height, const core::collision::Pose &pose)
+{
+    const auto primitive = PrimitiveOf(kind, dimensions, radius, height, pose);
+    if (primitive && actor < impl_->actors.size())
+        impl_->actors[actor]->setGlobalPose(primitive->pose);
 }
 
 std::uint32_t ControllerScene::Move(const core::Point &centre, float radius, float height, const core::Point &motion,

@@ -1412,4 +1412,102 @@ mod tests {
             }
         }
     }
+
+    /// #288's cost, measured (ignored: a timing, run by hand with --ignored --nocapture): a controller move in Denerim's
+    /// market with its placeables in, steady, right after the controller scene is dropped (a rebuild of every level
+    /// mesh actor and solid), and right after a kinematic node's pose changes (a pressure plate's idle bobbing it).
+    #[test]
+    #[ignore]
+    fn controller_move_after_a_reset_and_after_a_node_pose() {
+        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+        if !game.join("bin_ship").exists() {
+            return;
+        }
+        let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        let area = crate::area::Area::read(&install, "den200ar_market").expect("area");
+        let ground = Ground::read(&install, &area.layout).expect("ground");
+        let mut props = Vec::new();
+        for (id, placed) in area.placeables.iter().enumerate() {
+            let Some(model) = crate::area::placeable_model(&install, &placed.template) else {
+                continue;
+            };
+            let Some((phy, mmh)) = model_shapes(&install, &model.to_ascii_lowercase()) else {
+                continue;
+            };
+            if let Some(prop) = ground.add_placeable(
+                id as u32,
+                &phy,
+                &mmh,
+                placed.at.to_array(),
+                placed.turn.to_array(),
+                true,
+                false,
+            ) {
+                props.push(prop);
+            }
+        }
+        let feet = area.creatures.first().or(area.waypoints.first()).expect("a place").at;
+        // A pressure plate beside the place stands in for any looping kinematic idle.
+        let (phy, mmh) = model_shapes(&install, "plc_pressure01_0").expect("the plate");
+        let plate = ground
+            .add_placeable(
+                9999,
+                &phy,
+                &mmh,
+                (feet + Vec3::X * 3.0).to_array(),
+                [0.0, 0.0, 0.0, 1.0],
+                true,
+                false,
+            )
+            .expect("the plate's prop");
+        let node = ground
+            .prop_nodes(plate)
+            .first()
+            .cloned()
+            .expect("the plate is kinematic");
+        let capsule = paragon_script::Controller::new(1.8, 0.35);
+        let step = |ground: &Ground| {
+            let mut slide = controller::Slide(0.0);
+            let at = std::time::Instant::now();
+            ground.controller_step(
+                feet.to_array(),
+                [feet.x + 0.1, feet.y],
+                capsule,
+                &[],
+                &mut slide,
+                1.0 / 30.0,
+            );
+            at.elapsed().as_secs_f64() * 1000.0
+        };
+        let median = |mut v: Vec<f64>| {
+            v.sort_by(f64::total_cmp);
+            v[v.len() / 2]
+        };
+        step(&ground);
+        let steady = median((0..9).map(|_| step(&ground)).collect());
+        let reset = median(
+            (0..9)
+                .map(|_| {
+                    if let Ok(mut c) = ground.0.collision.write() {
+                        c.set_prop_enabled(plate, false);
+                        c.set_prop_enabled(plate, true);
+                    }
+                    step(&ground)
+                })
+                .collect(),
+        );
+        let posed = median(
+            (0..9)
+                .map(|i| {
+                    ground.set_node_pose(plate, &node, Quat::IDENTITY, Vec3::Z * (0.01 * i as f32));
+                    step(&ground)
+                })
+                .collect(),
+        );
+        println!(
+            "den200ar_market, {} placeable props: a move {steady:.3} ms steady, {reset:.3} ms after a reset, \
+             {posed:.3} ms after a node pose",
+            props.len()
+        );
+    }
 }

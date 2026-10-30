@@ -1297,11 +1297,21 @@ mod open_doorway_tests {
                 ["plc_bdoor01_m"],
                 "the wall's box is kinematic"
             );
+            let capsule = paragon_script::Controller::new(1.8, 0.35);
+            let mut slide = crate::ground::controller::Slide(0.0);
+            // The controller scene built first, with the wall closed: the slide then moves the wall's kinematic actor
+            // in it, as the node's update does in the game, not a scene built again.
+            ground.controller_step(
+                [from.x, from.y, 0.0],
+                from.to_array(),
+                capsule,
+                &[],
+                &mut slide,
+                1.0 / 30.0,
+            );
             // The node slid along the placeable's x, as the Open idle holds it.
             let node = Transform::from_translation(Vec3::X * shift).mul_transform(rest);
             ground.set_node_pose(prop, "plc_bdoor01_m", node.rotation, node.translation);
-            let capsule = paragon_script::Controller::new(1.8, 0.35);
-            let mut slide = crate::ground::controller::Slide(0.0);
             let mut feet = [from.x, from.y, 0.0];
             let mut next = 1;
             for _ in 0..600 {
@@ -1420,5 +1430,95 @@ mod haven_walk_tests {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod kinematic_idle_tests {
+    use super::*;
+
+    /// #288's cost: a kinematic shape's node posed by a placeable's looping idle is sent every frame (ground.rs
+    /// `kinematic_shapes`), which is why the shim moves its actor in the controller scene rather than building the scene
+    /// again. For every placeable_types row with a kinematic `.phy` shape (cobj MMHNodeCollisionObjType 1), each state's
+    /// idle (its controller's [s][s] cell, an `anim_placeables` row; Type & 1 loops, DAOLib dev/PLACEABLES.md) is read
+    /// for whether it moves that node over its length. Thirteen do (2026-10-30): the pressure plates and panels'
+    /// state-0 idle 1052, the cauldrons' 1067, a lever's 1017 and a barricade's 1032, all looping.
+    #[test]
+    fn looping_idles_move_kinematic_nodes() {
+        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+        if !game.join("bin_ship").exists() {
+            return;
+        }
+        let install =
+            daolib_sys::Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
+        let mut kinematic = 0;
+        let mut moving = Vec::new();
+        for appearance in install.table_rows("placeable_types.gda").expect("placeable_types") {
+            let Some(model) = install
+                .table_cell("placeable_types.gda", appearance, "ModelName")
+                .ok()
+                .and_then(|c| c.text().map(str::to_ascii_lowercase))
+                .filter(|m| !m.is_empty())
+            else {
+                continue;
+            };
+            let Some((phy, mmh)) = crate::ground::model_shapes(&install, &model) else {
+                continue;
+            };
+            let mut collision = daolib_sys::Collision::new();
+            let Some(prop) = collision.add_prop(&phy, &mmh, [0.0; 3], [0.0, 0.0, 0.0, 1.0]) else {
+                continue;
+            };
+            let nodes = collision.prop_nodes(prop);
+            if nodes.is_empty() {
+                continue;
+            }
+            kinematic += 1;
+            let Some((controller, tree)) = controller_of(&install, appearance) else {
+                continue;
+            };
+            let tree = if tree.ends_with(".anb") {
+                tree
+            } else {
+                format!("{tree}.anb")
+            };
+            for state in install.table_rows(&format!("{controller}.gda")).unwrap_or_default() {
+                let Some(idle) = animation_of(&install, &controller, state, state) else {
+                    continue;
+                };
+                let looping = install
+                    .table_number("anim_placeables.gda", idle, "Type")
+                    .is_ok_and(|t| t as i32 & 1 == 1);
+                let Some(clip) = install
+                    .anim_clip_in_tree(&tree, idle)
+                    .and_then(|f| crate::anim::read_clip(&install, &f).ok())
+                else {
+                    continue;
+                };
+                for node in &nodes {
+                    let moves = clip
+                        .channels
+                        .iter()
+                        .filter(|c| c.node.eq_ignore_ascii_case(node))
+                        .any(|c| {
+                            let first = c.keys.first().map(|k| k.1).unwrap_or_default();
+                            c.keys.iter().any(|k| (0..4).any(|i| (k.1[i] - first[i]).abs() > 1e-4))
+                        });
+                    if moves {
+                        moving.push(format!(
+                            "{appearance} {model} {node} state {state} idle {idle} looping {looping}"
+                        ));
+                    }
+                }
+            }
+        }
+        println!("placeables with kinematic shapes: {kinematic}; idles moving them: {moving:#?}");
+        assert!(kinematic > 0, "the doors' leaves are kinematic");
+        assert!(
+            moving
+                .iter()
+                .any(|m| m.starts_with("356 plc_pressure01_0 plate state 0 idle 1052 looping true")),
+            "{moving:#?}"
+        );
     }
 }
