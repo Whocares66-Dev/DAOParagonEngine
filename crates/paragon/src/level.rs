@@ -374,6 +374,10 @@ struct Cache {
     /// A face's, hair's or eye's bake (its sRGB picture and the one as stored) by what it is baked from and its look: the
     /// figures of an area that share a head and its colours share their bakes (issue #93).
     bakes: HashMap<String, (Handle<Image>, Handle<Image>)>,
+    /// Whether the pictures asked for now are the enhanced path's own (its materials' and its bakes').
+    for_enhanced: bool,
+    /// The enhanced path's own pictures whose work is held until that path is shown ([`HELD`]).
+    held: std::collections::HashSet<AssetId<Image>>,
 }
 
 /// PARAGON_PROFILE: each bake reused, as often as it was (issue #93). The load's picture hash counts a reused picture as
@@ -382,7 +386,7 @@ struct Cache {
 pub static REUSED_BAKES: std::sync::Mutex<Vec<AssetId<Image>>> = std::sync::Mutex::new(Vec::new());
 
 /// What a figure's face or hair is baked from: the files of its textures.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 enum Bake {
     Hair(String),
     Eye(String, String),
@@ -395,6 +399,39 @@ enum Bake {
     },
 }
 
+/// A figure's tinted bake (convert.rs), in sRGB.
+fn baked(install: &Index, kind: Bake, look: &convert::FaceLook) -> Result<Image, String> {
+    let _phase = daolib_sys::profile::phase("tinted bake (pool)");
+    let read = |file: &str| install.read(file).map_err(|e| e.to_string());
+    match kind {
+        Bake::Hair(packed) => convert::tinted_hair(&read(&packed)?, &look.tint),
+        Bake::Eye(diffuse, mask) => convert::tinted_eye(&read(&diffuse)?, &read(&mask)?, &look.tint),
+        Bake::Face {
+            diffuse,
+            mask,
+            age,
+            stubble,
+            emotions,
+        } => {
+            let optional = |f: Option<String>| f.and_then(|f| read(&f).ok());
+            let (age, stubble) = (optional(age), optional(stubble));
+            let emotions = emotions.map(optional);
+            let (diffuse, mask) = (read(&diffuse)?, read(&mask)?);
+            convert::tinted_face(
+                &convert::FaceTextures {
+                    diffuse: &diffuse,
+                    mask: &mask,
+                    age: age.as_deref(),
+                    stubble: stubble.as_deref(),
+                    emotions: [emotions[0].as_deref(), emotions[1].as_deref()],
+                },
+                look,
+            )
+        }
+    }
+    .map_err(|e| e.to_string())
+}
+
 /// Pictures being made on the task pool: their handles, reserved in `Assets<Image>`, and the work, which gives a picture
 /// for each (issue #93).
 struct Pending {
@@ -402,10 +439,160 @@ struct Pending {
     task: Work,
 }
 
-/// A picture's work, on the pool or (PARAGON_LOAD_SYNC, for comparing) done at once.
+/// What makes a load's pictures (from the install).
+type PictureWork = Box<dyn FnOnce() -> Result<Vec<Image>, String> + Send>;
+
+/// A picture's work, on the pool or (PARAGON_LOAD_SYNC, for comparing) done at once; or the enhanced path's own, held
+/// while the vanilla path is shown.
 enum Work {
     Pool(crate::pool::Waiting<Result<Vec<Image>, String>>),
     Done(Result<Vec<Image>, String>),
+    Held(PictureWork),
+}
+
+impl Work {
+    /// The work begun: on the pool, or at once with PARAGON_LOAD_SYNC.
+    fn start(work: PictureWork) -> Work {
+        if std::env::var_os("PARAGON_LOAD_SYNC").is_some() {
+            Work::Done(work())
+        } else {
+            Work::Pool(crate::pool::spawn(move || daolib_sys::profile::on_pool(work)))
+        }
+    }
+
+    /// What it made (none for held work).
+    fn made(self) -> Option<Result<Vec<Image>, String>> {
+        match self {
+            Work::Pool(task) => Some(task.wait().unwrap_or_else(|| Err("its work failed".into()))),
+            Work::Done(made) => Some(made),
+            Work::Held(_) => None,
+        }
+    }
+}
+
+/// The enhanced path's own pictures, whose work waits while the vanilla path is shown (issue #93): its sRGB diffuse
+/// textures, normal maps and specular masks made over in Bevy's conventions, and the sRGB copies of the figures' bakes,
+/// more than half of an area's picture bytes, which would otherwise be made and sent to the GPU for a path not drawn.
+/// Each handle has a one-pixel picture meanwhile; [`show_held`] makes them when the enhanced path is first shown.
+pub static HELD: std::sync::Mutex<Vec<HeldWork>> = std::sync::Mutex::new(Vec::new());
+
+/// A held picture's work, and the pictures it gives (by id: the handles are the materials', so a held picture of an area
+/// left is dropped with them).
+pub struct HeldWork {
+    ids: Vec<AssetId<Image>>,
+    work: PictureWork,
+}
+
+/// The pictures held now, by id.
+pub fn held_ids() -> std::collections::HashSet<AssetId<Image>> {
+    HELD.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .flat_map(|h| h.ids.iter().copied())
+        .collect()
+}
+
+/// Whether the vanilla path is shown, so that the enhanced path's own pictures are held.
+static HOLDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Keeps [`HOLDING`] to the path shown.
+pub fn note_path(path: Res<crate::render_path::RenderPath>) {
+    if path.is_changed() {
+        hold_for(*path);
+    }
+}
+
+/// [`HOLDING`] for a path shown.
+pub fn hold_for(path: crate::render_path::RenderPath) {
+    HOLDING.store(
+        path == crate::render_path::RenderPath::Vanilla,
+        std::sync::atomic::Ordering::Relaxed,
+    );
+}
+
+/// Puts what a picture's work made into the assets under its handles; a failed one leaves a black pixel and a warning.
+/// PARAGON_PROFILE: a picture's size, format and bytes as one number, for the picture hashes.
+pub fn picture_hash(image: &Image) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::hash::DefaultHasher::new();
+    (
+        image.texture_descriptor.size,
+        image.texture_descriptor.format,
+        image.texture_descriptor.mip_level_count,
+    )
+        .hash(&mut hasher);
+    image.data.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// PARAGON_PROFILE: the pictures the loads' work has made so far (issue #93), counted as each is put into the assets:
+/// how many, and the sum of their hashes. Unlike the first frame's hash of the assets, it does not depend on which of
+/// the first frame's systems ran before the report, and it counts the enhanced path's held pictures once they are made,
+/// so a run that holds them and one that does not give the same once both have made them.
+static PICTURES_MADE: std::sync::Mutex<(usize, u64)> = std::sync::Mutex::new((0, 0));
+
+/// PARAGON_PROFILE: logs [`PICTURES_MADE`].
+pub fn report_pictures(when: &str) {
+    if daolib_sys::profile::enabled() {
+        let (count, sum) = *PICTURES_MADE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        info!("pictures made by the loads {when}: {count}, hash {sum:016x}");
+    }
+}
+
+fn put_pictures(images: &mut Assets<Image>, ids: &[AssetId<Image>], made: Result<Vec<Image>, String>) {
+    match made {
+        Ok(made) if made.len() == ids.len() => {
+            for (&id, image) in ids.iter().zip(made) {
+                if daolib_sys::profile::enabled() {
+                    let mut made = PICTURES_MADE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                    made.0 += 1;
+                    made.1 = made.1.wrapping_add(picture_hash(&image));
+                }
+                let _ = images.insert(id, image);
+            }
+        }
+        other => {
+            warn!("a picture was not made: {}", other.err().unwrap_or_default());
+            for &id in ids {
+                let black = Image::new_fill(
+                    bevy::render::render_resource::Extent3d::default(),
+                    bevy::render::render_resource::TextureDimension::D2,
+                    &[0, 0, 0, 255],
+                    bevy::render::render_resource::TextureFormat::Rgba8Unorm,
+                    RenderAssetUsages::RENDER_WORLD,
+                );
+                let _ = images.insert(id, black);
+            }
+        }
+    }
+}
+
+/// Once the enhanced path is shown: the held pictures made (on the pool) in place of their one-pixel stand-ins, and every
+/// StandardMaterial prepared again over them (a material's bind group keeps the texture it was made with). In
+/// PostUpdate, so that the frame the path is first drawn in has them.
+pub fn show_held(
+    path: Res<crate::render_path::RenderPath>,
+    mut images: ResMut<Assets<Image>>,
+    mut standard: ResMut<Assets<StandardMaterial>>,
+) {
+    if *path != crate::render_path::RenderPath::Enhanced {
+        return;
+    }
+    let mut held = std::mem::take(&mut *HELD.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+    // What was held for an area since left: its handles are gone.
+    held.retain(|h| h.ids.iter().any(|&id| images.contains(id)));
+    if held.is_empty() {
+        return;
+    }
+    let _phase = daolib_sys::profile::phase("show_held");
+    let started: Vec<_> = held.into_iter().map(|h| (h.ids, Work::start(h.work))).collect();
+    for (ids, work) in started {
+        if let Some(made) = work.made() {
+            put_pictures(&mut images, &ids, made);
+        }
+    }
+    for _ in standard.iter_mut() {}
+    report_pictures("once the enhanced path's held pictures are made");
 }
 
 struct Loader<'a> {
@@ -454,12 +641,12 @@ impl Loader<'_> {
     ) -> Vec<Handle<Image>> {
         let handles: Vec<Handle<Image>> = (0..count).map(|_| self.images.reserve_handle()).collect();
         let install = self.shared.clone();
-        let task = if std::env::var_os("PARAGON_LOAD_SYNC").is_some() {
-            Work::Done(work(&install))
+        let work: PictureWork = Box::new(move || work(&install));
+        let task = if self.cache.for_enhanced && HOLDING.load(std::sync::atomic::Ordering::Relaxed) {
+            self.cache.held.extend(handles.iter().map(Handle::id));
+            Work::Held(work)
         } else {
-            Work::Pool(crate::pool::spawn(move || {
-                daolib_sys::profile::on_pool(|| work(&install))
-            }))
+            Work::start(work)
         };
         self.pending.push(Pending {
             handles: handles.clone(),
@@ -469,33 +656,38 @@ impl Loader<'_> {
     }
 
     /// Waits for the pool's work and puts its pictures in the assets; a failed one leaves a black pixel and a warning.
+    /// Held work goes to [`HELD`], its handles given a one-pixel picture until it is made.
     fn finish(&mut self) {
         let _phase = daolib_sys::profile::phase("waiting for the pool's pictures");
+        let mut held = HELD.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        // What was held for an area since left: its handles are gone.
+        held.retain(|h| h.ids.iter().any(|&id| self.images.contains(id)));
         for Pending { handles, task } in std::mem::take(&mut self.pending) {
-            let made = match task {
-                Work::Pool(task) => task.wait().unwrap_or_else(|| Err("its work failed".into())),
-                Work::Done(made) => made,
-            };
-            match made {
-                Ok(images) if images.len() == handles.len() => {
-                    for (handle, image) in handles.iter().zip(images) {
-                        let _ = self.images.insert(handle.id(), image);
+            let ids: Vec<AssetId<Image>> = handles.iter().map(Handle::id).collect();
+            match task {
+                Work::Held(work) => {
+                    for &id in &ids {
+                        let _ = self.images.insert(id, Image::default());
                     }
+                    held.push(HeldWork { ids, work });
                 }
-                other => {
-                    warn!("a picture was not made: {}", other.err().unwrap_or_default());
-                    for handle in &handles {
-                        let black = Image::new_fill(
-                            bevy::render::render_resource::Extent3d::default(),
-                            bevy::render::render_resource::TextureDimension::D2,
-                            &[0, 0, 0, 255],
-                            bevy::render::render_resource::TextureFormat::Rgba8Unorm,
-                            RenderAssetUsages::RENDER_WORLD,
-                        );
-                        let _ = self.images.insert(handle.id(), black);
-                    }
-                }
+                task => put_pictures(self.images, &ids, task.made().unwrap_or_else(|| Err("held".into()))),
             }
+        }
+    }
+
+    /// A picture asked for by what is not the enhanced path's alone: its work, if held, begun now.
+    fn not_held(&mut self, handle: &Option<Handle<Image>>) {
+        let Some(handle) = handle else { return };
+        if self.cache.for_enhanced || !self.cache.held.remove(&handle.id()) {
+            return;
+        }
+        if let Some(pending) = self.pending.iter_mut().find(|p| p.handles.contains(handle)) {
+            let task = std::mem::replace(&mut pending.task, Work::Done(Err(String::new())));
+            pending.task = match task {
+                Work::Held(work) => Work::start(work),
+                other => other,
+            };
         }
     }
 
@@ -562,6 +754,12 @@ impl Loader<'_> {
     /// takes its textures through it (the call at 0x004F5D30). dirtrocks.mao names ter_dirtrock_*.dds, which no
     /// source of the install has: the game draws them so, a flat grey.
     fn image(&mut self, name: &str, srgb: bool) -> Option<Handle<Image>> {
+        let found = self.find_image(name, srgb);
+        self.not_held(&found);
+        found
+    }
+
+    fn find_image(&mut self, name: &str, srgb: bool) -> Option<Handle<Image>> {
         let file = Self::dds(name);
         if let Some(found) = self.cache.images.get(&(file.clone(), srgb)) {
             return found.clone();
@@ -570,16 +768,22 @@ impl Loader<'_> {
             self.cache
                 .missing
                 .push(format!("{file}: no resource {file} (default_missing.dds drawn)"));
-            let fallback = self.image(MISSING_TEXTURE, srgb);
+            let fallback = self.find_image(MISSING_TEXTURE, srgb);
             self.cache.images.insert((file, srgb), fallback.clone());
             return fallback;
         }
-        self.image_or_none(&file, srgb)
+        self.find_image_or_none(&file, srgb)
     }
 
     /// A texture, or none where the install has no copy of it: what Paragon names itself (a room's lightmap atlas),
     /// whose absence it answers with its own default.
     fn image_or_none(&mut self, name: &str, srgb: bool) -> Option<Handle<Image>> {
+        let found = self.find_image_or_none(name, srgb);
+        self.not_held(&found);
+        found
+    }
+
+    fn find_image_or_none(&mut self, name: &str, srgb: bool) -> Option<Handle<Image>> {
         let key = (Self::dds(name), srgb);
         if let Some(found) = self.cache.images.get(&key) {
             return found.clone();
@@ -882,6 +1086,8 @@ impl Loader<'_> {
         if let Some(found) = self.cache.enhanced.get(key) {
             return found.clone();
         }
+        // Its textures are its own: held while the vanilla path is shown.
+        let was = std::mem::replace(&mut self.cache.for_enhanced, true);
         let mut material = StandardMaterial {
             // The maps give roughness and metalness; the factors leave them as they are.
             perceptual_roughness: 1.0,
@@ -923,6 +1129,7 @@ impl Loader<'_> {
             }
             None => material.base_color = Color::srgb(1.0, 0.0, 1.0),
         }
+        self.cache.for_enhanced = was;
         let handle = self.standard.add(material);
         self.cache.enhanced.insert(key.to_owned(), handle.clone());
         handle
@@ -1282,45 +1489,34 @@ impl Loader<'_> {
         params
     }
 
-    /// A tinted bake made on the pool: its sRGB picture and the same pixels as stored.
+    /// A tinted bake made on the pool: its sRGB picture and the same pixels as stored. While the vanilla path is shown
+    /// the sRGB picture is the enhanced path's own, held ([`HELD`]): baked again, the same, when that path is shown.
     fn bake(&mut self, kind: Bake, look: &convert::FaceLook) -> (Handle<Image>, Handle<Image>) {
-        let owned = look.clone();
-        let tint = look.tint;
-        let mut baked = self.later(2, move |install| {
-            let _phase = daolib_sys::profile::phase("tinted bake (pool)");
-            let read = |file: &str| install.read(file).map_err(|e| e.to_string());
-            let image = match kind {
-                Bake::Hair(packed) => convert::tinted_hair(&read(&packed)?, &tint),
-                Bake::Eye(diffuse, mask) => convert::tinted_eye(&read(&diffuse)?, &read(&mask)?, &tint),
-                Bake::Face {
-                    diffuse,
-                    mask,
-                    age,
-                    stubble,
-                    emotions,
-                } => {
-                    let optional = |f: Option<String>| f.and_then(|f| read(&f).ok());
-                    let (age, stubble) = (optional(age), optional(stubble));
-                    let emotions = emotions.map(optional);
-                    let (diffuse, mask) = (read(&diffuse)?, read(&mask)?);
-                    convert::tinted_face(
-                        &convert::FaceTextures {
-                            diffuse: &diffuse,
-                            mask: &mask,
-                            age: age.as_deref(),
-                            stubble: stubble.as_deref(),
-                            emotions: [emotions[0].as_deref(), emotions[1].as_deref()],
-                        },
-                        &owned,
-                    )
-                }
-            }
-            .map_err(|e| e.to_string())?;
-            let mut stored = image.clone();
-            stored.texture_descriptor.format = bevy::render::render_resource::TextureFormat::Rgba8Unorm;
-            Ok(vec![image, stored])
-        });
-        let (stored, image) = (baked.remove(1), baked.remove(0));
+        if !HOLDING.load(std::sync::atomic::Ordering::Relaxed) {
+            let look = look.clone();
+            let mut baked = self.later(2, move |install| {
+                let image = baked(install, kind, &look)?;
+                let mut stored = image.clone();
+                stored.texture_descriptor.format = bevy::render::render_resource::TextureFormat::Rgba8Unorm;
+                Ok(vec![image, stored])
+            });
+            let (stored, image) = (baked.remove(1), baked.remove(0));
+            return (image, stored);
+        }
+        let (again, look_again) = (kind.clone(), look.clone());
+        let look = look.clone();
+        let stored = self
+            .later(1, move |install| {
+                let mut stored = baked(install, kind, &look)?;
+                stored.texture_descriptor.format = bevy::render::render_resource::TextureFormat::Rgba8Unorm;
+                Ok(vec![stored])
+            })
+            .remove(0);
+        let was = std::mem::replace(&mut self.cache.for_enhanced, true);
+        let image = self
+            .later(1, move |install| Ok(vec![baked(install, again, &look_again)?]))
+            .remove(0);
+        self.cache.for_enhanced = was;
         (image, stored)
     }
 
@@ -6154,5 +6350,60 @@ mod hero_redraw_tests {
         );
         assert!(hero_needs_redraw(Some(&made), Some(&look(16))), "a shape taken");
         assert!(!hero_needs_redraw(None, None), "no scripts, no looks");
+    }
+}
+
+#[cfg(test)]
+mod held_picture_tests {
+    use super::{HELD, HeldWork, show_held};
+    use crate::render_path::RenderPath;
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::prelude::*;
+
+    fn picture(value: u8) -> Image {
+        Image {
+            data: Some(vec![value; 4]),
+            ..Image::default()
+        }
+    }
+
+    /// #93: the enhanced path's held pictures stay one-pixel stand-ins while the vanilla path is shown, and are made in
+    /// their place, under the same handles, once the enhanced path is; a held picture of a handle since dropped is not
+    /// made again.
+    #[test]
+    fn held_pictures_are_made_when_the_enhanced_path_is_shown() {
+        let mut world = World::new();
+        world.insert_resource(Assets::<Image>::default());
+        world.insert_resource(Assets::<StandardMaterial>::default());
+        world.insert_resource(RenderPath::Vanilla);
+        let (kept, dropped) = {
+            let mut images = world.resource_mut::<Assets<Image>>();
+            (images.add(Image::default()), images.add(Image::default()))
+        };
+        let dropped_id = dropped.id();
+        world.resource_mut::<Assets<Image>>().remove(dropped_id);
+        HELD.lock().unwrap().extend([
+            HeldWork {
+                ids: vec![kept.id()],
+                work: Box::new(|| Ok(vec![picture(7)])),
+            },
+            HeldWork {
+                ids: vec![dropped_id],
+                work: Box::new(|| Ok(vec![picture(9)])),
+            },
+        ]);
+        world.run_system_once(show_held).unwrap();
+        assert_eq!(
+            world.resource::<Assets<Image>>().get(&kept).unwrap().data,
+            Image::default().data
+        );
+        assert_eq!(HELD.lock().unwrap().len(), 2, "held while the vanilla path is shown");
+
+        *world.resource_mut::<RenderPath>() = RenderPath::Enhanced;
+        world.run_system_once(show_held).unwrap();
+        let images = world.resource::<Assets<Image>>();
+        assert_eq!(images.get(&kept).unwrap().data, Some(vec![7; 4]));
+        assert!(!images.contains(dropped_id));
+        assert!(HELD.lock().unwrap().is_empty());
     }
 }

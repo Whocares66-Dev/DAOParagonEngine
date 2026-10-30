@@ -163,33 +163,27 @@ fn load_report(mut frames: Local<u32>, time: Res<Time<Real>>, images: Res<Assets
             daolib_sys::profile::take_report()
         );
         // What the load made, as one number: every picture's size, format and bytes, in no order; a figure's bake shared
-        // with another figure's counted as often as it was asked for (level::REUSED_BAKES).
-        use std::hash::{Hash, Hasher};
-        let hash = |image: &Image| {
-            let mut hasher = std::hash::DefaultHasher::new();
-            (
-                image.texture_descriptor.size,
-                image.texture_descriptor.format,
-                image.texture_descriptor.mip_level_count,
-            )
-                .hash(&mut hasher);
-            image.data.hash(&mut hasher);
-            hasher.finish()
-        };
+        // with another figure's counted as often as it was asked for (level::REUSED_BAKES). The enhanced path's own pictures
+        // held while the vanilla path is shown are not made yet: left out (level::report_pictures counts them when made).
+        let held = level::held_ids();
         let reused: Vec<&Image> = std::mem::take(&mut *level::REUSED_BAKES.lock().unwrap())
             .into_iter()
+            .filter(|id| !held.contains(id))
             .filter_map(|id| images.get(id))
             .collect();
         let sum = images
             .iter()
+            .filter(|(id, _)| !held.contains(id))
             .map(|(_, image)| image)
             .chain(reused.iter().copied())
-            .fold(0u64, |sum, image| sum.wrapping_add(hash(image)));
+            .fold(0u64, |sum, image| sum.wrapping_add(level::picture_hash(image)));
         info!(
-            "{} pictures ({} of them shared bakes asked again), hash {sum:016x}",
-            images.len() + reused.len(),
-            reused.len()
+            "{} pictures ({} of them shared bakes asked again), hash {sum:016x}; {} of the enhanced path's own held",
+            images.len() - held.len() + reused.len(),
+            reused.len(),
+            held.len()
         );
+        level::report_pictures("at the first frame");
     } else if time.delta_secs() > 0.25 && at < 120.0 {
         info!("frame {} took {:.2} s (at {at:.1} s)", *frames, time.delta_secs());
         info!("{}", daolib_sys::profile::take_report());

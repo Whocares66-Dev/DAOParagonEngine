@@ -24,6 +24,7 @@ impl Plugin for RenderPathPlugin {
             Ok("enhanced") => RenderPath::Enhanced,
             _ => RenderPath::Vanilla,
         };
+        crate::level::hold_for(first);
         app.insert_resource(first)
             .init_resource::<AreaLight>()
             .init_resource::<AreaLook>()
@@ -31,10 +32,12 @@ impl Plugin for RenderPathPlugin {
                 Update,
                 (
                     flip_on_key,
+                    crate::level::note_path,
                     (swap_materials, swap_volumes, set_up_cameras, set_ambient, show_lights),
                 )
                     .chain(),
-            );
+            )
+            .add_systems(PostUpdate, crate::level::show_held);
     }
 }
 

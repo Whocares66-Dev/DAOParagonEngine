@@ -75,6 +75,7 @@ fn change_area(world: &mut World) {
                     self.0.elapsed().as_secs_f32(),
                     daolib_sys::profile::take_report()
                 );
+                crate::level::report_pictures("after the transition");
             }
         }
     }
