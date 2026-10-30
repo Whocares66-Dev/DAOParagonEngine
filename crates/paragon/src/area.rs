@@ -121,9 +121,11 @@ pub struct Area {
     pub saved_id: Option<u32>,
     /// What the save tree kept of the area object itself: its variables and effects.
     pub saved_state: Option<(Vec<daolib_sys::save::Var>, Vec<daolib_sys::save::SavedEffect>)>,
+    /// The areas of effect the save tree kept (savegame.rs `restore_aoe`).
+    pub saved_aoes: Vec<daolib_sys::save::SavedAoe>,
 }
 
-/// A trigger an area places: its object, its kind (3 reverb, 4 sounds, 5 script; -1 from a
+/// A trigger an area places: its object, its kind (3 reverb, 4 sounds, 5 music; -1 from a
 /// template, whose .utt has its script), its region's script, and its outline on the ground in
 /// the game's x and y (its corners from its place, not turned).
 #[derive(Clone, Debug)]
@@ -213,6 +215,7 @@ impl Area {
             sounds: area.sounds,
             saved_id: None,
             saved_state: None,
+            saved_aoes: Vec::new(),
         })
     }
 }

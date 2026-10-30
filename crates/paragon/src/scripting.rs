@@ -3119,6 +3119,9 @@ pub(crate) fn run_scripts(
     // The deaths it finishes are DEATH (4) delivered by the host, not through the queue: traced as the queued ones are.
     let dying: Vec<u32> = functions.world.dying.iter().map(|d| d.0).collect();
     paragon_script::expire_effects(&mut functions);
+    // The areas of effect's update: their first heartbeat and their end (paragon_script's aoe.rs; the creatures' own
+    // crossings are interact.rs's).
+    paragon_script::update_areas_of_effect(&mut functions, (time.delta_secs() * 1000.0) as u32);
     let finished: Vec<u32> = dying
         .into_iter()
         .filter(|d| !functions.world.dying.iter().any(|x| x.0 == *d))

@@ -48,6 +48,8 @@ pub enum ObjectType {
     Party,
     /// A projectile a script fired (FireProjectile, FireHomingProjectile: effects.rs).
     Projectile,
+    /// An area of effect (`CCAreaOfEffectObject`, `OBJECT_TYPE_AREAOFEFFECTOBJECT`): made by an EFFECT_TYPE_AOE's apply (aoe.rs).
+    AreaOfEffect,
     /// A world map (`OBJECT_TYPE_MAP`) and one of its pins, which the scripts call locations (`OBJECT_TYPE_MAPPATCH`): worldmap.rs.
     Map,
     MapPatch,
@@ -68,6 +70,7 @@ impl ObjectType {
             ObjectType::Sound => 16384,
             ObjectType::Party => 32768,
             ObjectType::Projectile => 256,
+            ObjectType::AreaOfEffect => 2048,
             ObjectType::MapPatch => 65536,
             ObjectType::Map => 262144,
         }
@@ -219,6 +222,8 @@ pub struct Object {
     pub projectile: Option<crate::effects::Projectile>,
     /// A store's own values (store.rs); none for any other object.
     pub store: Option<crate::store::StoreData>,
+    /// An area of effect's own values (aoe.rs); none for any other object.
+    pub aoe: Option<crate::aoe::AoeData>,
 }
 
 impl Object {
@@ -609,6 +614,7 @@ impl World {
                 recipes: Vec::new(),
                 projectile: None,
                 store: (kind == ObjectType::Store).then(Default::default),
+                aoe: (kind == ObjectType::AreaOfEffect).then(Default::default),
             },
         );
         // A creature entering an area is placed (SetLocation 0x00696F90 runs UpdateAILevel).
@@ -1242,6 +1248,12 @@ impl World {
         (self.queue[i].2.event.kind == kind).then(|| self.queue.remove(i).2)
     }
 
+    /// `queue_delayed` to `to` whatever the event's target: an area of effect's ENTER and EXIT, whose target is the
+    /// creature (`AIMaster::AddEventDeltaTime(0, 0, creature, aoe, 10, event)` at 0x00698850; aoe.rs).
+    pub(crate) fn queue_delayed_to(&mut self, to: u32, queued: Queued) {
+        self.push_queued(to, queued, true);
+    }
+
     fn push_queued(&mut self, to: u32, queued: Queued, delayed: bool) {
         self.queued += 1;
         self.queue.push((self.queued, to, queued, delayed));
@@ -1286,8 +1298,23 @@ impl World {
     /// Removes an object, and says so in `destroyed`. An item leaves whoever holds it (items.rs);
     /// the items an object holds go with it.
     pub fn destroy(&mut self, id: u32) -> Option<Object> {
+        // A creature destroyed leaves what it stood in, with EXIT to each (0x006AE100 with an empty set, aoe.rs).
+        if self
+            .objects
+            .get(&id)
+            .is_some_and(|o| o.kind == ObjectType::Creature && !o.creature.regions.is_empty())
+        {
+            crate::aoe::enter_regions(self, id, Vec::new());
+        }
         let o = self.objects.remove(&id)?;
         self.destroyed.push(id);
+        // An area of effect gone leaves no creature listed in it (the engine's creature drops the id at its next
+        // crossing, GetObjectById answering none).
+        if o.kind == ObjectType::AreaOfEffect {
+            for c in self.objects.values_mut() {
+                c.creature.regions.retain(|&a| a != id);
+            }
+        }
         if let Some(item) = &o.item {
             crate::items::release(self, id, item);
         }
@@ -1331,6 +1358,8 @@ impl World {
             .objects
             .values()
             .filter(|o| o.destroy_at.is_some_and(|at| at <= self.now))
+            // An area of effect's destroy event has its own handler, which runs scripts (`aoe::update_areas_of_effect`).
+            .filter(|o| o.kind != ObjectType::AreaOfEffect)
             .map(|o| o.id)
             .collect();
         due.sort_unstable();

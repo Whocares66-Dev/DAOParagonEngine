@@ -444,6 +444,10 @@ pub struct CreatureData {
     /// The corpse decay's state (decay.rs): the milliseconds since death (+0xC88), whether a delay was
     /// set (+0xC8C), whether the decay step has run (+0x794), and the fade's alpha (+0x190) while it runs.
     pub decay: crate::decay::CorpseDecay,
+    /// The areas of effect and triggers it stands in (+0xBA8, a `std::vector<unsigned int>`, one record for both): set by
+    /// its own crossings (0x006AE100) and by an area of effect's scan (0x007E5950) (aoe.rs); what `IsInAOE` (0x006AE2B0)
+    /// and `GetCreaturesInAOE` (0x007E5E60) read.
+    pub regions: Vec<u32>,
 }
 
 /// The default float answer of the weapon getters' shared handler (0x0066A3B0): -0.1, the

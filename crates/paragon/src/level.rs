@@ -5437,8 +5437,9 @@ pub fn spawn_area(
         module_loaded.sent = true;
         send_module_events(&mut world.0, module_loaded.from_save);
     }
-    // The triggers: script regions (their own script) and those from a template (its .utt's), each
-    // with its outline for crossing (interact.rs); reverb and sound regions are not scripts'.
+    // The triggers the creatures cross (interact.rs): those placed from a template (its .utt's script) and the music
+    // regions (kind 5, their script empty in every area), each with its outline; the reverb and sounds regions (3, 4)
+    // are left out, as `AddToArea` 0x0079B6B0 leaves them off the area's +0x1C0 (DAOLib dev/AUDIO.md, 28e94d5).
     let mut outlines = Vec::new();
     for t in area.triggers.iter().filter(|t| t.kind == 5 || t.kind < 0) {
         let id = world.0.add_as(
@@ -5536,6 +5537,11 @@ pub fn spawn_area(
     }
     if !area.stores.is_empty() {
         info!("area {}: {} stores", area.tag, area.stores.len());
+    }
+    // The areas of effect the save tree kept (#322): put back under their ids, so the effects that made them still
+    // name them; the creatures inside cross into them again (savegame::restore_aoe).
+    for saved in &area.saved_aoes {
+        crate::savegame::restore_aoe(&mut world.0, area_object, saved);
     }
     let (lamps, fills_from) = level_lights
         .as_ref()

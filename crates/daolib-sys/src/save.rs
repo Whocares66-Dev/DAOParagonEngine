@@ -1017,6 +1017,35 @@ pub struct SavedTrigger {
     pub current_subactions: Option<Vec<SavedSubaction>>,
 }
 
+/// An area of effect (`CCAreaOfEffectObject`), as its save writes it (0x007E4C70 after the object's own fields; DAOLib
+/// dev/script_commands/aoe.md): SavegameAOEID 16603 its row, 16604 its shape byte, 16605-16607 radius, width and
+/// length, 16608 its creator, 16609 its duration left in ms, 16610 its duration type, 16611 linked, 16750 its ability,
+/// 16751 its flags, 16752 stationary. Paragon's own saves alone carry it: an original save's are counted only
+/// (`SavedArea::aoes`).
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SavedAoe {
+    pub id: u32,
+    pub position: [f32; 3],
+    pub orientation: [f32; 4],
+    /// The object's event script (SavegameObjectEventScript 16221, written as the apply's script set it).
+    pub event_script: String,
+    /// Its tag: its row's Label, which its load sets again (0x007E5060 through 0x00696590).
+    #[serde(default)]
+    pub tag: String,
+    pub row: i32,
+    pub shape: u8,
+    pub radius: f32,
+    pub width: f32,
+    pub length: f32,
+    pub creator: u32,
+    pub duration_ms: u32,
+    pub duration_type: i32,
+    pub linked: bool,
+    pub ability: i32,
+    pub flags: i32,
+    pub stationary: bool,
+}
+
 /// A waypoint (`WPT1`).
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SavedWaypoint {
@@ -1085,6 +1114,9 @@ pub struct SavedArea {
     pub vars: Vec<Var>,
     /// How many of each other kind it holds (AOEs, sounds): not read yet.
     pub aoes: usize,
+    /// Its areas of effect, as a save of Paragon's keeps them (an original save's are not read: `aoes` counts them).
+    #[serde(default)]
+    pub aoe_objects: Vec<SavedAoe>,
     pub sounds: usize,
     /// Its stores (SavegameAreaStores 16017).
     #[serde(default, deserialize_with = "stores_or_count")]
@@ -1581,6 +1613,7 @@ fn area(a: &sys::dl_sv_area) -> SavedArea {
         effects: effects(list(a.effects, a.effect_count)),
         vars: vars(list(a.vars, a.var_count)),
         aoes: a.aoe_count as usize,
+        aoe_objects: Vec::new(),
         stores: list(a.stores, a.store_count).iter().map(store).collect(),
         sounds: a.sound_count as usize,
         explored: list(a.explored, a.explored_size).to_vec(),

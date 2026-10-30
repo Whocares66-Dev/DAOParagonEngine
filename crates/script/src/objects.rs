@@ -69,7 +69,6 @@ const FIELDS: &[(u16, u16, &str, i32)] = &[
     (413, 0, "trap_disarm_difficulty", 0),
     (411, 0, "trap_detection_difficulty", 0),
     (0, 416, "trap_detected", 0),
-    (334, 335, "aoe_flags", 0),
     (0, 751, "plot_giver", 0),
     (0, 234, "health", 0),
     // Whether a conversation is set on it (the template's, which the host says).
@@ -94,11 +93,6 @@ const OBJECT_ONLY: &[u16] = &[444, 838];
 /// What `GetPlaceableState` (0x0065F590, placeables.md) answers for an object that is not a
 /// placeable.
 const NOT_PLACEABLE: i32 = -1;
-
-/// The area of effect's fields (GetAOEFlags, SetAOEFlags: 0x00668A20 and 0x0066BE50, DAOLib
-/// dev/script_commands/aoe.md), by its cast: 0 and nothing for any other object. No object of the
-/// world is an area of effect yet (EffectAreaOfEffect makes none), so none has them.
-const AOE_ONLY: &[u16] = &[334, 335];
 
 /// The radius of an ability's area (`GetClusterCenter`, effect_access.md): persistent.gda's (96)
 /// Radius at its AOE_Idx where that is not 0, else its AOE_Param1; doubled for an AOE_Type of 1.
@@ -486,8 +480,7 @@ impl Functions<'_> {
     /// An object, place and space function by its number (one `arity` lists).
     pub(crate) fn object_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         let refused = |w: &crate::world::World, o: u32| {
-            AOE_ONLY.contains(&command)
-                || PLACEABLE_ONLY.contains(&command) && w.get(o).is_none_or(|o| o.kind != ObjectType::Placeable)
+            PLACEABLE_ONLY.contains(&command) && w.get(o).is_none_or(|o| o.kind != ObjectType::Placeable)
         };
         if command == 751 {
             // SetPlotGiver (0x00663E90, the object's slot 98, 0x0074E6A0; DAOLib
@@ -1097,18 +1090,37 @@ impl Functions<'_> {
                 m.pop_object()?;
                 m.push(Value::Int(0));
             }
+            334 => {
+                // GetAOEFlags (0x00668A20, the AOE cast's block at 0x00668CA7, aoe.md): the area of effect's +0x4DC;
+                // 0 for anything else.
+                let o = m.pop_object()?;
+                let flags = self.world.get(o).and_then(|o| o.aoe.as_ref()).map_or(0, |a| a.flags);
+                m.push(Value::Int(flags));
+            }
+            335 => {
+                // SetAOEFlags (0x0066BE50, at 0x0066C0EE): the int whole into +0x4DC; nothing for anything else.
+                let o = m.pop_object()?;
+                let flags = m.pop_int()?;
+                if let Some(a) = self.world.get_mut(o).and_then(|o| o.aoe.as_mut()) {
+                    a.flags = flags;
+                }
+            }
             337 => {
-                // Areas of effect are not objects of the world yet: none holds a creature.
-                m.pop_object()?;
-                m.push(Value::Array(OBJECTS, Vec::new()));
+                // GetCreaturesInAOE (0x00672CC0 → 0x007E5E60): the area's creatures listed in the area of effect.
+                let aoe = m.pop_object()?;
+                let creatures = crate::aoe::creatures_in(self.world, aoe);
+                m.push(Value::Array(
+                    OBJECTS,
+                    creatures.into_iter().map(Value::Object).collect(),
+                ));
             }
             336 => {
                 // IsInAOE (0x0066E040, aoe.md): whether the creature's list of the areas of effect
-                // it has entered, as their scans keep it, holds the id; FALSE for anything not a
-                // creature. No area of effect is made yet, so none has been entered.
-                m.pop_object()?;
-                m.pop_object()?;
-                m.push(Value::Int(0));
+                // it has entered, as their scans keep it (+0xBA8, 0x006AE2B0), holds the id; FALSE for
+                // anything not a creature, and for an id that is no area of effect (not looked up).
+                let creature = m.pop_object()?;
+                let aoe = m.pop_object()?;
+                m.push(Value::Int(crate::aoe::listed(self.world, creature, aoe).into()));
             }
             745 => {
                 // DoAreaTransition: kept for the host, which loads the area and places the party.
@@ -1353,6 +1365,8 @@ pub(crate) fn arity(command: u16) -> Option<u8> {
         460 | 658 | 606 | 46 | 39 | 336 | 745 | 796 | 798 => 2,   // SetLocationPosition, ..., SetPlotActionCount
         381 | 181 | 736 | 11 => 2,                                // GetPlotSummary, ..., GetM2DARows
         216 => 2,                                                 // SetDestroyable
+        334 => 1,                                                 // GetAOEFlags
+        335 => 2,                                                 // SetAOEFlags
         456 => 1,                                                 // IsLocationSafe
         462 | 465 | 47 => 2,                                      // SetLocationArea, ..., CheckLineOfSightVector
         75 | 78 | 93 => 2,                                        // GetLocalLocation, Player, ItemProperty
@@ -2817,7 +2831,7 @@ mod tests {
     }
 
     /// The placeables' getters answer a placeable alone (-1 for GetPlaceableState, else 0 or "");
-    /// no object is an area of effect (DAOLib dev/script_commands/placeables.md, aoe.md).
+    /// GetAOEFlags and SetAOEFlags an area of effect alone (DAOLib dev/script_commands/placeables.md, aoe.md).
     #[test]
     fn placeable_and_aoe_fields_by_the_objects_kind() {
         use crate::combat::tests::call;

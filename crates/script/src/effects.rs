@@ -240,8 +240,8 @@ fn removable(e: &EffectData) -> bool {
 
 /// `CGameEffect::Prepare` (0x0065C760, effect_access.md), as each `Engine_Apply*` runs it: a
 /// duration type of 1 to 4 or 6 kept, any other made PERMANENT (3); the duration set for a
-/// TEMPORARY one alone; the creator and the ability as given (an area of effect's creator would be
-/// replaced by its own creator; there are no area-of-effect objects here).
+/// TEMPORARY one alone; the creator and the ability as given, the caller having put an area of effect's own creator in
+/// place of the area ([`creator_of`]).
 fn prepare(e: &mut EffectData, duration_type: i32, duration: f32, creator: u32, ability: i32) {
     e.duration_type = if matches!(duration_type, 1..=4 | 6) {
         duration_type
@@ -253,6 +253,15 @@ fn prepare(e: &mut EffectData, duration_type: i32, duration: f32, creator: u32, 
     }
     e.creator = creator;
     e.ability = ability;
+}
+
+/// An effect's creator as Prepare (0x0065C760) and ApplyEffectVisualEffect (0x0079F410) store it: an area of effect
+/// stands for its own creator (+0x4AC; effect_access.md), anything else as given.
+fn creator_of(world: &World, creator: u32) -> u32 {
+    world
+        .get(creator)
+        .and_then(|o| o.aoe.as_ref())
+        .map_or(creator, |a| a.creator)
 }
 
 /// An effect list's index as the exe's `CDataArrays::Set*` takes it (effect_access.md): -1 empties
@@ -622,13 +631,16 @@ impl Functions<'_> {
         }
     }
 
-    /// Puts an effect on an object, as ApplyEffectOnObject does: on a creature, placeable or item
-    /// alone (an area of effect too, when there are any), the rest dropped. Given its id; a
+    /// Puts an effect on an object, as ApplyEffectOnObject does: on a creature, placeable, item or area of effect
+    /// alone, the rest dropped. Given its id; a
     /// scripted type's APPLY_EFFECT run on the target's script, and dropped if that marked it
     /// invalid; a native type handled here. An instant effect is then gone, the rest kept.
     pub(crate) fn apply_effect(&mut self, target: u32, e: EffectData) {
         let Some(o) = self.world.get(target) else { return };
-        if !matches!(o.kind, ObjectType::Creature | ObjectType::Placeable | ObjectType::Item) {
+        if !matches!(
+            o.kind,
+            ObjectType::Creature | ObjectType::Placeable | ObjectType::Item | ObjectType::AreaOfEffect
+        ) {
             return;
         }
         self.hold_effect(target, e);
@@ -680,6 +692,10 @@ impl Functions<'_> {
         // before the effect is listed (0x0079F180 at 0x007A12A2, taken to be the list's add [I]), so the top effect it compares
         // with is another.
         self.execute_effect(target, &e);
+        // EFFECT_TYPE_AOE's native handler (0x007A0230): its area of effect made, its id in the effect's object 0 (aoe.rs).
+        if e.kind == TYPE_AOE {
+            self.apply_area_of_effect(target, &mut e);
+        }
         // The other native types (visual effects, areas of effect, camera shakes, paralysis,
         // movement rates, alpha) are kept, so GetHasEffects sees them; a visual effect the host
         // draws from the list (paragon's vfx.rs), what the others show or do is not played yet.
@@ -873,6 +889,13 @@ impl Functions<'_> {
             o.effects.retain(|x| x.id != id);
         }
         self.world.effect_poses.push((holder, id, false));
+        // EFFECT_TYPE_AOE's remove handler (0x007A0520, from the manager's table at 0x007A1840; DAOLib
+        // dev/script_commands/aoe.md) asks the area of effect its apply made, the effect's object 0, to be destroyed.
+        if e.kind == TYPE_AOE
+            && let Some(&aoe) = e.objects.first()
+        {
+            self.area_of_effect_effect_removed(aoe);
+        }
     }
 
     /// The apply's sync rules (`crate::sync::refusal`, 0x007A0E30 at 0x007A0F21..0x007A10FA), before the APPLY_EFFECT:
@@ -1176,6 +1199,7 @@ impl Functions<'_> {
                 {
                     crate::creature::set_immortal(self.world, target, 0);
                 }
+                let creator = creator_of(self.world, creator);
                 prepare(&mut e, duration_type, duration, creator, ability);
                 self.apply_effect(target, e);
             }
@@ -1205,6 +1229,7 @@ impl Functions<'_> {
                 if !in_area {
                     return Ok(());
                 }
+                let creator = creator_of(self.world, creator);
                 prepare(&mut e, duration_type, duration, creator, ability);
                 e.vectors = vec![l.position, [l.facing, 0.0, 0.0]];
                 self.hold_effect(l.area, e);
@@ -1371,7 +1396,7 @@ impl Functions<'_> {
                 if duration_type == DURATION_INNATE && o.kind == ObjectType::Creature && dying {
                     return Ok(());
                 }
-                let mut e = self.new_effect(TYPE_VISUAL_EFFECT, creator);
+                let mut e = self.new_effect(TYPE_VISUAL_EFFECT, creator_of(self.world, creator));
                 e.duration_type = duration_type;
                 e.duration = duration;
                 e.ability = ability;
@@ -1480,7 +1505,8 @@ impl Functions<'_> {
                 // EffectAreaOfEffect (effect_access.md): its id in int 0, its script in string 0 with the
                 // first ".ncs" REMOVED (0x00662765 calls the replace 0x004C2FC0 on the script with the pattern
                 // 0x00B00A38 ".ncs" first, its length taken for the cut, and 0x00ADEF14, "", second), its visual
-                // effect in int 2 where one is given. The area itself is not made yet.
+                // effect in engine int 2 (EFFECT_INTEGER_VFX, the +0x54 arrays) where one is given. Its apply makes the
+                // area (aoe.rs).
                 let id = m.pop_int()?;
                 let script = m.pop_string()?;
                 let vfx = m.pop_int()?;
@@ -1490,7 +1516,7 @@ impl Functions<'_> {
                     ..self.new_effect(TYPE_AOE, m.caller)
                 };
                 if vfx > 0 {
-                    put(&mut e.ints, 2, 0, vfx);
+                    put(&mut e.engine.ints, 2, 0, vfx);
                 }
                 let v = self.keep_effect(e);
                 m.push(v);

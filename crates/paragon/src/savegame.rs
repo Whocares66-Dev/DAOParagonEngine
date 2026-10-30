@@ -842,6 +842,7 @@ pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea) {
     // The rooms it had seen (SavegameAreaRoomsViewed), for rooms.rs when the level is read.
     crate::rooms::set_pending(&area.layout, &saved.rooms_viewed);
     area.saved_state = Some((saved.vars.clone(), saved.effects.clone()));
+    area.saved_aoes = saved.aoe_objects.clone();
     let tags_of = |placed: &[Placed], template: &str| -> Option<String> {
         placed.iter().find(|p| p.template == template).map(|p| p.tag.clone())
     };
@@ -1209,7 +1210,11 @@ pub fn leave_area(world: &mut bevy::ecs::world::World) -> Option<String> {
                     o.area == area
                         && matches!(
                             o.kind,
-                            ObjectType::Creature | ObjectType::Placeable | ObjectType::Trigger | ObjectType::Waypoint
+                            ObjectType::Creature
+                                | ObjectType::Placeable
+                                | ObjectType::Trigger
+                                | ObjectType::Waypoint
+                                | ObjectType::AreaOfEffect
                         )
                         && !travelling.contains(id)
                 })
@@ -1227,6 +1232,66 @@ pub fn leave_area(world: &mut bevy::ecs::world::World) -> Option<String> {
     })();
     world.insert_resource(tree);
     tag
+}
+
+/// An area of effect as the save keeps it (0x007E4C70, DAOLib dev/script_commands/aoe.md): its object's place, facing
+/// and event script, and its own fields. Not the creatures inside: no field of the creature's keeps its +0xBA8, which
+/// its crossings build again after a load.
+pub fn aoe_of(o: &paragon_script::Object) -> Option<daolib_sys::save::SavedAoe> {
+    let a = o.aoe.as_ref()?;
+    Some(daolib_sys::save::SavedAoe {
+        id: o.id,
+        position: o.position,
+        orientation: Quat::from_rotation_z(o.facing.to_radians()).to_array(),
+        event_script: o.script.clone(),
+        tag: o.tag.clone(),
+        row: a.row,
+        shape: a.shape,
+        radius: a.radius,
+        width: a.width,
+        length: a.length,
+        creator: a.creator,
+        duration_ms: a.duration_ms,
+        duration_type: a.duration_type,
+        linked: a.linked,
+        ability: a.ability,
+        flags: a.flags,
+        stationary: a.stationary,
+    })
+}
+
+/// An area of effect put back in `area` under its saved id, as its load (0x007E5060, the GFF4 part from 0x007E52C0)
+/// reads it: the fields as saved, its shape set again (0x007E4920: a rectangle's radius from its width and length);
+/// its first heartbeat not to run (+0x4D8 = 0); no effect linked (+0x49C stays the constructor's -1, not saved); no
+/// owner (+0x114 is read only by the older format's `LinkedToObject`). Its event script the saved one (the object's
+/// load, CCObject vfunction35, reads 16221 into +0x26C); its tag the row's Label, which the load sets again through
+/// the tag's setter 0x00696590 (as SETTAG, 0x006693E0) and the save kept. The creatures inside are found by their next crossing (`creatures_moved`), each sent ENTER again, as nothing kept
+/// them.
+pub fn restore_aoe(world: &mut World, area: u32, s: &daolib_sys::save::SavedAoe) -> u32 {
+    let id = world.add_as(Some(s.id), ObjectType::AreaOfEffect, &s.tag, "", area, s.position);
+    let mut a = paragon_script::AoeData {
+        row: s.row,
+        shape: s.shape,
+        radius: s.radius,
+        width: s.width,
+        length: s.length,
+        creator: s.creator,
+        duration_ms: s.duration_ms,
+        duration_type: s.duration_type,
+        linked: s.linked,
+        ability: s.ability,
+        flags: s.flags,
+        stationary: s.stationary,
+        heartbeat_pending: false,
+        ..Default::default()
+    };
+    a.set_shape();
+    if let Some(o) = world.get_mut(id) {
+        o.facing = facing_of(s.orientation);
+        o.script = s.event_script.clone();
+        o.aoe = Some(a);
+    }
+    id
 }
 
 /// What the save tree kept of the area object, put on the object made for it: its variables over the

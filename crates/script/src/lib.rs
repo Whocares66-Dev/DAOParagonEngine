@@ -15,6 +15,7 @@
 
 mod abilities;
 mod ability;
+mod aoe;
 mod attack;
 mod chains;
 pub mod chanters;
@@ -65,6 +66,7 @@ pub use ability::{
     conjure_seconds, effect_shown, item_for_use, launch_record, projectile_launched, reset_cast_record, target_valid,
     usable, use_item, uses_mana,
 };
+pub use aoe::{AoeData, creatures_moved, enter_regions, regions_at, update_areas_of_effect};
 pub use attack::{
     ARROW_MASK, ATTACK_IMPACT, Arrow, ArrowStop, AttackRecord, COMMAND_PENDING, DEFAULT_HEAD, DEFAULT_PER_SPACE, Hand,
     MELEE_REACH, RESULT_BLOCKED, RESULT_DEATHBLOW, RESULT_MISS, Struck, Swing, TARGET_DESTROYED, ability_projectile,

@@ -4170,7 +4170,7 @@ pub struct AreaVars {
     pub texts: Vec<(String, u8, String)>,
 }
 
-/// A trigger an area places: the object, its kind (3 reverb, 4 sounds, 5 script; -1 for one placed
+/// A trigger an area places: the object, its kind (3 reverb, 4 sounds, 5 music; -1 for one placed
 /// from a template, whose .utt gives its script), its region's script, and its outline's corners
 /// from its place (not turned).
 #[derive(Clone, Debug)]

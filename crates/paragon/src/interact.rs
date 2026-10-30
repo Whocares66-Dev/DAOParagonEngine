@@ -3,11 +3,10 @@
 //! order to it, as a click gives one, which walks it to the placeable and sends its script
 //! EVENT_TYPE_USE (14) with it as creator (scripting.rs, carry_out). A trigger is an outline
 //! on the ground: a creature stepping inside sends the trigger's script EVENT_TYPE_ENTER (8),
-//! stepping out EVENT_TYPE_EXIT (9), the creature the creator, as the scripts read them
+//! stepping out EVENT_TYPE_EXIT (9), the creature the creator and target, as the scripts read them
 //! (GetEventCreator in the .utt scripts); its height is not looked at.
 
-use crate::scripting::{ScriptObject, ScriptWorld};
-use bevy::platform::collections::HashSet;
+use crate::scripting::ScriptWorld;
 use bevy::prelude::*;
 
 /// A placeable's place, for E.
@@ -39,46 +38,20 @@ fn inside(p: Vec2, outline: &[Vec2]) -> bool {
     odd
 }
 
-/// Each creature's crossing of each trigger's outline, as ENTER and EXIT to the trigger.
-fn cross_triggers(
-    triggers: Res<Triggers>,
-    mut world: ResMut<ScriptWorld>,
-    mut within: Local<HashSet<(u32, u32)>>,
-    creatures: Query<&ScriptObject>,
-) {
-    if triggers.is_changed() {
-        within.clear();
-    }
-    let movers: Vec<(u32, Vec2)> = creatures
-        .iter()
-        .filter_map(|o| world.0.get(o.0).map(|w| (o.0, Vec2::new(w.position[0], w.position[1]))))
-        .collect();
-    for (trigger, outline) in &triggers.0 {
-        if !world.0.get(*trigger).is_some_and(|t| t.active) {
-            continue;
-        }
-        for &(creature, at) in &movers {
-            let now = inside(at, outline);
-            let was = within.contains(&(*trigger, creature));
-            if now == was {
-                continue;
-            }
-            if now {
-                within.insert((*trigger, creature));
-            } else {
-                within.remove(&(*trigger, creature));
-            }
-            let mut e = paragon_script::EventData::new(if now { 8 } else { 9 });
-            e.target = *trigger;
-            e.creator = creature;
-            let at = world.0.now;
-            world.0.queue(paragon_script::Queued {
-                at,
-                event: e,
-                script: None,
-            });
-        }
-    }
+/// Each creature's crossings of the area's triggers and areas of effect, as ENTER and EXIT to each: the one record of
+/// what a creature stands in and its diff (paragon_script's `creatures_moved`, the engine's 0x006AE100; DAOLib
+/// dev/script_commands/aoe.md, "A creature walking in"), a trigger's test its outline here (0x00799130, an even-odd
+/// crossing count in x and y).
+fn cross_triggers(triggers: Res<Triggers>, mut world: ResMut<ScriptWorld>) {
+    let ids: Vec<u32> = triggers.0.iter().map(|t| t.0).collect();
+    let holds = |trigger: u32, at: [f32; 3]| {
+        triggers
+            .0
+            .iter()
+            .find(|t| t.0 == trigger)
+            .is_some_and(|(_, outline)| inside(Vec2::new(at[0], at[1]), outline))
+    };
+    paragon_script::creatures_moved(&mut world.0, &ids, &holds);
 }
 
 /// A placeable used by `user`: a use-object order, as a click gives it (what the user was doing

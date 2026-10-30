@@ -486,6 +486,7 @@ pub(crate) fn area_of(world: &World, area: u32, outlines: &dyn Fn(u32) -> Vec<f3
                 });
             }
             ObjectType::Store => out.stores.push(store_of(world, id, o)),
+            ObjectType::AreaOfEffect => out.aoe_objects.extend(crate::savegame::aoe_of(o)),
             ObjectType::Waypoint => out.waypoints.push(SavedWaypoint {
                 id,
                 tag: o.tag.clone(),
@@ -1320,6 +1321,105 @@ mod tests {
         assert_eq!(
             (s2.markup, s2.markdown, s2.gold, &s2.will_not_buy),
             (s.markup, s.markdown, s.gold, &s.will_not_buy)
+        );
+    }
+
+    /// An area of effect goes into the save and comes back (#322): its fields as 0x007E4C70 writes them, captured,
+    /// written and read; restored under its id as its load reads it (no first heartbeat, no effect linked); the creature
+    /// standing in it, whose membership no save keeps, is listed again by its next crossing with ENTER.
+    #[test]
+    fn an_area_of_effect_round_trips() {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "tst100ar", "tst100ar", 2, [0.0; 3]);
+        savegame::adopt_party(&mut world, area);
+        let aoe = world.add(ObjectType::AreaOfEffect, "", "", area, [4.0, 5.0, 0.5]);
+        let pad = world.add(ObjectType::Placeable, "pad", "pad", area, [4.0, 5.0, 0.5]);
+        {
+            let o = world.get_mut(aoe).unwrap();
+            o.facing = 90.0;
+            o.script = "bdn200ip_floor_pad".into();
+            o.tag = "AOE_PRESSURE_PLATE_SQR_DWF".into();
+            o.aoe = Some(paragon_script::AoeData {
+                row: 10,
+                shape: b'R',
+                width: 1.5,
+                length: 1.5,
+                radius: 1.5f32.hypot(1.5) / 2.0,
+                creator: pad,
+                flags: 1,
+                owner: pad,
+                effect: 7,
+                heartbeat_pending: false,
+                ..Default::default()
+            });
+        }
+        let tree = savegame::SaveTree::default();
+        let first = capture(&world, None, &tree, &|_| Vec::new()).expect("capture");
+        let placed = first.areas.iter().find(|a| a.tag == "tst100ar").expect("the area");
+        assert_eq!(placed.aoe_objects.len(), 1);
+        let s = &placed.aoe_objects[0];
+        assert_eq!(
+            (
+                s.id,
+                s.row,
+                s.shape,
+                s.creator,
+                s.flags,
+                s.duration_type,
+                s.event_script.as_str()
+            ),
+            (aoe, 10, b'R', pad, 1, 3, "bdn200ip_floor_pad")
+        );
+
+        let path = std::env::temp_dir().join("paragon-capture-aoe.json");
+        write(&first, &path).expect("write");
+        let read = read(&path).expect("read");
+        let _ = std::fs::remove_file(path);
+        let saved = read.areas.iter().find(|a| a.tag == "tst100ar").unwrap().aoe_objects[0].clone();
+        assert_eq!(&saved, s);
+
+        let mut again = World::default();
+        let area2 = again.add(ObjectType::Area, "tst100ar", "tst100ar", 2, [0.0; 3]);
+        savegame::adopt_party(&mut again, area2);
+        let id = savegame::restore_aoe(&mut again, area2, &saved);
+        assert_eq!(id, aoe);
+        let o = again.get(id).unwrap();
+        let a = o.aoe.as_ref().unwrap();
+        assert_eq!(
+            (o.area, o.position, o.script.as_str(), o.tag.as_str()),
+            (
+                area2,
+                [4.0, 5.0, 0.5],
+                "bdn200ip_floor_pad",
+                "AOE_PRESSURE_PLATE_SQR_DWF"
+            )
+        );
+        assert!((o.facing - 90.0).abs() < 1e-3);
+        assert_eq!(
+            (a.row, a.shape, a.width, a.length, a.creator, a.flags),
+            (10, b'R', 1.5, 1.5, pad, 1)
+        );
+        assert!((a.radius - 1.5f32.hypot(1.5) / 2.0).abs() < 1e-6);
+        assert!(!a.heartbeat_pending && a.effect == -1);
+        let second = capture(&again, None, &tree, &|_| Vec::new()).expect("capture");
+        let s2 = &second.areas.iter().find(|a| a.tag == "tst100ar").unwrap().aoe_objects[0];
+        // The facing through a quaternion and back: the same to a rounding.
+        let unturned = daolib_sys::save::SavedAoe {
+            orientation: s.orientation,
+            ..s2.clone()
+        };
+        assert_eq!(&unturned, s);
+
+        // A creature on it after the load: listed again by its crossing, with ENTER queued to the area of effect.
+        let c = again.add(ObjectType::Creature, "c", "c", area2, [4.2, 5.1, 0.5]);
+        again.get_mut(c).unwrap().properties.insert((7, 3), 50.0);
+        paragon_script::creatures_moved(&mut again, &[], &|_, _| false);
+        assert!(again.get(c).unwrap().creature.regions.contains(&id));
+        assert!(
+            again
+                .pending_events()
+                .iter()
+                .any(|(to, q)| *to == id && q.event.kind == 8 && q.event.target == c)
         );
     }
 
