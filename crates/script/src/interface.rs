@@ -773,6 +773,76 @@ impl Functions<'_> {
         Ok(())
     }
 
+    /// The console's Execute (slot 4, 0x008425C0, the console 0x008445D0; DAOLib dev/script_commands/actionsys.md,
+    /// DEBUG_ConsoleCommand, read 2026-10-29 by lib-agent-2): an empty line answers ""; otherwise the line is split at its
+    /// first whitespace (space, tab or newline, 0x00AF029C), the command word lower-cased and looked up among the registered ones,
+    /// which the shipped exe has three of (`RegisterConsoleCommand` 0x00844920's call sites): `refreshmoduleresources`,
+    /// `addrecipe` and `runscript`, each handed the text after the whitespace. Any other answers
+    /// `ERROR: Cannot execute function "<the whole line>"` (0x00B2B128 and 0x00B2B16C, joined at 0x008427D4). With the
+    /// flag 0 the console prints the answer (its slot 12): there is no console here, so it is logged.
+    pub(crate) fn console_command(&mut self, line: &str) -> Result<String, String> {
+        const SPACE: [char; 3] = [' ', '\t', '\n'];
+        if line.is_empty() {
+            return Ok(String::new());
+        }
+        let (word, rest) = line.split_once(SPACE).unwrap_or((line, ""));
+        let answer = match word.to_ascii_lowercase().as_str() {
+            // 0x00616A90: answers its line. The module's resources are not cached here (the host reads the install's on
+            // each load), so there is nothing to refresh [I: the refresh itself was not read].
+            "refreshmoduleresources" => "Module Resources Refreshed".to_owned(),
+            // 0x00616C70: the answer is first the usage; with a non-empty argument (0x004C0E80) and the party's inventory
+            // (party +0x20C) the argument's int (ForScript_StringToInt) is learnt (`Inventory::LearnRecipe` 0x007408B0:
+            // appended unless known) and the answer is "Added recipe %d".
+            "addrecipe" => {
+                if rest.is_empty() || self.world.get(self.world.party()).is_none() {
+                    "AddRecipe [recipe ID]".to_owned()
+                } else {
+                    let id = crate::functions::leading_int(rest);
+                    if !self.world.recipes.contains(&id) {
+                        self.world.recipes.push(id);
+                    }
+                    format!("Added recipe {id}")
+                }
+            }
+            // 0x006D8130 (read here, GOG): the script is the argument up to its first whitespace; "<it>.ncs" not found
+            // (Resources::Find 0x004C5E40 at 0x006D8277) answers "Failure: No such script" (0x00B11444); else it is run
+            // at once (`CVirtualMachine::RunScript` 0x00A31E70 at 0x006D8409) on the controlled creature
+            // (`[[app+0xD0]+0x5C]`, valid when not -1), with no event, and the answer is "Success" (0x00ADE42C) whatever
+            // the run did. With no module (0x005D4FC0) it answers "FAILURE" (0x00B03B0C), which a running script never
+            // meets. Not done: the text after the script's name is set as a module local string (0x00703E30 at
+            // 0x006D83ED) [I: the variable's name was not read].
+            "runscript" => {
+                let name = rest.split_once(SPACE).map_or(rest, |(name, _)| name);
+                let caller = crate::party::controlled(self.world);
+                let found = self
+                    .scripts
+                    .as_deref_mut()
+                    .and_then(|scripts| scripts.load(name).map(|script| (script, scripts)));
+                match found {
+                    None => "Failure: No such script".to_owned(),
+                    Some((script, scripts)) => {
+                        let mut inner = Functions {
+                            world: &mut *self.world,
+                            log: Vec::new(),
+                            event: None,
+                            scripts: Some(scripts),
+                            data: self.data,
+                        };
+                        let mut machine = Machine::default();
+                        machine.caller = caller;
+                        let result = machine.run(&script, &mut inner);
+                        self.log.append(&mut inner.log);
+                        result.map_err(|e| format!("in {e}"))?;
+                        "Success".to_owned()
+                    }
+                }
+            }
+            _ => format!("ERROR: Cannot execute function \"{line}\""),
+        };
+        self.log.push(format!("console: {line}: {answer}"));
+        Ok(answer)
+    }
+
     pub(crate) fn interface_function(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         if command == 801 {
             // SetAtmosphereRGB (0x00664D60, DAOLib dev/script_commands/Party.md): the sun's (20),
@@ -1158,6 +1228,14 @@ impl Functions<'_> {
         if self.world_map_command(command, m)? {
             return Ok(());
         }
+        if command == 704 {
+            // DEBUG_ConsoleCommand (0x0064E990): the console's Execute (slot 4, 0x008425C0) with the flag 0, its answer
+            // pushed.
+            let line = m.pop_string()?;
+            let answer = self.console_command(&line)?;
+            m.push(Value::String(Arc::from(answer)));
+            return Ok(());
+        }
         let ui = &mut self.world.interface;
         match command {
             179 => {
@@ -1210,12 +1288,6 @@ impl Functions<'_> {
                         default_input,
                     });
                 }
-            }
-            704 => {
-                // DEBUG_ConsoleCommand: there is no console; logged, and nothing answers.
-                let command = m.pop_string()?;
-                self.log.push(format!("console: {command}"));
-                m.push(Value::String(Arc::from("")));
             }
             809 => {
                 // ReadIniEntry: DragonAge.ini is not read; every entry is empty.
@@ -1455,6 +1527,57 @@ mod tests {
 
     fn s(text: &str) -> Op {
         Op::Const(Value::String(Arc::from(text)))
+    }
+
+    struct Bark;
+
+    impl crate::events::Scripts for Bark {
+        fn load(&mut self, name: &str) -> Option<Arc<Script>> {
+            (name == "bark").then(|| {
+                Arc::new(Script::assemble(
+                    "bark",
+                    vec![int(0), s("barked"), Op::Action { command: 2, args: 2 }, Op::Retn],
+                ))
+            })
+        }
+    }
+
+    /// #44: DEBUG_ConsoleCommand (704) answers as the console's Execute (0x008425C0): an unknown command the error with
+    /// the whole line, the three registered ones their own answers (0x00616A90, 0x00616C70, 0x006D8130).
+    #[test]
+    fn console_commands_answer_as_the_exe_registers_them() {
+        let mut world = World::default();
+        let (_, stack) = run(
+            &mut world,
+            vec![s("textfield 1 2 hello"), Op::Action { command: 704, args: 1 }, Op::Retn],
+        );
+        assert_eq!(
+            stack,
+            [Value::String(Arc::from(
+                "ERROR: Cannot execute function \"textfield 1 2 hello\""
+            ))]
+        );
+        let (_, stack) = run(&mut world, vec![s(""), Op::Action { command: 704, args: 1 }, Op::Retn]);
+        assert_eq!(stack, [Value::String(Arc::from(""))]);
+        let mut f = Functions::new(&mut world);
+        assert_eq!(
+            f.console_command("RefreshModuleResources").unwrap(),
+            "Module Resources Refreshed"
+        );
+        assert_eq!(f.console_command("addrecipe").unwrap(), "AddRecipe [recipe ID]");
+        assert_eq!(f.console_command("addrecipe 12").unwrap(), "Added recipe 12");
+        assert_eq!(f.console_command("AddRecipe 12").unwrap(), "Added recipe 12");
+        assert_eq!(f.world.recipes, [12]);
+        let mut bark = Bark;
+        f.scripts = Some(&mut bark);
+        assert_eq!(f.console_command("runscript howl").unwrap(), "Failure: No such script");
+        assert_eq!(
+            f.console_command("runscript bark.ncs").unwrap(),
+            "Failure: No such script"
+        );
+        f.log.clear();
+        assert_eq!(f.console_command("runscript bark loudly").unwrap(), "Success");
+        assert_eq!(f.log, ["barked", "console: runscript bark loudly: Success"]);
     }
 
     #[test]

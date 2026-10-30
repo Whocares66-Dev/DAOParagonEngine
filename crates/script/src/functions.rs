@@ -649,7 +649,7 @@ fn float_text(f: f32, width: i32, decimals: i32) -> String {
 }
 
 /// The int a string starts with, as `StringToInt` reads it (C's atoi: 0 for none).
-fn leading_int(s: &str) -> i32 {
+pub(crate) fn leading_int(s: &str) -> i32 {
     let s = s.trim_start();
     let (sign, digits) = match s.strip_prefix('-') {
         Some(rest) => (-1i64, rest),
