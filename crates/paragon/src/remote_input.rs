@@ -114,12 +114,22 @@ fn button(name: &str) -> Option<MouseButton> {
 
 fn send_key(world: &mut World, window: Entity, code: KeyCode, name: &str, state: ButtonState) {
     // The key's logical value: its character for a letter or digit (with its text when pressed), else unidentified
-    // (Paragon reads the key codes; the interface's text fields read the text).
+    // (Paragon reads the key codes; the interface's text fields read the text). A letter is a capital while a Shift is held
+    // (pressed by an earlier call), as the system's keyboard layout gives it.
+    let shift = world
+        .get_resource::<ButtonInput<KeyCode>>()
+        .is_some_and(|keys| keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]));
     let c = name
         .strip_prefix("Key")
         .or_else(|| name.strip_prefix("Digit"))
         .filter(|c| c.len() == 1)
-        .map(str::to_ascii_lowercase);
+        .map(|c| {
+            if shift {
+                c.to_ascii_uppercase()
+            } else {
+                c.to_ascii_lowercase()
+            }
+        });
     let (logical_key, text) = match &c {
         Some(c) => (
             Key::Character(c.as_str().into()),
