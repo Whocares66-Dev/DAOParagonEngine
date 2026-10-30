@@ -1171,10 +1171,14 @@ impl PoseClip {
 /// 2019) has six (0.00, 0.60, 1.43, 1.90, 2.53, 3.13 s), its loop (2053) two a cycle (0.27, 0.77) and its exit (2054)
 /// two (0.23, 0.97).
 fn ability_impacts(install: &daolib_sys::Index, tree: &crate::level::ClipTree, row: i32) -> Vec<(f32, String)> {
-    let Some(file) = install.anim_clip(tree.appearance, tree.gender, row) else {
-        return Vec::new();
-    };
-    let stem = file.strip_suffix(".ani").unwrap_or(&file);
+    install
+        .anim_clip(tree.appearance, tree.gender, row)
+        .map_or_else(Vec::new, |file| ability_impacts_of(install, &file))
+}
+
+/// A clip file's ability impacts (event 7), each its seconds and its string, in time order.
+fn ability_impacts_of(install: &daolib_sys::Index, file: &str) -> Vec<(f32, String)> {
+    let stem = file.strip_suffix(".ani").unwrap_or(file);
     let mut impacts: Vec<(f32, String)> = install
         .read(&format!("{stem}.evt"))
         .ok()
@@ -6035,10 +6039,20 @@ const CONJURE_CLIP_SECONDS: f32 = 1.0;
 /// 1014 ms, as vanilla's 1.05 to 1.15 s with the step's lag (#213).
 const MISSING_NODE_MS: i32 = -1000;
 
-/// Whether one of the creature's own trees (apr_base's columns, a female's `_fem` tree first as core's `FemaleTree`) has
-/// a node for the row by its own AnimName, with no Replacement taken: the exe's test before a node's length
-/// (0x00A5E390, as `HasAnimation` 0x00694E70).
-fn has_own_node(install: &daolib_sys::Index, appearance: i32, gender: i32, row: i32) -> bool {
+/// Whether one of the creature's own trees (its weapon set's tree, then apr_base's columns, a female's `_fem` tree first
+/// as core's `FemaleTree`) has a node for the row by its own AnimName, with no Replacement taken: the exe's test before a
+/// node's length (0x00A5E390, as `HasAnimation` 0x00694E70, over each tree of the animation set, the weapon set's among
+/// them: DAOLib dev/ANIMATION.md, "Drawing", 0x006C1812 -> 0x006B78D0). #304: without the weapon set's tree every melee
+/// talent's cast row (WS's `talent_charge` 147, Shield Bash; `talent_flurry` 2001, Assault) counted as missing, so the
+/// hurlocks' talents lasted -0.8 s and struck at once, where vanilla's last 1.25 s and 2.75 s.
+fn has_own_node(install: &daolib_sys::Index, tree: &crate::level::ClipTree, row: i32) -> bool {
+    let (appearance, gender) = (tree.appearance, tree.gender);
+    if tree
+        .style
+        .is_some_and(|style| install.anim_clip_in_tree(style, row).is_some())
+    {
+        return true;
+    }
     const TREES: [&str; 7] = [
         "OverrideTree",
         "AmbientOverride",
@@ -6147,6 +6161,62 @@ pub fn conjuring_of(casts: &Query<(&ScriptObject, &Casting)>, o: u32) -> Option<
     casts.iter().find(|(s, _)| s.0 == o).and_then(|(_, c)| c.conjuring())
 }
 
+/// The impacts a cast raises, on the creature clock, in time order, and how many are raised: one for a clip with one
+/// event (or a stand-in's), each event 7 of a clip of the creature's own that has several (#304: Assault's four). Held
+/// in place, so the use stays `Copy`; no cast clip read has more than six (Werewolf A's Overwhelm), and any past the
+/// eighth would be dropped.
+#[derive(Clone, Copy)]
+struct Impacts {
+    at: [f32; 8],
+    len: u8,
+    raised: u8,
+}
+
+impl Impacts {
+    fn at(times: impl IntoIterator<Item = f32>) -> Self {
+        let mut impacts = Self {
+            at: [0.0; 8],
+            len: 0,
+            raised: 0,
+        };
+        for t in times.into_iter().take(8) {
+            impacts.at[usize::from(impacts.len)] = t;
+            impacts.len += 1;
+        }
+        impacts
+    }
+
+    /// How many fall due by `now` that are not raised yet, taken as raised.
+    fn due(&mut self, now: f32) -> usize {
+        let before = self.raised;
+        while self.raised < self.len && self.at[usize::from(self.raised)] <= now {
+            self.raised += 1;
+        }
+        usize::from(self.raised - before)
+    }
+}
+
+/// A cast row a creature has no clip loaded for, timed from its own trees' clip (`Abilities::own_cast_timing`): the
+/// command's seconds, the clip's events 7, 9 and 10 (`cast_events`), and each of its ability impacts' seconds.
+struct OwnCast {
+    command: f32,
+    events: [Option<f32>; 3],
+    impacts: Vec<f32>,
+}
+
+/// The clip of a cast row in a creature's own trees: its weapon set's first, then apr_base's; none where core's lookup
+/// falls back to the pause (not a cast). The weapon set's tree is in the creature's animation set (0x006C1812 ->
+/// 0x006B78D0, DAOLib dev/ANIMATION.md "Drawing"; `HasAnimation` 0x00694E70 asks each of its trees), and the talents'
+/// cast rows are there (#304). Inferred (#169): the weapon set's tree before the base trees for a row both have, as
+/// level.rs loads the swings and casts.
+fn own_cast_clip(install: &daolib_sys::Index, tree: &crate::level::ClipTree, row: i32) -> Option<String> {
+    if let Some(file) = tree.style.and_then(|style| install.anim_clip_in_tree(style, row)) {
+        return Some(file);
+    }
+    let file = install.anim_clip(tree.appearance, tree.gender, row)?;
+    (install.anim_clip(tree.appearance, tree.gender, 1).as_deref() != Some(file.as_str())).then_some(file)
+}
+
 #[derive(Clone, Copy)]
 enum CastPhase {
     Approach,
@@ -6157,8 +6227,7 @@ enum CastPhase {
     },
     /// The cast: when it strikes (or launches), and when it ends.
     Cast {
-        impact_at: f32,
-        impacted: bool,
+        impacts: Impacts,
         until: f32,
         /// When the cast clip is done and the clip that follows it (cast-end, anim2-cast) takes
         /// over, its node and when it is over.
@@ -6257,6 +6326,8 @@ struct Abilities<'a> {
 /// A caster's own components for the frame: its clips and players where it has them.
 struct Caster<'a> {
     at: &'a Transform,
+    /// The trees its animations are looked up by (its weapon set's among them), where it has a body.
+    tree: Option<crate::level::ClipTree>,
     walker: &'a mut crate::level::Walker,
     performer: Option<&'a mut Performer>,
     player: Option<&'a mut AnimationPlayer>,
@@ -6585,22 +6656,16 @@ impl Abilities<'_> {
                 self.cast(object, state, body)
             }
             CastPhase::Cast {
-                impact_at,
-                impacted,
+                mut impacts,
                 until,
                 then,
             } => {
                 let mut launched = None;
                 let mut then = then;
-                if !impacted && now >= impact_at {
-                    launched = self.impact(object, &state, body);
-                    state.phase = CastPhase::Cast {
-                        impact_at,
-                        impacted: true,
-                        until,
-                        then,
-                    };
+                for _ in 0..impacts.due(now) {
+                    launched = self.impact(object, &state, body).or(launched);
                 }
+                state.phase = CastPhase::Cast { impacts, until, then };
                 // The cast clip done, the clip that follows it plays (the animation set's Done handler
                 // plays a finished clip's TransitionTo, 0x00696C50).
                 if let Some((at, row, length, false)) = then
@@ -6610,12 +6675,7 @@ impl Abilities<'_> {
                         body.play_with(node, false, TRANSITION_BLEND);
                     }
                     then = Some((at, row, length, true));
-                    state.phase = CastPhase::Cast {
-                        impact_at,
-                        impacted: impacted || launched.is_some() || impact_at <= now,
-                        until,
-                        then,
-                    };
+                    state.phase = CastPhase::Cast { impacts, until, then };
                 }
                 if now >= until {
                     // The command is done a fifth of the cast and its end early; the end plays on and
@@ -6872,14 +6932,14 @@ impl Abilities<'_> {
         // A cast row the creature has no clip loaded for (a monster's own: the bear's Rage and Slam, 2023 and 2017) is
         // timed from the files, not by the hero's Arcane Bolt stand-in: `own_cast_timing`.
         let own = (matches!(clip, Some(None)) && !CASTS.contains(&state.row.cast_anim))
-            .then(|| self.own_cast_timing(object, state.row.cast_anim))
+            .then(|| self.own_cast_timing(object, state.row.cast_anim, body.tree))
             .flatten();
         let seconds = match clip {
             Some(Some((node, length))) => {
                 body.play(node, false);
                 length
             }
-            Some(None) => own.map_or(CAST_SECONDS, |(command, _)| command),
+            Some(None) => own.as_ref().map_or(CAST_SECONDS, |own| own.command),
             None => 0.0,
         };
         self.say(format!(
@@ -6894,11 +6954,20 @@ impl Abilities<'_> {
             _ => 0,
         };
         let end = (end_row > 0).then(|| body.clip(end_row)).flatten();
-        let events = own.map_or_else(|| body.cast_events(state.row.cast_anim), |(_, events)| events);
+        let events = own
+            .as_ref()
+            .map_or_else(|| body.cast_events(state.row.cast_anim), |own| own.events);
         let at = if state.flight.is_some() {
             events[2].or(events[1])
         } else {
             events[1].or(events[0])
+        };
+        // A clip of the creature's own trees with no projectile raises each of its event 7s (#304: Assault's four).
+        let impacts = match own.as_ref() {
+            Some(own) if state.flight.is_none() && events[1].is_none() && !own.impacts.is_empty() => {
+                Impacts::at(own.impacts.iter().map(|t| now + t))
+            }
+            _ => Impacts::at([now + at.unwrap_or(seconds * IMPACT_AT)]),
         };
         // A loaded cast clip: the command lasts sub-action 37's time, four fifths of the cast's step length over the
         // creature's own trees, a missing node counting -1 s (`cast_command_seconds`); the arcane horror's Cast Area has
@@ -6907,7 +6976,7 @@ impl Abilities<'_> {
         // played the clip; that a cast then ends at its next step, its impact not raised if not yet due, is inferred.
         let loaded = |r: i32| body.clip(r).map(|(_, length)| length);
         let timed = matches!(clip, Some(Some(_)))
-            .then(|| self.cast_command_seconds(object, state.row.cast_anim, Some(&loaded)))
+            .then(|| self.cast_command_seconds(object, state.row.cast_anim, Some(&loaded), body.tree))
             .flatten();
         let (command, then) = match (clip, end) {
             (Some(Some((_, length))), Some((_, end_length))) => (
@@ -6917,8 +6986,7 @@ impl Abilities<'_> {
             _ => (timed.unwrap_or(seconds), None),
         };
         state.phase = CastPhase::Cast {
-            impact_at: now + at.unwrap_or(seconds * IMPACT_AT),
-            impacted: false,
+            impacts,
             until: now + command,
             then,
         };
@@ -6933,15 +7001,35 @@ impl Abilities<'_> {
     /// "Activating with an animation queues a Wait" has the other length, the single clip). Each clip is the creature's
     /// own (`InstallData::animation_length`, 0x00A5F7A0). None where the tree has no clip of its own for the row (core's
     /// lookup then falls back to the pause, which is not a cast).
-    fn own_cast_timing(&self, object: u32, row: i32) -> Option<(f32, [Option<f32>; 3])> {
+    /// The clip is looked up in the weapon set's tree first, then in apr_base's (#304; the order between the two for a
+    /// row both have is not read, as for the swings and casts level.rs loads: inferred, #169). With the clip's ability
+    /// impacts (event 7), each raised in its turn (`CCCreature::OnAnimationEvent` 0x006C0BF0's case 7 ->
+    /// `RaiseAbilityImpact` 0x006AF430): Assault's `sw_tal_aslt` has four, at 0.60, 1.23, 1.80 and 2.43 s, vanilla's
+    /// four ABILITY_CAST_IMPACTs at those times with nHit 1 to 4 (Eluvian, #304).
+    fn own_cast_timing(&self, object: u32, row: i32, tree: Option<crate::level::ClipTree>) -> Option<OwnCast> {
+        let tree = tree.or_else(|| self.clip_tree(object))?;
+        let file = own_cast_clip(self.install, &tree, row)?;
+        let command = self.cast_command_seconds(object, row, None, Some(tree))?;
+        let impacts = ability_impacts_of(self.install, &file)
+            .into_iter()
+            .map(|(at, _)| at)
+            .collect();
+        Some(OwnCast {
+            command,
+            events: cast_events(self.install, &file),
+            impacts,
+        })
+    }
+
+    /// The trees an object's animations are looked up by, from the world where its body gives none: its appearance and
+    /// gender, no weapon set.
+    fn clip_tree(&self, object: u32) -> Option<crate::level::ClipTree> {
         let o = self.world.0.get(object)?;
-        let (appearance, gender) = (o.appearance, o.state.get("gender").copied().unwrap_or(1));
-        let file = self.install.anim_clip(appearance, gender, row)?;
-        if self.install.anim_clip(appearance, gender, 1).as_deref() == Some(file.as_str()) {
-            return None;
-        }
-        let command = self.cast_command_seconds(object, row, None)?;
-        Some((command, cast_events(self.install, &file)))
+        Some(crate::level::ClipTree {
+            appearance: o.appearance,
+            gender: o.state.get("gender").copied().unwrap_or(1),
+            style: None,
+        })
     }
 
     /// How long a cast's sub-action 37 lasts (flag 3 set by sub-action 8, 0x007A767F): `L - L * 20 / 100` integer
@@ -6949,10 +7037,16 @@ impl Abilities<'_> {
     /// [`animation_step_length_ms`]) over the creature's own nodes. `loaded` answers for the rows a creature is given
     /// clips for (`CASTS`, its own nodes in its trees and its weapon style's, the pause fallback dropped: level.rs);
     /// any other row is looked up in its apr_base trees. None for an object without a body's data.
-    fn cast_command_seconds(&self, object: u32, row: i32, loaded: Option<&dyn Fn(i32) -> Option<f32>>) -> Option<f32> {
+    fn cast_command_seconds(
+        &self,
+        object: u32,
+        row: i32,
+        loaded: Option<&dyn Fn(i32) -> Option<f32>>,
+        tree: Option<crate::level::ClipTree>,
+    ) -> Option<f32> {
         use paragon_script::Data;
-        let o = self.world.0.get(object)?;
-        let (appearance, gender) = (o.appearance, o.state.get("gender").copied().unwrap_or(1));
+        let tree = tree.or_else(|| self.clip_tree(object))?;
+        let (appearance, gender) = (tree.appearance, tree.gender);
         let data = InstallData::new(self.install, self.talks);
         let node = |r: i32| -> i32 {
             if r == 0 {
@@ -6960,9 +7054,17 @@ impl Abilities<'_> {
             }
             let own = match loaded.filter(|_| CASTS.contains(&r)) {
                 Some(loaded) => loaded(r),
-                None => has_own_node(self.install, appearance, gender, r)
-                    .then(|| data.animation_length(appearance, gender, r))
-                    .map(|length| length.unwrap_or(0.0)),
+                // The weapon set's node first (#304), then apr_base's trees'.
+                None => match tree.style.and_then(|style| self.install.anim_clip_in_tree(style, r)) {
+                    Some(file) => Some(
+                        crate::anim::read_clip(self.install, &file)
+                            .ok()
+                            .map_or(0.0, |clip| clip.length),
+                    ),
+                    None => has_own_node(self.install, &tree, r)
+                        .then(|| data.animation_length(appearance, gender, r))
+                        .map(|length| length.unwrap_or(0.0)),
+                },
             };
             if let Some(seconds) = own {
                 return (seconds * 1000.0) as i32;
@@ -7124,6 +7226,7 @@ fn use_abilities(
         Option<&mut AnimationTransitions>,
         Option<&Casting>,
         Option<&ChildOf>,
+        Option<&crate::level::ClipTree>,
     )>,
     mut projectiles: Query<
         (Entity, &mut Projectile, &mut Transform, Has<crate::vfx::ModelEffect>),
@@ -7220,7 +7323,7 @@ fn use_abilities(
             }
         }
     }
-    for (entity, object, at, mut walker, performer, player, transitions, casting, parent) in &mut casters {
+    for (entity, object, at, mut walker, performer, player, transitions, casting, parent, tree) in &mut casters {
         let object = object.0;
         if abilities.world.0.update_held(object) {
             continue;
@@ -7258,6 +7361,7 @@ fn use_abilities(
         };
         let mut body = Caster {
             at,
+            tree: tree.copied(),
             walker: &mut walker,
             performer: performer.map(Mut::into_inner),
             player: player.map(Mut::into_inner),
@@ -7650,7 +7754,15 @@ fn step_animation(
     // trees lack) ends in 0.05 s (#213).
     let own = |a: i32| {
         borrowed.is_some_and(|tree| install.anim_clip_in_tree(tree, a).is_some())
-            || has_own_node(install, appearance, gender, a)
+            || has_own_node(
+                install,
+                &crate::level::ClipTree {
+                    appearance,
+                    gender,
+                    style: None,
+                },
+                a,
+            )
     };
     let length = |a: i32| match clips.get(&a) {
         Some(&(_, seconds)) if own(a) => seconds,
@@ -8488,10 +8600,15 @@ mod step_length_tests {
         }
         let install =
             daolib_sys::Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
-        assert!(has_own_node(&install, 12, 1, 247));
-        assert!(has_own_node(&install, 12, 1, 290));
-        assert!(!has_own_node(&install, 12, 1, 291));
-        assert!(!has_own_node(&install, 12, 1, 149));
+        let horror = crate::level::ClipTree {
+            appearance: 12,
+            gender: 1,
+            style: None,
+        };
+        assert!(has_own_node(&install, &horror, 247));
+        assert!(has_own_node(&install, &horror, 290));
+        assert!(!has_own_node(&install, &horror, 291));
+        assert!(!has_own_node(&install, &horror, 149));
     }
 }
 
@@ -8809,8 +8926,7 @@ mod cast_end_tests {
             stall: Default::default(),
             // CastAnim 0: no clip, so the impact and the end of the sub-actions come at once (0x007A7440).
             phase: CastPhase::Cast {
-                impact_at: 0.0,
-                impacted: false,
+                impacts: Impacts::at([0.0]),
                 until: 0.0,
                 then: None,
             },
@@ -8837,6 +8953,7 @@ mod cast_end_tests {
         let mut walker = crate::level::Walker::default();
         let mut body = Caster {
             at: &at,
+            tree: None,
             walker: &mut walker,
             performer: None,
             player: None,
@@ -8910,6 +9027,7 @@ mod cast_end_tests {
         let mut walker = crate::level::Walker::default();
         let mut body = Caster {
             at: &at,
+            tree: None,
             walker: &mut walker,
             performer: None,
             player: None,
@@ -8927,6 +9045,69 @@ mod cast_end_tests {
             .find(|(kind, _)| *kind == COMMAND_COMPLETE)
             .expect("the use completed");
         assert_eq!(complete.1[..2], [USE_ABILITY, -1]);
+    }
+
+    /// #304: a hurlock with mace and shield (apr_base 16, WS.anb) has its talents' cast rows in its weapon set's tree, as
+    /// vanilla's casts show (Eluvian, Arl Eamon's estate): Shield Bash (CastAnim 147, `sw_tal_sbash` 1.567 s) began at
+    /// 4.17 s, struck at 5.15 s and ended at 5.44 s; Assault (2001, `sw_tal_aslt` 3.433 s) began at 4.14 s, struck at 4.74,
+    /// 5.37, 5.96 and 6.57 s and ended at 6.91 s. Both commands last four fifths of the clip (sub-action 37, 0x007A44AE),
+    /// the impacts at the clip's events 7. Without the weapon set's tree both lasted -0.8 s and struck once at once.
+    #[test]
+    fn a_hurlocks_talents_are_timed_by_its_weapon_sets_clips() {
+        let Some(install) = install() else { return };
+        let mut world = ScriptWorld(World::default());
+        let (mut cache, mut trace) = (ScriptCache::default(), ScriptTrace::default());
+        let abilities = Abilities {
+            ground: None,
+            now: 0.0,
+            ms: 16.0,
+            grid: None,
+            world: &mut world,
+            install: &install,
+            cache: &mut cache,
+            talks: None,
+            trace: &mut trace,
+            log: false,
+        };
+        let hurlock = crate::level::ClipTree {
+            appearance: 16,
+            gender: 1,
+            style: Some("ws.anb"),
+        };
+        let bash = abilities
+            .own_cast_timing(1, 147, Some(hurlock))
+            .expect("WS.anb's talent_charge");
+        assert!((bash.command - 1.253).abs() < 0.01, "{}", bash.command);
+        assert_eq!(bash.impacts.len(), 1);
+        assert!((bash.impacts[0] - 0.967).abs() < 0.01, "{:?}", bash.impacts);
+        let assault = abilities
+            .own_cast_timing(1, 2001, Some(hurlock))
+            .expect("WS.anb's talent_flurry");
+        assert!((assault.command - 2.746).abs() < 0.01, "{}", assault.command);
+        let expected = [0.60, 1.23, 1.80, 2.43];
+        assert_eq!(assault.impacts.len(), expected.len(), "{:?}", assault.impacts);
+        for (got, want) in assault.impacts.iter().zip(expected) {
+            assert!((got - want).abs() < 0.02, "{:?}", assault.impacts);
+        }
+        // Without its weapon set (the trees apr_base gives alone) the row is missing: the -1 s node, no clip.
+        let bare = crate::level::ClipTree { style: None, ..hurlock };
+        assert!(
+            abilities
+                .own_cast_timing(1, 147, Some(bare))
+                .is_none_or(|own| own.command < 0.0)
+        );
+    }
+
+    /// The impacts fall due in their order, each once, however many frames pass between.
+    #[test]
+    fn a_casts_impacts_fall_due_once_each() {
+        let mut impacts = Impacts::at([0.6, 1.23, 1.8, 2.43]);
+        assert_eq!(impacts.due(0.5), 0);
+        assert_eq!(impacts.due(0.6), 1);
+        assert_eq!(impacts.due(0.7), 0);
+        assert_eq!(impacts.due(2.0), 2);
+        assert_eq!(impacts.due(9.0), 1);
+        assert_eq!(impacts.due(10.0), 0);
     }
 
     #[test]

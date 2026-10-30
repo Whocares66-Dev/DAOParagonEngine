@@ -3777,6 +3777,10 @@ pub struct DrawnAs(pub i32);
 pub struct ClipTree {
     pub appearance: i32,
     pub gender: i32,
+    /// The weapon set's tree it fights in (`weapon_style`: OW/WS/TW/DW.anb, or a WieldModel tree), which the engine adds
+    /// to the creature's animation set at the equip (0x006C1812 -> 0x006B78D0; DAOLib dev/ANIMATION.md, "Drawing"): the
+    /// talents' cast rows are found there (WS's `talent_charge` 147, Shield Bash's; `talent_flurry` 2001, Assault's).
+    pub style: Option<&'static str>,
 }
 
 /// A creature's skeleton's rest translations as posed, by node in lower case: what a clip's
@@ -4190,6 +4194,7 @@ impl Drawing<'_, '_, '_, '_> {
             ClipTree {
                 appearance,
                 gender: built.gender,
+                style: built.style,
             },
             crate::scripting::AmbientClock::default(),
             performer,
@@ -5615,6 +5620,7 @@ fn walker_clips(
     rest: &bevy::platform::collections::HashMap<String, Vec3>,
     appearance: Option<i32>,
     gender: i32,
+    style: Option<&'static str>,
 ) -> (AnimationPlayer, AnimationGraphHandle, ClipRest, ClipTree) {
     (
         AnimationPlayer::default(),
@@ -5623,6 +5629,7 @@ fn walker_clips(
         ClipTree {
             appearance: appearance.unwrap_or(1),
             gender,
+            style,
         },
     )
 }
@@ -5956,6 +5963,7 @@ pub fn spawn_character(
             &built.rest,
             built.appearance,
             built.gender,
+            built.style,
         ));
     }
     // The appearance's speeds (apr_base): the template's, else PARAGON_APPEARANCE's, else 1, the
@@ -6098,8 +6106,10 @@ mod walker_clips_tests {
     fn the_walked_hero_has_the_clip_tree_its_deathblow_needs() {
         let mut world = World::new();
         let rest = bevy::platform::collections::HashMap::default();
-        let hero = world.spawn(walker_clips(Handle::default(), &rest, Some(15), 2)).id();
-        let stand_in = world.spawn(walker_clips(Handle::default(), &rest, None, 1)).id();
+        let hero = world
+            .spawn(walker_clips(Handle::default(), &rest, Some(15), 2, None))
+            .id();
+        let stand_in = world.spawn(walker_clips(Handle::default(), &rest, None, 1, None)).id();
         let mut q = world.query::<(Entity, &AnimationGraphHandle, &ClipRest, &ClipTree)>();
         let trees: Vec<(Entity, i32, i32)> = q.iter(&world).map(|(e, _, _, t)| (e, t.appearance, t.gender)).collect();
         assert!(trees.contains(&(hero, 15, 2)), "{trees:?}");
