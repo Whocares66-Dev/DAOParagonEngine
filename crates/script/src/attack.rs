@@ -730,20 +730,6 @@ pub fn positional_row(row: i32) -> bool {
     (POSITIONAL_FIRST..=POSITIONAL_LAST).contains(&row)
 }
 
-/// Where a deathblow's attacker is placed: on the line from the target to it, at both personal spaces and 1.2 m from the target
-/// (sub-action 37's placement record, `0x007A5A30`, over 0.15 s; the target is neither moved nor turned). A large creature's
-/// own spots (tables 118 to 122: the Broodmother, the High Dragon) are not read here.
-pub fn deathblow_spot(f: &Functions<'_>, attacker: u32, target: u32) -> Option<[f32; 2]> {
-    let (a, t) = (f.world.get(attacker)?, f.world.get(target)?);
-    let (dx, dy) = (a.position[0] - t.position[0], a.position[1] - t.position[1]);
-    let d = dx.hypot(dy);
-    if d < 1e-4 {
-        return None;
-    }
-    let want = reach(f, attacker, target);
-    Some([t.position[0] + dx / d * want, t.position[1] + dy / d * want])
-}
-
 impl Functions<'_> {
     fn pop_attack_effect(&mut self, m: &mut Machine) -> Result<EffectData, String> {
         match m.pop()? {

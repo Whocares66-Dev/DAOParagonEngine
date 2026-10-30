@@ -581,8 +581,6 @@ struct Blow {
     command: u64,
     /// When the attacker's clip ends.
     until: f32,
-    /// The slide to its place (sub-action 37's placement record, 0.15 s): from, to and when it began.
-    slide: Option<(Vec2, Vec2, f32)>,
 }
 
 /// The movement tree's transition clips (movement.anb's Transition node; lib-agent-2, animmove and
@@ -924,8 +922,6 @@ fn evade(mut world: ResMut<ScriptWorld>, mut creatures: Query<(&ScriptObject, &m
 const TABLE_SYNC_DEATH: i32 = 102;
 /// The attacker's animation where no row of table 102 fits (anim_base 107, Attack v1).
 const DEATHBLOW_DEFAULT_CAST: i32 = 107;
-/// How long the attacker takes to slide to its place (0x0074639D: 0.15).
-const DEATHBLOW_SLIDE: f32 = 0.15;
 
 /// CommandDeathBlow (type 38, on the attacker alone: the scripts queue it at the front after SetAttackResult 4, combat_h.nss:957),
 /// its start handler 0x00745E10 (DAOLib dev/ANIMATION.md, "The deathblow", and the Deathblow entry above it; lib-agent-2,
@@ -935,8 +931,11 @@ const DEATHBLOW_SLIDE: f32 = 0.15;
 /// (`Functions::deathblow_death`, 0x007461C3-0x00746234 through 0x007A1A20), whose handler 0x007A12E0 raises APPLY_EFFECT and
 /// queues the target's ExecuteEffect (32), which plays the row's React (`die`, from the effect's animation). No animation
 /// event and no scripted damage: event 30 only paints a visual effect (0x006A62F0). The target is given no command and is
-/// neither moved nor turned; the attacker plays the row's CastAnim (sub-action 37, 0x007A5FC0) and slides to its place on
-/// their line over 0.15 s (`paragon_script::deathblow_spot`). No row: the attacker plays 107 and the target dies table 103's
+/// neither moved nor turned; the attacker plays the row's CastAnim (sub-action 37, 0x007A5FC0) where it stands, turned to the
+/// target. Its placement record (0x0074639D's 0.15 s) reaches only the root-motion object, whose update (0x00A65ED0) moves a
+/// creature for a clip with a gob track (field 4008) alone, which no deathblow clip has (DAOLib dev/ANIMATION.md, "Who carries
+/// out the placement"): in vanilla the attacker moved 0.004 m across a deathblow (#298, Eluvian). No row: the attacker plays
+/// 107 and the target dies table 103's
 /// row 1. Not done: the large creatures' own spots (tables 118 to 122) and the slow motion (0x00745DF0).
 #[allow(clippy::type_complexity)]
 fn deathblow(
@@ -1002,7 +1001,7 @@ fn deathblow(
         // The row: the script's type, else table 102's exact match (paragon_script::deathblow_row, lib-agent-2 cbt-db: the start handler
         // 0x00745E10), the gore option taken as on (the game's default; its byte, 0x00838210, is not identified). None: the attacker
         // plays animation 107 and the target dies the plain table-103 row 1 death.
-        let (row, spot) = {
+        let row = {
             let mut rand = || {
                 creatures
                     .iter_mut()
@@ -1019,7 +1018,7 @@ fn deathblow(
                 paragon_script::deathblow_row(&functions, attacker, target, kind, true, standin, look, &mut rand)
             };
             info!("{now:.2} s: object {attacker}'s deathblow row {row} ({why})");
-            (row, paragon_script::deathblow_spot(&functions, attacker, target))
+            row
         };
         if target_ok {
             // The kill, at the start (0x007461C3-0x00746234): the target's death effect, its APPLY_EFFECT run on its script.
@@ -1059,7 +1058,6 @@ fn deathblow(
             p.until = None;
             p.moving = false;
             p.blow = Some(Blow {
-                slide: spot.map(|s| (from, Vec2::from_array(s), now)),
                 command,
                 until: now + cast_len,
             });
@@ -1068,35 +1066,25 @@ fn deathblow(
             c.4.speed = 0.0;
             c.4.running = false;
             c.3.play(&mut c.2, cast_node, BLEND);
-            // Turned to the target from where it will stand.
-            let at = spot.map_or(from, Vec2::from_array);
-            c.4.facing = f32::atan2(-(to.x - at.x), to.y - at.y);
+            // Turned to the target from where it stands.
+            c.4.facing = f32::atan2(-(to.x - from.x), to.y - from.y);
         }
         info!(
             "{now:.2} s: object {attacker} deathblows {target}: row {row}, cast {cast} ({cast_len:.2} s), the kill at its start"
         );
     }
-    // The blows under way: the slide, then the end.
-    for (object, mut performer, mut player, mut transitions, _, _, _, _, mut at) in &mut creatures {
-        if let Some(blow) = performer.blow.as_mut() {
-            if let Some((from, to, began)) = blow.slide {
-                let t = ((now - began) / DEATHBLOW_SLIDE).clamp(0.0, 1.0);
-                let here = from.lerp(to, t);
-                at.translation.x = here.x;
-                at.translation.y = here.y;
-                if t >= 1.0 {
-                    blow.slide = None;
-                }
+    // The blows under way: their end.
+    for (object, mut performer, mut player, mut transitions, _, _, _, _, _) in &mut creatures {
+        if let Some(blow) = performer.blow.as_ref()
+            && now >= blow.until
+        {
+            let command = blow.command;
+            performer.blow = None;
+            if world.0.get(object.0).and_then(|o| o.current.as_ref()).map(|c| c.id) == Some(command) {
+                world.0.complete(object.0, SUCCESSFUL);
             }
-            if now >= blow.until {
-                let command = blow.command;
-                performer.blow = None;
-                if world.0.get(object.0).and_then(|o| o.current.as_ref()).map(|c| c.id) == Some(command) {
-                    world.0.complete(object.0, SUCCESSFUL);
-                }
-                let pause = performer.pause;
-                transitions.play(&mut player, pause, BLEND).repeat();
-            }
+            let pause = performer.pause;
+            transitions.play(&mut player, pause, BLEND).repeat();
         }
     }
 }
