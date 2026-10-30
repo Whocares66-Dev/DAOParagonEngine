@@ -58,12 +58,16 @@ enum KdTree {
 }
 
 impl KdTree {
-    /// The build, 0x00686C10 → 0x00685D20, from World_Update (0x0064B010) every frame: the area's creatures in
-    /// a room (+0x41C), sorted on x for the root; a branch of more than one splits its list at the middle of its extent,
-    /// (last - first) * 0.5 + first (0x0067B6F0), those below the middle going left (the first always), and takes as its
-    /// split the last of the left's coordinate (0x00685D20); its children split on the other axis (x, then y). The other
-    /// list's partition (0x0067B580, at or below the split to the left) gives the same two sets. The sorts are introsorts
-    /// (0x00680C00, 0x00680CF0), not stable: ties are taken by id here (inferred).
+    /// The build, `CCArea::RebuildCreatureTree` 0x00686C10 → `BuildCreatureTreeNode` 0x00685D20 (area, ylist, xlist,
+    /// axis), from World_Update (0x0064B010) once a call: the area's creatures in a room (+0x41C), sorted on x for the
+    /// root; a branch of more than one splits its list at the middle of its extent, (last - first) * 0.5 + first
+    /// (0x0067B6F0), those below the middle going left (the first always), and takes as its split the last of the left's
+    /// coordinate (0x00685D20); its children split on the other axis (x, then y). The other list's partition (0x0067B580,
+    /// at or below the split to the left) gives the same two sets. The sorts (0x00680C00, 0x00680CF0) are MSVC 8's
+    /// `std::sort` with a strict `<`: up to 32 members an insertion sort, so ties keep the order of the area's member
+    /// vector (+0x680), the order objects joined it; ties are taken by id here, as ids follow that order (inferred: after
+    /// a load objects join in the loader's order, not by id; over 32 the introsort's order of ties is not kept anyway).
+    /// DAOLib dev/script_commands/effect_access.md, "The area's creature tree" (fa36c8d).
     fn build(mut items: Vec<(u32, [f32; 3])>, axis: usize) -> Option<KdTree> {
         match items.len() {
             0 => None,
@@ -464,9 +468,12 @@ pub fn perceive_with(
         })
         .collect();
     candidates.sort_unstable();
-    // Each area's creature tree, built once before the creatures' updates as World_Update (0x0064B010) builds it; of every
-    // creature of the area in a room, the dead and inactive too (that +0x684 lists them all is inferred), as they shape
-    // its splits; the walk's leaves are then the candidates.
+    // Each area's creature tree, built once before the creatures' updates as World_Update (0x0064B010) builds it (once a
+    // call, not while paused, for the controlled creature's area alone, 0x005D6B30; here every area's, which differs only
+    // for perceivers elsewhere); of every creature of the area in a room (the member vector +0x680 holds items and
+    // projectiles too, `GetCreatureById` keeps the creatures), the dead and inactive too (inferred: the leaves' flags,
+    // dead, party and active, a snapshot of the rebuild, filter the walk, not the build), as they shape its splits; the
+    // walk's leaves are then the candidates.
     let mut members: std::collections::HashMap<u32, Vec<(u32, [f32; 3])>> = std::collections::HashMap::new();
     for id in world.ids() {
         if let Some(o) = world.get(id).filter(|o| o.kind == ObjectType::Creature)
