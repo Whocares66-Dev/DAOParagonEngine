@@ -1263,7 +1263,7 @@ pub fn aoe_of(o: &paragon_script::Object) -> Option<daolib_sys::save::SavedAoe> 
 /// An area of effect put back in `area` under its saved id, as its load (0x007E5060, the GFF4 part from 0x007E52C0)
 /// reads it: the fields as saved, its shape set again (0x007E4920: a rectangle's radius from its width and length);
 /// its first heartbeat not to run (+0x4D8 = 0); no effect linked (+0x49C stays the constructor's -1, not saved); no
-/// owner (+0x114 is read only by the older format's `LinkedToObject`). Its event script the saved one (the object's
+/// owner (+0x118 is read only by the older format's `LinkedToObject`). Its event script the saved one (the object's
 /// load, CCObject vfunction35, reads 16221 into +0x26C); its tag the row's Label, which the load sets again through
 /// the tag's setter 0x00696590 (as SETTAG, 0x006693E0) and the save kept. The creatures inside are found by their next crossing (`creatures_moved`), each sent ENTER again, as nothing kept
 /// them.
@@ -1288,6 +1288,8 @@ pub fn restore_aoe(world: &mut World, area: u32, s: &daolib_sys::save::SavedAoe)
     a.set_shape();
     if let Some(o) = world.get_mut(id) {
         o.facing = facing_of(s.orientation);
+        // Added to its area as the load builds it (slot 62, 0x007E60D0), its corners laid there.
+        a.place_corners(s.position, o.facing);
         o.script = s.event_script.clone();
         o.aoe = Some(a);
     }

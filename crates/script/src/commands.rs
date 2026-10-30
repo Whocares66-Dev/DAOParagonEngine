@@ -897,6 +897,7 @@ impl Functions<'_> {
                 let object = m.pop_object()?;
                 let l = self.pop_location(m)?;
                 let to_area = self.world.get(l.area).is_some_and(|a| a.kind == ObjectType::Area);
+                let changed = to_area && self.world.get(object).is_some_and(|o| o.area != l.area);
                 if let Some(o) = self.world.get_mut(object) {
                     if to_area {
                         o.area = l.area;
@@ -904,6 +905,11 @@ impl Functions<'_> {
                     (o.position, o.facing) = (l.position, l.facing);
                 }
                 self.world.place(object);
+                // A creature changing area is added to the new one (0x006B6BC0), which carries the areas of effect
+                // attached to it; one set where it stands is not (aoe.rs `carry_attached`).
+                if changed {
+                    self.carry_attached(object);
+                }
             }
             459 => {
                 let l = self.pop_location(m)?;

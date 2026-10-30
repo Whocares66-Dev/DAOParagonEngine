@@ -1,7 +1,8 @@
 //! Areas of effect (#322): `CCAreaOfEffectObject`, made by an EFFECT_TYPE_AOE's apply, its shape from `persistent.gda`,
 //! its scan listing the creatures inside (their +0xBA8) and sending ENTER and EXIT to its own script, its first
 //! heartbeat and its end. Read in the GOG exe with Ghidra's decompiler (DAOLib dev/script_commands/aoe.md has the
-//! layout and the first reading; the addresses below are GOG's). "[I]" marks what is inferred (#169).
+//! layout and the first reading; the addresses below are GOG's). "[I]" marks what is inferred (#169); the eight #322
+//! left were read on 2026-10-30 (DAOParagonEngine #169) and are marked "read".
 
 use crate::effects::EffectData;
 use crate::events::{EventData, Queued};
@@ -45,12 +46,20 @@ pub struct AoeData {
     pub flags: i32,
     /// Applied at a location (+0x4A4): 1 at a location, 0 on an object.
     pub stationary: bool,
-    /// Its placing at its owner pending (+0x4C4, saved as 16611): 0 from the constructor and the apply; set after a load
-    /// for an owner that is a creature (slot 87, 0x007E6410), which Paragon does not restore (no owner is loaded).
+    /// Its placing at its owner pending (+0x4C4, saved as 16611): 0 from the constructor and the apply; set by slot 87
+    /// (0x007E6410, which also lists it among the creature's own, +0xB98) for an owner that is a creature; the update
+    /// (0x007E4AF0) then places it at the owner's area and position and clears it ([`update_areas_of_effect`]).
     pub linked: bool,
-    /// What holds its effect and what it is attached to (+0x114, the event-11 handler's holder, and +0x118, set by the
-    /// attach 0x007E64D0 to the same id at the apply [I: that the two are always one]): the area for one at a location,
-    /// else the object.
+    /// The rectangle's four corners in the area's axes, laid by the add to the area (+0x4C8, 0x007E60D0) and not again:
+    /// the containment test reads them where they were laid, though the area of effect has been moved since
+    /// ([`Self::place_corners`]).
+    pub corners: [[f32; 2]; 4],
+    /// What holds its effect and what it is attached to: one field, +0x118 (read: the event-11 handler 0x007E4A50, the
+    /// update 0x007E4AF0, slot 87 0x007E6410, the re-attach 0x007E5D80 and the attach 0x007E64D0, which writes it, all
+    /// use +0x118; the decompiler's `offset_0x114`, which DAOLib's aoe.md copies, is the same word, its member offsets
+    /// being 4 short; only the older save format's `LinkedToObject` is read into it, by the load 0x007E5060). The area
+    /// for one at a location, else the object. A new-format load does not give it back: the owner's effect, applied
+    /// again, attaches it where it is still -1 (0x007A0230 at 0x007A0360, [`update_areas_of_effect`]).
     pub owner: u32,
     /// The id of the effect that made it (+0x49C), -1 for none.
     pub effect: i32,
@@ -74,6 +83,7 @@ impl Default for AoeData {
             flags: 0,
             stationary: false,
             linked: false,
+            corners: [[0.0; 2]; 4],
             owner: OBJECT_INVALID,
             effect: -1,
             heartbeat_pending: true,
@@ -113,48 +123,63 @@ impl AoeData {
         (a, tag)
     }
 
-    /// Its shape set (0x007E4920), as its row's read and its load do: a rectangle's radius its half diagonal [I: the
-    /// `_CIsqrt`'s argument is lost to the decompiler; the half diagonal is the least that holds the corners]; a
-    /// sphere's as it is.
+    /// Its shape set (0x007E4920), as its row's read and its load do: a rectangle's radius its half diagonal (read in
+    /// the x87 listing, whose argument the decompiler loses: hw = 0.5 * width and hl = 0.5 * length, each stored as a
+    /// float (0.5 is the double at 0x00AE70F8), then `_CIsqrt` of hw * hw + hl * hl); a sphere's as it is.
     pub fn set_shape(&mut self) {
         if self.shape == b'R' {
-            self.radius = (self.width * self.width + self.length * self.length).sqrt() / 2.0;
+            let (hw, hl) = (0.5 * self.width, 0.5 * self.length);
+            self.radius = (hw * hw + hl * hl).sqrt();
         }
     }
 
-    /// Whether a point is inside: slot 97, 0x007E4810. Within the 3D radius of the centre first; then a sphere is,
-    /// and a rectangle is when the point is on the inner side of its four edges (the 2D cross product of each corner to
-    /// the next with the point not above 0); no shape never. The corners (+0x4C8, laid by the add to the area
-    /// 0x007E60D0 through 0x007E4730) are ±length/2 along its facing and ±width/2 across it, in the order (+,+),
-    /// (+,-), (-,-), (-,+) [I: which of the orientation's axes is the length's].
-    pub fn contains(&self, centre: [f32; 3], facing: f32, at: [f32; 3]) -> bool {
+    /// The rectangle's corners laid where it is added to its area (slot 62, 0x007E60D0 through 0x007E4730, read): each
+    /// the centre plus the rotation (the one taking +y to the orientation vector, 0x004EDF80; the orientation
+    /// (-sin a, cos a, 0) is [`crate::follow::forward`]) of the local vector (length / 2, width / 2, 0), then
+    /// (length / 2, -width / 2, 0), (-length / 2, -width / 2, 0) and (-length / 2, width / 2, 0). So the length lies
+    /// across the facing, to its right (the local x, (cos a, sin a)), and the width along it (the local y). Only a
+    /// rectangle with its corners (+0x4C8) is laid.
+    pub fn place_corners(&mut self, centre: [f32; 3], facing: f32) {
+        if self.shape != b'R' {
+            return;
+        }
+        let [fx, fy] = crate::follow::forward(facing);
+        let (l, w) = (self.length * 0.5, self.width * 0.5);
+        let corner = |x: f32, y: f32| [centre[0] + fy * x + fx * y, centre[1] - fx * x + fy * y];
+        self.corners = [corner(l, w), corner(l, -w), corner(-l, -w), corner(-l, w)];
+    }
+
+    /// Whether a point is inside: slot 97, 0x007E4810. Within the 3D radius of the centre (its position now) first;
+    /// then a sphere is, and a rectangle is when the point is on the inner side of its four edges (the 2D cross
+    /// product of each corner to the next with the point not above 0), the corners where [`Self::place_corners`] laid
+    /// them; no shape never.
+    pub fn contains(&self, centre: [f32; 3], at: [f32; 3]) -> bool {
         let d = [at[0] - centre[0], at[1] - centre[1], at[2] - centre[2]];
         if d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > self.radius * self.radius {
             return false;
         }
         match self.shape {
             b'S' => true,
-            b'R' => {
-                let [fx, fy] = crate::follow::forward(facing);
-                let (rx, ry) = (-fy, fx);
-                let (l, w) = (self.length / 2.0, self.width / 2.0);
-                let corner = |a: f32, b: f32| [centre[0] + fx * a + rx * b, centre[1] + fy * a + ry * b];
-                let corners = [corner(l, w), corner(l, -w), corner(-l, -w), corner(-l, w)];
-                (0..4).all(|i| {
-                    let (p, q) = (corners[i], corners[(i + 1) % 4]);
-                    (at[1] - p[1]) * (q[0] - p[0]) - (q[1] - p[1]) * (at[0] - p[0]) <= 0.0
-                })
-            }
+            b'R' => (0..4).all(|i| {
+                let (p, q) = (self.corners[i], self.corners[(i + 1) % 4]);
+                (at[1] - p[1]) * (q[0] - p[0]) - (q[1] - p[1]) * (at[0] - p[0]) <= 0.0
+            }),
             _ => false,
         }
     }
+}
+
+fn add(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
 }
 
 fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
     ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
 }
 
-/// The point of the segment from `a` to `b` nearest `p` (0x004EED50 [I: its body not read]).
+/// The point of the segment from `a` to `b` nearest `p` (0x004EED50, read: `a` where the two are equal in x, y and z,
+/// else `a` + t * (`b` - `a`) with t = (`p` - `a`) . (`b` - `a`) / |`b` - `a`|² held between 0 and 1, 0 for a segment
+/// of no length).
 fn nearest_on_segment(a: [f32; 3], b: [f32; 3], p: [f32; 3]) -> [f32; 3] {
     let ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
     let len2 = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
@@ -173,7 +198,9 @@ pub(crate) fn listed(world: &World, creature: u32, region: u32) -> bool {
 }
 
 /// GetCreaturesInAOE (337, `GetObjectsInAreaOrAOE` 0x00672CC0 → 0x007E5E60): the area's creatures (its +0x680 list)
-/// listed in the area of effect; none for an id that is not one. In id order [I: the list's own order].
+/// listed in the area of effect; none for an id that is not one. In id order: the list's own order is the order the
+/// creatures joined the area (0x00682450 adds a creature, type 6, 7 or 9, to it by 0x00682420, a push where absent; read),
+/// which the ids follow so long as no creature has changed area since it was made.
 pub(crate) fn creatures_in(world: &World, aoe: u32) -> Vec<u32> {
     let Some(area) = world.get(aoe).filter(|o| o.aoe.is_some()).map(|o| o.area) else {
         return Vec::new();
@@ -208,7 +235,10 @@ fn enter_withheld(world: &World, creature: u32) -> bool {
 /// trigger; for an area of effect its creator the area's creator (+0x4AC) and int 0 its ability (+0x4D4), for a
 /// trigger its creator the creature and int 0 0 (DAOLib dev/AUDIO.md: then its slot +0x1E4 or +0x1E8, which only the
 /// audio triggers act on). None where the object has switched the type off (0x00698490, +0x28C), or is not there.
-/// Its other refusal, the area's +0x234, is not modelled [I: its meaning].
+/// Its other refusal, the area's +0x234, is not modelled (read): it is 1 while the area is being read from a save at
+/// the load (0x0068B36D, in the area's own load 0x0068B1B0, once the save holds a record of it), 0 from the area's
+/// constructor and cleared for every area of the module's list in the loading mode's area list swap (state 0xC,
+/// 0x006C8DFC), so no ENTER or EXIT is sent from an area still loading; scripts run in Paragon only after it.
 fn region_event(world: &World, region: u32, enter: bool, creature: u32) -> Option<EventData> {
     let o = world.get(region)?;
     let kind = if enter { ENTER } else { EXIT };
@@ -247,9 +277,10 @@ fn queue_region_event(world: &mut World, region: u32, enter: bool, creature: u32
 /// effect of its area and every trigger of `triggers` (the area's script triggers the host walks; `AddToArea`
 /// 0x0079B6B0 leaves the reverb and volume ones off +0x1C0, DAOLib dev/AUDIO.md) whose containment (+0x180) holds for
 /// its position as a point: an area of effect's in 3D ([`AoeData::contains`]), a trigger's in x and y by its outline
-/// (0x00799130, an even-odd crossing count: `trigger_holds`). No active test on either. In id order [I: the vector's
-/// order, areas of effect pushed as they join and triggers as the area is made]. Empty for a creature with no area,
-/// not active (slot 0x6C, 0x00699FA0) or dead (slot 0x1D0).
+/// (0x00799130, an even-odd crossing count: `trigger_holds`). No active test on either. In id order: the vector's own is
+/// the order its members were pushed, an area of effect as it joins its area (0x007E63C6, unless already in it) and a
+/// trigger as the area is made (read), which the ids follow so long as they are given in the order of joining. Empty
+/// for a creature with no area, not active (slot 0x6C, 0x00699FA0) or dead (slot 0x1D0).
 pub fn regions_at(
     world: &World,
     creature: u32,
@@ -270,7 +301,7 @@ pub fn regions_at(
             world.get(id).is_some_and(|o| {
                 o.area == c.area
                     && match &o.aoe {
-                        Some(a) => a.contains(o.position, o.facing, at),
+                        Some(a) => a.contains(o.position, at),
                         None => o.kind == ObjectType::Trigger && triggers.contains(&id) && trigger_holds(id, at),
                     }
             })
@@ -335,7 +366,9 @@ impl Functions<'_> {
     /// is not a `CCObject`; its shape and tag from the effect's int 0 (0x007E4DA0); stationary at a location; the
     /// ability; the effect's string 0, where there is one, its script (0x00651A90); attached to the holder (0x007E64D0);
     /// added to the area at the place (slot 63, 0x007E60D0), whose scan sends ENTER to those already inside (the join
-    /// lets ENTER through when the holder's +4 is set, its constructor's 1, 0x0079F460 [I: what clears it]); then the
+    /// lets ENTER through when the holder's +4 is set, its constructor's 1, 0x0079F460; read: only the holder's bulk
+    /// passes over its effects clear it (0x007A16F0, slot 7's 0x007A1710 and slot 6's 0x007A17D0, which sets it to its
+    /// argument), each putting 1 back after, so it is 1 for every apply here); then the
     /// effect's id kept (+0x49C) and its object 0 the area of effect. One made already is only attached again.
     pub(crate) fn apply_area_of_effect(&mut self, holder: u32, e: &mut EffectData) {
         let Some(h) = self.world.get(holder) else { return };
@@ -362,6 +395,7 @@ impl Functions<'_> {
         a.owner = holder;
         a.effect = e.id;
         let id = self.world.add(ObjectType::AreaOfEffect, &tag, "", area, centre);
+        a.place_corners(centre, facing);
         if let Some(o) = self.world.get_mut(id) {
             o.facing = facing;
             // The effect's string 0 its event script where it is not empty (0x00651A90: +0x26C, and +0x288 so the save
@@ -393,22 +427,21 @@ impl Functions<'_> {
         }
     }
 
-    /// Its removal from its area (slot 64, 0x007E5670, from `CCObject::EventHandler`'s destroy at 0x00698B41): EXIT at
-    /// once (0x007E5560 with bNow 1) to each creature of the area listed in it and still inside its shape, taken off;
-    /// one listed but outside gets none; in id order [I: the area's +0x680 order]. Then it is gone.
+    /// Its removal from its area (slot 64, 0x007E5670, from `CCObject::EventHandler`'s destroy at 0x00698B41): the EXITs
+    /// of [`Self::exit_listed_inside`]. Then it is gone.
     fn destroy_area_of_effect(&mut self, aoe: u32) {
-        let Some((a, centre, facing)) = self
-            .world
-            .get(aoe)
-            .and_then(|o| o.aoe.clone().map(|a| (a, o.position, o.facing)))
-        else {
+        self.exit_listed_inside(aoe);
+        self.world.destroy(aoe);
+    }
+
+    /// 0x007E5560 (bNow 1): EXIT at once to each creature of the area listed in the area of effect and still inside its
+    /// shape, taken off; one listed but outside gets none; in the order of [`creatures_in`].
+    fn exit_listed_inside(&mut self, aoe: u32) {
+        let Some((a, centre)) = self.world.get(aoe).and_then(|o| o.aoe.clone().map(|a| (a, o.position))) else {
             return;
         };
         for creature in creatures_in(self.world, aoe) {
-            let inside = self
-                .world
-                .get(creature)
-                .is_some_and(|c| a.contains(centre, facing, c.position));
+            let inside = self.world.get(creature).is_some_and(|c| a.contains(centre, c.position));
             if !inside {
                 continue;
             }
@@ -419,7 +452,6 @@ impl Functions<'_> {
                 self.log.push(format!("area of effect {aoe}: event {EXIT}: {error}"));
             }
         }
-        self.world.destroy(aoe);
     }
 
     /// Its destroy event (AI event 11). With its effect still on (+0x49C not -1), the handler 0x007E4A50 removes that
@@ -450,8 +482,9 @@ impl Functions<'_> {
     }
 }
 
-/// The enter and exit scan (0x007E5950), run when an area of effect joins its area (0x007E63F9), moves (slot 32,
-/// 0x007E64A0, with the centre it moved from) and is attached again (0x007E5E46). It walks the area's objects by x
+/// The enter and exit scan (0x007E5950), run when an area of effect joins its area (0x007E63F9), moves (slot 31, +0x7C,
+/// 0x007E64A0, which `CCObject::SetPosition` 0x00695540 calls with the centre it left) and is attached again
+/// (0x007E5E46). It walks the area's objects by x
 /// from the least x of the centres less the radius and 0.5, and stops after an object, not inside, whose x is more
 /// than the radius past the greatest. Only an active (slot 0x6C, 0x00699FA0) creature (type byte 6) not dead
 /// (ForScript_IsDead, asked of every object: `World::is_dead`) counts: [`area_of_effect_membership`].
@@ -485,15 +518,15 @@ pub(crate) fn scan_area_of_effect(world: &mut World, aoe: u32, from: Option<[f32
 
 /// One creature's part of the scan (0x007E5950, 0x007E5B23–0x007E5D57): whether it is inside now. A sphere moved from
 /// `from` first enters a creature not listed that the segment from `from` to its centre passed within the radius of
-/// while its centre now is not (pushed and ENTER; then the test below takes it off with an EXIT). Inside (a sphere: the
+/// while its centre now is not (pushed and ENTER; then the test below takes it off with an EXIT). The point the
+/// segment is measured to is the creature's position plus `from` (read, 0x007E5B29 to 0x007E5B56: the listing adds the
+/// two, where the nearest point to the creature would take its position alone), so it finds one only near the origin
+/// or on a line through it: the exe's own reading, kept. Inside (a sphere: the
 /// 3D distance to its centre within the radius; anything else: slot 97, [`AoeData::contains`]) and not listed: pushed
 /// onto the creature's +0xBA8 (0x0076B540) and sent ENTER unless withheld ([`enter_withheld`]). Outside and listed:
 /// taken off (0x004E9640) and sent EXIT. All queued.
 fn area_of_effect_membership(world: &mut World, aoe: u32, creature: u32, from: Option<[f32; 3]>) -> bool {
-    let Some((a, centre, facing)) = world
-        .get(aoe)
-        .and_then(|o| o.aoe.clone().map(|a| (a, o.position, o.facing)))
-    else {
+    let Some((a, centre)) = world.get(aoe).and_then(|o| o.aoe.clone().map(|a| (a, o.position))) else {
         return false;
     };
     let Some(at) = world.get(creature).map(|c| c.position) else {
@@ -503,7 +536,7 @@ fn area_of_effect_membership(world: &mut World, aoe: u32, creature: u32, from: O
     let inside = if a.shape == b'S' {
         if let Some(from) = from
             && !was
-            && distance(at, nearest_on_segment(from, centre, at)) <= a.radius
+            && distance(at, nearest_on_segment(from, centre, add(at, from))) <= a.radius
             && distance(at, centre) > a.radius
         {
             list_in(world, creature, aoe, true);
@@ -512,7 +545,7 @@ fn area_of_effect_membership(world: &mut World, aoe: u32, creature: u32, from: O
         }
         distance(at, centre) <= a.radius
     } else {
-        a.contains(centre, facing, at)
+        a.contains(centre, at)
     };
     if inside && !was {
         list_in(world, creature, aoe, true);
@@ -530,9 +563,14 @@ fn area_of_effect_membership(world: &mut World, aoe: u32, creature: u32, from: O
 /// (`World::update_held`), in id order:
 /// - its destroy event when due (DestroyObject's, its effect's end's, or its own end's below), as the destroy events of
 ///   other objects come in `World::destroy_due` ([`Functions::area_of_effect_destroy_event`]);
-/// - INFERRED (#169): one attached to an object (not an area) that has moved is moved to it as slot 32 moves one (the
-///   scan with the centre it left). What moves an attached area of effect with its owner is not read; the update's
-///   own placing at its owner (+0x4C4) is a load's;
+/// - one still without an owner (+0x118 -1, as a load leaves it) held by an effect of an object or area is attached to
+///   it (the apply handler's second branch, 0x007A0230 at 0x007A0360, run again when the holder's effects are applied
+///   after a load: `Functions::attach_loaded`);
+/// - one whose placing at its owner is pending (+0x4C4, `AoeData::linked`) and whose owner is there (0x007E4AF0): put in
+///   the owner's area at its position (slot 62, 0x007E60D0, which does nothing for an area it is in already), the
+///   flag cleared. Nothing else moves an area of effect with its owner: walking does not (read: the update scans
+///   nothing and the owner's `SetPosition` 0x006B5EF0 reaches only its own crossings), a creature's location set
+///   does ([`Functions::carry_attached`]);
 /// - `CCAreaOfEffectObject::Update` (vfunction88, 0x007E4AF0): its first update runs AOE_HEARTBEAT (74) at once on its
 ///   script (creator +0x4AC, object 0 itself, int 0 its ability; later heartbeats are its scripts' `DelayEvent`); a
 ///   TEMPORARY one counts its milliseconds down by the frame's and, when the frame's are as many or more, destroys
@@ -558,7 +596,8 @@ pub fn update_areas_of_effect(functions: &mut Functions<'_>, elapsed_ms: u32) {
         {
             functions.area_of_effect_destroy_event(aoe);
         }
-        follow_owner(functions.world, aoe);
+        functions.attach_loaded(aoe);
+        functions.place_at_owner(aoe);
         let Some(o) = functions.world.get_mut(aoe) else {
             continue;
         };
@@ -590,27 +629,124 @@ pub fn update_areas_of_effect(functions: &mut Functions<'_>, elapsed_ms: u32) {
     }
 }
 
-/// INFERRED (#169): an area of effect attached to an object that has moved, moved to it (slot 32's scan with the
-/// centre it left).
-fn follow_owner(world: &mut World, aoe: u32) {
-    let Some((owner, centre)) = world
-        .get(aoe)
-        .and_then(|o| o.aoe.as_ref().map(|a| (a.owner, o.position)))
-    else {
-        return;
-    };
-    let Some((position, facing)) = world
-        .object(owner)
-        .map(|o| (o.position, o.facing))
-        .filter(|(p, _)| *p != centre)
-    else {
-        return;
-    };
-    if let Some(o) = world.get_mut(aoe) {
-        o.position = position;
-        o.facing = facing;
+impl Functions<'_> {
+    /// The apply handler's second branch (0x007A0230 at 0x007A0360): an area of effect with no owner yet (+0x118 -1) is
+    /// attached (0x007E64D0) to the object or area whose effect names it in its object 0, where the effect is of the
+    /// native area-of-effect type. After a load the effects are on their holders and the areas of effect restored
+    /// without owners (the new save format keeps none: the load 0x007E5060 reads +0x118 only from `LinkedToObject`).
+    fn attach_loaded(&mut self, aoe: u32) {
+        if !self
+            .world
+            .get(aoe)
+            .and_then(|o| o.aoe.as_ref())
+            .is_some_and(|a| a.owner == OBJECT_INVALID)
+        {
+            return;
+        }
+        let holder = self.world.ids().into_iter().find(|&id| {
+            self.world.get(id).is_some_and(|h| {
+                h.effects
+                    .iter()
+                    .any(|e| e.kind == crate::effects::TYPE_AOE && e.objects.first() == Some(&aoe))
+            })
+        });
+        if let Some(holder) = holder
+            && let Some(a) = self.world.get_mut(aoe).and_then(|o| o.aoe.as_mut())
+        {
+            a.owner = holder;
+        }
     }
-    scan_area_of_effect(world, aoe, Some(centre));
+
+    /// The update's placing at the owner (0x007E4AF0): where +0x4C4 is set and the owner (+0x118) is an object there, the
+    /// area of effect is added to the owner's area at its position (slot 62, 0x007E60D0: nothing where it is in that
+    /// area already, else its leaving the old one, [`Self::exit_listed_inside`], and its join, scan and all); the flag
+    /// is cleared.
+    fn place_at_owner(&mut self, aoe: u32) {
+        let Some(owner) = self
+            .world
+            .get(aoe)
+            .and_then(|o| o.aoe.as_ref())
+            .filter(|a| a.linked)
+            .map(|a| a.owner)
+        else {
+            return;
+        };
+        let Some((area, at)) = self.world.object(owner).map(|o| (o.area, o.position)) else {
+            return;
+        };
+        self.join_area(aoe, area, at);
+        if let Some(a) = self.world.get_mut(aoe).and_then(|o| o.aoe.as_mut()) {
+            a.linked = false;
+        }
+    }
+
+    /// Slot 62, 0x007E60D0: the area of effect added to `area` at `at`. For one in that area already it does nothing
+    /// (its id is among the area's objects, 0x007E6100). Else it leaves its old area (`CCObject::SetLocation`'s slot
+    /// 64, 0x007E5670: EXIT now to those listed and inside) and takes the place, its rectangle's corners laid again, and
+    /// the join's scan runs (ENTER to those inside).
+    fn join_area(&mut self, aoe: u32, area: u32, at: [f32; 3]) {
+        if self.world.get(aoe).is_none_or(|o| o.area == area) {
+            return;
+        }
+        self.exit_listed_inside(aoe);
+        if let Some(o) = self.world.get_mut(aoe) {
+            o.area = area;
+            o.position = at;
+            let facing = o.facing;
+            if let Some(a) = o.aoe.as_mut() {
+                a.place_corners(at, facing);
+            }
+        }
+        scan_area_of_effect(self.world, aoe, None);
+    }
+
+    /// What a creature's location set does to the areas of effect attached to it (read): the loop at the end of the
+    /// creature's add to its area (`CCCreature` slot 62, 0x006B6BC0 at 0x006B6C9C: slot 62 of each area of effect it
+    /// holds, [`Self::join_area`]) and `0x006B3070`, run after it and by the jump commands, which re-attaches each
+    /// (0x007E5D80): the creature's own listing of it taken off, EXIT now to those inside (0x007E5560), the area of
+    /// effect set at the creature's position (`CCObject::SetPosition` 0x00695540, force 0: its own scan with the centre
+    /// it left, slot 31, when it is not there already; its rectangle's corners stay where they were), the creature
+    /// listed in it again and one more scan. Walking does none of this: only an area change (a script's SetLocation
+    /// to another area, command 458) and a jump (the host's, `paragon::scripting`) come here. A creature that
+    /// holds none does nothing. The attached are taken in id order (the creature's +0xB98 order is that of attaching).
+    pub fn carry_attached(&mut self, creature: u32) {
+        let Some((area, at)) = self
+            .world
+            .get(creature)
+            .filter(|c| c.kind == ObjectType::Creature)
+            .map(|c| (c.area, c.position))
+        else {
+            return;
+        };
+        let mut attached: Vec<u32> = self
+            .world
+            .ids()
+            .into_iter()
+            .filter(|&id| {
+                self.world
+                    .get(id)
+                    .and_then(|o| o.aoe.as_ref())
+                    .is_some_and(|a| a.owner == creature)
+            })
+            .collect();
+        attached.sort_unstable();
+        for aoe in attached {
+            self.join_area(aoe, area, at);
+            if self.world.get(aoe).is_none_or(|o| o.area != area) {
+                continue;
+            }
+            list_in(self.world, creature, aoe, false);
+            self.exit_listed_inside(aoe);
+            if let Some(left) = self.world.get(aoe).map(|o| o.position).filter(|&p| p != at) {
+                if let Some(o) = self.world.get_mut(aoe) {
+                    o.position = at;
+                }
+                scan_area_of_effect(self.world, aoe, Some(left));
+            }
+            list_in(self.world, creature, aoe, true);
+            scan_area_of_effect(self.world, aoe, None);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -906,28 +1042,42 @@ mod tests {
         assert_eq!(listed_now(&w), [false; 4]);
     }
 
-    /// A rectangle turned with its facing: its length lies along the facing (follow::forward), its width across.
+    /// A rectangle laid where it is added (0x007E60D0, 0x007E4730): its length across the facing, to its right, its
+    /// width along it; its radius the half diagonal; its corners where they were laid, whatever moves it after.
     #[test]
-    fn a_rectangle_turns_with_its_facing() {
-        let a = AoeData {
+    fn a_rectangle_is_laid_with_its_length_across_its_facing() {
+        let mut a = AoeData {
             shape: b'R',
             width: 1.0,
             length: 4.0,
-            radius: 17.0f32.sqrt() / 2.0,
             ..AoeData::default()
         };
+        a.set_shape();
+        assert_eq!(a.radius, 4.25f32.sqrt());
         let at = |x, y| [x, y, 0.0];
-        // Facing 0: along +y.
-        assert!(a.contains(at(0.0, 0.0), 0.0, at(0.0, 1.9)));
-        assert!(!a.contains(at(0.0, 0.0), 0.0, at(0.6, 0.0)));
-        // Facing 90: along -x.
-        assert!(a.contains(at(0.0, 0.0), 90.0, at(-1.9, 0.0)));
-        assert!(!a.contains(at(0.0, 0.0), 90.0, at(0.0, 1.9)));
+        let laid = |facing| {
+            let mut a = a.clone();
+            a.place_corners([0.0; 3], facing);
+            a
+        };
+        // Facing 0 looks along +y: the width (1) along it, the length (4) along +x.
+        let f0 = laid(0.0);
+        assert!(f0.contains(at(0.0, 0.0), at(1.9, 0.0)));
+        assert!(f0.contains(at(0.0, 0.0), at(0.0, 0.4)));
+        assert!(!f0.contains(at(0.0, 0.0), at(0.0, 0.6)));
+        // Facing 90 looks along -x: the length along +y.
+        let f90 = laid(90.0);
+        assert!(f90.contains(at(0.0, 0.0), at(0.0, 1.9)));
+        assert!(f90.contains(at(0.0, 0.0), at(-0.4, 0.0)));
+        assert!(!f90.contains(at(0.0, 0.0), at(-0.6, 0.0)));
         // Above the radius: out.
-        assert!(!a.contains(at(0.0, 0.0), 0.0, [0.0, 0.0, 3.0]));
+        assert!(!f0.contains(at(0.0, 0.0), [0.0, 0.0, 3.0]));
+        // Moved, the corners stay where they were laid: the centre's radius moves, the edges do not.
+        assert!(!f0.contains(at(5.0, 0.0), at(5.0, 0.0)));
+        assert!(f0.contains(at(1.0, 0.0), at(1.5, 0.0)));
     }
 
-    /// A sphere moved (slot 32's scan with the centre it left) enters and exits a creature it passed over, and enters
+    /// A sphere moved (slot 31's scan with the centre it left) enters and exits a creature it passed over, and enters
     /// one at its new centre.
     #[test]
     fn a_moved_sphere_sweeps() {
@@ -951,6 +1101,114 @@ mod tests {
         want.extend(printed(EXIT, OBJECT_INVALID, passed, 0, aoe, false));
         want.extend(printed(ENTER, OBJECT_INVALID, there, 0, aoe, true));
         assert_eq!(log, want);
+    }
+
+    /// A sphere moved from far from the origin: the point its segment is measured to is the creature's position plus the
+    /// centre it left (0x007E5B29), so what it passed over is not entered; one at its new centre is.
+    #[test]
+    fn a_sphere_moved_far_from_the_origin_misses_what_it_passed() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+        let passed = w.add(ObjectType::Creature, "p", "p", area, [105.0, 0.0, 0.0]);
+        let there = w.add(ObjectType::Creature, "t", "t", area, [110.0, 0.0, 0.0]);
+        for c in [passed, there] {
+            w.set_dead_for_test(c, false);
+        }
+        let aoe = w.add(ObjectType::AreaOfEffect, "", "", area, [110.0, 0.0, 0.0]);
+        w.get_mut(aoe).unwrap().script = "plate".into();
+        w.get_mut(aoe).unwrap().aoe = Some(AoeData {
+            shape: b'S',
+            radius: 1.0,
+            ..AoeData::default()
+        });
+        scan_area_of_effect(&mut w, aoe, Some([100.0, 0.0, 0.0]));
+        let log = crate::events::dispatch(&mut w, &mut Table, None).log;
+        assert_eq!(log, printed(ENTER, OBJECT_INVALID, there, 0, aoe, true));
+    }
+
+    /// An area of effect attached to a creature stays where it was when the creature walks (nothing in the exe moves it),
+    /// follows it when its location is set (a jump, a SetLocation to another area: `carry_attached`), is listed on the
+    /// owner again and enters those at the new place; a loaded one without an owner is attached by the effect that
+    /// names it, and one whose placing is pending is put in the owner's area.
+    #[test]
+    fn an_area_of_effect_follows_its_owner_only_when_the_owner_is_placed() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), [0.0; 3]);
+        let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), [0.0; 3]);
+        let owner = w.add(ObjectType::Creature, "o", "o", area, [0.0, 0.0, 0.0]);
+        let near = w.add(ObjectType::Creature, "n", "n", area, [11.0, 0.0, 0.0]);
+        for c in [owner, near] {
+            w.set_dead_for_test(c, false);
+        }
+        let aoe = w.add(ObjectType::AreaOfEffect, "", "", area, [0.0, 0.0, 0.0]);
+        w.get_mut(aoe).unwrap().script = "plate".into();
+        w.get_mut(aoe).unwrap().aoe = Some(AoeData {
+            shape: b'S',
+            radius: 3.0,
+            heartbeat_pending: false,
+            owner,
+            ..AoeData::default()
+        });
+        scan_area_of_effect(&mut w, aoe, None);
+        assert!(listed(&w, owner, aoe) && !listed(&w, near, aoe));
+        crate::events::dispatch(&mut w, &mut Table, None);
+
+        // Walking: it stays.
+        walk(&mut w, owner, [10.0, 0.0, 0.0]);
+        frame(&mut w, 16);
+        assert_eq!(w.get(aoe).unwrap().position, [0.0; 3]);
+
+        // Placed there: it is put where the owner is, listed on it, entering the one near; the owner's own listing
+        // taken off and put back without a second ENTER.
+        {
+            let mut scripts = Table;
+            let mut f = Functions::new(&mut w);
+            f.scripts = Some(&mut scripts);
+            f.data = Some(&Persistent);
+            f.carry_attached(owner);
+            assert!(f.log.is_empty());
+        }
+        assert_eq!(w.get(aoe).unwrap().position, [10.0, 0.0, 0.0]);
+        assert!(listed(&w, owner, aoe) && listed(&w, near, aoe));
+        let entered = crate::events::dispatch(&mut w, &mut Table, Some(&Persistent)).log;
+        let mut got: Vec<Vec<String>> = entered.chunks(6).map(<[String]>::to_vec).collect();
+        got.sort();
+        let mut want = vec![
+            printed(ENTER, OBJECT_INVALID, near, 0, aoe, true),
+            printed(ENTER, OBJECT_INVALID, owner, 0, aoe, true),
+        ];
+        want.sort();
+        assert_eq!(got, want);
+
+        // Another area: the area of effect goes with it.
+        w.get_mut(owner).unwrap().area = elsewhere;
+        {
+            let mut scripts = Table;
+            let mut f = Functions::new(&mut w);
+            f.scripts = Some(&mut scripts);
+            f.data = Some(&Persistent);
+            f.carry_attached(owner);
+        }
+        assert_eq!(w.get(aoe).unwrap().area, elsewhere);
+
+        // A loaded one: no owner, held by an effect of the creature, its placing pending in an area the owner left.
+        {
+            let a = w.get_mut(aoe).unwrap().aoe.as_mut().unwrap();
+            a.owner = OBJECT_INVALID;
+            a.linked = true;
+        }
+        w.get_mut(owner).unwrap().effects.push(crate::effects::EffectData {
+            kind: crate::effects::TYPE_AOE,
+            objects: vec![aoe],
+            ..Default::default()
+        });
+        w.get_mut(owner).unwrap().area = area;
+        frame(&mut w, 16);
+        let o = w.get(aoe).unwrap();
+        assert_eq!(
+            (o.aoe.as_ref().unwrap().owner, o.aoe.as_ref().unwrap().linked, o.area),
+            (owner, false, area)
+        );
     }
 
     /// A trigger crossed (0x006AE100 over the host's outline test): ENTER and EXIT to the trigger's script, the creature

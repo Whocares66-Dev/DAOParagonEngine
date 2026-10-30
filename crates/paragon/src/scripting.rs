@@ -4429,6 +4429,11 @@ pub(crate) fn carry_out(
                 if let Some(o) = world.0.get_mut(object.0) {
                     o.position = target.to_array();
                 }
+                // The jump commands re-attach the creature's own areas of effect (0x006B3070, DAOLib
+                // dev/script_commands/aoe.md): they are set where it landed, as walking never does.
+                with_functions(&mut world, &install.0, &mut cache, talks.as_deref(), |f| {
+                    f.carry_attached(object.0);
+                });
                 walker.path.clear();
                 walker.next = 0;
                 world.0.complete(object.0, SUCCESSFUL);

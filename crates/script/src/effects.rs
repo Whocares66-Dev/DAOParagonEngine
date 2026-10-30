@@ -114,7 +114,7 @@ pub const DEATH_DELAY: f64 = 2.0;
 /// The `EFFECT_TYPE_*` the engine's own constructors make (effect_constants_h.nss; the exe's
 /// ScriptCommand::EFFECT* give the same numbers).
 const TYPE_DEATH: i32 = 7;
-const TYPE_AOE: i32 = 5;
+pub(crate) const TYPE_AOE: i32 = 5;
 const TYPE_MODIFY_PROPERTY: i32 = 1012;
 const TYPE_DAMAGE: i32 = 1013;
 const TYPE_IMPACT: i32 = 1024;
