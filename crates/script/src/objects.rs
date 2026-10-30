@@ -616,20 +616,25 @@ impl Functions<'_> {
                         }
                     }
                 }
+                // A creature in the active party is not deactivated: CCCreature's SetActive(false) (0x006B5D90) only clears
+                // its +0x421 when IsFollower (0x00631830) holds it (0x006B5D9C-0x006B5DC6, DAOLib dev/PARTY.md), so it stays
+                // active with its commands.
+                let kept = !active && crate::party::in_party(self.world, o);
                 if let Some(x) = self.world.get_mut(o) {
-                    x.active = active;
                     // SetActive clears a deactivation pending either way (0x00698CD0, dev/PARTY.md).
                     x.deactivating = false;
-                    if !active {
+                    if !kept {
+                        x.active = active;
+                    }
+                    if !active && !kept {
                         x.commands.clear();
                         x.current = None;
                     }
                 }
                 // Its ClearAllCommands(1, 1) ends a static command under way too (ClearCurrentCommand 0x0073C730), the
-                // death's ExecuteEffect among them: a death not yet finished raises no DEATH of the engine's. A creature in
-                // the active party is not deactivated (CCCreature 0x006B5D90 only clears +0x421 for it), so its death goes
-                // on and raises the engine's DEATH too.
-                if !active && !crate::party::in_party(self.world, o) {
+                // death's ExecuteEffect among them: a death not yet finished raises no DEATH of the engine's. The active
+                // party's member keeps its death, which raises the engine's DEATH too.
+                if !active && !kept {
                     self.world.dying.retain(|d| d.0 != o);
                 }
             }
@@ -1547,6 +1552,9 @@ mod tests {
         ];
         run(&mut world, other, ops);
         assert_eq!(world.dying, [(other, ghost, 0.0)]);
+        // And it stays active with its commands (0x006B5D90 only clears +0x421).
+        let o = world.get(other).unwrap();
+        assert!(o.active && !o.deactivating);
     }
 
     /// SetObjectActive (140, 0x006618B0) activating a creature with an animation: the clip is handed to the host, a STATIC
