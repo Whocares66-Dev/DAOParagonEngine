@@ -3525,7 +3525,15 @@ fn screen_pause(
         }
     } else {
         *entered = false;
-        if world.0.leave_gui_mode() && std::mem::take(&mut *ours) {
+        // A mode that took 3 away in the frame the screen went (Take All's acquire starting a conversation, the Shield of
+        // Aeducan's UT_Talk) has made the leave already (`World::set_game_mode`), and that leave unpauses as this one would
+        // (0x007189A4): without this the pause outlived the screen and froze the conversation.
+        let unpause = if world.0.interface.game_mode == paragon_script::tutorials::GM_GUI {
+            world.0.leave_gui_mode()
+        } else {
+            !world.0.interface.gui_was_paused
+        };
+        if unpause && std::mem::take(&mut *ours) {
             time.unpause();
         } else {
             *ours = false;
