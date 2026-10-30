@@ -1687,9 +1687,10 @@ impl Loader<'_> {
         // its tint noise, the tint and the hair parameters.
         let mut alpha_mode = alpha_mode;
         if object.definition == "hairalpha.mat" {
-            params.variant.x = 3.0;
+            params.variant.x = f32::from(crate::material::HAIR_VARIANT);
+            // Passes 1 and 2, the cards' solid cores (the shader cuts the rest); the edges are `hair_edges`' draw.
             params.variant.y = 0.0;
-            alpha_mode = AlphaMode::Mask(0.4);
+            alpha_mode = AlphaMode::Mask(1.0);
             if object.pixel_shader == "hair2.psh" {
                 // HairAlpha.mat's LOD2 and LOD3: Hair2.psh in one pass by Character.sta, opaque and untested.
                 params.variant.x = f32::from(crate::material::HAIR2_VARIANT);
@@ -2160,6 +2161,24 @@ impl Loader<'_> {
         let handle = self.lavas.add(crate::material::DaoLava { params, decal, noise });
         self.cache.lavas.insert(key.to_owned(), handle.clone());
         handle
+    }
+
+    /// For a hair card's material (Hair0.psh, drawn as HairAlpha.mat's passes 1 and 2: its solid core), the material of
+    /// its passes 3 and 4 (HairAlphaPass3.sta and HairAlphaPass4.sta): the same shader and values, blended by the cover
+    /// (source alpha, one less it) with the depth tested and written, both faces. INFERRED (#169): the two passes drawn as
+    /// one, where the game draws the back faces (pass 3, CULL_CCW, depth not written) before the front ones (pass 4,
+    /// CULL_CW, depth written); the order between two blended edges differs where they overlap.
+    fn hair_edges(
+        &mut self,
+        core: &Handle<crate::material::DaoCharacter>,
+    ) -> Option<Handle<crate::material::DaoCharacter>> {
+        let mut edges = self.characters.get(core)?.clone();
+        if edges.params.variant.x != f32::from(crate::material::HAIR_VARIANT) {
+            return None;
+        }
+        edges.params.variant.y = 1.0;
+        edges.alpha_mode = AlphaMode::Blend;
+        Some(self.characters.add(edges))
     }
 
     /// A material that draws nothing, for a family left out (the clouds).
@@ -3760,14 +3779,39 @@ fn spawn_model_tree(
             }
             _ => None,
         };
+        // HairAlpha.mat's hair cards: passes 3 and 4, which blend a card's edges over the solid core passes 1 and 2 drew,
+        // are a second draw of the mesh (`hair_edges`), a child of the first in its place.
+        let edges = match &materials.vanilla {
+            Vanilla::Character(h) => loader.hair_edges(h),
+            _ => None,
+        };
+        let cut_away = node.mesh.as_ref().is_some_and(|m| m.cut_away);
         let mut entity = commands.entity(entities[i]);
-        entity.insert((Mesh3d(handle), materials));
-        if node.mesh.as_ref().is_some_and(|m| m.cut_away) {
+        entity.insert((Mesh3d(handle.clone()), materials));
+        if cut_away {
             entity.insert(crate::camera_fade::CutAway);
         }
         if let Some(face_head) = face_head {
             entity.insert(face_head);
         }
+        let edges = edges.map(|edges| {
+            let nothing = loader.nothing_material();
+            let mut over = commands.spawn((
+                Name::new(format!("{} edges", node.name)),
+                Transform::default(),
+                Visibility::default(),
+                ChildOf(entities[i]),
+                Mesh3d(handle),
+                PathMaterials {
+                    vanilla: Vanilla::Character(edges),
+                    enhanced: nothing,
+                },
+            ));
+            if cut_away {
+                over.insert(crate::camera_fade::CutAway);
+            }
+            over.id()
+        });
         if mesh.bones_used.is_empty() {
             continue;
         }
@@ -3780,13 +3824,16 @@ fn spawn_model_tree(
             joints.push(entities[joint]);
             inverse.push(rest[joint].inverse() * rest[i]);
         }
-        entity.insert((
-            SkinnedMesh {
-                inverse_bindposes: bindposes.add(SkinnedMeshInverseBindposes::from(inverse)),
-                joints,
-            },
-            bevy::camera::visibility::DynamicSkinnedMeshBounds,
-        ));
+        let skin = SkinnedMesh {
+            inverse_bindposes: bindposes.add(SkinnedMeshInverseBindposes::from(inverse)),
+            joints,
+        };
+        // The edges' draw skins by the same bones: its place is the mesh node's own.
+        for drawn_as in std::iter::once(entities[i]).chain(edges) {
+            commands
+                .entity(drawn_as)
+                .insert((skin.clone(), bevy::camera::visibility::DynamicSkinnedMeshBounds));
+        }
     }
     drawn
 }

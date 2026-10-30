@@ -820,7 +820,8 @@ pub struct DaoCharacterParams {
     /// x: 0 Ch1ArmTnt, 1 Ch1NoTnt, 2 a colour baked and lit as Ch1NoTnt; 3 HairAlpha's hair cards (Hair0.psh); 4
     /// Face.mat's skin, its colour baked and lit by Face0.psh; 5 Ch1 (LerpedTint), its four mask channels lerping to
     /// their tints; 6 Eye.mat's eyeball (Eye0.psh); 7 Eye.mat's lashes (Eyelash0.psh); 8 HairAlpha.mat's lower hair
-    /// (Hair2.psh). y 1 where cut out below half the texture's alpha.
+    /// (Hair2.psh). y 1 where cut out below half the texture's alpha; for hair cards (3), 0 for the solid cores
+    /// (HairAlpha.mat's passes 1 and 2) and 1 for the blended edges (passes 3 and 4).
     pub variant: Vec4,
     pub irradiance: [Vec4; 12],
     /// mml_vTintMaskColours: the opacities, then a diffuse and a specular colour per mask channel.
@@ -1046,10 +1047,14 @@ impl From<&DaoCharacter> for DaoCharacterKey {
     fn from(material: &DaoCharacter) -> Self {
         Self {
             two_sided: material.params.variant.x == f32::from(EYELASH_VARIANT)
-                || material.params.variant.x == f32::from(CLOTH_VARIANT),
+                || material.params.variant.x == f32::from(CLOTH_VARIANT)
+                || material.params.variant.x == f32::from(HAIR_VARIANT),
         }
     }
 }
+
+/// [`DaoCharacterParams::variant`]'s x for HairAlpha.mat's hair cards (Hair0.psh).
+pub const HAIR_VARIANT: u8 = 3;
 
 /// [`DaoCharacterParams::variant`]'s x for Eye.mat's eyeball (Eye0.psh) and its lashes (Eyelash0.psh).
 pub const EYE_VARIANT: u8 = 6;

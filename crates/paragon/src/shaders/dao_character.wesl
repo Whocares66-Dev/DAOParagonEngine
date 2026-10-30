@@ -79,7 +79,8 @@ struct DaoCharacter {
     light_position_reach: array<vec4<f32>, 4>, // in Bevy's space
     light_color: array<vec4<f32>, 4>,
     // x: 0 Ch1ArmTnt, 1 Ch1NoTnt, 2 a colour baked in its family's way; y 1 where cut out below
-    // half the texture's alpha (a hair card); z 1 where blended (Ch1Alph); w 1 where the emissive mask is added
+    // half the texture's alpha (a hair card: 0 its solid core, 1 its blended edges); z 1 where blended (Ch1Alph); w 1
+    // where the emissive mask is added
     variant: vec4<f32>,
     irradiance: array<vec4<f32>, 12>, // g_mLightParams: red's rows, green's, blue's
     tint_mask: array<vec4<f32>, 10>,  // mml_vTintMaskColours
@@ -280,7 +281,8 @@ fn hair(in: VertexOutput) -> vec4<f32> {
     var diffuse = vec3<f32>(0.0);
     var first = vec3<f32>(0.0);
     var second = vec3<f32>(0.0);
-    let count = u32(material.misc.z);
+    // The three point lights ([0]/[1], [5]/[6], [7]/[8]; Hair0.psh has no fourth and no effect's light).
+    let count = min(u32(material.misc.z), 3u);
     for (var i = 0u; i < count; i++) {
         let to_light = material.light_position_reach[i].xyz - p;
         let d = max(length(to_light), 0.001);
@@ -312,12 +314,14 @@ fn hair(in: VertexOutput) -> vec4<f32> {
     let highlight_of = tm[3].rgb * green + tm[5].rgb * noise + tm[7].rgb * (1.0 - green);
     var colour = (diffuse + ambient) * diffuse_of + packed.a * (first * material.hair.x + second * highlight_of);
     colour = saturate(colour / (vec3<f32>(1.0) - material.tint.rgb)) * (1.0 - material.tint.a);
+    colour = remote(colour, n, v);
     if (material.fog.y > 0.0) {
         let d2 = dot(to_eye, to_eye);
         let kept = max(min(exp(-d2 * material.fog_colour.w), 1.0), material.fog.x);
         colour = material.fog_colour.rgb + kept * (colour - material.fog_colour.rgb);
     }
-    return vec4<f32>(colour, 1.0);
+    // The cover (oC0.w): the packed texture's blue times mml_fOpacityMultiplier (Hair0.vsh's COLOR.w).
+    return vec4<f32>(colour, packed.b * material.misc.x);
 }
 
 // The remote material's lerp (Ch1.psh's block under g_bShaderControlBooleans[4]; Eye0.psh's and Eyelash0.psh's are
@@ -457,9 +461,13 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         return eyelash(in);
     }
     if (material.variant.x > 2.5 && material.variant.x < 3.5) {
-        // A hair card's cover is its packed texture's blue (Hair0_Pass1's alpha), kept in four bits:
-        // the strands are at 7 and 8 of 15 (0.47, 0.53), so the cut is below the lower.
-        if (textureSample(decal_texture, decal_sampler, in.uv).b < 0.4) {
+        // HairAlpha.mat's Default semantic draws a card in four passes. Passes 1 and 2 (`variant.y` 0, the alpha-mask
+        // phase) are its solid core: Hair0_Pass1.psh writes the depth where the cover passes HairAlphaPass1.sta's test
+        // (DS_ALPHAREF 255, CMP_GREATEREQUAL: the cover as written in eight bits, all of it), and Hair0.psh the colour
+        // there (HairAlphaPass2.sta: CMP_EQUAL, no blending). Passes 3 and 4 (`variant.y` 1, a second draw of the mesh in
+        // the transparent phase) blend the rest over it by the cover (source alpha, one less it).
+        let cover = textureSample(decal_texture, decal_sampler, in.uv).b * material.misc.x;
+        if (material.variant.y < 0.5 && cover * 255.0 < 254.5) {
             discard;
         }
         return hair(in);
