@@ -7658,28 +7658,39 @@ fn fetch_clips(
             .current
             .as_ref()
             .or(o.commands.front())
-            .filter(|c| c.kind == PLAY_ANIMATION)
+            .filter(|c| c.kind == PLAY_ANIMATION || c.kind == USE_ABILITY)
         else {
             continue;
         };
         let data = InstallData::new(&install.0, None);
-        let mut row = command.ints.first().copied().unwrap_or(0);
-        // The chain of rows, a loop's exit and a one-shot's next, as far as the exe's sub-action goes (two).
-        for _ in 0..3 {
-            if row == 0 || performer.clips.contains_key(&row) {
-                break;
+        // A PlayAnimation's row; an ability's conjure and cast rows (its CastAnim, the talents' `sw_tal_*` among them,
+        // which the creature's load does not preload: #304's hurlocks stood still through Shield Bash and Assault).
+        let first = command.ints.first().copied().unwrap_or(0);
+        let starts = if command.kind == PLAY_ANIMATION {
+            vec![first]
+        } else {
+            paragon_script::AbilityRow::read(&data, first)
+                .map(|r| vec![r.conjure_anim, r.cast_anim])
+                .unwrap_or_default()
+        };
+        for mut row in starts {
+            // The chain of rows, a loop's exit and a one-shot's next, as far as the exe's sub-action goes (two).
+            for _ in 0..3 {
+                if row <= 0 || performer.clips.contains_key(&row) {
+                    break;
+                }
+                load_row(
+                    &install.0,
+                    &mut graphs,
+                    &mut clip_assets,
+                    graph,
+                    rest,
+                    tree,
+                    &mut performer,
+                    row,
+                );
+                row = data.m2da_int(TABLE_ANIMATIONS, "TransitionTo", row, "").unwrap_or(0);
             }
-            load_row(
-                &install.0,
-                &mut graphs,
-                &mut clip_assets,
-                graph,
-                rest,
-                tree,
-                &mut performer,
-                row,
-            );
-            row = data.m2da_int(TABLE_ANIMATIONS, "TransitionTo", row, "").unwrap_or(0);
         }
     }
 }
@@ -7711,7 +7722,11 @@ fn load_row(
         return Some(have);
     }
     let from_partner = borrowed.is_some();
-    let file = borrowed.or_else(|| install.anim_clip(tree.appearance, tree.gender, row))?;
+    // The weapon set's tree first, as HasAnimation asks each tree of the creature's set (0x00694E70; the order between
+    // the two for a row both have is inferred, #169, as `own_cast_clip`'s).
+    let file = borrowed
+        .or_else(|| tree.style.and_then(|style| install.anim_clip_in_tree(style, row)))
+        .or_else(|| install.anim_clip(tree.appearance, tree.gender, row))?;
     let clip = crate::anim::read_clip(install, &file).ok()?;
     let mut animations = graphs.get_mut(&graph.0)?;
     let (mut made, _) = crate::anim::bevy_clip(&clip, &rest.0);
@@ -7722,6 +7737,10 @@ fn load_row(
         performer.borrowed_clips.insert(row, (node, clip.length));
     } else {
         performer.clips.insert(row, (node, clip.length));
+        performer
+            .cast_events
+            .entry(row)
+            .or_insert_with(|| cast_events(install, &file));
     }
     Some((node, clip.length))
 }
