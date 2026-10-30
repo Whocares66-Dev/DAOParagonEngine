@@ -1546,7 +1546,7 @@ impl Functions<'_> {
                 let target = m.pop_object()?;
                 let crust = m.pop_int()?;
                 let event_target = m.pop_object()?;
-                let id = self.fire_projectile(m.caller, kind, source, [0.0; 3], target, crust, false, event_target);
+                let id = self.fire_projectile(kind, source, [0.0; 3], target, crust, false, event_target);
                 m.push(Value::Object(id));
             }
             193 => {
@@ -1557,16 +1557,7 @@ impl Functions<'_> {
                 let crust = m.pop_int()?;
                 let wide_angle = m.pop_int()? != 0;
                 let event_target = m.pop_object()?;
-                let id = self.fire_projectile(
-                    m.caller,
-                    kind,
-                    source,
-                    point,
-                    OBJECT_INVALID,
-                    crust,
-                    wide_angle,
-                    event_target,
-                );
+                let id = self.fire_projectile(kind, source, point, OBJECT_INVALID, crust, wide_angle, event_target);
                 m.push(Value::Object(id));
             }
             845 => {
@@ -1627,11 +1618,12 @@ impl Functions<'_> {
     /// stands now (the exe homes: the destination is re-read each update, COMBAT.md:149-158, 0x007E7120;
     /// the port flies straight, the target's later moves not followed: the arrow sweep's and the visuals' to
     /// bring in, not this port step's; the wide angle's arc is [I], objects.md:163). With no tables at hand it lands
-    /// at once. The projectile's area is not read (objects.md:171): OBJECT_SELF's, [I].
+    /// at once. It is put in no area (objects.md, "A projectile is put in no area", read 2026-10-29 by lib-agent-2): the
+    /// handler discards the area it looks up and the projectile manager's add (0x00679EA0) takes none; its flight's wall
+    /// sweep (0x007E8C10) meets the current area's scene, the host's to draw and sweep.
     #[allow(clippy::too_many_arguments)]
     fn fire_projectile(
         &mut self,
-        caller: u32,
         kind: i32,
         source: [f32; 3],
         point: [f32; 3],
@@ -1643,11 +1635,6 @@ impl Functions<'_> {
         if kind == 0 {
             return OBJECT_INVALID;
         }
-        let area = match self.world.get(caller) {
-            Some(o) if o.kind == ObjectType::Area => caller,
-            Some(o) => o.area,
-            None => OBJECT_INVALID,
-        };
         let aim = self.world.get(target).map_or(point, |o| o.position);
         let distance = (0..3).map(|i| (aim[i] - source[i]).powi(2)).sum::<f32>().sqrt();
         let seconds = self
@@ -1655,7 +1642,7 @@ impl Functions<'_> {
             .and_then(|d| crate::ability::Flight::read(d, kind))
             .map_or(0.0, |f| f.seconds_to(distance));
         let lands_at = self.world.now + f64::from(seconds);
-        let id = self.world.add(ObjectType::Projectile, "", "", area, source);
+        let id = self.world.add(ObjectType::Projectile, "", "", OBJECT_INVALID, source);
         if let Some(o) = self.world.get_mut(id) {
             o.projectile = Some(Projectile {
                 kind,
@@ -1674,9 +1661,12 @@ impl Functions<'_> {
 
 /// A projectile a script fired, as the `CProjectile` (0x007E8410) keeps what the script handler
 /// writes (DAOLib dev/script_commands/objects.md): its prj_base row (+0x4A4), the target point
-/// (+0x4E0) and object (+0x4C0, none for FireProjectile), the crust effect (+0x4AC; which field the
-/// engine's crust is is not settled), the wide angle (+0x4B9), the event target (+0x4C4), the
-/// custom impact event (+0x4F4, SetProjectileImpactEvent's), and when its flight ends.
+/// (+0x4E0) and object (+0x4C0, none for FireProjectile), the crust effect (+0x4AC, the effect the start 0x007E7062
+/// makes and keeps at +0x480), the wide angle (+0x4B9), the event target (+0x4C4), the custom impact event (+0x4F4,
+/// SetProjectileImpactEvent's), and when its flight ends. Its source position (+0x4D0) is the object's position. The
+/// caster's crust hook (+0x4B4, read only by the hold-node function 0x007E6DA0) keeps the constructor's 2 and is not
+/// kept here: a script projectile has no caster (owner +0x4BC -1), so no hold node, and its model sits at its source
+/// (objects.md, "The crust is two fields", read 2026-10-29 by lib-agent-2).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Projectile {
     pub kind: i32,
@@ -3205,7 +3195,9 @@ mod tests {
         // 20 m at 10 m/s: two seconds.
         let p = fire(&mut world, 3, me);
         assert_eq!(call(&mut world, me, 207, &[O(p)]), [I(256)]);
-        assert_eq!(world.get(p).unwrap().area, area);
+        // In no area (0x00679EA0 takes none).
+        assert_eq!(world.get(p).unwrap().area, OBJECT_INVALID);
+        assert_eq!(world.get(p).unwrap().position, [0.0; 3]);
         world.now = 1.0;
         assert!(world.next_due().is_none());
         // Frame by frame it arrives within a frame of the two seconds (ability.rs's `Flight`).
