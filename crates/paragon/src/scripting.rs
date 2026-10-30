@@ -6931,13 +6931,15 @@ impl Abilities<'_> {
         }
         // A cast row the creature has no clip loaded for (a monster's own: the bear's Rage and Slam, 2023 and 2017) is
         // timed from the files, not by the hero's Arcane Bolt stand-in: `own_cast_timing`.
-        let own = (matches!(clip, Some(None)) && !CASTS.contains(&state.row.cast_anim))
+        // Loaded on demand too (`fetch_clips`, #304): the clip is then played, and still timed and struck from the files,
+        // its command four fifths of its length and each of its event 7s an impact.
+        let own = (clip.is_some() && !CASTS.contains(&state.row.cast_anim))
             .then(|| self.own_cast_timing(object, state.row.cast_anim, body.tree))
             .flatten();
         let seconds = match clip {
             Some(Some((node, length))) => {
                 body.play(node, false);
-                length
+                own.as_ref().map_or(length, |own| own.command)
             }
             Some(None) => own.as_ref().map_or(CAST_SECONDS, |own| own.command),
             None => 0.0,
