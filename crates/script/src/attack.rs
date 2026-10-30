@@ -587,6 +587,65 @@ fn swing_may_strike(f: &Functions<'_>, attacker: u32, target: u32) -> bool {
         .unwrap_or(true)
 }
 
+/// How a melee swing is timed, as the swing's play call `0x006A41A0` (called by `CSSubActionHandler::Swing`, `0x007A87C0`,
+/// which then waits the returned time out: `0x007A1AE0`, the sub-action's +0x14 less the time elapsed) works it out from
+/// the clip's length `L` and the time the scripts asked for with `SetAttackDuration`, `D` (the combat record's +0x64, only
+/// a humanoid with a weapon has one):
+/// - with a `D` above 0: the fade in is a fifth of `D` (`0x00694FE0` of the blend -2.0), the clip's speed is
+///   `(L - 0.2 D) / D` and the swing lasts `D`;
+/// - without: the clip plays at speed 1 with a fade of a fifth of `L`, and the swing lasts `L - 0.2 L`.
+///
+/// So a swing starts the next one `D` after its own start plus the engine's two updates (the wait's end, then the command
+/// ending at the next step, `0x0073D320`), which is vanilla's 1.92 s for Alistair's `D` of 1.9; DAOParagonEngine #213.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SwingTiming {
+    /// The swing's time, seconds: what the command waits.
+    pub seconds: f32,
+    /// The clip's speed.
+    pub speed: f32,
+    /// The fade in, seconds.
+    pub fade: f32,
+}
+
+/// [`SwingTiming`] for a clip of `length` seconds (none: the creature has none to play) and the scripts' `duration` (none
+/// or not above 0: not set), `humanoid` being the creature's own flag (the scripts only set a time for one).
+pub fn swing_timing(
+    duration: Option<f32>,
+    length: Option<f32>,
+    humanoid: bool,
+    fallback: f32,
+    fade: f32,
+) -> SwingTiming {
+    let asked = duration.filter(|d| *d > 0.0);
+    match (asked, length) {
+        (Some(d), Some(l)) if humanoid => SwingTiming {
+            seconds: d,
+            speed: ((l - 0.2 * d) / d).max(0.1),
+            fade: (0.2 * d).max(0.05),
+        },
+        (Some(d), _) if humanoid => SwingTiming {
+            seconds: d,
+            speed: 1.0,
+            fade,
+        },
+        (_, Some(l)) => SwingTiming {
+            seconds: l * 0.8,
+            speed: 1.0,
+            fade,
+        },
+        (Some(d), None) => SwingTiming {
+            seconds: d,
+            speed: 1.0,
+            fade,
+        },
+        (None, None) => SwingTiming {
+            seconds: fallback,
+            speed: 1.0,
+            fade,
+        },
+    }
+}
+
 /// The swing's impact (the exe's `0x006A6080`): `EVENT_TYPE_ATTACK_IMPACT` queued, due now, for
 /// each hand that attacks, to the attacker's script: creator the attacker, object 0 the attacker
 /// and 1 the target, int 0 the hand's result and 1 its damage effect's id; its target field the
@@ -1322,5 +1381,26 @@ mod tests {
         let (mut world, _, attacker, target) = fight(1, 0);
         let f = Functions::new(&mut world);
         assert!((ranged_spaces(&f, attacker, target) - 0.7).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_humanoids_swing_lasts_the_scripts_time_and_the_clip_is_fitted_to_it() {
+        // Alistair: a clip of 2.4 s fitted to 1.9 s: the speed takes the fade's fifth off the clip.
+        let t = swing_timing(Some(1.9), Some(2.4), true, 1.5, 0.4);
+        assert!((t.seconds - 1.9).abs() < 1e-6 && (t.fade - 0.38).abs() < 1e-6);
+        assert!((t.speed - (2.4 - 0.38) / 1.9).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_swing_without_the_scripts_time_is_the_clips_less_a_fifth() {
+        let t = swing_timing(None, Some(2.0), true, 1.5, 0.4);
+        assert_eq!((t.seconds, t.speed, t.fade), (1.6, 1.0, 0.4));
+        // A creature that is no humanoid ignores a time set: the clip's.
+        let t = swing_timing(Some(1.0), Some(2.0), false, 1.5, 0.4);
+        assert_eq!((t.seconds, t.speed), (1.6, 1.0));
+        // No clip at all: the time asked for, else the fallback.
+        assert_eq!(swing_timing(Some(1.0), None, false, 1.5, 0.4).seconds, 1.0);
+        assert_eq!(swing_timing(None, None, false, 1.5, 0.4).seconds, 1.5);
+        assert_eq!(swing_timing(Some(0.0), None, true, 1.5, 0.4).seconds, 1.5);
     }
 }

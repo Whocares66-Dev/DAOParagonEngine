@@ -5817,24 +5817,16 @@ impl Attacking<'_> {
             .get(object)
             .and_then(|o| o.state.get("humanoid"))
             .is_some_and(|h| *h != 0);
-        let seconds = match (swing.duration.filter(|d| *d > 0.0), clip) {
-            (Some(d), _) if humanoid => d,
-            (_, Some((_, length))) => length * 0.8,
-            (Some(d), None) => d,
-            (None, None) => SWING_SECONDS,
-        };
-        // Its speed (0x006A41A0): the clip's length less a fifth of the time asked, over the time
-        // asked, where the scripts set one; else 1 and the clip's own length less a fifth.
-        let speed = match (swing.duration.filter(|d| *d > 0.0), clip) {
-            (Some(d), Some((_, length))) if humanoid => ((length - 0.2 * d) / d).max(0.1),
-            _ => 1.0,
-        };
-        // Its fade in: a fifth of the time asked (the step's blend -2.0, 0x00694FE0's 20 % of its length), the same fifth
-        // the speed takes off the clip. Seen in play: blend 2.39 for a 2.09 s swing, 2.63 for 1.90 s, 5.0 for 1.0 s.
-        let fade = match (swing.duration.filter(|d| *d > 0.0), clip) {
-            (Some(d), Some(_)) if humanoid => Duration::from_secs_f32((0.2 * d).max(0.05)),
-            _ => BLEND,
-        };
+        // Its time, speed and fade in, as the swing's play call works them out (0x006A41A0, `paragon_script::swing_timing`).
+        let timing = paragon_script::swing_timing(
+            swing.duration,
+            clip.map(|(_, length)| length),
+            humanoid,
+            SWING_SECONDS,
+            BLEND.as_secs_f32(),
+        );
+        let (seconds, speed) = (timing.seconds, timing.speed);
+        let fade = Duration::from_secs_f32(timing.fade);
         let pause = body.performer.pause;
         match clip {
             Some((node, _)) => _ = body.transitions.play(body.player, node, fade).set_speed(speed),
