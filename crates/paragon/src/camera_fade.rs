@@ -197,9 +197,20 @@ pub struct BodyShapes(Vec<(Entity, Affine3A, daolib_sys::PhysicsShape)>);
 
 /// A mesh faded by the camera: the materials it had and its own copies, which the fade writes.
 #[derive(Component)]
-struct CameraFaded {
+pub(crate) struct CameraFaded {
     original: PathMaterials,
     own: PathMaterials,
+}
+
+impl CameraFaded {
+    /// The character material the mesh had before the fade, which it gets back after: what an effect's remote
+    /// material must reach as well as the copy bound meanwhile (vfx.rs `remote_materials`).
+    pub(crate) fn original_character(&self) -> Option<&Handle<DaoCharacter>> {
+        match &self.original.vanilla {
+            Vanilla::Character(h) => Some(h),
+            _ => None,
+        }
+    }
 }
 
 #[derive(bevy::ecs::system::SystemParam)]

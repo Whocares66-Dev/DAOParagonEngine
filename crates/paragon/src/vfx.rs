@@ -1801,12 +1801,17 @@ struct RemoteOn;
 /// A crust effect's remote material on the figure it is a crust of (the Spirit of Valor's ghost, 3007): the engine
 /// lays it on every material of the target that takes it, in the creature's own pass (0x00546350, 0x004F8F50; lib-agent-2's
 /// ghost-remote note, 2026-10-20), and takes it off when the effect is gone (0x00546490). Here its two vectors are
-/// set on the figure's character materials while the effect plays, and put back to none after.
+/// set on the figure's character materials while the effect plays, and put back to none after: on each mesh, the one
+/// bound, its render path's own (which a mesh lit by an effect's light, `light_meshes`, gets back when the light goes)
+/// and, for a mesh the camera has faded, the one it had before the fade (#237: the level-up flash's light gave the
+/// hero's meshes copies for its 5 s, and the reset reached only those, so the materials they got back stayed red).
 fn remote_materials(
     mut commands: Commands,
     effects: Query<&VisualEffect>,
     children: Query<&Children>,
     handles: Query<&MeshMaterial3d<crate::material::DaoCharacter>>,
+    paths: Query<&crate::render_path::PathMaterials>,
+    faded: Query<&crate::camera_fade::CameraFaded>,
     marked: Query<Entity, With<RemoteOn>>,
     mut materials: ResMut<Assets<crate::material::DaoCharacter>>,
 ) {
@@ -1830,11 +1835,18 @@ fn remote_materials(
     let none = [Vec4::ONE, Vec4::new(0.0, 1.0, 0.0, 1.0)];
     let mut set = |owner: Entity, rmp: [Vec4; 2]| {
         for e in std::iter::once(owner).chain(children.iter_descendants(owner)) {
-            let Ok(handle) = handles.get(e) else { continue };
-            if materials.get(&handle.0).is_some_and(|m| m.params.rmp != rmp)
-                && let Some(mut m) = materials.get_mut(&handle.0)
-            {
-                m.params.rmp = rmp;
+            let bound = handles.get(e).ok().map(|h| &h.0);
+            let path = paths.get(e).ok().and_then(|p| match &p.vanilla {
+                crate::render_path::Vanilla::Character(h) => Some(h),
+                _ => None,
+            });
+            let before = faded.get(e).ok().and_then(|f| f.original_character());
+            for handle in bound.into_iter().chain(path).chain(before) {
+                if materials.get(handle).is_some_and(|m| m.params.rmp != rmp)
+                    && let Some(mut m) = materials.get_mut(handle)
+                {
+                    m.params.rmp = rmp;
+                }
             }
         }
     };
