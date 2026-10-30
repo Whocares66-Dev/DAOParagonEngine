@@ -1104,10 +1104,14 @@ fn refresh_tree(
         } else {
             Default::default()
         };
-        let points: f32 = [34, 35, 36, 38]
+        // CCCreature 0x006ACBC0, which GuiExternal::CanLevelUpFromCharacterSheet 0x00713FE0 answers: attribute, skill or
+        // talent points (properties 34, 35, 36), or a specialisation point (38) with a specialisation open (#302).
+        let points: f32 = [34, 35, 36]
             .iter()
             .map(|p| paragon_script::property(w, id, *p, 1))
             .sum();
+        let can_level_up =
+            points > 0.0 || (paragon_script::property(w, id, 38, 1) > 0.0 && specialisation_open(w, &data, id));
         Some(Member {
             bases,
             // The command under way, and the first that waits (`PendingAction`: the game's showed an ability ordered
@@ -1117,7 +1121,7 @@ fn refresh_tree(
             race: o.state.get("race").copied().unwrap_or(0),
             in_combat: false,
             auto_level: o.state.get("auto_level").copied().unwrap_or(0) != 0,
-            can_level_up: points > 0.0,
+            can_level_up,
             equipment,
             weapon_set: o.state.get("weapon_set").copied().unwrap_or(0),
             abilities: o.abilities.clone(),
@@ -3820,6 +3824,31 @@ pub fn probe(world: &mut World) -> Vec<(String, String, String)> {
             Some((m.name.clone(), gui.top_entity(true), gui.top_entity(false)))
         })
         .collect()
+}
+
+/// Whether a specialisation is open to the creature (0x006ACBC0's second branch, DAOLib dev/GUI.md): a row of the classes
+/// table (3, `cla_`) whose BaseClass is the creature's class (property 27, 0x0071B010), whose StartingAbility1 the
+/// creature lacks (0x0071BEC0) and whose Achievement is unlocked (0x0047A610, the OnlineFeatures list's +0x10C, filled
+/// from the profile and by `UnlockAchievement`; Paragon's is the script world's `achievement_names`). A base class's
+/// Achievement is empty, so it never counts. Not read: the profile's own unlocks (Profile.dap's LocalAchievementData), so
+/// a vanilla profile's earlier unlocks are not known here.
+fn specialisation_open(w: &paragon_script::World, data: &crate::scripting::InstallData, id: u32) -> bool {
+    use paragon_script::Data;
+    const TABLE_CLASSES: i32 = 3;
+    let Some(o) = w.get(id) else { return false };
+    let class = paragon_script::property(w, id, 27, 1) as i32;
+    let rows = data.m2da_rows(TABLE_CLASSES, "").unwrap_or(0);
+    (0..rows)
+        .filter_map(|i| data.m2da_row_id(TABLE_CLASSES, i, ""))
+        .any(|row| {
+            data.m2da_int(TABLE_CLASSES, "BaseClass", row, "") == Some(class)
+                && data
+                    .m2da_string(TABLE_CLASSES, "Achievement", row, "")
+                    .is_some_and(|a| !a.is_empty() && w.interface.achievement_names.contains(&a))
+                && data
+                    .m2da_int(TABLE_CLASSES, "StartingAbility1", row, "")
+                    .is_some_and(|a| !o.abilities.contains(&a))
+        })
 }
 
 #[cfg(test)]
